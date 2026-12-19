@@ -6,26 +6,35 @@ use super::*;
 /// A backend with `transport_retries` set to `retries`.
 async fn mk_retrying(tmp: &TempDir, tag: &str, retries: i64) -> (Arc<Kernel>, AgentId) {
     let (kernel, agent) = mk_kernel(tmp, tag).await;
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "update_agent", "id": agent.as_str(), "transport_retries": retries}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(r.get("error").is_none(), "update_agent refused: {r}");
     (kernel, agent)
 }
 
 /// One user message to the agent; its ack, read once the agent is quiet.
 async fn send_text(kernel: &Arc<Kernel>, agent: &AgentId, text: &str) -> Value {
-    crate::tests::settled(kernel, fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
-            agent.clone(),
-            json!({"type": "send", "text": text, "client_id": "c_retry"}),
-        )]))
-        .await
-        .remove(0)
-        .result
+    crate::tests::settled(
+        kernel,
+        fantastic_kernel::test_support::send_settled(
+            kernel,
+            vec![Item::new(
+                agent.clone(),
+                json!({"type": "send", "text": text, "client_id": "c_retry"}),
+            )],
+        ),
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 #[tokio::test]
@@ -41,7 +50,11 @@ async fn a_dropped_link_is_retried_and_the_pass_answers() {
         Duration::ZERO,
     );
     let r = send_text(&kernel, &agent, "hello").await;
-    assert_eq!(json!(crate::tests::last_answer(&kernel, &agent).await), json!(r#"ANSWER {"name":"done","arguments":{}}"#), "{r}");
+    assert_eq!(
+        json!(crate::tests::last_answer(&kernel, &agent).await),
+        json!(r#"ANSWER {"name":"done","arguments":{}}"#),
+        "{r}"
+    );
     assert_eq!(s.passes_served(), 2);
     assert!(s.request(1).contains("[retry 1/2]"), "{}", s.request(1));
 }
@@ -63,9 +76,15 @@ async fn retries_run_out_and_the_pass_fails() {
     // the link retry ran out after 2 requests, and the pass failed: nothing re-runs it (#795)
     assert_eq!(r["accepted"], json!(true), "{r}");
     let errors = crate::tests::error_rows(&kernel, &agent).await;
-    assert!(errors.iter().any(|e| e.contains("connect failed again")), "{errors:?}");
+    assert!(
+        errors.iter().any(|e| e.contains("connect failed again")),
+        "{errors:?}"
+    );
     assert!(s.request(1).contains("[retry 1/1]"), "{}", s.request(1));
-    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
+    assert!(
+        crate::tests::settle(&kernel).await,
+        "the agents never went quiet"
+    );
     assert_eq!(s.passes_served(), 2, "the bounds stop it");
 }
 
@@ -86,7 +105,10 @@ async fn a_model_error_is_never_retried() {
     assert_eq!(r["accepted"], json!(true), "{r}");
     let errors = crate::tests::error_rows(&kernel, &agent).await;
     assert!(errors.iter().any(|e| e.contains("boom")), "{errors:?}");
-    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
+    assert!(
+        crate::tests::settle(&kernel).await,
+        "the agents never went quiet"
+    );
     assert_eq!(s.passes_served(), 1, "a model error is never retried");
 }
 
@@ -106,8 +128,14 @@ async fn retries_are_off_by_default() {
     // no link retry by default: one request, the pass failed (#795)
     assert_eq!(r["accepted"], json!(true), "{r}");
     let errors = crate::tests::error_rows(&kernel, &agent).await;
-    assert!(errors.iter().any(|e| e.contains("connect failed")), "{errors:?}");
-    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
+    assert!(
+        errors.iter().any(|e| e.contains("connect failed")),
+        "{errors:?}"
+    );
+    assert!(
+        crate::tests::settle(&kernel).await,
+        "the agents never went quiet"
+    );
     assert_eq!(s.passes_served(), 1, "retries are off by default");
 }
 
@@ -117,8 +145,7 @@ fn ending_statuses(rx: &mut fantastic_kernel::inbox::InboxReceiver) -> Vec<Value
     while let Some(v) = rx.try_recv() {
         let p = v.into_payload();
         if p["type"] == json!("status")
-            && ["done", "failed"]
-                .contains(&p["phase"].as_str().unwrap_or_default())
+            && ["done", "failed"].contains(&p["phase"].as_str().unwrap_or_default())
         {
             out.push(p);
         }
@@ -140,7 +167,10 @@ async fn a_401_is_one_request_and_the_chain_gives_up() {
     let mut rx = rebind_backend_inbox(&kernel, &agent);
     let r = send_text(&kernel, &agent, "hello").await;
     assert!(until_passes(&s, 1).await);
-    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
+    assert!(
+        crate::tests::settle(&kernel).await,
+        "the agents never went quiet"
+    );
     assert_eq!(s.passes_served(), 1, "a 401 is asked once");
     assert_eq!(r["accepted"], json!(true), "{r}");
     let errors = crate::tests::error_rows(&kernel, &agent).await;
@@ -174,7 +204,10 @@ async fn a_404_is_one_request_and_the_chain_gives_up() {
     let mut rx = rebind_backend_inbox(&kernel, &agent);
     let _ = send_text(&kernel, &agent, "hello").await;
     assert!(until_passes(&s, 1).await);
-    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
+    assert!(
+        crate::tests::settle(&kernel).await,
+        "the agents never went quiet"
+    );
     assert_eq!(s.passes_served(), 1, "a 404 is asked once");
     let ends = ending_statuses(&mut rx);
     assert_eq!(
@@ -201,13 +234,19 @@ async fn a_503_is_retried_within_its_bounds() {
     // 1 + transport_retries
     assert!(until_passes(&s, 2).await, "passes: {}", s.passes_served());
     assert!(s.request(1).contains("[retry 1/1]"), "{}", s.request(1));
-    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
+    assert!(
+        crate::tests::settle(&kernel).await,
+        "the agents never went quiet"
+    );
     assert_eq!(s.passes_served(), 2, "the bounds stop the loop");
     let ends = ending_statuses(&mut rx);
     let last = ends.last().expect("an ending status");
     assert_eq!(last["phase"], json!("failed"), "{ends:#?}");
     assert!(
-        last["detail"]["error"].as_str().unwrap_or_default().contains("HTTP 503"),
+        last["detail"]["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("HTTP 503"),
         "{ends:#?}"
     );
 }
@@ -286,10 +325,16 @@ async fn an_in_stream_api_error_is_retried_and_the_pass_answers() {
     let mut rx = rebind_backend_inbox(&kernel, &agent);
     let r = send_text(&kernel, &agent, "hello").await;
     assert_eq!(r["accepted"], json!(true), "{r}");
-    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
+    assert!(
+        crate::tests::settle(&kernel).await,
+        "the agents never went quiet"
+    );
     assert_eq!(s.passes_served(), 2, "one retry");
     assert!(s.request(1).contains("[retry 1/1]"), "{}", s.request(1));
-    assert_eq!(json!(crate::tests::last_answer(&kernel, &agent).await), json!(answer));
+    assert_eq!(
+        json!(crate::tests::last_answer(&kernel, &agent).await),
+        json!(answer)
+    );
     assert!(crate::tests::error_rows(&kernel, &agent).await.is_empty());
     let evs = drain(&mut rx).await;
     let ret = retrying_of(&evs);
@@ -297,7 +342,10 @@ async fn an_in_stream_api_error_is_retried_and_the_pass_answers() {
     assert_eq!(ret[0]["detail"]["attempt"], json!(1), "{ret:#?}");
     assert_eq!(ret[0]["detail"]["of"], json!(1), "{ret:#?}");
     assert!(
-        ret[0]["detail"]["error"].as_str().unwrap_or_default().contains("Internal server error"),
+        ret[0]["detail"]["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Internal server error"),
         "{ret:#?}"
     );
 }
@@ -321,10 +369,16 @@ async fn an_in_stream_api_error_with_no_retries_fails_the_pass() {
     );
     let mut rx = rebind_backend_inbox(&kernel, &agent);
     let _ = send_text(&kernel, &agent, "hello").await;
-    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
+    assert!(
+        crate::tests::settle(&kernel).await,
+        "the agents never went quiet"
+    );
     assert_eq!(s.passes_served(), 1, "retries are off");
     let errors = crate::tests::error_rows(&kernel, &agent).await;
-    assert!(errors.iter().any(|e| e.contains("Internal server error")), "{errors:?}");
+    assert!(
+        errors.iter().any(|e| e.contains("Internal server error")),
+        "{errors:?}"
+    );
     let evs = drain(&mut rx).await;
     assert!(retrying_of(&evs).is_empty(), "{evs:#?}");
 }
@@ -340,7 +394,10 @@ async fn an_in_stream_invalid_request_error_is_not_retried() {
         vec![
             vec![
                 ScriptEvent::Token("partial".into()),
-                ScriptEvent::InStream(anthropic_error("invalid_request_error", "messages: bad shape")),
+                ScriptEvent::InStream(anthropic_error(
+                    "invalid_request_error",
+                    "messages: bad shape",
+                )),
             ],
             pass(r#"ANSWER {"name":"done","arguments":{}}"#),
         ],
@@ -348,7 +405,10 @@ async fn an_in_stream_invalid_request_error_is_not_retried() {
     );
     let mut rx = rebind_backend_inbox(&kernel, &agent);
     let _ = send_text(&kernel, &agent, "hello").await;
-    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
+    assert!(
+        crate::tests::settle(&kernel).await,
+        "the agents never went quiet"
+    );
     assert_eq!(s.passes_served(), 1, "a bad request is asked once");
     let errors = crate::tests::error_rows(&kernel, &agent).await;
     assert!(errors.iter().any(|e| e.contains("bad shape")), "{errors:?}");
@@ -370,7 +430,10 @@ async fn a_400_and_a_503_with_retries_off_are_one_request_each() {
         );
         let mut rx = rebind_backend_inbox(&kernel, &agent);
         let _ = send_text(&kernel, &agent, "hello").await;
-        assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
+        assert!(
+            crate::tests::settle(&kernel).await,
+            "the agents never went quiet"
+        );
         assert_eq!(s.passes_served(), 1, "HTTP {code}, retries {retries}");
         let evs = drain(&mut rx).await;
         assert!(retrying_of(&evs).is_empty(), "HTTP {code}: {evs:#?}");
@@ -385,23 +448,42 @@ async fn a_503_then_an_answer_shows_the_retry_status_and_stores_the_notice() {
     let tmp = TempDir::new().unwrap();
     let (kernel, agent) = mk_retrying(&tmp, "rt_503_ok", 2).await;
     let answer = r#"ANSWER {"name":"done","arguments":{}}"#;
-    let s = script(&agent, vec![vec![ScriptEvent::HttpFail(503)], pass(answer)], Duration::ZERO);
+    let s = script(
+        &agent,
+        vec![vec![ScriptEvent::HttpFail(503)], pass(answer)],
+        Duration::ZERO,
+    );
     let mut rx = rebind_backend_inbox(&kernel, &agent);
     let _ = send_text(&kernel, &agent, "hello").await;
-    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
+    assert!(
+        crate::tests::settle(&kernel).await,
+        "the agents never went quiet"
+    );
     assert_eq!(s.passes_served(), 2);
     assert!(!s.request(0).contains("[retry 1/2]"), "{}", s.request(0));
     assert!(s.request(1).contains("[retry 1/2]"), "{}", s.request(1));
-    assert_eq!(json!(crate::tests::last_answer(&kernel, &agent).await), json!(answer));
+    assert_eq!(
+        json!(crate::tests::last_answer(&kernel, &agent).await),
+        json!(answer)
+    );
     let evs = drain(&mut rx).await;
     let ret = retrying_of(&evs);
     assert_eq!(ret.len(), 1, "{evs:#?}");
     assert_eq!(ret[0]["detail"]["attempt"], json!(1), "{ret:#?}");
     assert_eq!(ret[0]["detail"]["of"], json!(2), "{ret:#?}");
-    assert!(ret[0]["detail"]["error"].as_str().unwrap_or_default().contains("503"), "{ret:#?}");
-    let rows = crate::tests::history_of(&kernel, &agent).await.expect("history");
     assert!(
-        rows.iter().any(|r| r["kind"] == "notice" && r.to_string().contains("[retry 1/2]")),
+        ret[0]["detail"]["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("503"),
+        "{ret:#?}"
+    );
+    let rows = crate::tests::history_of(&kernel, &agent)
+        .await
+        .expect("history");
+    assert!(
+        rows.iter()
+            .any(|r| r["kind"] == "notice" && r.to_string().contains("[retry 1/2]")),
         "{rows:#?}"
     );
 }

@@ -164,15 +164,15 @@ async fn boot_leg(k: &Arc<Kernel>, id: &str) {
 /// The forward the tests send: `SENT` as the inner payload, its bytes at
 /// the LITERAL key `a.b` beside the nested `a` → `b`.
 async fn forward_sent(k: &Arc<Kernel>, leg: &str) -> Outcome {
-    fantastic_kernel::test_support::send_settled(k, vec![Item::new(
-        AgentId::from(leg),
-        json!({"type": "forward", "target": "echo",
+    fantastic_kernel::test_support::send_settled(
+        k,
+        vec![Item::new(
+            AgentId::from(leg),
+            json!({"type": "forward", "target": "echo",
                "payload": {"type": "take", "a": {"b": "kept"}, "a.b": null}}),
+        )
+        .with_binary(vec![Step::from("payload"), Step::from("a.b")], RAW.to_vec())],
     )
-    .with_binary(
-        vec![Step::from("payload"), Step::from("a.b")],
-        RAW.to_vec(),
-    )])
     .await
     .remove(0)
 }

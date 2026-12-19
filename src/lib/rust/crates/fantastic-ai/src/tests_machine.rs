@@ -41,7 +41,11 @@ fn is_task(msgs: &[Value]) -> bool {
     let first = msgs.first().map_or("", text_of);
     first.starts_with("Summarize the conversation excerpt")
         || first.contains("FOLD this finished piece of work")
-        || msgs.last().map_or("", text_of).trim_start().starts_with(RECALL_TASK)
+        || msgs
+            .last()
+            .map_or("", text_of)
+            .trim_start()
+            .starts_with(RECALL_TASK)
 }
 
 /// What the chat's provider was handed for its own passes, in order.
@@ -60,16 +64,28 @@ fn chat_requests(s: &MockScript) -> Vec<Vec<Value>> {
 fn first_difference(prev: &[Value], next: &[Value]) -> Option<String> {
     for (i, p) in prev.iter().enumerate() {
         let Some(n) = next.get(i) else {
-            return Some(format!("message {i} ({}) is gone: the next request holds {} messages", p["role"], next.len()));
+            return Some(format!(
+                "message {i} ({}) is gone: the next request holds {} messages",
+                p["role"],
+                next.len()
+            ));
         };
         if n == p {
             continue;
         }
-        let (a, b) = (serde_json::to_string(p).unwrap(), serde_json::to_string(n).unwrap());
+        let (a, b) = (
+            serde_json::to_string(p).unwrap(),
+            serde_json::to_string(n).unwrap(),
+        );
         let at = a.bytes().zip(b.bytes()).take_while(|(x, y)| x == y).count();
         let snip = |s: &str| -> String {
-            let from = (0..=at.saturating_sub(40)).rev().find(|k| s.is_char_boundary(*k)).unwrap_or(0);
-            let to = (at + 60..=s.len()).find(|k| s.is_char_boundary(*k)).unwrap_or(s.len());
+            let from = (0..=at.saturating_sub(40))
+                .rev()
+                .find(|k| s.is_char_boundary(*k))
+                .unwrap_or(0);
+            let to = (at + 60..=s.len())
+                .find(|k| s.is_char_boundary(*k))
+                .unwrap_or(s.len());
             s[from..to].to_string()
         };
         return Some(format!(
@@ -77,7 +93,11 @@ fn first_difference(prev: &[Value], next: &[Value]) -> Option<String> {
             p["role"],
             snip(&a),
             snip(&b),
-            text_of(p).chars().take(50).collect::<String>().replace('\n', "\\n"),
+            text_of(p)
+                .chars()
+                .take(50)
+                .collect::<String>()
+                .replace('\n', "\\n"),
         ));
     }
     None
@@ -94,7 +114,10 @@ fn breaks(reqs: &[Vec<Value>]) -> Vec<(usize, String)> {
 /// The property, with no planned transition: no request breaks, from request `from` on.
 fn assert_append_only(s: &MockScript, from: usize) -> Vec<Vec<Value>> {
     let reqs = chat_requests(s);
-    let broken: Vec<_> = breaks(&reqs).into_iter().filter(|(k, _)| *k >= from).collect();
+    let broken: Vec<_> = breaks(&reqs)
+        .into_iter()
+        .filter(|(k, _)| *k >= from)
+        .collect();
     assert!(
         broken.is_empty(),
         "of {} chat requests, these do not extend the one before: {broken:#?}",
@@ -118,7 +141,10 @@ fn recall_of(agent: &AgentId, id: i64) -> String {
 
 /// A reply with a body just over [`AUTOFOLD_AT`] tokens.
 fn large_reply(pid: i64) -> String {
-    format!("[reply to {pid} · notes read]\nhead line\n{}", "x".repeat(AUTOFOLD_AT * 4 + 4))
+    format!(
+        "[reply to {pid} · notes read]\nhead line\n{}",
+        "x".repeat(AUTOFOLD_AT * 4 + 4)
+    )
 }
 
 /// The chat's answer to its n-th request, given the request.
@@ -139,7 +165,13 @@ struct Rig {
 
 impl Rig {
     async fn new(tag: &str, window: Option<i64>, answer: Answer) -> Rig {
-        Rig::summarised(tag, window, answer, Box::new(|n| format!("SUMMARY-{}", n + 1))).await
+        Rig::summarised(
+            tag,
+            window,
+            answer,
+            Box::new(|n| format!("SUMMARY-{}", n + 1)),
+        )
+        .await
     }
 
     /// [`Rig::new`] whose summary tasks are answered by `summary` (with the task's index
@@ -147,14 +179,25 @@ impl Rig {
     async fn summarised(tag: &str, window: Option<i64>, answer: Answer, summary: Summary) -> Rig {
         let tmp = TempDir::new().unwrap();
         let (kernel, agent) = mk_kernel(&tmp, tag).await;
-        let rig = Rig { _tmp: tmp, kernel, agent: agent.clone(), s: script(&agent, Vec::new(), Duration::ZERO) };
+        let rig = Rig {
+            _tmp: tmp,
+            kernel,
+            agent: agent.clone(),
+            s: script(&agent, Vec::new(), Duration::ZERO),
+        };
         if let Some(w) = window {
-            rig.update(json!({"context_window": w, "output_reserve": 0})).await;
+            rig.update(json!({"context_window": w, "output_reserve": 0}))
+                .await;
         }
         let chats = AtomicUsize::new(0);
         let sums = AtomicUsize::new(0);
         *rig.s.responder.lock().unwrap() = Some(Box::new(move |msgs: &[Value]| {
-            if msgs.last().map_or("", text_of).trim_start().starts_with(RECALL_TASK) {
+            if msgs
+                .last()
+                .map_or("", text_of)
+                .trim_start()
+                .starts_with(RECALL_TASK)
+            {
                 return Some(r#"{"expand": [], "why": "fine"}"#.to_string());
             }
             if is_task(msgs) {
@@ -175,10 +218,16 @@ impl Rig {
     }
 
     async fn verb_on(&self, to: &AgentId, payload: Value) -> Value {
-        crate::tests::settled(&self.kernel, fantastic_kernel::test_support::send_settled(&self.kernel, vec![Item::new(to.clone(), payload)]))
-            .await
-            .remove(0)
-            .result
+        crate::tests::settled(
+            &self.kernel,
+            fantastic_kernel::test_support::send_settled(
+                &self.kernel,
+                vec![Item::new(to.clone(), payload)],
+            ),
+        )
+        .await
+        .remove(0)
+        .result
     }
 
     async fn verb(&self, payload: Value) -> Value {
@@ -187,28 +236,48 @@ impl Rig {
 
     /// One message to the chat, then wait until every agent is quiet.
     async fn say(&self, text: &str) {
-        let r = self.verb(json!({"type": "send", "text": text, "client_id": "probe"})).await;
+        let r = self
+            .verb(json!({"type": "send", "text": text, "client_id": "probe"}))
+            .await;
         assert!(r.get("error").is_none(), "{r}");
-        assert!(crate::tests::settle(&self.kernel).await, "the agents never went quiet");
+        assert!(
+            crate::tests::settle(&self.kernel).await,
+            "the agents never went quiet"
+        );
     }
 
     /// One message the chat wrote itself (a tool reply it delivers to itself), then wait
     /// until every agent is quiet: only such text is read for a `[reply to …]` header (#1243).
     async fn say_as_chat(&self, text: &str) {
         let me = self.agent.clone();
-        let r = crate::tests::settled(&self.kernel, fantastic_kernel::test_support::as_agent(
-            me.clone(),
-            fantastic_kernel::test_support::send_settled(&self.kernel, vec![Item::new(me, json!({"type": "send", "text": text, "client_id": "probe"}))]),
-        ))
+        let r = crate::tests::settled(
+            &self.kernel,
+            fantastic_kernel::test_support::as_agent(
+                me.clone(),
+                fantastic_kernel::test_support::send_settled(
+                    &self.kernel,
+                    vec![Item::new(
+                        me,
+                        json!({"type": "send", "text": text, "client_id": "probe"}),
+                    )],
+                ),
+            ),
+        )
         .await
         .remove(0)
         .result;
         assert!(r.get("error").is_none(), "{r}");
-        assert!(crate::tests::settle(&self.kernel).await, "the agents never went quiet");
+        assert!(
+            crate::tests::settle(&self.kernel).await,
+            "the agents never went quiet"
+        );
     }
 
     async fn rows(&self) -> Vec<Value> {
-        self.verb(json!({"type": "rows"})).await["rows"].as_array().cloned().unwrap_or_default()
+        self.verb(json!({"type": "rows"})).await["rows"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
     }
 
     fn chats(&self) -> Vec<Vec<Value>> {
@@ -228,7 +297,10 @@ fn done_answer() -> Answer {
 
 #[test]
 fn the_check_names_the_message_and_the_first_differing_byte() {
-    let a = vec![json!({"role": "system", "content": "S"}), json!({"role": "user", "content": "one two three"})];
+    let a = vec![
+        json!({"role": "system", "content": "S"}),
+        json!({"role": "user", "content": "one two three"}),
+    ];
     let mut b = a.clone();
     b.push(json!({"role": "assistant", "content": "ok"}));
     assert_eq!(first_difference(&a, &b), None, "an append is an extension");
@@ -236,8 +308,14 @@ fn the_check_names_the_message_and_the_first_differing_byte() {
     c[1] = json!({"role": "user", "content": "one TWO three"});
     let d = first_difference(&a, &c).expect("a rewrite is seen");
     assert!(d.starts_with("message 1 (\"user\") differs at byte"), "{d}");
-    assert!(d.contains("one two three") && d.contains("one TWO three"), "{d}");
-    assert!(first_difference(&b, &a).is_some_and(|d| d.contains("is gone")), "a shorter request is a break");
+    assert!(
+        d.contains("one two three") && d.contains("one TWO three"),
+        "{d}"
+    );
+    assert!(
+        first_difference(&b, &a).is_some_and(|d| d.contains("is gone")),
+        "a shorter request is a break"
+    );
 }
 
 // ─── the scenarios that hold on main ────────────────────────────────────────
@@ -263,7 +341,10 @@ async fn s2_a_large_reply_is_folded_from_its_first_send_and_stays_so() {
     rig.say("and again").await;
     let reqs = assert_append_only(&rig.s, 1);
     let first = serde_json::to_string(&reqs[1]).unwrap();
-    assert!(first.contains("SUMMARY-1") && !first.contains(&"x".repeat(1000)), "folded in the request that first holds it");
+    assert!(
+        first.contains("SUMMARY-1") && !first.contains(&"x".repeat(1000)),
+        "folded in the request that first holds it"
+    );
 }
 
 /// S3 a recall arrives as a NEW row, whole, and is not refolded; the folded row is untouched.
@@ -289,8 +370,14 @@ async fn s3_a_recall_arrives_as_a_new_row_and_is_never_refolded() {
     rig.say("and next").await;
     let reqs = assert_append_only(&rig.s, 1);
     let last = serde_json::to_string(reqs.last().unwrap()).unwrap();
-    assert!(last.contains(&"x".repeat(1000)), "the recall reply is whole in the last request");
-    assert!(last.contains("SUMMARY-1"), "and the folded row still carries its summary");
+    assert!(
+        last.contains(&"x".repeat(1000)),
+        "the recall reply is whole in the last request"
+    );
+    assert!(
+        last.contains("SUMMARY-1"),
+        "and the folded row still carries its summary"
+    );
 }
 
 /// S4 thinking rows: each answer thinks; the thoughts are markers from the next request on.
@@ -308,7 +395,10 @@ async fn s4_thinking_rows_stay_as_they_were_sent() {
     let reqs = assert_append_only(&rig.s, 1);
     let last = serde_json::to_string(reqs.last().unwrap()).unwrap();
     assert!(last.contains("<thought id="), "{last}");
-    assert!(!last.contains("PLAN-0"), "a thought never rides in the clear: {last}");
+    assert!(
+        !last.contains("PLAN-0"),
+        "a thought never rides in the clear: {last}"
+    );
 }
 
 /// S5 failed attempts and re-asks: a call-less answer is re-asked inside its pass; a pass
@@ -321,21 +411,41 @@ async fn s5_failed_attempts_and_reasks_are_kept_as_sent() {
     let rig = Rig::new(
         "mc_attempt",
         None,
-        Box::new(move |n, _| if n == 0 || (3..3 + give_up).contains(&n) { "just prose, no call".to_string() } else { done(n) }),
+        Box::new(move |n, _| {
+            if n == 0 || (3..3 + give_up).contains(&n) {
+                "just prose, no call".to_string()
+            } else {
+                done(n)
+            }
+        }),
     )
     .await;
     for t in ["one", "two", "three", "four"] {
         rig.say(t).await;
     }
     let reqs = assert_append_only(&rig.s, 1);
-    assert!(reqs.len() > 5, "re-asks are requests of their own: {}", reqs.len());
-    assert!(rig.rows().await.iter().any(|r| r["kind"] == json!("attempt")), "attempts are stored rows");
+    assert!(
+        reqs.len() > 5,
+        "re-asks are requests of their own: {}",
+        reqs.len()
+    );
+    assert!(
+        rig.rows()
+            .await
+            .iter()
+            .any(|r| r["kind"] == json!("attempt")),
+        "attempts are stored rows"
+    );
 }
 
 /// A call in the form of our `xml` dialect: a block a chat of the default form does not read
 /// (#971). Written through the dialect, never spelled out.
 fn foreign_call() -> String {
-    crate::dialect::written::send(crate::dialect::XML_ID, "notes", json!({"type": "read", "path": "a.md"}))
+    crate::dialect::written::send(
+        crate::dialect::XML_ID,
+        "notes",
+        json!({"type": "read", "path": "a.md"}),
+    )
 }
 /// The first line of the re-ask a foreign answer gets.
 const FOREIGN_NOTE: &str = "this is not your call form: it is not run.";
@@ -370,18 +480,43 @@ async fn s5b_a_foreign_answer_is_an_attempt_and_the_chat_goes_on() {
         rig.say(t).await;
     }
     let reqs = assert_append_only(&rig.s, 1);
-    assert_eq!(reqs.len(), 5, "each foreign answer is re-asked once, its done never ran");
+    assert_eq!(
+        reqs.len(),
+        5,
+        "each foreign answer is re-asked once, its done never ran"
+    );
     for k in [1, 3] {
         let note = text_of(reqs[k].last().unwrap());
-        assert!(note.starts_with("[malformed call — nothing ran] line ") && note.contains(FOREIGN_NOTE), "request {k} re-asks with the note: {note}");
-        assert!(text_of(&reqs[k][reqs[k].len() - 2]).contains(&foreign_call()), "request {k} holds the foreign answer as sent");
+        assert!(
+            note.starts_with("[malformed call — nothing ran] line ") && note.contains(FOREIGN_NOTE),
+            "request {k} re-asks with the note: {note}"
+        );
+        assert!(
+            text_of(&reqs[k][reqs[k].len() - 2]).contains(&foreign_call()),
+            "request {k} holds the foreign answer as sent"
+        );
     }
-    let attempts: Vec<Value> = rig.rows().await.into_iter().filter(|r| r["kind"] == json!("attempt")).collect();
-    assert_eq!(attempts.len(), 4, "two answers and their re-asks are kept: {attempts:#?}");
-    assert!(attempts.iter().filter(|r| r["role"] == json!("assistant")).all(|r| text_of(r).contains(&foreign_call())));
+    let attempts: Vec<Value> = rig
+        .rows()
+        .await
+        .into_iter()
+        .filter(|r| r["kind"] == json!("attempt"))
+        .collect();
+    assert_eq!(
+        attempts.len(),
+        4,
+        "two answers and their re-asks are kept: {attempts:#?}"
+    );
+    assert!(attempts
+        .iter()
+        .filter(|r| r["role"] == json!("assistant"))
+        .all(|r| text_of(r).contains(&foreign_call())));
     let rows = accepted(&rig).await;
     let opener = crate::grammar::Grammar::shipped().call_open();
-    assert!(rows.iter().all(|t| !t.contains(opener)), "no foreign answer is a plain row: {rows:#?}");
+    assert!(
+        rows.iter().all(|t| !t.contains(opener)),
+        "no foreign answer is a plain row: {rows:#?}"
+    );
     // the later passes were sent and accepted: nothing refused them
     assert_eq!(rows, [done(1), done(3), done(4)]);
 }
@@ -392,23 +527,48 @@ async fn s5b_a_foreign_answer_is_an_attempt_and_the_chat_goes_on() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn s5c_foreign_answers_to_the_end_stop_the_pass_and_the_next_runs() {
     let give_up = 1 + crate::constants::CALL_RETRIES;
-    let rig = Rig::new("mc_foreign_stop", None, Box::new(move |n, _| if n < give_up { format!("Sending.\n{}", foreign_call()) } else { done(n) })).await;
+    let rig = Rig::new(
+        "mc_foreign_stop",
+        None,
+        Box::new(move |n, _| {
+            if n < give_up {
+                format!("Sending.\n{}", foreign_call())
+            } else {
+                done(n)
+            }
+        }),
+    )
+    .await;
     rig.say("one").await;
     rig.say("two").await;
     let reqs = assert_append_only(&rig.s, 1);
-    assert_eq!(reqs.len(), give_up + 1, "the model is not asked again after the last attempt");
+    assert_eq!(
+        reqs.len(),
+        give_up + 1,
+        "the model is not asked again after the last attempt"
+    );
     let rows = accepted(&rig).await;
     assert_eq!(rows.len(), 2, "{rows:#?}");
-    assert!(rows[0].contains("{\"name\":\"stop\""), "the harness stop: {}", rows[0]);
+    assert!(
+        rows[0].contains("{\"name\":\"stop\""),
+        "the harness stop: {}",
+        rows[0]
+    );
     assert_eq!(rows[1], done(give_up), "the next pass is not refused");
 }
 
 /// A send that does not wait for the chat to go quiet (a held pass would never).
 async fn raw_send(rig: &Rig, text: &str) -> Value {
-    fantastic_kernel::test_support::send_settled(&rig.kernel, vec![Item::new(rig.agent.clone(), json!({"type": "send", "text": text, "client_id": "t"}))])
-        .await
-        .remove(0)
-        .result
+    fantastic_kernel::test_support::send_settled(
+        &rig.kernel,
+        vec![Item::new(
+            rig.agent.clone(),
+            json!({"type": "send", "text": text, "client_id": "t"}),
+        )],
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 /// S6 a message arriving in the middle of a pass follows the pass's answer.
@@ -417,7 +577,13 @@ async fn s6_a_mid_pass_arrival_follows_the_answer_of_the_pass() {
     let rig = Rig::new(
         "mc_mid",
         None,
-        Box::new(|n, _| if n == 2 { "prose with no call".to_string() } else { done(n) }),
+        Box::new(|n, _| {
+            if n == 2 {
+                "prose with no call".to_string()
+            } else {
+                done(n)
+            }
+        }),
     )
     .await;
     rig.say("one").await;
@@ -431,11 +597,17 @@ async fn s6_a_mid_pass_arrival_follows_the_answer_of_the_pass() {
         assert_eq!(r["accepted"], json!(true), "{r}");
     }
     gate.notify_one();
-    assert!(crate::tests::settle(&rig.kernel).await, "the agents never went quiet");
+    assert!(
+        crate::tests::settle(&rig.kernel).await,
+        "the agents never went quiet"
+    );
     rig.say("four").await;
     let reqs = assert_append_only(&rig.s, 1);
     let all = serde_json::to_string(reqs.last().unwrap()).unwrap();
-    assert!(all.contains("arrival-a") && all.contains("arrival-b"), "{all}");
+    assert!(
+        all.contains("arrival-a") && all.contains("arrival-b"),
+        "{all}"
+    );
 }
 
 /// S7 two large replies in one batch: each is folded from its first send.
@@ -450,8 +622,16 @@ async fn two_large_batch(tag: &str) -> Rig {
                 let leg = o2.lock().unwrap().clone();
                 format!(
                     "{}\n{}",
-                    call_envelope(&leg, json!({"type": "read", "path": "alpha.txt"}), Some("self")),
-                    call_envelope(&leg, json!({"type": "read", "path": "beta.txt"}), Some("self")),
+                    call_envelope(
+                        &leg,
+                        json!({"type": "read", "path": "alpha.txt"}),
+                        Some("self")
+                    ),
+                    call_envelope(
+                        &leg,
+                        json!({"type": "read", "path": "beta.txt"}),
+                        Some("self")
+                    ),
                 )
             } else {
                 done(n)
@@ -475,9 +655,30 @@ async fn s7_two_large_replies_in_one_batch_each_fold_from_the_first_send() {
     let rig = two_large_batch("mc_two").await;
     let reqs = assert_append_only(&rig.s, 1);
     let seen = serde_json::to_string(&reqs[1]).unwrap();
-    assert!(!seen.contains(&"a".repeat(1000)) && !seen.contains(&"b".repeat(1000)), "both folded on first send");
-    let counts: Vec<usize> = reqs.iter().map(|r| serde_json::to_string(r).unwrap().matches("<folded id=").count()).collect();
-    assert_eq!(counts.last(), Some(&2), "{counts:?} {:?}", reqs.iter().map(|r| r.iter().map(|m| text_of(m).chars().take(60).collect::<String>()).collect::<Vec<_>>()).collect::<Vec<_>>());
+    assert!(
+        !seen.contains(&"a".repeat(1000)) && !seen.contains(&"b".repeat(1000)),
+        "both folded on first send"
+    );
+    let counts: Vec<usize> = reqs
+        .iter()
+        .map(|r| {
+            serde_json::to_string(r)
+                .unwrap()
+                .matches("<folded id=")
+                .count()
+        })
+        .collect();
+    assert_eq!(
+        counts.last(),
+        Some(&2),
+        "{counts:?} {:?}",
+        reqs.iter()
+            .map(|r| r
+                .iter()
+                .map(|m| text_of(m).chars().take(60).collect::<String>())
+                .collect::<Vec<_>>())
+            .collect::<Vec<_>>()
+    );
 }
 
 /// Each reply of the batch has its own id in its tag, and is folded, summarised and kept on its own.
@@ -485,17 +686,36 @@ async fn s7_two_large_replies_in_one_batch_each_fold_from_the_first_send() {
 async fn s7b_two_large_replies_of_one_batch_each_keep_their_own_summary() {
     let rig = two_large_batch("mc_two_sum").await;
     let reqs = assert_append_only(&rig.s, 1);
-    let folds: Vec<String> = reqs.last().unwrap().iter().map(|m| text_of(m).to_string()).filter(|t| t.contains("<folded id=")).collect();
+    let folds: Vec<String> = reqs
+        .last()
+        .unwrap()
+        .iter()
+        .map(|m| text_of(m).to_string())
+        .filter(|t| t.contains("<folded id="))
+        .collect();
     assert_eq!(folds.len(), 2, "{folds:#?}");
     let tag = |t: &str| t.split(" · ").next().unwrap().to_string();
-    assert_ne!(tag(&folds[0]), tag(&folds[1]), "each reply names its own id: {folds:#?}");
-    assert!(folds[0].ends_with("SUMMARY-1") && folds[1].ends_with("SUMMARY-2"), "one summary for each fold: {folds:#?}");
+    assert_ne!(
+        tag(&folds[0]),
+        tag(&folds[1]),
+        "each reply names its own id: {folds:#?}"
+    );
+    assert!(
+        folds[0].ends_with("SUMMARY-1") && folds[1].ends_with("SUMMARY-2"),
+        "one summary for each fold: {folds:#?}"
+    );
 }
 
 // ─── images ─────────────────────────────────────────────────────────────────
 
 fn png(w: u32, h: u32) -> Vec<u8> {
-    let img = image::RgbImage::from_fn(w, h, |x, y| image::Rgb([(x * 7 % 256) as u8, (y * 13 % 256) as u8, ((x * y) % 256) as u8]));
+    let img = image::RgbImage::from_fn(w, h, |x, y| {
+        image::Rgb([
+            (x * 7 % 256) as u8,
+            (y * 13 % 256) as u8,
+            ((x * y) % 256) as u8,
+        ])
+    });
     let mut out = Vec::new();
     image::DynamicImage::ImageRgb8(img)
         .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
@@ -514,7 +734,9 @@ async fn image_chat(tag: &str, recall: bool) -> Rig {
         tag,
         None,
         Box::new(move |n, _| match r2.load(Ordering::SeqCst) {
-            id if recall && n == 1 && id > 0 => recall_of(o2.lock().unwrap().as_ref().unwrap(), id as i64),
+            id if recall && n == 1 && id > 0 => {
+                recall_of(o2.lock().unwrap().as_ref().unwrap(), id as i64)
+            }
             _ => done(n),
         }),
     )
@@ -532,7 +754,13 @@ async fn image_chat(tag: &str, recall: bool) -> Rig {
     let r = rig.verb(json!({"type": "send", "text": "look", "images": [{"path": "pic.png"}], "client_id": "probe"})).await;
     assert!(r.get("error").is_none(), "{r}");
     assert!(crate::tests::settle(&rig.kernel).await);
-    let id = rig.rows().await.iter().find(|r| r["images"].is_array()).and_then(|r| r["id"].as_i64()).expect("the image row");
+    let id = rig
+        .rows()
+        .await
+        .iter()
+        .find(|r| r["images"].is_array())
+        .and_then(|r| r["id"].as_i64())
+        .expect("the image row");
     row.store(id as usize, Ordering::SeqCst);
     rig.say("and now").await;
     rig.say("and then").await;
@@ -553,8 +781,16 @@ async fn s8b_a_recall_of_an_image_arrives_as_a_new_row_and_moves_nothing() {
     let reqs = assert_append_only(&rig.s, 1);
     let last = reqs.last().unwrap();
     let carrying: Vec<&Value> = last.iter().filter(|m| m.get("images").is_some()).collect();
-    assert_eq!(carrying.len(), 2, "the image row and the recall's reply row: {carrying:?}");
-    assert!(text_of(carrying[1]).contains("[reply to "), "{}", text_of(carrying[1]));
+    assert_eq!(
+        carrying.len(),
+        2,
+        "the image row and the recall's reply row: {carrying:?}"
+    );
+    assert!(
+        text_of(carrying[1]).contains("[reply to "),
+        "{}",
+        text_of(carrying[1])
+    );
 }
 
 /// A chat whose model takes `limit` images per request; `recall_at`: the request at which the
@@ -568,7 +804,9 @@ async fn limit_chat(tag: &str, limit: i64, recall_at: Option<usize>) -> (Rig, Ar
         tag,
         None,
         Box::new(move |n, _| match f2.load(Ordering::SeqCst) {
-            id if Some(n) == recall_at && id > 0 => recall_of(o2.lock().unwrap().as_ref().unwrap(), id as i64),
+            id if Some(n) == recall_at && id > 0 => {
+                recall_of(o2.lock().unwrap().as_ref().unwrap(), id as i64)
+            }
             _ => done(n),
         }),
     )
@@ -590,7 +828,12 @@ async fn say_image(rig: &Rig, text: &str) -> Option<i64> {
     let r = rig.verb(json!({"type": "send", "text": text, "images": [{"path": "pic.png"}], "client_id": "probe"})).await;
     assert!(r.get("error").is_none(), "{r}");
     assert!(crate::tests::settle(&rig.kernel).await);
-    rig.rows().await.iter().rev().find(|r| r["images"].is_array()).and_then(|r| r["id"].as_i64())
+    rig.rows()
+        .await
+        .iter()
+        .rev()
+        .find(|r| r["images"].is_array())
+        .and_then(|r| r["id"].as_i64())
 }
 
 /// S20 N whole images, then a new one: ONE compaction, the new image whole, the old ones
@@ -607,13 +850,32 @@ async fn s20_a_new_image_past_the_limit_is_one_compaction_and_the_old_ones_becom
     rig.say("after two").await;
     let reqs = rig.chats();
     let at: Vec<usize> = breaks(&reqs).into_iter().map(|(k, _)| k).collect();
-    assert_eq!(at, vec![3], "one compaction, at the new image's request: {:#?}", breaks(&reqs));
+    assert_eq!(
+        at,
+        vec![3],
+        "one compaction, at the new image's request: {:#?}",
+        breaks(&reqs)
+    );
     for (k, r) in reqs.iter().enumerate().skip(3) {
-        let whole: Vec<&str> = r.iter().filter(|m| m.get("images").is_some()).map(text_of).collect();
-        assert_eq!(whole.len(), 1, "request {k}: only the new image is whole: {whole:?}");
+        let whole: Vec<&str> = r
+            .iter()
+            .filter(|m| m.get("images").is_some())
+            .map(text_of)
+            .collect();
+        assert_eq!(
+            whole.len(),
+            1,
+            "request {k}: only the new image is whole: {whole:?}"
+        );
         assert!(whole[0].contains("pic new"), "request {k}: {whole:?}");
-        let anchors = r.iter().filter(|m| text_of(m).contains("<image id=")).count();
-        assert_eq!(anchors, 3, "request {k}: the three old ones are placeholders");
+        let anchors = r
+            .iter()
+            .filter(|m| text_of(m).contains("<image id="))
+            .count();
+        assert_eq!(
+            anchors, 3,
+            "request {k}: the three old ones are placeholders"
+        );
     }
 }
 
@@ -630,9 +892,23 @@ async fn s21_a_recall_of_an_old_image_at_the_limit_shows_the_image() {
     let reqs = rig.chats();
     let last = reqs.last().unwrap();
     let whole: Vec<&Value> = last.iter().filter(|m| m.get("images").is_some()).collect();
-    assert_eq!(whole.len(), 1, "only the recall's reply row is whole: {whole:?}");
-    assert!(text_of(whole[0]).contains("[reply to "), "{}", text_of(whole[0]));
-    assert!(last.iter().filter(|m| text_of(m).contains("<image id=")).count() >= 2, "the older rows are placeholders");
+    assert_eq!(
+        whole.len(),
+        1,
+        "only the recall's reply row is whole: {whole:?}"
+    );
+    assert!(
+        text_of(whole[0]).contains("[reply to "),
+        "{}",
+        text_of(whole[0])
+    );
+    assert!(
+        last.iter()
+            .filter(|m| text_of(m).contains("<image id="))
+            .count()
+            >= 2,
+        "the older rows are placeholders"
+    );
     let at: Vec<usize> = breaks(&reqs).into_iter().map(|(k, _)| k).collect();
     assert_eq!(at.len(), 1, "one compaction: {at:?}");
 }
@@ -662,7 +938,10 @@ async fn images_kept(rig: &Rig) -> Vec<(Value, Vec<u8>)> {
         let r = p["ref"].as_str().expect("a ref").to_string();
         let (agent, kernel) = (rig.agent.clone(), Arc::clone(&rig.kernel));
         let bytes = fantastic_kernel::test_support::as_agent(agent.clone(), async move {
-            crate::memory::get_bytes(&agent, &kernel, &r).await.expect("the bytes are in the store").1
+            crate::memory::get_bytes(&agent, &kernel, &r)
+                .await
+                .expect("the bytes are in the store")
+                .1
         })
         .await;
         out.push((p, bytes));
@@ -696,7 +975,9 @@ async fn s25_an_image_goes_whole_then_anchor_then_alt_on_a_text_model_and_back()
     let (rig, _) = limit_chat("mc_img_swap", 1, None).await;
     let dir = rig._tmp.path().join(".fantastic");
     std::fs::write(dir.join("pic2.png"), png(40, 30)).unwrap();
-    say_image(&rig, "A look").await.expect("the first image row");
+    say_image(&rig, "A look")
+        .await
+        .expect("the first image row");
     rig.say("A2 and now").await;
     let r = rig.verb(json!({"type": "send", "text": "B second", "images": [{"path": "pic2.png"}], "client_id": "probe"})).await;
     assert!(r.get("error").is_none(), "{r}");
@@ -704,31 +985,70 @@ async fn s25_an_image_goes_whole_then_anchor_then_alt_on_a_text_model_and_back()
     rig.say("B2 after").await;
     let kept = images_kept(&rig).await;
     assert_eq!(kept.len(), 2, "{kept:?}");
-    rig.update(json!({"provider_capabilities": text_model()})).await;
+    rig.update(json!({"provider_capabilities": text_model()}))
+        .await;
     rig.say("T1 plain").await;
     rig.say("T2 plain").await;
-    rig.update(json!({"provider_capabilities": one_image_model()})).await;
+    rig.update(json!({"provider_capabilities": one_image_model()}))
+        .await;
     rig.say("I1 back").await;
     rig.say("I2 back").await;
     let reqs = rig.chats();
     assert_eq!(reqs.len(), 8, "one chat request per message: {reqs:#?}");
-    let forms = |k: usize| (image_form(&reqs[k], "A look"), if k >= 2 { image_form(&reqs[k], "B second") } else { "-" });
+    let forms = |k: usize| {
+        (
+            image_form(&reqs[k], "A look"),
+            if k >= 2 {
+                image_form(&reqs[k], "B second")
+            } else {
+                "-"
+            },
+        )
+    };
     assert_eq!(forms(0), ("image", "-"));
-    assert_eq!(forms(1), ("image", "-"), "an answered image row stays whole");
-    assert_eq!(forms(2), ("anchor", "image"), "the second image compacts the first");
+    assert_eq!(
+        forms(1),
+        ("image", "-"),
+        "an answered image row stays whole"
+    );
+    assert_eq!(
+        forms(2),
+        ("anchor", "image"),
+        "the second image compacts the first"
+    );
     assert_eq!(forms(3), ("anchor", "image"));
     for k in [4, 5] {
-        assert_eq!(forms(k), ("alt", "alt"), "request {k}: the text model is shown alt text");
-        assert!(reqs[k].iter().all(|m| m.get("images").is_none()), "request {k} carries no image");
+        assert_eq!(
+            forms(k),
+            ("alt", "alt"),
+            "request {k}: the text model is shown alt text"
+        );
+        assert!(
+            reqs[k].iter().all(|m| m.get("images").is_none()),
+            "request {k} carries no image"
+        );
     }
     for k in [6, 7] {
-        assert_eq!(forms(k), ("anchor", "image"), "request {k}: back on the image model");
+        assert_eq!(
+            forms(k),
+            ("anchor", "image"),
+            "request {k}: back on the image model"
+        );
     }
     // the cached prefix holds within each model's span
     let at: Vec<usize> = breaks(&reqs).into_iter().map(|(k, _)| k).collect();
-    assert_eq!(at, vec![2, 4, 6], "the compaction and the two model changes: {:#?}", breaks(&reqs));
+    assert_eq!(
+        at,
+        vec![2, 4, 6],
+        "the compaction and the two model changes: {:#?}",
+        breaks(&reqs)
+    );
     // the store and the rows are as they were before the swaps
-    assert_eq!(images_kept(&rig).await, kept, "the parts and the bytes never changed");
+    assert_eq!(
+        images_kept(&rig).await,
+        kept,
+        "the parts and the bytes never changed"
+    );
 }
 
 /// S25b (#622) a recall of an image row on a model that cannot see images: the recall's
@@ -737,7 +1057,8 @@ async fn s25_an_image_goes_whole_then_anchor_then_alt_on_a_text_model_and_back()
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn s25b_a_recall_on_a_model_that_cannot_see_returns_the_stand_in() {
     let (rig, first) = limit_chat("mc_img_alt_recall", 5, Some(1)).await;
-    rig.update(json!({"provider_capabilities": text_model()})).await;
+    rig.update(json!({"provider_capabilities": text_model()}))
+        .await;
     let id = say_image(&rig, "A look").await.expect("the image row");
     first.store(id as usize, Ordering::SeqCst);
     let kept = images_kept(&rig).await;
@@ -745,9 +1066,15 @@ async fn s25b_a_recall_on_a_model_that_cannot_see_returns_the_stand_in() {
     rig.say("and on").await;
     let reqs = assert_append_only(&rig.s, 1);
     let last = reqs.last().unwrap();
-    assert!(last.iter().all(|m| m.get("images").is_none()), "no request carries an image: {last:#?}");
+    assert!(
+        last.iter().all(|m| m.get("images").is_none()),
+        "no request carries an image: {last:#?}"
+    );
     assert_eq!(image_form(last, "A look"), "alt");
-    let hidden = crate::model_format::fill(crate::model_format::texts::RECALL_IMAGES_HIDDEN, &[("n", "1")]);
+    let hidden = crate::model_format::fill(
+        crate::model_format::texts::RECALL_IMAGES_HIDDEN,
+        &[("n", "1")],
+    );
     let replies: Vec<&str> = last
         .iter()
         .filter(|m| m["role"] != "system")
@@ -770,29 +1097,53 @@ async fn s25c_an_image_over_the_limits_of_the_model_switched_to_is_alt_text_and_
     rig.say("A2 and now").await;
     let kept = images_kept(&rig).await;
     assert_eq!(kept.len(), 1, "{kept:?}");
-    let (width, height, size) = (kept[0].0["width"].as_i64().unwrap(), kept[0].0["height"].as_i64().unwrap(), kept[0].1.len() as i64);
+    let (width, height, size) = (
+        kept[0].0["width"].as_i64().unwrap(),
+        kept[0].0["height"].as_i64().unwrap(),
+        kept[0].1.len() as i64,
+    );
     let model = |pixels: i64, bytes: i64| {
         json!({"provider": "x", "model": "limited-model",
                "capabilities": {"images": true, "max_images": 5, "max_bytes": bytes, "max_pixels": pixels}})
     };
-    rig.update(json!({"provider_capabilities": model(width * height - 1, 5_000_000)})).await;
+    rig.update(json!({"provider_capabilities": model(width * height - 1, 5_000_000)}))
+        .await;
     rig.say("P1 fewer pixels").await;
-    rig.update(json!({"provider_capabilities": model(1_150_000, size - 1)})).await;
+    rig.update(json!({"provider_capabilities": model(1_150_000, size - 1)}))
+        .await;
     rig.say("B1 fewer bytes").await;
-    rig.update(json!({"provider_capabilities": model(width * height, size)})).await;
+    rig.update(json!({"provider_capabilities": model(width * height, size)}))
+        .await;
     rig.say("E1 exactly at the limits").await;
-    rig.update(json!({"provider_capabilities": one_image_model()})).await;
+    rig.update(json!({"provider_capabilities": one_image_model()}))
+        .await;
     rig.say("R1 roomy again").await;
     let reqs = rig.chats();
     assert_eq!(reqs.len(), 6, "one chat request per message: {reqs:#?}");
     let forms: Vec<&str> = reqs.iter().map(|r| image_form(r, "A look")).collect();
-    assert_eq!(forms, ["image", "image", "alt", "alt", "image", "image"], "{forms:?}");
+    assert_eq!(
+        forms,
+        ["image", "image", "alt", "alt", "image", "image"],
+        "{forms:?}"
+    );
     for k in [2, 3] {
-        assert!(reqs[k].iter().all(|m| m.get("images").is_none()), "request {k} carries no image");
+        assert!(
+            reqs[k].iter().all(|m| m.get("images").is_none()),
+            "request {k} carries no image"
+        );
     }
     let at: Vec<usize> = breaks(&reqs).into_iter().map(|(k, _)| k).collect();
-    assert_eq!(at, vec![2, 4], "the pixel limit and the exact fit change the form; the byte limit keeps alt: {:#?}", breaks(&reqs));
-    assert_eq!(images_kept(&rig).await, kept, "the parts and the bytes never changed");
+    assert_eq!(
+        at,
+        vec![2, 4],
+        "the pixel limit and the exact fit change the form; the byte limit keeps alt: {:#?}",
+        breaks(&reqs)
+    );
+    assert_eq!(
+        images_kept(&rig).await,
+        kept,
+        "the parts and the bytes never changed"
+    );
 }
 
 // ─── planned transitions ────────────────────────────────────────────────────
@@ -803,13 +1154,20 @@ async fn s9_a_clear_is_a_planned_break_and_the_requests_after_it_extend_each_oth
     let rig = Rig::new("mc_clear", None, done_answer()).await;
     rig.say("one").await;
     rig.say("two").await;
-    let r = rig.verb(json!({"type": "context_clear", "why": "next"})).await;
+    let r = rig
+        .verb(json!({"type": "context_clear", "why": "next"}))
+        .await;
     assert!(r.get("error").is_none(), "{r}");
     rig.say("three").await;
     rig.say("four").await;
     let reqs = rig.chats();
     let at: Vec<usize> = breaks(&reqs).into_iter().map(|(k, _)| k).collect();
-    assert_eq!(at, vec![2], "the one break is the request after the clear: {:#?}", breaks(&reqs));
+    assert_eq!(
+        at,
+        vec![2],
+        "the one break is the request after the clear: {:#?}",
+        breaks(&reqs)
+    );
 }
 
 /// A `context_fold` is a planned rewrite: only its request breaks.
@@ -819,14 +1177,25 @@ async fn s10_a_context_fold_is_a_planned_break_and_the_requests_after_it_extend_
     rig.say("one").await;
     rig.say("two").await;
     let rows = rig.rows().await;
-    let ids: Vec<i64> = rows.iter().filter(|r| r["kind"].is_null() && ["user", "assistant"].contains(&r["role"].as_str().unwrap_or(""))).filter_map(|r| r["id"].as_i64()).collect();
+    let ids: Vec<i64> = rows
+        .iter()
+        .filter(|r| {
+            r["kind"].is_null() && ["user", "assistant"].contains(&r["role"].as_str().unwrap_or(""))
+        })
+        .filter_map(|r| r["id"].as_i64())
+        .collect();
     let r = rig.verb(json!({"type": "context_fold", "from": ids[0], "to": ids[1], "summary": "the first exchange"})).await;
     assert!(r.get("error").is_none(), "{r}");
     rig.say("three").await;
     rig.say("four").await;
     let reqs = rig.chats();
     let at: Vec<usize> = breaks(&reqs).into_iter().map(|(k, _)| k).collect();
-    assert_eq!(at, vec![2], "the one break is the request after the fold: {:#?}", breaks(&reqs));
+    assert_eq!(
+        at,
+        vec![2],
+        "the one break is the request after the fold: {:#?}",
+        breaks(&reqs)
+    );
 }
 
 /// A restart with a changed system prompt is a planned rewrite of the system block only.
@@ -835,23 +1204,36 @@ async fn s11_a_restart_with_a_changed_system_prompt_rewrites_the_system_block_on
     let rig = Rig::new("mc_restart", None, done_answer()).await;
     rig.say("one").await;
     rig.say("two").await;
-    rig.update(json!({"system_prompt": "You are the changed role."})).await;
+    rig.update(json!({"system_prompt": "You are the changed role."}))
+        .await;
     // a restart: the chat's RAM is gone, its records stay
     crate::state::drop_state(&rig.kernel, &rig.agent);
     rig.say("three").await;
     rig.say("four").await;
     let reqs = rig.chats();
     let broke = breaks(&reqs);
-    assert_eq!(broke.iter().map(|(k, _)| *k).collect::<Vec<_>>(), vec![2], "{broke:#?}");
-    assert!(broke[0].1.starts_with("message 0 (\"system\")"), "only the system block differs: {broke:#?}");
-    assert_eq!(first_difference(&reqs[1][1..], &reqs[2][1..]), None, "the rest of the history is as sent");
+    assert_eq!(
+        broke.iter().map(|(k, _)| *k).collect::<Vec<_>>(),
+        vec![2],
+        "{broke:#?}"
+    );
+    assert!(
+        broke[0].1.starts_with("message 0 (\"system\")"),
+        "only the system block differs: {broke:#?}"
+    );
+    assert_eq!(
+        first_difference(&reqs[1][1..], &reqs[2][1..]),
+        None,
+        "the rest of the history is as sent"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn s12_a_live_system_prompt_edit_does_not_change_the_running_chat() {
     let rig = Rig::new("mc_live_edit", None, done_answer()).await;
     rig.say("one").await;
-    rig.update(json!({"system_prompt": "You are the changed role."})).await;
+    rig.update(json!({"system_prompt": "You are the changed role."}))
+        .await;
     rig.say("two").await;
     rig.say("three").await;
     assert_append_only(&rig.s, 1);
@@ -865,19 +1247,30 @@ async fn s13_a_compaction_is_a_planned_break_and_the_requests_after_it_extend_ea
         rig.say(t).await;
     }
     // one message that takes the prompt over TRIGGER of the window, then small turns
-    rig.say(&format!("a long paste: {}", "padding words go here ".repeat(1000))).await;
+    rig.say(&format!(
+        "a long paste: {}",
+        "padding words go here ".repeat(1000)
+    ))
+    .await;
     for t in ["five", "six", "seven", "eight", "nine"] {
         rig.say(t).await;
     }
     let rows = rig.rows().await;
-    assert!(rows.iter().any(|r| r["kind"] == json!("view")), "the window forced a compaction");
+    assert!(
+        rows.iter().any(|r| r["kind"] == json!("view")),
+        "the window forced a compaction"
+    );
     let reqs = rig.chats();
     let at: Vec<usize> = breaks(&reqs).into_iter().map(|(k, _)| k).collect();
     // the compacting request (3) is the planned break; the next one extends it
     assert_eq!(at, vec![3], "{:#?}", breaks(&reqs));
     // the notice is a stored row: the requests after the compacting one still carry it
     for (k, r) in reqs.iter().enumerate().skip(3) {
-        assert!(text_of(&r[1]).starts_with("[context-notice]"), "request {k} message 1: {}", text_of(&r[1]));
+        assert!(
+            text_of(&r[1]).starts_with("[context-notice]"),
+            "request {k} message 1: {}",
+            text_of(&r[1])
+        );
     }
 }
 
@@ -887,22 +1280,38 @@ async fn s13_a_compaction_is_a_planned_break_and_the_requests_after_it_extend_ea
 async fn s14_a_compaction_lands_at_low_and_the_requests_after_it_extend_until_the_next() {
     let rig = Rig::new("mc_low", Some(12_000), done_answer()).await;
     for n in 0..45 {
-        rig.say(&format!("turn {n}: {}", "padding words go here ".repeat(100))).await;
+        rig.say(&format!(
+            "turn {n}: {}",
+            "padding words go here ".repeat(100)
+        ))
+        .await;
     }
     let reqs = rig.chats();
     let at: Vec<usize> = breaks(&reqs).into_iter().map(|(k, _)| k).collect();
-    assert!(at.len() >= 2, "a full window compacts more than once in 45 turns: {at:?}");
+    assert!(
+        at.len() >= 2,
+        "a full window compacts more than once in 45 turns: {at:?}"
+    );
     // each compaction lands low: the requests between two of them extend each other, and
     // the next compaction comes several requests later, not on the very next one
-    assert!(at.windows(2).all(|w| w[1] - w[0] >= 3), "compactions {at:?} are not adjacent");
+    assert!(
+        at.windows(2).all(|w| w[1] - w[0] >= 3),
+        "compactions {at:?} are not adjacent"
+    );
     for k in at {
-        assert!(text_of(&reqs[k][1]).starts_with("[context-notice]"), "request {k}: {}", text_of(&reqs[k][1]));
+        assert!(
+            text_of(&reqs[k][1]).starts_with("[context-notice]"),
+            "request {k}: {}",
+            text_of(&reqs[k][1])
+        );
     }
 }
 
 /// The messages of a request that are a compaction notice.
 fn notices(req: &[Value]) -> usize {
-    req.iter().filter(|m| text_of(m).starts_with("[context-notice]")).count()
+    req.iter()
+        .filter(|m| text_of(m).starts_with("[context-notice]"))
+        .count()
 }
 
 /// S16 a second compaction replaces the first notice (one notice in every request) and its
@@ -911,19 +1320,32 @@ fn notices(req: &[Value]) -> usize {
 async fn s16_a_second_compaction_replaces_and_covers_the_first_notice_and_a_clear_drops_it() {
     let rig = Rig::new("mc_chain", Some(12_000), done_answer()).await;
     for n in 0..45 {
-        rig.say(&format!("turn {n}: {}", "padding words go here ".repeat(100))).await;
+        rig.say(&format!(
+            "turn {n}: {}",
+            "padding words go here ".repeat(100)
+        ))
+        .await;
     }
     let reqs = rig.chats();
-    assert!(breaks(&reqs).len() >= 2, "two compactions: {:?}", breaks(&reqs).iter().map(|(k, _)| *k).collect::<Vec<_>>());
+    assert!(
+        breaks(&reqs).len() >= 2,
+        "two compactions: {:?}",
+        breaks(&reqs).iter().map(|(k, _)| *k).collect::<Vec<_>>()
+    );
     for (k, r) in reqs.iter().enumerate() {
         assert!(notices(r) <= 1, "request {k} holds {} notices", notices(r));
     }
     // the summary of the second compaction was asked over the first notice (SUMMARY-1)
     let all = rig.s.requests.lock().unwrap().clone();
-    let covers = all.iter().filter(|m| text_of(&m[0]).starts_with("Summarize the conversation excerpt")).any(|m| text_of(&m[1]).contains("SUMMARY-1"));
+    let covers = all
+        .iter()
+        .filter(|m| text_of(&m[0]).starts_with("Summarize the conversation excerpt"))
+        .any(|m| text_of(&m[1]).contains("SUMMARY-1"));
     assert!(covers, "no later summary was asked over the first one");
     // a clear: the new thread carries no notice
-    let r = rig.verb(json!({"type": "context_clear", "why": "next"})).await;
+    let r = rig
+        .verb(json!({"type": "context_clear", "why": "next"}))
+        .await;
     assert!(r.get("error").is_none(), "{r}");
     let before = rig.chats().len();
     for t in ["after one", "after two", "after three"] {
@@ -931,7 +1353,11 @@ async fn s16_a_second_compaction_replaces_and_covers_the_first_notice_and_a_clea
     }
     let reqs = rig.chats();
     for (k, r) in reqs.iter().enumerate().skip(before) {
-        assert_eq!(notices(r), 0, "request {k} after the clear still carries a notice");
+        assert_eq!(
+            notices(r),
+            0,
+            "request {k} after the clear still carries a notice"
+        );
     }
 }
 
@@ -954,12 +1380,22 @@ async fn s18_truncate_lands_at_low_and_the_requests_after_it_extend_until_the_ne
     let rig = Rig::new("mc_trunc", Some(12_000), done_answer()).await;
     rig.update(json!({"context_strategy": "truncate"})).await;
     for n in 0..45 {
-        rig.say(&format!("turn {n}: {}", "padding words go here ".repeat(100))).await;
+        rig.say(&format!(
+            "turn {n}: {}",
+            "padding words go here ".repeat(100)
+        ))
+        .await;
     }
     let reqs = rig.chats();
     let at: Vec<usize> = breaks(&reqs).into_iter().map(|(k, _)| k).collect();
-    assert!(at.len() >= 2, "a full window truncates more than once in 45 turns: {at:?}");
-    assert!(at.windows(2).all(|w| w[1] - w[0] >= 3), "truncations {at:?} are not adjacent");
+    assert!(
+        at.len() >= 2,
+        "a full window truncates more than once in 45 turns: {at:?}"
+    );
+    assert!(
+        at.windows(2).all(|w| w[1] - w[0] >= 3),
+        "truncations {at:?} are not adjacent"
+    );
 }
 
 /// S19 a recall writes its row in the order it keeps: before the messages stored while it ran,
@@ -976,17 +1412,31 @@ async fn s19_a_recall_row_is_written_in_its_final_order_before_the_messages_that
     let r = raw_send(&rig, "arrival-a").await;
     assert_eq!(r["accepted"], json!(true), "{r}");
     gate.notify_one();
-    assert!(crate::tests::settle(&rig.kernel).await, "the agents never went quiet");
+    assert!(
+        crate::tests::settle(&rig.kernel).await,
+        "the agents never went quiet"
+    );
     let out = rig.verb(json!({"type": "context_recall"})).await;
     assert!(out.get("error").is_none(), "{out}");
     rig.say("four").await;
     rig.say("five").await;
     let reqs = rig.chats();
     let last = reqs.last().unwrap();
-    let at = |needle: &str| last.iter().position(|m| text_of(m).contains(needle)).unwrap_or_else(|| panic!("{needle} is not in the last request"));
-    assert!(at("[recall") < at("four"), "the recall row is listed where it was written, before the later messages");
+    let at = |needle: &str| {
+        last.iter()
+            .position(|m| text_of(m).contains(needle))
+            .unwrap_or_else(|| panic!("{needle} is not in the last request"))
+    };
+    assert!(
+        at("[recall") < at("four"),
+        "the recall row is listed where it was written, before the later messages"
+    );
     let from = reqs.len() - 2;
-    assert!(breaks(&reqs).iter().all(|(k, _)| *k < from), "the requests after the recall extend each other: {:#?}", breaks(&reqs));
+    assert!(
+        breaks(&reqs).iter().all(|(k, _)| *k < from),
+        "the requests after the recall extend each other: {:#?}",
+        breaks(&reqs)
+    );
 }
 
 /// S15 a message stored while a compaction's summary is asked is in every later request.
@@ -995,27 +1445,60 @@ async fn s15_an_arrival_during_a_compactions_summary_wait_is_in_every_later_requ
     let rig = Rig::new("mc_wait", Some(10_000), done_answer()).await;
     // enough turns before the paste that the compaction has rows to summarise
     for n in 0..10 {
-        rig.say(&format!("turn {n}: {}", "padding words go here ".repeat(40))).await;
+        rig.say(&format!(
+            "turn {n}: {}",
+            "padding words go here ".repeat(40)
+        ))
+        .await;
     }
     // the paste takes the prompt over TRIGGER: its pass asks a summary first, held here
     let before_paste = rig.s.passes_served();
     let gate = rig.s.hold_next();
-    let sent = raw_send(&rig, &format!("a long paste: {}", "padding words go here ".repeat(1000))).await;
+    let sent = raw_send(
+        &rig,
+        &format!("a long paste: {}", "padding words go here ".repeat(1000)),
+    )
+    .await;
     assert_eq!(sent["accepted"], json!(true), "{sent}");
     let before = before_paste;
-    assert!(until_passes(&rig.s, before + 1).await, "the summary was never asked: {before} served");
-    assert!(is_task(rig.s.requests.lock().unwrap().last().unwrap()), "the held request is the summary's");
+    assert!(
+        until_passes(&rig.s, before + 1).await,
+        "the summary was never asked: {before} served"
+    );
+    assert!(
+        is_task(rig.s.requests.lock().unwrap().last().unwrap()),
+        "the held request is the summary's"
+    );
     let r = raw_send(&rig, "ARRIVAL-DURING-WAIT").await;
     assert_eq!(r["accepted"], json!(true), "{r}");
     gate.notify_one();
-    assert!(crate::tests::settle(&rig.kernel).await, "the agents never went quiet");
+    assert!(
+        crate::tests::settle(&rig.kernel).await,
+        "the agents never went quiet"
+    );
     rig.say("later one").await;
     rig.say("later two").await;
     let reqs = rig.chats();
-    let at = reqs.iter().position(|r| serde_json::to_string(r).unwrap().contains("ARRIVAL-DURING-WAIT")).expect("the arrival was never sent");
-    assert!(at + 2 < reqs.len(), "requests after the arrival: {at} of {}", reqs.len());
+    let at = reqs
+        .iter()
+        .position(|r| {
+            serde_json::to_string(r)
+                .unwrap()
+                .contains("ARRIVAL-DURING-WAIT")
+        })
+        .expect("the arrival was never sent");
+    assert!(
+        at + 2 < reqs.len(),
+        "requests after the arrival: {at} of {}",
+        reqs.len()
+    );
     for (k, r) in reqs.iter().enumerate().skip(at) {
-        assert!(serde_json::to_string(r).unwrap().contains("ARRIVAL-DURING-WAIT"), "request {k} lost the arrival");
+        assert!(
+            serde_json::to_string(r)
+                .unwrap()
+                .contains("ARRIVAL-DURING-WAIT"),
+            "request {k} lost the arrival"
+        );
     }
 }
 
@@ -1037,9 +1520,25 @@ async fn the_owners_example_a_fold_with_its_summary_then_a_recall_row_then_the_t
             match n {
                 0 => format!(
                     "<think>PLAN-ONE</think>Reading it.\n{}",
-                    call_envelope(&format!("ff_{me}"), json!({"type": "read", "path": "big.txt"}), Some("self"))
+                    call_envelope(
+                        &format!("ff_{me}"),
+                        json!({"type": "read", "path": "big.txt"}),
+                        Some("self")
+                    )
                 ),
-                1 => format!("<think>PLAN-TWO</think>I need the body.\n{}", recall_of(&me, folded_id(msgs).unwrap_or_else(|| panic!("the fold: {}", text_of(msgs.last().unwrap()).chars().take(700).collect::<String>())))),
+                1 => format!(
+                    "<think>PLAN-TWO</think>I need the body.\n{}",
+                    recall_of(
+                        &me,
+                        folded_id(msgs).unwrap_or_else(|| panic!(
+                            "the fold: {}",
+                            text_of(msgs.last().unwrap())
+                                .chars()
+                                .take(700)
+                                .collect::<String>()
+                        ))
+                    )
+                ),
                 _ => format!("<think>PLAN-THREE</think>Done.\n{DONE}"),
             }
         }),
@@ -1063,42 +1562,95 @@ async fn the_owners_example_a_fold_with_its_summary_then_a_recall_row_then_the_t
     // pass 2: the large reply is folded from its first send, carrying its summary; no body
     let fold_id = folded_id(r2).expect("pass 2 folds the large reply");
     let leg = format!("ff_{}", rig.agent);
-    let fold = json_text(&format!("<folded id=\"{fold_id}\" verb=\"read\" from=\"{leg}\" tokens=\""));
+    let fold = json_text(&format!(
+        "<folded id=\"{fold_id}\" verb=\"read\" from=\"{leg}\" tokens=\""
+    ));
     assert!(t2.contains(&fold), "{t2}");
-    assert!(t2.contains("SUMMARY-1"), "the fold carries its summary: {t2}");
-    assert!(t2.contains(&json_text(&default_unfold(rig.agent.as_str(), fold_id))), "and the unfold call: {t2}");
-    assert!(!t2.contains("seg03500"), "the body was never sent in pass 2");
+    assert!(
+        t2.contains("SUMMARY-1"),
+        "the fold carries its summary: {t2}"
+    );
+    assert!(
+        t2.contains(&json_text(&default_unfold(rig.agent.as_str(), fold_id))),
+        "and the unfold call: {t2}"
+    );
+    assert!(
+        !t2.contains("seg03500"),
+        "the body was never sent in pass 2"
+    );
 
     // pass 3: the recall arrives as a new row, whole; the fold row is as it was sent
-    assert!(t3.contains("seg00000") && t3.contains("seg08999"), "the recall reply carries the whole body");
-    assert_eq!(t3.matches("seg03500").count(), 1, "once: the body is in the recall row only");
-    assert_eq!(t3.matches(&fold).count(), 1, "the fold is still the one row, not refolded");
-    assert_eq!(folded_id(r3), Some(fold_id), "no second fold: the recall row is not folded");
+    assert!(
+        t3.contains("seg00000") && t3.contains("seg08999"),
+        "the recall reply carries the whole body"
+    );
+    assert_eq!(
+        t3.matches("seg03500").count(),
+        1,
+        "once: the body is in the recall row only"
+    );
+    assert_eq!(
+        t3.matches(&fold).count(),
+        1,
+        "the fold is still the one row, not refolded"
+    );
+    assert_eq!(
+        folded_id(r3),
+        Some(fold_id),
+        "no second fold: the recall row is not folded"
+    );
 
     // the thoughts are markers, the same bytes in both requests
-    assert!(!t2.contains("PLAN-") && !t3.contains("PLAN-"), "thinking never rides in the clear");
-    assert_eq!(t2.matches("<thought id=").count(), 1, "pass 2 holds the first thought");
+    assert!(
+        !t2.contains("PLAN-") && !t3.contains("PLAN-"),
+        "thinking never rides in the clear"
+    );
+    assert_eq!(
+        t2.matches("<thought id=").count(),
+        1,
+        "pass 2 holds the first thought"
+    );
     assert_eq!(t3.matches("<thought id=").count(), 2, "pass 3 holds both");
-    assert_eq!(r2[..], r3[..r2.len()], "request 2 is a prefix of request 3, byte for byte");
+    assert_eq!(
+        r2[..],
+        r3[..r2.len()],
+        "request 2 is a prefix of request 3, byte for byte"
+    );
 }
 
 // ─── #960: a summary that says nothing ──────────────────────────────────────
 
 /// How many summary tasks of a large reply the chat's provider was handed.
 fn reply_summaries(s: &MockScript) -> usize {
-    let head = crate::model_format::texts::KEEP_SUMMARY_ASK.split("{budget}").next().unwrap();
-    s.requests.lock().unwrap().iter().filter(|m| serde_json::to_string(m).unwrap().contains(head)).count()
+    let head = crate::model_format::texts::KEEP_SUMMARY_ASK
+        .split("{budget}")
+        .next()
+        .unwrap();
+    s.requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|m| serde_json::to_string(m).unwrap().contains(head))
+        .count()
 }
 
 /// The model's `keep` of the reply `pid`, with `done`.
 fn keep_then_done(pid: i64, n: usize) -> String {
-    format!("{{\"name\":\"keep\",\"arguments\":{{\"of\":\"{pid}\",\"summary\":\"LATE-{n}\"}}}}\n{DONE}")
+    format!(
+        "{{\"name\":\"keep\",\"arguments\":{{\"of\":\"{pid}\",\"summary\":\"LATE-{n}\"}}}}\n{DONE}"
+    )
 }
 
 /// S22 an empty summary: asked once, nothing kept, the fold goes plain and stays plain.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn s22_an_empty_summary_folds_without_one_and_every_request_extends_the_last() {
-    let rig = Rig::summarised("mc_empty_sum", Some(1_000_000), done_answer(), Box::new(|_| String::new())).await;
+    let rig = Rig::summarised(
+        "mc_empty_sum",
+        Some(1_000_000),
+        done_answer(),
+        Box::new(|_| String::new()),
+    )
+    .await;
     rig.say("go").await;
     rig.say_as_chat(&large_reply(9)).await;
     rig.say("again").await;
@@ -1106,9 +1658,15 @@ async fn s22_an_empty_summary_folds_without_one_and_every_request_extends_the_la
     let reqs = assert_append_only(&rig.s, 1);
     assert_eq!(reqs.len(), 4);
     assert_eq!(reply_summaries(&rig.s), 1, "one summary task for the reply");
-    assert!(!rig.rows().await.iter().any(|r| r["kind"] == json!("keep")), "no keep row");
+    assert!(
+        !rig.rows().await.iter().any(|r| r["kind"] == json!("keep")),
+        "no keep row"
+    );
     let seen = serde_json::to_string(&reqs[1]).unwrap();
-    assert!(seen.contains("head=\\\"head line\\\"") && !seen.contains(&"x".repeat(1000)), "the plain fold from the first send");
+    assert!(
+        seen.contains("head=\\\"head line\\\"") && !seen.contains(&"x".repeat(1000)),
+        "the plain fold from the first send"
+    );
 }
 
 /// S23 the model keeps a reply after its fold was sent, with a summary and without: the
@@ -1120,7 +1678,13 @@ async fn s23_a_keep_call_after_the_first_send_moves_no_byte() {
         let rig = Rig::summarised(
             tag,
             Some(1_000_000),
-            Box::new(|n, _| if n == 1 { keep_then_done(9, n) } else { done(n) }),
+            Box::new(|n, _| {
+                if n == 1 {
+                    keep_then_done(9, n)
+                } else {
+                    done(n)
+                }
+            }),
             Box::new(move |_| sum.clone()),
         )
         .await;
@@ -1130,11 +1694,32 @@ async fn s23_a_keep_call_after_the_first_send_moves_no_byte() {
         rig.say("and again").await;
         let reqs = assert_append_only(&rig.s, 1);
         assert_eq!(reply_summaries(&rig.s), 1, "{tag}");
-        assert!(rig.rows().await.iter().any(|r| r["kind"] == json!("keep") && r["summary"] == json!("LATE-1")), "{tag}: the keep is stored");
-        let folds: Vec<&str> = reqs.last().unwrap().iter().map(text_of).filter(|t| t.contains("<folded id=")).collect();
+        assert!(
+            rig.rows()
+                .await
+                .iter()
+                .any(|r| r["kind"] == json!("keep") && r["summary"] == json!("LATE-1")),
+            "{tag}: the keep is stored"
+        );
+        let folds: Vec<&str> = reqs
+            .last()
+            .unwrap()
+            .iter()
+            .map(text_of)
+            .filter(|t| t.contains("<folded id="))
+            .collect();
         assert_eq!(folds.len(), 1, "{tag}: {folds:?}");
-        assert!(!folds[0].contains("LATE-1"), "{tag}: the fold shows no late keep: {}", folds[0]);
-        assert_eq!(folds[0].ends_with("THE-SUMMARY"), tag == "mc_late_kept", "{tag}: the fold as first sent: {}", folds[0]);
+        assert!(
+            !folds[0].contains("LATE-1"),
+            "{tag}: the fold shows no late keep: {}",
+            folds[0]
+        );
+        assert_eq!(
+            folds[0].ends_with("THE-SUMMARY"),
+            tag == "mc_late_kept",
+            "{tag}: the fold as first sent: {}",
+            folds[0]
+        );
     }
 }
 
@@ -1146,7 +1731,13 @@ async fn s24_a_restart_after_a_failed_summary_moves_no_byte() {
         "mc_boot_sum",
         Some(1_000_000),
         done_answer(),
-        Box::new(|n| if n == 0 { String::new() } else { format!("SUMMARY-{n}") }),
+        Box::new(|n| {
+            if n == 0 {
+                String::new()
+            } else {
+                format!("SUMMARY-{n}")
+            }
+        }),
     )
     .await;
     rig.say_as_chat(&large_reply(9)).await;
@@ -1157,6 +1748,12 @@ async fn s24_a_restart_after_a_failed_summary_moves_no_byte() {
     rig.say("three").await;
     let reqs = assert_append_only(&rig.s, 1);
     assert_eq!(reqs.len(), 4);
-    assert_eq!(reply_summaries(&rig.s), 1, "a sent reply is never asked again, a restart included");
-    assert!(!serde_json::to_string(&reqs[3]).unwrap().contains("SUMMARY-"));
+    assert_eq!(
+        reply_summaries(&rig.s),
+        1,
+        "a sent reply is never asked again, a restart included"
+    );
+    assert!(!serde_json::to_string(&reqs[3])
+        .unwrap()
+        .contains("SUMMARY-"));
 }

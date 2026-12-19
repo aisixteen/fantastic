@@ -68,7 +68,10 @@ pub(crate) fn section(
             let names: Vec<&str> = rows.iter().map(|r| r.name).collect();
             let mut r = refusal_hint(
                 BAD_ARG,
-                say("reflect.no_verb", &[("id", id), ("verb", &fantastic_bundle::quote_str(v))]),
+                say(
+                    "reflect.no_verb",
+                    &[("id", id), ("verb", &fantastic_bundle::quote_str(v))],
+                ),
                 say("reflect.no_verb.hint", &[("verbs", &names.join(", "))]),
             );
             with(&mut r, "arg", json!("verb"));
@@ -219,7 +222,11 @@ pub(crate) fn subtree_filter(
                     BAD_ARG,
                     say(
                         "reflect.not_in_tree",
-                        &[("arg", arg), ("name", &fantastic_bundle::quote_str(x)), ("target", &target.id.0)],
+                        &[
+                            ("arg", arg),
+                            ("name", &fantastic_bundle::quote_str(x)),
+                            ("target", &target.id.0),
+                        ],
                     ),
                     say("reflect.not_in_tree.hint", &[]),
                 );

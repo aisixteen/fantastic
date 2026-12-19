@@ -60,14 +60,28 @@ async fn run(
         .await;
     let ep = format!("{}/v1/messages", srv.uri());
     let tmp = TempDir::new().unwrap();
-    let kernel =
-        mk_with_store_id(&tmp, &ep, json!({"thinking_display": "summarized"}), chat_extra, id)
-            .await;
+    let kernel = mk_with_store_id(
+        &tmp,
+        &ep,
+        json!({"thinking_display": "summarized"}),
+        chat_extra,
+        id,
+    )
+    .await;
     // the model's maximum is taken as read, so no models GET is sent
     let kept = server::kept_key(&AgentId::from(id), &rec(json!({"endpoint": ep})));
-    crate::shared(&kernel).budgets.lock().expect("budgets poisoned").insert(kept, 64000);
+    crate::shared(&kernel)
+        .budgets
+        .lock()
+        .expect("budgets poisoned")
+        .insert(kept, 64000);
     for t in texts {
-        let r = call(&kernel, id, json!({"type": "send", "text": t, "client_id": "c"})).await;
+        let r = call(
+            &kernel,
+            id,
+            json!({"type": "send", "text": t, "client_id": "c"}),
+        )
+        .await;
         assert_eq!(r["accepted"], json!(true), "{r}");
         assert!(
             fantastic_ai::state::settle(&kernel, Duration::from_secs(20)).await,
@@ -116,15 +130,26 @@ fn pieces(body: &Value) -> Vec<(String, String, bool)> {
                 if let Some(o) = b.as_object_mut() {
                     o.remove("cache_control");
                 }
-                let text = b["text"].as_str().map_or_else(|| b.to_string(), str::to_string);
+                let text = b["text"]
+                    .as_str()
+                    .map_or_else(|| b.to_string(), str::to_string);
                 out.push((at.clone(), text, marked));
             }
         }
         other => out.push((at, other.to_string(), false)),
     };
     push("system".to_string(), &body["system"]);
-    for (i, m) in body["messages"].as_array().cloned().unwrap_or_default().iter().enumerate() {
-        push(format!("{i}:{}", m["role"].as_str().unwrap_or("")), &m["content"]);
+    for (i, m) in body["messages"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .enumerate()
+    {
+        push(
+            format!("{i}:{}", m["role"].as_str().unwrap_or("")),
+            &m["content"],
+        );
     }
     out
 }
@@ -165,7 +190,10 @@ fn no_thinking_on_the_wire(posts: &[Value], secrets: &[&str]) {
             "request {n} sends think markers: {wire}",
         );
         for s in secrets {
-            assert!(!wire.contains(s), "request {n} sends the thought {s}: {wire}");
+            assert!(
+                !wire.contains(s),
+                "request {n} sends the thought {s}: {wire}"
+            );
         }
     }
 }
@@ -179,7 +207,10 @@ async fn a_signed_thought_goes_out_as_its_marker_and_recall_returns_it_whole() {
     let (_tmp, kernel, posts) = run(
         ID,
         json!({}),
-        vec![thought_then("SECRET-PLAN-ONE", &format!("Answer one.\n{DONE}")), answer_only(DONE)],
+        vec![
+            thought_then("SECRET-PLAN-ONE", &format!("Answer one.\n{DONE}")),
+            answer_only(DONE),
+        ],
         &["first", "second"],
     )
     .await;
@@ -203,7 +234,10 @@ async fn a_signed_thought_goes_out_as_its_marker_and_recall_returns_it_whole() {
     assert!(!first.contains("<thought id="), "{first}");
     // the next request: the answer, then the marker in the user-side message after it
     let next = texts(&posts[1]);
-    let at = next.iter().position(|(_, t)| t.contains("Answer one.")).expect("the answer is sent");
+    let at = next
+        .iter()
+        .position(|(_, t)| t.contains("Answer one."))
+        .expect("the answer is sent");
     assert!(next[at].0.ends_with(":assistant"), "{next:?}");
     let after = &next[at + 1];
     assert!(after.0.ends_with(":user"), "{next:?}");
@@ -212,7 +246,9 @@ async fn a_signed_thought_goes_out_as_its_marker_and_recall_returns_it_whole() {
         "the marker opens the next user-side message: {after:?}",
     );
     assert!(
-        after.1.contains(&format!("\"payload\":{{\"type\":\"recall\",\"id\":{row_id}}}")),
+        after.1.contains(&format!(
+            "\"payload\":{{\"type\":\"recall\",\"id\":{row_id}}}"
+        )),
         "the marker names the recall that returns the thought: {after:?}"
     );
     no_thinking_on_the_wire(&posts, &["SECRET-PLAN-ONE"]);
@@ -222,7 +258,13 @@ async fn a_signed_thought_goes_out_as_its_marker_and_recall_returns_it_whole() {
     let got = r["messages"].as_array().cloned().unwrap_or_default();
     assert_eq!(got.len(), 1, "{r}");
     assert_eq!(got[0]["thinking"], json!("SECRET-PLAN-ONE"), "{r}");
-    assert_eq!(got[0]["content"].as_str().map(|c| c.contains("Answer one.")), Some(true), "{r}");
+    assert_eq!(
+        got[0]["content"]
+            .as_str()
+            .map(|c| c.contains("Answer one.")),
+        Some(true),
+        "{r}"
+    );
 }
 
 /// #532 with #536, the cache line: under `provider_cache` two passes think. Every request
@@ -253,16 +295,32 @@ async fn folding_a_thought_keeps_every_byte_before_the_cache_mark_and_only_appen
         .collect();
     assert_eq!(ids.len(), 2, "two thoughts are stored");
     let wire: Vec<String> = posts.iter().map(Value::to_string).collect();
-    assert_eq!(wire[1].matches("<thought id=").count(), 1, "request 2 holds the first thought");
-    assert_eq!(wire[2].matches("<thought id=").count(), 2, "request 3 holds both");
+    assert_eq!(
+        wire[1].matches("<thought id=").count(),
+        1,
+        "request 2 holds the first thought"
+    );
+    assert_eq!(
+        wire[2].matches("<thought id=").count(),
+        2,
+        "request 3 holds both"
+    );
     for (n, id) in ids.iter().enumerate() {
         let shown = serde_json::to_string(&marker(id)).unwrap();
         let shown = &shown[1..shown.len() - 1];
-        assert!(wire[n + 1].contains(shown), "request {} carries the marker of row {id}", n + 2);
+        assert!(
+            wire[n + 1].contains(shown),
+            "request {} carries the marker of row {id}",
+            n + 2
+        );
     }
 
     for (n, b) in posts.iter().enumerate() {
-        assert!(markers(b) >= 1, "request {} carries no cache mark: {b}", n + 1);
+        assert!(
+            markers(b) >= 1,
+            "request {} carries no cache mark: {b}",
+            n + 1
+        );
     }
     for n in 0..posts.len() - 1 {
         let (a, b) = (pieces(&posts[n]), pieces(&posts[n + 1]));
@@ -270,7 +328,8 @@ async fn folding_a_thought_keeps_every_byte_before_the_cache_mark_and_only_appen
             let before: Vec<_> = a[..=k].iter().map(|(w, t, _)| (w, t)).collect();
             let now: Vec<_> = b.iter().take(k + 1).map(|(w, t, _)| (w, t)).collect();
             assert_eq!(
-                now, before,
+                now,
+                before,
                 "request {} changes what request {} sent up to its mark on {piece:?}",
                 n + 2,
                 n + 1

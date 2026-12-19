@@ -202,14 +202,12 @@ mod declared {
     /// No args. {available, why?, sinks: [{id, name, description, volume (0.0..1.5, what wpctl shows, two places), muted, default}], sources: [the same]}, each list by id.
     #[derive(Debug, Deserialize, JsonSchema)]
     #[serde(deny_unknown_fields)]
-    pub struct State {
-    }
+    pub struct State {}
 
     /// Kernel lifecycle — starts the agent's loop (reads pw-dump, follows pw-dump --monitor). Returns {running}.
     #[derive(Debug, Deserialize, JsonSchema)]
     #[serde(deny_unknown_fields)]
-    pub struct Boot {
-    }
+    pub struct Boot {}
 
     /// args: volume (number, clamped to 0.0..1.5), id? (a sink or source; the default sink when left out). Refused: bad_arg (no number), not_found (no such id, or no default sink), unavailable, failed. Returns the state.
     #[derive(Debug, Deserialize, JsonSchema, Serialize)]

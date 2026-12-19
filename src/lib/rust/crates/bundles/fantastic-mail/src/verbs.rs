@@ -60,7 +60,10 @@ pub struct Mark {
 #[serde(deny_unknown_fields)]
 pub struct Send {
     /// The recipients, plain addresses.
-    #[schemars(length(min = 1), inner(length(min = 1), regex(pattern = r"^[^\s<>,;]+@[^\s<>,;@]+$")))]
+    #[schemars(
+        length(min = 1),
+        inner(length(min = 1), regex(pattern = r"^[^\s<>,;]+@[^\s<>,;@]+$"))
+    )]
     pub to: Vec<String>,
     /// The subject line.
     #[schemars(regex(pattern = r"^[^\r\n]*$"))]

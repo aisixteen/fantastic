@@ -45,13 +45,13 @@
 
 use async_trait::async_trait;
 use fantastic_bundle::{io_error_str, py_repr_value, quote_str};
+use fantastic_exec::{child_env, jobs, monitor, no_such_job, pty, relay, spawn, sys, tail, JobRef};
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use fantastic_kernel::refusal::{
-    bad, refusal, refusal_hint, with, BAD_ARG, MISSING_ARG, TRANSPORT_ERROR,
-    UNAUTHORIZED, UNHANDLED,
+    bad, refusal, refusal_hint, with, BAD_ARG, MISSING_ARG, TRANSPORT_ERROR, UNAUTHORIZED,
+    UNHANDLED,
 };
 use fantastic_kernel::{body_at, AgentId, Blob, Kernel, TaskId};
-use fantastic_exec::{child_env, jobs, monitor, no_such_job, pty, relay, spawn, sys, tail, JobRef};
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 
@@ -76,7 +76,12 @@ pub const HANDLER_MODULE: &str = "exec_bridge.tools";
 pub fn allowed_patterns(meta: &Map<String, Value>) -> Vec<String> {
     meta.get("allowed")
         .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -258,7 +263,11 @@ impl Handler for ExecBridgeBundle {
     }
 
     /// The verbs the agent's running program declared (mail).
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent, kernel: &fantastic_kernel::Kernel) -> Vec<fantastic_kernel::DynVerb> {
+    fn dynamic_verbs(
+        &self,
+        agent: &fantastic_kernel::Agent,
+        kernel: &fantastic_kernel::Kernel,
+    ) -> Vec<fantastic_kernel::DynVerb> {
         fantastic_exec::mail::declared(kernel, &agent.id)
     }
 
@@ -315,40 +324,63 @@ impl Handler for ExecBridgeBundle {
             Call::Reflect(_) => reflect_reply(agent_id, kernel),
             Call::Shutdown(_) => Value::Null,
             Call::Start(a) => {
-                let started = start_job(agent_id, a.command.as_deref(), a.args, a.pty, kernel).await;
+                let started =
+                    start_job(agent_id, a.command.as_deref(), a.args, a.pty, kernel).await;
                 start_reply(agent_id, started, kernel)
             }
             Call::Run(a) => {
-                let started = start_job(agent_id, a.command.as_deref(), a.args, a.pty, kernel).await;
+                let started =
+                    start_job(agent_id, a.command.as_deref(), a.args, a.pty, kernel).await;
                 reply_at_exit(agent_id, started, a.tail, kernel)
             }
             Call::Status(a) => status_reply(agent_id, &a, kernel),
             Call::Clear(a) => clear_reply(agent_id, a.job_id.map(JobRef::of).as_ref(), kernel),
-            Call::Interrupt(a) => interrupt_reply(agent_id, a.job_id.map(JobRef::of).as_ref(), kernel),
+            Call::Interrupt(a) => {
+                interrupt_reply(agent_id, a.job_id.map(JobRef::of).as_ref(), kernel)
+            }
             Call::Stop(a) => stop_reply(agent_id, a.job_id.map(JobRef::of).as_ref(), kernel),
-            Call::Write(a) => pty::write_reply(kernel, agent_id, a.job_id, a.data.as_deref(), a.bytes.as_deref(), body_at(body.as_ref(), "bytes")).await,
+            Call::Write(a) => {
+                pty::write_reply(
+                    kernel,
+                    agent_id,
+                    a.job_id,
+                    a.data.as_deref(),
+                    a.bytes.as_deref(),
+                    body_at(body.as_ref(), "bytes"),
+                )
+                .await
+            }
             Call::Resize(a) => pty::resize_reply(kernel, agent_id, a.job_id, a.cols, a.rows),
             Call::Ack(a) => pty::ack_reply(kernel, agent_id, a.job_id, a.chars),
             Call::Output(a) => pty::output_reply(kernel, agent_id, a.job_id, a.max_bytes),
-            Call::Tail(a) => tail::tail_reply(kernel, agent_id, &JobRef::of(a.job_id), a.lines, a.stream),
-            Call::Grep(a) => tail::grep_reply(kernel, agent_id, a.job_id, &a.pattern, a.lines, a.stream),
-            Call::Monitor(a) => monitor::monitor_reply(
-                agent_id,
-                &monitor::MonitorArgs {
-                    job_id: a.job_id,
-                    notify: a.notify,
-                    pattern: a.pattern,
-                    every: a.every,
-                    tail: a.tail,
-                    label: a.label,
-                },
-                kernel,
-            ).await,
+            Call::Tail(a) => {
+                tail::tail_reply(kernel, agent_id, &JobRef::of(a.job_id), a.lines, a.stream)
+            }
+            Call::Grep(a) => {
+                tail::grep_reply(kernel, agent_id, a.job_id, &a.pattern, a.lines, a.stream)
+            }
+            Call::Monitor(a) => {
+                monitor::monitor_reply(
+                    agent_id,
+                    &monitor::MonitorArgs {
+                        job_id: a.job_id,
+                        notify: a.notify,
+                        pattern: a.pattern,
+                        every: a.every,
+                        tail: a.tail,
+                        label: a.label,
+                    },
+                    kernel,
+                )
+                .await
+            }
             Call::Monitors(_) => monitor::monitors_reply(kernel, agent_id),
             Call::Unmonitor(a) => monitor::unmonitor_reply(agent_id, a.monitor_id, kernel).await,
             // `data` is the request body: on the text channel there is none to paste.
             Call::PasteImage(a) => match body_at(body.as_ref(), "data") {
-                Some(data) => pty::paste_image_reply(kernel, agent_id, a.job_id, a.mime, data).await,
+                Some(data) => {
+                    pty::paste_image_reply(kernel, agent_id, a.job_id, a.mime, data).await
+                }
                 None => pty::paste_image_text(kernel, agent_id, a.job_id),
             },
             // The reference wire client SOURCE — a model pastes it at the top of
@@ -379,11 +411,7 @@ impl Handler for ExecBridgeBundle {
         Ok((Some(reply), None))
     }
 
-    async fn on_delete(
-        &self,
-        agent_id: &AgentId,
-        kernel: &Arc<Kernel>,
-    ) -> Result<(), BundleError> {
+    async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
         // Every job of this agent, so the dir can be rmtreed without leaking children.
         {
             let table = jobs::jobs(kernel);
@@ -551,7 +579,8 @@ fn stop_reply(agent_id: &AgentId, want: Option<&JobRef>, kernel: &Kernel) -> Val
 
 /// The agent's own folder (empty when it is gone).
 fn agent_own_root(kernel: &Kernel, id: &AgentId) -> std::path::PathBuf {
-    kernel.resolve_target(id.as_str())
+    kernel
+        .resolve_target(id.as_str())
         .map(|a| a.root_path.clone())
         .unwrap_or_default()
 }
@@ -877,11 +906,23 @@ fn watch_last_cmd(kernel: &Arc<Kernel>, agent_id: &AgentId, job_id: TaskId) {
         let mut seen: Option<u32> = None;
         loop {
             tokio::time::sleep(LAST_CMD_TICK).await;
-            let shell = jobs::jobs(&k).lock().get(&(me.clone(), job_id)).filter(|j| jobs::alive(j)).map(|j| j.pid);
+            let shell = jobs::jobs(&k)
+                .lock()
+                .get(&(me.clone(), job_id))
+                .filter(|j| jobs::alive(j))
+                .map(|j| j.pid);
             let Some(shell) = shell else { return };
-            let Some(out) = tokio::task::spawn_blocking(sys::process_table).await.ok().flatten() else { return };
+            let Some(out) = tokio::task::spawn_blocking(sys::process_table)
+                .await
+                .ok()
+                .flatten()
+            else {
+                return;
+            };
             let procs = fantastic_exec::last_cmd::parse_ps(&out);
-            let Some(fg) = fantastic_exec::last_cmd::foreground_child(&procs, shell) else { continue };
+            let Some(fg) = fantastic_exec::last_cmd::foreground_child(&procs, shell) else {
+                continue;
+            };
             if seen == Some(fg.pid) {
                 continue;
             }
@@ -941,14 +982,23 @@ fn status_reply(agent_id: &AgentId, a: &verbs::Status, kernel: &Kernel) -> Value
 /// its own message ([`jobs::mail_exit`]). A refusal from the start (no command, not
 /// allowed, no cwd) is the answer. A caller that is the operator has no inbox: it
 /// watches `job_done`. A job that ended before the registration is mailed now.
-fn start_reply(agent_id: &AgentId, started: Result<(TaskId, bool), Value>, kernel: &Arc<Kernel>) -> Value {
+fn start_reply(
+    agent_id: &AgentId,
+    started: Result<(TaskId, bool), Value>,
+    kernel: &Arc<Kernel>,
+) -> Value {
     let (job_id, is_pty) = match started {
         Ok(s) => s,
         Err(refused) => return refused,
     };
     let asker = fantastic_kernel::Asker::current();
     if let Some((asker, starter)) = asker.and_then(|a| a.id().cloned().map(|s| (a, s))) {
-        let mail = jobs::ExitMail { asker, starter, tail: verbs::RUN_TAIL, kernel: Arc::clone(kernel) };
+        let mail = jobs::ExitMail {
+            asker,
+            starter,
+            tail: verbs::RUN_TAIL,
+            kernel: Arc::clone(kernel),
+        };
         let ended = {
             let table = jobs::jobs(kernel);
             let mut g = table.lock();
@@ -1034,8 +1084,7 @@ fn clear_reply(agent_id: &AgentId, want: Option<&JobRef>, kernel: &Kernel) -> Va
                     "job_id",
                     &format!(
                         "a finished job (job {} is {} — `stop` it, then clear)",
-                        jid.id.0,
-                        j.status
+                        jid.id.0, j.status
                     ),
                 );
             }

@@ -18,8 +18,8 @@ fn close() -> &'static str {
 /// Ordinary prose: every line its own words (no stretch of 50 chars comes back).
 fn prose(lines: usize) -> String {
     const WORDS: [&str; 16] = [
-        "adder", "test", "fails", "because", "muler", "adds", "where", "it", "should", "multiply", "commit", "the",
-        "tree", "is", "clean", "now",
+        "adder", "test", "fails", "because", "muler", "adds", "where", "it", "should", "multiply",
+        "commit", "the", "tree", "is", "clean", "now",
     ];
     let mut seed = 0x9e37_79b9_u64;
     let mut word = || {
@@ -28,7 +28,9 @@ fn prose(lines: usize) -> String {
         seed ^= seed << 17;
         WORDS[(seed % 16) as usize]
     };
-    (0..lines).map(|_| (0..12).map(|_| word()).collect::<Vec<_>>().join(" ") + ".\n").collect()
+    (0..lines)
+        .map(|_| (0..12).map(|_| word()).collect::<Vec<_>>().join(" ") + ".\n")
+        .collect()
 }
 
 /// The loop of the 228k transcript, in short.
@@ -37,7 +39,12 @@ fn looping(times: usize) -> String {
 }
 
 fn watch(think: Option<i64>, repeat: bool) -> Watch {
-    Watch::new(MODEL, None, think.map(|b| ThinkMeter::new(Grammar::shipped(), b)), repeat.then(Config::default))
+    Watch::new(
+        MODEL,
+        None,
+        think.map(|b| ThinkMeter::new(Grammar::shipped(), b)),
+        repeat.then(Config::default),
+    )
 }
 
 /// `text` fed in pieces of `n` chars: why it ended, and the text it kept.
@@ -71,7 +78,11 @@ fn end_alone_cuts_at_the_done_for_any_chunking() {
 #[test]
 fn end_alone_lets_a_clean_answer_run() {
     for n in SIZES {
-        assert_eq!(feed(watch(None, false), &prose(200), n).0, None, "chunk {n}");
+        assert_eq!(
+            feed(watch(None, false), &prose(200), n).0,
+            None,
+            "chunk {n}"
+        );
     }
 }
 
@@ -144,7 +155,10 @@ fn together_thinking_comes_before_repeat() {
 #[test]
 fn together_repeat_after_a_thought() {
     let text = format!("{}a short thought{}{}", open(), close(), looping(2000));
-    assert_eq!(feed(watch(Some(100_000), true), &text, 7).0, Some(Why::Repeat));
+    assert_eq!(
+        feed(watch(Some(100_000), true), &text, 7).0,
+        Some(Why::Repeat)
+    );
 }
 
 /// Code that repeats is not a loop, and a `done` after it still ends the answer.
@@ -159,9 +173,16 @@ fn together_code_is_not_a_loop_and_the_end_still_reads() {
 #[test]
 fn together_a_live_repeat_is_found_again_at_the_settle() {
     for n in SIZES {
-        let (why, kept) = feed(watch(None, true), &format!("{}{}", prose(2), looping(2000)), n);
+        let (why, kept) = feed(
+            watch(None, true),
+            &format!("{}{}", prose(2), looping(2000)),
+            n,
+        );
         assert_eq!(why, Some(Why::Repeat));
-        assert!(crate::repeat_check::settle(&kept, &Config::default()).is_some(), "chunk {n}");
+        assert!(
+            crate::repeat_check::settle(&kept, &Config::default()).is_some(),
+            "chunk {n}"
+        );
     }
 }
 
@@ -170,7 +191,10 @@ fn together_a_live_repeat_is_found_again_at_the_settle() {
 fn stream(pieces: Vec<Result<&str, &str>>) -> ProviderStream {
     let items: Vec<Result<ProviderEvent, ProviderError>> = pieces
         .into_iter()
-        .map(|p| p.map(|t| ProviderEvent::Token(t.to_string())).map_err(|e| ProviderError::transport(e.to_string())))
+        .map(|p| {
+            p.map(|t| ProviderEvent::Token(t.to_string()))
+                .map_err(|e| ProviderError::transport(e.to_string()))
+        })
         .collect();
     Box::pin(futures_util::stream::iter(items))
 }
@@ -180,10 +204,14 @@ fn stream(pieces: Vec<Result<&str, &str>>) -> ProviderStream {
 async fn read_hands_every_token_on() {
     let seen = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
     let s2 = std::sync::Arc::clone(&seen);
-    let (text, why) = read(stream(vec![Ok("Hello, "), Ok("world.\n")]), watch(None, true), move |t| {
-        let s2 = std::sync::Arc::clone(&s2);
-        async move { s2.lock().unwrap().push_str(&t) }
-    })
+    let (text, why) = read(
+        stream(vec![Ok("Hello, "), Ok("world.\n")]),
+        watch(None, true),
+        move |t| {
+            let s2 = std::sync::Arc::clone(&s2);
+            async move { s2.lock().unwrap().push_str(&t) }
+        },
+    )
     .await
     .unwrap();
     assert_eq!((text.as_str(), why), ("Hello, world.\n", None));
@@ -196,15 +224,24 @@ async fn read_closes_a_cut_span_and_passes_errors() {
     let long = format!("{}{}", open(), "pondering ".repeat(500));
     let seen = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
     let s2 = std::sync::Arc::clone(&seen);
-    let (_, why) = read(stream(vec![Ok(&long), Ok("more")]), watch(Some(10), false), move |t| {
-        let s2 = std::sync::Arc::clone(&s2);
-        async move { s2.lock().unwrap().push_str(&t) }
-    })
+    let (_, why) = read(
+        stream(vec![Ok(&long), Ok("more")]),
+        watch(Some(10), false),
+        move |t| {
+            let s2 = std::sync::Arc::clone(&s2);
+            async move { s2.lock().unwrap().push_str(&t) }
+        },
+    )
     .await
     .unwrap();
     assert_eq!(why, Some(Why::Thinking));
     assert!(seen.lock().unwrap().ends_with(close()));
-    let e = read(stream(vec![Ok("a"), Err("stream_stalled")]), watch(None, true), |_| async {}).await;
+    let e = read(
+        stream(vec![Ok("a"), Err("stream_stalled")]),
+        watch(None, true),
+        |_| async {},
+    )
+    .await;
     assert!(e.unwrap_err().message.contains("stream_stalled"));
 }
 
@@ -212,9 +249,12 @@ async fn read_closes_a_cut_span_and_passes_errors() {
 #[tokio::test(start_paused = true)]
 async fn read_times_a_silent_span() {
     let pending: ProviderStream = Box::pin(
-        futures_util::stream::iter(vec![Ok(ProviderEvent::Token(open().to_string()))]).chain(futures_util::stream::pending()),
+        futures_util::stream::iter(vec![Ok(ProviderEvent::Token(open().to_string()))])
+            .chain(futures_util::stream::pending()),
     );
-    let (text, why) = read(pending, watch(Some(10), false), |_| async {}).await.unwrap();
+    let (text, why) = read(pending, watch(Some(10), false), |_| async {})
+        .await
+        .unwrap();
     assert_eq!(why, Some(Why::Thinking));
     assert!(text.ends_with(close()));
 }
@@ -232,5 +272,9 @@ fn cost_is_linear_in_the_answer() {
         t0.elapsed().as_secs_f64()
     };
     let (small, big) = (time(400), time(3200));
-    assert!(big < small * 24.0, "8x the text took {:.1}x the time", big / small);
+    assert!(
+        big < small * 24.0,
+        "8x the text took {:.1}x the time",
+        big / small
+    );
 }

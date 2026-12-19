@@ -19,9 +19,14 @@ pub const PERSON: &str = "user";
 pub(crate) async fn inquiries(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
     let payload = json!({"type": "inquiries", "asker": agent_id.as_str()});
     let settle = crate::steps::deferred(kernel);
-    crate::steps::call(kernel, Item::new(AgentId::from(PERSON), payload), settle, |settle, out| async move {
-        settle.reply(out.result);
-    })
+    crate::steps::call(
+        kernel,
+        Item::new(AgentId::from(PERSON), payload),
+        settle,
+        |settle, out| async move {
+            settle.reply(out.result);
+        },
+    )
     .await;
     Value::Null
 }

@@ -14,29 +14,26 @@ fn meta(v: Value) -> Map<String, Value> {
 
 #[test]
 fn the_idle_window_defaults_and_takes_a_positive_number() {
-    assert_eq!(
-        stream_idle_of(&Map::new()),
-        Duration::from_secs(60)
-    );
+    assert_eq!(stream_idle_of(&Map::new()), Duration::from_secs(60));
     // a value the declaration does not allow (null is not a number) reads as the default
-    assert_eq!(
-        stream_idle_of(&meta(Value::Null)),
-        Duration::from_secs(60)
-    );
+    assert_eq!(stream_idle_of(&meta(Value::Null)), Duration::from_secs(60));
     assert_eq!(
         stream_idle_of(&meta(json!(2.5))),
         Duration::from_millis(2500)
     );
-    assert_eq!(
-        stream_idle_of(&meta(json!(90))),
-        Duration::from_secs(90)
-    );
+    assert_eq!(stream_idle_of(&meta(json!(90))), Duration::from_secs(90));
 }
 
 #[test]
 fn a_window_that_is_not_a_positive_number_is_refused_at_the_write() {
     let decl = crate::record::clock::RECORD.schema();
-    for bad in [json!(0), json!(-1.5), json!("soon"), json!(true), json!([1])] {
+    for bad in [
+        json!(0),
+        json!(-1.5),
+        json!("soon"),
+        json!(true),
+        json!([1]),
+    ] {
         let call = json!({"type": "update", "stream_idle_seconds": bad});
         assert!(
             fantastic_kernel::verbs::validate("update", decl, &call).is_err(),

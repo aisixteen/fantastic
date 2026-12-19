@@ -6,14 +6,17 @@ use fantastic_kernel::Agent;
 /// A kernel holding one `web_rest` leg "rest".
 fn kernel_with_leg() -> Arc<Kernel> {
     let kernel = Arc::new(Kernel::new());
-    fantastic_kernel::test_support::register(&kernel, Agent::new(
-        AgentId::from("rest"),
-        Some("web_rest.tools".into()),
-        None,
-        Map::new(),
-        std::path::PathBuf::new(),
-        false,
-    ));
+    fantastic_kernel::test_support::register(
+        &kernel,
+        Agent::new(
+            AgentId::from("rest"),
+            Some("web_rest.tools".into()),
+            None,
+            Map::new(),
+            std::path::PathBuf::new(),
+            false,
+        ),
+    );
     kernel
 }
 
@@ -66,7 +69,8 @@ async fn unknown_verb_is_unhandled_refusal() {
         assert_eq!(reply["verb"], verb, "{payload}");
         let error = reply["error"].as_str().expect("error text");
         assert!(
-            error.starts_with("unknown verb ") && error.contains("rest answers: get_routes, inbound_call"),
+            error.starts_with("unknown verb ")
+                && error.contains("rest answers: get_routes, inbound_call"),
             "{error}"
         );
     }
@@ -104,11 +108,5 @@ async fn reflect_frame_keys_are_exact() {
     let reply = send(&kernel, &json!({"type": "reflect"})).await;
     let obj = reply.as_object().expect("object");
     let keys: Vec<&str> = obj.keys().map(String::as_str).collect();
-    assert_eq!(
-        keys,
-        vec![
-            "id",
-            "sentence",
-        ]
-    );
+    assert_eq!(keys, vec!["id", "sentence",]);
 }

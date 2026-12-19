@@ -33,7 +33,11 @@ fn fill(args: &Value, f: &dyn Fn(&str) -> Option<Value>) -> Value {
     match args {
         Value::String(s) => f(s).unwrap_or_else(|| args.clone()),
         Value::Array(a) => Value::Array(a.iter().map(|v| fill(v, f)).collect()),
-        Value::Object(o) => Value::Object(o.iter().map(|(k, v)| (k.clone(), fill(v, f))).collect::<Map<_, _>>()),
+        Value::Object(o) => Value::Object(
+            o.iter()
+                .map(|(k, v)| (k.clone(), fill(v, f)))
+                .collect::<Map<_, _>>(),
+        ),
         other => other.clone(),
     }
 }
@@ -42,7 +46,10 @@ fn fill(args: &Value, f: &dyn Fn(&str) -> Option<Value>) -> Value {
 /// path in `row` (typed: a number stays a number; a missing path becomes null).
 #[must_use]
 pub fn fill_row(args: &Value, row: &Value) -> Value {
-    fill(args, &|s| s.strip_prefix("$row.").map(|p| value_at(row, p).cloned().unwrap_or(Value::Null)))
+    fill(args, &|s| {
+        s.strip_prefix("$row.")
+            .map(|p| value_at(row, p).cloned().unwrap_or(Value::Null))
+    })
 }
 
 /// `args` with every string that is exactly `$watcher` replaced by `watcher`.

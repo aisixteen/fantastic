@@ -361,23 +361,29 @@ async fn a_dropped_leg_reflects_down_and_boot_dials_again() {
         let kernel = Arc::clone(&kernel);
         let leg = leg.clone();
         async move {
-            fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from(leg.as_str()), payload)])
-                .await
-                .remove(0)
-                .result
+            fantastic_kernel::test_support::send_settled(
+                &kernel,
+                vec![Item::new(AgentId::from(leg.as_str()), payload)],
+            )
+            .await
+            .remove(0)
+            .result
         }
     };
-    let made = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let made = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({
                 "type": "create_agent", "parent_id": "kernel_state",
                 "handler_module": super::WS_HANDLER_MODULE, "id": leg,
                 "transport": "ws", "host": "127.0.0.1", "port": port, "peer_id": "peer",
             }),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(made["id"], json!(leg), "{made}");
 
     // create_agent booted the leg; a live socket makes `boot` a no-op.
@@ -423,9 +429,12 @@ async fn a_dropped_leg_reflects_down_and_boot_dials_again() {
 
     // the remote goes away first, so the leg's close finds the socket gone
     server.abort();
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "delete_agent", "id": leg}),
-        )])
-        .await;
+        )],
+    )
+    .await;
 }

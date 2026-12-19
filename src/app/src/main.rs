@@ -122,7 +122,8 @@ fn setup(app: &mut App, args: Args, backdrop: Backdrop) {
                     Ok(None) if shell::shell(&handle).canvases().is_empty() => handle.exit(0),
                     Ok(None) => {}
                     Ok(Some(folder)) => {
-                        if let Err(e) = intents::open(&handle, &open::Target::Folder(folder)).await {
+                        if let Err(e) = intents::open(&handle, &open::Target::Folder(folder)).await
+                        {
                             fatal(&handle, &e);
                         }
                     }

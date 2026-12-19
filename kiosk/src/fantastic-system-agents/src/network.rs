@@ -219,20 +219,17 @@ mod declared {
     /// No args. {available, why?, state (unknown|asleep|disconnected|disconnecting|connecting|connected_local|connected_site|connected_global), connectivity (unknown|none|portal|limited|full), wireless: {enabled, hardware_enabled}, devices: [{iface, kind (ethernet|wifi|other), state (NetworkManager's device state, e.g. activated), connection, ip4: ["10.0.2.15/24"]}], access_points: [{ssid (0x<hex> when not UTF-8), strength (0-100), security (open|wpa-psk|sae|wep|enterprise), frequency_mhz, active, known}] (one per ssid, the strongest first), known: [{uuid, id, kind, autoconnect}], busy}.
     #[derive(Debug, Deserialize, JsonSchema)]
     #[serde(deny_unknown_fields)]
-    pub struct State {
-    }
+    pub struct State {}
 
     /// Kernel lifecycle — starts the agent's loop (reads NetworkManager, follows its signals). Returns {running}.
     #[derive(Debug, Deserialize, JsonSchema)]
     #[serde(deny_unknown_fields)]
-    pub struct Boot {
-    }
+    pub struct Boot {}
 
     /// No args. Asks every Wi-Fi device to scan; the list follows in `state` events. Refused: unavailable (wireless off), not_found (no Wi-Fi device). Returns the state.
     #[derive(Debug, Deserialize, JsonSchema, Serialize)]
     #[serde(deny_unknown_fields)]
-    pub struct Scan {
-    }
+    pub struct Scan {}
 
     /// args: ssid (as listed in `access_points`), password? (WPA: 8-63 characters or 64 hex digits; never kept). A saved connection with that ssid is activated; otherwise a new one is made. Refused: bad_arg (no ssid, no password, bad length), not_found (no such network), unsupported (enterprise, wep), unavailable, denied, failed. Returns the state.
     #[derive(Debug, Deserialize, JsonSchema, Serialize)]

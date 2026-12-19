@@ -6,8 +6,8 @@
 //!
 
 use crate::grammar::Grammar;
-use crate::route::header::blocks as reply_blocks;
 use crate::model_format::map::{shows, with_pieces, Piece};
+use crate::route::header::blocks as reply_blocks;
 use crate::strategies::strip::stub;
 use serde_json::Value;
 
@@ -40,6 +40,9 @@ pub fn apply_res(row: &Value, res: &str) -> Value {
     let Some(id) = row.get("id").and_then(Value::as_i64) else {
         return row.clone();
     };
-    let stubbed: Vec<Piece> = reply_blocks(Grammar::shipped(), c).into_iter().map(|b| stub(b, id)).collect();
+    let stubbed: Vec<Piece> = reply_blocks(Grammar::shipped(), c)
+        .into_iter()
+        .map(|b| stub(b, id))
+        .collect();
     with_pieces(row.clone(), &stubbed)
 }

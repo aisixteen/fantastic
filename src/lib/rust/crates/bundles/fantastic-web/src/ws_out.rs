@@ -79,7 +79,13 @@ pub(crate) fn channel_with(cap: usize) -> (OutTx, OutRx) {
         queued: AtomicUsize::new(0),
         dropped: AtomicBool::new(false),
     });
-    (OutTx { tx, gate: Arc::clone(&gate) }, OutRx { rx, gate })
+    (
+        OutTx {
+            tx,
+            gate: Arc::clone(&gate),
+        },
+        OutRx { rx, gate },
+    )
 }
 
 impl OutTx {
@@ -109,13 +115,19 @@ impl OutTx {
     }
 
     pub(crate) fn downgrade(&self) -> WeakOutTx {
-        WeakOutTx { tx: self.tx.downgrade(), gate: Arc::clone(&self.gate) }
+        WeakOutTx {
+            tx: self.tx.downgrade(),
+            gate: Arc::clone(&self.gate),
+        }
     }
 }
 
 impl WeakOutTx {
     pub(crate) fn upgrade(&self) -> Option<OutTx> {
-        self.tx.upgrade().map(|tx| OutTx { tx, gate: Arc::clone(&self.gate) })
+        self.tx.upgrade().map(|tx| OutTx {
+            tx,
+            gate: Arc::clone(&self.gate),
+        })
     }
 }
 
@@ -168,7 +180,9 @@ mod tests {
         tx.send(Out::Text("settle".into())).unwrap();
         let mut got = Vec::new();
         while got.len() < 6 {
-            let Some(Out::Text(t)) = rx.recv().await else { panic!("closed") };
+            let Some(Out::Text(t)) = rx.recv().await else {
+                panic!("closed")
+            };
             got.push(t);
         }
         assert_eq!(got[3], "reply");
@@ -190,10 +204,14 @@ mod tests {
             rx.recv().await.unwrap();
         }
         // the queue drained: the notice
-        let Some(Out::Text(t)) = rx.recv().await else { panic!() };
+        let Some(Out::Text(t)) = rx.recv().await else {
+            panic!()
+        };
         assert!(t.contains("events_dropped"));
         tx.send_event(text(100)).unwrap();
-        let Some(Out::Text(t)) = rx.recv().await else { panic!() };
+        let Some(Out::Text(t)) = rx.recv().await else {
+            panic!()
+        };
         assert_eq!(t.len(), 100);
     }
 }

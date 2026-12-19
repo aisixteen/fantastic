@@ -24,11 +24,17 @@ async fn stored(kernel: &Arc<Kernel>, agent: &AgentId) -> String {
 
 /// Start `agent`'s run as the operator.
 async fn start(kernel: &Arc<Kernel>, agent: &AgentId) {
-    let _ = crate::tests::settled(kernel, fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
-            agent.clone(),
-            json!({"type": "send", "text": "go", "client_id": "probe"}),
-        )]))
-        .await;
+    let _ = crate::tests::settled(
+        kernel,
+        fantastic_kernel::test_support::send_settled(
+            kernel,
+            vec![Item::new(
+                agent.clone(),
+                json!({"type": "send", "text": "go", "client_id": "probe"}),
+            )],
+        ),
+    )
+    .await;
 }
 
 /// The asker sends `payload` to `target` (the reply comes back to it).
@@ -45,14 +51,20 @@ async fn a_peer_answer_reaches_the_asker_without_its_thinking(tag: &str, done: b
     let tmp = TempDir::new().unwrap();
     let (kernel, peer) = mk_kernel(&tmp, tag).await;
     let asker = add_peer(&kernel, &tmp, &peer).await;
-    let question = ask(&peer, json!({"type": "send", "client_id": "cli", "text": "how many lamps?"}));
+    let question = ask(
+        &peer,
+        json!({"type": "send", "client_id": "cli", "text": "how many lamps?"}),
+    );
     let first = if done {
         format!("{question}\n{DONE}")
     } else {
         question
     };
     let a = script(&asker, vec![pass(first), pass(DONE)], Duration::ZERO);
-    let answer = ask(&asker, json!({"type": "send", "client_id": "cli", "text": "Four lamps."}));
+    let answer = ask(
+        &asker,
+        json!({"type": "send", "client_id": "cli", "text": "Four lamps."}),
+    );
     script(
         &peer,
         vec![pass(format!(
@@ -66,7 +78,10 @@ async fn a_peer_answer_reaches_the_asker_without_its_thinking(tag: &str, done: b
     assert!(seen.contains("Four lamps."), "{seen}");
     assert!(!seen.contains("PEER-SECRET-PLAN"), "{seen}");
     assert!(!seen.contains(think_open), "{seen}");
-    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
+    assert!(
+        crate::tests::settle(&kernel).await,
+        "the agents never went quiet"
+    );
     let rows = stored(&kernel, &asker).await;
     assert!(rows.contains("Four lamps."), "{rows}");
     assert!(!rows.contains("PEER-SECRET-PLAN"), "{rows}");
@@ -92,17 +107,29 @@ async fn the_send_reply_is_the_answer_only() {
     let (kernel, agent) = mk_kernel(&tmp, "nl_reply").await;
     script(
         &agent,
-        vec![pass(format!("<think>DEEP-THOUGHT</think>The answer.\n{DONE}"))],
+        vec![pass(format!(
+            "<think>DEEP-THOUGHT</think>The answer.\n{DONE}"
+        ))],
         Duration::ZERO,
     );
-    let r = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            agent.clone(),
-            json!({"type": "send", "text": "go", "client_id": "probe"}),
-        )]))
-        .await
-        .remove(0)
-        .result;
-    assert_eq!(json!(crate::tests::last_answer(&kernel, &agent).await), json!(format!("The answer.\n{DONE}")), "{r}");
+    let r = crate::tests::settled(
+        &kernel,
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
+                agent.clone(),
+                json!({"type": "send", "text": "go", "client_id": "probe"}),
+            )],
+        ),
+    )
+    .await
+    .remove(0)
+    .result;
+    assert_eq!(
+        json!(crate::tests::last_answer(&kernel, &agent).await),
+        json!(format!("The answer.\n{DONE}")),
+        "{r}"
+    );
 }
 
 /// A peer's ROWS read through `recall`: the content comes back, the stored
@@ -121,7 +148,10 @@ async fn a_peers_recalled_row_holds_no_thinking() {
     .await;
     let a = script(
         &asker,
-        vec![pass(ask(&peer, json!({"type": "recall", "id": id}))), pass(DONE)],
+        vec![
+            pass(ask(&peer, json!({"type": "recall", "id": id}))),
+            pass(DONE),
+        ],
         Duration::ZERO,
     );
     start(&kernel, &asker).await;
@@ -130,7 +160,10 @@ async fn a_peers_recalled_row_holds_no_thinking() {
     assert!(seen.contains("the peer answer"), "{seen}");
     assert!(!seen.contains("PEER-ROW-THOUGHT"), "{seen}");
     assert!(!seen.contains("thinking_cut"), "{seen}");
-    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
+    assert!(
+        crate::tests::settle(&kernel).await,
+        "the agents never went quiet"
+    );
     let rows = stored(&kernel, &asker).await;
     assert!(rows.contains("the peer answer"), "{rows}");
     assert!(!rows.contains("PEER-ROW-THOUGHT"), "{rows}");
@@ -162,7 +195,10 @@ async fn the_producers_own_recall_returns_its_thinking() {
         Duration::ZERO,
     );
     start(&kernel, &agent).await;
-    assert!(until_passes(&s, 3).await, "the recall reply never came back");
+    assert!(
+        until_passes(&s, 3).await,
+        "the recall reply never came back"
+    );
     let seen = s.request(2);
     assert!(seen.contains("MY-OWN-THOUGHT"), "{seen}");
 }

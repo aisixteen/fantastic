@@ -14,7 +14,7 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 
 /// The longest line a pipe is read as. A line longer than this is not truncated: the
 /// read RAISES, and the pump reports the raise as the job's stderr.
-const LINE_LIMIT: usize = 16 * 1024 * 1024; 
+const LINE_LIMIT: usize = 16 * 1024 * 1024;
 
 /// How often a pipe job's live `progress` goes out, per stream. A program can print
 /// far faster than any view reads: one event per line pinned a kernel worker and
@@ -137,11 +137,8 @@ pub fn settle_run(kernel: &Kernel, owner: &AgentId, job_id: TaskId) {
         .and_then(|j| j.run_end.take());
     let Some(end) = waiting else { return };
     let reply = run_reply_of(kernel, owner, job_id, end.tail);
-    let out = fantastic_kernel::Outcome::new(
-        Some(end.pid),
-        fantastic_kernel::Status::Completed,
-        reply,
-    );
+    let out =
+        fantastic_kernel::Outcome::new(Some(end.pid), fantastic_kernel::Status::Completed, reply);
     end.kernel.settle_deferred(end.pid, out);
 }
 
@@ -174,7 +171,11 @@ pub fn send_exit(owner: &AgentId, job_id: TaskId, mail: ExitMail) {
     mail.kernel.spawn_task(owner, "exec_exit_mail", async move {
         k.call_for_then(&asker, item, move |out| async move {
             if out.status != fantastic_kernel::Status::Completed {
-                fantastic_kernel::elog!("  [exec_bridge] {owner_id}: the exit of job {} was not taken by {starter}: {}", job_id.get(), out.result);
+                fantastic_kernel::elog!(
+                    "  [exec_bridge] {owner_id}: the exit of job {} was not taken by {starter}: {}",
+                    job_id.get(),
+                    out.result
+                );
             }
         })
         .await;
@@ -224,7 +225,10 @@ pub fn alive(j: &Job) -> bool {
 
 /// Any live process of this owner.
 pub fn has_running_job(kernel: &Kernel, owner: &AgentId) -> bool {
-    jobs(kernel).lock().values().any(|j| &j.owner == owner && alive(j))
+    jobs(kernel)
+        .lock()
+        .values()
+        .any(|j| &j.owner == owner && alive(j))
 }
 
 /// Any live process of this owner beside job `except`.
@@ -548,7 +552,12 @@ impl Drop for Ready {
 }
 
 /// The job's task-table body: drain both pipes, await exit, emit `job_done`.
-pub async fn pump(owner: AgentId, mut ready: Ready, mut child: crate::sys::Child, kernel: Arc<Kernel>) {
+pub async fn pump(
+    owner: AgentId,
+    mut ready: Ready,
+    mut child: crate::sys::Child,
+    kernel: Arc<Kernel>,
+) {
     let Some(job_id) = ready.id(&child).await else {
         return;
     };

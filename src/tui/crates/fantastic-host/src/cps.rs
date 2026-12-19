@@ -59,7 +59,12 @@ pub fn chain(host: &Host, calls: Vec<Value>, done: Done<Vec<Value>>) -> BoxFutur
     Box::pin(async move { chain_from(host, calls.into_iter().collect(), Vec::new(), done).await })
 }
 
-fn chain_from(host: Host, mut calls: std::collections::VecDeque<Value>, mut replies: Vec<Value>, done: Done<Vec<Value>>) -> BoxFuture<'static, ()> {
+fn chain_from(
+    host: Host,
+    mut calls: std::collections::VecDeque<Value>,
+    mut replies: Vec<Value>,
+    done: Done<Vec<Value>>,
+) -> BoxFuture<'static, ()> {
     Box::pin(async move {
         let Some(next) = calls.pop_front() else {
             return done(replies).await;
@@ -108,8 +113,21 @@ pub async fn agent_op(host: &Host, target: &str, payload: Value) -> Outcome {
 
 /// TEST SUPPORT: one call as `asker`.
 #[cfg(any(test, feature = "test-support"))]
-pub async fn asker_op(host: &Host, asker: &Option<fantastic_kernel::Asker>, target: &str, payload: Value) -> Outcome {
-    run(|d| host.asker_then(asker, target, payload, move |out| async move { d(out).await })).await
+pub async fn asker_op(
+    host: &Host,
+    asker: &Option<fantastic_kernel::Asker>,
+    target: &str,
+    payload: Value,
+) -> Outcome {
+    run(|d| {
+        host.asker_then(
+            asker,
+            target,
+            payload,
+            move |out| async move { d(out).await },
+        )
+    })
+    .await
 }
 
 #[cfg(test)]
@@ -131,7 +149,10 @@ mod tests {
         let second = json!({"type": "create_agent", "parent_id": "first", "id": "second", "handler_module": fantastic_core::HANDLER_MODULE});
         let replies = run(|d| chain(&h, vec![make("first"), second], d)).await;
         assert_eq!(replies.len(), 2, "{replies:?}");
-        assert!(replies.iter().all(|r| r.get("error").is_none()), "{replies:?}");
+        assert!(
+            replies.iter().all(|r| r.get("error").is_none()),
+            "{replies:?}"
+        );
         assert!(h.kernel.exists("second"));
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -26,8 +26,8 @@
 //! the type's words for it are written by the map.
 
 use crate::constants::{AUTOFOLD_AT, CHARS_PER_TOKEN, KEEP_SUMMARY_MAX};
-use crate::model_format::map::{pieces_of, with_pieces, FoldKind, Piece};
 use crate::grammar::Grammar;
+use crate::model_format::map::{pieces_of, with_pieces, FoldKind, Piece};
 use crate::route::header::{blocks as reply_blocks, reply};
 use crate::row_attrs::chat_wrote;
 use serde_json::Value;
@@ -112,7 +112,10 @@ fn thinking_tokens(row: &Value) -> Option<usize> {
 /// `reflect` never folds).
 #[must_use]
 pub fn will_fold(content: &str) -> bool {
-    reply(Grammar::shipped(), content).is_some() && reply_blocks(Grammar::shipped(), content).into_iter().any(block_folds)
+    reply(Grammar::shipped(), content).is_some()
+        && reply_blocks(Grammar::shipped(), content)
+            .into_iter()
+            .any(block_folds)
 }
 
 /// Whether one reply block is folded (from its first send, #868): a body over
@@ -129,7 +132,10 @@ fn block_folds(block: &str) -> bool {
 pub fn unsummarised_large(rows: &[Value], own: &str) -> Vec<(i64, String)> {
     let passes = pass_spans(rows);
     let mut out = Vec::new();
-    for row in rows.iter().filter(|r| r.get("role").and_then(Value::as_str) == Some("user") && chat_wrote(r, own)) {
+    for row in rows
+        .iter()
+        .filter(|r| r.get("role").and_then(Value::as_str) == Some("user") && chat_wrote(r, own))
+    {
         if first_send(&passes, row).is_some() {
             continue;
         }
@@ -137,7 +143,9 @@ pub fn unsummarised_large(rows: &[Value], own: &str) -> Vec<(i64, String)> {
             if !block_folds(b) {
                 continue;
             }
-            let Some(pid) = reply(Grammar::shipped(), b).and_then(|t| t.pid) else { continue };
+            let Some(pid) = reply(Grammar::shipped(), b).and_then(|t| t.pid) else {
+                continue;
+            };
             if kept_summary(row, Some(pid)).is_some() {
                 continue;
             }
@@ -156,14 +164,17 @@ pub(crate) fn blocks(pieces: Vec<Piece>) -> Vec<Piece> {
     for p in pieces {
         match p {
             Piece::Text { text } if reply(Grammar::shipped(), &text).is_some() => {
-                out.extend(reply_blocks(Grammar::shipped(), &text).into_iter().map(Piece::text));
+                out.extend(
+                    reply_blocks(Grammar::shipped(), &text)
+                        .into_iter()
+                        .map(Piece::text),
+                );
             }
             other => out.push(other),
         }
     }
     out
 }
-
 
 /// The summary the model kept for the block `pid` of a row (`attributes.keep`), when it
 /// is a real one and within [`KEEP_SUMMARY_MAX`] tokens: the placeholder copied back, an
@@ -199,7 +210,11 @@ fn pass_spans(rows: &[Value]) -> Vec<(i64, i64)> {
 /// parent is the row or later); `None` while no request has sent it.
 fn first_send(passes: &[(i64, i64)], row: &Value) -> Option<i64> {
     let me = row.get("id")?.as_i64()?;
-    passes.iter().filter(|(parent, _)| *parent >= me).map(|(_, id)| *id).min()
+    passes
+        .iter()
+        .filter(|(parent, _)| *parent >= me)
+        .map(|(_, id)| *id)
+        .min()
 }
 
 /// The `keep` rows `keeps` (`(row id, block pid, summary)`) onto the rows that carry those
@@ -218,17 +233,18 @@ pub fn attach_kept(rows: &mut [Value], keeps: &[(i64, i64, Value)], own: &str) {
         .filter(|r| r.get("role").and_then(Value::as_str) == Some("user") && chat_wrote(r, own))
     {
         let sent = first_send(&passes, row);
-        let mine: serde_json::Map<String, Value> = reply_blocks(Grammar::shipped(), content_of(row))
-            .into_iter()
-            .filter_map(|b| reply(Grammar::shipped(), b).and_then(|t| t.pid))
-            .filter_map(|pid| {
-                keeps
-                    .iter()
-                    .filter(|(id, of, _)| *of == pid && sent.is_none_or(|s| *id < s))
-                    .max_by_key(|(id, _, _)| *id)
-                    .map(|(_, _, s)| (pid.to_string(), s.clone()))
-            })
-            .collect();
+        let mine: serde_json::Map<String, Value> =
+            reply_blocks(Grammar::shipped(), content_of(row))
+                .into_iter()
+                .filter_map(|b| reply(Grammar::shipped(), b).and_then(|t| t.pid))
+                .filter_map(|pid| {
+                    keeps
+                        .iter()
+                        .filter(|(id, of, _)| *of == pid && sent.is_none_or(|s| *id < s))
+                        .max_by_key(|(id, _, _)| *id)
+                        .map(|(_, _, s)| (pid.to_string(), s.clone()))
+                })
+                .collect();
         if mine.is_empty() {
             continue;
         }
@@ -361,10 +377,13 @@ mod tests {
 
     /// A send to `ai`, as the model writes it.
     fn send_call(payload: Value) -> String {
-        crate::tool_parse::render_call(crate::grammar::Grammar::shipped(), &crate::dialect::Call {
-            name: "send".into(),
-            arguments: json!({"routing": {"target_id": "ai"}, "payload": payload}),
-        })
+        crate::tool_parse::render_call(
+            crate::grammar::Grammar::shipped(),
+            &crate::dialect::Call {
+                name: "send".into(),
+                arguments: json!({"routing": {"target_id": "ai"}, "payload": payload}),
+            },
+        )
     }
 
     fn big_body(chars: usize) -> String {
@@ -456,7 +475,14 @@ mod tests {
         assert_eq!(folded(&store, 0), vec![Piece::text(at.as_str())]);
         // not answered yet: folded too, before its first send (#868)
         let store = [row(8, "user", &over)];
-        assert!(matches!(folded(&store, 0).as_slice(), [Piece::Folded { kind: FoldKind::Reply, id: 8, .. }]));
+        assert!(matches!(
+            folded(&store, 0).as_slice(),
+            [Piece::Folded {
+                kind: FoldKind::Reply,
+                id: 8,
+                ..
+            }]
+        ));
     }
 
     #[test]
@@ -486,8 +512,14 @@ mod tests {
             row(22, "assistant", "ok"),
             row(23, "user", "[reply to 7 · ai recall]\nlater"),
         ];
-        assert_eq!(folded(&store, 1), vec![Piece::text("[reply to 7 · ai recall · ↑20]\ntiny")]);
-        assert_eq!(folded(&store, 3), vec![Piece::text("[reply to 7 · ai recall]\nlater")]);
+        assert_eq!(
+            folded(&store, 1),
+            vec![Piece::text("[reply to 7 · ai recall · ↑20]\ntiny")]
+        );
+        assert_eq!(
+            folded(&store, 3),
+            vec![Piece::text("[reply to 7 · ai recall]\nlater")]
+        );
     }
 
     /// H12: an old conversation with a stored correction block. The block shows
@@ -547,7 +579,6 @@ mod tests {
         assert_eq!(autofold(&kept, 0, &kept[0], "ai").form, "whole");
     }
 
-
     fn kept_row(content: &str, keep: Option<&str>) -> Vec<Value> {
         let mut user = json!({"role": "user", "id": 5, "content": content});
         if let Some(k) = keep {
@@ -555,7 +586,6 @@ mod tests {
         }
         vec![user, json!({"role": "assistant", "id": 6, "content": "ok"})]
     }
-
 
     #[test]
     fn a_kept_summary_stands_for_the_body_when_it_folds() {
@@ -653,12 +683,18 @@ mod tests {
     // ─── #960: a fold keeps the form it was first sent in ───────────────────
 
     fn big(pid: i64) -> String {
-        format!("[reply to {pid} · ai read]\nhead\n{}", "x".repeat(AUTOFOLD_AT * 4 + 4))
+        format!(
+            "[reply to {pid} · ai read]\nhead\n{}",
+            "x".repeat(AUTOFOLD_AT * 4 + 4)
+        )
     }
 
     /// A conversation: the large reply (row 10), and a pass that read it when `sent`.
     fn sent_or_not(pid: i64, sent: bool) -> Vec<Value> {
-        let mut rows = vec![row(9, "user", "go"), json!({"role": "user", "id": 10, "content": big(pid)})];
+        let mut rows = vec![
+            row(9, "user", "go"),
+            json!({"role": "user", "id": 10, "content": big(pid)}),
+        ];
         if sent {
             rows.push(json!({"role": "assistant", "id": 20, "parent": 10, "content": "ok"}));
         }
@@ -666,7 +702,11 @@ mod tests {
     }
 
     fn kept_of(rows: &[Value], pid: i64) -> Option<Value> {
-        rows[1].get("attributes")?.get("keep")?.get(pid.to_string()).cloned()
+        rows[1]
+            .get("attributes")?
+            .get("keep")?
+            .get(pid.to_string())
+            .cloned()
     }
 
     #[test]
@@ -690,18 +730,42 @@ mod tests {
     fn a_keep_after_the_first_send_never_rides_on_the_fold() {
         let mut rows = sent_or_not(3, true);
         attach_kept(&mut rows, &[(25, 3, json!("after"))], "ai");
-        assert_eq!(kept_of(&rows, 3), None, "the fold was sent plain and stays plain");
+        assert_eq!(
+            kept_of(&rows, 3),
+            None,
+            "the fold was sent plain and stays plain"
+        );
         let mut rows = sent_or_not(3, true);
-        attach_kept(&mut rows, &[(15, 3, json!("before")), (25, 3, json!("after"))], "ai");
-        assert_eq!(kept_of(&rows, 3), Some(json!("before")), "the fold keeps the summary it was sent with");
+        attach_kept(
+            &mut rows,
+            &[(15, 3, json!("before")), (25, 3, json!("after"))],
+            "ai",
+        );
+        assert_eq!(
+            kept_of(&rows, 3),
+            Some(json!("before")),
+            "the fold keeps the summary it was sent with"
+        );
     }
 
     #[test]
     fn an_unsent_reply_takes_its_newest_keep() {
         let mut rows = sent_or_not(3, false);
-        attach_kept(&mut rows, &[(15, 3, json!("older")), (25, 3, json!("newer")), (30, 4, json!("other"))], "ai");
+        attach_kept(
+            &mut rows,
+            &[
+                (15, 3, json!("older")),
+                (25, 3, json!("newer")),
+                (30, 4, json!("other")),
+            ],
+            "ai",
+        );
         assert_eq!(kept_of(&rows, 3), Some(json!("newer")));
-        assert_eq!(kept_of(&rows, 4), None, "a keep of another reply is not this one's");
+        assert_eq!(
+            kept_of(&rows, 4),
+            None,
+            "a keep of another reply is not this one's"
+        );
     }
 
     #[test]
@@ -726,23 +790,46 @@ mod tests {
     #[test]
     fn attaching_a_keep_adds_to_the_keeps_a_row_already_carries() {
         let both = format!("{}\n\n{}", big(3), big(4));
-        let mut rows = vec![json!({"role": "user", "id": 10, "content": both, "attributes": {"keep": {"3": "three"}}})];
+        let mut rows = vec![
+            json!({"role": "user", "id": 10, "content": both, "attributes": {"keep": {"3": "three"}}}),
+        ];
         attach_kept(&mut rows, &[(15, 4, json!("four"))], "ai");
-        assert_eq!(rows[0]["attributes"]["keep"], json!({"3": "three", "4": "four"}));
+        assert_eq!(
+            rows[0]["attributes"]["keep"],
+            json!({"3": "three", "4": "four"})
+        );
     }
 
     #[test]
     fn only_an_unsent_large_reply_with_no_summary_is_asked() {
-        assert_eq!(unsummarised_large(&sent_or_not(3, false), "ai"), vec![(3, big(3)[big(3).find('\n').unwrap() + 1..].to_string())]);
-        assert!(unsummarised_large(&sent_or_not(3, true), "ai").is_empty(), "a sent reply keeps the form it was sent in");
+        assert_eq!(
+            unsummarised_large(&sent_or_not(3, false), "ai"),
+            vec![(3, big(3)[big(3).find('\n').unwrap() + 1..].to_string())]
+        );
+        assert!(
+            unsummarised_large(&sent_or_not(3, true), "ai").is_empty(),
+            "a sent reply keeps the form it was sent in"
+        );
         let mut kept = sent_or_not(3, false);
         attach_kept(&mut kept, &[(15, 3, json!("got it"))], "ai");
-        assert!(unsummarised_large(&kept, "ai").is_empty(), "a kept one is not asked again");
+        assert!(
+            unsummarised_large(&kept, "ai").is_empty(),
+            "a kept one is not asked again"
+        );
         let mut empty = sent_or_not(3, false);
         empty[1]["attributes"] = json!({"keep": {"3": " ... "}});
-        assert_eq!(unsummarised_large(&empty, "ai").len(), 1, "a summary that says nothing is none");
-        let recall = vec![json!({"role": "user", "id": 10, "content": big(3).replace("ai read", "ai recall")})];
-        assert!(unsummarised_large(&recall, "ai").is_empty(), "a recall reply is never summarised");
+        assert_eq!(
+            unsummarised_large(&empty, "ai").len(),
+            1,
+            "a summary that says nothing is none"
+        );
+        let recall = vec![
+            json!({"role": "user", "id": 10, "content": big(3).replace("ai read", "ai recall")}),
+        ];
+        assert!(
+            unsummarised_large(&recall, "ai").is_empty(),
+            "a recall reply is never summarised"
+        );
     }
 
     /// A person's typed large `[reply to …]` is plain text: it is never folded, summarised or

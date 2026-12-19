@@ -14,7 +14,9 @@ use std::time::Duration;
 pub const LEG: &str = "rly";
 
 async fn send(k: &HostKernel, target: &str, payload: Value) -> Result<Value> {
-    Ok(k.send_timeout(target, payload, Duration::from_secs(60)).await?.data)
+    Ok(k.send_timeout(target, payload, Duration::from_secs(60))
+        .await?
+        .data)
 }
 
 /// The leg's lines: its credential store, and — when `serving` — the `fb` it serves
@@ -34,7 +36,14 @@ pub fn lines(serving: bool) -> serde_json::Value {
 ///
 /// # Errors
 /// A transport failure; a refusal is a failed check.
-pub async fn attach_leg(k: &HostKernel, relay_port: u16, me: &str, other: &str, pw_var: &str, c: &mut Checks) -> Result<()> {
+pub async fn attach_leg(
+    k: &HostKernel,
+    relay_port: u16,
+    me: &str,
+    other: &str,
+    pw_var: &str,
+    c: &mut Checks,
+) -> Result<()> {
     let u = send(
         k,
         &k.root_id.clone(),
@@ -42,15 +51,24 @@ pub async fn attach_leg(k: &HostKernel, relay_port: u16, me: &str, other: &str, 
                "refs": {"relay": {"host": format!("127.0.0.1:{relay_port}"), "env": {"password": pw_var}}}}),
     )
     .await?;
-    c.need(u["updated"] == true, format!(":{} relay ref on creds: {}", k.port, short(&u, 240)));
+    c.need(
+        u["updated"] == true,
+        format!(":{} relay ref on creds: {}", k.port, short(&u, 240)),
+    );
     let create = json!({"type": "create_agent", "parent_id": "rest", "handler_module": "relay_connector.tools", "id": LEG,
         "relay_url": format!("ws://127.0.0.1:{relay_port}"), "guid": me, "partner_guid": other,
         "credentials": {"store": "creds", "ref": "relay"}, "heartbeat": 0, "reconnect": 1,
         "can": lines(true)});
     let rec = send(k, &k.root_id.clone(), create).await?;
-    c.need(rec["id"] == LEG, format!(":{} create {LEG} ({me}): {}", k.port, short(&rec, 240)));
+    c.need(
+        rec["id"] == LEG,
+        format!(":{} create {LEG} ({me}): {}", k.port, short(&rec, 240)),
+    );
     let b = send(k, LEG, json!({"type": "boot"})).await?;
-    c.need(!truthy(&b["error"]), format!(":{} {LEG} boot: {}", k.port, short(&b, 240)));
+    c.need(
+        !truthy(&b["error"]),
+        format!(":{} {LEG} boot: {}", k.port, short(&b, 240)),
+    );
     Ok(())
 }
 
@@ -63,5 +81,8 @@ pub async fn leg_is(k: &HostKernel, want: bool, bound: Duration) -> Result<(bool
         Ok((send(k, LEG, json!({"type": "reflect"})).await?["connected"] == want).then_some(()))
     })
     .await?;
-    Ok((hit.is_some(), send(k, LEG, json!({"type": "reflect"})).await?))
+    Ok((
+        hit.is_some(),
+        send(k, LEG, json!({"type": "reflect"})).await?,
+    ))
 }

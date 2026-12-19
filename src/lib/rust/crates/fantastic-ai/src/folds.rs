@@ -120,7 +120,8 @@ pub fn is_open(rows: &[Value], chain: &[usize]) -> bool {
     };
     let last = &rows[last_i];
     // a kept failed attempt made no call
-    if row_role(last) != "assistant" || last.get("kind").and_then(Value::as_str) == Some("attempt") {
+    if row_role(last) != "assistant" || last.get("kind").and_then(Value::as_str) == Some("attempt")
+    {
         return false;
     }
     calls_of(crate::grammar::Grammar::shipped(), row_content(last))
@@ -198,7 +199,13 @@ pub fn make_fold(
     parent: Option<i64>,
 ) -> Value {
     let title = clean_title(title);
-    let head = crate::route::header::fold_head(crate::grammar::Grammar::shipped(), id, refs.len(), lvl, &title);
+    let head = crate::route::header::fold_head(
+        crate::grammar::Grammar::shipped(),
+        id,
+        refs.len(),
+        lvl,
+        &title,
+    );
     let note = if degraded {
         "  (summary unavailable — refs and titles only)"
     } else {

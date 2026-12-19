@@ -14,17 +14,30 @@ pub fn sources(lock: &str) -> Result<Vec<Value>, String> {
     let mut out = Vec::new();
     for block in lock.split("[[package]]").skip(1) {
         let get = |k: &str| {
-            block.lines().find_map(|l| l.strip_prefix(&format!("{k} = \"")).and_then(|v| v.strip_suffix('"'))).map(str::to_string)
+            block
+                .lines()
+                .find_map(|l| {
+                    l.strip_prefix(&format!("{k} = \""))
+                        .and_then(|v| v.strip_suffix('"'))
+                })
+                .map(str::to_string)
         };
-        let (Some(name), Some(version)) = (get("name"), get("version")) else { continue };
-        let Some(source) = get("source") else { continue }; // a workspace member
+        let (Some(name), Some(version)) = (get("name"), get("version")) else {
+            continue;
+        };
+        let Some(source) = get("source") else {
+            continue;
+        }; // a workspace member
         if source.starts_with("git+") {
-            return Err(format!("{name} {version}: git sources are not supported ({source})"));
+            return Err(format!(
+                "{name} {version}: git sources are not supported ({source})"
+            ));
         }
         if source != "registry+https://github.com/rust-lang/crates.io-index" {
             return Err(format!("{name} {version}: unknown source {source}"));
         }
-        let sum = get("checksum").ok_or_else(|| format!("{name} {version}: no checksum in the lockfile"))?;
+        let sum = get("checksum")
+            .ok_or_else(|| format!("{name} {version}: no checksum in the lockfile"))?;
         let dest = format!("cargo/vendor/{name}-{version}");
         out.push(json!({"type": "archive", "archive-type": "tar-gzip",
             "url": format!("https://static.crates.io/crates/{name}/{name}-{version}.crate"), "sha256": sum, "dest": dest}));
@@ -44,7 +57,10 @@ pub fn sources(lock: &str) -> Result<Vec<Value>, String> {
 pub fn render(list: &[Value]) -> String {
     use serde::Serialize;
     let mut buf = Vec::new();
-    let mut ser = serde_json::Serializer::with_formatter(&mut buf, serde_json::ser::PrettyFormatter::with_indent(b"    "));
+    let mut ser = serde_json::Serializer::with_formatter(
+        &mut buf,
+        serde_json::ser::PrettyFormatter::with_indent(b"    "),
+    );
     list.serialize(&mut ser).expect("json");
     String::from_utf8(buf).expect("utf8")
 }
@@ -52,7 +68,9 @@ pub fn render(list: &[Value]) -> String {
 /// `fantastic-e2e flatpak-sources <Cargo.lock> -o <out.json>`.
 #[must_use]
 pub fn main(argv: &[String]) -> i32 {
-    let (Some(lock), Some("-o"), Some(out)) = (argv.first(), argv.get(1).map(String::as_str), argv.get(2)) else {
+    let (Some(lock), Some("-o"), Some(out)) =
+        (argv.first(), argv.get(1).map(String::as_str), argv.get(2))
+    else {
         eprintln!("usage: flatpak-sources <Cargo.lock> -o <out.json>");
         return 2;
     };
@@ -88,7 +106,10 @@ mod tests {
     fn a_small_lock_gives_archive_checksum_and_config() {
         let l = sources(LOCK).unwrap();
         assert_eq!(l.len(), 3, "the workspace member is skipped");
-        assert_eq!(l[0], json!({"type": "archive", "archive-type": "tar-gzip", "url": "https://static.crates.io/crates/ahash/ahash-0.8.12.crate", "sha256": "5a15f179cd60c4584b8a8c596927aadc462e27f2ca70c04e0071964a73ba7a75", "dest": "cargo/vendor/ahash-0.8.12"}));
+        assert_eq!(
+            l[0],
+            json!({"type": "archive", "archive-type": "tar-gzip", "url": "https://static.crates.io/crates/ahash/ahash-0.8.12.crate", "sha256": "5a15f179cd60c4584b8a8c596927aadc462e27f2ca70c04e0071964a73ba7a75", "dest": "cargo/vendor/ahash-0.8.12"})
+        );
         assert_eq!(l[1]["contents"], "{\"package\": \"5a15f179cd60c4584b8a8c596927aadc462e27f2ca70c04e0071964a73ba7a75\", \"files\": {}}");
         assert_eq!(l[2]["dest-filename"], "config");
         assert!(render(&l).starts_with("[\n    {\n        \"type\": \"archive\""));
@@ -96,14 +117,20 @@ mod tests {
 
     #[test]
     fn git_and_checksumless_sources_are_refused() {
-        assert!(sources("[[package]]\nname = \"g\"\nversion = \"1\"\nsource = \"git+https://x/y#abc\"\n").is_err());
+        assert!(sources(
+            "[[package]]\nname = \"g\"\nversion = \"1\"\nsource = \"git+https://x/y#abc\"\n"
+        )
+        .is_err());
         assert!(sources("[[package]]\nname = \"g\"\nversion = \"1\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n").is_err());
     }
 
     #[test]
     fn the_checked_in_sources_are_what_the_lockfiles_give() {
         let root = crate::repo_root();
-        for (lock, json) in [("src/Cargo.lock", "cargo-sources-cli.json"), ("src/app/Cargo.lock", "cargo-sources.json")] {
+        for (lock, json) in [
+            ("src/Cargo.lock", "cargo-sources-cli.json"),
+            ("src/app/Cargo.lock", "cargo-sources.json"),
+        ] {
             let got = render(&sources(&std::fs::read_to_string(root.join(lock)).unwrap()).unwrap());
             let want = std::fs::read_to_string(root.join("packaging/flatpak").join(json)).unwrap();
             assert_eq!(got.trim_end(), want.trim_end(), "{json}");

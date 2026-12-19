@@ -102,7 +102,10 @@ async fn an_inbound_watch_is_gated_then_streams_until_unwatch() {
     // the leg holds no `watch` on the agent: the kernel's gate refuses
     peer.send_frame(watch.clone()).await.unwrap();
     let ungranted = next(&peer).await;
-    assert_eq!(ungranted["reason"], "unknown_agent", "the unknown answer: {ungranted}");
+    assert_eq!(
+        ungranted["reason"], "unknown_agent",
+        "the unknown answer: {ungranted}"
+    );
     // a name that is no agent
     peer.send_frame(json!({"type": "watch", "src": "nobody"}))
         .await
@@ -119,12 +122,11 @@ async fn an_inbound_watch_is_gated_then_streams_until_unwatch() {
         assert!(tokio::time::Instant::now() < end, "never watched");
         tokio::task::yield_now().await;
     }
-    fantastic_kernel::send::as_operator(kernel
-        .emit(
-            &AgentId::from(notes.as_str()),
-            json!({"type": "ping", "n": 1}),
-        ))
-        .await;
+    fantastic_kernel::send::as_operator(kernel.emit(
+        &AgentId::from(notes.as_str()),
+        json!({"type": "ping", "n": 1}),
+    ))
+    .await;
     assert_eq!(
         next(&peer).await,
         json!({"type": "event", "src": notes, "payload": {"type": "ping", "n": 1}})
@@ -143,12 +145,11 @@ async fn an_inbound_watch_is_gated_then_streams_until_unwatch() {
     let reply = next(&peer).await;
     assert_eq!(reply["type"], "settle", "{reply}");
     assert!(!kernel.has_watchers(&AgentId::from(notes.as_str())).await);
-    fantastic_kernel::send::as_operator(kernel
-        .emit(
-            &AgentId::from(notes.as_str()),
-            json!({"type": "ping", "n": 2}),
-        ))
-        .await;
+    fantastic_kernel::send::as_operator(kernel.emit(
+        &AgentId::from(notes.as_str()),
+        json!({"type": "ping", "n": 2}),
+    ))
+    .await;
     peer.send_frame(json!({"type": "call", "id": "after-ping", "target": notes,
                            "payload": {"type": "reflect"}}))
         .await

@@ -17,8 +17,7 @@ pub enum Presence {
     Idle,
 }
 
-impl Presence {
-}
+impl Presence {}
 
 /// Task labels the kernel's own plumbing holds open for the life of an agent.
 /// A watcher drain loop or a ledger flush is not "this agent is working" — and
@@ -70,7 +69,10 @@ mod tests {
         for done in [false, true] {
             for tasks in [vec![], vec![task("ai", "send")]] {
                 let p = of(&"ai".to_string(), &tasks, done);
-                assert!(matches!(p, Presence::Working | Presence::Done | Presence::Idle));
+                assert!(matches!(
+                    p,
+                    Presence::Working | Presence::Done | Presence::Idle
+                ));
             }
         }
     }

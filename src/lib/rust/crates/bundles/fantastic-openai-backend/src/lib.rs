@@ -50,7 +50,6 @@ pub const HANDLER_MODULE: &str = "openai_backend.tools";
 /// The name a required-field refusal carries.
 const BACKEND: &str = "openai_backend";
 
-
 const CFG: BackendConfig = BackendConfig {
     name: "openai_backend",
     // the server's window is the record's to name (`context_window`)
@@ -125,7 +124,9 @@ impl Provider for OpenAiProvider {
             })
             .collect();
         // A SIDE CALL'S OWN BOUND (a fold summary's budget) — else the record's.
-        let cap = max_tokens.map(|n| n.max(1) as u64).unwrap_or(self.max_tokens);
+        let cap = max_tokens
+            .map(|n| n.max(1) as u64)
+            .unwrap_or(self.max_tokens);
         let mut body = json!({
             "model": self.model,
             "messages": messages,
@@ -144,10 +145,17 @@ impl Provider for OpenAiProvider {
         }
         // THE EFFORT (#965): the server's `reasoning_effort`, whose levels end at `high`
         if let (Some(e), Some(obj)) = (self.effort, body.as_object_mut()) {
-            obj.insert("reasoning_effort".into(), json!(e.at_most(Effort::High).name()));
+            obj.insert(
+                "reasoning_effort".into(),
+                json!(e.at_most(Effort::High).name()),
+            );
         }
         let url = format!("{}/chat/completions", self.endpoint.trim_end_matches('/'));
-        let key = self.key.key(&self.endpoint).await?.filter(|k| !k.is_empty());
+        let key = self
+            .key
+            .key(&self.endpoint)
+            .await?
+            .filter(|k| !k.is_empty());
         let mut req = reqwest::Client::new().post(&url).json(&body);
         if let Some(key) = &key {
             req = req.bearer_auth(key);
@@ -164,7 +172,10 @@ impl Provider for OpenAiProvider {
                 .ok()
                 .and_then(|v| {
                     let e = v.get("error")?;
-                    e.get("message").and_then(Value::as_str).or_else(|| e.as_str()).map(str::to_string)
+                    e.get("message")
+                        .and_then(Value::as_str)
+                        .or_else(|| e.as_str())
+                        .map(str::to_string)
                 })
                 .unwrap_or(text);
             return Err(ProviderError {
@@ -182,7 +193,12 @@ impl Provider for OpenAiProvider {
             // a main pass runs at the record's bound; a side call names its own
             main_pass_max: max_tokens.is_none().then_some(cap),
         };
-        Ok(consume_sse(resp, st, self.stream_idle, self.endpoint.clone()))
+        Ok(consume_sse(
+            resp,
+            st,
+            self.stream_idle,
+            self.endpoint.clone(),
+        ))
     }
 }
 
@@ -270,7 +286,13 @@ struct SseState {
 /// record's `max_tokens` did not finish: it fails, naming the cut — the contract every
 /// backend keeps.
 fn main_pass_cut(st: &SseState) -> Option<ProviderError> {
-    let cut = st.report.lock().expect("report poisoned").stop_reason.as_deref() == Some("max_tokens");
+    let cut = st
+        .report
+        .lock()
+        .expect("report poisoned")
+        .stop_reason
+        .as_deref()
+        == Some("max_tokens");
     let bound = st.main_pass_max.filter(|_| cut)?;
     Some(ProviderError::raised(format!(
         "{BACKEND}: the pass was cut at max_tokens={bound} (finish_reason=length) — it did not \
@@ -279,7 +301,11 @@ fn main_pass_cut(st: &SseState) -> Option<ProviderError> {
 }
 
 /// One SSE line: `data: {json}` (or `data: [DONE]`); anything else is skipped.
-fn decode_line(line: &[u8], st: &mut SseState, out: &mut VecDeque<Result<ProviderEvent, ProviderError>>) {
+fn decode_line(
+    line: &[u8],
+    st: &mut SseState,
+    out: &mut VecDeque<Result<ProviderEvent, ProviderError>>,
+) {
     let line = String::from_utf8_lossy(line);
     let line = line.trim_end_matches('\r');
     let Some(data) = line.strip_prefix("data:") else {
@@ -294,7 +320,10 @@ fn decode_line(line: &[u8], st: &mut SseState, out: &mut VecDeque<Result<Provide
     };
     // An `{"error": {..}}` line after the 200 is a failed pass, not an end of stream (issue #945).
     if let Some(err) = parsed.get("error").filter(|e| e.is_object()) {
-        out.push_back(Err(ProviderError::in_stream_error("openai: stream error", err)));
+        out.push_back(Err(ProviderError::in_stream_error(
+            "openai: stream error",
+            err,
+        )));
         return;
     }
     note_usage(&parsed, &st.report, &st.usage);
@@ -316,7 +345,11 @@ fn decode_chunk_into(
     wrap: &mut ThinkWrap,
     out: &mut VecDeque<Result<ProviderEvent, ProviderError>>,
 ) {
-    let Some(delta) = parsed.get("choices").and_then(|c| c.get(0)).and_then(|c| c.get("delta")) else {
+    let Some(delta) = parsed
+        .get("choices")
+        .and_then(|c| c.get(0))
+        .and_then(|c| c.get("delta"))
+    else {
         return;
     };
     let think = delta
@@ -414,7 +447,14 @@ impl Handler for OpenAiBackendBundle {
         // `usage` is this agent's counts; every other verb is a provider verb
         let call = match call.provider() {
             Ok(call) => call,
-            Err(a) => return Ok(Some(fantastic_ai::usage::reply(kernel, agent_id.as_str(), BACKEND, a.reset == Some(true)))),
+            Err(a) => {
+                return Ok(Some(fantastic_ai::usage::reply(
+                    kernel,
+                    agent_id.as_str(),
+                    BACKEND,
+                    a.reset == Some(true),
+                )))
+            }
         };
         fantastic_ai::remote_provider::handle(
             agent_id,
@@ -441,7 +481,14 @@ impl Handler for OpenAiBackendBundle {
     ) -> Result<(Reply, Option<fantastic_kernel::outcome::Blob>), BundleError> {
         if let metered::Call::Complete(a) = &call {
             let image = a.image.as_ref();
-            if let Some(r) = fantastic_ai::image_bytes::on_binary(kernel, agent_id.as_str(), BACKEND, &a.rid, image, body) {
+            if let Some(r) = fantastic_ai::image_bytes::on_binary(
+                kernel,
+                agent_id.as_str(),
+                BACKEND,
+                &a.rid,
+                image,
+                body,
+            ) {
                 return Ok((Some(r), None));
             }
         }
@@ -466,8 +513,10 @@ impl Handler for OpenAiBackendBundle {
 }
 
 /// How this backend reads its key: a door's, optional.
-const KEYS: fantastic_ai::remote_provider::Keys =
-    fantastic_ai::remote_provider::Keys { backend: BACKEND, required: false };
+const KEYS: fantastic_ai::remote_provider::Keys = fantastic_ai::remote_provider::Keys {
+    backend: BACKEND,
+    required: false,
+};
 
 /// The provider this agent is configured for, built per call with the key read for
 /// it and the agent's counts. `endpoint` and `model` are REQUIRED — nothing is guessed.
@@ -506,7 +555,9 @@ fn build_provider_with(
 fn stop_of(meta: &Map<String, Value>) -> Option<Value> {
     match meta.get("stop")? {
         Value::String(s) if !s.is_empty() => Some(json!([s])),
-        Value::Array(a) if !a.is_empty() && a.iter().all(Value::is_string) => Some(Value::Array(a.clone())),
+        Value::Array(a) if !a.is_empty() && a.iter().all(Value::is_string) => {
+            Some(Value::Array(a.clone()))
+        }
         _ => None,
     }
 }
@@ -515,7 +566,10 @@ fn reflect_reply(agent_id: &AgentId, kernel: &Kernel) -> Value {
     let mut out = verbs::reflect_base(agent_id, kernel, MAN, CFG.model_window);
     let meta = helpers::agent_meta(agent_id, kernel);
     for key in ["temperature", "max_tokens"] {
-        out.insert(key.to_string(), RECORD.get(&meta, key).unwrap_or(Value::Null));
+        out.insert(
+            key.to_string(),
+            RECORD.get(&meta, key).unwrap_or(Value::Null),
+        );
     }
     Value::Object(out)
 }

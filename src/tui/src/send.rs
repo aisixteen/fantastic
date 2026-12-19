@@ -28,7 +28,9 @@ const PREFIX: &str = "$env:";
 pub fn main(argv: &[String]) -> ! {
     let (statedir, raw) = match argv {
         [raw] => (None, raw),
-        [flag, dir, raw] if flag == "--statedir" && !dir.is_empty() => (Some(PathBuf::from(dir)), raw),
+        [flag, dir, raw] if flag == "--statedir" && !dir.is_empty() => {
+            (Some(PathBuf::from(dir)), raw)
+        }
         _ => {
             eprintln!("fantastic send: `[--statedir DIR] <item>` — an item: '{{\"target\":…,\"payload\":{{\"type\":…}}}}' (got {} arguments)", argv.len());
             std::process::exit(2);
@@ -59,7 +61,10 @@ pub fn main(argv: &[String]) -> ! {
             std::process::exit(1);
         }
     }
-    let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+    let rt = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
         Ok(rt) => rt,
         Err(e) => {
             eprintln!("fantastic send: no runtime: {e}");
@@ -68,7 +73,11 @@ pub fn main(argv: &[String]) -> ! {
     };
     let code = match rt.block_on(call(item, &state.join("cli"))) {
         Ok(ack) => {
-            let _ = writeln!(std::io::stdout(), "{}", serde_json::to_string_pretty(&ack).unwrap_or_else(|_| ack.to_string()));
+            let _ = writeln!(
+                std::io::stdout(),
+                "{}",
+                serde_json::to_string_pretty(&ack).unwrap_or_else(|_| ack.to_string())
+            );
             i32::from(ack.get("status").and_then(Value::as_str) != Some("accepted"))
         }
         Err(e) => {
@@ -81,12 +90,22 @@ pub fn main(argv: &[String]) -> ! {
 
 /// Parse the item and resolve every `$env:NAME` in its payload through `env`.
 pub fn prepare(raw: &str, env: impl Fn(&str) -> Option<String>) -> Result<Value, String> {
-    let mut item: Value = serde_json::from_str(raw).map_err(|e| format!("the item is not JSON: {e}"))?;
-    let obj = item.as_object_mut().ok_or("the item must be one object {target, payload}")?;
-    if obj.get("target").and_then(Value::as_str).is_none_or(str::is_empty) {
+    let mut item: Value =
+        serde_json::from_str(raw).map_err(|e| format!("the item is not JSON: {e}"))?;
+    let obj = item
+        .as_object_mut()
+        .ok_or("the item must be one object {target, payload}")?;
+    if obj
+        .get("target")
+        .and_then(Value::as_str)
+        .is_none_or(str::is_empty)
+    {
         return Err("the item has no `target`".into());
     }
-    let payload = obj.get_mut("payload").filter(|p| p.is_object()).ok_or("the item has no `payload` object")?;
+    let payload = obj
+        .get_mut("payload")
+        .filter(|p| p.is_object())
+        .ok_or("the item has no `payload` object")?;
     resolve(payload, &env)?;
     Ok(item)
 }
@@ -98,7 +117,9 @@ fn resolve(v: &mut Value, env: &impl Fn(&str) -> Option<String>) -> Result<(), S
                 if name.is_empty() {
                     return Err(format!("`{PREFIX}` names no variable"));
                 }
-                let val = env(name).ok_or_else(|| format!("${name} is not set in this shell — nothing was sent"))?;
+                let val = env(name).ok_or_else(|| {
+                    format!("${name} is not set in this shell — nothing was sent")
+                })?;
                 *v = Value::String(val);
             }
         }
@@ -135,23 +156,33 @@ struct Session {
 
 impl Session {
     async fn open(cli: &Path) -> Result<Self, String> {
-        let sock = crate::local::connect(cli, MCP)
-            .await
-            .map_err(|e| format!("the kernel's MCP channel `{}` does not answer: {e}", crate::local::address(cli, MCP).display()))?;
+        let sock = crate::local::connect(cli, MCP).await.map_err(|e| {
+            format!(
+                "the kernel's MCP channel `{}` does not answer: {e}",
+                crate::local::address(cli, MCP).display()
+            )
+        })?;
         let (r, w) = sock.into_split();
-        let mut s = Self { lines: BufReader::new(r).lines(), w };
+        let mut s = Self {
+            lines: BufReader::new(r).lines(),
+            w,
+        };
         s.write(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
                "params": {"protocolVersion": "2025-11-25", "capabilities": {},
                           "clientInfo": {"name": "fantastic send", "version": env!("CARGO_PKG_VERSION")}}}))
             .await?;
-        s.write(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).await?;
+        s.write(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+            .await?;
         Ok(s)
     }
 
     async fn write(&mut self, m: &Value) -> Result<(), String> {
         let mut line = m.to_string();
         line.push('\n');
-        self.w.write_all(line.as_bytes()).await.map_err(|e| format!("write: {e}"))?;
+        self.w
+            .write_all(line.as_bytes())
+            .await
+            .map_err(|e| format!("write: {e}"))?;
         self.w.flush().await.map_err(|e| format!("write: {e}"))
     }
 
@@ -160,15 +191,25 @@ impl Session {
         self.write(&json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
                "params": {"name": "send", "arguments": {"items": [item]}}}))
             .await?;
-        while let Some(line) = self.lines.next_line().await.map_err(|e| format!("read: {e}"))? {
-            let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
+        while let Some(line) = self
+            .lines
+            .next_line()
+            .await
+            .map_err(|e| format!("read: {e}"))?
+        {
+            let Ok(msg) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
             if msg.get("id") != Some(&json!(2)) {
                 continue;
             }
             if let Some(e) = msg.get("error") {
                 return Err(format!("the kernel refused the call: {e}"));
             }
-            let text = msg.pointer("/result/content/0/text").and_then(Value::as_str).unwrap_or("");
+            let text = msg
+                .pointer("/result/content/0/text")
+                .and_then(Value::as_str)
+                .unwrap_or("");
             return match serde_json::from_str::<Value>(text) {
                 Ok(ack @ Value::Object(_)) => Ok(ack),
                 // a shape error on the item, or the leg's refusal: the tool's message, said as it is
@@ -204,13 +245,21 @@ mod tests {
 
     #[test]
     fn a_missing_variable_fails_before_sending() {
-        let e = prepare(r#"{"target":"t","payload":{"type":"v","k":"$env:NOPE"}}"#, env).unwrap_err();
+        let e = prepare(
+            r#"{"target":"t","payload":{"type":"v","k":"$env:NOPE"}}"#,
+            env,
+        )
+        .unwrap_err();
         assert!(e.contains("$NOPE is not set"), "{e}");
     }
 
     #[test]
     fn only_a_whole_value_is_resolved() {
-        let item = prepare(r#"{"target":"t","payload":{"type":"v","k":"x $env:KEY"}}"#, env).unwrap();
+        let item = prepare(
+            r#"{"target":"t","payload":{"type":"v","k":"x $env:KEY"}}"#,
+            env,
+        )
+        .unwrap();
         assert_eq!(item["payload"]["k"], "x $env:KEY");
     }
 
@@ -250,7 +299,9 @@ mod tests {
     async fn send_answers_only_the_ack() {
         let cli = scratch("ack");
         fake_channel(&cli).await;
-        let ack = call(json!({"target": "t", "payload": {"type": "v"}}), &cli).await.unwrap();
+        let ack = call(json!({"target": "t", "payload": {"type": "v"}}), &cli)
+            .await
+            .unwrap();
         assert_eq!(ack, json!({"pid": 7, "status": "accepted"}));
     }
 

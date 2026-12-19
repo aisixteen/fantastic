@@ -240,7 +240,11 @@ async fn a_pipe_job_always_names_its_command() {
         "{r}"
     );
     // …and an explicit empty command on a PTY is a typo, not "use the shell".
-    let r = start_call(&k, "sh_pipe", json!({"type": "start", "command": "", "pty": pty()}))
+    let r = start_call(
+        &k,
+        "sh_pipe",
+        json!({"type": "start", "command": "", "pty": pty()}),
+    )
     .await;
     assert_eq!(
         (&r["reason"], &r["arg"]),
@@ -262,7 +266,11 @@ async fn shell_true_permits_only_the_bare_shell_line() {
     )
     .await;
     // extra args are a different line — `shell` does not cover it
-    let r = start_call(&k, "sh_bare", json!({"type": "start", "args": ["-c", "id"], "pty": pty()}))
+    let r = start_call(
+        &k,
+        "sh_bare",
+        json!({"type": "start", "args": ["-c", "id"], "pty": pty()}),
+    )
     .await;
     assert_eq!(r["reason"], "unauthorized", "{r}");
     let err = r["error"].as_str().unwrap_or("");
@@ -276,7 +284,11 @@ async fn shell_true_permits_only_the_bare_shell_line() {
     let r = start_call(&k, "sh_bare", json!({"type": "start", "command": sh})).await;
     assert_eq!(r["reason"], "unauthorized", "{r}");
     // naming the shell explicitly on a PTY is the same line, so it is permitted
-    let r = start_call(&k, "sh_bare", json!({"type": "start", "command": sh, "pty": pty()}))
+    let r = start_call(
+        &k,
+        "sh_bare",
+        json!({"type": "start", "command": sh, "pty": pty()}),
+    )
     .await;
     assert_eq!(r["status"], "running", "{r}");
     teardown(&k, "sh_bare");
@@ -300,7 +312,11 @@ async fn shell_login_permits_exactly_the_login_line() {
     let login = fantastic_exec::sys::LOGIN_ARGS;
     if !login.is_empty() {
         // the bare shell, NAMED, is not the login line
-        let r = start_call(&k, "sh_login", json!({"type": "start", "command": sh, "pty": pty()}))
+        let r = start_call(
+            &k,
+            "sh_login",
+            json!({"type": "start", "command": sh, "pty": pty()}),
+        )
         .await;
         assert_eq!(r["reason"], "unauthorized", "{r}");
         let err = r["error"].as_str().unwrap_or("");
@@ -310,7 +326,11 @@ async fn shell_login_permits_exactly_the_login_line() {
         );
     }
     // another tail is not it either
-    let r = start_call(&k, "sh_login", json!({"type": "start", "args": ["-x"], "pty": pty()}))
+    let r = start_call(
+        &k,
+        "sh_login",
+        json!({"type": "start", "args": ["-x"], "pty": pty()}),
+    )
     .await;
     assert_eq!(r["reason"], "unauthorized", "{r}");
     assert!(
@@ -330,7 +350,11 @@ async fn shell_login_permits_exactly_the_login_line() {
     events_until(&mut rx, |t| t.contains(&up)).await;
     call(&k, "sh_login", json!({"type": "stop"})).await;
     // …and the line spelled out is the same line
-    let r = start_call(&k, "sh_login", json!({"type": "start", "args": login, "pty": pty()}))
+    let r = start_call(
+        &k,
+        "sh_login",
+        json!({"type": "start", "args": login, "pty": pty()}),
+    )
     .await;
     assert_eq!(r["status"], "running", "{r}");
     teardown(&k, "sh_login");
@@ -388,7 +412,11 @@ async fn shell_does_not_disable_the_allowlist() {
         json!({"env": {SHELL_VAR: sh}, "shell": true, "allowed": [allowed]}),
     )
     .await;
-    let r = start_call(&k, "sh_list", json!({"type": "start", "command": echo, "args": ["x"]}))
+    let r = start_call(
+        &k,
+        "sh_list",
+        json!({"type": "start", "command": echo, "args": ["x"]}),
+    )
     .await;
     // the allowlisted line ran (it may have ended already)
     assert!(r["job_id"].is_i64() && r.get("reason").is_none(), "{r}");
@@ -453,12 +481,7 @@ async fn a_relative_cwd_runs_in_the_work_folder() {
     )
     .await;
     assert_eq!(made["id"], "rel", "{made}");
-    let r = call(
-        &kernel,
-        "rel",
-        json!({"type": "run", "command": "pwd"}),
-    )
-    .await;
+    let r = call(&kernel, "rel", json!({"type": "run", "command": "pwd"})).await;
     let want = std::fs::canonicalize(tmp.path()).unwrap();
     let want = want.to_string_lossy();
     let ran_there = r["lines"]
@@ -486,7 +509,12 @@ async fn a_login_terminal_writes_its_last_launched_command_on_its_own_record() {
     let r = start_call(&k, "sh_last", json!({"type": "start", "pty": pty()})).await;
     assert_eq!(r["status"], "running", "{r}");
     let job = r["job_id"].clone();
-    let w = call(&k, "sh_last", json!({"type": "write", "job_id": job, "data": "sleep 30\n"})).await;
+    let w = call(
+        &k,
+        "sh_last",
+        json!({"type": "write", "job_id": job, "data": "sleep 30\n"}),
+    )
+    .await;
     assert!(w.get("error").is_none(), "{w}");
     let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
     loop {

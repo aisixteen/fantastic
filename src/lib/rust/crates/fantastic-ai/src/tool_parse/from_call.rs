@@ -16,8 +16,8 @@ use crate::dialect::Call;
 use crate::grammar::Grammar;
 use crate::model_format::fill;
 use crate::model_format::texts::{
-    FAULT_ARGS_SHAPE, FAULT_NOT_A_TOOL, FAULT_NO_TARGET, FAULT_PAYLOAD, FAULT_ROUTING, FAULT_ROUTING_KEY,
-    FAULT_SEND_ARGS, FAULT_STOP_REASON,
+    FAULT_ARGS_SHAPE, FAULT_NOT_A_TOOL, FAULT_NO_TARGET, FAULT_PAYLOAD, FAULT_ROUTING,
+    FAULT_ROUTING_KEY, FAULT_SEND_ARGS, FAULT_STOP_REASON,
 };
 
 /// A refusal's text with the key names of `g` filled in (`{routing}`, `{payload}`, `{type}`,
@@ -38,7 +38,11 @@ pub(crate) fn keyed(g: &Grammar, text: &str, extra: &[(&str, &str)]) -> String {
 pub fn tool_call(g: &Grammar, call: &Call) -> Result<ToolCall, String> {
     let written = call.name.as_str();
     let Some(name) = g.tool_id(written) else {
-        return Err(keyed(g, FAULT_NOT_A_TOOL, &[("name", written), ("tools", &g.tools().join(", "))]));
+        return Err(keyed(
+            g,
+            FAULT_NOT_A_TOOL,
+            &[("name", written), ("tools", &g.tools().join(", "))],
+        ));
     };
     let Value::Object(args) = &call.arguments else {
         return Err(keyed(g, FAULT_ARGS_SHAPE, &[]));
@@ -62,17 +66,29 @@ fn send(g: &Grammar, args: &Map<String, Value>) -> Result<ToolCall, String> {
         return Err(keyed(g, FAULT_ROUTING, &[]));
     };
     if let Some(k) = written.keys().find(|k| g.route_id(k).is_none()) {
-        return Err(keyed(g, FAULT_ROUTING_KEY, &[("key", k.as_str()), ("fields", g.routes().join(", ").as_str())]));
+        return Err(keyed(
+            g,
+            FAULT_ROUTING_KEY,
+            &[
+                ("key", k.as_str()),
+                ("fields", g.routes().join(", ").as_str()),
+            ],
+        ));
     }
     // the routing under its ids
-    let routing: Map<String, Value> = written.iter().filter_map(|(k, v)| g.route_id(k).map(|id| (id.to_string(), v.clone()))).collect();
+    let routing: Map<String, Value> = written
+        .iter()
+        .filter_map(|(k, v)| g.route_id(k).map(|id| (id.to_string(), v.clone())))
+        .collect();
     let payload = match args.get(payload_key) {
         None => Map::new(),
         Some(Value::Object(p)) => p.clone(),
         Some(_) => return Err(keyed(g, FAULT_PAYLOAD, &[])),
     };
     let target = match routing.get("target_id") {
-        Some(Value::String(s)) => (!s.trim().is_empty()).then(|| Value::String(s.trim().to_string())),
+        Some(Value::String(s)) => {
+            (!s.trim().is_empty()).then(|| Value::String(s.trim().to_string()))
+        }
         Some(Value::Null) | None => None,
         // a target of any other shape reaches the router, which answers with its own refusal
         Some(other) => Some(other.clone()),
@@ -99,7 +115,8 @@ fn send(g: &Grammar, args: &Map<String, Value>) -> Result<ToolCall, String> {
 
 /// A value that is text with more than spaces in it.
 fn has_text(v: Option<&Value>) -> bool {
-    v.and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty())
+    v.and_then(Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty())
 }
 
 /// Does a `to` name anyone: a non-empty text or list, or any other value.

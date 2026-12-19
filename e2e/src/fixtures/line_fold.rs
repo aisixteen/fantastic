@@ -14,10 +14,10 @@
 //! members, read back through `history {fold}` and `recall`.
 
 use super::passes::Watch;
-use crate::mocks::{Mock, Opts, Provider, DONE as MOCK_DONE};
 use super::{ask, provider, py_dumps};
 use crate::host::{Faces, HostKernel, KernelSpec};
 use crate::lines;
+use crate::mocks::{Mock, Opts, Provider, DONE as MOCK_DONE};
 use crate::value::{cut, short};
 use crate::verdict::Checks;
 use crate::Result;
@@ -58,7 +58,11 @@ pub fn line(text: &str) -> String {
 /// The chat messages of a request: a recorded pass body, or a body itself.
 #[must_use]
 pub fn messages(req: &Value) -> Vec<Value> {
-    let body = if req.get("messages").is_some() { req } else { &req["body"] };
+    let body = if req.get("messages").is_some() {
+        req
+    } else {
+        &req["body"]
+    };
     body["messages"].as_array().cloned().unwrap_or_default()
 }
 
@@ -67,7 +71,11 @@ pub fn messages(req: &Value) -> Vec<Value> {
 pub fn content_of(m: &Value) -> String {
     match &m["content"] {
         Value::String(s) => s.clone(),
-        Value::Array(a) => a.iter().filter(|b| b.is_object()).map(|b| b["text"].as_str().unwrap_or("")).collect(),
+        Value::Array(a) => a
+            .iter()
+            .filter(|b| b.is_object())
+            .map(|b| b["text"].as_str().unwrap_or(""))
+            .collect(),
         _ => String::new(),
     }
 }
@@ -76,7 +84,11 @@ pub fn content_of(m: &Value) -> String {
 /// is one, else "": the ask's words are in its messages, never in a message of the chat.
 #[must_use]
 pub fn own_ask(req: &Value) -> String {
-    let text = messages(req).iter().map(content_of).collect::<Vec<_>>().join("\n");
+    let text = messages(req)
+        .iter()
+        .map(content_of)
+        .collect::<Vec<_>>()
+        .join("\n");
     if text.contains(FOLD_ASK) || text.contains(RECALL_ASK) {
         text
     } else {
@@ -149,23 +161,49 @@ impl Rig {
     ///
     /// # Errors
     /// A kernel that does not boot, a mock that does not bind.
-    pub async fn new(spec: &KernelSpec, work: &Path, summary_body: &str, summary_title: &str) -> Result<Self> {
+    pub async fn new(
+        spec: &KernelSpec,
+        work: &Path,
+        summary_body: &str,
+        summary_title: &str,
+    ) -> Result<Self> {
         let hk = HostKernel::boot_with(
             spec,
             work,
-            Faces { reach: [AI, PROV, "memory", "creds"].map(String::from).to_vec(), ..Faces::default() },
+            Faces {
+                reach: [AI, PROV, "memory", "creds"].map(String::from).to_vec(),
+                ..Faces::default()
+            },
         )
         .await?;
-        let mock = Mock::start_with(Provider::Vllm, MODEL, Opts { sized: true, ..Opts::default() }).await?;
+        let mock = Mock::start_with(
+            Provider::Vllm,
+            MODEL,
+            Opts {
+                sized: true,
+                ..Opts::default()
+            },
+        )
+        .await?;
         let (body, title) = (summary_body.to_string(), summary_title.to_string());
         mock.set_responder(move |req| own_asks(req, &body, &title));
-        Ok(Self { hk, mock, checks: Checks::new(), chat_ev: None })
+        Ok(Self {
+            hk,
+            mock,
+            checks: Checks::new(),
+            chat_ev: None,
+        })
     }
 
     /// The chat's own asks to a body's text: the summariser's, a recall's.
     #[must_use]
     pub fn asks(&self, marker: &str) -> Vec<String> {
-        self.mock.passes().iter().map(|e| own_ask(&e.body_or_empty())).filter(|a| a.contains(FOLD_ASK) && a.contains(marker)).collect()
+        self.mock
+            .passes()
+            .iter()
+            .map(|e| own_ask(&e.body_or_empty()))
+            .filter(|a| a.contains(FOLD_ASK) && a.contains(marker))
+            .collect()
     }
 
     /// One check, printed and kept.
@@ -182,12 +220,17 @@ impl Rig {
         // reach both by position (`rest`) or by the `ws` line on `rest`.
         let rec = self
             .hk
-            .create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "id": PROV,
+            .create(
+                json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "id": PROV,
                            "endpoint": self.mock.url(), "model": MODEL,
                            "context_window": 262_144, "kv_slots": 4, "kv_overflow": "evict",
-                           "memory_store_id": "memory", "can": {"memory": lines::all()}}))
+                           "memory_store_id": "memory", "can": {"memory": lines::all()}}),
+            )
             .await?;
-        self.need(rec["id"] == PROV, format!("create {PROV}: {}", short(&rec, 200)));
+        self.need(
+            rec["id"] == PROV,
+            format!("create {PROV}: {}", short(&rec, 200)),
+        );
         let rec = self
             .hk
             .create(json!({"parent_id": "rest", "handler_module": "ai_chat.tools", "id": AI,
@@ -197,7 +240,10 @@ impl Rig {
                            "memory_store_id": "memory",
                            "can": {"memory": lines::all(), PROV: provider()}}))
             .await?;
-        self.need(rec["id"] == AI, format!("create {AI}: {}", short(&rec, 200)));
+        self.need(
+            rec["id"] == AI,
+            format!("create {AI}: {}", short(&rec, 200)),
+        );
         self.chat_ev = Some(Watch::start(self.hk.port, AI).await?);
         Ok(())
     }
@@ -217,7 +263,11 @@ impl Rig {
     /// How many of the mock's requests were the chat's passes (not its own asks).
     #[must_use]
     pub fn answered(&self) -> usize {
-        self.mock.passes().iter().filter(|e| own_ask(&e.body_or_empty()).is_empty()).count()
+        self.mock
+            .passes()
+            .iter()
+            .filter(|e| own_ask(&e.body_or_empty()).is_empty())
+            .count()
     }
 
     /// One person's message and the model's scripted answer, then the chain settles.
@@ -227,7 +277,13 @@ impl Rig {
     pub async fn exchange(&mut self, text: &str, reply: &str) -> Result<()> {
         let before = self.answered();
         self.mock.reply(&[reply]);
-        let out = self.hk.send(AI, json!({"type": "send", "client_id": "cli", "text": text})).await?;
+        let out = self
+            .hk
+            .send(
+                AI,
+                json!({"type": "send", "client_id": "cli", "text": text}),
+            )
+            .await?;
         if crate::value::truthy(&out["error"]) {
             self.need(false, format!("the send is accepted: {}", short(&out, 200)));
         }
@@ -237,7 +293,10 @@ impl Rig {
         }
         if self.answered() <= before {
             let n = self.answered();
-            self.need(false, format!("the scripted answer is asked for: {n} passes"));
+            self.need(
+                false,
+                format!("the scripted answer is asked for: {n} passes"),
+            );
         }
         if !self.idle(60.0).await {
             self.need(false, "the chain settles");
@@ -247,9 +306,18 @@ impl Rig {
 
     async fn window(&mut self, w: u64) -> Result<()> {
         let root = self.hk.root_id.clone();
-        let r = self.hk.send(&root, json!({"type": "update_agent", "id": AI, "context_window": w})).await?;
+        let r = self
+            .hk
+            .send(
+                &root,
+                json!({"type": "update_agent", "id": AI, "context_window": w}),
+            )
+            .await?;
         if r["updated"] != true {
-            self.need(false, format!("the chat's window set to {w}: {}", short(&r, 200)));
+            self.need(
+                false,
+                format!("the chat's window set to {w}: {}", short(&r, 200)),
+            );
         }
         Ok(())
     }
@@ -293,7 +361,10 @@ impl Rig {
         let (rows, first) = got?;
         if let Some(t) = first["total"].as_u64() {
             if rows.len() as u64 != t {
-                self.need(false, format!("history {a}: {} rows paged of {t}", rows.len()));
+                self.need(
+                    false,
+                    format!("history {a}: {} rows paged of {t}", rows.len()),
+                );
             }
         }
         Ok((rows, first))
@@ -316,8 +387,16 @@ impl Rig {
     pub async fn fold_ids(&self) -> Result<Vec<i64>> {
         let cs = self.hk.send(AI, json!({"type": "context_status"})).await?;
         let mut out = Vec::new();
-        for i in cs["last_projection"]["view_ids"].as_array().into_iter().flatten().filter_map(Value::as_i64) {
-            let h = self.hk.send(AI, json!({"type": "history", "fold": i, "limit": 1})).await?;
+        for i in cs["last_projection"]["view_ids"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_i64)
+        {
+            let h = self
+                .hk
+                .send(AI, json!({"type": "history", "fold": i, "limit": 1}))
+                .await?;
             if h["fold"]["kind"] == "fold" {
                 out.push(i);
             }
@@ -334,14 +413,25 @@ impl Rig {
         let head = &h["fold"];
         let mut members = Vec::new();
         for r in &rows {
-            let got = self.hk.send(AI, json!({"type": "recall", "id": r["id"]})).await?;
-            let first = got["messages"].as_array().and_then(|a| a.first()).cloned().unwrap_or(json!({}));
+            let got = self
+                .hk
+                .send(AI, json!({"type": "recall", "id": r["id"]}))
+                .await?;
+            let first = got["messages"]
+                .as_array()
+                .and_then(|a| a.first())
+                .cloned()
+                .unwrap_or(json!({}));
             let content = match &first["content"] {
                 Value::Null => String::new(),
                 Value::String(s) => s.clone(),
                 other => other.to_string(),
             };
-            members.push(Member { id: r["id"].as_i64().unwrap_or(-1), role: r["role"].as_str().map(str::to_string), content });
+            members.push(Member {
+                id: r["id"].as_i64().unwrap_or(-1),
+                role: r["role"].as_str().map(str::to_string),
+                content,
+            });
         }
         Ok(Fold {
             id: fid,
@@ -366,7 +456,12 @@ impl Rig {
         for k in 0..LIMIT {
             let (text, reply) = step(k);
             self.exchange(&text, &reply).await?;
-            let fresh: Vec<i64> = self.fold_ids().await?.into_iter().filter(|f| !known.contains(f)).collect();
+            let fresh: Vec<i64> = self
+                .fold_ids()
+                .await?
+                .into_iter()
+                .filter(|f| !known.contains(f))
+                .collect();
             if !fresh.is_empty() {
                 println!("  info {label}: a fold after {} passes: {fresh:?}", k + 1);
                 known.extend(fresh.iter().copied());
@@ -375,10 +470,15 @@ impl Rig {
         }
         let rows = self.history().await?;
         let passes = self.mock.passes();
-        let sizes: Vec<usize> = passes.iter().map(|t| blob(&t.body_or_empty()).chars().count()).collect();
+        let sizes: Vec<usize> = passes
+            .iter()
+            .map(|t| blob(&t.body_or_empty()).chars().count())
+            .collect();
         let tail = &sizes[sizes.len().saturating_sub(3)..];
         let cs = self.hk.send(AI, json!({"type": "context_status"})).await?;
-        let last = passes.last().map(|t| t.body_or_empty()["stream_options"].clone());
+        let last = passes
+            .last()
+            .map(|t| t.body_or_empty()["stream_options"].clone());
         println!(
             "  info {label}: {} rows, {} requests, last request sizes {tail:?}, context {}, usage {:?}",
             rows.len(),
@@ -398,8 +498,13 @@ impl Rig {
         let mut out = None;
         for m in sorted {
             if m.role.as_deref() == Some("assistant") {
-                let last = crate::ai::grammar::scan(&m.content).into_iter().filter(|f| f.closed).filter_map(|f| f.json.ok())
-                    .filter(|v| v["name"] == "line_summary").filter_map(|v| v["arguments"]["text"].as_str().map(str::to_string)).next_back();
+                let last = crate::ai::grammar::scan(&m.content)
+                    .into_iter()
+                    .filter(|f| f.closed)
+                    .filter_map(|f| f.json.ok())
+                    .filter(|v| v["name"] == "line_summary")
+                    .filter_map(|v| v["arguments"]["text"].as_str().map(str::to_string))
+                    .next_back();
                 if let Some(t) = last {
                     out = Some(t.split_whitespace().collect::<Vec<_>>().join(" "));
                 }
@@ -428,7 +533,11 @@ fn own_asks(req: &Value, body: &str, title: &str) -> Option<String> {
     let ask = own_ask(req);
     if ask.contains(FOLD_ASK) {
         // the body alone when the stretch has its line; a title line first otherwise
-        return Some(if ask.contains(BODY_ASK) { body.to_string() } else { format!("{title}\n\n{body}") });
+        return Some(if ask.contains(BODY_ASK) {
+            body.to_string()
+        } else {
+            format!("{title}\n\n{body}")
+        });
     }
     if ask.contains(RECALL_ASK) {
         return Some("{}".into());
@@ -446,7 +555,10 @@ mod tests {
         assert!(own_ask(&ask).contains(FOLD_ASK));
         let blocks = json!({"body": {"messages": [{"role": "user", "content": [{"type": "text", "text": RECALL_ASK}]}]}});
         assert!(own_ask(&blocks).contains(RECALL_ASK));
-        assert_eq!(own_ask(&json!({"messages": [{"role": "user", "content": "hello"}]})), "");
+        assert_eq!(
+            own_ask(&json!({"messages": [{"role": "user", "content": "hello"}]})),
+            ""
+        );
         assert_eq!(own_asks(&ask, "B", "T").as_deref(), Some("T\n\nB"));
         let body_only = json!({"messages": [{"content": format!("{FOLD_ASK} {BODY_ASK}")}]});
         assert_eq!(own_asks(&body_only, "B", "T").as_deref(), Some("B"));
@@ -461,8 +573,16 @@ mod tests {
 
     #[test]
     fn the_latest_line_of_the_stretch() {
-        let m = |id, role: &str, content: &str| Member { id, role: Some(role.into()), content: content.into() };
-        let ms = [m(5, "assistant", &line("two  words")), m(2, "assistant", &line("first")), m(3, "user", &line("no"))];
+        let m = |id, role: &str, content: &str| Member {
+            id,
+            role: Some(role.into()),
+            content: content.into(),
+        };
+        let ms = [
+            m(5, "assistant", &line("two  words")),
+            m(2, "assistant", &line("first")),
+            m(3, "user", &line("no")),
+        ];
         assert_eq!(Rig::last_line(&ms).as_deref(), Some("two words"));
         assert_eq!(Rig::last_line(&[m(1, "assistant", "none")]), None);
     }

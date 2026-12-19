@@ -60,7 +60,12 @@ impl Handler for FakeAi {
         fantastic_kernel::fixture_record!()
     }
 
-    async fn handle(&self, _id: &AgentId, call: Self::Call, _k: &Arc<Kernel>) -> Result<Option<Value>, BundleError> {
+    async fn handle(
+        &self,
+        _id: &AgentId,
+        call: Self::Call,
+        _k: &Arc<Kernel>,
+    ) -> Result<Option<Value>, BundleError> {
         Ok(match call {
             fake_ai_verbs::Call::Ping(_) => Some(json!({"pong": true})),
             fake_ai_verbs::Call::Complete(_) => Some(json!({"done": true})),
@@ -107,7 +112,12 @@ impl Handler for RefusingAi {
         &needs_field::RECORD
     }
 
-    async fn handle(&self, _id: &AgentId, call: Self::Call, _k: &Arc<Kernel>) -> Result<Option<Value>, BundleError> {
+    async fn handle(
+        &self,
+        _id: &AgentId,
+        call: Self::Call,
+        _k: &Arc<Kernel>,
+    ) -> Result<Option<Value>, BundleError> {
         Ok(match call {
             refusing_ai_verbs::Call::Ping(_) => Some(json!({"pong": true})),
             refusing_ai_verbs::Call::Reflect(_) => None,
@@ -144,7 +154,12 @@ impl Handler for FakeStore {
         fantastic_kernel::fixture_record!()
     }
 
-    async fn handle(&self, id: &AgentId, call: Self::Call, _k: &Arc<Kernel>) -> Result<Option<Value>, BundleError> {
+    async fn handle(
+        &self,
+        id: &AgentId,
+        call: Self::Call,
+        _k: &Arc<Kernel>,
+    ) -> Result<Option<Value>, BundleError> {
         let mut rows = self.0.lock().unwrap();
         Ok(Some(match call {
             store_verbs::Call::Append(a) => {
@@ -157,11 +172,14 @@ impl Handler for FakeStore {
     }
 }
 
-
 /// A host on a kernel whose root is `kernel`, the human `user`, a canvas `canvas_root`
 /// (handler `canvas_handler`, which `register` has put on the kernel's catalog) and the
 /// memory store `memory`. The test drives it as the operator.
-pub async fn host_on(name: &str, canvas_handler: &str, register: impl FnOnce(&mut Kernel)) -> (Host, PathBuf) {
+pub async fn host_on(
+    name: &str,
+    canvas_handler: &str,
+    register: impl FnOnce(&mut Kernel),
+) -> (Host, PathBuf) {
     let dir = std::env::temp_dir().join(format!("fc-create-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -174,15 +192,28 @@ pub async fn host_on(name: &str, canvas_handler: &str, register: impl FnOnce(&mu
         fantastic_core::KernelStateBundle::default(),
     );
     register(&mut kernel);
-    kernel.bundles.register("vllm_backend.tools", FakeAi("vllm_backend.tools"));
-    kernel.bundles.register("ai_chat.tools", FakeAi("ai_chat.tools"));
+    kernel
+        .bundles
+        .register("vllm_backend.tools", FakeAi("vllm_backend.tools"));
+    kernel
+        .bundles
+        .register("ai_chat.tools", FakeAi("ai_chat.tools"));
     kernel.bundles.register("ollama_backend.tools", RefusingAi);
-    kernel.bundles.register("fake_store.tools", FakeStore::default());
-    kernel.bundles.register("file_bridge.tools", fantastic_file::FileBundle::default());
-    kernel.bundles.register(fantastic_user::HANDLER_MODULE, fantastic_user::UserBundle);
+    kernel
+        .bundles
+        .register("fake_store.tools", FakeStore::default());
+    kernel
+        .bundles
+        .register("file_bridge.tools", fantastic_file::FileBundle::default());
+    kernel
+        .bundles
+        .register(fantastic_user::HANDLER_MODULE, fantastic_user::UserBundle);
     kernel.bundles.register(
         fantastic_user_home_store::user_store::HANDLER_MODULE,
-        fantastic_user_home_store::user_store::UserStore::new(Ok(dir.join("home")), dir.join("project")),
+        fantastic_user_home_store::user_store::UserStore::new(
+            Ok(dir.join("home")),
+            dir.join("project"),
+        ),
     );
     let kernel = Arc::new(kernel);
     let root = Agent::new(
@@ -195,7 +226,11 @@ pub async fn host_on(name: &str, canvas_handler: &str, register: impl FnOnce(&mu
     );
     fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
     kernel.set_root(root);
-    let h = Host { kernel, cfg: ClientCfg::here(), root: "kernel".to_string() };
+    let h = Host {
+        kernel,
+        cfg: ClientCfg::here(),
+        root: "kernel".to_string(),
+    };
     for spec in [
         json!({"parent_id": "kernel", "id": "memory", "handler_module": fantastic_core::HANDLER_MODULE}),
         // the key store each trust area names (#918)
@@ -218,7 +253,10 @@ pub async fn host_on(name: &str, canvas_handler: &str, register: impl FnOnce(&mu
 
 /// The record of agent `id` on `h`.
 pub fn record_of(h: &Host, id: &str) -> Map<String, Value> {
-    h.kernel.resolve_target(id).map(|a| a.record().meta.clone()).unwrap_or_default()
+    h.kernel
+        .resolve_target(id)
+        .map(|a| a.record().meta.clone())
+        .unwrap_or_default()
 }
 
 /// `host_on` with a plain agent (the core's own bundle) as the canvas node.

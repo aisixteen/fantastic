@@ -45,19 +45,23 @@ async fn bridge(tmp: &tempfile::TempDir, extra: Value) -> Arc<Kernel> {
     cfg.as_object_mut()
         .unwrap()
         .extend(extra.as_object().unwrap().clone());
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), cfg)])
-        .await
-        .remove(0)
-        .result;
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from("kernel_state"), cfg)],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["id"], "fb", "{r}");
     kernel
 }
 
 /// A verb over the BINARY channel: the header plus the body at `bytes`.
 async fn bin(k: &Arc<Kernel>, header: Value, blob: &[u8]) -> Value {
-    fantastic_kernel::test_support::send_settled(k, vec![
-        Item::new(AgentId::from("fb"), header).with_binary_key("bytes", blob.to_vec())
-    ])
+    fantastic_kernel::test_support::send_settled(
+        k,
+        vec![Item::new(AgentId::from("fb"), header).with_binary_key("bytes", blob.to_vec())],
+    )
     .await
     .remove(0)
     .result
@@ -157,15 +161,23 @@ async fn undo_outside_is_refused() {
     // slot back in and overwrite "changed\n" with "secret\n".
     let tmp = tempfile::TempDir::new().unwrap();
     let k = bridge(&tmp, json!({"allow": ["sub", "other.txt"]})).await;
-    let w = bin(&k, json!({"type": "write", "path": "other.txt"}), b"changed\n").await;
+    let w = bin(
+        &k,
+        json!({"type": "write", "path": "other.txt"}),
+        b"changed\n",
+    )
+    .await;
     assert!(w.get("error").is_none(), "{w}");
-    let r = fantastic_kernel::test_support::send_settled(&k, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &k,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "update_agent", "id": "fb", "allow": ["sub"]}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(r.get("error").is_none(), "{r}");
     refused(&bin(&k, json!({"type": "undo", "path": "other.txt"}), b"").await);
     assert_eq!(
@@ -230,7 +242,6 @@ async fn inside_paths_work_for_every_verb() {
     assert_eq!(std::fs::read(served(&tmp, "sub/in.txt")).unwrap(), b"new\n");
 }
 
-
 #[tokio::test]
 async fn binary_and_json_channels_give_the_same_refusal() {
     let tmp = tempfile::TempDir::new().unwrap();
@@ -252,7 +263,11 @@ async fn the_state_folder_is_refused_under_a_whole_project_allow() {
     std::fs::write(&rec, "can: secret\n").unwrap();
     let p = ".fantastic/agents/x/agent.yaml";
     for verb in ["read", "read_stream", "watch_path", "list"] {
-        let path = if verb == "list" { ".fantastic/agents" } else { p };
+        let path = if verb == "list" {
+            ".fantastic/agents"
+        } else {
+            p
+        };
         let r = bin(&k, json!({"type": verb, "path": path}), b"").await;
         refused(&r);
         assert!(!r.to_string().contains("secret"), "{verb}: {r}");
@@ -260,7 +275,10 @@ async fn the_state_folder_is_refused_under_a_whole_project_allow() {
     let top = bin(&k, json!({"type": "list", "path": "."}), b"").await;
     assert!(!top.to_string().contains(".fantastic"), "{top}");
     assert!(top.to_string().contains("other.txt"), "{top}");
-    assert!(txt(&k, json!({"type": "read", "path": "other.txt"})).await.get("error").is_none());
+    assert!(txt(&k, json!({"type": "read", "path": "other.txt"}))
+        .await
+        .get("error")
+        .is_none());
 }
 
 /// A bridge rooted over a work folder whose `allow` names no path under `.fantastic/`
@@ -269,8 +287,18 @@ async fn the_state_folder_is_refused_under_a_whole_project_allow() {
 async fn write_under_state_folder_outside_allow_is_refused_and_creates_nothing() {
     let tmp = tempfile::TempDir::new().unwrap();
     let k = bridge(&tmp, json!({})).await;
-    let r = txt(&k, json!({"type": "write", "path": ".fantastic/agents/x.json", "bytes": "{}"})).await;
+    let r = txt(
+        &k,
+        json!({"type": "write", "path": ".fantastic/agents/x.json", "bytes": "{}"}),
+    )
+    .await;
     assert_eq!(r["reason"], "not_found", "{r}");
-    assert!(r["error"].as_str().unwrap().contains("is not exposed by this bridge"), "{r}");
+    assert!(
+        r["error"]
+            .as_str()
+            .unwrap()
+            .contains("is not exposed by this bridge"),
+        "{r}"
+    );
     assert!(!served(&tmp, ".fantastic/agents/x.json").exists());
 }

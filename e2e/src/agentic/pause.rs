@@ -43,7 +43,10 @@ pub struct Opts {
 
 impl Default for Opts {
     fn default() -> Self {
-        Self { watch: Duration::from_millis(500), quiet_bound: Duration::from_secs(20) }
+        Self {
+            watch: Duration::from_millis(500),
+            quiet_bound: Duration::from_secs(20),
+        }
     }
 }
 
@@ -59,7 +62,11 @@ async fn quiet(k: &HostKernel, bound: Duration) -> Result<()> {
     while tokio::time::Instant::now() < end {
         // NO EVENT: QUIET is the absence of work held over six reads of `ps` in a row
         tokio::time::sleep(Duration::from_millis(50)).await;
-        still = if k.quiet(&["ai"]).await? { still + 1 } else { 0 };
+        still = if k.quiet(&["ai"]).await? {
+            still + 1
+        } else {
+            0
+        };
         if still >= 6 {
             return Ok(());
         }
@@ -69,12 +76,20 @@ async fn quiet(k: &HostKernel, bound: Duration) -> Result<()> {
 
 /// The text of every message of a pass request.
 fn contents(r: &Request) -> Vec<String> {
-    r.body.as_ref().and_then(|b| b["messages"].as_array()).into_iter().flatten().map(|m| content_text(&m["content"])).collect()
+    r.body
+        .as_ref()
+        .and_then(|b| b["messages"].as_array())
+        .into_iter()
+        .flatten()
+        .map(|m| content_text(&m["content"]))
+        .collect()
 }
 
 /// The whole request as one string (the JSON text of `messages`).
 fn whole(r: &Request) -> String {
-    r.body.as_ref().map_or_else(String::new, |b| b["messages"].to_string())
+    r.body
+        .as_ref()
+        .map_or_else(String::new, |b| b["messages"].to_string())
 }
 
 fn mentions(s: &str) -> bool {
@@ -111,28 +126,59 @@ async fn body(env: &Env, rig: &mut Rig, m: &Mock, opts: &Opts) -> Result<Outcome
     chat.insert("parent_id".into(), json!(HOME));
     chat.insert("context_window".into(), json!(32000));
     chat.extend(memstore::ai_memory_meta(&Map::new()));
-    make_chat(&rig.k, &Backend::scripted(&m.url(), MODEL), &chat, None, None).await?;
+    make_chat(
+        &rig.k,
+        &Backend::scripted(&m.url(), MODEL),
+        &chat,
+        None,
+        None,
+    )
+    .await?;
 
-    call(&rig.k, json!({"type": "send", "client_id": "cli", "text": "m0-probe"})).await?;
+    call(
+        &rig.k,
+        json!({"type": "send", "client_id": "cli", "text": "m0-probe"}),
+    )
+    .await?;
     quiet(&rig.k, opts.quiet_bound).await?;
     let n0 = m.pass_count();
     let paused = call(&rig.k, json!({"type": "pause"})).await?;
     let mut sends = Vec::new();
     for t in &MSGS[..3] {
-        sends.push(call(&rig.k, json!({"type": "send", "client_id": "cli", "text": t})).await?);
+        sends.push(
+            call(
+                &rig.k,
+                json!({"type": "send", "client_id": "cli", "text": t}),
+            )
+            .await?,
+        );
     }
     // an ABSENCE window: no event says a paused agent ran nothing, so the watch is the check
     tokio::time::sleep(opts.watch).await;
-    let leaked: Vec<Request> = m.passes().into_iter().skip(n0).filter(|r| mentions(&whole(r))).collect();
+    let leaked: Vec<Request> = m
+        .passes()
+        .into_iter()
+        .skip(n0)
+        .filter(|r| mentions(&whole(r)))
+        .collect();
     let n1 = m.pass_count();
 
     restart(env, rig).await?;
     let k = &rig.k;
     // an ABSENCE window: nothing of the held messages runs at boot; no event says so
     tokio::time::sleep(opts.watch).await;
-    let boot_leak: Vec<Request> = m.passes().into_iter().skip(n1).filter(|r| mentions(&whole(r))).collect();
+    let boot_leak: Vec<Request> = m
+        .passes()
+        .into_iter()
+        .skip(n1)
+        .filter(|r| mentions(&whole(r)))
+        .collect();
     let again = call(k, json!({"type": "pause"})).await?;
-    let fourth = call(k, json!({"type": "send", "client_id": "cli", "text": MSGS[3]})).await?;
+    let fourth = call(
+        k,
+        json!({"type": "send", "client_id": "cli", "text": MSGS[3]}),
+    )
+    .await?;
     // an ABSENCE window: the re-paused agent takes no pass; no event says so
     tokio::time::sleep(Duration::from_millis(300)).await;
     let held_still = m.pass_count() == n1;
@@ -140,8 +186,18 @@ async fn body(env: &Env, rig: &mut Rig, m: &Mock, opts: &Opts) -> Result<Outcome
     quiet(k, opts.quiet_bound).await?;
     let noop = call(k, json!({"type": "resume"})).await?;
 
-    let first: Vec<String> = m.passes().iter().map(contents).find(|c| c.iter().any(|s| s.contains(MSGS[3]))).unwrap_or_default();
-    let at = |needle: &str| first.iter().position(|c| c.contains(needle)).map_or(-1, |i| i as i64);
+    let first: Vec<String> = m
+        .passes()
+        .iter()
+        .map(contents)
+        .find(|c| c.iter().any(|s| s.contains(MSGS[3])))
+        .unwrap_or_default();
+    let at = |needle: &str| {
+        first
+            .iter()
+            .position(|c| c.contains(needle))
+            .map_or(-1, |i| i as i64)
+    };
     let mut pos = vec![at("resumed after a pause")];
     pos.extend(MSGS.iter().map(|t| at(t)));
 
@@ -150,13 +206,19 @@ async fn body(env: &Env, rig: &mut Rig, m: &Mock, opts: &Opts) -> Result<Outcome
     // stored as, the resumed row. The Rust kernel stores a message held by a pause AS IT
     // ARRIVES (a plain user row, #795) and writes the resumed row after them; there is no
     // `held` row kind.
-    let users: Vec<&Value> = rows.iter().filter(|r| r["role"] == "user" && (r["kind"].is_null() || r["kind"] == "message")).collect();
+    let users: Vec<&Value> = rows
+        .iter()
+        .filter(|r| r["role"] == "user" && (r["kind"].is_null() || r["kind"] == "message"))
+        .collect();
     let mut seq: Vec<String> = Vec::new();
     for r in &rows {
         match r["kind"].as_str() {
             Some(k @ ("pause" | "resume")) => seq.push(k.to_string()),
             None | Some("message") if r["role"] == "user" => {
-                if let Some(t) = MSGS.iter().find(|t| content_text(&r["content"]).contains(**t)) {
+                if let Some(t) = MSGS
+                    .iter()
+                    .find(|t| content_text(&r["content"]).contains(**t))
+                {
                     seq.push((*t).to_string());
                 }
             }
@@ -164,34 +226,97 @@ async fn body(env: &Env, rig: &mut Rig, m: &Mock, opts: &Opts) -> Result<Outcome
         }
     }
     let held_rows = rows.iter().filter(|r| r["kind"] == "held").count();
-    let user_ids: Vec<Vec<i64>> = MSGS.iter().map(|t| users.iter().filter(|r| content_text(&r["content"]).contains(t)).filter_map(|r| r["id"].as_i64()).collect()).collect();
-    let resume_id = rows.iter().find(|r| r["kind"] == "resume").and_then(|r| r["id"].as_i64());
+    let user_ids: Vec<Vec<i64>> = MSGS
+        .iter()
+        .map(|t| {
+            users
+                .iter()
+                .filter(|r| content_text(&r["content"]).contains(t))
+                .filter_map(|r| r["id"].as_i64())
+                .collect()
+        })
+        .collect();
+    let resume_id = rows
+        .iter()
+        .find(|r| r["kind"] == "resume")
+        .and_then(|r| r["id"].as_i64());
     let kinds = seq;
     println!("     paused={paused} sends={} again={again} fourth={fourth} resumed={resumed} noop={noop} pos={pos:?} seq={kinds:?}", sends.iter().map(Value::to_string).collect::<Vec<_>>().join(","));
-    println!("     rows={}", rows.iter().map(|r| format!("{}:{}:{}", r["id"], r["kind"].as_str().unwrap_or("-"), r["role"].as_str().unwrap_or("-"))).collect::<Vec<_>>().join(" "));
+    println!(
+        "     rows={}",
+        rows.iter()
+            .map(|r| format!(
+                "{}:{}:{}",
+                r["id"],
+                r["kind"].as_str().unwrap_or("-"),
+                r["role"].as_str().unwrap_or("-")
+            ))
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
 
-    let held_pairs: Vec<(Value, Value)> = sends.iter().map(|s| (s["held"].clone(), s["paused"].clone())).collect();
+    let held_pairs: Vec<(Value, Value)> = sends
+        .iter()
+        .map(|s| (s["held"].clone(), s["paused"].clone()))
+        .collect();
     let checks: Vec<(&str, bool)> = vec![
-        ("pause answers paused with nothing held", paused == json!({"paused": true, "held": 0})),
-        ("each message sent while paused is held in order", held_pairs == [(json!(1), json!(true)), (json!(2), json!(true)), (json!(3), json!(true))]),
-        ("no held message reached the model while paused", leaked.is_empty()),
-        ("no held message reached the model at the restart", boot_leak.is_empty()),
-        ("after the restart the pause and 3 held survive", again == json!({"paused": true, "held": 3})),
-        ("a new message is held as the 4th", fourth["held"] == 4 && fourth["paused"] == true && held_still),
-        ("resume releases all four", resumed == json!({"resumed": true, "released": 4})),
+        (
+            "pause answers paused with nothing held",
+            paused == json!({"paused": true, "held": 0}),
+        ),
+        (
+            "each message sent while paused is held in order",
+            held_pairs
+                == [
+                    (json!(1), json!(true)),
+                    (json!(2), json!(true)),
+                    (json!(3), json!(true)),
+                ],
+        ),
+        (
+            "no held message reached the model while paused",
+            leaked.is_empty(),
+        ),
+        (
+            "no held message reached the model at the restart",
+            boot_leak.is_empty(),
+        ),
+        (
+            "after the restart the pause and 3 held survive",
+            again == json!({"paused": true, "held": 3}),
+        ),
+        (
+            "a new message is held as the 4th",
+            fourth["held"] == 4 && fourth["paused"] == true && held_still,
+        ),
+        (
+            "resume releases all four",
+            resumed == json!({"resumed": true, "released": 4}),
+        ),
         (
             "the first request after the resume carries m1..m4 in order, then the resumed row",
-            pos.iter().all(|p| *p >= 0) && pos[1..].windows(2).all(|w| w[0] < w[1]) && pos[4] < pos[0],
+            pos.iter().all(|p| *p >= 0)
+                && pos[1..].windows(2).all(|w| w[0] < w[1])
+                && pos[4] < pos[0],
         ),
         (
             "the store holds pause, m1..m4, resume in order",
-            kinds == ["pause", "m1-probe", "m2-probe", "m3-probe", "m4-probe", "resume"] && held_rows == 0,
+            kinds
+                == [
+                    "pause", "m1-probe", "m2-probe", "m3-probe", "m4-probe", "resume",
+                ]
+                && held_rows == 0,
         ),
         (
             "each message is a user row exactly once, stored as it arrived, before the resumed row",
-            user_ids.iter().all(|v| v.len() == 1 && resume_id.is_some_and(|r| v[0] < r)),
+            user_ids
+                .iter()
+                .all(|v| v.len() == 1 && resume_id.is_some_and(|r| v[0] < r)),
         ),
-        ("resume when not paused is a no-op", noop == json!({"resumed": false, "released": 0})),
+        (
+            "resume when not paused is a no-op",
+            noop == json!({"resumed": false, "released": 0}),
+        ),
     ];
     for (name, ok) in &checks {
         println!("  [{}] {name}", if *ok { "ok" } else { "XX" });
@@ -199,6 +324,10 @@ async fn body(env: &Env, rig: &mut Rig, m: &Mock, opts: &Opts) -> Result<Outcome
     let all = checks.iter().all(|(_, ok)| *ok);
     Ok(Outcome::of(
         all,
-        if all { "pause held four messages across a restart; resume released them in order" } else { "a pause_resume check failed" },
+        if all {
+            "pause held four messages across a restart; resume released them in order"
+        } else {
+            "a pause_resume check failed"
+        },
     ))
 }

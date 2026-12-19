@@ -23,7 +23,9 @@ use tempfile::TempDir;
 /// `{type: "settle", id: <re>, status, data, secret?}` — a binary one with its body at
 /// `["data", …]`. A settle whose ack did not come first fails. Any other frame (a
 /// watched agent's event) passes through as it came.
-pub(crate) async fn answer(peer: &dyn BridgeTransport) -> Result<crate::transport::Frame, TransportError> {
+pub(crate) async fn answer(
+    peer: &dyn BridgeTransport,
+) -> Result<crate::transport::Frame, TransportError> {
     use crate::transport::Frame;
     // the acks seen on THIS link, across reads: a watched agent's event may come
     // between a call's ack and its settle
@@ -35,7 +37,11 @@ pub(crate) async fn answer(peer: &dyn BridgeTransport) -> Result<crate::transpor
             Frame::Text(v) => (v.clone(), None),
             Frame::Binary(h, b) => (h.clone(), Some(b.clone())),
         };
-        if head["type"] == "reply" && head.get("data").is_some_and(fantastic_io_bridge::inbound::is_ack) {
+        if head["type"] == "reply"
+            && head
+                .get("data")
+                .is_some_and(fantastic_io_bridge::inbound::is_ack)
+        {
             ACKED.lock().unwrap().push((link, head["id"].clone()));
             continue;
         }
@@ -47,13 +53,17 @@ pub(crate) async fn answer(peer: &dyn BridgeTransport) -> Result<crate::transpor
                 at.map(|i| a.remove(i))
             };
             assert!(seen.is_some(), "a settle before its ack: {head}");
-            let mut out = json!({"type": "settle", "id": p["re"], "status": p["status"], "data": p["data"]});
+            let mut out =
+                json!({"type": "settle", "id": p["re"], "status": p["status"], "data": p["data"]});
             if let Some(m) = p.get("secret") {
                 out["secret"] = m.clone();
             }
             return Ok(match body {
                 None => Frame::Text(out),
-                Some(b) => Frame::Binary(out, Blob::new(b.path.get(1..).unwrap_or_default().to_vec(), b.bytes)),
+                Some(b) => Frame::Binary(
+                    out,
+                    Blob::new(b.path.get(1..).unwrap_or_default().to_vec(), b.bytes),
+                ),
             });
         }
         return Ok(frame);
@@ -96,7 +106,9 @@ fn id_for(prefix: &str, tmp: &TempDir) -> String {
 }
 
 async fn create_bridge(kernel: &Arc<Kernel>, id: &str, peer_id: &str, transport: &str) {
-    let _ = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({
                 "type": "create_agent", "parent_id": "kernel",
@@ -105,10 +117,11 @@ async fn create_bridge(kernel: &Arc<Kernel>, id: &str, peer_id: &str, transport:
                 "peer_id": peer_id,
                 "transport": transport,
             }),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
 }
 
 /// Write ONE line, `from` → `to`, as an operator would when wiring a bridge.
@@ -117,14 +130,17 @@ async fn create_bridge(kernel: &Arc<Kernel>, id: &str, peer_id: &str, transport:
 /// leg's own `boot` spawned, so its sends are the leg's. A bridge serving calls
 /// onto another agent holds its own line on it; the target keeps no list.
 async fn grant_edge(kernel: &Arc<Kernel>, from: &str, to: &str) {
-    let _ = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "update_agent", "id": from,
                    "can": {"$parent": {"call": ["*"]}, to: {"call": ["*"]}}}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
 }
 
 /// Patch ONE record field, as the operator.
@@ -162,16 +178,19 @@ pub(super) async fn relay_password(
         .split_once("://")
         .map_or(relay_url, |(_, rest)| rest)
         .trim_end_matches('/');
-    let made = fantastic_kernel::test_support::send_settled(k, vec![Item::new(
+    let made = fantastic_kernel::test_support::send_settled(
+        k,
+        vec![Item::new(
             AgentId::from("kernel"),
             json!({"type": "create_agent", "parent_id": root,
                    "handler_module": fantastic_credential_store::HANDLER_MODULE, "id": store,
                    "backend": "keychain",
                    "refs": {RELAY_REF: {"host": host}}}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(made["id"], json!(store), "{made}");
     set_relay_password(k, &store, pw).await;
     store
@@ -179,13 +198,16 @@ pub(super) async fn relay_password(
 
 /// Store (or rotate) the relay password in `store`, marked secret.
 pub(super) async fn set_relay_password(k: &Arc<Kernel>, store: &str, pw: &str) {
-    let put = fantastic_kernel::test_support::send_settled(k, vec![Item::new(
+    let put = fantastic_kernel::test_support::send_settled(
+        k,
+        vec![Item::new(
             AgentId::from(store),
             json!({"type": "set", "ref": RELAY_REF, "fields": {"password": pw}}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(put["stored"], json!(true), "{put}");
 }
 
@@ -254,26 +276,32 @@ async fn reflect_shape_for_memory_transport() {
     let kernel = mk_kernel(&tmp).await;
     let bid = id_for("brg_reflect", &tmp);
     create_bridge(&kernel, &bid, "peer_x", "memory").await;
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from(bid.as_str()),
             json!({"type": "reflect"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["id"], bid);
     assert_eq!(r["transport"], "memory");
     assert_eq!(r["connected"], false);
     assert_eq!(r["peer_id"], "peer_x");
     assert_eq!(r["pending_count"], 0);
     assert!(r["verbs"]["forward"].is_string(), "{r}");
-    let d = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let d = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from(bid.as_str()),
             json!({"type": "reflect", "tier": "detailed"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(d["verbs"]["forward"].is_string(), "{d}");
 }
 
@@ -286,48 +314,63 @@ async fn boot_pairs_succeed_via_memory() {
     create_bridge(&kernel, &a_id, &b_id, "memory").await;
     create_bridge(&kernel, &b_id, &a_id, "memory").await;
     inject_pair(&AgentId::from(a_id.as_str()), &AgentId::from(b_id.as_str()));
-    let ra = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let ra = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from(a_id.as_str()),
             json!({"type": "boot"}),
-        )])
-        .await
-        .remove(0)
-        .result;
-    let rb = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
+    let rb = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from(b_id.as_str()),
             json!({"type": "boot"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(ra["booted"], true);
     assert_eq!(ra["transport"], "memory");
     assert_eq!(rb["booted"], true);
 
-    let ref_a = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let ref_a = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from(a_id.as_str()),
             json!({"type": "reflect"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(ref_a["connected"], true);
 
     // Cleanup: the legs shut down.
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from(a_id.as_str()),
             json!({"type": "shutdown"}),
-        )])
-        .await
-        .remove(0)
-        .result;
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from(b_id.as_str()),
             json!({"type": "shutdown"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
 }
 
 #[tokio::test]
@@ -343,7 +386,9 @@ async fn forward_round_trip_over_memory() {
     // On B's kernel side we also create a local "target" file agent
     // that the forward will dispatch against.
     let file_id = id_for("ff_fwd", &tmp);
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({
                 "type": "create_agent", "parent_id": "kernel",
@@ -351,62 +396,78 @@ async fn forward_round_trip_over_memory() {
                 "id": file_id,
                 "root": tmp.path().to_string_lossy(),
             }),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     create_bridge(&ka, &a_id, &b_id, "memory").await;
     create_bridge(&kernel, &b_id, &a_id, "memory").await;
     // B serves the inbound call onto the file agent — a SIBLING, so the leg's
     // egress is explicit, and the file agent accepts A's agents BY NAME.
     grant_edge(&kernel, &b_id, &file_id).await;
     inject_pair(&AgentId::from(a_id.as_str()), &AgentId::from(b_id.as_str()));
-    let _ = fantastic_kernel::test_support::send_settled(&ka, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &ka,
+        vec![Item::new(
             AgentId::from(a_id.as_str()),
             json!({"type": "boot"}),
-        )])
-        .await
-        .remove(0)
-        .result;
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from(b_id.as_str()),
             json!({"type": "boot"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
 
     // A.forward(target=<file_id>, payload={type:"reflect"}) ships a
     // raw call frame → B's read loop dispatches kernel.send(vec![Item::new(<file_id>, // {reflect})]) → file_agent's reflect reply gets shipped back as the
     // forward's return value (asymmetric; no forward envelope).
-    let reply = fantastic_kernel::test_support::send_settled(&ka, vec![Item::new(
+    let reply = fantastic_kernel::test_support::send_settled(
+        &ka,
+        vec![Item::new(
             AgentId::from(a_id.as_str()),
             json!({
                 "type": "forward",
                 "target": file_id,
                 "payload": {"type": "reflect"},
             }),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     // the leg holds call level on the agent: its reflect shows no field values
     assert_eq!(reply["id"], file_id, "forward reply: {reply}");
 
-    let _ = fantastic_kernel::test_support::send_settled(&ka, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &ka,
+        vec![Item::new(
             AgentId::from(a_id.as_str()),
             json!({"type": "shutdown"}),
-        )])
-        .await
-        .remove(0)
-        .result;
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from(b_id.as_str()),
             json!({"type": "shutdown"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
 }
 
 #[tokio::test]
@@ -422,25 +483,31 @@ async fn pending_futures_rejected_on_close() {
     // it — A's send_frame puts the call frame on B's inbox queue
     // and nothing answers. A's pending oneshot is parked, waiting
     // for a `reply` frame that will never arrive.
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from(a_id.as_str()),
             json!({"type": "boot"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
 
     let k = Arc::clone(&kernel);
     let a_id_clone = a_id.clone();
     let forward = tokio::spawn(async move {
-        fantastic_kernel::test_support::send_settled(&k, vec![Item::new(
-            AgentId::from(a_id_clone.as_str()),
-            json!({
-                "type": "forward",
-                "target": "irrelevant_target",
-                "payload": {"type": "reflect"},
-            }),
-        )])
+        fantastic_kernel::test_support::send_settled(
+            &k,
+            vec![Item::new(
+                AgentId::from(a_id_clone.as_str()),
+                json!({
+                    "type": "forward",
+                    "target": "irrelevant_target",
+                    "payload": {"type": "reflect"},
+                }),
+            )],
+        )
         .await
         .remove(0)
         .result
@@ -452,13 +519,16 @@ async fn pending_futures_rejected_on_close() {
     // forward fails with a close-flavoured reply. Through DELETE, not a
     // `shutdown` verb: `shutdown` is a lifecycle no-op a caller
     // may send and nothing tears down behind it.
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "delete_agent", "id": a_id.as_str()}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     let reply = forward.await.unwrap();
     let err = reply["error"].as_str().unwrap_or_default();
     assert!(
@@ -473,13 +543,16 @@ async fn watch_remote_before_boot_errors() {
     let kernel = mk_kernel(&tmp).await;
     let bid = id_for("brg_watch_nb", &tmp);
     create_bridge(&kernel, &bid, "peer_x", "memory").await;
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from(bid.as_str()),
             json!({"type": "watch_remote", "target": "kernel_state"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(
         r["error"]
             .as_str()
@@ -497,21 +570,27 @@ async fn watch_remote_sends_watch_frame() {
     create_bridge(&kernel, &bid, "stand_in", "memory").await;
     // Inject A's half; keep the peer half to read what A ships.
     let peer = inject_one(&AgentId::from(bid.as_str()));
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from(bid.as_str()),
             json!({"type": "boot"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
 
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from(bid.as_str()),
             json!({"type": "watch_remote", "target": "remote_core"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["ok"], true, "watch_remote: {r}");
     assert_eq!(r["watching"], "remote_core");
 
@@ -523,13 +602,16 @@ async fn watch_remote_sends_watch_frame() {
     assert_eq!(frame["type"], "watch");
     assert_eq!(frame["src"], "remote_core");
 
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from(bid.as_str()),
             json!({"type": "shutdown"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
 }
 
 #[tokio::test]
@@ -541,55 +623,73 @@ async fn reconnect_calls_shutdown_then_boot() {
     create_bridge(&kernel, &a_id, &b_id, "memory").await;
     create_bridge(&kernel, &b_id, &a_id, "memory").await;
     inject_pair(&AgentId::from(a_id.as_str()), &AgentId::from(b_id.as_str()));
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from(a_id.as_str()),
             json!({"type": "boot"}),
-        )])
-        .await
-        .remove(0)
-        .result;
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from(b_id.as_str()),
             json!({"type": "boot"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
 
     // Re-inject a fresh pair so reconnect's boot has something to
     // attach to (the original pair has been consumed at first boot).
     inject_pair(&AgentId::from(a_id.as_str()), &AgentId::from(b_id.as_str()));
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from(a_id.as_str()),
             json!({"type": "reconnect"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["booted"], true, "reconnect: {r}");
-    let reflect = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let reflect = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from(a_id.as_str()),
             json!({"type": "reflect"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(reflect["connected"], true);
 
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from(a_id.as_str()),
             json!({"type": "shutdown"}),
-        )])
-        .await
-        .remove(0)
-        .result;
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from(b_id.as_str()),
             json!({"type": "shutdown"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
 }
 
 #[tokio::test]
@@ -600,7 +700,9 @@ async fn ws_boot_fails_cleanly_on_unreachable_host() {
     // TEST-NET-1 (RFC 5737) — guaranteed unreachable. We give a
     // WS uses tokio-tungstenite. The OS will fail-fast on a non-routable
     // address. Bound the overall test to a few seconds.
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({
                 "type": "create_agent", "parent_id": "kernel",
@@ -611,16 +713,20 @@ async fn ws_boot_fails_cleanly_on_unreachable_host() {
                 "host": "192.0.2.1",
                 "port": 9,
             }),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     let r = tokio::time::timeout(
         std::time::Duration::from_secs(15),
-        fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from(bid.as_str()),
-            json!({"type": "boot"}),
-        )]),
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
+                AgentId::from(bid.as_str()),
+                json!({"type": "boot"}),
+            )],
+        ),
     )
     .await
     .expect("ws boot should not hang")
@@ -631,13 +737,16 @@ async fn ws_boot_fails_cleanly_on_unreachable_host() {
         err.contains("ws connect failed") || err.contains("ws") || !err.is_empty(),
         "expected clean error, got: {r}",
     );
-    let ref_r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let ref_r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from(bid.as_str()),
             json!({"type": "reflect"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(ref_r["connected"], false, "reflect: {ref_r}");
 }
 
@@ -656,7 +765,9 @@ async fn binary_call_round_trips_raw_bytes_over_the_bridge() {
     let tmp = TempDir::new().unwrap();
     let kernel = mk_kernel(&tmp).await;
     // An open file_bridge in the workdir to receive/serve the bytes.
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({
                 "type": "create_agent", "parent_id": "kernel",
@@ -664,22 +775,26 @@ async fn binary_call_round_trips_raw_bytes_over_the_bridge() {
                 "id": "fb",
                 "root": tmp.path().to_string_lossy(),
             }),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     let bid = id_for("brg_bin", &tmp);
     create_bridge(&kernel, &bid, "stand_in", "memory").await;
     // the leg serves the inbound calls AS ITSELF: `fb` accepts the leg
     grant_edge(&kernel, &bid, "fb").await;
     let peer = inject_one(&AgentId::from(bid.as_str()));
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from(bid.as_str()),
             json!({"type": "boot"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
 
     // Non-UTF-8 bytes — proves it's raw, not text/base64.
     let payload: Vec<u8> = vec![0x00, 0xFF, 0xCA, 0xFE, 0xBA, 0xBE, 0x10, 0x80];
@@ -727,23 +842,23 @@ async fn binary_call_round_trips_raw_bytes_over_the_bridge() {
     )
     .await
     .unwrap();
-    let again = answer(&*peer)
-        .await
-        .expect("replayed reply")
-        .into_value();
+    let again = answer(&*peer).await.expect("replayed reply").into_value();
     assert_eq!(
         again["data"]["written"],
         payload.len(),
         "the recorded outcome: {again}"
     );
     assert_eq!(std::fs::read(tmp.path().join("blob.bin")).unwrap(), payload);
-    let ledger = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let ledger = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel"),
             json!({"type": "ledger"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(
         ledger["executions"]
             .as_array()
@@ -753,13 +868,16 @@ async fn binary_call_round_trips_raw_bytes_over_the_bridge() {
         "the binary call is a ledgered execution: {ledger}"
     );
 
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from(bid.as_str()),
             json!({"type": "shutdown"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
 }
 
 // ── the re-entrant round trip + inbound identity ────────────────────
@@ -797,7 +915,9 @@ impl Handler for BouncerBundle {
         let bouncer_verbs::Call::Bounce(b) = call else {
             return Ok(Some(json!({"id": agent_id.0, "sentence": "bouncer"})));
         };
-        let out = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
+        let out = fantastic_kernel::test_support::send_settled(
+            kernel,
+            vec![Item::new(
                 AgentId::from(b.bridge.as_str()),
                 json!({
                     "type": "forward",
@@ -807,10 +927,11 @@ impl Handler for BouncerBundle {
             )
             // Short, so the OLD inline code fails this in seconds rather than
             // parking it.
-            .with_timeout(3.0)])
-            .await
-            .remove(0)
-            .result;
+            .with_timeout(3.0)],
+        )
+        .await
+        .remove(0)
+        .result;
         Ok(Some(json!({ "bounced": out })))
     }
 }
@@ -846,14 +967,17 @@ async fn a_reentrant_forward_completes_instead_of_deadlocking() {
     let probe = id_for("bouncer", &tmp);
     create_bridge(&ka, &a_id, &b_id, "memory").await;
     create_bridge(&kb, &b_id, &a_id, "memory").await;
-    let _ = fantastic_kernel::test_support::send_settled(&kb, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kb,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "create_agent", "parent_id": "kernel",
                    "handler_module": "bouncer.tools", "id": probe}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     // B's leg may reach the probe; the probe may reach B to forward back; A's
     // leg serves the bounce AS ITSELF, so A's root accepts A's leg.
     grant_edge(&kb, &b_id, &probe).await;
@@ -861,23 +985,29 @@ async fn a_reentrant_forward_completes_instead_of_deadlocking() {
     grant_edge(&ka, &a_id, "kernel_state").await;
     inject_pair(&AgentId::from(a_id.as_str()), &AgentId::from(b_id.as_str()));
     for (k, id) in [(&ka, &a_id), (&kb, &b_id)] {
-        let _ = fantastic_kernel::test_support::send_settled(k, vec![Item::new(
+        let _ = fantastic_kernel::test_support::send_settled(
+            k,
+            vec![Item::new(
                 AgentId::from(id.as_str()),
                 json!({"type": "boot"}),
-            )])
-            .await
-            .remove(0)
-            .result;
+            )],
+        )
+        .await
+        .remove(0)
+        .result;
     }
 
     let reply = tokio::time::timeout(
         std::time::Duration::from_secs(15),
-        fantastic_kernel::test_support::send_settled(&ka, vec![Item::new(
-            AgentId::from(a_id.as_str()),
-            json!({"type": "forward", "target": probe,
+        fantastic_kernel::test_support::send_settled(
+            &ka,
+            vec![Item::new(
+                AgentId::from(a_id.as_str()),
+                json!({"type": "forward", "target": probe,
                    "payload": {"type": "bounce", "bridge": b_id, "back_to": "kernel_state"}}),
-        )
-        .with_timeout(10.0)]),
+            )
+            .with_timeout(10.0)],
+        ),
     )
     .await
     .expect("the round trip must not hang")
@@ -903,24 +1033,30 @@ async fn an_inbound_call_is_gated_as_the_leg_not_the_operator() {
     // lands is an explicit line — or a bypassed gate. The leg holds a line on the
     // kernel (their shared parent), so it covers its sibling: the refusal is named.
     let target = id_for("ff_ident", &tmp);
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "create_agent", "parent_id": "kernel",
                    "handler_module": "file_bridge.tools", "allow": ["."], "id": target,
                    "root": tmp.path().to_string_lossy()}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     create_bridge(&kernel, &bid, "stand_in", "memory").await;
     let peer = inject_one(&AgentId::from(bid.as_str()));
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from(bid.as_str()),
             json!({"type": "boot"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
 
     peer.send_frame(json!({"type":"call","id":"i1","target":target,"payload":{"type":"reflect"}}))
         .await
@@ -945,13 +1081,16 @@ async fn an_inbound_call_is_gated_as_the_leg_not_the_operator() {
     let ok = answer(&*peer).await.expect("reply").into_value();
     assert_eq!(ok["data"]["id"], target, "granted edge refused: {ok}");
 
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from(bid.as_str()),
             json!({"type": "shutdown"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
 }
 
 // ─── wire behaviour (plan §2 A7) ──────────────────────────────────
@@ -968,20 +1107,26 @@ async fn create_leg(kernel: &Arc<Kernel>, handler: &str, id: &str, meta: Value) 
             payload.insert(k.clone(), v.clone());
         }
     }
-    let _ = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             Value::Object(payload),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
 }
 
 async fn ask(kernel: &Arc<Kernel>, id: &str, payload: Value) -> Value {
-    fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from(id), payload)])
-        .await
-        .remove(0)
-        .result
+    fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(AgentId::from(id), payload)],
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 /// A kernel that carries BOTH derivations.
@@ -1027,7 +1172,10 @@ async fn unknown_type_is_refused_by_the_leg_s_entry() {
         "{r}"
     );
     // `shutdown` is a common verb the shared entry answers with null.
-    assert_eq!(ask(&kernel, &ws, json!({"type": "shutdown"})).await, Value::Null);
+    assert_eq!(
+        ask(&kernel, &ws, json!({"type": "shutdown"})).await,
+        Value::Null
+    );
     // The directory verbs belong to relay_connector only.
     for verb in [
         "list_peers",
@@ -1080,17 +1228,24 @@ async fn reflect_key_order_per_family() {
             "port",
         ]
     );
-    assert_eq!(
-        r["sentence"],
-        json!(crate::WS_MAN)
-    );
+    assert_eq!(r["sentence"], json!(crate::WS_MAN));
     assert_eq!(r["transport"], json!("ws"), "the record's transport");
     assert_eq!(r["connected"], json!(false));
     // the declared verbs, in declaration order
-    let names: Vec<&str> = Handler::verbs(&WsBridgeBundle).iter().map(|v| v.name).collect();
+    let names: Vec<&str> = Handler::verbs(&WsBridgeBundle)
+        .iter()
+        .map(|v| v.name)
+        .collect();
     assert_eq!(
         names,
-        ["boot", "shutdown", "reconnect", "forward", "watch_remote", "unwatch_remote"]
+        [
+            "boot",
+            "shutdown",
+            "reconnect",
+            "forward",
+            "watch_remote",
+            "unwatch_remote"
+        ]
     );
 
     let r = ask(&kernel, &relay, json!({"type": "reflect"})).await;
@@ -1118,14 +1273,15 @@ async fn reflect_key_order_per_family() {
             "exposes",
         ]
     );
-    assert_eq!(
-        r["sentence"],
-        json!(crate::RELAY_MAN)
-    );
+    assert_eq!(r["sentence"], json!(crate::RELAY_MAN));
     assert_eq!(r["transport"], json!("relay"), "the record's transport");
     assert_eq!(r["reconnect"], json!(0));
     assert_eq!(r["role"], Value::Null, "no role declared: none reported");
-    assert_eq!(r["exposes"], Value::Null, "nothing exposed is declared: none reported");
+    assert_eq!(
+        r["exposes"],
+        Value::Null,
+        "nothing exposed is declared: none reported"
+    );
     let names: Vec<&str> = Handler::verbs(&RelayConnectorBundle)
         .iter()
         .map(|v| v.name)
@@ -1316,7 +1472,11 @@ async fn forward_error_texts_are_exact() {
     create_bridge(&kernel, &bid, "peer", "memory").await;
     // validation: the declaration names the missing argument.
     let r = ask(&kernel, &bid, json!({"type": "forward", "target": "x"})).await;
-    assert_eq!(r["error"], json!("forward: missing argument 'payload'"), "{r}");
+    assert_eq!(
+        r["error"],
+        json!("forward: missing argument 'payload'"),
+        "{r}"
+    );
     assert_eq!(r["reason"], json!("missing_arg"), "{r}");
     // pre-boot
     let r = ask(
@@ -1333,16 +1493,22 @@ async fn forward_error_texts_are_exact() {
     // `timed_out`, and a reply frame after it is late.
     let peer = inject_one(&AgentId::from(bid.as_str()));
     let _ = ask(&kernel, &bid, json!({"type": "boot"})).await;
-    let o = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let o = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from(bid.as_str()),
             json!({"type": "forward", "target": "x", "payload": {"type": "reflect"}}),
         )
-        .with_timeout(0.05)])
-        .await
-        .remove(0);
+        .with_timeout(0.05)],
+    )
+    .await
+    .remove(0);
     assert_eq!(o.status, fantastic_kernel::Status::TimedOut, "{}", o.result);
     let st = ask(&kernel, &bid, json!({"type": "reflect"})).await;
-    assert_eq!(st["pending_count"], 0, "a timed-out forward leaves the pending table: {st}");
+    assert_eq!(
+        st["pending_count"], 0,
+        "a timed-out forward leaves the pending table: {st}"
+    );
 
     // an inbound `error` frame RESOLVES the forward with the peer's text.
     let call = peer
@@ -1383,20 +1549,27 @@ async fn a_forward_settles_from_the_remote_settle_frame() {
     let peer = inject_one(&AgentId::from(bid.as_str()));
     let _ = ask(&kernel, &bid, json!({"type": "boot"})).await;
     let (tx, rx) = tokio::sync::oneshot::channel();
-    let ack = fantastic_kernel::send::as_operator(
-        kernel.call(
-            Item::new(
-                AgentId::from(bid.as_str()),
-                json!({"type": "forward", "target": "far", "payload": {"type": "reflect"}}),
-            ),
-            move |o| async move {
-                let _ = tx.send(o);
-            },
+    let ack = fantastic_kernel::send::as_operator(kernel.call(
+        Item::new(
+            AgentId::from(bid.as_str()),
+            json!({"type": "forward", "target": "far", "payload": {"type": "reflect"}}),
         ),
-    )
+        move |o| async move {
+            let _ = tx.send(o);
+        },
+    ))
     .await;
-    assert_eq!(ack.status, fantastic_kernel::Status::Accepted, "{}", ack.result);
-    let frame = peer.recv_frame().await.expect("the call frame").into_value();
+    assert_eq!(
+        ack.status,
+        fantastic_kernel::Status::Accepted,
+        "{}",
+        ack.result
+    );
+    let frame = peer
+        .recv_frame()
+        .await
+        .expect("the call frame")
+        .into_value();
     assert_eq!(frame["type"], "call", "{frame}");
     // the forward is open — in `ps` terms its execution waits — until the frame
     let st = ask(&kernel, &bid, json!({"type": "reflect"})).await;
@@ -1409,8 +1582,17 @@ async fn a_forward_settles_from_the_remote_settle_frame() {
         .await
         .expect("the forward settled")
         .expect("delivered");
-    assert_eq!(o.status, fantastic_kernel::Status::Completed, "{}", o.result);
-    assert_eq!(o.result, json!({"far": true, "key": "s3cret"}), "the caller gets it whole");
+    assert_eq!(
+        o.status,
+        fantastic_kernel::Status::Completed,
+        "{}",
+        o.result
+    );
+    assert_eq!(
+        o.result,
+        json!({"far": true, "key": "s3cret"}),
+        "the caller gets it whole"
+    );
     let pid = ack.pid.expect("pid").0;
     let settle = kernel
         .rows
@@ -1418,7 +1600,10 @@ async fn a_forward_settles_from_the_remote_settle_frame() {
         .into_iter()
         .find(|r| r.get("kind") == Some(&json!("settle")) && r.get("parent") == Some(&json!(pid)))
         .expect("the settle row");
-    assert!(!serde_json::to_string(&settle).unwrap().contains("s3cret"), "{settle:?}");
+    assert!(
+        !serde_json::to_string(&settle).unwrap().contains("s3cret"),
+        "{settle:?}"
+    );
     let st = ask(&kernel, &bid, json!({"type": "reflect"})).await;
     assert_eq!(st["pending_count"], 0, "{st}");
 }
@@ -1510,11 +1695,7 @@ async fn booted_bridge_ps_rows_name_read_loop() {
         .filter(|r| r["agent"] == json!(bid.as_str()))
         .filter_map(|r| r["verb"].as_str())
         .collect();
-    assert_eq!(
-        verbs,
-        vec!["read_loop"],
-        "the task is named `read_loop`"
-    );
+    assert_eq!(verbs, vec!["read_loop"], "the task is named `read_loop`");
     // The fork is a MESSAGE: one `task` row on the leg, and the pid in
     // `ps` is that row's id.
     let store: Vec<_> =
@@ -1817,11 +1998,12 @@ async fn send_bin_at(
     path: Vec<Step>,
     blob: Vec<u8>,
 ) -> fantastic_kernel::Outcome {
-    fantastic_kernel::test_support::send_settled(kernel, vec![
-            Item::new(AgentId::from(id), header).with_binary(path, blob)
-        ])
-        .await
-        .remove(0)
+    fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(AgentId::from(id), header).with_binary(path, blob)],
+    )
+    .await
+    .remove(0)
 }
 
 /// A NON-`forward` verb on the binary channel takes the TEXT dispatch: the same
@@ -1991,26 +2173,31 @@ async fn both_family_shells_share_one_behaviour() {
             json!({"transport": "memory"})
         };
         create_leg(&kernel, hm, &id, rec).await;
-        let out = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-                AgentId::from(id.as_str()),
-                json!({"type": "garbage"}),
-            )
-            .with_binary_key("bytes", vec![1])])
-            .await
-            .remove(0);
+        let out = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![
+                Item::new(AgentId::from(id.as_str()), json!({"type": "garbage"}))
+                    .with_binary_key("bytes", vec![1]),
+            ],
+        )
+        .await
+        .remove(0);
         assert_eq!(
             out.result,
             ask(&kernel, &id, json!({"type": "garbage"})).await,
             "{hm}"
         );
         assert_eq!(out.body, None);
-        let out = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+        let out = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
                 AgentId::from(id.as_str()),
                 json!({"type": "forward", "target": "far", "payload": {"type": "x"}}),
             )
-            .with_binary_key("bytes", vec![1])])
-            .await
-            .remove(0);
+            .with_binary_key("bytes", vec![1])],
+        )
+        .await
+        .remove(0);
         assert_eq!(
             out.result["reason"],
             json!("not_connected"),
@@ -2018,18 +2205,18 @@ async fn both_family_shells_share_one_behaviour() {
             out.result
         );
         // delete runs the family's teardown and the agent is gone
-        let gone = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+        let gone = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
                 AgentId::from("kernel_state"),
                 json!({"type": "delete_agent", "id": id}),
-            )])
-            .await
-            .remove(0)
-            .result;
+            )],
+        )
+        .await
+        .remove(0)
+        .result;
         assert!(gone.get("error").is_none(), "{hm}: {gone}");
-        assert!(
-            !kernel.exists(id.as_str()),
-            "{hm}"
-        );
+        assert!(!kernel.exists(id.as_str()), "{hm}");
     }
 }
 
@@ -2067,7 +2254,10 @@ async fn every_bridge_verb_is_checked_by_its_declaration() {
     )
     .await;
     let both = [
-        (json!({"type": "boot", "now": true}), "boot: unknown argument 'now'"),
+        (
+            json!({"type": "boot", "now": true}),
+            "boot: unknown argument 'now'",
+        ),
         (
             json!({"type": "reconnect", "now": true}),
             "reconnect: unknown argument 'now'",
@@ -2160,10 +2350,19 @@ async fn set_identity_merges_what_is_sent_and_null_retracts() {
     .await;
     let _peer = inject_one(&AgentId::from(relay.as_str()));
     let _ = ask(&kernel, &relay, json!({"type": "boot"})).await;
-    let _ = ask(&kernel, &relay, json!({"type": "set_identity", "role": "manager"})).await;
+    let _ = ask(
+        &kernel,
+        &relay,
+        json!({"type": "set_identity", "role": "manager"}),
+    )
+    .await;
     let r = ask(&kernel, &relay, json!({"type": "reflect"})).await;
     assert_eq!(r["role"], json!("manager"), "{r}");
-    assert_eq!(r["owner_guid"], json!("M1"), "a field left out is untouched: {r}");
+    assert_eq!(
+        r["owner_guid"],
+        json!("M1"),
+        "a field left out is untouched: {r}"
+    );
     assert_eq!(r["exposes"], json!(["a"]), "{r}");
     let _ = ask(
         &kernel,
@@ -2186,7 +2385,11 @@ async fn a_bridge_record_is_born_with_its_required_fields() {
     let kernel = mk_two_family_kernel(&tmp).await;
     for (handler, meta, arg) in [
         (WS_HANDLER_MODULE, json!({}), "transport"),
-        (RELAY_HANDLER_MODULE, json!({"heartbeat": 0, "reconnect": 0}), "transport"),
+        (
+            RELAY_HANDLER_MODULE,
+            json!({"heartbeat": 0, "reconnect": 0}),
+            "transport",
+        ),
     ] {
         let id = id_for(&format!("req_{arg}"), &tmp);
         let mut payload = meta.as_object().cloned().unwrap();
@@ -2194,13 +2397,16 @@ async fn a_bridge_record_is_born_with_its_required_fields() {
         payload.insert("parent_id".into(), json!("kernel"));
         payload.insert("handler_module".into(), json!(handler));
         payload.insert("id".into(), json!(id));
-        let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+        let r = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
                 AgentId::from("kernel_state"),
                 Value::Object(payload),
-            )])
-            .await
-            .remove(0)
-            .result;
+            )],
+        )
+        .await
+        .remove(0)
+        .result;
         assert_eq!(r["reason"], json!("missing_arg"), "{handler} {arg}: {r}");
         assert_eq!(r["arg"], json!(arg), "{handler} {arg}: {r}");
     }
@@ -2213,14 +2419,28 @@ async fn declared_timeout_defaults_show_in_reflect() {
     let tmp = TempDir::new().unwrap();
     let kernel = mk_two_family_kernel(&tmp).await;
     let id = id_for("dflt_relay", &tmp);
-    create_leg(&kernel, RELAY_HANDLER_MODULE, &id, json!({"transport": "memory"})).await;
+    create_leg(
+        &kernel,
+        RELAY_HANDLER_MODULE,
+        &id,
+        json!({"transport": "memory"}),
+    )
+    .await;
     let r = ask(&kernel, &id, json!({"type": "reflect"})).await;
     let text = r.to_string();
     let want = "list_timeout:number (default 30.0)";
     assert!(text.contains(want), "{want}: {text}");
     let schema = crate::record::relay::RECORD.schema().clone();
-    assert_eq!(schema["properties"]["heartbeat"]["default"], json!(30.0), "{schema}");
-    assert_eq!(schema["properties"]["reconnect"]["default"], json!(10.0), "{schema}");
+    assert_eq!(
+        schema["properties"]["heartbeat"]["default"],
+        json!(30.0),
+        "{schema}"
+    );
+    assert_eq!(
+        schema["properties"]["reconnect"]["default"],
+        json!(10.0),
+        "{schema}"
+    );
 }
 
 /// A forwarded `set` names its fields as secret in the CALLER's records (the far
@@ -2242,11 +2462,20 @@ fn bridge_payload_secret_marks_only_a_forwarded_set_fields() {
     ] {
         assert_eq!(
             b.payload_secret(&set),
-            vec!["payload.fields.a".to_string(), "payload.fields.b".to_string()]
+            vec![
+                "payload.fields.a".to_string(),
+                "payload.fields.b".to_string()
+            ]
         );
-        assert_eq!(b.payload_secret(&dotted), vec!["payload.fields".to_string()]);
+        assert_eq!(
+            b.payload_secret(&dotted),
+            vec!["payload.fields".to_string()]
+        );
         // a `set` the store's entry refuses is marked whole: its values were never checked.
-        assert_eq!(b.payload_secret(&nofields), vec!["payload.fields".to_string()]);
+        assert_eq!(
+            b.payload_secret(&nofields),
+            vec!["payload.fields".to_string()]
+        );
         for none in [&get, &reflect, &plain] {
             assert!(b.payload_secret(none).is_empty(), "{none}");
         }

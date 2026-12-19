@@ -502,9 +502,18 @@ mod tests {
         // `exec.start` takes args:list[str]. Without this the string form was
         // refused and the pane showed nothing.
         let v = Composer::parse_verb("/start command=echo args=[hello,world]").unwrap();
-        assert_eq!(v, json!({"type":"start","command":"echo","args":["hello","world"]}));
-        assert_eq!(Composer::parse_verb("/start args=[]").unwrap()["args"], json!([]));
-        assert_eq!(Composer::parse_verb("/x a=[1,2]").unwrap()["a"], json!([1, 2]));
+        assert_eq!(
+            v,
+            json!({"type":"start","command":"echo","args":["hello","world"]})
+        );
+        assert_eq!(
+            Composer::parse_verb("/start args=[]").unwrap()["args"],
+            json!([])
+        );
+        assert_eq!(
+            Composer::parse_verb("/x a=[1,2]").unwrap()["a"],
+            json!([1, 2])
+        );
     }
 
     #[test]
@@ -532,16 +541,41 @@ mod tests {
 
     #[test]
     fn backspace_keeps_the_palette_until_its_trigger_is_gone() {
-        for (trigger, verb) in [('@', Palette::Agents { query: String::new(), sel: 0 }), ('/', Palette::Verbs { query: String::new(), sel: 0 })] {
+        for (trigger, verb) in [
+            (
+                '@',
+                Palette::Agents {
+                    query: String::new(),
+                    sel: 0,
+                },
+            ),
+            (
+                '/',
+                Palette::Verbs {
+                    query: String::new(),
+                    sel: 0,
+                },
+            ),
+        ] {
             let mut c = Composer::default();
             c.insert(trigger);
             c.insert('a');
-            assert!(matches!(c.palette, Palette::Agents { .. } | Palette::Verbs { .. }));
+            assert!(matches!(
+                c.palette,
+                Palette::Agents { .. } | Palette::Verbs { .. }
+            ));
             c.backspace();
-            assert_eq!(c.palette, verb, "one backspace removes the query, the trigger is still there");
+            assert_eq!(
+                c.palette, verb,
+                "one backspace removes the query, the trigger is still there"
+            );
             assert_eq!(c.text, trigger.to_string());
             c.backspace();
-            assert_eq!(c.palette, Palette::None, "the trigger is gone, so the palette closes");
+            assert_eq!(
+                c.palette,
+                Palette::None,
+                "the trigger is gone, so the palette closes"
+            );
             assert_eq!(c.text, "");
         }
     }

@@ -56,8 +56,13 @@ where
 /// ONE CALL FOR THE ASKER of the verb a step belongs to, as a step
 /// ([`Kernel::call_for`]): sent and checked as `asker`; its settle (or its refusal at
 /// launch) runs `next` with `rec`, as this agent.
-pub(crate) async fn call_for<R, F, Fut>(kernel: &Arc<Kernel>, asker: &fantastic_kernel::Asker, item: Item, rec: R, next: F)
-where
+pub(crate) async fn call_for<R, F, Fut>(
+    kernel: &Arc<Kernel>,
+    asker: &fantastic_kernel::Asker,
+    item: Item,
+    rec: R,
+    next: F,
+) where
     R: Send + 'static,
     F: FnOnce(R, Outcome) -> Fut + Send + 'static,
     Fut: Future<Output = ()> + Send + 'static,
@@ -137,8 +142,13 @@ pub(crate) async fn store_as<R, F, Fut>(
 
 /// APPEND `rows` to the agent's memory store as a step, then to its head cache
 /// (write-through, [`crate::memory::save_history`]'s rules): the next step gets the ids.
-pub(crate) async fn append<R, F, Fut>(self_id: &AgentId, kernel: &Arc<Kernel>, rows: &[Value], rec: R, next: F)
-where
+pub(crate) async fn append<R, F, Fut>(
+    self_id: &AgentId,
+    kernel: &Arc<Kernel>,
+    rows: &[Value],
+    rec: R,
+    next: F,
+) where
     R: Send + 'static,
     F: FnOnce(R, MemResult<Vec<i64>>) -> Fut + Send + 'static,
     Fut: Future<Output = ()> + Send + 'static,
@@ -152,9 +162,16 @@ where
     }
     let payload = crate::memory::append_payload(&rows);
     let (me, k) = (self_id.clone(), Arc::clone(kernel));
-    store(self_id, kernel, payload, None, rec, move |rec, r| async move {
-        next(rec, r.map(|_| crate::memory::appended(&me, &k, rows))).await;
-    })
+    store(
+        self_id,
+        kernel,
+        payload,
+        None,
+        rec,
+        move |rec, r| async move {
+            next(rec, r.map(|_| crate::memory::appended(&me, &k, rows))).await;
+        },
+    )
     .await;
 }
 
@@ -168,7 +185,10 @@ where
     Fut: Future<Output = ()> + Send + 'static,
 {
     let own = self_id.as_str().to_string();
-    refreshed(self_id, kernel, rec, move |rec, r| next(rec, r.map(|rows| crate::memory::chat_rows(rows, &own)))).await;
+    refreshed(self_id, kernel, rec, move |rec, r| {
+        next(rec, r.map(|rows| crate::memory::chat_rows(rows, &own)))
+    })
+    .await;
 }
 
 /// THE HEAD BROUGHT UP TO THE STORE, as a step ([`crate::memory::refresh_head`]): read
@@ -182,9 +202,16 @@ where
 {
     let read = crate::memory::head_read(self_id, kernel);
     let (me, k) = (self_id.clone(), Arc::clone(kernel));
-    store(self_id, kernel, read.payload(), None, rec, move |rec, r| async move {
-        next(rec, r.map(|(res, _)| read.merge(&me, &k, &res))).await;
-    })
+    store(
+        self_id,
+        kernel,
+        read.payload(),
+        None,
+        rec,
+        move |rec, r| async move {
+            next(rec, r.map(|(res, _)| read.merge(&me, &k, &res))).await;
+        },
+    )
     .await;
 }
 
@@ -210,22 +237,40 @@ where
     Fut: Future<Output = ()> + Send + 'static,
 {
     let own = self_id.as_str().to_string();
-    rows(self_id, kernel, json!({"type": "read"}), rec, move |rec, r| next(rec, r.map(|rows| crate::memory::chat_rows(rows, &own))))
-        .await;
+    rows(
+        self_id,
+        kernel,
+        json!({"type": "read"}),
+        rec,
+        move |rec, r| next(rec, r.map(|rows| crate::memory::chat_rows(rows, &own))),
+    )
+    .await;
 }
 
 /// ONE STORE READ, as a step: the rows the store answers `payload` with, each tagged
 /// with the agent ([`crate::memory::rows_of`]).
-pub(crate) async fn rows<R, F, Fut>(self_id: &AgentId, kernel: &Arc<Kernel>, payload: Value, rec: R, next: F)
-where
+pub(crate) async fn rows<R, F, Fut>(
+    self_id: &AgentId,
+    kernel: &Arc<Kernel>,
+    payload: Value,
+    rec: R,
+    next: F,
+) where
     R: Send + 'static,
     F: FnOnce(R, MemResult<Vec<Value>>) -> Fut + Send + 'static,
     Fut: Future<Output = ()> + Send + 'static,
 {
     let me = self_id.clone();
-    store(self_id, kernel, payload, None, rec, move |rec, r| async move {
-        next(rec, r.map(|(res, _)| crate::memory::rows_of(&res, &me))).await;
-    })
+    store(
+        self_id,
+        kernel,
+        payload,
+        None,
+        rec,
+        move |rec, r| async move {
+            next(rec, r.map(|(res, _)| crate::memory::rows_of(&res, &me))).await;
+        },
+    )
     .await;
 }
 
@@ -242,9 +287,16 @@ where
     }
     let read = crate::memory::HeadRead::Whole;
     let (me, k) = (self_id.clone(), Arc::clone(kernel));
-    store(self_id, kernel, read.payload(), None, rec, move |rec, r| async move {
-        next(rec, r.map(|(res, _)| read.merge(&me, &k, &res))).await;
-    })
+    store(
+        self_id,
+        kernel,
+        read.payload(),
+        None,
+        rec,
+        move |rec, r| async move {
+            next(rec, r.map(|(res, _)| read.merge(&me, &k, &res))).await;
+        },
+    )
     .await;
 }
 
@@ -268,7 +320,10 @@ pub struct Settle {
 impl Settle {
     /// Settle the handler's execution with `result`: an `Err` is the raise its error
     /// makes (`failed`, `{error, raised}`).
-    pub(crate) fn with<E: Into<fantastic_kernel::bundle::BundleError>>(self, result: Result<Value, E>) {
+    pub(crate) fn with<E: Into<fantastic_kernel::bundle::BundleError>>(
+        self,
+        result: Result<Value, E>,
+    ) {
         crate::verbs::settle_with(&self.kernel, self.d, result);
     }
 
@@ -294,8 +349,10 @@ impl Settle {
         } else {
             Status::Completed
         };
-        self.kernel
-            .settle_deferred(d.pid(), Outcome::new(Some(d.pid()), status, v).with_body(body));
+        self.kernel.settle_deferred(
+            d.pid(),
+            Outcome::new(Some(d.pid()), status, v).with_body(body),
+        );
     }
 
     /// The deferred execution (`None`: a kernel bookkeeping run, nothing deferred):
@@ -366,5 +423,8 @@ pub(crate) async fn save_view<R, F, Fut>(
     Fut: Future<Output = ()> + Send + 'static,
 {
     let (rows, map) = crate::memory::view_rows(kernel, folds, ids, budget, why);
-    append(self_id, kernel, &rows, rec, move |rec, r| next(rec, r.map(|_| map))).await;
+    append(self_id, kernel, &rows, rec, move |rec, r| {
+        next(rec, r.map(|_| map))
+    })
+    .await;
 }

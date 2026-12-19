@@ -4,7 +4,6 @@
 //! The shell's flows (the root AI, the set-up page, the saved set-ups) and the canvas
 //! backend's verbs make an AI through the same code: [`make_ai`].
 
-
 use fantastic_ai::remote_provider::PROVIDER_FIELD;
 use fantastic_ai_core::chat_bundle::HANDLER_MODULE as CHAT_HANDLER;
 use fantastic_host::cps::{self, Done};
@@ -14,7 +13,11 @@ use serde_json::{json, Map, Value};
 
 /// What [`pair_specs`] makes of a spec: the provider's spec (none for a spec
 /// that is already a chat), the chat's, and the lines the asker supplied.
-pub type PairSpecs = (Option<Map<String, Value>>, Map<String, Value>, Map<String, Value>);
+pub type PairSpecs = (
+    Option<Map<String, Value>>,
+    Map<String, Value>,
+    Map<String, Value>,
+);
 
 /// WHAT A CANVAS NAMES FOR THE CHATS IT MAKES, read off its record (#920): their store
 /// (`memory_store_id`), the system block's view and file (`file_bridge_id`,
@@ -33,14 +36,29 @@ pub struct ChatFields {
 impl ChatFields {
     /// `from`'s record's fields. A record naming no store is the refusal.
     pub fn of(host: &Host, from: &str) -> Result<Self, String> {
-        let meta = host.kernel.resolve_target(from).map(|a| a.record().meta).unwrap_or_default();
-        let s = |k: &str| meta.get(k).and_then(Value::as_str).filter(|v| !v.is_empty()).map(str::to_string);
-        let store = s("memory_store_id").ok_or_else(|| format!("`{from}` names no `memory_store_id`: its chats have no store"))?;
+        let meta = host
+            .kernel
+            .resolve_target(from)
+            .map(|a| a.record().meta)
+            .unwrap_or_default();
+        let s = |k: &str| {
+            meta.get(k)
+                .and_then(Value::as_str)
+                .filter(|v| !v.is_empty())
+                .map(str::to_string)
+        };
+        let store = s("memory_store_id").ok_or_else(|| {
+            format!("`{from}` names no `memory_store_id`: its chats have no store")
+        })?;
         let prompt = match (s("file_bridge_id"), s("system_prompt_file")) {
             (Some(b), Some(f)) if host.kernel.exists(&b) => Some((b, f)),
             _ => None,
         };
-        Ok(Self { store, prompt, person: s("person_id") })
+        Ok(Self {
+            store,
+            prompt,
+            person: s("person_id"),
+        })
     }
 }
 
@@ -87,13 +105,19 @@ pub enum By {
     /// The in-process shell: [`Host::operator_then`].
     Operator,
     /// The asker of the running dispatch, inside the canvas node's handler.
-    Asker { asker: Option<fantastic_kernel::Asker>, agent: fantastic_kernel::Inherited },
+    Asker {
+        asker: Option<fantastic_kernel::Asker>,
+        agent: fantastic_kernel::Inherited,
+    },
 }
 
 impl By {
     /// The identity of the dispatch running here: its asker and the agent's own.
     pub fn here() -> Self {
-        By::Asker { asker: fantastic_kernel::Asker::current(), agent: fantastic_kernel::Inherited::capture() }
+        By::Asker {
+            asker: fantastic_kernel::Asker::current(),
+            agent: fantastic_kernel::Inherited::capture(),
+        }
     }
 
     pub fn is_asker(&self) -> bool {
@@ -117,7 +141,12 @@ impl By {
     {
         match self {
             By::Operator => host.operator_then(target, payload, then).await,
-            By::Asker { agent, .. } => agent.clone().scope(host.agent_then(target, payload, then)).await,
+            By::Asker { agent, .. } => {
+                agent
+                    .clone()
+                    .scope(host.agent_then(target, payload, then))
+                    .await
+            }
         }
     }
 
@@ -129,21 +158,35 @@ impl By {
         Fut: std::future::Future<Output = ()> + Send + 'static,
     {
         match self {
-            By::Operator => fantastic_kernel::send::as_operator(host.kernel.call_then(item, then)).await,
+            By::Operator => {
+                fantastic_kernel::send::as_operator(host.kernel.call_then(item, then)).await
+            }
             By::Asker { agent, .. } => agent.clone().scope(host.kernel.call_then(item, then)).await,
         }
     }
 
     /// [`Self::asker`] of a payload carrying a secret at `secret` (a key): the operator's
     /// for the shell, else checked as the asker.
-    pub async fn asker_secret<F, Fut>(&self, host: &Host, target: &str, payload: Value, secret: &[&str], then: F)
-    where
+    pub async fn asker_secret<F, Fut>(
+        &self,
+        host: &Host,
+        target: &str,
+        payload: Value,
+        secret: &[&str],
+        then: F,
+    ) where
         F: FnOnce(fantastic_kernel::Outcome) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = ()> + Send + 'static,
     {
         match self {
-            By::Operator => host.operator_secret_then(target, payload, secret, then).await,
-            By::Asker { asker, .. } => host.asker_secret_then(asker, target, payload, secret, then).await,
+            By::Operator => {
+                host.operator_secret_then(target, payload, secret, then)
+                    .await
+            }
+            By::Asker { asker, .. } => {
+                host.asker_secret_then(asker, target, payload, secret, then)
+                    .await
+            }
         }
     }
 
@@ -164,7 +207,15 @@ impl By {
 /// ([`key_store`]). The `set` is checked as the asker (#917): it lands only when the asker
 /// holds the store's `set` line; the shell stores as the operator. No asker holds a line
 /// on a key's read, so none can read a key back.
-pub async fn store_key(host: &Host, by: &By, store: &str, module: &str, endpoint: &str, key: &str, done: Done<Result<String, String>>) {
+pub async fn store_key(
+    host: &Host,
+    by: &By,
+    store: &str,
+    module: &str,
+    endpoint: &str,
+    key: &str,
+    done: Done<Result<String, String>>,
+) {
     let by2 = by.clone();
     let done = cps::done(move |r: Result<String, String>| async move { by2.within(done(r)).await });
     crate::keys::store(host, by, store, module, endpoint, key, done).await;
@@ -185,11 +236,22 @@ pub fn key_store(host: &Host, by: &By, me: &AgentId) -> Result<String, String> {
 /// THE ASKER'S CHECK of a create under `parent` ([`Kernel::check_asker_create`]) for a
 /// create the canvas node then sends as itself; the operator's passes. `Ok` carries the
 /// id to make.
-pub async fn asker_may_create(host: &Host, by: &By, parent: &AgentId, record: &Map<String, Value>) -> Result<String, Value> {
+pub async fn asker_may_create(
+    host: &Host,
+    by: &By,
+    parent: &AgentId,
+    record: &Map<String, Value>,
+) -> Result<String, Value> {
     if !by.is_asker() {
-        return Ok(record.get("id").and_then(Value::as_str).unwrap_or_default().to_string());
+        return Ok(record
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string());
     }
-    by.within(async { host.kernel.check_asker_create(parent, record) }).await.map(|ok| ok.id)
+    by.within(async { host.kernel.check_asker_create(parent, record) })
+        .await
+        .map(|ok| ok.id)
 }
 
 /// Send `payload` to the root as `by`; `then` gets the reply. For [`By::Asker`]: as the asker.
@@ -198,7 +260,8 @@ where
     F: FnOnce(Value) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
-    by.asker(host, "kernel", payload, move |out| then(out.result)).await;
+    by.asker(host, "kernel", payload, move |out| then(out.result))
+        .await;
 }
 
 /// THE CANVAS'S CREATE of one child, `spec` a `create_agent` payload naming its
@@ -215,13 +278,22 @@ where
 ///
 /// For [`By::Operator`]: the operator's create. A `meta` in `spec` is carried to the
 /// parent (the canvas places the cell by it). `then` gets the reply.
-pub async fn create_child<F, Fut>(host: &Host, by: &By, mut spec: Map<String, Value>, asked: Option<Value>, then: F)
-where
+pub async fn create_child<F, Fut>(
+    host: &Host,
+    by: &By,
+    mut spec: Map<String, Value>,
+    asked: Option<Value>,
+    then: F,
+) where
     F: FnOnce(Value) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
     if !by.is_asker() {
-        return by.own(host, "kernel", Value::Object(spec), move |out| then(out.result)).await;
+        return by
+            .own(host, "kernel", Value::Object(spec), move |out| {
+                then(out.result)
+            })
+            .await;
     }
     let parent = AgentId::from(spec.get("parent_id").and_then(Value::as_str).unwrap_or(""));
     // the entries of `agents` (#918) are the asker's creates too: each checked as the asker
@@ -232,9 +304,18 @@ where
         _ => Vec::new(),
     };
     for entry in &mut entries {
-        let Some(e) = entry.as_object_mut() else { continue };
-        let record: Map<String, Value> = e.iter().filter(|(k, _)| !matches!(k.as_str(), "can" | "meta" | "agents")).map(|(k, v)| (k.clone(), v.clone())).collect();
-        match by.within(async { host.kernel.check_asker_create(&parent, &record) }).await {
+        let Some(e) = entry.as_object_mut() else {
+            continue;
+        };
+        let record: Map<String, Value> = e
+            .iter()
+            .filter(|(k, _)| !matches!(k.as_str(), "can" | "meta" | "agents"))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        match by
+            .within(async { host.kernel.check_asker_create(&parent, &record) })
+            .await
+        {
             Err(refused) => return then(refused).await,
             Ok(ok) => {
                 e.insert("id".into(), json!(ok.id));
@@ -246,18 +327,27 @@ where
         spec.insert("agents".into(), Value::Array(entries));
     }
     // `meta` is the parent's to read, never a record field
-    let mut record: Map<String, Value> = spec.iter().filter(|(k, _)| !matches!(k.as_str(), "type" | "parent_id" | "can" | "meta" | "agents")).map(|(k, v)| (k.clone(), v.clone())).collect();
+    let mut record: Map<String, Value> = spec
+        .iter()
+        .filter(|(k, _)| !matches!(k.as_str(), "type" | "parent_id" | "can" | "meta" | "agents"))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
     if let Some(can) = asked.filter(|c| c.as_object().is_none_or(|m| !m.is_empty())) {
         record.insert("can".into(), can);
     }
     // the check reads the identity of the running dispatch: the captured one
-    let checked = by.within(async { host.kernel.check_asker_create(&parent, &record) }).await;
+    let checked = by
+        .within(async { host.kernel.check_asker_create(&parent, &record) })
+        .await;
     match checked {
         Err(refused) => then(refused).await,
         Ok(ok) => {
             spec.insert("id".into(), json!(ok.id));
             spec.extend(ok.forced);
-            by.own(host, "kernel", Value::Object(spec), move |out| then(out.result)).await;
+            by.own(host, "kernel", Value::Object(spec), move |out| {
+                then(out.result)
+            })
+            .await;
         }
     }
 }
@@ -270,13 +360,19 @@ pub fn provider_id(ai: &str) -> String {
 /// A spec field the provider's record does not carry: one the CHAT's record declares (its
 /// conversation's settings, its prompt, its request knobs, #632) but [`BOTH`].
 fn chat_only(k: &str) -> bool {
-    !BOTH.contains(&k) && fantastic_ai::chat::RECORD.schema()["properties"].get(k).is_some()
+    !BOTH.contains(&k)
+        && fantastic_ai::chat::RECORD.schema()["properties"]
+            .get(k)
+            .is_some()
 }
 
 /// The share of `spec` that sits on the CHAT's record: its own fields, its knobs and the
 /// shared ones.
 pub fn chat_part(spec: &Map<String, Value>) -> Map<String, Value> {
-    spec.iter().filter(|(k, _)| chat_only(k) || BOTH.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect()
+    spec.iter()
+        .filter(|(k, _)| chat_only(k) || BOTH.contains(&k.as_str()))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect()
 }
 
 /// ONE AI spec split onto the pair's two records (#632): the PROVIDER's share (every field
@@ -294,7 +390,13 @@ pub fn split(spec: &Map<String, Value>) -> (Map<String, Value>, Map<String, Valu
 
 /// The provider agent the chat `ai` names, when it is an agent here.
 pub fn provider_of(host: &Host, ai: &str) -> Option<String> {
-    let p = host.kernel.resolve_target(ai).and_then(|a| a.record().meta.get(PROVIDER_FIELD).and_then(Value::as_str).map(str::to_string))?;
+    let p = host.kernel.resolve_target(ai).and_then(|a| {
+        a.record()
+            .meta
+            .get(PROVIDER_FIELD)
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    })?;
     host.kernel.exists(p.as_str()).then_some(p)
 }
 
@@ -311,7 +413,6 @@ pub const USER_VERBS: [&str; 2] = ["inquiry", "inquiries"];
 /// verbs the lib's prompt loader sends it — its text (`read`) and its changes (`watch`).
 pub const PROMPT_VERBS: [&str; 2] = ["read", "watch"];
 
-
 /// Make AI `ai` under `me`: the CHAT `ai` (`ai_chat.tools`, `provider_id` naming the
 /// provider) and its PROVIDER (`<ai>_provider`: the spec's backend handler, endpoint,
 /// models, key, prices) as the chat's child, in ONE create (#918 rule C), both on the
@@ -325,7 +426,16 @@ pub const PROMPT_VERBS: [&str; 2] = ["read", "watch"];
 /// `from` is the record naming the chats' store, system block and person ([`ChatFields`]):
 /// a canvas's own, or the main canvas's for the shell's flows.
 #[allow(clippy::too_many_arguments)]
-pub async fn make_ai(host: &Host, by: &By, me: &AgentId, from: &AgentId, ai: &str, spec: Map<String, Value>, peer: Map<String, Value>, done: Done<Result<(), String>>) {
+pub async fn make_ai(
+    host: &Host,
+    by: &By,
+    me: &AgentId,
+    from: &AgentId,
+    ai: &str,
+    spec: Map<String, Value>,
+    peer: Map<String, Value>,
+    done: Done<Result<(), String>>,
+) {
     make_ai_placed(host, by, me, from, ai, spec, peer, None, done).await;
 }
 
@@ -343,10 +453,18 @@ pub async fn make_ai_placed(
     meta: Option<Map<String, Value>>,
     done: Done<Result<(), String>>,
 ) {
-    let handler = spec.get("handler_module").and_then(Value::as_str).unwrap_or("").to_string();
+    let handler = spec
+        .get("handler_module")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
     let alone = handler == CHAT_HANDLER;
     // the store the spec names, else the one `from` names
-    let named = spec.get("memory_store_id").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
+    let named = spec
+        .get("memory_store_id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
     let mut fields = match ChatFields::of(host, from.as_str()) {
         Ok(f) => f,
         Err(e) if named.is_none() => return done(Err(e)).await,
@@ -383,12 +501,18 @@ pub async fn make_ai_placed(
         provider.remove("parent_id");
         chat.insert("agents".into(), json!([provider]));
     }
-    create_child(host, by, chat, Some(Value::Object(asked)), move |r| async move {
-        match r.get("error").and_then(Value::as_str) {
-            Some(e) => done(Err(e.to_string())).await,
-            None => done(Ok(())).await,
-        }
-    })
+    create_child(
+        host,
+        by,
+        chat,
+        Some(Value::Object(asked)),
+        move |r| async move {
+            match r.get("error").and_then(Value::as_str) {
+                Some(e) => done(Err(e.to_string())).await,
+                None => done(Ok(())).await,
+            }
+        },
+    )
     .await;
 }
 
@@ -396,11 +520,20 @@ pub async fn make_ai_placed(
 /// `*_backend.tools`) is refused by name. A provider on another kernel (`<guid>|<id>`), or
 /// one not here, is not judged.
 fn is_provider(host: &Host, provider: &str, ai: &str) -> Result<(), String> {
-    let Some(handler) = host.kernel.resolve_target(provider).map(|a| a.record().handler_module) else {
+    let Some(handler) = host
+        .kernel
+        .resolve_target(provider)
+        .map(|a| a.record().handler_module)
+    else {
         return Ok(());
     };
-    if !handler.as_deref().is_some_and(|m| m.ends_with("_backend.tools")) {
-        return Err(format!("`{provider}` is not a provider (a `*_backend.tools` agent): `{ai}` cannot name it"));
+    if !handler
+        .as_deref()
+        .is_some_and(|m| m.ends_with("_backend.tools"))
+    {
+        return Err(format!(
+            "`{provider}` is not a provider (a `*_backend.tools` agent): `{ai}` cannot name it"
+        ));
     }
     Ok(())
 }
@@ -414,7 +547,13 @@ fn is_provider(host: &Host, provider: &str, ai: &str) -> Result<(), String> {
 /// own lines MERGED over them (the caller's win on a clash). A spec that is already a chat has
 /// no provider (`None`): its `provider_id` is its own. The third part is the lines the ASKER
 /// supplied (the peer's and the caller's): the asker's check holds the asker to them.
-pub fn pair_specs(me: &AgentId, ai: &str, fields: &ChatFields, mut spec: Map<String, Value>, peer: Map<String, Value>) -> PairSpecs {
+pub fn pair_specs(
+    me: &AgentId,
+    ai: &str,
+    fields: &ChatFields,
+    mut spec: Map<String, Value>,
+    peer: Map<String, Value>,
+) -> PairSpecs {
     let store = fields.store.as_str();
     let taken = |spec: &mut Map<String, Value>, f: &str| match spec.remove(f) {
         Some(Value::Object(m)) => m,
@@ -463,7 +602,11 @@ pub fn pair_specs(me: &AgentId, ai: &str, fields: &ChatFields, mut spec: Map<Str
         prov_can.insert(store.to_string(), json!({"call": STORE_VERBS}));
         // the key line is written here, by the creator, on the store the provider's
         // `credentials` names
-        if let Some(keys) = provider.get("credentials").and_then(|c| c.get("store")).and_then(Value::as_str) {
+        if let Some(keys) = provider
+            .get("credentials")
+            .and_then(|c| c.get("store"))
+            .and_then(Value::as_str)
+        {
             prov_can.insert(keys.into(), json!({"call": ["get"]}));
         }
         provider.insert("can".into(), Value::Object(prov_can));
@@ -479,7 +622,9 @@ pub fn pair_specs(me: &AgentId, ai: &str, fields: &ChatFields, mut spec: Map<Str
 /// Does a chat's record name a file, or a bridge, of its own (left as it is)?
 #[must_use]
 pub fn names_own(record: &Map<String, Value>) -> bool {
-    ["system_prompt_file", "file_bridge_id"].iter().any(|k| record.get(*k).is_some_and(|v| !v.is_null()))
+    ["system_prompt_file", "file_bridge_id"]
+        .iter()
+        .any(|k| record.get(*k).is_some_and(|v| !v.is_null()))
 }
 
 #[cfg(test)]

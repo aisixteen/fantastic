@@ -75,7 +75,13 @@ impl Run {
         let (alpha, beta) = (root.join("alpha"), root.join("beta.txt"));
         std::fs::create_dir_all(&alpha)?;
         std::fs::write(&beta, "not a folder")?;
-        Ok(Self { app, home_dir: root.join("home"), root, alpha, beta })
+        Ok(Self {
+            app,
+            home_dir: root.join("home"),
+            root,
+            alpha,
+            beta,
+        })
     }
 
     fn cmd(&self, program: &Path) -> Command {
@@ -88,7 +94,10 @@ impl Run {
     async fn canvas_answers(run: &Map<String, Value>) -> Result<()> {
         let port = u16::try_from(run["port"].as_u64().unwrap_or(0))?;
         let r = canvas_state(port, crate::browser::canvas::CANVAS).await?;
-        need(r.is_object() && r.get("error").is_none(), format!("its canvas's state: {r}"))
+        need(
+            r.is_object() && r.get("error").is_none(),
+            format!("its canvas's state: {r}"),
+        )
     }
 }
 
@@ -97,8 +106,16 @@ impl Run {
 async fn refusals(run: &Run) -> Result<()> {
     let beta = run.beta.display().to_string();
     for (name, args, why) in [
-        ("nothing", vec!["--fullscreen".to_string()], "nothing to open".to_string()),
-        ("not-a-folder", vec!["--fullscreen".to_string(), beta.clone()], format!("{beta} is not a folder")),
+        (
+            "nothing",
+            vec!["--fullscreen".to_string()],
+            "nothing to open".to_string(),
+        ),
+        (
+            "not-a-folder",
+            vec!["--fullscreen".to_string(), beta.clone()],
+            format!("{beta} is not a folder"),
+        ),
     ] {
         let (mut p, err) = launch(run, &args, name)?;
         let code = p.wait(20.0).await;
@@ -106,8 +123,17 @@ async fn refusals(run: &Run) -> Result<()> {
         if code.is_none() {
             crate::oslayer::kill_one(p.pid());
         }
-        need(code == Some(1), format!("{name}: the app exited {}, not 1: {text}", exit_status(code)))?;
-        need(text.contains(&why), format!("{name}: stderr does not name {why:?}: {text}"))?;
+        need(
+            code == Some(1),
+            format!(
+                "{name}: the app exited {}, not 1: {text}",
+                exit_status(code)
+            ),
+        )?;
+        need(
+            text.contains(&why),
+            format!("{name}: stderr does not name {why:?}: {text}"),
+        )?;
     }
     Ok(())
 }
@@ -116,7 +142,12 @@ async fn refusals(run: &Run) -> Result<()> {
 
 /// The window shows `want` and the canvas page loaded, within 60 s.
 async fn on_canvas(wd: &Session, want: &str) -> Result<()> {
-    until(&format!("the window on {want}"), || async { Ok((wd.url().await? == want).then_some(())) }, 60.0).await?;
+    until(
+        &format!("the window on {want}"),
+        || async { Ok((wd.url().await? == want).then_some(())) },
+        60.0,
+    )
+    .await?;
     until(
         "the canvas page loads",
         || async {
@@ -132,7 +163,14 @@ async fn on_canvas(wd: &Session, want: &str) -> Result<()> {
 #[cfg(target_os = "linux")]
 fn app_pid(app: &Path) -> Option<u32> {
     let want = app.canonicalize().ok()?;
-    std::fs::read_dir("/proc").ok()?.flatten().filter_map(|e| e.file_name().to_str().and_then(|n| n.parse::<u32>().ok())).find(|pid| std::fs::read_link(format!("/proc/{pid}/exe")).is_ok_and(|x| x == want) && pid_alive(*pid))
+    std::fs::read_dir("/proc")
+        .ok()?
+        .flatten()
+        .filter_map(|e| e.file_name().to_str().and_then(|n| n.parse::<u32>().ok()))
+        .find(|pid| {
+            std::fs::read_link(format!("/proc/{pid}/exe")).is_ok_and(|x| x == want)
+                && pid_alive(*pid)
+        })
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -143,8 +181,15 @@ fn app_pid(_app: &Path) -> Option<u32> {
 /// Linux: the steps through tauri-driver over WebKitWebDriver.
 async fn webdriver(run: &Run) -> Result<()> {
     let log = run.root.join("tauri-driver.log");
-    let argv = vec!["tauri-driver".to_string(), "--port".to_string(), DRIVER_PORT.to_string()];
-    let envs = vec![("FANTASTIC_HOME".to_string(), run.home_dir.display().to_string())];
+    let argv = vec![
+        "tauri-driver".to_string(),
+        "--port".to_string(),
+        DRIVER_PORT.to_string(),
+    ];
+    let envs = vec![(
+        "FANTASTIC_HOME".to_string(),
+        run.home_dir.display().to_string(),
+    )];
     let mut driver = Driver::spawn(&argv, DRIVER_PORT, &envs, &[], &log, 30.0).await?;
     let mut wd = Session::new(DRIVER_PORT);
     let res = sessions(run, &mut wd).await;
@@ -160,14 +205,20 @@ async fn webdriver(run: &Run) -> Result<()> {
 }
 
 async fn start_app(wd: &mut Session, app: &Path, args: &[String]) -> Result<()> {
-    wd.start(json!({"tauri:options": {"application": app.display().to_string(), "args": args}})).await
+    wd.start(json!({"tauri:options": {"application": app.display().to_string(), "args": args}}))
+        .await
 }
 
 /// SIGTERM the app the driver started; it goes within 20 s.
 async fn quit_driven(app: &Path) -> Result<()> {
     let pid = until("the app's pid", || async { Ok(app_pid(app)) }, 10.0).await?;
     quit_app(pid)?;
-    until("the app gone", || async { Ok((!pid_alive(pid)).then_some(())) }, 20.0).await
+    until(
+        "the app gone",
+        || async { Ok((!pid_alive(pid)).then_some(())) },
+        20.0,
+    )
+    .await
 }
 
 /// The steps, on one driver.
@@ -185,7 +236,10 @@ async fn sessions(run: &Run, wd: &mut Session) -> Result<()> {
 
     say("2. the shell's flag");
     let flag = wd.js(SHELL_JS, &[]).await?;
-    need(flag == json!({"name": "tauri", "os": os, "webview": webview, "backdrop": "web", "frozen": true}), format!("the flag: {flag}"))?;
+    need(
+        flag == json!({"name": "tauri", "os": os, "webview": webview, "backdrop": "web", "frozen": true}),
+        format!("the flag: {flag}"),
+    )?;
 
     say("3. the orderly quit: SIGTERM; the canvas stops with the app");
     quit_driven(&app).await?;
@@ -193,7 +247,12 @@ async fn sessions(run: &Run, wd: &mut Session) -> Result<()> {
     let _ = wd.end().await;
 
     say("4. fullscreen mode on alpha");
-    start_app(wd, &app, &["--fullscreen".to_string(), run.alpha.display().to_string()]).await?;
+    start_app(
+        wd,
+        &app,
+        &["--fullscreen".to_string(), run.alpha.display().to_string()],
+    )
+    .await?;
     let pid = until("the app's pid", || async { Ok(app_pid(&app)) }, 10.0).await?;
     let p = served(&run.alpha, pid).await?;
     let url = p["url"].as_str().unwrap_or("").to_string();
@@ -209,7 +268,10 @@ async fn sessions(run: &Run, wd: &mut Session) -> Result<()> {
     .await?;
     say(&format!("   the window: {rect}"));
     let flag = wd.js(SHELL_JS, &[]).await?;
-    need(flag.is_object() && flag["frozen"] == true, format!("the fullscreen flag: {flag}"))?;
+    need(
+        flag.is_object() && flag["frozen"] == true,
+        format!("the fullscreen flag: {flag}"),
+    )?;
     quit_driven(&app).await?;
     let _ = wd.end().await;
 
@@ -222,7 +284,9 @@ async fn sessions(run: &Run, wd: &mut Session) -> Result<()> {
 fn launch(run: &Run, args: &[String], name: &str) -> Result<(Proc, PathBuf)> {
     let err = run.root.join(format!("{name}.stderr"));
     let mut c = run.cmd(&run.app);
-    c.args(args).stdout(std::process::Stdio::null()).stderr(std::fs::File::create(&err)?);
+    c.args(args)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::fs::File::create(&err)?);
     Ok((Proc::spawn(&mut c)?, err))
 }
 
@@ -260,11 +324,30 @@ async fn announced(p: &mut Proc, err: &Path) -> Result<Map<String, Value>> {
 /// The backdrop the app announces on this OS (`sys::backdrop`).
 async fn backdrop_wanted() -> String {
     if MACOS {
-        let v = Command::new("sw_vers").arg("-productVersion").output().await.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
-        let major: u32 = v.split('.').next().and_then(|m| m.parse().ok()).unwrap_or(0);
-        return if major >= 26 { "liquid-glass" } else { "vibrancy" }.to_string();
+        let v = Command::new("sw_vers")
+            .arg("-productVersion")
+            .output()
+            .await
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default();
+        let major: u32 = v
+            .split('.')
+            .next()
+            .and_then(|m| m.parse().ok())
+            .unwrap_or(0);
+        return if major >= 26 {
+            "liquid-glass"
+        } else {
+            "vibrancy"
+        }
+        .to_string();
     }
-    if windows_build().await >= 22000 { "mica" } else { "none" }.to_string()
+    if windows_build().await >= 22000 {
+        "mica"
+    } else {
+        "none"
+    }
+    .to_string()
 }
 
 /// The Windows build number, from `ver` (0 elsewhere).
@@ -272,13 +355,22 @@ async fn windows_build() -> u32 {
     if !WINDOWS {
         return 0;
     }
-    let out = Command::new("cmd").args(["/C", "ver"]).output().await.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+    let out = Command::new("cmd")
+        .args(["/C", "ver"])
+        .output()
+        .await
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
     build_of(&out)
 }
 
 /// The build in `Microsoft Windows [Version 10.0.22631.4317]`.
 fn build_of(ver: &str) -> u32 {
-    ver.split("Version").nth(1).and_then(|v| v.trim().trim_end_matches(']').split('.').nth(2)).and_then(|b| b.trim().parse().ok()).unwrap_or(0)
+    ver.split("Version")
+        .nth(1)
+        .and_then(|v| v.trim().trim_end_matches(']').split('.').nth(2))
+        .and_then(|b| b.trim().parse().ok())
+        .unwrap_or(0)
 }
 
 /// The orderly quit the OS sends: SIGTERM on macOS, WM_CLOSE on Windows.
@@ -294,15 +386,31 @@ async fn plain(run: &Run) -> Result<()> {
     let first = async {
         let got = announced(&mut app, &err).await?;
         let p = served(&run.alpha, app.pid()).await?;
-        need(got["canvas"] == p["url"], format!("announced {}, the run file says {}", got["canvas"], p["url"]))?;
+        need(
+            got["canvas"] == p["url"],
+            format!(
+                "announced {}, the run file says {}",
+                got["canvas"], p["url"]
+            ),
+        )?;
         Run::canvas_answers(&p).await?;
         let want = backdrop_wanted().await;
-        need(got["backdrop"] == want, format!("the backdrop: {}, want {want}", got["backdrop"]))?;
+        need(
+            got["backdrop"] == want,
+            format!("the backdrop: {}, want {want}", got["backdrop"]),
+        )?;
 
         say("2. the orderly quit: the OS's own (SIGTERM on macOS, WM_CLOSE on Windows)");
         quit_plain(&app)?;
         let code = app.wait(20.0).await;
-        need(code == Some(0), format!("the app exited {} on the quit: {}", exit_status(code), std::fs::read_to_string(&err).unwrap_or_default()))?;
+        need(
+            code == Some(0),
+            format!(
+                "the app exited {} on the quit: {}",
+                exit_status(code),
+                std::fs::read_to_string(&err).unwrap_or_default()
+            ),
+        )?;
         stopped(&run.alpha, &p, true).await
     }
     .await;
@@ -333,7 +441,10 @@ pub fn main(argv: &[String]) -> i32 {
         eprintln!("usage: fantastic-e2e app-e2e --app <fantastic-app[.exe]>");
         return 2;
     };
-    let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+    let rt = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
         Ok(rt) => rt,
         Err(e) => {
             eprintln!("app-e2e: no runtime: {e}");
@@ -357,7 +468,10 @@ async fn go(app: PathBuf) -> Result<()> {
     let app = crate::oslayer::absolute(&app);
     need(app.is_file(), format!("no app at {}", app.display()))?;
     if LINUX {
-        need(crate::oslayer::which("tauri-driver").is_some(), "tauri-driver is not on PATH")?;
+        need(
+            crate::oslayer::which("tauri-driver").is_some(),
+            "tauri-driver is not on PATH",
+        )?;
     }
     let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
     let root = crate::e2e_root().join("runs").join("app-e2e").join(stamp);
@@ -382,26 +496,38 @@ mod tests {
         let a = announcements(t);
         assert_eq!(
             (a["canvas"].as_str(), a["backdrop"].as_str()),
-            (Some("http://127.0.0.1:5000/canvas_page/file/index.html?canvas=canvas_root"), Some("mica"))
+            (
+                Some("http://127.0.0.1:5000/canvas_page/file/index.html?canvas=canvas_root"),
+                Some("mica")
+            )
         );
         assert_eq!(announcements("fantastic-app: the canvas: x").len(), 1);
     }
 
     #[test]
     fn a_windows_build_comes_out_of_ver() {
-        assert_eq!(build_of("\r\nMicrosoft Windows [Version 10.0.22631.4317]\r\n"), 22631);
+        assert_eq!(
+            build_of("\r\nMicrosoft Windows [Version 10.0.22631.4317]\r\n"),
+            22631
+        );
         assert_eq!(build_of("nothing"), 0);
     }
 
     #[test]
     fn the_flag_names_the_os_and_its_webview() {
         let (os, wv) = os_webview();
-        assert!(matches!((os, wv), ("linux", "webkitgtk") | ("macos", "wkwebview") | ("windows", "webview2")));
+        assert!(matches!(
+            (os, wv),
+            ("linux", "webkitgtk") | ("macos", "wkwebview") | ("windows", "webview2")
+        ));
     }
 
     #[tokio::test]
     async fn a_missing_app_fails_naming_it() {
-        let e = go(PathBuf::from("/no/such/app")).await.unwrap_err().to_string();
+        let e = go(PathBuf::from("/no/such/app"))
+            .await
+            .unwrap_err()
+            .to_string();
         assert!(e.contains("no app at /no/such/app"), "{e}");
     }
 

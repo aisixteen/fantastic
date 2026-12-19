@@ -84,13 +84,13 @@ pub mod assembly;
 mod audit;
 pub mod cache_usage;
 pub mod caching;
-pub mod chat;
-pub mod declared;
-pub mod dialect;
 pub mod call_check;
+pub mod chat;
 pub mod constants;
 pub mod context;
 pub mod credentials;
+pub mod declared;
+pub mod dialect;
 pub mod embed;
 pub mod events;
 pub mod folds;
@@ -102,7 +102,6 @@ pub mod history_view;
 pub mod image_bytes;
 mod images;
 mod life;
-pub mod steps;
 pub mod line_summary;
 pub(crate) mod machine;
 pub mod memory;
@@ -112,16 +111,17 @@ pub mod prices;
 pub mod projection;
 pub mod prompt_file;
 pub mod provider;
+pub mod record;
 pub mod remote_provider;
+pub mod repeat_check;
 pub mod retrieval;
 pub mod route;
 mod row_attrs;
-pub mod record;
-pub mod repeat_check;
-pub(crate) mod stream_watch;
 pub mod state;
+pub mod steps;
 pub mod strategies;
 pub mod stream_parts;
+pub(crate) mod stream_watch;
 pub mod think;
 pub mod tool_parse;
 pub mod usage;
@@ -147,13 +147,15 @@ pub(crate) static REFUSALS: fantastic_kernel::texts::Texts =
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-mod tests_decl;
-#[cfg(test)]
 mod tests_context_none;
 #[cfg(test)]
 mod tests_credentials;
 #[cfg(test)]
+mod tests_decl;
+#[cfg(test)]
 mod tests_folds;
+#[cfg(test)]
+mod tests_helper_steps;
 #[cfg(test)]
 mod tests_model_window;
 #[cfg(test)]
@@ -162,5 +164,3 @@ mod tests_pause;
 mod tests_st306;
 #[cfg(test)]
 mod tests_steps;
-#[cfg(test)]
-mod tests_helper_steps;

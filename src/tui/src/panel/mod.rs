@@ -172,21 +172,44 @@ mod tests {
 
     #[test]
     fn the_shells_terminal_is_known_by_its_id_alone() {
-        assert_eq!(PanelKind::for_agent("term", Some("term"), false), PanelKind::Terminal);
-        assert_eq!(PanelKind::for_agent("term", Some("term"), true), PanelKind::Terminal);
+        assert_eq!(
+            PanelKind::for_agent("term", Some("term"), false),
+            PanelKind::Terminal
+        );
+        assert_eq!(
+            PanelKind::for_agent("term", Some("term"), true),
+            PanelKind::Terminal
+        );
         // the terminal is the id the root names, not a word
-        assert_eq!(PanelKind::for_agent("term", Some("shell2"), false), PanelKind::Generic);
-        assert_eq!(PanelKind::for_agent("shell2", Some("shell2"), false), PanelKind::Terminal);
-        assert_eq!(PanelKind::for_agent("term", None, false), PanelKind::Generic);
+        assert_eq!(
+            PanelKind::for_agent("term", Some("shell2"), false),
+            PanelKind::Generic
+        );
+        assert_eq!(
+            PanelKind::for_agent("shell2", Some("shell2"), false),
+            PanelKind::Terminal
+        );
+        assert_eq!(
+            PanelKind::for_agent("term", None, false),
+            PanelKind::Generic
+        );
         // Any other command runner is not the shell's terminal.
-        assert_eq!(PanelKind::for_agent("exec", Some("term"), false), PanelKind::Generic);
+        assert_eq!(
+            PanelKind::for_agent("exec", Some("term"), false),
+            PanelKind::Generic
+        );
     }
 
     #[test]
     fn make_builds_a_panel_of_the_requested_kind() {
         let a: AgentId = "x".into();
         let mut labels = std::collections::HashSet::new();
-        for k in [PanelKind::Terminal, PanelKind::Generic, PanelKind::Setup, PanelKind::Ratatui] {
+        for k in [
+            PanelKind::Terminal,
+            PanelKind::Generic,
+            PanelKind::Setup,
+            PanelKind::Ratatui,
+        ] {
             assert_eq!(make(k, &a, "me_tab").kind(), k);
             assert!(labels.insert(k.label()), "{}", k.label());
         }
@@ -196,7 +219,13 @@ mod tests {
 
     #[test]
     fn an_agent_with_a_view_gets_the_ratatui_panel_any_other_the_generic_one() {
-        assert_eq!(PanelKind::for_agent("x", Some("term"), true), PanelKind::Ratatui);
-        assert_eq!(PanelKind::for_agent("x", Some("term"), false), PanelKind::Generic);
+        assert_eq!(
+            PanelKind::for_agent("x", Some("term"), true),
+            PanelKind::Ratatui
+        );
+        assert_eq!(
+            PanelKind::for_agent("x", Some("term"), false),
+            PanelKind::Generic
+        );
     }
 }

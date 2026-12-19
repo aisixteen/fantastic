@@ -3,9 +3,9 @@
 //! on the chat's inbox and read back from the history at boot; offered only when the
 //! record sets `line_summaries`; and a stretch's latest line is its fold's title.
 
-use crate::grammar::Grammar;
 use super::*;
 use crate::constants::MAX_TITLE;
+use crate::grammar::Grammar;
 use crate::line_summary::{clean, last_in, of_span, EVENT, FIELD};
 use crate::model_format::LINE_SUMMARY;
 
@@ -27,7 +27,10 @@ use fantastic_kernel::test_support::as_agent;
 const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
 
 fn line(text: &str) -> String {
-    format!("{}", json!({"name": "line_summary", "arguments": {"text": text}}))
+    format!(
+        "{}",
+        json!({"name": "line_summary", "arguments": {"text": text}})
+    )
 }
 
 /// A read of `notes`, in the routing form.
@@ -36,17 +39,29 @@ fn read_call() -> String {
 }
 
 async fn say(kernel: &Arc<Kernel>, agent: &AgentId, text: &str) {
-    let _ = crate::tests::settled(kernel, fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
-            agent.clone(),
-            json!({"type": "send", "text": text, "client_id": "probe"}),
-        )]))
-        .await;
+    let _ = crate::tests::settled(
+        kernel,
+        fantastic_kernel::test_support::send_settled(
+            kernel,
+            vec![Item::new(
+                agent.clone(),
+                json!({"type": "send", "text": text, "client_id": "probe"}),
+            )],
+        ),
+    )
+    .await;
 }
 
 async fn verb(kernel: &Arc<Kernel>, agent: &AgentId, payload: Value) -> Value {
-    let out = crate::tests::settled(kernel, fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(agent.clone(), payload)]))
-        .await
-        .remove(0);
+    let out = crate::tests::settled(
+        kernel,
+        fantastic_kernel::test_support::send_settled(
+            kernel,
+            vec![Item::new(agent.clone(), payload)],
+        ),
+    )
+    .await
+    .remove(0);
     assert_eq!(out.status.as_str(), "completed", "{:?}", out.result);
     out.result
 }
@@ -84,7 +99,8 @@ fn lines_published(evs: &[Value]) -> Vec<Value> {
 
 #[test]
 fn the_call_parses_in_our_grammar_and_its_line_is_trimmed_to_one_capped_line() {
-    let calls = crate::tool_parse::calls_of(Grammar::shipped(), &line("  reading\n   the   spec  "));
+    let calls =
+        crate::tool_parse::calls_of(Grammar::shipped(), &line("  reading\n   the   spec  "));
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].name, "line_summary");
     assert_eq!(calls[0].arguments["text"], "  reading\n   the   spec  ");
@@ -168,8 +184,9 @@ async fn a_pass_of_a_line_alone_is_a_pass_with_no_call() {
     assert!(until_passes(&s, 2).await);
     // re-asked inside the pass (#795): nothing of the attempt ran, its line included
     assert!(
-        s.request(1)
-            .contains(&crate::tests::json_text(crate::model_format::texts::REPORT_NO_CALL)),
+        s.request(1).contains(&crate::tests::json_text(
+            crate::model_format::texts::REPORT_NO_CALL
+        )),
         "{}",
         s.request(1)
     );
@@ -199,7 +216,10 @@ async fn not_offered_the_call_is_refused_reflect_has_no_line_and_the_prompt_no_l
     let off = crate::tool_parse::from_call::keyed(
         crate::grammar::Grammar::shipped(),
         crate::model_format::texts::FAULT_NOT_A_TOOL,
-        &[("name", "line_summary"), ("tools", "send, done, inquiry_answer, keep, stop")],
+        &[
+            ("name", "line_summary"),
+            ("tools", "send, done, inquiry_answer, keep, stop"),
+        ],
     );
     assert!(
         s.request(1).contains(&crate::tests::json_text(&off)),
@@ -461,7 +481,12 @@ async fn a_stretchs_latest_line_is_its_folds_title_and_the_summariser_writes_the
 /// The ids of the non-fold rows `fold` covers, through its member folds.
 fn covered_ids(rows: &[Value], fold: &Value) -> Vec<i64> {
     let mut out = Vec::new();
-    for r in fold["refs"].as_array().unwrap().iter().filter_map(Value::as_i64) {
+    for r in fold["refs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_i64)
+    {
         match rows.iter().find(|x| x["id"] == r) {
             Some(m) if m["kind"] == "fold" => out.extend(covered_ids(rows, m)),
             _ => out.push(r),
@@ -482,12 +507,10 @@ async fn not_offered_a_fold_keeps_the_summarisers_title() {
         fs.iter().all(|f| f["title"] == "SUMMARISER TITLE"),
         "{fs:?}"
     );
-    assert!(
-        (0..s.passes_served()).all(|n| {
-            let ask = s.request(n);
-            ask.contains("user: Your summary below") || ask.contains("First line: a one-sentence title")
-        })
-    );
+    assert!((0..s.passes_served()).all(|n| {
+        let ask = s.request(n);
+        ask.contains("user: Your summary below") || ask.contains("First line: a one-sentence title")
+    }));
 }
 
 /// A fold made only of folds holds no answer row: its title is the newest line the
@@ -513,10 +536,19 @@ async fn a_fold_of_folds_is_titled_by_the_newest_line_its_folds_cover() {
         fold(14, &[98, 99], "SUMMARISER TITLE"),
     ];
     // the newest member with a line titles it, though a newer member has none
-    assert_eq!(of_span(&agent, &kernel, &rows, &[6, 7, 8]).as_deref(), Some("line b"));
+    assert_eq!(
+        of_span(&agent, &kernel, &rows, &[6, 7, 8]).as_deref(),
+        Some("line b")
+    );
     // nested: a fold of a fold of folds
-    assert_eq!(of_span(&agent, &kernel, &rows, &[9, 8]).as_deref(), Some("line b"));
-    assert_eq!(of_span(&agent, &kernel, &rows, &[6]).as_deref(), Some("line a"));
+    assert_eq!(
+        of_span(&agent, &kernel, &rows, &[9, 8]).as_deref(),
+        Some("line b")
+    );
+    assert_eq!(
+        of_span(&agent, &kernel, &rows, &[6]).as_deref(),
+        Some("line a")
+    );
     // no line under any member, or only pruned refs: none
     assert_eq!(of_span(&agent, &kernel, &rows, &[8, 10]), None);
     // not offered: none

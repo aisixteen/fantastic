@@ -55,11 +55,18 @@ fn record_of(k: &fantastic_kernel::Kernel, id: &str) -> Map<String, Value> {
 #[cfg(test)]
 async fn create(h: &Host, spec: Value, done: Done<Result<(), String>>) {
     let id = spec["id"].as_str().unwrap_or("?").to_string();
-    h.operator_then("kernel", fantastic_kernel::verbs::call("create_agent", spec), move |out| async move {
-        done(fantastic_kernel::refusal::error_text(&out.result).map_or(Ok(()), |e| Err(format!("could not create `{id}`: {e}")))).await;
-    })
+    h.operator_then(
+        "kernel",
+        fantastic_kernel::verbs::call("create_agent", spec),
+        move |out| async move {
+            done(
+                fantastic_kernel::refusal::error_text(&out.result)
+                    .map_or(Ok(()), |e| Err(format!("could not create `{id}`: {e}"))),
+            )
+            .await;
+        },
+    )
     .await;
-
 }
 /// The page of canvas `canvas` at `authority`, served by the canvas page `page`: one canvas
 /// per tab, by `?canvas` (the page has no default: the URL names it).
@@ -118,11 +125,21 @@ pub fn remove_run_file(state: &std::path::Path) {
 /// page's URL: the main canvas. Creates no agent and writes no line: they are the
 /// blueprint's records. Read once the `web` boot SETTLED (`kern::host::boot_all`'s
 /// `served`, #920): by then the record holds the port the listener bound; nothing waits here.
-pub fn ensure(k: &fantastic_kernel::Kernel, port: Option<u16>, bind: Option<&str>) -> Result<Urls, String> {
+pub fn ensure(
+    k: &fantastic_kernel::Kernel,
+    port: Option<u16>,
+    bind: Option<&str>,
+) -> Result<Urls, String> {
     use fantastic_host::{ids, root_id};
     // the canvas's agents, each the one the root names (#1125)
     let mut named = Vec::new();
-    for field in [ids::WEB, ids::CANVAS_PAGE, ids::CANVAS_WS, ids::CANVAS, ids::STATIC_FILES] {
+    for field in [
+        ids::WEB,
+        ids::CANVAS_PAGE,
+        ids::CANVAS_WS,
+        ids::CANVAS,
+        ids::STATIC_FILES,
+    ] {
         named.push(root_id(k, field)?);
     }
     let web = record_of(k, &named[0]);
@@ -154,10 +171,15 @@ pub fn ensure(k: &fantastic_kernel::Kernel, port: Option<u16>, bind: Option<&str
     };
     for id in &named {
         if !k.exists(id) {
-            return Err(format!("the canvas's `{id}` is not in the tree (the blueprint seeds it)"));
+            return Err(format!(
+                "the canvas's `{id}` is not in the tree (the blueprint seeds it)"
+            ));
         }
     }
-    Ok(Urls { canvas: page_url(&canvas_authority(&bound, port), &named[1], &named[3]), port })
+    Ok(Urls {
+        canvas: page_url(&canvas_authority(&bound, port), &named[1], &named[3]),
+        port,
+    })
 }
 
 #[cfg(test)]
@@ -264,10 +286,9 @@ pub(crate) mod canvas_tree_tests {
             fantastic_canvas::CanvasBundle,
         );
         // the agents the canvas world creates (`create_agent` refuses a handler that is not installed)
-        kernel.bundles.register(
-            fantastic_user::HANDLER_MODULE,
-            fantastic_user::UserBundle,
-        );
+        kernel
+            .bundles
+            .register(fantastic_user::HANDLER_MODULE, fantastic_user::UserBundle);
         kernel.bundles.register(
             fantastic_canvas_page::HANDLER_MODULE,
             fantastic_canvas_page::CanvasPageBundle,
@@ -297,11 +318,15 @@ pub(crate) mod canvas_tree_tests {
             json!({"parent_id": "kernel", "id": PERSON, "handler_module": "user.tools"}),
             json!({"parent_id": "kernel", "id": PAGE, "handler_module": "canvas_page.tools"}),
         ] {
-            fantastic_host::cps::run(|d| create(&h, spec, d)).await.unwrap();
+            fantastic_host::cps::run(|d| create(&h, spec, d))
+                .await
+                .unwrap();
         }
         let main = json!({"parent_id": PERSON, "id": MAIN,
             "handler_module": fantastic_canvas::HANDLER_MODULE, "main": true, "can": blueprint_lines()});
-        fantastic_host::cps::run(|d| create(&h, main, d)).await.unwrap();
+        fantastic_host::cps::run(|d| create(&h, main, d))
+            .await
+            .unwrap();
         h
     }
 
@@ -314,11 +339,19 @@ pub(crate) mod canvas_tree_tests {
     }
 
     async fn new_canvas(h: &Host, parent: &str, name: &str, done: Done<Result<String, String>>) {
-        fantastic_canvas::tree::new_canvas(h, &fantastic_setup::ai::By::Operator, parent, name, done).await;
+        fantastic_canvas::tree::new_canvas(
+            h,
+            &fantastic_setup::ai::By::Operator,
+            parent,
+            name,
+            done,
+        )
+        .await;
     }
 
     fn parent_of(h: &Host, id: &str) -> Option<String> {
-        h.kernel.resolve_target(KernelId::from(id).as_str())
+        h.kernel
+            .resolve_target(KernelId::from(id).as_str())
             .and_then(|a| a.record().parent_id.clone())
     }
 
@@ -326,15 +359,30 @@ pub(crate) mod canvas_tree_tests {
     async fn a_canvas_makes_its_new_canvas_as_its_child_holding_no_line() {
         let dir = scratch("nested");
         let h = canvas_world(&dir).await;
-        let node = fantastic_host::cps::run(|d| new_canvas(&h, MAIN, "research", d)).await.unwrap();
+        let node = fantastic_host::cps::run(|d| new_canvas(&h, MAIN, "research", d))
+            .await
+            .unwrap();
         assert_eq!(node, "canvas_research");
-        assert_eq!(parent_of(&h, &node).as_deref(), Some(MAIN), "a CHILD of the calling canvas");
+        assert_eq!(
+            parent_of(&h, &node).as_deref(),
+            Some(MAIN),
+            "a CHILD of the calling canvas"
+        );
         let rec = h.kernel.resolve_target(node.as_str()).unwrap().record();
-        assert_eq!(rec.handler_module.as_deref(), Some(fantastic_canvas::HANDLER_MODULE));
+        assert_eq!(
+            rec.handler_module.as_deref(),
+            Some(fantastic_canvas::HANDLER_MODULE)
+        );
         // no line of its parent is copied: grants are explicit
-        assert!(rec.meta.get("can").is_none_or(|c| c == &json!({})), "{:?}", rec.meta.get("can"));
+        assert!(
+            rec.meta.get("can").is_none_or(|c| c == &json!({})),
+            "{:?}",
+            rec.meta.get("can")
+        );
         // a canvas made by that child nests one level deeper
-        let deeper = fantastic_host::cps::run(|d| new_canvas(&h, &node, "deeper", d)).await.unwrap();
+        let deeper = fantastic_host::cps::run(|d| new_canvas(&h, &node, "deeper", d))
+            .await
+            .unwrap();
         assert_eq!(parent_of(&h, &deeper).as_deref(), Some("canvas_research"));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -350,7 +398,9 @@ pub(crate) mod canvas_tree_tests {
         p.insert("id".into(), json!(MAIN));
         let r = fantastic_host::cps::op(&h, "kernel", Value::Object(p)).await;
         assert!(r.result.get("error").is_none(), "{:?}", r.result);
-        let node = fantastic_host::cps::run(|d| new_canvas(&h, MAIN, "named", d)).await.unwrap();
+        let node = fantastic_host::cps::run(|d| new_canvas(&h, MAIN, "named", d))
+            .await
+            .unwrap();
         let m = meta(&h, &node);
         for (k, v) in fields.as_object().unwrap() {
             assert_eq!(m.get(k), Some(v), "{k}");
@@ -362,22 +412,30 @@ pub(crate) mod canvas_tree_tests {
     async fn a_name_taken_anywhere_in_the_tree_is_refused_and_nothing_is_made() {
         let dir = scratch("clash");
         let h = canvas_world(&dir).await;
-        fantastic_host::cps::run(|d| new_canvas(&h, MAIN, "research", d)).await.unwrap();
+        fantastic_host::cps::run(|d| new_canvas(&h, MAIN, "research", d))
+            .await
+            .unwrap();
         // the same name under the same canvas
-        let err = fantastic_host::cps::run(|d| new_canvas(&h, MAIN, "research", d)).await
+        let err = fantastic_host::cps::run(|d| new_canvas(&h, MAIN, "research", d))
+            .await
             .unwrap_err();
         assert!(
             err.contains("canvas_research") && err.contains("already exists"),
             "{err}"
         );
         // a name the main canvas already holds, asked from a nested canvas
-        let err = fantastic_host::cps::run(|d| new_canvas(&h, "canvas_research", "root", d)).await.unwrap_err();
+        let err = fantastic_host::cps::run(|d| new_canvas(&h, "canvas_research", "root", d))
+            .await
+            .unwrap_err();
         assert!(
             err.contains("canvas_root") && err.contains("already exists"),
             "{err}"
         );
         // sorted
-        assert_eq!(canvases(&h), vec!["canvas_research".to_string(), MAIN.to_string()]);
+        assert_eq!(
+            canvases(&h),
+            vec!["canvas_research".to_string(), MAIN.to_string()]
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -388,7 +446,9 @@ pub(crate) mod canvas_tree_tests {
         for (k, v) in extra.as_object().cloned().unwrap_or_default() {
             spec[k] = v;
         }
-        fantastic_host::cps::run(|d| create(h, spec, d)).await.unwrap();
+        fantastic_host::cps::run(|d| create(h, spec, d))
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
@@ -437,12 +497,16 @@ pub(crate) mod canvas_tree_tests {
         let dir = scratch("port-zero");
         let h = harness(&dir);
         recorded_web(&h, json!({"port": 0})).await;
-        let Err(err) = ensure(&h.kernel, None, None) else { panic!("no port yet") };
+        let Err(err) = ensure(&h.kernel, None, None) else {
+            panic!("no port yet")
+        };
         assert!(err.contains("has no port"), "{err}");
         let mut m = Map::new();
         m.insert("port".into(), json!(8123));
         fantastic_kernel::test_support::update(&h.kernel, &KernelId::from(WEB), m);
-        let Err(err) = ensure(&h.kernel, None, None) else { panic!("the harness seeds no canvas page") };
+        let Err(err) = ensure(&h.kernel, None, None) else {
+            panic!("the harness seeds no canvas page")
+        };
         assert!(!err.contains("port"), "the recorded port passes: {err}");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -455,17 +519,32 @@ pub(crate) mod canvas_tree_tests {
         use fantastic_host::ids;
         let dir = scratch("root-ids");
         let h = harness(&dir);
-        let named = [(ids::WEB, "front"), (ids::CANVAS_PAGE, "page2"), (ids::CANVAS_WS, "ws2"), (ids::CANVAS, "canvas_two"), (ids::STATIC_FILES, "statics2")];
-        fantastic_kernel::test_support::update(&h.kernel, &KernelId::from("kernel"), Map::from_iter(named.iter().map(|(f, id)| (f.to_string(), json!(id)))));
+        let named = [
+            (ids::WEB, "front"),
+            (ids::CANVAS_PAGE, "page2"),
+            (ids::CANVAS_WS, "ws2"),
+            (ids::CANVAS, "canvas_two"),
+            (ids::STATIC_FILES, "statics2"),
+        ];
+        fantastic_kernel::test_support::update(
+            &h.kernel,
+            &KernelId::from("kernel"),
+            Map::from_iter(named.iter().map(|(f, id)| (f.to_string(), json!(id)))),
+        );
         fantastic_host::cps::run(|d| create(&h, json!({"parent_id": "kernel", "id": "front", "handler_module": fantastic_core::HANDLER_MODULE, "port": 8123}), d)).await.unwrap();
         for id in ["page2", "ws2", "canvas_two"] {
             fantastic_host::cps::run(|d| create(&h, json!({"parent_id": "kernel", "id": id, "handler_module": fantastic_core::HANDLER_MODULE}), d)).await.unwrap();
         }
-        let Err(err) = ensure(&h.kernel, None, None) else { panic!("`statics2` is not in the tree") };
+        let Err(err) = ensure(&h.kernel, None, None) else {
+            panic!("`statics2` is not in the tree")
+        };
         assert!(err.contains("`statics2`"), "{err}");
         fantastic_host::cps::run(|d| create(&h, json!({"parent_id": "kernel", "id": "statics2", "handler_module": fantastic_core::HANDLER_MODULE}), d)).await.unwrap();
         let urls = ensure(&h.kernel, None, None).unwrap();
-        assert_eq!(urls.canvas, "http://127.0.0.1:8123/page2/file/index.html?canvas=canvas_two");
+        assert_eq!(
+            urls.canvas,
+            "http://127.0.0.1:8123/page2/file/index.html?canvas=canvas_two"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -473,7 +552,9 @@ pub(crate) mod canvas_tree_tests {
     async fn only_a_canvas_spawns_a_canvas_and_a_name_is_required() {
         let dir = scratch("refuse");
         let h = canvas_world(&dir).await;
-        let err = fantastic_host::cps::run(|d| new_canvas(&h, PAGE, "x", d)).await.unwrap_err();
+        let err = fantastic_host::cps::run(|d| new_canvas(&h, PAGE, "x", d))
+            .await
+            .unwrap_err();
         assert!(err.contains("is not a canvas"), "{err}");
         assert!(!h.kernel.exists(KernelId::from("canvas_x").as_str()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -483,14 +564,26 @@ pub(crate) mod canvas_tree_tests {
     async fn deleting_a_canvas_deletes_the_canvases_it_spawned() {
         let dir = scratch("cascade");
         let h = canvas_world(&dir).await;
-        let node = fantastic_host::cps::run(|d| new_canvas(&h, MAIN, "research", d)).await.unwrap();
-        let deeper = fantastic_host::cps::run(|d| new_canvas(&h, &node, "deeper", d)).await.unwrap();
-        let out = fantastic_host::cps::op(&h, "kernel", json!({"type": "delete_agent", "id": node})).await;
+        let node = fantastic_host::cps::run(|d| new_canvas(&h, MAIN, "research", d))
+            .await
+            .unwrap();
+        let deeper = fantastic_host::cps::run(|d| new_canvas(&h, &node, "deeper", d))
+            .await
+            .unwrap();
+        let out =
+            fantastic_host::cps::op(&h, "kernel", json!({"type": "delete_agent", "id": node}))
+                .await;
         assert!(out.result.get("error").is_none(), "{:?}", out.result);
         for gone in [&node, &deeper] {
-            assert!(!h.kernel.exists(KernelId::from(gone.as_str()).as_str()), "{gone} is gone");
+            assert!(
+                !h.kernel.exists(KernelId::from(gone.as_str()).as_str()),
+                "{gone} is gone"
+            );
         }
-        assert!(h.kernel.exists(KernelId::from(MAIN).as_str()), "the main canvas stays");
+        assert!(
+            h.kernel.exists(KernelId::from(MAIN).as_str()),
+            "the main canvas stays"
+        );
         assert_eq!(canvases(&h), vec![MAIN.to_string()]);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -499,8 +592,12 @@ pub(crate) mod canvas_tree_tests {
     async fn the_listing_reaches_the_main_canvas_and_every_nested_one() {
         let dir = scratch("listing");
         let h = canvas_world(&dir).await;
-        let nested = fantastic_host::cps::run(|d| new_canvas(&h, MAIN, "research", d)).await.unwrap();
-        let nested_deeper = fantastic_host::cps::run(|d| new_canvas(&h, &nested, "deeper", d)).await.unwrap();
+        let nested = fantastic_host::cps::run(|d| new_canvas(&h, MAIN, "research", d))
+            .await
+            .unwrap();
+        let nested_deeper = fantastic_host::cps::run(|d| new_canvas(&h, &nested, "deeper", d))
+            .await
+            .unwrap();
         let mut expect = vec![MAIN.to_string(), nested, nested_deeper];
         expect.sort();
         assert_eq!(canvases(&h), expect);
@@ -534,20 +631,26 @@ mod blueprint_grant_tests {
             let mut rec: Map<String, Value> = e.as_object().cloned().expect("an entry is a map");
             let kids = rec.remove("agents");
             let id = rec["id"].as_str().expect("an id").to_string();
-            let hm = rec.get("handler_module").and_then(Value::as_str).map(str::to_string);
+            let hm = rec
+                .get("handler_module")
+                .and_then(Value::as_str)
+                .map(str::to_string);
             if let Some(Value::Object(can)) = rec.get_mut("can") {
                 if let Some(v) = can.remove(crate::boot::seed::ROOT_PLACEHOLDER) {
                     can.insert(ROOT.to_string(), v);
                 }
             }
-            fantastic_kernel::test_support::adopt(kernel, fantastic_kernel::Agent::new(
-                AgentId::from(id.as_str()),
-                hm,
-                Some(AgentId::from(parent)),
-                rec,
-                std::path::PathBuf::new(),
-                true,
-            ));
+            fantastic_kernel::test_support::adopt(
+                kernel,
+                fantastic_kernel::Agent::new(
+                    AgentId::from(id.as_str()),
+                    hm,
+                    Some(AgentId::from(parent)),
+                    rec,
+                    std::path::PathBuf::new(),
+                    true,
+                ),
+            );
             if let Some(Value::Array(k)) = kids {
                 stand_up(kernel, &k, &id);
             }
@@ -567,9 +670,14 @@ mod blueprint_grant_tests {
         );
         fantastic_kernel::test_support::register(&kernel, std::sync::Arc::clone(&root));
         kernel.set_root(root);
-        let doc: Value = serde_yaml::from_str(crate::boot::seed::BLUEPRINT).expect("the blueprint parses");
+        let doc: Value =
+            serde_yaml::from_str(crate::boot::seed::BLUEPRINT).expect("the blueprint parses");
         stand_up(&kernel, doc["agents"].as_array().expect("agents"), ROOT);
-        stand_up(&kernel, &[serde_json::json!({"id": "cell_1", "handler_module": "ai_chat.tools"})], "canvas_root");
+        stand_up(
+            &kernel,
+            &[serde_json::json!({"id": "cell_1", "handler_module": "ai_chat.tools"})],
+            "canvas_root",
+        );
         kernel
     }
 
@@ -589,9 +697,21 @@ mod blueprint_grant_tests {
             }
         }
         let meta = k.resolve_target("programs").unwrap().record().meta;
-        let line = |argv: &[&str]| fantastic_exec_bridge::shlex_join(&argv.iter().map(|a| (*a).to_string()).collect::<Vec<_>>());
-        let ours = ["sh", "-c", "exec \"$SHELL\" -l -c \"command -v fantastic claude codex aider opencode\""];
-        assert_eq!(fantastic_exec_bridge::command_permitted(&meta, &line(&ours)), None, "the popup's line runs");
+        let line = |argv: &[&str]| {
+            fantastic_exec_bridge::shlex_join(
+                &argv.iter().map(|a| (*a).to_string()).collect::<Vec<_>>(),
+            )
+        };
+        let ours = [
+            "sh",
+            "-c",
+            "exec \"$SHELL\" -l -c \"command -v fantastic claude codex aider opencode\"",
+        ];
+        assert_eq!(
+            fantastic_exec_bridge::command_permitted(&meta, &line(&ours)),
+            None,
+            "the popup's line runs"
+        );
         for other in [
             &["sh", "-c", "exec \"$SHELL\" -l -c \"command -v fantastic claude codex aider opencode; rm -rf ~\""][..],
             &["sh", "-c", "id"][..],
@@ -599,7 +719,11 @@ mod blueprint_grant_tests {
         ] {
             assert!(fantastic_exec_bridge::command_permitted(&meta, &line(other)).is_some(), "{other:?}");
         }
-        assert_eq!(meta.get("shell"), Some(&Value::Bool(false)), "no shell line beside it");
+        assert_eq!(
+            meta.get("shell"),
+            Some(&Value::Bool(false)),
+            "no shell line beside it"
+        );
     }
 
     /// The page's leg reads the exec agents the agent list shows (`status`, `watch`: the job
@@ -610,18 +734,34 @@ mod blueprint_grant_tests {
         let k = blueprint_kernel();
         for target in ["exec", "programs"] {
             for verb in ["status", "watch"] {
-                assert!(may(&k, "canvas_ws", verb, target), "canvas_ws: {verb} on {target}");
+                assert!(
+                    may(&k, "canvas_ws", verb, target),
+                    "canvas_ws: {verb} on {target}"
+                );
             }
             for verb in ["start", "write", "stop"] {
-                assert!(!may(&k, "canvas_ws", verb, target), "canvas_ws: no {verb} on {target}");
+                assert!(
+                    !may(&k, "canvas_ws", verb, target),
+                    "canvas_ws: no {verb} on {target}"
+                );
             }
         }
         assert!(!may(&k, "canvas_ws", "run", "exec"), "no run on user/exec");
         // a scheduler or an exec agent the canvas holds, by the canvas's line
-        stand_up(&k, &[serde_json::json!({"id": "sched_1", "handler_module": "scheduler.tools"}), serde_json::json!({"id": "term_1", "handler_module": "exec_bridge.tools"})], "canvas_root");
+        stand_up(
+            &k,
+            &[
+                serde_json::json!({"id": "sched_1", "handler_module": "scheduler.tools"}),
+                serde_json::json!({"id": "term_1", "handler_module": "exec_bridge.tools"}),
+            ],
+            "canvas_root",
+        );
         assert!(may(&k, "canvas_ws", "list", "sched_1"));
         assert!(may(&k, "canvas_ws", "status", "term_1"));
-        assert!(!may(&k, "mcp", "status", "exec") && !may(&k, "mcp", "list", "canvas_root"), "the coding leg reads none of it");
+        assert!(
+            !may(&k, "mcp", "status", "exec") && !may(&k, "mcp", "list", "canvas_root"),
+            "the coding leg reads none of it"
+        );
     }
 
     /// The coding CLI's leg holds one create line on the main canvas, naming file bridges
@@ -632,15 +772,26 @@ mod blueprint_grant_tests {
         let k = blueprint_kernel();
         let can = k.resolve_target("mcp").unwrap().record().meta["can"].clone();
         let line = &can["canvas_root"];
-        assert_eq!(line.as_object().map(|m| m.keys().cloned().collect::<Vec<_>>()), Some(vec!["create".to_string()]), "{can}");
+        assert_eq!(
+            line.as_object()
+                .map(|m| m.keys().cloned().collect::<Vec<_>>()),
+            Some(vec!["create".to_string()]),
+            "{can}"
+        );
         let what = line["create"]["what"].as_object().expect("named bundles");
         let mut names: Vec<&str> = what.keys().map(String::as_str).collect();
         names.sort_unstable();
         assert_eq!(names, ["file_bridge.tools", "mcp_client.tools"], "{can}");
         for (bundle, fields) in what {
-            assert!(!fields.as_object().unwrap().contains_key("*"), "{bundle} names its fields");
+            assert!(
+                !fields.as_object().unwrap().contains_key("*"),
+                "{bundle} names its fields"
+            );
         }
-        assert!(!may(&k, "mcp", "run", "exec"), "no command runner by position either");
+        assert!(
+            !may(&k, "mcp", "run", "exec"),
+            "no command runner by position either"
+        );
     }
 
     /// The coding CLI's leg asks the kernel to make a command runner on the main canvas
@@ -650,8 +801,14 @@ mod blueprint_grant_tests {
     async fn the_coding_leg_cannot_create_a_command_runner_with_any_allowed() {
         use fantastic_kernel::outcome::Item;
         let mut k = Kernel::new();
-        k.bundles.register(fantastic_exec_bridge::HANDLER_MODULE, fantastic_exec_bridge::ExecBridgeBundle);
-        k.bundles.register(fantastic_file::HANDLER_MODULE, fantastic_file::FileBundle::default());
+        k.bundles.register(
+            fantastic_exec_bridge::HANDLER_MODULE,
+            fantastic_exec_bridge::ExecBridgeBundle,
+        );
+        k.bundles.register(
+            fantastic_file::HANDLER_MODULE,
+            fantastic_file::FileBundle::default(),
+        );
         let k = std::sync::Arc::new(k);
         let root = fantastic_kernel::Agent::new(
             AgentId::from(ROOT),
@@ -663,7 +820,8 @@ mod blueprint_grant_tests {
         );
         fantastic_kernel::test_support::register(&k, std::sync::Arc::clone(&root));
         k.set_root(root);
-        let doc: Value = serde_yaml::from_str(crate::boot::seed::BLUEPRINT).expect("the blueprint parses");
+        let doc: Value =
+            serde_yaml::from_str(crate::boot::seed::BLUEPRINT).expect("the blueprint parses");
         stand_up(&k, doc["agents"].as_array().expect("agents"), ROOT);
         let ask = |bundle: &str, id: &str, extra: Value| {
             let mut spec = serde_json::json!({"type": "create_agent", "parent_id": "canvas_root", "id": id, "handler_module": bundle});
@@ -673,14 +831,30 @@ mod blueprint_grant_tests {
             let k = std::sync::Arc::clone(&k);
             async move {
                 let item = Item::new(AgentId::from(ROOT), spec);
-                fantastic_kernel::test_support::as_agent("mcp", fantastic_kernel::test_support::settled(&k, vec![item])).await.remove(0).result
+                fantastic_kernel::test_support::as_agent(
+                    "mcp",
+                    fantastic_kernel::test_support::settled(&k, vec![item]),
+                )
+                .await
+                .remove(0)
+                .result
             }
         };
-        let r = ask("exec_bridge.tools", "runner", serde_json::json!({"allowed": [".*"]})).await;
+        let r = ask(
+            "exec_bridge.tools",
+            "runner",
+            serde_json::json!({"allowed": [".*"]}),
+        )
+        .await;
         assert!(r.get("error").is_some() && !k.exists("runner"), "{r}");
         let r = ask("exec_bridge.tools", "runner2", serde_json::json!({})).await;
         assert!(r.get("error").is_some() && !k.exists("runner2"), "{r}");
-        let r = ask("file_bridge.tools", "bridge", serde_json::json!({"root": "."})).await;
+        let r = ask(
+            "file_bridge.tools",
+            "bridge",
+            serde_json::json!({"root": "."}),
+        )
+        .await;
         assert_eq!(r.get("error"), None, "a bundle its line names is made: {r}");
         assert!(k.exists("bridge"));
     }
@@ -691,15 +865,24 @@ mod blueprint_grant_tests {
     #[test]
     fn the_main_canvas_creates_only_the_bundles_its_legs_name() {
         let k = blueprint_kernel();
-        let line = |id: &str| k.resolve_target(id).unwrap().record().meta["can"]["canvas_root"]["create"]["what"].clone();
+        let line = |id: &str| {
+            k.resolve_target(id).unwrap().record().meta["can"]["canvas_root"]["create"]["what"]
+                .clone()
+        };
         let own = line("canvas_root");
         let own = own.as_object().expect("the main canvas names its bundles");
         assert!(!own.contains_key("*"), "no `*` bundle");
         for leg in ["canvas_ws", "mcp"] {
             for (bundle, fields) in line(leg).as_object().expect("named bundles") {
-                let held = own.get(bundle).and_then(Value::as_object).unwrap_or_else(|| panic!("{leg}: {bundle} is not in the main canvas's line"));
+                let held = own
+                    .get(bundle)
+                    .and_then(Value::as_object)
+                    .unwrap_or_else(|| panic!("{leg}: {bundle} is not in the main canvas's line"));
                 for f in fields.as_object().unwrap().keys() {
-                    assert!(held.contains_key(f), "{leg}: {bundle}.{f} is not in the main canvas's line");
+                    assert!(
+                        held.contains_key(f),
+                        "{leg}: {bundle}.{f} is not in the main canvas's line"
+                    );
                 }
             }
         }
@@ -720,8 +903,18 @@ mod blueprint_grant_tests {
         // the line as the cap too: the gate lets the reflect through.
         let can = k.resolve_target("canvas_root").unwrap().record().meta["can"].clone();
         assert_eq!(can[ROOT], serde_json::json!({"call": ["reflect"]}), "{can}");
-        assert!(may(&k, "canvas_root", "reflect", ROOT), "the line is live: the gate passes the reflect");
-        for verb in ["kernel_stop", "create_agent", "update_agent", "delete_agent", "list", "send"] {
+        assert!(
+            may(&k, "canvas_root", "reflect", ROOT),
+            "the line is live: the gate passes the reflect"
+        );
+        for verb in [
+            "kernel_stop",
+            "create_agent",
+            "update_agent",
+            "delete_agent",
+            "list",
+            "send",
+        ] {
             assert!(!may(&k, "canvas_root", verb, ROOT), "no {verb}");
         }
     }
@@ -757,18 +950,41 @@ mod blueprint_grant_tests {
     fn the_pages_leg_calls_any_verb_on_the_canvas_root_subtree_and_the_sidebar() {
         let k = blueprint_kernel();
         // a listed verb is callable on every agent under the line's target: `*` lists them all
-        for target in ["canvas_root", "canvas_garage", "cell_1", "sidebar", "kernels", "agents"] {
+        for target in [
+            "canvas_root",
+            "canvas_garage",
+            "cell_1",
+            "sidebar",
+            "kernels",
+            "agents",
+        ] {
             for verb in ["state", "move", "start", "tree", "boot", "reflect", "watch"] {
                 assert!(may(&k, "canvas_ws", verb, target), "{verb} on {target}");
             }
         }
         // nothing outside the canvases and the sidebar
-        for target in ["user", "page_credentials", "cli_credentials", "memory", "exec", "home", "files", ROOT] {
+        for target in [
+            "user",
+            "page_credentials",
+            "cli_credentials",
+            "memory",
+            "exec",
+            "home",
+            "files",
+            ROOT,
+        ] {
             assert!(!may(&k, "canvas_ws", "send", target), "send on {target}");
             assert!(!may(&k, "canvas_ws", "state", target), "state on {target}");
-            assert!(!may(&k, "canvas_ws", "reflect", target), "reflect on {target}");
+            assert!(
+                !may(&k, "canvas_ws", "reflect", target),
+                "reflect on {target}"
+            );
             // `exec` is read and followed for its job count (#1002)
-            assert_eq!(may(&k, "canvas_ws", "watch", target), target == "exec", "watch on {target}");
+            assert_eq!(
+                may(&k, "canvas_ws", "watch", target),
+                target == "exec",
+                "watch on {target}"
+            );
         }
     }
 }

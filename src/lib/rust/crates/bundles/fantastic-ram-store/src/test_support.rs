@@ -25,23 +25,29 @@ pub async fn ensure_memory(kernel: &Arc<Kernel>) -> AgentId {
         .root()
         .expect("ensure_memory: the kernel has no root");
     let has_guid = root
-        .record().meta
+        .record()
+        .meta
         .get("guid")
         .and_then(Value::as_str)
         .is_some_and(|g| !g.is_empty());
     if !has_guid {
-        let r = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
+        let r = fantastic_kernel::test_support::send_settled(
+            kernel,
+            vec![Item::new(
                 AgentId::from("kernel"),
                 json!({"type": "update_agent", "id": root.id.0, "guid": "test-guid"}),
-            )])
-            .await
-            .remove(0)
-            .result;
+            )],
+        )
+        .await
+        .remove(0)
+        .result;
         assert_eq!(r["updated"], json!(true), "ensure_memory: {r}");
     }
     let store = AgentId::from(MEMORY);
     if !kernel.exists(store.as_str()) {
-        let r = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
+        let r = fantastic_kernel::test_support::send_settled(
+            kernel,
+            vec![Item::new(
                 root.id.clone(),
                 json!({
                     "type": "create_agent",
@@ -49,10 +55,11 @@ pub async fn ensure_memory(kernel: &Arc<Kernel>) -> AgentId {
                     "handler_module": crate::HANDLER_MODULE,
                     "id": MEMORY,
                 }),
-            )])
-            .await
-            .remove(0)
-            .result;
+            )],
+        )
+        .await
+        .remove(0)
+        .result;
         assert_eq!(r["id"], json!(MEMORY), "ensure_memory: {r}");
     }
     store

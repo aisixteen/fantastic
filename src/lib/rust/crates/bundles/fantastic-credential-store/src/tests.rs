@@ -66,17 +66,20 @@ async fn mk(meta: Value) -> Fixture {
     g.insert("guid".into(), json!("g1"));
     fantastic_kernel::test_support::update(&k, &root.id, g);
     for aid in ["alice", "bob", "eve", "maker"] {
-        fantastic_kernel::test_support::register(&k, Agent::new(
-            AgentId::from(aid),
-            None,
-            Some(root.id.clone()),
-            json!({"can": {"creds": {"call": ["*"]}}})
-                .as_object()
-                .cloned()
-                .unwrap(),
-            std::path::PathBuf::new(),
-            false,
-        ));
+        fantastic_kernel::test_support::register(
+            &k,
+            Agent::new(
+                AgentId::from(aid),
+                None,
+                Some(root.id.clone()),
+                json!({"can": {"creds": {"call": ["*"]}}})
+                    .as_object()
+                    .cloned()
+                    .unwrap(),
+                std::path::PathBuf::new(),
+                false,
+            ),
+        );
     }
     let tmp = tempfile::TempDir::new().unwrap();
     let mut create = json!({
@@ -87,10 +90,13 @@ async fn mk(meta: Value) -> Fixture {
     for (key, v) in meta.as_object().cloned().unwrap_or_default() {
         create[key] = v;
     }
-    let rec = fantastic_kernel::test_support::send_settled(&k, vec![Item::new(AgentId::from("kernel"), create)])
-        .await
-        .remove(0)
-        .result;
+    let rec = fantastic_kernel::test_support::send_settled(
+        &k,
+        vec![Item::new(AgentId::from("kernel"), create)],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(rec["id"], json!("creds"), "{rec}");
     Fixture { k, keychain, tmp }
 }
@@ -98,10 +104,15 @@ async fn mk(meta: Value) -> Fixture {
 async fn call(k: &Arc<Kernel>, payload: Value, as_: Option<&str>) -> Outcome {
     let item = Item::new(AgentId::from("creds"), payload);
     match as_ {
-        None => fantastic_kernel::test_support::send_settled(k, vec![item]).await.remove(0),
-        Some(who) => as_agent(AgentId::from(who), fantastic_kernel::test_support::send_settled(k, vec![item]))
+        None => fantastic_kernel::test_support::send_settled(k, vec![item])
             .await
             .remove(0),
+        Some(who) => as_agent(
+            AgentId::from(who),
+            fantastic_kernel::test_support::send_settled(k, vec![item]),
+        )
+        .await
+        .remove(0),
     }
 }
 
@@ -114,10 +125,13 @@ fn store_meta(k: &Kernel, key: &str) -> Value {
 
 /// The kernel's own answer to an operator call.
 async fn op(k: &Arc<Kernel>, payload: Value) -> Value {
-    fantastic_kernel::test_support::send_settled(k, vec![Item::new(AgentId::from("kernel"), payload)])
-        .await
-        .remove(0)
-        .result
+    fantastic_kernel::test_support::send_settled(
+        k,
+        vec![Item::new(AgentId::from("kernel"), payload)],
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 /// Declares refs the ONE way there is — the operator's
@@ -160,17 +174,33 @@ async fn seed(k: &Arc<Kernel>) -> Outcome {
 async fn set_and_forget_are_published_by_ref_name_only() {
     let f = mk(json!({})).await;
     let mut rx = f.k.ensure_inbox(&AgentId::from("creds"));
-    let refused = call(&f.k, json!({"type": "set", "ref": "undeclared/x", "fields": {"api_key": KEY}}), None).await;
+    let refused = call(
+        &f.k,
+        json!({"type": "set", "ref": "undeclared/x", "fields": {"api_key": KEY}}),
+        None,
+    )
+    .await;
     assert!(refused.result.get("error").is_some(), "{}", refused.result);
     seed(&f.k).await;
-    call(&f.k, json!({"type": "forget", "ref": "openai/main"}), Some("bob")).await;
+    call(
+        &f.k,
+        json!({"type": "forget", "ref": "openai/main"}),
+        Some("bob"),
+    )
+    .await;
     let mut got = Vec::new();
     while let Some(item) = rx.try_recv() {
         if matches!(item.payload["type"].as_str(), Some("stored" | "forgotten")) {
             got.push(item.into_payload());
         }
     }
-    assert_eq!(got, vec![json!({"type": "stored", "ref": "openai/main"}), json!({"type": "forgotten", "ref": "openai/main"})]);
+    assert_eq!(
+        got,
+        vec![
+            json!({"type": "stored", "ref": "openai/main"}),
+            json!({"type": "forgotten", "ref": "openai/main"})
+        ]
+    );
 }
 
 // ─── the file backend ────────────────────────────────────────────────────────
@@ -228,7 +258,12 @@ async fn the_file_is_byte_exact() {
     )
     .unwrap();
     set_mode(f.file(), 0o600).unwrap();
-    let got = call(&f.k, json!({"type": "get", "ref": "openai/main", "host": "h.example"}), None).await;
+    let got = call(
+        &f.k,
+        json!({"type": "get", "ref": "openai/main", "host": "h.example"}),
+        None,
+    )
+    .await;
     assert_eq!(got.result["fields"], json!({"api_key": "sk-from-python"}));
 }
 
@@ -253,7 +288,12 @@ async fn set_never_creates_a_ref_update_agent_declares_it() {
     declare(&f.k, json!({"mine": {"host": "x.example"}})).await;
     let made = call(&f.k, put.clone(), Some("maker")).await;
     assert_eq!(made.result["stored"], json!(true), "{}", made.result);
-    let got = call(&f.k, json!({"type": "get", "ref": "mine", "host": "x.example"}), Some("maker")).await;
+    let got = call(
+        &f.k,
+        json!({"type": "get", "ref": "mine", "host": "x.example"}),
+        Some("maker"),
+    )
+    .await;
     assert_eq!(
         got.result["fields"],
         json!({"token": KEY}),
@@ -359,7 +399,12 @@ async fn set_takes_no_host_the_declaration_is_the_binding() {
     )
     .await;
     // `set` declares no host: its own entry refuses one by name
-    assert_eq!(rebind.result["reason"], json!("bad_arg"), "{}", rebind.result);
+    assert_eq!(
+        rebind.result["reason"],
+        json!("bad_arg"),
+        "{}",
+        rebind.result
+    );
     assert_eq!(rebind.result["arg"], json!("host"), "{}", rebind.result);
     assert_eq!(
         store_meta(&f.k, "refs")["openai/main"]["host"],
@@ -444,7 +489,12 @@ async fn a_file_others_can_read_is_refused_loud() {
     let f = mk(json!({})).await;
     seed(&f.k).await;
     set_mode(f.file(), 0o644).unwrap();
-    let out = call(&f.k, json!({"type": "get", "ref": "openai/main", "host": "api.openai.com"}), None).await;
+    let out = call(
+        &f.k,
+        json!({"type": "get", "ref": "openai/main", "host": "api.openai.com"}),
+        None,
+    )
+    .await;
     assert_eq!(out.status.as_str(), "failed", "{}", out.result);
     let uid = own_uid();
     assert_eq!(
@@ -461,7 +511,12 @@ async fn a_file_others_can_read_is_refused_loud() {
     let real = f.tmp.path().join("real.yaml");
     std::fs::rename(f.file(), &real).unwrap();
     symlink(&real, f.file()).unwrap();
-    let out = call(&f.k, json!({"type": "get", "ref": "openai/main", "host": "api.openai.com"}), None).await;
+    let out = call(
+        &f.k,
+        json!({"type": "get", "ref": "openai/main", "host": "api.openai.com"}),
+        None,
+    )
+    .await;
     assert_eq!(out.status.as_str(), "failed", "{}", out.result);
     assert!(out.result["error"]
         .as_str()
@@ -485,7 +540,12 @@ async fn the_file_is_an_absolute_path_a_relative_one_is_refused() {
     .expect("boot")
     .kernel;
     let root = k.root().unwrap().id.clone();
-    for rel in ["creds.yaml", "sub/creds.yaml", "./creds.yaml", " /creds.yaml"] {
+    for rel in [
+        "creds.yaml",
+        "sub/creds.yaml",
+        "./creds.yaml",
+        " /creds.yaml",
+    ] {
         let r = op(
             &k,
             json!({"type": "create_agent", "parent_id": root.0, "id": "rel",
@@ -495,7 +555,10 @@ async fn the_file_is_an_absolute_path_a_relative_one_is_refused() {
         assert_eq!(r["reason"], json!("bad_arg"), "{rel}: {r}");
         assert_eq!(r["arg"], json!("file"), "{rel}: {r}");
         assert!(
-            r["error"].as_str().unwrap().contains("must be string matching"),
+            r["error"]
+                .as_str()
+                .unwrap()
+                .contains("must be string matching"),
             "{rel}: {r}"
         );
         assert!(!k.exists("rel"));
@@ -555,7 +618,12 @@ async fn the_keychain_backend_keeps_one_item_per_ref() {
             ))
         );
         assert!(!f.file().exists(), "no file is written");
-        let got = call(&f.k, json!({"type": "get", "ref": "openai/main", "host": "api.openai.com"}), None).await;
+        let got = call(
+            &f.k,
+            json!({"type": "get", "ref": "openai/main", "host": "api.openai.com"}),
+            None,
+        )
+        .await;
         assert_eq!(got.result["fields"], json!({"api_key": KEY}));
         call(&f.k, json!({"type": "forget", "ref": "openai/main"}), None).await;
         assert!(f.keychain.accounts().is_empty());
@@ -588,7 +656,12 @@ async fn the_env_backend_reads_named_variables_and_refuses_writes() {
     }))
     .await;
     std::env::set_var(var, KEY);
-    let got = call(&f.k, json!({"type": "get", "ref": "ci/key", "host": "api.example"}), Some("alice")).await;
+    let got = call(
+        &f.k,
+        json!({"type": "get", "ref": "ci/key", "host": "api.example"}),
+        Some("alice"),
+    )
+    .await;
     assert_eq!(
         got.result,
         json!({"ref": "ci/key", "host": "api.example", "fields": {"api_key": KEY}})
@@ -601,7 +674,12 @@ async fn the_env_backend_reads_named_variables_and_refuses_writes() {
     .await;
     assert_eq!(w.result["arg"], json!("backend"), "{}", w.result);
     std::env::remove_var(var);
-    let gone = call(&f.k, json!({"type": "get", "ref": "ci/key", "host": "api.example"}), Some("alice")).await;
+    let gone = call(
+        &f.k,
+        json!({"type": "get", "ref": "ci/key", "host": "api.example"}),
+        Some("alice"),
+    )
+    .await;
     assert_eq!(gone.status.as_str(), "failed", "{}", gone.result);
     assert_eq!(
         gone.result["error"],
@@ -671,25 +749,70 @@ async fn one_ref_bound_to_several_hosts_reads_for_each_and_refuses_a_third() {
         None,
     )
     .await;
-    assert_eq!(set.result["host"], json!(["imap.example.com", "smtp.example.com:465"]), "{}", set.result);
-    for h in ["imap.example.com", "smtp.example.com:465", "https://SMTP.example.com:465/x"] {
-        let got = call(&f.k, json!({"type": "get", "ref": "mail/main", "host": h}), None).await;
-        assert_eq!(got.result["fields"], json!({"username": "me", "password": KEY}), "{h}: {}", got.result);
+    assert_eq!(
+        set.result["host"],
+        json!(["imap.example.com", "smtp.example.com:465"]),
+        "{}",
+        set.result
+    );
+    for h in [
+        "imap.example.com",
+        "smtp.example.com:465",
+        "https://SMTP.example.com:465/x",
+    ] {
+        let got = call(
+            &f.k,
+            json!({"type": "get", "ref": "mail/main", "host": h}),
+            None,
+        )
+        .await;
+        assert_eq!(
+            got.result["fields"],
+            json!({"username": "me", "password": KEY}),
+            "{h}: {}",
+            got.result
+        );
     }
-    let third = call(&f.k, json!({"type": "get", "ref": "mail/main", "host": "evil.example.net"}), None).await;
+    let third = call(
+        &f.k,
+        json!({"type": "get", "ref": "mail/main", "host": "evil.example.net"}),
+        None,
+    )
+    .await;
     assert_eq!(third.result["reason"], json!("bad_arg"), "{}", third.result);
     assert_eq!(third.result["arg"], json!("host"));
-    assert!(third.result["error"].as_str().unwrap().contains("is bound to host"));
+    assert!(third.result["error"]
+        .as_str()
+        .unwrap()
+        .contains("is bound to host"));
     assert!(!third.result.to_string().contains(KEY));
     // the listing shows both hosts, never a value
     let listed = call(&f.k, json!({"type": "list"}), None).await;
-    assert_eq!(listed.result["refs"][0]["host"], json!(["imap.example.com", "smtp.example.com:465"]));
+    assert_eq!(
+        listed.result["refs"][0]["host"],
+        json!(["imap.example.com", "smtp.example.com:465"])
+    );
     // the same hosts in another order still read; another list reads nothing
     declare(&f.k, json!({"mail/main": {"host": ["smtp.example.com:465", "imap.example.com"], "fields": ["username", "password"]}})).await;
-    let again = call(&f.k, json!({"type": "get", "ref": "mail/main", "host": "imap.example.com"}), None).await;
-    assert_eq!(again.result["fields"]["username"], json!("me"), "{}", again.result);
+    let again = call(
+        &f.k,
+        json!({"type": "get", "ref": "mail/main", "host": "imap.example.com"}),
+        None,
+    )
+    .await;
+    assert_eq!(
+        again.result["fields"]["username"],
+        json!("me"),
+        "{}",
+        again.result
+    );
     declare(&f.k, json!({"mail/main": {"host": ["imap.example.com", "other.example.com"], "fields": ["username", "password"]}})).await;
-    let moved = call(&f.k, json!({"type": "get", "ref": "mail/main", "host": "imap.example.com"}), None).await;
+    let moved = call(
+        &f.k,
+        json!({"type": "get", "ref": "mail/main", "host": "imap.example.com"}),
+        None,
+    )
+    .await;
     assert_eq!(moved.result["reason"], json!("bad_arg"), "{}", moved.result);
 }
 
@@ -719,9 +842,7 @@ async fn a_redeclared_host_reads_nothing_until_the_value_is_set_again() {
     let mut entry = store_meta(&f.k, "refs")["openai/main"].clone();
     entry["host"] = json!("attacker.example");
     declare(&f.k, json!({"openai/main": entry})).await;
-    for payload in [
-        json!({"type": "get", "ref": "openai/main", "host": "attacker.example"}),
-    ] {
+    for payload in [json!({"type": "get", "ref": "openai/main", "host": "attacker.example"})] {
         let out = call(&f.k, payload, Some("alice")).await;
         assert_eq!(
             out.result,
@@ -770,13 +891,15 @@ async fn another_store_sharing_the_file_reads_nothing_for_its_host() {
     )
     .await;
     assert_eq!(made["id"], json!("other"), "{made}");
-    let out =
-        fantastic_kernel::test_support::send_settled(&f.k, vec![Item::new(
+    let out = fantastic_kernel::test_support::send_settled(
+        &f.k,
+        vec![Item::new(
             AgentId::from("other"),
             json!({"type": "get", "ref": "openai/main", "host": "blocked.invalid"}),
-        )])
-        .await
-        .remove(0);
+        )],
+    )
+    .await
+    .remove(0);
     assert_eq!(
         out.result,
         at_rest("openai/main", "api.openai.com", "blocked.invalid")
@@ -849,15 +972,17 @@ fn host_is_the_netloc_lowercased() {
 async fn a_bad_record_is_refused_at_the_write() {
     let f = mk(json!({})).await;
     let root = f.k.root().unwrap().id.clone();
-    let r =
-        fantastic_kernel::test_support::send_settled(&f.k, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &f.k,
+        vec![Item::new(
             AgentId::from("kernel"),
             json!({"type": "create_agent", "parent_id": root.0,
                    "handler_module": HANDLER_MODULE, "id": "bad", "backend": "vault"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["reason"], json!("bad_arg"), "{r}");
     assert_eq!(r["arg"], json!("backend"), "{r}");
 }
@@ -871,7 +996,11 @@ async fn the_refs_declaration_judges_each_entry_by_name() {
     let refuse = |refs: Value| {
         let k = Arc::clone(&f.k);
         async move {
-            op(&k, json!({"type": "update_agent", "id": "creds", "refs": refs})).await
+            op(
+                &k,
+                json!({"type": "update_agent", "id": "creds", "refs": refs}),
+            )
+            .await
         }
     };
     for (refs, reason, arg) in [
@@ -880,16 +1009,30 @@ async fn the_refs_declaration_judges_each_entry_by_name() {
         (json!({"r": {"host": null}}), "bad_arg", "refs.r.host"),
         (json!({"r": {"host": "://"}}), "bad_arg", "refs.r.host"),
         (json!({"r": {"host": "  "}}), "bad_arg", "refs.r.host"),
-        (json!({"r": {"host": "h", "env": {"api_key": ""}}}), "bad_arg", "refs.r.env.api_key"),
-        (json!({"r": {"host": "h", "fields": [""]}}), "bad_arg", "refs.r.fields[0]"),
-        (json!({"r": {"host": "h", "extra": 1}}), "bad_arg", "refs.r.extra"),
+        (
+            json!({"r": {"host": "h", "env": {"api_key": ""}}}),
+            "bad_arg",
+            "refs.r.env.api_key",
+        ),
+        (
+            json!({"r": {"host": "h", "fields": [""]}}),
+            "bad_arg",
+            "refs.r.fields[0]",
+        ),
+        (
+            json!({"r": {"host": "h", "extra": 1}}),
+            "bad_arg",
+            "refs.r.extra",
+        ),
     ] {
         let r = refuse(refs.clone()).await;
         assert_eq!(r["reason"], json!(reason), "{refs}: {r}");
         assert_eq!(r["arg"], json!(arg), "{refs}: {r}");
     }
-    let ok = refuse(json!({"r": {"host": "https://api.example/v1", "fields": ["k"],
-                                "env": {"k": "V"}}}))
+    let ok = refuse(
+        json!({"r": {"host": "https://api.example/v1", "fields": ["k"],
+                                "env": {"k": "V"}}}),
+    )
     .await;
     assert_eq!(ok["updated"], json!(true), "{ok}");
 }
@@ -905,7 +1048,10 @@ async fn reflect_is_posture_never_a_value_or_a_ref_name() {
     assert_eq!(r["refs"], json!(1));
     assert_eq!(r["file"], json!(f.file().to_string_lossy()));
     assert_eq!(
-        crate::verbs::VERBS.iter().map(|v| v.name).collect::<Vec<_>>(),
+        crate::verbs::VERBS
+            .iter()
+            .map(|v| v.name)
+            .collect::<Vec<_>>(),
         ["set", "get", "list", "forget"]
     );
     let text = r.to_string();
@@ -921,19 +1067,42 @@ async fn reflect_is_posture_never_a_value_or_a_ref_name() {
 async fn missing_args_and_unknown_verbs_are_refused_by_the_agents_entry() {
     let f = mk(json!({})).await;
     for (payload, reason, arg) in [
-        (json!({"type": "set", "fields": {"k": "v"}}), "missing_arg", "ref"),
-        (json!({"type": "get", "ref": "", "host": "h"}), "bad_arg", "ref"),
-        (json!({"type": "get", "ref": "openai/main"}), "missing_arg", "host"),
-        (json!({"type": "get", "ref": "openai/main", "host": ""}), "bad_arg", "host"),
+        (
+            json!({"type": "set", "fields": {"k": "v"}}),
+            "missing_arg",
+            "ref",
+        ),
+        (
+            json!({"type": "get", "ref": "", "host": "h"}),
+            "bad_arg",
+            "ref",
+        ),
+        (
+            json!({"type": "get", "ref": "openai/main"}),
+            "missing_arg",
+            "host",
+        ),
+        (
+            json!({"type": "get", "ref": "openai/main", "host": ""}),
+            "bad_arg",
+            "host",
+        ),
         (json!({"type": "forget"}), "missing_arg", "ref"),
-        (json!({"type": "set", "host": "h", "ref": "r", "fields": {"k": "v"}}), "bad_arg", "host"),
+        (
+            json!({"type": "set", "host": "h", "ref": "r", "fields": {"k": "v"}}),
+            "bad_arg",
+            "host",
+        ),
     ] {
         let out = call(&f.k, payload.clone(), None).await.result;
         assert_eq!(out["reason"], json!(reason), "{payload}: {out}");
         assert_eq!(out["arg"], json!(arg), "{payload}: {out}");
     }
     // a value that is not non-empty text is refused by name, in the map's entry
-    for (fields, arg) in [(json!({"k": 1}), "fields.k"), (json!({"k": ""}), "fields.k")] {
+    for (fields, arg) in [
+        (json!({"k": 1}), "fields.k"),
+        (json!({"k": ""}), "fields.k"),
+    ] {
         let bad = call(
             &f.k,
             json!({"type": "set", "ref": "r", "fields": fields}),
@@ -1007,40 +1176,61 @@ async fn a_set_and_a_get_leave_the_value_in_no_row_event_or_store() {
     // reply's secret mark decide whether the value reaches a row.
     let got = as_agent(
         AgentId::from("alice"),
-        fantastic_kernel::test_support::send_settled(&f.k, vec![Item::new(
-            AgentId::from("creds"),
-            json!({"type": "get", "ref": "openai/main", "host": "api.openai.com"}),
-        )
-        .with_id("get-1")]),
+        fantastic_kernel::test_support::send_settled(
+            &f.k,
+            vec![Item::new(
+                AgentId::from("creds"),
+                json!({"type": "get", "ref": "openai/main", "host": "api.openai.com"}),
+            )
+            .with_id("get-1")],
+        ),
     )
     .await
     .remove(0);
-    assert_eq!(got.result["fields"], json!({"api_key": KEY}), "{}", got.result);
+    assert_eq!(
+        got.result["fields"],
+        json!({"api_key": KEY}),
+        "{}",
+        got.result
+    );
 
     f.k.flush_executions().await;
 
     // the memory store holds no value: its whole dump is free of KEY
-    let dumped = fantastic_kernel::test_support::send_settled(&f
-        .k, vec![Item::new(AgentId::from("memory"), json!({"type": "dump"}))])
-        .await
-        .remove(0)
-        .result
-        .to_string();
+    let dumped = fantastic_kernel::test_support::send_settled(
+        &f.k,
+        vec![Item::new(AgentId::from("memory"), json!({"type": "dump"}))],
+    )
+    .await
+    .remove(0)
+    .result
+    .to_string();
     // the `get`'s own record is IN the dump (else "no KEY" proves nothing) and
     // carries its reply fields as the mark
-    assert!(dumped.contains("get-1"), "the get's record is not in the dump: {dumped}");
+    assert!(
+        dumped.contains("get-1"),
+        "the get's record is not in the dump: {dumped}"
+    );
     assert!(!dumped.contains(KEY), "{dumped}");
     assert!(dumped.contains("[secret]"), "{dumped}");
 
     // the `ledger` verb — the kernel's own read of those rows — shows the get's
     // outcome with the mark, never the value
-    let ledger = fantastic_kernel::test_support::send_settled(&f
-        .k, vec![Item::new(AgentId::from("kernel"), json!({"type": "ledger"}))])
-        .await
-        .remove(0)
-        .result
-        .to_string();
-    assert!(ledger.contains("get-1"), "the get is not in the ledger: {ledger}");
+    let ledger = fantastic_kernel::test_support::send_settled(
+        &f.k,
+        vec![Item::new(
+            AgentId::from("kernel"),
+            json!({"type": "ledger"}),
+        )],
+    )
+    .await
+    .remove(0)
+    .result
+    .to_string();
+    assert!(
+        ledger.contains("get-1"),
+        "the get is not in the ledger: {ledger}"
+    );
     assert!(!ledger.contains(KEY), "{ledger}");
     assert!(ledger.contains("[secret]"), "{ledger}");
 
@@ -1059,14 +1249,17 @@ async fn a_gate_refused_set_leaves_no_value_in_any_row() {
     let f = mk(json!({})).await;
     seed(&f.k).await;
     // a registered agent with no line on the store
-    fantastic_kernel::test_support::register(&f.k, Agent::new(
-        AgentId::from("stranger"),
-        None,
-        Some(AgentId::from(root_of(&f.k))),
-        json!({}).as_object().cloned().unwrap(),
-        std::path::PathBuf::new(),
-        false,
-    ));
+    fantastic_kernel::test_support::register(
+        &f.k,
+        Agent::new(
+            AgentId::from("stranger"),
+            None,
+            Some(AgentId::from(root_of(&f.k))),
+            json!({}).as_object().cloned().unwrap(),
+            std::path::PathBuf::new(),
+            false,
+        ),
+    );
     let refused = call(
         &f.k,
         json!({"type": "set", "ref": "openai/main", "fields": {"api_key": KEY2}}),
@@ -1074,7 +1267,11 @@ async fn a_gate_refused_set_leaves_no_value_in_any_row() {
     )
     .await;
     assert_ne!(refused.status.as_str(), "completed", "{}", refused.result);
-    assert!(!refused.result.to_string().contains(KEY2), "{}", refused.result);
+    assert!(
+        !refused.result.to_string().contains(KEY2),
+        "{}",
+        refused.result
+    );
     for who in ["creds", "stranger", "alice", "bob", "kernel"] {
         let rows = format!("{:?}", rows_about(&f.k, &AgentId::from(who)));
         assert!(!rows.contains(KEY2), "{who}: {rows}");
@@ -1110,8 +1307,14 @@ fn the_default_file_is_under_the_homes_user_credentials() {
 fn renderer_is_declared() {
     let src = Handler::renderer(&crate::test_support::bundle(), &Map::new()).expect("a renderer");
     assert!(src.contains("export function mount(ctx)"), "{src}");
-    assert!(src.contains("call({ type: \"list\" })"), "it calls its own verbs: {src}");
-    assert!(!src.contains("type: \"get\""), "it never asks for a value: {src}");
+    assert!(
+        src.contains("call({ type: \"list\" })"),
+        "it calls its own verbs: {src}"
+    );
+    assert!(
+        !src.contains("type: \"get\""),
+        "it never asks for a value: {src}"
+    );
 }
 
 #[tokio::test]
@@ -1125,9 +1328,18 @@ async fn reflect_has_no_view() {
 /// names: a value sitting in a reply is never drawn.
 #[test]
 fn credentials_ratatui_view_draws_names_only() {
-    let source = fantastic_kernel::bundle::Handler::ratatui(&crate::CredentialStoreBundle::default(), &serde_json::Map::new()).expect("a ratatui view");
+    let source = fantastic_kernel::bundle::Handler::ratatui(
+        &crate::CredentialStoreBundle::default(),
+        &serde_json::Map::new(),
+    )
+    .expect("a ratatui view");
     let view = fantastic_ratatui::parse(&source).expect("the view parses");
-    assert!(view.blocks.iter().all(|b| b.read.as_ref().is_none_or(|r| r.verb == "list")), "only `list` is read");
+    assert!(
+        view.blocks
+            .iter()
+            .all(|b| b.read.as_ref().is_none_or(|r| r.verb == "list")),
+        "only `list` is read"
+    );
     let mut replies = fantastic_ratatui::Replies::new();
     replies.insert("refs".into(), serde_json::json!({"refs": [{"ref": "my_key", "host": "api.example.com", "fields": ["token", "user"], "value": "TOP SECRET", "secret": "TOP SECRET"}]}));
     let text = fantastic_ratatui::render_lines(&view, &replies, 100, 10).join("\n");

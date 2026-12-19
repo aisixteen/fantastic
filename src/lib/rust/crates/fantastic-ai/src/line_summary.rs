@@ -232,7 +232,11 @@ fn page<R: Send + 'static>(
             for r in &rows {
                 if let Some(text) = last_in(crate::folds::row_content(r)) {
                     // every stored row carries its `ts` (the store stamps it)
-                    let Some(ts) = r.get("attributes").and_then(|a| a.get("ts")).and_then(Value::as_f64) else {
+                    let Some(ts) = r
+                        .get("attributes")
+                        .and_then(|a| a.get("ts"))
+                        .and_then(Value::as_f64)
+                    else {
                         let e = crate::memory::MemoryStoreError(format!(
                             "row {:?} holds a line_summary but no attributes.ts",
                             crate::folds::row_id(r)
@@ -244,7 +248,9 @@ fn page<R: Send + 'static>(
                 }
             }
             match rows.last().and_then(crate::folds::row_id) {
-                Some(oldest) if rows.len() as u64 == PAGE => page(me, k, Some(oldest), rec, done).await,
+                Some(oldest) if rows.len() as u64 == PAGE => {
+                    page(me, k, Some(oldest), rec, done).await
+                }
                 _ => done(rec, Ok(())).await,
             }
         })

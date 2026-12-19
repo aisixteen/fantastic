@@ -63,7 +63,12 @@ fn owner_inbox(kernel: &Kernel) -> Arc<OwnerInboxes> {
 /// Register an owner inbox row with no drain task, so a test can pull the queued
 /// items itself and run them through [`drain_verdict`].
 #[cfg(any(test, feature = "test-support"))]
-pub fn register_owner_inbox_for_test(kernel: &Kernel, owner: &AgentId, job_id: TaskId, proxy: &AgentId) {
+pub fn register_owner_inbox_for_test(
+    kernel: &Kernel,
+    owner: &AgentId,
+    job_id: TaskId,
+    proxy: &AgentId,
+) {
     owner_inbox(kernel).lock().insert(
         owner.clone(),
         OwnerInbox {
@@ -188,13 +193,22 @@ async fn drop_proxy(kernel: &Arc<Kernel>, src: &AgentId, sub: Sub) {
 /// call of a verb the program declared, which the agent's own entry accepts, is
 /// mail. A call no `can` line permits never reaches the
 /// fanout — the kernel refused it first.
-pub fn drain_verdict(kernel: &Kernel, p: &Value, owner: &AgentId, is_mail: MailCheck) -> Option<Value> {
+pub fn drain_verdict(
+    kernel: &Kernel,
+    p: &Value,
+    owner: &AgentId,
+    is_mail: MailCheck,
+) -> Option<Value> {
     is_mail(kernel, owner, p).then(|| json!({"op": "inbox", "payload": p}))
 }
 
 /// The program's reply frame for one send: `{op: reply, rid, data}`, its chunk (if
 /// any) raw at `["data", …its slot]`.
-async fn push_reply(wr: &Arc<tokio::sync::Mutex<CtrlWriteHalf>>, rid: Value, out: fantastic_kernel::Outcome) {
+async fn push_reply(
+    wr: &Arc<tokio::sync::Mutex<CtrlWriteHalf>>,
+    rid: Value,
+    out: fantastic_kernel::Outcome,
+) {
     let (data, body) = (out.result, out.body);
     let env = json!({"op": "reply", "rid": rid, "data": data});
     match body {

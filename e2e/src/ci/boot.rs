@@ -63,9 +63,16 @@ pub type Image = (usize, usize, Vec<u8>);
 /// Images of different sizes.
 pub fn changed_fraction(a: &Image, b: &Image) -> Result<f64, String> {
     if (a.0, a.1) != (b.0, b.1) {
-        return Err(format!("images differ in size: ({}, {}) vs ({}, {})", a.0, a.1, b.0, b.1));
+        return Err(format!(
+            "images differ in size: ({}, {}) vs ({}, {})",
+            a.0, a.1, b.0, b.1
+        ));
     }
-    let changed = a.2.chunks(3).zip(b.2.chunks(3)).filter(|(x, y)| x != y).count();
+    let changed =
+        a.2.chunks(3)
+            .zip(b.2.chunks(3))
+            .filter(|(x, y)| x != y)
+            .count();
     Ok(changed as f64 / (a.0 * a.1) as f64)
 }
 
@@ -87,7 +94,9 @@ pub struct RunFile {
 pub fn parse_run_file(text: &str) -> Result<RunFile, String> {
     let mut out: HashMap<&str, String> = HashMap::new();
     for line in text.lines() {
-        let Some((k, v)) = line.split_once(':') else { continue };
+        let Some((k, v)) = line.split_once(':') else {
+            continue;
+        };
         if !["pid", "port", "url"].contains(&k) {
             continue;
         }
@@ -98,17 +107,30 @@ pub fn parse_run_file(text: &str) -> Result<RunFile, String> {
         }
         out.insert(k, v);
     }
-    let missing: Vec<&str> = ["pid", "port", "url"].into_iter().filter(|k| out.get(k).is_none_or(String::is_empty)).collect();
+    let missing: Vec<&str> = ["pid", "port", "url"]
+        .into_iter()
+        .filter(|k| out.get(k).is_none_or(String::is_empty))
+        .collect();
     if !missing.is_empty() {
-        return Err(format!("the run file has no {}: {text:?}", missing.join(", ")));
+        return Err(format!(
+            "the run file has no {}: {text:?}",
+            missing.join(", ")
+        ));
     }
     let (Ok(pid), Ok(port)) = (out["pid"].parse::<i64>(), out["port"].parse::<u16>()) else {
         return Err(format!("the run file's pid/port are not numbers: {text:?}"));
     };
     if !out["url"].starts_with(&format!("http://127.0.0.1:{port}/")) {
-        return Err(format!("the run file's url {:?} is not http://127.0.0.1:{port}/…", out["url"]));
+        return Err(format!(
+            "the run file's url {:?} is not http://127.0.0.1:{port}/…",
+            out["url"]
+        ));
     }
-    Ok(RunFile { pid, port, url: out["url"].clone() })
+    Ok(RunFile {
+        pid,
+        port,
+        url: out["url"].clone(),
+    })
 }
 
 /// `home` `list`'s answer: a `fantastic.home` v1 state, with no error.
@@ -122,8 +144,15 @@ pub fn check_state(data: &Value) -> Res<Value> {
     if let Some(e) = data.get("error") {
         return Err(fail!("home list answered an error: {e}"));
     }
-    if (&data["type"], &data["protocol"], &data["version"]) != (&json!("state"), &json!("fantastic.home"), &json!(1)) {
-        return Err(fail!("home list answered type/protocol/version {}/{}/{}", data["type"], data["protocol"], data["version"]));
+    if (&data["type"], &data["protocol"], &data["version"])
+        != (&json!("state"), &json!("fantastic.home"), &json!(1))
+    {
+        return Err(fail!(
+            "home list answered type/protocol/version {}/{}/{}",
+            data["type"],
+            data["protocol"],
+            data["version"]
+        ));
     }
     Ok(data.clone())
 }
@@ -131,13 +160,20 @@ pub fn check_state(data: &Value) -> Res<Value> {
 /// The row of `path` in a home state.
 #[must_use]
 pub fn find_row(state: &Value, path: &str) -> Option<Value> {
-    state["rows"].as_array()?.iter().find(|r| r["path"] == path).cloned()
+    state["rows"]
+        .as_array()?
+        .iter()
+        .find(|r| r["path"] == path)
+        .cloned()
 }
 
 /// `systemctl show` / `loginctl show-session` output: `Key=value` lines.
 #[must_use]
 pub fn parse_props(text: &str) -> HashMap<String, String> {
-    text.lines().filter_map(|l| l.split_once('=')).map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    text.lines()
+        .filter_map(|l| l.split_once('='))
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
 }
 
 /// The kiosk's logind session: wayland, user class, seat0, tty1, active.
@@ -145,12 +181,25 @@ pub fn parse_props(text: &str) -> HashMap<String, String> {
 /// # Errors
 /// Any key that is not as wanted.
 pub fn check_session(props: &HashMap<String, String>) -> Res<()> {
-    let want = [("Type", "wayland"), ("Class", "user"), ("Seat", "seat0"), ("TTY", "tty1"), ("Active", "yes")];
-    let bad: Vec<String> = want.iter().filter(|(k, v)| props.get(*k).map(String::as_str) != Some(*v)).map(|(k, _)| format!("{k:?}: {:?}", props.get(*k))).collect();
+    let want = [
+        ("Type", "wayland"),
+        ("Class", "user"),
+        ("Seat", "seat0"),
+        ("TTY", "tty1"),
+        ("Active", "yes"),
+    ];
+    let bad: Vec<String> = want
+        .iter()
+        .filter(|(k, v)| props.get(*k).map(String::as_str) != Some(*v))
+        .map(|(k, _)| format!("{k:?}: {:?}", props.get(*k)))
+        .collect();
     if bad.is_empty() {
         Ok(())
     } else {
-        Err(fail!("the logind session is {{{}}}, wanted {want:?}", bad.join(", ")))
+        Err(fail!(
+            "the logind session is {{{}}}, wanted {want:?}",
+            bad.join(", ")
+        ))
     }
 }
 
@@ -161,7 +210,10 @@ pub fn check_session(props: &HashMap<String, String>) -> Res<()> {
 pub fn check_shell(environ: &HashMap<String, String>) -> Res<String> {
     match environ.get("SHELL").map(String::as_str) {
         Some("/bin/bash") => Ok("/bin/bash".into()),
-        other => Err(fail!("the app's SHELL is {}, not /bin/bash (the home cannot start a canvas without it)", other.map_or_else(|| "None".to_string(), |s| format!("{s:?}")))),
+        other => Err(fail!(
+            "the app's SHELL is {}, not /bin/bash (the home cannot start a canvas without it)",
+            other.map_or_else(|| "None".to_string(), |s| format!("{s:?}"))
+        )),
     }
 }
 
@@ -171,7 +223,10 @@ pub fn parse_environ(raw: &[u8]) -> HashMap<String, String> {
     raw.split(|b| *b == 0)
         .filter_map(|item| {
             let i = item.iter().position(|b| *b == b'=')?;
-            Some((String::from_utf8_lossy(&item[..i]).into_owned(), String::from_utf8_lossy(&item[i + 1..]).into_owned()))
+            Some((
+                String::from_utf8_lossy(&item[..i]).into_owned(),
+                String::from_utf8_lossy(&item[i + 1..]).into_owned(),
+            ))
         })
         .collect()
 }
@@ -190,8 +245,27 @@ async fn read_run_file<G: Guest>(vm: &G) -> Res<Option<RunFile>> {
 
 /// The run file's url, through the forward: 200 and the Home document.
 async fn wait_page<G: Guest>(vm: &G, run: &RunFile, step_s: f64) -> Res<()> {
-    let path = run.url.splitn(4, '/').nth(3).map_or_else(|| "/".to_string(), |p| format!("/{p}"));
-    until(Some(vm), &format!("GET {} through the forward (200, data-page=\"home\")", run.url), || async { Ok(vm.page_served(run.port, &path, "data-page=\"home\"").await.then_some(())) }, step_s, 1.0).await
+    let path = run
+        .url
+        .splitn(4, '/')
+        .nth(3)
+        .map_or_else(|| "/".to_string(), |p| format!("/{p}"));
+    until(
+        Some(vm),
+        &format!(
+            "GET {} through the forward (200, data-page=\"home\")",
+            run.url
+        ),
+        || async {
+            Ok(vm
+                .page_served(run.port, &path, "data-page=\"home\"")
+                .await
+                .then_some(()))
+        },
+        step_s,
+        1.0,
+    )
+    .await
 }
 
 /// `home list`, retried over a transport error.
@@ -208,9 +282,20 @@ async fn listed<G: Guest>(vm: &G, port: u16) -> Res<Option<Value>> {
 
 /// Step 5: `home` `list` over /user/ws answers a `fantastic.home` v1 state.
 pub async fn check_kernel<G: Guest>(vm: &G, run: &RunFile, step_s: f64) -> Res<Value> {
-    let got = until(Some(vm), "home list over /user/ws", || listed(vm, run.port), step_s, 1.0).await?;
+    let got = until(
+        Some(vm),
+        "home list over /user/ws",
+        || listed(vm, run.port),
+        step_s,
+        1.0,
+    )
+    .await?;
     let state = check_state(&got)?;
-    log(&format!("step 5: home list answers fantastic.home v1 (seq {}, {} rows)", state["seq"], state["rows"].as_array().map_or(0, Vec::len)));
+    log(&format!(
+        "step 5: home list answers fantastic.home v1 (seq {}, {} rows)",
+        state["seq"],
+        state["rows"].as_array().map_or(0, Vec::len)
+    ));
     Ok(state)
 }
 
@@ -218,15 +303,28 @@ pub async fn check_kernel<G: Guest>(vm: &G, run: &RunFile, step_s: f64) -> Res<V
 pub async fn check_screen<G: Guest>(vm: &G, name: &str) -> Res<Image> {
     let img = vm.screendump(name).await?;
     if is_uniform(&img.2).map_err(Fail)? {
-        return Err(fail!("{name}: the screen is one uniform colour ({}x{})", img.0, img.1));
+        return Err(fail!(
+            "{name}: the screen is one uniform colour ({}x{})",
+            img.0,
+            img.1
+        ));
     }
-    log(&format!("step 7: {name} is {}x{}, not uniform", img.0, img.1));
+    log(&format!(
+        "step 7: {name} is {}x{}, not uniform",
+        img.0, img.1
+    ));
     Ok(img)
 }
 
 async fn comm<G: Guest>(vm: &G, pid: i64) -> Res<String> {
-    let (code, out, _) = vm.ga_run(&["/bin/cat", &format!("/proc/{pid}/comm")], 60.0).await?;
-    Ok(if code == 0 { out.trim().to_string() } else { format!("(no process {pid})") })
+    let (code, out, _) = vm
+        .ga_run(&["/bin/cat", &format!("/proc/{pid}/comm")], 60.0)
+        .await?;
+    Ok(if code == 0 {
+        out.trim().to_string()
+    } else {
+        format!("(no process {pid})")
+    })
 }
 
 /// Step 3.2-3.4: the process, SHELL, the logind session, the app's own lines.
@@ -238,27 +336,53 @@ async fn check_session_and_app<G: Guest>(vm: &G, run: &RunFile, step_s: f64) -> 
     }
     // The home starts each canvas in the login environment its $SHELL prints: a system
     // unit with User= gets SHELL from passwd (useradd --shell /bin/bash).
-    let (code, raw, _) = vm.ga_run(&["/bin/cat", &format!("/proc/{pid}/environ")], 60.0).await?;
+    let (code, raw, _) = vm
+        .ga_run(&["/bin/cat", &format!("/proc/{pid}/environ")], 60.0)
+        .await?;
     if code != 0 {
         return Err(fail!("/proc/{pid}/environ unreadable"));
     }
     let shell = check_shell(&parse_environ(raw.as_bytes()))?;
-    log(&format!("step 3: pid {pid} is fantastic-app with SHELL={shell}"));
+    log(&format!(
+        "step 3: pid {pid} is fantastic-app with SHELL={shell}"
+    ));
 
-    let sid = vm.sh(&format!("loginctl show-user {KIOSK_USER} -p Display --value"), 60.0).await?.trim().to_string();
+    let sid = vm
+        .sh(
+            &format!("loginctl show-user {KIOSK_USER} -p Display --value"),
+            60.0,
+        )
+        .await?
+        .trim()
+        .to_string();
     if sid.is_empty() {
         return Err(fail!("logind: {KIOSK_USER} has no display session"));
     }
-    let props = parse_props(&vm.sh(&format!("loginctl show-session {sid} -p Type -p Class -p Seat -p TTY -p Active"), 60.0).await?);
+    let props = parse_props(
+        &vm.sh(
+            &format!("loginctl show-session {sid} -p Type -p Class -p Seat -p TTY -p Active"),
+            60.0,
+        )
+        .await?,
+    );
     check_session(&props)?;
     log(&format!("step 3: logind session {sid}: {props:?}"));
 
     let announced = || async {
         let journal = vm.sh("journalctl -b -o cat --no-pager", 60.0).await?;
         let has = |l: &str| journal.lines().any(|x| x == l);
-        Ok((has(&format!("fantastic-app: the home: {}", run.url)) && has("fantastic-app: the backdrop: none")).then_some(()))
+        Ok((has(&format!("fantastic-app: the home: {}", run.url))
+            && has("fantastic-app: the backdrop: none"))
+        .then_some(()))
     };
-    until(Some(vm), "the journal's `fantastic-app: the home:` and `the backdrop: none` lines", announced, step_s, 1.0).await?;
+    until(
+        Some(vm),
+        "the journal's `fantastic-app: the home:` and `the backdrop: none` lines",
+        announced,
+        step_s,
+        1.0,
+    )
+    .await?;
     log("step 3: the app announced its home and its backdrop");
     Ok(())
 }
@@ -268,23 +392,49 @@ fn transport_as_fail(what: &str, e: CallError) -> Fail {
 }
 
 /// Step 8: a canvas opened from the kiosk runs on the sidecar; the screen follows.
-pub async fn check_canvas<G: Guest>(vm: &G, run: &RunFile, home_img: &Image, step_s: f64) -> Res<i64> {
-    vm.sh(&format!("runuser -u {KIOSK_USER} -- mkdir -p {CANVAS_DIR}"), 60.0).await?;
-    let opened = vm.home_call(run.port, json!({"type": "open", "paths": [CANVAS_DIR]})).await.map_err(|e| transport_as_fail(&format!("home open {CANVAS_DIR}"), e))?;
+pub async fn check_canvas<G: Guest>(
+    vm: &G,
+    run: &RunFile,
+    home_img: &Image,
+    step_s: f64,
+) -> Res<i64> {
+    vm.sh(
+        &format!("runuser -u {KIOSK_USER} -- mkdir -p {CANVAS_DIR}"),
+        60.0,
+    )
+    .await?;
+    let opened = vm
+        .home_call(run.port, json!({"type": "open", "paths": [CANVAS_DIR]}))
+        .await
+        .map_err(|e| transport_as_fail(&format!("home open {CANVAS_DIR}"), e))?;
     if let Some(e) = opened.get("error") {
         return Err(fail!("home open refused {CANVAS_DIR}: {e}"));
     }
     let running = || async {
-        let Some(l) = listed(vm, run.port).await? else { return Ok(None) };
-        Ok(find_row(&check_state(&l)?, CANVAS_DIR).filter(|row| row["status"] == "running" && row["pid"].is_i64()))
+        let Some(l) = listed(vm, run.port).await? else {
+            return Ok(None);
+        };
+        Ok(find_row(&check_state(&l)?, CANVAS_DIR)
+            .filter(|row| row["status"] == "running" && row["pid"].is_i64()))
     };
-    let row = until(Some(vm), &format!("{CANVAS_DIR} listed running with a pid"), running, step_s, 1.0).await?;
+    let row = until(
+        Some(vm),
+        &format!("{CANVAS_DIR} listed running with a pid"),
+        running,
+        step_s,
+        1.0,
+    )
+    .await?;
     let pid = row["pid"].as_i64().unwrap_or(0);
     let c = comm(vm, pid).await?;
     if c != "fantastic" {
-        return Err(fail!("the canvas pid {pid}'s comm is {c:?}, not fantastic (the app's sidecar)"));
+        return Err(fail!(
+            "the canvas pid {pid}'s comm is {c:?}, not fantastic (the app's sidecar)"
+        ));
     }
-    log(&format!("step 8: {CANVAS_DIR} runs as pid {pid} (fantastic, the sidecar)"));
+    log(&format!(
+        "step 8: {CANVAS_DIR} runs as pid {pid} (fantastic, the sidecar)"
+    ));
     // NO EVENT: the screen's slide-in is pixels; the screendump after it is the read
     tokio::time::sleep(Duration::from_secs(SLIDE_SECS)).await;
     let img = vm.screendump("screen-canvas").await?;
@@ -292,36 +442,74 @@ pub async fn check_canvas<G: Guest>(vm: &G, run: &RunFile, home_img: &Image, ste
     if frac < MIN_CHANGED {
         return Err(fail!("screen-canvas differs from screen-home in {:.2}% of its pixels, wanted at least {:.0}%", frac * 100.0, MIN_CHANGED * 100.0));
     }
-    log(&format!("step 8: the screen changed with the canvas page: {:.1}% of the pixels", frac * 100.0));
+    log(&format!(
+        "step 8: the screen changed with the canvas page: {:.1}% of the pixels",
+        frac * 100.0
+    ));
     Ok(pid)
 }
 
 async fn restarts<G: Guest>(vm: &G) -> Res<i64> {
-    let props = parse_props(&vm.sh("systemctl show -p NRestarts fantastic-kiosk.service", 60.0).await?);
-    props.get("NRestarts").and_then(|n| n.trim().parse().ok()).ok_or_else(|| fail!("systemctl show answered no NRestarts: {props:?}"))
+    let props = parse_props(
+        &vm.sh("systemctl show -p NRestarts fantastic-kiosk.service", 60.0)
+            .await?,
+    );
+    props
+        .get("NRestarts")
+        .and_then(|n| n.trim().parse().ok())
+        .ok_or_else(|| fail!("systemctl show answered no NRestarts: {props:?}"))
 }
 
 /// Step 9: SIGTERM to the app; the kiosk, the canvas and the page checks come back.
-pub async fn check_restart<G: Guest>(vm: &G, run: &RunFile, canvas_pid: i64, step_s: f64) -> Res<()> {
+pub async fn check_restart<G: Guest>(
+    vm: &G,
+    run: &RunFile,
+    canvas_pid: i64,
+    step_s: f64,
+) -> Res<()> {
     at("9, restart");
     let n0 = restarts(vm).await?;
     vm.sh(&format!("kill -TERM {}", run.pid), 60.0).await?;
-    log(&format!("step 9: SIGTERM to the app (pid {}); NRestarts was {n0}", run.pid));
+    log(&format!(
+        "step 9: SIGTERM to the app (pid {}); NRestarts was {n0}",
+        run.pid
+    ));
 
     let renewed = || async { Ok(read_run_file(vm).await?.filter(|r| r.pid != run.pid)) };
-    let new = until(Some(vm), "a new run file (another pid) after SIGTERM", renewed, step_s, 1.0).await?;
+    let new = until(
+        Some(vm),
+        "a new run file (another pid) after SIGTERM",
+        renewed,
+        step_s,
+        1.0,
+    )
+    .await?;
     let n1 = restarts(vm).await?;
     if n1 != n0 + 1 {
         return Err(fail!("NRestarts is {n1}, wanted {}", n0 + 1));
     }
-    if vm.ga_run(&["/bin/sh", "-c", &format!("test ! -e /proc/{}", run.pid)], 60.0).await?.0 != 0 {
+    if vm
+        .ga_run(
+            &["/bin/sh", "-c", &format!("test ! -e /proc/{}", run.pid)],
+            60.0,
+        )
+        .await?
+        .0
+        != 0
+    {
         return Err(fail!("the old app (pid {}) is still there", run.pid));
     }
     let c = comm(vm, new.pid).await?;
     if c != "fantastic-app" {
-        return Err(fail!("the new pid {}'s comm is {c:?}, not fantastic-app", new.pid));
+        return Err(fail!(
+            "the new pid {}'s comm is {c:?}, not fantastic-app",
+            new.pid
+        ));
     }
-    log(&format!("step 9: the kiosk came back: pid {}, NRestarts {n1}", new.pid));
+    log(&format!(
+        "step 9: the kiosk came back: pid {}, NRestarts {n1}",
+        new.pid
+    ));
 
     at("9, after the restart: 4");
     vm.forward(new.port, HOME_FORWARD).await?;
@@ -330,13 +518,24 @@ pub async fn check_restart<G: Guest>(vm: &G, run: &RunFile, canvas_pid: i64, ste
     check_kernel(vm, &new, step_s).await?;
     at("9, after the restart: canvas adopted");
     // the canvas outlived the kiosk (KillUserProcesses=no), and the new app adopted it
-    let l = vm.home_call(new.port, json!({"type": "list"})).await.map_err(|e| transport_as_fail("home list after the restart", e))?;
+    let l = vm
+        .home_call(new.port, json!({"type": "list"}))
+        .await
+        .map_err(|e| transport_as_fail("home list after the restart", e))?;
     let state = check_state(&l)?;
     let row = find_row(&state, CANVAS_DIR);
-    if !row.as_ref().is_some_and(|r| r["status"] == "running" && r["pid"] == canvas_pid) {
-        return Err(fail!("after the restart {CANVAS_DIR} is {}, wanted running with pid {canvas_pid}", row.map_or_else(|| "None".to_string(), |r| r.to_string())));
+    if !row
+        .as_ref()
+        .is_some_and(|r| r["status"] == "running" && r["pid"] == canvas_pid)
+    {
+        return Err(fail!(
+            "after the restart {CANVAS_DIR} is {}, wanted running with pid {canvas_pid}",
+            row.map_or_else(|| "None".to_string(), |r| r.to_string())
+        ));
     }
-    log(&format!("step 9: the canvas still runs as pid {canvas_pid}, adopted by the new app"));
+    log(&format!(
+        "step 9: the canvas still runs as pid {canvas_pid}, adopted by the new app"
+    ));
     at("9, after the restart: 7");
     check_screen(vm, "screen-restart").await?;
     Ok(())
@@ -386,7 +585,14 @@ async fn run_check(vm: &Vm, timeout: f64, step_s: f64) -> Res<()> {
     log("step 2: the guest agent answers");
 
     at("3");
-    let run = until(Some(vm), &format!("the run file {RUN_FILE}"), || read_run_file(vm), timeout, 1.0).await?;
+    let run = until(
+        Some(vm),
+        &format!("the run file {RUN_FILE}"),
+        || read_run_file(vm),
+        timeout,
+        1.0,
+    )
+    .await?;
     log(&format!("step 3: run file: {run:?}"));
     check_session_and_app(vm, &run, step_s).await?;
 
@@ -407,8 +613,19 @@ async fn run_check(vm: &Vm, timeout: f64, step_s: f64) -> Res<()> {
 /// `fantastic-e2e boot-check …`: 0 on PASS, 1 on a failed step, 2 on a bad command line or image.
 #[must_use]
 pub fn main(argv: &[String]) -> i32 {
-    let parsed = Args::parse("boot-check", argv, &["image", "arch", "out", "timeout", "step"]).and_then(|a| {
-        Ok((PathBuf::from(a.need("image")?), a.choice("arch", &["x86-64", "arm64"])?, PathBuf::from(a.need("out")?), a.num("timeout", 600.0)?, a.num("step", 90.0)?))
+    let parsed = Args::parse(
+        "boot-check",
+        argv,
+        &["image", "arch", "out", "timeout", "step"],
+    )
+    .and_then(|a| {
+        Ok((
+            PathBuf::from(a.need("image")?),
+            a.choice("arch", &["x86-64", "arm64"])?,
+            PathBuf::from(a.need("out")?),
+            a.num("timeout", 600.0)?,
+            a.num("step", 90.0)?,
+        ))
     });
     let (image, arch, out, timeout, step_s) = match parsed {
         Ok(p) => p,
@@ -458,8 +675,14 @@ mod tests {
     fn a_uniform_screen() {
         assert!(is_uniform(&[0x10, 0x20, 0x30].repeat(5)).unwrap());
         assert!(is_uniform(&[0, 0, 0]).unwrap());
-        assert!(!is_uniform(&[[0x10, 0x20, 0x30].repeat(4), vec![0x10, 0x20, 0x31]].concat()).unwrap(), "one odd pixel");
-        assert!(is_uniform(&[]).is_err() && is_uniform(&[0, 0]).is_err(), "whole pixels");
+        assert!(
+            !is_uniform(&[[0x10, 0x20, 0x30].repeat(4), vec![0x10, 0x20, 0x31]].concat()).unwrap(),
+            "one odd pixel"
+        );
+        assert!(
+            is_uniform(&[]).is_err() && is_uniform(&[0, 0]).is_err(),
+            "whole pixels"
+        );
     }
 
     #[test]
@@ -468,25 +691,53 @@ mod tests {
         assert_eq!(changed_fraction(&a, &a).unwrap(), 0.0);
         let one: Image = (2, 2, [vec![0u8; 11], vec![1]].concat());
         assert_eq!(changed_fraction(&a, &one).unwrap(), 0.25);
-        assert_eq!(changed_fraction(&a, &(2, 2, [255u8; 12].to_vec())).unwrap(), 1.0);
+        assert_eq!(
+            changed_fraction(&a, &(2, 2, [255u8; 12].to_vec())).unwrap(),
+            1.0
+        );
         // pixels, not bytes
         let (a, b): (Image, Image) = ((1, 2, px(&[0; 6])), (1, 2, px(&[1, 2, 3, 0, 0, 0])));
         assert_eq!(changed_fraction(&a, &b).unwrap(), 0.5);
-        assert!(changed_fraction(&(1, 1, px(&[0; 3])), &(2, 1, px(&[0; 6]))).is_err(), "sizes must match");
+        assert!(
+            changed_fraction(&(1, 1, px(&[0; 3])), &(2, 1, px(&[0; 6]))).is_err(),
+            "sizes must match"
+        );
     }
 
     #[test]
     fn a_run_file() {
-        assert_eq!(parse_run_file("pid: 4242\nport: 8123\nurl: http://127.0.0.1:8123/\n").unwrap(), RunFile { pid: 4242, port: 8123, url: "http://127.0.0.1:8123/".into() });
+        assert_eq!(
+            parse_run_file("pid: 4242\nport: 8123\nurl: http://127.0.0.1:8123/\n").unwrap(),
+            RunFile {
+                pid: 4242,
+                port: 8123,
+                url: "http://127.0.0.1:8123/".into()
+            }
+        );
     }
 
     #[test]
     fn a_bad_run_file_is_refused() {
-        for text in ["port: 1\nurl: http://127.0.0.1:1/\n", "pid: 1\nurl: http://127.0.0.1:1/\n", "pid: 1\nport: 1\n", "", "pid: 1\nport: 1\nurl:\n", "pid: x\nport: 1\nurl: http://127.0.0.1:1/\n"] {
+        for text in [
+            "port: 1\nurl: http://127.0.0.1:1/\n",
+            "pid: 1\nurl: http://127.0.0.1:1/\n",
+            "pid: 1\nport: 1\n",
+            "",
+            "pid: 1\nport: 1\nurl:\n",
+            "pid: x\nport: 1\nurl: http://127.0.0.1:1/\n",
+        ] {
             assert!(parse_run_file(text).is_err(), "{text:?}");
         }
-        for url in ["http://localhost:1/", "http://127.0.0.1:2/", "https://127.0.0.1:1/", "http://127.0.0.1:1"] {
-            assert!(parse_run_file(&format!("pid: 1\nport: 1\nurl: {url}\n")).is_err(), "{url}");
+        for url in [
+            "http://localhost:1/",
+            "http://127.0.0.1:2/",
+            "https://127.0.0.1:1/",
+            "http://127.0.0.1:1",
+        ] {
+            assert!(
+                parse_run_file(&format!("pid: 1\nport: 1\nurl: {url}\n")).is_err(),
+                "{url}"
+            );
         }
     }
 
@@ -511,19 +762,42 @@ mod tests {
     }
 
     fn good() -> HashMap<String, String> {
-        [("Type", "wayland"), ("Class", "user"), ("Seat", "seat0"), ("TTY", "tty1"), ("Active", "yes")].iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+        [
+            ("Type", "wayland"),
+            ("Class", "user"),
+            ("Seat", "seat0"),
+            ("TTY", "tty1"),
+            ("Active", "yes"),
+        ]
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
     }
 
     #[test]
     fn the_guest_props_session_and_environ() {
         let p = parse_props("Type=wayland\nTTY=tty1\nNRestarts=2\nnoise\nA=b=c\n");
-        assert_eq!((p["Type"].as_str(), p["TTY"].as_str(), p["NRestarts"].as_str(), p["A"].as_str()), ("wayland", "tty1", "2", "b=c"));
+        assert_eq!(
+            (
+                p["Type"].as_str(),
+                p["TTY"].as_str(),
+                p["NRestarts"].as_str(),
+                p["A"].as_str()
+            ),
+            ("wayland", "tty1", "2", "b=c")
+        );
         assert!(!p.contains_key("noise"));
         check_session(&good()).unwrap();
         let mut extra = good();
         extra.insert("Extra".into(), "x".into());
         check_session(&extra).unwrap();
-        for (k, v) in [("Type", "tty"), ("Class", "greeter"), ("Seat", "seat1"), ("TTY", "tty2"), ("Active", "no")] {
+        for (k, v) in [
+            ("Type", "tty"),
+            ("Class", "greeter"),
+            ("Seat", "seat1"),
+            ("TTY", "tty2"),
+            ("Active", "no"),
+        ] {
             let mut g = good();
             g.insert(k.into(), v.into());
             assert!(check_session(&g).is_err(), "{k}");
@@ -532,7 +806,9 @@ mod tests {
         g.remove("TTY");
         assert!(check_session(&g).is_err(), "a missing key");
 
-        let env = parse_environ(b"HOME=/home/fantastic\0SHELL=/bin/bash\0PATH=/usr/bin:/bin\0EMPTY=\0junk\0");
+        let env = parse_environ(
+            b"HOME=/home/fantastic\0SHELL=/bin/bash\0PATH=/usr/bin:/bin\0EMPTY=\0junk\0",
+        );
         assert_eq!(env["SHELL"], "/bin/bash");
         assert_eq!(env["EMPTY"], "");
         assert!(!env.contains_key("junk"));
@@ -542,9 +818,18 @@ mod tests {
     #[test]
     fn the_shell() {
         let env = |k: &str, v: &str| HashMap::from([(k.to_string(), v.to_string())]);
-        assert_eq!(check_shell(&env("SHELL", "/bin/bash")).unwrap(), "/bin/bash");
-        assert!(check_shell(&env("HOME", "/home/fantastic")).unwrap_err().0.contains("SHELL is None"));
-        assert!(check_shell(&env("SHELL", "/bin/sh")).unwrap_err().0.contains("SHELL is \"/bin/sh\""));
+        assert_eq!(
+            check_shell(&env("SHELL", "/bin/bash")).unwrap(),
+            "/bin/bash"
+        );
+        assert!(check_shell(&env("HOME", "/home/fantastic"))
+            .unwrap_err()
+            .0
+            .contains("SHELL is None"));
+        assert!(check_shell(&env("SHELL", "/bin/sh"))
+            .unwrap_err()
+            .0
+            .contains("SHELL is \"/bin/sh\""));
     }
 
     #[tokio::test]
@@ -610,7 +895,11 @@ mod tests {
                 return Ok((i64::from(!self.old_gone), String::new(), String::new()));
             }
             if last.contains("NRestarts") {
-                return Ok((0, format!("NRestarts={}", self.restarts.lock().unwrap().remove(0)), String::new()));
+                return Ok((
+                    0,
+                    format!("NRestarts={}", self.restarts.lock().unwrap().remove(0)),
+                    String::new(),
+                ));
             }
             Ok((0, String::new(), String::new()))
         }
@@ -653,7 +942,11 @@ mod tests {
     }
 
     fn run() -> RunFile {
-        RunFile { pid: 10, port: 4000, url: "http://127.0.0.1:4000/".into() }
+        RunFile {
+            pid: 10,
+            port: 4000,
+            url: "http://127.0.0.1:4000/".into(),
+        }
     }
 
     fn refuses() -> HomeFn {
@@ -661,7 +954,11 @@ mod tests {
     }
 
     fn listing(pid: i64) -> HomeFn {
-        Box::new(move |_| Ok(json!({"type": "state", "protocol": "fantastic.home", "version": 1, "seq": 4, "rows": [{"path": CANVAS_DIR, "status": "running", "pid": pid}]})))
+        Box::new(move |_| {
+            Ok(
+                json!({"type": "state", "protocol": "fantastic.home", "version": 1, "seq": 4, "rows": [{"path": CANVAS_DIR, "status": "running", "pid": pid}]}),
+            )
+        })
     }
 
     #[tokio::test]
@@ -704,17 +1001,32 @@ mod tests {
     #[tokio::test]
     async fn an_open_refused_by_the_transport_names_the_call() {
         let vm = Stub::new(refuses());
-        let e = check_canvas(&vm, &run(), &(1, 1, vec![0, 0, 0]), 5.0).await.unwrap_err();
-        assert!(e.0.starts_with("home open ") && e.0.contains("ConnectionRefusedError"), "{e}");
+        let e = check_canvas(&vm, &run(), &(1, 1, vec![0, 0, 0]), 5.0)
+            .await
+            .unwrap_err();
+        assert!(
+            e.0.starts_with("home open ") && e.0.contains("ConnectionRefusedError"),
+            "{e}"
+        );
     }
 
     #[tokio::test]
     async fn a_list_after_the_restart_names_the_call() {
         let _g = super::super::test_serial().await;
         // check_kernel's list answers; the adoption list after it is refused
-        let vm = Stub::new(Box::new(|n| if n == 1 { listing(99)(1) } else { Err(CallError::Transport("ConnectionRefusedError: down".into())) }));
+        let vm = Stub::new(Box::new(|n| {
+            if n == 1 {
+                listing(99)(1)
+            } else {
+                Err(CallError::Transport("ConnectionRefusedError: down".into()))
+            }
+        }));
         let e = check_restart(&vm, &run(), 99, 5.0).await.unwrap_err();
-        assert!(e.0.starts_with("home list after the restart: ") && e.0.contains("ConnectionRefusedError"), "{e}");
+        assert!(
+            e.0.starts_with("home list after the restart: ")
+                && e.0.contains("ConnectionRefusedError"),
+            "{e}"
+        );
         assert_eq!(*vm.forwarded.lock().unwrap(), [4001]);
     }
 
@@ -732,7 +1044,10 @@ mod tests {
         let _g = super::super::test_serial().await;
         let vm = Stub::new(listing(5));
         let e = check_restart(&vm, &run(), 99, 5.0).await.unwrap_err();
-        assert!(e.0.contains("after the restart") && e.0.contains("wanted running with pid 99"), "{e}");
+        assert!(
+            e.0.contains("after the restart") && e.0.contains("wanted running with pid 99"),
+            "{e}"
+        );
         assert_eq!(*vm.screens.lock().unwrap(), 0, "the screen is not tried");
         let vm = Stub::new(listing(99));
         // the screen the stub dumps is uniform: the last step is the one to refuse it
@@ -756,6 +1071,9 @@ mod tests {
         let mut vm = Stub::new(listing(99));
         vm.comm = "bash".into();
         let e = check_restart(&vm, &run(), 99, 5.0).await.unwrap_err();
-        assert!(e.0.contains("the new pid 11's comm is \"bash\", not fantastic-app"), "{e}");
+        assert!(
+            e.0.contains("the new pid 11's comm is \"bash\", not fantastic-app"),
+            "{e}"
+        );
     }
 }

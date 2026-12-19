@@ -42,7 +42,10 @@ fn the_cache_part_matches_the_stored_attributes() {
         json!({"kind": "trace", "event": "render_cold", "mode": "task", "type": "default", "kept": 99, "kept_endpoint": 99}),
     ];
     let cache = crate::cache_usage::cache_of(&rows);
-    assert_eq!(cache["last_pass"], json!({"prompt_tokens": 320, "cache_read": 300, "cache_write": 0}));
+    assert_eq!(
+        cache["last_pass"],
+        json!({"prompt_tokens": 320, "cache_read": 300, "cache_write": 0})
+    );
     assert_eq!(cache["kept"], json!(7));
     assert_eq!(cache["kept_endpoint"], json!(5));
     assert_eq!(cache["misses"], json!({"passes": 1, "rows": 3}));
@@ -78,12 +81,20 @@ fn a_chat_with_nothing_counted_has_no_ratio_and_no_pass() {
 }
 
 async fn store(kernel: &Arc<Kernel>, chat: &AgentId, rows: Vec<Value>) {
-    as_agent(chat.clone(), crate::memory::save_history(chat, kernel, &rows))
-        .await
-        .expect("stored");
+    as_agent(
+        chat.clone(),
+        crate::memory::save_history(chat, kernel, &rows),
+    )
+    .await
+    .expect("stored");
 }
 
-async fn ask(kernel: &Arc<Kernel>, caller: Option<&AgentId>, target: &AgentId, verb: &str) -> Value {
+async fn ask(
+    kernel: &Arc<Kernel>,
+    caller: Option<&AgentId>,
+    target: &AgentId,
+    verb: &str,
+) -> Value {
     let send = fantastic_kernel::test_support::send_settled(
         kernel,
         vec![Item::new(target.clone(), json!({"type": verb}))],
@@ -99,10 +110,21 @@ async fn ask(kernel: &Arc<Kernel>, caller: Option<&AgentId>, target: &AgentId, v
 async fn context_status_carries_the_cache_part_of_the_stored_rows() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp, "csc").await;
-    store(&kernel, &a, vec![answer((10, 2, 30, 10), (10, 30, 10)), trace("render_warm", 4, 4)]).await;
+    store(
+        &kernel,
+        &a,
+        vec![
+            answer((10, 2, 30, 10), (10, 30, 10)),
+            trace("render_warm", 4, 4),
+        ],
+    )
+    .await;
     let st = ask(&kernel, None, &a, "context_status").await;
     let cache = &st["cache"];
-    assert_eq!(cache["last_pass"], json!({"prompt_tokens": 50, "cache_read": 30, "cache_write": 10}));
+    assert_eq!(
+        cache["last_pass"],
+        json!({"prompt_tokens": 50, "cache_read": 30, "cache_write": 10})
+    );
     assert_eq!(cache["kept"], json!(4));
     assert_eq!(cache["totals"]["cache_read"], json!(30));
     assert_eq!(cache["hit_ratio"], json!(0.6));
@@ -125,20 +147,38 @@ async fn cache_usage_counts_only_the_chats_the_caller_reaches() {
         .cloned()
         .unwrap_or_default();
     can.insert(b.as_str().to_string(), json!({"call": ["*"]}));
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "update_agent", "id": a.as_str(), "can": can}),
-        )])
-        .await;
+        )],
+    )
+    .await;
 
     let r = ask(&kernel, Some(&a), &a, "cache_usage").await;
     let chats = r["chats"].as_array().expect("chats");
     let ids: Vec<&str> = chats.iter().map(|c| c["id"].as_str().unwrap()).collect();
     assert_eq!(ids.len(), 2, "{r}");
-    assert!(ids.contains(&a.as_str()) && ids.contains(&b.as_str()), "{r}");
-    assert!(!r.to_string().contains(hidden.as_str()), "an unreachable chat is never named: {r}");
-    let of = |id: &AgentId| chats.iter().find(|c| c["id"] == json!(id.as_str())).unwrap().clone();
-    assert_eq!(of(&b)["totals"], json!({"prompt": 50, "completion": 5, "cache_read": 50, "cache_write": 50}));
+    assert!(
+        ids.contains(&a.as_str()) && ids.contains(&b.as_str()),
+        "{r}"
+    );
+    assert!(
+        !r.to_string().contains(hidden.as_str()),
+        "an unreachable chat is never named: {r}"
+    );
+    let of = |id: &AgentId| {
+        chats
+            .iter()
+            .find(|c| c["id"] == json!(id.as_str()))
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(
+        of(&b)["totals"],
+        json!({"prompt": 50, "completion": 5, "cache_read": 50, "cache_write": 50})
+    );
     assert_eq!(of(&b)["hit_ratio"], json!(0.333));
     assert_eq!(of(&a)["hit_ratio"], json!(0.9));
     // the grand total is the reachable chats' sum
@@ -163,11 +203,14 @@ async fn a_failed_store_read_leaves_the_budget_status_and_drops_the_chat_from_ca
     store(&kernel, &a, vec![answer((10, 1, 90, 0), (10, 90, 0))]).await;
     store(&kernel, &b, vec![answer((50, 5, 50, 50), (50, 50, 50))]).await;
     // b's store read now fails: it names no memory store
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "update_agent", "id": b.as_str(), "memory_store_id": ""}),
-        )])
-        .await;
+        )],
+    )
+    .await;
 
     // the budget status still answers, its `cache` part null
     let st = ask(&kernel, None, &b, "context_status").await;
@@ -176,7 +219,12 @@ async fn a_failed_store_read_leaves_the_budget_status_and_drops_the_chat_from_ca
 
     // a reachable chat with no cache part is neither listed nor counted
     let r = ask(&kernel, None, &a, "cache_usage").await;
-    let ids: Vec<&str> = r["chats"].as_array().unwrap().iter().map(|c| c["id"].as_str().unwrap()).collect();
+    let ids: Vec<&str> = r["chats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["id"].as_str().unwrap())
+        .collect();
     assert_eq!(ids, vec![a.as_str()], "{r}");
     assert!(!r.to_string().contains(b.as_str()), "{r}");
     assert_eq!(r["total"]["totals"]["cache_read"], json!(90), "{r}");

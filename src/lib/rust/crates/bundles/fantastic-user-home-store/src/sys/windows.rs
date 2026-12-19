@@ -122,7 +122,10 @@ pub(crate) fn mode_of(p: &Path) -> io::Result<u32> {
 /// off, the user's grant the only one (`icacls`, the user as `cmd` spells it).
 pub(crate) fn private_fix(p: &Path, dir: bool) -> String {
     let grant = if dir { "(OI)(CI)F" } else { "F" };
-    format!("icacls \"{}\" /inheritance:r /grant:r \"%USERNAME%:{grant}\"", p.display())
+    format!(
+        "icacls \"{}\" /inheritance:r /grant:r \"%USERNAME%:{grant}\"",
+        p.display()
+    )
 }
 
 /// "chmod" for the tests: the user's grant is full access when `mode` has the
@@ -132,7 +135,12 @@ pub(crate) fn private_fix(p: &Path, dir: bool) -> String {
 #[cfg(test)]
 pub(crate) fn set_mode(p: &Path, mode: u32) -> io::Result<()> {
     let (user, _) = token_sids()?;
-    let sd = Descriptor::new(&sddl(&user.text()?, p.is_dir(), mode & 0o200 != 0, mode & 0o077 != 0))?;
+    let sd = Descriptor::new(&sddl(
+        &user.text()?,
+        p.is_dir(),
+        mode & 0o200 != 0,
+        mode & 0o077 != 0,
+    ))?;
     // the owner may always rewrite the DACL (READ_CONTROL and WRITE_DAC are its
     // own), however little the DACL itself grants
     let f = OpenOptions::new()
@@ -179,7 +187,8 @@ impl Descriptor {
         let (mut present, mut defaulted) = (0, 0);
         let mut acl: *mut ACL = null_mut();
         // SAFETY: `self.0` is a live descriptor; valid out-pointers.
-        if unsafe { GetSecurityDescriptorDacl(self.0, &mut present, &mut acl, &mut defaulted) } == 0 {
+        if unsafe { GetSecurityDescriptorDacl(self.0, &mut present, &mut acl, &mut defaulted) } == 0
+        {
             return Err(io::Error::last_os_error());
         }
         Ok(acl)

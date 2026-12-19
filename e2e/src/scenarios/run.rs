@@ -3,10 +3,10 @@
 //! failure says that the page's input path is broken.
 
 use super::{load_all, root_dir, steps, subset, Scenario};
-use crate::group::{self, Case, Fut};
 use crate::browser::ordered_checks::page_errors;
 use crate::browser::page_hook;
 use crate::browser::rig::Rig;
+use crate::group::{self, Case, Fut};
 use crate::ui::Ui;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -20,8 +20,15 @@ use std::sync::OnceLock;
 pub async fn kernel(rig: &Rig, s: &Scenario) -> crate::Result<Vec<String>> {
     let mut out = Vec::new();
     for (i, c) in s.data.calls.iter().enumerate() {
-        let what = format!("call {} ({} {})", i + 1, c.target, c.payload.get("type").and_then(Value::as_str).unwrap_or("?"));
-        let reply = rig.page_call(&c.canvas, &c.target, c.payload.clone()).await?;
+        let what = format!(
+            "call {} ({} {})",
+            i + 1,
+            c.target,
+            c.payload.get("type").and_then(Value::as_str).unwrap_or("?")
+        );
+        let reply = rig
+            .page_call(&c.canvas, &c.target, c.payload.clone())
+            .await?;
         let want = s.data.expect.settles.get(i).and_then(Option::as_ref);
         out.extend(answer_problem(&s.id, &what, want, &reply));
     }
@@ -37,10 +44,19 @@ pub async fn kernel(rig: &Rig, s: &Scenario) -> crate::Result<Vec<String>> {
 /// What is wrong with a call's answer: an error where none was expected, or an answer that does
 /// not hold its `expect.settles` entry.
 #[must_use]
-pub fn answer_problem(id: &str, what: &str, expect: Option<&Value>, reply: &Value) -> Option<String> {
+pub fn answer_problem(
+    id: &str,
+    what: &str,
+    expect: Option<&Value>,
+    reply: &Value,
+) -> Option<String> {
     match expect {
-        Some(w) => subset(w, reply).err().map(|e| format!("{id} kernel: {what}: {e}")),
-        None => reply.get("error").map(|e| format!("{id} kernel: {what}: refused: {e}")),
+        Some(w) => subset(w, reply)
+            .err()
+            .map(|e| format!("{id} kernel: {what}: {e}")),
+        None => reply
+            .get("error")
+            .map(|e| format!("{id} kernel: {what}: refused: {e}")),
     }
 }
 
@@ -105,7 +121,10 @@ pub async fn ui(rig: &mut Rig, s: &Scenario) -> crate::Result<Vec<String>> {
     let errs = page_errors(&rp.logs());
     rig.close_page(rp).await?;
     let mut out = res?;
-    out.extend(errs.into_iter().map(|e| format!("{} UI: page error: {e}", s.id)));
+    out.extend(
+        errs.into_iter()
+            .map(|e| format!("{} UI: page error: {e}", s.id)),
+    );
     Ok(out)
 }
 
@@ -117,7 +136,9 @@ pub fn verdict(id: &str, kernel: Vec<String>, ui: Vec<String>) -> Vec<String> {
     let mut out = kernel;
     out.extend(ui);
     if input_path {
-        out.push(format!("{id}: the kernel part passed and the UI part failed: the page's input path is broken"));
+        out.push(format!(
+            "{id}: the kernel part passed and the UI part failed: the page's input path is broken"
+        ));
     }
     out
 }
@@ -159,8 +180,14 @@ pub fn made_by(s: &Scenario) -> Vec<(String, String, String)> {
         .iter()
         .filter_map(|c| {
             let id = match c.payload.get("type").and_then(Value::as_str)? {
-                "create" => c.payload.pointer("/record/id").and_then(Value::as_str)?.to_string(),
-                "new_canvas" => format!("canvas_{}", c.payload.get("name").and_then(Value::as_str)?),
+                "create" => c
+                    .payload
+                    .pointer("/record/id")
+                    .and_then(Value::as_str)?
+                    .to_string(),
+                "new_canvas" => {
+                    format!("canvas_{}", c.payload.get("name").and_then(Value::as_str)?)
+                }
                 _ => return None,
             };
             Some((c.canvas.clone(), c.target.clone(), id))
@@ -180,12 +207,20 @@ fn launch(state: &str) -> Fut<'_, World> {
         }
         rig.build(&[], None).await?;
         rig.make_home(None, "plug")?;
-        let up = if page { rig.init(&[], &[], false).await } else { rig.start().await };
+        let up = if page {
+            rig.init(&[], &[], false).await
+        } else {
+            rig.start().await
+        };
         if let Err(e) = up {
             rig.stop().await;
             return Err(e);
         }
-        Ok(World { rig, all: load_all(&root_dir())?, made: Vec::new() })
+        Ok(World {
+            rig,
+            all: load_all(&root_dir())?,
+            made: Vec::new(),
+        })
     })
 }
 
@@ -193,7 +228,10 @@ fn reset<'a>(w: &'a mut World, _: &'a Case) -> Fut<'a, ()> {
     Box::pin(async move {
         // last made first: an agent a scenario made on a new canvas goes before that canvas does
         for (canvas, holder, id) in std::mem::take(&mut w.made).into_iter().rev() {
-            let gone = w.rig.page_call(&canvas, &holder, json!({"type": "delete", "id": id})).await?;
+            let gone = w
+                .rig
+                .page_call(&canvas, &holder, json!({"type": "delete", "id": id}))
+                .await?;
             if let Some(e) = gone.get("error") {
                 return Err(format!("delete {id}: {e}").into());
             }
@@ -204,9 +242,18 @@ fn reset<'a>(w: &'a mut World, _: &'a Case) -> Fut<'a, ()> {
 
 fn play<'a>(w: &'a mut World, c: &'a Case) -> Fut<'a, ()> {
     Box::pin(async move {
-        let s = w.all.iter().find(|s| s.id == c.id).ok_or_else(|| format!("{}: no such scenario", c.id))?.clone();
+        let s = w
+            .all
+            .iter()
+            .find(|s| s.id == c.id)
+            .ok_or_else(|| format!("{}: no such scenario", c.id))?
+            .clone();
         w.made = made_by(&s);
-        let fails = if w.rig.page_hook { scenario(&mut w.rig, &s).await? } else { kernel(&w.rig, &s).await? };
+        let fails = if w.rig.page_hook {
+            scenario(&mut w.rig, &s).await?
+        } else {
+            kernel(&w.rig, &s).await?
+        };
         if fails.is_empty() {
             Ok(())
         } else {
@@ -231,7 +278,16 @@ fn end(mut w: World) -> Fut<'static, ()> {
 pub async fn group(dir: &Path, state: &str) -> crate::Result<Vec<group::Outcome>> {
     let _ = DIR.set(dir.to_path_buf());
     let spec: Value = serde_yaml::from_str(&std::fs::read_to_string(dir.join("test.yaml"))?)?;
-    let cases: Vec<String> = spec.get("cases").and_then(Value::as_array).map(|v| v.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+    let cases: Vec<String> = spec
+        .get("cases")
+        .and_then(Value::as_array)
+        .map(|v| {
+            v.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
     let all = load_all(&root_dir())?;
     let mut run = Vec::new();
     let mut out = Vec::new();
@@ -239,7 +295,11 @@ pub async fn group(dir: &Path, state: &str) -> crate::Result<Vec<group::Outcome>
         if all.iter().any(|s| &s.id == id) {
             run.push(Case::new(id, state, CASE_SECS));
         } else {
-            out.push(group::Outcome { id: id.clone(), ok: false, note: format!("{id}: `cases:` names no scenario folder") });
+            out.push(group::Outcome {
+                id: id.clone(),
+                ok: false,
+                note: format!("{id}: `cases:` names no scenario folder"),
+            });
         }
     }
     out.extend(group::run(&run, launch, reset, play, end).await);

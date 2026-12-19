@@ -207,30 +207,30 @@ async fn file_proxy(state: AppState, agent_id: String, path: String) -> Response
         move |(step, kernel, target, path, web)| {
             let inherited = inherited.clone();
             async move {
-            match step? {
-                Step::Yield(m, buf) => Some((
-                    Ok::<fantastic_kernel::Bytes, std::io::Error>(buf),
-                    (Some(Step::Next(m)), kernel, target, path, web),
-                )),
-                Step::Next(m) => {
-                    if m.get("eof").and_then(Value::as_bool) == Some(true) {
-                        return None;
+                match step? {
+                    Step::Yield(m, buf) => Some((
+                        Ok::<fantastic_kernel::Bytes, std::io::Error>(buf),
+                        (Some(Step::Next(m)), kernel, target, path, web),
+                    )),
+                    Step::Next(m) => {
+                        if m.get("eof").and_then(Value::as_bool) == Some(true) {
+                            return None;
+                        }
+                        let Some(n) = m.get("next_offset").cloned() else {
+                            return Some((
+                                Err(std::io::Error::other("KeyError: 'next_offset'")),
+                                (None, kernel, target, path, web),
+                            ));
+                        };
+                        // Every chunk is handed to the host the same way; anything
+                        // that is not a chunk ends the body.
+                        let (m2, body) = inherited
+                            .scope(read_chunk(&kernel, &web, &target, &path, n))
+                            .await;
+                        let body = body?;
+                        Some((Ok(body), (Some(Step::Next(m2)), kernel, target, path, web)))
                     }
-                    let Some(n) = m.get("next_offset").cloned() else {
-                        return Some((
-                            Err(std::io::Error::other("KeyError: 'next_offset'")),
-                            (None, kernel, target, path, web),
-                        ));
-                    };
-                    // Every chunk is handed to the host the same way; anything
-                    // that is not a chunk ends the body.
-                    let (m2, body) = inherited
-                        .scope(read_chunk(&kernel, &web, &target, &path, n))
-                        .await;
-                    let body = body?;
-                    Some((Ok(body), (Some(Step::Next(m2)), kernel, target, path, web)))
                 }
-            }
             }
         },
     );
@@ -278,7 +278,9 @@ async fn read_chunk(
 
 /// A continuation handed to a browser read's call.
 type BrowserThen = Box<
-    dyn FnOnce(fantastic_kernel::Outcome) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>
+    dyn FnOnce(
+            fantastic_kernel::Outcome,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>
         + Send,
 >;
 
@@ -475,19 +477,25 @@ async fn rest_post(
 /// sees it (the owner's accepted caveat).
 async fn rest_call(state: &AppState, owner: &AgentId, hand: Value, body: Option<Blob>) -> Response {
     let (kernel, leg) = (Arc::clone(&state.kernel), owner.clone());
-    let ack = fantastic_io_bridge::inbound::hand_in(&state.kernel, owner, hand, body, move |out| async move {
-        let mut payload =
-            fantastic_io_bridge::inbound::settle_payload(json!(out.pid.map(|p| p.get())), &out);
-        let item = match out.body {
-            None => fantastic_kernel::inbox::InboxItem::text(payload),
-            Some(b) => {
-                let at = Blob::new(b.nested_in("data"), b.bytes);
-                let _ = at.place(&mut payload, Value::Null);
-                fantastic_kernel::inbox::InboxItem::binary(payload, at)
-            }
-        };
-        kernel.emit_item_quiet(&leg, item).await;
-    })
+    let ack = fantastic_io_bridge::inbound::hand_in(
+        &state.kernel,
+        owner,
+        hand,
+        body,
+        move |out| async move {
+            let mut payload =
+                fantastic_io_bridge::inbound::settle_payload(json!(out.pid.map(|p| p.get())), &out);
+            let item = match out.body {
+                None => fantastic_kernel::inbox::InboxItem::text(payload),
+                Some(b) => {
+                    let at = Blob::new(b.nested_in("data"), b.bytes);
+                    let _ = at.place(&mut payload, Value::Null);
+                    fantastic_kernel::inbox::InboxItem::binary(payload, at)
+                }
+            };
+            kernel.emit_item_quiet(&leg, item).await;
+        },
+    )
     .await;
     json_reply(fantastic_io_bridge::inbound::ack_value(&ack))
 }
@@ -528,9 +536,11 @@ async fn rest_reflect(
     // and its settle is the HTTP response the browser reads — the one HTTP boundary
     // ([`browser_read`]). Only a POST is the async verb channel (`rest_call`).
     let hand_in = inbound_call(&target, payload, None, None);
-    let reply = browser_read(|then| fantastic_io_bridge::inbound::hand_in(&state.kernel, &owner, hand_in, None, then))
-        .await
-        .map_or(Value::Null, |o| o.result);
+    let reply = browser_read(|then| {
+        fantastic_io_bridge::inbound::hand_in(&state.kernel, &owner, hand_in, None, then)
+    })
+    .await
+    .map_or(Value::Null, |o| o.result);
     if reply.is_null() {
         return routes::respond(StatusCode::NOT_FOUND, &[], None, Vec::new());
     }

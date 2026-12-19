@@ -30,20 +30,41 @@ impl Headless {
     pub async fn serve(rig: &Rig) -> crate::Result<(Self, u16, String)> {
         {
             use std::io::Write;
-            let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&rig.log)?;
+            let mut f = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&rig.log)?;
             writeln!(f, "\n{MARK}")?;
         }
-        let out = std::fs::OpenOptions::new().create(true).append(true).open(&rig.log)?;
+        let out = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&rig.log)?;
         let err = out.try_clone()?;
         let mut cmd = Command::new(&rig.binary);
-        cmd.arg("--headless").current_dir(&rig.proj).envs(rig.env()).stdin(Stdio::null()).stdout(out).stderr(err);
-        let mut host = Self { proc: Proc::spawn(&mut cmd)? };
+        cmd.arg("--headless")
+            .current_dir(&rig.proj)
+            .envs(rig.env())
+            .stdin(Stdio::null())
+            .stdout(out)
+            .stderr(err);
+        let mut host = Self {
+            proc: Proc::spawn(&mut cmd)?,
+        };
         let (mut status, mut body) = (0, String::new());
         for _ in 0..150 {
             if let Some(code) = host.proc.exited() {
-                return Err(format!("headless exited {code}: {}", tail_of(&oslayer::read_lossy(&rig.log), 800)).into());
+                return Err(format!(
+                    "headless exited {code}: {}",
+                    tail_of(&oslayer::read_lossy(&rig.log), 800)
+                )
+                .into());
             }
-            (status, body) = http_get(&format!("http://127.0.0.1:{}/canvas_page/file/index.html", rig.port), 5.0).await;
+            (status, body) = http_get(
+                &format!("http://127.0.0.1:{}/canvas_page/file/index.html", rig.port),
+                5.0,
+            )
+            .await;
             if status == 200 {
                 break;
             }
@@ -72,7 +93,14 @@ pub fn after_mark(log: &str) -> &str {
 /// The socket refused, closed, or gave no answer in 10 s.
 pub async fn leg_call(port: u16, path: &str, target: &str, payload: Value) -> crate::Result<Value> {
     let frame = json!({"type": "call", "target": target, "payload": payload, "id": crate::ws::token("leg-call")});
-    call_on(port, path, frame, Some(&format!("http://127.0.0.1:{port}")), Duration::from_secs(10)).await
+    call_on(
+        port,
+        path,
+        frame,
+        Some(&format!("http://127.0.0.1:{port}")),
+        Duration::from_secs(10),
+    )
+    .await
 }
 
 #[cfg(test)]
@@ -90,6 +118,8 @@ mod tests {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
         drop(l);
-        assert!(leg_call(port, "/x/ws", "x", json!({"type": "reflect"})).await.is_err());
+        assert!(leg_call(port, "/x/ws", "x", json!({"type": "reflect"}))
+            .await
+            .is_err());
     }
 }

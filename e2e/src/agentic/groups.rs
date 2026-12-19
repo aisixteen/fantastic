@@ -19,7 +19,15 @@ use std::path::{Path, PathBuf};
 
 /// Folders that leak the reference solution or are pure docs — never copied into a
 /// workdir. The gym (`crate::gym`) copies with the same set.
-pub const EXCLUDE: [&str; 7] = [".meta", ".docs", ".approaches", ".git", "node_modules", "build", "target"];
+pub const EXCLUDE: [&str; 7] = [
+    ".meta",
+    ".docs",
+    ".approaches",
+    ".git",
+    "node_modules",
+    "build",
+    "target",
+];
 
 /// Where the gym's clone of the polyglot benchmark lives (`gym.BENCH`).
 #[must_use]
@@ -127,15 +135,28 @@ impl<'a> PromptSpec<'a> {
 #[must_use]
 pub fn master_prompt(s: &PromptSpec<'_>) -> String {
     let p = s.group_prefix;
-    let (mg, queue_dir, master_id, worker_model) = (s.max_groups, s.queue_dir, s.master_id, s.worker_model);
-    let default_cmd: Vec<String> = ["python", "-m", "pytest", "-q"].iter().map(|x| (*x).to_string()).collect();
-    let cmd: &[String] = s.test_command.filter(|c| !c.is_empty()).unwrap_or(&default_cmd);
+    let (mg, queue_dir, master_id, worker_model) =
+        (s.max_groups, s.queue_dir, s.master_id, s.worker_model);
+    let default_cmd: Vec<String> = ["python", "-m", "pytest", "-q"]
+        .iter()
+        .map(|x| (*x).to_string())
+        .collect();
+    let cmd: &[String] = s
+        .test_command
+        .filter(|c| !c.is_empty())
+        .unwrap_or(&default_cmd);
     let start = py_json(
         &serde_json::json!({"type": "start", "command": cmd[0], "args": cmd[1..]}),
         false,
     );
-    let chat_fields = py_json(&Value::Object(s.worker_chat.cloned().unwrap_or_default()), true);
-    let prov_fields = py_json(&Value::Object(s.worker_provider.cloned().unwrap_or_default()), true);
+    let chat_fields = py_json(
+        &Value::Object(s.worker_chat.cloned().unwrap_or_default()),
+        true,
+    );
+    let prov_fields = py_json(
+        &Value::Object(s.worker_provider.cloned().unwrap_or_default()),
+        true,
+    );
     let allowed = py_json(&Value::String(format!("{}.*", cmd.join(" "))), false);
     [
         "You are the MASTER. You finish a queue of coding tasks by running worker groups. You never write code yourself.\n\n".to_string(),
@@ -198,7 +219,11 @@ fn copy_tree(src: &Path, dst: &Path) -> std::io::Result<()> {
 ///
 /// # Errors
 /// An exercise that is not under the source, or a copy that fails.
-pub fn make_queue(names: &[String], workroot: &Path, practice_dir: Option<&Path>) -> Result<Vec<Task>> {
+pub fn make_queue(
+    names: &[String],
+    workroot: &Path,
+    practice_dir: Option<&Path>,
+) -> Result<Vec<Task>> {
     let default = practice();
     let src_root = practice_dir.unwrap_or(&default);
     let queue = workroot.join("queue");
@@ -212,7 +237,11 @@ pub fn make_queue(names: &[String], workroot: &Path, practice_dir: Option<&Path>
         let dst = queue.join(name);
         copy_tree(&ex, &dst)?;
         let doc = ex.join(".docs").join("instructions.md");
-        let instructions = if doc.exists() { std::fs::read_to_string(&doc)? } else { "(no instructions)".to_string() };
+        let instructions = if doc.exists() {
+            std::fs::read_to_string(&doc)?
+        } else {
+            "(no instructions)".to_string()
+        };
         std::fs::write(dst.join("README.task.md"), &instructions)?;
         let mut files: Vec<String> = std::fs::read_dir(&dst)?
             .filter_map(std::result::Result::ok)
@@ -221,11 +250,19 @@ pub fn make_queue(names: &[String], workroot: &Path, practice_dir: Option<&Path>
             .filter(|f| Path::new(f).extension().is_some_and(|x| x == "py"))
             .collect();
         files.sort();
-        let tests: Vec<String> = files.iter().filter(|f| f.ends_with("_test.py")).cloned().collect();
+        let tests: Vec<String> = files
+            .iter()
+            .filter(|f| f.ends_with("_test.py"))
+            .cloned()
+            .collect();
         tasks.push(Task {
             name: name.clone(),
             dir: dst.display().to_string(),
-            stubs: files.iter().filter(|f| !tests.contains(f)).cloned().collect(),
+            stubs: files
+                .iter()
+                .filter(|f| !tests.contains(f))
+                .cloned()
+                .collect(),
             tests,
             instructions,
         });
@@ -253,7 +290,10 @@ impl GroupLedger {
     /// An empty ledger for `prefix`.
     #[must_use]
     pub fn new(prefix: &str) -> Self {
-        Self { prefix: prefix.to_string(), samples: Vec::new() }
+        Self {
+            prefix: prefix.to_string(),
+            samples: Vec::new(),
+        }
     }
 
     /// One sample: the ids live at time `t`.
@@ -264,13 +304,19 @@ impl GroupLedger {
     /// The groups with any agent among `ids`.
     #[must_use]
     pub fn groups(&self, ids: &BTreeSet<String>) -> BTreeSet<u64> {
-        ids.iter().filter_map(|i| group_of(i, &self.prefix)).collect()
+        ids.iter()
+            .filter_map(|i| group_of(i, &self.prefix))
+            .collect()
     }
 
     /// The most DISTINCT groups with any agent live in one sample.
     #[must_use]
     pub fn max_live(&self) -> usize {
-        self.samples.iter().map(|(_, ids)| self.groups(ids).len()).max().unwrap_or(0)
+        self.samples
+            .iter()
+            .map(|(_, ids)| self.groups(ids).len())
+            .max()
+            .unwrap_or(0)
     }
 
     /// Did any sample see more than `n` groups live at once?
@@ -282,7 +328,11 @@ impl GroupLedger {
     /// The group agents still live at the end (ids outside any group ignored).
     #[must_use]
     pub fn orphans(&self, final_live_ids: &BTreeSet<String>) -> Vec<String> {
-        final_live_ids.iter().filter(|i| group_of(i, &self.prefix).is_some()).cloned().collect()
+        final_live_ids
+            .iter()
+            .filter(|i| group_of(i, &self.prefix).is_some())
+            .cloned()
+            .collect()
     }
 
     /// group -> (first sample it was seen live in, last sample it was seen in).
@@ -340,7 +390,11 @@ pub struct Compared {
 #[must_use]
 pub fn compare(run1: impl Into<Wall>, run3: impl Into<Wall>) -> Compared {
     let (a, b) = (run1.into().0, run3.into().0);
-    Compared { wall_1: a, wall_3: b, speedup: if b == 0.0 { None } else { Some(a / b) } }
+    Compared {
+        wall_1: a,
+        wall_3: b,
+        speedup: if b == 0.0 { None } else { Some(a / b) },
+    }
 }
 
 #[cfg(test)]
@@ -387,9 +441,13 @@ mod tests {
     #[test]
     fn orphans_are_the_group_agents_left_at_the_end() {
         let l = GroupLedger::new("g");
-        let live: BTreeSet<String> = set(&["ai", "queue", "g2_worker", "g2_runner", "g1_editor"]).into_iter().collect();
+        let live: BTreeSet<String> = set(&["ai", "queue", "g2_worker", "g2_runner", "g1_editor"])
+            .into_iter()
+            .collect();
         assert_eq!(l.orphans(&live), ["g1_editor", "g2_runner", "g2_worker"]);
-        assert!(l.orphans(&set(&["ai", "queue"]).into_iter().collect()).is_empty());
+        assert!(l
+            .orphans(&set(&["ai", "queue"]).into_iter().collect())
+            .is_empty());
     }
 
     #[test]
@@ -410,7 +468,10 @@ mod tests {
     fn the_prompt_states_the_bound_and_never_the_queue() {
         let chat = json!({"handler_module": "ai_chat.tools", "memory_store_id": "memory"});
         let prov = json!({"endpoint": "http://x/v1", "handler_module": "vllm_backend.tools"});
-        let cmd: Vec<String> = ["/usr/bin/python3", "-m", "pytest", "-q"].iter().map(|s| (*s).to_string()).collect();
+        let cmd: Vec<String> = ["/usr/bin/python3", "-m", "pytest", "-q"]
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect();
         let mut spec = PromptSpec::new(3, "the-model", "/w/queue");
         spec.worker_chat = chat.as_object();
         spec.worker_provider = prov.as_object();
@@ -422,15 +483,24 @@ mod tests {
         assert!(p.contains("set `model` = `the-model` and `provider_id` = `g<k>_worker_prov`"));
         // the fields go in verbatim, keys sorted, `", "` and `": "` separators
         assert!(p.contains(r#"{"handler_module": "ai_chat.tools", "memory_store_id": "memory"}"#));
-        assert!(p.contains(r#"{"endpoint": "http://x/v1", "handler_module": "vllm_backend.tools"}"#));
-        assert!(p.contains(r#"{"type": "start", "command": "/usr/bin/python3", "args": ["-m", "pytest", "-q"]}"#));
+        assert!(
+            p.contains(r#"{"endpoint": "http://x/v1", "handler_module": "vllm_backend.tools"}"#)
+        );
+        assert!(p.contains(
+            r#"{"type": "start", "command": "/usr/bin/python3", "args": ["-m", "pytest", "-q"]}"#
+        ));
         assert!(p.contains(r#"allowed ["/usr/bin/python3 -m pytest -q.*"]"#));
         assert!(p.ends_with("say ALL DONE and call `done`."));
         // a longer queue does not make a longer prompt: only the bound changes it
-        let p1 = master_prompt(&PromptSpec { max_groups: 1, ..spec.clone() });
+        let p1 = master_prompt(&PromptSpec {
+            max_groups: 1,
+            ..spec.clone()
+        });
         assert_eq!(p.len(), p1.len());
         let d = master_prompt(&PromptSpec::new(1, "m", "/q"));
-        assert!(d.contains(r#"{"type": "start", "command": "python", "args": ["-m", "pytest", "-q"]}"#));
+        assert!(
+            d.contains(r#"{"type": "start", "command": "python", "args": ["-m", "pytest", "-q"]}"#)
+        );
     }
 
     #[test]
@@ -449,14 +519,29 @@ mod tests {
         std::fs::write(ex.join("extra/build/gone.txt"), "g").unwrap();
         let tasks = make_queue(&["proverb".to_string()], &work, Some(&src)).unwrap();
         let t = &tasks[0];
-        assert_eq!((t.stubs.clone(), t.tests.clone()), (vec!["proverb.py".to_string()], vec!["proverb_test.py".to_string()]));
+        assert_eq!(
+            (t.stubs.clone(), t.tests.clone()),
+            (
+                vec!["proverb.py".to_string()],
+                vec!["proverb_test.py".to_string()]
+            )
+        );
         assert_eq!(t.instructions, "Say the proverb.");
         let dir = work.join("queue/proverb");
         assert_eq!(t.dir, dir.display().to_string());
-        assert_eq!(std::fs::read_to_string(dir.join("README.task.md")).unwrap(), "Say the proverb.");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("README.task.md")).unwrap(),
+            "Say the proverb."
+        );
         assert!(dir.join("extra/keep.txt").is_file());
-        assert!(!dir.join(".meta").exists() && !dir.join(".docs").exists() && !dir.join("extra/build").exists());
-        let err = make_queue(&["nope".to_string()], &work, Some(&src)).unwrap_err().to_string();
+        assert!(
+            !dir.join(".meta").exists()
+                && !dir.join(".docs").exists()
+                && !dir.join("extra/build").exists()
+        );
+        let err = make_queue(&["nope".to_string()], &work, Some(&src))
+            .unwrap_err()
+            .to_string();
         assert!(err.starts_with("no exercise 'nope' under "), "{err}");
         for d in [src, work] {
             std::fs::remove_dir_all(d).unwrap();

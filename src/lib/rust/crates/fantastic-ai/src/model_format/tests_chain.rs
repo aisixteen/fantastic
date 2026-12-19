@@ -8,7 +8,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use super::cache::RenderCache;
-use super::tests_cache::{cache, conv, finish, open, refs, rows_n, run, Count, Opts, Renderer, Tags, QWEN};
+use super::tests_cache::{
+    cache, conv, finish, open, refs, rows_n, run, Count, Opts, Renderer, Tags, QWEN,
+};
 
 fn model(m: &str) -> Opts {
     Opts {
@@ -301,7 +303,7 @@ fn endpoint_cold_after_lifetime() {
 #[tokio::test]
 async fn reported_read_is_not_kept() {
     use super::pass::Mode;
-    use super::tests_cache::{qwen_pass, pass_view, Canned};
+    use super::tests_cache::{pass_view, qwen_pass, Canned};
     use crate::provider::ProviderReport;
     use serde_json::{json, Map};
 

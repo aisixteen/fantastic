@@ -8,13 +8,13 @@
 //! tests, running in parallel on their own threads, do not move the reading.
 
 use super::*;
+use fantastic_kernel::test_support::as_agent;
 use fantastic_kernel::{AgentId, Item, Kernel};
 use serde_json::{json, Value};
-use std::sync::Arc;
-use tempfile::TempDir;
-use fantastic_kernel::test_support::as_agent;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::Arc;
+use tempfile::TempDir;
 
 /// The system allocator, counting the bytes live per counter on the threads that set
 /// `COUNTED` (0 = not counted, `n` = counter `n - 1`): each test's runtime has its own.
@@ -58,7 +58,10 @@ unsafe impl GlobalAlloc for Counting {
 static ALLOC: Counting = Counting;
 
 fn live_kb() -> isize {
-    counter().expect("read on a counted thread").load(Ordering::Relaxed) / 1024
+    counter()
+        .expect("read on a counted thread")
+        .load(Ordering::Relaxed)
+        / 1024
 }
 
 const PASSES: usize = 200;
@@ -67,14 +70,20 @@ const WARMUP: usize = 20;
 /// Make `kmem` (of `handler_module`) the kernel's own store and start the kernel on it.
 async fn kernel_store(kernel: &Arc<Kernel>, handler_module: &str) {
     let create = json!({"type": "create_agent", "parent_id": "kernel_state", "handler_module": handler_module, "id": "kmem"});
-    let made = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from("kernel_state"), create)])
-        .await
-        .remove(0)
-        .result;
+    let made = fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(AgentId::from("kernel_state"), create)],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(made.get("error").is_none(), "{made}");
     let set = fantastic_kernel::test_support::send_settled(
         kernel,
-        vec![Item::new(AgentId::from("kernel"), json!({"type": "update_agent", "id": "kernel_state", "memory_store_id": "kmem"}))],
+        vec![Item::new(
+            AgentId::from("kernel"),
+            json!({"type": "update_agent", "id": "kernel_state", "memory_store_id": "kmem"}),
+        )],
     )
     .await
     .remove(0)
@@ -101,9 +110,12 @@ fn heap_counted(handler_module: &'static str, counter: usize) -> (isize, isize) 
 async fn heap_over(handler_module: &'static str) -> (isize, isize) {
     let tmp = TempDir::new().unwrap();
     let kernel = base_kernel(&tmp, |k| {
-        k.bundles.register("echo_provider.tools", crate::tests::EchoProvider);
         k.bundles
-            .register(crate::chat::test_chat::HANDLER_MODULE, crate::chat::test_chat::TestChat);
+            .register("echo_provider.tools", crate::tests::EchoProvider);
+        k.bundles.register(
+            crate::chat::test_chat::HANDLER_MODULE,
+            crate::chat::test_chat::TestChat,
+        );
     })
     .await;
     kernel_store(&kernel, handler_module).await;
@@ -120,20 +132,32 @@ async fn heap_over(handler_module: &'static str) -> (isize, isize) {
     for (k, v) in memory {
         create[k] = v;
     }
-    let made = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), create)])
-        .await
-        .remove(0)
-        .result;
+    let made = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from("kernel_state"), create)],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(made["id"], "chat_mem", "{made}");
     let ai = AgentId::from("chat_mem");
     // ~1 MB of history: 300 rows of ~4 KB
     let rows: Vec<Value> = (0..300)
         .map(|i| json!({"role": if i % 2 == 0 {"user"} else {"assistant"}, "content": format!("row {i} {}", "word ".repeat(800))}))
         .collect();
-    as_agent(ai.clone(), crate::memory::save_history(&ai, &kernel, &rows)).await.expect("seed");
+    as_agent(ai.clone(), crate::memory::save_history(&ai, &kernel, &rows))
+        .await
+        .expect("seed");
     let mut warm = 0;
     for i in 0..PASSES {
-        let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(ai.clone(), json!({"type": "send", "client_id": "cli", "text": format!("go {i}")}))]).await;
+        let _ = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
+                ai.clone(),
+                json!({"type": "send", "client_id": "cli", "text": format!("go {i}")}),
+            )],
+        )
+        .await;
         assert!(crate::tests::settle(&kernel).await);
         let _ = kernel.flush_executions().await;
         if i + 1 == WARMUP {

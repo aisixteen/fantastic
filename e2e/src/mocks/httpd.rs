@@ -39,13 +39,21 @@ impl Request {
     #[must_use]
     pub fn header(&self, name: &str) -> Option<&str> {
         let n = name.to_ascii_lowercase();
-        self.headers.iter().find(|(k, _)| *k == n).map(|(_, v)| v.as_str())
+        self.headers
+            .iter()
+            .find(|(k, _)| *k == n)
+            .map(|(_, v)| v.as_str())
     }
 
     /// The headers as a JSON map (names lower-cased).
     #[must_use]
     pub fn headers_json(&self) -> Value {
-        Value::Object(self.headers.iter().map(|(k, v)| (k.clone(), Value::String(v.clone()))).collect())
+        Value::Object(
+            self.headers
+                .iter()
+                .map(|(k, v)| (k.clone(), Value::String(v.clone())))
+                .collect(),
+        )
     }
 
     /// The body as JSON, when it is.
@@ -76,7 +84,10 @@ impl Conn {
     }
 
     fn head(status: u16, headers: &[(String, String)]) -> String {
-        let mut h = format!("HTTP/1.1 {status} {}\r\nConnection: close\r\n", reason(status));
+        let mut h = format!(
+            "HTTP/1.1 {status} {}\r\nConnection: close\r\n",
+            reason(status)
+        );
         for (k, v) in headers {
             h.push_str(&format!("{k}: {v}\r\n"));
         }
@@ -87,7 +98,13 @@ impl Conn {
     ///
     /// # Errors
     /// A write the client did not take.
-    pub async fn bytes(&mut self, status: u16, ctype: Option<&str>, body: &[u8], extra: &[(String, String)]) -> Result<()> {
+    pub async fn bytes(
+        &mut self,
+        status: u16,
+        ctype: Option<&str>,
+        body: &[u8],
+        extra: &[(String, String)],
+    ) -> Result<()> {
         let mut hs: Vec<(String, String)> = Vec::new();
         if let Some(c) = ctype {
             hs.push(("Content-Type".into(), c.into()));
@@ -106,7 +123,13 @@ impl Conn {
     /// # Errors
     /// A write the client did not take.
     pub async fn json(&mut self, status: u16, v: &Value, extra: &[(String, String)]) -> Result<()> {
-        self.bytes(status, Some("application/json"), v.to_string().as_bytes(), extra).await
+        self.bytes(
+            status,
+            Some("application/json"),
+            v.to_string().as_bytes(),
+            extra,
+        )
+        .await
     }
 
     /// The head of a close-delimited 200 stream: the body ends when the connection does.
@@ -114,7 +137,10 @@ impl Conn {
     /// # Errors
     /// A write the client did not take.
     pub async fn stream_head(&mut self, ctype: &str, extra: &[(String, String)]) -> Result<()> {
-        let mut hs = vec![("Content-Type".to_string(), ctype.to_string()), ("Cache-Control".into(), "no-cache".into())];
+        let mut hs = vec![
+            ("Content-Type".to_string(), ctype.to_string()),
+            ("Cache-Control".into(), "no-cache".into()),
+        ];
         hs.extend(extra.iter().cloned());
         let mut out = Self::head(200, &hs);
         out.push_str("\r\n");
@@ -234,7 +260,9 @@ async fn read_request(s: &TcpStream) -> Result<Request> {
         let (head_len, method, path, headers) = loop {
             s.readable().await?;
             match s.try_read(&mut buf) {
-                Ok(0) => return Err::<Request, crate::Error>("the client closed before its head".into()),
+                Ok(0) => {
+                    return Err::<Request, crate::Error>("the client closed before its head".into())
+                }
                 Ok(n) => raw.extend_from_slice(&buf[..n]),
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
                 Err(e) => return Err(e.into()),
@@ -245,9 +273,20 @@ async fn read_request(s: &TcpStream) -> Result<Request> {
                 let headers: Vec<(String, String)> = r
                     .headers
                     .iter()
-                    .map(|h| (h.name.to_ascii_lowercase(), String::from_utf8_lossy(h.value).to_string()))
+                    .map(|h| {
+                        (
+                            h.name.to_ascii_lowercase(),
+                            String::from_utf8_lossy(h.value).to_string(),
+                        )
+                    })
                     .collect();
-                let path = r.path.unwrap_or("/").split('?').next().unwrap_or("/").to_string();
+                let path = r
+                    .path
+                    .unwrap_or("/")
+                    .split('?')
+                    .next()
+                    .unwrap_or("/")
+                    .to_string();
                 break (n, r.method.unwrap_or("GET").to_string(), path, headers);
             }
         };
@@ -267,9 +306,16 @@ async fn read_request(s: &TcpStream) -> Result<Request> {
             }
         }
         body.truncate(want);
-        Ok(Request { method, path, headers, body })
+        Ok(Request {
+            method,
+            path,
+            headers,
+            body,
+        })
     };
-    tokio::time::timeout(READ_BOUND, go).await.map_err(|_| "a request did not arrive in time")?
+    tokio::time::timeout(READ_BOUND, go)
+        .await
+        .map_err(|_| "a request did not arrive in time")?
 }
 
 #[cfg(test)]
@@ -278,9 +324,16 @@ mod tests {
     use serde_json::json;
 
     async fn get(port: u16, path: &str, body: &[u8]) -> crate::http::Response {
-        crate::http::request(port, if body.is_empty() { "GET" } else { "POST" }, path, &[], body, Duration::from_secs(5))
-            .await
-            .unwrap()
+        crate::http::request(
+            port,
+            if body.is_empty() { "GET" } else { "POST" },
+            path,
+            &[],
+            body,
+            Duration::from_secs(5),
+        )
+        .await
+        .unwrap()
     }
 
     #[tokio::test]
@@ -295,7 +348,10 @@ mod tests {
         .unwrap();
         let r = get(s.port, "/a/b?q=1", b"hello").await;
         assert_eq!(r.status, 200);
-        assert_eq!(serde_json::from_slice::<Value>(&r.body).unwrap(), json!({"m": "POST", "p": "/a/b", "len": 5, "h": true}));
+        assert_eq!(
+            serde_json::from_slice::<Value>(&r.body).unwrap(),
+            json!({"m": "POST", "p": "/a/b", "len": 5, "h": true})
+        );
     }
 
     #[tokio::test]

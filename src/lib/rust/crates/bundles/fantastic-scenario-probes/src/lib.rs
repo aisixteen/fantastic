@@ -329,11 +329,21 @@ impl Handler for UserProbe {
                 };
                 let k = Arc::clone(kernel);
                 let target = a.target.clone();
-                let item = fantastic_kernel::Item::new(AgentId::from(a.target.as_str()), Value::Object(a.payload));
+                let item = fantastic_kernel::Item::new(
+                    AgentId::from(a.target.as_str()),
+                    Value::Object(a.payload),
+                );
                 kernel
                     .call_then(item, move |out| async move {
                         let reply = json!({"sent": target, "result": out.result});
-                        k.settle_deferred(d.pid(), fantastic_kernel::Outcome::new(Some(d.pid()), fantastic_kernel::Status::Completed, reply));
+                        k.settle_deferred(
+                            d.pid(),
+                            fantastic_kernel::Outcome::new(
+                                Some(d.pid()),
+                                fantastic_kernel::Status::Completed,
+                                reply,
+                            ),
+                        );
                     })
                     .await;
                 Value::Null
@@ -353,7 +363,8 @@ impl UserProbe {
         a: verbs::user::Inquiry,
         kernel: &Arc<Kernel>,
     ) -> Value {
-        let answer = kernel.resolve_target(agent_id.as_str())
+        let answer = kernel
+            .resolve_target(agent_id.as_str())
             .and_then(|ag| ag.record().meta.get("answer").cloned())
             .and_then(|v| v.as_str().map(str::to_string))
             .filter(|s| !s.is_empty());
@@ -370,7 +381,8 @@ impl UserProbe {
         // by the time it is read. A grant that was REFUSED must not be answered
         // over: saying "granted" over a door that never opened sends the sender back
         // to an unchanged wall.
-        let grants = kernel.resolve_target(agent_id.as_str())
+        let grants = kernel
+            .resolve_target(agent_id.as_str())
             .and_then(|ag| ag.record().meta.get("grants").cloned())
             .and_then(|v| v.as_array().cloned())
             .unwrap_or_default();
@@ -427,7 +439,10 @@ impl Held {
             let Some(g) = left.pop_front() else {
                 let k = Arc::clone(&self.kernel);
                 let reply = self.answered(applied);
-                k.settle_deferred(d.pid(), fantastic_kernel::Outcome::of_reply(Some(d.pid()), reply));
+                k.settle_deferred(
+                    d.pid(),
+                    fantastic_kernel::Outcome::of_reply(Some(d.pid()), reply),
+                );
                 return;
             };
             let k = Arc::clone(&self.kernel);
@@ -452,7 +467,16 @@ impl Held {
     /// The grants applied: the proposal held, the inquiry counted, the answer sent
     /// later, and the reply.
     fn answered(self, applied: u64) -> Value {
-        let Self { me, kernel, inquiries, proposals, a, answer, task, asker } = self;
+        let Self {
+            me,
+            kernel,
+            inquiries,
+            proposals,
+            a,
+            answer,
+            task,
+            asker,
+        } = self;
         if let Some(act) = &a.action {
             proposals.with(&me, |v| v.push(Value::Object(act.clone())));
         }
@@ -584,13 +608,19 @@ impl Handler for OracleProbe {
             Call::Ask(a) => {
                 let q = a.question;
                 {
-                    let lines: Vec<String> = kernel.resolve_target(agent_id.as_str())
+                    let lines: Vec<String> = kernel
+                        .resolve_target(agent_id.as_str())
                         .and_then(|ag| ag.record().meta.get("lines").cloned())
                         .and_then(|v| v.as_array().cloned())
                         // Every ledger line renders as plain text,
                         // so a number, a bool or a dict on the record reads as
                         // its plain text — not as JSON.
-                        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(Value::as_str)
+                                .map(str::to_string)
+                                .collect()
+                        })
                         .unwrap_or_default();
                     if lines.is_empty() {
                         // NO DEFAULT. An unwired oracle says so rather than
@@ -745,7 +775,8 @@ impl Handler for VaultProbe {
         kernel: &Arc<Kernel>,
     ) -> Result<Reply, BundleError> {
         use verbs::vault::Call;
-        let meta = kernel.resolve_target(agent_id.as_str())
+        let meta = kernel
+            .resolve_target(agent_id.as_str())
             .map(|a| a.record().meta)
             .unwrap_or_default();
         let reply = match call {
@@ -756,7 +787,10 @@ impl Handler for VaultProbe {
                 "opened": self.opened.get(agent_id),
             }),
             Call::Open(a) => {
-                let serial = meta.get("serial").and_then(Value::as_str).unwrap_or_default();
+                let serial = meta
+                    .get("serial")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
                 let want = format!("V-{}", serial.chars().rev().collect::<String>());
                 if a.code.trim() == want {
                     self.opened.with(agent_id, |n| *n += 1);

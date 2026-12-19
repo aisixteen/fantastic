@@ -192,7 +192,10 @@ impl Provider for Scripted {
         // own `done` (#795: an answer has a call). Text of no call form is unchanged.
         if !step.raw {
             let kind = super::tests_cache::type_of(&self.model.lock().unwrap());
-            step.text = super::of(kind).dialect.render_text(&step.text).expect("renders");
+            step.text = super::of(kind)
+                .dialect
+                .render_text(&step.text)
+                .expect("renders");
         }
         if !step.model.is_empty() {
             *self.model.lock().unwrap() = step.model.to_string();
@@ -213,9 +216,12 @@ impl Provider for Scripted {
         let head = futures_util::stream::iter(evs);
         if step.hang {
             // at rest once the reader polls past the text: everything sent was read
-            let held = futures_util::stream::once(async move { rest() })
-                .filter_map(|()| futures_util::future::ready(None::<Result<ProviderEvent, ProviderError>>));
-            return Ok(Box::pin(head.chain(held).chain(futures_util::stream::pending())));
+            let held = futures_util::stream::once(async move { rest() }).filter_map(|()| {
+                futures_util::future::ready(None::<Result<ProviderEvent, ProviderError>>)
+            });
+            return Ok(Box::pin(
+                head.chain(held).chain(futures_util::stream::pending()),
+            ));
         }
         let cell = Arc::clone(&self.report);
         let settle = step.report;
@@ -282,7 +288,11 @@ impl Handler for Refusing {
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         self.inner.verbs()
     }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent, kernel: &fantastic_kernel::Kernel) -> Vec<fantastic_kernel::DynVerb> {
+    fn dynamic_verbs(
+        &self,
+        agent: &fantastic_kernel::Agent,
+        kernel: &fantastic_kernel::Kernel,
+    ) -> Vec<fantastic_kernel::DynVerb> {
         self.inner.dynamic_verbs(agent, kernel)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
@@ -319,10 +329,13 @@ impl Handler for Refusing {
 
 /// One kernel call as the operator; its result.
 pub(super) async fn operator(kernel: &Arc<Kernel>, to: &str, payload: Value) -> Value {
-    fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from(to), payload)])
-        .await
-        .remove(0)
-        .result
+    fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(AgentId::from(to), payload)],
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 /// One verb on the chat; its result.
@@ -462,7 +475,10 @@ pub(super) async fn until_asked(provider: &Scripted, n: usize) {
 /// Wait until `provider` has `n` requests at rest (answered and read, or held), woken by
 /// the endpoint's own rest event.
 pub(super) async fn until_at_rest(provider: &Scripted, n: usize) {
-    crate::tests::until_noted("the endpoint at rest n times", &provider.rested, || provider.at_rest() >= n).await;
+    crate::tests::until_noted("the endpoint at rest n times", &provider.rested, || {
+        provider.at_rest() >= n
+    })
+    .await;
 }
 
 /// Every row the chat's store holds, read as the chat, in id order.
@@ -508,7 +524,10 @@ pub(super) fn ids(rows: &[Value]) -> Vec<i64> {
 
 /// The chat's trace count in RAM.
 fn ram_count(kernel: &Kernel, agent: &AgentId) -> Option<usize> {
-    *crate::state::state_for(kernel, agent).trace_count.lock().unwrap()
+    *crate::state::state_for(kernel, agent)
+        .trace_count
+        .lock()
+        .unwrap()
 }
 
 /// Every trace row of the chat pruned from its store, by id.
@@ -752,7 +771,12 @@ async fn traces_hidden_from_readers() {
     }
     // a fork's copy
     let count = ram_count(&kernel, &a);
-    let forked = verb(&kernel, &a, json!({"type": "subagent", "fork": true, "at": last})).await;
+    let forked = verb(
+        &kernel,
+        &a,
+        json!({"type": "subagent", "fork": true, "at": last}),
+    )
+    .await;
     let child = AgentId::from(forked["id"].as_str().expect("the fork's id"));
     assert!(
         traces(&kernel, &child).await.is_empty(),
@@ -1337,7 +1361,12 @@ async fn fork_copies_no_trace() {
     assert_eq!(parent.len(), 2);
     let count = ram_count(&kernel, &a);
     assert_eq!(count, Some(2));
-    let forked = verb(&kernel, &a, json!({"type": "subagent", "fork": true, "at": last})).await;
+    let forked = verb(
+        &kernel,
+        &a,
+        json!({"type": "subagent", "fork": true, "at": last}),
+    )
+    .await;
     let child = AgentId::from(forked["id"].as_str().expect("the fork's id"));
     assert!(
         forked["copied"].as_i64().is_some_and(|n| n >= 4),
@@ -1398,7 +1427,10 @@ async fn task_rows_carry_mode() {
         ],
     );
     answered(&kernel, &a, &p, "e18_a").await;
-    *crate::state::state_for(&kernel, &a).recall_due.lock().unwrap() = true;
+    *crate::state::state_for(&kernel, &a)
+        .recall_due
+        .lock()
+        .unwrap() = true;
     answered(&kernel, &a, &p, "e18_in").await;
     assert_eq!(p.asked().len(), 3, "the recall asked the model");
     let rows = traces_of(&kernel, &a, "e18_in").await;
@@ -1420,7 +1452,11 @@ async fn task_rows_carry_mode() {
     let msgs = vec![json!({"role": "user", "id": 1, "content": "go"})];
     let summary = as_agent(a.clone(), async {
         let pass = Pass::new(Arc::clone(&p) as Arc<dyn Provider>, &a, &state, &kernel).await;
-        crate::model_format::pass::settled(&pass, Some(&kernel), |p| crate::strategies::summarize(p, &msgs, None)).await.0
+        crate::model_format::pass::settled(&pass, Some(&kernel), |p| {
+            crate::strategies::summarize(p, &msgs, None)
+        })
+        .await
+        .0
     })
     .await;
     assert_eq!(summary, "SUMMARY");
@@ -1456,7 +1492,10 @@ async fn crashed_pass_writes_no_rows() {
             "retry2_stream",
             vec![Step::says(foreign()), Step::hangs("again")],
         ),
-        ("retry2_request", vec![Step::says(foreign()), Step::stalls()]),
+        (
+            "retry2_request",
+            vec![Step::says(foreign()), Step::stalls()],
+        ),
         // RS4, m = 3
         (
             "retry3_stream",

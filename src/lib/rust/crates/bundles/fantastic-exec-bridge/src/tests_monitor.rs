@@ -94,7 +94,6 @@ async fn call(k: &Arc<Kernel>, target: &str, payload: Value) -> Value {
         .result
 }
 
-
 /// Per-test agent ids: the bundle's tables are process-wide (ONE KERNEL PER
 /// PROCESS), and the tests run in parallel.
 fn ids(tmp: &TempDir) -> (String, String) {
@@ -160,10 +159,16 @@ fn go(tmp: &TempDir) {
 async fn printer(k: &Arc<Kernel>, tmp: &TempDir, n: u32, gap: f64, fatal: &str, hold: f64) -> i64 {
     let (rn, _) = ids(tmp);
     // the start's ack names the job at once (#839)
-    let r = fantastic_kernel::test_support::send_settled(k, vec![fantastic_kernel::Item::new(AgentId::from(rn.as_str()), json!({"type": "start", "command": python().to_string_lossy(),
+    let r = fantastic_kernel::test_support::send_settled(
+        k,
+        vec![fantastic_kernel::Item::new(
+            AgentId::from(rn.as_str()),
+            json!({"type": "start", "command": python().to_string_lossy(),
         "args": ["-c", PRINTER, n.to_string(), gap.to_string(),
                  if fatal.is_empty() { "-" } else { fatal }, hold.to_string(),
-                 gate(tmp).to_string_lossy()]}))])
+                 gate(tmp).to_string_lossy()]}),
+        )],
+    )
     .await
     .remove(0)
     .result;
@@ -418,7 +423,10 @@ async fn cancel_and_unmonitor_end_a_monitor_and_the_job_keeps_running() {
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    assert!(settled, "the monitors never left, or a delivery stayed in flight");
+    assert!(
+        settled,
+        "the monitors never left, or a delivery stayed in flight"
+    );
     let before = ear.texts().len();
     tokio::time::sleep(Duration::from_millis(800)).await;
     assert_eq!(
@@ -535,11 +543,14 @@ async fn a_monitor_is_refused_once_its_jobs_end_went_out() {
     let jid = printer(&k, &tmp, 0, 0.0, "", 30.0).await;
     let key = (AgentId::from(rn.as_str()), TaskId(jid));
     // the pump's own mark, made while the process is still alive (not reaped yet)
-    fantastic_exec::jobs::jobs(&k).lock()
+    fantastic_exec::jobs::jobs(&k)
+        .lock()
         .get_mut(&key)
         .expect("the job row")
         .monitors_closed = true;
-    assert!(fantastic_exec::jobs::alive(&fantastic_exec::jobs::jobs(&k).lock()[&key]));
+    assert!(fantastic_exec::jobs::alive(
+        &fantastic_exec::jobs::jobs(&k).lock()[&key]
+    ));
     let r = call(
         &k,
         &rn,
@@ -641,8 +652,9 @@ async fn a_refused_delivery_ends_the_monitor_and_monitors_says_why() {
     let want =
         format!("exec_bridge {rn}: monitor {mid} (job {jid}) dead — {en} refused the delivery: ");
     assert!(
-        lines.iter().any(|l| l.starts_with(&want)
-            && l.contains(&format!("no agent '{en}'"))),
+        lines
+            .iter()
+            .any(|l| l.starts_with(&want) && l.contains(&format!("no agent '{en}'"))),
         "{lines:?}"
     );
     // dead stays dead: later output is not sent
@@ -659,9 +671,19 @@ async fn a_refused_delivery_ends_the_monitor_and_monitors_says_why() {
 // ---- #839: `start` acks at once; the exit is its own message to the starter ----
 
 /// The starter (`ear`) calls `start` on the runner: the ack comes at once, with the job.
-async fn start_as(k: &Arc<Kernel>, tmp: &TempDir, program: &str, pty: bool) -> (Value, std::time::Duration) {
+async fn start_as(
+    k: &Arc<Kernel>,
+    tmp: &TempDir,
+    program: &str,
+    pty: bool,
+) -> (Value, std::time::Duration) {
     let (rn, en) = ids(tmp);
-    fantastic_kernel::test_support::grant(k, &en, &rn, json!({"call": ["start", "write", "status", "tail"]}));
+    fantastic_kernel::test_support::grant(
+        k,
+        &en,
+        &rn,
+        json!({"call": ["start", "write", "status", "tail"]}),
+    );
     let mut payload = json!({"type": "start", "command": python().to_string_lossy(), "args": ["-u", "-c", program]});
     if pty {
         payload["pty"] = json!({"cols": 80, "rows": 24});
@@ -669,7 +691,10 @@ async fn start_as(k: &Arc<Kernel>, tmp: &TempDir, program: &str, pty: bool) -> (
     let t0 = Instant::now();
     let ack = fantastic_kernel::test_support::as_agent(
         en.as_str(),
-        fantastic_kernel::test_support::settled(k, vec![Item::new(AgentId::from(rn.as_str()), payload)]),
+        fantastic_kernel::test_support::settled(
+            k,
+            vec![Item::new(AgentId::from(rn.as_str()), payload)],
+        ),
     )
     .await
     .remove(0)
@@ -680,24 +705,51 @@ async fn start_as(k: &Arc<Kernel>, tmp: &TempDir, program: &str, pty: bool) -> (
 /// The exit message the starter heard: `[exec job N ended] {json}`, the json parsed.
 fn exit_message(ear: &Ear, jid: i64) -> Option<Value> {
     let head = format!("[exec job {jid} ended] ");
-    ear.texts().iter().find_map(|t| t.strip_prefix(&head).and_then(|j| serde_json::from_str(j).ok()))
+    ear.texts().iter().find_map(|t| {
+        t.strip_prefix(&head)
+            .and_then(|j| serde_json::from_str(j).ok())
+    })
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn start_acks_at_once_and_its_exit_reaches_the_starter_with_code_and_tail() {
     let tmp = TempDir::new().unwrap();
     let (k, ear) = setup(&tmp).await;
-    let (ack, took) = start_as(&k, &tmp, "import sys, time; time.sleep(0.8); print('bye'); sys.exit(4)", false).await;
+    let (ack, took) = start_as(
+        &k,
+        &tmp,
+        "import sys, time; time.sleep(0.8); print('bye'); sys.exit(4)",
+        false,
+    )
+    .await;
     let jid = ack["job_id"].as_i64().unwrap_or_else(|| panic!("{ack}"));
     assert_eq!(ack["status"], "running", "{ack}");
-    assert!(took < Duration::from_millis(600), "the ack waited for the job: {took:?}");
-    assert!(exit_message(&ear, jid).is_none(), "the exit arrived before the job ended");
-    until(|| exit_message(&ear, jid).is_some(), 20.0, "the exit message").await;
+    assert!(
+        took < Duration::from_millis(600),
+        "the ack waited for the job: {took:?}"
+    );
+    assert!(
+        exit_message(&ear, jid).is_none(),
+        "the exit arrived before the job ended"
+    );
+    until(
+        || exit_message(&ear, jid).is_some(),
+        20.0,
+        "the exit message",
+    )
+    .await;
     let m = exit_message(&ear, jid).unwrap();
     assert_eq!(m["exit_code"], 4, "{m}");
     assert_ne!(m["status"], "running", "{m}");
     assert!(m["lines"].to_string().contains("bye"), "{m}");
-    assert_eq!(ear.texts().iter().filter(|t| t.starts_with("[exec job")).count(), 1, "ONE message");
+    assert_eq!(
+        ear.texts()
+            .iter()
+            .filter(|t| t.starts_with("[exec job"))
+            .count(),
+        1,
+        "ONE message"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -711,7 +763,12 @@ async fn cancel_on_a_running_job_ends_it_and_the_starter_hears_it() {
     assert_eq!(st["jobs"][0]["status"], "running", "{st}");
     let r = call(&k, "kernel", json!({"type": "cancel", "task_id": jid})).await;
     assert!(r.get("error").is_none(), "{r}");
-    until(|| exit_message(&ear, jid).is_some(), 20.0, "the exit message after cancel").await;
+    until(
+        || exit_message(&ear, jid).is_some(),
+        20.0,
+        "the exit message after cancel",
+    )
+    .await;
     assert_ne!(exit_message(&ear, jid).unwrap()["status"], "running");
 }
 
@@ -720,12 +777,30 @@ async fn steer_on_a_running_job_reaches_it_and_shows_in_the_exit_message() {
     let tmp = TempDir::new().unwrap();
     let (k, ear) = setup(&tmp).await;
     let (rn, _) = ids(&tmp);
-    let (ack, _) = start_as(&k, &tmp, "print('ready', flush=True); l = input(); print('got ' + l)", true).await;
+    let (ack, _) = start_as(
+        &k,
+        &tmp,
+        "print('ready', flush=True); l = input(); print('got ' + l)",
+        true,
+    )
+    .await;
     let jid = ack["job_id"].as_i64().unwrap_or_else(|| panic!("{ack}"));
-    let r = call(&k, &rn, json!({"type": "write", "job_id": jid, "data": "steered\n"})).await;
+    let r = call(
+        &k,
+        &rn,
+        json!({"type": "write", "job_id": jid, "data": "steered\n"}),
+    )
+    .await;
     assert!(r.get("error").is_none(), "{r}");
-    until(|| exit_message(&ear, jid).is_some(), 20.0, "the exit message after steer").await;
-    assert!(exit_message(&ear, jid).unwrap()["lines"].to_string().contains("got steered"));
+    until(
+        || exit_message(&ear, jid).is_some(),
+        20.0,
+        "the exit message after steer",
+    )
+    .await;
+    assert!(exit_message(&ear, jid).unwrap()["lines"]
+        .to_string()
+        .contains("got steered"));
 }
 
 /// A job that ends at once — before or just after the ack — is told exactly ONCE.
@@ -736,11 +811,22 @@ async fn a_job_that_ends_at_once_gives_exactly_one_message() {
         let (k, ear) = setup(&tmp).await;
         let (ack, _) = start_as(&k, &tmp, "print('quick')", false).await;
         let jid = ack["job_id"].as_i64().unwrap_or_else(|| panic!("{ack}"));
-        until(|| exit_message(&ear, jid).is_some(), 20.0, "the exit message").await;
+        until(
+            || exit_message(&ear, jid).is_some(),
+            20.0,
+            "the exit message",
+        )
+        .await;
         tokio::time::sleep(Duration::from_millis(500)).await;
-        let n = ear.texts().iter().filter(|t| t.starts_with("[exec job")).count();
+        let n = ear
+            .texts()
+            .iter()
+            .filter(|t| t.starts_with("[exec job"))
+            .count();
         assert_eq!(n, 1, "{:?}", ear.texts());
-        assert!(exit_message(&ear, jid).unwrap()["lines"].to_string().contains("quick"));
+        assert!(exit_message(&ear, jid).unwrap()["lines"]
+            .to_string()
+            .contains("quick"));
     }
 }
 
@@ -753,7 +839,12 @@ async fn an_operator_start_gives_no_message() {
     let r = call(&k, &rn, json!({"type": "start", "command": python().to_string_lossy(), "args": ["-u", "-c", "print('x')"]})).await;
     let jid = r["job_id"].as_i64().unwrap_or_else(|| panic!("{r}"));
     until(
-        || jobs::jobs(&k).lock().iter().any(|((o, id), j)| o.as_str() == rn && id.get() == jid && !jobs::alive(j)),
+        || {
+            jobs::jobs(&k)
+                .lock()
+                .iter()
+                .any(|((o, id), j)| o.as_str() == rn && id.get() == jid && !jobs::alive(j))
+        },
         20.0,
         "the job to end",
     )
@@ -772,6 +863,11 @@ async fn stop_on_a_running_job_ends_it_and_the_starter_hears_it() {
     let jid = ack["job_id"].as_i64().unwrap_or_else(|| panic!("{ack}"));
     let r = call(&k, &rn, json!({"type": "stop", "job_id": jid})).await;
     assert!(r.get("error").is_none(), "{r}");
-    until(|| exit_message(&ear, jid).is_some(), 20.0, "the exit message after stop").await;
+    until(
+        || exit_message(&ear, jid).is_some(),
+        20.0,
+        "the exit message after stop",
+    )
+    .await;
     assert_ne!(exit_message(&ear, jid).unwrap()["status"], "running");
 }

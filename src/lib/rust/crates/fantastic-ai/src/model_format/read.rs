@@ -60,19 +60,45 @@ pub(crate) struct Read {
 /// The report of a call that cannot be read: the fault the reader gave, where the call starts
 /// in `raw` (`start`), then its `block`, WHOLE and defanged ([`hint::report`]). `rewritten`
 /// is the call as the chat's form writes it, when it could be read.
-fn malformed(d: &Dialect, reason: &str, raw: &str, start: usize, end: usize, rewritten: Option<&str>) -> String {
-    hint::report(d, Fault::of_reason(reason), reason, Some(position(d, raw, start, end)), &raw[start..end], rewritten)
+fn malformed(
+    d: &Dialect,
+    reason: &str,
+    raw: &str,
+    start: usize,
+    end: usize,
+    rewritten: Option<&str>,
+) -> String {
+    hint::report(
+        d,
+        Fault::of_reason(reason),
+        reason,
+        Some(position(d, raw, start, end)),
+        &raw[start..end],
+        rewritten,
+    )
 }
 
 /// The report of a call that parsed and that no tool of the chat accepts: the refusal's
 /// words (`reason`), the call shown as the model wrote it (`block`, with where it starts) or,
 /// when only the parsed call is known, written in the chat's form.
-fn refused(d: &Dialect, call: &dialect::Call, reason: &str, block: Option<(&str, (usize, usize))>) -> String {
+fn refused(
+    d: &Dialect,
+    call: &dialect::Call,
+    reason: &str,
+    block: Option<(&str, (usize, usize))>,
+) -> String {
     let fault = Fault::of_refusal(d.grammar, call);
     let shape = hint::shape_of(d, call);
     match block {
         Some((text, at)) => hint::report(d, fault, reason, Some(at), text, shape.as_deref()),
-        None => hint::report(d, fault, reason, None, &hint::written(d, call), shape.as_deref()),
+        None => hint::report(
+            d,
+            fault,
+            reason,
+            None,
+            &hint::written(d, call),
+            shape.as_deref(),
+        ),
     }
 }
 
@@ -104,16 +130,33 @@ pub(crate) fn read_at(raw: &str, decl: &Decl, bound: bool) -> Read {
 fn ours(raw: &str, d: &Dialect) -> Read {
     let g = d.grammar;
     let scanned = markup::scan(g, raw);
-    if scanned.last().is_some_and(|s| matches!(s.found.body, Body::Open)) {
-        return Read { text: raw.to_string(), open: true, ..Read::default() };
+    if scanned
+        .last()
+        .is_some_and(|s| matches!(s.found.body, Body::Open))
+    {
+        return Read {
+            text: raw.to_string(),
+            open: true,
+            ..Read::default()
+        };
     }
     let mut blocks: Vec<String> = Vec::new();
     for s in scanned.iter().filter(|s| s.wrapper.is_none()) {
         match &s.found.body {
-            Body::Bad(fault) => blocks.push(malformed(d, fault, raw, s.found.start, s.found.end, None)),
+            Body::Bad(fault) => {
+                blocks.push(malformed(d, fault, raw, s.found.start, s.found.end, None))
+            }
             Body::Call(c) => {
                 if let Err(reason) = tool_call(g, c) {
-                    blocks.push(refused(d, c, &reason, Some((&raw[s.found.start..s.found.end], position(d, raw, s.found.start, s.found.end)))));
+                    blocks.push(refused(
+                        d,
+                        c,
+                        &reason,
+                        Some((
+                            &raw[s.found.start..s.found.end],
+                            position(d, raw, s.found.start, s.found.end),
+                        )),
+                    ));
                 }
             }
             Body::Open => {}
@@ -126,12 +169,32 @@ fn ours(raw: &str, d: &Dialect) -> Read {
     let native = markup::native_block(g, raw);
     if let (true, Some((_, start, end))) = (blocks.is_empty(), native) {
         let rewritten = crate::call_check::rewrite_foreign(d, &raw[start..end]);
-        blocks.push(hint::report(d, Fault::OtherForm, "", Some(position(d, raw, start, end)), &raw[start..end], rewritten.as_deref()));
+        blocks.push(hint::report(
+            d,
+            Fault::OtherForm,
+            "",
+            Some(position(d, raw, start, end)),
+            &raw[start..end],
+            rewritten.as_deref(),
+        ));
     }
     // THE GOOD ONES RUN: the calls that read cleanly are dispatched, the re-ask names the bad
-    let ran = if native.is_some() { 0 } else { crate::tool_parse::calls_of(g, raw).iter().filter(|c| crate::route::acting(c)).count() };
+    let ran = if native.is_some() {
+        0
+    } else {
+        crate::tool_parse::calls_of(g, raw)
+            .iter()
+            .filter(|c| crate::route::acting(c))
+            .count()
+    };
     let (bad, slips, unran) = verdict(blocks, ran);
-    Read { text: raw.to_string(), bad, slips, unran, ..Read::default() }
+    Read {
+        text: raw.to_string(),
+        bad,
+        slips,
+        unran,
+        ..Read::default()
+    }
 }
 
 /// The reports of an answer's bad blocks as its verdict: the whole answer is re-asked
@@ -146,7 +209,11 @@ fn verdict(blocks: Vec<String>, ran: usize) -> (Option<String>, Option<String>, 
     if ran == 0 {
         return (Some(whole), None, None);
     }
-    (None, Some(crate::call_check::ran_reports(blocks, ran).join("\n\n")), Some(whole))
+    (
+        None,
+        Some(crate::call_check::ran_reports(blocks, ran).join("\n\n")),
+        Some(whole),
+    )
 }
 
 /// A whole answer the dialect's parser refused, read block by block (owner, 2026-12-18:
@@ -159,13 +226,21 @@ fn verdict(blocks: Vec<String>, ran: usize) -> (Option<String>, Option<String>, 
 /// The prose, the calls that read, and the blocks that did not (their start, end and
 /// fault). `None` when no call reads (the answer is then reported whole, from its first
 /// block start).
-fn by_block(d: &Dialect, answer: &str, whole: &str) -> Option<(String, Vec<dialect::Call>, Vec<(usize, usize, String)>)> {
+fn by_block(
+    d: &Dialect,
+    answer: &str,
+    whole: &str,
+) -> Option<(String, Vec<dialect::Call>, Vec<(usize, usize, String)>)> {
     let (blocks, broken) = dialect::top_blocks(d, answer);
     let first = blocks.first().map(|b| b.0).or(broken)?;
     let mut prose = answer[..first].to_string();
     let (mut calls, mut faults) = (Vec::new(), Vec::new());
     for (i, &(at, _)) in blocks.iter().enumerate() {
-        let end = blocks.get(i + 1).map(|b| b.0).or(broken).unwrap_or(answer.len());
+        let end = blocks
+            .get(i + 1)
+            .map(|b| b.0)
+            .or(broken)
+            .unwrap_or(answer.len());
         match (d.parse)(&answer[at..end]) {
             Ok((p, cs)) => {
                 prose.push_str(&p);
@@ -175,12 +250,19 @@ fn by_block(d: &Dialect, answer: &str, whole: &str) -> Option<(String, Vec<diale
         }
     }
     if let Some(at) = broken {
-        let fault = (d.parse)(&answer[at..]).err().unwrap_or_else(|| whole.to_string());
+        let fault = (d.parse)(&answer[at..])
+            .err()
+            .unwrap_or_else(|| whole.to_string());
         faults.push((at, answer.len(), fault));
     } else if faults.is_empty() {
         // every block reads alone: the break is where the answer stops reading whole
-        let (at, (p, cs)) = blocks.iter().rev().find_map(|&(s, _)| (d.parse)(&answer[..s]).ok().map(|r| (s, r)))?;
-        let fault = (d.parse)(&answer[at..]).err().unwrap_or_else(|| whole.to_string());
+        let (at, (p, cs)) = blocks
+            .iter()
+            .rev()
+            .find_map(|&(s, _)| (d.parse)(&answer[..s]).ok().map(|r| (s, r)))?;
+        let fault = (d.parse)(&answer[at..])
+            .err()
+            .unwrap_or_else(|| whole.to_string());
         (prose, calls, faults) = (p, cs, vec![(at, answer.len(), fault)]);
     }
     (!calls.is_empty()).then_some((prose, calls, faults))
@@ -197,7 +279,10 @@ fn position(d: &Dialect, raw: &str, start: usize, end: usize) -> (usize, usize) 
 /// 2026-12-03). Private-use characters the answer does not hold itself, put back once read.
 fn stand_ins(raw: &str) -> (char, char) {
     let mut free = ('\u{E000}'..='\u{F8FF}').filter(|c| !raw.contains(*c));
-    (free.next().expect("a free private-use character"), free.next().expect("a second one"))
+    (
+        free.next().expect("a free private-use character"),
+        free.next().expect("a second one"),
+    )
 }
 
 /// `raw` with every `<` and `[` inside code or thinking replaced by its stand-in. A native
@@ -221,8 +306,19 @@ fn guarded(g: &Grammar, raw: &str, (lt, sq): (char, char)) -> String {
             at = o + open.len();
             continue;
         }
-        let end = fill[o + open.len()..].find(close).map_or(fill.len(), |r| o + open.len() + r + close.len());
-        let filled: String = fill[o..end].chars().flat_map(|c| if c == '\n' { vec!['\n'] } else { vec!['x'; c.len_utf8()] }).collect();
+        let end = fill[o + open.len()..]
+            .find(close)
+            .map_or(fill.len(), |r| o + open.len() + r + close.len());
+        let filled: String = fill[o..end]
+            .chars()
+            .flat_map(|c| {
+                if c == '\n' {
+                    vec!['\n']
+                } else {
+                    vec!['x'; c.len_utf8()]
+                }
+            })
+            .collect();
         fill.replace_range(o..end, &filled);
         at = end;
     }
@@ -264,13 +360,21 @@ fn theirs_guarded(raw: &str, d: &Dialect, bound: bool) -> Read {
     let mut blocks: Vec<String> = Vec::new();
     // THE CUT (owner, 2026-12-03): the provider stopped at its output bound AND a tool
     // marker of the dialect stands after the last call it could read
-    let cut = if bound { cut_of(&answer, d, &parsed) } else { None };
+    let cut = if bound {
+        cut_of(&answer, d, &parsed)
+    } else {
+        None
+    };
     // A refused parse of an answer of several blocks: each block is read alone; the ones that
     // read are kept, the others are reported, each from where it starts
     let parsed = match parsed {
         Err(fault) if cut.is_none() => match by_block(d, &answer, &fault) {
             Some((prose, calls, faults)) => {
-                blocks.extend(faults.iter().map(|(at, end, f)| malformed(d, f, &answer, *at, *end, None)));
+                blocks.extend(
+                    faults
+                        .iter()
+                        .map(|(at, end, f)| malformed(d, f, &answer, *at, *end, None)),
+                );
                 Ok((prose, calls))
             }
             None => Err(fault),
@@ -284,7 +388,11 @@ fn theirs_guarded(raw: &str, d: &Dialect, bound: bool) -> Read {
             let text = stored(g, head, &answer, &[]);
             let at = (d.starts)(&answer).first().copied().unwrap_or(0);
             let end = answer.len();
-            return Read { text, bad: Some(malformed(d, &fault, &answer, at, end, None)), ..Read::default() };
+            return Read {
+                text,
+                bad: Some(malformed(d, &fault, &answer, at, end, None)),
+                ..Read::default()
+            };
         }
     };
     let (prose, own) = crate::call_check::other_form(d, &prose);
@@ -311,7 +419,14 @@ fn theirs_guarded(raw: &str, d: &Dialect, bound: bool) -> Read {
     // every report reaches the model in its own form (owner, 2026-12-03: one form per context)
     let (bad, slips, unran) = verdict(blocks, ran);
     let told = |r: String| crate::model_format::map::in_dialect(d, &r);
-    Read { text, bad: bad.map(told), slips: slips.map(told), unran: unran.map(told), open: false, cut: tail.is_some() }
+    Read {
+        text,
+        bad: bad.map(told),
+        slips: slips.map(told),
+        unran: unran.map(told),
+        open: false,
+        cut: tail.is_some(),
+    }
 }
 
 /// A cut answer of a native dialect: (the prose before the cut call, the whole calls
@@ -319,9 +434,15 @@ fn theirs_guarded(raw: &str, d: &Dialect, bound: bool) -> Read {
 /// after the last call the parser read: the text before the LAST block start reads to the
 /// calls the whole text does (a format that skips a broken call reads the same count), and
 /// the last block gave none.
-fn cut_of(answer: &str, d: &Dialect, parsed: &Result<(String, Vec<dialect::Call>), String>) -> Option<(String, Vec<dialect::Call>, String)> {
+fn cut_of(
+    answer: &str,
+    d: &Dialect,
+    parsed: &Result<(String, Vec<dialect::Call>), String>,
+) -> Option<(String, Vec<dialect::Call>, String)> {
     let at = *(d.starts)(answer).last()?;
-    let (prose, calls) = (d.parse)(&answer[..at]).ok().filter(|(prose, _)| !(d.marker)(prose))?;
+    let (prose, calls) = (d.parse)(&answer[..at])
+        .ok()
+        .filter(|(prose, _)| !(d.marker)(prose))?;
     match parsed {
         Ok((_, all)) if all.len() != calls.len() => None,
         _ => Some((prose, calls, answer[at..].to_string())),
@@ -350,7 +471,9 @@ fn call_split<'a>(raw: &'a str, d: &Dialect) -> (&'a str, &'a str) {
     let head = &raw[..at];
     let g = d.grammar;
     let seen = &head[crate::think::stray_end(g, head)..];
-    let in_thought = seen.rfind(g.think_open()).is_some_and(|o| seen.rfind(g.think_close()).is_none_or(|c| c < o));
+    let in_thought = seen
+        .rfind(g.think_open())
+        .is_some_and(|o| seen.rfind(g.think_close()).is_none_or(|c| c < o));
     if in_thought {
         (raw, "")
     } else {
@@ -363,7 +486,11 @@ fn call_split<'a>(raw: &'a str, d: &Dialect) -> (&'a str, &'a str) {
 fn stored(g: &Grammar, thought: &str, prose: &str, calls: &[dialect::Call]) -> String {
     let mut out = String::new();
     // an EMPTY thought (`thinking: ""`, #973) writes no empty span into the stored text
-    if let Some(t) = crate::think::thinking_fields(g, thought).get("thinking").and_then(serde_json::Value::as_str).filter(|t| !t.is_empty()) {
+    if let Some(t) = crate::think::thinking_fields(g, thought)
+        .get("thinking")
+        .and_then(serde_json::Value::as_str)
+        .filter(|t| !t.is_empty())
+    {
         out.push_str(g.think_open());
         out.push_str(t);
         out.push_str(g.think_close());
@@ -373,9 +500,22 @@ fn stored(g: &Grammar, thought: &str, prose: &str, calls: &[dialect::Call]) -> S
     // thought or a tag open, which would swallow them: then the calls go first, so they
     // always read back (owner, 2026-12-03: the prose is never altered)
     let prose = prose.trim();
-    let calls_text = calls.iter().map(|c| dialect::render_one(g, c)).collect::<Vec<_>>().join("\n");
-    let after = if prose.is_empty() { calls_text.clone() } else { format!("{prose}\n{calls_text}") };
-    let reads_back = calls.is_empty() || crate::tool_parse::markup::scan(g, &after).iter().filter(|s| s.wrapper.is_none() && matches!(s.found.body, Body::Call(_))).count() == calls.len();
+    let calls_text = calls
+        .iter()
+        .map(|c| dialect::render_one(g, c))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let after = if prose.is_empty() {
+        calls_text.clone()
+    } else {
+        format!("{prose}\n{calls_text}")
+    };
+    let reads_back = calls.is_empty()
+        || crate::tool_parse::markup::scan(g, &after)
+            .iter()
+            .filter(|s| s.wrapper.is_none() && matches!(s.found.body, Body::Call(_)))
+            .count()
+            == calls.len();
     if reads_back {
         out.push_str(&after);
     } else {

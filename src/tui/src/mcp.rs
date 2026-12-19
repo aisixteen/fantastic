@@ -60,7 +60,11 @@ pub(crate) fn flags(argv: &[String]) -> Result<(Option<PathBuf>, Option<PathBuf>
         let slot = match a.as_str() {
             "--statedir" => &mut statedir,
             "--workdir" => &mut workdir,
-            other => return Err(format!("fantastic mcp: takes only --statedir and --workdir (got `{other}`)")),
+            other => {
+                return Err(format!(
+                    "fantastic mcp: takes only --statedir and --workdir (got `{other}`)"
+                ))
+            }
         };
         match it.next().filter(|v| !v.is_empty()) {
             Some(v) => *slot = Some(PathBuf::from(v)),
@@ -75,7 +79,9 @@ pub fn main(argv: &[String]) -> ! {
     let (statedir, workdir) = match flags(argv) {
         Ok(f) => f,
         Err(e) => {
-            eprintln!("{e} — its lines live in its leg's record (the one the root's `mcp_id` names)");
+            eprintln!(
+                "{e} — its lines live in its leg's record (the one the root's `mcp_id` names)"
+            );
             std::process::exit(2);
         }
     };
@@ -109,7 +115,10 @@ pub fn main(argv: &[String]) -> ! {
 
 /// ATTACH: relay stdio to the running kernel's MCP channel until it closes.
 fn attach(pid: u32, cli: &Path) -> ! {
-    let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+    let rt = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
         Ok(rt) => rt,
         Err(e) => {
             eprintln!("fantastic mcp: no runtime: {e}");
@@ -165,7 +174,10 @@ fn own(paths: Paths) -> ! {
         )
         .init();
 
-    let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+    let rt = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
         Ok(rt) => rt,
         Err(e) => {
             let _ = writeln!(err_out, "fantastic mcp: no runtime: {e}");
@@ -195,13 +207,16 @@ async fn serve(paths: Paths, std_out: std::fs::File, err_out: &mut std::fs::File
     // ── boot / rehydrate ─────────────────────────────────────────────────────
     // THE ONE BOOT (`kern::host::boot_all`): the kernel and the grant watch.
     // the web boot's settle is not taken (#920): nothing here reads its port
-    let served = fantastic_host::cps::done(|_: Result<Option<crate::kern::web::Urls>, String>| async {});
+    let served =
+        fantastic_host::cps::done(|_: Result<Option<crate::kern::web::Urls>, String>| async {});
     // the kernel up is a message (#920: the boot does not wait for it); this process has
     // nothing to serve before it
     let (tx, rx) = tokio::sync::oneshot::channel();
-    let started = fantastic_host::cps::done(move |r: Result<Arc<fantastic_host::Host>, String>| async move {
-        let _ = tx.send(r);
-    });
+    let started = fantastic_host::cps::done(
+        move |r: Result<Arc<fantastic_host::Host>, String>| async move {
+            let _ = tx.send(r);
+        },
+    );
     crate::kern::host::boot_all(&paths, crate::extras(), None, None, false, started, served).await;
     let host = match rx.await {
         Ok(Ok(h)) => h,
@@ -246,7 +261,10 @@ pub struct Served {
 
 impl Served {
     pub fn new(host: Arc<Host>) -> Arc<Self> {
-        Arc::new(Self { host, core: OnceCell::new() })
+        Arc::new(Self {
+            host,
+            core: OnceCell::new(),
+        })
     }
 
     async fn core(&self) -> Result<Arc<McpCore>, String> {
@@ -268,8 +286,12 @@ impl Served {
 /// once it has booted. The caller holds the state folder's lock, so a socket
 /// file already there is stale (`local::bind` replaces it).
 pub fn listen(served: Arc<Served>, cli: &Path) -> Result<(), String> {
-    let l = crate::local::bind(cli, crate::local::MCP)
-        .map_err(|e| format!("could not open the MCP channel `{}`: {e}", crate::local::address(cli, crate::local::MCP).display()))?;
+    let l = crate::local::bind(cli, crate::local::MCP).map_err(|e| {
+        format!(
+            "could not open the MCP channel `{}`: {e}",
+            crate::local::address(cli, crate::local::MCP).display()
+        )
+    })?;
     tokio::spawn(async move {
         loop {
             match l.accept().await {
@@ -341,14 +363,19 @@ where
             Ok(c) => c,
             Err(e) => {
                 if let Some(id) = msg.get("id") {
-                    let _ = tx.send(json!({"jsonrpc":"2.0","id":id,"error":{"code":-32603,"message":e}})).await;
+                    let _ = tx
+                        .send(json!({"jsonrpc":"2.0","id":id,"error":{"code":-32603,"message":e}}))
+                        .await;
                 }
                 continue;
             }
         };
         // Cancellation is a notification naming the request.
         if msg.get("method").and_then(Value::as_str) == Some("notifications/cancelled") {
-            let rid = msg.pointer("/params/requestId").map(|v| v.to_string()).unwrap_or_default();
+            let rid = msg
+                .pointer("/params/requestId")
+                .map(|v| v.to_string())
+                .unwrap_or_default();
             let task = inflight.lock().expect("inflight poisoned").remove(&rid);
             if let Some(t) = task {
                 let r = core.cancel(&t).await;
@@ -365,7 +392,8 @@ where
             // a tool call answers its ack now; its settle comes later as a
             // notification on this session, and until then the request names the
             // call a client's `notifications/cancelled` cancels
-            let (settle_tx, settle_map, settle_key) = (tx.clone(), Arc::clone(&inflight), rid.clone());
+            let (settle_tx, settle_map, settle_key) =
+                (tx.clone(), Arc::clone(&inflight), rid.clone());
             let reply = core
                 .handle(
                     &msg,

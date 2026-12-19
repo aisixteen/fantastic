@@ -30,7 +30,11 @@ pub use crate::agentic::common::{Rig, Solo};
 /// Print each check as `  [ok] name` / `  [XX] name` and the verdict they make: the
 /// ok note when every one holds, the fail note otherwise.
 #[must_use]
-pub fn verdict_of(checks: &[(String, bool)], ok_note: &str, fail_note: &str) -> crate::verdict::Outcome {
+pub fn verdict_of(
+    checks: &[(String, bool)],
+    ok_note: &str,
+    fail_note: &str,
+) -> crate::verdict::Outcome {
     for (name, ok) in checks {
         println!("  [{}] {name}", if *ok { "ok" } else { "XX" });
     }

@@ -18,39 +18,63 @@ async fn rows(kernel: &Arc<Kernel>, agent: &AgentId) -> Vec<Value> {
 
 /// One send to the agent.
 async fn say(kernel: &Arc<Kernel>, agent: &AgentId, text: &str) {
-    let _ = crate::tests::settled(kernel, fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
-            agent.clone(),
-            json!({"type": "send", "text": text, "client_id": "probe"}),
-        )]))
-        .await;
+    let _ = crate::tests::settled(
+        kernel,
+        fantastic_kernel::test_support::send_settled(
+            kernel,
+            vec![Item::new(
+                agent.clone(),
+                json!({"type": "send", "text": text, "client_id": "probe"}),
+            )],
+        ),
+    )
+    .await;
 }
 
 /// One send the chat wrote itself: only such text is read for a `[reply to …]` header (#1243).
 async fn say_as_chat(kernel: &Arc<Kernel>, agent: &AgentId, text: &str) {
-    let _ = crate::tests::settled(kernel, fantastic_kernel::test_support::as_agent(agent.clone(), fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
+    let _ = crate::tests::settled(
+        kernel,
+        fantastic_kernel::test_support::as_agent(
             agent.clone(),
-            json!({"type": "send", "text": text, "client_id": "probe"}),
-        )])))
-        .await;
+            fantastic_kernel::test_support::send_settled(
+                kernel,
+                vec![Item::new(
+                    agent.clone(),
+                    json!({"type": "send", "text": text, "client_id": "probe"}),
+                )],
+            ),
+        ),
+    )
+    .await;
 }
 
 /// One verb on the agent; its result.
 async fn verb(kernel: &Arc<Kernel>, agent: &AgentId, payload: Value) -> Value {
-    crate::tests::settled(kernel, fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(agent.clone(), payload)]))
-        .await
-        .remove(0)
-        .result
+    crate::tests::settled(
+        kernel,
+        fantastic_kernel::test_support::send_settled(
+            kernel,
+            vec![Item::new(agent.clone(), payload)],
+        ),
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 /// A window wide enough that a 16k-token reply is delivered inline.
 async fn widen(kernel: &Arc<Kernel>, agent: &AgentId) {
-    let r = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "update_agent", "id": agent.as_str(), "context_window": 1_000_000}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(r.get("error").is_none(), "{r}");
 }
 
@@ -78,7 +102,10 @@ async fn thinking_folds_to_its_anchor_from_the_next_request() {
     );
     say(&kernel, &agent, "go").await;
     assert!(until_passes(&s, 1).await);
-    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
+    assert!(
+        crate::tests::settle(&kernel).await,
+        "the agents never went quiet"
+    );
     say(&kernel, &agent, "again").await;
     assert!(until_passes(&s, 2).await);
     let seen = s.request(1);
@@ -102,26 +129,56 @@ async fn a_large_reply_is_folded_with_its_summary_from_its_first_send() {
     widen(&kernel, &agent).await;
     let s = script(
         &agent,
-        vec![pass("SUMMARY-OF-THE-BODY"), pass(format!("Noted.\n{DONE}")), pass(DONE)],
+        vec![
+            pass("SUMMARY-OF-THE-BODY"),
+            pass(format!("Noted.\n{DONE}")),
+            pass(DONE),
+        ],
         Duration::ZERO,
     );
     let text = large_reply();
     say_as_chat(&kernel, &agent, &text).await;
     assert!(until_passes(&s, 2).await);
     let first = s.request(1);
-    assert!(!first.contains(&"x".repeat(1000)), "folded on its first send");
-    assert!(first.contains("SUMMARY-OF-THE-BODY"), "the fold carries its summary: {}", &first[first.len().saturating_sub(900)..]);
-    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
+    assert!(
+        !first.contains(&"x".repeat(1000)),
+        "folded on its first send"
+    );
+    assert!(
+        first.contains("SUMMARY-OF-THE-BODY"),
+        "the fold carries its summary: {}",
+        &first[first.len().saturating_sub(900)..]
+    );
+    assert!(
+        crate::tests::settle(&kernel).await,
+        "the agents never went quiet"
+    );
     say(&kernel, &agent, "next").await;
     assert!(until_passes(&s, 3).await);
     let kept = rows(&kernel, &agent).await;
-    assert!(kept.iter().any(|r| r["content"].as_str() == Some(text.as_str())), "the store row is whole");
+    assert!(
+        kept.iter()
+            .any(|r| r["content"].as_str() == Some(text.as_str())),
+        "the store row is whole"
+    );
     let msgs = |n: usize| s.request_messages(n);
     let (a, b) = (msgs(1), msgs(2));
     let bare = |v: &[Value]| -> Vec<Value> {
-        v.iter().map(|m| { let mut m = m.clone(); if let Some(o) = m.as_object_mut() { o.remove("cache_mark"); } m }).collect()
+        v.iter()
+            .map(|m| {
+                let mut m = m.clone();
+                if let Some(o) = m.as_object_mut() {
+                    o.remove("cache_mark");
+                }
+                m
+            })
+            .collect()
     };
-    assert_eq!(bare(&b[..a.len()]), bare(&a[..]), "the next request extends the first byte for byte");
+    assert_eq!(
+        bare(&b[..a.len()]),
+        bare(&a[..]),
+        "the next request extends the first byte for byte"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -186,15 +243,33 @@ async fn a_recall_reply_stays_whole_after_the_next_answer() {
     assert!(until_passes(&s, 4).await);
     let at = s.request_messages(3);
     let last = at.last().unwrap()["content"].as_str().unwrap().to_string();
-    assert!(last.contains(&"x".repeat(1000)), "the recalled row is whole the pass it arrives");
-    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
+    assert!(
+        last.contains(&"x".repeat(1000)),
+        "the recalled row is whole the pass it arrives"
+    );
+    assert!(
+        crate::tests::settle(&kernel).await,
+        "the agents never went quiet"
+    );
     say(&kernel, &agent, "next").await;
     assert!(until_passes(&s, 5).await);
     let next = s.request_messages(4);
     let bare = |v: &[Value]| -> Vec<Value> {
-        v.iter().map(|m| { let mut m = m.clone(); if let Some(o) = m.as_object_mut() { o.remove("cache_mark"); } m }).collect()
+        v.iter()
+            .map(|m| {
+                let mut m = m.clone();
+                if let Some(o) = m.as_object_mut() {
+                    o.remove("cache_mark");
+                }
+                m
+            })
+            .collect()
     };
-    assert_eq!(bare(&next[..at.len()]), bare(&at[..]), "the recall reply is not refolded: the next request extends it");
+    assert_eq!(
+        bare(&next[..at.len()]),
+        bare(&at[..]),
+        "the recall reply is not refolded: the next request extends it"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -214,7 +289,10 @@ async fn a_reflect_reply_never_folds() {
     say_as_chat(&kernel, &agent, &text).await;
     assert!(until_passes(&s, 1).await);
     assert!(s.request(0).contains(&"x".repeat(1000)), "whole on arrival");
-    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
+    assert!(
+        crate::tests::settle(&kernel).await,
+        "the agents never went quiet"
+    );
     say(&kernel, &agent, "next").await;
     assert!(until_passes(&s, 2).await);
     let seen = s.request(1);

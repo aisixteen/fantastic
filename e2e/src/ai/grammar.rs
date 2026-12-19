@@ -11,7 +11,8 @@ use serde_json::{json, Value};
 /// The product's call grammar, as shipped (`fantastic-ai/src/res/grammar.json`): the
 /// harness reads its thought tags from the same resource file the product loads, and
 /// still never links the product (#760).
-pub(super) const SHIPPED_GRAMMAR: &str = include_str!("../../../src/lib/rust/crates/fantastic-ai/src/res/grammar.json");
+pub(super) const SHIPPED_GRAMMAR: &str =
+    include_str!("../../../src/lib/rust/crates/fantastic-ai/src/res/grammar.json");
 
 /// The thought tags of [`SHIPPED_GRAMMAR`]: `think.open`, `think.close`.
 fn think_tags() -> &'static (String, String) {
@@ -40,7 +41,15 @@ pub fn think_close() -> &'static str {
 
 /// Blank a string, keeping its newlines and its byte length.
 fn blank(s: &str) -> String {
-    s.chars().map(|c| if c == '\n' { "\n".to_string() } else { " ".repeat(c.len_utf8()) }).collect()
+    s.chars()
+        .map(|c| {
+            if c == '\n' {
+                "\n".to_string()
+            } else {
+                " ".repeat(c.len_utf8())
+            }
+        })
+        .collect()
 }
 
 /// Blank the inside of every think region and keep its tags. An unclosed region
@@ -52,7 +61,9 @@ pub fn blank_thinking(text: &str) -> String {
     while let Some(off) = text[at..].find(think_open()) {
         let body = at + off + think_open().len();
         out.push_str(&text[at..body]);
-        let stop = text[body..].find(think_close()).map_or(text.len(), |p| body + p);
+        let stop = text[body..]
+            .find(think_close())
+            .map_or(text.len(), |p| body + p);
         out.push_str(&blank(&text[body..stop]));
         at = stop;
         if at == text.len() {
@@ -124,7 +135,14 @@ fn blank_code(text: &str) -> String {
 }
 
 /// The tools a call may name.
-pub const TOOLS: [&str; 6] = ["send", "done", "inquiry_answer", "keep", "line_summary", "stop"];
+pub const TOOLS: [&str; 6] = [
+    "send",
+    "done",
+    "inquiry_answer",
+    "keep",
+    "line_summary",
+    "stop",
+];
 
 /// One place where a call is written.
 #[derive(Debug, Clone, PartialEq)]
@@ -148,15 +166,21 @@ fn named() -> &'static regex::Regex {
 fn ours(json: &str) -> bool {
     match named().captures(json).and_then(|c| c.get(1)) {
         Some(n) => TOOLS.contains(&n.as_str()),
-        None => json.strip_prefix('{').is_some_and(|r| r.trim_start().starts_with("\"arguments\"")),
+        None => json
+            .strip_prefix('{')
+            .is_some_and(|r| r.trim_start().starts_with("\"arguments\"")),
     }
 }
 
 /// Whether a whole top-level JSON value is a call: an object whose FIRST key is `name` or
 /// `arguments`, naming one of our tools, or any name with `arguments`.
 fn is_call(v: &Value) -> bool {
-    let Some(obj) = v.as_object() else { return false };
-    let Some(first) = obj.keys().next() else { return false };
+    let Some(obj) = v.as_object() else {
+        return false;
+    };
+    let Some(first) = obj.keys().next() else {
+        return false;
+    };
     if first != "name" && first != "arguments" {
         return false;
     }
@@ -176,7 +200,10 @@ fn stray_end(text: &str) -> usize {
         let close = text[i..].find(think_close()).map(|r| i + r);
         let marker = open.into_iter().chain(close).min();
         // a native block or a call before the next marker is skipped whole
-        let native = NATIVE.iter().filter_map(|(o, c)| text[i..].find(o).map(|r| (i + r, o.len(), *c))).min_by_key(|(k, _, _)| *k);
+        let native = NATIVE
+            .iter()
+            .filter_map(|(o, c)| text[i..].find(o).map(|r| (i + r, o.len(), *c)))
+            .min_by_key(|(k, _, _)| *k);
         if let Some((k, olen, c)) = native.filter(|(k, _, _)| marker.is_some_and(|m| *k < m)) {
             match text[k + olen..].find(c) {
                 Some(r) => {
@@ -186,7 +213,11 @@ fn stray_end(text: &str) -> usize {
                 None => return start,
             }
         }
-        if let Some(k) = text[i..].find('{').map(|r| i + r).filter(|k| marker.is_some_and(|m| *k < m)) {
+        if let Some(k) = text[i..]
+            .find('{')
+            .map(|r| i + r)
+            .filter(|k| marker.is_some_and(|m| *k < m))
+        {
             let mut de = serde_json::Deserializer::from_str(&text[k..]).into_iter::<Value>();
             match de.next() {
                 Some(Ok(_)) => i = k + de.byte_offset(),
@@ -196,7 +227,8 @@ fn stray_end(text: &str) -> usize {
             continue;
         }
         match (open, close) {
-            (Some(o), Some(c)) if o < c => match text[o + think_open().len()..].find(think_close()) {
+            (Some(o), Some(c)) if o < c => match text[o + think_open().len()..].find(think_close())
+            {
                 Some(r) => i = o + think_open().len() + r + think_close().len(),
                 None => return start,
             },
@@ -215,7 +247,10 @@ const NATIVE: [(&str, &str); 8] = [
     ("<minimax:tool_call>", "</minimax:tool_call>"),
     ("]<]minimax[>[<tool_call>", "]<]minimax[>[</tool_call>"),
     ("<|tool_call>", "<tool_call|>"),
-    ("<\u{ff5c}tool\u{2581}calls\u{2581}begin\u{ff5c}>", "<\u{ff5c}tool\u{2581}calls\u{2581}end\u{ff5c}>"),
+    (
+        "<\u{ff5c}tool\u{2581}calls\u{2581}begin\u{ff5c}>",
+        "<\u{ff5c}tool\u{2581}calls\u{2581}end\u{ff5c}>",
+    ),
     ("<|tool_calls_section_begin|>", "<|tool_calls_section_end|>"),
     ("<|content_invoke_tool_json|>", "<|end_message|>"),
     ("<|content_invoke_tool_text|>", "<|end_message|>"),
@@ -240,7 +275,12 @@ fn wrapped(before: &str) -> bool {
             open.push(name);
         }
     }
-    !open.is_empty() || NATIVE.iter().any(|(o, c)| before.rfind(o).is_some_and(|at| !before[at + o.len()..].contains(c)))
+    !open.is_empty()
+        || NATIVE.iter().any(|(o, c)| {
+            before
+                .rfind(o)
+                .is_some_and(|at| !before[at + o.len()..].contains(c))
+        })
 }
 
 /// Every call in `text`, in order: a top-level JSON object naming one of our tools,
@@ -266,13 +306,23 @@ pub fn scan(text: &str) -> Vec<Found> {
                     } else {
                         Ok(v)
                     };
-                    raw.push(Found { start, end, closed: true, json });
+                    raw.push(Found {
+                        start,
+                        end,
+                        closed: true,
+                        json,
+                    });
                 }
                 i = end;
             }
             Some(Err(e)) if ours(json) => {
                 if e.is_eof() {
-                    raw.push(Found { start, end: text.len(), closed: false, json: Err("cut".into()) });
+                    raw.push(Found {
+                        start,
+                        end: text.len(),
+                        closed: false,
+                        json: Err("cut".into()),
+                    });
                     break;
                 }
                 // the block runs to the end of its line, at least to the error
@@ -289,7 +339,12 @@ pub fn scan(text: &str) -> Vec<Found> {
                 while !text.is_char_boundary(end) {
                     end += 1;
                 }
-                raw.push(Found { start, end, closed: true, json: Err(format!("a call is not JSON: {e}")) });
+                raw.push(Found {
+                    start,
+                    end,
+                    closed: true,
+                    json: Err(format!("a call is not JSON: {e}")),
+                });
                 i = end;
             }
             Some(Err(e)) if e.is_eof() => break,
@@ -300,14 +355,24 @@ pub fn scan(text: &str) -> Vec<Found> {
     let mut at = 0;
     for f in raw.iter().filter(|f| f.closed && f.json.is_ok()) {
         fill.push_str(&text[at..f.start]);
-        fill.extend(text[f.start..f.end].chars().flat_map(|c| if c == '\n' { vec!['\n'] } else { vec!['x'; c.len_utf8()] }));
+        fill.extend(text[f.start..f.end].chars().flat_map(|c| {
+            if c == '\n' {
+                vec!['\n']
+            } else {
+                vec!['x'; c.len_utf8()]
+            }
+        }));
         at = f.end;
     }
     fill.push_str(&text[at..]);
     let calls = blank_code(&blank_thinking(&fill));
     raw.into_iter()
         .filter(|f| {
-            let outside = if f.closed && f.json.is_ok() { calls.as_bytes().get(f.start) == Some(&b'x') } else { calls.as_bytes().get(f.start) == Some(&b'{') };
+            let outside = if f.closed && f.json.is_ok() {
+                calls.as_bytes().get(f.start) == Some(&b'x')
+            } else {
+                calls.as_bytes().get(f.start) == Some(&b'{')
+            };
             outside && !wrapped(&calls[..f.start])
         })
         .collect()
@@ -322,10 +387,16 @@ pub fn render(name: &str, arguments: &Value) -> String {
 /// The XML tags of [`SHIPPED_GRAMMAR`] `xml`: `call_open`, `name_close`, `call_close`,
 /// `argument_open`, `argument_close`.
 fn xml_tags() -> &'static std::collections::HashMap<String, String> {
-    static T: std::sync::OnceLock<std::collections::HashMap<String, String>> = std::sync::OnceLock::new();
+    static T: std::sync::OnceLock<std::collections::HashMap<String, String>> =
+        std::sync::OnceLock::new();
     T.get_or_init(|| {
         let g: Value = serde_json::from_str(SHIPPED_GRAMMAR).expect("the shipped grammar is JSON");
-        g["xml"].as_object().expect("the shipped grammar has xml tags").iter().filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string()))).collect()
+        g["xml"]
+            .as_object()
+            .expect("the shipped grammar has xml tags")
+            .iter()
+            .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
+            .collect()
     })
 }
 
@@ -337,7 +408,10 @@ pub fn render_xml(name: &str, arguments: &Value) -> String {
     let mut out = format!("{}{name}{}\n", t["call_open"], t["name_close"]);
     for (k, v) in arguments.as_object().into_iter().flatten() {
         let body = v.as_str().map_or_else(|| v.to_string(), str::to_string);
-        out.push_str(&format!("{}{k}{}{body}{}\n", t["argument_open"], t["name_close"], t["argument_close"]));
+        out.push_str(&format!(
+            "{}{k}{}{body}{}\n",
+            t["argument_open"], t["name_close"], t["argument_close"]
+        ));
     }
     out.push_str(&t["call_close"]);
     out
@@ -349,7 +423,13 @@ mod tests {
 
     #[test]
     fn a_call_ends_at_its_json_and_a_brace_inside_a_string_does_not_end_it() {
-        let t = format!("{} tail", render("send", &json!({"payload": {"bytes": "a } b {\"name\":\"done\"}"}})));
+        let t = format!(
+            "{} tail",
+            render(
+                "send",
+                &json!({"payload": {"bytes": "a } b {\"name\":\"done\"}"}})
+            )
+        );
         let f = scan(&t);
         assert_eq!(f.len(), 1);
         assert!(f[0].closed);
@@ -359,10 +439,22 @@ mod tests {
     #[test]
     fn code_thinking_cut_calls_and_other_objects() {
         let done = render("done", &json!({}));
-        assert!(scan(&format!("```\n{done}\n```")).is_empty(), "a call in a fence is a mention");
-        assert!(scan(&format!("use `{done}` to end")).is_empty(), "a call in backticks is a mention");
-        assert!(scan(&format!("{}{done}{}", think_open(), think_close())).is_empty(), "a call in thinking is thinking");
-        assert!(scan(r#"{"name":"Bob","age":3}"#).is_empty(), "an object naming no tool is prose");
+        assert!(
+            scan(&format!("```\n{done}\n```")).is_empty(),
+            "a call in a fence is a mention"
+        );
+        assert!(
+            scan(&format!("use `{done}` to end")).is_empty(),
+            "a call in backticks is a mention"
+        );
+        assert!(
+            scan(&format!("{}{done}{}", think_open(), think_close())).is_empty(),
+            "a call in thinking is thinking"
+        );
+        assert!(
+            scan(r#"{"name":"Bob","age":3}"#).is_empty(),
+            "an object naming no tool is prose"
+        );
         assert_eq!(scan(&format!("ok {done}")).len(), 1);
         let cut = r#"{"name":"send","arguments":{"routing""#;
         assert!(!scan(cut)[0].closed);
@@ -374,7 +466,9 @@ mod tests {
         assert_eq!(think_open(), g["think"]["open"]);
         assert_eq!(think_close(), g["think"]["close"]);
         let t = format!("{}x{}y", think_open(), think_close());
-        assert_eq!(blank_thinking(&t), format!("{} {}y", think_open(), think_close()));
+        assert_eq!(
+            blank_thinking(&t),
+            format!("{} {}y", think_open(), think_close())
+        );
     }
-
 }

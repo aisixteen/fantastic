@@ -107,7 +107,13 @@ impl State {
             Extra::Preview => "-preview",
             Extra::Popup => "-popup",
         };
-        format!("{}-{}-{}-{}{extra}", self.run, self.mode, self.skin, self.agents.name())
+        format!(
+            "{}-{}-{}-{}{extra}",
+            self.run,
+            self.mode,
+            self.skin,
+            self.agents.name()
+        )
     }
 
     /// The `__fantastic.set` request that puts the page in this state's view.
@@ -124,7 +130,13 @@ impl State {
 #[must_use]
 pub fn plan() -> Vec<State> {
     let mut out = Vec::new();
-    let st = |run, mode, skin, agents, extra| State { run, mode, skin, agents, extra };
+    let st = |run, mode, skin, agents, extra| State {
+        run,
+        mode,
+        skin,
+        agents,
+        extra,
+    };
     out.push(st("wide", "fit", "dark", Agents::Empty, Extra::None));
     for run in RUNS {
         for mode in MODES {
@@ -194,18 +206,29 @@ impl Surface<'_> {
     /// A Chrome page takes the page size the registry gives `s`'s run (#926), so the layout,
     /// element sizes and media queries all see that width. The WebKitGTK window keeps its own.
     async fn size(&self, s: &State) -> crate::Result<()> {
-        let Self::Chrome(pg) = self else { return Ok(()) };
+        let Self::Chrome(pg) = self else {
+            return Ok(());
+        };
         let (cfg, _) = crate::ui_registry::load(&crate::Harness::base().repo)?;
-        let run = crate::ui_registry::Run::ALL.into_iter().find(|r| r.name() == s.run).ok_or_else(|| format!("{} is no registry run", s.run))?;
+        let run = crate::ui_registry::Run::ALL
+            .into_iter()
+            .find(|r| r.name() == s.run)
+            .ok_or_else(|| format!("{} is no registry run", s.run))?;
         let (w, h) = crate::browser::rig::run_viewport(&cfg, run)?;
-        pg.cdp("Emulation.setDeviceMetricsOverride", json!({"width": w, "height": h, "deviceScaleFactor": 1, "mobile": false})).await?;
+        pg.cdp(
+            "Emulation.setDeviceMetricsOverride",
+            json!({"width": w, "height": h, "deviceScaleFactor": 1, "mobile": false}),
+        )
+        .await?;
         Ok(())
     }
 
     async fn set(&self, req: &Value) -> crate::Result<()> {
         match self {
             Self::Chrome(pg) => page_hook::set(pg, req).await.map(drop),
-            Self::WebKit(wk) => page_hook::set_answer(req, &wk.js(&page_hook::set_js(req)).await?).map(drop),
+            Self::WebKit(wk) => {
+                page_hook::set_answer(req, &wk.js(&page_hook::set_js(req)).await?).map(drop)
+            }
         }
     }
 
@@ -221,8 +244,14 @@ impl Surface<'_> {
     async fn png(&self) -> crate::Result<Vec<u8>> {
         match self {
             Self::Chrome(pg) => {
-                let shot = pg.cdp("Page.captureScreenshot", json!({"format": "png"})).await?;
-                png::base64(shot["data"].as_str().ok_or("Page.captureScreenshot answered no data")?)
+                let shot = pg
+                    .cdp("Page.captureScreenshot", json!({"format": "png"}))
+                    .await?;
+                png::base64(
+                    shot["data"]
+                        .as_str()
+                        .ok_or("Page.captureScreenshot answered no data")?,
+                )
             }
             Self::WebKit(wk) => wk.screenshot().await,
         }
@@ -240,7 +269,12 @@ pub async fn shoot(sf: &Surface<'_>, s: &State, open: Option<Step>, dir: &Path) 
     }
 }
 
-async fn keep(sf: &Surface<'_>, s: &State, open: Option<Step>, dir: &Path) -> crate::Result<report::Record> {
+async fn keep(
+    sf: &Surface<'_>,
+    s: &State,
+    open: Option<Step>,
+    dir: &Path,
+) -> crate::Result<report::Record> {
     let name = s.name();
     if !sf.takes(s) {
         return Err(format!("{name} is a {} state, taken in the other window", s.run).into());
@@ -249,15 +283,22 @@ async fn keep(sf: &Surface<'_>, s: &State, open: Option<Step>, dir: &Path) -> cr
     sf.set(&s.set_request()).await?;
     match (s.extra, open, sf) {
         (Extra::None, _, _) => {}
-        (_, Some(step), Surface::Chrome(pg)) => step(pg).await.map_err(|e| format!("its step did not open: {e}"))?,
-        (_, Some(_), Surface::WebKit(_)) => return Err("its step drives a Chrome page; the webkit run has none".into()),
+        (_, Some(step), Surface::Chrome(pg)) => step(pg)
+            .await
+            .map_err(|e| format!("its step did not open: {e}"))?,
+        (_, Some(_), Surface::WebKit(_)) => {
+            return Err("its step drives a Chrome page; the webkit run has none".into())
+        }
         (_, None, _) => return Err("no step opens it".into()),
     }
     let bytes = sf.png().await?;
     std::fs::write(dir.join(format!("{name}.png")), &bytes)?;
     let v = sf.manifest().await?;
     let m = Manifest::of(&name, &v)?;
-    std::fs::write(dir.join(format!("{name}.json")), serde_json::to_string_pretty(&m)?)?;
+    std::fs::write(
+        dir.join(format!("{name}.json")),
+        serde_json::to_string_pretty(&m)?,
+    )?;
     let mut problems = spec::check(&m, &spec_for(s));
     match png::decode(&bytes) {
         Ok(img) => problems.extend(spec::picture(&name, &img)),

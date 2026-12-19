@@ -15,6 +15,9 @@ use std::path::PathBuf;
 
 fn main() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
-    let repo = manifest.parent().expect("e2e/ sits in the repo").to_path_buf();
+    let repo = manifest
+        .parent()
+        .expect("e2e/ sits in the repo")
+        .to_path_buf();
     probe_registry::write(&repo, &probe_registry::BASE_ROOTS);
 }

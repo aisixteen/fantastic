@@ -21,8 +21,8 @@ use serde_json::{json, Map, Value};
 
 use super::state::{self, Doc, Place};
 use super::By;
-use fantastic_setup::ai::to_kernel;
 use fantastic_host::Host;
+use fantastic_setup::ai::to_kernel;
 
 /// The events a canvas emits on its own inbox (bundle data, read by the page).
 pub const FRAME: &str = "frame";
@@ -75,7 +75,11 @@ pub fn children(kernel: &Kernel, me: &AgentId) -> Vec<String> {
     kernel
         .agent_ids()
         .into_iter()
-        .filter(|id| kernel.resolve_target(id.as_str()).is_some_and(|a| a.parent_id.as_ref() == Some(me)))
+        .filter(|id| {
+            kernel
+                .resolve_target(id.as_str())
+                .is_some_and(|a| a.parent_id.as_ref() == Some(me))
+        })
         .map(|id| id.0)
         .collect()
 }
@@ -83,7 +87,9 @@ pub fn children(kernel: &Kernel, me: &AgentId) -> Vec<String> {
 /// Whether `id` is a live direct child of `me`.
 #[must_use]
 pub fn is_child(kernel: &Kernel, me: &AgentId, id: &str) -> bool {
-    kernel.resolve_target(id).is_some_and(|a| a.parent_id.as_ref() == Some(me))
+    kernel
+        .resolve_target(id)
+        .is_some_and(|a| a.parent_id.as_ref() == Some(me))
 }
 
 /// THE CELL the page draws for child `id`: its identity, whether its bundle has a
@@ -102,7 +108,11 @@ pub fn cell(kernel: &Kernel, id: &str, place: &Place) -> Value {
         Some(_) => false,
         None => match kernel.renderer_of(id) {
             Some(src) => {
-                drawn(kernel).0.lock().expect("canvas drawn poisoned").insert(id.to_string(), hash_of(&src));
+                drawn(kernel)
+                    .0
+                    .lock()
+                    .expect("canvas drawn poisoned")
+                    .insert(id.to_string(), hash_of(&src));
                 true
             }
             None => false,
@@ -149,7 +159,12 @@ pub fn start(host: &Host, me: &AgentId) {
 
 /// Stop following (the canvas is deleted, or its kernel stops); its document leaves RAM.
 pub fn stop(kernel: &Kernel, me: &AgentId) {
-    if let Some(t) = follows(kernel).0.lock().expect("canvas follows poisoned").remove(me.as_str()) {
+    if let Some(t) = follows(kernel)
+        .0
+        .lock()
+        .expect("canvas follows poisoned")
+        .remove(me.as_str())
+    {
         t.abort();
     }
     state::forget(kernel, me);
@@ -183,7 +198,11 @@ fn lone_group(kernel: &Kernel, id: &str) -> bool {
 /// One item from the canvas's inbox: a child's CRUD acted on, the rest let go.
 pub async fn react(host: &Host, by: &By, me: &AgentId, payload: Value) {
     let ty = payload.get("type").and_then(Value::as_str).unwrap_or("");
-    let Some(id) = payload.get("id").and_then(Value::as_str).map(str::to_string) else {
+    let Some(id) = payload
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+    else {
         return;
     };
     let meta = payload.get("meta").and_then(Value::as_object).cloned();
@@ -202,7 +221,13 @@ pub async fn react(host: &Host, by: &By, me: &AgentId, payload: Value) {
             if lone {
                 // a group left with fewer than two members is no group: the canvas, its parent,
                 // deletes it (an agent cannot delete itself), and its member's cell comes back
-                to_kernel(host, by, json!({"type": "delete_agent", "id": id}), |_| async {}).await;
+                to_kernel(
+                    host,
+                    by,
+                    json!({"type": "delete_agent", "id": id}),
+                    |_| async {},
+                )
+                .await;
             }
         }
         "agent_deleted" if !host.kernel.exists(&id) => deleted(host, by, me, id).await,
@@ -239,12 +264,25 @@ async fn created(host: &Host, by: &By, me: &AgentId, id: String, meta: Option<Ma
 /// `p` with the numbers `meta` names for `x`, `y`, `w`, `h`.
 fn moved(p: &Place, meta: &Map<String, Value>) -> Place {
     let [x, y, w, h] = state::rect_of(Some(meta));
-    Place { x: x.unwrap_or(p.x), y: y.unwrap_or(p.y), w: w.unwrap_or(p.w), h: h.unwrap_or(p.h), ..p.clone() }
+    Place {
+        x: x.unwrap_or(p.x),
+        y: y.unwrap_or(p.y),
+        w: w.unwrap_or(p.w),
+        h: h.unwrap_or(p.h),
+        ..p.clone()
+    }
 }
 
 /// A child changed: a `meta` with a rect moves or resizes it; a new renderer redraws
 /// it; a rename or a lock change redraws its frame.
-async fn updated(host: &Host, by: &By, me: &AgentId, id: String, changed: Vec<String>, meta: Option<Map<String, Value>>) {
+async fn updated(
+    host: &Host,
+    by: &By,
+    me: &AgentId,
+    id: String,
+    changed: Vec<String>,
+    meta: Option<Map<String, Value>>,
+) {
     let (h, by2, me2) = (host.clone(), by.clone(), me.clone());
     state::with_doc(
         host,
@@ -261,7 +299,10 @@ async fn updated(host: &Host, by: &By, me: &AgentId, id: String, changed: Vec<St
             if replaced {
                 doc.put(&id, place.clone());
             }
-            let frame = replaced || changed.iter().any(|c| c == "display_name" || c == "delete_lock");
+            let frame = replaced
+                || changed
+                    .iter()
+                    .any(|c| c == "display_name" || c == "delete_lock");
             // a renderer named anew, or a compiled one its record's fields changed (a
             // py_agent's renderer is a file: read off the async runtime, and never
             // under the state lock)
@@ -272,10 +313,13 @@ async fn updated(host: &Host, by: &By, me: &AgentId, id: String, changed: Vec<St
                     let c = cell(&h.kernel, &id, &place);
                     emit(&h, &by2, &me2, json!({"type": FRAME, "cell": c})).await;
                 }
-                let redraw = named || (check && {
-                    let (k, i) = (Arc::clone(&h.kernel), id.clone());
-                    tokio::task::spawn_blocking(move || compiled_changed(&k, &i)).await.unwrap_or(false)
-                });
+                let redraw = named
+                    || (check && {
+                        let (k, i) = (Arc::clone(&h.kernel), id.clone());
+                        tokio::task::spawn_blocking(move || compiled_changed(&k, &i))
+                            .await
+                            .unwrap_or(false)
+                    });
                 if redraw {
                     emit(&h, &by2, &me2, json!({"type": REDRAW, "id": id})).await;
                 }
@@ -298,7 +342,11 @@ async fn deleted(host: &Host, by: &By, me: &AgentId, id: String) {
         me,
         Box::new(move |doc: &mut Doc| {
             let had = doc.drop_cell(&id);
-            drawn(&h.kernel).0.lock().expect("canvas drawn poisoned").remove(&id);
+            drawn(&h.kernel)
+                .0
+                .lock()
+                .expect("canvas drawn poisoned")
+                .remove(&id);
             async move {
                 if had {
                     emit(&h, &by2, &me2, json!({"type": DROP, "id": id})).await;
@@ -344,11 +392,17 @@ pub async fn hydrate(host: &Host, by: &By, me: &AgentId) {
 /// children placed (with their place).
 pub fn settle(kernel: &Kernel, me: &AgentId, doc: &mut Doc) -> (Vec<String>, Vec<(String, Place)>) {
     let live = children(kernel, me);
-    let dropped: Vec<String> = doc.cells.keys().filter(|id| !live.contains(id)).cloned().collect();
+    let dropped: Vec<String> = doc
+        .cells
+        .keys()
+        .filter(|id| !live.contains(id))
+        .cloned()
+        .collect();
     for id in &dropped {
         doc.drop_cell(id);
     }
-    doc.order.retain(|o| doc.cells.contains_key(o) || live.contains(o));
+    doc.order
+        .retain(|o| doc.cells.contains_key(o) || live.contains(o));
     let mut placed = Vec::new();
     for id in live {
         if !doc.cells.contains_key(&id) {

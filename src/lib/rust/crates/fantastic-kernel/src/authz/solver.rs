@@ -22,8 +22,8 @@
 use super::line::{parse_can, Level, Line, Target, What};
 use crate::agent::{Agent, AgentId};
 use cedar_policy::{
-    Authorizer, Context, Decision, Entities, Entity, EntityId, EntityTypeName, EntityUid,
-    Policy, PolicyId, PolicySet, Request, RestrictedExpression,
+    Authorizer, Context, Decision, Entities, Entity, EntityId, EntityTypeName, EntityUid, Policy,
+    PolicyId, PolicySet, Request, RestrictedExpression,
 };
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -477,13 +477,24 @@ impl Cedar {
             wide_policies(principal.as_str(), &lines)
         ));
         let who = who_set(principal.as_str(), &lines);
-        Some(Sets { can, lines, whole, written, wide, who })
+        Some(Sets {
+            can,
+            lines,
+            whole,
+            written,
+            wide,
+            who,
+        })
     }
 
     /// The set a principal with `sets` is checked against on `basis`: for
     /// [`Basis::Whole`] its own, or the base when it has none; `None` (nothing
     /// allowed) for a written or wide basis without lines.
-    pub(crate) fn set_of<'a>(&'a self, sets: Option<&'a Sets>, basis: Basis) -> Option<&'a PolicySet> {
+    pub(crate) fn set_of<'a>(
+        &'a self,
+        sets: Option<&'a Sets>,
+        basis: Basis,
+    ) -> Option<&'a PolicySet> {
         match (basis, sets) {
             (Basis::Whole, None) => Some(&self.base),
             (Basis::Whole, Some(s)) => Some(&s.whole),
@@ -524,10 +535,7 @@ impl Cedar {
         ) else {
             return false;
         };
-        self.authorizer
-            .is_authorized(&req, ps, es)
-            .decision()
-            == Decision::Allow
+        self.authorizer.is_authorized(&req, ps, es).decision() == Decision::Allow
     }
 
     /// The indices of the `create` lines in `sets` whose target's tree holds
@@ -581,7 +589,10 @@ impl Cedar {
         ) else {
             return false;
         };
-        self.authorizer.is_authorized(&req, &self.tree, es).decision() == Decision::Allow
+        self.authorizer
+            .is_authorized(&req, &self.tree, es)
+            .decision()
+            == Decision::Allow
     }
 
     /// Does `ps` allow `principal` every value of `slot` on `resource`? A partial

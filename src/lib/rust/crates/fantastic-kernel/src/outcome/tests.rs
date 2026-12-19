@@ -91,15 +91,22 @@ fn the_wire_shape_is_pid_status_result_attempts() {
 
 #[test]
 fn a_blob_under_a_key_steps_one_level_down_and_only_for_that_key() {
-    let b = Blob::new(vec![Step::Key("payload".into()), Step::Key("data".into())], b"x".to_vec());
+    let b = Blob::new(
+        vec![Step::Key("payload".into()), Step::Key("data".into())],
+        b"x".to_vec(),
+    );
     assert_eq!(b.steps().len(), 2);
     let down = b.clone().under("payload").expect("below the payload key");
     assert_eq!(down.steps(), &[Step::Key("data".into())]);
     assert_eq!(down.bytes, b.bytes);
     // Another key, or a body that IS the key's value, has no level below.
     assert!(b.under("other").is_none());
-    assert!(Blob::key("payload", b"x".to_vec()).under("payload").is_none());
-    assert!(Blob::new(vec![Step::Index(0)], b"x".to_vec()).under("payload").is_none());
+    assert!(Blob::key("payload", b"x".to_vec())
+        .under("payload")
+        .is_none());
+    assert!(Blob::new(vec![Step::Index(0)], b"x".to_vec())
+        .under("payload")
+        .is_none());
 }
 
 #[test]

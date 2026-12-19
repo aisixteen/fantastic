@@ -33,7 +33,8 @@ pub fn ref_key(v: &Value) -> String {
 impl RequestImages {
     /// Keep the bytes of the image `image_ref`.
     pub fn insert(&mut self, image_ref: &Value, media_type: &str, bytes: Bytes) {
-        self.0.insert(ref_key(image_ref), (media_type.to_string(), bytes));
+        self.0
+            .insert(ref_key(image_ref), (media_type.to_string(), bytes));
     }
 
     /// No image arrived.
@@ -54,8 +55,23 @@ fn stash(kernel: &Kernel) -> std::sync::Arc<Stash> {
 }
 
 /// Keep one image's bytes for the request `rid` of the provider `agent`.
-pub fn keep(kernel: &Kernel, agent: &str, rid: &str, image_ref: &Value, media_type: &str, bytes: Bytes) {
-    keep_at(kernel, agent, rid, image_ref, media_type, bytes, Instant::now());
+pub fn keep(
+    kernel: &Kernel,
+    agent: &str,
+    rid: &str,
+    image_ref: &Value,
+    media_type: &str,
+    bytes: Bytes,
+) {
+    keep_at(
+        kernel,
+        agent,
+        rid,
+        image_ref,
+        media_type,
+        bytes,
+        Instant::now(),
+    );
 }
 
 fn keep_at(
@@ -107,14 +123,23 @@ pub fn on_binary(
     let Some(bytes) = body.and_then(|b| b.into_at("data")) else {
         let mut r = refusal_hint(
             MISSING_ARG,
-            format!("{backend}: complete image: the image bytes are required as the body at `data`"),
+            format!(
+                "{backend}: complete image: the image bytes are required as the body at `data`"
+            ),
             "send the image's bytes as the call's binary body at `data`",
         );
         with(&mut r, "arg", json!("data"));
         return Some(r);
     };
     let n = bytes.len();
-    keep(kernel, agent, rid, &json!(image.image_ref), &image.media_type, bytes);
+    keep(
+        kernel,
+        agent,
+        rid,
+        &json!(image.image_ref),
+        &image.media_type,
+        bytes,
+    );
     Some(json!({"rid": rid, "image": image.image_ref, "bytes": n}))
 }
 
@@ -123,7 +148,10 @@ pub fn on_binary(
 ///
 /// # Errors
 /// The first image ref a message names whose bytes did not arrive.
-pub fn with_data(messages: &mut [serde_json::Map<String, Value>], images: &RequestImages) -> Result<(), String> {
+pub fn with_data(
+    messages: &mut [serde_json::Map<String, Value>],
+    images: &RequestImages,
+) -> Result<(), String> {
     for m in messages {
         let Some(Value::Array(parts)) = m.get_mut("images") else {
             continue;
@@ -135,7 +163,10 @@ pub fn with_data(messages: &mut [serde_json::Map<String, Value>], images: &Reque
             };
             if let Some(o) = p.as_object_mut() {
                 o.insert("media_type".into(), json!(media));
-                o.insert(DATA.into(), json!(base64::engine::general_purpose::STANDARD.encode(bytes)));
+                o.insert(
+                    DATA.into(),
+                    json!(base64::engine::general_purpose::STANDARD.encode(bytes)),
+                );
             }
         }
     }
@@ -169,8 +200,13 @@ pub fn data_url(media_type: &str, base64: &str) -> String {
 /// (`{"type":"text","text":…}`, left out when empty); a message with none keeps its
 /// text. Either way the message loses its `images`.
 pub fn to_openai_content(message: &mut Value) {
-    let urls: Vec<String> = parts(message).into_iter().map(|(m, d)| data_url(m, d)).collect();
-    let Some(o) = message.as_object_mut() else { return };
+    let urls: Vec<String> = parts(message)
+        .into_iter()
+        .map(|(m, d)| data_url(m, d))
+        .collect();
+    let Some(o) = message.as_object_mut() else {
+        return;
+    };
     if o.remove("images").is_none() || urls.is_empty() {
         return;
     }

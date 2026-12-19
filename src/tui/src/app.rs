@@ -14,16 +14,16 @@ use std::time::Instant;
 
 use serde_json::{json, Value};
 
-use fantastic_host::ClientCfg;
 use crate::ev::{Cmd, Ev, Got, LinkEv, What};
-use fantastic_host::model::{AgentId, KernelErr, Record, RowId, Task, TreeNode};
 use crate::panel::ratatui_panel::RatatuiPanel;
 use crate::panel::setup::{SetupPanel, SETUP_ID};
 use crate::panel::{self, Cx, Panel, PanelKind};
-use crate::ui::layout::{COMPOSER_H, STATUS_H, TITLE_H};
 use crate::store::Store;
 use crate::ui::composer::{Composer, Draft, Mode};
+use crate::ui::layout::{COMPOSER_H, STATUS_H, TITLE_H};
 use crate::ui::left::agents::tree::TreeRow;
+use fantastic_host::model::{AgentId, KernelErr, Record, RowId, Task, TreeNode};
+use fantastic_host::ClientCfg;
 
 /// Where keys go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,7 +58,11 @@ pub struct Named {
 impl Named {
     pub fn of(h: &fantastic_host::Host) -> Self {
         use fantastic_host::ids;
-        Self { term: h.root_id(ids::TERM).ok(), ai: h.root_id(ids::AI).ok(), web: h.root_id(ids::WEB).ok() }
+        Self {
+            term: h.root_id(ids::TERM).ok(),
+            ai: h.root_id(ids::AI).ok(),
+            web: h.root_id(ids::WEB).ok(),
+        }
     }
 
     /// Is `id` the shell's terminal?
@@ -294,13 +298,19 @@ impl App {
     /// set-up page (the recipe has no model to add one with yet).
     fn open_recipe(&mut self, r: crate::recipe::Recipe) {
         use crate::recipe::Recipe;
-        let at = |id: &Option<AgentId>| id.as_ref().and_then(|id| self.trows.iter().position(|t| &t.id == id));
+        let at = |id: &Option<AgentId>| {
+            id.as_ref()
+                .and_then(|id| self.trows.iter().position(|t| &t.id == id))
+        };
         let (target, focus) = match r {
             Recipe::Canvas => (at(&self.named.web), Focus::Panel),
             // the ROOT AI first (`fantastic-setup/root_ai`), else any
             Recipe::Ai => match at(&self.named.ai) {
                 Some(i) => (Some(i), Focus::Composer),
-                None => (self.trows.iter().position(|t| t.id == SETUP_ID), Focus::Panel),
+                None => (
+                    self.trows.iter().position(|t| t.id == SETUP_ID),
+                    Focus::Panel,
+                ),
             },
             // the terminal `run` made (with the canvas the program is a cell there)
             Recipe::Run => (at(&self.named.term), Focus::Term),
@@ -329,7 +339,10 @@ impl App {
 
     /// Is the in-app terminal an agent in the tree right now?
     pub fn term_open(&self) -> bool {
-        self.named.term.as_ref().is_some_and(|t| self.panels.contains_key(t))
+        self.named
+            .term
+            .as_ref()
+            .is_some_and(|t| self.panels.contains_key(t))
     }
 
     /// `t`: open the terminal (and give it the keyboard), or close it.
@@ -346,22 +359,37 @@ impl App {
     /// The size the terminal pane will be drawn at, so a shell started at it
     /// does not redraw its first prompt on a resize.
     fn term_size(&self) -> (u16, u16) {
-        let body = self.screen.height.saturating_sub(COMPOSER_H + STATUS_H + TITLE_H);
-        let rows = (body * 45 / 100).max(8).min(body.saturating_sub(4)).saturating_sub(1).max(1);
-        let cols = self.screen.width.saturating_sub(crate::ui::left::sidebar::width(self)).max(20);
+        let body = self
+            .screen
+            .height
+            .saturating_sub(COMPOSER_H + STATUS_H + TITLE_H);
+        let rows = (body * 45 / 100)
+            .max(8)
+            .min(body.saturating_sub(4))
+            .saturating_sub(1)
+            .max(1);
+        let cols = self
+            .screen
+            .width
+            .saturating_sub(crate::ui::left::sidebar::width(self))
+            .max(20);
         (cols, rows)
     }
 
     /// The tree just changed: a terminal that appeared gets its pane and its
     /// watch; one that vanished loses them.
     fn sync_term(&mut self) {
-        let Some(term) = self.named.term.clone() else { return };
+        let Some(term) = self.named.term.clone() else {
+            return;
+        };
         let exists = self.all_agents().contains(&term);
         if exists && !self.term_open() {
             self.select(term.clone(), PanelKind::Terminal);
             if !self.reflect_asked.contains(&term) {
                 self.reflect_asked.insert(term.clone());
-                self.push(Cmd::Reflect { agent: term.clone() });
+                self.push(Cmd::Reflect {
+                    agent: term.clone(),
+                });
             }
             // A `term` this run did not open (rehydrated from disk) has no pane
             // attached to a job: `boot` starts nothing, so the client attaches —
@@ -383,7 +411,10 @@ impl App {
             self.term_opening = false;
             self.focus = Focus::Term;
             if let Some(p) = self.panels.get_mut(&term) {
-                if let Some(t) = p.as_any_mut().downcast_mut::<crate::panel::terminal::TerminalPanel>() {
+                if let Some(t) = p
+                    .as_any_mut()
+                    .downcast_mut::<crate::panel::terminal::TerminalPanel>()
+                {
                     t.takeover = true;
                 }
             }
@@ -428,7 +459,11 @@ impl App {
     pub fn leave(&mut self) -> ViewSlots {
         ViewSlots {
             screen: std::mem::take(&mut self.screen),
-            panels: self.panels.iter_mut().filter_map(|(id, p)| p.take_view().map(|s| (id.clone(), s))).collect(),
+            panels: self
+                .panels
+                .iter_mut()
+                .filter_map(|(id, p)| p.take_view().map(|s| (id.clone(), s)))
+                .collect(),
         }
     }
 
@@ -446,7 +481,9 @@ impl App {
     /// state. Everything here animates continuously, so the frame clock draws it
     /// unconditionally; the live shell stays event-driven and costs nothing idle.
     pub fn animating(&self) -> bool {
-        self.selected().and_then(|id| self.panels.get(id)).is_some_and(|p| p.animating())
+        self.selected()
+            .and_then(|id| self.panels.get(id))
+            .is_some_and(|p| p.animating())
     }
 
     pub fn selected(&self) -> Option<&AgentId> {
@@ -518,7 +555,10 @@ impl App {
         let fresh = !self.panels.contains_key(&agent);
         if fresh {
             let mut p = panel::make(kind, &agent, &self.cfg.client_id);
-            if let (Some(r), Some(v)) = (p.as_any_mut().downcast_mut::<RatatuiPanel>(), self.views.get(&agent)) {
+            if let (Some(r), Some(v)) = (
+                p.as_any_mut().downcast_mut::<RatatuiPanel>(),
+                self.views.get(&agent),
+            ) {
                 r.set_view(v.clone(), &mut self.out);
             }
             self.panels.insert(agent.clone(), p);
@@ -545,11 +585,20 @@ impl App {
             t.walk(0, &mut flat);
         }
         for (node, _) in flat {
-            let Some(module) = node.handler_module.clone() else { continue };
-            let now = (Some(module), self.records.get(&node.id).and_then(|r| r.meta.get("view").cloned()));
+            let Some(module) = node.handler_module.clone() else {
+                continue;
+            };
+            let now = (
+                Some(module),
+                self.records
+                    .get(&node.id)
+                    .and_then(|r| r.meta.get("view").cloned()),
+            );
             if self.renderer_asked.get(&node.id) != Some(&now) {
                 self.renderer_asked.insert(node.id.clone(), now);
-                self.out.push(Cmd::Renderer { agent: node.id.clone() });
+                self.out.push(Cmd::Renderer {
+                    agent: node.id.clone(),
+                });
             }
         }
     }
@@ -568,7 +617,10 @@ impl App {
                 if let Some(call) = parsed.as_ref().ok().and_then(|v| v.subscribe.clone()) {
                     if self.subscribed.get(&agent) != Some(&call) {
                         self.subscribed.insert(agent.clone(), call.clone());
-                        self.out.push(Cmd::Subscribe { agent: agent.clone(), call });
+                        self.out.push(Cmd::Subscribe {
+                            agent: agent.clone(),
+                            call,
+                        });
                     }
                 }
                 self.ratatui.insert(agent.clone());
@@ -576,7 +628,9 @@ impl App {
             }
         }
         let gone = !self.ratatui.contains(&agent);
-        let stale = self.panels.get(&agent).map(|p| p.kind()).is_some_and(|k| (k == PanelKind::Generic && !gone) || (k == PanelKind::Ratatui && gone));
+        let stale = self.panels.get(&agent).map(|p| p.kind()).is_some_and(|k| {
+            (k == PanelKind::Generic && !gone) || (k == PanelKind::Ratatui && gone)
+        });
         if stale {
             self.panels.remove(&agent);
         } else if let (Some(p), Some(v)) = (self.panels.get_mut(&agent), self.views.get(&agent)) {
@@ -605,7 +659,11 @@ impl App {
         let kept = keep.and_then(|id| self.trows.iter().position(|r| r.id == id));
         self.sel = match (kept, self.filter.as_deref()) {
             (Some(i), _) => i,
-            (None, Some(f)) => self.trows.iter().position(|r| r.id.eq_ignore_ascii_case(f)).unwrap_or(0),
+            (None, Some(f)) => self
+                .trows
+                .iter()
+                .position(|r| r.id.eq_ignore_ascii_case(f))
+                .unwrap_or(0),
             (None, None) => self.sel.min(self.trows.len().saturating_sub(1)),
         };
         self.dirty = true;
@@ -657,8 +715,10 @@ impl App {
                 self.last_rows.remove(&agent);
                 self.last_ps = None;
             }
-            LinkEv::AgentEvent { agent, payload } if payload.get("type").and_then(Value::as_str) == Some(fantastic_kernels::follow::TREE_CHANGED)
-                && crate::ui::left::kernels::id(self).as_ref() == Some(&agent) =>
+            LinkEv::AgentEvent { agent, payload }
+                if payload.get("type").and_then(Value::as_str)
+                    == Some(fantastic_kernels::follow::TREE_CHANGED)
+                    && crate::ui::left::kernels::id(self).as_ref() == Some(&agent) =>
             {
                 self.reflect_asked.remove(&agent);
             }
@@ -666,7 +726,10 @@ impl App {
                 // STREAMING IS FOR THE HUMAN (owner, 2026-10-04): an AI's parts are
                 // drawn only when they answer THIS client; a message between
                 // agents is read whole, as its row.
-                if is_part(&payload) && payload.get("client_id").and_then(Value::as_str) != Some(self.cfg.client_id.as_str()) {
+                if is_part(&payload)
+                    && payload.get("client_id").and_then(Value::as_str)
+                        != Some(self.cfg.client_id.as_str())
+                {
                     return;
                 }
                 if let Some(mut p) = self.panels.remove(&agent) {
@@ -725,8 +788,16 @@ impl App {
                 }
             }
             Got::TermAttached { job_id, replay } => {
-                if let Some(p) = self.named.term.as_ref().and_then(|t| self.panels.get_mut(t)) {
-                    if let Some(t) = p.as_any_mut().downcast_mut::<crate::panel::terminal::TerminalPanel>() {
+                if let Some(p) = self
+                    .named
+                    .term
+                    .as_ref()
+                    .and_then(|t| self.panels.get_mut(t))
+                {
+                    if let Some(t) = p
+                        .as_any_mut()
+                        .downcast_mut::<crate::panel::terminal::TerminalPanel>()
+                    {
                         t.attach(job_id, &replay);
                     }
                 }
@@ -763,7 +834,12 @@ impl App {
                 // cleared it, and the tasks are read again
                 self.reflow();
             }
-            Got::Rows { agent, rows, full, next } => {
+            Got::Rows {
+                agent,
+                rows,
+                full,
+                next,
+            } => {
                 self.rows_inflight.remove(&agent);
                 // the execution rows go on from the newest id any read returned
                 let c = self.row_cursor.entry(agent.clone()).or_default();
@@ -941,7 +1017,11 @@ impl App {
                 cmds.push(Cmd::Rows {
                     agent: a.clone(),
                     full,
-                    after: if full { None } else { self.row_cursor.get(&a).copied() },
+                    after: if full {
+                        None
+                    } else {
+                        self.row_cursor.get(&a).copied()
+                    },
                 });
                 // Reserve the slot so a slow page does not queue a second read.
                 self.last_rows.insert(a.clone(), now);
@@ -1062,7 +1142,10 @@ fn ancestors(t: &TreeNode, id: &str) -> Vec<AgentId> {
 /// Whether an agent event is a streamed part (`part_start` / `_delta` / `_end` /
 /// `_abort`).
 fn is_part(payload: &Value) -> bool {
-    payload.get("type").and_then(Value::as_str).is_some_and(|t| t.starts_with("part_"))
+    payload
+        .get("type")
+        .and_then(Value::as_str)
+        .is_some_and(|t| t.starts_with("part_"))
 }
 
 #[cfg(test)]
@@ -1081,9 +1164,16 @@ mod tests {
         };
         let mut app = App::new();
         app.screen = ratatui::layout::Rect::new(0, 0, 120, 40);
-        app.tree = Some(TreeNode { children: vec![leaf(id)], ..leaf("root") });
+        app.tree = Some(TreeNode {
+            children: vec![leaf(id)],
+            ..leaf("root")
+        });
         app.reflow();
-        app.sel = app.trows.iter().position(|r| r.id.as_str() == id).expect("the row");
+        app.sel = app
+            .trows
+            .iter()
+            .position(|r| r.id.as_str() == id)
+            .expect("the row");
         app
     }
 
@@ -1100,25 +1190,47 @@ mod tests {
             children: vec![],
         };
         let mut app = App::new();
-        app.tree = Some(TreeNode { children: ["a", "b"].map(leaf).to_vec(), ..leaf("root") });
+        app.tree = Some(TreeNode {
+            children: ["a", "b"].map(leaf).to_vec(),
+            ..leaf("root")
+        });
         app.reflow();
-        let at = |app: &App, id: &str| app.trows.iter().position(|r| r.id.as_str() == id).expect("the row");
+        let at = |app: &App, id: &str| {
+            app.trows
+                .iter()
+                .position(|r| r.id.as_str() == id)
+                .expect("the row")
+        };
         app.sel = at(&app, "a");
         app.composer_follows();
         app.composer.insert_str("half a thought");
         app.composer.re = Some(7);
         app.sel = at(&app, "b");
         app.composer_follows();
-        assert_eq!((app.composer.text.as_str(), app.composer.re), ("", None), "b starts from its own line");
+        assert_eq!(
+            (app.composer.text.as_str(), app.composer.re),
+            ("", None),
+            "b starts from its own line"
+        );
         app.composer.insert_str("for b");
         app.composer.mode = Mode::Verb;
         app.sel = at(&app, "a");
         app.composer_follows();
-        assert_eq!((app.composer.text.as_str(), app.composer.re, app.composer.mode), ("half a thought", Some(7), Mode::Message));
+        assert_eq!(
+            (
+                app.composer.text.as_str(),
+                app.composer.re,
+                app.composer.mode
+            ),
+            ("half a thought", Some(7), Mode::Message)
+        );
         assert_eq!(app.composer.caret, "half a thought".len());
         app.sel = at(&app, "b");
         app.composer_follows();
-        assert_eq!((app.composer.text.as_str(), app.composer.mode), ("for b", Mode::Verb));
+        assert_eq!(
+            (app.composer.text.as_str(), app.composer.mode),
+            ("for b", Mode::Verb)
+        );
         // a send takes the line of the agent it goes to; the one left behind is not sent
         app.submit();
         assert_eq!(app.composer.text, "");
@@ -1130,7 +1242,10 @@ mod tests {
         app.sel = at(&app, "b");
         app.composer_follows();
         assert!(app.drafts.contains_key(&AgentId::from("a")));
-        app.on_got(Got::Tree(TreeNode { children: ["b"].map(leaf).to_vec(), ..leaf("root") }));
+        app.on_got(Got::Tree(TreeNode {
+            children: ["b"].map(leaf).to_vec(),
+            ..leaf("root")
+        }));
         assert!(app.drafts.is_empty(), "a's line went with a");
     }
 
@@ -1148,12 +1263,22 @@ mod tests {
         };
         let mut app = App::new();
         app.screen = ratatui::layout::Rect::new(0, 0, 120, 40);
-        app.on_got(Got::Tree(TreeNode { children: vec![leaf("term")], ..leaf("root") }));
+        app.on_got(Got::Tree(TreeNode {
+            children: vec![leaf("term")],
+            ..leaf("root")
+        }));
         assert!(!app.term_open(), "no id named: no terminal");
         app.named.term = Some("shell2".into());
-        app.on_got(Got::Tree(TreeNode { children: vec![leaf("term"), leaf("shell2")], ..leaf("root") }));
+        app.on_got(Got::Tree(TreeNode {
+            children: vec![leaf("term"), leaf("shell2")],
+            ..leaf("root")
+        }));
         assert!(app.term_open());
-        let is_term = |app: &mut App, id: &str| app.panels.get_mut(id).is_some_and(|p| p.as_any_mut().is::<crate::panel::terminal::TerminalPanel>());
+        let is_term = |app: &mut App, id: &str| {
+            app.panels
+                .get_mut(id)
+                .is_some_and(|p| p.as_any_mut().is::<crate::panel::terminal::TerminalPanel>())
+        };
         assert!(is_term(&mut app, "shell2"));
         assert!(!is_term(&mut app, "term"));
     }
@@ -1170,10 +1295,19 @@ mod tests {
         };
         let mut app = App::new();
         app.screen = ratatui::layout::Rect::new(0, 0, 120, 40);
-        let kids = ["a", "b", "c", "d", "ai_c", "ai_c_provider"].map(leaf).to_vec();
-        app.tree = Some(TreeNode { children: kids, ..leaf("root") });
+        let kids = ["a", "b", "c", "d", "ai_c", "ai_c_provider"]
+            .map(leaf)
+            .to_vec();
+        app.tree = Some(TreeNode {
+            children: kids,
+            ..leaf("root")
+        });
         app.reflow();
-        app.sel = app.trows.iter().position(|r| r.id.as_str() == "d").expect("the row");
+        app.sel = app
+            .trows
+            .iter()
+            .position(|r| r.id.as_str() == "d")
+            .expect("the row");
         app.filter = Some("ai_c".into());
         app.reflow();
         let ids: Vec<&str> = app.trows.iter().map(|r| r.id.as_str()).collect();
@@ -1182,34 +1316,54 @@ mod tests {
         // no exact id among the matches: the first row
         app.filter = None;
         app.reflow();
-        app.sel = app.trows.iter().position(|r| r.id.as_str() == "d").expect("the row");
+        app.sel = app
+            .trows
+            .iter()
+            .position(|r| r.id.as_str() == "d")
+            .expect("the row");
         app.filter = Some("ai_".into());
         app.reflow();
         assert_eq!(app.selected().map(String::as_str), Some("ai_c"));
     }
 
     fn record(id: &str, view: Value) -> Record {
-        serde_json::from_value(serde_json::json!({"id": id, "handler_module": "x.tools", "view": view}))
-            .expect("a record")
+        serde_json::from_value(
+            serde_json::json!({"id": id, "handler_module": "x.tools", "view": view}),
+        )
+        .expect("a record")
     }
 
     const VIEW: &str = r#"{"layout": {"direction": "Vertical", "constraints": [{"Fill": 1}]},
         "blocks": [{"id": "s", "widget": "table", "title": "S", "read": {"verb": "status"}, "fields": [{"label": "state", "path": "state"}]}]}"#;
 
     fn renderer(app: &mut App, agent: &str, view: Option<&str>) {
-        app.on_got(Got::Renderer { agent: agent.into(), ratatui: view.map(str::to_string) });
+        app.on_got(Got::Renderer {
+            agent: agent.into(),
+            ratatui: view.map(str::to_string),
+        });
     }
 
     #[test]
     fn the_tree_and_a_changed_record_view_ask_the_kernel_for_the_agents_view() {
         let mut app = app_on("worker");
-        let asked = |app: &App| app.out.iter().filter(|c| matches!(c, Cmd::Renderer { agent } if agent == "worker")).count();
+        let asked = |app: &App| {
+            app.out
+                .iter()
+                .filter(|c| matches!(c, Cmd::Renderer { agent } if agent == "worker"))
+                .count()
+        };
         app.out.clear();
         app.ask_renderers();
         assert_eq!(asked(&app), 1);
         app.ask_renderers();
-        assert_eq!(asked(&app), 1, "an agent is asked once while it stays what it was");
-        app.on_got(Got::Agents { records: vec![record("worker", serde_json::json!({"ratatui": {}}))] });
+        assert_eq!(
+            asked(&app),
+            1,
+            "an agent is asked once while it stays what it was"
+        );
+        app.on_got(Got::Agents {
+            records: vec![record("worker", serde_json::json!({"ratatui": {}}))],
+        });
         assert_eq!(asked(&app), 2, "a record whose view changed is asked again");
     }
 
@@ -1223,7 +1377,9 @@ mod tests {
         app.select("worker".into(), k);
         assert_eq!(app.panels["worker"].kind(), PanelKind::Ratatui);
         assert!(
-            app.out.iter().any(|c| matches!(c, Cmd::Send { target, payload }
+            app.out
+                .iter()
+                .any(|c| matches!(c, Cmd::Send { target, payload }
                 if target == "worker" && payload["type"] == "status")),
             "{:?}",
             app.out.len()
@@ -1234,8 +1390,14 @@ mod tests {
         // the `status` read is still out: its reply is dropped, then the new view's read goes
         assert!(!app.out.iter().any(|c| matches!(c, Cmd::Send { .. })));
         let mut out = Vec::new();
-        assert!(app.panels.get_mut("worker").unwrap().on_reply(&serde_json::json!({}), &mut out));
-        assert!(out.iter().any(|c| matches!(c, Cmd::Send { payload, .. } if payload["type"] == "other")));
+        assert!(app
+            .panels
+            .get_mut("worker")
+            .unwrap()
+            .on_reply(&serde_json::json!({}), &mut out));
+        assert!(out
+            .iter()
+            .any(|c| matches!(c, Cmd::Send { payload, .. } if payload["type"] == "other")));
         // the agent ships none any more: the generic panel
         renderer(&mut app, "worker", None);
         assert_eq!(app.selected_kind(), PanelKind::Generic);
@@ -1265,16 +1427,26 @@ mod tests {
         let sub = r#"{"layout": {"direction": "Vertical", "constraints": [{"Fill": 1}]},
             "blocks": [{"id": "s", "widget": "list", "read": {"verb": "rows"}, "items": "rows", "item": [{"path": "role"}]}],
             "subscribe": {"verb": "watch", "args": {"watcher": "$watcher"}}}"#;
-        let count = |app: &App| app.out.iter().filter(|c| matches!(c, Cmd::Subscribe { agent, call } if agent == "worker" && call.verb == "watch")).count();
+        let count = |app: &App| {
+            app.out.iter().filter(|c| matches!(c, Cmd::Subscribe { agent, call } if agent == "worker" && call.verb == "watch")).count()
+        };
         renderer(&mut app, "worker", Some(sub));
         renderer(&mut app, "worker", Some(sub));
         assert_eq!(count(&app), 1);
         renderer(&mut app, "worker", Some(VIEW));
         renderer(&mut app, "worker", Some(sub));
-        assert_eq!(count(&app), 1, "the same call is not sent again, a watch stays");
+        assert_eq!(
+            count(&app),
+            1,
+            "the same call is not sent again, a watch stays"
+        );
         renderer(&mut app, "worker", None);
         renderer(&mut app, "worker", Some(sub));
-        assert_eq!(count(&app), 2, "an agent that shipped no view and ships one again is sent its call again");
+        assert_eq!(
+            count(&app),
+            2,
+            "an agent that shipped no view and ships one again is sent its call again"
+        );
     }
 
     /// The execution rows moved are read from the newest id any read returned.
@@ -1283,15 +1455,26 @@ mod tests {
         use fantastic_host::model::RowsAfter;
         let mut app = app_on("worker");
         app.link = Link::Up;
-        let rows = |next| Got::Rows { agent: "worker".into(), rows: vec![], full: false, next };
+        let rows = |next| Got::Rows {
+            agent: "worker".into(),
+            rows: vec![],
+            full: false,
+            next,
+        };
         app.on_got(rows(RowsAfter { exec: Some(90) }));
         app.on_got(rows(RowsAfter { exec: Some(40) }));
-        app.on_link(LinkEv::RowsMoved { agent: "worker".into() });
+        app.on_link(LinkEv::RowsMoved {
+            agent: "worker".into(),
+        });
         let after: Vec<_> = app
             .due()
             .into_iter()
             .filter_map(|c| match c {
-                Cmd::Rows { agent, full: false, after } if agent == "worker" => Some(after),
+                Cmd::Rows {
+                    agent,
+                    full: false,
+                    after,
+                } if agent == "worker" => Some(after),
                 _ => None,
             })
             .collect();
@@ -1306,14 +1489,33 @@ mod tests {
         let mut app = app_on("worker");
         app.link = Link::Up;
         let asks = |app: &mut App| {
-            app.due().into_iter().filter(|c| matches!(c, Cmd::Rows { agent, .. } if agent == "worker")).count()
+            app.due()
+                .into_iter()
+                .filter(|c| matches!(c, Cmd::Rows { agent, .. } if agent == "worker"))
+                .count()
         };
         assert_eq!(asks(&mut app), 1, "the first read");
         assert_eq!(asks(&mut app), 0, "one read out at a time");
-        app.on_link(LinkEv::RowsMoved { agent: "worker".into() });
-        app.on_got(Got::Rows { agent: "worker".into(), rows: vec![], full: false, next: RowsAfter::default() });
-        assert_eq!(asks(&mut app), 1, "the event that came while the read was out reads again");
-        app.on_got(Got::Rows { agent: "worker".into(), rows: vec![], full: false, next: RowsAfter::default() });
+        app.on_link(LinkEv::RowsMoved {
+            agent: "worker".into(),
+        });
+        app.on_got(Got::Rows {
+            agent: "worker".into(),
+            rows: vec![],
+            full: false,
+            next: RowsAfter::default(),
+        });
+        assert_eq!(
+            asks(&mut app),
+            1,
+            "the event that came while the read was out reads again"
+        );
+        app.on_got(Got::Rows {
+            agent: "worker".into(),
+            rows: vec![],
+            full: false,
+            next: RowsAfter::default(),
+        });
         assert_eq!(asks(&mut app), 0, "nothing moved since: no read");
     }
 
@@ -1324,13 +1526,31 @@ mod tests {
         let mut app = app_on("worker");
         app.link = Link::Up;
         let _ = app.due();
-        assert!(!app.due().iter().any(|c| matches!(c, Cmd::Ps)), "nothing moved: no read");
-        app.on_link(LinkEv::AgentEvent { agent: "worker".into(), payload: serde_json::json!({"type": "status", "phase": "done"}) });
-        assert!(app.due().iter().any(|c| matches!(c, Cmd::Ps)), "the tasks are read again");
+        assert!(
+            !app.due().iter().any(|c| matches!(c, Cmd::Ps)),
+            "nothing moved: no read"
+        );
+        app.on_link(LinkEv::AgentEvent {
+            agent: "worker".into(),
+            payload: serde_json::json!({"type": "status", "phase": "done"}),
+        });
+        assert!(
+            app.due().iter().any(|c| matches!(c, Cmd::Ps)),
+            "the tasks are read again"
+        );
         // the pass ends while that read is out: its answer does not swallow the event
-        app.on_link(LinkEv::AgentEvent { agent: "worker".into(), payload: serde_json::json!({"type": "status", "phase": "done"}) });
+        app.on_link(LinkEv::AgentEvent {
+            agent: "worker".into(),
+            payload: serde_json::json!({"type": "status", "phase": "done"}),
+        });
         app.on_got(Got::Ps(vec![]));
-        assert!(app.due().iter().any(|c| matches!(c, Cmd::Ps)), "read again after the answer lands");
-        assert!(!app.due().iter().any(|c| matches!(c, Cmd::Ps)), "then nothing moved: no read");
+        assert!(
+            app.due().iter().any(|c| matches!(c, Cmd::Ps)),
+            "read again after the answer lands"
+        );
+        assert!(
+            !app.due().iter().any(|c| matches!(c, Cmd::Ps)),
+            "then nothing moved: no read"
+        );
     }
 }

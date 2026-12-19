@@ -56,9 +56,7 @@ fn blank_thinking(g: &Grammar, text: &str) -> String {
     while let Some(off) = text[at..].find(open) {
         let body = at + off + open.len();
         out.push_str(&text[at..body]);
-        let stop = text[body..]
-            .find(close)
-            .map_or(text.len(), |e| body + e);
+        let stop = text[body..].find(close).map_or(text.len(), |e| body + e);
         out.push_str(&blank(&text[body..stop]));
         at = stop;
         if at == text.len() {
@@ -227,7 +225,10 @@ pub fn scan(g: &Grammar, text: &str) -> Vec<Scanned> {
         at = f.end;
         // a native call marker still open before it wraps it too (`<|tool_call>`,
         // `<|content_invoke_tool_json|>`, `<｜tool▁calls▁begin｜>`: no tag by the tag rule)
-        let wrapper = open.first().cloned().or_else(|| native_open(g, &masked[..f.start]));
+        let wrapper = open
+            .first()
+            .cloned()
+            .or_else(|| native_open(g, &masked[..f.start]));
         out.push(Scanned { found: f, wrapper });
     }
     out
@@ -246,7 +247,9 @@ pub(crate) fn native_block<'g>(g: &'g Grammar, text: &str) -> Option<(&'g str, u
         .filter_map(|(o, c)| masked.find(o).map(|at| (o, c, at)))
         .min_by_key(|(_, _, at)| *at)?;
     let body = start + opener.len();
-    let end = masked[body..].find(closer).map_or(text.len(), |r| body + r + closer.len());
+    let end = masked[body..]
+        .find(closer)
+        .map_or(text.len(), |r| body + r + closer.len());
     Some((opener, start, end))
 }
 
@@ -256,7 +259,11 @@ fn native_open(g: &Grammar, before: &str) -> Option<OpenTag> {
         .into_iter()
         .filter_map(|(o, c)| {
             let at = before.rfind(o)?;
-            before[at + o.len()..].find(c).is_none().then(|| OpenTag { start: at, end: at + o.len(), name: o.to_string() })
+            before[at + o.len()..].find(c).is_none().then(|| OpenTag {
+                start: at,
+                end: at + o.len(),
+                name: o.to_string(),
+            })
         })
         .min_by_key(|t| t.start)
 }

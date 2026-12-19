@@ -30,7 +30,10 @@ pub enum Ev {
     Note(String),
     /// A boot step the command line asked for (`ai BACKEND …`, `run COMMAND…`) came to its
     /// end: said by the ViewModel, which stops the run when it failed.
-    Boot { step: BootStep, result: Result<String, String> },
+    Boot {
+        step: BootStep,
+        result: Result<String, String>,
+    },
     /// The `web` boot settled (#920: the boot does not wait for it): the canvas's URLs when
     /// the command line asked for the canvas, or why there are none.
     Served(Result<Option<crate::kern::web::Urls>, String>),
@@ -273,7 +276,9 @@ impl Cmd {
             Cmd::Stream { .. } => What::Send,
             Cmd::OpenTerminal { .. } | Cmd::CloseTerminal => What::Act,
             Cmd::Backends | Cmd::Keys | Cmd::KeyMode | Cmd::Saved | Cmd::Prefer { .. } => What::Act,
-            Cmd::WizardCreate { .. } | Cmd::WizardFromSaved { .. } | Cmd::WizardSaveEdit { .. } => What::Act,
+            Cmd::WizardCreate { .. } | Cmd::WizardFromSaved { .. } | Cmd::WizardSaveEdit { .. } => {
+                What::Act
+            }
         }
     }
 
@@ -281,10 +286,7 @@ impl Cmd {
     /// retry after a dropped link JOINS the original instead of running twice,
     /// and acts get no client-side timeout. Reads get neither.
     pub fn is_act(&self) -> bool {
-        matches!(
-            self,
-            Cmd::Send { .. } | Cmd::Typed { .. }
-        )
+        matches!(self, Cmd::Send { .. } | Cmd::Typed { .. })
     }
 }
 

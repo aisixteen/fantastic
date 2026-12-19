@@ -138,7 +138,9 @@ impl Gone {
     /// of this kernel) are never gone.
     pub(crate) fn has(&mut self, kernel: &Kernel, caller: &str) -> bool {
         self.0.retain(|id, was| {
-            kernel.resolve_target(id).is_some_and(|a| std::ptr::eq(was.as_ptr(), Arc::as_ptr(&a)))
+            kernel
+                .resolve_target(id)
+                .is_some_and(|a| std::ptr::eq(was.as_ptr(), Arc::as_ptr(&a)))
         });
         if caller == "kernel" || caller.contains('|') {
             return false;
@@ -389,7 +391,13 @@ impl Watches {
     /// `holder` is being deleted: drop every hold it has on this bridge, whatever its
     /// paths, and mark it gone, so a `watch_path` of its that reaches the bridge after
     /// this takes no hold.
-    pub(crate) fn release_holder(&self, agent_id: &AgentId, holder: &Arc<Agent>, root: &Path, kernel: &Arc<Kernel>) {
+    pub(crate) fn release_holder(
+        &self,
+        agent_id: &AgentId,
+        holder: &Arc<Agent>,
+        root: &Path,
+        kernel: &Arc<Kernel>,
+    ) {
         let mut all = self.by_bridge.lock().expect("watches");
         let held = all.entry(agent_id.0.clone()).or_default();
         held.gone.mark(holder);
@@ -518,7 +526,8 @@ fn rewatch(
             batch.clear();
             // `allow` is read LIVE: a path the bridge stopped exposing after the
             // watch was armed reports nothing more.
-            let allow = k.resolve_target(me.as_str())
+            let allow = k
+                .resolve_target(me.as_str())
                 .map(|a| crate::allow_list(&a.record().meta))
                 .unwrap_or_default();
             for (rel, kind) in changes {

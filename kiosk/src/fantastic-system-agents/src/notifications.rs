@@ -212,14 +212,12 @@ mod declared {
     /// No args. {available, why?, server (owned|taken: <unique name>|none), items: [{id, app, summary, body, urgency (low|normal|critical), actions: [[key, label]], at_ms, expires_ms|null, category?, desktop_entry?, resident?, quiet?}] (oldest first, at most 50), do_not_disturb}. Expiry runs on a 5 s clock: -1 is 8 s, 0 and critical never.
     #[derive(Debug, Deserialize, JsonSchema)]
     #[serde(deny_unknown_fields)]
-    pub struct State {
-    }
+    pub struct State {}
 
     /// Kernel lifecycle — starts the agent's loop (takes the name on the session bus without queueing, serves it). Returns {running}.
     #[derive(Debug, Deserialize, JsonSchema)]
     #[serde(deny_unknown_fields)]
-    pub struct Boot {
-    }
+    pub struct Boot {}
 
     /// args: summary, body?, urgency? (low|normal|critical). Posts a notification as app `fantastic`. Refused: bad_arg, unavailable (the name is not ours). Returns the state.
     #[derive(Debug, Deserialize, JsonSchema, Serialize)]
@@ -246,8 +244,7 @@ mod declared {
     /// No args. Closes every notification (reason 2). Refused: unavailable. Returns the state.
     #[derive(Debug, Deserialize, JsonSchema, Serialize)]
     #[serde(deny_unknown_fields)]
-    pub struct DismissAll {
-    }
+    pub struct DismissAll {}
 
     /// args: id, action (a key from the item's `actions`). Emits ActionInvoked, then closes it (reason 2) unless the item is `resident`. Refused: bad_arg, not_found, unavailable. Returns the state.
     #[derive(Debug, Deserialize, JsonSchema, Serialize)]

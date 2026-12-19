@@ -22,9 +22,9 @@ use fantastic_kernel::{AgentId, Kernel};
 use serde_json::{json, Value};
 
 use crate::helpers::{mint_send_id, now_secs};
+use crate::machine::{NOT_ARRIVALS, PASS_ENDS};
 use crate::memory::MemResult;
 use crate::state::{state_for, Arrival};
-use crate::machine::{NOT_ARRIVALS, PASS_ENDS};
 
 /// A message to store and wake on.
 pub(crate) struct Incoming {
@@ -56,7 +56,15 @@ pub(crate) async fn arrive<R, F, Fut>(
     F: FnOnce(R, MemResult<i64>) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
-    arrive_with(kernel, self_id, m, if wakes { Wake::Yes } else { Wake::No }, rec, next).await;
+    arrive_with(
+        kernel,
+        self_id,
+        m,
+        if wakes { Wake::Yes } else { Wake::No },
+        rec,
+        next,
+    )
+    .await;
 }
 
 /// What an arrival does once it is stored.
@@ -91,7 +99,9 @@ pub(crate) async fn arrive_with<R, F, Fut>(
     // owed from here: the agent is not idle while its row waits for its turn; the guard gives
     // it back if the arrival is dropped before its callback owns it
     let owed = Owed::new(kernel, self_id);
-    let gate = Arc::clone(&state_for(kernel, self_id).arrivals).lock_owned().await;
+    let gate = Arc::clone(&state_for(kernel, self_id).arrivals)
+        .lock_owned()
+        .await;
     // THE ROW ID IS MINTED AT THE APPEND: stamped now (its `ts` and UTC offset), its
     // images and its sender on it
     let id = kernel.mint_id();
@@ -107,42 +117,48 @@ pub(crate) async fn arrive_with<R, F, Fut>(
     crate::row_attrs::Stamp::now().apply(&mut row);
     let row = crate::row_attrs::with_source(row, &m.origin);
     let (k, me) = (Arc::clone(kernel), self_id.clone());
-    crate::steps::append(self_id, kernel, &[row], (rec, m), move |(rec, m), r| async move {
-        let r = r.map(|_| id);
-        // landed in the head: the next arrival may mint its id
-        drop(gate);
-        if r.is_err() || wake_mode == Wake::No {
-            owed.release();
-            return next(rec, r).await;
-        }
-        let (k2, me2) = (Arc::clone(&k), me.clone());
-        let land = move |(rec, m, owed): (R, Incoming, Owed)| async move {
-            let state = state_for(&k2, &me2);
-            state
-                .life
-                .lock()
-                .expect("life poisoned")
-                .unread
-                .push(Arrival {
-                    row_id: id,
-                    client_id: m.client_id,
-                    origin: m.origin,
-                    text: m.text,
-                    send_id: mint_send_id(),
-                    at: now_secs(),
-                    notice: m.notice,
-                });
-            state.changed();
-            wake(&k2, &me2);
-            owed.release();
-            next(rec, r).await;
-        };
-        if wake_mode == Wake::Force {
-            crate::force::cut(&k, &me, Box::new(move || Box::pin(land((rec, m, owed))))).await;
-        } else {
-            land((rec, m, owed)).await;
-        }
-    })
+    crate::steps::append(
+        self_id,
+        kernel,
+        &[row],
+        (rec, m),
+        move |(rec, m), r| async move {
+            let r = r.map(|_| id);
+            // landed in the head: the next arrival may mint its id
+            drop(gate);
+            if r.is_err() || wake_mode == Wake::No {
+                owed.release();
+                return next(rec, r).await;
+            }
+            let (k2, me2) = (Arc::clone(&k), me.clone());
+            let land = move |(rec, m, owed): (R, Incoming, Owed)| async move {
+                let state = state_for(&k2, &me2);
+                state
+                    .life
+                    .lock()
+                    .expect("life poisoned")
+                    .unread
+                    .push(Arrival {
+                        row_id: id,
+                        client_id: m.client_id,
+                        origin: m.origin,
+                        text: m.text,
+                        send_id: mint_send_id(),
+                        at: now_secs(),
+                        notice: m.notice,
+                    });
+                state.changed();
+                wake(&k2, &me2);
+                owed.release();
+                next(rec, r).await;
+            };
+            if wake_mode == Wake::Force {
+                crate::force::cut(&k, &me, Box::new(move || Box::pin(land((rec, m, owed))))).await;
+            } else {
+                land((rec, m, owed)).await;
+            }
+        },
+    )
     .await;
 }
 
@@ -190,14 +206,22 @@ impl Drop for Owed {
 
 /// TESTS: [`arrive`] driven to its end — the row's id, or the store's refusal.
 #[cfg(test)]
-pub(crate) async fn arrived(kernel: &Arc<Kernel>, self_id: &AgentId, m: Incoming, wakes: bool) -> MemResult<i64> {
+pub(crate) async fn arrived(
+    kernel: &Arc<Kernel>,
+    self_id: &AgentId,
+    m: Incoming,
+    wakes: bool,
+) -> MemResult<i64> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     arrive(kernel, self_id, m, wakes, (), move |(), r| async move {
         let _ = tx.send(r);
     })
     .await;
-    rx.await
-        .unwrap_or_else(|_| Err(crate::memory::MemoryStoreError("the arrival was dropped".into())))
+    rx.await.unwrap_or_else(|_| {
+        Err(crate::memory::MemoryStoreError(
+            "the arrival was dropped".into(),
+        ))
+    })
 }
 
 /// Harness text to the agent itself (a restart's dead letters, an undelivered inquiry
@@ -227,7 +251,12 @@ pub(crate) fn wake(kernel: &Arc<Kernel>, self_id: &AgentId) {
     let state = state_for(kernel, self_id);
     let next = {
         let mut life = state.life.lock().expect("life poisoned");
-        if life.running || life.paused || life.booting || life.unread.is_empty() || kernel.draining() {
+        if life.running
+            || life.paused
+            || life.booting
+            || life.unread.is_empty()
+            || kernel.draining()
+        {
             None
         } else {
             life.running = true;
@@ -346,7 +375,14 @@ pub(crate) fn read_by_pass(kernel: &Kernel, self_id: &AgentId, read: &[i64]) {
 /// message, so it is not counted.
 pub(crate) fn unread_count(kernel: &Kernel, self_id: &AgentId) -> usize {
     let state = state_for(kernel, self_id);
-    let n = state.life.lock().expect("life poisoned").unread.iter().filter(|a| !a.notice).count();
+    let n = state
+        .life
+        .lock()
+        .expect("life poisoned")
+        .unread
+        .iter()
+        .filter(|a| !a.notice)
+        .count();
     n
 }
 
@@ -363,8 +399,12 @@ pub(crate) fn has_unread(kernel: &Kernel, self_id: &AgentId) -> bool {
 /// conversation is not loaded. The next step gets how many MESSAGES came back (a stored
 /// notice — the harness's own text, a restart notice among them — goes back on the list
 /// but is not counted), or the store's refusal of the read.
-pub(crate) async fn restore_unread<R, F, Fut>(kernel: &Arc<Kernel>, self_id: &AgentId, rec: R, next: F)
-where
+pub(crate) async fn restore_unread<R, F, Fut>(
+    kernel: &Arc<Kernel>,
+    self_id: &AgentId,
+    rec: R,
+    next: F,
+) where
     R: Send + 'static,
     F: FnOnce(R, MemResult<usize>) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
@@ -419,12 +459,18 @@ fn unread_back(kernel: &Kernel, self_id: &AgentId, rows: &[Value]) -> usize {
     }
     back.reverse();
     let earlier = kernel.rows.restored_bound();
-    let n = back.iter().filter(|a| !a.notice && a.row_id < earlier).count();
+    let n = back
+        .iter()
+        .filter(|a| !a.notice && a.row_id < earlier)
+        .count();
     let state = state_for(kernel, self_id);
     {
         let mut life = state.life.lock().expect("life poisoned");
         let known: std::collections::HashSet<i64> = life.unread.iter().map(|a| a.row_id).collect();
-        let mut merged: Vec<Arrival> = back.into_iter().filter(|a| !known.contains(&a.row_id)).collect();
+        let mut merged: Vec<Arrival> = back
+            .into_iter()
+            .filter(|a| !known.contains(&a.row_id))
+            .collect();
         merged.append(&mut life.unread);
         life.unread = merged;
     }
@@ -447,7 +493,11 @@ mod tests_owed {
         let o = Owed::new(&kernel, &id);
         assert_eq!(open_of(&kernel, &id), 1);
         drop(o);
-        assert_eq!(open_of(&kernel, &id), 0, "a cancelled arrival leaks no debt");
+        assert_eq!(
+            open_of(&kernel, &id),
+            0,
+            "a cancelled arrival leaks no debt"
+        );
     }
 
     /// #1153: a restart notice left unread goes back on the list but is not counted as a
@@ -461,7 +511,11 @@ mod tests_owed {
             json!({"id": 3, "role": "user", "kind": "notice", "content": "a notice"}),
             json!({"id": 2, "role": "user", "content": "a message", "attributes": {"source": "p"}}),
         ];
-        assert_eq!(unread_back(&kernel, &id, &rows), 1, "only the message counts");
+        assert_eq!(
+            unread_back(&kernel, &id, &rows),
+            1,
+            "only the message counts"
+        );
         assert_eq!(unread_count(&kernel, &id), 1, "a pause holds one message");
         let listed = state_for(&kernel, &id).life.lock().unwrap().unread.len();
         assert_eq!(listed, 2, "both are read by the next pass");
@@ -480,7 +534,11 @@ mod tests_owed {
             json!({"id": 150, "role": "user", "content": "arrived at this boot", "attributes": {"source": "p"}}),
             json!({"id": 50, "role": "user", "content": "unread at the stop", "attributes": {"source": "p"}}),
         ];
-        assert_eq!(unread_back(&kernel, &id, &rows), 1, "only the earlier process's message counts");
+        assert_eq!(
+            unread_back(&kernel, &id, &rows),
+            1,
+            "only the earlier process's message counts"
+        );
         let listed = state_for(&kernel, &id).life.lock().unwrap().unread.len();
         assert_eq!(listed, 2, "both are read by the next pass");
     }
@@ -492,7 +550,11 @@ mod tests_owed {
         let (a, b) = (Owed::new(&kernel, &id), Owed::new(&kernel, &id));
         assert_eq!(open_of(&kernel, &id), 2);
         a.release();
-        assert_eq!(open_of(&kernel, &id), 1, "release does not count again at its drop");
+        assert_eq!(
+            open_of(&kernel, &id),
+            1,
+            "release does not count again at its drop"
+        );
         drop(b);
         assert_eq!(open_of(&kernel, &id), 0);
     }

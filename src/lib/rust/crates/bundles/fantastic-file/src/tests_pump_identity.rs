@@ -14,12 +14,20 @@ const DATA: &[u8] = b"G-DATA";
 async fn op(k: &Arc<Kernel>, target: &str, payload: Value, as_: Option<&str>) -> Value {
     let item = Item::new(AgentId::from(target), payload);
     match as_ {
-        None => fantastic_kernel::test_support::send_settled(k, vec![item]).await.remove(0).result,
-        Some(who) => {
-            fantastic_kernel::test_support::as_agent(AgentId::from(who), fantastic_kernel::test_support::send_settled(k, vec![item]))
+        None => {
+            fantastic_kernel::test_support::send_settled(k, vec![item])
                 .await
                 .remove(0)
                 .result
+        }
+        Some(who) => {
+            fantastic_kernel::test_support::as_agent(
+                AgentId::from(who),
+                fantastic_kernel::test_support::send_settled(k, vec![item]),
+            )
+            .await
+            .remove(0)
+            .result
         }
     }
 }
@@ -65,25 +73,31 @@ async fn wire(tmp: &tempfile::TempDir, f_reaches_g: bool) -> Arc<Kernel> {
     };
     bridge(&k, tmp, "g", json!({})).await;
     bridge(&k, tmp, "f", json!({"can": f_can})).await;
-    fantastic_kernel::test_support::register(&k, Agent::new(
-        AgentId::from("c"),
-        None,
-        Some(AgentId::from("kernel_state")),
-        json!({"can": {"f": {"call": ["*"]}}})
-            .as_object()
-            .cloned()
-            .unwrap(),
-        PathBuf::new(),
-        false,
-    ));
-    let w = fantastic_kernel::test_support::send_settled(&k, vec![Item::new(
+    fantastic_kernel::test_support::register(
+        &k,
+        Agent::new(
+            AgentId::from("c"),
+            None,
+            Some(AgentId::from("kernel_state")),
+            json!({"can": {"f": {"call": ["*"]}}})
+                .as_object()
+                .cloned()
+                .unwrap(),
+            PathBuf::new(),
+            false,
+        ),
+    );
+    let w = fantastic_kernel::test_support::send_settled(
+        &k,
+        vec![Item::new(
             AgentId::from("g"),
             json!({"type": "write_stream", "path": "data.txt", "bytes": null, "truncate": true}),
         )
-        .with_binary_key("bytes", DATA.to_vec())])
-        .await
-        .remove(0)
-        .result;
+        .with_binary_key("bytes", DATA.to_vec())],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(w["written"], DATA.len(), "{w}");
     k
 }

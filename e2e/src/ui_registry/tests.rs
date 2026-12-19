@@ -30,7 +30,11 @@ const MIN_UI: usize = 50;
 #[test]
 fn the_checked_in_registry_names_every_ui_test() {
     let (cfg, tests, ui) = real();
-    assert!(ui.len() >= MIN_UI, "the guard read {} UI tests, fewer than {MIN_UI}", ui.len());
+    assert!(
+        ui.len() >= MIN_UI,
+        "the guard read {} UI tests, fewer than {MIN_UI}",
+        ui.len()
+    );
     assert_eq!(check(&cfg, &tests, &ui), Vec::<String>::new());
     let (_, all) = load(&crate::Harness::base().repo).unwrap();
     assert_eq!(all.len(), tests.len());
@@ -43,10 +47,22 @@ fn planted_registry_faults_fail_the_guard_by_name() {
     let (cfg, mut tests, mut ui) = real();
     let dropped = "E278_canvas_fit_start";
     tests.shift_remove(dropped).unwrap();
-    tests.insert("E999_gone".into(), json!({"tag": "layout", "reason": "r", "guards": "#1"}));
-    tests.insert("E998_bad_tag".into(), json!({"tag": "wide", "reason": "r", "guards": "#1"}));
-    tests.insert("E997_no_reason".into(), json!({"tag": "layout", "reason": " ", "guards": "#1"}));
-    tests.insert("E996_bad_guard".into(), json!({"tag": "layout", "reason": "r", "guards": "913"}));
+    tests.insert(
+        "E999_gone".into(),
+        json!({"tag": "layout", "reason": "r", "guards": "#1"}),
+    );
+    tests.insert(
+        "E998_bad_tag".into(),
+        json!({"tag": "wide", "reason": "r", "guards": "#1"}),
+    );
+    tests.insert(
+        "E997_no_reason".into(),
+        json!({"tag": "layout", "reason": " ", "guards": "#1"}),
+    );
+    tests.insert(
+        "E996_bad_guard".into(),
+        json!({"tag": "layout", "reason": "r", "guards": "913"}),
+    );
     ui.extend(set(&["E998_bad_tag", "E997_no_reason", "E996_bad_guard"]));
     let mut got = check(&cfg, &tests, &ui);
     got.sort();
@@ -69,7 +85,13 @@ fn cfg() -> Config {
 #[test]
 fn a_run_with_no_test_fails_the_guard() {
     let tests = map(json!({"E1_a": {"tag": "independent", "reason": "r", "guards": "none: old"}}));
-    assert_eq!(check(&cfg(), &tests, &set(&["E1_a"])), ["the narrow run would contain no test", "the webkit run would contain no test"]);
+    assert_eq!(
+        check(&cfg(), &tests, &set(&["E1_a"])),
+        [
+            "the narrow run would contain no test",
+            "the webkit run would contain no test"
+        ]
+    );
     let tests = map(json!({}));
     assert_eq!(check(&cfg(), &tests, &set(&[])).len(), 3);
 }
@@ -93,7 +115,10 @@ fn each_run_takes_its_viewport_and_driver_from_the_config() {
     let c = cfg();
     assert_eq!(c.viewport(Run::Wide), (1400, 900));
     assert_eq!(c.viewport(Run::Narrow), (390, 844));
-    assert!(c.viewport(Run::Narrow).0 < 768, "narrow forces col: under the 768 px breakpoint");
+    assert!(
+        c.viewport(Run::Narrow).0 < 768,
+        "narrow forces col: under the 768 px breakpoint"
+    );
     assert_eq!(c.driver(Run::Wide), Driver::Chrome);
     assert_eq!(c.driver(Run::Webkit), Driver::Webkitgtk);
 }
@@ -110,19 +135,45 @@ fn a_config_out_of_form_is_refused_by_name() {
         *at = v;
         Config::parse(&d).unwrap_err().to_string()
     };
-    assert_eq!(with(&["runs", "narrow", "viewport"], json!([0, 844])), "runs.narrow: viewport is not [width, height]");
-    assert_eq!(with(&["runs", "webkit", "driver"], json!("firefox")), "runs.webkit: driver Some(\"firefox\") is neither chrome nor webkitgtk");
-    assert_eq!(with(&["tags", "layout"], json!(["wide", "tall"])), "tags.layout: \"tall\" is not a run");
+    assert_eq!(
+        with(&["runs", "narrow", "viewport"], json!([0, 844])),
+        "runs.narrow: viewport is not [width, height]"
+    );
+    assert_eq!(
+        with(&["runs", "webkit", "driver"], json!("firefox")),
+        "runs.webkit: driver Some(\"firefox\") is neither chrome nor webkitgtk"
+    );
+    assert_eq!(
+        with(&["tags", "layout"], json!(["wide", "tall"])),
+        "tags.layout: \"tall\" is not a run"
+    );
     let mut d = good.clone();
-    d.as_object_mut().unwrap().get_mut("runs").unwrap().as_object_mut().unwrap().insert("tall".into(), json!({}));
-    assert_eq!(Config::parse(&d).unwrap_err().to_string(), "runs: \"tall\" is not a run (wide, narrow, webkit)");
+    d.as_object_mut()
+        .unwrap()
+        .get_mut("runs")
+        .unwrap()
+        .as_object_mut()
+        .unwrap()
+        .insert("tall".into(), json!({}));
+    assert_eq!(
+        Config::parse(&d).unwrap_err().to_string(),
+        "runs: \"tall\" is not a run (wide, narrow, webkit)"
+    );
 }
 
 #[test]
 fn a_journey_step_carries_its_registry_name() {
-    let (all, _) = entries(&map(json!({"E278_canvas_fit_start": {"tag": "layout", "reason": "r", "guards": "#905"}})));
-    assert_eq!(step(&all, "E278_canvas_fit_start", "the first agent is shown").unwrap(), "E278_canvas_fit_start: the first agent is shown");
-    assert!(step(&all, "E1_nothing", "x").unwrap_err().to_string().contains("does not have"));
+    let (all, _) = entries(&map(
+        json!({"E278_canvas_fit_start": {"tag": "layout", "reason": "r", "guards": "#905"}}),
+    ));
+    assert_eq!(
+        step(&all, "E278_canvas_fit_start", "the first agent is shown").unwrap(),
+        "E278_canvas_fit_start: the first agent is shown"
+    );
+    assert!(step(&all, "E1_nothing", "x")
+        .unwrap_err()
+        .to_string()
+        .contains("does not have"));
 }
 
 #[test]
@@ -140,7 +191,16 @@ fn scenario_folders_are_read_when_there_are_some() {
 #[test]
 fn a_test_is_in_the_runs_its_tag_lists() {
     let (cfg, all) = load(&crate::Harness::base().repo).unwrap();
-    assert_eq!(runs_of(&cfg, &all, "E281_chat_long_text_badge_gone").unwrap(), [Run::Wide, Run::Narrow, Run::Webkit]);
-    assert_eq!(runs_of(&cfg, &all, "E283_scenario_kernel").unwrap(), [Run::Wide]);
-    assert!(runs_of(&cfg, &all, "E1_nothing").unwrap_err().to_string().contains("not in"));
+    assert_eq!(
+        runs_of(&cfg, &all, "E281_chat_long_text_badge_gone").unwrap(),
+        [Run::Wide, Run::Narrow, Run::Webkit]
+    );
+    assert_eq!(
+        runs_of(&cfg, &all, "E283_scenario_kernel").unwrap(),
+        [Run::Wide]
+    );
+    assert!(runs_of(&cfg, &all, "E1_nothing")
+        .unwrap_err()
+        .to_string()
+        .contains("not in"));
 }

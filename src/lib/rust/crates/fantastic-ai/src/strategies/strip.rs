@@ -35,8 +35,8 @@ use super::{fit_tail, Projection, ProjectionCtx};
 use crate::constants::NOTICE_ENVELOPE_RESERVE;
 use crate::grammar::Grammar;
 use crate::history_view::blocks;
-use crate::route::header::{blocks as reply_blocks, reply};
 use crate::model_format::map::{pieces_of, with_pieces, Piece};
+use crate::route::header::{blocks as reply_blocks, reply};
 use fantastic_kernel::Kernel;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -112,7 +112,11 @@ fn render(
     let (mut n, mut saved) = (0usize, 0i64);
     for m in body {
         // a reply row with no id has no row to recall: it is never stubbed
-        let Some(id) = m.get("id").and_then(Value::as_i64).filter(|_| is_reply(m, own)) else {
+        let Some(id) = m
+            .get("id")
+            .and_then(Value::as_i64)
+            .filter(|_| is_reply(m, own))
+        else {
             out.push(m.clone());
             continue;
         };

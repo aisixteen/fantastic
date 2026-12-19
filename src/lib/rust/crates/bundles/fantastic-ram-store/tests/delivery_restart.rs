@@ -73,7 +73,10 @@ impl Handler for Rec {
 fn registry(seen: &Arc<Seen>) -> BundleRegistry {
     let mut reg = BundleRegistry::new();
     register_root_loader(&mut reg);
-    reg.register(fantastic_ram_store::HANDLER_MODULE, RamStoreBundle::default());
+    reg.register(
+        fantastic_ram_store::HANDLER_MODULE,
+        RamStoreBundle::default(),
+    );
     reg.register(
         "rec.tools",
         Rec {
@@ -94,12 +97,19 @@ fn root_id(k: &Arc<Kernel>) -> String {
 }
 
 async fn first(dir: &std::path::Path, seen: &Arc<Seen>) -> Arc<Kernel> {
-    let k = bootstrap(registry(seen), BootstrapOptions::one_shot(dir.join(".fantastic"), dir))
-        .expect("boot")
-        .kernel;
+    let k = bootstrap(
+        registry(seen),
+        BootstrapOptions::one_shot(dir.join(".fantastic"), dir),
+    )
+    .expect("boot")
+    .kernel;
     call(&k, &root_id(&k), json!({"type": "boot"})).await;
     for id in ["a", "b", "memory"] {
-        let hm = if id == "memory" { "ram_store.tools" } else { "rec.tools" };
+        let hm = if id == "memory" {
+            "ram_store.tools"
+        } else {
+            "rec.tools"
+        };
         let r = call(
             &k,
             "kernel",
@@ -125,9 +135,12 @@ async fn next(k: &Arc<Kernel>, dir: &std::path::Path, seen: &Arc<Seen>) -> Arc<K
         let a = k.resolve_target(id.as_str()).unwrap();
         fantastic_kernel::persistence::write_record_at(&a.agent_file(), &a.record()).unwrap();
     }
-    let k2 = bootstrap(registry(seen), BootstrapOptions::one_shot(dir.join(".fantastic"), dir))
-        .expect("reboot")
-        .kernel;
+    let k2 = bootstrap(
+        registry(seen),
+        BootstrapOptions::one_shot(dir.join(".fantastic"), dir),
+    )
+    .expect("reboot")
+    .kernel;
     call(&k2, "memory", json!({"type": "inject", "tables": tables})).await;
     k2
 }
@@ -158,7 +171,9 @@ async fn an_undelivered_settle_is_delivered_after_a_restart() {
     let _stalled = tokio::spawn(async move {
         as_agent(
             AgentId::from("a"),
-            fantastic_kernel::send::as_operator(k1.send(vec![Item::new(AgentId::from("b"), json!({"type": "work"}))])),
+            fantastic_kernel::send::as_operator(
+                k1.send(vec![Item::new(AgentId::from("b"), json!({"type": "work"}))]),
+            ),
         )
         .await
     });
@@ -177,7 +192,10 @@ async fn an_undelivered_settle_is_delivered_after_a_restart() {
     let k2 = next(&k, tmp.path(), &seen2).await;
     let settle_before = stored(&k2, "settle", pid).await;
     assert_eq!(settle_before.len(), 1, "the settle row reached the store");
-    assert!(stored(&k2, "delivered", pid).await.is_empty(), "no delivery recorded");
+    assert!(
+        stored(&k2, "delivered", pid).await.is_empty(),
+        "no delivery recorded"
+    );
     assert_eq!(k2.start(false).await["started"], json!(true));
     let got = seen2.replies.lock().unwrap().clone();
     assert_eq!(got.len(), 1, "delivered once at the start: {got:?}");
@@ -194,7 +212,11 @@ async fn an_undelivered_settle_is_delivered_after_a_restart() {
     assert_eq!(stored(&k3, "settle", pid).await, settle_before);
     assert_eq!(stored(&k3, "delivered", pid).await.len(), 1);
     assert_eq!(k3.start(false).await["started"], json!(true));
-    assert!(seen3.replies.lock().unwrap().is_empty(), "{:?}", seen3.replies.lock().unwrap());
+    assert!(
+        seen3.replies.lock().unwrap().is_empty(),
+        "{:?}",
+        seen3.replies.lock().unwrap()
+    );
     // and the ledger still holds the call, settled
     let entries = call(&k3, "kernel", json!({"type": "ledger", "limit": 1000}))
         .await
@@ -202,7 +224,10 @@ async fn an_undelivered_settle_is_delivered_after_a_restart() {
         .as_array()
         .cloned()
         .unwrap_or_default();
-    let e = entries.iter().find(|e| e["id"] == json!(pid)).expect("the call is in the ledger");
+    let e = entries
+        .iter()
+        .find(|e| e["id"] == json!(pid))
+        .expect("the call is in the ledger");
     assert_eq!(e["status"], json!("completed"), "{e}");
 }
 

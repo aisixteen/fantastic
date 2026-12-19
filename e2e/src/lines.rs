@@ -64,8 +64,15 @@ pub fn is_not_allowed(reply: &Value, arg: &str) -> bool {
 #[must_use]
 pub fn runs(allowed: &[&str], what: &str) -> String {
     let pats: Vec<String> = allowed.iter().map(|p| format!("`{p}`")).collect();
-    let head = if what.is_empty() { String::new() } else { format!("{what} ") };
-    format!("{head}Runs only commands matching (regex over the whole command line): {}.", pats.join(", "))
+    let head = if what.is_empty() {
+        String::new()
+    } else {
+        format!("{what} ")
+    };
+    format!(
+        "{head}Runs only commands matching (regex over the whole command line): {}.",
+        pats.join(", ")
+    )
 }
 
 #[cfg(test)]
@@ -74,16 +81,34 @@ mod tests {
 
     #[test]
     fn the_two_refusals() {
-        assert!(is_unknown(&json!({"reason": "unknown_agent", "error": "no agent 'b'"}), "b"));
-        assert!(!is_unknown(&json!({"reason": "unknown_agent", "error": "no agent 'b'", "hint": "x"}), "b"));
-        assert!(is_not_allowed(&json!({"reason": "not_allowed", "arg": "list", "hint": "h"}), "list"));
-        assert!(!is_not_allowed(&json!({"reason": "not_allowed", "arg": "list"}), "list"));
+        assert!(is_unknown(
+            &json!({"reason": "unknown_agent", "error": "no agent 'b'"}),
+            "b"
+        ));
+        assert!(!is_unknown(
+            &json!({"reason": "unknown_agent", "error": "no agent 'b'", "hint": "x"}),
+            "b"
+        ));
+        assert!(is_not_allowed(
+            &json!({"reason": "not_allowed", "arg": "list", "hint": "h"}),
+            "list"
+        ));
+        assert!(!is_not_allowed(
+            &json!({"reason": "not_allowed", "arg": "list"}),
+            "list"
+        ));
     }
 
     #[test]
     fn line_shapes() {
-        assert_eq!(call(&["reflect", "watch"]), json!({"call": ["reflect", "watch"]}));
+        assert_eq!(
+            call(&["reflect", "watch"]),
+            json!({"call": ["reflect", "watch"]})
+        );
         assert_eq!(create_any(), json!({"create": {"who": ["*"], "what": "*"}}));
-        assert_eq!(runs(&["^ls$"], ""), "Runs only commands matching (regex over the whole command line): `^ls$`.");
+        assert_eq!(
+            runs(&["^ls$"], ""),
+            "Runs only commands matching (regex over the whole command line): `^ls$`."
+        );
     }
 }

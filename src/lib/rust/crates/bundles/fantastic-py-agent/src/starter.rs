@@ -23,28 +23,49 @@ const STARTERS: &[(&str, &str, Files)] = &[(
     "python_agent",
     include_str!("../res/starters/python_agent/record.json"),
     &[
-        ("agent.py", include_str!("../res/starters/python_agent/agent.py")),
-        ("renderer.js", include_str!("../res/starters/python_agent/renderer.js")),
-        ("fantastic_agent.py", include_str!("../res/fantastic_agent.py")),
+        (
+            "agent.py",
+            include_str!("../res/starters/python_agent/agent.py"),
+        ),
+        (
+            "renderer.js",
+            include_str!("../res/starters/python_agent/renderer.js"),
+        ),
+        (
+            "fantastic_agent.py",
+            include_str!("../res/fantastic_agent.py"),
+        ),
     ],
 )];
 
 /// Starter `name`'s settings and files, or the refusal naming the starters there are.
 fn find(name: &str) -> Result<(&'static str, Files), String> {
-    STARTERS.iter().find(|(n, _, _)| *n == name).map(|(_, r, f)| (*r, *f)).ok_or_else(|| {
-        format!(
-            "starter: no starter `{name}` — the starters are {}",
-            STARTERS.iter().map(|(n, _, _)| *n).collect::<Vec<_>>().join(", ")
-        )
-    })
+    STARTERS
+        .iter()
+        .find(|(n, _, _)| *n == name)
+        .map(|(_, r, f)| (*r, *f))
+        .ok_or_else(|| {
+            format!(
+                "starter: no starter `{name}` — the starters are {}",
+                STARTERS
+                    .iter()
+                    .map(|(n, _, _)| *n)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        })
 }
 
 /// The patch a starter's settings make: only the fields a starter may set ([`SETS`]); a
 /// starter carrying any other field (a `can`, an `env`) is refused whole.
 fn patch_of(settings: &str) -> Result<Map<String, Value>, String> {
-    let fields: Map<String, Value> = serde_json::from_str(settings).map_err(|e| format!("starter: {e}"))?;
+    let fields: Map<String, Value> =
+        serde_json::from_str(settings).map_err(|e| format!("starter: {e}"))?;
     if let Some(k) = fields.keys().find(|k| !SETS.contains(&k.as_str())) {
-        return Err(format!("starter: `{k}` is not a field a starter sets — only {}", SETS.join(", ")));
+        return Err(format!(
+            "starter: `{k}` is not a field a starter sets — only {}",
+            SETS.join(", ")
+        ));
     }
     Ok(fields)
 }
@@ -52,7 +73,10 @@ fn patch_of(settings: &str) -> Result<Map<String, Value>, String> {
 /// The record a create or an update would leave, born from a starter: the starter is one
 /// py_agent ships, its settings hold, and the record names the `folder` it goes in.
 pub(crate) fn check(record: &Map<String, Value>) -> Result<(), String> {
-    let name = record.get("starter").and_then(Value::as_str).ok_or("starter: a starter's name")?;
+    let name = record
+        .get("starter")
+        .and_then(Value::as_str)
+        .ok_or("starter: a starter's name")?;
     patch_of(find(name)?.0)?;
     match record.get("folder").and_then(Value::as_str) {
         Some(f) if !f.is_empty() => Ok(()),
@@ -63,11 +87,15 @@ pub(crate) fn check(record: &Map<String, Value>) -> Result<(), String> {
 /// Write `files` into `folder`, a NEW folder: one that exists is refused.
 fn write_files(folder: &Path, files: &[(&str, &str)]) -> Result<(), String> {
     if folder.exists() {
-        return Err(format!("{} already exists — a starter goes in a new folder", folder.display()));
+        return Err(format!(
+            "{} already exists — a starter goes in a new folder",
+            folder.display()
+        ));
     }
     std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     for (f, body) in files {
-        std::fs::write(folder.join(f), body).map_err(|e| format!("{}/{f}: {e}", folder.display()))?;
+        std::fs::write(folder.join(f), body)
+            .map_err(|e| format!("{}/{f}: {e}", folder.display()))?;
     }
     Ok(())
 }
@@ -78,7 +106,10 @@ pub(crate) async fn seed(id: &AgentId, kernel: &Arc<Kernel>, record: &Map<String
     if let Err(e) = check(record) {
         return refusal(BAD_ARG, format!("{}: {e}", id.as_str()));
     }
-    let name = record.get("starter").and_then(Value::as_str).unwrap_or_default();
+    let name = record
+        .get("starter")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     let Ok((settings, files)) = find(name) else {
         return refusal(BAD_ARG, format!("{}: starter `{name}`", id.as_str()));
     };
@@ -95,7 +126,9 @@ pub(crate) async fn seed(id: &AgentId, kernel: &Arc<Kernel>, record: &Map<String
     kernel
         .write_own(id, patch, move |r| async move {
             if fantastic_kernel::is_refused(&r) {
-                fantastic_kernel::elog!("  [py_agent] {me}: the starter's settings not written: {r}");
+                fantastic_kernel::elog!(
+                    "  [py_agent] {me}: the starter's settings not written: {r}"
+                );
                 return;
             }
             run(k, me).await;
@@ -106,7 +139,10 @@ pub(crate) async fn seed(id: &AgentId, kernel: &Arc<Kernel>, record: &Map<String
 
 /// The program's start once the settings are written: boxed, since the start it runs is
 /// the one that seeded it.
-fn run(kernel: Arc<Kernel>, id: AgentId) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
+fn run(
+    kernel: Arc<Kernel>,
+    id: AgentId,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
     Box::pin(async move {
         let _ = crate::PyAgentBundle.start(&id, &kernel).await;
     })
@@ -131,7 +167,9 @@ mod tests {
 
     #[test]
     fn a_starter_carrying_can_or_env_is_refused() {
-        let e = patch_of(r#"{"command": "python3", "can": {"kernel": {"call": ["create_agent"]}}}"#).unwrap_err();
+        let e =
+            patch_of(r#"{"command": "python3", "can": {"kernel": {"call": ["create_agent"]}}}"#)
+                .unwrap_err();
         assert!(e.contains("`can`"), "{e}");
         assert!(patch_of(r#"{"command": "python3", "env": {"X": "1"}}"#).is_err());
     }
@@ -144,8 +182,14 @@ mod tests {
         assert!(dir.join("agent.py").is_file());
         assert!(write_files(&dir, &[]).is_err(), "a new folder only");
         let rec = |v: Value| v.as_object().cloned().unwrap();
-        assert!(check(&rec(serde_json::json!({"starter": "python_agent"}))).is_err(), "no folder");
+        assert!(
+            check(&rec(serde_json::json!({"starter": "python_agent"}))).is_err(),
+            "no folder"
+        );
         assert!(check(&rec(serde_json::json!({"starter": "nope", "folder": "/x"}))).is_err());
-        assert!(check(&rec(serde_json::json!({"starter": "python_agent", "folder": "/x"}))).is_ok());
+        assert!(check(&rec(
+            serde_json::json!({"starter": "python_agent", "folder": "/x"})
+        ))
+        .is_ok());
     }
 }

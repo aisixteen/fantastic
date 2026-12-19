@@ -118,7 +118,8 @@ pub struct MailBundle {
 }
 
 fn meta(kernel: &Kernel, id: &AgentId) -> Map<String, Value> {
-    kernel.resolve_target(id.as_str())
+    kernel
+        .resolve_target(id.as_str())
         .map(|e| e.record().meta.clone())
         .unwrap_or_default()
 }
@@ -129,16 +130,25 @@ fn failed(f: Fail) -> Value {
 
 fn endpoint(m: &Map<String, Value>, field: &str, id: &AgentId) -> Result<Endpoint, Value> {
     let Some(v) = m.get(field).filter(|v| !v.is_null()) else {
-        let mut r = refusal(rf::MISSING_ARG, format!("{id}: no `{field}` on the record — name the server (host, port, tls)"));
+        let mut r = refusal(
+            rf::MISSING_ARG,
+            format!("{id}: no `{field}` on the record — name the server (host, port, tls)"),
+        );
         rf::with(&mut r, "arg", json!(field));
         return Err(r);
     };
     let ep: Endpoint = serde_json::from_value(v.clone()).map_err(|e| {
-        let mut r = refusal(rf::BAD_ARG, format!("{id}: the record's `{field}` is malformed: {e}"));
+        let mut r = refusal(
+            rf::BAD_ARG,
+            format!("{id}: the record's `{field}` is malformed: {e}"),
+        );
         rf::with(&mut r, "arg", json!(field));
         r
     })?;
-    let host = ep.host.trim_matches(|c| c == '[' || c == ']').to_ascii_lowercase();
+    let host = ep
+        .host
+        .trim_matches(|c| c == '[' || c == ']')
+        .to_ascii_lowercase();
     if ep.tls == Some(false) && !["127.0.0.1", "::1", "localhost"].contains(&host.as_str()) {
         let mut r = refusal(rf::BAD_ARG, format!("{id}: the record's `{field}` has tls false for a host that is not this machine — refused, nothing connected"));
         rf::with(&mut r, "arg", json!(field));
@@ -150,7 +160,11 @@ fn endpoint(m: &Map<String, Value>, field: &str, id: &AgentId) -> Result<Endpoin
 fn list_of(m: &Map<String, Value>, field: &str) -> Vec<String> {
     m.get(field)
         .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -168,7 +182,10 @@ where
             let login = match r {
                 Ok(Some(mut v)) if v.len() == 2 => {
                     let password = v.remove(1);
-                    Ok(Login::Password { username: v.remove(0), password })
+                    Ok(Login::Password {
+                        username: v.remove(0),
+                        password,
+                    })
                 }
                 Ok(_) => Err(refusal(rf::UNAUTHORIZED, format!("{me}: no login"))),
                 Err(e) => Err(refusal(rf::UNAUTHORIZED, e.0)),
@@ -182,9 +199,9 @@ where
 type Done = Box<dyn FnOnce(Value) -> futures_util::future::BoxFuture<'static, ()> + Send>;
 
 fn mailbox_allowed(allowed: &[String], mailbox: &str) -> bool {
-    allowed
-        .iter()
-        .any(|a| a == mailbox || (a.eq_ignore_ascii_case("INBOX") && mailbox.eq_ignore_ascii_case("INBOX")))
+    allowed.iter().any(|a| {
+        a == mailbox || (a.eq_ignore_ascii_case("INBOX") && mailbox.eq_ignore_ascii_case("INBOX"))
+    })
 }
 
 fn recipient_allowed(allowed: &[String], to: &str) -> bool {
@@ -210,7 +227,10 @@ fn gate_mailbox(id: &AgentId, m: &Map<String, Value>, mailbox: &str) -> Result<(
     if mailbox_allowed(&list_of(m, "mailboxes"), mailbox) {
         return Ok(());
     }
-    let mut r = refusal(rf::NOT_ALLOWED, format!("{id}: mailbox {mailbox:?} is not in this agent's `mailboxes`"));
+    let mut r = refusal(
+        rf::NOT_ALLOWED,
+        format!("{id}: mailbox {mailbox:?} is not in this agent's `mailboxes`"),
+    );
     rf::with(&mut r, "arg", json!("mailbox"));
     Err(r)
 }
@@ -224,7 +244,10 @@ fn is_open(kernel: &Arc<Kernel>, id: &AgentId, re: i64) -> bool {
 
 /// Take inquiry `re` off the agent's open list.
 async fn drop_open(kernel: &Arc<Kernel>, id: &AgentId, re: i64) {
-    let mut open = meta(kernel, id).remove(inquiry::OPEN_FIELD).and_then(|v| v.as_array().cloned()).unwrap_or_default();
+    let mut open = meta(kernel, id)
+        .remove(inquiry::OPEN_FIELD)
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default();
     open.retain(|q| q["re"] != json!(re));
     let mut patch = Map::new();
     patch.insert(inquiry::OPEN_FIELD.to_string(), Value::Array(open));
@@ -233,13 +256,13 @@ async fn drop_open(kernel: &Arc<Kernel>, id: &AgentId, re: i64) {
     kernel
         .write_own(id, patch, move |written| async move {
             if fantastic_kernel::is_refused(&written) {
-                fantastic_kernel::elog!("  [mail] {me}: the answered inquiry {re} stayed open: {written}");
+                fantastic_kernel::elog!(
+                    "  [mail] {me}: the answered inquiry {re} stayed open: {written}"
+                );
             }
         })
         .await;
 }
-
-
 
 impl MailBundle {
     /// A read (`list`, `fetch`, `mark`): the login read (a step), then the IMAP session,
@@ -261,22 +284,32 @@ impl MailBundle {
         };
         let (owner, k) = (id.clone(), Arc::clone(kernel));
         let host = ep.host.clone();
-        read_login(id, kernel, &host, (op, ep, settle), move |(op, ep, settle), login| async move {
-            let login = match login {
-                Ok(l) => l,
-                Err(r) => return settle.reply(r),
-            };
-            let forker = settle.forker();
-            forker.run(&owner.clone(), "read", async move {
-                let out = imap_read(&ep, &login, &op).await.unwrap_or_else(|e| e);
-                if let Read::Mark(a) = &op {
-                    if out.get("error").is_none() {
-                        k.emit(&owner, json!({"type": "marked", "mailbox": a.mailbox, "uid": a.uid})).await;
+        read_login(
+            id,
+            kernel,
+            &host,
+            (op, ep, settle),
+            move |(op, ep, settle), login| async move {
+                let login = match login {
+                    Ok(l) => l,
+                    Err(r) => return settle.reply(r),
+                };
+                let forker = settle.forker();
+                forker.run(&owner.clone(), "read", async move {
+                    let out = imap_read(&ep, &login, &op).await.unwrap_or_else(|e| e);
+                    if let Read::Mark(a) = &op {
+                        if out.get("error").is_none() {
+                            k.emit(
+                                &owner,
+                                json!({"type": "marked", "mailbox": a.mailbox, "uid": a.uid}),
+                            )
+                            .await;
+                        }
                     }
-                }
-                settle.reply(out);
-            });
-        })
+                    settle.reply(out);
+                });
+            },
+        )
         .await;
     }
 
@@ -296,49 +329,82 @@ impl MailBundle {
         };
         let (me, aid, k) = (self.clone(), id.clone(), Arc::clone(kernel));
         // the login must be readable before a person is asked
-        read_login(id, kernel, &smtp.host, (a, settle), move |(a, settle), login| async move {
-            if let Err(r) = login {
-                return settle.reply(r);
-            }
-            // ask; the answer settles this call later (nothing waits on the person)
-            let text = format!("Send this mail?\nTo: {}\nSubject: {}\n\n{}", a.to.join(", "), a.subject, a.text);
-            // the inquiry is held under this call's execution: its pid is the `re`; the
-            // mail agent asks for itself, so its own id is the client the answer names
-            let ask = inquiry::ask(
-                &aid,
-                Inquiry { text, kind: Kind::Confirm, options: None, request_id: None, reply_client_id: aid.0.clone() },
-                &k,
-            );
-            let asked = match settle.pid() {
-                Some(pid) => fantastic_kernel::CURRENT_TASK.scope(pid, ask).await,
-                None => ask.await,
-            };
-            let Some(re) = asked.get("re").and_then(Value::as_i64) else { return settle.reply(asked) };
-            let key = (aid.0.clone(), re);
-            let answered = {
-                let mut slots = me.slots.lock().expect("slots poisoned");
-                match slots.remove(&key) {
-                    Some(Slot::Answered(d)) => Some((d, a)),
-                    _ => {
-                        if let Some(pid) = settle.pid() {
-                            slots.insert(key, Slot::Waiting(Pending { pid, args: a }));
-                        }
-                        None
-                    }
+        read_login(
+            id,
+            kernel,
+            &smtp.host,
+            (a, settle),
+            move |(a, settle), login| async move {
+                if let Err(r) = login {
+                    return settle.reply(r);
                 }
-            };
-            // answered before this call waited: go on now
-            if let Some((d, a)) = answered {
-                me.decided(aid, k, a, d.yes, Box::new(move |v| Box::pin(async move { settle.reply(v) }))).await;
-            }
-        })
+                // ask; the answer settles this call later (nothing waits on the person)
+                let text = format!(
+                    "Send this mail?\nTo: {}\nSubject: {}\n\n{}",
+                    a.to.join(", "),
+                    a.subject,
+                    a.text
+                );
+                // the inquiry is held under this call's execution: its pid is the `re`; the
+                // mail agent asks for itself, so its own id is the client the answer names
+                let ask = inquiry::ask(
+                    &aid,
+                    Inquiry {
+                        text,
+                        kind: Kind::Confirm,
+                        options: None,
+                        request_id: None,
+                        reply_client_id: aid.0.clone(),
+                    },
+                    &k,
+                );
+                let asked = match settle.pid() {
+                    Some(pid) => fantastic_kernel::CURRENT_TASK.scope(pid, ask).await,
+                    None => ask.await,
+                };
+                let Some(re) = asked.get("re").and_then(Value::as_i64) else {
+                    return settle.reply(asked);
+                };
+                let key = (aid.0.clone(), re);
+                let answered = {
+                    let mut slots = me.slots.lock().expect("slots poisoned");
+                    match slots.remove(&key) {
+                        Some(Slot::Answered(d)) => Some((d, a)),
+                        _ => {
+                            if let Some(pid) = settle.pid() {
+                                slots.insert(key, Slot::Waiting(Pending { pid, args: a }));
+                            }
+                            None
+                        }
+                    }
+                };
+                // answered before this call waited: go on now
+                if let Some((d, a)) = answered {
+                    me.decided(
+                        aid,
+                        k,
+                        a,
+                        d.yes,
+                        Box::new(move |v| Box::pin(async move { settle.reply(v) })),
+                    )
+                    .await;
+                }
+            },
+        )
         .await;
     }
 
     /// The person answered a `send`: on yes, sign in (the logins read, steps), send and
     /// record it (the agent's inbox is told `sent`); on no, `{sent: false}`. `done` gets
     /// the outcome.
-    async fn decided(&self, id: AgentId, kernel: Arc<Kernel>, a: verbs::Send, yes: bool, done: Done) {
+    async fn decided(
+        &self,
+        id: AgentId,
+        kernel: Arc<Kernel>,
+        a: verbs::Send,
+        yes: bool,
+        done: Done,
+    ) {
         if !yes {
             return done(json!({"sent": false})).await;
         }
@@ -351,42 +417,70 @@ impl MailBundle {
         let (aid, k) = (id.clone(), Arc::clone(&kernel));
         // approved: sign in now, and thread the reply
         let host = smtp.host.clone();
-        read_login(&id, &kernel, &host, (a, done), move |(a, done), login| async move {
-            let login = match login {
-                Ok(l) => l,
-                Err(r) => return done(r).await,
-            };
-            let Some(uid) = a.reply_to_uid else {
-                return me.deliver(&aid, &k, &smtp, &login, a, None, done).await;
-            };
-            let m = meta(&k, &aid);
-            let Some(first) = list_of(&m, "mailboxes").into_iter().next() else {
-                return done(refusal(rf::NOT_ALLOWED, format!("{aid}: reply_to_uid needs a mailbox in `mailboxes`"))).await;
-            };
-            let ep = match endpoint(&m, "imap", &aid) {
-                Ok(ep) => ep,
-                Err(r) => return done(r).await,
-            };
-            let (aid2, k2) = (aid.clone(), Arc::clone(&k));
-            read_login(&aid, &k, &ep.host.clone(), (a, done, login), move |(a, done, login), il| async move {
-                let il = match il {
+        read_login(
+            &id,
+            &kernel,
+            &host,
+            (a, done),
+            move |(a, done), login| async move {
+                let login = match login {
                     Ok(l) => l,
                     Err(r) => return done(r).await,
                 };
-                let thread = async {
-                    let mut s = imap::open(&ep.host, ep.port, ep.tls.unwrap_or(true), il.username(), il.secret()).await.map_err(failed)?;
-                    let t = imap::thread_of(&mut s, &ep.host, il.secret(), &first, uid).await;
-                    imap::close(s).await;
-                    t.map_err(failed)
-                }
+                let Some(uid) = a.reply_to_uid else {
+                    return me.deliver(&aid, &k, &smtp, &login, a, None, done).await;
+                };
+                let m = meta(&k, &aid);
+                let Some(first) = list_of(&m, "mailboxes").into_iter().next() else {
+                    return done(refusal(
+                        rf::NOT_ALLOWED,
+                        format!("{aid}: reply_to_uid needs a mailbox in `mailboxes`"),
+                    ))
+                    .await;
+                };
+                let ep = match endpoint(&m, "imap", &aid) {
+                    Ok(ep) => ep,
+                    Err(r) => return done(r).await,
+                };
+                let (aid2, k2) = (aid.clone(), Arc::clone(&k));
+                read_login(
+                    &aid,
+                    &k,
+                    &ep.host.clone(),
+                    (a, done, login),
+                    move |(a, done, login), il| async move {
+                        let il = match il {
+                            Ok(l) => l,
+                            Err(r) => return done(r).await,
+                        };
+                        let thread = async {
+                            let mut s = imap::open(
+                                &ep.host,
+                                ep.port,
+                                ep.tls.unwrap_or(true),
+                                il.username(),
+                                il.secret(),
+                            )
+                            .await
+                            .map_err(failed)?;
+                            let t =
+                                imap::thread_of(&mut s, &ep.host, il.secret(), &first, uid).await;
+                            imap::close(s).await;
+                            t.map_err(failed)
+                        }
+                        .await;
+                        match thread {
+                            Ok(t) => {
+                                me.deliver(&aid2, &k2, &smtp, &login, a, Some(t), done)
+                                    .await
+                            }
+                            Err(r) => done(r).await,
+                        }
+                    },
+                )
                 .await;
-                match thread {
-                    Ok(t) => me.deliver(&aid2, &k2, &smtp, &login, a, Some(t), done).await,
-                    Err(r) => done(r).await,
-                }
-            })
-            .await;
-        })
+            },
+        )
         .await;
     }
 
@@ -402,7 +496,10 @@ impl MailBundle {
         thread: Option<(String, Vec<String>)>,
         done: Done,
     ) {
-        let domain = login.username().rsplit_once('@').map_or("localhost", |(_, d)| d);
+        let domain = login
+            .username()
+            .rsplit_once('@')
+            .map_or("localhost", |(_, d)| d);
         let message_id = format!(
             "{:x}.{}.{}@{domain}",
             (now() * 1e6) as u64,
@@ -417,18 +514,38 @@ impl MailBundle {
             message_id: &message_id,
             in_reply_to: thread.as_ref().map(|(i, r)| (i.as_str(), r.as_slice())),
         };
-        if let Err(f) = smtp::send(&smtp.host, smtp.port, smtp.tls.unwrap_or(true), login.username(), login.secret(), out).await {
+        if let Err(f) = smtp::send(
+            &smtp.host,
+            smtp.port,
+            smtp.tls.unwrap_or(true),
+            login.username(),
+            login.secret(),
+            out,
+        )
+        .await
+        {
             return done(failed(f)).await;
         }
         {
             let mut sent = self.sent.lock().expect("sent poisoned");
             let q = sent.entry(id.0.clone()).or_default();
-            q.push_back(Sent { to: a.to.clone(), subject: a.subject.clone(), ts: now(), approved_by: Some("operator".to_string()), message_id: message_id.clone() });
+            q.push_back(Sent {
+                to: a.to.clone(),
+                subject: a.subject.clone(),
+                ts: now(),
+                approved_by: Some("operator".to_string()),
+                message_id: message_id.clone(),
+            });
             while q.len() > RECENT {
                 q.pop_front();
             }
         }
-        kernel.emit(id, json!({"type": "sent", "message_id": message_id, "to": a.to})).await;
+        kernel
+            .emit(
+                id,
+                json!({"type": "sent", "message_id": message_id, "to": a.to}),
+            )
+            .await;
         done(json!({"sent": true, "message_id": message_id, "to": a.to})).await;
     }
 
@@ -477,7 +594,10 @@ impl MailBundle {
                         } else {
                             fantastic_kernel::Status::Completed
                         };
-                        k2.settle_deferred(p.pid, fantastic_kernel::Outcome::new(Some(p.pid), status, res));
+                        k2.settle_deferred(
+                            p.pid,
+                            fantastic_kernel::Outcome::new(Some(p.pid), status, res),
+                        );
                     })
                 });
                 me.decided(aid, k, p.args, yes, done).await;
@@ -524,17 +644,45 @@ enum Read {
 /// One IMAP session for a read: sign in, the read, sign out.
 async fn imap_read(ep: &Endpoint, login: &Login, op: &Read) -> Result<Value, Value> {
     let pass = login.secret();
-    let mut s = imap::open(&ep.host, ep.port, ep.tls.unwrap_or(true), login.username(), pass)
-        .await
-        .map_err(failed)?;
+    let mut s = imap::open(
+        &ep.host,
+        ep.port,
+        ep.tls.unwrap_or(true),
+        login.username(),
+        pass,
+    )
+    .await
+    .map_err(failed)?;
     let out = match op {
         Read::List(a) => {
-            imap::list(&mut s, &ep.host, pass, &a.mailbox, a.unseen.unwrap_or(false), a.since.as_deref(), a.limit.unwrap_or(20) as usize).await
+            imap::list(
+                &mut s,
+                &ep.host,
+                pass,
+                &a.mailbox,
+                a.unseen.unwrap_or(false),
+                a.since.as_deref(),
+                a.limit.unwrap_or(20) as usize,
+            )
+            .await
         }
-        Read::Fetch(a) => imap::fetch(&mut s, &ep.host, pass, &a.mailbox, a.uid, a.attachment.as_deref()).await,
+        Read::Fetch(a) => {
+            imap::fetch(
+                &mut s,
+                &ep.host,
+                pass,
+                &a.mailbox,
+                a.uid,
+                a.attachment.as_deref(),
+            )
+            .await
+        }
         Read::Mark(a) => {
             if a.seen.is_none() && a.flag.is_none() {
-                Err(Fail::new(rf::MISSING_ARG, "mail: mark needs `seen` or `flag`"))
+                Err(Fail::new(
+                    rf::MISSING_ARG,
+                    "mail: mark needs `seen` or `flag`",
+                ))
             } else {
                 imap::mark(&mut s, &ep.host, pass, &a.mailbox, a.uid, a.seen, a.flag).await
             }
@@ -571,15 +719,27 @@ impl Handler for MailBundle {
 
     /// A deferred `send` cancelled (its deadline, `cancel`): the person's later
     /// answer finds nothing to send.
-    async fn on_cancel(&self, agent_id: &AgentId, task_id: &TaskId, _kernel: &Arc<Kernel>) -> Result<(), BundleError> {
+    async fn on_cancel(
+        &self,
+        agent_id: &AgentId,
+        task_id: &TaskId,
+        _kernel: &Arc<Kernel>,
+    ) -> Result<(), BundleError> {
         self.slots
             .lock()
             .expect("slots poisoned")
-            .retain(|(owner, _), slot| !(owner == &agent_id.0 && matches!(slot, Slot::Waiting(p) if p.pid == *task_id)));
+            .retain(|(owner, _), slot| {
+                !(owner == &agent_id.0 && matches!(slot, Slot::Waiting(p) if p.pid == *task_id))
+            });
         Ok(())
     }
 
-    async fn handle(&self, agent_id: &AgentId, call: Self::Call, kernel: &Arc<Kernel>) -> Result<Reply, BundleError> {
+    async fn handle(
+        &self,
+        agent_id: &AgentId,
+        call: Self::Call,
+        kernel: &Arc<Kernel>,
+    ) -> Result<Reply, BundleError> {
         use verbs::Call;
         // THE VERBS THAT READ THE LOGIN settle by their steps (#795): the read is a call
         // to the credential store
@@ -595,10 +755,16 @@ impl Handler for MailBundle {
                 };
                 let settle = fantastic_ai::steps::deferred(kernel);
                 let (me, aid, k) = (self.clone(), agent_id.clone(), Arc::clone(kernel));
-                read_login(agent_id, kernel, &ep.host, settle, move |settle, login| async move {
-                    let account = login.ok().map(|l| l.username().to_string());
-                    settle.reply(me.reflect(&aid, &k, account));
-                })
+                read_login(
+                    agent_id,
+                    kernel,
+                    &ep.host,
+                    settle,
+                    move |settle, login| async move {
+                        let account = login.ok().map(|l| l.username().to_string());
+                        settle.reply(me.reflect(&aid, &k, account));
+                    },
+                )
                 .await;
                 return Ok(None);
             }
@@ -609,13 +775,15 @@ impl Handler for MailBundle {
             Call::Fetch(a) => Read::Fetch(a),
             Call::Mark(a) => Read::Mark(a),
             Call::Send(a) => {
-                self.send(agent_id, kernel, a, fantastic_ai::steps::deferred(kernel)).await;
+                self.send(agent_id, kernel, a, fantastic_ai::steps::deferred(kernel))
+                    .await;
                 return Ok(None);
             }
             Call::Inquiries(a) => return Ok(Some(inquiry::list(agent_id, &a, kernel))),
             Call::AnswerInquiry(a) => return Ok(Some(self.answer(agent_id, kernel, a).await)),
         };
-        self.read(agent_id, kernel, out, fantastic_ai::steps::deferred(kernel)).await;
+        self.read(agent_id, kernel, out, fantastic_ai::steps::deferred(kernel))
+            .await;
         Ok(None)
     }
 }

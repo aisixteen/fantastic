@@ -66,10 +66,7 @@ fn a_reachable_tree_loads() {
         ])))
         .expect("a reachable tree must load");
     for id in ["root", "a", "b"] {
-        assert!(
-            kernel.exists(id),
-            "{id} missing"
-        );
+        assert!(kernel.exists(id), "{id} missing");
     }
 }
 
@@ -104,8 +101,14 @@ fn a_child_line_over_its_parents_cap_is_refused_at_load() {
         ])))
         .unwrap_err();
     let msg = format!("{err}");
-    assert!(msg.contains("record 'c'") && msg.contains("can['x']"), "{msg}");
-    assert!(msg.contains("over its parent's cap") && msg.contains("'p' holds no line on 'x'"), "{msg}");
+    assert!(
+        msg.contains("record 'c'") && msg.contains("can['x']"),
+        "{msg}"
+    );
+    assert!(
+        msg.contains("over its parent's cap") && msg.contains("'p' holds no line on 'x'"),
+        "{msg}"
+    );
 }
 
 #[test]
@@ -131,7 +134,10 @@ fn a_line_every_ancestor_holds_loads() {
         ])))
         .unwrap_err();
     let msg = format!("{err}");
-    assert!(msg.contains("record 'c'") && msg.contains("'pong'"), "{msg}");
+    assert!(
+        msg.contains("record 'c'") && msg.contains("'pong'"),
+        "{msg}"
+    );
 }
 
 /// A line naming an id the document does not hold is refused at load (#918).
@@ -145,7 +151,10 @@ fn a_line_naming_no_record_is_refused_at_load() {
         ])))
         .unwrap_err();
     let msg = format!("{err}");
-    assert!(msg.contains("record 'a'") && msg.contains("can['ghost'] names no agent"), "{msg}");
+    assert!(
+        msg.contains("record 'a'") && msg.contains("can['ghost'] names no agent"),
+        "{msg}"
+    );
 }
 
 /// Each part of a `call` + `create` target is checked at load alone: a parent
@@ -162,5 +171,8 @@ fn a_call_and_create_pair_over_the_parents_cap_is_refused_at_load() {
         ])))
         .unwrap_err();
     let msg = format!("{err}");
-    assert!(msg.contains("record 'c'") && msg.contains("can['x']"), "{msg}");
+    assert!(
+        msg.contains("record 'c'") && msg.contains("can['x']"),
+        "{msg}"
+    );
 }

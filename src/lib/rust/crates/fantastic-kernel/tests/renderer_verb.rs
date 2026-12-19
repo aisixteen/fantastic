@@ -20,7 +20,11 @@ impl Handler for Stand {
         "A test stand-in."
     }
     fn name(&self) -> &str {
-        if self.0 { "drawn" } else { "plain" }
+        if self.0 {
+            "drawn"
+        } else {
+            "plain"
+        }
     }
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         stand_verbs::VERBS
@@ -34,13 +38,21 @@ impl Handler for Stand {
     fn ratatui(&self, _record: &Map<String, Value>) -> Option<String> {
         self.0.then(|| VIEW.to_string())
     }
-    async fn handle(&self, _id: &AgentId, _call: Self::Call, _k: &Arc<Kernel>) -> Result<Reply, Box<dyn std::error::Error + Send + Sync>> {
+    async fn handle(
+        &self,
+        _id: &AgentId,
+        _call: Self::Call,
+        _k: &Arc<Kernel>,
+    ) -> Result<Reply, Box<dyn std::error::Error + Send + Sync>> {
         Ok(Some(json!({"ok": true})))
     }
 }
 
 async fn send(k: &Arc<Kernel>, target: &str, payload: Value) -> Value {
-    fantastic_kernel::test_support::send_settled(k, vec![Item::new(AgentId::from(target), payload)]).await.remove(0).result
+    fantastic_kernel::test_support::send_settled(k, vec![Item::new(AgentId::from(target), payload)])
+        .await
+        .remove(0)
+        .result
 }
 
 async fn kernel() -> Arc<Kernel> {
@@ -51,7 +63,14 @@ async fn kernel() -> Arc<Kernel> {
     reg.register("plain.tools", Stand(false));
     kernel.bundles = reg;
     let k = Arc::new(kernel);
-    let root = Agent::new(AgentId::from("kernel_state"), Some("kernel_state.tools".into()), None, Map::new(), Path::new("/tmp/nowhere").to_path_buf(), false);
+    let root = Agent::new(
+        AgentId::from("kernel_state"),
+        Some("kernel_state.tools".into()),
+        None,
+        Map::new(),
+        Path::new("/tmp/nowhere").to_path_buf(),
+        false,
+    );
     fantastic_kernel::test_support::register(&k, Arc::clone(&root));
     k.set_root(root);
     for (id, hm, can) in [
@@ -69,8 +88,14 @@ async fn kernel() -> Arc<Kernel> {
 #[tokio::test]
 async fn the_operator_reads_a_renderer_and_a_bundle_with_none_answers_null() {
     let k = kernel().await;
-    assert_eq!(send(&k, "kernel", json!({"type": "renderer", "id": "a"})).await, json!({"id": "a", "source": SCRIPT, "ratatui": VIEW}));
-    assert_eq!(send(&k, "kernel", json!({"type": "renderer", "id": "b"})).await, json!({"id": "b", "source": null, "ratatui": null}));
+    assert_eq!(
+        send(&k, "kernel", json!({"type": "renderer", "id": "a"})).await,
+        json!({"id": "a", "source": SCRIPT, "ratatui": VIEW})
+    );
+    assert_eq!(
+        send(&k, "kernel", json!({"type": "renderer", "id": "b"})).await,
+        json!({"id": "b", "source": null, "ratatui": null})
+    );
 }
 
 #[tokio::test]
@@ -78,14 +103,19 @@ async fn a_line_on_the_agent_reads_its_renderer_and_no_line_sees_no_agent() {
     let k = kernel().await;
     let ask = |who: &'static str| {
         let k = Arc::clone(&k);
-        fantastic_kernel::test_support::as_agent(AgentId::from(who), async move { send(&k, "kernel", json!({"type": "renderer", "id": "a"})).await })
+        fantastic_kernel::test_support::as_agent(AgentId::from(who), async move {
+            send(&k, "kernel", json!({"type": "renderer", "id": "a"})).await
+        })
     };
     let r = ask("reader").await;
     assert_eq!(r["source"], json!(SCRIPT));
     assert_eq!(r["ratatui"], json!(VIEW));
     let r = ask("stranger").await;
     assert_eq!(r["reason"], json!("unknown_agent"), "{r}");
-    assert!(r.get("source").is_none() && r.get("ratatui").is_none(), "{r}");
+    assert!(
+        r.get("source").is_none() && r.get("ratatui").is_none(),
+        "{r}"
+    );
 }
 
 /// A bundle with a ratatui view and no page renderer answers `source` null and the view.
@@ -109,7 +139,12 @@ impl Handler for ViewOnly {
     fn ratatui(&self, _record: &Map<String, Value>) -> Option<String> {
         Some(VIEW.to_string())
     }
-    async fn handle(&self, _id: &AgentId, _call: Self::Call, _k: &Arc<Kernel>) -> Result<Reply, Box<dyn std::error::Error + Send + Sync>> {
+    async fn handle(
+        &self,
+        _id: &AgentId,
+        _call: Self::Call,
+        _k: &Arc<Kernel>,
+    ) -> Result<Reply, Box<dyn std::error::Error + Send + Sync>> {
         Ok(Some(json!({"ok": true})))
     }
 }
@@ -122,12 +157,22 @@ async fn a_bundle_with_only_a_ratatui_view_answers_it_with_a_null_source() {
     reg.register("view_only.tools", ViewOnly);
     kernel.bundles = reg;
     let k = Arc::new(kernel);
-    let root = Agent::new(AgentId::from("kernel_state"), Some("kernel_state.tools".into()), None, Map::new(), Path::new("/tmp/nowhere").to_path_buf(), false);
+    let root = Agent::new(
+        AgentId::from("kernel_state"),
+        Some("kernel_state.tools".into()),
+        None,
+        Map::new(),
+        Path::new("/tmp/nowhere").to_path_buf(),
+        false,
+    );
     fantastic_kernel::test_support::register(&k, Arc::clone(&root));
     k.set_root(root);
     let r = send(&k, "kernel", json!({"type": "create_agent", "parent_id": "kernel_state", "id": "v", "handler_module": "view_only.tools"})).await;
     assert_eq!(r["id"], json!("v"), "{r}");
-    assert_eq!(send(&k, "kernel", json!({"type": "renderer", "id": "v"})).await, json!({"id": "v", "source": null, "ratatui": VIEW}));
+    assert_eq!(
+        send(&k, "kernel", json!({"type": "renderer", "id": "v"})).await,
+        json!({"id": "v", "source": null, "ratatui": VIEW})
+    );
 }
 
 /// A record's own `view.ratatui` is answered when its bundle ships no ratatui view, and
@@ -136,12 +181,28 @@ async fn a_bundle_with_only_a_ratatui_view_answers_it_with_a_null_source() {
 async fn a_record_view_ratatui_is_answered_when_the_bundle_ships_none() {
     let k = kernel().await;
     let view = json!({"layout": {"direction": "Vertical", "constraints": []}, "blocks": []});
-    let r = send(&k, "kernel", json!({"type": "update_agent", "id": "b", "view": {"ratatui": view}})).await;
+    let r = send(
+        &k,
+        "kernel",
+        json!({"type": "update_agent", "id": "b", "view": {"ratatui": view}}),
+    )
+    .await;
     assert!(r.get("error").is_none(), "{r}");
     let r = send(&k, "kernel", json!({"type": "renderer", "id": "b"})).await;
     assert_eq!(r["source"], json!(null));
-    assert_eq!(serde_json::from_str::<Value>(r["ratatui"].as_str().expect("a JSON text")).expect("JSON"), view);
-    let r = send(&k, "kernel", json!({"type": "update_agent", "id": "a", "view": {"ratatui": view}})).await;
+    assert_eq!(
+        serde_json::from_str::<Value>(r["ratatui"].as_str().expect("a JSON text")).expect("JSON"),
+        view
+    );
+    let r = send(
+        &k,
+        "kernel",
+        json!({"type": "update_agent", "id": "a", "view": {"ratatui": view}}),
+    )
+    .await;
     assert!(r.get("error").is_none(), "{r}");
-    assert_eq!(send(&k, "kernel", json!({"type": "renderer", "id": "a"})).await["ratatui"], json!(VIEW));
+    assert_eq!(
+        send(&k, "kernel", json!({"type": "renderer", "id": "a"})).await["ratatui"],
+        json!(VIEW)
+    );
 }

@@ -37,8 +37,11 @@ async fn root_with_store(dir: &Path) -> Arc<Kernel> {
     fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
     kernel.set_root(Arc::clone(&root));
     wire_fake_store(&kernel, &store).await;
-    fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(root.id.clone(), json!({"type": "boot"}))])
-        .await;
+    fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(root.id.clone(), json!({"type": "boot"}))],
+    )
+    .await;
     kernel
 }
 
@@ -50,23 +53,29 @@ async fn a_record_updated_just_before_shutdown_always_lands() {
     let tmp = TempDir::new().unwrap();
     let store = tmp.path().join(".fantastic");
     let kernel = root_with_store(tmp.path()).await;
-    fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel"),
             json!({
                 "type": "create_agent", "parent_id": "kernel_state",
                 "handler_module": "file_bridge.tools", "allow": ["."], "id": "sp_late",
                 "root": store.to_string_lossy(),
             }),
-        )])
-        .await;
-    fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+        )],
+    )
+    .await;
+    fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel"),
             json!({
                 "type": "update_agent", "id": "sp_late",
                 "grants": {"can_call": ["store"]},
             }),
-        )])
-        .await;
+        )],
+    )
+    .await;
     kernel.shutdown().await;
 
     let f = store.join("agents").join("sp_late").join("agent.yaml");

@@ -99,16 +99,23 @@ impl Handler for WebMcpBundle {
             verbs::Call::Boot(_) => {
                 let d = kernel.defer().ok();
                 let k = Arc::clone(kernel);
-                sync_config(agent_id, kernel, Box::new(move |r| {
-                    Box::pin(async move {
-                        let Some(d) = d else { return };
-                        let reply = match r {
-                            Ok(()) => Value::Null,
-                            Err(e) => fantastic_kernel::refusal(fantastic_kernel::refusal::INVALID_META, e),
-                        };
-                        k.settle_deferred(d.pid(), Outcome::of_reply(Some(d.pid()), reply));
-                    })
-                }))
+                sync_config(
+                    agent_id,
+                    kernel,
+                    Box::new(move |r| {
+                        Box::pin(async move {
+                            let Some(d) = d else { return };
+                            let reply = match r {
+                                Ok(()) => Value::Null,
+                                Err(e) => fantastic_kernel::refusal(
+                                    fantastic_kernel::refusal::INVALID_META,
+                                    e,
+                                ),
+                            };
+                            k.settle_deferred(d.pid(), Outcome::of_reply(Some(d.pid()), reply));
+                        })
+                    }),
+                )
                 .await;
                 Value::Null
             }
@@ -116,7 +123,9 @@ impl Handler for WebMcpBundle {
             // THE PERSON'S INQUIRIES (#307): held on the record, listed, answered.
             verbs::Call::Inquiry(a) => fantastic_kernel::inquiry::ask(agent_id, a, kernel).await,
             verbs::Call::Inquiries(a) => fantastic_kernel::inquiry::list(agent_id, &a, kernel),
-            verbs::Call::AnswerInquiry(a) => fantastic_kernel::inquiry::answer(agent_id, a, kernel).await,
+            verbs::Call::AnswerInquiry(a) => {
+                fantastic_kernel::inquiry::answer(agent_id, a, kernel).await
+            }
             verbs::Call::Reflect(_) => {
                 let mut r = json!({
                     "id": agent_id.as_str(),
@@ -138,7 +147,10 @@ impl Handler for WebMcpBundle {
         kernel: &Arc<Kernel>,
     ) -> Result<(), BundleError> {
         let legs = legs(kernel);
-        legs.errors.lock().expect("config errors").remove(&agent_id.0);
+        legs.errors
+            .lock()
+            .expect("config errors")
+            .remove(&agent_id.0);
         legs.locks.lock().expect("sync locks").remove(&agent_id.0);
         Ok(())
     }
@@ -188,7 +200,12 @@ fn legs(kernel: &Kernel) -> Arc<Legs> {
 /// Why the last boot could not make the config right, or `None`.
 #[must_use]
 pub fn config_error(kernel: &Arc<Kernel>, agent_id: &AgentId) -> Option<String> {
-    legs(kernel).errors.lock().expect("config errors").get(&agent_id.0).cloned()
+    legs(kernel)
+        .errors
+        .lock()
+        .expect("config errors")
+        .get(&agent_id.0)
+        .cloned()
 }
 
 /// The entry this process registers: its own binary, absolute, with `mcp`.
@@ -224,18 +241,29 @@ pub fn with_entry(doc: &str, entry: &Value) -> Result<Option<String>, String> {
 }
 
 /// What a step of the config sync hands on when it is done.
-type Then<T> = Box<dyn FnOnce(T) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> + Send>;
+type Then<T> =
+    Box<dyn FnOnce(T) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> + Send>;
 
 /// Make the config right, as the leg, by calls (#795): `done` gets the outcome once
 /// the last of them settled, and reflect carries it from then on.
 async fn sync_config(agent_id: &AgentId, kernel: &Arc<Kernel>, done: Then<Result<(), String>>) {
-    let Some(meta) = kernel.resolve_target(agent_id.as_str()).map(|e| e.record().meta.clone()) else {
+    let Some(meta) = kernel
+        .resolve_target(agent_id.as_str())
+        .map(|e| e.record().meta.clone())
+    else {
         return done(Err(format!("{agent_id}: no such agent"))).await;
     };
     let name = |k: &str| meta.get(k).and_then(Value::as_str).map(str::to_string);
     let on_kernel = legs(kernel);
     let key = agent_id.0.clone();
-    let lock = Arc::clone(on_kernel.locks.lock().expect("sync locks").entry(key.clone()).or_default());
+    let lock = Arc::clone(
+        on_kernel
+            .locks
+            .lock()
+            .expect("sync locks")
+            .entry(key.clone())
+            .or_default(),
+    );
     let held = lock.lock_owned().await;
     let recorded: Then<Result<(), String>> = Box::new(move |result| {
         Box::pin(async move {
@@ -259,37 +287,56 @@ async fn sync_config(agent_id: &AgentId, kernel: &Arc<Kernel>, done: Then<Result
             )))
             .await;
         }
-        (Some(bridge), Some(path)) => write_config(Arc::clone(kernel), bridge, path, recorded).await,
+        (Some(bridge), Some(path)) => {
+            write_config(Arc::clone(kernel), bridge, path, recorded).await
+        }
     }
 }
 
-async fn write_config(kernel: Arc<Kernel>, bridge: String, path: String, done: Then<Result<(), String>>) {
+async fn write_config(
+    kernel: Arc<Kernel>,
+    bridge: String,
+    path: String,
+    done: Then<Result<(), String>>,
+) {
     let entry = match server_entry() {
         Ok(e) => e,
         Err(e) => return done(Err(e)).await,
     };
     let k = Arc::clone(&kernel);
-    read_from(kernel, bridge.clone(), path.clone(), 0, Vec::new(), Box::new(move |current| {
-        Box::pin(async move {
-            let current = match current {
-                Ok(c) => c,
-                Err(e) => return done(Err(e)).await,
-            };
-            let text = match with_entry(&current, &entry) {
-                Err(e) => return done(Err(format!("{bridge} {path}: {e}"))).await,
-                Ok(None) => return done(Ok(())).await,
-                Ok(Some(t)) => t,
-            };
-            let item = Item::new(AgentId::from(bridge.as_str()), json!({"type": "write", "path": path, "bytes": text}));
-            k.call_then(item, move |out| async move {
-                if out.status != Status::Completed || out.result.get("error").is_some_and(|e| !e.is_null()) {
-                    return done(Err(format!("{bridge} write {path}: {}", why(&out)))).await;
-                }
-                done(Ok(())).await;
+    read_from(
+        kernel,
+        bridge.clone(),
+        path.clone(),
+        0,
+        Vec::new(),
+        Box::new(move |current| {
+            Box::pin(async move {
+                let current = match current {
+                    Ok(c) => c,
+                    Err(e) => return done(Err(e)).await,
+                };
+                let text = match with_entry(&current, &entry) {
+                    Err(e) => return done(Err(format!("{bridge} {path}: {e}"))).await,
+                    Ok(None) => return done(Ok(())).await,
+                    Ok(Some(t)) => t,
+                };
+                let item = Item::new(
+                    AgentId::from(bridge.as_str()),
+                    json!({"type": "write", "path": path, "bytes": text}),
+                );
+                k.call_then(item, move |out| async move {
+                    if out.status != Status::Completed
+                        || out.result.get("error").is_some_and(|e| !e.is_null())
+                    {
+                        return done(Err(format!("{bridge} write {path}: {}", why(&out)))).await;
+                    }
+                    done(Ok(())).await;
+                })
+                .await;
             })
-            .await;
-        })
-    }))
+        }),
+    )
     .await;
 }
 
@@ -311,21 +358,29 @@ fn read_from(
         let k = Arc::clone(&kernel);
         kernel
             .call_then(item, move |out| async move {
-                if out.result.get("reason").and_then(Value::as_str) == Some("not_found") && offset == 0 {
+                if out.result.get("reason").and_then(Value::as_str) == Some("not_found")
+                    && offset == 0
+                {
                     return done(Ok(String::new())).await;
                 }
-                if out.status != Status::Completed || out.result.get("error").is_some_and(|e| !e.is_null()) {
+                if out.status != Status::Completed
+                    || out.result.get("error").is_some_and(|e| !e.is_null())
+                {
                     return done(Err(format!("{bridge} read_stream {path}: {}", why(&out)))).await;
                 }
                 if let Some(b) = out.body.as_ref().and_then(|b| b.at("bytes")) {
                     bytes.extend_from_slice(b);
                 }
                 if out.result.get("eof").and_then(Value::as_bool) == Some(true) {
-                    let text = String::from_utf8(bytes).map_err(|e| format!("{bridge} {path}: not utf-8 ({e})"));
+                    let text = String::from_utf8(bytes)
+                        .map_err(|e| format!("{bridge} {path}: not utf-8 ({e})"));
                     return done(text).await;
                 }
                 let Some(next) = out.result.get("next_offset").and_then(Value::as_u64) else {
-                    return done(Err(format!("{bridge} read_stream {path}: the reply names no next_offset"))).await;
+                    return done(Err(format!(
+                        "{bridge} read_stream {path}: the reply names no next_offset"
+                    )))
+                    .await;
                 };
                 read_from(k, bridge, path, next, bytes, done).await;
             })
@@ -353,7 +408,10 @@ async fn inbound_send(a: verbs::SendBatch, kernel: &Arc<Kernel>) -> Value {
     let items = a.into_items();
     let rows: Arc<Mutex<Vec<Option<Value>>>> = Arc::new(Mutex::new(vec![None; items.len()]));
     if items.is_empty() {
-        kernel.settle_deferred(d.pid(), Outcome::of_reply(Some(d.pid()), json!({"outcomes": []})));
+        kernel.settle_deferred(
+            d.pid(),
+            Outcome::of_reply(Some(d.pid()), json!({"outcomes": []})),
+        );
         return Value::Null;
     }
     for (i, item) in items.into_iter().enumerate() {
@@ -363,10 +421,15 @@ async fn inbound_send(a: verbs::SendBatch, kernel: &Arc<Kernel>) -> Value {
                 let all = {
                     let mut g = rows.lock().expect("rows poisoned");
                     g[i] = Some(row(&out));
-                    g.iter().all(Option::is_some).then(|| g.iter().flatten().cloned().collect::<Vec<_>>())
+                    g.iter()
+                        .all(Option::is_some)
+                        .then(|| g.iter().flatten().cloned().collect::<Vec<_>>())
                 };
                 if let Some(all) = all {
-                    k.settle_deferred(d.pid(), Outcome::of_reply(Some(d.pid()), json!({"outcomes": all})));
+                    k.settle_deferred(
+                        d.pid(),
+                        Outcome::of_reply(Some(d.pid()), json!({"outcomes": all})),
+                    );
                 }
             })
             .await;
@@ -400,8 +463,6 @@ Register it ONCE as a stdio MCP server — command `fantastic`, args [\"mcp\"] �
 The server must start in the project directory.\n\
 \n";
 
-
-
 /// The carrier-agnostic MCP handler for one leg.
 pub struct McpCore {
     kernel: Arc<Kernel>,
@@ -414,7 +475,11 @@ pub type Answer = Option<Value>;
 
 impl McpCore {
     pub fn new(kernel: Arc<Kernel>, leg: AgentId, server_version: &str) -> Self {
-        Self { kernel, leg, server_version: server_version.to_string() }
+        Self {
+            kernel,
+            leg,
+            server_version: server_version.to_string(),
+        }
     }
 
     /// One message in. A tool call answers its ACK; `on_task` receives the call's pid
@@ -478,7 +543,9 @@ impl McpCore {
         let items = match name {
             "reflect" => reflect_items(&args),
             "send" => send_items(&args),
-            other => Err(format!("unknown tool `{other}` — this server has `reflect` and `send`")),
+            other => Err(format!(
+                "unknown tool `{other}` — this server has `reflect` and `send`"
+            )),
         };
         let items = match items {
             Ok(i) => i,
@@ -501,15 +568,22 @@ impl McpCore {
             .iter()
             .map(|i| json!({"target": i.target.as_str(), "payload": i.payload, "timeout": i.timeout}))
             .collect();
-        let hand_in = Item::new(self.leg.clone(), json!({"type": "inbound_send", "items": batch}));
-        let ack = fantastic_kernel::send::as_operator(self.kernel.call(hand_in, move |out| async move {
-            on_settle(settle_notification(&out)).await;
-        }))
-        .await;
+        let hand_in = Item::new(
+            self.leg.clone(),
+            json!({"type": "inbound_send", "items": batch}),
+        );
+        let ack =
+            fantastic_kernel::send::as_operator(self.kernel.call(hand_in, move |out| async move {
+                on_settle(settle_notification(&out)).await;
+            }))
+            .await;
         match (ack.status, ack.pid) {
             (Status::Accepted, Some(pid)) => {
                 on_task(pid);
-                text_result(&json!({"pid": pid.get(), "status": Status::Accepted.as_str()}), false)
+                text_result(
+                    &json!({"pid": pid.get(), "status": Status::Accepted.as_str()}),
+                    false,
+                )
             }
             _ => tool_error(&format!("the leg did not take the batch: {}", ack.result)),
         }
@@ -543,9 +617,17 @@ pub fn tools() -> Vec<Value> {
 
 /// The tool's arguments, checked by the kernel's one engine against the declared struct,
 /// then typed. The refusal's text is the tool error.
-fn tool_args<T: serde::de::DeserializeOwned>(tool: &fantastic_kernel::Verb, args: &Value) -> Result<T, String> {
-    let refused = |r: Value| r["error"].as_str().map_or_else(|| r.to_string(), str::to_string);
-    let checked = fantastic_kernel::verbs::validate(tool.name, tool.schema(), args).map_err(refused)?;
+fn tool_args<T: serde::de::DeserializeOwned>(
+    tool: &fantastic_kernel::Verb,
+    args: &Value,
+) -> Result<T, String> {
+    let refused = |r: Value| {
+        r["error"]
+            .as_str()
+            .map_or_else(|| r.to_string(), str::to_string)
+    };
+    let checked =
+        fantastic_kernel::verbs::validate(tool.name, tool.schema(), args).map_err(refused)?;
     fantastic_kernel::verbs::decode(tool.name, &checked).map_err(refused)
 }
 
@@ -564,7 +646,10 @@ fn reflect_items(args: &Value) -> Result<Vec<Item>, String> {
             "kernel".to_string()
         }
     };
-    Ok(vec![Item::new(AgentId::from(target.as_str()), Value::Object(payload))])
+    Ok(vec![Item::new(
+        AgentId::from(target.as_str()),
+        Value::Object(payload),
+    )])
 }
 
 /// `send` → the batch, item for item.
@@ -580,7 +665,10 @@ fn shown(o: &Outcome) -> Value {
     let mut v = o.result.clone();
     if let Some(b) = &o.body {
         // a slot the result cannot hold (a non-object reply) leaves it as it is
-        let _ = b.place(&mut v, Value::String(String::from_utf8_lossy(&b.bytes).into_owned()));
+        let _ = b.place(
+            &mut v,
+            Value::String(String::from_utf8_lossy(&b.bytes).into_owned()),
+        );
     }
     v
 }
@@ -608,8 +696,10 @@ mod tests {
 
     #[test]
     fn the_surface_is_exactly_reflect_then_send() {
-        let names: Vec<String> =
-            tools().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
+        let names: Vec<String> = tools()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_string())
+            .collect();
         assert_eq!(names, vec!["reflect", "send"]);
     }
 
@@ -629,7 +719,10 @@ mod tests {
         let items = reflect_items(&json!({"target": "files", "detail": "full"})).unwrap();
         assert_eq!(items[0].target.as_str(), "files");
         assert_eq!(items[0].payload["detail"], "full");
-        assert!(items[0].payload.get("tree").is_none(), "the primer defaults are for the root only");
+        assert!(
+            items[0].payload.get("tree").is_none(),
+            "the primer defaults are for the root only"
+        );
     }
 
     #[test]
@@ -641,10 +734,10 @@ mod tests {
 
     #[test]
     fn send_carries_the_item_timeout_through() {
-        let items =
-            send_items(&json!({"items": [{"target": "exec", "payload": {"type": "start"}, "timeout": 5}]}))
-                .unwrap();
+        let items = send_items(
+            &json!({"items": [{"target": "exec", "payload": {"type": "start"}, "timeout": 5}]}),
+        )
+        .unwrap();
         assert_eq!(items[0].timeout, Some(5.0));
     }
-
 }

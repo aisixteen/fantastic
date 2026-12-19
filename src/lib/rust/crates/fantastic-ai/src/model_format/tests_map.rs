@@ -10,9 +10,7 @@ use fantastic_kernel::{AgentId, Kernel};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
-use super::map::{
-    canonical, message, messages, pieces_of, row, FoldKind, ImageForm, Piece, Shown,
-};
+use super::map::{canonical, message, messages, pieces_of, row, FoldKind, ImageForm, Piece, Shown};
 use super::{of, Decl, Section, DEFAULT};
 
 /// Every declared dialect's declaration.
@@ -111,7 +109,10 @@ async fn an_assistant_message_is_its_stored_text_only() {
             .collect();
         assert_eq!(
             mine,
-            [decl.dialect.render_text("I read it.").expect("renders"), decl.dialect.render_text("done").expect("renders")],
+            [
+                decl.dialect.render_text("I read it.").expect("renders"),
+                decl.dialect.render_text("done").expect("renders")
+            ],
             "{}: the model's own text, nothing else",
             decl.name()
         );
@@ -199,7 +200,12 @@ async fn a_thought_marker_sits_on_the_next_user_side_message() {
                 id: ids[1],
             }],
         );
-        assert_eq!(text(&sent[3]), format!("{thought}\n\nu2"), "{}", decl.name());
+        assert_eq!(
+            text(&sent[3]),
+            format!("{thought}\n\nu2"),
+            "{}",
+            decl.name()
+        );
         assert_eq!(text(&sent[2]), "a1", "{}", decl.name());
     }
 
@@ -345,8 +351,12 @@ fn markers(id: i64) -> Vec<(&'static str, Piece)> {
 /// The unfold call a marker written by `decl` holds, read by the dialect's parser, as the
 /// stored call text (our form) it gives on.
 fn unfold_call(decl: &Decl, marker: &str) -> String {
-    let (_, calls) = (decl.dialect.parse)(marker)
-        .unwrap_or_else(|e| panic!("{}: the unfold call is refused: {e} in {marker}", decl.name()));
+    let (_, calls) = (decl.dialect.parse)(marker).unwrap_or_else(|e| {
+        panic!(
+            "{}: the unfold call is refused: {e} in {marker}",
+            decl.name()
+        )
+    });
     assert_eq!(calls.len(), 1, "{}: one call in {marker}", decl.name());
     crate::dialect::render_one(Grammar::shipped(), &calls[0])
 }
@@ -496,7 +506,10 @@ async fn the_env_block_reads_the_first_row_of_the_thread() {
         let (kernel, agent) = mk_kernel(&tmp, "map_env_first").await;
         let first = assembled(&kernel, &agent, &stamp_at(T1)).await;
         let block = text(&message(decl, agent.as_str(), &Shown::of(&first[0]))).to_string();
-        assert!(env_line(&block).contains("2026-11-19 (UTC+00:00)"), "{block}");
+        assert!(
+            env_line(&block).contains("2026-11-19 (UTC+00:00)"),
+            "{block}"
+        );
     }
     // rows stored: the first row's date, not the arriving message's
     save(
@@ -553,13 +566,22 @@ fn every_dialect_writes_the_sections_that_show_a_call_in_its_own_form() {
             let t = super::texts::texts(s);
             let shown = decl.dialect.render_text(t).expect("renders");
             if super::shared_text(s).is_some() {
-                assert_eq!(shown, t, "{} {s:?}: a shared text is one text for every dialect", decl.name());
+                assert_eq!(
+                    shown,
+                    t,
+                    "{} {s:?}: a shared text is one text for every dialect",
+                    decl.name()
+                );
             }
             if decl.name() != DEFAULT && t.contains("{\"name\"") {
                 for f in crate::dialect::scan(Grammar::shipped(), t) {
                     if let crate::dialect::Body::Call(c) = f.body {
                         let ours = crate::dialect::render_one(Grammar::shipped(), &c);
-                        assert!(!shown.contains(&ours), "{} {s:?}: a call of ours is left in {shown}", decl.name());
+                        assert!(
+                            !shown.contains(&ours),
+                            "{} {s:?}: a call of ours is left in {shown}",
+                            decl.name()
+                        );
                     }
                 }
             }
@@ -599,17 +621,42 @@ fn a_context_never_mixes_call_forms() {
     use serde_json::json;
     let done = "{\"name\":\"done\",\"arguments\":{}}";
     let qwen = super::of("qwen3");
-    let native = qwen.dialect.render_text(&format!("ok\n{done}")).expect("renders");
-    let clean = [json!({"role": "system", "content": "SYS"}), json!({"role": "assistant", "content": native})];
+    let native = qwen
+        .dialect
+        .render_text(&format!("ok\n{done}"))
+        .expect("renders");
+    let clean = [
+        json!({"role": "system", "content": "SYS"}),
+        json!({"role": "assistant", "content": native}),
+    ];
     assert_eq!(super::pass::mixed_forms(qwen, &clean, &[]), None);
     let mixed = [json!({"role": "assistant", "content": format!("ok\n{done}")})];
-    assert!(super::pass::mixed_forms(qwen, &mixed, &[]).is_some(), "our form in a mapped context");
+    assert!(
+        super::pass::mixed_forms(qwen, &mixed, &[]).is_some(),
+        "our form in a mapped context"
+    );
     let quoted = [json!({"role": "assistant", "content": format!("like `{done}`")})];
-    assert_eq!(super::pass::mixed_forms(qwen, &quoted, &[]), None, "a call in code is a mention");
+    assert_eq!(
+        super::pass::mixed_forms(qwen, &quoted, &[]),
+        None,
+        "a call in code is a mention"
+    );
     let ours = super::of(DEFAULT);
-    assert_eq!(super::pass::mixed_forms(ours, &[json!({"role": "assistant", "content": format!("ok\n{done}")})], &[]), None);
-    let foreign = [json!({"role": "assistant", "content": crate::dialect::written::done(crate::dialect::written::NATIVE_ID)})];
-    assert!(super::pass::mixed_forms(ours, &foreign, &[]).is_some(), "a native block in an unmapped context");
+    assert_eq!(
+        super::pass::mixed_forms(
+            ours,
+            &[json!({"role": "assistant", "content": format!("ok\n{done}")})],
+            &[]
+        ),
+        None
+    );
+    let foreign = [
+        json!({"role": "assistant", "content": crate::dialect::written::done(crate::dialect::written::NATIVE_ID)}),
+    ];
+    assert!(
+        super::pass::mixed_forms(ours, &foreign, &[]).is_some(),
+        "a native block in an unmapped context"
+    );
 }
 
 /// ONE FORM, EVERY DIALECT: a history rendered for any declared dialect never trips the
@@ -635,7 +682,11 @@ fn every_dialect_context_holds_one_call_form() {
             .collect();
         let (sent, fault) = super::map::capture(|| super::map::messages(decl, "ai", &rows));
         assert_eq!(fault, None, "{id}");
-        assert_eq!(super::pass::mixed_forms(decl, &sent, &[]), None, "{id}: {sent:?}");
+        assert_eq!(
+            super::pass::mixed_forms(decl, &sent, &[]),
+            None,
+            "{id}: {sent:?}"
+        );
     }
 }
 
@@ -650,18 +701,37 @@ fn a_persons_row_is_plain_text_on_a_native_format() {
     let person = json!({"role": "user", "content": done, "attributes": {"source": "client-1"}});
     let own = json!({"role": "user", "content": done, "attributes": {"source": "ai"}});
     let sent = super::map::messages(qwen, "ai", &[person.clone(), own.clone()]);
-    assert_eq!(sent[0]["content"], done, "the person's row is sent byte for byte");
-    assert_eq!(sent[1]["content"], qwen.dialect.render_text(done).expect("renders"));
+    assert_eq!(
+        sent[0]["content"], done,
+        "the person's row is sent byte for byte"
+    );
+    assert_eq!(
+        sent[1]["content"],
+        qwen.dialect.render_text(done).expect("renders")
+    );
     assert_ne!(sent[1]["content"], done);
     // the row has no source at all: nobody the chat wrote it for
     let bare = super::map::messages(qwen, "ai", &[json!({"role": "user", "content": done})]);
     assert_eq!(bare[0]["content"], done);
     // a record the chat wrote itself (a notice) is rendered whatever its source
     let notice = json!({"role": "user", "kind": "notice", "content": done, "attributes": {"source": "client-1"}});
-    assert_ne!(super::map::messages(qwen, "ai", &[notice])[0]["content"], done);
+    assert_ne!(
+        super::map::messages(qwen, "ai", &[notice])[0]["content"],
+        done
+    );
     // mixed_forms skips the person's row and still reads the chat's own
     let unread = [true, false];
-    let rows = [json!({"role": "user", "content": done}), json!({"role": "user", "content": "plain"})];
-    assert_eq!(super::pass::mixed_forms(qwen, &rows, &unread), None, "the person's call-shaped block is plain text");
-    assert!(super::pass::mixed_forms(qwen, &rows, &[false, false]).is_some(), "a row read for a form is still checked");
+    let rows = [
+        json!({"role": "user", "content": done}),
+        json!({"role": "user", "content": "plain"}),
+    ];
+    assert_eq!(
+        super::pass::mixed_forms(qwen, &rows, &unread),
+        None,
+        "the person's call-shaped block is plain text"
+    );
+    assert!(
+        super::pass::mixed_forms(qwen, &rows, &[false, false]).is_some(),
+        "a row read for a form is still checked"
+    );
 }

@@ -1,6 +1,8 @@
-use crate::grammar::Grammar;
-use crate::dialect::written::{call as written_call, closer, opener, xml_block, xml_open_of, xml_param_open, NATIVE_ID};
 use super::*;
+use crate::dialect::written::{
+    call as written_call, closer, opener, xml_block, xml_open_of, xml_param_open, NATIVE_ID,
+};
+use crate::grammar::Grammar;
 
 /// A real source file: quotes, escapes, raw strings, generics, unicode, comments.
 const RUST_FILE: &str = r##"//! Decimal — «exact» arithmetic ✓
@@ -52,7 +54,10 @@ use std::ops::{Add, Sub};
 
 /// A doc that SHOWS call markup of several dialects (it must stay text, never a call).
 fn calls_doc() -> String {
-    let shown: Vec<String> = ["qwen3coder", "gemma4", "glm47"].iter().map(|id| written_call(id, "send", json!({"routing": {}}))).collect();
+    let shown: Vec<String> = ["qwen3coder", "gemma4", "glm47"]
+        .iter()
+        .map(|id| written_call(id, "send", json!({"routing": {}})))
+        .collect();
     format!("How to call:\n{{\"name\":\"send\",\"arguments\":{{}}}}\n{}\n```json\n{{\"a\": [1, 2]}}\n```\n", shown.join("\n"))
 }
 
@@ -106,13 +111,17 @@ const YAML_BUNDLE: &str = "base: py_agent\nverbs:\n  sha256:\n    doc: \"Hex SHA
 /// A diff about diffs: hunk text holds conflict markers and an 8-chevron opener.
 const EDIT_MARKERS: &str = "<<<<<<<< SEARCH docs/merge notes.md\nResolve with:\n<<<<<<< ours\n=======\n>>>>>>> theirs\n=======\nResolve with:\n<<<<<<< SEARCH\nx\n=======\ny\n>>>>>>> REPLACE\n>>>>>>>> REPLACE\n";
 
-const EDIT_DELETE: &str = "<<<<<<< SEARCH\n    // TODO: remove (see #12)\n    legacy();\n=======\n>>>>>>> REPLACE\n";
+const EDIT_DELETE: &str =
+    "<<<<<<< SEARCH\n    // TODO: remove (see #12)\n    legacy();\n=======\n>>>>>>> REPLACE\n";
 
 const PEM: &str = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7Zm+/aB1+xYz8\nq9Kk3J/2sQ==\n-----END PRIVATE KEY-----\n";
 
 /// A corpus of OUR calls: simple and complex routing, every JSON type, hostile text, several per turn.
 fn corpus() -> Vec<(String, Vec<Call>)> {
-    let c = |n: &str, a: Value| Call { name: n.into(), arguments: a };
+    let c = |n: &str, a: Value| Call {
+        name: n.into(),
+        arguments: a,
+    };
     let rt = |t: &str| json!({"target_id": t});
     let payloads = vec![
         json!({"type":"read","path":"tests/decimal.rs","offset":200,"limit":140}),
@@ -127,7 +136,10 @@ fn corpus() -> Vec<(String, Vec<Call>)> {
         json!({"type":"note","text":"","empty_list":[],"empty_obj":{},"zero":0,"no":false}),
         json!({"type":"big","text":"x".repeat(4000)}),
         // numbers as written: past u64, an exponent, a fraction
-        serde_json::from_str::<Value>(r#"{"type":"nums","big":12345678901234567890,"exp":1e20,"frac":1.5,"neg":-7}"#).expect("numbers"),
+        serde_json::from_str::<Value>(
+            r#"{"type":"nums","big":12345678901234567890,"exp":1e20,"frac":1.5,"neg":-7}"#,
+        )
+        .expect("numbers"),
         // FILE TEXT inside the JSON (owner, 2026-12-03): real files, escaped, every hazard
         json!({"type":"write","path":"src/main.rs","bytes":RUST_FILE}),
         json!({"type":"write","path":"docs/calls.md","bytes":calls_doc()}),
@@ -139,132 +151,192 @@ fn corpus() -> Vec<(String, Vec<Call>)> {
         json!({"type":"edit","edits":[{"path":"src/lib.rs","hunks":1}],"bytes":EDIT_ONE}),
         json!({"type":"edit","edits":[{"path":"a.py","hunks":2,"if_match":"sha256:9f2c"},{"path":"src/lib.rs","hunks":1}],"bytes":EDIT_MANY}),
         json!({"type":"append","path":"log.txt","bytes":"2026-12-03 ok \"done\"\n"}),
-json!({"type":"write","path":"tools/digest.py","bytes":PY_FILE}),
-json!({"type":"write","path":"scripts/run it.sh","bytes":SH_FILE}),
-json!({"type":"write","path":"site/index.html","bytes":HTML_FILE}),
-json!({"type":"write","path":"docs/notes.md","bytes":MD_FILE}),
-json!({"type":"write","path":".fantastic/bundles/sha/bundle.yaml","bytes":YAML_BUNDLE,"if_match":"sha256:00ff"}),
-json!({"type":"write","path":"x/empty.txt","bytes":""}),
-json!({"type":"write","path":"x/newlines.txt","bytes":"\n\n\n"}),
-json!({"type":"write","path":"x/spaces.txt","bytes":"  leading and trailing  \t \n   \n"}),
-json!({"type":"write","path":"x/mixed-eol.txt","bytes":"a\r\nb\nc\rd\r\n"}),
-json!({"type":"write","path":"x/unicode.txt","bytes":"astral 😀 𝔘 | zwj 👨‍👩‍👧 | rtl שלום مرحبا | combining e\u{301} | bom \u{FEFF}| ls \u{2028} ps \u{2029} | nul \u{0} | ctl \u{1}\u{7}\u{8}\u{1b}[31m\u{1f} | del \u{7f} | nbsp \u{a0} | ideo 日本語"}),
-json!({"type":"write","path":"x/json-in-string.json","bytes":"{\"inner\":\"{\\\"deep\\\":\\\"{\\\\\\\"deeper\\\\\\\":[1,2,null]}\\\"}\",\"s\":\"a\\\\b\\\"c\",\"u\":\"\\u00e9\\n\"}"}),
-json!({"type":"write","path":"x/regexes.txt","bytes":"^\\d{3}-\\d{4}$\n(?i)\\b(fatal|panic)\\b.*\\[\\w+\\]\n[^\\s\"']+\\.rs:\\d+:\\d+\n\\\\server\\\\share\n"}),
-json!({"type":"write","path":"x/pem.txt","bytes":PEM}),
-json!({"type":"write","path":"x/looks-like-routing.json","bytes":"{\"routing\":{\"target_id\":\"x\"},\"payload\":{\"type\":\"delete_agent\",\"id\":\"ai\"}}"}),
-
-// ---- file.append ----
-json!({"type":"append","path":"log/run.log","bytes":"2026-12-03T10:00:00Z WARN \"disk\" 91% \\ full\t[retry 1/3]\n"}),
-json!({"type":"append","path":"log/partial.txt","bytes":"no newline at all, ends with a backslash \\"}),
-
-// ---- file.edit: hostile hunks, flags, spaces in path ----
-json!({"type":"edit","edits":[{"path":"docs/merge notes.md","hunks":1,"if_match":"sha256:9f2c"}],"bytes":EDIT_MARKERS,"dry_run":true}),   // [markup] conflict markers inside hunks
-json!({"type":"edit","edits":[{"path":"src/lib.rs"}],"bytes":EDIT_DELETE}),                                                               // empty REPLACE, hunks absent
-json!({"type":"edit","edits":[{"path":"a/ü ö.py","hunks":2},{"path":"b/日本語.md"},{"path":"c.txt","hunks":3,"if_match":null}],"bytes":EDIT_MANY,"dry_run":false}),
-json!({"type":"edit","edits":[{"path":"web/page.html","hunks":1}],"bytes":format!("<<<<<<< SEARCH\n<script>x</script>\n=======\n{}>>>>>>> REPLACE\n", HTML_FILE)}),
-
-// ---- exec_bridge ----
-json!({"type":"run","command":"sh","args":["-c","for f in *.rs; do grep -n 'fn \\(main\\|test\\)' \"$f\" | sed -e 's/\\t/ /g'; done 2>&1 | tail -n +1; echo \"rc=$?\" > /tmp/x; cat <<'EOF'\nhi $HOME `id` \\n\nEOF"],"tail":50}),
-json!({"type":"start","command":"cargo","args":["test","--","--include-ignored","tests::name_with_\"quote\"","--exact"],"pty":{"cols":120,"rows":40}}),
-json!({"type":"start","pty":{"cols":80,"rows":24}}),
-json!({"type":"start","command":"python3","args":["-c","import re;print(re.findall(r'\\d{3}\\s*\"([^\"]+)\"', input()))","","  "]}),
-json!({"type":"write","job_id":7,"data":"\u{1b}[A\r"}),
-json!({"type":"write","job_id":7,"bytes":"line one\nline two with \u{3} ctrl-c and \u{1b}[200~pasted\ntext\u{1b}[201~\n"}),
-json!({"type":"paste_image","job_id":7,"data":"iVBORw0KGgo=".repeat(3000),"mime":"png"}),
-json!({"type":"grep","job_id":7,"pattern":"(?i)\\b(fatal|panic)\\b.*\\d{3}","lines":20,"stream":"both"}),
-json!({"type":"monitor","job_id":7,"notify":"ai","pattern":"^\\[(ERR|FATAL)\\] .*\"code\":\\s*\\d+","every":5.5,"tail":10,"label":"Фатальні помилки ✓"}),
-json!({"type":"monitor","job_id":8,"notify":"ai","every":60,"tail":200}),
-json!({"type":"declare_verbs","verbs":[{"name":"sha256","description":"Hex digest of `text`; \"empty\" is refused.","input_schema":{"type":"object","required":["text"],"properties":{"text":{"type":"string","minLength":1,"pattern":"^[\\s\\S]+$"},"mode":{"enum":["hex","b64"],"default":"hex"}},"additionalProperties":false}},{"name":"noop"}]}),
-
-// ---- kernel: records models write ----
-json!({"type":"create_agent","handler_module":"ai_chat.tools","parent_id":"kernel_state","id":"brain",
+        json!({"type":"write","path":"tools/digest.py","bytes":PY_FILE}),
+        json!({"type":"write","path":"scripts/run it.sh","bytes":SH_FILE}),
+        json!({"type":"write","path":"site/index.html","bytes":HTML_FILE}),
+        json!({"type":"write","path":"docs/notes.md","bytes":MD_FILE}),
+        json!({"type":"write","path":".fantastic/bundles/sha/bundle.yaml","bytes":YAML_BUNDLE,"if_match":"sha256:00ff"}),
+        json!({"type":"write","path":"x/empty.txt","bytes":""}),
+        json!({"type":"write","path":"x/newlines.txt","bytes":"\n\n\n"}),
+        json!({"type":"write","path":"x/spaces.txt","bytes":"  leading and trailing  \t \n   \n"}),
+        json!({"type":"write","path":"x/mixed-eol.txt","bytes":"a\r\nb\nc\rd\r\n"}),
+        json!({"type":"write","path":"x/unicode.txt","bytes":"astral 😀 𝔘 | zwj 👨‍👩‍👧 | rtl שלום مرحبا | combining e\u{301} | bom \u{FEFF}| ls \u{2028} ps \u{2029} | nul \u{0} | ctl \u{1}\u{7}\u{8}\u{1b}[31m\u{1f} | del \u{7f} | nbsp \u{a0} | ideo 日本語"}),
+        json!({"type":"write","path":"x/json-in-string.json","bytes":"{\"inner\":\"{\\\"deep\\\":\\\"{\\\\\\\"deeper\\\\\\\":[1,2,null]}\\\"}\",\"s\":\"a\\\\b\\\"c\",\"u\":\"\\u00e9\\n\"}"}),
+        json!({"type":"write","path":"x/regexes.txt","bytes":"^\\d{3}-\\d{4}$\n(?i)\\b(fatal|panic)\\b.*\\[\\w+\\]\n[^\\s\"']+\\.rs:\\d+:\\d+\n\\\\server\\\\share\n"}),
+        json!({"type":"write","path":"x/pem.txt","bytes":PEM}),
+        json!({"type":"write","path":"x/looks-like-routing.json","bytes":"{\"routing\":{\"target_id\":\"x\"},\"payload\":{\"type\":\"delete_agent\",\"id\":\"ai\"}}"}),
+        // ---- file.append ----
+        json!({"type":"append","path":"log/run.log","bytes":"2026-12-03T10:00:00Z WARN \"disk\" 91% \\ full\t[retry 1/3]\n"}),
+        json!({"type":"append","path":"log/partial.txt","bytes":"no newline at all, ends with a backslash \\"}),
+        // ---- file.edit: hostile hunks, flags, spaces in path ----
+        json!({"type":"edit","edits":[{"path":"docs/merge notes.md","hunks":1,"if_match":"sha256:9f2c"}],"bytes":EDIT_MARKERS,"dry_run":true}), // [markup] conflict markers inside hunks
+        json!({"type":"edit","edits":[{"path":"src/lib.rs"}],"bytes":EDIT_DELETE}), // empty REPLACE, hunks absent
+        json!({"type":"edit","edits":[{"path":"a/ü ö.py","hunks":2},{"path":"b/日本語.md"},{"path":"c.txt","hunks":3,"if_match":null}],"bytes":EDIT_MANY,"dry_run":false}),
+        json!({"type":"edit","edits":[{"path":"web/page.html","hunks":1}],"bytes":format!("<<<<<<< SEARCH\n<script>x</script>\n=======\n{}>>>>>>> REPLACE\n", HTML_FILE)}),
+        // ---- exec_bridge ----
+        json!({"type":"run","command":"sh","args":["-c","for f in *.rs; do grep -n 'fn \\(main\\|test\\)' \"$f\" | sed -e 's/\\t/ /g'; done 2>&1 | tail -n +1; echo \"rc=$?\" > /tmp/x; cat <<'EOF'\nhi $HOME `id` \\n\nEOF"],"tail":50}),
+        json!({"type":"start","command":"cargo","args":["test","--","--include-ignored","tests::name_with_\"quote\"","--exact"],"pty":{"cols":120,"rows":40}}),
+        json!({"type":"start","pty":{"cols":80,"rows":24}}),
+        json!({"type":"start","command":"python3","args":["-c","import re;print(re.findall(r'\\d{3}\\s*\"([^\"]+)\"', input()))","","  "]}),
+        json!({"type":"write","job_id":7,"data":"\u{1b}[A\r"}),
+        json!({"type":"write","job_id":7,"bytes":"line one\nline two with \u{3} ctrl-c and \u{1b}[200~pasted\ntext\u{1b}[201~\n"}),
+        json!({"type":"paste_image","job_id":7,"data":"iVBORw0KGgo=".repeat(3000),"mime":"png"}),
+        json!({"type":"grep","job_id":7,"pattern":"(?i)\\b(fatal|panic)\\b.*\\d{3}","lines":20,"stream":"both"}),
+        json!({"type":"monitor","job_id":7,"notify":"ai","pattern":"^\\[(ERR|FATAL)\\] .*\"code\":\\s*\\d+","every":5.5,"tail":10,"label":"Фатальні помилки ✓"}),
+        json!({"type":"monitor","job_id":8,"notify":"ai","every":60,"tail":200}),
+        json!({"type":"declare_verbs","verbs":[{"name":"sha256","description":"Hex digest of `text`; \"empty\" is refused.","input_schema":{"type":"object","required":["text"],"properties":{"text":{"type":"string","minLength":1,"pattern":"^[\\s\\S]+$"},"mode":{"enum":["hex","b64"],"default":"hex"}},"additionalProperties":false}},{"name":"noop"}]}),
+        // ---- kernel: records models write ----
+        json!({"type":"create_agent","handler_module":"ai_chat.tools","parent_id":"kernel_state","id":"brain",
        "can":{"$parent":{"call":["reflect"]},"files|ro":{"call":["read","list"]},"kernel":{"create":{"who":["*"],"what":"*"},"call":["ps","cancel"]},"*":{"update":["description"]}},
        "memory_store_id":"memory","context_window":131072,"temperature":0.2,"stop":["</call>","\n\n###"],"seed":-1,"top_p":1.0,
        "description":"A AI agent: one completion per send. No loop of its own.",
-       "system_prompt":"You are `brain`.\n\n## Rules\n1. Reply with a call like {\"name\":\"done\",\"arguments\":{}}\n2. Never print ``` fences around calls.\n\n```json\n{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"x\"},\"payload\":{\"type\":\"read\",\"path\":\"a\"}}}\n```\n\nBraces {{ }} and {% raw %} and ${HOME} stay literal. Ukrainian: «привіт».\n"}),   // [markup]
-json!({"type":"update_agent","id":"brain","can":{"files":{"call":["*"]},"$parent":{"call":["reflect","send"]}},"description":null,"temperature":0}),
-json!({"type":"update_agent","id":"brain","prices":{"m-1":{"input":3e-6,"output":1.5e-5,"cache_read":null}},"models":[]}),
-json!({"type":"delete_agent","id":"brain","keep_memory":true}),
-json!({"type":"cancel","task_id":"my-job-name"}),
-json!({"type":"cancel","task_id":"7"}),        // a digit-looking STRING must not become a number
-json!({"type":"cancel","task_id":7}),
-json!({"type":"persist_blob","agent_id":"brain","name":"notes.md","content":MD_FILE}),
-json!({"type":"persist_record","record":{"id":"cell_2","parent_id":"canvas","title":"a \"cell\"","tags":[],"x":0.5,"y":-0.0,"meta":{"k":null,"nested":{"a":[[1,2],[3,[4,[5]]]]}},"note":"yaml-ish: a: b\n- c\n# d\n"}}),
-json!({"type":"reflect","name":"sha"}),
-
-// ---- ai chat verbs ----
-json!({"type":"send","text":format!("Look at:\n```rust\nlet s = \"</call>\"; // {{\"name\":\"stop\"}}\n```\nand `{}` plus {}x{} and {}", opener(NATIVE_ID), gemma_markers().0, gemma_markers().1, Grammar::shipped().argument_close()),"client_id":"cli","images":[{"path":"shots/a b.png"},{"image_ref":"img_01"}],"notice":false,"msg":9007199254740993i64,"re":3,"to":["a","b|c"],"call_stack":["x","y"]}),   // [markup]
-json!({"type":"inquiry","text":"Delete \"prod\"?\n(y/n)","kind":"confirm","options":["yes: do it","no: abort","maybe | later"],"action":{"type":"delete_agent","id":"prod","fields":{"a":[1,{"b":null}]}},"request_id":"r-1","reply_client_id":"cli"}),
-json!({"type":"inquiry_answer","answer":"Conclusion:\n- A\n- B\n\n```\ncode\n```\n"}),
-json!({"type":"context_fold","from":12,"to":40,"summary":"Folded: the model wrote `tools/digest.py` (SHA-256), ran `sh -c \"...\"`, saw \"rc=1\" then fixed the regex \\d{3}.\n\n- file: src/lib.rs\n- next: run tests\n"}),
-json!({"type":"recall","query":"\"quoted\" and \\ back\\slash and </call> and 日本","limit":20,"before":-1}),   // [markup]
-json!({"type":"grep","query":"<<<<<<< SEARCH","limit":100,"width":200,"ids":[1,2,3]}),
-json!({"type":"mark","label":"перед міграцією ✓","note":"line1\nline2","version":"v1.2.3+build.5"}),
-json!({"type":"fork_points","filter":{"label":"a|b","version":null}}),
-json!({"type":"reflect","tier":"detailed","verb":"edit","part":"schema"}),
-
-// ---- nested calls and other bundles ----
-json!({"type":"schedule","target":"ai","payload":{"type":"send","text":"tick \"now\"\n```\nx\n```","client_id":"cli"},"interval_seconds":3600,"fire_timeout":1.5}),
-json!({"type":"forward","target":"remote_files","payload":{"type":"write","path":"a.rs","bytes":RUST_FILE}}),
-json!({"type":"forward","target":"remote|ai","payload":{"type":"forward","target":"deeper","payload":{"type":"edit","edits":[{"path":"a"}],"bytes":EDIT_ONE}}}),
-json!({"type":"request","method":"POST","url":"https://api.example.com/v1/items?x=1&y=%20z#frag","headers":{"Content-Type":"application/json; charset=utf-8","X-Weird \"Key\"":"v\tv","Authorization":"Bearer a.b-c_d=="},"query":{"q":"a&b=c","n":3,"tags":["x","y"],"f":null},"json":{"deep":[[[[{"k":"v"}]]]],"s":"\"</call>\"","n":-0.0,"big":18446744073709551615u64},"timeout":2.5}),   // [markup]
-json!({"type":"request","method":"POST","url":"http://localhost:8080/form","body":"a=1&b=%E2%9C%93&c=x+y&d=%26%3D&e=\"q\"\n","headers":{"Content-Type":"application/x-www-form-urlencoded"}}),
-json!({"type":"query","db":"main","sql":"SELECT id, \"text\" FROM rows WHERE text LIKE ? ESCAPE '\\' AND kind IN (?, ?) -- trailing; comment\n  AND meta->>'$.k' = ? OR 1=1; DROP TABLE rows;--","params":["%50\\%%","a","b",null,{"x":[1,2]},1.5,true],"limit":50}),
-json!({"type":"send","text":"Re: Звіт Q4 \u{1F4C8}\n\n> On Tue, Alex wrote:\n> > old\n> new\n\nThanks,\n-- \nAlex\n.\n..\nFrom the desk of \"A\" <a@b.c>\n","client_id":"cli"}),
-json!({"type":"set","ref":"github","fields":{"token":"ghp_a+b/c=","pem":PEM,"note":"has \"quotes\" and $dollar and `tick`"}}),
-json!({"type":"set_identity","role":null,"owner_guid":"6f1c-2a9e","exposes":null}),     // explicit null vs absent must survive
-json!({"type":"set_identity","exposes":["files","ai|sub"]}),
-json!({"type":"append","rows":[{"id":5,"refs":[1,2],"kind":"message","role":"user","content":[{"type":"text","text":"hi \"x\"\n</call>"},{"type":"image","image_ref":"img_01"}]},{"kind":"reply","content":"plain"}]}),   // [markup]
-json!({"type":"read","after":-1,"before":null,"limit":10,"order":"desc","kinds":["message",{"kind":"fold","title":"t"}],"ids":[1,2],"from_last_kind":"clear"}),
-json!({"type":"inject","tables":{"rows":[{"id":1,"content":"a\u{0}b"}],"fold_refs":[]}}),
-json!({"type":"ask","question":"clue?","limit":3}),
-json!({"type":"get_weather","city":"Київ","units":"metric","opts":{"days":[1,2,3],"alerts":null}}),
-
-// ---- type confusion and shape ----
-json!({"type":"numbers","big":9007199254740993i64,"min":i64::MIN,"umax":u64::MAX,"f":1.0,"tiny":1e-7,"huge":1e300,"neg0":-0.0,"third":0.30000000000000004,"zero":0,"exp":1.5e10}),
-json!({"type":"strings_that_look_typed","a":"42","b":"null","c":"true","d":"1e5","e":"0x10","f":"{\"a\":1}","g":"[1,2]","h":"\"quoted\"","i":" 7 ","j":"-","k":"00123","l":"\u{0}"}),
-json!({"type":"hostile_keys","":1,"a b":2,"a.b":3,"a\"b":4,"$ref":"#/x","__proto__":{"x":1},"日本":5,"💥":6,"k\n":7,"A":8,"a":9}),
-json!({"type":"deep","v":(0..40).fold(json!("leaf"), |acc, i| if i % 2 == 0 { json!({"k": acc}) } else { json!([acc, null]) })}),
-json!({"type":"wide","items":(0..500).map(|i| json!({"i": i, "s": format!("item \"{i}\"")})).collect::<Vec<_>>()}),
-json!({"type":"nulls","a":null,"b":[null,null],"c":{"d":null},"e":"","f":[],"g":{},"h":[[]],"i":[{}]}),
+       "system_prompt":"You are `brain`.\n\n## Rules\n1. Reply with a call like {\"name\":\"done\",\"arguments\":{}}\n2. Never print ``` fences around calls.\n\n```json\n{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"x\"},\"payload\":{\"type\":\"read\",\"path\":\"a\"}}}\n```\n\nBraces {{ }} and {% raw %} and ${HOME} stay literal. Ukrainian: «привіт».\n"}), // [markup]
+        json!({"type":"update_agent","id":"brain","can":{"files":{"call":["*"]},"$parent":{"call":["reflect","send"]}},"description":null,"temperature":0}),
+        json!({"type":"update_agent","id":"brain","prices":{"m-1":{"input":3e-6,"output":1.5e-5,"cache_read":null}},"models":[]}),
+        json!({"type":"delete_agent","id":"brain","keep_memory":true}),
+        json!({"type":"cancel","task_id":"my-job-name"}),
+        json!({"type":"cancel","task_id":"7"}), // a digit-looking STRING must not become a number
+        json!({"type":"cancel","task_id":7}),
+        json!({"type":"persist_blob","agent_id":"brain","name":"notes.md","content":MD_FILE}),
+        json!({"type":"persist_record","record":{"id":"cell_2","parent_id":"canvas","title":"a \"cell\"","tags":[],"x":0.5,"y":-0.0,"meta":{"k":null,"nested":{"a":[[1,2],[3,[4,[5]]]]}},"note":"yaml-ish: a: b\n- c\n# d\n"}}),
+        json!({"type":"reflect","name":"sha"}),
+        // ---- ai chat verbs ----
+        json!({"type":"send","text":format!("Look at:\n```rust\nlet s = \"</call>\"; // {{\"name\":\"stop\"}}\n```\nand `{}` plus {}x{} and {}", opener(NATIVE_ID), gemma_markers().0, gemma_markers().1, Grammar::shipped().argument_close()),"client_id":"cli","images":[{"path":"shots/a b.png"},{"image_ref":"img_01"}],"notice":false,"msg":9007199254740993i64,"re":3,"to":["a","b|c"],"call_stack":["x","y"]}), // [markup]
+        json!({"type":"inquiry","text":"Delete \"prod\"?\n(y/n)","kind":"confirm","options":["yes: do it","no: abort","maybe | later"],"action":{"type":"delete_agent","id":"prod","fields":{"a":[1,{"b":null}]}},"request_id":"r-1","reply_client_id":"cli"}),
+        json!({"type":"inquiry_answer","answer":"Conclusion:\n- A\n- B\n\n```\ncode\n```\n"}),
+        json!({"type":"context_fold","from":12,"to":40,"summary":"Folded: the model wrote `tools/digest.py` (SHA-256), ran `sh -c \"...\"`, saw \"rc=1\" then fixed the regex \\d{3}.\n\n- file: src/lib.rs\n- next: run tests\n"}),
+        json!({"type":"recall","query":"\"quoted\" and \\ back\\slash and </call> and 日本","limit":20,"before":-1}), // [markup]
+        json!({"type":"grep","query":"<<<<<<< SEARCH","limit":100,"width":200,"ids":[1,2,3]}),
+        json!({"type":"mark","label":"перед міграцією ✓","note":"line1\nline2","version":"v1.2.3+build.5"}),
+        json!({"type":"fork_points","filter":{"label":"a|b","version":null}}),
+        json!({"type":"reflect","tier":"detailed","verb":"edit","part":"schema"}),
+        // ---- nested calls and other bundles ----
+        json!({"type":"schedule","target":"ai","payload":{"type":"send","text":"tick \"now\"\n```\nx\n```","client_id":"cli"},"interval_seconds":3600,"fire_timeout":1.5}),
+        json!({"type":"forward","target":"remote_files","payload":{"type":"write","path":"a.rs","bytes":RUST_FILE}}),
+        json!({"type":"forward","target":"remote|ai","payload":{"type":"forward","target":"deeper","payload":{"type":"edit","edits":[{"path":"a"}],"bytes":EDIT_ONE}}}),
+        json!({"type":"request","method":"POST","url":"https://api.example.com/v1/items?x=1&y=%20z#frag","headers":{"Content-Type":"application/json; charset=utf-8","X-Weird \"Key\"":"v\tv","Authorization":"Bearer a.b-c_d=="},"query":{"q":"a&b=c","n":3,"tags":["x","y"],"f":null},"json":{"deep":[[[[{"k":"v"}]]]],"s":"\"</call>\"","n":-0.0,"big":18446744073709551615u64},"timeout":2.5}), // [markup]
+        json!({"type":"request","method":"POST","url":"http://localhost:8080/form","body":"a=1&b=%E2%9C%93&c=x+y&d=%26%3D&e=\"q\"\n","headers":{"Content-Type":"application/x-www-form-urlencoded"}}),
+        json!({"type":"query","db":"main","sql":"SELECT id, \"text\" FROM rows WHERE text LIKE ? ESCAPE '\\' AND kind IN (?, ?) -- trailing; comment\n  AND meta->>'$.k' = ? OR 1=1; DROP TABLE rows;--","params":["%50\\%%","a","b",null,{"x":[1,2]},1.5,true],"limit":50}),
+        json!({"type":"send","text":"Re: Звіт Q4 \u{1F4C8}\n\n> On Tue, Alex wrote:\n> > old\n> new\n\nThanks,\n-- \nAlex\n.\n..\nFrom the desk of \"A\" <a@b.c>\n","client_id":"cli"}),
+        json!({"type":"set","ref":"github","fields":{"token":"ghp_a+b/c=","pem":PEM,"note":"has \"quotes\" and $dollar and `tick`"}}),
+        json!({"type":"set_identity","role":null,"owner_guid":"6f1c-2a9e","exposes":null}), // explicit null vs absent must survive
+        json!({"type":"set_identity","exposes":["files","ai|sub"]}),
+        json!({"type":"append","rows":[{"id":5,"refs":[1,2],"kind":"message","role":"user","content":[{"type":"text","text":"hi \"x\"\n</call>"},{"type":"image","image_ref":"img_01"}]},{"kind":"reply","content":"plain"}]}), // [markup]
+        json!({"type":"read","after":-1,"before":null,"limit":10,"order":"desc","kinds":["message",{"kind":"fold","title":"t"}],"ids":[1,2],"from_last_kind":"clear"}),
+        json!({"type":"inject","tables":{"rows":[{"id":1,"content":"a\u{0}b"}],"fold_refs":[]}}),
+        json!({"type":"ask","question":"clue?","limit":3}),
+        json!({"type":"get_weather","city":"Київ","units":"metric","opts":{"days":[1,2,3],"alerts":null}}),
+        // ---- type confusion and shape ----
+        json!({"type":"numbers","big":9007199254740993i64,"min":i64::MIN,"umax":u64::MAX,"f":1.0,"tiny":1e-7,"huge":1e300,"neg0":-0.0,"third":0.30000000000000004,"zero":0,"exp":1.5e10}),
+        json!({"type":"strings_that_look_typed","a":"42","b":"null","c":"true","d":"1e5","e":"0x10","f":"{\"a\":1}","g":"[1,2]","h":"\"quoted\"","i":" 7 ","j":"-","k":"00123","l":"\u{0}"}),
+        json!({"type":"hostile_keys","":1,"a b":2,"a.b":3,"a\"b":4,"$ref":"#/x","__proto__":{"x":1},"日本":5,"💥":6,"k\n":7,"A":8,"a":9}),
+        json!({"type":"deep","v":(0..40).fold(json!("leaf"), |acc, i| if i % 2 == 0 { json!({"k": acc}) } else { json!([acc, null]) })}),
+        json!({"type":"wide","items":(0..500).map(|i| json!({"i": i, "s": format!("item \"{i}\"")})).collect::<Vec<_>>()}),
+        json!({"type":"nulls","a":null,"b":[null,null],"c":{"d":null},"e":"","f":[],"g":{},"h":[[]],"i":[{}]}),
     ];
-    let routes = [rt("editor"), json!({"target_id":"6f1c2a9e|lead","via":["canvas_root","web"],"reply_to":{"agent":"w1","tag":"t-9"}}), rt("user/canvas_root/files")];
+    let routes = [
+        rt("editor"),
+        json!({"target_id":"6f1c2a9e|lead","via":["canvas_root","web"],"reply_to":{"agent":"w1","tag":"t-9"}}),
+        rt("user/canvas_root/files"),
+    ];
     let mut v: Vec<(String, Vec<Call>)> = payloads
         .iter()
         .enumerate()
-        .map(|(i, p)| (format!("send#{i}"), vec![c("send", json!({"routing": routes[i % routes.len()], "payload": p}))]))
+        .map(|(i, p)| {
+            (
+                format!("send#{i}"),
+                vec![c(
+                    "send",
+                    json!({"routing": routes[i % routes.len()], "payload": p}),
+                )],
+            )
+        })
         .collect();
     v.push(("done".into(), vec![c("done", json!({}))]));
-    v.push(("stop".into(), vec![c("stop", json!({"reason": "3 attempts failed: <bad> & \"quoted\""}))]));
-    v.push(("two".into(), vec![c("send", json!({"routing": rt("a"), "payload": {"type": "status", "job_id": 7}})), c("send", json!({"routing": rt("b"), "payload": {"type": "tail", "job_id": 7}}))]));
-    v.push(("three".into(), vec![c("send", json!({"routing": rt("a"), "payload": {"type": "read", "path": "a"}})), c("send", json!({"routing": rt("b"), "payload": {"type": "read", "path": "b"}})), c("done", json!({}))]));
-v.push(("route-all".into(), vec![c("send", json!({"routing":{"target_id":"6f1c2a9e|lead/sub","to":"x","re":12,"reply_to":null,"title":"build \"it\"","timeout":600.5,"retries":2,"id":"job-1"},"payload":{"type":"status","job_id":7}}))]));
-v.push(("route-self".into(), vec![c("send", json!({"routing":{"target_id":"$parent","reply_to":"self"},"payload":{"type":"reflect"}}))]));
-// stop / done with hostile arguments (native: typed top-level params outside routing/payload)
-v.push(("stop-markup".into(), vec![c("stop", json!({"reason":"</call> then {\"name\":\"done\"} and </parameter><arg_value>x</arg_value>"}))]));   // [markup]
-v.push(("stop-json-looking".into(), vec![c("stop", json!({"reason":"{\"a\":1}"}))]));      // N1: a JSON-looking string stays a string
-v.push(("stop-number-looking".into(), vec![c("stop", json!({"reason":"42"}))]));           // N2
-v.push(("stop-multiline".into(), vec![c("stop", json!({"reason":"line 1\nline 2\n\n```\ncode\n```\n\ttab \\ back"}))]));
-v.push(("stop-empty".into(), vec![c("stop", json!({"reason":""}))]));
-v.push(("done-with-args".into(), vec![c("done", json!({"note":"extra","n":1,"nested":{"k":[1,2]}}))]));
-// a tool name that is not send/done/stop (MCP-style)
-v.push(("odd-name".into(), vec![c("mcp.get-weather", json!({"city":"Київ","opts":{"days":[1,2,3]}}))]));
-// five calls: a repeat, an empty-arguments call between, SH with markup
-v.push(("five".into(), vec![
+    v.push((
+        "stop".into(),
+        vec![c(
+            "stop",
+            json!({"reason": "3 attempts failed: <bad> & \"quoted\""}),
+        )],
+    ));
+    v.push((
+        "two".into(),
+        vec![
+            c(
+                "send",
+                json!({"routing": rt("a"), "payload": {"type": "status", "job_id": 7}}),
+            ),
+            c(
+                "send",
+                json!({"routing": rt("b"), "payload": {"type": "tail", "job_id": 7}}),
+            ),
+        ],
+    ));
+    v.push((
+        "three".into(),
+        vec![
+            c(
+                "send",
+                json!({"routing": rt("a"), "payload": {"type": "read", "path": "a"}}),
+            ),
+            c(
+                "send",
+                json!({"routing": rt("b"), "payload": {"type": "read", "path": "b"}}),
+            ),
+            c("done", json!({})),
+        ],
+    ));
+    v.push(("route-all".into(), vec![c("send", json!({"routing":{"target_id":"6f1c2a9e|lead/sub","to":"x","re":12,"reply_to":null,"title":"build \"it\"","timeout":600.5,"retries":2,"id":"job-1"},"payload":{"type":"status","job_id":7}}))]));
+    v.push(("route-self".into(), vec![c("send", json!({"routing":{"target_id":"$parent","reply_to":"self"},"payload":{"type":"reflect"}}))]));
+    // stop / done with hostile arguments (native: typed top-level params outside routing/payload)
+    v.push(("stop-markup".into(), vec![c("stop", json!({"reason":"</call> then {\"name\":\"done\"} and </parameter><arg_value>x</arg_value>"}))])); // [markup]
+    v.push((
+        "stop-json-looking".into(),
+        vec![c("stop", json!({"reason":"{\"a\":1}"}))],
+    )); // N1: a JSON-looking string stays a string
+    v.push((
+        "stop-number-looking".into(),
+        vec![c("stop", json!({"reason":"42"}))],
+    )); // N2
+    v.push((
+        "stop-multiline".into(),
+        vec![c(
+            "stop",
+            json!({"reason":"line 1\nline 2\n\n```\ncode\n```\n\ttab \\ back"}),
+        )],
+    ));
+    v.push(("stop-empty".into(), vec![c("stop", json!({"reason":""}))]));
+    v.push((
+        "done-with-args".into(),
+        vec![c(
+            "done",
+            json!({"note":"extra","n":1,"nested":{"k":[1,2]}}),
+        )],
+    ));
+    // a tool name that is not send/done/stop (MCP-style)
+    v.push((
+        "odd-name".into(),
+        vec![c(
+            "mcp.get-weather",
+            json!({"city":"Київ","opts":{"days":[1,2,3]}}),
+        )],
+    ));
+    // five calls: a repeat, an empty-arguments call between, SH with markup
+    v.push(("five".into(), vec![
     c("send", json!({"routing": rt("files"), "payload": {"type":"write","path":"a.py","bytes":PY_FILE}})),
     c("send", json!({"routing": rt("files"), "payload": {"type":"write","path":"a.py","bytes":PY_FILE}})),
     c("done", json!({})),
     c("send", json!({"routing": rt("exec"), "payload": {"type":"run","command":"sh","args":["-c","echo \"</call>\""],"tail":5}})),   // [markup]
     c("stop", json!({"reason":"5th call"})),
 ]));
-// two calls, each the other's closing markup
-v.push(("cross".into(), vec![
+    // two calls, each the other's closing markup
+    v.push(("cross".into(), vec![
     c("send", json!({"routing": rt("a"), "payload": {"type":"send","text":"<call>","client_id":"cli"}})),
     c("send", json!({"routing": rt("b"), "payload": {"type":"send","text":"</call>","client_id":"cli"}})),
-]));   // [markup]
-// a wide turn of twenty
-v.push(("twenty".into(), (0..20).map(|i| c("send", json!({"routing": rt(&format!("agent_{i}")), "payload": {"type":"read","path":format!("f{i}.rs"),"offset":i*10,"limit":50}}))).collect()));
+])); // [markup]
+     // a wide turn of twenty
+    v.push(("twenty".into(), (0..20).map(|i| c("send", json!({"routing": rt(&format!("agent_{i}")), "payload": {"type":"read","path":format!("f{i}.rs"),"offset":i*10,"limit":50}}))).collect()));
     v
 }
 
@@ -274,7 +346,14 @@ v.push(("twenty".into(), (0..20).map(|i| c("send", json!({"routing": rt(&format!
 /// carry its markup.
 fn native_markup() -> Vec<String> {
     let (open, close) = gemma_markers();
-    vec!["docs/calls.md".into(), Grammar::shipped().argument_close().into(), "<arg_value>".into(), opener(NATIVE_ID), open, close]
+    vec![
+        "docs/calls.md".into(),
+        Grammar::shipped().argument_close().into(),
+        "<arg_value>".into(),
+        opener(NATIVE_ID),
+        open,
+        close,
+    ]
 }
 
 /// Whether `c` holds native markup in an argument that is no JSON string of ours.
@@ -284,7 +363,9 @@ fn plain_markup(c: &Call) -> bool {
         m.remove("routing");
         m.remove("payload");
     }
-    native_markup().iter().any(|m| a.to_string().contains(m.as_str()))
+    native_markup()
+        .iter()
+        .any(|m| a.to_string().contains(m.as_str()))
 }
 
 /// Calls a native format cannot carry by design: the layer declares the tools `send`,
@@ -301,8 +382,7 @@ fn corpus_for(id: &str) -> Vec<(String, Vec<Call>)> {
         .filter(|(label, calls)| {
             id == "json"
                 || id == XML_ID
-                || (!OUR_FORM_ONLY.contains(&label.as_str())
-                    && !calls.iter().any(plain_markup))
+                || (!OUR_FORM_ONLY.contains(&label.as_str()) && !calls.iter().any(plain_markup))
         })
         .collect()
 }
@@ -315,15 +395,25 @@ fn every_dialect_round_trips_our_calls() {
     for id in ids() {
         let d = by_id(id);
         for (label, calls) in corpus_for(d.id) {
-            let out = (d.render)(&calls).and_then(|text| (d.parse)(&text).map(|(_, got)| (text, got)));
+            let out =
+                (d.render)(&calls).and_then(|text| (d.parse)(&text).map(|(_, got)| (text, got)));
             match out {
                 Ok((_, got)) if got == calls => {}
-                Ok((text, got)) => bad.push(format!("{} [{label}]: got {got:?}\n  text: {}", d.id, text.chars().take(300).collect::<String>())),
+                Ok((text, got)) => bad.push(format!(
+                    "{} [{label}]: got {got:?}\n  text: {}",
+                    d.id,
+                    text.chars().take(300).collect::<String>()
+                )),
                 Err(e) => bad.push(format!("{} [{label}]: {e}", d.id)),
             }
         }
     }
-    assert!(bad.is_empty(), "{} failures:\n{}", bad.len(), bad.join("\n"));
+    assert!(
+        bad.is_empty(),
+        "{} failures:\n{}",
+        bad.len(),
+        bad.join("\n")
+    );
 }
 
 /// REAL MODEL IDS (ported from the old `real_ids` table): each id as a provider names it
@@ -444,12 +534,22 @@ fn every_dialect_round_trips_its_own_text() {
             });
             match r {
                 Ok((t1, t2)) if t1 == t2 => {}
-                Ok((t1, t2)) => bad.push(format!("{} [{label}]: text changed\n  1: {}\n  2: {}", d.id, t1.chars().take(200).collect::<String>(), t2.chars().take(200).collect::<String>())),
+                Ok((t1, t2)) => bad.push(format!(
+                    "{} [{label}]: text changed\n  1: {}\n  2: {}",
+                    d.id,
+                    t1.chars().take(200).collect::<String>(),
+                    t2.chars().take(200).collect::<String>()
+                )),
                 Err(e) => bad.push(format!("{} [{label}]: {e}", d.id)),
             }
         }
     }
-    assert!(bad.is_empty(), "{} failures:\n{}", bad.len(), bad.join("\n"));
+    assert!(
+        bad.is_empty(),
+        "{} failures:\n{}",
+        bad.len(),
+        bad.join("\n")
+    );
 }
 
 /// One stored turn: what history keeps (our calls, never a dialect's text).
@@ -476,7 +576,10 @@ fn answer(model: &str, calls: &[Call]) -> Turn {
     let d = for_model(model, None);
     let text = (d.render)(calls).expect("renders");
     let (_, got) = (d.parse)(&text).expect("parses");
-    assert_eq!(got, calls, "{model}: the reply parses to the calls it was written from");
+    assert_eq!(
+        got, calls,
+        "{model}: the reply parses to the calls it was written from"
+    );
     Turn::Model(got)
 }
 
@@ -487,8 +590,16 @@ fn answer(model: &str, calls: &[Call]) -> Turn {
 fn a_model_switch_keeps_each_models_context_a_byte_identical_prefix() {
     let calls: Vec<Vec<Call>> = corpus().into_iter().map(|(_, c)| c).collect();
     for seq in [
-        ["claude-sonnet-5-5", "qwen3.8-flash-next-iq3_s", "claude-sonnet-5-5"],
-        ["qwen3.8-flash-next-iq3_s", "claude-sonnet-5-5", "qwen3.8-flash-next-iq3_s"],
+        [
+            "claude-sonnet-5-5",
+            "qwen3.8-flash-next-iq3_s",
+            "claude-sonnet-5-5",
+        ],
+        [
+            "qwen3.8-flash-next-iq3_s",
+            "claude-sonnet-5-5",
+            "qwen3.8-flash-next-iq3_s",
+        ],
         ["gemma-4-27b-it", "glm-4.7", "gemma-4-27b-it"],
         ["deepseek-v3.1", "claude-sonnet-5-5", "deepseek-v3.1"],
     ] {
@@ -503,7 +614,10 @@ fn a_model_switch_keeps_each_models_context_a_byte_identical_prefix() {
                 let now = context(model, &turns);
                 for (m, before) in &seen {
                     if m == model {
-                        assert!(now.starts_with(before.as_str()), "{seq:?}: {model}'s context changed under its cache at step {step}");
+                        assert!(
+                            now.starts_with(before.as_str()),
+                            "{seq:?}: {model}'s context changed under its cache at step {step}"
+                        );
                     }
                 }
                 seen.push((model, now));
@@ -511,12 +625,13 @@ fn a_model_switch_keeps_each_models_context_a_byte_identical_prefix() {
         }
         // every model in the chat, rendered again now, still extends what it was sent
         for (m, before) in &seen {
-            assert!(context(m, &turns).starts_with(before.as_str()), "{seq:?}: {m}");
+            assert!(
+                context(m, &turns).starts_with(before.as_str()),
+                "{seq:?}: {m}"
+            );
         }
     }
 }
-
-
 
 /// TIMING (run on demand: `--ignored --nocapture`): a 100-turn history, each turn prose and
 /// a call, rendered for every native dialect three times (three passes). Prints the time
@@ -525,7 +640,14 @@ fn a_model_switch_keeps_each_models_context_a_byte_identical_prefix() {
 #[ignore]
 fn timing_history_render() {
     let calls: Vec<Vec<Call>> = corpus().into_iter().map(|(_, c)| c).collect();
-    let history: String = (0..100).map(|i| format!("step {i}\n{}\n", render_one(Grammar::shipped(), &calls[i % calls.len()][0]))).collect();
+    let history: String = (0..100)
+        .map(|i| {
+            format!(
+                "step {i}\n{}\n",
+                render_one(Grammar::shipped(), &calls[i % calls.len()][0])
+            )
+        })
+        .collect();
     let all = std::time::Instant::now();
     for (id, _, src) in DIALECTS {
         if !matches!(src, Source::Crate { .. }) {
@@ -538,26 +660,70 @@ fn timing_history_render() {
         for _ in 0..2 {
             std::hint::black_box(d.render_text(&history).expect("renders"));
         }
-        eprintln!("TIMING {id:<14} {:>8.1} ms   (pass 1 {:>6.1} ms)", t.elapsed().as_secs_f64() * 1000.0, first.as_secs_f64() * 1000.0);
+        eprintln!(
+            "TIMING {id:<14} {:>8.1} ms   (pass 1 {:>6.1} ms)",
+            t.elapsed().as_secs_f64() * 1000.0,
+            first.as_secs_f64() * 1000.0
+        );
     }
-    eprintln!("TIMING all            {:>8.1} ms", all.elapsed().as_secs_f64() * 1000.0);
+    eprintln!(
+        "TIMING all            {:>8.1} ms",
+        all.elapsed().as_secs_f64() * 1000.0
+    );
 }
 
 /// THE READER'S EDGES (PR #861 review): what is a call of ours and what is not.
 #[test]
 fn the_reader_takes_only_top_level_calls_outside_code() {
-    let done = render_one(Grammar::shipped(), &Call { name: "done".into(), arguments: json!({}) });
+    let done = render_one(
+        Grammar::shipped(),
+        &Call {
+            name: "done".into(),
+            arguments: json!({}),
+        },
+    );
     let calls = |t: &str| crate::tool_parse::calls_of(Grammar::shipped(), t).len();
     assert_eq!(calls(&format!("ok {done}")), 1);
-    assert_eq!(calls(&format!("[{done}]")), 0, "nested in an array: not a call");
-    assert_eq!(calls(&format!("{{\"log\": {done}}}")), 0, "nested in an object: not a call");
-    assert_eq!(calls(&format!("```\n{done}\n```")), 0, "in a fence: a mention");
-    assert_eq!(calls(&format!("use `{done}` to end")), 0, "in backticks: a mention");
-    assert_eq!(calls(&format!("<think>{done}</think>")), 0, "in thinking: thinking");
-    assert_eq!(calls(&format!("{}{done}", gemma_markers().0)), 0, "after an open native marker: wrapped");
-    assert_eq!(calls("{\"name\":\"Bob\",\"age\":3}"), 0, "a record naming no tool: prose");
+    assert_eq!(
+        calls(&format!("[{done}]")),
+        0,
+        "nested in an array: not a call"
+    );
+    assert_eq!(
+        calls(&format!("{{\"log\": {done}}}")),
+        0,
+        "nested in an object: not a call"
+    );
+    assert_eq!(
+        calls(&format!("```\n{done}\n```")),
+        0,
+        "in a fence: a mention"
+    );
+    assert_eq!(
+        calls(&format!("use `{done}` to end")),
+        0,
+        "in backticks: a mention"
+    );
+    assert_eq!(
+        calls(&format!("<think>{done}</think>")),
+        0,
+        "in thinking: thinking"
+    );
+    assert_eq!(
+        calls(&format!("{}{done}", gemma_markers().0)),
+        0,
+        "after an open native marker: wrapped"
+    );
+    assert_eq!(
+        calls("{\"name\":\"Bob\",\"age\":3}"),
+        0,
+        "a record naming no tool: prose"
+    );
     // a broken call quoted in backticks is a mention, not a malformed call
-    let r = crate::model_format::read::read("see `{\"name\": \"send\", \"arguments\": {oops}` here", crate::model_format::of(crate::model_format::DEFAULT));
+    let r = crate::model_format::read::read(
+        "see `{\"name\": \"send\", \"arguments\": {oops}` here",
+        crate::model_format::of(crate::model_format::DEFAULT),
+    );
     assert_eq!(r.bad, None, "a quoted broken call is no fault");
 }
 
@@ -566,22 +732,45 @@ fn the_reader_takes_only_top_level_calls_outside_code() {
 fn a_native_call_inside_code_does_not_run() {
     let q = crate::model_format::of("qwen3");
     let block = written_call(NATIVE_ID, "done", json!({}));
-    let fenced = crate::model_format::read::read(&format!("Like this:\n```\n{block}\n```\nthat is all."), q);
-    assert!(crate::tool_parse::calls_of(Grammar::shipped(), &fenced.text).is_empty(), "{}", fenced.text);
+    let fenced =
+        crate::model_format::read::read(&format!("Like this:\n```\n{block}\n```\nthat is all."), q);
+    assert!(
+        crate::tool_parse::calls_of(Grammar::shipped(), &fenced.text).is_empty(),
+        "{}",
+        fenced.text
+    );
     let real = crate::model_format::read::read(&format!("Done.\n{block}"), q);
-    assert_eq!(crate::tool_parse::calls_of(Grammar::shipped(), &real.text).len(), 1, "{}", real.text);
+    assert_eq!(
+        crate::tool_parse::calls_of(Grammar::shipped(), &real.text).len(),
+        1,
+        "{}",
+        real.text
+    );
 }
 
 /// Every string argument (not only routing/payload) round-trips through every native
 /// dialect, markup and entities included.
 #[test]
 fn control_strings_with_markup_round_trip_everywhere() {
-    let tricky = format!("a &amp; b <x> {} \"q\" </think> & {}", Grammar::shipped().argument_close(), gemma_markers().0);
+    let tricky = format!(
+        "a &amp; b <x> {} \"q\" </think> & {}",
+        Grammar::shipped().argument_close(),
+        gemma_markers().0
+    );
     let tricky = tricky.as_str();
     let cases = vec![
-        Call { name: "stop".into(), arguments: json!({"reason": tricky}) },
-        Call { name: "inquiry_answer".into(), arguments: json!({"answer": tricky}) },
-        Call { name: "line_summary".into(), arguments: json!({"text": tricky}) },
+        Call {
+            name: "stop".into(),
+            arguments: json!({"reason": tricky}),
+        },
+        Call {
+            name: "inquiry_answer".into(),
+            arguments: json!({"answer": tricky}),
+        },
+        Call {
+            name: "line_summary".into(),
+            arguments: json!({"text": tricky}),
+        },
     ];
     for (id, _, src) in DIALECTS {
         if matches!(src, Source::Default) {
@@ -608,7 +797,11 @@ fn a_render_does_not_depend_on_what_was_rendered_before() {
         let d = by_id(id);
         let forward: Vec<String> = all.iter().map(|c| (d.render)(c).unwrap()).collect();
         let fresh = crate_dialect_for_test(id);
-        let backward: Vec<String> = all.iter().rev().map(|c| (fresh.render)(c).unwrap()).collect();
+        let backward: Vec<String> = all
+            .iter()
+            .rev()
+            .map(|c| (fresh.render)(c).unwrap())
+            .collect();
         let backward: Vec<String> = backward.into_iter().rev().collect();
         assert_eq!(forward, backward, "{id}");
     }
@@ -623,8 +816,16 @@ fn a_call_form_picks_one_of_our_own_forms() {
     assert_eq!(for_model("claude-sonnet-5-5", None).id, DEFAULT_ID);
     assert_eq!(for_model("claude-sonnet-5-5", Some("json")).id, DEFAULT_ID);
     assert_eq!(for_model("claude-sonnet-5-5", Some("yaml")).id, DEFAULT_ID);
-    assert_eq!(for_model("Qwen/Qwen3-8B", Some("xml")).id, "qwen3", "a native dialect wins");
-    assert_eq!(for_model("qwen2.5-vl-7b", Some("xml")).id, "qwen25", "a family's own form wins over `call_form`");
+    assert_eq!(
+        for_model("Qwen/Qwen3-8B", Some("xml")).id,
+        "qwen3",
+        "a native dialect wins"
+    );
+    assert_eq!(
+        for_model("qwen2.5-vl-7b", Some("xml")).id,
+        "qwen25",
+        "a family's own form wins over `call_form`"
+    );
 }
 
 /// THE XML TWIN'S TEXT: each argument one parameter, its value the JSON text with markup
@@ -633,13 +834,25 @@ fn a_call_form_picks_one_of_our_own_forms() {
 fn xml_writes_each_argument_as_one_parameter() {
     let d = by_id(XML_ID);
     let calls = vec![
-        Call { name: "send".into(), arguments: json!({"routing": {"target_id": "files"}, "payload": {"type": "read", "path": "a<b>.rs"}}) },
-        Call { name: "done".into(), arguments: json!({}) },
+        Call {
+            name: "send".into(),
+            arguments: json!({"routing": {"target_id": "files"}, "payload": {"type": "read", "path": "a<b>.rs"}}),
+        },
+        Call {
+            name: "done".into(),
+            arguments: json!({}),
+        },
     ];
     let text = (d.render)(&calls).unwrap();
     let want = format!(
         "{}\n{}",
-        xml_block("send", &[("routing", r#"{"target_id":"files"}"#), ("payload", r#"{"type":"read","path":"a\u003cb\u003e.rs"}"#)]),
+        xml_block(
+            "send",
+            &[
+                ("routing", r#"{"target_id":"files"}"#),
+                ("payload", r#"{"type":"read","path":"a\u003cb\u003e.rs"}"#)
+            ]
+        ),
         xml_block("done", &[])
     );
     assert_eq!(text, want);
@@ -658,9 +871,20 @@ fn a_json_bodied_dialect_writes_nested_arguments_as_objects() {
     for id in ["granite", "qwen3", "qwen25"] {
         let d = by_id(id);
         let text = (d.render)(&calls).unwrap_or_else(|e| panic!("{id}: {e}"));
-        assert!(text.contains(r#""routing": {"target_id": "notes"}"#) || text.contains(r#""routing":{"target_id":"notes"}"#), "{id}: {text}");
-        assert!(!text.contains(r#"\"target_id\""#), "{id}: nested JSON text in a string: {text}");
-        assert_eq!(text.matches(closer(NATIVE_ID).as_str()).count(), 1, "{id}: {text}");
+        assert!(
+            text.contains(r#""routing": {"target_id": "notes"}"#)
+                || text.contains(r#""routing":{"target_id":"notes"}"#),
+            "{id}: {text}"
+        );
+        assert!(
+            !text.contains(r#"\"target_id\""#),
+            "{id}: nested JSON text in a string: {text}"
+        );
+        assert_eq!(
+            text.matches(closer(NATIVE_ID).as_str()).count(),
+            1,
+            "{id}: {text}"
+        );
         let (_, back) = (d.parse)(&text).unwrap_or_else(|e| panic!("{id}: {e}\n{text}"));
         assert_eq!(back, calls, "{id}\n{text}");
     }
@@ -671,7 +895,13 @@ fn a_json_bodied_dialect_writes_nested_arguments_as_objects() {
 fn xml_keeps_a_raw_string_as_written() {
     let d = by_id(XML_ID);
     let (_, got) = (d.parse)(&xml_block("stop", &[("reason", "the file is gone")])).unwrap();
-    assert_eq!(got, vec![Call { name: "stop".into(), arguments: json!({"reason": "the file is gone"}) }]);
+    assert_eq!(
+        got,
+        vec![Call {
+            name: "stop".into(),
+            arguments: json!({"reason": "the file is gone"})
+        }]
+    );
 }
 
 /// A self-closing call (the opening line of the call, ending in `/>`) is that call with no arguments, next to a
@@ -680,20 +910,34 @@ fn xml_keeps_a_raw_string_as_written() {
 fn xml_reads_a_self_closing_call_as_one_with_no_arguments() {
     let d = by_id(XML_ID);
     let self_closing = format!("{}/>", xml_open_of("done").trim_end_matches('>'));
-    let text = format!("Waiting.\n{}\n{self_closing}", xml_block("stop", &[("reason", r#""a \"/> b""#)]));
+    let text = format!(
+        "Waiting.\n{}\n{self_closing}",
+        xml_block("stop", &[("reason", r#""a \"/> b""#)])
+    );
     let (prose, got) = (d.parse)(&text).unwrap();
     assert_eq!(
         got,
         vec![
-            Call { name: "stop".into(), arguments: json!({"reason": "a \"/> b"}) },
-            Call { name: "done".into(), arguments: json!({}) },
+            Call {
+                name: "stop".into(),
+                arguments: json!({"reason": "a \"/> b"})
+            },
+            Call {
+                name: "done".into(),
+                arguments: json!({})
+            },
         ]
     );
     assert_eq!(prose, "Waiting.\n\n");
     let x = crate::model_format::of(XML_ID);
     let real = crate::model_format::read::read(&format!("Nothing more now.\n{self_closing}"), x);
     assert_eq!(real.bad, None);
-    assert_eq!(crate::tool_parse::calls_of(Grammar::shipped(), &real.text).len(), 1, "{}", real.text);
+    assert_eq!(
+        crate::tool_parse::calls_of(Grammar::shipped(), &real.text).len(),
+        1,
+        "{}",
+        real.text
+    );
 }
 
 /// A block that is no parameters is not read: the unread block is a fault, never a loss;
@@ -701,11 +945,25 @@ fn xml_reads_a_self_closing_call_as_one_with_no_arguments() {
 #[test]
 fn xml_faults_an_unread_or_cut_block() {
     let d = by_id(XML_ID);
-    let unread = (d.parse)(&format!("{}\nrouting: files\n{}", xml_open_of("send"), Grammar::shipped().call_close())).unwrap_err();
+    let unread = (d.parse)(&format!(
+        "{}\nrouting: files\n{}",
+        xml_open_of("send"),
+        Grammar::shipped().call_close()
+    ))
+    .unwrap_err();
     assert!(unread.contains("only 0 of 1 call blocks"), "{unread}");
-    let twice = (d.parse)(&xml_block("stop", &[("reason", "\"a\""), ("reason", "\"b\"")])).unwrap_err();
+    let twice = (d.parse)(&xml_block(
+        "stop",
+        &[("reason", "\"a\""), ("reason", "\"b\"")],
+    ))
+    .unwrap_err();
     assert!(twice.contains("only 0 of 1 call blocks"), "{twice}");
-    let cut = (d.parse)(&format!("{}\n{}{{\"target_id\":\"files\"}}", xml_open_of("send"), xml_param_open("routing"))).unwrap_err();
+    let cut = (d.parse)(&format!(
+        "{}\n{}{{\"target_id\":\"files\"}}",
+        xml_open_of("send"),
+        xml_param_open("routing")
+    ))
+    .unwrap_err();
     assert_eq!(cut, crate::model_format::texts::FAULT_CUT);
 }
 
@@ -714,10 +972,20 @@ fn xml_faults_an_unread_or_cut_block() {
 fn an_xml_call_inside_code_does_not_run() {
     let x = crate::model_format::of(XML_ID);
     let block = written_call(XML_ID, "done", json!({}));
-    let fenced = crate::model_format::read::read(&format!("Like this:\n```\n{block}\n```\nthat is all."), x);
-    assert!(crate::tool_parse::calls_of(Grammar::shipped(), &fenced.text).is_empty(), "{}", fenced.text);
+    let fenced =
+        crate::model_format::read::read(&format!("Like this:\n```\n{block}\n```\nthat is all."), x);
+    assert!(
+        crate::tool_parse::calls_of(Grammar::shipped(), &fenced.text).is_empty(),
+        "{}",
+        fenced.text
+    );
     let real = crate::model_format::read::read(&format!("Done.\n{block}"), x);
-    assert_eq!(crate::tool_parse::calls_of(Grammar::shipped(), &real.text).len(), 1, "{}", real.text);
+    assert_eq!(
+        crate::tool_parse::calls_of(Grammar::shipped(), &real.text).len(),
+        1,
+        "{}",
+        real.text
+    );
     assert_eq!(real.bad, None);
 }
 
@@ -726,7 +994,11 @@ fn an_xml_call_inside_code_does_not_run() {
 fn a_json_call_in_an_xml_answer_is_reported_in_xml() {
     let x = crate::model_format::of(XML_ID);
     let r = crate::model_format::read::read("Done.\n{\"name\":\"done\",\"arguments\":{}}", x);
-    assert!(crate::tool_parse::calls_of(Grammar::shipped(), &r.text).is_empty(), "{}", r.text);
+    assert!(
+        crate::tool_parse::calls_of(Grammar::shipped(), &r.text).is_empty(),
+        "{}",
+        r.text
+    );
     let bad = r.bad.expect("reported");
     assert!(bad.contains(&xml_open_of("done")), "{bad}");
 }

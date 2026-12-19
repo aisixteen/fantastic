@@ -301,7 +301,9 @@ impl Kernel {
             extensions: DashMap::new(),
             peers: std::sync::Mutex::new(std::collections::BTreeMap::new()),
             peer_watches: std::sync::Mutex::new(std::collections::BTreeMap::new()),
-            children_dir: RwLock::new(crate::declared::record::children_dir(&serde_json::Map::new())),
+            children_dir: RwLock::new(crate::declared::record::children_dir(
+                &serde_json::Map::new(),
+            )),
             grants: crate::authz::compiled::Compiled::new(),
         }
     }
@@ -472,7 +474,8 @@ impl Kernel {
     /// still running is cancelled and settled as usual, then rows are flushed and the stores
     /// checkpointed. Idempotent.
     pub fn hurry_shutdown(&self) {
-        self.hurried.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.hurried
+            .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// Is the kernel draining? New ROOT sends are refused while it is.
@@ -562,24 +565,36 @@ impl Kernel {
             // Its writes are the kernel's own traffic (the hook runs in the shutdown
             // context): written while draining, the store would
             // answer "draining" and the last records would never land.
-            match Self::bounded(crate::send::with_shutdown(bundle.flush_pending(&root.id, self))).await {
+            match Self::bounded(crate::send::with_shutdown(
+                bundle.flush_pending(&root.id, self),
+            ))
+            .await
+            {
                 Some(Err(e)) => crate::elog!("  [shutdown] flush_pending raised: {e}"),
                 Some(Ok(_)) => {}
-                None => crate::elog!("  [shutdown] flush_pending did not finish in {FLUSH_STEP_TIMEOUT} s: given up"),
+                None => crate::elog!(
+                    "  [shutdown] flush_pending did not finish in {FLUSH_STEP_TIMEOUT} s: given up"
+                ),
             }
         }
         if self.started() {
             // THE LAST EXECUTION ROWS, while the store is still alive: everything
             // settled by the drain (done, or cancelled into the dead letters)
             // lands.
-            if Self::bounded(crate::send::with_shutdown(self.flush_executions())).await.is_none() {
+            if Self::bounded(crate::send::with_shutdown(self.flush_executions()))
+                .await
+                .is_none()
+            {
                 crate::elog!("  [shutdown] the last flush did not finish in {FLUSH_STEP_TIMEOUT} s: given up");
             }
             if Self::bounded(self.stop_flusher()).await.is_none() {
-                crate::elog!("  [shutdown] the flusher did not stop in {FLUSH_STEP_TIMEOUT} s: given up");
+                crate::elog!(
+                    "  [shutdown] the flusher did not stop in {FLUSH_STEP_TIMEOUT} s: given up"
+                );
             }
         }
-        let walk = tokio::time::Instant::now() + std::time::Duration::from_secs_f64(SHUTDOWN_VERB_TIMEOUT);
+        let walk =
+            tokio::time::Instant::now() + std::time::Duration::from_secs_f64(SHUTDOWN_VERB_TIMEOUT);
         self.shutdown_walk(&root, walk).await;
     }
 
@@ -604,7 +619,10 @@ impl Kernel {
             return false;
         };
         bundle.verbs().iter().any(|v| v.name == verb)
-            || bundle.dynamic_verbs(&agent, self).iter().any(|v| v.name == verb)
+            || bundle
+                .dynamic_verbs(&agent, self)
+                .iter()
+                .any(|v| v.name == verb)
     }
 
     /// Write agent `id`'s fields `patch` with an ordinary `update_agent` send from
@@ -613,8 +631,12 @@ impl Kernel {
     /// ordinary fields only, exactly as an `update_agent` call it makes). The write
     /// is a CALL (#795): `then` gets its reply, a refusal included (the launch's at
     /// once), as a message to the writer; nothing waits for it.
-    pub async fn write_own<F, Fut>(self: &Arc<Self>, id: &AgentId, patch: Map<String, Value>, then: F)
-    where
+    pub async fn write_own<F, Fut>(
+        self: &Arc<Self>,
+        id: &AgentId,
+        patch: Map<String, Value>,
+        then: F,
+    ) where
         F: FnOnce(Value) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = ()> + Send + 'static,
     {
@@ -641,7 +663,10 @@ impl Kernel {
         agent: &Arc<Agent>,
         payload: Value,
     ) -> Option<crate::outcome::Outcome> {
-        let verb = payload.get("type").and_then(Value::as_str).unwrap_or_default();
+        let verb = payload
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         if !LIFECYCLE_VERBS.contains(&verb) {
             return None;
         }
@@ -673,7 +698,10 @@ impl Kernel {
         payload: Value,
     ) -> Option<crate::outcome::Outcome> {
         let agent = self.agents.get(target).map(|e| Arc::clone(&e))?;
-        Some(self.bookkeeping_as(&agent, payload, None, Some(owner.clone())).await)
+        Some(
+            self.bookkeeping_as(&agent, payload, None, Some(owner.clone()))
+                .await,
+        )
     }
 
     /// DEPTH-FIRST `on_shutdown`, children before their parent. A hook that
@@ -873,7 +901,10 @@ impl Kernel {
     #[must_use]
     pub fn ratatui_of(&self, id: &str) -> Option<String> {
         let rec = self.resolve_target(id)?.record();
-        let shipped = rec.handler_module.as_ref().and_then(|hm| self.bundles.get(hm)?.ratatui(&rec.meta));
+        let shipped = rec
+            .handler_module
+            .as_ref()
+            .and_then(|hm| self.bundles.get(hm)?.ratatui(&rec.meta));
         shipped.or_else(|| serde_json::to_string(rec.meta.get("view")?.get("ratatui")?).ok())
     }
 
@@ -1319,7 +1350,8 @@ impl Kernel {
                     if self.bundles.get(hm).is_none() {
                         crate::elog!(
                             "[kernel] skipping agent {}: bundle {} not installed in this runtime",
-                            rec.id, hm,
+                            rec.id,
+                            hm,
                         );
                         skip_ids.insert(rec.id.clone());
                         made_progress = true;
@@ -1381,7 +1413,12 @@ impl Kernel {
         let known: std::collections::HashSet<String> =
             state.agents.iter().map(|r| r.id.clone()).collect();
         for a in by_id.values() {
-            let can = a.meta.read().expect("meta lock poisoned").get("can").cloned();
+            let can = a
+                .meta
+                .read()
+                .expect("meta lock poisoned")
+                .get("can")
+                .cloned();
             let Some(can) = can else { continue };
             if let Err(why) = crate::authz::glue::check_live(
                 self,
@@ -1457,13 +1494,17 @@ pub fn validate_records(records: &[Map<String, Value>]) -> KernelResult<String> 
     let mut ids: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut roots: Vec<String> = Vec::new();
     for r in records {
-        let Some(rid) = r.get("id").filter(|v| v.as_str().is_some_and(|s| !s.is_empty())) else {
+        let Some(rid) = r
+            .get("id")
+            .filter(|v| v.as_str().is_some_and(|s| !s.is_empty()))
+        else {
             return bad(crate::refusal::text("kernel.record_no_id", &[]));
         };
         // THE SAME ID RULE AS A CREATE: a record edited on disk to carry the
         // reserved `kernel`, a foreign `guid|agent`, or a path-walking id is
         // refused here, before the live tree is torn down.
-        if let Err(refused) = crate::verbs::check_agent_id("load", "id", rid.as_str().unwrap_or("")) {
+        if let Err(refused) = crate::verbs::check_agent_id("load", "id", rid.as_str().unwrap_or(""))
+        {
             return bad(format!(
                 "record {}: {}",
                 py_repr_value(rid),
@@ -1473,7 +1514,10 @@ pub fn validate_records(records: &[Map<String, Value>]) -> KernelResult<String> 
                     .unwrap_or_default()
             ));
         }
-        let rid = rid.as_str().expect("the id pattern passed a str").to_string();
+        let rid = rid
+            .as_str()
+            .expect("the id pattern passed a str")
+            .to_string();
         if rid == crate::refusal::RESERVED_ID {
             return bad(crate::refusal::text(
                 "kernel.reserved_id",
@@ -1498,7 +1542,10 @@ pub fn validate_records(records: &[Map<String, Value>]) -> KernelResult<String> 
             return bad(format!("record {}: {why}", quote_str(&rid)));
         }
         if !ids.insert(rid.clone()) {
-            return bad(crate::refusal::text("kernel.duplicate_id", &[("id", &quote_str(&rid))]));
+            return bad(crate::refusal::text(
+                "kernel.duplicate_id",
+                &[("id", &quote_str(&rid))],
+            ));
         }
         if r.get("parent_id").is_none_or(Value::is_null) {
             roots.push(rid);
@@ -1508,7 +1555,10 @@ pub fn validate_records(records: &[Map<String, Value>]) -> KernelResult<String> 
         return bad(crate::refusal::text("kernel.snapshot_no_root", &[]));
     }
     if roots.len() > 1 {
-        return bad(crate::refusal::text("kernel.many_roots", &[("n", &roots.len().to_string())]));
+        return bad(crate::refusal::text(
+            "kernel.many_roots",
+            &[("n", &roots.len().to_string())],
+        ));
     }
     for r in records {
         if let Some(pid) = r.get("parent_id").filter(|p| !p.is_null()) {

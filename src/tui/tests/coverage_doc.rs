@@ -37,7 +37,10 @@ fn section<'a>(text: &'a str, title: &str) -> Vec<&'a str> {
 /// The rows of the closed-issues table as cells: issue, behaviour, PRs, units, e2e, status.
 fn rows(text: &str) -> Vec<Vec<String>> {
     let lines = section(text, "Closed issues");
-    assert!(lines.contains(&HEADER), "the closed-issues table lacks the header `{HEADER}`");
+    assert!(
+        lines.contains(&HEADER),
+        "the closed-issues table lacks the header `{HEADER}`"
+    );
     lines
         .into_iter()
         .filter(|l| l.starts_with("| #"))
@@ -84,14 +87,24 @@ fn status_problems(text: &str) -> Vec<String> {
         }
         let status = row[5].as_str();
         if !STATUSES.contains(&status) {
-            out.push(format!("{}: status `{status}` is not one of {STATUSES:?}", row[0]));
+            out.push(format!(
+                "{}: status `{status}` is not one of {STATUSES:?}",
+                row[0]
+            ));
         } else if status == "missing" {
             out.push(format!(
                 "{} is a closed issue whose row says `missing`: write its test, or the owner accepts the gap (`owner-accepted`, with a gap line)",
                 row[0]
             ));
-        } else if status == "owner-accepted" && !gaps.iter().any(|l| l.starts_with(&format!("| {} |", row[0]))) {
-            out.push(format!("{} is `owner-accepted` but the gap list has no row giving the reason", row[0]));
+        } else if status == "owner-accepted"
+            && !gaps
+                .iter()
+                .any(|l| l.starts_with(&format!("| {} |", row[0])))
+        {
+            out.push(format!(
+                "{} is `owner-accepted` but the gap list has no row giving the reason",
+                row[0]
+            ));
         }
     }
     out
@@ -103,8 +116,17 @@ fn orphan_gaps(text: &str) -> Vec<String> {
     section(text, "Gap list")
         .into_iter()
         .filter(|l| l.starts_with("| #"))
-        .map(|l| l.trim_start_matches("| ").split(' ').next().unwrap_or("").to_string())
-        .filter(|issue| !all.iter().any(|r| r[0] == *issue && r[5] == "owner-accepted"))
+        .map(|l| {
+            l.trim_start_matches("| ")
+                .split(' ')
+                .next()
+                .unwrap_or("")
+                .to_string()
+        })
+        .filter(|issue| {
+            !all.iter()
+                .any(|r| r[0] == *issue && r[5] == "owner-accepted")
+        })
         .collect()
 }
 
@@ -119,8 +141,13 @@ fn unit_cites(text: &str, root: &std::path::Path) -> (usize, Vec<String>) {
             let [name, file] = spans[..] else { continue };
             seen += 1;
             match fs::read_to_string(root.join(file)) {
-                Err(_) => bad.push(format!("{} cites `{name}`, but {file} does not exist", row[0])),
-                Ok(body) if !body.contains(name) => bad.push(format!("{} cites `{name}`, which is not in {file}", row[0])),
+                Err(_) => bad.push(format!(
+                    "{} cites `{name}`, but {file} does not exist",
+                    row[0]
+                )),
+                Ok(body) if !body.contains(name) => {
+                    bad.push(format!("{} cites `{name}`, which is not in {file}", row[0]))
+                }
                 Ok(_) => {}
             }
         }
@@ -136,7 +163,10 @@ fn folder_cites(text: &str, root: &std::path::Path) -> (usize, Vec<String>) {
         for span in code_spans(&row[4]) {
             seen += 1;
             if !root.join(span).is_dir() {
-                bad.push(format!("{} cites `{span}`, which is not a folder in the repo", row[0]));
+                bad.push(format!(
+                    "{} cites `{span}`, which is not a folder in the repo",
+                    row[0]
+                ));
             }
         }
     }
@@ -149,7 +179,12 @@ fn unexplained_units_only(text: &str) -> Vec<String> {
     rows(text)
         .iter()
         .filter(|r| r[5] == "units only" && !ok.iter().any(|p| r[4].starts_with(p)))
-        .map(|r| format!("{} is `units only` and its e2e cell `{}` starts with none of {ok:?}", r[0], r[4]))
+        .map(|r| {
+            format!(
+                "{} is `units only` and its e2e cell `{}` starts with none of {ok:?}",
+                r[0], r[4]
+            )
+        })
         .collect()
 }
 
@@ -164,13 +199,32 @@ fn below_floor(counts: &[(&str, usize, usize)]) -> Vec<String> {
 fn an_empty_table_fails_every_floor() {
     let empty = "## Closed issues\n\n## Gap list\n";
     let counts = |t: &str| -> Vec<(&'static str, usize, usize)> {
-        let gaps = section(t, "Gap list").into_iter().filter(|l| l.starts_with("| #")).count();
-        let (units, folders) = if rows_of(t) == 0 { (0, 0) } else { (unit_cites(t, &root()).0, folder_cites(t, &root()).0) };
-        vec![("issue rows", rows_of(t), MIN_ROWS), ("gap lines", gaps, MIN_GAPS), ("cited unit tests", units, MIN_UNIT_CITES), ("cited e2e folders", folders, MIN_FOLDER_CITES)]
+        let gaps = section(t, "Gap list")
+            .into_iter()
+            .filter(|l| l.starts_with("| #"))
+            .count();
+        let (units, folders) = if rows_of(t) == 0 {
+            (0, 0)
+        } else {
+            (unit_cites(t, &root()).0, folder_cites(t, &root()).0)
+        };
+        vec![
+            ("issue rows", rows_of(t), MIN_ROWS),
+            ("gap lines", gaps, MIN_GAPS),
+            ("cited unit tests", units, MIN_UNIT_CITES),
+            ("cited e2e folders", folders, MIN_FOLDER_CITES),
+        ]
     };
     assert_eq!(below_floor(&counts(empty)).len(), 4);
     assert_eq!(below_floor(&counts(&doc())), Vec::<String>::new());
-    assert_eq!(below_floor(&[("issue rows", MIN_ROWS, MIN_ROWS), ("gap lines", MIN_GAPS - 1, MIN_GAPS)]).len(), 1);
+    assert_eq!(
+        below_floor(&[
+            ("issue rows", MIN_ROWS, MIN_ROWS),
+            ("gap lines", MIN_GAPS - 1, MIN_GAPS)
+        ])
+        .len(),
+        1
+    );
 }
 
 #[test]
@@ -185,10 +239,17 @@ fn every_row_has_a_known_status_none_is_missing_and_an_accepted_row_has_a_gap_li
 #[test]
 fn every_gap_line_belongs_to_an_owner_accepted_row() {
     let text = doc();
-    let gaps = section(&text, "Gap list").into_iter().filter(|l| l.starts_with("| #")).count();
+    let gaps = section(&text, "Gap list")
+        .into_iter()
+        .filter(|l| l.starts_with("| #"))
+        .count();
     let bad = below_floor(&[("gap lines", gaps, MIN_GAPS)]);
     assert!(bad.is_empty(), "{bad:?}");
-    assert_eq!(orphan_gaps(&text), Vec::<String>::new(), "gap lines whose row is not `owner-accepted`");
+    assert_eq!(
+        orphan_gaps(&text),
+        Vec::<String>::new(),
+        "gap lines whose row is not `owner-accepted`"
+    );
 }
 
 #[test]
@@ -219,9 +280,16 @@ fn a_units_only_row_says_why_it_has_no_e2e() {
 /// list, the last section.
 fn planted(extra: &[&str], gap: &[&str]) -> String {
     let text = doc();
-    assert!(text.rfind("\n## Gap list").is_some_and(|g| !text[g + 1..].contains("\n## ")), "the gap list is the last section");
+    assert!(
+        text.rfind("\n## Gap list")
+            .is_some_and(|g| !text[g + 1..].contains("\n## ")),
+        "the gap list is the last section"
+    );
     let next = "\n## Reopened by the coverage check";
-    assert!(text.contains(next), "the section after the closed-issues table");
+    assert!(
+        text.contains(next),
+        "the section after the closed-issues table"
+    );
     let text = text.replacen(next, &format!("\n{}\n{next}", extra.join("\n")), 1);
     format!("{text}\n{}\n", gap.join("\n"))
 }
@@ -231,7 +299,11 @@ fn planted(extra: &[&str], gap: &[&str]) -> String {
 #[test]
 fn planted_rows_fail_each_scan_by_name() {
     let real = doc();
-    assert!(status_problems(&real).is_empty() && orphan_gaps(&real).is_empty() && unexplained_units_only(&real).is_empty());
+    assert!(
+        status_problems(&real).is_empty()
+            && orphan_gaps(&real).is_empty()
+            && unexplained_units_only(&real).is_empty()
+    );
     let root = root();
     assert!(unit_cites(&real, &root).1.is_empty() && folder_cites(&real, &root).1.is_empty());
 
@@ -245,14 +317,29 @@ fn planted_rows_fail_each_scan_by_name() {
     let text = planted(&rows, &["| #9006 | orphan |"]);
     let got = status_problems(&text);
     assert_eq!(got.len(), 3, "{got:?}");
-    assert!(got[0].starts_with("#9001 is a closed issue whose row says `missing`"), "{got:?}");
+    assert!(
+        got[0].starts_with("#9001 is a closed issue whose row says `missing`"),
+        "{got:?}"
+    );
     assert!(got[1].starts_with("#9002: status `fancy`"), "{got:?}");
-    assert_eq!(got[2], "#9003 is `owner-accepted` but the gap list has no row giving the reason");
+    assert_eq!(
+        got[2],
+        "#9003 is `owner-accepted` but the gap list has no row giving the reason"
+    );
     assert_eq!(orphan_gaps(&text), ["#9006"]);
     assert_eq!(unexplained_units_only(&text).len(), 1);
     assert!(unexplained_units_only(&text)[0].starts_with("#9004 is `units only`"));
     let (_, units) = unit_cites(&text, &root);
-    assert_eq!(units, ["#9004 cites `no_such_test_anywhere_x`, which is not in docs/coverage.md".to_string(), "#9005 cites `Closed issues`, but docs/no_such_file.md does not exist".to_string()]);
+    assert_eq!(
+        units,
+        [
+            "#9004 cites `no_such_test_anywhere_x`, which is not in docs/coverage.md".to_string(),
+            "#9005 cites `Closed issues`, but docs/no_such_file.md does not exist".to_string()
+        ]
+    );
     let (_, folders) = folder_cites(&text, &root);
-    assert_eq!(folders, ["#9004 cites `e2e/tests/planted/E0_nothing`, which is not a folder in the repo"]);
+    assert_eq!(
+        folders,
+        ["#9004 cites `e2e/tests/planted/E0_nothing`, which is not a folder in the repo"]
+    );
 }

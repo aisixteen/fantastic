@@ -90,22 +90,32 @@ fn kernel_for(tmp: &TempDir) -> Arc<Kernel> {
 }
 
 async fn call(kernel: &Arc<Kernel>, target: &str, payload: Value) -> Value {
-    fantastic_kernel::test_support::send_settled(kernel, vec![
-            Item::new(AgentId::from(target), payload).with_timeout(20.0)
-        ])
-        .await
-        .remove(0)
-        .result
+    fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(AgentId::from(target), payload).with_timeout(20.0)],
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 async fn create(kernel: &Arc<Kernel>, id: &str, fields: Value) -> Value {
     let mut payload = json!({"type": "create_agent", "parent_id": "kernel_state", "handler_module": HANDLER_MODULE, "id": id});
-    payload.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+    payload
+        .as_object_mut()
+        .unwrap()
+        .extend(fields.as_object().unwrap().clone());
     call(kernel, "kernel_state", payload).await
 }
 
 /// An agent running `program` from its own folder, with `verbs`.
-async fn spawn(kernel: &Arc<Kernel>, tmp: &TempDir, id: &str, program: &str, verbs: Value) -> Value {
+async fn spawn(
+    kernel: &Arc<Kernel>,
+    tmp: &TempDir,
+    id: &str,
+    program: &str,
+    verbs: Value,
+) -> Value {
     let folder = folder_of(tmp, id, program);
     create(kernel, id, fields(&folder, verbs)).await
 }
@@ -142,10 +152,11 @@ async fn an_agent_runs_its_program_and_answers_the_records_verbs() {
     assert_eq!(r["id"], "rs_e1", "{r}");
     let watcher = AgentId::from("_t_watch");
     let mut rx = kernel.ensure_inbox(&watcher);
-    assert!(fantastic_kernel::send::as_operator(kernel
-        .watch(&AgentId::from("rs_e1"), watcher))
-        .await
-        .is_none());
+    assert!(
+        fantastic_kernel::send::as_operator(kernel.watch(&AgentId::from("rs_e1"), watcher))
+            .await
+            .is_none()
+    );
     let out = call(&kernel, "rs_e1", json!({"type": "echo", "text": "hi"})).await;
     assert_eq!(out["echo"], "hi", "{out}");
     assert_ne!(
@@ -176,7 +187,12 @@ async fn the_records_verbs_are_the_agents_dynamic_verbs() {
     let tmp = TempDir::new().unwrap();
     let kernel = kernel_for(&tmp);
     spawn(&kernel, &tmp, "rs_d1", ECHO, verbs()).await;
-    let d = call(&kernel, "rs_d1", json!({"type": "reflect", "tier": "oneliners"})).await;
+    let d = call(
+        &kernel,
+        "rs_d1",
+        json!({"type": "reflect", "tier": "oneliners"}),
+    )
+    .await;
     let echo = d["verbs"]["echo"].as_str().unwrap_or_default();
     assert!(echo.contains("Echoes the text"), "{d}");
     assert!(echo.contains("text"), "{d}");
@@ -246,8 +262,14 @@ async fn a_refused_boot_is_what_a_call_answers() {
     let out = call(&kernel, "rs_nb", json!({"type": "echo", "text": "x"})).await;
     assert_eq!(out["reason"], "missing_arg", "{out}");
     assert_eq!(out["arg"], "PATH", "{out}");
-    assert!(out["error"].as_str().unwrap().contains("bare command"), "{out}");
-    assert!(out["hint"].as_str().unwrap().contains("inherit_env"), "{out}");
+    assert!(
+        out["error"].as_str().unwrap().contains("bare command"),
+        "{out}"
+    );
+    assert!(
+        out["hint"].as_str().unwrap().contains("inherit_env"),
+        "{out}"
+    );
     delete(&kernel, "rs_nb").await;
 }
 
@@ -259,10 +281,8 @@ async fn shutdown_without_a_reason_stops_the_program() {
     spawn(&kernel, &tmp, "rs_n1", ECHO, verbs()).await;
     let first = call(&kernel, "rs_n1", json!({"type": "echo", "text": "a"})).await;
     assert_eq!(first["echo"], "a", "{first}");
-    let a = kernel.resolve_target("rs_n1")
-        .unwrap();
-    fantastic_kernel::test_support::bookkeeping(&kernel, &a, json!({"type": "shutdown"}))
-        .await;
+    let a = kernel.resolve_target("rs_n1").unwrap();
+    fantastic_kernel::test_support::bookkeeping(&kernel, &a, json!({"type": "shutdown"})).await;
     let after = call(&kernel, "rs_n1", json!({"type": "echo", "text": "b"})).await;
     assert_eq!(after["reason"], "transport_closed", "{after}");
     delete(&kernel, "rs_n1").await;
@@ -329,19 +349,28 @@ async fn a_record_with_unusable_program_settings_is_refused() {
         f.as_object_mut().unwrap().remove(drop);
         let r = create(&kernel, "rs_b1", f).await;
         assert_eq!(r["reason"], "invalid_meta", "{drop}: {r}");
-        assert!(r["error"].as_str().unwrap().contains(fragment), "{drop}: {r}");
+        assert!(
+            r["error"].as_str().unwrap().contains(fragment),
+            "{drop}: {r}"
+        );
     }
     let mut f = good.clone();
     f["verbs"] = json!({});
     let r = create(&kernel, "rs_b1", f).await;
-    assert!(r["error"].as_str().unwrap().contains("verbs: required"), "{r}");
+    assert!(
+        r["error"].as_str().unwrap().contains("verbs: required"),
+        "{r}"
+    );
     // a verb the kernel answers (reflect…) cannot be the program's
     let mut f = good.clone();
     f["verbs"] = json!({"reflect": verb("d", json!({"type": "object"}))});
     let r = create(&kernel, "rs_b1", f).await;
     assert!(
         r["error"].as_str().unwrap().contains("reflect")
-            && r["error"].as_str().unwrap().contains("answered by the kernel"),
+            && r["error"]
+                .as_str()
+                .unwrap()
+                .contains("answered by the kernel"),
         "{r}"
     );
 }
@@ -422,12 +451,7 @@ async fn the_renderers_call_is_the_programs_own_verb() {
     let tmp = TempDir::new().unwrap();
     let kernel = kernel_for(&tmp);
     spawn(&kernel, &tmp, "rs_w1", WEB, echo_ping()).await;
-    let out = call(
-        &kernel,
-        "rs_w1",
-        json!({"type": "ping", "n": 7}),
-    )
-    .await;
+    let out = call(&kernel, "rs_w1", json!({"type": "ping", "n": 7})).await;
     assert_eq!(out, json!({"web": {"type": "ping", "n": 7}}), "{out}");
     let echo = call(&kernel, "rs_w1", json!({"type": "echo", "text": "a"})).await;
     assert_eq!(echo, json!({"echo": "a"}), "{echo}");
@@ -444,7 +468,11 @@ fn rec(v: Value) -> Map<String, Value> {
 /// A record naming `folder` (holding a written `renderer.js`) and a renderer.
 fn drawn(tmp: &TempDir, name: &str, renderer: Value) -> (PathBuf, Map<String, Value>) {
     let folder = folder_of(tmp, name, WEB);
-    std::fs::write(folder.join("renderer.js"), "export function mount(ctx) {}\n").unwrap();
+    std::fs::write(
+        folder.join("renderer.js"),
+        "export function mount(ctx) {}\n",
+    )
+    .unwrap();
     let record = rec(json!({"folder": folder.to_string_lossy(), "renderer": renderer}));
     (folder, record)
 }
@@ -474,13 +502,21 @@ async fn an_agent_draws_the_renderer_its_record_names() {
     let tmp = TempDir::new().unwrap();
     let kernel = kernel_for(&tmp);
     let folder = folder_of(&tmp, "rs_dr1", WEB);
-    std::fs::write(folder.join("renderer.js"), "export function mount(ctx) {}\n").unwrap();
+    std::fs::write(
+        folder.join("renderer.js"),
+        "export function mount(ctx) {}\n",
+    )
+    .unwrap();
     let mut f = fields(&folder, echo_ping());
     f["renderer"] = json!("renderer.js");
     create(&kernel, "rs_dr1", f).await;
     let record = kernel.resolve_target("rs_dr1").unwrap().record().meta;
     assert_eq!(record["renderer"], "renderer.js", "{record:?}");
-    let source = kernel.bundles.get(HANDLER_MODULE).unwrap().renderer(&record);
+    let source = kernel
+        .bundles
+        .get(HANDLER_MODULE)
+        .unwrap()
+        .renderer(&record);
     assert_eq!(source.as_deref(), Some("export function mount(ctx) {}\n"));
     delete(&kernel, "rs_dr1").await;
 }
@@ -493,17 +529,37 @@ async fn an_updated_renderer_is_the_one_drawn() {
     let tmp = TempDir::new().unwrap();
     let kernel = kernel_for(&tmp);
     let folder = folder_of(&tmp, "rs_dr2", WEB);
-    std::fs::write(folder.join("renderer.js"), "export function mount(ctx) { /* v1 */ }\n").unwrap();
-    std::fs::write(folder.join("renderer_v2.js"), "export function mount(ctx) { /* v2 */ }\n").unwrap();
+    std::fs::write(
+        folder.join("renderer.js"),
+        "export function mount(ctx) { /* v1 */ }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        folder.join("renderer_v2.js"),
+        "export function mount(ctx) { /* v2 */ }\n",
+    )
+    .unwrap();
     let mut f = fields(&folder, echo_ping());
     f["renderer"] = json!("renderer.js");
     create(&kernel, "rs_dr2", f).await;
-    let up = call(&kernel, "kernel_state", json!({"type": "update_agent", "id": "rs_dr2", "renderer": "renderer_v2.js"})).await;
+    let up = call(
+        &kernel,
+        "kernel_state",
+        json!({"type": "update_agent", "id": "rs_dr2", "renderer": "renderer_v2.js"}),
+    )
+    .await;
     assert_eq!(up["updated"], true, "{up}");
     let record = kernel.resolve_target("rs_dr2").unwrap().record().meta;
     assert_eq!(record["renderer"], "renderer_v2.js", "{record:?}");
-    let source = kernel.bundles.get(HANDLER_MODULE).unwrap().renderer(&record);
-    assert_eq!(source.as_deref(), Some("export function mount(ctx) { /* v2 */ }\n"));
+    let source = kernel
+        .bundles
+        .get(HANDLER_MODULE)
+        .unwrap()
+        .renderer(&record);
+    assert_eq!(
+        source.as_deref(),
+        Some("export function mount(ctx) { /* v2 */ }\n")
+    );
     delete(&kernel, "rs_dr2").await;
 }
 
@@ -580,10 +636,24 @@ async fn an_agent_born_from_a_starter_writes_its_program_and_runs_it() {
 async fn an_unknown_starter_or_no_folder_is_refused() {
     let tmp = TempDir::new().unwrap();
     let kernel = kernel_for(&tmp);
-    let r = create(&kernel, "py_s2", json!({"starter": "nope", "folder": tmp.path().join("x").to_string_lossy()})).await;
-    assert!(r["error"].as_str().unwrap_or_default().contains("python_agent"), "{r}");
+    let r = create(
+        &kernel,
+        "py_s2",
+        json!({"starter": "nope", "folder": tmp.path().join("x").to_string_lossy()}),
+    )
+    .await;
+    assert!(
+        r["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("python_agent"),
+        "{r}"
+    );
     let r = create(&kernel, "py_s3", json!({"starter": "python_agent"})).await;
-    assert!(r["error"].as_str().unwrap_or_default().contains("folder"), "{r}");
+    assert!(
+        r["error"].as_str().unwrap_or_default().contains("folder"),
+        "{r}"
+    );
 }
 
 /// `restart: true`: a program that exits on its own is started again after the backoff
@@ -597,12 +667,22 @@ async fn a_program_with_restart_true_is_started_again_after_it_exits() {
     let mut f = fields(&folder, verbs());
     f["restart"] = json!(true);
     create(&kernel, "rs_r1", f).await;
-    let echo = |k: Arc<Kernel>| async move { call(&k, "rs_r1", json!({"type": "echo", "text": "x"})).await };
-    let first = echo(Arc::clone(&kernel)).await["pid"].as_i64().expect("first pid");
+    let echo = |k: Arc<Kernel>| async move {
+        call(&k, "rs_r1", json!({"type": "echo", "text": "x"})).await
+    };
+    let first = echo(Arc::clone(&kernel)).await["pid"]
+        .as_i64()
+        .expect("first pid");
     let out = call(&kernel, "rs_r1", json!({"type": "die"})).await;
     assert_eq!(out["reason"], "transport_closed", "{out}");
     let refused = echo(Arc::clone(&kernel)).await;
-    assert!(refused["hint"].as_str().unwrap_or("").contains("restart: true"), "{refused}");
+    assert!(
+        refused["hint"]
+            .as_str()
+            .unwrap_or("")
+            .contains("restart: true"),
+        "{refused}"
+    );
     let mut second = None;
     for _ in 0..50 {
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -616,13 +696,28 @@ async fn a_program_with_restart_true_is_started_again_after_it_exits() {
     assert!(gone(first).await, "the first process is gone");
     // the second quick exit waits 2 s; `restart: false` set inside the wait starts nothing
     let _ = call(&kernel, "rs_r1", json!({"type": "die"})).await;
-    let r = call(&kernel, "kernel_state", json!({"type": "update_agent", "id": "rs_r1", "restart": false})).await;
+    let r = call(
+        &kernel,
+        "kernel_state",
+        json!({"type": "update_agent", "id": "rs_r1", "restart": false}),
+    )
+    .await;
     assert!(r.get("error").is_none(), "{r}");
     tokio::time::sleep(Duration::from_millis(2_600)).await;
-    let stopped = |k: &Arc<Kernel>, id: &str| run_of(k, &AgentId::from(id)).is_none_or(|r| *r.phase.borrow() == Phase::Stopped);
-    assert!(stopped(&kernel, "rs_r1"), "nothing started after restart: false");
+    let stopped = |k: &Arc<Kernel>, id: &str| {
+        run_of(k, &AgentId::from(id)).is_none_or(|r| *r.phase.borrow() == Phase::Stopped)
+    };
+    assert!(
+        stopped(&kernel, "rs_r1"),
+        "nothing started after restart: false"
+    );
     // deleting the agent inside the wait starts nothing
-    let r = call(&kernel, "kernel_state", json!({"type": "update_agent", "id": "rs_r1", "restart": true})).await;
+    let r = call(
+        &kernel,
+        "kernel_state",
+        json!({"type": "update_agent", "id": "rs_r1", "restart": true}),
+    )
+    .await;
     assert!(r.get("error").is_none(), "{r}");
     delete(&kernel, "rs_r1").await;
     let mut f = fields(&folder, verbs());
@@ -631,7 +726,10 @@ async fn a_program_with_restart_true_is_started_again_after_it_exits() {
     let _ = call(&kernel, "rs_r2", json!({"type": "die"})).await;
     delete(&kernel, "rs_r2").await;
     tokio::time::sleep(Duration::from_millis(1_600)).await;
-    assert!(run_of(&kernel, &AgentId::from("rs_r2")).is_none(), "nothing started after delete");
+    assert!(
+        run_of(&kernel, &AgentId::from("rs_r2")).is_none(),
+        "nothing started after delete"
+    );
     // an agent created again under the id inside the wait is never started by the old run's wait
     create(&kernel, "rs_r3", f).await;
     let p3 = echo_pid(&kernel, "rs_r3").await;
@@ -643,7 +741,11 @@ async fn a_program_with_restart_true_is_started_again_after_it_exits() {
     let p3b = echo_pid(&kernel, "rs_r3").await;
     assert_ne!(p3, p3b);
     tokio::time::sleep(Duration::from_millis(1_600)).await;
-    assert_eq!(echo_pid(&kernel, "rs_r3").await, p3b, "the new agent's program is the one its create started");
+    assert_eq!(
+        echo_pid(&kernel, "rs_r3").await,
+        p3b,
+        "the new agent's program is the one its create started"
+    );
 }
 
 async fn echo_pid(k: &Arc<Kernel>, id: &str) -> i64 {
@@ -682,7 +784,11 @@ fa.serve({"wait2": wait2})
     create(&kernel, "rs_g1", f).await;
     let watcher = AgentId::from("_t_watch_g");
     let mut rx = kernel.ensure_inbox(&watcher);
-    assert!(fantastic_kernel::send::as_operator(kernel.watch(&AgentId::from("rs_g1"), watcher)).await.is_none());
+    assert!(
+        fantastic_kernel::send::as_operator(kernel.watch(&AgentId::from("rs_g1"), watcher))
+            .await
+            .is_none()
+    );
     let k = Arc::clone(&kernel);
     let slow = tokio::spawn(async move { call(&k, "rs_g1", json!({"type": "wait2"})).await });
     let mut ticks = Vec::new();
@@ -694,8 +800,14 @@ fa.serve({"wait2": wait2})
         }
     }
     assert_eq!(slow.await.unwrap()["waited"], json!(true));
-    assert!(ticks.len() >= 3, "emits while the call was in flight: {ticks:?}");
-    assert!(ticks.iter().all(|t| t["sent"] == json!(true)), "each send was answered while the call was in flight: {ticks:?}");
+    assert!(
+        ticks.len() >= 3,
+        "emits while the call was in flight: {ticks:?}"
+    );
+    assert!(
+        ticks.iter().all(|t| t["sent"] == json!(true)),
+        "each send was answered while the call was in flight: {ticks:?}"
+    );
     delete(&kernel, "rs_g1").await;
 }
 
@@ -721,7 +833,8 @@ fa.serve({"slow": slow, "quick": quick}, concurrency=int(sys.argv[1]))
 "#;
     let tmp = TempDir::new().unwrap();
     let kernel = kernel_for(&tmp);
-    let vs = json!({"slow": verb("Sleeps 2 s.", none()), "quick": verb("Answers at once.", none())});
+    let vs =
+        json!({"slow": verb("Sleeps 2 s.", none()), "quick": verb("Answers at once.", none())});
     for (id, n, quick_first) in [("rs_c2", "2", true), ("rs_c1", "1", false)] {
         let folder = folder_of(&tmp, id, PROG);
         let mut f = fields(&folder, vs.clone());
@@ -729,7 +842,11 @@ fa.serve({"slow": slow, "quick": quick}, concurrency=int(sys.argv[1]))
         create(&kernel, id, f).await;
         let watcher = AgentId::from(format!("_t_watch_{id}"));
         let mut rx = kernel.ensure_inbox(&watcher);
-        assert!(fantastic_kernel::send::as_operator(kernel.watch(&AgentId::from(id), watcher)).await.is_none());
+        assert!(
+            fantastic_kernel::send::as_operator(kernel.watch(&AgentId::from(id), watcher))
+                .await
+                .is_none()
+        );
         let k = Arc::clone(&kernel);
         let slow = tokio::spawn(async move { call(&k, id, json!({"type": "slow"})).await });
         // the program has taken `slow` once its handler announces it started
@@ -743,10 +860,17 @@ fa.serve({"slow": slow, "quick": quick}, concurrency=int(sys.argv[1]))
             }
         })
         .await;
-        assert!(started.is_ok(), "{id}: the program never took the slow call");
+        assert!(
+            started.is_ok(),
+            "{id}: the program never took the slow call"
+        );
         let quick = call(&kernel, id, json!({"type": "quick"})).await;
         assert_eq!(quick["quick"], json!(true), "{quick}");
-        assert_eq!(quick["slow_done"], json!(!quick_first), "{id}: the quick call answered before the slow one ended: {quick_first}");
+        assert_eq!(
+            quick["slow_done"],
+            json!(!quick_first),
+            "{id}: the quick call answered before the slow one ended: {quick_first}"
+        );
         assert_eq!(slow.await.unwrap()["slow"], json!(true));
         delete(&kernel, id).await;
     }
@@ -778,12 +902,19 @@ fa.serve({"start": start, "stop": stop})
     create(&kernel, "rs_src", fields(&src_folder, verbs())).await;
     let src_arg = json!({"type": "object", "properties": {"src": {"type": "string"}}, "required": ["src"], "additionalProperties": false});
     let w_folder = folder_of(&tmp, "rs_w", WATCHER);
-    let mut f = fields(&w_folder, json!({"start": verb("Watch src.", src_arg.clone()), "stop": verb("Unwatch src.", src_arg)}));
+    let mut f = fields(
+        &w_folder,
+        json!({"start": verb("Watch src.", src_arg.clone()), "stop": verb("Unwatch src.", src_arg)}),
+    );
     f["can"] = json!({"rs_src": {"call": ["*"]}});
     create(&kernel, "rs_w", f).await;
     let watcher = AgentId::from("_t_watch_w");
     let mut rx = kernel.ensure_inbox(&watcher);
-    assert!(fantastic_kernel::send::as_operator(kernel.watch(&AgentId::from("rs_w"), watcher)).await.is_none());
+    assert!(
+        fantastic_kernel::send::as_operator(kernel.watch(&AgentId::from("rs_w"), watcher))
+            .await
+            .is_none()
+    );
     let seen = |rx: &mut fantastic_kernel::inbox::InboxReceiver| {
         let mut out = Vec::new();
         while let Some(item) = rx.try_recv() {
@@ -793,23 +924,44 @@ fa.serve({"start": start, "stop": stop})
         }
         out
     };
-    assert_eq!(call(&kernel, "rs_w", json!({"type": "start", "src": "rs_src"})).await["watching"], "rs_src");
+    assert_eq!(
+        call(&kernel, "rs_w", json!({"type": "start", "src": "rs_src"})).await["watching"],
+        "rs_src"
+    );
     tokio::time::sleep(Duration::from_millis(200)).await;
     let _ = call(&kernel, "rs_src", json!({"type": "echo", "text": "one"})).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     let got = seen(&mut rx);
-    assert!(got.iter().any(|p| p["type"] == "echoed" && p["text"] == "one"), "the handler saw src's event: {got:?}");
-    assert_eq!(call(&kernel, "rs_w", json!({"type": "stop", "src": "rs_src"})).await["stopped"], "rs_src");
+    assert!(
+        got.iter()
+            .any(|p| p["type"] == "echoed" && p["text"] == "one"),
+        "the handler saw src's event: {got:?}"
+    );
+    assert_eq!(
+        call(&kernel, "rs_w", json!({"type": "stop", "src": "rs_src"})).await["stopped"],
+        "rs_src"
+    );
     tokio::time::sleep(Duration::from_millis(200)).await;
     let _ = call(&kernel, "rs_src", json!({"type": "echo", "text": "two"})).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     let got = seen(&mut rx);
-    assert!(!got.iter().any(|p| p["text"] == "two"), "nothing after unwatch: {got:?}");
+    assert!(
+        !got.iter().any(|p| p["text"] == "two"),
+        "nothing after unwatch: {got:?}"
+    );
     // no grant on the source: the handler gets the refusal
-    let _ = call(&kernel, "rs_w", json!({"type": "start", "src": "kernel_state"})).await;
+    let _ = call(
+        &kernel,
+        "rs_w",
+        json!({"type": "start", "src": "kernel_state"}),
+    )
+    .await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     let got = seen(&mut rx);
-    assert!(got.iter().any(|p| p.get("error").is_some()), "the refusal reached the handler: {got:?}");
+    assert!(
+        got.iter().any(|p| p.get("error").is_some()),
+        "the refusal reached the handler: {got:?}"
+    );
     delete(&kernel, "rs_w").await;
     delete(&kernel, "rs_src").await;
 }
@@ -818,7 +970,10 @@ fa.serve({"start": start, "stop": stop})
 fn a_program_output_line_is_logged_with_its_agent_id_and_cut() {
     assert_eq!(super::log_text("bot", "hello"), "  [py_agent bot] hello");
     let long = "é".repeat(super::LOG_LINE + 10);
-    assert_eq!(super::log_text("bot", &long).chars().count(), "  [py_agent bot] ".chars().count() + super::LOG_LINE);
+    assert_eq!(
+        super::log_text("bot", &long).chars().count(),
+        "  [py_agent bot] ".chars().count() + super::LOG_LINE
+    );
 }
 
 /// THE DRAIN never stops and never grows: a line with no newline is kept to its cap,

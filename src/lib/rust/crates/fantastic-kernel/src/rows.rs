@@ -20,8 +20,8 @@ use serde_json::{Map, Value};
 use std::collections::{BTreeMap, VecDeque};
 use std::ops::Bound;
 use std::sync::{Arc, Mutex, Weak};
-use tokio::sync::mpsc::error::{TryRecvError, TrySendError};
 use tokio::sync::mpsc;
+use tokio::sync::mpsc::error::{TryRecvError, TrySendError};
 
 use crate::agent::AgentId;
 use crate::kernel::Kernel;
@@ -135,7 +135,10 @@ impl ExecRow {
                 d.insert("parent".into(), Value::from(*parent));
             }
             Self::Open(row) => {
-                d.insert("kind".into(), row.get("kind").cloned().unwrap_or(Value::Null));
+                d.insert(
+                    "kind".into(),
+                    row.get("kind").cloned().unwrap_or(Value::Null),
+                );
                 for k in ["parent", "caller", "settled"] {
                     if let Some(v) = row.get(k) {
                         d.insert(k.to_string(), v.clone());
@@ -253,7 +256,12 @@ impl Held {
                 m.insert("id".into(), Value::from(id));
                 tail(&mut m);
             }
-            ExecRow::Internal { verb, parent, caller, payload } => {
+            ExecRow::Internal {
+                verb,
+                parent,
+                caller,
+                payload,
+            } => {
                 m.insert("id".into(), Value::from(id));
                 m.insert("kind".into(), Value::from("call"));
                 m.insert("verb".into(), verb.clone());
@@ -407,14 +415,20 @@ impl RowStore {
     /// kernel is the only allocator. Returns `(id, new_bound)` like [`Self::mint`].
     #[cfg(test)]
     pub(crate) fn put(&self, agent: &AgentId, row: Row) -> Result<(i64, Option<i64>), String> {
-        self.put_exec(agent, None, ExecRow::Open(row)).map(|(id, bound, ..)| (id, bound))
+        self.put_exec(agent, None, ExecRow::Open(row))
+            .map(|(id, bound, ..)| (id, bound))
     }
 
     /// Append one execution row; `id` is a pre-minted id for a typed row (an open
     /// row carries its own in its map). NOTHING WAITS FOR THE ROW (#1153): it is in RAM
     /// when this returns, and the flusher stores it in the background. Returns
     /// `(id, new_bound)`.
-    pub(crate) fn put_exec(&self, agent: &AgentId, id: Option<i64>, row: ExecRow) -> Result<(i64, Option<i64>), String> {
+    pub(crate) fn put_exec(
+        &self,
+        agent: &AgentId,
+        id: Option<i64>,
+        row: ExecRow,
+    ) -> Result<(i64, Option<i64>), String> {
         let given = id.map(Value::from).or_else(|| row.given_id());
         let held = Held {
             row,
@@ -432,7 +446,10 @@ impl RowStore {
                         (n, None)
                     }
                     _ => {
-                        return Err(crate::refusal::text("rows.put_id", &[("got", &v.to_string())]))
+                        return Err(crate::refusal::text(
+                            "rows.put_id",
+                            &[("got", &v.to_string())],
+                        ))
                     }
                 }
             }
@@ -478,8 +495,12 @@ impl RowStore {
     /// Every row still in RAM, oldest id first.
     #[must_use]
     pub fn all(&self) -> Vec<Row> {
-        let held: Vec<(i64, Arc<Held>)> =
-            self.lock().rows.iter().map(|(id, h)| (*id, Arc::clone(h))).collect();
+        let held: Vec<(i64, Arc<Held>)> = self
+            .lock()
+            .rows
+            .iter()
+            .map(|(id, h)| (*id, Arc::clone(h)))
+            .collect();
         held.into_iter().map(|(id, h)| h.render(id)).collect()
     }
 
@@ -530,7 +551,9 @@ impl RowStore {
     /// A flushed row is not edited: the store holds what was written.
     pub(crate) fn stamp_attempts(&self, id: i64, attempts: u32) {
         let mut inner = self.lock();
-        let Some(held) = inner.rows.get_mut(&id) else { return };
+        let Some(held) = inner.rows.get_mut(&id) else {
+            return;
+        };
         match &mut Arc::make_mut(held).row {
             ExecRow::Call(c) => c.attempts = attempts,
             ExecRow::Open(row) => {
@@ -551,7 +574,9 @@ impl RowStore {
     /// from the settle row, which always carries it.
     pub(crate) fn stamp_outcome(&self, id: i64, outcome: Row) {
         let mut inner = self.lock();
-        let Some(held) = inner.rows.get_mut(&id) else { return };
+        let Some(held) = inner.rows.get_mut(&id) else {
+            return;
+        };
         match &mut Arc::make_mut(held).row {
             ExecRow::Call(c) => c.outcome = Some(outcome),
             ExecRow::Open(row) => {
@@ -575,7 +600,11 @@ impl RowStore {
         let (tx, rx) = mpsc::channel(TAIL_BOUND);
         let key = inner.tail_key;
         inner.tail_key += 1;
-        inner.tails.push(Tail { key, tx, missed: None });
+        inner.tails.push(Tail {
+            key,
+            tx,
+            missed: None,
+        });
         let replay: Vec<(i64, Arc<Held>)> = inner
             .rows
             .range((Bound::Excluded(after), Bound::Unbounded))
@@ -611,7 +640,12 @@ impl RowStore {
             .range(lo..=hi)
             .map(|(id, held)| (*id, Arc::clone(held)))
             .collect();
-        Some(CatchUp { cursor: lo - 1, hi, ram, failed: false })
+        Some(CatchUp {
+            cursor: lo - 1,
+            hi,
+            ram,
+            failed: false,
+        })
     }
 
     /// A CATCH-UP WHOSE STORE READ FAILED TAKES IN WHAT ITS TAIL MISSED SINCE (#860): the
@@ -624,8 +658,12 @@ impl RowStore {
     fn rejoin(&self, key: u64, c: &mut CatchUp) {
         let mut guard = self.lock();
         let inner = &mut *guard;
-        let Some(t) = inner.tails.iter_mut().find(|t| t.key == key) else { return };
-        let Some((lo, hi)) = t.missed.take() else { return };
+        let Some(t) = inner.tails.iter_mut().find(|t| t.key == key) else {
+            return;
+        };
+        let Some((lo, hi)) = t.missed.take() else {
+            return;
+        };
         c.cursor = c.cursor.min(lo - 1);
         c.hi = c.hi.max(hi);
         for (id, held) in inner.rows.range(lo..=hi) {
@@ -636,7 +674,11 @@ impl RowStore {
     /// How many tails are registered (a dropped one is pruned at the next append).
     #[must_use]
     pub fn tail_count(&self) -> usize {
-        self.lock().tails.iter().filter(|t| !t.tx.is_closed()).count()
+        self.lock()
+            .tails
+            .iter()
+            .filter(|t| !t.tx.is_closed())
+            .count()
     }
 
     /// Each tail's rows waiting in its channel, and whether it lags, by tail.
@@ -738,7 +780,9 @@ impl RowTail {
     /// so that wake-up comes.
     async fn read_missed(&mut self) -> Option<()> {
         let kernel = self.kernel.upgrade()?;
-        let Some(c) = self.catching.as_mut() else { return Some(()) };
+        let Some(c) = self.catching.as_mut() else {
+            return Some(());
+        };
         let mut q = Map::new();
         q.insert("after".to_string(), Value::from(c.cursor));
         let read = kernel.store_read_upto(q, Some(TAIL_BOUND)).await;
@@ -771,7 +815,11 @@ impl RowTail {
         };
         let mut page: BTreeMap<i64, Row> = stored
             .into_iter()
-            .filter_map(|r| id_of(&r).filter(|id| *id > c.cursor && *id <= upto).map(|id| (id, r)))
+            .filter_map(|r| {
+                id_of(&r)
+                    .filter(|id| *id > c.cursor && *id <= upto)
+                    .map(|id| (id, r))
+            })
             .collect();
         let rest = c.ram.split_off(&(upto + 1));
         for (id, held) in std::mem::replace(&mut c.ram, rest) {
@@ -794,7 +842,11 @@ impl RowTail {
         if id <= self.after {
             return false;
         }
-        let below = self.yielded.range(..=id).next_back().map(|(first, last)| (*first, *last));
+        let below = self
+            .yielded
+            .range(..=id)
+            .next_back()
+            .map(|(first, last)| (*first, *last));
         if below.is_some_and(|(_, last)| last >= id) {
             return false;
         }

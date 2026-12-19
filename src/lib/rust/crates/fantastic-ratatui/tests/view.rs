@@ -25,13 +25,22 @@ const VIEW: &str = r#"{
 }"#;
 
 fn rows(buf: &Buffer) -> Vec<String> {
-    (0..buf.area.height).map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>()).collect()
+    (0..buf.area.height)
+        .map(|y| {
+            (0..buf.area.width)
+                .map(|x| buf[(x, y)].symbol().to_string())
+                .collect::<String>()
+        })
+        .collect()
 }
 
 fn replies() -> Replies {
     let mut r = Replies::new();
     r.insert("jobs".into(), json!({"jobs": [{"id": "j1", "target": "a1", "interval_s": 30}, {"id": "j2", "target": "a2", "interval_s": 60}]}));
-    r.insert("last".into(), json!({"history": [{"ok": true, "result": "done"}]}));
+    r.insert(
+        "last".into(),
+        json!({"history": [{"ok": true, "result": "done"}]}),
+    );
     r.insert("names".into(), json!({"names": [{"n": "x"}, {"n": "y"}]}));
     r.insert("load".into(), json!({"used": 1, "total": 4}));
     r
@@ -44,7 +53,22 @@ fn every_widget_kind_draws_into_a_buffer() {
     let mut buf = Buffer::empty(area);
     draw(&view, &replies(), &mut ViewState::default(), area, &mut buf);
     let text = rows(&buf).join("\n");
-    for want in ["Jobs", "target", "every", "a1", "a2", "30", "60", "Last", "true  done", "Names", "- x", "- y", "Load", "1/4"] {
+    for want in [
+        "Jobs",
+        "target",
+        "every",
+        "a1",
+        "a2",
+        "30",
+        "60",
+        "Last",
+        "true  done",
+        "Names",
+        "- x",
+        "- y",
+        "Load",
+        "1/4",
+    ] {
         assert!(text.contains(want), "{want} missing in:\n{text}");
     }
 }
@@ -55,11 +79,17 @@ fn style_of_colours_a_span_by_its_value_text() {
     let area = Rect::new(0, 0, 30, 16);
     let mut buf = Buffer::empty(area);
     draw(&view, &replies(), &mut ViewState::default(), area, &mut buf);
-    let y = rows(&buf).iter().position(|r| r.contains("true  done")).unwrap() as u16;
+    let y = rows(&buf)
+        .iter()
+        .position(|r| r.contains("true  done"))
+        .unwrap() as u16;
     let x = rows(&buf)[y as usize].find("true").unwrap() as u16;
     assert_eq!(buf[(x, y)].fg, Color::Green);
     let mut r = replies();
-    r.insert("last".into(), json!({"history": [{"ok": false, "result": "x"}]}));
+    r.insert(
+        "last".into(),
+        json!({"history": [{"ok": false, "result": "x"}]}),
+    );
     let mut buf = Buffer::empty(area);
     draw(&view, &r, &mut ViewState::default(), area, &mut buf);
     assert_eq!(buf[(x, y)].fg, Color::Red);
@@ -83,12 +113,27 @@ fn a_selection_is_kept_and_its_row_fills_the_enter_args() {
 #[test]
 fn fill_row_keeps_types_and_fill_watcher_fills_only_the_watcher() {
     let row = json!({"id": 7, "a": {"b": [1, 2]}});
-    assert_eq!(fill_row(&json!({"n": "$row.id", "xs": ["$row.a.b.1", "keep"], "m": null}), &row), json!({"n": 7, "xs": [2, "keep"], "m": null}));
-    assert_eq!(fill_row(&json!({"n": "$row.nope"}), &row), json!({"n": null}));
+    assert_eq!(
+        fill_row(
+            &json!({"n": "$row.id", "xs": ["$row.a.b.1", "keep"], "m": null}),
+            &row
+        ),
+        json!({"n": 7, "xs": [2, "keep"], "m": null})
+    );
+    assert_eq!(
+        fill_row(&json!({"n": "$row.nope"}), &row),
+        json!({"n": null})
+    );
     let view = parse(VIEW).unwrap();
     let sub = view.subscribe.unwrap();
-    assert_eq!(fill_watcher(&serde_json::Value::Object(sub.args), "w1"), json!({"watcher": "w1"}));
-    assert_eq!(fill_watcher(&json!({"a": "$row.x"}), "w1"), json!({"a": "$row.x"}));
+    assert_eq!(
+        fill_watcher(&serde_json::Value::Object(sub.args), "w1"),
+        json!({"watcher": "w1"})
+    );
+    assert_eq!(
+        fill_watcher(&json!({"a": "$row.x"}), "w1"),
+        json!({"a": "$row.x"})
+    );
 }
 
 #[test]
@@ -104,7 +149,10 @@ fn a_table_of_fields_and_an_input_paragraph_draw() {
     let mut buf = Buffer::empty(area);
     draw(&view, &r, &mut state, area, &mut buf);
     let text = rows(&buf).join("\n");
-    assert!(text.contains("default") && text.contains("m1") && text.contains("abc"), "{text}");
+    assert!(
+        text.contains("default") && text.contains("m1") && text.contains("abc"),
+        "{text}"
+    );
     state.focus_next(&view);
     assert_eq!(state.focus, 1);
     state.focus_next(&view);
@@ -114,8 +162,11 @@ fn a_table_of_fields_and_an_input_paragraph_draw() {
 
 #[test]
 fn a_gauge_with_a_ratio_path_fills_that_share() {
-    let view = parse(r#"{"layout": {"direction": "Vertical", "constraints": [{"Length": 3}]}, "blocks": [
-        {"id": "g", "widget": "gauge", "ratio": "r"}]}"#).unwrap();
+    let view = parse(
+        r#"{"layout": {"direction": "Vertical", "constraints": [{"Length": 3}]}, "blocks": [
+        {"id": "g", "widget": "gauge", "ratio": "r"}]}"#,
+    )
+    .unwrap();
     let mut r = Replies::new();
     r.insert("g".into(), json!({"r": 0.5}));
     let area = Rect::new(0, 0, 22, 3);
@@ -127,18 +178,54 @@ fn a_gauge_with_a_ratio_path_fills_that_share() {
 #[test]
 fn a_bad_view_is_refused_with_a_sentence() {
     let cases = [
-        (VIEW.replace("\"title\": \"Jobs\"", "\"colour\": 1"), "colour"),
-        (VIEW.replace("\"id\": \"last\"", "\"id\": \"jobs\""), "twice"),
+        (
+            VIEW.replace("\"title\": \"Jobs\"", "\"colour\": 1"),
+            "colour",
+        ),
+        (
+            VIEW.replace("\"id\": \"last\"", "\"id\": \"jobs\""),
+            "twice",
+        ),
         (VIEW.replace(", {\"Length\": 3}]", "]"), "constraints"),
         (VIEW.replace("[\"jobs\", \"last\"]", "[\"nope\"]"), "nope"),
-        (VIEW.replace("\"into\": \"last\"", "\"into\": \"nope\""), "enter.into"),
-        (VIEW.replace("\"widget\": \"gauge\"", "\"widget\": \"list\""), "needs `items`"),
-        (VIEW.replace("{\"text\": \"/\"}", "{\"text\": \"/\", \"path\": \"p\"}"), "exactly one"),
-        (VIEW.replace("\"widget\": \"table\"", "\"widget\": \"sparkline\""), "sparkline"),
-        (VIEW.replace("\"value\": \"used\", ", "\"ratio\": \"r\", \"value\": \"used\", "), "needs `ratio` alone"),
-        (VIEW.replace("\"value\": \"used\", ", ""), "needs `ratio` alone"),
-        (VIEW.replace("\"max\": \"total\", ", "\"ratio\": \"r\", "), "needs `ratio` alone"),
-        (VIEW.replace("[{\"path\": \"used\"}", "[{\"path\": \"used\", \"style\": {\"fg\": \"Red\"}}"), "label span takes no"),
+        (
+            VIEW.replace("\"into\": \"last\"", "\"into\": \"nope\""),
+            "enter.into",
+        ),
+        (
+            VIEW.replace("\"widget\": \"gauge\"", "\"widget\": \"list\""),
+            "needs `items`",
+        ),
+        (
+            VIEW.replace("{\"text\": \"/\"}", "{\"text\": \"/\", \"path\": \"p\"}"),
+            "exactly one",
+        ),
+        (
+            VIEW.replace("\"widget\": \"table\"", "\"widget\": \"sparkline\""),
+            "sparkline",
+        ),
+        (
+            VIEW.replace(
+                "\"value\": \"used\", ",
+                "\"ratio\": \"r\", \"value\": \"used\", ",
+            ),
+            "needs `ratio` alone",
+        ),
+        (
+            VIEW.replace("\"value\": \"used\", ", ""),
+            "needs `ratio` alone",
+        ),
+        (
+            VIEW.replace("\"max\": \"total\", ", "\"ratio\": \"r\", "),
+            "needs `ratio` alone",
+        ),
+        (
+            VIEW.replace(
+                "[{\"path\": \"used\"}",
+                "[{\"path\": \"used\", \"style\": {\"fg\": \"Red\"}}",
+            ),
+            "label span takes no",
+        ),
         ("not json".into(), "ratatui view"),
     ];
     for (src, want) in cases {
@@ -157,11 +244,24 @@ fn a_refusal_draws_in_the_area() {
 
 #[test]
 fn an_input_into_names_a_block_that_exists() {
-    let src = |into: &str| format!(r#"{{"layout": {{"direction": "Vertical", "constraints": [{{"Fill": 1}}, {{"Length": 3}}]}}, "blocks": [
+    let src = |into: &str| {
+        format!(
+            r#"{{"layout": {{"direction": "Vertical", "constraints": [{{"Fill": 1}}, {{"Length": 3}}]}}, "blocks": [
         {{"id": "hits", "widget": "list", "items": "matches", "item": [{{"path": "id"}}]}},
-        {{"id": "q", "widget": "paragraph", "input": {{"verb": "search", "arg": "query", "into": "{into}"}}}}]}}"#);
+        {{"id": "q", "widget": "paragraph", "input": {{"verb": "search", "arg": "query", "into": "{into}"}}}}]}}"#
+        )
+    };
     let view = parse(&src("hits")).unwrap();
-    assert_eq!(view.block("q").unwrap().input.as_ref().unwrap().into.as_deref(), Some("hits"));
+    assert_eq!(
+        view.block("q")
+            .unwrap()
+            .input
+            .as_ref()
+            .unwrap()
+            .into
+            .as_deref(),
+        Some("hits")
+    );
     let err = parse(&src("nope")).expect_err("a missing block");
     assert!(err.contains("input.into"), "{err}");
 }
@@ -178,22 +278,34 @@ fn a_value_with_line_breaks_and_tabs_draws_on_one_line() {
     let mut buf = Buffer::empty(area);
     draw(&view, &r, &mut ViewState::default(), area, &mut buf);
     let text = rows(&buf).join("\n");
-    assert!(text.contains("one two    x") && text.contains("up down"), "{text}");
+    assert!(
+        text.contains("one two    x") && text.contains("up down"),
+        "{text}"
+    );
 }
 
 fn names_view() -> fantastic_ratatui::RatatuiView {
-    parse(r#"{"layout": {"direction": "Vertical", "constraints": [{"Length": 5}]},
-      "blocks": [{"id": "names", "widget": "list", "items": "names", "item": [{"path": "n"}]}]}"#)
-        .unwrap()
+    parse(
+        r#"{"layout": {"direction": "Vertical", "constraints": [{"Length": 5}]},
+      "blocks": [{"id": "names", "widget": "list", "items": "names", "item": [{"path": "n"}]}]}"#,
+    )
+    .unwrap()
 }
 
 fn names(n: usize) -> Replies {
     let mut r = Replies::new();
-    r.insert("names".into(), json!({"names": (0..n).map(|i| json!({"n": format!("row{i}")})).collect::<Vec<_>>()}));
+    r.insert(
+        "names".into(),
+        json!({"names": (0..n).map(|i| json!({"n": format!("row{i}")})).collect::<Vec<_>>()}),
+    );
     r
 }
 
-fn drawn_names(view: &fantastic_ratatui::RatatuiView, r: &Replies, state: &mut ViewState) -> String {
+fn drawn_names(
+    view: &fantastic_ratatui::RatatuiView,
+    r: &Replies,
+    state: &mut ViewState,
+) -> String {
     let area = Rect::new(0, 0, 12, 5);
     let mut buf = Buffer::empty(area);
     draw(view, r, state, area, &mut buf);
@@ -205,7 +317,10 @@ fn a_list_starts_at_its_end_and_follows_new_rows_until_scrolled_up() {
     let view = names_view();
     let mut state = ViewState::default();
     let text = drawn_names(&view, &names(10), &mut state);
-    assert!(text.contains("row9") && !text.contains("row0"), "starts at the end:\n{text}");
+    assert!(
+        text.contains("row9") && !text.contains("row0"),
+        "starts at the end:\n{text}"
+    );
     assert_eq!(state.selected("names"), Some(9));
     // a new row moves the window while the list follows
     let text = drawn_names(&view, &names(11), &mut state);
@@ -261,8 +376,16 @@ fn an_append_paragraph_draws_its_text_after_its_lines_and_keeps_the_end_in_view(
     state.append("live", "\nthree\nfour\nfive\nsix-is-a-longer-row");
     let rows = drawn_live(&view, &mut state);
     let text = rows.join("\n");
-    assert!(rows[1].contains("phase streaming"), "the read line stays: {rows:?}");
-    assert!(rows[2].contains("five") && rows[3].contains("six-is-a-longer-ro") && rows[4].trim_matches(['│', ' ']) == "w", "{rows:?}");
+    assert!(
+        rows[1].contains("phase streaming"),
+        "the read line stays: {rows:?}"
+    );
+    assert!(
+        rows[2].contains("five")
+            && rows[3].contains("six-is-a-longer-ro")
+            && rows[4].trim_matches(['│', ' ']) == "w",
+        "{rows:?}"
+    );
     assert!(!text.contains("Hello") && !text.contains("four"), "{text}");
     // a control character never reaches a cell; emptied, nothing is appended
     state.clear_appended("live");
@@ -270,16 +393,36 @@ fn an_append_paragraph_draws_its_text_after_its_lines_and_keeps_the_end_in_view(
     assert!(drawn_live(&view, &mut state)[2].contains("bell[1m"));
     state.clear_appended("live");
     assert_eq!(state.appended_text("live"), "");
-    assert!(drawn_live(&view, &mut state)[2].trim_matches(['│', ' ']).is_empty());
+    assert!(drawn_live(&view, &mut state)[2]
+        .trim_matches(['│', ' '])
+        .is_empty());
 }
 
 #[test]
 fn an_append_block_is_emptied_by_an_on_entry_and_never_by_its_own_event() {
     let cases = [
-        (APPEND_VIEW.replace("\"on\": {\"part_start\": [\"live\"]}", "\"on\": {}"), "no `on` entry"),
-        (APPEND_VIEW.replace("\"part_start\": [\"live\"]", "\"part_delta\": [\"live\"]"), "on that same event"),
-        (APPEND_VIEW.replace("\"part_start\": [\"live\"]", "\"part_start\": [\"live\"], \"*\": [\"live\"]"), "on that same event"),
-        (APPEND_VIEW.replace("\"path\": \"text\"}", "\"path\": \"text\", \"into\": \"live\"}"), "into"),
+        (
+            APPEND_VIEW.replace("\"on\": {\"part_start\": [\"live\"]}", "\"on\": {}"),
+            "no `on` entry",
+        ),
+        (
+            APPEND_VIEW.replace("\"part_start\": [\"live\"]", "\"part_delta\": [\"live\"]"),
+            "on that same event",
+        ),
+        (
+            APPEND_VIEW.replace(
+                "\"part_start\": [\"live\"]",
+                "\"part_start\": [\"live\"], \"*\": [\"live\"]",
+            ),
+            "on that same event",
+        ),
+        (
+            APPEND_VIEW.replace(
+                "\"path\": \"text\"}",
+                "\"path\": \"text\", \"into\": \"live\"}",
+            ),
+            "into",
+        ),
     ];
     for (src, want) in cases {
         let err = parse(&src).expect_err(want);

@@ -73,7 +73,12 @@ fn load_bundle(kernel: &Kernel, root: &Path, name: &str) -> Option<String> {
     };
     let spec = match fantastic_kernel::yaml_io::load(&text) {
         Ok(v) => v,
-        Err(e) => return refuse(crate::text("folder.manifest_parse", &[("e", &e.to_string())])),
+        Err(e) => {
+            return refuse(crate::text(
+                "folder.manifest_parse",
+                &[("e", &e.to_string())],
+            ))
+        }
     };
     if !spec.is_object() {
         return refuse(crate::text("folder.manifest_not_mapping", &[]));

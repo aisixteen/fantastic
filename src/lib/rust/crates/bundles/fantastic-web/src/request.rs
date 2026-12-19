@@ -152,37 +152,50 @@ where
 
 /// The ref of a store's `list` reply bound to `netloc` that holds an `api_key`.
 fn ref_in(listed: &Value, netloc: &str) -> Option<String> {
-    listed.get("refs").and_then(Value::as_array)?.iter().find_map(|row| {
-        let bound = row.get("host").and_then(Value::as_str).unwrap_or("");
-        let has_key = match row.get("fields") {
-            Some(Value::Array(a)) => a.iter().any(|f| f.as_str() == Some(KEY_FIELD)),
-            Some(Value::Object(m)) => m.contains_key(KEY_FIELD),
-            _ => false,
-        };
-        (has_key && bound == netloc)
-            .then(|| row.get("ref").and_then(Value::as_str).map(str::to_string))
-            .flatten()
-    })
+    listed
+        .get("refs")
+        .and_then(Value::as_array)?
+        .iter()
+        .find_map(|row| {
+            let bound = row.get("host").and_then(Value::as_str).unwrap_or("");
+            let has_key = match row.get("fields") {
+                Some(Value::Array(a)) => a.iter().any(|f| f.as_str() == Some(KEY_FIELD)),
+                Some(Value::Object(m)) => m.contains_key(KEY_FIELD),
+                _ => false,
+            };
+            (has_key && bound == netloc)
+                .then(|| row.get("ref").and_then(Value::as_str).map(str::to_string))
+                .flatten()
+        })
 }
 
 /// The `(store, ref)` bound to `netloc` that holds an `api_key`, as steps: stores in id
 /// order (`stores`), refs in the store's order, the first match. A store that refuses
 /// the `list` (this agent holds no line on it) is passed over.
-fn find_ref(kernel: Arc<Kernel>, netloc: String, mut stores: Vec<AgentId>, then: Then<Option<(String, String)>>) -> Boxed {
+fn find_ref(
+    kernel: Arc<Kernel>,
+    netloc: String,
+    mut stores: Vec<AgentId>,
+    then: Then<Option<(String, String)>>,
+) -> Boxed {
     Box::pin(async move {
         if stores.is_empty() {
             return then(None).await;
         }
         let store = stores.remove(0);
         let k = Arc::clone(&kernel);
-        step(&kernel, Item::new(store.clone(), json!({"type": "list"})), move |out| async move {
-            if out.status == Status::Completed {
-                if let Some(r) = ref_in(&out.result, &netloc) {
-                    return then(Some((store.as_str().to_string(), r))).await;
+        step(
+            &kernel,
+            Item::new(store.clone(), json!({"type": "list"})),
+            move |out| async move {
+                if out.status == Status::Completed {
+                    if let Some(r) = ref_in(&out.result, &netloc) {
+                        return then(Some((store.as_str().to_string(), r))).await;
+                    }
                 }
-            }
-            find_ref(k, netloc, stores, then).await;
-        })
+                find_ref(k, netloc, stores, then).await;
+            },
+        )
         .await;
     })
 }
@@ -190,14 +203,28 @@ fn find_ref(kernel: Arc<Kernel>, netloc: String, mut stores: Vec<AgentId>, then:
 /// Does [`bound_refs`] read any store for `allow`: a host that is no wildcard, and a
 /// credential store to ask.
 pub(crate) fn looks_up(rec: &Map<String, Value>, allow: &[String]) -> bool {
-    allow.iter().any(|e| parse_allow(e).is_some_and(|a| !a.wildcard)) && !store_ids(rec).is_empty()
+    allow
+        .iter()
+        .any(|e| parse_allow(e).is_some_and(|a| !a.wildcard))
+        && !store_ids(rec).is_empty()
 }
 
 /// The credential ref names (`store/ref`, never a value) for each host of the
 /// allowlist — what the view shows — as steps: `then` gets them once every host is
 /// looked up.
-pub(crate) fn bound_refs(kernel: Arc<Kernel>, rec: &Map<String, Value>, allow: Vec<String>, then: Then<Value>) -> Boxed {
-    refs_from(kernel, store_ids(rec), allow.into_iter().collect(), Map::new(), then)
+pub(crate) fn bound_refs(
+    kernel: Arc<Kernel>,
+    rec: &Map<String, Value>,
+    allow: Vec<String>,
+    then: Then<Value>,
+) -> Boxed {
+    refs_from(
+        kernel,
+        store_ids(rec),
+        allow.into_iter().collect(),
+        Map::new(),
+        then,
+    )
 }
 
 fn refs_from(
@@ -262,7 +289,12 @@ fn may_carry_key(url: &Url) -> bool {
 /// The key for `url`'s host, read from the store at use, as steps: `then` gets `None`
 /// when no ref is bound to the host or the scheme may not carry it. A store that
 /// answers without the key is a refusal naming the ref, never a value.
-fn secret_for(kernel: Arc<Kernel>, stores: Vec<AgentId>, url: &Url, then: Then<Result<Option<String>, Value>>) -> Boxed {
+fn secret_for(
+    kernel: Arc<Kernel>,
+    stores: Vec<AgentId>,
+    url: &Url,
+    then: Then<Result<Option<String>, Value>>,
+) -> Boxed {
     let loc = netloc(url);
     let carries = may_carry_key(url);
     Box::pin(async move {
@@ -295,7 +327,12 @@ fn secret_for(kernel: Arc<Kernel>, stores: Vec<AgentId>, url: &Url, then: Then<R
 }
 
 /// The key a store's `get` answered, or the refusal naming the ref.
-fn key_of(out: &fantastic_kernel::Outcome, store: &str, r: &str, loc: &str) -> Result<Option<String>, Value> {
+fn key_of(
+    out: &fantastic_kernel::Outcome,
+    store: &str,
+    r: &str,
+    loc: &str,
+) -> Result<Option<String>, Value> {
     let key = out
         .result
         .get("fields")
@@ -340,7 +377,13 @@ fn now_secs() -> u64 {
 }
 
 /// One finished call's row: method, host, status (null when it failed), time.
-fn remember(kernel: &fantastic_kernel::Kernel, agent: &AgentId, method: &str, host: &str, status: Option<u16>) {
+fn remember(
+    kernel: &fantastic_kernel::Kernel,
+    agent: &AgentId,
+    method: &str,
+    host: &str,
+    status: Option<u16>,
+) {
     let ring = ring(kernel);
     let mut ring = ring.0.lock().expect("request ring poisoned");
     let rows = ring.entry(agent.clone()).or_default();
@@ -361,7 +404,11 @@ pub(crate) fn recent(kernel: &fantastic_kernel::Kernel, agent: &AgentId) -> Valu
 
 /// Forget `agent`'s ring (the agent is gone).
 pub(crate) fn forget(kernel: &fantastic_kernel::Kernel, agent: &AgentId) {
-    ring(kernel).0.lock().expect("request ring poisoned").remove(agent);
+    ring(kernel)
+        .0
+        .lock()
+        .expect("request ring poisoned")
+        .remove(agent);
 }
 
 // ─── the call ───────────────────────────────────────────────────────
@@ -631,10 +678,22 @@ pub(crate) async fn serve(
         .timeout(hop.plan.timeout)
         .build();
     match client {
-        Ok(c) => next_hop(Hop { client: Some(c), ..hop }).await,
+        Ok(c) => {
+            next_hop(Hop {
+                client: Some(c),
+                ..hop
+            })
+            .await
+        }
         Err(_) => {
             let host = netloc(&hop.plan.url);
-            finish(hop, refusal(TRANSPORT_ERROR, "request: no HTTP client could be built"), host, None).await;
+            finish(
+                hop,
+                refusal(TRANSPORT_ERROR, "request: no HTTP client could be built"),
+                host,
+                None,
+            )
+            .await;
         }
     }
     Value::Null
@@ -684,8 +743,10 @@ async fn finish(hop: Hop, out: Value, last_host: String, status: Option<u16>) {
     } else {
         Status::Completed
     };
-    hop.kernel
-        .settle_deferred(hop.pid, fantastic_kernel::Outcome::new(Some(hop.pid), st, out));
+    hop.kernel.settle_deferred(
+        hop.pid,
+        fantastic_kernel::Outcome::new(Some(hop.pid), st, out),
+    );
 }
 
 /// The next hop, as steps: its host's credential, then the exchange as the handler's
@@ -718,19 +779,30 @@ fn next_hop(hop: Hop) -> Boxed {
                     }
                     fantastic_kernel::CURRENT_TASK.sync_scope(pid, || {
                         k.spawn_task(&owner, "request", async move {
-                            let left = hop.ends.saturating_duration_since(tokio::time::Instant::now());
-                            let ran = tokio::time::timeout(left, exchange(&hop, secret.as_deref())).await;
+                            let left = hop
+                                .ends
+                                .saturating_duration_since(tokio::time::Instant::now());
+                            let ran =
+                                tokio::time::timeout(left, exchange(&hop, secret.as_deref())).await;
                             match ran {
                                 Err(_) => {
                                     let host = hop.first_host.clone();
                                     finish(hop, timed_out(), host, None).await;
                                 }
-                                Ok(Exchange::Done(out, status)) => finish(hop, out, host, status).await,
-                                Ok(Exchange::Next { url, method, drop_body, status }) => {
+                                Ok(Exchange::Done(out, status)) => {
+                                    finish(hop, out, host, status).await
+                                }
+                                Ok(Exchange::Next {
+                                    url,
+                                    method,
+                                    drop_body,
+                                    status,
+                                }) => {
                                     let mut hop = hop;
                                     hop.hops += 1;
                                     if hop.hops > MAX_REDIRECTS {
-                                        let r = refusal(TRANSPORT_ERROR, "request: too many redirects");
+                                        let r =
+                                            refusal(TRANSPORT_ERROR, "request: too many redirects");
                                         return finish(hop, r, host, Some(status)).await;
                                     }
                                     if !allowed(&url, &hop.allow) {
@@ -760,13 +832,21 @@ enum Exchange {
     Done(Value, Option<u16>),
     /// A redirect to `url`: the next hop, as `method` without the body when
     /// `drop_body`.
-    Next { url: Url, method: Method, drop_body: bool, status: u16 },
+    Next {
+        url: Url,
+        method: Method,
+        drop_body: bool,
+        status: u16,
+    },
 }
 
 /// ONE HTTP exchange of a hop, with its credential (`secret`).
 async fn exchange(hop: &Hop, secret: Option<&str>) -> Exchange {
     let Some(client) = hop.client.as_ref() else {
-        return Exchange::Done(refusal(TRANSPORT_ERROR, "request: no HTTP client could be built"), None);
+        return Exchange::Done(
+            refusal(TRANSPORT_ERROR, "request: no HTTP client could be built"),
+            None,
+        );
     };
     let Plan {
         method,
@@ -776,7 +856,9 @@ async fn exchange(hop: &Hop, secret: Option<&str>) -> Exchange {
         json_body,
         ..
     } = &hop.plan;
-    let mut req = client.request(method.clone(), url.clone()).headers(headers.clone());
+    let mut req = client
+        .request(method.clone(), url.clone())
+        .headers(headers.clone());
     if let Some(b) = body {
         if *json_body && !headers.contains_key(CONTENT_TYPE) {
             req = req.header(CONTENT_TYPE, "application/json");
@@ -810,7 +892,11 @@ async fn exchange(hop: &Hop, secret: Option<&str>) -> Exchange {
             let drop_body = !keeps && !matches!(*method, Method::GET | Method::HEAD);
             return Exchange::Next {
                 url: next,
-                method: if drop_body { Method::GET } else { method.clone() },
+                method: if drop_body {
+                    Method::GET
+                } else {
+                    method.clone()
+                },
                 drop_body,
                 status: status.as_u16(),
             };
@@ -957,7 +1043,11 @@ mod tests {
         let mut raw = vec![b'x'; BODY_CAP - 3];
         raw.extend_from_slice(&key[..8]);
         let (body, _) = finish_body(raw, true, Some(key));
-        assert_eq!(body.len(), BODY_CAP - 3, "the partial key at the end is dropped");
+        assert_eq!(
+            body.len(),
+            BODY_CAP - 3,
+            "the partial key at the end is dropped"
+        );
         assert!(body.iter().all(|&b| b == b'x'));
     }
 
@@ -987,7 +1077,13 @@ mod tests {
         let id = AgentId::from("ring_test_agent");
         let kernel = fantastic_kernel::Kernel::new();
         for i in 0..(RECENT_MAX + 5) {
-            remember(&kernel, &id, "GET", "h", Some(200 + u16::try_from(i).unwrap()));
+            remember(
+                &kernel,
+                &id,
+                "GET",
+                "h",
+                Some(200 + u16::try_from(i).unwrap()),
+            );
         }
         let rows = recent(&kernel, &id);
         let rows = rows.as_array().unwrap();

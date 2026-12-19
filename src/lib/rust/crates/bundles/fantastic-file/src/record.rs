@@ -5,7 +5,6 @@
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-
 fn default_readonly() -> Option<bool> {
     Some(false)
 }
@@ -19,7 +18,12 @@ pub struct Record {
     #[schemars(default = "default_readonly")]
     pub readonly: Option<bool>,
     /// What the bridge exposes, relative to `root`: a file, or everything under a directory (`.` is the whole root). No list, or an empty one, exposes nothing.
-    #[schemars(inner(length(min = 1), regex(pattern = r"^(?:(?:[^./][^/]*|\.|\.[^./][^/]*|\.\.[^/]+)/+)*(?:[^./][^/]*|\.|\.[^./][^/]*|\.\.[^/]+)/*$")))]
+    #[schemars(inner(
+        length(min = 1),
+        regex(
+            pattern = r"^(?:(?:[^./][^/]*|\.|\.[^./][^/]*|\.\.[^/]+)/+)*(?:[^./][^/]*|\.|\.[^./][^/]*|\.\.[^/]+)/*$"
+        )
+    ))]
     pub allow: Option<Vec<String>>,
     /// A view's bridge: the agent id of the file bridge it shows.
     pub bridge: Option<String>,

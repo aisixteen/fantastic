@@ -11,9 +11,9 @@
 
 use super::*;
 use crate::agent_loop::{run_generation, GenFailure, Generation};
-use crate::tests::{h_bad, h_done};
 use crate::model_format::pass::Pass;
 use crate::provider::ProviderReport;
+use crate::tests::{h_bad, h_done};
 use futures_util::StreamExt;
 
 const DONE: &str = r#"{"name":"done","arguments":{}}"#;
@@ -247,7 +247,11 @@ async fn summarize(kernel: &Arc<Kernel>, agent: &AgentId, provider: &Arc<Metered
     let rows = vec![json!({"role": "user", "id": 1, "content": "go"})];
     fantastic_kernel::test_support::as_agent(agent.clone(), async {
         let pass = Pass::new(p, agent, &state, kernel).await;
-        crate::model_format::pass::settled(&pass, Some(kernel), |p| crate::strategies::summarize(p, &rows, None)).await.0
+        crate::model_format::pass::settled(&pass, Some(kernel), |p| {
+            crate::strategies::summarize(p, &rows, None)
+        })
+        .await
+        .0
     })
     .await
 }
@@ -289,13 +293,16 @@ fn running_of(row: &Value) -> &Value {
 
 /// Set a chat's record `model`.
 async fn set_model(kernel: &Arc<Kernel>, agent: &AgentId, model: &str) {
-    let r = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "update_agent", "id": agent.as_str(), "model": model}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(r.get("error").is_none(), "update_agent refused: {r}");
 }
 
@@ -614,22 +621,28 @@ async fn window_calibrates() {
 async fn cost_from_total() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp, "u_cost").await;
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "create_agent", "parent_id": "kernel", "handler_module": HANDLER_MODULE,
                    "id": "u_cost_prov", "prices": {"test-model": {"input": 1.0, "output": 5.0}}}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(r.get("error").is_none(), "{r}");
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "update_agent", "id": a.as_str(), "provider_id": "u_cost_prov"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(r.get("error").is_none(), "{r}");
     let p = Metered::new(vec![
         Step::says("SUMMARY", rep(50, 4, None, None)),
@@ -652,9 +665,15 @@ async fn cost_from_total() {
     let cost = &row["attributes"]["cost"];
     assert_eq!(cost["unpriced"], json!(true), "{row}");
     assert!(cost.get("usd").is_none(), "{row}");
-    assert!((cost["running"]["usd"].as_f64().unwrap() - usd).abs() < 1e-15, "{row}");
+    assert!(
+        (cost["running"]["usd"].as_f64().unwrap() - usd).abs() < 1e-15,
+        "{row}"
+    );
     assert_eq!(
-        (&cost["running"]["priced_passes"], &cost["running"]["unpriced_passes"]),
+        (
+            &cost["running"]["priced_passes"],
+            &cost["running"]["unpriced_passes"]
+        ),
         (&json!(1), &json!(1)),
         "{row}"
     );
@@ -861,7 +880,10 @@ async fn pending_lost_on_crash() {
     answers(&kernel, &a, &p).await;
     assert!(generate(&kernel, &a, &p).await.is_err(), "the link failed");
     assert_ne!(
-        *crate::state::state_for(&kernel, &a).used_pending.lock().unwrap(),
+        *crate::state::state_for(&kernel, &a)
+            .used_pending
+            .lock()
+            .unwrap(),
         crate::used::Pending::default()
     );
     crate::state::drop_state(&kernel, &a);
@@ -962,17 +984,20 @@ async fn task_outside_pass() {
     // the verb's pass runs on the bundle's provider (the scripted one)
     let s = script(&a, vec![pass("{}")], Duration::ZERO);
     *s.report.lock().unwrap() = rep(300, 30, None, None);
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            a.clone(),
-            json!({"type": "context_recall"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(a.clone(), json!({"type": "context_recall"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(r.get("error").is_none(), "{r}");
     assert_eq!(s.passes_served(), 1, "the recall asked the model");
     assert_eq!(summarize(&kernel, &a, &p).await, "SUMMARY");
-    let pending = *crate::state::state_for(&kernel, &a).used_pending.lock().unwrap();
+    let pending = *crate::state::state_for(&kernel, &a)
+        .used_pending
+        .lock()
+        .unwrap();
     assert_eq!(
         (pending.task.prompt, pending.task.completion),
         (340, 34),
@@ -988,7 +1013,10 @@ async fn task_outside_pass() {
         add(&pass_of(&rows[0])["total"], &pass_of(&rows[1])["total"])
     );
     assert_eq!(
-        *crate::state::state_for(&kernel, &a).used_pending.lock().unwrap(),
+        *crate::state::state_for(&kernel, &a)
+            .used_pending
+            .lock()
+            .unwrap(),
         crate::used::Pending::default()
     );
 }
@@ -1012,7 +1040,10 @@ async fn failed_task_adds_nothing() {
         tokio::time::timeout(Duration::from_millis(300), summarize(&kernel, &a, &p)).await;
     assert!(cancelled.is_err(), "cancelled");
     assert_eq!(
-        *crate::state::state_for(&kernel, &a).used_pending.lock().unwrap(),
+        *crate::state::state_for(&kernel, &a)
+            .used_pending
+            .lock()
+            .unwrap(),
         crate::used::Pending::default()
     );
     answers(&kernel, &a, &p).await;

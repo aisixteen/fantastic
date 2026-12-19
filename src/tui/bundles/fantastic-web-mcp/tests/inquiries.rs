@@ -52,9 +52,12 @@ impl Handler for Asker {
         match call {
             asker_verbs::Call::Ask(a) => {
                 let ask = json!({"type": "inquiry", "text": a.text, "request_id": "r1", "reply_client_id": id.as_str()});
-                let out = fantastic_kernel::test_support::send_settled(&Arc::clone(k), vec![Item::new(AgentId::from("mcp"), ask)])
-                    .await
-                    .remove(0);
+                let out = fantastic_kernel::test_support::send_settled(
+                    &Arc::clone(k),
+                    vec![Item::new(AgentId::from("mcp"), ask)],
+                )
+                .await
+                .remove(0);
                 Ok(Some(out.result))
             }
             asker_verbs::Call::Send(m) => {
@@ -62,17 +65,22 @@ impl Handler for Asker {
                 Ok(Some(json!({"ok": true})))
             }
             asker_verbs::Call::Got(_) => Ok(Some(json!({"got": self.got.lock().unwrap().clone()}))),
-            asker_verbs::Call::Reflect(_) => Ok(Some(json!({"id": id.as_str(), "sentence": "an asker"}))),
+            asker_verbs::Call::Reflect(_) => {
+                Ok(Some(json!({"id": id.as_str(), "sentence": "an asker"})))
+            }
         }
     }
 }
 
 async fn op(k: &Arc<Kernel>, target: &str, payload: Value) -> Value {
     // a send outside every dispatch is the operator's
-    fantastic_kernel::test_support::send_settled(&Arc::clone(k), vec![Item::new(AgentId::from(target), payload)])
-        .await
-        .remove(0)
-        .result
+    fantastic_kernel::test_support::send_settled(
+        &Arc::clone(k),
+        vec![Item::new(AgentId::from(target), payload)],
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 /// A kernel with the leg `mcp` (its record may already carry `open`) and an `asker`.
@@ -231,17 +239,37 @@ async fn an_inquiry_without_text_is_refused() {
 #[tokio::test(flavor = "multi_thread")]
 async fn opening_and_closing_an_inquiry_is_published_on_the_holder_and_the_asker() {
     let k = setup(None).await;
-    let (mut on_mcp, mut on_asker) = (k.ensure_inbox(&AgentId::from("w_mcp")), k.ensure_inbox(&AgentId::from("w_asker")));
+    let (mut on_mcp, mut on_asker) = (
+        k.ensure_inbox(&AgentId::from("w_mcp")),
+        k.ensure_inbox(&AgentId::from("w_asker")),
+    );
     // operator watches (outside every dispatch): the watchers stand in for two views
-    assert!(fantastic_kernel::send::as_operator(k.watch(&AgentId::from("mcp"), AgentId::from("w_mcp"))).await.is_none());
-    assert!(fantastic_kernel::send::as_operator(k.watch(&AgentId::from("asker"), AgentId::from("w_asker"))).await.is_none());
-    let re = ask(&k, "ship?").await["re"].as_u64().expect("an inquiry pid");
-    let r = op(&k, "mcp", json!({"type": "answer_inquiry", "re": re, "answer": "yes"})).await;
+    assert!(fantastic_kernel::send::as_operator(
+        k.watch(&AgentId::from("mcp"), AgentId::from("w_mcp"))
+    )
+    .await
+    .is_none());
+    assert!(fantastic_kernel::send::as_operator(
+        k.watch(&AgentId::from("asker"), AgentId::from("w_asker"))
+    )
+    .await
+    .is_none());
+    let re = ask(&k, "ship?").await["re"]
+        .as_u64()
+        .expect("an inquiry pid");
+    let r = op(
+        &k,
+        "mcp",
+        json!({"type": "answer_inquiry", "re": re, "answer": "yes"}),
+    )
+    .await;
     assert_eq!(r["answered"].as_u64(), Some(re), "{r}");
 
     async fn events(rx: &mut fantastic_kernel::inbox::InboxReceiver) -> Vec<Value> {
         let mut out = Vec::new();
-        while let Ok(Some(it)) = tokio::time::timeout(std::time::Duration::from_millis(200), rx.recv()).await {
+        while let Ok(Some(it)) =
+            tokio::time::timeout(std::time::Duration::from_millis(200), rx.recv()).await
+        {
             let t = it.payload["type"].as_str().unwrap_or("");
             if t.starts_with("inquiry_") {
                 out.push(Value::clone(&it.payload));
@@ -252,10 +280,18 @@ async fn opening_and_closing_an_inquiry_is_published_on_the_holder_and_the_asker
     for (who, rx) in [("mcp", &mut on_mcp), ("asker", &mut on_asker)] {
         let got = events(rx).await;
         let kinds: Vec<&str> = got.iter().filter_map(|e| e["type"].as_str()).collect();
-        assert_eq!(kinds, ["inquiry_opened", "inquiry_closed"], "on {who}'s inbox: {got:?}");
+        assert_eq!(
+            kinds,
+            ["inquiry_opened", "inquiry_closed"],
+            "on {who}'s inbox: {got:?}"
+        );
         for e in &got {
             assert_eq!(e["re"].as_u64(), Some(re), "{e}");
-            assert_eq!((e["asker"].as_str(), e["holder"].as_str()), (Some("asker"), Some("mcp")), "{e}");
+            assert_eq!(
+                (e["asker"].as_str(), e["holder"].as_str()),
+                (Some("asker"), Some("mcp")),
+                "{e}"
+            );
         }
     }
 }

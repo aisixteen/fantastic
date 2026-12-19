@@ -46,7 +46,9 @@ mod inotify {
             // SAFETY: `c` is a NUL-terminated path that outlives the call; `fd` is a valid inotify fd.
             unsafe { libc::inotify_add_watch(fd.as_raw_fd(), c.as_ptr(), MASK) };
         }
-        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
         for e in entries.flatten() {
             if e.file_type().is_ok_and(|t| t.is_dir()) {
                 add_tree(fd, &e.path());
@@ -68,7 +70,9 @@ mod inotify {
             let n = n as usize;
             while at + 16 <= n {
                 let mask = u32::from_ne_bytes([buf[at + 4], buf[at + 5], buf[at + 6], buf[at + 7]]);
-                let len = u32::from_ne_bytes([buf[at + 12], buf[at + 13], buf[at + 14], buf[at + 15]]) as usize;
+                let len =
+                    u32::from_ne_bytes([buf[at + 12], buf[at + 13], buf[at + 14], buf[at + 15]])
+                        as usize;
                 if mask & libc::IN_ISDIR != 0 && mask & (libc::IN_CREATE | libc::IN_MOVED_TO) != 0 {
                     dir_made = true;
                 }
@@ -95,11 +99,16 @@ impl Watch {
                 let w = tokio::io::unix::AsyncFd::new(fd).ok();
                 w
             });
-            Self { root: root.to_path_buf(), fd }
+            Self {
+                root: root.to_path_buf(),
+                fd,
+            }
         }
         #[cfg(not(target_os = "linux"))]
         {
-            Self { root: root.to_path_buf() }
+            Self {
+                root: root.to_path_buf(),
+            }
         }
     }
 
@@ -174,7 +183,11 @@ mod tests {
         let began = Instant::now();
         let f3 = file.clone();
         assert!(until(&dir, move || f3.exists(), 10.0).await);
-        assert!(began.elapsed() < Duration::from_secs(5), "{:?}", began.elapsed());
+        assert!(
+            began.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            began.elapsed()
+        );
         writer.await.unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }

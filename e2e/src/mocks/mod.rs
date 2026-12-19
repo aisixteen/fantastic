@@ -42,7 +42,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 /// message's JSON when it is not a string.
 #[must_use]
 pub fn newest_message(req: &Value) -> String {
-    let Some(last) = req["messages"].as_array().and_then(|m| m.last()) else { return String::new() };
+    let Some(last) = req["messages"].as_array().and_then(|m| m.last()) else {
+        return String::new();
+    };
     match &last["content"] {
         Value::String(s) => s.clone(),
         other => other.to_string(),
@@ -152,7 +154,16 @@ pub struct Opts {
 
 impl Default for Opts {
     fn default() -> Self {
-        Self { context_window: 262_144, max_tokens: 262_144, kv_slots: 4, block_size: 16, sized: false, pace: std::time::Duration::ZERO, gap: std::time::Duration::ZERO, frame_chars: 0 }
+        Self {
+            context_window: 262_144,
+            max_tokens: 262_144,
+            kv_slots: 4,
+            block_size: 16,
+            sized: false,
+            pace: std::time::Duration::ZERO,
+            gap: std::time::Duration::ZERO,
+            frame_chars: 0,
+        }
     }
 }
 
@@ -174,19 +185,28 @@ impl Plan {
     /// A pass held `secs` before its first byte.
     #[must_use]
     pub fn stalled(secs: f64) -> Self {
-        Self { stall: std::time::Duration::from_secs_f64(secs), ..Self::default() }
+        Self {
+            stall: std::time::Duration::from_secs_f64(secs),
+            ..Self::default()
+        }
     }
 
     /// A pass whose rest comes `secs` after its first line.
     #[must_use]
     pub fn stalled_mid(secs: f64) -> Self {
-        Self { stall_mid: std::time::Duration::from_secs_f64(secs), ..Self::default() }
+        Self {
+            stall_mid: std::time::Duration::from_secs_f64(secs),
+            ..Self::default()
+        }
     }
 
     /// A stream that dies.
     #[must_use]
     pub fn cut() -> Self {
-        Self { cut: true, ..Self::default() }
+        Self {
+            cut: true,
+            ..Self::default()
+        }
     }
 }
 
@@ -267,9 +287,15 @@ impl Mock {
             provider,
             model: model.to_string(),
             opts,
-            created: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
+            created: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0),
             request_id: format!("req_mock{}", hex(16)),
-            state: Mutex::new(State { prompt_tokens: 100, ..State::default() }),
+            state: Mutex::new(State {
+                prompt_tokens: 100,
+                ..State::default()
+            }),
             landed: tokio::sync::Notify::new(),
         });
         let i2 = inner.clone();
@@ -312,7 +338,9 @@ impl Mock {
     // ── switches ────────────────────────────────────────────────────────────
     /// Queue answer texts, one per pass, in order.
     pub fn reply(&self, texts: &[&str]) -> &Self {
-        self.st().replies.extend(texts.iter().map(|t| (*t).to_string()));
+        self.st()
+            .replies
+            .extend(texts.iter().map(|t| (*t).to_string()));
         self
     }
 
@@ -325,7 +353,11 @@ impl Mock {
     /// The next `times` passes answer HTTP `status` (`None` = every pass until
     /// [`Mock::clear_error`]). `body` replaces the provider's error body.
     pub fn error(&self, status: u16, body: Option<Value>, times: Option<u32>) -> &Self {
-        self.st().error = Some(Fail { status, body, left: times });
+        self.st().error = Some(Fail {
+            status,
+            body,
+            left: times,
+        });
         self
     }
 
@@ -358,14 +390,20 @@ impl Mock {
     }
 
     /// Answer passes by `f(request body)` before the queue.
-    pub fn set_responder(&self, f: impl Fn(&Value) -> Option<String> + Send + Sync + 'static) -> &Self {
+    pub fn set_responder(
+        &self,
+        f: impl Fn(&Value) -> Option<String> + Send + Sync + 'static,
+    ) -> &Self {
         self.st().responder = Some(Arc::new(f));
         self
     }
 
     /// Answer each pass by `f(request body) -> (text, plan)` before the responder and the
     /// queue: the text, and how the pass is held back or cut (vLLM: [`Plan`]).
-    pub fn set_script(&self, f: impl Fn(&Value) -> (String, Plan) + Send + Sync + 'static) -> &Self {
+    pub fn set_script(
+        &self,
+        f: impl Fn(&Value) -> (String, Plan) + Send + Sync + 'static,
+    ) -> &Self {
         self.st().script = Some(Arc::new(f));
         self
     }
@@ -378,7 +416,12 @@ impl Mock {
     pub fn write_requests(&self, dir: &std::path::Path) -> crate::Result<()> {
         std::fs::create_dir_all(dir)?;
         let mut index = Vec::new();
-        for (n, r) in self.requests().iter().filter(|r| r.method == "POST").enumerate() {
+        for (n, r) in self
+            .requests()
+            .iter()
+            .filter(|r| r.method == "POST")
+            .enumerate()
+        {
             let n = n + 1;
             std::fs::write(dir.join(format!("req_{n:03}.bin")), &r.raw)?;
             let headers: Vec<Value> = r.headers.iter().map(|(k, v)| json!([k, v])).collect();
@@ -446,13 +489,22 @@ impl Mock {
     /// The pass requests alone (no probes, no 404s).
     #[must_use]
     pub fn passes(&self) -> Vec<Request> {
-        self.st().requests.iter().filter(|r| r.kind == Kind::Pass).cloned().collect()
+        self.st()
+            .requests
+            .iter()
+            .filter(|r| r.kind == Kind::Pass)
+            .cloned()
+            .collect()
     }
 
     /// How many passes so far.
     #[must_use]
     pub fn pass_count(&self) -> usize {
-        self.st().requests.iter().filter(|r| r.kind == Kind::Pass).count()
+        self.st()
+            .requests
+            .iter()
+            .filter(|r| r.kind == Kind::Pass)
+            .count()
     }
 
     /// Wait (bounded) until `pred` holds over this mock: re-read the moment a request
@@ -478,7 +530,11 @@ impl Mock {
     /// How many POSTs have arrived (a pass is counted when it arrives, held or not).
     #[must_use]
     pub fn posts(&self) -> usize {
-        self.st().requests.iter().filter(|r| r.method == "POST").count()
+        self.st()
+            .requests
+            .iter()
+            .filter(|r| r.method == "POST")
+            .count()
     }
 
     /// The key each request carried (`None` = none).
@@ -500,12 +556,20 @@ static SEQ: AtomicU64 = AtomicU64::new(0);
 /// `n` hex digits no other call returns (a uuid's role in a mock's ids).
 #[must_use]
 pub fn hex(n: usize) -> String {
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-    let mut x = nanos ^ (u128::from(SEQ.fetch_add(1, Ordering::Relaxed)) << 64) ^ (u128::from(std::process::id()) << 96);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let mut x = nanos
+        ^ (u128::from(SEQ.fetch_add(1, Ordering::Relaxed)) << 64)
+        ^ (u128::from(std::process::id()) << 96);
     let mut out = String::new();
     while out.len() < n {
         // splitmix-style scramble: distinct inputs give distinct, well-spread digits
-        x = x.wrapping_mul(0x9E37_79B9_7F4A_7C15_F39C_C060_5CED_C835).rotate_left(29) ^ (x >> 7);
+        x = x
+            .wrapping_mul(0x9E37_79B9_7F4A_7C15_F39C_C060_5CED_C835)
+            .rotate_left(29)
+            ^ (x >> 7);
         out.push_str(&format!("{x:032x}"));
     }
     out.truncate(n);
@@ -518,7 +582,11 @@ pub fn frames(text: &str, n: usize) -> Vec<String> {
     if n == 0 {
         return halves(text);
     }
-    text.chars().collect::<Vec<_>>().chunks(n).map(|c| c.iter().collect()).collect()
+    text.chars()
+        .collect::<Vec<_>>()
+        .chunks(n)
+        .map(|c| c.iter().collect())
+        .collect()
 }
 
 /// `text` as two deltas (a stream, not one blob), by characters.
@@ -526,7 +594,11 @@ pub fn frames(text: &str, n: usize) -> Vec<String> {
 pub fn halves(text: &str) -> Vec<String> {
     let chars: Vec<char> = text.chars().collect();
     let mid = chars.len() / 2;
-    [&chars[..mid], &chars[mid..]].iter().map(|p| p.iter().collect::<String>()).filter(|p| !p.is_empty()).collect()
+    [&chars[..mid], &chars[mid..]]
+        .iter()
+        .map(|p| p.iter().collect::<String>())
+        .filter(|p| !p.is_empty())
+        .collect()
 }
 
 pub(crate) fn sse(event: Option<&str>, obj: &Value) -> Vec<u8> {
@@ -602,7 +674,9 @@ fn on_pass(i: &Inner, req: &Value, text: &str, p: u64, c: u64, plan: Plan) -> Wi
 
 fn usage(i: &Inner, text: &str) -> (u64, u64) {
     let st = i.state.lock().expect("mock state");
-    let out = st.completion_tokens.unwrap_or_else(|| ((text.chars().count() / 4) as u64).max(1));
+    let out = st
+        .completion_tokens
+        .unwrap_or_else(|| ((text.chars().count() / 4) as u64).max(1));
     (st.prompt_tokens, out)
 }
 
@@ -626,7 +700,12 @@ fn next_text(i: &Inner, req: &Value) -> String {
             return t;
         }
     }
-    i.state.lock().expect("mock state").replies.pop_front().unwrap_or_else(|| DONE.to_string())
+    i.state
+        .lock()
+        .expect("mock state")
+        .replies
+        .pop_front()
+        .unwrap_or_else(|| DONE.to_string())
 }
 
 async fn handle(i: &Inner, req: HttpRequest, mut conn: Conn) {
@@ -661,16 +740,28 @@ async fn handle(i: &Inner, req: HttpRequest, mut conn: Conn) {
     };
     let extra = extra_headers(i);
     if want.is_some() && key != want {
-        let why = if key.is_none() { "no key" } else { "invalid key" };
+        let why = if key.is_none() {
+            "no key"
+        } else {
+            "invalid key"
+        };
         done(401, Kind::Refused);
-        let _ = conn.json(401, &error_body(i, 401, &format!("mock: {why}")), &extra).await;
+        let _ = conn
+            .json(401, &error_body(i, 401, &format!("mock: {why}")), &extra)
+            .await;
         return;
     }
     if req.method == "GET" {
         match probe(i, &req.path) {
             None => {
                 done(404, Kind::Other);
-                let _ = conn.json(404, &json!({"error": format!("mock: no route {}", req.path)}), &extra).await;
+                let _ = conn
+                    .json(
+                        404,
+                        &json!({"error": format!("mock: no route {}", req.path)}),
+                        &extra,
+                    )
+                    .await;
             }
             Some(Probed::Json(status, obj)) => {
                 done(status, Kind::Probe);
@@ -678,14 +769,27 @@ async fn handle(i: &Inner, req: HttpRequest, mut conn: Conn) {
             }
             Some(Probed::Text(status, text)) => {
                 done(status, Kind::Probe);
-                let _ = conn.bytes(status, Some("text/plain; version=0.0.4; charset=utf-8"), text.as_bytes(), &[]).await;
+                let _ = conn
+                    .bytes(
+                        status,
+                        Some("text/plain; version=0.0.4; charset=utf-8"),
+                        text.as_bytes(),
+                        &[],
+                    )
+                    .await;
             }
         }
         return;
     }
     if req.path.trim_end_matches('/') != pass_path(i.provider) {
         done(404, Kind::Other);
-        let _ = conn.json(404, &json!({"error": format!("mock: no route {}", req.path)}), &extra).await;
+        let _ = conn
+            .json(
+                404,
+                &json!({"error": format!("mock: no route {}", req.path)}),
+                &extra,
+            )
+            .await;
         return;
     }
     // NOT A WAIT: the mock PLAYS a model's think time (`Opts::pace`, zero by default),
@@ -708,7 +812,10 @@ async fn handle(i: &Inner, req: HttpRequest, mut conn: Conn) {
     let script = i.state.lock().expect("mock state").script.clone();
     let (text, plan) = if task {
         let answer = i.state.lock().expect("mock state").task_answer.clone();
-        (answer.unwrap_or_else(|| TASK_SUMMARY.to_string()), Plan::default())
+        (
+            answer.unwrap_or_else(|| TASK_SUMMARY.to_string()),
+            Plan::default(),
+        )
     } else {
         match script {
             Some(f) => f(&reqbody),
@@ -757,7 +864,10 @@ mod tests {
     use std::time::Duration;
 
     /// The anthropic mock's frames of `text` under `plan`, each `(type, block or delta type)`, and its pause.
-    async fn anthropic_frames(text: &str, plan: Plan) -> (Vec<(String, String)>, Option<(usize, Duration)>) {
+    async fn anthropic_frames(
+        text: &str,
+        plan: Plan,
+    ) -> (Vec<(String, String)>, Option<(usize, Duration)>) {
         let m = Mock::anthropic("mm").await.unwrap();
         let w = anthropic::on_pass(&m.inner, text, 3, 2, plan);
         m.stop();
@@ -766,12 +876,19 @@ mod tests {
             .iter()
             .map(|c| {
                 let s = String::from_utf8(c.clone()).unwrap();
-                let d: Value = serde_json::from_str(s.split("data: ").nth(1).unwrap().trim()).unwrap();
+                let d: Value =
+                    serde_json::from_str(s.split("data: ").nth(1).unwrap().trim()).unwrap();
                 if d["type"] == "content_block_start" && d["content_block"]["type"] == "thinking" {
                     assert_eq!(d["content_block"]["thinking"], json!(""));
                 }
-                let sub = d["content_block"]["type"].as_str().or_else(|| d["delta"]["type"].as_str()).unwrap_or("");
-                (d["type"].as_str().unwrap_or("").to_string(), sub.to_string())
+                let sub = d["content_block"]["type"]
+                    .as_str()
+                    .or_else(|| d["delta"]["type"].as_str())
+                    .unwrap_or("");
+                (
+                    d["type"].as_str().unwrap_or("").to_string(),
+                    sub.to_string(),
+                )
             })
             .collect();
         (f, w.pause_at)
@@ -781,9 +898,20 @@ mod tests {
     async fn anthropic_an_empty_think_is_an_empty_block_held_right_after_its_start() {
         for text in ["<think></think>A", "<think> \n </think>A"] {
             let (f, pause) = anthropic_frames(text, Plan::stalled_mid(1.5)).await;
-            assert_eq!((f[2].0.as_str(), f[2].1.as_str()), ("content_block_start", "thinking"), "{text}: {f:?}");
-            assert_eq!((f[3].0.as_str(), f[3].1.as_str()), ("content_block_stop", ""), "{text}: {f:?}");
-            assert!(!f.iter().any(|(_, s)| s == "thinking_delta"), "{text}: {f:?}");
+            assert_eq!(
+                (f[2].0.as_str(), f[2].1.as_str()),
+                ("content_block_start", "thinking"),
+                "{text}: {f:?}"
+            );
+            assert_eq!(
+                (f[3].0.as_str(), f[3].1.as_str()),
+                ("content_block_stop", ""),
+                "{text}: {f:?}"
+            );
+            assert!(
+                !f.iter().any(|(_, s)| s == "thinking_delta"),
+                "{text}: {f:?}"
+            );
             assert_eq!(pause, Some((3, Duration::from_secs_f64(1.5))), "{text}");
         }
     }
@@ -797,35 +925,70 @@ mod tests {
             assert_eq!(plain, held, "{text}");
             let thinking = plain.iter().any(|(_, s)| s == "thinking");
             assert_eq!(thinking, text.starts_with("<think>"), "{text}: {plain:?}");
-            assert_eq!(plain.iter().any(|(_, s)| s == "thinking_delta"), thinking, "{text}: {plain:?}");
+            assert_eq!(
+                plain.iter().any(|(_, s)| s == "thinking_delta"),
+                thinking,
+                "{text}: {plain:?}"
+            );
         }
     }
 
-    async fn call(m: &Mock, method: &str, path: &str, headers: &[(String, String)], body: &Value) -> crate::http::Response {
-        let raw = if body.is_null() { Vec::new() } else { body.to_string().into_bytes() };
-        crate::http::request(m.port(), method, path, headers, &raw, Duration::from_secs(5)).await.unwrap()
+    async fn call(
+        m: &Mock,
+        method: &str,
+        path: &str,
+        headers: &[(String, String)],
+        body: &Value,
+    ) -> crate::http::Response {
+        let raw = if body.is_null() {
+            Vec::new()
+        } else {
+            body.to_string().into_bytes()
+        };
+        crate::http::request(
+            m.port(),
+            method,
+            path,
+            headers,
+            &raw,
+            Duration::from_secs(5),
+        )
+        .await
+        .unwrap()
     }
 
     #[tokio::test]
     async fn a_slow_stream_takes_its_frames_apart() {
-        let o = Opts { gap: Duration::from_millis(100), frame_chars: 2, ..Opts::default() };
+        let o = Opts {
+            gap: Duration::from_millis(100),
+            frame_chars: 2,
+            ..Opts::default()
+        };
         let m = Mock::start_with(Provider::Vllm, "m", o).await.unwrap();
         m.reply(&["abcdefgh"]);
         let t0 = std::time::Instant::now();
         let r = call(&m, "POST", "/v1/chat/completions", &[], &json!({})).await;
         let said: String = crate::ai::sse::parse_events(&String::from_utf8_lossy(&r.body))
             .iter()
-            .filter_map(|e| e["choices"][0]["delta"]["content"].as_str().map(str::to_string))
+            .filter_map(|e| {
+                e["choices"][0]["delta"]["content"]
+                    .as_str()
+                    .map(str::to_string)
+            })
             .collect();
         assert_eq!(said, "abcdefgh");
-        assert!(t0.elapsed() >= Duration::from_millis(600), "role + 4 content + stop + done, 100 ms apart");
+        assert!(
+            t0.elapsed() >= Duration::from_millis(600),
+            "role + 4 content + stop + done, 100 ms apart"
+        );
         assert_eq!(frames("abcde", 2), ["ab", "cd", "e"]);
         assert_eq!(frames("abcd", 0), ["ab", "cd"]);
     }
 
     #[test]
     fn the_newest_message_is_returned_whole() {
-        let req = json!({"messages": [{"content": "old"}, {"content": "[reply to 3]\nhello there"}]});
+        let req =
+            json!({"messages": [{"content": "old"}, {"content": "[reply to 3]\nhello there"}]});
         assert_eq!(newest_message(&req), "[reply to 3]\nhello there");
         assert_eq!(newest_message(&json!({})), "");
     }
@@ -837,7 +1000,9 @@ mod tests {
         let d = crate::oslayer::mkdtemp("e2e-unit-req-").unwrap();
         m.write_requests(&d).unwrap();
         assert_eq!(std::fs::read(d.join("req_001.bin")).unwrap(), br#"{"a":1}"#);
-        assert!(std::fs::read_to_string(d.join("requests.json")).unwrap().contains("\"body_len\":7"));
+        assert!(std::fs::read_to_string(d.join("requests.json"))
+            .unwrap()
+            .contains("\"body_len\":7"));
         let _ = std::fs::remove_dir_all(d);
     }
 
@@ -853,10 +1018,23 @@ mod tests {
     async fn a_vllm_pass_streams_its_text_and_usage() {
         let m = Mock::vllm("m").await.unwrap();
         m.reply(&["hello"]).set_prompt_tokens(7);
-        let r = call(&m, "POST", "/v1/chat/completions", &[], &json!({"stream_options": {"include_usage": true}})).await;
+        let r = call(
+            &m,
+            "POST",
+            "/v1/chat/completions",
+            &[],
+            &json!({"stream_options": {"include_usage": true}}),
+        )
+        .await;
         let text = String::from_utf8(r.body).unwrap();
-        assert!(text.contains("\"content\":\"he\"") && text.contains("\"content\":\"llo\""), "{text}");
-        assert!(text.contains("\"prompt_tokens\":7") && text.ends_with("data: [DONE]\n\n"), "{text}");
+        assert!(
+            text.contains("\"content\":\"he\"") && text.contains("\"content\":\"llo\""),
+            "{text}"
+        );
+        assert!(
+            text.contains("\"prompt_tokens\":7") && text.ends_with("data: [DONE]\n\n"),
+            "{text}"
+        );
         assert_eq!(m.passes()[0].reply.as_deref(), Some("hello"));
         // nothing queued: the chain ends
         call(&m, "POST", "/v1/chat/completions", &[], &json!({})).await;
@@ -868,28 +1046,74 @@ mod tests {
     async fn a_cut_answer_ends_on_length_without_usage() {
         let m = Mock::vllm("m").await.unwrap();
         m.reply_all(["<cut>abcd".to_string()]);
-        let r = call(&m, "POST", "/v1/chat/completions", &[], &json!({"stream_options": {"include_usage": true}})).await;
+        let r = call(
+            &m,
+            "POST",
+            "/v1/chat/completions",
+            &[],
+            &json!({"stream_options": {"include_usage": true}}),
+        )
+        .await;
         let text = String::from_utf8(r.body).unwrap();
-        assert!(text.contains("\"finish_reason\":\"length\"") && !text.contains("\"usage\""), "{text}");
+        assert!(
+            text.contains("\"finish_reason\":\"length\"") && !text.contains("\"usage\""),
+            "{text}"
+        );
     }
 
     #[tokio::test]
     async fn errors_keys_and_probes() {
         let m = Mock::anthropic("mm").await.unwrap();
         m.require_key(Some("k"));
-        assert_eq!(call(&m, "GET", "/v1/models/mm", &[], &Value::Null).await.status, 401);
+        assert_eq!(
+            call(&m, "GET", "/v1/models/mm", &[], &Value::Null)
+                .await
+                .status,
+            401
+        );
         let h = [("x-api-key".to_string(), "k".to_string())];
         let r = call(&m, "GET", "/v1/models/mm", &h, &Value::Null).await;
-        assert_eq!((r.status, serde_json::from_slice::<Value>(&r.body).unwrap()["id"].clone()), (200, json!("mm")));
+        assert_eq!(
+            (
+                r.status,
+                serde_json::from_slice::<Value>(&r.body).unwrap()["id"].clone()
+            ),
+            (200, json!("mm"))
+        );
         m.error(500, None, Some(1));
-        assert_eq!(call(&m, "POST", "/v1/messages", &h, &json!({})).await.status, 500);
-        assert_eq!(call(&m, "POST", "/v1/messages", &h, &json!({})).await.status, 200);
+        assert_eq!(
+            call(&m, "POST", "/v1/messages", &h, &json!({}))
+                .await
+                .status,
+            500
+        );
+        assert_eq!(
+            call(&m, "POST", "/v1/messages", &h, &json!({}))
+                .await
+                .status,
+            200
+        );
         m.error(503, None, None);
-        assert_eq!(call(&m, "POST", "/v1/messages", &h, &json!({})).await.status, 503);
+        assert_eq!(
+            call(&m, "POST", "/v1/messages", &h, &json!({}))
+                .await
+                .status,
+            503
+        );
         m.clear_error();
         assert_eq!(call(&m, "GET", "/nope", &h, &Value::Null).await.status, 404);
         let kinds: Vec<Kind> = m.requests().into_iter().map(|e| e.kind).collect();
-        assert_eq!(kinds, [Kind::Refused, Kind::Probe, Kind::Pass, Kind::Pass, Kind::Pass, Kind::Other]);
+        assert_eq!(
+            kinds,
+            [
+                Kind::Refused,
+                Kind::Probe,
+                Kind::Pass,
+                Kind::Pass,
+                Kind::Pass,
+                Kind::Other
+            ]
+        );
         assert!(m.keys()[1..].iter().all(|k| k.as_deref() == Some("k")));
         assert_eq!(m.model(), "mm");
     }
@@ -914,18 +1138,40 @@ mod tests {
         let (_, took) = run(1).await;
         assert!(took >= Duration::from_millis(300));
         let (text, took) = run(2).await;
-        assert!(took >= Duration::from_millis(300) && text.contains("head\\n") && text.contains("rest") && text.contains("[DONE]"), "{text}");
+        assert!(
+            took >= Duration::from_millis(300)
+                && text.contains("head\\n")
+                && text.contains("rest")
+                && text.contains("[DONE]"),
+            "{text}"
+        );
         let (text, _) = run(3).await;
-        assert!(text.contains("\"ha\"") && !text.contains("[DONE]") && !text.contains("finish_reason\":\"stop"), "{text}");
+        assert!(
+            text.contains("\"ha\"")
+                && !text.contains("[DONE]")
+                && !text.contains("finish_reason\":\"stop"),
+            "{text}"
+        );
         let (text, took) = run(4).await;
-        assert!(took < Duration::from_millis(300) && text.contains("[DONE]"), "{text}");
+        assert!(
+            took < Duration::from_millis(300) && text.contains("[DONE]"),
+            "{text}"
+        );
     }
 
     #[tokio::test]
     async fn the_responder_goes_before_the_queue() {
         let m = Mock::start(Provider::Responses, "r").await.unwrap();
-        m.reply(&["queued"]).set_responder(|req| req["instructions"].as_str().map(|s| format!("sys:{s}")));
-        call(&m, "POST", "/v1/responses", &[], &json!({"instructions": "X"})).await;
+        m.reply(&["queued"])
+            .set_responder(|req| req["instructions"].as_str().map(|s| format!("sys:{s}")));
+        call(
+            &m,
+            "POST",
+            "/v1/responses",
+            &[],
+            &json!({"instructions": "X"}),
+        )
+        .await;
         m.clear_responder();
         call(&m, "POST", "/v1/responses", &[], &json!({})).await;
         let replies: Vec<_> = m.passes().into_iter().map(|e| e.reply.unwrap()).collect();

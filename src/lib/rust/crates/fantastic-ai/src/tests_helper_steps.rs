@@ -39,7 +39,11 @@ impl Held {
 
 #[async_trait]
 impl Provider for Held {
-    async fn chat(&self, messages: &[Value], _max_tokens: Option<i64>) -> Result<ProviderStream, ProviderError> {
+    async fn chat(
+        &self,
+        messages: &[Value],
+        _max_tokens: Option<i64>,
+    ) -> Result<ProviderStream, ProviderError> {
         let n = {
             let mut asked = self.asked.lock().unwrap();
             asked.push(messages.to_vec());
@@ -52,7 +56,8 @@ impl Provider for Held {
                 break;
             }
         }
-        let ev: Vec<Result<ProviderEvent, ProviderError>> = vec![Ok(ProviderEvent::Token(format!("answer {n}")))];
+        let ev: Vec<Result<ProviderEvent, ProviderError>> =
+            vec![Ok(ProviderEvent::Token(format!("answer {n}")))];
         Ok(Box::pin(futures_util::stream::iter(ev)))
     }
     fn model(&self) -> String {
@@ -71,32 +76,57 @@ async fn a_helpers_task_request_is_a_step_and_its_settle_runs_the_helper_again()
     let pass = Pass::for_test(Arc::clone(&provider) as Arc<dyn Provider>);
     let runs = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&runs);
-    let helper = move |p: &Pass, _: &mut tokio::sync::oneshot::Sender<(Option<String>, Option<String>)>| {
-        counted.fetch_add(1, Ordering::SeqCst);
-        let one = p.task(&[json!({"role": "user", "content": "one"})], None)?;
-        let two = p.task(&[json!({"role": "user", "content": "two"})], None)?;
-        Ok((one.map(|t| t.text), two.map(|t| t.text)))
-    };
+    let helper =
+        move |p: &Pass, _: &mut tokio::sync::oneshot::Sender<(Option<String>, Option<String>)>| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            let one = p.task(&[json!({"role": "user", "content": "one"})], None)?;
+            let two = p.task(&[json!({"role": "user", "content": "two"})], None)?;
+            Ok((one.map(|t| t.text), two.map(|t| t.text)))
+        };
     let (tx, mut rx) = tokio::sync::oneshot::channel();
     tokio::time::timeout(
         Duration::from_secs(2),
-        drive(kernel, AgentId::from("helper_steps"), pass, tx, helper, |tx, _pass, got| async move {
-            let _ = tx.send(got);
-        }),
+        drive(
+            kernel,
+            AgentId::from("helper_steps"),
+            pass,
+            tx,
+            helper,
+            |tx, _pass, got| async move {
+                let _ = tx.send(got);
+            },
+        ),
     )
     .await
     .expect("the step waited for the model");
-    assert!(rx.try_recv().is_err(), "the helper ended before its request settled");
-    crate::tests::until_noted("the first request", &provider.arrived, || provider.asked() >= 1).await;
+    assert!(
+        rx.try_recv().is_err(),
+        "the helper ended before its request settled"
+    );
+    crate::tests::until_noted("the first request", &provider.arrived, || {
+        provider.asked() >= 1
+    })
+    .await;
     assert_eq!(provider.asked(), 1, "the first request is out, and only it");
     let _ = provider.open.send(true);
     let got = tokio::time::timeout(Duration::from_secs(60), rx)
         .await
         .expect("the helper never ran to its end")
         .expect("next ran");
-    assert_eq!(got, (Some("answer 1".to_string()), Some("answer 2".to_string())));
-    assert_eq!(provider.asked(), 2, "an answer read from the book is never asked again");
-    assert_eq!(runs.load(Ordering::SeqCst), 3, "the helper ran once, then once per settle");
+    assert_eq!(
+        got,
+        (Some("answer 1".to_string()), Some("answer 2".to_string()))
+    );
+    assert_eq!(
+        provider.asked(),
+        2,
+        "an answer read from the book is never asked again"
+    );
+    assert_eq!(
+        runs.load(Ordering::SeqCst),
+        3,
+        "the helper ran once, then once per settle"
+    );
 }
 
 /// A helper that asks nothing runs once and `next` gets its result at once: no request.
@@ -106,9 +136,16 @@ async fn a_helper_that_asks_nothing_ends_in_its_first_step() {
     let provider = Held::new();
     let pass = Pass::for_test(Arc::clone(&provider) as Arc<dyn Provider>);
     let (tx, rx) = tokio::sync::oneshot::channel();
-    drive(kernel, AgentId::from("helper_steps_none"), pass, tx, |_p: &Pass, _: &mut _| Ok(7), |tx, _pass, n| async move {
-        let _ = tx.send(n);
-    })
+    drive(
+        kernel,
+        AgentId::from("helper_steps_none"),
+        pass,
+        tx,
+        |_p: &Pass, _: &mut _| Ok(7),
+        |tx, _pass, n| async move {
+            let _ = tx.send(n);
+        },
+    )
     .await;
     assert_eq!(rx.await.expect("next ran"), 7);
     assert_eq!(provider.asked(), 0);

@@ -214,7 +214,6 @@ fn remove_state_subscriber_detaches() {
     k.remove_state_subscriber(token);
 }
 
-
 // ─── #3 / #4 / #5 — record hygiene ──────────────────────────────────
 
 #[test]
@@ -336,10 +335,16 @@ fn a_record_with_a_bad_can_is_refused_at_load() {
     };
     let err = kernel.load(state).expect_err("a bad can must be refused");
     assert!(format!("{err}").contains("kernel_state"), "{err}");
-    assert!(kernel.exists("kernel_state"), "a refused load tore the tree down");
+    assert!(
+        kernel.exists("kernel_state"),
+        "a refused load tore the tree down"
+    );
     // a record in the one-field shape loads
     let mut meta = Map::new();
-    meta.insert("can".to_string(), json!({"kernel_state": {"call": ["ping"]}}));
+    meta.insert(
+        "can".to_string(),
+        json!({"kernel_state": {"call": ["ping"]}}),
+    );
     let ok = KernelState {
         agents: vec![AgentRecord {
             id: "kernel_state".into(),
@@ -408,11 +413,14 @@ async fn state_events_have_a_fixed_shape() {
     let _t = kernel.add_state_subscriber(Arc::new(move |ev: &Value, _b| {
         sink.lock().expect("sink poisoned").push(ev.clone());
     }));
-    let _ = crate::test_support::send_settled(&kernel, vec![crate::outcome::Item::new(
+    let _ = crate::test_support::send_settled(
+        &kernel,
+        vec![crate::outcome::Item::new(
             a.id.clone(),
             json!({"type": "nope"}),
-        )])
-        .await;
+        )],
+    )
+    .await;
 
     let events = seen.lock().expect("sink poisoned").clone();
     let kinds: Vec<&str> = events
@@ -824,12 +832,15 @@ async fn declaring_tree(shutdown: bool, calls: &Arc<AtomicUsize>) -> Arc<Kernel>
     );
     kernel.register(Arc::clone(&root));
     kernel.set_root(Arc::clone(&root));
-    let _ = crate::test_support::send_settled(&kernel, vec![crate::Item::new(
+    let _ = crate::test_support::send_settled(
+        &kernel,
+        vec![crate::Item::new(
             AgentId::from("kernel"),
             json!({"type":"create_agent","parent_id":"kernel",
                    "handler_module":"declares.tools","id":"node"}),
-        )])
-        .await;
+        )],
+    )
+    .await;
     kernel
 }
 
@@ -938,9 +949,12 @@ async fn a_shutdown_request_wakes_the_serve_loop_even_when_made_first() {
         .await
         .expect("one wake-up");
     assert!(
-        tokio::time::timeout(std::time::Duration::from_millis(100), k.shutdown_requested())
-            .await
-            .is_err(),
+        tokio::time::timeout(
+            std::time::Duration::from_millis(100),
+            k.shutdown_requested()
+        )
+        .await
+        .is_err(),
         "the second request collapsed into the first"
     );
 }
@@ -976,9 +990,12 @@ fn the_kernel_declares_its_verbs() {
 /// settle, three flush steps of 30 s, the walk and the host's checkpoint.
 #[test]
 fn the_stop_limits_sum_to_the_budget() {
-    use crate::kernel::{FLUSH_STEP_TIMEOUT, QUIET_TIMEOUT, SETTLE_TIMEOUT, SHUTDOWN_VERB_TIMEOUT, STOP_BUDGET};
+    use crate::kernel::{
+        FLUSH_STEP_TIMEOUT, QUIET_TIMEOUT, SETTLE_TIMEOUT, SHUTDOWN_VERB_TIMEOUT, STOP_BUDGET,
+    };
     assert_eq!(FLUSH_STEP_TIMEOUT, 30.0, "a flush step gets 30 s");
-    let steps = std::time::Duration::from_secs_f64(FLUSH_STEP_TIMEOUT * 3.0 + SHUTDOWN_VERB_TIMEOUT * 2.0);
+    let steps =
+        std::time::Duration::from_secs_f64(FLUSH_STEP_TIMEOUT * 3.0 + SHUTDOWN_VERB_TIMEOUT * 2.0);
     assert_eq!(QUIET_TIMEOUT + SETTLE_TIMEOUT + steps, STOP_BUDGET);
     assert!(crate::kernel::INTERACTIVE_QUIET < QUIET_TIMEOUT);
 }

@@ -132,7 +132,10 @@ mod tests {
         let mut from = 0;
         loop {
             let (kept, more) = fit_reply(&items[from..], cap, None);
-            assert!(!kept.is_empty() || from == items.len(), "an empty page while items remain at {from}");
+            assert!(
+                !kept.is_empty() || from == items.len(),
+                "an empty page while items remain at {from}"
+            );
             from += kept.len();
             pages.push(kept.iter().map(|v| v["id"].as_i64().unwrap()).collect());
             if !more {
@@ -149,11 +152,20 @@ mod tests {
     fn a_window_with_one_row_over_the_cap_pages_through_every_row() {
         // cap 256 tokens → 204 after the margin ≈ 816 chars: rows of 100 chars fit
         // several to a page, the 5000-char row is over the cap on its own
-        let items = vec![row(1, 100), row(2, 100), row(3, 5000), row(4, 100), row(5, 100)];
+        let items = vec![
+            row(1, 100),
+            row(2, 100),
+            row(3, 5000),
+            row(4, 100),
+            row(5, 100),
+        ];
         let pages = page_all(&items, 256);
         let seen: Vec<i64> = pages.concat();
         assert_eq!(seen, vec![1, 2, 3, 4, 5], "{pages:?}");
-        assert!(pages.contains(&vec![3]), "the row over the cap goes out alone: {pages:?}");
+        assert!(
+            pages.contains(&vec![3]),
+            "the row over the cap goes out alone: {pages:?}"
+        );
     }
 
     #[test]

@@ -5,8 +5,8 @@
 //! what the first one flushed. The calls that died are dead letters, every agent they concern
 //! is told once at its boot, and the lead's chain goes on from there.
 
-use crate::grammar::Grammar;
 use super::*;
+use crate::grammar::Grammar;
 
 const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
 const RECALL: &str = "You are rebuilding your own working context";
@@ -17,10 +17,13 @@ fn send_call(target: &str, text: &str, ms: Option<u64>) -> String {
     if let Some(m) = ms {
         payload["ms"] = json!(m);
     }
-    crate::dialect::render_one(Grammar::shipped(), &crate::dialect::Call {
-        name: "send".into(),
-        arguments: json!({"routing": {"target_id": target, "reply_to": "self"}, "payload": payload}),
-    })
+    crate::dialect::render_one(
+        Grammar::shipped(),
+        &crate::dialect::Call {
+            name: "send".into(),
+            arguments: json!({"routing": {"target_id": target, "reply_to": "self"}, "payload": payload}),
+        },
+    )
 }
 
 /// The ids of one world: the lead, its slow peer, the asker.
@@ -68,7 +71,7 @@ async fn world(tmp: &TempDir, next_id: Option<i64>) -> (Arc<Kernel>, Ids) {
             &kernel,
             &leg,
             &tmp.path().join(".fantastic").join(a.as_str()),
-    )
+        )
         .await;
         add_backend(&kernel, a.as_str(), &leg).await;
     }
@@ -79,13 +82,16 @@ async fn world(tmp: &TempDir, next_id: Option<i64>) -> (Arc<Kernel>, Ids) {
         for o in all.iter().filter(|o| *o != a) {
             can[o.as_str()] = line.clone();
         }
-        let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+        let r = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
                 AgentId::from("kernel_state"),
                 json!({"type": "update_agent", "id": a.as_str(), "can": can}),
-            )])
-            .await
-            .remove(0)
-            .result;
+            )],
+        )
+        .await
+        .remove(0)
+        .result;
         assert!(r.get("error").is_none(), "{r}");
     }
     let mut patch = Map::new();
@@ -107,7 +113,11 @@ async fn asked(s: &Arc<MockScript>, needle: &str) -> String {
     let has = |m: &[Value]| last(m).contains(needle);
     if crate::tests::until_request(s, has).await {
         let reqs = s.requests.lock().unwrap();
-        return reqs.iter().map(|m| last(m)).find(|t| t.contains(needle)).expect("a request");
+        return reqs
+            .iter()
+            .map(|m| last(m))
+            .find(|t| t.contains(needle))
+            .expect("a request");
     }
     panic!(
         "no request carried {needle:?}: {:?}",
@@ -139,24 +149,33 @@ async fn first_life(tmp: &TempDir) -> (Value, i64) {
         Duration::ZERO,
     );
     // no settle: the lead's call stays open
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             ids.lead.clone(),
             json!({"type": "send", "text": "start the work", "client_id": "o"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(r.get("error").is_none(), "{r}");
-    crate::tests::until_life(&kernel, "the lead's call to be out", &ids.lead, |l| l.open > 0).await;
+    crate::tests::until_life(&kernel, "the lead's call to be out", &ids.lead, |l| {
+        l.open > 0
+    })
+    .await;
     // the lead's next request is held: the asker's message wakes a pass that never ends
     let _held = sl.hold_next();
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             ids.asker.clone(),
             json!({"type": "send", "text": "ask the lead", "client_id": "o"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(r.get("error").is_none(), "{r}");
     assert!(
         until_passes(&sl, 2).await,
@@ -164,13 +183,13 @@ async fn first_life(tmp: &TempDir) -> (Value, i64) {
     );
     // what reached the store is all the next life has
     kernel.flush_executions().await;
-    let tables = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from(MEMORY),
-            json!({"type": "dump"}),
-        )])
-        .await
-        .remove(0)
-        .result["tables"]
+    let tables = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from(MEMORY), json!({"type": "dump"}))],
+    )
+    .await
+    .remove(0)
+    .result["tables"]
         .clone();
     (tables, kernel.mint_id() + 1)
 }
@@ -309,23 +328,26 @@ async fn unread_life(tmp: &TempDir) -> (Value, i64) {
     assert_eq!(kernel.start(false).await["started"], json!(true));
     let sa = script(&ids.asker, Vec::new(), Duration::ZERO);
     let _held = sa.hold_next();
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             ids.asker.clone(),
             json!({"type": "send", "text": "a question never read", "client_id": "o"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(r.get("error").is_none(), "{r}");
     assert!(until_passes(&sa, 1).await, "the message woke no pass");
     kernel.flush_executions().await;
-    let tables = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from(MEMORY),
-            json!({"type": "dump"}),
-        )])
-        .await
-        .remove(0)
-        .result["tables"]
+    let tables = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from(MEMORY), json!({"type": "dump"}))],
+    )
+    .await
+    .remove(0)
+    .result["tables"]
         .clone();
     (tables, kernel.mint_id() + 1)
 }
@@ -335,19 +357,30 @@ async fn unread_life(tmp: &TempDir) -> (Value, i64) {
 #[test]
 fn an_agent_with_an_unread_message_at_the_kill_is_told_of_the_restart() {
     let tmp = TempDir::new().unwrap();
-    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
     let (tables, next_id) = rt.block_on(unread_life(&tmp));
     drop(rt);
-    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
     rt.block_on(async {
         let (kernel, ids) = world(&tmp, Some(next_id)).await;
-        let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+        let r = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
                 AgentId::from(MEMORY),
                 json!({"type": "inject", "tables": tables}),
-            )])
-            .await
-            .remove(0)
-            .result;
+            )],
+        )
+        .await
+        .remove(0)
+        .result;
         assert!(r.get("error").is_none(), "{r}");
         let answer = |msgs: &[Value]| -> Option<String> {
             if last(msgs).trim_start().starts_with(RECALL) {
@@ -362,8 +395,15 @@ fn an_agent_with_an_unread_message_at_the_kill_is_told_of_the_restart() {
         *sl.responder.lock().unwrap() = Some(Box::new(answer));
         assert_eq!(kernel.start(true).await["started"], json!(true));
         let told = asked(&sa, "[restart]").await;
-        assert!(told.contains("1 message(s) to you had arrived and were not read yet"), "{told}");
+        assert!(
+            told.contains("1 message(s) to you had arrived and were not read yet"),
+            "{told}"
+        );
         assert!(settle(&kernel).await, "the agents never went quiet");
-        assert_eq!(sl.passes_served(), 0, "the lead had nothing in flight and nothing unread: told nothing");
+        assert_eq!(
+            sl.passes_served(),
+            0,
+            "the lead had nothing in flight and nothing unread: told nothing"
+        );
     });
 }

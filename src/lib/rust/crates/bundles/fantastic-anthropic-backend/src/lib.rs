@@ -38,20 +38,20 @@
 use async_trait::async_trait;
 use fantastic_ai::caching;
 use fantastic_ai::credentials::KeySource;
+use fantastic_ai::prices::{Cost, PriceBook, Prices, Tally};
 use fantastic_ai::provider::{
     stream_idle_of, within, Provider, ProviderError, ProviderEvent, ProviderReport, ProviderStream,
     ReportCell, Unconfigured,
 };
 use fantastic_ai::record::{effort_of, Credentials, Effort};
-use fantastic_ai::prices::{Cost, PriceBook, Prices, Tally};
 use fantastic_ai::think::ThinkWrap;
 use fantastic_ai::USAGE_KEYS;
 use fantastic_ai::{agent_loop::BackendConfig, helpers, verbs};
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
-use schemars::JsonSchema;
-use serde::Deserialize;
 use fantastic_kernel::{AgentId, Item, Kernel, Status, TaskId};
 use futures_util::StreamExt;
+use schemars::JsonSchema;
+use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -116,7 +116,11 @@ fn to_wire(messages: &[Value], marks: bool) -> (String, bool, Vec<Value>) {
             Some(v) => fantastic_ai::helpers::shown(v),
         };
         let marked = marks && m.get(caching::CACHE_MARK).and_then(Value::as_bool) == Some(true);
-        let blocks = if role == "system" { Vec::new() } else { image_blocks(m) };
+        let blocks = if role == "system" {
+            Vec::new()
+        } else {
+            image_blocks(m)
+        };
         match role {
             "system" => {
                 if !content.is_empty() {
@@ -1272,11 +1276,17 @@ impl SseState {
         let id = AgentId::from(self.log.agent_id.as_str());
         let total = self.total().to_json();
         let usage = Arc::clone(&self.usage);
-        fantastic_ai::remote_provider::keep_usage(&id, &self.log.kernel, &total, usage, |usage, r| async move {
-            if let Err(e) = r {
-                usage.lock().expect("usage poisoned").log_error = Some(e);
-            }
-        })
+        fantastic_ai::remote_provider::keep_usage(
+            &id,
+            &self.log.kernel,
+            &total,
+            usage,
+            |usage, r| async move {
+                if let Err(e) = r {
+                    usage.lock().expect("usage poisoned").log_error = Some(e);
+                }
+            },
+        )
         .await;
     }
 
@@ -1288,8 +1298,9 @@ impl SseState {
             return;
         };
         let Some(bridge) = &self.log.file_bridge_id else {
-            self.usage.lock().expect("usage poisoned").log_error =
-                Some(format!("{path}: usage_log is set and the record has no file_bridge_id"));
+            self.usage.lock().expect("usage poisoned").log_error = Some(format!(
+                "{path}: usage_log is set and the record has no file_bridge_id"
+            ));
             return;
         };
         let ts = std::time::SystemTime::now()
@@ -1314,10 +1325,13 @@ impl SseState {
         self.log
             .kernel
             .call_then(item, move |out| async move {
-                if out.status != Status::Completed || out.result.get("error").is_some_and(|e| !e.is_null()) {
+                if out.status != Status::Completed
+                    || out.result.get("error").is_some_and(|e| !e.is_null())
+                {
                     let why = fantastic_kernel::refusal::error_text(&out.result)
                         .unwrap_or_else(|| out.status.as_str().to_string());
-                    usage.lock().expect("usage poisoned").log_error = Some(format!("{path}: {why}"));
+                    usage.lock().expect("usage poisoned").log_error =
+                        Some(format!("{path}: {why}"));
                 }
             })
             .await;
@@ -1532,7 +1546,8 @@ where
     F: FnOnce(R, Value) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
-    fantastic_ai::remote_provider::capabilities_of(agent_id, kernel, static_capability, rec, next).await;
+    fantastic_ai::remote_provider::capabilities_of(agent_id, kernel, static_capability, rec, next)
+        .await;
 }
 
 /// Refuse a write this backend cannot honour, AT THE WRITE, on the MERGED record —
@@ -1698,9 +1713,14 @@ impl Handler for AnthropicBundle {
         // read), then the verb's own reads and writes
         let settle = fantastic_ai::steps::deferred(kernel);
         let (id, k) = (agent_id.clone(), Arc::clone(kernel));
-        preload_base(agent_id, kernel, (call, settle), move |(call, settle)| async move {
-            run_verb(&id, call, &k, settle).await;
-        })
+        preload_base(
+            agent_id,
+            kernel,
+            (call, settle),
+            move |(call, settle)| async move {
+                run_verb(&id, call, &k, settle).await;
+            },
+        )
         .await;
         Ok(None)
     }
@@ -1719,7 +1739,14 @@ impl Handler for AnthropicBundle {
     ) -> Result<(Reply, Option<fantastic_kernel::outcome::Blob>), BundleError> {
         if let declared::Call::Complete(a) = &call {
             let image = a.image.as_ref();
-            if let Some(r) = fantastic_ai::image_bytes::on_binary(kernel, agent_id.as_str(), NAME, &a.rid, image, body) {
+            if let Some(r) = fantastic_ai::image_bytes::on_binary(
+                kernel,
+                agent_id.as_str(),
+                NAME,
+                &a.rid,
+                image,
+                body,
+            ) {
                 return Ok((Some(r), None));
             }
         }
@@ -1748,21 +1775,37 @@ impl Handler for AnthropicBundle {
 }
 
 /// One verb of an anthropic provider, its usage base loaded: settled by its steps.
-async fn run_verb(agent_id: &AgentId, call: declared::Call, kernel: &Arc<Kernel>, settle: fantastic_ai::steps::Settle) {
+async fn run_verb(
+    agent_id: &AgentId,
+    call: declared::Call,
+    kernel: &Arc<Kernel>,
+    settle: fantastic_ai::steps::Settle,
+) {
     use declared::Call;
     let (id, k) = (agent_id.clone(), Arc::clone(kernel));
     match call {
         Call::Boot(_) => settle.reply(verbs::boot(agent_id, kernel).await),
         Call::Reflect(_) => {
-            capabilities_of(agent_id, kernel, settle, move |settle, capabilities| async move {
-                settle.reply(reflect_reply(&id, &k, capabilities));
-            })
+            capabilities_of(
+                agent_id,
+                kernel,
+                settle,
+                move |settle, capabilities| async move {
+                    settle.reply(reflect_reply(&id, &k, capabilities));
+                },
+            )
             .await;
         }
         // the chat's own ask: the same map `reflect` shows, with the record's model, else
         // the provider's `default_model`
         Call::Capabilities(_) => {
-            fantastic_ai::remote_provider::capabilities_verb(agent_id, kernel, static_capability, settle).await;
+            fantastic_ai::remote_provider::capabilities_verb(
+                agent_id,
+                kernel,
+                static_capability,
+                settle,
+            )
+            .await;
         }
         Call::UsageVerb(_) => settle.reply(usage_reply(agent_id, kernel)),
         Call::Complete(a) => {
@@ -1774,17 +1817,22 @@ async fn run_verb(agent_id: &AgentId, call: declared::Call, kernel: &Arc<Kernel>
             // call's, else the default.
             let chat_max = a.knobs.as_ref().and_then(|kn| kn.max_tokens);
             let (pid, pk) = (agent_id.clone(), Arc::clone(kernel));
-            let prepare: fantastic_ai::remote_provider::Prepare = Box::new(move |key, args, model| {
-                Box::pin(async move {
-                    let mut args = args;
-                    let (budget, write) = server::resolve(&pid, &pk, model, chat_max, key.as_ref()).await?;
-                    // the API's budget for a chat that names none: this pass's
-                    if let Some(n) = budget {
-                        args.knobs.get_or_insert_with(Default::default).max_tokens = Some(n);
-                    }
-                    Ok::<_, serde_json::Value>(fantastic_ai::remote_provider::Prepared { args, write })
-                })
-            });
+            let prepare: fantastic_ai::remote_provider::Prepare =
+                Box::new(move |key, args, model| {
+                    Box::pin(async move {
+                        let mut args = args;
+                        let (budget, write) =
+                            server::resolve(&pid, &pk, model, chat_max, key.as_ref()).await?;
+                        // the API's budget for a chat that names none: this pass's
+                        if let Some(n) = budget {
+                            args.knobs.get_or_insert_with(Default::default).max_tokens = Some(n);
+                        }
+                        Ok::<_, serde_json::Value>(fantastic_ai::remote_provider::Prepared {
+                            args,
+                            write,
+                        })
+                    })
+                });
             let caller = fantastic_ai::usage::caller_of(&a.rid);
             fantastic_ai::remote_provider::complete_verb(
                 agent_id,
@@ -1825,8 +1873,10 @@ async fn run_verb(agent_id: &AgentId, call: declared::Call, kernel: &Arc<Kernel>
 }
 
 /// How this backend reads its key: optional (an endpoint behind no key).
-const KEYS: fantastic_ai::remote_provider::Keys =
-    fantastic_ai::remote_provider::Keys { backend: NAME, required: false };
+const KEYS: fantastic_ai::remote_provider::Keys = fantastic_ai::remote_provider::Keys {
+    backend: NAME,
+    required: false,
+};
 
 #[cfg(test)]
 mod tests;

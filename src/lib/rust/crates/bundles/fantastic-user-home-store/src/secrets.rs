@@ -62,12 +62,15 @@ impl Mode {
     /// The record fields of credential store `store` for this mode, under `home`.
     pub fn store(self, home: &std::path::Path, store: &str) -> Value {
         match self {
-            Mode::Plain => json!({"backend": "file", "file": keys_dir(home).join(format!("{store}.yaml")).display().to_string()}),
-            Mode::Secure => json!({"backend": "keychain", "keychain_namespace": KEYCHAIN_NAMESPACE}),
+            Mode::Plain => {
+                json!({"backend": "file", "file": keys_dir(home).join(format!("{store}.yaml")).display().to_string()})
+            }
+            Mode::Secure => {
+                json!({"backend": "keychain", "keychain_namespace": KEYCHAIN_NAMESPACE})
+            }
         }
     }
 }
-
 
 /// The key-mode choice over the keys dir.
 pub struct Secrets {
@@ -79,7 +82,10 @@ const MODE: &str = "mode";
 const REFS: &str = "refs.json";
 
 fn msg(v: Value) -> String {
-    let e = v.get("error").and_then(Value::as_str).unwrap_or("secrets: failed");
+    let e = v
+        .get("error")
+        .and_then(Value::as_str)
+        .unwrap_or("secrets: failed");
     match v.get("hint").and_then(Value::as_str) {
         Some(h) => format!("{e} — {h}"),
         None => e.to_string(),
@@ -115,11 +121,16 @@ impl Secrets {
 
     /// Where the keys are, in the user's words — shown next to the mode.
     pub fn describe(&self, mode: Option<Mode>) -> String {
-        let dir = self.dir().map(|d| d.display().to_string()).unwrap_or_else(|e| e);
+        let dir = self
+            .dir()
+            .map(|d| d.display().to_string())
+            .unwrap_or_else(|e| e);
         match mode {
             None => "not chosen — pick plain or secure before storing a key".to_string(),
             Some(Mode::Plain) => format!("plain text in {dir}, one 0600 file per key store"),
-            Some(Mode::Secure) => format!("the keychain (namespace {KEYCHAIN_NAMESPACE}, one item per key)"),
+            Some(Mode::Secure) => {
+                format!("the keychain (namespace {KEYCHAIN_NAMESPACE}, one item per key)")
+            }
         }
     }
 
@@ -132,13 +143,21 @@ impl Secrets {
         if !dir.exists() {
             return Ok(serde_json::Map::new());
         }
-        let Some(b) = read_private(&dir.join(REFS)).map_err(msg)? else { return Ok(serde_json::Map::new()) };
+        let Some(b) = read_private(&dir.join(REFS)).map_err(msg)? else {
+            return Ok(serde_json::Map::new());
+        };
         let v: Value = serde_json::from_slice(&b).map_err(|e| format!("secrets: {REFS}: {e}"))?;
-        let Value::Object(all) = v else { return Err(format!("secrets: {REFS} is not a map of key store to refs")) };
+        let Value::Object(all) = v else {
+            return Err(format!("secrets: {REFS} is not a map of key store to refs"));
+        };
         for (store, refs) in &all {
-            let ok = refs.as_object().is_some_and(|m| m.values().all(Value::is_string));
+            let ok = refs
+                .as_object()
+                .is_some_and(|m| m.values().all(Value::is_string));
             if !ok {
-                return Err(format!("secrets: {REFS}: {store:?} is not a map of ref to host"));
+                return Err(format!(
+                    "secrets: {REFS}: {store:?} is not a map of ref to host"
+                ));
             }
         }
         Ok(all)
@@ -150,7 +169,11 @@ impl Secrets {
             .all_refs()?
             .get(store)
             .and_then(Value::as_object)
-            .map(|m| m.iter().map(|(k, h)| (k.clone(), h.as_str().unwrap_or("").to_string())).collect())
+            .map(|m| {
+                m.iter()
+                    .map(|(k, h)| (k.clone(), h.as_str().unwrap_or("").to_string()))
+                    .collect()
+            })
             .unwrap_or_default())
     }
 
@@ -159,7 +182,11 @@ impl Secrets {
         let mut out = Vec::new();
         for (store, refs) in self.all_refs()? {
             for (r, h) in refs.as_object().into_iter().flatten() {
-                out.push((store.clone(), r.clone(), h.as_str().unwrap_or("").to_string()));
+                out.push((
+                    store.clone(),
+                    r.clone(),
+                    h.as_str().unwrap_or("").to_string(),
+                ));
             }
         }
         Ok(out)
@@ -192,7 +219,11 @@ mod tests {
     use std::fs;
 
     fn home() -> PathBuf {
-        let d = std::env::temp_dir().join(format!("fc-secrets-{}-{}", std::process::id(), rand_suffix()));
+        let d = std::env::temp_dir().join(format!(
+            "fc-secrets-{}-{}",
+            std::process::id(),
+            rand_suffix()
+        ));
         let _ = fs::remove_dir_all(&d);
         d
     }
@@ -202,7 +233,10 @@ mod tests {
     fn rand_suffix() -> String {
         static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let t = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
         format!("{t}-{n}")
     }
 
@@ -217,16 +251,28 @@ mod tests {
         s.set_mode(Mode::Secure).unwrap();
         assert_eq!(s.mode().unwrap(), Some(Mode::Secure));
         assert!(s.refs("cli_credentials").unwrap().is_empty());
-        s.remember_ref("cli_credentials", "vllm/box:8000", "box:8000").unwrap();
-        assert_eq!(s.refs("cli_credentials").unwrap(), vec![("vllm/box:8000".to_string(), "box:8000".to_string())]);
+        s.remember_ref("cli_credentials", "vllm/box:8000", "box:8000")
+            .unwrap();
+        assert_eq!(
+            s.refs("cli_credentials").unwrap(),
+            vec![("vllm/box:8000".to_string(), "box:8000".to_string())]
+        );
         // a ref is remembered per store: the other store knows nothing of it
         assert!(s.refs("page_credentials").unwrap().is_empty());
         assert_eq!(
             s.every_ref().unwrap(),
-            vec![("cli_credentials".to_string(), "vllm/box:8000".to_string(), "box:8000".to_string())]
+            vec![(
+                "cli_credentials".to_string(),
+                "vllm/box:8000".to_string(),
+                "box:8000".to_string()
+            )]
         );
         // a refs file of another shape is refused, naming it
-        fs::write(h.join("user/keys/refs.json"), br#"{"vllm/box:8000": "box:8000"}"#).unwrap();
+        fs::write(
+            h.join("user/keys/refs.json"),
+            br#"{"vllm/box:8000": "box:8000"}"#,
+        )
+        .unwrap();
         assert!(s.refs("cli_credentials").unwrap_err().contains("refs.json"));
         let _ = fs::remove_dir_all(&h);
     }
@@ -248,9 +294,20 @@ mod tests {
     fn each_mode_names_its_credential_store_backend() {
         let h = PathBuf::from("/h");
         // `/h/user/keys/page_credentials.yaml`, in this OS's separators: one file per store
-        let file = ["user", "keys", "page_credentials.yaml"].iter().fold(h.clone(), |p, c| p.join(c));
-        assert_eq!(Mode::Plain.store(&h, "page_credentials"), json!({"backend": "file", "file": file.display().to_string()}));
-        assert_ne!(Mode::Plain.store(&h, "cli_credentials"), Mode::Plain.store(&h, "page_credentials"));
-        assert_eq!(Mode::Secure.store(&h, "page_credentials")["backend"], "keychain");
+        let file = ["user", "keys", "page_credentials.yaml"]
+            .iter()
+            .fold(h.clone(), |p, c| p.join(c));
+        assert_eq!(
+            Mode::Plain.store(&h, "page_credentials"),
+            json!({"backend": "file", "file": file.display().to_string()})
+        );
+        assert_ne!(
+            Mode::Plain.store(&h, "cli_credentials"),
+            Mode::Plain.store(&h, "page_credentials")
+        );
+        assert_eq!(
+            Mode::Secure.store(&h, "page_credentials")["backend"],
+            "keychain"
+        );
     }
 }

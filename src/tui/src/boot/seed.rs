@@ -80,7 +80,8 @@ pub fn root_fields_of(state: &std::path::Path) -> Result<Map<String, Value>, Str
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(fields),
         Err(e) => return Err(format!("{}: {e}", file.display())),
     };
-    let more: Map<String, Value> = serde_yaml::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
+    let more: Map<String, Value> =
+        serde_yaml::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
     fields.extend(more);
     Ok(fields)
 }
@@ -93,10 +94,14 @@ fn product_root(text: &str, who: &str) -> Result<Map<String, Value>, String> {
     match doc.get("root") {
         None => Ok(Map::new()),
         Some(Value::Object(m)) => match m.keys().find(|k| stock.contains_key(*k)) {
-            Some(k) => Err(format!("blueprint: `root.{k}` in {who} is the stock blueprint's")),
+            Some(k) => Err(format!(
+                "blueprint: `root.{k}` in {who} is the stock blueprint's"
+            )),
             None => Ok(m.clone()),
         },
-        Some(_) => Err(format!("blueprint: `root:` in {who} must be a map of the root's fields")),
+        Some(_) => Err(format!(
+            "blueprint: `root:` in {who} must be a map of the root's fields"
+        )),
     }
 }
 
@@ -115,7 +120,8 @@ impl Written {
                 "blueprint: `{id}` in {who} is already written by {first}"
             )),
             None => {
-                self.ids.insert(id.to_string(), (here.to_path_buf(), who.to_string()));
+                self.ids
+                    .insert(id.to_string(), (here.to_path_buf(), who.to_string()));
                 Ok(())
             }
         }
@@ -124,7 +130,12 @@ impl Written {
 
 /// Write one level of the tree under `dir` (which is some `…/agents`), then
 /// recurse into each entry's own `agents:`.
-fn write_level(dir: &std::path::Path, list: &[Value], seen: &mut Written, who: &str) -> Result<(), String> {
+fn write_level(
+    dir: &std::path::Path,
+    list: &[Value],
+    seen: &mut Written,
+    who: &str,
+) -> Result<(), String> {
     for entry in list {
         let obj = entry
             .as_object()
@@ -166,7 +177,13 @@ fn write_level(dir: &std::path::Path, list: &[Value], seen: &mut Written, who: &
 /// It carries `id`, `agents:` (written beneath that agent) and, on an agent (not the
 /// root, whose record is the kernel's), `can:`: lines added to that agent's record once
 /// the whole blueprint is written ([`add_lines`]). Nothing else.
-fn write_blueprint(_cli: &std::path::Path, agents_dir: &std::path::Path, list: &[Value], seen: &mut Written, who: &str) -> Result<(), String> {
+fn write_blueprint(
+    _cli: &std::path::Path,
+    agents_dir: &std::path::Path,
+    list: &[Value],
+    seen: &mut Written,
+    who: &str,
+) -> Result<(), String> {
     let earlier: std::collections::HashSet<String> = seen.ids.keys().cloned().collect();
     let root_id = fantastic_kernel::bootstrap::DEFAULT_ROOT_ID;
     let mut lines: Vec<(String, Map<String, Value>)> = Vec::new();
@@ -182,8 +199,13 @@ fn write_blueprint(_cli: &std::path::Path, agents_dir: &std::path::Path, list: &
         };
         let obj = entry.as_object().expect("an entry with an id is a map");
         let is_root = id == ROOT_PLACEHOLDER || id == root_id;
-        let first = seen.ids.get(id).map_or_else(|| "the kernel".to_string(), |(_, f)| f.clone());
-        if let Some(extra) = obj.keys().find(|k| !matches!(k.as_str(), "id" | "agents" | "can") || (is_root && k.as_str() == "can")) {
+        let first = seen
+            .ids
+            .get(id)
+            .map_or_else(|| "the kernel".to_string(), |(_, f)| f.clone());
+        if let Some(extra) = obj.keys().find(|k| {
+            !matches!(k.as_str(), "id" | "agents" | "can") || (is_root && k.as_str() == "can")
+        }) {
             return Err(format!(
                 "blueprint: `{id}` in {who} is already written by {first}; as a parent it may carry only `id`, `agents` and (not on the root) `can`, not `{extra}`"
             ));
@@ -240,8 +262,7 @@ fn covers(held: &Value, key: &str, want: &Value) -> bool {
                 .and_then(Value::as_array)
                 .is_some_and(|a| a.contains(v) || a.contains(&Value::from("*")))
         };
-        return held.get("update").is_some()
-            || want.as_array().is_some_and(|w| w.iter().all(has));
+        return held.get("update").is_some() || want.as_array().is_some_and(|w| w.iter().all(has));
     }
     held.get(key) == Some(want)
 }
@@ -256,7 +277,12 @@ fn covers(held: &Value, key: &str, want: &Value) -> bool {
 /// Each line is checked as the kernel checks a line handed out (ancestor cap): every
 /// ancestor of the agent whose tree does not hold the target holds the line too, on the
 /// target or on one of its ancestors. The root holds every line.
-fn add_lines(agents_dir: &std::path::Path, lines: &[(String, Map<String, Value>)], seen: &Written, who: &str) -> Result<(), String> {
+fn add_lines(
+    agents_dir: &std::path::Path,
+    lines: &[(String, Map<String, Value>)],
+    seen: &Written,
+    who: &str,
+) -> Result<(), String> {
     let root_id = fantastic_kernel::bootstrap::DEFAULT_ROOT_ID;
     let at = |id: &str| seen.ids.get(id).map(|(p, _)| p.clone());
     // merge first: a line may be held by an ancestor's line this same blueprint adds
@@ -270,7 +296,11 @@ fn add_lines(agents_dir: &std::path::Path, lines: &[(String, Map<String, Value>)
             .as_object_mut()
             .ok_or_else(|| format!("blueprint: `{id}.can` is not a map"))?;
         for (target, line) in can {
-            let target = if target == ROOT_PLACEHOLDER { root_id.to_string() } else { target.clone() };
+            let target = if target == ROOT_PLACEHOLDER {
+                root_id.to_string()
+            } else {
+                target.clone()
+            };
             let line = line
                 .as_object()
                 .ok_or_else(|| format!("blueprint: `{id}.can.{target}` in {who} must be a map"))?;
@@ -305,13 +335,14 @@ fn add_lines(agents_dir: &std::path::Path, lines: &[(String, Map<String, Value>)
     }
     for (id, target, line) in &added {
         let holder = chain(agents_dir, &at(id).unwrap_or_default());
-        let target_chain = if target == root_id {
-            Vec::new()
-        } else {
-            chain(agents_dir, &at(target).ok_or_else(|| {
+        let target_chain =
+            if target == root_id {
+                Vec::new()
+            } else {
+                chain(agents_dir, &at(target).ok_or_else(|| {
                 format!("blueprint: {who} gives `{id}` a line on `{target}`, which is not written")
             })?)
-        };
+            };
         // the ancestors of the holder, nearest first; the root (above the top) holds all
         for a in holder.iter().rev().skip(1) {
             if target_chain.contains(a) {
@@ -321,9 +352,14 @@ fn add_lines(agents_dir: &std::path::Path, lines: &[(String, Map<String, Value>)
                 .get("can")
                 .cloned()
                 .unwrap_or(Value::Null);
-            let reach = target_chain.iter().map(String::as_str).chain(std::iter::once(target.as_str()));
+            let reach = target_chain
+                .iter()
+                .map(String::as_str)
+                .chain(std::iter::once(target.as_str()));
             let held_by = |key: &str, want: &Value| {
-                reach.clone().any(|t| a_can.get(t).is_some_and(|h| covers(h, key, want)))
+                reach
+                    .clone()
+                    .any(|t| a_can.get(t).is_some_and(|h| covers(h, key, want)))
             };
             if let Some((key, want)) = line.iter().find(|(k, w)| !held_by(k, w)) {
                 return Err(format!(
@@ -374,8 +410,11 @@ pub fn seed_dir_with(state: &std::path::Path, blueprints: &[&str]) -> Result<boo
     if state.exists() {
         return Ok(false);
     }
-    fantastic_kernel::bootstrap::refuse_home_as_state_dir(state, fantastic_kernel::bootstrap::fantastic_home().as_deref())
-        .map_err(|e| e.to_string())?;
+    fantastic_kernel::bootstrap::refuse_home_as_state_dir(
+        state,
+        fantastic_kernel::bootstrap::fantastic_home().as_deref(),
+    )
+    .map_err(|e| e.to_string())?;
     let mut texts = vec![BLUEPRINT];
     texts.extend_from_slice(blueprints);
     write_from(state, &texts)?;
@@ -387,7 +426,10 @@ pub fn seed_dir_with(state: &std::path::Path, blueprints: &[&str]) -> Result<boo
 fn write_from(state: &std::path::Path, texts: &[&str]) -> Result<(), String> {
     // Parse every blueprint before the first write: a text that does not parse
     // must not leave a half-seeded store behind.
-    let lists = texts.iter().map(|t| entries(t)).collect::<Result<Vec<_>, _>>()?;
+    let lists = texts
+        .iter()
+        .map(|t| entries(t))
+        .collect::<Result<Vec<_>, _>>()?;
     let mut root = Map::new();
     for (i, t) in texts.iter().enumerate().skip(1) {
         root.extend(product_root(t, &format!("blueprint {i}"))?);
@@ -401,13 +443,18 @@ fn write_from(state: &std::path::Path, texts: &[&str]) -> Result<(), String> {
     let agents = state.join("agents");
     let mut seen = Written::default();
     for (i, list) in lists.iter().enumerate() {
-        let who = if i == 0 { "the stock blueprint".to_string() } else { format!("blueprint {i}") };
+        let who = if i == 0 {
+            "the stock blueprint".to_string()
+        } else {
+            format!("blueprint {i}")
+        };
         write_blueprint(&cli, &agents, list, &mut seen, &who)?;
     }
     if !root.is_empty() {
         let file = state.join(PRODUCT_ROOT_FIELDS);
         let text = serde_yaml::to_string(&root).map_err(|e| format!("blueprint: {e}"))?;
-        std::fs::write(&file, text).map_err(|e| format!("could not write {}: {e}", file.display()))?;
+        std::fs::write(&file, text)
+            .map_err(|e| format!("could not write {}: {e}", file.display()))?;
     }
     Ok(())
 }
@@ -459,7 +506,18 @@ mod tests {
         inset.sort();
         assert_eq!(
             inset,
-            vec!["canvas_root", "cli_credentials", "exec", "files", "home", "memory", "page_credentials", "programs", "store", "web"]
+            vec![
+                "canvas_root",
+                "cli_credentials",
+                "exec",
+                "files",
+                "home",
+                "memory",
+                "page_credentials",
+                "programs",
+                "store",
+                "web"
+            ]
         );
 
         assert!(
@@ -478,12 +536,31 @@ mod tests {
         // the records' store is named, not looked for
         assert_eq!(f["store_id"], json!("store"));
         let list = entries(BLUEPRINT).unwrap();
-        let km = list.iter().find(|e| e["id"] == json!("kernel_memory")).expect("the kernel's store is a root child");
-        assert_eq!(km["handler_module"], json!(fantastic_sqlite_store::HANDLER_MODULE));
-        assert!(km.get("synchronous").is_none_or(|s| s != "off"), "never off");
-        let kids = list.iter().find(|e| e["id"] == json!(USER)).and_then(|u| u["agents"].as_array()).expect("user holds the tree");
-        let mem = kids.iter().find(|e| e["id"] == json!("memory")).expect("the store is in the blueprint");
-        assert_eq!(mem["handler_module"], json!(fantastic_sqlite_store::HANDLER_MODULE));
+        let km = list
+            .iter()
+            .find(|e| e["id"] == json!("kernel_memory"))
+            .expect("the kernel's store is a root child");
+        assert_eq!(
+            km["handler_module"],
+            json!(fantastic_sqlite_store::HANDLER_MODULE)
+        );
+        assert!(
+            km.get("synchronous").is_none_or(|s| s != "off"),
+            "never off"
+        );
+        let kids = list
+            .iter()
+            .find(|e| e["id"] == json!(USER))
+            .and_then(|u| u["agents"].as_array())
+            .expect("user holds the tree");
+        let mem = kids
+            .iter()
+            .find(|e| e["id"] == json!("memory"))
+            .expect("the store is in the blueprint");
+        assert_eq!(
+            mem["handler_module"],
+            json!(fantastic_sqlite_store::HANDLER_MODULE)
+        );
         assert_eq!(mem["admins"], json!(["kernel"]));
     }
 
@@ -505,13 +582,32 @@ mod tests {
         }
         let mut written = Vec::new();
         all(&entries(BLUEPRINT).unwrap(), &mut written);
-        for field in [ids::PERSON, ids::CANVAS, ids::HOME, ids::MCP, ids::WEB, ids::CANVAS_PAGE, ids::CANVAS_WS, ids::STATIC_FILES] {
-            let id = f[field].as_str().unwrap_or_else(|| panic!("the root seeds `{field}`"));
-            assert!(written.iter().any(|w| w == id), "`{field}: {id}` is a blueprint record");
+        for field in [
+            ids::PERSON,
+            ids::CANVAS,
+            ids::HOME,
+            ids::MCP,
+            ids::WEB,
+            ids::CANVAS_PAGE,
+            ids::CANVAS_WS,
+            ids::STATIC_FILES,
+        ] {
+            let id = f[field]
+                .as_str()
+                .unwrap_or_else(|| panic!("the root seeds `{field}`"));
+            assert!(
+                written.iter().any(|w| w == id),
+                "`{field}: {id}` is a blueprint record"
+            );
         }
         for field in [ids::AI, ids::TERM] {
-            let id = f[field].as_str().unwrap_or_else(|| panic!("the root seeds `{field}`"));
-            assert!(!written.iter().any(|w| w == id), "`{field}: {id}` is the shell's to make");
+            let id = f[field]
+                .as_str()
+                .unwrap_or_else(|| panic!("the root seeds `{field}`"));
+            assert!(
+                !written.iter().any(|w| w == id),
+                "`{field}: {id}` is the shell's to make"
+            );
         }
     }
 
@@ -523,11 +619,20 @@ mod tests {
             parent: Option<&str>,
             out: &mut std::collections::BTreeMap<String, (Option<String>, Value)>,
         ) {
-            let Ok(rd) = std::fs::read_dir(dir) else { return };
+            let Ok(rd) = std::fs::read_dir(dir) else {
+                return;
+            };
             for e in rd.filter_map(Result::ok) {
                 let id = e.file_name().to_string_lossy().into_owned();
-                let r = crate::atomic::read_yaml(&e.path().join("agent.yaml")).unwrap_or_else(|e| panic!("{e}"));
-                out.insert(id.clone(), (parent.map(str::to_string), r.get("can").cloned().unwrap_or(Value::Null)));
+                let r = crate::atomic::read_yaml(&e.path().join("agent.yaml"))
+                    .unwrap_or_else(|e| panic!("{e}"));
+                out.insert(
+                    id.clone(),
+                    (
+                        parent.map(str::to_string),
+                        r.get("can").cloned().unwrap_or(Value::Null),
+                    ),
+                );
                 walk(&e.path().join("agents"), Some(&id), out);
             }
         }
@@ -544,7 +649,11 @@ mod tests {
     /// The blueprint's records: `id → (parent id, can)`, `None` for a level-one record,
     /// a line on `@root` under the kernel's root id, as the writer puts them.
     fn blueprint_tree() -> std::collections::BTreeMap<String, (Option<String>, Value)> {
-        fn walk(list: &[Value], parent: Option<&str>, out: &mut std::collections::BTreeMap<String, (Option<String>, Value)>) {
+        fn walk(
+            list: &[Value],
+            parent: Option<&str>,
+            out: &mut std::collections::BTreeMap<String, (Option<String>, Value)>,
+        ) {
             for e in list {
                 let id = e["id"].as_str().expect("an id").to_string();
                 let mut can = e.get("can").cloned().unwrap_or(Value::Null);
@@ -554,7 +663,14 @@ mod tests {
                     }
                 }
                 out.insert(id.clone(), (parent.map(str::to_string), can));
-                walk(e["agents"].as_array().map(Vec::as_slice).unwrap_or_default(), Some(&id), out);
+                walk(
+                    e["agents"]
+                        .as_array()
+                        .map(Vec::as_slice)
+                        .unwrap_or_default(),
+                    Some(&id),
+                    out,
+                );
             }
         }
         let mut out = std::collections::BTreeMap::new();
@@ -582,8 +698,15 @@ mod tests {
         write_all(&p).unwrap();
         let t = tree(&p);
         for s in ["page_credentials", "cli_credentials"] {
-            assert_eq!(t[s], (Some(USER.to_string()), Value::Null), "{s} sits under user and holds no line");
-            assert_eq!(rec(&p, &format!("user/agents/{s}/agent.yaml"))["handler_module"], json!("credential_store.tools"));
+            assert_eq!(
+                t[s],
+                (Some(USER.to_string()), Value::Null),
+                "{s} sits under user and holds no line"
+            );
+            assert_eq!(
+                rec(&p, &format!("user/agents/{s}/agent.yaml"))["handler_module"],
+                json!("credential_store.tools")
+            );
         }
         for (rel, store) in [
             ("user/agent.yaml", "cli_credentials"),
@@ -597,7 +720,10 @@ mod tests {
         let root = &t["canvas_root"].1;
         assert_eq!(
             (&root["page_credentials"], &root["cli_credentials"]),
-            (&json!({"update": ["backend", "file", "keychain_namespace", "refs"]}), &get)
+            (
+                &json!({"update": ["backend", "file", "keychain_namespace", "refs"]}),
+                &get
+            )
         );
         let garage = &t["canvas_garage"].1;
         assert_eq!(garage["page_credentials"], get);
@@ -608,8 +734,15 @@ mod tests {
         );
         let stores = ["page_credentials", "cli_credentials"];
         for (id, (_, can)) in &t {
-            for target in can.as_object().map(|m| m.keys().cloned().collect::<Vec<_>>()).unwrap_or_default() {
-                assert!(t.contains_key(&target) || target == ROOT_ID || target == "$parent", "{id} names no agent: {target}");
+            for target in can
+                .as_object()
+                .map(|m| m.keys().cloned().collect::<Vec<_>>())
+                .unwrap_or_default()
+            {
+                assert!(
+                    t.contains_key(&target) || target == ROOT_ID || target == "$parent",
+                    "{id} names no agent: {target}"
+                );
                 if target.ends_with("credentials") {
                     assert!(stores.contains(&target.as_str()), "{id}: {target}");
                 }
@@ -685,7 +818,10 @@ mod tests {
         let u = rec(&p, "user/agent.yaml");
         // the caps of lines outside its tree: the root (read only) and the sidebar; it
         // holds none on its own tree's key stores
-        assert_eq!(u["can"], json!({ROOT_ID: {"call": ["reflect"]}, "sidebar": page_call()}));
+        assert_eq!(
+            u["can"],
+            json!({ROOT_ID: {"call": ["reflect"]}, "sidebar": page_call()})
+        );
         let _ = std::fs::remove_dir_all(&p.work);
     }
 
@@ -693,7 +829,10 @@ mod tests {
     fn init_writes_no_roster_file() {
         let p = sandbox("noroster");
         write_all(&p).unwrap();
-        assert!(!p.store.join("kernel.yaml").exists(), "every agent is a record under agents/");
+        assert!(
+            !p.store.join("kernel.yaml").exists(),
+            "every agent is a record under agents/"
+        );
         let _ = std::fs::remove_dir_all(&p.work);
     }
 
@@ -727,7 +866,10 @@ mod tests {
         write_from(&p.store, &["agents:\n  - id: x\n    handler_module: ram_store.tools\n    can:\n      '@root': {call: [reflect]}\n"])
             .unwrap();
         let x = rec(&p, "x/agent.yaml");
-        assert!(x["can"].get(ROOT_PLACEHOLDER).is_none(), "the placeholder never reaches disk");
+        assert!(
+            x["can"].get(ROOT_PLACEHOLDER).is_none(),
+            "the placeholder never reaches disk"
+        );
         assert_eq!(x["can"][ROOT_ID], json!({"call": ["reflect"]}));
         let _ = std::fs::remove_dir_all(&p.work);
     }
@@ -735,13 +877,21 @@ mod tests {
     #[test]
     fn a_product_blueprints_root_fields_wait_for_the_first_boot_beside_the_stock_ones() {
         let p = sandbox("product_root");
-        write_from(&p.store, &[BLUEPRINT, "root:\n  position_creates: false\nagents: []\n"]).unwrap();
+        write_from(
+            &p.store,
+            &[BLUEPRINT, "root:\n  position_creates: false\nagents: []\n"],
+        )
+        .unwrap();
         let f = root_fields_of(&p.store).unwrap();
         assert_eq!(f["position_creates"], json!(false));
         assert_eq!(f["store_id"], json!("store"), "the stock ones stay");
         // the stock blueprint's own fields are not a product's to set
         let q = sandbox("product_root_stock");
-        let err = write_from(&q.store, &[BLUEPRINT, "root:\n  store_id: mine\nagents: []\n"]).unwrap_err();
+        let err = write_from(
+            &q.store,
+            &[BLUEPRINT, "root:\n  store_id: mine\nagents: []\n"],
+        )
+        .unwrap_err();
         assert!(err.contains("root.store_id"), "{err}");
         // no product `root:`: only the stock fields
         let r = sandbox("product_root_none");
@@ -753,14 +903,22 @@ mod tests {
     }
 
     fn snapshot(root: &std::path::Path) -> std::collections::BTreeMap<String, Vec<u8>> {
-        fn walk(base: &std::path::Path, d: &std::path::Path, out: &mut std::collections::BTreeMap<String, Vec<u8>>) {
+        fn walk(
+            base: &std::path::Path,
+            d: &std::path::Path,
+            out: &mut std::collections::BTreeMap<String, Vec<u8>>,
+        ) {
             for e in std::fs::read_dir(d).unwrap().filter_map(Result::ok) {
                 let p = e.path();
                 if p.is_dir() {
                     walk(base, &p, out);
                 } else {
                     // `/`-joined whatever the OS: the keys are compared with `agents/<id>/agent.yaml`
-                    let rel = p.strip_prefix(base).unwrap().to_string_lossy().replace('\\', "/");
+                    let rel = p
+                        .strip_prefix(base)
+                        .unwrap()
+                        .to_string_lossy()
+                        .replace('\\', "/");
                     out.insert(rel, std::fs::read(&p).unwrap());
                 }
             }
@@ -778,10 +936,22 @@ mod tests {
         write_all(&b).unwrap();
         let (sa, sb) = (snapshot(&a.store), snapshot(&b.store));
         assert_eq!(sa, sb);
-        for k in ["kernel_memory", "user", "user/agents/memory", "user/agents/store", "user/agents/exec", "user/agents/files", "user/agents/web", "user/agents/canvas_root"] {
+        for k in [
+            "kernel_memory",
+            "user",
+            "user/agents/memory",
+            "user/agents/store",
+            "user/agents/exec",
+            "user/agents/files",
+            "user/agents/web",
+            "user/agents/canvas_root",
+        ] {
             assert!(sa.contains_key(&format!("agents/{k}/agent.yaml")), "{k}");
         }
-        assert!(!sa.contains_key("agent.yaml"), "the kernel owns the root record");
+        assert!(
+            !sa.contains_key("agent.yaml"),
+            "the kernel owns the root record"
+        );
         let _ = std::fs::remove_dir_all(&a.work);
         let _ = std::fs::remove_dir_all(&b.work);
     }
@@ -828,11 +998,17 @@ mod tests {
 
     #[test]
     fn an_embedder_entry_is_written_with_its_id_and_the_stock_tree_too() {
-        let (p, r) = seed_with("emb_top", "agents:\n  - id: probe\n    handler_module: ram_store.tools\n");
+        let (p, r) = seed_with(
+            "emb_top",
+            "agents:\n  - id: probe\n    handler_module: ram_store.tools\n",
+        );
         assert_eq!(r, Ok(true));
         assert_eq!(rec(&p, "probe/agent.yaml")["id"], "probe");
         assert!(p.store.join("agents/user/agent.yaml").is_file());
-        assert!(p.store.join("agents/user/agents/memory/agent.yaml").is_file());
+        assert!(p
+            .store
+            .join("agents/user/agents/memory/agent.yaml")
+            .is_file());
         let _ = std::fs::remove_dir_all(&p.work);
     }
 
@@ -862,14 +1038,23 @@ mod tests {
         );
         assert_eq!(r, Ok(true));
         assert_eq!(rec(&p, "probe/agent.yaml")["id"], "probe");
-        assert!(!p.store.join("agent.yaml").exists(), "the root record stays the kernel's");
+        assert!(
+            !p.store.join("agent.yaml").exists(),
+            "the root record stays the kernel's"
+        );
         let _ = std::fs::remove_dir_all(&p.work);
         // the root's record is the kernel's: no line is added to it
-        let (p, r) = seed_with("emb_root_can", "agents:\n  - id: '@root'\n    can:\n      user: {call: [reflect]}\n");
+        let (p, r) = seed_with(
+            "emb_root_can",
+            "agents:\n  - id: '@root'\n    can:\n      user: {call: [reflect]}\n",
+        );
         assert!(r.unwrap_err().contains("`can`"));
         let _ = std::fs::remove_dir_all(&p.work);
         // a line on an agent no blueprint writes
-        let (p, r) = seed_with("emb_line", "agents:\n  - id: user\n    can:\n      probe: {call: [ping]}\n");
+        let (p, r) = seed_with(
+            "emb_line",
+            "agents:\n  - id: user\n    can:\n      probe: {call: [ping]}\n",
+        );
         assert!(r.unwrap_err().contains("probe"));
         let _ = std::fs::remove_dir_all(&p.work);
     }
@@ -887,12 +1072,19 @@ mod tests {
         let ws = "user/agents/web/agents/canvas_ws/agent.yaml";
         let mut want = rec(&plain, ws);
         want["can"]["probe"] = json!({"call": ["reflect", "watch"]});
-        assert_eq!(rec(&p, ws), want, "the line is added; every other field and line stays");
+        assert_eq!(
+            rec(&p, ws),
+            want,
+            "the line is added; every other field and line stays"
+        );
         let _ = std::fs::remove_dir_all(&p.work);
         // `list` on `user`: the stock `web` holds no such verb there, so the leg may not
         let (p, r) = seed_with("emb_can_cap", bp);
         let err = r.unwrap_err();
-        assert!(err.contains("canvas_ws") && err.contains("user") && err.contains("`web`"), "{err}");
+        assert!(
+            err.contains("canvas_ws") && err.contains("user") && err.contains("`web`"),
+            "{err}"
+        );
         let _ = std::fs::remove_dir_all(&p.work);
         let _ = std::fs::remove_dir_all(&plain.work);
     }
@@ -902,36 +1094,61 @@ mod tests {
         let plain = sandbox("emb_merge_plain");
         write_all(&plain).unwrap();
         let ws = "user/agents/web/agents/canvas_ws/agent.yaml";
-        let held = rec(&plain, ws)["can"]["exec"]["call"].as_array().unwrap().clone();
+        let held = rec(&plain, ws)["can"]["exec"]["call"]
+            .as_array()
+            .unwrap()
+            .clone();
         // `watch` is held already, `status` too: nothing new, and nothing doubled
-        let (p, r) = seed_with("emb_merge", "agents:\n  - id: canvas_ws\n    can:\n      exec: {call: [watch, status]}\n");
+        let (p, r) = seed_with(
+            "emb_merge",
+            "agents:\n  - id: canvas_ws\n    can:\n      exec: {call: [watch, status]}\n",
+        );
         assert_eq!(r, Ok(true));
         assert_eq!(rec(&p, ws)["can"]["exec"]["call"], Value::Array(held));
         let _ = std::fs::remove_dir_all(&p.work);
         // a call line beside a held one: another level is added beside it
         let p = sandbox("emb_merge_create");
         let first = "agents:\n  - id: user\n    agents:\n      - id: probe\n        handler_module: ram_store.tools\n        can:\n          probe: {call: [send]}\n";
-        let second = "agents:\n  - id: probe\n    can:\n      probe: {create: {who: ['*'], what: '*'}}\n";
+        let second =
+            "agents:\n  - id: probe\n    can:\n      probe: {create: {who: ['*'], what: '*'}}\n";
         assert_eq!(seed_dir_with(&p.store, &[first, second]), Ok(true));
-        assert_eq!(rec(&p, "user/agents/probe/agent.yaml")["can"]["probe"], json!({"call": ["send"], "create": {"who": ["*"], "what": "*"}}));
+        assert_eq!(
+            rec(&p, "user/agents/probe/agent.yaml")["can"]["probe"],
+            json!({"call": ["send"], "create": {"who": ["*"], "what": "*"}})
+        );
         let _ = std::fs::remove_dir_all(&p.work);
         let _ = std::fs::remove_dir_all(&plain.work);
     }
 
     #[test]
     fn a_parent_entry_with_another_field_is_refused() {
-        let (p, r) = seed_with("emb_field", "agents:\n  - id: user\n    handler_module: x\n");
+        let (p, r) = seed_with(
+            "emb_field",
+            "agents:\n  - id: user\n    handler_module: x\n",
+        );
         let err = r.unwrap_err();
-        assert!(err.contains("user") && err.contains("handler_module"), "{err}");
+        assert!(
+            err.contains("user") && err.contains("handler_module"),
+            "{err}"
+        );
         let _ = std::fs::remove_dir_all(&p.work);
     }
 
     #[test]
     fn an_id_clash_with_the_stock_tree_is_refused_naming_both() {
-        let (p, r) = seed_with("emb_clash", "agents:\n  - id: probe\n    agents:\n      - id: memory\n");
+        let (p, r) = seed_with(
+            "emb_clash",
+            "agents:\n  - id: probe\n    agents:\n      - id: memory\n",
+        );
         let err = r.unwrap_err();
-        assert!(err.contains("memory") && err.contains("blueprint 1") && err.contains("stock"), "{err}");
-        let (p2, r2) = seed_with("emb_clash_top", "agents:\n  - id: exec\n    handler_module: x\n");
+        assert!(
+            err.contains("memory") && err.contains("blueprint 1") && err.contains("stock"),
+            "{err}"
+        );
+        let (p2, r2) = seed_with(
+            "emb_clash_top",
+            "agents:\n  - id: exec\n    handler_module: x\n",
+        );
         // `exec` is stock but nested, so a top entry naming it is a parent entry
         // carrying another field: refused too.
         assert!(r2.is_err());
@@ -945,7 +1162,10 @@ mod tests {
         let a = "agents:\n  - id: probe\n";
         let b = "agents:\n  - id: other\n    agents:\n      - id: probe\n";
         let err = seed_dir_with(&p.store, &[a, b]).unwrap_err();
-        assert!(err.contains("probe") && err.contains("blueprint 1") && err.contains("blueprint 2"), "{err}");
+        assert!(
+            err.contains("probe") && err.contains("blueprint 1") && err.contains("blueprint 2"),
+            "{err}"
+        );
         let _ = std::fs::remove_dir_all(&p.work);
     }
 

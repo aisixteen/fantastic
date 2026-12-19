@@ -34,7 +34,10 @@ pub(crate) struct Fail {
 
 impl Fail {
     pub fn new(reason: &'static str, message: impl Into<String>) -> Self {
-        Self { reason, message: message.into() }
+        Self {
+            reason,
+            message: message.into(),
+        }
     }
 }
 
@@ -48,7 +51,9 @@ pub(crate) fn scrub(text: &str, secret: &str) -> String {
 }
 
 pub(crate) fn tls_config() -> Arc<ClientConfig> {
-    let roots = RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
+    let roots = RootCertStore {
+        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+    };
     let provider = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
     Arc::new(
         ClientConfig::builder_with_provider(provider)
@@ -60,26 +65,46 @@ pub(crate) fn tls_config() -> Arc<ClientConfig> {
 }
 
 /// Connect and log in. `secret` is what error text is scrubbed of.
-pub(crate) async fn open(host: &str, port: u16, tls: bool, user: &str, pass: &str) -> Result<Session, Fail> {
-    let tcp = TcpStream::connect((host, port))
-        .await
-        .map_err(|e| Fail::new(fantastic_kernel::refusal::TRANSPORT_ERROR, format!("mail: IMAP connect to {host}:{port}: {e}")))?;
+pub(crate) async fn open(
+    host: &str,
+    port: u16,
+    tls: bool,
+    user: &str,
+    pass: &str,
+) -> Result<Session, Fail> {
+    let tcp = TcpStream::connect((host, port)).await.map_err(|e| {
+        Fail::new(
+            fantastic_kernel::refusal::TRANSPORT_ERROR,
+            format!("mail: IMAP connect to {host}:{port}: {e}"),
+        )
+    })?;
     let conn: Conn = if tls {
-        let name = ServerName::try_from(host.to_string())
-            .map_err(|e| Fail::new(fantastic_kernel::refusal::BAD_ARG, format!("mail: imap host {host}: {e}")))?;
+        let name = ServerName::try_from(host.to_string()).map_err(|e| {
+            Fail::new(
+                fantastic_kernel::refusal::BAD_ARG,
+                format!("mail: imap host {host}: {e}"),
+            )
+        })?;
         let s = tokio_rustls::TlsConnector::from(tls_config())
             .connect(name, tcp)
             .await
-            .map_err(|e| Fail::new(fantastic_kernel::refusal::TRANSPORT_ERROR, format!("mail: IMAP TLS to {host}:{port}: {e}")))?;
+            .map_err(|e| {
+                Fail::new(
+                    fantastic_kernel::refusal::TRANSPORT_ERROR,
+                    format!("mail: IMAP TLS to {host}:{port}: {e}"),
+                )
+            })?;
         Box::new(s)
     } else {
         Box::new(tcp)
     };
     let mut client = async_imap::Client::new(conn);
-    client
-        .read_response()
-        .await
-        .map_err(|e| Fail::new(fantastic_kernel::refusal::TRANSPORT_ERROR, scrub(&format!("mail: IMAP greeting from {host}: {e}"), pass)))?;
+    client.read_response().await.map_err(|e| {
+        Fail::new(
+            fantastic_kernel::refusal::TRANSPORT_ERROR,
+            scrub(&format!("mail: IMAP greeting from {host}: {e}"), pass),
+        )
+    })?;
     match client.login(user, pass).await {
         Ok(s) => Ok(s),
         // the server's words are not repeated: they may echo the login
@@ -141,7 +166,9 @@ pub(crate) async fn list(
     since: Option<&str>,
     limit: usize,
 ) -> Result<Value, Fail> {
-    s.examine(mailbox).await.map_err(|e| imap_err(host, "select", e, pass))?;
+    s.examine(mailbox)
+        .await
+        .map_err(|e| imap_err(host, "select", e, pass))?;
     let mut q = Vec::new();
     if unseen {
         q.push("UNSEEN".to_string());
@@ -149,7 +176,11 @@ pub(crate) async fn list(
     if let Some(d) = since {
         q.push(format!("SINCE {}", imap_date(d)));
     }
-    let query = if q.is_empty() { "ALL".to_string() } else { q.join(" ") };
+    let query = if q.is_empty() {
+        "ALL".to_string()
+    } else {
+        q.join(" ")
+    };
     let mut uids: Vec<u32> = s
         .uid_search(&query)
         .await
@@ -161,7 +192,11 @@ pub(crate) async fn list(
     let uids = &uids[from..];
     let mut messages = Vec::new();
     if !uids.is_empty() {
-        let set = uids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+        let set = uids
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
         let fetched: Vec<_> = s
             .uid_fetch(&set, "(UID FLAGS BODY.PEEK[HEADER])")
             .await
@@ -183,7 +218,9 @@ pub(crate) async fn list(
 
 /// `YYYY-MM-DD` as IMAP's `D-Mon-YYYY` (the verb's schema checked the shape).
 fn imap_date(d: &str) -> String {
-    const MON: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const MON: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
     let (y, rest) = d.split_at(4);
     let m: usize = rest[1..3].parse().unwrap_or(1);
     let day: u32 = rest[4..6].parse().unwrap_or(1);
@@ -191,11 +228,22 @@ fn imap_date(d: &str) -> String {
 }
 
 /// The whole message `uid`, raw, with its flags.
-async fn raw(s: &mut Session, host: &str, pass: &str, mailbox: &str, uid: u32, examine: bool) -> Result<(Vec<u8>, Vec<String>), Fail> {
+async fn raw(
+    s: &mut Session,
+    host: &str,
+    pass: &str,
+    mailbox: &str,
+    uid: u32,
+    examine: bool,
+) -> Result<(Vec<u8>, Vec<String>), Fail> {
     if examine {
-        s.examine(mailbox).await.map_err(|e| imap_err(host, "select", e, pass))?;
+        s.examine(mailbox)
+            .await
+            .map_err(|e| imap_err(host, "select", e, pass))?;
     } else {
-        s.select(mailbox).await.map_err(|e| imap_err(host, "select", e, pass))?;
+        s.select(mailbox)
+            .await
+            .map_err(|e| imap_err(host, "select", e, pass))?;
     }
     let size: Vec<_> = s
         .uid_fetch(uid.to_string(), "(UID RFC822.SIZE)")
@@ -205,7 +253,10 @@ async fn raw(s: &mut Session, host: &str, pass: &str, mailbox: &str, uid: u32, e
         .await
         .map_err(|e| imap_err(host, "fetch", e, pass))?;
     let Some(first) = size.first() else {
-        return Err(Fail::new(fantastic_kernel::refusal::NOT_FOUND, format!("mail: no message {uid} in {mailbox}")));
+        return Err(Fail::new(
+            fantastic_kernel::refusal::NOT_FOUND,
+            format!("mail: no message {uid} in {mailbox}"),
+        ));
     };
     if first.size.is_some_and(|n| n as usize > MAX_MESSAGE) {
         return Err(Fail::new(
@@ -221,17 +272,30 @@ async fn raw(s: &mut Session, host: &str, pass: &str, mailbox: &str, uid: u32, e
         .await
         .map_err(|e| imap_err(host, "fetch", e, pass))?;
     let Some(f) = got.first() else {
-        return Err(Fail::new(fantastic_kernel::refusal::NOT_FOUND, format!("mail: no message {uid} in {mailbox}")));
+        return Err(Fail::new(
+            fantastic_kernel::refusal::NOT_FOUND,
+            format!("mail: no message {uid} in {mailbox}"),
+        ));
     };
     let flags = f.flags().map(|x| flag_name(&x)).collect();
     Ok((f.body().unwrap_or_default().to_vec(), flags))
 }
 
 /// `fetch`: one message.
-pub(crate) async fn fetch(s: &mut Session, host: &str, pass: &str, mailbox: &str, uid: u32, attachment: Option<&str>) -> Result<Value, Fail> {
+pub(crate) async fn fetch(
+    s: &mut Session,
+    host: &str,
+    pass: &str,
+    mailbox: &str,
+    uid: u32,
+    attachment: Option<&str>,
+) -> Result<Value, Fail> {
     let (bytes, flags) = raw(s, host, pass, mailbox, uid, true).await?;
     let Some(m) = MessageParser::default().parse(&bytes) else {
-        return Err(Fail::new(fantastic_kernel::refusal::TRANSPORT_ERROR, format!("mail: message {uid} could not be read")));
+        return Err(Fail::new(
+            fantastic_kernel::refusal::TRANSPORT_ERROR,
+            format!("mail: message {uid} could not be read"),
+        ));
     };
     let attachments: Vec<Value> = m
         .attachments()
@@ -247,8 +311,14 @@ pub(crate) async fn fetch(s: &mut Session, host: &str, pass: &str, mailbox: &str
         "attachments": attachments,
     });
     if let Some(name) = attachment {
-        let Some(a) = m.attachments().find(|a| a.attachment_name().unwrap_or("(unnamed)") == name) else {
-            return Err(Fail::new(fantastic_kernel::refusal::NOT_FOUND, format!("mail: message {uid} has no attachment named {name:?}")));
+        let Some(a) = m
+            .attachments()
+            .find(|a| a.attachment_name().unwrap_or("(unnamed)") == name)
+        else {
+            return Err(Fail::new(
+                fantastic_kernel::refusal::NOT_FOUND,
+                format!("mail: message {uid} has no attachment named {name:?}"),
+            ));
         };
         let bytes = a.contents();
         if bytes.len() > MAX_ATTACHMENT {
@@ -263,8 +333,16 @@ pub(crate) async fn fetch(s: &mut Session, host: &str, pass: &str, mailbox: &str
 }
 
 /// The Message-ID and References of message `uid`, for a reply's threading.
-pub(crate) async fn thread_of(s: &mut Session, host: &str, pass: &str, mailbox: &str, uid: u32) -> Result<(String, Vec<String>), Fail> {
-    s.examine(mailbox).await.map_err(|e| imap_err(host, "select", e, pass))?;
+pub(crate) async fn thread_of(
+    s: &mut Session,
+    host: &str,
+    pass: &str,
+    mailbox: &str,
+    uid: u32,
+) -> Result<(String, Vec<String>), Fail> {
+    s.examine(mailbox)
+        .await
+        .map_err(|e| imap_err(host, "select", e, pass))?;
     let got: Vec<_> = s
         .uid_fetch(uid.to_string(), "(UID BODY.PEEK[HEADER])")
         .await
@@ -272,11 +350,22 @@ pub(crate) async fn thread_of(s: &mut Session, host: &str, pass: &str, mailbox: 
         .try_collect()
         .await
         .map_err(|e| imap_err(host, "fetch", e, pass))?;
-    let Some(m) = got.first().and_then(|f| f.header()).and_then(|h| MessageParser::default().parse(h)) else {
-        return Err(Fail::new(fantastic_kernel::refusal::NOT_FOUND, format!("mail: no message {uid} in {mailbox} to reply to")));
+    let Some(m) = got
+        .first()
+        .and_then(|f| f.header())
+        .and_then(|h| MessageParser::default().parse(h))
+    else {
+        return Err(Fail::new(
+            fantastic_kernel::refusal::NOT_FOUND,
+            format!("mail: no message {uid} in {mailbox} to reply to"),
+        ));
     };
     let id = m.message_id().unwrap_or_default().to_string();
-    let refs = m.references().as_text_list().map(|l| l.iter().map(ToString::to_string).collect()).unwrap_or_default();
+    let refs = m
+        .references()
+        .as_text_list()
+        .map(|l| l.iter().map(ToString::to_string).collect())
+        .unwrap_or_default();
     Ok((id, refs))
 }
 
@@ -290,7 +379,9 @@ pub(crate) async fn mark(
     seen: Option<bool>,
     flag: Option<bool>,
 ) -> Result<Value, Fail> {
-    s.select(mailbox).await.map_err(|e| imap_err(host, "select", e, pass))?;
+    s.select(mailbox)
+        .await
+        .map_err(|e| imap_err(host, "select", e, pass))?;
     for (on, name) in [(seen, "\\Seen"), (flag, "\\Flagged")] {
         let Some(on) = on else { continue };
         let sign = if on { '+' } else { '-' };
@@ -310,9 +401,14 @@ pub(crate) async fn mark(
         .await
         .map_err(|e| imap_err(host, "fetch", e, pass))?;
     let Some(f) = got.first() else {
-        return Err(Fail::new(fantastic_kernel::refusal::NOT_FOUND, format!("mail: no message {uid} in {mailbox}")));
+        return Err(Fail::new(
+            fantastic_kernel::refusal::NOT_FOUND,
+            format!("mail: no message {uid} in {mailbox}"),
+        ));
     };
-    Ok(json!({"mailbox": mailbox, "uid": uid, "flags": f.flags().map(|x| flag_name(&x)).collect::<Vec<_>>()}))
+    Ok(
+        json!({"mailbox": mailbox, "uid": uid, "flags": f.flags().map(|x| flag_name(&x)).collect::<Vec<_>>()}),
+    )
 }
 
 /// Log out, ignoring what the server answers.

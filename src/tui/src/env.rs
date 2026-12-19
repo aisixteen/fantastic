@@ -10,7 +10,6 @@
 
 use std::path::{Path, PathBuf};
 
-
 /// Everything the shell knows before it has spoken to a kernel.
 #[derive(Debug, Clone)]
 pub struct Paths {
@@ -100,10 +99,7 @@ mod tests {
         assert_eq!(p.store, cwd.join(".fantastic"));
         assert_eq!(p.cli, cwd.join(".fantastic").join("cli"));
         let far = Paths::resolve(Some(Path::new("/s")), Some(Path::new("/w"))).unwrap();
-        assert_eq!(
-            (far.store, far.work),
-            (abs("/s"), abs("/w"))
-        );
+        assert_eq!((far.store, far.work), (abs("/s"), abs("/w")));
     }
 
     #[test]

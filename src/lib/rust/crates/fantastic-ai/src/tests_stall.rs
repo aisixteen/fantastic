@@ -40,13 +40,19 @@ async fn a_failed_pass_stores_an_error_row_and_the_queue_moves_on() {
         ],
         Duration::ZERO,
     );
-    let first = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            backend.clone(),
-            json!({"type": "send", "text": "one", "client_id": "probe"}),
-        )]))
-        .await
-        .remove(0)
-        .result;
+    let first = crate::tests::settled(
+        &kernel,
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
+                backend.clone(),
+                json!({"type": "send", "text": "one", "client_id": "probe"}),
+            )],
+        ),
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(first["accepted"], json!(true), "{first}");
     let rows = stored_rows(&kernel, &backend).await;
     let errors = error_rows(&rows);
@@ -62,14 +68,24 @@ async fn a_failed_pass_stores_an_error_row_and_the_queue_moves_on() {
         "{rows:#?}"
     );
     // the next message runs its own pass, and it reads the error row
-    let second = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            backend.clone(),
-            json!({"type": "send", "text": "two", "client_id": "probe"}),
-        )]))
-        .await
-        .remove(0)
-        .result;
-    assert_eq!(json!(crate::tests::last_answer(&kernel, &backend).await), json!(r#"{"name":"done","arguments":{}}"#), "{second}");
+    let second = crate::tests::settled(
+        &kernel,
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
+                backend.clone(),
+                json!({"type": "send", "text": "two", "client_id": "probe"}),
+            )],
+        ),
+    )
+    .await
+    .remove(0)
+    .result;
+    assert_eq!(
+        json!(crate::tests::last_answer(&kernel, &backend).await),
+        json!(r#"{"name":"done","arguments":{}}"#),
+        "{second}"
+    );
     assert_eq!(s.passes_served(), 2);
     assert!(s.request(1).contains("stream_stalled"), "{}", s.request(1));
 }
@@ -96,7 +112,9 @@ async fn events_until(
             }
         }
     };
-    let got = tokio::time::timeout(Duration::from_secs(60), wait).await.unwrap_or(false);
+    let got = tokio::time::timeout(Duration::from_secs(60), wait)
+        .await
+        .unwrap_or(false);
     assert!(got, "the expected status never arrived: {seen:#?}");
 }
 
@@ -134,10 +152,16 @@ async fn a_queued_send_waits_behind_a_stalled_pass_and_runs_when_the_window_ends
     let k = Arc::clone(&kernel);
     let b = backend.clone();
     let first = tokio::spawn(async move {
-        crate::tests::settled(&k, fantastic_kernel::test_support::send_settled(&k, vec![Item::new(
-            b,
-            json!({"type": "send", "text": "one", "client_id": "probe_a"}),
-        )]))
+        crate::tests::settled(
+            &k,
+            fantastic_kernel::test_support::send_settled(
+                &k,
+                vec![Item::new(
+                    b,
+                    json!({"type": "send", "text": "one", "client_id": "probe_a"}),
+                )],
+            ),
+        )
         .await
         .remove(0)
         .result
@@ -146,10 +170,16 @@ async fn a_queued_send_waits_behind_a_stalled_pass_and_runs_when_the_window_ends
     let k = Arc::clone(&kernel);
     let b = backend.clone();
     let second = tokio::spawn(async move {
-        crate::tests::settled(&k, fantastic_kernel::test_support::send_settled(&k, vec![Item::new(
-            b,
-            json!({"type": "send", "text": "two", "client_id": "probe_b"}),
-        )]))
+        crate::tests::settled(
+            &k,
+            fantastic_kernel::test_support::send_settled(
+                &k,
+                vec![Item::new(
+                    b,
+                    json!({"type": "send", "text": "two", "client_id": "probe_b"}),
+                )],
+            ),
+        )
         .await
         .remove(0)
         .result
@@ -157,7 +187,10 @@ async fn a_queued_send_waits_behind_a_stalled_pass_and_runs_when_the_window_ends
     // stored behind the stalled pass: no second pass has started, the first is still out
     until_unread(&kernel, &backend, 1).await;
     assert_eq!(s.passes_served(), 1, "no pass beside the stalled one");
-    assert!(crate::state::is_generating(&kernel, &backend), "the stalled pass is still out");
+    assert!(
+        crate::state::is_generating(&kernel, &backend),
+        "the stalled pass is still out"
+    );
     // the window passes: the first pass fails visibly, and the message is read
     let first_out = first.await.expect("first send");
     assert_eq!(first_out["accepted"], json!(true), "{first_out}");
@@ -209,13 +242,19 @@ async fn a_timed_out_pass_says_timeout_and_is_not_retried() {
     );
     let mut rx = rebind_backend_inbox(&kernel, &backend);
     let mut seen: Vec<Value> = Vec::new();
-    let out = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            backend.clone(),
-            json!({"type": "send", "text": "go", "client_id": "probe"}),
-        )]))
-        .await
-        .remove(0)
-        .result;
+    let out = crate::tests::settled(
+        &kernel,
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
+                backend.clone(),
+                json!({"type": "send", "text": "go", "client_id": "probe"}),
+            )],
+        ),
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(out["accepted"], json!(true), "{out}");
     assert_eq!(out["client_id"], json!("probe"), "{out}");
     events_until(&mut rx, &mut seen, |ev| {
@@ -228,11 +267,17 @@ async fn a_timed_out_pass_says_timeout_and_is_not_retried() {
     let errors = error_rows(&rows);
     assert_eq!(errors.len(), 1, "{rows:#?}");
     assert!(
-        errors[0]["content"].as_str().unwrap_or_default().contains("send: timeout after 0.1s"),
+        errors[0]["content"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("send: timeout after 0.1s"),
         "{rows:#?}"
     );
     // nothing retries it: the agent is idle and no second pass starts
-    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
+    assert!(
+        crate::tests::settle(&kernel).await,
+        "the agents never went quiet"
+    );
     assert_eq!(s.passes_served(), 1, "the failed pass was run again");
 }
 
@@ -252,17 +297,25 @@ async fn a_failed_provider_pass_emits_failed_error_once() {
     );
     let mut rx = rebind_backend_inbox(&kernel, &backend);
     let mut seen: Vec<Value> = Vec::new();
-    let out = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            backend.clone(),
-            json!({"type": "send", "text": "go", "client_id": "probe"}),
-        )]))
-        .await
-        .remove(0)
-        .result;
+    let out = crate::tests::settled(
+        &kernel,
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
+                backend.clone(),
+                json!({"type": "send", "text": "go", "client_id": "probe"}),
+            )],
+        ),
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(out["accepted"], json!(true), "{out}");
     let rows = stored_rows(&kernel, &backend).await;
     assert!(
-        error_rows(&rows).iter().any(|r| r["content"].as_str().unwrap_or_default().contains("boom")),
+        error_rows(&rows)
+            .iter()
+            .any(|r| r["content"].as_str().unwrap_or_default().contains("boom")),
         "{rows:#?}"
     );
     events_until(&mut rx, &mut seen, |ev| {
@@ -271,7 +324,10 @@ async fn a_failed_provider_pass_emits_failed_error_once() {
     .await;
     // the agent is quiet (`settled`): every status its one pass emitted is queued
     // already, so a second `failed` would be here now
-    assert!(crate::tests::settle(&kernel).await, "the agent never went quiet");
+    assert!(
+        crate::tests::settle(&kernel).await,
+        "the agent never went quiet"
+    );
     while let Some(v) = rx.try_recv() {
         seen.push(v.into_payload());
     }
@@ -305,10 +361,16 @@ async fn a_message_during_a_timed_out_pass_is_read_by_the_next_pass() {
     );
     let (k, b) = (Arc::clone(&kernel), backend.clone());
     let first = tokio::spawn(async move {
-        crate::tests::settled(&k, fantastic_kernel::test_support::send_settled(&k, vec![Item::new(
-            b,
-            json!({"type": "send", "text": "one", "client_id": "o"}),
-        )]))
+        crate::tests::settled(
+            &k,
+            fantastic_kernel::test_support::send_settled(
+                &k,
+                vec![Item::new(
+                    b,
+                    json!({"type": "send", "text": "one", "client_id": "o"}),
+                )],
+            ),
+        )
         .await
         .remove(0)
         .result
@@ -316,10 +378,16 @@ async fn a_message_during_a_timed_out_pass_is_read_by_the_next_pass() {
     assert!(until_passes(&s, 1).await, "the first pass never started");
     let (k, b) = (Arc::clone(&kernel), backend.clone());
     let second = tokio::spawn(async move {
-        crate::tests::settled(&k, fantastic_kernel::test_support::send_settled(&k, vec![Item::new(
-            b,
-            json!({"type": "send", "text": "two", "client_id": "t"}),
-        )]))
+        crate::tests::settled(
+            &k,
+            fantastic_kernel::test_support::send_settled(
+                &k,
+                vec![Item::new(
+                    b,
+                    json!({"type": "send", "text": "two", "client_id": "t"}),
+                )],
+            ),
+        )
         .await
         .remove(0)
         .result
@@ -333,7 +401,11 @@ async fn a_message_during_a_timed_out_pass_is_read_by_the_next_pass() {
         .expect("second");
     assert_eq!(two["accepted"], json!(true), "{two}");
     assert_eq!(two["client_id"], json!("t"), "{two}");
-    assert_eq!(s.passes_served(), 2, "the message was read by the next pass");
+    assert_eq!(
+        s.passes_served(),
+        2,
+        "the message was read by the next pass"
+    );
     let rows = stored_rows(&kernel, &backend).await;
     assert_eq!(error_rows(&rows).len(), 2, "{rows:#?}");
 }
@@ -371,23 +443,34 @@ async fn a_parent_sending_to_a_child_that_times_out_gets_its_ack_at_once() {
         ],
         Duration::ZERO,
     );
-    let _ = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            parent.clone(),
-            json!({"type": "send", "client_id": "cli", "text": "go"}),
-        )]))
-        .await
-        .remove(0)
-        .result;
+    let _ = crate::tests::settled(
+        &kernel,
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
+                parent.clone(),
+                json!({"type": "send", "client_id": "cli", "text": "go"}),
+            )],
+        ),
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(until_passes(&cs, 1).await, "the child never started");
     let replies = reply_rows(&kernel, &parent).await;
     assert!(
-        replies.iter().any(|r| crate::tests::has(r, "\"accepted\":true")),
+        replies
+            .iter()
+            .any(|r| crate::tests::has(r, "\"accepted\":true")),
         "the parent holds the child's ack: {replies:#?}"
     );
     assert_eq!(ps.passes_served(), 1, "an ack wakes nothing");
     let rows = stored_rows(&kernel, &child).await;
     assert!(
-        error_rows(&rows).iter().any(|r| r["content"].as_str().unwrap_or_default().contains("send: timeout after 0.5s")),
+        error_rows(&rows).iter().any(|r| r["content"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("send: timeout after 0.5s")),
         "{rows:#?}"
     );
 }
@@ -412,10 +495,16 @@ async fn a_message_during_a_failed_pass_is_read_by_the_next_pass() {
     let release = s.hold_next();
     let (k, b) = (Arc::clone(&kernel), backend.clone());
     let first = tokio::spawn(async move {
-        crate::tests::settled(&k, fantastic_kernel::test_support::send_settled(&k, vec![Item::new(
-            b,
-            json!({"type": "send", "text": "one", "client_id": "o"}),
-        )]))
+        crate::tests::settled(
+            &k,
+            fantastic_kernel::test_support::send_settled(
+                &k,
+                vec![Item::new(
+                    b,
+                    json!({"type": "send", "text": "one", "client_id": "o"}),
+                )],
+            ),
+        )
         .await
         .remove(0)
         .result
@@ -423,10 +512,16 @@ async fn a_message_during_a_failed_pass_is_read_by_the_next_pass() {
     assert!(until_passes(&s, 1).await, "the first pass never started");
     let (k, b) = (Arc::clone(&kernel), backend.clone());
     let second = tokio::spawn(async move {
-        crate::tests::settled(&k, fantastic_kernel::test_support::send_settled(&k, vec![Item::new(
-            b,
-            json!({"type": "send", "text": "two", "client_id": "t"}),
-        )]))
+        crate::tests::settled(
+            &k,
+            fantastic_kernel::test_support::send_settled(
+                &k,
+                vec![Item::new(
+                    b,
+                    json!({"type": "send", "text": "two", "client_id": "t"}),
+                )],
+            ),
+        )
         .await
         .remove(0)
         .result
@@ -441,11 +536,17 @@ async fn a_message_during_a_failed_pass_is_read_by_the_next_pass() {
         .expect("second");
     assert_eq!(two["accepted"], json!(true), "{two}");
     assert_eq!(two["client_id"], json!("t"), "{two}");
-    assert_eq!(s.passes_served(), 2, "the message was read by the next pass");
+    assert_eq!(
+        s.passes_served(),
+        2,
+        "the message was read by the next pass"
+    );
     let rows = stored_rows(&kernel, &backend).await;
     let errors = error_rows(&rows);
     assert_eq!(errors.len(), 2, "{rows:#?}");
-    assert!(errors.iter().all(|r| r["content"].as_str().unwrap_or_default().contains("boom")));
+    assert!(errors
+        .iter()
+        .all(|r| r["content"].as_str().unwrap_or_default().contains("boom")));
 }
 
 fn status_reason<'a>(events: &'a [Value], reason: &str) -> Option<&'a Value> {
@@ -474,22 +575,37 @@ async fn a_failed_pass_ends_with_its_error_row_and_no_pass_of_its_own() {
     );
     let mut rx = rebind_backend_inbox(&kernel, &backend);
     let mut seen: Vec<Value> = Vec::new();
-    let out = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            backend.clone(),
-            json!({"type": "send", "text": "go", "client_id": "probe"}),
-        )]))
-        .await
-        .remove(0)
-        .result;
+    let out = crate::tests::settled(
+        &kernel,
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
+                backend.clone(),
+                json!({"type": "send", "text": "go", "client_id": "probe"}),
+            )],
+        ),
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(out["accepted"], json!(true), "{out}");
-    events_until(&mut rx, &mut seen, |ev| status_reason(ev, "error").is_some()).await;
+    events_until(&mut rx, &mut seen, |ev| {
+        status_reason(ev, "error").is_some()
+    })
+    .await;
     let failed = status_reason(&seen, "error").expect("a failed status");
     assert_eq!(failed["phase"], json!("failed"), "{failed}");
     assert!(
-        failed["detail"]["error"].as_str().unwrap_or_default().contains("boom"),
+        failed["detail"]["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("boom"),
         "{failed}"
     );
-    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
+    assert!(
+        crate::tests::settle(&kernel).await,
+        "the agents never went quiet"
+    );
     assert_eq!(s.passes_served(), 1, "a failed pass was re-run");
     let rows = stored_rows(&kernel, &backend).await;
     let at = |f: &dyn Fn(&Value) -> bool| rows.iter().position(f);
@@ -511,13 +627,19 @@ async fn a_pass_cut_at_max_tokens_fails_naming_the_cut() {
         )]],
         Duration::ZERO,
     );
-    let out = crate::tests::settled(&kernel, fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            backend.clone(),
-            json!({"type": "send", "text": "go", "client_id": "probe"}),
-        )]))
-        .await
-        .remove(0)
-        .result;
+    let out = crate::tests::settled(
+        &kernel,
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
+                backend.clone(),
+                json!({"type": "send", "text": "go", "client_id": "probe"}),
+            )],
+        ),
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(out["accepted"], json!(true), "{out}");
     assert_eq!(s.passes_served(), 1);
     let rows = stored_rows(&kernel, &backend).await;
@@ -545,19 +667,31 @@ async fn a_cancelled_pass_is_not_retried() {
     );
     let (k, b) = (Arc::clone(&kernel), backend.clone());
     let first = tokio::spawn(async move {
-        crate::tests::settled(&k, fantastic_kernel::test_support::send_settled(&k, vec![Item::new(
-            b,
-            json!({"type": "send", "text": "go", "client_id": "probe"}),
-        )]))
+        crate::tests::settled(
+            &k,
+            fantastic_kernel::test_support::send_settled(
+                &k,
+                vec![Item::new(
+                    b,
+                    json!({"type": "send", "text": "go", "client_id": "probe"}),
+                )],
+            ),
+        )
         .await
         .remove(0)
         .result
     });
     assert!(until_passes(&s, 1).await, "the pass never started");
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(backend.clone(), json!({"type": "stop"}))])
-        .await;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(backend.clone(), json!({"type": "stop"}))],
+    )
+    .await;
     let _ = first.await;
-    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
+    assert!(
+        crate::tests::settle(&kernel).await,
+        "the agents never went quiet"
+    );
     assert_eq!(s.passes_served(), 1, "a cancelled pass was retried");
     let rows = stored_rows(&kernel, &backend).await;
     assert!(error_rows(&rows).is_empty(), "{rows:#?}");
@@ -579,10 +713,16 @@ async fn a_held_message_is_answered_after_the_failed_pass() {
     );
     let (k, b) = (Arc::clone(&kernel), backend.clone());
     let first = tokio::spawn(async move {
-        crate::tests::settled(&k, fantastic_kernel::test_support::send_settled(&k, vec![Item::new(
-            b,
-            json!({"type": "send", "text": "one", "client_id": "probe_a"}),
-        )]))
+        crate::tests::settled(
+            &k,
+            fantastic_kernel::test_support::send_settled(
+                &k,
+                vec![Item::new(
+                    b,
+                    json!({"type": "send", "text": "one", "client_id": "probe_a"}),
+                )],
+            ),
+        )
         .await
         .remove(0)
         .result
@@ -590,10 +730,16 @@ async fn a_held_message_is_answered_after_the_failed_pass() {
     assert!(until_passes(&s, 1).await, "the first pass never started");
     let (k, b) = (Arc::clone(&kernel), backend.clone());
     let second = tokio::spawn(async move {
-        crate::tests::settled(&k, fantastic_kernel::test_support::send_settled(&k, vec![Item::new(
-            b,
-            json!({"type": "send", "text": "two", "client_id": "probe_b"}),
-        )]))
+        crate::tests::settled(
+            &k,
+            fantastic_kernel::test_support::send_settled(
+                &k,
+                vec![Item::new(
+                    b,
+                    json!({"type": "send", "text": "two", "client_id": "probe_b"}),
+                )],
+            ),
+        )
         .await
         .remove(0)
         .result
@@ -604,7 +750,9 @@ async fn a_held_message_is_answered_after_the_failed_pass() {
     let second_out = second.await.expect("second send");
     assert!(second_out.get("error").is_none(), "{second_out}");
     assert!(
-        crate::tests::last_answer(&kernel, &backend).await.contains("HELD-ANSWER"),
+        crate::tests::last_answer(&kernel, &backend)
+            .await
+            .contains("HELD-ANSWER"),
         "{second_out}"
     );
     assert_eq!(s.passes_served(), 2);

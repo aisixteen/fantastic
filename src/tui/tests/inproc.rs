@@ -24,7 +24,10 @@ use serde_json::{json, Value};
 
 fn registry() -> BundleRegistry {
     let mut reg = BundleRegistry::new();
-    reg.register(fantastic_core::HANDLER_MODULE, fantastic_core::KernelStateBundle::default());
+    reg.register(
+        fantastic_core::HANDLER_MODULE,
+        fantastic_core::KernelStateBundle::default(),
+    );
     reg.register("file_bridge.tools", fantastic_file::FileBundle::default());
     reg.register(
         fantastic_sqlite_store::HANDLER_MODULE,
@@ -81,7 +84,13 @@ fn seed(dir: &std::path::Path) {
 async fn act(kernel: &std::sync::Arc<Kernel>, target: &str, payload: Value) -> Value {
     let k = std::sync::Arc::clone(kernel);
     let item = Item::new(AgentId::from(target), payload);
-    fantastic_kernel::test_support::as_agent(AgentId::from("user"), fantastic_kernel::test_support::settled(&k, vec![item])).await.remove(0).result
+    fantastic_kernel::test_support::as_agent(
+        AgentId::from("user"),
+        fantastic_kernel::test_support::settled(&k, vec![item]),
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -112,8 +121,11 @@ async fn the_human_drives_the_specified_set_in_process() {
         if out["booted"].as_array().unwrap().contains(&json!(id.0)) {
             continue;
         }
-        fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(id.clone(), json!({"type":"boot"}))])
-            .await;
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(id.clone(), json!({"type":"boot"}))],
+        )
+        .await;
     }
 
     // ── the tree is the specified shape ──────────────────────────────────
@@ -171,12 +183,7 @@ async fn the_human_drives_the_specified_set_in_process() {
     // ── a call the target does not answer is REFUSED, as data ────────────
     // Ask the AI store to do something it does not own: an
     // unknown verb comes back as a refusal object, not a panic and not a success.
-    let bad = act(
-        &kernel,
-        "memory",
-        json!({"type":"definitely_not_a_verb"}),
-    )
-    .await;
+    let bad = act(&kernel, "memory", json!({"type":"definitely_not_a_verb"})).await;
     assert!(
         bad.get("error").is_some(),
         "an unknown verb must answer with a refusal: {bad}"
@@ -184,18 +191,24 @@ async fn the_human_drives_the_specified_set_in_process() {
 
     // ── the execution rows land in the memory store's file ───────────────
     kernel.flush_executions().await;
-    let settles = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let settles = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("memory"),
             json!({"type":"read","kinds":["settle"]}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(
         !settles["rows"].as_array().unwrap().is_empty(),
         "the calls above must have left settle rows in the store: {settles}"
     );
-    assert!(dir.join(".fantastic").join("memory.db").is_file(), "one SQLite file");
+    assert!(
+        dir.join(".fantastic").join("memory.db").is_file(),
+        "one SQLite file"
+    );
 
     kernel.shutdown().await;
     let _ = bootstrap::shutdown(&dir.join(".fantastic"));

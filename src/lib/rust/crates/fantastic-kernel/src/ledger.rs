@@ -326,15 +326,25 @@ impl Ledger {
         let row = g.rows.get_mut(&execution_id)?;
         let out = Arc::clone(row.outcome.as_ref()?);
         row.released = true;
-        let joiners = std::mem::take(&mut row.joiners).into_iter().map(|(_, j)| j).collect();
+        let joiners = std::mem::take(&mut row.joiners)
+            .into_iter()
+            .map(|(_, j)| j)
+            .collect();
         Some((out, joiners))
     }
 
     /// [`Self::seal`] and [`Self::release`] at once: the outcome and its joiners.
     #[cfg(test)]
-    pub(crate) fn settle(&self, execution_id: i64, outcome: Outcome) -> (Arc<Outcome>, Vec<Joined>) {
+    pub(crate) fn settle(
+        &self,
+        execution_id: i64,
+        outcome: Outcome,
+    ) -> (Arc<Outcome>, Vec<Joined>) {
         let out = self.seal(execution_id, outcome);
-        let joiners = self.release(execution_id).map(|(_, j)| j).unwrap_or_default();
+        let joiners = self
+            .release(execution_id)
+            .map(|(_, j)| j)
+            .unwrap_or_default();
         (out, joiners)
     }
 
@@ -342,7 +352,11 @@ impl Ledger {
     /// [`Self::unjoin`] takes it back with. `Err` hands `deliver` back with the
     /// recorded outcome when the execution already settled, or with `None` when it
     /// is gone from the ring.
-    pub(crate) fn join(&self, execution_id: i64, deliver: Joined) -> Result<u64, (Joined, Option<Box<Outcome>>)> {
+    pub(crate) fn join(
+        &self,
+        execution_id: i64,
+        deliver: Joined,
+    ) -> Result<u64, (Joined, Option<Box<Outcome>>)> {
         let mut g = self.inner.lock().expect("ledger poisoned");
         g.joiner_seq += 1;
         let token = g.joiner_seq;
@@ -439,7 +453,10 @@ impl Ledger {
     pub fn forget_done(&self, ids: impl IntoIterator<Item = i64>) {
         let mut g = self.inner.lock().expect("ledger poisoned");
         for id in ids {
-            if g.rows.get(&id).is_some_and(|r| r.outcome.is_some() && r.released) {
+            if g.rows
+                .get(&id)
+                .is_some_and(|r| r.outcome.is_some() && r.released)
+            {
                 g.drop_row(id);
             }
         }
@@ -612,11 +629,9 @@ impl Ledger {
                 .values()
                 .copied()
                 .filter(|id| {
-                    g.rows
-                        .get(id)
-                        .is_some_and(|r| {
-                            r.outcome.is_some() && r.released && r.name.is_some() == named_pass
-                        })
+                    g.rows.get(id).is_some_and(|r| {
+                        r.outcome.is_some() && r.released && r.name.is_some() == named_pass
+                    })
                 })
                 .take(over)
                 .collect();
@@ -641,7 +656,9 @@ impl Inner {
     /// still points HERE: a name rebound to a newer execution must not be
     /// orphaned by the drop of the older one it once named.
     fn drop_row(&mut self, id: i64) {
-        let Some(r) = self.rows.remove(&id) else { return };
+        let Some(r) = self.rows.remove(&id) else {
+            return;
+        };
         self.order.remove(&r.seq);
         if let Some(name) = r.name {
             if self.names.get(&name) == Some(&id) {
@@ -699,7 +716,10 @@ pub fn stored_payload(payload: &Value, named: bool, dead: bool) -> Value {
         return payload.clone();
     }
     let mut kept = Map::new();
-    kept.insert("type".to_string(), payload.get("type").cloned().unwrap_or(Value::Null));
+    kept.insert(
+        "type".to_string(),
+        payload.get("type").cloned().unwrap_or(Value::Null),
+    );
     kept.insert("bytes".to_string(), json!(size));
     Value::Object(kept)
 }
@@ -735,7 +755,11 @@ pub fn stored_outcome(out: &Outcome, named: bool, body_as: crate::jsonsafe::Body
     let size = || match out.body.as_ref() {
         None => fantastic_bundle::py_json_dumps_len(&out.result, true),
         Some(_) => fantastic_bundle::py_json_dumps_len(
-            &crate::jsonsafe::with_body(&out.result, out.body.as_ref(), crate::jsonsafe::BodyAs::Len),
+            &crate::jsonsafe::with_body(
+                &out.result,
+                out.body.as_ref(),
+                crate::jsonsafe::BodyAs::Len,
+            ),
             true,
         ),
     };

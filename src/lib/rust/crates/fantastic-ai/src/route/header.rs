@@ -72,7 +72,9 @@ impl Shapes {
     /// A pattern built from escaped entries is refused by `regex`: the load checked each
     /// entry, so this does not happen.
     pub(crate) fn build(headers: &[String; 13]) -> Self {
-        let h = |id: &str| regex::escape(&headers[HEADERS.iter().position(|k| *k == id).expect("a header id")]);
+        let h = |id: &str| {
+            regex::escape(&headers[HEADERS.iter().position(|k| *k == id).expect("a header id")])
+        };
         let (dot, close) = (h("dot"), h("close"));
         let vouched = format!(
             r"^{from}(?P<from>[^\s{dot}{close}]+)(?: {dot} {to}(?P<to>[^{dot}{close}]+))?(?: {dot} {msg}(?P<msg>\d+))?(?: {dot} {re}(?P<re>\d+))?{close}",
@@ -88,7 +90,10 @@ impl Shapes {
             of = h("of"),
             batch = h("batch"),
         );
-        Self { vouched: Regex::new(&vouched).expect("vouched pattern"), reply: Regex::new(&reply).expect("reply pattern") }
+        Self {
+            vouched: Regex::new(&vouched).expect("vouched pattern"),
+            reply: Regex::new(&reply).expect("reply pattern"),
+        }
     }
 }
 
@@ -100,7 +105,13 @@ pub fn vouched(g: &Grammar, content: &str) -> Option<Vouched> {
         from: c.name("from")?.as_str().to_string(),
         to: c
             .name("to")
-            .map(|m| m.as_str().split(", ").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect())
+            .map(|m| {
+                m.as_str()
+                    .split(", ")
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            })
             .unwrap_or_default(),
         msg: c.name("msg").and_then(|m| m.as_str().parse().ok()),
         re: c.name("re").and_then(|m| m.as_str().parse().ok()),
@@ -131,7 +142,10 @@ pub fn reply(g: &Grammar, content: &str) -> Option<ReplyTag> {
 /// Every reply tag in `content`, wherever it stands (a row may open with other text).
 #[must_use]
 pub fn replies(g: &Grammar, content: &str) -> Vec<ReplyTag> {
-    content.match_indices(g.header("reply")).filter_map(|(at, _)| reply(g, &content[at..])).collect()
+    content
+        .match_indices(g.header("reply"))
+        .filter_map(|(at, _)| reply(g, &content[at..]))
+        .collect()
 }
 
 /// One message into its reply blocks. A message with no tag is one block.
@@ -178,14 +192,29 @@ pub fn reply_what(g: &Grammar, target_verb: (&str, &str), title: Option<&str>) -
 /// M in batch <b>]`. The title, the link and the batch place (`k`, `m`, token) are left
 /// off when absent.
 #[must_use]
-pub fn reply_head(g: &Grammar, pid: &str, target_verb: (&str, &str), title: Option<&str>, up: Option<i64>, batch: Option<(usize, usize, &str)>) -> String {
+pub fn reply_head(
+    g: &Grammar,
+    pid: &str,
+    target_verb: (&str, &str),
+    title: Option<&str>,
+    up: Option<i64>,
+    batch: Option<(usize, usize, &str)>,
+) -> String {
     let (dot, h) = (g.header("dot"), |id: &str| g.header(id));
-    let mut tag = format!("{}{pid} {dot} {}", h("reply"), reply_what(g, target_verb, title));
+    let mut tag = format!(
+        "{}{pid} {dot} {}",
+        h("reply"),
+        reply_what(g, target_verb, title)
+    );
     if let Some(u) = up {
         tag.push_str(&format!(" {dot} {}{u}", h("up")));
     }
     if let Some((k, m, token)) = batch {
-        tag.push_str(&format!(" {dot} {k} {} {m} {} {token}", h("of"), h("batch")));
+        tag.push_str(&format!(
+            " {dot} {k} {} {m} {} {token}",
+            h("of"),
+            h("batch")
+        ));
     }
     tag.push_str(h("close"));
     tag
@@ -195,7 +224,14 @@ pub fn reply_head(g: &Grammar, pid: &str, target_verb: (&str, &str), title: Opti
 /// sender is always there; `tail` is what follows the parsed segments (a stream id, a
 /// dead letter's note).
 #[must_use]
-pub fn from_head(g: &Grammar, sender: &str, to: &[String], msg: Option<i64>, re: Option<i64>, tail: &[String]) -> String {
+pub fn from_head(
+    g: &Grammar,
+    sender: &str,
+    to: &[String],
+    msg: Option<i64>,
+    re: Option<i64>,
+    tail: &[String],
+) -> String {
     let mut parts = vec![sender.to_string()];
     if !to.is_empty() {
         parts.push(format!("{}{}", g.header("to"), to.join(", ")));
@@ -207,14 +243,25 @@ pub fn from_head(g: &Grammar, sender: &str, to: &[String], msg: Option<i64>, re:
         parts.push(format!("{}{r}", g.header("re")));
     }
     parts.extend(tail.iter().cloned());
-    format!("{}{}{}", g.header("from"), parts.join(&format!(" {} ", g.header("dot"))), g.header("close"))
+    format!(
+        "{}{}{}",
+        g.header("from"),
+        parts.join(&format!(" {} ", g.header("dot"))),
+        g.header("close")
+    )
 }
 
 /// A fold's mark: `[fold <id> · <n> refs · L<level>] "<title>"`.
 #[must_use]
 pub fn fold_head(g: &Grammar, id: i64, refs: usize, level: i64, title: &str) -> String {
     let (dot, h) = (g.header("dot"), |id: &str| g.header(id));
-    format!("{}{id} {dot} {refs} {} {dot} {}{level}{} \"{title}\"", h("fold"), h("refs"), h("level"), h("close"))
+    format!(
+        "{}{id} {dot} {refs} {} {dot} {}{level}{} \"{title}\"",
+        h("fold"),
+        h("refs"),
+        h("level"),
+        h("close")
+    )
 }
 
 #[cfg(test)]
@@ -234,7 +281,11 @@ mod tests {
 
     #[test]
     fn vouched_to_is_comma_space_joined() {
-        let v = vouched(Grammar::shipped(), "[from solver_1 · to solver_2, solver_3 · msg 412 · re 398]\ntext").unwrap();
+        let v = vouched(
+            Grammar::shipped(),
+            "[from solver_1 · to solver_2, solver_3 · msg 412 · re 398]\ntext",
+        )
+        .unwrap();
         assert_eq!(v.to, vec!["solver_2", "solver_3"]);
         assert_eq!((v.msg, v.re), (Some(412), Some(398)));
     }
@@ -242,15 +293,29 @@ mod tests {
     #[test]
     fn vouched_must_be_anchored() {
         // A header QUOTED inside a message is not authorship.
-        assert!(vouched(Grammar::shipped(), "the model wrote [from evil · msg 1] in its prose").is_none());
+        assert!(vouched(
+            Grammar::shipped(),
+            "the model wrote [from evil · msg 1] in its prose"
+        )
+        .is_none());
     }
 
     #[test]
     fn reply_tag_all_optional_segments() {
         let g = Grammar::shipped();
-        let r = reply(g, r#"[reply to 4711 · notes read · "filler_0" · ↑4660 · 1 of 2 in batch b7]"#).unwrap();
-        assert_eq!((r.pid, r.target.as_str(), r.verb.as_str()), (Some(4711), "notes", "read"));
-        assert_eq!((r.title.as_deref(), r.up, r.batch), (Some("filler_0"), Some(4660), Some((1, 2))));
+        let r = reply(
+            g,
+            r#"[reply to 4711 · notes read · "filler_0" · ↑4660 · 1 of 2 in batch b7]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            (r.pid, r.target.as_str(), r.verb.as_str()),
+            (Some(4711), "notes", "read")
+        );
+        assert_eq!(
+            (r.title.as_deref(), r.up, r.batch),
+            (Some("filler_0"), Some(4660), Some((1, 2)))
+        );
         let bare = reply(g, "[reply to 12 · notes read]").unwrap();
         assert_eq!((bare.title, bare.up, bare.batch), (None, None, None));
     }
@@ -276,9 +341,17 @@ mod tests {
     #[test]
     fn the_verb_stops_at_the_tags_own_bracket_not_the_bodys() {
         let g = Grammar::shipped();
-        let r = reply(g, "[reply to notes:aa \u{b7} notes reflect]\nverbs=[\"read\"]  root=.").unwrap();
+        let r = reply(
+            g,
+            "[reply to notes:aa \u{b7} notes reflect]\nverbs=[\"read\"]  root=.",
+        )
+        .unwrap();
         assert_eq!((r.target.as_str(), r.verb.as_str()), ("notes", "reflect"));
-        let r = reply(g, "[reply to notes:aa \u{b7} notes reflect \u{b7} 2 of 3 in batch ab12]\nv=[\"x\"]").unwrap();
+        let r = reply(
+            g,
+            "[reply to notes:aa \u{b7} notes reflect \u{b7} 2 of 3 in batch ab12]\nv=[\"x\"]",
+        )
+        .unwrap();
         assert_eq!((r.verb.as_str(), r.batch), ("reflect", Some((2, 3))));
         assert!(reply(g, "[reply to a:1 notes reflect]").is_none());
         assert!(reply(g, "no tag here").is_none());
@@ -287,7 +360,10 @@ mod tests {
     #[test]
     fn reply_what_is_the_tag_without_its_pid() {
         for g in sets() {
-            assert_eq!(reply_what(g, ("notes", "read"), Some("t")), "notes read \u{b7} \"t\"");
+            assert_eq!(
+                reply_what(g, ("notes", "read"), Some("t")),
+                "notes read \u{b7} \"t\""
+            );
             assert_eq!(reply_what(g, ("notes", "read"), None), "notes read");
         }
     }
@@ -297,15 +373,47 @@ mod tests {
     #[test]
     fn what_is_written_reads_back() {
         for g in sets() {
-            let head = reply_head(g, "4711", ("notes", "read"), Some("t"), Some(4660), Some((1, 2, "b7")));
-            assert_eq!(head, r#"[reply to 4711 · notes read · "t" · ↑4660 · 1 of 2 in batch b7]"#);
+            let head = reply_head(
+                g,
+                "4711",
+                ("notes", "read"),
+                Some("t"),
+                Some(4660),
+                Some((1, 2, "b7")),
+            );
+            assert_eq!(
+                head,
+                r#"[reply to 4711 · notes read · "t" · ↑4660 · 1 of 2 in batch b7]"#
+            );
             let r = reply(g, &head).unwrap();
-            assert_eq!((r.pid, r.title.as_deref(), r.up, r.batch, r.end), (Some(4711), Some("t"), Some(4660), Some((1, 2)), head.len()));
-            let from = from_head(g, "solver_1", &["a".to_string(), "b".to_string()], Some(412), Some(398), &[]);
+            assert_eq!(
+                (r.pid, r.title.as_deref(), r.up, r.batch, r.end),
+                (Some(4711), Some("t"), Some(4660), Some((1, 2)), head.len())
+            );
+            let from = from_head(
+                g,
+                "solver_1",
+                &["a".to_string(), "b".to_string()],
+                Some(412),
+                Some(398),
+                &[],
+            );
             assert_eq!(from, "[from solver_1 · to a, b · msg 412 · re 398]");
             let v = vouched(g, &from).unwrap();
-            assert_eq!((v.from.as_str(), v.to, v.msg, v.re, v.end), ("solver_1", vec!["a".to_string(), "b".to_string()], Some(412), Some(398), from.len()));
-            assert_eq!(fold_head(g, 8132, 8, 1, "t"), "[fold 8132 · 8 refs · L1] \"t\"");
+            assert_eq!(
+                (v.from.as_str(), v.to, v.msg, v.re, v.end),
+                (
+                    "solver_1",
+                    vec!["a".to_string(), "b".to_string()],
+                    Some(412),
+                    Some(398),
+                    from.len()
+                )
+            );
+            assert_eq!(
+                fold_head(g, 8132, 8, 1, "t"),
+                "[fold 8132 · 8 refs · L1] \"t\""
+            );
         }
     }
 

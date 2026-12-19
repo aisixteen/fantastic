@@ -60,7 +60,15 @@ impl Client {
                 s.push('\n');
             }
         });
-        Ok(Self { child, stdin, out, next_id: 0, early: Vec::new(), stderr, drain: Some(drain) })
+        Ok(Self {
+            child,
+            stdin,
+            out,
+            next_id: 0,
+            early: Vec::new(),
+            stderr,
+            drain: Some(drain),
+        })
     }
 
     /// Everything the process wrote to stderr so far.
@@ -81,8 +89,19 @@ impl Client {
             Ok(Ok(Some(line))) if !line.is_empty() => Ok(serde_json::from_str(&line)?),
             _ => {
                 let e = self.stderr();
-                let tail: String = e.chars().rev().take(400).collect::<Vec<_>>().into_iter().rev().collect();
-                Err(format!("no reply within {}s; stderr: {tail}", READ_TIMEOUT.as_secs()).into())
+                let tail: String = e
+                    .chars()
+                    .rev()
+                    .take(400)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect();
+                Err(format!(
+                    "no reply within {}s; stderr: {tail}",
+                    READ_TIMEOUT.as_secs()
+                )
+                .into())
             }
         }
     }

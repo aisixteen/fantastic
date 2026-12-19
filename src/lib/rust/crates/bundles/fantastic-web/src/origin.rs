@@ -26,7 +26,10 @@ pub(crate) fn effective_host(rec: &Map<String, Value>) -> String {
 /// spellings when it binds loopback. NEVER derived from the request Host header.
 pub(crate) fn own_origins(rec: &Map<String, Value>) -> BTreeSet<String> {
     let host = effective_host(rec);
-    let port = rec.get("port").and_then(Value::as_u64).map_or_else(|| "None".to_string(), |p| p.to_string());
+    let port = rec
+        .get("port")
+        .and_then(Value::as_u64)
+        .map_or_else(|| "None".to_string(), |p| p.to_string());
     let mut out = BTreeSet::from([format!("http://{host}:{port}")]);
     if matches!(host.as_str(), "127.0.0.1" | "localhost" | "::1") {
         out.insert(format!("http://127.0.0.1:{port}"));
@@ -43,7 +46,10 @@ pub(crate) fn own_origins(rec: &Map<String, Value>) -> BTreeSet<String> {
 /// answers only `0.0.0.0:<port>`.
 pub(crate) fn own_authorities(rec: &Map<String, Value>) -> BTreeSet<String> {
     let host = effective_host(rec);
-    let port = rec.get("port").and_then(Value::as_u64).map_or_else(|| "None".to_string(), |p| p.to_string());
+    let port = rec
+        .get("port")
+        .and_then(Value::as_u64)
+        .map_or_else(|| "None".to_string(), |p| p.to_string());
     let own = if host.contains(':') {
         format!("[{host}]:{port}")
     } else {
@@ -117,7 +123,10 @@ pub(crate) fn guard(
         );
         return Some(refuse(
             websocket,
-            format!("host {} is not this server's own authority", quote_str(&host)),
+            format!(
+                "host {} is not this server's own authority",
+                quote_str(&host)
+            ),
             "address the host by its bound host:port (a loopback bind also answers \
 localhost, 127.0.0.1 and [::1] on that port)",
         ));

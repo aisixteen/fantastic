@@ -27,10 +27,7 @@ fn with_sections(base: String, sections: &[&str]) -> String {
 /// The whole text: what a connected MCP client is told, then each embedder section the launcher passed
 /// (none for `fantastic`).
 pub fn text(sections: &[&str]) -> String {
-    with_sections(
-        format!("{INSTRUCTIONS}\n"),
-        sections,
-    )
+    with_sections(format!("{INSTRUCTIONS}\n"), sections)
 }
 
 #[cfg(test)]

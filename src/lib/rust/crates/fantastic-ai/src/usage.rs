@@ -75,9 +75,20 @@ impl Counts {
     fn cost(&self, book: &PriceBook, model: &str, backend: &str) -> Option<Cost> {
         let p = book.prices_for(model)?;
         let defaults = cache_defaults_of(backend);
-        let split = Tally { input: self.input, write_5m: self.write, read: self.read, output: self.output, ..Tally::default() };
-        let flat = Tally { input: self.prompt(), output: self.output, ..Tally::default() };
-        cost_of(model, split, Tally::default(), &p, defaults).or_else(|| cost_of(model, flat, Tally::default(), &p, defaults))
+        let split = Tally {
+            input: self.input,
+            write_5m: self.write,
+            read: self.read,
+            output: self.output,
+            ..Tally::default()
+        };
+        let flat = Tally {
+            input: self.prompt(),
+            output: self.output,
+            ..Tally::default()
+        };
+        cost_of(model, split, Tally::default(), &p, defaults)
+            .or_else(|| cost_of(model, flat, Tally::default(), &p, defaults))
     }
 }
 
@@ -127,13 +138,23 @@ impl Counter {
             l.by_model.entry(model.clone()).or_default().bump(c);
         }
         if let Some(chat) = &self.caller {
-            l.by_agent.entry(chat.clone()).or_default().entry(model).or_default().bump(c);
+            l.by_agent
+                .entry(chat.clone())
+                .or_default()
+                .entry(model)
+                .or_default()
+                .bump(c);
         }
     }
 
     /// One reply's reported usage: one request, its `prompt` and `output` tokens.
     pub fn add(&self, prompt: i64, output: i64) {
-        self.put(Counts { requests: 1, input: prompt, output, ..Counts::default() });
+        self.put(Counts {
+            requests: 1,
+            input: prompt,
+            output,
+            ..Counts::default()
+        });
     }
 
     /// One OpenAI-wire `usage` object: one request, its `prompt_tokens` (the cache split in
@@ -199,7 +220,11 @@ pub fn now(kernel: &Kernel, agent_id: &str, backend: &str) -> Value {
         rest.output -= u.output;
     }
     if rest.requests != 0 || rest.prompt() != 0 || rest.output != 0 {
-        let model = meta.get("model").and_then(Value::as_str).unwrap_or_default().to_string();
+        let model = meta
+            .get("model")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
         by_model.entry(model).or_default().bump(rest);
     }
     let priced = !book.is_empty();
@@ -270,16 +295,22 @@ pub fn now(kernel: &Kernel, agent_id: &str, backend: &str) -> Value {
 pub fn reply(kernel: &Kernel, agent_id: &str, backend: &str, reset: bool) -> Value {
     let out = now(kernel, agent_id, backend);
     if reset {
-        *counter(kernel, agent_id).ledger.lock().expect("usage poisoned") = Ledger::default();
+        *counter(kernel, agent_id)
+            .ledger
+            .lock()
+            .expect("usage poisoned") = Ledger::default();
     }
     out
 }
 
 /// Forget the agent's counts (its delete): an id re-created later starts clean.
 pub fn forget(kernel: &Kernel, agent_id: &str) {
-    table(kernel).0.lock().expect("usage table poisoned").remove(agent_id);
+    table(kernel)
+        .0
+        .lock()
+        .expect("usage table poisoned")
+        .remove(agent_id);
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -304,13 +335,36 @@ mod tests {
         c.for_pass(Some("m2"), Some("w1".into())).add(50, 5);
         let v = now(&kernel, "p", "openai_backend");
         let [k_in, k_write, k_read, k_out] = crate::USAGE_KEYS;
-        assert_eq!((v["requests"].clone(), v[k_in].clone(), v[k_write].clone(), v[k_read].clone(), v[k_out].clone()),
-                   (json!(3), json!(70), json!(40), json!(140), json!(19)), "{v}");
+        assert_eq!(
+            (
+                v["requests"].clone(),
+                v[k_in].clone(),
+                v[k_write].clone(),
+                v[k_read].clone(),
+                v[k_out].clone()
+            ),
+            (json!(3), json!(70), json!(40), json!(140), json!(19)),
+            "{v}"
+        );
         assert_eq!(v["prompt_tokens"], json!(250), "{v}");
-        assert!(v.get("cached_tokens").is_none() && v.get("cost_usd").is_none(), "unpriced: no cost, {v}");
-        for (part, total) in [("requests", "requests"), ("input", k_in), ("cache_write", k_write), ("cache_read", k_read), ("output", k_out)] {
+        assert!(
+            v.get("cached_tokens").is_none() && v.get("cost_usd").is_none(),
+            "unpriced: no cost, {v}"
+        );
+        for (part, total) in [
+            ("requests", "requests"),
+            ("input", k_in),
+            ("cache_write", k_write),
+            ("cache_read", k_read),
+            ("output", k_out),
+        ] {
             for key in ["by_model", "by_agent"] {
-                let sum: i64 = v[key].as_object().unwrap().values().map(|x| x[part].as_i64().unwrap()).sum();
+                let sum: i64 = v[key]
+                    .as_object()
+                    .unwrap()
+                    .values()
+                    .map(|x| x[part].as_i64().unwrap())
+                    .sum();
                 assert_eq!(json!(sum), v[total], "{key} {part}: {v}");
             }
         }
@@ -321,10 +375,16 @@ mod tests {
     #[test]
     fn a_reset_zeroes_the_breakdowns_too() {
         let kernel = Kernel::new();
-        counter(&kernel, "p").for_pass(Some("m"), Some("c".into())).add(1, 1);
+        counter(&kernel, "p")
+            .for_pass(Some("m"), Some("c".into()))
+            .add(1, 1);
         assert_eq!(reply(&kernel, "p", "x", true)["requests"], json!(1));
         let v = now(&kernel, "p", "x");
         assert_eq!(v["requests"], json!(0));
-        assert!(v["by_model"].as_object().unwrap().is_empty() && v["by_agent"].as_object().unwrap().is_empty(), "{v}");
+        assert!(
+            v["by_model"].as_object().unwrap().is_empty()
+                && v["by_agent"].as_object().unwrap().is_empty(),
+            "{v}"
+        );
     }
 }

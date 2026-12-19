@@ -17,8 +17,8 @@ use async_trait::async_trait;
 use fantastic_ai::provider::{Provider, ProviderError, ProviderEvent, ProviderStream};
 use fantastic_kernel::bootstrap::{bootstrap, BootstrapOptions};
 use fantastic_kernel::bundle::{BundleError, BundleRegistry, Handler, Reply};
-use fantastic_kernel::test_support::{register_fake_store, register_root_loader, wire_fake_store};
 use fantastic_kernel::test_support::as_agent;
+use fantastic_kernel::test_support::{register_fake_store, register_root_loader, wire_fake_store};
 use fantastic_kernel::{AgentId, Item, Kernel, Outcome};
 use serde_json::{json, Value};
 
@@ -48,7 +48,12 @@ impl Handler for Probe {
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
     }
-    async fn handle(&self, id: &AgentId, call: Self::Call, _k: &Arc<Kernel>) -> Result<Reply, BundleError> {
+    async fn handle(
+        &self,
+        id: &AgentId,
+        call: Self::Call,
+        _k: &Arc<Kernel>,
+    ) -> Result<Reply, BundleError> {
         use probe_verbs::Call;
         match call {
             Call::Reflect(_) => Ok(Some(json!({"id": id.0, "sentence": "probe"}))),
@@ -73,7 +78,9 @@ struct Canned;
 #[async_trait]
 impl Provider for Canned {
     async fn chat(&self, _m: &[Value], _max: Option<i64>) -> Result<ProviderStream, ProviderError> {
-        let ev = Ok(ProviderEvent::Token("noted {\"name\":\"done\",\"arguments\":{}}".into()));
+        let ev = Ok(ProviderEvent::Token(
+            "noted {\"name\":\"done\",\"arguments\":{}}".into(),
+        ));
         Ok(Box::pin(futures_util::stream::iter(vec![ev])))
     }
     fn model(&self) -> String {
@@ -99,7 +106,12 @@ impl Handler for CannedProvider {
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
     }
-    async fn handle(&self, id: &AgentId, call: Self::Call, k: &Arc<Kernel>) -> Result<Reply, BundleError> {
+    async fn handle(
+        &self,
+        id: &AgentId,
+        call: Self::Call,
+        k: &Arc<Kernel>,
+    ) -> Result<Reply, BundleError> {
         fantastic_ai::remote_provider::handle(
             id,
             call,
@@ -122,9 +134,15 @@ fn registry(dir: &Path) -> BundleRegistry {
     let mut reg = BundleRegistry::new();
     register_root_loader(&mut reg);
     register_fake_store(&mut reg, &dir.join(".fantastic"));
-    reg.register(fantastic_sqlite_store::HANDLER_MODULE, fantastic_sqlite_store::SqliteStoreBundle);
+    reg.register(
+        fantastic_sqlite_store::HANDLER_MODULE,
+        fantastic_sqlite_store::SqliteStoreBundle,
+    );
     reg.register("sql_probe.tools", Probe::default());
-    reg.register("ai_chat.tools", fantastic_ai_core::chat_bundle::AiChatBundle);
+    reg.register(
+        "ai_chat.tools",
+        fantastic_ai_core::chat_bundle::AiChatBundle,
+    );
     reg.register("canned_provider.tools", CannedProvider);
     reg
 }
@@ -139,18 +157,31 @@ fn boot(dir: &Path) -> Arc<Kernel> {
 }
 
 async fn call(k: &Arc<Kernel>, target: &str, payload: Value) -> Outcome {
-    fantastic_kernel::test_support::send_settled(k, vec![Item::new(AgentId::from(target), payload)]).await.remove(0)
+    fantastic_kernel::test_support::send_settled(k, vec![Item::new(AgentId::from(target), payload)])
+        .await
+        .remove(0)
 }
 
 async fn call_as(k: &Arc<Kernel>, who: &str, target: &str, payload: Value) -> Value {
-    as_agent(AgentId::from(who), fantastic_kernel::test_support::send_settled(k, vec![Item::new(AgentId::from(target), payload)]))
-        .await
-        .remove(0)
-        .result
+    as_agent(
+        AgentId::from(who),
+        fantastic_kernel::test_support::send_settled(
+            k,
+            vec![Item::new(AgentId::from(target), payload)],
+        ),
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 async fn call_named(k: &Arc<Kernel>, target: &str, payload: Value, name: &str) -> Outcome {
-    fantastic_kernel::test_support::send_settled(k, vec![Item::new(AgentId::from(target), payload).with_id(name)]).await.remove(0)
+    fantastic_kernel::test_support::send_settled(
+        k,
+        vec![Item::new(AgentId::from(target), payload).with_id(name)],
+    )
+    .await
+    .remove(0)
 }
 
 fn root_id(k: &Arc<Kernel>) -> String {
@@ -158,7 +189,10 @@ fn root_id(k: &Arc<Kernel>) -> String {
 }
 
 fn guid(k: &Arc<Kernel>) -> String {
-    k.root().unwrap().record().meta["guid"].as_str().unwrap().to_string()
+    k.root().unwrap().record().meta["guid"]
+        .as_str()
+        .unwrap()
+        .to_string()
 }
 
 async fn create(k: &Arc<Kernel>, fields: Value) {
@@ -177,23 +211,37 @@ async fn wire(k: &Arc<Kernel>, dir: &Path, probes: &[&str]) {
     fantastic_kernel::test_support::boot_root(k).await; // mints the guid
     wire_fake_store(k, &dir.join(".fantastic")).await;
     // the store keeps no list of readers: each holds its own line on it
-    create(k, json!({
-        "id": "memory", "handler_module": fantastic_sqlite_store::HANDLER_MODULE,
-        "path": "mem.db", "synchronous": "normal",
-    }))
+    create(
+        k,
+        json!({
+            "id": "memory", "handler_module": fantastic_sqlite_store::HANDLER_MODULE,
+            "path": "mem.db", "synchronous": "normal",
+        }),
+    )
     .await;
-    let r = call(k, "kernel", json!({"type": "update_agent", "id": root_id(k), "memory_store_id": "memory"})).await;
+    let r = call(
+        k,
+        "kernel",
+        json!({"type": "update_agent", "id": root_id(k), "memory_store_id": "memory"}),
+    )
+    .await;
     assert!(r.result.get("error").is_none(), "{}", r.result);
     for p in probes {
-        create(k, json!({
-            "id": p, "handler_module": "sql_probe.tools",
-            "can": {"memory": {"call": ["*"]}},
-        }))
+        create(
+            k,
+            json!({
+                "id": p, "handler_module": "sql_probe.tools",
+                "can": {"memory": {"call": ["*"]}},
+            }),
+        )
         .await;
     }
-    create(k, json!({
-        "id": "canned_p", "handler_module": "canned_provider.tools",
-    }))
+    create(
+        k,
+        json!({
+            "id": "canned_p", "handler_module": "canned_provider.tools",
+        }),
+    )
     .await;
     create(k, json!({
         "id": "ai", "handler_module": "ai_chat.tools", "provider_id": "canned_p", "model": "canned",
@@ -222,14 +270,26 @@ fn count(db: &rusqlite::Connection, sql: &str) -> i64 {
 
 fn child(phase: &str, dir: &Path) {
     let out = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "restart_child", "--nocapture", "--test-threads=1"])
+        .args([
+            "--exact",
+            "restart_child",
+            "--nocapture",
+            "--test-threads=1",
+        ])
         .env("SQLITE_STORE_PHASE", phase)
         .env("SQLITE_STORE_DIR", dir)
         .output()
         .unwrap();
-    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert!(out.status.success(), "phase {phase} failed:\n{text}");
-    assert!(text.contains(&format!("PHASE {phase} OK")), "phase {phase} never ran:\n{text}");
+    assert!(
+        text.contains(&format!("PHASE {phase} OK")),
+        "phase {phase} never ran:\n{text}"
+    );
 }
 
 #[test]
@@ -252,18 +312,32 @@ fn restart_keeps_ids_folds_and_owners() {
 /// parent set the phase.
 #[tokio::test]
 async fn restart_child() {
-    let Ok(phase) = std::env::var("SQLITE_STORE_PHASE") else { return };
+    let Ok(phase) = std::env::var("SQLITE_STORE_PHASE") else {
+        return;
+    };
     let dir = std::path::PathBuf::from(std::env::var("SQLITE_STORE_DIR").unwrap());
     let facts = dir.join("facts.json");
     if phase == "owners_write" {
         let k = boot(&dir);
         wire(&k, &dir, &["probe", "probe2"]).await;
         let (a, b, fold, c) = (k.mint_id(), k.mint_id(), k.mint_id(), k.mint_id());
-        let r = call_as(&k, "probe", "memory", json!({"type": "append", "rows": [
+        let r = call_as(
+            &k,
+            "probe",
+            "memory",
+            json!({"type": "append", "rows": [
             {"id": a, "content": "p one"}, {"id": b, "content": "p two"},
-            {"id": fold, "kind": "fold", "content": "summary", "refs": [a, b]}]})).await;
+            {"id": fold, "kind": "fold", "content": "summary", "refs": [a, b]}]}),
+        )
+        .await;
         assert!(r.get("reason").is_none(), "{r}");
-        let r = call_as(&k, "probe2", "memory", json!({"type": "append", "rows": [{"id": c, "content": "q one"}]})).await;
+        let r = call_as(
+            &k,
+            "probe2",
+            "memory",
+            json!({"type": "append", "rows": [{"id": c, "content": "q one"}]}),
+        )
+        .await;
         assert!(r.get("reason").is_none(), "{r}");
         let r = call_as(&k, "probe", "memory", json!({"type": "prune", "ids": [a]})).await;
         assert_eq!(r["pruned"], json!(1), "{r}");
@@ -281,15 +355,44 @@ async fn restart_child() {
         assert_eq!(out["started"], json!(true), "{out}");
         let p = call_as(&k, "probe", "memory", json!({"type": "read"})).await["rows"].clone();
         let q = call_as(&k, "probe2", "memory", json!({"type": "read"})).await["rows"].clone();
-        assert_eq!(p, f["p"], "probe's rows, the fold's refs and the prune are back");
+        assert_eq!(
+            p, f["p"],
+            "probe's rows, the fold's refs and the prune are back"
+        );
         assert_eq!(q, f["q"], "probe2's rows are its own");
-        let fold = p.as_array().unwrap().iter().find(|r| r["id"] == f["fold"]).expect("the fold");
-        assert_eq!(fold["refs"], json!([f["b"]]), "the pruned member's ref is gone");
+        let fold = p
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == f["fold"])
+            .expect("the fold");
+        assert_eq!(
+            fold["refs"],
+            json!([f["b"]]),
+            "the pruned member's ref is gone"
+        );
         // the counter continues: a row without an id lands above every old id
-        let r = call_as(&k, "probe", "memory", json!({"type": "append", "rows": [{"content": "fresh"}]})).await;
+        let r = call_as(
+            &k,
+            "probe",
+            "memory",
+            json!({"type": "append", "rows": [{"content": "fresh"}]}),
+        )
+        .await;
         let fresh = r["ids"][0].as_i64().unwrap_or_else(|| panic!("{r}"));
-        assert!(fresh >= f["max"].as_i64().unwrap(), "{fresh} reuses an id below {}", f["max"]);
-        let old_max = p.as_array().unwrap().iter().chain(q.as_array().unwrap()).filter_map(|r| r["id"].as_i64()).max().unwrap();
+        assert!(
+            fresh >= f["max"].as_i64().unwrap(),
+            "{fresh} reuses an id below {}",
+            f["max"]
+        );
+        let old_max = p
+            .as_array()
+            .unwrap()
+            .iter()
+            .chain(q.as_array().unwrap())
+            .filter_map(|r| r["id"].as_i64())
+            .max()
+            .unwrap();
         assert!(fresh > old_max, "{fresh} <= {old_max}");
         k.shutdown().await;
     } else if phase == "write" {
@@ -303,21 +406,41 @@ async fn restart_child() {
         // the pass runs on after its send settles: read its end, then clear
         let me = AgentId::from("w_pass");
         let mut ends = k.ensure_inbox(&me);
-        assert!(fantastic_kernel::send::as_operator(k.watch(&AgentId::from("ai"), me)).await.is_none());
-        let pass = call(&k, "ai", json!({"type": "send", "client_id": "cli", "text": "remember the lighthouse"})).await;
+        assert!(
+            fantastic_kernel::send::as_operator(k.watch(&AgentId::from("ai"), me))
+                .await
+                .is_none()
+        );
+        let pass = call(
+            &k,
+            "ai",
+            json!({"type": "send", "client_id": "cli", "text": "remember the lighthouse"}),
+        )
+        .await;
         assert!(pass.result.get("error").is_none(), "{}", pass.result);
         tokio::time::timeout(std::time::Duration::from_secs(30), async {
             while let Some(ev) = ends.recv().await {
                 let p = &ev.payload;
-                if p["type"] == "status" && ["done", "failed", "stalled"].contains(&p["phase"].as_str().unwrap_or_default()) {
+                if p["type"] == "status"
+                    && ["done", "failed", "stalled"]
+                        .contains(&p["phase"].as_str().unwrap_or_default())
+                {
                     break;
                 }
             }
         })
         .await
         .expect("the pass ended");
-        let cleared = call(&k, "ai", json!({"type": "context_clear", "why": "new thread"})).await.result;
-        let fold = cleared["cleared"].as_i64().unwrap_or_else(|| panic!("no clear-fold: {cleared}"));
+        let cleared = call(
+            &k,
+            "ai",
+            json!({"type": "context_clear", "why": "new thread"}),
+        )
+        .await
+        .result;
+        let fold = cleared["cleared"]
+            .as_i64()
+            .unwrap_or_else(|| panic!("no clear-fold: {cleared}"));
         let head = call(&k, "ai", json!({"type": "history"})).await.result;
         k.shutdown().await;
         let f = json!({
@@ -331,7 +454,10 @@ async fn restart_child() {
         assert_eq!(json!(guid(&k)), f["guid"], "the same kernel identity");
         let out = k.start(false).await;
         assert_eq!(out["started"], json!(true), "{out}");
-        assert!(k.rows.next_id() >= f["next_id"].as_i64().unwrap(), "ids never repeat across a restart");
+        assert!(
+            k.rows.next_id() >= f["next_id"].as_i64().unwrap(),
+            "ids never repeat across a restart"
+        );
         // the ledger: read back from the file
         let led = call(&k, "kernel", json!({"type": "ledger"})).await.result;
         let by: HashMap<i64, Value> = led["executions"]
@@ -343,20 +469,34 @@ async fn restart_child() {
         let named = f["named"].as_i64().unwrap();
         let dead = f["dead"].as_i64().unwrap();
         assert_eq!(by[&named]["status"], json!("completed"), "{led}");
-        assert_eq!(by[&dead]["status"], json!("failed"), "the dead letter is back");
+        assert_eq!(
+            by[&dead]["status"],
+            json!("failed"),
+            "the dead letter is back"
+        );
         assert!(by[&dead].get("acked").is_none());
         // named dedup: the earlier process's answer, the step not run again
         let again = call_named(&k, "probe", json!({"type": "count"}), "nightly").await;
         assert_eq!(again.result["n"], json!(1));
-        assert_eq!(again.result["pid"], f["pid"], "answered from the store, not re-run here");
+        assert_eq!(
+            again.result["pid"], f["pid"],
+            "answered from the store, not re-run here"
+        );
         // the AI's head, read from the store by a fresh ai_core
         let head = call(&k, "ai", json!({"type": "history"})).await.result;
         assert_eq!(head["rows"], f["head"], "{head}");
-        let members = call(&k, "ai", json!({"type": "history", "fold": f["fold"]})).await.result;
+        let members = call(&k, "ai", json!({"type": "history", "fold": f["fold"]}))
+            .await
+            .result;
         let text = serde_json::to_string(&members).unwrap();
-        assert!(text.contains("remember the lighthouse"), "the fold's members are back: {members}");
+        assert!(
+            text.contains("remember the lighthouse"),
+            "the fold's members are back: {members}"
+        );
         // the dead letter can be acked now, in the new process
-        let acked = call(&k, "kernel", json!({"type": "ack_deadletter", "id": dead})).await.result;
+        let acked = call(&k, "kernel", json!({"type": "ack_deadletter", "id": dead}))
+            .await
+            .result;
         assert_eq!(acked, json!({"acked": true, "id": dead}));
         k.shutdown().await;
     }
@@ -378,7 +518,11 @@ async fn pruning_a_member_drops_its_fold_ref_in_the_file() {
     assert_eq!(count(&db, "SELECT COUNT(*) FROM fold_refs"), 2);
     let pr = call_as(&k, "alice", "memory", json!({"type": "prune", "ids": [a]})).await;
     assert!(pr.get("reason").is_none(), "{pr}");
-    assert_eq!(count(&db, "SELECT COUNT(*) FROM fold_refs"), 1, "the FK cascade took the member's ref");
+    assert_eq!(
+        count(&db, "SELECT COUNT(*) FROM fold_refs"),
+        1,
+        "the FK cascade took the member's ref"
+    );
     k.shutdown().await;
 }
 
@@ -392,12 +536,24 @@ async fn close_all_after_shutdown_leaves_only_the_db() {
     let dir = tmp.path().to_path_buf();
     let k = in_dir(&dir, &["alice"]).await;
     let a = k.mint_id();
-    let r = call_as(&k, "alice", "memory", json!({"type": "append", "rows": [{"id": a, "content": "kept"}]})).await;
+    let r = call_as(
+        &k,
+        "alice",
+        "memory",
+        json!({"type": "append", "rows": [{"id": a, "content": "kept"}]}),
+    )
+    .await;
     assert!(r.get("reason").is_none(), "{r}");
-    assert!(dir.join("mem.db-wal").exists(), "a WAL while the store is open");
+    assert!(
+        dir.join("mem.db-wal").exists(),
+        "a WAL while the store is open"
+    );
     k.shutdown().await;
     assert!(fantastic_sqlite_store::close_all(&k).is_empty());
-    assert!(!dir.join("mem.db-wal").exists(), "the WAL is folded in and gone");
+    assert!(
+        !dir.join("mem.db-wal").exists(),
+        "the WAL is folded in and gone"
+    );
     assert!(!dir.join("mem.db-shm").exists());
     assert!(count(&open_db(&dir), "SELECT COUNT(*) FROM rows") >= 1);
 }
@@ -430,9 +586,22 @@ async fn many_agents_and_the_flusher_share_one_file() {
     k.flush_executions().await;
     for name in &names {
         let r = call_as(&k, name, "memory", json!({"type": "read", "limit": 1000})).await;
-        assert_eq!(r["rows"].as_array().map(Vec::len), Some(ROWS), "{name}: {r}");
-        let hit = call_as(&k, name, "memory", json!({"type": "search", "query": format!("{name} row 7")})).await;
-        assert!(!hit["matches"].as_array().unwrap().is_empty(), "{name}: FTS finds its own row: {hit}");
+        assert_eq!(
+            r["rows"].as_array().map(Vec::len),
+            Some(ROWS),
+            "{name}: {r}"
+        );
+        let hit = call_as(
+            &k,
+            name,
+            "memory",
+            json!({"type": "search", "query": format!("{name} row 7")}),
+        )
+        .await;
+        assert!(
+            !hit["matches"].as_array().unwrap().is_empty(),
+            "{name}: FTS finds its own row: {hit}"
+        );
     }
     let db = open_db(&dir);
     let kernel_owner = format!("{}|kernel", guid(&k));
@@ -443,8 +612,13 @@ async fn many_agents_and_the_flusher_share_one_file() {
             |r| r.get(0),
         )
         .unwrap();
-    assert!(settles >= (AGENTS * ROWS) as i64, "every work call settled into the file: {settles}");
-    let ok: String = db.query_row("PRAGMA integrity_check", [], |r| r.get(0)).unwrap();
+    assert!(
+        settles >= (AGENTS * ROWS) as i64,
+        "every work call settled into the file: {settles}"
+    );
+    let ok: String = db
+        .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+        .unwrap();
     assert_eq!(ok, "ok");
     k.shutdown().await;
 }
@@ -464,15 +638,24 @@ async fn a_stop_keeps_the_file_and_delete_agent_removes_it() {
     let dir = tmp.path().to_path_buf();
     let k = in_dir(&dir, &["alice"]).await;
     // a second store, so the kernel keeps its own while this one is deleted
-    create(&k, json!({
-        "id": "notes", "handler_module": fantastic_sqlite_store::HANDLER_MODULE,
-        "path": "notes.db",
-    }))
+    create(
+        &k,
+        json!({
+            "id": "notes", "handler_module": fantastic_sqlite_store::HANDLER_MODULE,
+            "path": "notes.db",
+        }),
+    )
     .await;
     let r = call(&k, "kernel", json!({"type": "update_agent", "id": "alice", "can": {"memory": {"call": ["*"]}, "notes": {"call": ["*"]}}})).await;
     assert!(r.result.get("error").is_none(), "{}", r.result);
     let row = k.mint_id();
-    let r = call_as(&k, "alice", "notes", json!({"type": "append", "rows": [{"id": row, "content": "keep me"}]})).await;
+    let r = call_as(
+        &k,
+        "alice",
+        "notes",
+        json!({"type": "append", "rows": [{"id": row, "content": "keep me"}]}),
+    )
+    .await;
     assert!(r.get("reason").is_none(), "{r}");
     for _ in 0..5 {
         call(&k, "alice", json!({"type": "work"})).await;
@@ -480,12 +663,18 @@ async fn a_stop_keeps_the_file_and_delete_agent_removes_it() {
     k.flush_executions().await;
     let before = count(&open_db(&dir), "SELECT COUNT(*) FROM rows");
     k.shutdown().await; // kernel_stop: the teardown walk runs over both stores
-    // …then the host closes the files after the final flush, as `vm` does — on
-    // Windows an open SQLite file cannot be deleted by the next kernel.
+                        // …then the host closes the files after the final flush, as `vm` does — on
+                        // Windows an open SQLite file cannot be deleted by the next kernel.
     assert!(fantastic_sqlite_store::close_all(&k).is_empty());
-    assert!(dir.join("notes.db").is_file() && dir.join("mem.db").is_file(), "a stop deletes nothing");
+    assert!(
+        dir.join("notes.db").is_file() && dir.join("mem.db").is_file(),
+        "a stop deletes nothing"
+    );
     let after = count(&open_db(&dir), "SELECT COUNT(*) FROM rows");
-    assert!(after >= before, "every row is still in the file: {before} → {after}");
+    assert!(
+        after >= before,
+        "every row is still in the file: {before} → {after}"
+    );
     let notes = rusqlite::Connection::open(dir.join("notes.db")).unwrap();
     assert_eq!(count(&notes, "SELECT COUNT(*) FROM rows"), 1);
     drop(notes);
@@ -499,7 +688,10 @@ async fn a_stop_keeps_the_file_and_delete_agent_removes_it() {
     for f in ["notes.db", "notes.db-wal", "notes.db-shm"] {
         assert!(!dir.join(f).exists(), "{f} survived delete_agent");
     }
-    assert!(dir.join("mem.db").is_file(), "only the deleted store's file goes");
+    assert!(
+        dir.join("mem.db").is_file(),
+        "only the deleted store's file goes"
+    );
     k.shutdown().await;
 }
 
@@ -516,19 +708,36 @@ async fn delete_agent_purges_rows_and_overwrites_bytes() {
     let k = in_dir(&dir, &["alice"]).await;
     let marker = "zqxv7k2m9wprt4hn8ycb3ujd5fsle6go";
     let (a, b, fold) = (k.mint_id(), k.mint_id(), k.mint_id());
-    let r = call_as(&k, "ai", "memory", json!({"type": "append", "rows": [
+    let r = call_as(
+        &k,
+        "ai",
+        "memory",
+        json!({"type": "append", "rows": [
         {"id": a, "role": "user", "content": format!("the secret is {marker}")},
         {"id": b, "role": "assistant", "content": "noted"},
-        {"id": fold, "kind": "fold", "content": "summary", "refs": [a, b]}]})).await;
+        {"id": fold, "kind": "fold", "content": "summary", "refs": [a, b]}]}),
+    )
+    .await;
     assert!(r.get("reason").is_none(), "{r}");
     // a bystander's row must survive
     let keep = k.mint_id();
-    let r = call_as(&k, "alice", "memory", json!({"type": "append", "rows": [{"id": keep, "content": "bystander"}]})).await;
+    let r = call_as(
+        &k,
+        "alice",
+        "memory",
+        json!({"type": "append", "rows": [{"id": keep, "content": "bystander"}]}),
+    )
+    .await;
     assert!(r.get("reason").is_none(), "{r}");
     let owner = format!("{}|ai", guid(&k));
     let alice = format!("{}|alice", guid(&k));
     let n = |db: &rusqlite::Connection, table: &str| {
-        db.query_row(&format!("SELECT COUNT(*) FROM {table} WHERE owner = ?1"), [&owner], |r| r.get::<_, i64>(0)).unwrap()
+        db.query_row(
+            &format!("SELECT COUNT(*) FROM {table} WHERE owner = ?1"),
+            [&owner],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap()
     };
     let db = open_db(&dir);
     assert_eq!(n(&db, "rows"), 3);
@@ -543,14 +752,25 @@ async fn delete_agent_purges_rows_and_overwrites_bytes() {
     // so the marker is left ONLY in the agent's rows.
     let db = open_db(&dir);
     db.pragma_update(None, "secure_delete", "ON").unwrap();
-    db.execute("DELETE FROM rows WHERE owner = ?1", [format!("{}|kernel", guid(&k))]).unwrap();
-    db.execute("INSERT INTO text_idx (text_idx) VALUES ('optimize')", []).unwrap();
-    db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(())).unwrap();
+    db.execute(
+        "DELETE FROM rows WHERE owner = ?1",
+        [format!("{}|kernel", guid(&k))],
+    )
+    .unwrap();
+    db.execute("INSERT INTO text_idx (text_idx) VALUES ('optimize')", [])
+        .unwrap();
+    db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+        .unwrap();
     drop(db);
     let on_disk = |dir: &Path| {
-        ["mem.db", "mem.db-wal"].iter().any(|f| std::fs::read(dir.join(f)).is_ok_and(|b| has_bytes(&b, marker.as_bytes())))
+        ["mem.db", "mem.db-wal"]
+            .iter()
+            .any(|f| std::fs::read(dir.join(f)).is_ok_and(|b| has_bytes(&b, marker.as_bytes())))
     };
-    assert!(on_disk(&dir), "the text is in the file while the agent lives");
+    assert!(
+        on_disk(&dir),
+        "the text is in the file while the agent lives"
+    );
 
     // a new process over the same dir deletes the agent
     let k = boot(&dir);
@@ -574,13 +794,26 @@ async fn delete_agent_purges_rows_and_overwrites_bytes() {
 
     let db = open_db(&dir);
     for table in ["rows", "ref_lists", "fold_refs", "text_ids"] {
-        assert_eq!(n(&db, table), 0, "{table} still holds the deleted agent's data");
+        assert_eq!(
+            n(&db, table),
+            0,
+            "{table} still holds the deleted agent's data"
+        );
     }
-    let left: i64 = db.query_row("SELECT COUNT(*) FROM rows WHERE owner = ?1", [&alice], |r| r.get(0)).unwrap();
+    let left: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM rows WHERE owner = ?1",
+            [&alice],
+            |r| r.get(0),
+        )
+        .unwrap();
     assert_eq!(left, 1, "another agent's row is untouched");
     drop(db);
     // the bytes: neither the file nor its WAL still holds the text
-    assert!(!on_disk(&dir), "the deleted text is still in mem.db or its WAL");
+    assert!(
+        !on_disk(&dir),
+        "the deleted text is still in mem.db or its WAL"
+    );
     k.shutdown().await;
     assert!(fantastic_sqlite_store::close_all(&k).is_empty());
     assert!(!on_disk(&dir), "the deleted text is back after close");

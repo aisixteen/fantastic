@@ -318,8 +318,7 @@ pub fn bump_incarnation(kernel: &Kernel, agent_id: &AgentId) {
 /// `true` iff a pass is in flight right now, from its first step (#795): its life says
 /// `running`.
 pub fn is_generating(kernel: &Kernel, agent_id: &AgentId) -> bool {
-    existing(kernel, agent_id)
-        .is_some_and(|s| s.life.lock().expect("life poisoned").running)
+    existing(kernel, agent_id).is_some_and(|s| s.life.lock().expect("life poisoned").running)
 }
 
 /// WAIT UNTIL `agent_id` IS QUIET ([`BackendState::is_quiet`]) or `within` passes:

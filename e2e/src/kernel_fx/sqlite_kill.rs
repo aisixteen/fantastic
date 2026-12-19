@@ -19,7 +19,9 @@ pub const DB: &str = "stores/memory.db";
 pub fn make_memory_durable(work: &Path) -> Result<()> {
     let p = work.join(".fantastic/agents/web/agents/rest/agents/memory/agent.yaml");
     let mut rec: serde_yaml::Value = serde_yaml::from_str(&std::fs::read_to_string(&p)?)?;
-    let m = rec.as_mapping_mut().ok_or("the memory record is not a map")?;
+    let m = rec
+        .as_mapping_mut()
+        .ok_or("the memory record is not a map")?;
     m.insert("handler_module".into(), "sqlite_store.tools".into());
     m.insert("path".into(), DB.into());
     std::fs::write(&p, serde_yaml::to_string(&rec)?)?;

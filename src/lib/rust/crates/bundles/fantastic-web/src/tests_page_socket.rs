@@ -78,7 +78,9 @@ fn page_kernel(tmp: &TempDir) -> Arc<Kernel> {
         work_dir: tmp.path().to_path_buf(),
     });
     kernel.bundles.register(HANDLER_MODULE, WebBundle);
-    kernel.bundles.register("web_ws.tools", fantastic_web_ws::WebWsBundle);
+    kernel
+        .bundles
+        .register("web_ws.tools", fantastic_web_ws::WebWsBundle);
     kernel.bundles.register(CANVASSY, Webby);
     kernel.bundles.register(WEBBY, Webby);
     let kernel = Arc::new(kernel);
@@ -103,16 +105,22 @@ async fn make(kernel: &Arc<Kernel>, rec: Value) -> Value {
             p.insert(k.clone(), v.clone());
         }
     }
-    fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from("kernel"), payload)])
-        .await
-        .remove(0)
-        .result
+    fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(AgentId::from("kernel"), payload)],
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 /// A web host id no other test of this process holds (the servers are process-wide).
 fn web_id() -> String {
     static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    format!("web_page_{}", N.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    format!(
+        "web_page_{}",
+        N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    )
 }
 
 /// Stage the tree (module doc) and boot a web host on the port the OS gives it: the kernel,
@@ -121,20 +129,42 @@ async fn stage(tmp: &TempDir) -> (Arc<Kernel>, u16, String) {
     let kernel = page_kernel(tmp);
     let web = web_id();
     let leg = format!("{web}_ws");
-    for (parent, hm, id) in [("kernel", CANVASSY, "c"), ("kernel", WEBBY, "s"), ("c", WEBBY, "x")] {
-        let r = make(&kernel, json!({"parent_id": parent, "handler_module": hm, "id": id})).await;
+    for (parent, hm, id) in [
+        ("kernel", CANVASSY, "c"),
+        ("kernel", WEBBY, "s"),
+        ("c", WEBBY, "x"),
+    ] {
+        let r = make(
+            &kernel,
+            json!({"parent_id": parent, "handler_module": hm, "id": id}),
+        )
+        .await;
         assert_eq!(r["id"], id, "{r}");
     }
-    let w = make(&kernel, json!({"parent_id": "kernel", "handler_module": HANDLER_MODULE, "id": web,
-                                  "port": ANY_PORT, "can": page_line()})).await;
+    let w = make(
+        &kernel,
+        json!({"parent_id": "kernel", "handler_module": HANDLER_MODULE, "id": web,
+                                  "port": ANY_PORT, "can": page_line()}),
+    )
+    .await;
     assert_eq!(w["id"], json!(web), "{w}");
-    let l = make(&kernel, json!({"parent_id": web, "handler_module": "web_ws.tools", "id": leg,
-                                  "can": leg_lines()})).await;
+    let l = make(
+        &kernel,
+        json!({"parent_id": web, "handler_module": "web_ws.tools", "id": leg,
+                                  "can": leg_lines()}),
+    )
+    .await;
     assert_eq!(l["id"], json!(leg), "{l}");
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from(web.as_str()), json!({"type": "boot"}))])
-        .await
-        .remove(0)
-        .result;
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
+            AgentId::from(web.as_str()),
+            json!({"type": "boot"}),
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["running"], true, "boot: {r}");
     let port = bound(&kernel, &web).await;
     (kernel, port, web)
@@ -150,12 +180,18 @@ async fn open(port: u16, host: &str) -> TestWs {
 
 /// Send one frame.
 async fn push(ws: &mut TestWs, frame: Value) {
-    ws.send(TMessage::Text(frame.to_string())).await.expect("send");
+    ws.send(TMessage::Text(frame.to_string()))
+        .await
+        .expect("send");
 }
 
 /// A `call` frame to `target`, id `id`, carrying `payload`; its answer (`ws_answer`).
 async fn call(ws: &mut TestWs, id: &str, target: &str, payload: Value) -> Value {
-    push(ws, json!({"type": "call", "id": id, "target": target, "payload": payload})).await;
+    push(
+        ws,
+        json!({"type": "call", "id": id, "target": target, "payload": payload}),
+    )
+    .await;
     super::ws_answer(ws, &json!(id)).await.0
 }
 
@@ -181,12 +217,23 @@ async fn a_page_reaches_what_the_legs_line_gives() {
     let read = call(&mut ws, "r1", "x", json!({"type": "reflect"})).await;
     assert_eq!(read["type"], "settle", "{read}");
     assert_eq!(read["data"]["sentence"], json!("webby"), "{read}");
-    assert_eq!(read["data"]["id"], json!("x"), "the plain reflect is composed: {read}");
+    assert_eq!(
+        read["data"]["id"],
+        json!("x"),
+        "the plain reflect is composed: {read}"
+    );
     let poke = call(&mut ws, "p1", "x", json!({"type": "poke"})).await;
-    assert!(fantastic_kernel::refusal::error_text(&poke["data"]).is_some(), "the line holds no poke: {poke}");
+    assert!(
+        fantastic_kernel::refusal::error_text(&poke["data"]).is_some(),
+        "the line holds no poke: {poke}"
+    );
     assert_ne!(poke["data"]["poked"], json!("x"), "{poke}");
     let no = hi(&mut ws, "w3", "s", None).await;
-    assert_eq!(no["data"]["reason"], json!(fantastic_kernel::refusal::UNKNOWN_AGENT), "{no}");
+    assert_eq!(
+        no["data"]["reason"],
+        json!(fantastic_kernel::refusal::UNKNOWN_AGENT),
+        "{no}"
+    );
 }
 
 /// NO HOST IS SPECIAL: a page opened on any agent whose bundle declares a renderer
@@ -202,7 +249,11 @@ async fn a_page_opened_on_any_renderer_agent_is_the_same_socket() {
         let ok = hi(&mut ws, "w1", "x", None).await;
         assert_eq!(ok["data"], json!({"hi": null, "by": "x"}), "{host}: {ok}");
         let no = hi(&mut ws, "w2", "s", None).await;
-        assert_eq!(no["data"]["reason"], json!(fantastic_kernel::refusal::UNKNOWN_AGENT), "{host}: {no}");
+        assert_eq!(
+            no["data"]["reason"],
+            json!(fantastic_kernel::refusal::UNKNOWN_AGENT),
+            "{host}: {no}"
+        );
     }
 }
 
@@ -216,7 +267,10 @@ async fn a_page_receives_the_opened_agents_emits() {
     // the auto-watch is the connection's first step: live once a later call answers
     let ok = hi(&mut ws, "w1", "x", None).await;
     assert_eq!(ok["type"], "settle", "{ok}");
-    fantastic_kernel::send::as_operator(kernel.emit(&AgentId::from("c"), json!({"type": "frame", "id": "x"}))).await;
+    fantastic_kernel::send::as_operator(
+        kernel.emit(&AgentId::from("c"), json!({"type": "frame", "id": "x"})),
+    )
+    .await;
     let read = async {
         loop {
             let t = match ws.next().await {
@@ -230,7 +284,9 @@ async fn a_page_receives_the_opened_agents_emits() {
             }
         }
     };
-    let ev = tokio::time::timeout(Duration::from_secs(10), read).await.expect("the canvas's emit in time");
+    let ev = tokio::time::timeout(Duration::from_secs(10), read)
+        .await
+        .expect("the canvas's emit in time");
     assert_eq!(ev["payload"], json!({"type": "frame", "id": "x"}), "{ev}");
 }
 
@@ -242,18 +298,34 @@ async fn a_ws_bridge_leg_socket_is_unchanged() {
     let (kernel, port, web) = stage(&tmp).await;
     let mut ws = open(port, &web).await;
     // the host is the leg's parent: its `$parent` line
-    push(&mut ws, json!({"type": "call", "id": "r1", "target": web, "payload": {"type": "reflect"}})).await;
+    push(
+        &mut ws,
+        json!({"type": "call", "id": "r1", "target": web, "payload": {"type": "reflect"}}),
+    )
+    .await;
     let (r, _, _) = super::ws_answer(&mut ws, &json!("r1")).await;
     assert_eq!(r["type"], "settle", "{r}");
     assert_eq!(r["data"]["id"], json!(web), "{r}");
-    push(&mut ws, json!({"type": "hello", "guid": "g-page", "id": "h0"})).await;
+    push(
+        &mut ws,
+        json!({"type": "hello", "guid": "g-page", "id": "h0"}),
+    )
+    .await;
     let (bad, _, _) = super::ws_answer(&mut ws, &json!("h0")).await;
     assert_eq!(bad["type"], "error", "{bad}");
     assert_eq!(bad["arg"], json!("leg"), "{bad}");
-    push(&mut ws, json!({"type": "hello", "guid": "g-far", "leg": "far_leg"})).await;
+    push(
+        &mut ws,
+        json!({"type": "hello", "guid": "g-far", "leg": "far_leg"}),
+    )
+    .await;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     while !kernel.peer_rows().to_string().contains("g-far") {
-        assert!(tokio::time::Instant::now() < deadline, "no peer: {}", kernel.peer_rows());
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "no peer: {}",
+            kernel.peer_rows()
+        );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }

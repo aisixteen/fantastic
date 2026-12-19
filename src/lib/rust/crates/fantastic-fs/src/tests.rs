@@ -232,7 +232,6 @@ fn outside_path_refusal_names_root_without_suggestion() {
     assert!(!err.contains("e.g."), "{err}");
 }
 
-
 #[test]
 fn rename_commits_a_file_and_a_directory_with_the_names_synced() {
     let tmp = tempfile::TempDir::new().unwrap();
@@ -240,9 +239,15 @@ fn rename_commits_a_file_and_a_directory_with_the_names_synced() {
     write_bytes(root, "a.txt", b"one", true, None).unwrap();
     rename(root, "a.txt", "sub/deeper/b.txt").unwrap();
     assert!(!root.join("a.txt").exists());
-    assert_eq!(std::fs::read(root.join("sub/deeper/b.txt")).unwrap(), b"one");
+    assert_eq!(
+        std::fs::read(root.join("sub/deeper/b.txt")).unwrap(),
+        b"one"
+    );
     rename(root, "sub", "moved").unwrap();
-    assert_eq!(std::fs::read(root.join("moved/deeper/b.txt")).unwrap(), b"one");
+    assert_eq!(
+        std::fs::read(root.join("moved/deeper/b.txt")).unwrap(),
+        b"one"
+    );
     // a refused rename names both ends and leaves the source
     let err = rename(root, "missing", "x").unwrap_err();
     assert!(err.contains("missing"), "{err}");
@@ -267,6 +272,9 @@ fn an_atomic_write_replaces_the_target_and_leaves_no_tmp() {
     write_bytes(root, "d/f", b"old", true, None).unwrap();
     write_bytes(root, "d/f", b"new", true, None).unwrap();
     assert_eq!(std::fs::read(root.join("d/f")).unwrap(), b"new");
-    let names: Vec<_> = std::fs::read_dir(root.join("d")).unwrap().map(|e| e.unwrap().file_name()).collect();
+    let names: Vec<_> = std::fs::read_dir(root.join("d"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
     assert_eq!(names.len(), 1, "{names:?}");
 }

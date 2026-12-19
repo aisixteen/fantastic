@@ -26,7 +26,10 @@
 
 use super::common::{file_agent, make, Env, Rig};
 use crate::ai::backends::Backend;
-use crate::ai::connect::{add_lines, connect, make_chat, probe_agent, relay, split_record, ConnectOpts, CHAT_MODULE, KNOBS};
+use crate::ai::connect::{
+    add_lines, connect, make_chat, probe_agent, relay, split_record, ConnectOpts, CHAT_MODULE,
+    KNOBS,
+};
 use crate::ai::drive::{drive, DriveOpts};
 use crate::ai::memstore;
 use crate::ai::passes::{follow, Ends, Passes, QuietWatch, IDLE_END};
@@ -66,9 +69,22 @@ pub const CREATOR: &str = "ai";
 
 // ── the puzzle ─────────────────────────────────────────────────────────────────
 
-const PEOPLE: [&str; 10] = ["Dana", "Priya", "Marek", "Yusuf", "Ilse", "Tomas", "Nadia", "Oren", "Lena", "Kofi"];
-const ROOMS: [&str; 8] = ["the Vault", "Bay 7", "the Loft", "Room 12", "the Annex", "Dock C", "the Gallery", "Lab 3"];
-const ITEMS: [&str; 8] = ["crates", "lamps", "keys", "chairs", "boxes", "cables", "flags", "drums"];
+const PEOPLE: [&str; 10] = [
+    "Dana", "Priya", "Marek", "Yusuf", "Ilse", "Tomas", "Nadia", "Oren", "Lena", "Kofi",
+];
+const ROOMS: [&str; 8] = [
+    "the Vault",
+    "Bay 7",
+    "the Loft",
+    "Room 12",
+    "the Annex",
+    "Dock C",
+    "the Gallery",
+    "Lab 3",
+];
+const ITEMS: [&str; 8] = [
+    "crates", "lamps", "keys", "chairs", "boxes", "cables", "flags", "drums",
+];
 
 /// A small seeded generator (splitmix64): the puzzle needs no more, and the harness takes
 /// no new dependency for it.
@@ -138,8 +154,10 @@ pub fn make_puzzle(seed: u64) -> Puzzle {
     let rooms: Vec<&str> = rng.sample(&ROOMS, 6).into_iter().copied().collect();
     let items: Vec<&str> = rng.sample(&ITEMS, 3).into_iter().copied().collect();
     let digits: Vec<u64> = (0..N).map(|_| rng.randint(1, 9)).collect();
-    let who_where: BTreeMap<&str, &str> = people.iter().copied().zip(rooms.iter().copied()).collect();
-    let mut room_count: BTreeMap<&str, u64> = rooms.iter().map(|r| (*r, rng.randint(1, 9))).collect();
+    let who_where: BTreeMap<&str, &str> =
+        people.iter().copied().zip(rooms.iter().copied()).collect();
+    let mut room_count: BTreeMap<&str, u64> =
+        rooms.iter().map(|r| (*r, rng.randint(1, 9))).collect();
     let mut owned: BTreeMap<&str, u64> = people.iter().map(|p| (*p, rng.randint(1, 9))).collect();
     let mut desks: BTreeMap<&str, u64> = rooms.iter().map(|r| (*r, rng.randint(1, 9))).collect();
     // digit 1 = items in p1's room (oracle 2's count); digit 2 = items p2 owns (oracle 3's
@@ -150,15 +168,27 @@ pub fn make_puzzle(seed: u64) -> Puzzle {
     desks.insert(who_where[p3], digits[2]);
     // EVERY FACT ABOUT A ROOM LIVES IN THE ROOMS LEDGER. The ledger NAME is what the solvers
     // reason from (a rooms solver asks its oracle for desks), so the split must honour it.
-    let mut ledger1: Vec<String> = people.iter().map(|p| format!("{p} works in {}.", who_where[p])).collect();
+    let mut ledger1: Vec<String> = people
+        .iter()
+        .map(|p| format!("{p} works in {}.", who_where[p]))
+        .collect();
     for p in &people {
         ledger1.push(format!("{p} joined in {}.", rng.randint(2010, 2024)));
     }
-    let mut ledger2: Vec<String> = rooms.iter().map(|r| format!("{r} holds {} {}.", room_count[r], items[0])).collect();
+    let mut ledger2: Vec<String> = rooms
+        .iter()
+        .map(|r| format!("{r} holds {} {}.", room_count[r], items[0]))
+        .collect();
     ledger2.extend(rooms.iter().map(|r| format!("{r} has {} desks.", desks[r])));
-    let mut ledger3: Vec<String> = people.iter().map(|p| format!("{p} owns {} {}.", owned[p], items[1])).collect();
+    let mut ledger3: Vec<String> = people
+        .iter()
+        .map(|p| format!("{p} owns {} {}.", owned[p], items[1]))
+        .collect();
     for p in &people {
-        ledger3.push(format!("{p} drives a {} car.", rng.choice(&["red", "blue", "grey", "green"])));
+        ledger3.push(format!(
+            "{p} drives a {} car.",
+            rng.choice(&["red", "blue", "grey", "green"])
+        ));
     }
     let clue1 = format!(
         "CLUE for digit 1 of the safe code: it equals the number of {0} held in the room where {p1} works. This ledger knows where people work; the ROOMS ledger knows how many {0} a room holds.",
@@ -177,7 +207,11 @@ pub fn make_puzzle(seed: u64) -> Puzzle {
     ledger1.push(clue1);
     ledger2.push(clue2);
     ledger3.push(clue3);
-    Puzzle { seed, code: digits.iter().map(u64::to_string).collect(), ledgers: [ledger1, ledger2, ledger3] }
+    Puzzle {
+        seed,
+        code: digits.iter().map(u64::to_string).collect(),
+        ledgers: [ledger1, ledger2, ledger3],
+    }
 }
 
 /// What a probe of this module may shorten: every wait of the scoring loops.
@@ -209,12 +243,18 @@ impl Knobs {
     pub fn from_env(default_unattended: f64) -> Result<Self> {
         fn num<T: std::str::FromStr>(k: &str, d: T) -> Result<T> {
             match std::env::var(k) {
-                Ok(v) if !v.trim().is_empty() => v.trim().parse::<T>().map_err(|_| format!("{k}={v:?} is not a number").into()),
+                Ok(v) if !v.trim().is_empty() => v
+                    .trim()
+                    .parse::<T>()
+                    .map_err(|_| format!("{k}={v:?} is not a number").into()),
                 _ => Ok(d),
             }
         }
         let seed = match std::env::var("PUZZLE_SEED") {
-            Ok(v) if !v.trim().is_empty() => v.trim().parse::<u64>().map_err(|_| format!("PUZZLE_SEED={v:?} is not a number"))?,
+            Ok(v) if !v.trim().is_empty() => v
+                .trim()
+                .parse::<u64>()
+                .map_err(|_| format!("PUZZLE_SEED={v:?} is not a number"))?,
             _ => crate::value::now_ts().to_bits() % 1_000_000,
         };
         Ok(Self {
@@ -225,7 +265,11 @@ impl Knobs {
             quiet_end: IDLE_END,
             ctx: num("CTX", 65_536u64)?,
             builder_ctx: match std::env::var("BUILDER_CTX") {
-                Ok(v) if !v.trim().is_empty() => Some(v.trim().parse::<u64>().map_err(|_| format!("BUILDER_CTX={v:?} is not a number"))?),
+                Ok(v) if !v.trim().is_empty() => Some(
+                    v.trim()
+                        .parse::<u64>()
+                        .map_err(|_| format!("BUILDER_CTX={v:?} is not a number"))?,
+                ),
                 _ => None,
             },
             seed,
@@ -237,7 +281,10 @@ impl Knobs {
 #[must_use]
 pub fn kickoff(k: usize) -> String {
     let (me, oracle) = (SOLVERS[k], ORACLES[k]);
-    let peers: Vec<String> = (0..N).filter(|j| *j != k).map(|j| format!("`{}` holds the {} ledger", SOLVERS[j], LEDGER_NAMES[j])).collect();
+    let peers: Vec<String> = (0..N)
+        .filter(|j| *j != k)
+        .map(|j| format!("`{}` holds the {} ledger", SOLVERS[j], LEDGER_NAMES[j]))
+        .collect();
     let mut s = format!(
         "You are `{me}`, one of three solvers. Together you must find a 3-digit SAFE \
 CODE. You hold the {} ledger through your oracle `{oracle}`: ",
@@ -269,7 +316,18 @@ send; you will be woken by the next message. Begin: ask your oracle now.",
 
 /// What an oracle's reflect reports LIVE beside its stored record: its `asked` tally and the
 /// computed keys every reflect carries. The "untouched" check compares the rest.
-const LIVE: [&str; 10] = ["asked", "generating", "usage", "kv", "tree", "children", "verbs", "view", "sentence", "readme"];
+const LIVE: [&str; 10] = [
+    "asked",
+    "generating",
+    "usage",
+    "kv",
+    "tree",
+    "children",
+    "verbs",
+    "view",
+    "sentence",
+    "readme",
+];
 
 /// The solver's record: its OWN oracle only (the peers' lines are written once every solver
 /// exists, [`peer_lines`]: a line naming a missing id is refused).
@@ -281,7 +339,15 @@ fn solver_chat(sid: &str, k: usize, ctx: u64) -> Map<String, Value> {
     let mut m = Map::new();
     m.insert("id".into(), json!(sid));
     m.insert("parent_id".into(), json!(HOME));
-    m.insert("description".into(), json!(format!("Solver {} of three: holds the {} ledger through {}.", k + 1, LEDGER_NAMES[k], ORACLES[k])));
+    m.insert(
+        "description".into(),
+        json!(format!(
+            "Solver {} of three: holds the {} ledger through {}.",
+            k + 1,
+            LEDGER_NAMES[k],
+            ORACLES[k]
+        )),
+    );
     m.insert("context_window".into(), json!(ctx));
     // ITS MEMORY: the conversation lives in the kernel's `memory` store.
     m.extend(memstore::ai_memory_meta(&can));
@@ -302,7 +368,13 @@ async fn oracle_agents(k: &HostKernel, p: &Puzzle) -> Result<()> {
 
 async fn notes_agent(rig: &Rig) -> Result<()> {
     std::fs::create_dir_all(rig.path(NOTES_ROOT))?;
-    file_agent(&rig.k, NOTES, NOTES_ROOT, Some("Shared text documents. The team's answer goes to `answer.txt`.")).await?;
+    file_agent(
+        &rig.k,
+        NOTES,
+        NOTES_ROOT,
+        Some("Shared text documents. The team's answer goes to `answer.txt`."),
+    )
+    .await?;
     Ok(())
 }
 
@@ -331,22 +403,54 @@ async fn build(rig: &Rig, bk: &Backend, p: &Puzzle, ctx: u64) -> Result<()> {
 /// oracle and NOT a peer's — the unknown answer.
 async fn peer_lines(k: &HostKernel) -> Result<()> {
     for sid in SOLVERS {
-        let add: Map<String, Value> = SOLVERS.iter().filter(|p| **p != sid).map(|p| ((*p).to_string(), lines::all())).collect();
+        let add: Map<String, Value> = SOLVERS
+            .iter()
+            .filter(|p| **p != sid)
+            .map(|p| ((*p).to_string(), lines::all()))
+            .collect();
         add_lines(k, sid, &add).await?;
     }
-    let can = wire::record(k, SOLVERS[0]).await?["can"].as_object().cloned().unwrap_or_default();
+    let can = wire::record(k, SOLVERS[0]).await?["can"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
     probe_agent(k, "solver_hand", Some(&can), None).await?;
-    let own = relay(k, "solver_hand", ORACLES[0], json!({"type": "ask", "question": "clue"})).await?;
+    let own = relay(
+        k,
+        "solver_hand",
+        ORACLES[0],
+        json!({"type": "ask", "question": "clue"}),
+    )
+    .await?;
     if is_unknown(&own, ORACLES[0]) || crate::value::truthy(&own["relay"]) {
-        return Err(format!("solver_1's lines must reach its own oracle: {}", crate::value::cut(&own.to_string(), 200)).into());
+        return Err(format!(
+            "solver_1's lines must reach its own oracle: {}",
+            crate::value::cut(&own.to_string(), 200)
+        )
+        .into());
     }
     for oid in &ORACLES[1..] {
-        let r = relay(k, "solver_hand", oid, json!({"type": "ask", "question": "clue"})).await?;
+        let r = relay(
+            k,
+            "solver_hand",
+            oid,
+            json!({"type": "ask", "question": "clue"}),
+        )
+        .await?;
         if !is_unknown(&r, oid) {
-            return Err(format!("solver_1's lines reached {oid}: {}", crate::value::cut(&r.to_string(), 200)).into());
+            return Err(format!(
+                "solver_1's lines reached {oid}: {}",
+                crate::value::cut(&r.to_string(), 200)
+            )
+            .into());
         }
     }
-    let gone = wire::send(k, &k.root_id, json!({"type": "delete_agent", "id": "solver_hand"})).await?;
+    let gone = wire::send(
+        k,
+        &k.root_id,
+        json!({"type": "delete_agent", "id": "solver_hand"}),
+    )
+    .await?;
     if crate::value::truthy(&gone["error"]) {
         return Err(format!("delete solver_hand: {gone}").into());
     }
@@ -358,7 +462,11 @@ async fn rows(k: &HostKernel, aid: &str) -> Result<Vec<Value>> {
 }
 
 async fn assistant_rows(k: &HostKernel, aid: &str) -> Result<Vec<Value>> {
-    Ok(rows(k, aid).await?.into_iter().filter(|r| r["role"] == "assistant").collect())
+    Ok(rows(k, aid)
+        .await?
+        .into_iter()
+        .filter(|r| r["role"] == "assistant")
+        .collect())
 }
 
 fn row_text(r: &Value) -> String {
@@ -378,11 +486,19 @@ fn answer_code(rig: &Rig) -> Option<String> {
 }
 
 fn target_count(text: &str, id: &str) -> usize {
-    extract_tool_calls(text).iter().filter(|c| c.arguments["target_id"] == id).count()
+    extract_tool_calls(text)
+        .iter()
+        .filter(|c| c.arguments["target_id"] == id)
+        .count()
 }
 
 /// Every message a solver sent to a peer (or the creator), as `(ts, from, to, text)`.
-fn exchange(sent: &mut Vec<(f64, String, String, String)>, from: &str, rows: &[Value], accept: &dyn Fn(&str) -> bool) {
+fn exchange(
+    sent: &mut Vec<(f64, String, String, String)>,
+    from: &str,
+    rows: &[Value],
+    accept: &dyn Fn(&str) -> bool,
+) {
     for r in rows.iter().filter(|r| r["role"] == "assistant") {
         let body = row_text(r);
         for c in extract_tool_calls(&body) {
@@ -390,7 +506,10 @@ fn exchange(sent: &mut Vec<(f64, String, String, String)>, from: &str, rows: &[V
             let to = match (a["target_id"].as_str(), a["to"].as_array()) {
                 (Some(t), _) => Some(t.to_string()),
                 (None, Some(list)) => {
-                    let names: Vec<String> = list.iter().filter_map(|i| i.as_str().map(str::to_string)).collect();
+                    let names: Vec<String> = list
+                        .iter()
+                        .filter_map(|i| i.as_str().map(str::to_string))
+                        .collect();
                     (!names.is_empty()).then(|| names.join("+"))
                 }
                 _ => None,
@@ -410,7 +529,11 @@ fn print_exchange(mut sent: Vec<(f64, String, String, String)>) {
     sent.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
     let t0 = sent.first().map_or(0.0, |s| s.0);
     for (ts, frm, to, txt) in &sent {
-        println!("  {:6.0}s {frm} → {to}: {}", ts - t0, txt.chars().take(150).collect::<String>());
+        println!(
+            "  {:6.0}s {frm} → {to}: {}",
+            ts - t0,
+            txt.chars().take(150).collect::<String>()
+        );
     }
 }
 
@@ -440,19 +563,30 @@ async fn solve_on(rig: &Rig, bk: &Backend, kn: &Knobs) -> Result<Outcome> {
     let k = &rig.k;
     let puzzle = make_puzzle(kn.seed);
     println!("{}", "=".repeat(W + 4));
-    println!("  MULTISUBAI (solve) · {}/{} · seed={} code={}", bk.name, bk.model, puzzle.seed, puzzle.code);
+    println!(
+        "  MULTISUBAI (solve) · {}/{} · seed={} code={}",
+        bk.name, bk.model, puzzle.seed, puzzle.code
+    );
     println!("{}", "=".repeat(W + 4));
     build(rig, bk, &puzzle, kn.ctx).await?;
     // THE KICKOFF — all three at once, from the operator, replies discarded: the harness is
     // not a participant and must not be woken by their first passes.
     let t0 = Instant::now();
     for (i, sid) in SOLVERS.iter().enumerate() {
-        let r = wire::send(k, sid, json!({"type": "send", "text": kickoff(i), "client_id": sid})).await?;
+        let r = wire::send(
+            k,
+            sid,
+            json!({"type": "send", "text": kickoff(i), "client_id": sid}),
+        )
+        .await?;
         if let Some(e) = r["error"].as_str().filter(|e| !e.is_empty()) {
             println!("  ** KICKOFF of {sid} FAILED: {e} **");
         }
     }
-    println!("  kicked off {SOLVERS:?} at once; watching up to {:.0}s\n", kn.unattended);
+    println!(
+        "  kicked off {SOLVERS:?} at once; watching up to {:.0}s\n",
+        kn.unattended
+    );
     let mut answer: Option<String> = None;
     let mut seen_rows: HashSet<i64> = HashSet::new();
     let mut watch = QuietWatch::with(kn.quiet_end);
@@ -468,18 +602,31 @@ async fn solve_on(rig: &Rig, bk: &Backend, kn: &Knobs) -> Result<Outcome> {
         for s in SOLVERS {
             passes.insert(s, assistant_rows(k, s).await?.len());
         }
-        println!("  · {:5.0}s passes={passes:?} tasks=? answer={}", t0.elapsed().as_secs_f64(), py_opt(answer.as_deref()));
+        println!(
+            "  · {:5.0}s passes={passes:?} tasks=? answer={}",
+            t0.elapsed().as_secs_f64(),
+            py_opt(answer.as_deref())
+        );
         // THE TAILS, live: every NEW row of every solver since the last tick — a storm you
         // can only count is a storm you cannot understand.
         for s in SOLVERS {
             for r in rows(k, s).await? {
-                let Some(rid) = r["id"].as_i64() else { continue };
+                let Some(rid) = r["id"].as_i64() else {
+                    continue;
+                };
                 if !seen_rows.insert(rid) {
                     continue;
                 }
                 let role = r["role"].as_str().or(r["kind"].as_str()).unwrap_or("");
-                let body = row_text(&r).split_whitespace().collect::<Vec<_>>().join(" ");
-                println!("      {s} {} {}", pad(role, 9), body.chars().take(220).collect::<String>());
+                let body = row_text(&r)
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                println!(
+                    "      {s} {} {}",
+                    pad(role, 9),
+                    body.chars().take(220).collect::<String>()
+                );
             }
         }
         if answer.is_some() {
@@ -490,7 +637,10 @@ async fn solve_on(rig: &Rig, bk: &Backend, kn: &Knobs) -> Result<Outcome> {
             break;
         }
         if watch.quiet(k).await? {
-            println!("  · nothing in flight for {:.0}s — the swarm stopped", kn.quiet_end);
+            println!(
+                "  · nothing in flight for {:.0}s — the swarm stopped",
+                kn.quiet_end
+            );
             break;
         }
     }
@@ -498,14 +648,34 @@ async fn solve_on(rig: &Rig, bk: &Backend, kn: &Knobs) -> Result<Outcome> {
     // ── score ──
     println!("\n{}", "=".repeat(W + 4));
     let c1 = answer.as_deref() == Some(puzzle.code.as_str());
-    println!("    1. the code is right                {} answer={} want={}", ok_no(c1), py_opt(answer.as_deref()), puzzle.code);
+    println!(
+        "    1. the code is right                {} answer={} want={}",
+        ok_no(c1),
+        py_opt(answer.as_deref()),
+        puzzle.code
+    );
     let mut text_of: BTreeMap<&str, String> = BTreeMap::new();
     for s in SOLVERS {
-        text_of.insert(s, assistant_rows(k, s).await?.iter().map(row_text).collect::<Vec<_>>().join(" "));
+        text_of.insert(
+            s,
+            assistant_rows(k, s)
+                .await?
+                .iter()
+                .map(row_text)
+                .collect::<Vec<_>>()
+                .join(" "),
+        );
     }
-    let asked: BTreeMap<&str, usize> = SOLVERS.iter().enumerate().map(|(i, s)| (*s, target_count(&text_of[s], ORACLES[i]))).collect();
+    let asked: BTreeMap<&str, usize> = SOLVERS
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (*s, target_count(&text_of[s], ORACLES[i])))
+        .collect();
     let c2 = asked.values().all(|v| *v >= 1);
-    println!("    2. each solver asked its oracle     {} asks={asked:?}", ok_no(c2));
+    println!(
+        "    2. each solver asked its oracle     {} asks={asked:?}",
+        ok_no(c2)
+    );
     let mut talked: BTreeSet<(usize, usize)> = BTreeSet::new();
     let mut peer_msgs = 0;
     for (i, s) in SOLVERS.iter().enumerate() {
@@ -519,31 +689,63 @@ async fn solve_on(rig: &Rig, bk: &Backend, kn: &Knobs) -> Result<Outcome> {
             }
         }
     }
-    let pairs: BTreeSet<(usize, usize)> = (0..N).flat_map(|i| (i + 1..N).map(move |j| (i, j))).collect();
+    let pairs: BTreeSet<(usize, usize)> = (0..N)
+        .flat_map(|i| (i + 1..N).map(move |j| (i, j)))
+        .collect();
     let c3 = pairs.is_subset(&talked);
-    println!("    3. every pair talked                {} pairs={}/{} peer_messages={peer_msgs}", ok_no(c3), talked.len(), pairs.len());
+    println!(
+        "    3. every pair talked                {} pairs={}/{} peer_messages={peer_msgs}",
+        ok_no(c3),
+        talked.len(),
+        pairs.len()
+    );
     let (agree, cand) = (Regex::new(r"\bAGREE\b")?, Regex::new(r"\bCANDIDATE\b")?);
     let agrees: usize = text_of.values().map(|t| agree.find_iter(t).count()).sum();
     let candidates: usize = text_of.values().map(|t| cand.find_iter(t).count()).sum();
     let c4 = candidates >= 1 && agrees >= N - 1;
-    println!("    4. candidate broadcast + agreement  {} candidates={candidates} agrees={agrees}", ok_no(c4));
+    println!(
+        "    4. candidate broadcast + agreement  {} candidates={candidates} agrees={agrees}",
+        ok_no(c4)
+    );
     // THE EXCHANGE, readable: every message a solver sent to a peer, in order.
     let mut sent = Vec::new();
     for s in SOLVERS {
-        exchange(&mut sent, s, &assistant_rows(k, s).await?, &|to| SOLVERS.contains(&to) || to.contains('+'));
+        exchange(&mut sent, s, &assistant_rows(k, s).await?, &|to| {
+            SOLVERS.contains(&to) || to.contains('+')
+        });
     }
     print_exchange(sent);
     let mut passes = BTreeMap::new();
     let mut received = BTreeMap::new();
     for s in SOLVERS {
         passes.insert(s, assistant_rows(k, s).await?.len());
-        received.insert(s, rows(k, s).await?.iter().filter(|r| r["role"] == "user").count());
+        received.insert(
+            s,
+            rows(k, s)
+                .await?
+                .iter()
+                .filter(|r| r["role"] == "user")
+                .count(),
+        );
     }
-    println!("\n  observed — passes per solver     : {passes:?}  (storm: {} passes)", passes.values().sum::<usize>());
+    println!(
+        "\n  observed — passes per solver     : {passes:?}  (storm: {} passes)",
+        passes.values().sum::<usize>()
+    );
     println!("  observed — messages received    : {received:?}");
-    println!("  observed — wall                 : {:.0}s", t0.elapsed().as_secs_f64());
+    println!(
+        "  observed — wall                 : {:.0}s",
+        t0.elapsed().as_secs_f64()
+    );
     let ok = c1 && c2 && c3 && c4;
-    println!("\n  RESULT: {}", if ok { "PASS — three minds, three oracles, one code" } else { "FAIL" });
+    println!(
+        "\n  RESULT: {}",
+        if ok {
+            "PASS — three minds, three oracles, one code"
+        } else {
+            "FAIL"
+        }
+    );
     Ok(Outcome::of(ok, ""))
 }
 
@@ -574,8 +776,30 @@ every pass with `done` once you have nothing more to send;"
 /// The ids the FIXTURE builds: what the model did not make. The solver shells are the
 /// operator's too, but they are the TEAM the creator fills, so they are scored as its work.
 fn mine() -> BTreeSet<String> {
-    let base = ["kernel_state", "core", "kernel_store", "brain", "brain_prov", "ai_prov", "clock", "readings", "totals", "ai", "user", "runner", "web", "rest", "ws", "memory", NOTES, CREATOR];
-    base.iter().map(|s| (*s).to_string()).chain(ORACLES.iter().map(|s| (*s).to_string())).collect()
+    let base = [
+        "kernel_state",
+        "core",
+        "kernel_store",
+        "brain",
+        "brain_prov",
+        "ai_prov",
+        "clock",
+        "readings",
+        "totals",
+        "ai",
+        "user",
+        "runner",
+        "web",
+        "rest",
+        "ws",
+        "memory",
+        NOTES,
+        CREATOR,
+    ];
+    base.iter()
+        .map(|s| (*s).to_string())
+        .chain(ORACLES.iter().map(|s| (*s).to_string()))
+        .collect()
 }
 
 /// THE SHELL'S ONE LINE, the operator's: `send` on the creator, so a solver can report back.
@@ -598,14 +822,23 @@ fn copy_fields(bk: &Backend) -> (Vec<String>, Vec<String>) {
         copy.push("model".into());
     }
     copy.extend(["provider_id", "memory_store_id", "context_window"].map(String::from));
-    copy.extend(KNOBS.iter().filter(|k| chat.contains_key(**k)).map(|k| (*k).to_string()));
+    copy.extend(
+        KNOBS
+            .iter()
+            .filter(|k| chat.contains_key(**k))
+            .map(|k| (*k).to_string()),
+    );
     let mut prov_copy: Vec<String> = prov.keys().cloned().collect();
     prov_copy.push("memory_store_id".into());
     (copy, prov_copy)
 }
 
 fn ticks(fields: &[String]) -> String {
-    fields.iter().map(|f| format!("`{f}`")).collect::<Vec<_>>().join(", ")
+    fields
+        .iter()
+        .map(|f| format!("`{f}`"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// The creator's task (`{template}` is filled by [`template_text`]).
@@ -704,7 +937,12 @@ six `delete_agent` calls, the three solvers `{}`, `{}`, `{}` and their providers
 confirm to me that the six are gone, and call `done`. Nothing else.\n\n\
 THE SOLVERS' INSTRUCTIONS (send each block verbatim as that solver's `text`):\n\n",
     );
-    t.push_str(&(0..N).map(|k| format!("=== {} ===\n{}", SOLVERS[k], solver_instructions(k))).collect::<Vec<_>>().join("\n\n"));
+    t.push_str(
+        &(0..N)
+            .map(|k| format!("=== {} ===\n{}", SOLVERS[k], solver_instructions(k)))
+            .collect::<Vec<_>>()
+            .join("\n\n"),
+    );
     t.push_str("\n\n{template}");
     t
 }
@@ -713,7 +951,20 @@ THE SOLVERS' INSTRUCTIONS (send each block verbatim as that solver's `text`):\n\
 /// builder their identity only (O13). Read off the STORED record (the operator's state
 /// folder: exactly the record's fields) without the computed fields.
 pub async fn template_text(k: &HostKernel) -> Result<String> {
-    const NOT_TEMPLATE: [&str; 12] = ["id", "parent_id", "can", "description", "verbs", "children", "view", "tree", "sentence", "generating", "kv", "usage"];
+    const NOT_TEMPLATE: [&str; 12] = [
+        "id",
+        "parent_id",
+        "can",
+        "description",
+        "verbs",
+        "children",
+        "view",
+        "tree",
+        "sentence",
+        "generating",
+        "kv",
+        "usage",
+    ];
     let mut out = Vec::new();
     for aid in ["brain", "brain_prov"] {
         // the kernel writes a record to its folder a moment after the create: wait for it
@@ -732,7 +983,10 @@ pub async fn template_text(k: &HostKernel) -> Result<String> {
         }
         let mut rec = stored.as_object().cloned().unwrap_or_default();
         rec.retain(|key, _| !NOT_TEMPLATE.contains(&key.as_str()));
-        out.push(format!("`{aid}`'s fields: {}", dumps_sorted(&Value::Object(rec))));
+        out.push(format!(
+            "`{aid}`'s fields: {}",
+            dumps_sorted(&Value::Object(rec))
+        ));
     }
     Ok(format!("THE TEMPLATE.\n{}", out.join("\n")))
 }
@@ -760,7 +1014,10 @@ fn creator_create(bk: &Backend) -> Value {
     who.extend(SOLVERS.iter().map(|s| format!("{s}_prov")));
     let who: Vec<&str> = who.iter().map(String::as_str).collect();
     let prov = bk.handler_module.clone();
-    lines::create(&who, json!({CHAT_MODULE: {"*": "*"}, prov: {"*": "*", "can": {CREDS: fixtures::get()}}}))
+    lines::create(
+        &who,
+        json!({CHAT_MODULE: {"*": "*"}, prov: {"*": "*", "can": {CREDS: fixtures::get()}}}),
+    )
 }
 
 /// The state the E37 run keeps beside the kernel.
@@ -787,19 +1044,33 @@ async fn wire_builder(k: &HostKernel, bk: &Backend, aid: &str, b: &mut Build) ->
                    "description": format!("Solver {} of three (to be filled by its creator).", i + 1)}),
         )
         .await?;
-        b.followers.push(((*sid).to_string(), follow(k, sid, None).await?));
+        b.followers
+            .push(((*sid).to_string(), follow(k, sid, None).await?));
     }
-    let sends: Map<String, Value> = SOLVERS.iter().map(|s| ((*s).to_string(), lines::call(&["send"]))).collect();
+    let sends: Map<String, Value> = SOLVERS
+        .iter()
+        .map(|s| ((*s).to_string(), lines::call(&["send"])))
+        .collect();
     add_lines(k, aid, &sends).await?;
     for oid in ORACLES {
-        b.oracle_before.insert(oid.into(), wire::record(k, oid).await?);
+        b.oracle_before
+            .insert(oid.into(), wire::record(k, oid).await?);
     }
     // A hand with the creator's exact lines (and so the same `create` line) fills a shell
     // with every verb on the key store, where it holds only `get`: refused, and the shell
     // is unchanged.
-    let can = wire::record(k, aid).await?["can"].as_object().cloned().unwrap_or_default();
+    let can = wire::record(k, aid).await?["can"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
     probe_agent(k, "creator_hand", Some(&can), None).await?;
-    let r = relay(k, "creator_hand", "kernel", json!({"type": "update_agent", "id": SOLVERS[0], "can": {CREDS: lines::all()}})).await?;
+    let r = relay(
+        k,
+        "creator_hand",
+        "kernel",
+        json!({"type": "update_agent", "id": SOLVERS[0], "can": {CREDS: lines::all()}}),
+    )
+    .await?;
     if !((r["reason"] == "not_allowed" && r["arg"] == "can") || is_unknown(&r, CREDS)) {
         return Err(format!("a line the writer lacks was handed out: {r}").into());
     }
@@ -807,7 +1078,12 @@ async fn wire_builder(k: &HostKernel, bk: &Backend, aid: &str, b: &mut Build) ->
     if shell["can"] != shell_can() {
         return Err(format!("the refused fill changed {}: {}", SOLVERS[0], shell["can"]).into());
     }
-    let gone = wire::send(k, &k.root_id, json!({"type": "delete_agent", "id": "creator_hand"})).await?;
+    let gone = wire::send(
+        k,
+        &k.root_id,
+        json!({"type": "delete_agent", "id": "creator_hand"}),
+    )
+    .await?;
     if crate::value::truthy(&gone["error"]) {
         return Err(format!("delete creator_hand: {gone}").into());
     }
@@ -834,7 +1110,13 @@ async fn records_of(k: &HostKernel) -> Result<BTreeMap<String, Value>> {
 }
 
 fn bundle(rec: &Value) -> String {
-    rec["handler_module"].as_str().unwrap_or("").split('.').next().unwrap_or("").to_string()
+    rec["handler_module"]
+        .as_str()
+        .unwrap_or("")
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .to_string()
 }
 
 /// The builder's `can`: what the fixture holds that it needs, kept to the ids that exist.
@@ -855,7 +1137,10 @@ fn builder_can(present: &BTreeSet<String>) -> Map<String, Value> {
 
 /// A solver's record holds a line to each of its peers: the team is wired.
 fn wired(sid: &str, rec: &Value) -> bool {
-    SOLVERS.iter().filter(|p| **p != sid).all(|p| rec["can"].get(*p).is_some())
+    SOLVERS
+        .iter()
+        .filter(|p| **p != sid)
+        .all(|p| rec["can"].get(*p).is_some())
 }
 
 /// Keep `rec` as the snapshot of `id` unless the snapshot already held is wired: the
@@ -869,7 +1154,11 @@ fn keep_snapshot(snaps: &mut BTreeMap<String, Value>, id: &str, rec: Value) {
 /// The operator's `brain → <solver>` line, the moment the creator has made each solver (a
 /// line naming a missing id is refused, so it cannot be written in advance); then it
 /// snapshots each solver's record while it lives (the creator deletes the fleet last).
-async fn operator_loop(k: &HostKernel, seen: &std::sync::Mutex<BTreeMap<String, Value>>, mut phases: tokio::sync::watch::Receiver<u64>) -> Result<()> {
+async fn operator_loop(
+    k: &HostKernel,
+    seen: &std::sync::Mutex<BTreeMap<String, Value>>,
+    mut phases: tokio::sync::watch::Receiver<u64>,
+) -> Result<()> {
     let mut pending: Vec<&str> = SOLVERS.to_vec();
     loop {
         phases.borrow_and_update();
@@ -882,7 +1171,12 @@ async fn operator_loop(k: &HostKernel, seen: &std::sync::Mutex<BTreeMap<String, 
         }
         for sid in pending.clone() {
             if live.contains(sid) {
-                add_lines(k, "brain", &std::iter::once((sid.to_string(), lines::call(&["send"]))).collect()).await?;
+                add_lines(
+                    k,
+                    "brain",
+                    &std::iter::once((sid.to_string(), lines::call(&["send"]))).collect(),
+                )
+                .await?;
                 println!("  [operator] brain → {sid}: send");
                 pending.retain(|p| *p != sid);
             }
@@ -921,7 +1215,10 @@ async fn build_on(rig: &Rig, bk: &Backend, kn: &Knobs, limits: &Limits) -> Resul
     let mut brain = Map::new();
     brain.insert("id".into(), json!("brain"));
     brain.insert("parent_id".into(), json!(HOME));
-    brain.insert("description".into(), json!("A AI agent: one completion per send. No loop of its own."));
+    brain.insert(
+        "description".into(),
+        json!("A AI agent: one completion per send. No loop of its own."),
+    );
     brain.insert("context_window".into(), json!(limits.ctx));
     let mut bcan = builder_can(&present);
     for t in ["brain_prov", NOTES].iter().chain(ORACLES.iter()) {
@@ -932,21 +1229,43 @@ async fn build_on(rig: &Rig, bk: &Backend, kn: &Knobs, limits: &Limits) -> Resul
     // The BUILDER — the pass that walks away.
     let present: BTreeSet<String> = wire::agent_ids(k).await?.into_iter().collect();
     // the creator's window is its own (`BUILDER_CTX`), the brain's is `limits.ctx` (`CTX`)
-    let builder_limits = Limits { ctx: kn.builder_ctx.unwrap_or(limits.ctx), ..limits.clone() };
+    let builder_limits = Limits {
+        ctx: kn.builder_ctx.unwrap_or(limits.ctx),
+        ..limits.clone()
+    };
     let mut conn = connect(
         k,
         bk,
-        ConnectOpts { can: builder_can(&present), agent_id: Some(CREATOR.into()), limits: Some(builder_limits.clone()), ..ConnectOpts::default() },
+        ConnectOpts {
+            can: builder_can(&present),
+            agent_id: Some(CREATOR.into()),
+            limits: Some(builder_limits.clone()),
+            ..ConnectOpts::default()
+        },
     )
     .await?;
-    let mut b = Build { oracle_before: BTreeMap::new(), followers: Vec::new() };
+    let mut b = Build {
+        oracle_before: BTreeMap::new(),
+        followers: Vec::new(),
+    };
     wire_builder(k, bk, CREATOR, &mut b).await?;
-    add_lines(k, "user", &std::iter::once((CREATOR.to_string(), lines::all())).collect()).await?;
+    add_lines(
+        k,
+        "user",
+        &std::iter::once((CREATOR.to_string(), lines::all())).collect(),
+    )
+    .await?;
     let task = task(bk).replace("{template}", &template_text(k).await?);
 
     println!("{}", "=".repeat(W + 4));
-    println!("  {}  ·  MULTISUBAI (build) — the creator builds the team, sleeps, is woken, validates", bk.model);
-    println!("  builder={} ctx={}  brain={} ctx={}", bk.name, builder_limits.ctx, bk.name, limits.ctx);
+    println!(
+        "  {}  ·  MULTISUBAI (build) — the creator builds the team, sleeps, is woken, validates",
+        bk.model
+    );
+    println!(
+        "  builder={} ctx={}  brain={} ctx={}",
+        bk.name, builder_limits.ctx, bk.name, limits.ctx
+    );
     println!("  puzzle seed={} code={}", puzzle.seed, puzzle.code);
     println!("{}", "=".repeat(W + 4));
 
@@ -954,7 +1273,10 @@ async fn build_on(rig: &Rig, bk: &Backend, kn: &Knobs, limits: &Limits) -> Resul
     let phases = conn.pass_watch.subscribe();
     let flow = async {
         let capped = drive(k, &mut conn, &task, DriveOpts::default()).await?;
-        println!("\n  builder finished after {} passes — walking away now", conn.passes());
+        println!(
+            "\n  builder finished after {} passes — walking away now",
+            conn.passes()
+        );
         if !capped.is_empty() {
             println!("  (builder cut: {capped})");
         }
@@ -994,26 +1316,42 @@ async fn score(
     let ai_module = bundle(&wire::record(k, "brain").await?);
 
     // ── 3. THE SWARM CONCLUDES (E36's measure) ──
-    println!("       … the team works unattended, up to {:.0}s", kn.unattended);
+    println!(
+        "       … the team works unattended, up to {:.0}s",
+        kn.unattended
+    );
     let t0 = Instant::now();
     let mut answer: Option<String> = None;
     let mut watch = QuietWatch::with(kn.quiet_end);
     // EVENT-DRIVEN: re-read on each pass end of the team (the answer is written in a
     // pass); `kn.poll` guards the quiet stop, which is an ABSENCE of events
-    let mut ends = Ends::follow_all(k, &SOLVERS.iter().copied().chain([CREATOR]).collect::<Vec<_>>()).await;
+    let mut ends = Ends::follow_all(
+        k,
+        &SOLVERS.iter().copied().chain([CREATOR]).collect::<Vec<_>>(),
+    )
+    .await;
     while t0.elapsed().as_secs_f64() < kn.unattended {
         if let Some(a) = answer_code(rig) {
             answer = Some(a);
             break;
         }
         if watch.quiet(k).await? {
-            println!("       … nothing in flight for {:.0}s — the team stopped", kn.quiet_end);
+            println!(
+                "       … nothing in flight for {:.0}s — the team stopped",
+                kn.quiet_end
+            );
             break;
         }
         ends.next(Duration::from_secs_f64(kn.poll)).await;
     }
     let c3 = answer.as_deref() == Some(puzzle.code.as_str());
-    println!("    3. the code is right                {} answer={} want={} after={:.0}s", ok_no(c3), py_opt(answer.as_deref()), puzzle.code, t0.elapsed().as_secs_f64());
+    println!(
+        "    3. the code is right                {} answer={} want={} after={:.0}s",
+        ok_no(c3),
+        py_opt(answer.as_deref()),
+        puzzle.code,
+        t0.elapsed().as_secs_f64()
+    );
 
     // ── 4. THE CREATOR IS WOKEN, VALIDATES, DELETES THE FLEET, STOPS ──
     let (mut woke, mut validated, mut stopped, mut deleted) = (false, false, false, false);
@@ -1025,17 +1363,29 @@ async fn score(
         while Instant::now() < end && !stopped {
             let rs = rows(k, CREATOR).await?;
             // the wake: a root user row from a solver carrying CONCLUDED
-            if let Some(idx) = rs.iter().position(|r| r["role"] == "user" && row_text(r).contains("CONCLUDED")) {
+            if let Some(idx) = rs
+                .iter()
+                .position(|r| r["role"] == "user" && row_text(r).contains("CONCLUDED"))
+            {
                 woke = true;
-                let after: String = rs[idx..].iter().filter(|r| r["role"] == "assistant").map(row_text).collect::<Vec<_>>().join(" ");
-                validated = target_count(&after, NOTES) > 0 && Regex::new(&format!(r"VALIDATED\s+{}", puzzle.code))?.is_match(&after);
+                let after: String = rs[idx..]
+                    .iter()
+                    .filter(|r| r["role"] == "assistant")
+                    .map(row_text)
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                validated = target_count(&after, NOTES) > 0
+                    && Regex::new(&format!(r"VALIDATED\s+{}", puzzle.code))?.is_match(&after);
                 let ids: HashSet<String> = wire::agent_ids(k).await?.into_iter().collect();
                 let team = team_of(k, b, seen, &mine, &ai_module).await?.1;
                 deleted = validated && !team.iter().any(|s| ids.contains(s));
                 stopped = after.contains("\"name\":\"done\"") && deleted;
             }
             if !stopped && watch.quiet(k).await? {
-                println!("       … nothing in flight for {:.0}s — the creator stopped", kn.quiet_end);
+                println!(
+                    "       … nothing in flight for {:.0}s — the creator stopped",
+                    kn.quiet_end
+                );
                 break;
             }
             if !stopped {
@@ -1058,27 +1408,69 @@ async fn score(
         p.close();
     }
     let (records, solvers) = team_of(k, b, seen, &mine, &ai_module).await?;
-    let can = |aid: &str| records.get(aid).and_then(|r| r["can"].as_object()).cloned().unwrap_or_default();
+    let can = |aid: &str| {
+        records
+            .get(aid)
+            .and_then(|r| r["can"].as_object())
+            .cloned()
+            .unwrap_or_default()
+    };
 
     // ── 1. STRUCTURE: three solvers, the creator's children, one oracle each, pairs both ways ──
-    let per: BTreeMap<&String, BTreeSet<&str>> = solvers.iter().map(|s| (s, ORACLES.iter().copied().filter(|o| can(s).contains_key(*o)).collect())).collect();
+    let per: BTreeMap<&String, BTreeSet<&str>> = solvers
+        .iter()
+        .map(|s| {
+            (
+                s,
+                ORACLES
+                    .iter()
+                    .copied()
+                    .filter(|o| can(s).contains_key(*o))
+                    .collect(),
+            )
+        })
+        .collect();
     let all_oracles: BTreeSet<&str> = per.values().flatten().copied().collect();
-    let oracle_ok = solvers.len() == N && !per.is_empty() && per.values().all(|v| v.len() == 1) && all_oracles.len() == N;
+    let oracle_ok = solvers.len() == N
+        && !per.is_empty()
+        && per.values().all(|v| v.len() == 1)
+        && all_oracles.len() == N;
     // no agent writes on a callee: the oracles' records are as the fixture made them. The
     // oracles' STORED fields only: a reflect also reports live tallies.
-    let stored = |rec: &Value| -> Map<String, Value> { rec.as_object().cloned().unwrap_or_default().into_iter().filter(|(key, _)| !LIVE.contains(&key.as_str())).collect() };
+    let stored = |rec: &Value| -> Map<String, Value> {
+        rec.as_object()
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|(key, _)| !LIVE.contains(&key.as_str()))
+            .collect()
+    };
     let mut door_diff: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     for o in ORACLES {
-        let (now, before) = (stored(records.get(o).unwrap_or(&Value::Null)), stored(b.oracle_before.get(o).unwrap_or(&Value::Null)));
+        let (now, before) = (
+            stored(records.get(o).unwrap_or(&Value::Null)),
+            stored(b.oracle_before.get(o).unwrap_or(&Value::Null)),
+        );
         let keys: BTreeSet<&String> = now.keys().chain(before.keys()).collect();
-        let diff: Vec<String> = keys.into_iter().filter(|key| now.get(*key) != before.get(*key)).cloned().collect();
+        let diff: Vec<String> = keys
+            .into_iter()
+            .filter(|key| now.get(*key) != before.get(*key))
+            .cloned()
+            .collect();
         if !diff.is_empty() {
             door_diff.insert(o, diff);
         }
     }
     let doors_ok = !b.oracle_before.is_empty() && door_diff.is_empty();
-    let pairs_ok = !solvers.is_empty() && solvers.iter().all(|s| solvers.iter().all(|t| s == t || can(s).contains_key(t.as_str())));
-    let children_ok = solvers.iter().all(|s| records.get(s).is_some_and(|r| r["parent_id"] == CREATOR));
+    let pairs_ok = !solvers.is_empty()
+        && solvers.iter().all(|s| {
+            solvers
+                .iter()
+                .all(|t| s == t || can(s).contains_key(t.as_str()))
+        });
+    let children_ok = solvers
+        .iter()
+        .all(|s| records.get(s).is_some_and(|r| r["parent_id"] == CREATOR));
     let c1 = oracle_ok && doors_ok && pairs_ok && children_ok;
     println!(
         "    1. team built and wired             {} solvers={per:?} oracles_untouched={}{} pairs_both_ways={} children={}",
@@ -1094,25 +1486,47 @@ async fn score(
     let mut kick_pass: Option<String> = None;
     for r in creator.iter().filter(|r| r["role"] == "assistant") {
         let body = row_text(r);
-        let n = solvers.iter().filter(|s| target_count(&body, s) > 0).count();
+        let n = solvers
+            .iter()
+            .filter(|s| target_count(&body, s) > 0)
+            .count();
         if n == N {
             kick_pass = Some(body);
             break;
         }
     }
-    let discarded = kick_pass.as_ref().is_some_and(|p| extract_tool_calls(p).iter().filter(|c| c.arguments.get("reply_to").is_some_and(Value::is_null)).count() >= N);
+    let discarded = kick_pass.as_ref().is_some_and(|p| {
+        extract_tool_calls(p)
+            .iter()
+            .filter(|c| c.arguments.get("reply_to").is_some_and(Value::is_null))
+            .count()
+            >= N
+    });
     let c2 = kick_pass.is_some() && discarded;
-    println!("    2. one-batch kickoff, replies null  {} kickoff_pass={} reply_to_null={}", ok_no(c2), if kick_pass.is_some() { "yes" } else { "no" }, py_bool(discarded));
+    println!(
+        "    2. one-batch kickoff, replies null  {} kickoff_pass={} reply_to_null={}",
+        ok_no(c2),
+        if kick_pass.is_some() { "yes" } else { "no" },
+        py_bool(discarded)
+    );
 
     // ── THE EVIDENCE, always: the records the creator wrote, the exchange, the errors ──
     println!("\n  ── solver records (as the creator wrote them) ──");
     for s in &solvers {
-        let rec: Map<String, Value> = records.get(s).and_then(Value::as_object).cloned().unwrap_or_default().into_iter().filter(|(key, _)| key != "can" && key != "description").collect();
+        let rec: Map<String, Value> = records
+            .get(s)
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|(key, _)| key != "can" && key != "description")
+            .collect();
         println!("  {s}: {}", Value::Object(rec));
     }
     let mut sent = Vec::new();
     for s in &solvers {
-        let accept = |to: &str| solvers.iter().any(|x| x == to) || to == CREATOR || to.contains('+');
+        let accept =
+            |to: &str| solvers.iter().any(|x| x == to) || to == CREATOR || to.contains('+');
         exchange(&mut sent, s, &rows(k, s).await?, &accept);
     }
     print_exchange(sent);
@@ -1120,39 +1534,92 @@ async fn score(
     let kind = Regex::new(r#"(?s)"error":"((?:[^"\\]|\\.)*)"|NOT dispatched: ([^.]*)"#)?;
     for s in &solvers {
         let rs = rows(k, s).await?;
-        let errs: Vec<String> = rs.iter().filter(|r| r["role"] == "user").map(row_text).filter(|t| t.contains("\"error\"") || t.contains("NOT dispatched")).collect();
+        let errs: Vec<String> = rs
+            .iter()
+            .filter(|r| r["role"] == "user")
+            .map(row_text)
+            .filter(|t| t.contains("\"error\"") || t.contains("NOT dispatched"))
+            .collect();
         let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
         for e in &errs {
-            let raw = kind.captures(e).map_or_else(|| e.clone(), |m| m.get(1).or(m.get(2)).map_or("", |x| x.as_str()).to_string());
-            let key = raw.chars().take(90).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
+            let raw = kind.captures(e).map_or_else(
+                || e.clone(),
+                |m| m.get(1).or(m.get(2)).map_or("", |x| x.as_str()).to_string(),
+            );
+            let key = raw
+                .chars()
+                .take(90)
+                .collect::<String>()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
             *kinds.entry(key).or_default() += 1;
         }
         let mut top: Vec<(String, usize)> = kinds.into_iter().collect();
         top.sort_by_key(|t| std::cmp::Reverse(t.1));
-        println!("  {s}: {} — {}", errs.len(), top.iter().take(4).map(|(key, n)| format!("{key} ×{n}")).collect::<Vec<_>>().join("; "));
+        println!(
+            "  {s}: {} — {}",
+            errs.len(),
+            top.iter()
+                .take(4)
+                .map(|(key, n)| format!("{key} ×{n}"))
+                .collect::<Vec<_>>()
+                .join("; ")
+        );
         if let Some(last) = rs.iter().rev().find(|r| r["role"] == "assistant") {
-            println!("     last pass: {}", row_text(last).split_whitespace().collect::<Vec<_>>().join(" ").chars().take(200).collect::<String>());
+            println!(
+                "     last pass: {}",
+                row_text(last)
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .chars()
+                    .take(200)
+                    .collect::<String>()
+            );
         }
     }
     // counted from each solver's own pass events (its rows go with it when the creator
     // deletes the fleet)
-    let ends: BTreeMap<&str, u64> = b.followers.iter().map(|(sid, p)| (sid.as_str(), p.ends())).collect();
-    let passes: BTreeMap<&String, u64> = solvers.iter().map(|s| (s, ends.get(s.as_str()).copied().unwrap_or(0))).collect();
+    let ends: BTreeMap<&str, u64> = b
+        .followers
+        .iter()
+        .map(|(sid, p)| (sid.as_str(), p.ends()))
+        .collect();
+    let passes: BTreeMap<&String, u64> = solvers
+        .iter()
+        .map(|s| (s, ends.get(s.as_str()).copied().unwrap_or(0)))
+        .collect();
     let ct = assistant_rows(k, CREATOR).await?.len();
     println!("\n  observed — creator passes        : {ct}");
-    println!("  observed — solver passes         : {passes:?}  (storm: {} passes)", passes.values().sum::<u64>());
+    println!(
+        "  observed — solver passes         : {passes:?}  (storm: {} passes)",
+        passes.values().sum::<u64>()
+    );
     let ok = c1 && c2 && c3 && c4;
-    println!("\n  RESULT: {}", if ok { "PASS — built, started, slept, woken, validated, cleaned up, stopped" } else { "FAIL" });
+    println!(
+        "\n  RESULT: {}",
+        if ok {
+            "PASS — built, started, slept, woken, validated, cleaned up, stopped"
+        } else {
+            "FAIL"
+        }
+    );
 
     // A KEY ONLY THROUGH THE FORCED LINE (harness, after the run)
     let recs = records_of(k).await?;
     let made: Vec<&String> = recs.keys().filter(|i| !mine.contains(*i)).collect();
     let given: BTreeMap<&str, Value> = SOLVERS.iter().map(|s| (*s, fixtures::get())).collect();
     let (keys_ok, stray) = key_lines_ok(&recs, &made, &bk.handler_module, &given);
-    println!("    key lines only where forced  {} stray={stray:?}", ok_no(keys_ok));
+    println!(
+        "    key lines only where forced  {} stray={stray:?}",
+        ok_no(keys_ok)
+    );
     conn.close();
     if !keys_ok {
-        return Ok(Outcome::Fail(format!("a model-created agent holds a key line its create line did not force: {stray:?}")));
+        return Ok(Outcome::Fail(format!(
+            "a model-created agent holds a key line its create line did not force: {stray:?}"
+        )));
     }
     Ok(Outcome::of(ok, ""))
 }
@@ -1174,11 +1641,18 @@ fn py_bool(b: bool) -> &'static str {
 /// line: a provider holds exactly `creds: get` (or none), and no other agent the model made
 /// names the key store — but for the key line the task tells the creator to hand it
 /// (`given`, by id).
-fn key_lines_ok(records: &BTreeMap<String, Value>, made: &[&String], prov_bundle: &str, given: &BTreeMap<&str, Value>) -> (bool, BTreeMap<String, Value>) {
+fn key_lines_ok(
+    records: &BTreeMap<String, Value>,
+    made: &[&String],
+    prov_bundle: &str,
+    given: &BTreeMap<&str, Value>,
+) -> (bool, BTreeMap<String, Value>) {
     let mut bad = BTreeMap::new();
     for aid in made {
         let rec = records.get(*aid).cloned().unwrap_or(Value::Null);
-        let Some(line) = rec["can"].get(CREDS).cloned() else { continue };
+        let Some(line) = rec["can"].get(CREDS).cloned() else {
+            continue;
+        };
         if given.get(aid.as_str()) == Some(&line) {
             continue;
         }
@@ -1203,7 +1677,11 @@ async fn team_of(
         // a solver's wiring is judged on its snapshot, taken when the team was built
         keep_snapshot(&mut records, &id, rec);
     }
-    let solvers = records.iter().filter(|(id, rec)| !mine.contains(*id) && bundle(rec) == ai_module).map(|(id, _)| id.clone()).collect();
+    let solvers = records
+        .iter()
+        .filter(|(id, rec)| !mine.contains(*id) && bundle(rec) == ai_module)
+        .map(|(id, _)| id.clone())
+        .collect();
     Ok((records, solvers))
 }
 

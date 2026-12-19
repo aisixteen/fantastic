@@ -145,7 +145,8 @@ impl Pass {
         Fut: std::future::Future<Output = ()> + Send + 'static,
     {
         let meta = crate::helpers::agent_meta(self_id, kernel);
-        let model = super::model_id::model_of(&meta, state, || super::model_id::newest_model_in(&rows));
+        let model =
+            super::model_id::model_of(&meta, state, || super::model_id::newest_model_in(&rows));
         // the chat's own `call_form` (#1149), whatever its provider
         let call_form = crate::remote_provider::call_form_of(&meta);
         let pass = Self::with_model(provider, self_id, state, &meta, model, call_form);
@@ -160,11 +161,21 @@ impl Pass {
         state: &Arc<BackendState>,
         kernel: &Arc<Kernel>,
     ) -> Self {
-        let rows = crate::memory::load_history(self_id, kernel, false).await.unwrap_or_default();
+        let rows = crate::memory::load_history(self_id, kernel, false)
+            .await
+            .unwrap_or_default();
         let (tx, rx) = tokio::sync::oneshot::channel();
-        Self::begin(provider, self_id, state, kernel, rows, tx, |tx, p| async move {
-            let _ = tx.send(p);
-        })
+        Self::begin(
+            provider,
+            self_id,
+            state,
+            kernel,
+            rows,
+            tx,
+            |tx, p| async move {
+                let _ = tx.send(p);
+            },
+        )
         .await;
         rx.await.expect("the pass step ran")
     }
@@ -178,7 +189,9 @@ impl Pass {
         model: Option<String>,
         call_form: Option<String>,
     ) -> Self {
-        let kind = crate::dialect::for_model(model.as_deref().unwrap_or_default(), call_form.as_deref()).id;
+        let kind =
+            crate::dialect::for_model(model.as_deref().unwrap_or_default(), call_form.as_deref())
+                .id;
         // the answers are read in the grammar the record offers (#709)
         let decl = super::offering(kind, crate::line_summary::offered(meta));
         let provider_id = meta
@@ -229,7 +242,15 @@ impl Pass {
         let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let own = format!("pass_test_{n}");
         let state = crate::state::BackendState::new();
-        Self::of(provider, state, super::of(super::DEFAULT), None, None, None, &own)
+        Self::of(
+            provider,
+            state,
+            super::of(super::DEFAULT),
+            None,
+            None,
+            None,
+            &own,
+        )
     }
 
     /// A pass of type `kind` over `provider` on `state`, for model `model` (tests).
@@ -278,7 +299,10 @@ impl Pass {
         let next = Self::of(
             Arc::clone(&self.provider),
             Arc::clone(&self.state),
-            super::offering(kind, self.decl.dialect.grammar.offers(crate::line_summary::CALL)),
+            super::offering(
+                kind,
+                self.decl.dialect.grammar.offers(crate::line_summary::CALL),
+            ),
             Some(model.to_string()),
             self.provider_id.clone(),
             self.call_form.clone(),
@@ -307,17 +331,24 @@ impl Pass {
             provider_id: self.provider_id.as_deref(),
             last_send,
         };
-        let (mut view, refused) = super::map::capture(|| self.state.render_cache.view_shared(self.decl, &self.own, &shown, &ctx));
+        let (mut view, refused) = super::map::capture(|| {
+            self.state
+                .render_cache
+                .view_shared(self.decl, &self.own, &shown, &ctx)
+        });
         // rows no one reads for a call form: a kept failed attempt, and any other sender's text
-        let unread: Vec<bool> = shown.iter().map(|s| s.attempt || s.is_other_senders(&self.own)).collect();
+        let unread: Vec<bool> = shown
+            .iter()
+            .map(|s| s.attempt || s.is_other_senders(&self.own))
+            .collect();
         // NO MODEL ID, NO DIALECT: the call form the model is taught follows its id, so a pass
         // that cannot name its model sends nothing (a quiet JSON form would change the system
         // block once the model is known, and with it the whole cached prefix). A chat with no
         // provider is left to the provider's own refusal, which names the missing field.
         view.fault = self.no_model().or_else(|| {
-            refused
-                .map(super::map::PassFault::Render)
-                .or_else(|| mixed_forms(self.decl, &view.messages, &unread).map(super::map::PassFault::Mixed))
+            refused.map(super::map::PassFault::Render).or_else(|| {
+                mixed_forms(self.decl, &view.messages, &unread).map(super::map::PassFault::Mixed)
+            })
         });
         view
     }
@@ -405,20 +436,31 @@ impl Pass {
     /// parsed, so a call form in it is text. `Ok(None)`: the request failed or its stream
     /// did. [`Pending`]: this request has no answer yet — the helper stops, and the step
     /// that runs it sends the request ([`answer`]) and runs it again ([`drive`]).
-    pub(crate) fn task(&self, messages: &[Value], max_tokens: Option<i64>) -> Result<Option<Task>, Pending> {
+    pub(crate) fn task(
+        &self,
+        messages: &[Value],
+        max_tokens: Option<i64>,
+    ) -> Result<Option<Task>, Pending> {
         // no model, no work: a helper of a pass with no model queues and sends nothing
         if self.no_model().is_some() {
             return Ok(None);
         }
         // a task's prompt names calls without any form (strategies::neutral_calls); a fault
         // here (a corrupt stored row) is reported and the task sends nothing
-        let (sent, refused) = super::map::capture(|| super::map::messages(self.decl, &self.own, messages));
+        let (sent, refused) =
+            super::map::capture(|| super::map::messages(self.decl, &self.own, messages));
         if let Some(f) = refused {
-            fantastic_kernel::elog!("  [ai] {}: a task prompt could not be written: {f}", self.own);
+            fantastic_kernel::elog!(
+                "  [ai] {}: a task prompt could not be written: {f}",
+                self.own
+            );
             return Ok(None);
         }
         let asked = Asked { sent, max_tokens };
-        let mut b = self.book.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut b = self
+            .book
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let i = b.cursor;
         match b.answered.get(i) {
             Some((a, t)) if *a == asked => {
@@ -437,7 +479,10 @@ impl Pass {
 
     /// The helper runs again from its start: it reads its answers from the first.
     fn replay(&self) {
-        let mut b = self.book.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut b = self
+            .book
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         b.cursor = 0;
         b.need = None;
     }
@@ -482,8 +527,13 @@ impl crate::provider::Live for Unseen {
 /// out as one `complete` ([`crate::provider::begin`], `owner`'s), and its settle writes
 /// the answer in the book and runs `next` with `rec` and the pass. A pass whose helper
 /// stopped at nothing runs `next` at once.
-pub(crate) async fn answer<R, F, Fut>(kernel: &Arc<Kernel>, owner: &AgentId, pass: Pass, rec: R, next: F)
-where
+pub(crate) async fn answer<R, F, Fut>(
+    kernel: &Arc<Kernel>,
+    owner: &AgentId,
+    pass: Pass,
+    rec: R,
+    next: F,
+) where
     R: Send + 'static,
     F: FnOnce(R, Pass) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
@@ -546,7 +596,10 @@ where
             Ok(t) => next(rec, pass, t).await,
             Err(Pending) => {
                 let (k, me) = (Arc::clone(&kernel), owner.clone());
-                answer(&k, &me, pass, rec, move |rec, pass| drive(kernel, owner, pass, rec, helper, next)).await;
+                answer(&k, &me, pass, rec, move |rec, pass| {
+                    drive(kernel, owner, pass, rec, helper, next)
+                })
+                .await;
             }
         }
     })
@@ -556,13 +609,19 @@ where
 /// in-process provider's stream; a provider agent's request through
 /// [`crate::provider::begin`], its settle awaited by the test).
 #[cfg(test)]
-pub(crate) async fn settled<T>(pass: &Pass, kernel: Option<&Arc<Kernel>>, helper: impl Fn(&Pass) -> Result<T, Pending>) -> T {
+pub(crate) async fn settled<T>(
+    pass: &Pass,
+    kernel: Option<&Arc<Kernel>>,
+    helper: impl Fn(&Pass) -> Result<T, Pending>,
+) -> T {
     pass.replay();
     loop {
         if let Ok(t) = helper(pass) {
             return t;
         }
-        let asked = pass.take_need().expect("a pending helper names its request");
+        let asked = pass
+            .take_need()
+            .expect("a pending helper names its request");
         pass.provider.clear_prompt_tokens();
         pass.provider.clear_stop_reason();
         let read = if pass.provider.remote().is_some() {
@@ -588,7 +647,8 @@ pub(crate) async fn settled<T>(pass: &Pass, kernel: Option<&Arc<Kernel>>, helper
                 Box::new(|_| {}),
             )
             .await;
-            rx.await.unwrap_or_else(|_| Err(ProviderError::cancelled("the request was dropped")))
+            rx.await
+                .unwrap_or_else(|_| Err(ProviderError::cancelled("the request was dropped")))
         } else {
             async {
                 let mut stream = pass.provider.chat(&asked.sent, asked.max_tokens).await?;
@@ -610,7 +670,11 @@ pub(crate) async fn settled<T>(pass: &Pass, kernel: Option<&Arc<Kernel>>, helper
 /// dialect, an unmapped one only our JSON; anything else fails the pass. `Some(detail)` when
 /// a message breaks it (`unread` rows are skipped): a mapped context holding a call of ours outside code, or an unmapped
 /// one whose system block or assistant rows hold a native call block.
-pub(crate) fn mixed_forms(decl: &super::Decl, messages: &[Value], unread: &[bool]) -> Option<String> {
+pub(crate) fn mixed_forms(
+    decl: &super::Decl,
+    messages: &[Value],
+    unread: &[bool],
+) -> Option<String> {
     let native = decl.dialect.id != crate::dialect::DEFAULT_ID;
     for (i, m) in messages.iter().enumerate() {
         // a kept failed attempt is the model's own mistake, already answered by its re-ask;
@@ -618,18 +682,30 @@ pub(crate) fn mixed_forms(decl: &super::Decl, messages: &[Value], unread: &[bool
         if unread.get(i).copied().unwrap_or(false) {
             continue;
         }
-        let Some(text) = m.get("content").and_then(Value::as_str) else { continue };
+        let Some(text) = m.get("content").and_then(Value::as_str) else {
+            continue;
+        };
         if native {
             let ours = crate::tool_parse::markup::scan(decl.dialect.grammar, text)
                 .into_iter()
-                .find(|s| s.wrapper.is_none() && matches!(s.found.body, crate::dialect::Body::Call(_)));
+                .find(|s| {
+                    s.wrapper.is_none() && matches!(s.found.body, crate::dialect::Body::Call(_))
+                });
             if let Some(s) = ours {
                 let role = m.get("role").and_then(Value::as_str).unwrap_or("?");
                 let shown: String = text[s.found.start..s.found.end].chars().take(80).collect();
-                return Some(format!("{}: our call form in message {i} ({role}): {shown}", decl.dialect.id));
+                return Some(format!(
+                    "{}: our call form in message {i} ({role}): {shown}",
+                    decl.dialect.id
+                ));
             }
-        } else if matches!(m.get("role").and_then(Value::as_str), Some("system" | "assistant")) {
-            if let Some((o, _, _)) = crate::tool_parse::markup::native_block(decl.dialect.grammar, text) {
+        } else if matches!(
+            m.get("role").and_then(Value::as_str),
+            Some("system" | "assistant")
+        ) {
+            if let Some((o, _, _)) =
+                crate::tool_parse::markup::native_block(decl.dialect.grammar, text)
+            {
                 return Some(format!("a native call block ({o}) in message {i}"));
             }
         }

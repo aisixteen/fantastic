@@ -1,7 +1,6 @@
 // THE PALETTE'S VALUES: every colour, glyph and stop the shell draws with, in one
 // file (`theme` re-exports them). Edit here.
 
-
 use ratatui::style::Color;
 
 // ── palette ──────────────────────────────────────────────────────────────────

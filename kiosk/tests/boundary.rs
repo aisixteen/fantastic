@@ -136,6 +136,8 @@ fn a_planted_dependency_is_found_through_a_middle_crate() {
     // the floor refuses an empty lockfile and a short one, and takes one at the floor
     assert!(floor(&parse("")).is_some_and(|m| m.starts_with("the walk read 0 packages")));
     assert!(floor(&g).is_some_and(|m| m.starts_with("the walk read 4 packages")));
-    let full: String = (0..MIN_PACKAGES).map(|i| format!("[[package]]\nname = \"p{i}\"\nversion = \"1\"\n\n")).collect();
+    let full: String = (0..MIN_PACKAGES)
+        .map(|i| format!("[[package]]\nname = \"p{i}\"\nversion = \"1\"\n\n"))
+        .collect();
     assert_eq!(floor(&parse(&full)), None);
 }

@@ -15,7 +15,6 @@ use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
 use crate::app::{App, Focus, Link};
-use fantastic_host::model::AgentId;
 use crate::keys;
 use crate::theme;
 use crate::ui::chrome;
@@ -23,6 +22,7 @@ use crate::ui::composer::{Mode, Palette};
 use crate::ui::left::sidebar::Part;
 #[cfg(test)]
 use crate::ui::left::Renderer;
+use fantastic_host::model::AgentId;
 
 use crate::ui::layout::{COMPOSER_H, STATUS_H, TITLE_H};
 
@@ -59,7 +59,10 @@ impl Areas {
     /// TEST ONLY: the box of the left pane's part drawn by `r`, if the pane draws one.
     #[must_use]
     pub fn part_box(&self, r: Renderer) -> Option<Rect> {
-        self.left.iter().find(|(p, _)| p.renderer() == r).map(|(_, b)| *b)
+        self.left
+            .iter()
+            .find(|(p, _)| p.renderer() == r)
+            .map(|(_, b)| *b)
     }
 }
 
@@ -86,9 +89,15 @@ pub fn areas(app: &App, area: Rect) -> Areas {
     // children's order; the right column stacks the page, the in-app terminal and the
     // composer — a coding-CLI layout.
     let parts = crate::ui::left::sidebar::parts_of(app);
-    let mut cols: Vec<Constraint> = parts.iter().map(|p| Constraint::Length(p.width(app))).collect();
+    let mut cols: Vec<Constraint> = parts
+        .iter()
+        .map(|p| Constraint::Length(p.width(app)))
+        .collect();
     cols.push(Constraint::Min(20));
-    let body = Layout::default().direction(Direction::Horizontal).constraints(cols).split(rows[1]);
+    let body = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints(cols)
+        .split(rows[1]);
     let n = parts.len();
     let left: Vec<(Part, Rect)> = parts.into_iter().zip(body.iter().copied()).collect();
     let right = Layout::default()
@@ -100,7 +109,11 @@ pub fn areas(app: &App, area: Rect) -> Areas {
     let below = app.term_open() && !app.selected().is_some_and(|s| app.named.is_term(s));
     if below && page_box.height >= 14 {
         let h = term_h(page_box.height);
-        let tbox = Rect { y: page_box.y + page_box.height - h, height: h, ..page_box };
+        let tbox = Rect {
+            y: page_box.y + page_box.height - h,
+            height: h,
+            ..page_box
+        };
         page_box.height -= h;
         term = Some((tbox, inner(tbox)));
     }
@@ -148,7 +161,9 @@ pub(crate) fn frame_box<'a>(f: &mut Frame, area: Rect, focused: bool, title: Opt
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(if focused {
-            Style::default().fg(theme::ACCENT_HI).add_modifier(Modifier::BOLD)
+            Style::default()
+                .fg(theme::ACCENT_HI)
+                .add_modifier(Modifier::BOLD)
         } else {
             Style::default().fg(theme::RULE)
         });
@@ -192,7 +207,11 @@ pub fn layout(app: &mut App, area: Rect, authoritative: bool) {
                 let cx = app.cx(&agent);
                 p.layout(rect, &cx);
             }
-            let cmds = if authoritative { p.take_cmds() } else { Vec::new() };
+            let cmds = if authoritative {
+                p.take_cmds()
+            } else {
+                Vec::new()
+            };
             app.panels.insert(agent, p);
             for c in cmds {
                 app.push(c);
@@ -282,11 +301,18 @@ fn term_heading(f: &mut Frame, area: Rect, app: &App) {
     let title = Line::from(vec![
         Span::styled(
             format!(" {term} "),
-            Style::default().fg(theme::INK).bg(theme::ACCENT).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(theme::INK)
+                .bg(theme::ACCENT)
+                .add_modifier(Modifier::BOLD),
         ),
         Span::styled(format!("  {command}  "), Style::default().fg(theme::DIM)),
         Span::styled(
-            if typing { " typing · Esc hands the keyboard back " } else { " T type into it · t close it " },
+            if typing {
+                " typing · Esc hands the keyboard back "
+            } else {
+                " T type into it · t close it "
+            },
             Style::default().fg(if typing { theme::WORKING } else { theme::DIM }),
         ),
     ]);
@@ -487,19 +513,34 @@ pub(crate) mod tests {
     use fantastic_host::model::TreeNode;
 
     fn node(id: &str, hm: Option<&str>, children: Vec<TreeNode>) -> TreeNode {
-        TreeNode { id: id.into(), parent_id: None, handler_module: hm.map(str::to_string), display_name: None, description: None, children }
+        TreeNode {
+            id: id.into(),
+            parent_id: None,
+            handler_module: hm.map(str::to_string),
+            display_name: None,
+            description: None,
+            children,
+        }
     }
 
     /// The stock tree's shape for the left pane: the root, its sidebar with the kernel list
     /// and the agent list, and a user agent beside it.
     pub(crate) fn seeded() -> TreeNode {
-        node("kernel", Some("kernel_state.tools"), vec![
-            node("sidebar", Some(fantastic_sidebar::HANDLER_MODULE), vec![
-                node("kernels", Some(fantastic_kernels::HANDLER_MODULE), vec![]),
-                node("agents", Some(fantastic_agents::HANDLER_MODULE), vec![]),
-            ]),
-            node("user", Some("user.tools"), vec![]),
-        ])
+        node(
+            "kernel",
+            Some("kernel_state.tools"),
+            vec![
+                node(
+                    "sidebar",
+                    Some(fantastic_sidebar::HANDLER_MODULE),
+                    vec![
+                        node("kernels", Some(fantastic_kernels::HANDLER_MODULE), vec![]),
+                        node("agents", Some(fantastic_agents::HANDLER_MODULE), vec![]),
+                    ],
+                ),
+                node("user", Some("user.tools"), vec![]),
+            ],
+        )
     }
 
     /// An app whose tree is [`seeded`].
@@ -514,17 +555,53 @@ pub(crate) mod tests {
     fn the_sidebar_draws_its_kernel_list_beside_its_agent_list_and_no_sidebar_draws_no_pane() {
         let mut app = app();
         let a = areas(&app, Rect::new(0, 0, 120, 40));
-        let (kb, tb) = (a.part_box(Renderer::Kernels).unwrap(), a.part_box(Renderer::Agents).unwrap());
+        let (kb, tb) = (
+            a.part_box(Renderer::Kernels).unwrap(),
+            a.part_box(Renderer::Agents).unwrap(),
+        );
         assert_eq!((kb.x, kb.width), (0, crate::ui::left::kernels::KERNELS_W));
-        assert_eq!((tb.x, tb.width), (crate::ui::left::kernels::KERNELS_W, crate::ui::layout::TREE_W), "the agent list beside it");
-        assert_eq!(a.page_box.x, crate::ui::left::kernels::KERNELS_W + crate::ui::layout::TREE_W);
+        assert_eq!(
+            (tb.x, tb.width),
+            (
+                crate::ui::left::kernels::KERNELS_W,
+                crate::ui::layout::TREE_W
+            ),
+            "the agent list beside it"
+        );
+        assert_eq!(
+            a.page_box.x,
+            crate::ui::left::kernels::KERNELS_W + crate::ui::layout::TREE_W
+        );
         assert_eq!(hit(&a, kb.x + 2, kb.y + 2), Hit::Left(0));
         // the agent list alone
-        app.tree = Some(node("kernel", None, vec![node("sidebar", Some(fantastic_sidebar::HANDLER_MODULE), vec![node("agents", Some(fantastic_agents::HANDLER_MODULE), vec![])])]));
+        app.tree = Some(node(
+            "kernel",
+            None,
+            vec![node(
+                "sidebar",
+                Some(fantastic_sidebar::HANDLER_MODULE),
+                vec![node(
+                    "agents",
+                    Some(fantastic_agents::HANDLER_MODULE),
+                    vec![],
+                )],
+            )],
+        ));
         let a = areas(&app, Rect::new(0, 0, 120, 40));
-        assert_eq!((a.part_box(Renderer::Kernels), a.part_box(Renderer::Agents).map(|b| b.x)), (None, Some(0)), "no kernel list: the agent list takes its place");
+        assert_eq!(
+            (
+                a.part_box(Renderer::Kernels),
+                a.part_box(Renderer::Agents).map(|b| b.x)
+            ),
+            (None, Some(0)),
+            "no kernel list: the agent list takes its place"
+        );
         // no sidebar
-        app.tree = Some(node("kernel", None, vec![node("user", Some("user.tools"), vec![])]));
+        app.tree = Some(node(
+            "kernel",
+            None,
+            vec![node("user", Some("user.tools"), vec![])],
+        ));
         let a = areas(&app, Rect::new(0, 0, 120, 40));
         assert_eq!((a.left.len(), a.page_box.x), (0, 0), "no left pane");
         assert_eq!(hit(&a, 1, 3), Hit::Page);
@@ -533,21 +610,53 @@ pub(crate) mod tests {
     #[test]
     fn the_agent_list_removed_the_kernel_list_still_draws_and_the_page_moves_up_to_it() {
         let mut app = app();
-        app.tree = Some(node("kernel", None, vec![node("sidebar", Some(fantastic_sidebar::HANDLER_MODULE), vec![node("kernels", Some(fantastic_kernels::HANDLER_MODULE), vec![])])]));
-        app.reflects.insert("kernels".into(), serde_json::json!({"kernels": [{"guid": "g", "name": "demo", "here": true}]}));
+        app.tree = Some(node(
+            "kernel",
+            None,
+            vec![node(
+                "sidebar",
+                Some(fantastic_sidebar::HANDLER_MODULE),
+                vec![node(
+                    "kernels",
+                    Some(fantastic_kernels::HANDLER_MODULE),
+                    vec![],
+                )],
+            )],
+        ));
+        app.reflects.insert(
+            "kernels".into(),
+            serde_json::json!({"kernels": [{"guid": "g", "name": "demo", "here": true}]}),
+        );
         let a = areas(&app, Rect::new(0, 0, 120, 40));
-        let kb = a.part_box(Renderer::Kernels).expect("the kernel list still draws");
-        assert_eq!((kb.x, kb.width, a.part_box(Renderer::Agents)), (0, crate::ui::left::kernels::KERNELS_W, None));
-        assert_eq!(a.page_box.x, crate::ui::left::kernels::KERNELS_W, "the page beside it");
+        let kb = a
+            .part_box(Renderer::Kernels)
+            .expect("the kernel list still draws");
+        assert_eq!(
+            (kb.x, kb.width, a.part_box(Renderer::Agents)),
+            (0, crate::ui::left::kernels::KERNELS_W, None)
+        );
+        assert_eq!(
+            a.page_box.x,
+            crate::ui::left::kernels::KERNELS_W,
+            "the page beside it"
+        );
         assert_eq!(hit(&a, kb.x + 2, kb.y + 2), Hit::Left(0));
         // and it is drawn: this kernel's tile, its mark inside the column's border
         let area = Rect::new(0, 0, 100, 30);
         layout(&mut app, area, true);
         let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
         let buf = t.draw(|f| draw(f, &app)).unwrap().buffer.clone();
-        let kb = areas(&app, area).part_box(Renderer::Kernels).expect("laid out");
-        let column: String = (kb.y..kb.y + kb.height).flat_map(|y| (kb.x..kb.x + kb.width).map(move |x| (x, y))).map(|p| buf[p].symbol().to_string()).collect();
-        assert!(column.contains("DE") && column.contains('◆'), "this kernel's tile: {column:?}");
+        let kb = areas(&app, area)
+            .part_box(Renderer::Kernels)
+            .expect("laid out");
+        let column: String = (kb.y..kb.y + kb.height)
+            .flat_map(|y| (kb.x..kb.x + kb.width).map(move |x| (x, y)))
+            .map(|p| buf[p].symbol().to_string())
+            .collect();
+        assert!(
+            column.contains("DE") && column.contains('◆'),
+            "this kernel's tile: {column:?}"
+        );
     }
 
     #[test]
@@ -559,8 +668,15 @@ pub(crate) mod tests {
         assert_eq!(a.composer, inner(a.composer_box));
         assert_eq!(hit(&a, tb.x + 2, tb.y + 3), Hit::Left(1));
         assert_eq!(hit(&a, a.page_box.x + 5, a.page_box.y + 5), Hit::Page);
-        assert_eq!(hit(&a, a.composer_box.x + 5, a.composer_box.y + 1), Hit::Composer);
-        assert_eq!(hit(&a, 0, a.status.y), Hit::None, "the statusline is not a panel");
+        assert_eq!(
+            hit(&a, a.composer_box.x + 5, a.composer_box.y + 1),
+            Hit::Composer
+        );
+        assert_eq!(
+            hit(&a, 0, a.status.y),
+            Hit::None,
+            "the statusline is not a panel"
+        );
     }
 
     #[test]
@@ -569,13 +685,23 @@ pub(crate) mod tests {
         let mut app = app();
         let area = Rect::new(0, 0, 100, 30);
         let mut t = ratatui::Terminal::new(TestBackend::new(100, 30)).unwrap();
-        for (focus, want) in [(Focus::Kernels, 0), (Focus::Tree, 1), (Focus::Panel, 2), (Focus::Composer, 3)] {
+        for (focus, want) in [
+            (Focus::Kernels, 0),
+            (Focus::Tree, 1),
+            (Focus::Panel, 2),
+            (Focus::Composer, 3),
+        ] {
             app.focus = focus;
             layout(&mut app, area, true);
             let buf = t.draw(|f| draw(f, &app)).unwrap().buffer.clone();
             let a = areas(&app, area);
             let corner = |r: Rect| buf.cell((r.x, r.y)).unwrap().fg;
-            let boxes = [a.part_box(Renderer::Kernels).unwrap(), a.part_box(Renderer::Agents).unwrap(), a.page_box, a.composer_box];
+            let boxes = [
+                a.part_box(Renderer::Kernels).unwrap(),
+                a.part_box(Renderer::Agents).unwrap(),
+                a.page_box,
+                a.composer_box,
+            ];
             for (i, b) in boxes.iter().enumerate() {
                 let fg = corner(*b);
                 if i == want {

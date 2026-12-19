@@ -30,8 +30,16 @@ const RENDERER: &str = include_str!("sidebar_renderer.js");
 /// The ids of the sidebar's children, left to right: its record's `parts`, each one that is
 /// its child.
 fn parts(agent_id: &AgentId, kernel: &Kernel) -> Vec<String> {
-    let Some(me) = kernel.resolve_target(agent_id.as_str()) else { return Vec::new() };
-    let named = me.record().meta.get("parts").and_then(Value::as_array).cloned().unwrap_or_default();
+    let Some(me) = kernel.resolve_target(agent_id.as_str()) else {
+        return Vec::new();
+    };
+    let named = me
+        .record()
+        .meta
+        .get("parts")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     named
         .iter()
         .filter_map(Value::as_str)
@@ -96,15 +104,21 @@ mod tests {
     /// The kernel list and the agent list publish one word for a change of what they list.
     #[test]
     fn the_kernel_list_and_the_agent_list_publish_one_tree_changed_word() {
-        assert_eq!(fantastic_kernels::follow::TREE_CHANGED, fantastic_agents::follow::TREE_CHANGED);
+        assert_eq!(
+            fantastic_kernels::follow::TREE_CHANGED,
+            fantastic_agents::follow::TREE_CHANGED
+        );
     }
 
     /// A test call as the operator: the settle's reply.
     async fn op(kernel: &Arc<Kernel>, target: &str, payload: Value) -> Value {
-        fantastic_kernel::send::as_operator(fantastic_kernel::test_support::settled(kernel, vec![Item::new(AgentId::from(target), payload)]))
-            .await
-            .remove(0)
-            .result
+        fantastic_kernel::send::as_operator(fantastic_kernel::test_support::settled(
+            kernel,
+            vec![Item::new(AgentId::from(target), payload)],
+        ))
+        .await
+        .remove(0)
+        .result
     }
 
     /// A root, `sidebar` under it with `parts` on its record, and its children `agents` then
@@ -117,10 +131,23 @@ mod tests {
     fn world_with(parts: Value, present: &[&str]) -> Arc<Kernel> {
         let mut kernel = Kernel::new();
         kernel.bundles.register(HANDLER_MODULE, SidebarBundle);
-        kernel.bundles.register(fantastic_kernels::HANDLER_MODULE, fantastic_kernels::KernelsBundle);
-        kernel.bundles.register(fantastic_agents::HANDLER_MODULE, fantastic_agents::AgentsBundle);
+        kernel.bundles.register(
+            fantastic_kernels::HANDLER_MODULE,
+            fantastic_kernels::KernelsBundle,
+        );
+        kernel.bundles.register(
+            fantastic_agents::HANDLER_MODULE,
+            fantastic_agents::AgentsBundle,
+        );
         let kernel = Arc::new(kernel);
-        let root = fantastic_kernel::Agent::new(AgentId::from("root"), None, None, Default::default(), std::path::PathBuf::new(), false);
+        let root = fantastic_kernel::Agent::new(
+            AgentId::from("root"),
+            None,
+            None,
+            Default::default(),
+            std::path::PathBuf::new(),
+            false,
+        );
         fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
         kernel.set_root(root);
         for (id, hm, parent) in [
@@ -135,14 +162,17 @@ mod tests {
             if id == "sidebar" && !parts.is_null() {
                 meta.insert("parts".to_string(), parts.clone());
             }
-            fantastic_kernel::test_support::adopt(&kernel, fantastic_kernel::Agent::new(
-                AgentId::from(id),
-                Some(hm.to_string()),
-                Some(AgentId::from(parent)),
-                meta,
-                std::path::PathBuf::new(),
-                false,
-            ));
+            fantastic_kernel::test_support::adopt(
+                &kernel,
+                fantastic_kernel::Agent::new(
+                    AgentId::from(id),
+                    Some(hm.to_string()),
+                    Some(AgentId::from(parent)),
+                    meta,
+                    std::path::PathBuf::new(),
+                    false,
+                ),
+            );
         }
         kernel
     }
@@ -152,11 +182,22 @@ mod tests {
         let kernel = world(json!(["kernels", "agents"]));
         let r = op(&kernel, "sidebar", json!({"type": "reflect"})).await;
         assert_eq!(r["sentence"], MAN, "{r}");
-        assert_eq!(r["parts"], json!(["kernels", "agents"]), "the record's order: {r}");
-        assert!(r.get("view").is_none(), "the sidebar is drawn by its renderer: {r}");
+        assert_eq!(
+            r["parts"],
+            json!(["kernels", "agents"]),
+            "the record's order: {r}"
+        );
+        assert!(
+            r.get("view").is_none(),
+            "the sidebar is drawn by its renderer: {r}"
+        );
         let kernel = world(json!(["agents", "kernels"]));
         let r = op(&kernel, "sidebar", json!({"type": "reflect"})).await;
-        assert_eq!(r["parts"], json!(["agents", "kernels"]), "no order by type: {r}");
+        assert_eq!(
+            r["parts"],
+            json!(["agents", "kernels"]),
+            "no order by type: {r}"
+        );
     }
 
     #[tokio::test]
@@ -187,8 +228,12 @@ mod tests {
     /// The sidebar's renderer: an ES module the page mounts, putting each child's renderer in a part.
     #[test]
     fn renderer_is_declared() {
-        let source = Handler::renderer(&SidebarBundle, &Map::new()).expect("the sidebar has a renderer");
-        assert!(source.contains("export function mount(ctx)"), "an ES module with mount");
+        let source =
+            Handler::renderer(&SidebarBundle, &Map::new()).expect("the sidebar has a renderer");
+        assert!(
+            source.contains("export function mount(ctx)"),
+            "an ES module with mount"
+        );
         for kept in ["ctx.reflect", "ctx.page.mount"] {
             assert!(source.contains(kept), "the renderer keeps {kept}");
         }

@@ -194,8 +194,10 @@ pub type PasswordReader =
     Arc<dyn Fn(PasswordNext) -> futures_util::future::BoxFuture<'static, ()> + Send + Sync>;
 
 /// What runs with a dial's socket, or why there is none.
-type DialNext =
-    Box<dyn FnOnce(Result<WsStream, TransportError>) -> futures_util::future::BoxFuture<'static, ()> + Send>;
+type DialNext = Box<
+    dyn FnOnce(Result<WsStream, TransportError>) -> futures_util::future::BoxFuture<'static, ()>
+        + Send,
+>;
 
 /// One dial: the password read at USE time, every (re)dial — a rotated password
 /// reaches the relay on the next connect, and no copy outlives this call — then the
@@ -215,8 +217,12 @@ async fn dial(url: String, password: &PasswordReader, next: DialNext) {
 
 /// What runs with a connect's transport, or why the eager dial of a one-shot leg
 /// failed ([`RelayTransport::connect`]).
-pub type ConnectNext =
-    Box<dyn FnOnce(Result<Arc<RelayTransport>, TransportError>) -> futures_util::future::BoxFuture<'static, ()> + Send>;
+pub type ConnectNext = Box<
+    dyn FnOnce(
+            Result<Arc<RelayTransport>, TransportError>,
+        ) -> futures_util::future::BoxFuture<'static, ()>
+        + Send,
+>;
 
 /// THE network dial — the one place a relay socket opens:
 /// the WS upgrade request (path GUID + subprotocol + auth header).
@@ -539,7 +545,14 @@ struct Sup {
 impl Sup {
     /// The beat of a socket that came up.
     fn beat(&self) {
-        start_heartbeat(&self.spawn, &self.sink, &self.closed, &self.connected, &self.stop, self.heartbeat_secs);
+        start_heartbeat(
+            &self.spawn,
+            &self.sink,
+            &self.closed,
+            &self.connected,
+            &self.stop,
+            self.heartbeat_secs,
+        );
     }
 
     /// Terminal: the engine's read loop is told the connection closed.
@@ -694,11 +707,7 @@ async fn heartbeat_loop(
 /// A delivery whose `payload` is not an object is skipped; a body that did not sit inside it is not part of
 /// the inner frame, which is then a plain envelope.
 fn unwrap_binary(f: BinaryFrame, partner: &str) -> Option<Frame> {
-    let BinaryFrame {
-        head,
-        path,
-        body,
-    } = f;
+    let BinaryFrame { head, path, body } = f;
     let Ok(RelayEnv::Event {
         source: Some(source),
         payload: Some(inner),
@@ -852,8 +861,6 @@ mod tests {
     fn no_password() -> PasswordReader {
         Arc::new(|next| Box::pin(async move { next(Ok(String::new())).await }))
     }
-
-
 
     /// The beat starts on socket open, so a leg whose eager dial
     /// FAILED has no `relay_heartbeat` task at all — and no `ps` row for one.
@@ -1150,10 +1157,7 @@ mod tests {
             .await
             .expect("close() must return");
         assert!(t.closed.load(Ordering::SeqCst));
-        assert!(
-            t.supervisor.is_none(),
-            "supervisor not aborted"
-        );
+        assert!(t.supervisor.is_none(), "supervisor not aborted");
         assert!(
             tokio::time::timeout(Duration::from_secs(2), heartbeat)
                 .await

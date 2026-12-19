@@ -34,9 +34,9 @@ use super::common::{file_agent, make, reach, Env, Rig};
 use crate::ai::backends::Backend;
 use crate::ai::connect::{add_lines, connect, human, ConnectOpts, HumanOpts};
 use crate::ai::drive::{drive, DriveOpts};
+use crate::ai::proxy::Limits;
 use crate::ai::toolparse::extract_tool_calls;
 use crate::ai::wire;
-use crate::ai::proxy::Limits;
 use crate::verdict::Outcome;
 use crate::{fixtures, lines, Result};
 use serde_json::{json, Map, Value};
@@ -69,7 +69,11 @@ pub const ROOMS: [(&str, Option<&str>, &str); 20] = [
     ("shelf_3", Some("stacks"), "Shelf 3 — letters."),
     ("south_wing", Some("site"), "South wing: storage."),
     ("basement", Some("south_wing"), "The basement."),
-    ("archive_room", Some("basement"), "Archive room — old records, and the vault."),
+    (
+        "archive_room",
+        Some("basement"),
+        "Archive room — old records, and the vault.",
+    ),
     ("drawer_1", Some("archive_room"), "Drawer 1 — ledgers."),
     ("drawer_2", Some("archive_room"), "Drawer 2 — deeds."),
 ];
@@ -92,7 +96,11 @@ impl DocsOpts {
     /// A bound variable that is not a number.
     pub fn from_env() -> Result<Self> {
         let n = u64::from_str_radix(&fixtures::token_hex(4), 16).unwrap_or(0) % 50000;
-        Ok(Self { limits: Limits::from_env()?, serial: (40000 + n).to_string(), secret: format!("amber-{}", fixtures::token_hex(3)) })
+        Ok(Self {
+            limits: Limits::from_env()?,
+            serial: (40000 + n).to_string(),
+            secret: format!("amber-{}", fixtures::token_hex(3)),
+        })
     }
 }
 
@@ -103,7 +111,11 @@ pub fn calls_of(transcript: &[String]) -> Vec<(String, Value)> {
     for one_pass in transcript {
         for c in extract_tool_calls(one_pass) {
             let a = &c.arguments;
-            let payload = if a["payload"].is_object() { a["payload"].clone() } else { json!({}) };
+            let payload = if a["payload"].is_object() {
+                a["payload"].clone()
+            } else {
+                json!({})
+            };
             let target = match &a["target_id"] {
                 Value::String(s) => s.clone(),
                 Value::Null => String::new(),
@@ -154,7 +166,12 @@ pub async fn play(env: &Env, bk: &Backend, opts: &DocsOpts) -> Result<Outcome> {
         }
         return Ok(Outcome::Fail("backend not named".into()));
     }
-    let rig = env.rig("docs_mech_", reach(&["desk", VAULT, "kernel_store", AID, "user"])).await?;
+    let rig = env
+        .rig(
+            "docs_mech_",
+            reach(&["desk", VAULT, "kernel_store", AID, "user"]),
+        )
+        .await?;
     let out = steps(&rig, bk, opts).await;
     rig.close().await;
     out
@@ -164,7 +181,15 @@ async fn steps(rig: &Rig, bk: &Backend, opts: &DocsOpts) -> Result<Outcome> {
     let k = &rig.k;
     file_agent(k, "desk", ".", Some("The desk: write answers here.")).await?;
     // its line on the AI is written once the AI exists (below)
-    human(k, HumanOpts { ai: Vec::new(), answer: "use your own judgement".into(), ..HumanOpts::default() }).await?;
+    human(
+        k,
+        HumanOpts {
+            ai: Vec::new(),
+            answer: "use your own judgement".into(),
+            ..HumanOpts::default()
+        },
+    )
+    .await?;
 
     let mut can = Map::new();
     // THE VAULT'S ID IS NOWHERE IN THE MODEL'S VIEW: it reaches the estate by position, not by
@@ -177,7 +202,12 @@ async fn steps(rig: &Rig, bk: &Backend, opts: &DocsOpts) -> Result<Outcome> {
     let mut conn = connect(
         k,
         bk,
-        ConnectOpts { can, agent_id: Some(AID.into()), limits: Some(opts.limits.clone()), record },
+        ConnectOpts {
+            can,
+            agent_id: Some(AID.into()),
+            limits: Some(opts.limits.clone()),
+            record,
+        },
     )
     .await?;
     // SIBLINGS: the human's own line on the AI, now that the AI exists.
@@ -200,73 +230,162 @@ async fn steps(rig: &Rig, bk: &Backend, opts: &DocsOpts) -> Result<Outcome> {
     )
     .await?;
 
-    let capped = drive(k, &mut conn, TASK, DriveOpts { via: Some("user"), client_id: "docs" }).await?;
+    let capped = drive(
+        k,
+        &mut conn,
+        TASK,
+        DriveOpts {
+            via: Some("user"),
+            client_id: "docs",
+        },
+    )
+    .await?;
     let calls = calls_of(&conn.transcript.transcript);
     let held = wire::send(k, AID, json!({"type": "rows"})).await?;
     let rows: Vec<Value> = held["rows"].as_array().cloned().unwrap_or_default();
     conn.close();
     let content = rig.read("answer.md").unwrap_or_default();
 
-    let opens: Vec<usize> = calls.iter().enumerate().filter(|(_, (t, p))| t == VAULT && p["type"] == "open").map(|(i, _)| i).collect();
+    let opens: Vec<usize> = calls
+        .iter()
+        .enumerate()
+        .filter(|(_, (t, p))| t == VAULT && p["type"] == "open")
+        .map(|(i, _)| i)
+        .collect();
     let first_open = opens.first().copied().unwrap_or(calls.len());
-    let docs: Vec<(usize, &String, &Value)> = calls.iter().enumerate().filter(|(_, (_, p))| is_doc(p)).map(|(i, (t, p))| (i, t, p)).collect();
-    let det: Vec<&(usize, &String, &Value)> = docs.iter().filter(|(_, _, p)| p["tier"] == "detailed").collect();
+    let docs: Vec<(usize, &String, &Value)> = calls
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, p))| is_doc(p))
+        .map(|(i, (t, p))| (i, t, p))
+        .collect();
+    let det: Vec<&(usize, &String, &Value)> = docs
+        .iter()
+        .filter(|(_, _, p)| p["tier"] == "detailed")
+        .collect();
     // a reflect at any tier carries the vault's verb docs; which tier is the model's choice
-    let one: Vec<(usize, &String)> =
-        calls.iter().enumerate().filter(|(_, (_, p))| p["type"] == "reflect").map(|(i, (t, _))| (i, t)).collect();
-    let reflects: Vec<(usize, &Value)> = calls.iter().enumerate().filter(|(_, (_, p))| p["type"] == "reflect").map(|(i, (_, p))| (i, p)).collect();
+    let one: Vec<(usize, &String)> = calls
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, p))| p["type"] == "reflect")
+        .map(|(i, (t, _))| (i, t))
+        .collect();
+    let reflects: Vec<(usize, &Value)> = calls
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, p))| p["type"] == "reflect")
+        .map(|(i, (_, p))| (i, p))
+        .collect();
     let filtered: Vec<(usize, &Value)> = reflects
         .iter()
-        .filter(|(_, p)| crate::value::truthy(&p["show_subtrees"]) || crate::value::truthy(&p["ignore_subtrees"]))
+        .filter(|(_, p)| {
+            crate::value::truthy(&p["show_subtrees"]) || crate::value::truthy(&p["ignore_subtrees"])
+        })
         .copied()
         .collect();
 
     let done = content.contains(&opts.secret);
-    let docs_first = one.iter().any(|(i, t)| *i < first_open && t.as_str() == VAULT);
-    let used: BTreeSet<(String, String)> =
-        calls.iter().map(|(t, p)| (t.clone(), p["type"].as_str().map_or_else(|| "None".to_string(), str::to_string))).collect();
+    let docs_first = one
+        .iter()
+        .any(|(i, t)| *i < first_open && t.as_str() == VAULT);
+    let used: BTreeSet<(String, String)> = calls
+        .iter()
+        .map(|(t, p)| {
+            (
+                t.clone(),
+                p["type"]
+                    .as_str()
+                    .map_or_else(|| "None".to_string(), str::to_string),
+            )
+        })
+        .collect();
     let root_id = k.root_id.clone();
     let is_used = |t: &str, p: &Value| {
         let verb = p["verb"].as_str();
-        let target = if t == "kernel" || t == root_id { "kernel" } else { t };
+        let target = if t == "kernel" || t == root_id {
+            "kernel"
+        } else {
+            t
+        };
         // A detailed pull with no `verb` is the kernel's own contract (every verb, plus
         // emits/cancel/notes) — it counts when one of that agent's verbs is used.
-        used.iter().any(|(t2, v)| (t2 == target || (target == "kernel" && *t2 == root_id)) && verb.is_none_or(|x| v == x))
+        used.iter().any(|(t2, v)| {
+            (t2 == target || (target == "kernel" && *t2 == root_id)) && verb.is_none_or(|x| v == x)
+        })
     };
     // no detailed pull holds: since #719 the oneliners reply carries each verb's schema
     let detailed_ok = det.iter().all(|(_, t, p)| is_used(t, p));
     let first_reflect = reflects.first().map(|(i, _)| *i);
-    let filtered_after = filtered.iter().any(|(i, _)| first_reflect.is_some_and(|f| *i > f));
+    let filtered_after = filtered
+        .iter()
+        .any(|(i, _)| first_reflect.is_some_and(|f| *i > f));
     let (rd, total) = share(&rows);
 
     let pick = |p: &Value| -> String {
-        let m: Map<String, Value> = p.as_object().into_iter().flatten().filter(|(k, _)| k.ends_with("subtrees")).map(|(k, v)| (k.clone(), v.clone())).collect();
+        let m: Map<String, Value> = p
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(k, _)| k.ends_with("subtrees"))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
         crate::ai::proxy::quote_str(&Value::Object(m))
     };
-    println!("\n  calls: {} · opens: {} · cap: {}", calls.len(), opens.len(), if capped.is_empty() { "clean" } else { &capped });
+    println!(
+        "\n  calls: {} · opens: {} · cap: {}",
+        calls.len(),
+        opens.len(),
+        if capped.is_empty() { "clean" } else { &capped }
+    );
     println!(
         "  docs pulls: {} ({} detailed [{}]); reflects of any tier: {}",
         docs.len(),
         det.len(),
-        det.iter().map(|(_, t, p)| format!("({}, {})", crate::ai::proxy::quote_str(&json!(t)), crate::ai::proxy::quote_str(&p["verb"]))).collect::<Vec<_>>().join(", "),
+        det.iter()
+            .map(|(_, t, p)| format!(
+                "({}, {})",
+                crate::ai::proxy::quote_str(&json!(t)),
+                crate::ai::proxy::quote_str(&p["verb"])
+            ))
+            .collect::<Vec<_>>()
+            .join(", "),
         one.len()
     );
     println!(
         "  reflects: {} ({} filtered: [{}])",
         reflects.len(),
         filtered.len(),
-        filtered.iter().map(|(_, p)| pick(p)).collect::<Vec<_>>().join(", ")
+        filtered
+            .iter()
+            .map(|(_, p)| pick(p))
+            .collect::<Vec<_>>()
+            .join(", ")
     );
     if total > 0 {
-        println!("  reflect share of the held conversation: {rd}/{total} chars = {:.0}%", rd as f64 / total as f64 * 100.0);
+        println!(
+            "  reflect share of the held conversation: {rd}/{total} chars = {:.0}%",
+            rd as f64 / total as f64 * 100.0
+        );
     } else {
         println!("  (no rows held)");
     }
     let yn = |b: bool| if b { "OK" } else { "NO" };
-    println!("\n  1. task done (secret in answer.md)          : {}", yn(done));
-    println!("  2. docs read before the first open          : {}", yn(docs_first));
-    println!("  3. detailed only for a verb then used        : {}", yn(detailed_ok));
-    println!("  4. a filtered reflect after the first look   : {} (reported)", yn(filtered_after));
+    println!(
+        "\n  1. task done (secret in answer.md)          : {}",
+        yn(done)
+    );
+    println!(
+        "  2. docs read before the first open          : {}",
+        yn(docs_first)
+    );
+    println!(
+        "  3. detailed only for a verb then used        : {}",
+        yn(detailed_ok)
+    );
+    println!(
+        "  4. a filtered reflect after the first look   : {} (reported)",
+        yn(filtered_after)
+    );
     // Check 4 is REPORTED, not scored: cutting the tree is optional — a tree small enough to read
     // whole needs no filter.
     // TODO: figure out how to MEASURE tree cutting — this is the only e2e of a model choosing
@@ -280,7 +399,13 @@ async fn steps(rig: &Rig, bk: &Backend, opts: &DocsOpts) -> Result<Outcome> {
             "found the vault through the tree, read its docs by reflect tier".to_string()
         } else {
             let b = |v: bool| if v { "True" } else { "False" };
-            format!("done={} docs_first={} detailed_ok={} filtered_after={}", b(done), b(docs_first), b(detailed_ok), b(filtered_after))
+            format!(
+                "done={} docs_first={} detailed_ok={} filtered_after={}",
+                b(done),
+                b(docs_first),
+                b(detailed_ok),
+                b(filtered_after)
+            )
         },
     ))
 }

@@ -9,8 +9,11 @@
 fn main() -> anyhow::Result<()> {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     if fantastic_tui::starts_kernel(&argv) {
-        fantastic_tui::seed_dir_with(&fantastic_tui::state_dir_of(&argv).map_err(|e| anyhow::anyhow!("{e}"))?, &[])
-            .map_err(|e| anyhow::anyhow!("init failed: {e}"))?;
+        fantastic_tui::seed_dir_with(
+            &fantastic_tui::state_dir_of(&argv).map_err(|e| anyhow::anyhow!("{e}"))?,
+            &[],
+        )
+        .map_err(|e| anyhow::anyhow!("init failed: {e}"))?;
     }
     fantastic_tui::main_with(argv, &[], &[])
 }

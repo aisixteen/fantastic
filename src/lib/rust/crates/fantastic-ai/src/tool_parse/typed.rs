@@ -40,7 +40,11 @@ mod tests {
         assert_eq!(integer("of", &json!("3")).unwrap(), 3);
         assert_eq!(integer("of", &json!(3)).unwrap(), 3);
         for bad in ["+5", "03", "", "x", "٣"] {
-            assert_eq!(integer("of", &json!(bad)).unwrap_err()["arg"], json!("of"), "{bad:?}");
+            assert_eq!(
+                integer("of", &json!(bad)).unwrap_err()["arg"],
+                json!("of"),
+                "{bad:?}"
+            );
         }
     }
 
@@ -49,6 +53,9 @@ mod tests {
         assert_eq!(routing("timeout", &json!("2.5")).unwrap(), json!(2.5));
         assert_eq!(routing("retries", &json!("3")).unwrap(), json!(3));
         assert_eq!(routing("reply_to", &json!("1001")).unwrap(), json!("1001"));
-        assert_eq!(routing("timeout", &json!("soon")).unwrap_err()["arg"], json!("timeout"));
+        assert_eq!(
+            routing("timeout", &json!("soon")).unwrap_err()["arg"],
+            json!("timeout")
+        );
     }
 }

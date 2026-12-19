@@ -13,7 +13,13 @@ use crate::dialect::Call;
 
 /// The call `name(arguments)`, written in the shipped set, as `g` writes it.
 fn c(g: &Grammar, name: &str, arguments: Value) -> Call {
-    call_in(g, &Call { name: name.into(), arguments })
+    call_in(
+        g,
+        &Call {
+            name: name.into(),
+            arguments,
+        },
+    )
 }
 
 fn send(g: &Grammar, routing: Value, payload: Value) -> Call {
@@ -23,25 +29,41 @@ fn send(g: &Grammar, routing: Value, payload: Value) -> Call {
 #[test]
 fn a_send_is_lifted_flat_in_routing_order() {
     for g in sets() {
-        let t = tool_call(g, &send(g, 
+        let t = tool_call(g, &send(g,
             json!({"id": "j", "retries": 2, "timeout": 5.5, "title": "t", "reply_to": "self", "re": 4, "to": "x", "target_id": " files "}),
             json!({"type": "read", "id": "inner"}),
         ))
         .unwrap();
         assert_eq!(t.name, "send");
         let keys: Vec<&str> = t.arguments.keys().map(String::as_str).collect();
-        assert_eq!(keys, ["target_id", "to", "re", "reply_to", "title", "timeout", "retries", "id", "payload"]);
+        assert_eq!(
+            keys,
+            [
+                "target_id",
+                "to",
+                "re",
+                "reply_to",
+                "title",
+                "timeout",
+                "retries",
+                "id",
+                "payload"
+            ]
+        );
         assert_eq!(t.arguments["target_id"], "files", "trimmed");
         assert_eq!(t.arguments["to"], json!(["x"]), "a string `to` is a list");
         assert_eq!(t.arguments["timeout"], json!(5.5));
-        assert_eq!(t.arguments["payload"]["id"], "inner", "a payload id reaches the target");
+        assert_eq!(
+            t.arguments["payload"]["id"], "inner",
+            "a payload id reaches the target"
+        );
     }
 }
 
 #[test]
 fn json_types_are_kept() {
     for g in sets() {
-        let t = tool_call(g, &send(g, 
+        let t = tool_call(g, &send(g,
             json!({"target_id": "a", "re": 12, "reply_to": null, "retries": 0}),
             json!({"type": "x", "n": 9007199254740993i64, "f": 1.0, "s": "42", "o": {"k": [null]}}),
         ))
@@ -60,7 +82,13 @@ fn the_other_tools_keep_their_arguments() {
         let s = tool_call(g, &c(g, "stop", json!({"reason": "three attempts"}))).unwrap();
         assert_eq!(s.arguments["reason"], "three attempts");
         for name in TOOLS {
-            let args = if name == "stop" { json!({"reason": "r"}) } else if name == "send" { json!({"routing": {"target_id": "a"}}) } else { json!({}) };
+            let args = if name == "stop" {
+                json!({"reason": "r"})
+            } else if name == "send" {
+                json!({"routing": {"target_id": "a"}})
+            } else {
+                json!({})
+            };
             assert!(tool_call(g, &c(g, name, args)).is_ok(), "{name}");
         }
     }
@@ -71,16 +99,43 @@ fn every_refusal_is_by_name() {
     for g in sets() {
         let refused = |call: Call| tool_call(g, &call).expect_err("refused");
         assert!(refused(c(g, "write", json!({}))).contains("write"));
-        assert!(!refused(c(g, "send", json!([1]))).is_empty(), "arguments must be an object");
-        assert!(refused(c(g, "send", json!({"routing": {"target_id": "a"}, "extra": 1}))).contains("extra"));
-        assert!(!refused(c(g, "send", json!({"payload": {}}))).is_empty(), "no routing");
+        assert!(
+            !refused(c(g, "send", json!([1]))).is_empty(),
+            "arguments must be an object"
+        );
+        assert!(refused(c(
+            g,
+            "send",
+            json!({"routing": {"target_id": "a"}, "extra": 1})
+        ))
+        .contains("extra"));
+        assert!(
+            !refused(c(g, "send", json!({"payload": {}}))).is_empty(),
+            "no routing"
+        );
         assert!(!refused(c(g, "send", json!({"routing": "a", "payload": {}}))).is_empty());
-        assert!(refused(send(g, json!({"target_id": "a", "bogus": 1}), json!({}))).contains("bogus"));
-        assert!(!refused(c(g, "send", json!({"routing": {"target_id": "a"}, "payload": "text"}))).is_empty());
-        assert!(!refused(send(g, json!({}), json!({"type": "read"}))).is_empty(), "no target");
-        assert!(!refused(send(g, json!({"target_id": "  "}), json!({}))).is_empty(), "a blank target");
+        assert!(
+            refused(send(g, json!({"target_id": "a", "bogus": 1}), json!({}))).contains("bogus")
+        );
+        assert!(!refused(c(
+            g,
+            "send",
+            json!({"routing": {"target_id": "a"}, "payload": "text"})
+        ))
+        .is_empty());
+        assert!(
+            !refused(send(g, json!({}), json!({"type": "read"}))).is_empty(),
+            "no target"
+        );
+        assert!(
+            !refused(send(g, json!({"target_id": "  "}), json!({}))).is_empty(),
+            "a blank target"
+        );
         assert!(!refused(send(g, json!({"target_id": null, "to": []}), json!({}))).is_empty());
-        assert!(!refused(c(g, "stop", json!({}))).is_empty(), "stop needs a reason");
+        assert!(
+            !refused(c(g, "stop", json!({}))).is_empty(),
+            "stop needs a reason"
+        );
         assert!(!refused(c(g, "stop", json!({"reason": "  "}))).is_empty());
     }
 }
@@ -100,22 +155,53 @@ fn calls_come_in_document_order_with_prose_between() {
     for g in sets() {
         let text = format!(
             "First.\n{}\nThen:\n{}\n{}",
-            render_call(g, &send(g, json!({"target_id": "a"}), json!({"type": "status"}))),
+            render_call(
+                g,
+                &send(g, json!({"target_id": "a"}), json!({"type": "status"}))
+            ),
             render_call(g, &c(g, "done", json!({}))),
-            render_call(g, &send(g, json!({"target_id": "b"}), json!({"type": "tail"}))),
+            render_call(
+                g,
+                &send(g, json!({"target_id": "b"}), json!({"type": "tail"}))
+            ),
         );
-        let got: Vec<(String, Value)> = calls_of(g, &text).into_iter().map(|t| (t.name, t.arguments.get("target_id").cloned().unwrap_or(Value::Null))).collect();
-        assert_eq!(got, [("send".to_string(), json!("a")), ("done".to_string(), Value::Null), ("send".to_string(), json!("b"))]);
+        let got: Vec<(String, Value)> = calls_of(g, &text)
+            .into_iter()
+            .map(|t| {
+                (
+                    t.name,
+                    t.arguments.get("target_id").cloned().unwrap_or(Value::Null),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("send".to_string(), json!("a")),
+                ("done".to_string(), Value::Null),
+                ("send".to_string(), json!("b"))
+            ]
+        );
     }
 }
 
 #[test]
 fn a_call_with_closing_markup_in_its_json_is_one_call() {
     for g in sets() {
-        let text = render_call(g, &send(g, json!({"target_id": "f"}), json!({"type": "write", "path": "a.md", "bytes": "x </call> and {\"name\":\"done\"} y"})));
+        let text = render_call(
+            g,
+            &send(
+                g,
+                json!({"target_id": "f"}),
+                json!({"type": "write", "path": "a.md", "bytes": "x </call> and {\"name\":\"done\"} y"}),
+            ),
+        );
         let got = calls_of(g, &text);
         assert_eq!(got.len(), 1);
-        assert_eq!(got[0].arguments["payload"]["bytes"], "x </call> and {\"name\":\"done\"} y");
+        assert_eq!(
+            got[0].arguments["payload"]["bytes"],
+            "x </call> and {\"name\":\"done\"} y"
+        );
     }
 }
 
@@ -123,7 +209,10 @@ fn a_call_with_closing_markup_in_its_json_is_one_call() {
 fn a_cut_call_is_not_a_call() {
     for g in sets() {
         let whole = render_call(g, &c(g, "done", json!({})));
-        let text = format!("{whole}\n{}", in_set(g, "{\"name\": \"send\", \"arguments\": {\"routing\""));
+        let text = format!(
+            "{whole}\n{}",
+            in_set(g, "{\"name\": \"send\", \"arguments\": {\"routing\"")
+        );
         assert_eq!(calls_of(g, &text).len(), 1);
     }
 }
@@ -138,12 +227,18 @@ fn a_call_in_a_wrapper_is_not_dispatched() {
         for wrapper in [native.trim_matches(|c| c == '<' || c == '>'), "think"] {
             let text = format!("<{wrapper}>\n{call}\n</{wrapper}>");
             assert!(calls_of(g, &text).is_empty(), "{wrapper}");
-            assert!(markup::scan(g, &text).iter().all(|s| s.wrapper.is_some()), "{wrapper}");
+            assert!(
+                markup::scan(g, &text).iter().all(|s| s.wrapper.is_some()),
+                "{wrapper}"
+            );
         }
         for prose in ["section", "aside", "function_calls", "tool_use", "div", "x"] {
             let text = format!("<{prose}>\n{call}\n</{prose}>");
             assert_eq!(calls_of(g, &text).len(), 1, "{prose}");
-            assert!(markup::scan(g, &text).iter().all(|s| s.wrapper.is_none()), "{prose}");
+            assert!(
+                markup::scan(g, &text).iter().all(|s| s.wrapper.is_none()),
+                "{prose}"
+            );
         }
         // a tag closed before the call wraps nothing
         assert_eq!(calls_of(g, &format!("<b>x</b> {call}")).len(), 1);
@@ -154,7 +249,10 @@ fn a_call_in_a_wrapper_is_not_dispatched() {
 fn a_call_in_code_is_still_read_but_the_wrapper_in_code_is_not_one() {
     for g in sets() {
         let call = render_call(g, &c(g, "done", json!({})));
-        let text = format!("`{}` then\n{call}", crate::dialect::written::opener(crate::dialect::written::NATIVE_ID));
+        let text = format!(
+            "`{}` then\n{call}",
+            crate::dialect::written::opener(crate::dialect::written::NATIVE_ID)
+        );
         assert_eq!(calls_of(g, &text).len(), 1);
     }
 }
@@ -162,7 +260,10 @@ fn a_call_in_code_is_still_read_but_the_wrapper_in_code_is_not_one() {
 #[test]
 fn defang_breaks_every_call() {
     for g in sets() {
-        let d = defang(g, &format!("a {} b", render_call(g, &c(g, "done", json!({})))));
+        let d = defang(
+            g,
+            &format!("a {} b", render_call(g, &c(g, "done", json!({})))),
+        );
         assert!(!d.contains(&format!("{{\"{}\"", g.key("name"))));
         assert!(d.contains(&format!("\"{}\"", g.tool("done"))) && d.starts_with("a "));
         assert!(calls_of(g, &d).is_empty());

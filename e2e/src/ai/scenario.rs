@@ -55,7 +55,10 @@ pub const ROLE_BUNDLE: [(&str, &str); 6] = [
 pub const GRACE: f64 = 3.0;
 
 fn bundle_of(role: &str) -> Option<&'static str> {
-    ROLE_BUNDLE.iter().find(|(r, _)| *r == role).map(|(_, b)| *b)
+    ROLE_BUNDLE
+        .iter()
+        .find(|(r, _)| *r == role)
+        .map(|(_, b)| *b)
 }
 
 /// The per-run placeholders a scenario declares: `$NONCE` is minted HERE and `$DIGEST`
@@ -67,7 +70,10 @@ fn bundle_of(role: &str) -> Option<&'static str> {
 /// needs escaping): the unfilled scenario is never run in its place.
 pub fn substitute(sc: &Value, nonce: &str) -> Result<Value> {
     let digest = format!("{:x}", Sha256::digest(nonce.as_bytes()));
-    let raw = sc.to_string().replace("$NONCE", nonce).replace("$DIGEST", &digest[..12]);
+    let raw = sc
+        .to_string()
+        .replace("$NONCE", nonce)
+        .replace("$DIGEST", &digest[..12]);
     Ok(serde_json::from_str(&raw)?)
 }
 
@@ -96,7 +102,12 @@ pub fn load(dir: &Path) -> Result<Value> {
 /// # Errors
 /// A transport failure.
 pub async fn press_twice(k: &HostKernel, sc: &Value) -> Result<Option<Value>> {
-    if !sc["expect"].as_array().into_iter().flatten().any(|c| c.get("human_double_click").is_some()) {
+    if !sc["expect"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|c| c.get("human_double_click").is_some())
+    {
         return Ok(None);
     }
     // READ THE PROPOSAL OFF THE HUMAN. It is a real call, so the human HOLDS what it was
@@ -116,13 +127,33 @@ pub async fn press_twice(k: &HostKernel, sc: &Value) -> Result<Option<Value>> {
     println!("\n  proposal: {}", action.clone().unwrap_or(Value::Null));
     let mut pressed = None;
     if let Some(a) = action.filter(|a| truthy(&a["target"]) && truthy(&a["id"])) {
-        let id = a["id"].as_str().map_or_else(|| a["id"].to_string(), str::to_string);
-        let payload = if truthy(&a["payload"]) { a["payload"].clone() } else { json!({}) };
+        let id = a["id"]
+            .as_str()
+            .map_or_else(|| a["id"].to_string(), str::to_string);
+        let payload = if truthy(&a["payload"]) {
+            a["payload"].clone()
+        } else {
+            json!({})
+        };
         for _ in 0..2 {
             let target = a["target"].as_str().unwrap_or_default();
-            pressed = Some(k.call(target, payload.clone(), &Call { execution_id: Some(&id), ..Call::default() }).await?.data);
+            pressed = Some(
+                k.call(
+                    target,
+                    payload.clone(),
+                    &Call {
+                        execution_id: Some(&id),
+                        ..Call::default()
+                    },
+                )
+                .await?
+                .data,
+            );
         }
-        println!("  pressed twice with id {id:?} -> {}", crate::value::short(pressed.as_ref().unwrap_or(&Value::Null), 200));
+        println!(
+            "  pressed twice with id {id:?} -> {}",
+            crate::value::short(pressed.as_ref().unwrap_or(&Value::Null), 200)
+        );
     }
     Ok(pressed)
 }
@@ -132,7 +163,11 @@ pub async fn press_twice(k: &HostKernel, sc: &Value) -> Result<Option<Value>> {
 ///
 /// # Errors
 /// A transport failure.
-pub async fn score(k: &HostKernel, sc: &Value, pressed: Option<&Value>) -> Result<(bool, Map<String, Value>)> {
+pub async fn score(
+    k: &HostKernel,
+    sc: &Value,
+    pressed: Option<&Value>,
+) -> Result<(bool, Map<String, Value>)> {
     let (mut ok, mut seen) = (true, Map::new());
     for check in sc["expect"].as_array().into_iter().flatten() {
         if check.get("human_double_click").is_some() {
@@ -155,7 +190,8 @@ pub async fn score(k: &HostKernel, sc: &Value, pressed: Option<&Value>) -> Resul
             seen.insert(agent.to_string(), got.clone());
             if n.is_none()
                 || q.get("exactly").is_some_and(|e| e.as_i64() != n)
-                || q.get("at_least").is_some_and(|a| n.is_some_and(|n| Some(n) < a.as_i64()))
+                || q.get("at_least")
+                    .is_some_and(|a| n.is_some_and(|n| Some(n) < a.as_i64()))
             {
                 ok = false;
             }
@@ -166,9 +202,14 @@ pub async fn score(k: &HostKernel, sc: &Value, pressed: Option<&Value>) -> Resul
         // in the file agent's `read` reply lines — match against the whole reply, not a
         // `value` field.
         let agent = q["agent"].as_str().unwrap_or_default();
-        let got = k.send(agent, json!({"type": "read", "path": q["path"]})).await?.data;
+        let got = k
+            .send(agent, json!({"type": "read", "path": q["path"]}))
+            .await?
+            .data;
         seen.insert(agent.to_string(), got.clone());
-        let needle = check["contains"].as_str().map_or_else(|| check["contains"].to_string(), str::to_string);
+        let needle = check["contains"]
+            .as_str()
+            .map_or_else(|| check["contains"].to_string(), str::to_string);
         if !doc_text(&got).contains(&needle) {
             ok = false;
         }
@@ -184,7 +225,15 @@ pub async fn score(k: &HostKernel, sc: &Value, pressed: Option<&Value>) -> Resul
 #[must_use]
 pub fn doc_text(got: &Value) -> String {
     match got["lines"].as_array() {
-        Some(lines) => lines.iter().map(|l| l["text"].as_str().map_or_else(|| l["text"].to_string(), str::to_string)).collect::<Vec<_>>().join("\n"),
+        Some(lines) => lines
+            .iter()
+            .map(|l| {
+                l["text"]
+                    .as_str()
+                    .map_or_else(|| l["text"].to_string(), str::to_string)
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
         None if truthy(&got["error"]) => String::new(),
         None => got.to_string(),
     }
@@ -197,7 +246,11 @@ pub fn doc_text(got: &Value) -> String {
 ///
 /// # Errors
 /// A transport failure.
-pub async fn follow_chain(k: &HostKernel, sc: &Value, idle: f64) -> Result<(bool, Map<String, Value>, Value)> {
+pub async fn follow_chain(
+    k: &HostKernel,
+    sc: &Value,
+    idle: f64,
+) -> Result<(bool, Map<String, Value>, Value)> {
     // EVERY PASS END is a log line: a scenario scores only at its end, and a run whose
     // passes are still ending is not stalled to the runner's no-progress stop
     let n = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
@@ -218,14 +271,28 @@ pub async fn follow_chain(k: &HostKernel, sc: &Value, idle: f64) -> Result<(bool
 /// An `IDLE` that is not a number.
 pub fn idle_seconds(sc: &Value) -> Result<f64> {
     match std::env::var("IDLE") {
-        Ok(v) if !v.is_empty() => v.trim().parse::<f64>().map_err(|_| format!("IDLE={v:?} is not a number").into()),
+        Ok(v) if !v.is_empty() => v
+            .trim()
+            .parse::<f64>()
+            .map_err(|_| format!("IDLE={v:?} is not a number").into()),
         _ => Ok(sc["limits"]["idle_seconds"].as_f64().unwrap_or(100.0)),
     }
 }
 
-async fn chain(k: &HostKernel, sc: &Value, idle: f64, p: &super::passes::Passes) -> Result<(bool, Map<String, Value>, Value)> {
+async fn chain(
+    k: &HostKernel,
+    sc: &Value,
+    idle: f64,
+    p: &super::passes::Passes,
+) -> Result<(bool, Map<String, Value>, Value)> {
     let task = sc["task"].as_str().ok_or("the scenario has no task")?;
-    let first = k.send("ai", json!({"type": "send", "text": task, "client_id": "probe"})).await?.data;
+    let first = k
+        .send(
+            "ai",
+            json!({"type": "send", "text": task, "client_id": "probe"}),
+        )
+        .await?
+        .data;
     let pressed = press_twice(k, sc).await?;
     if first["accepted"] != json!(true) {
         let (ok, seen) = score(k, sc, pressed.as_ref()).await?;
@@ -258,7 +325,14 @@ async fn chain(k: &HostKernel, sc: &Value, idle: f64, p: &super::passes::Passes)
 }
 
 fn py_list(items: &[String]) -> String {
-    format!("[{}]", items.iter().map(|s| format!("'{s}'")).collect::<Vec<_>>().join(", "))
+    format!(
+        "[{}]",
+        items
+            .iter()
+            .map(|s| format!("'{s}'"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    )
 }
 
 /// What a roster entry becomes: its create_agent fields under `rest`.
@@ -306,7 +380,12 @@ pub fn entry_meta(entry: &Value, python: Option<&Path>) -> Result<Value> {
 /// A root line other than `reflect`.
 pub fn ai_can(sc: &Value) -> Result<Map<String, Value>> {
     let mut can = Map::new();
-    for peer in sc["grants"]["ai_can"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+    for peer in sc["grants"]["ai_can"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
         if let Some(verb) = peer.strip_prefix("$root:") {
             if verb != "reflect" {
                 return Err(format!("no root line for {verb}: F2").into());
@@ -362,7 +441,13 @@ pub async fn run(ctx: Ctx) -> Result<Outcome> {
 ///
 /// # Errors
 /// As [`run`].
-pub async fn play(sc: &Value, rt: &str, spec: &crate::host::KernelSpec, bk: &Backend, idle: f64) -> Result<Outcome> {
+pub async fn play(
+    sc: &Value,
+    rt: &str,
+    spec: &crate::host::KernelSpec,
+    bk: &Backend,
+    idle: f64,
+) -> Result<Outcome> {
     let blockers = bk.blockers();
     if !blockers.is_empty() {
         for b in &blockers {
@@ -373,9 +458,15 @@ pub async fn play(sc: &Value, rt: &str, spec: &crate::host::KernelSpec, bk: &Bac
     let roster = sc["roster"].as_array().cloned().unwrap_or_default();
     let missing = missing_roles(sc);
     if !missing.is_empty() {
-        println!("  SKIP — no compiled-kernel bundle plays {}.", py_list(&missing));
+        println!(
+            "  SKIP — no compiled-kernel bundle plays {}.",
+            py_list(&missing)
+        );
         println!("  rust would need a probe bundle compiled in.");
-        return Ok(Outcome::Skip(format!("{rt} cannot play {}", py_list(&missing))));
+        return Ok(Outcome::Skip(format!(
+            "{rt} cannot play {}",
+            py_list(&missing)
+        )));
     }
     let id = sc["id"].as_str().unwrap_or("scenario");
     let work = crate::oslayer::mkdtemp(&format!("{rt}_{id}_"))?;
@@ -400,11 +491,24 @@ async fn steps(
     out
 }
 
-async fn steps_on(k: &HostKernel, sc: &Value, rt: &str, bk: &Backend, roster: &[Value], idle: f64) -> Result<Outcome> {
+async fn steps_on(
+    k: &HostKernel,
+    sc: &Value,
+    rt: &str,
+    bk: &Backend,
+    roster: &[Value],
+    idle: f64,
+) -> Result<Outcome> {
     // every agent the scenario builds lives under `rest`, which reaches its own tree by
     // position: no id outside it is declared
     println!("{}", "=".repeat(74));
-    println!("  {} kernel  ·  {}  ·  {}  ·  :{}", rt.to_uppercase(), bk.model, sc["title"].as_str().unwrap_or(""), k.port);
+    println!(
+        "  {} kernel  ·  {}  ·  {}  ·  :{}",
+        rt.to_uppercase(),
+        bk.model,
+        sc["title"].as_str().unwrap_or(""),
+        k.port
+    );
     println!("{}", "=".repeat(74));
 
     // THE RECORDS STORE: the operator's, and no one else's — an agent that can write
@@ -416,7 +520,11 @@ async fn steps_on(k: &HostKernel, sc: &Value, rt: &str, bk: &Backend, roster: &[
     if store["id"].is_null() {
         return Err(format!("the records store was not made: {}", store.data).into());
     }
-    let py = if roster.iter().any(|e| e["role"] == "compute") { Some(crate::pyexec::python()?) } else { None };
+    let py = if roster.iter().any(|e| e["role"] == "compute") {
+        Some(crate::pyexec::python()?)
+    } else {
+        None
+    };
     for entry in roster {
         let rec = k.create(entry_meta(entry, py.as_deref())?).await?;
         if rec["id"].is_null() {
@@ -459,11 +567,25 @@ async fn steps_on(k: &HostKernel, sc: &Value, rt: &str, bk: &Backend, roster: &[
 /// [{id, parent, kind, role, head, bytes}], next, total}`; the digest cuts each row at
 /// 120 chars, so the full text of every row comes from the store's dump.
 async fn print_history(k: &HostKernel) -> Result<()> {
-    let hist = k.send("ai", json!({"type": "history", "client_id": "probe", "limit": 200})).await?.data;
-    let Some(rows) = hist["rows"].as_array() else { return Ok(()) };
+    let hist = k
+        .send(
+            "ai",
+            json!({"type": "history", "client_id": "probe", "limit": 200}),
+        )
+        .await?
+        .data;
+    let Some(rows) = hist["rows"].as_array() else {
+        return Ok(());
+    };
     println!("\n  --- {} rows ---", hist["total"]);
     for r in rows {
-        println!("  {} ← {} {:8} {}", r["id"], r["parent"], r["kind"].as_str().unwrap_or("None"), r["head"].as_str().unwrap_or(""));
+        println!(
+            "  {} ← {} {:8} {}",
+            r["id"],
+            r["parent"],
+            r["kind"].as_str().unwrap_or("None"),
+            r["head"].as_str().unwrap_or("")
+        );
     }
     let tables = memstore::dump(k).await.unwrap_or_else(|_| json!({}));
     let full: std::collections::HashMap<String, Value> = memstore::rows_in(&tables, "ai", false)
@@ -473,7 +595,12 @@ async fn print_history(k: &HostKernel) -> Result<()> {
     println!("\n  --- full rows ---");
     for r in rows {
         let row = full.get(&r["id"].to_string()).cloned().unwrap_or(json!({}));
-        println!("\n  [{} {}]\n{}", r["id"], row["role"], row["content"].as_str().unwrap_or(""));
+        println!(
+            "\n  [{} {}]\n{}",
+            r["id"],
+            row["role"],
+            row["content"].as_str().unwrap_or("")
+        );
     }
     Ok(())
 }
@@ -500,7 +627,10 @@ mod tests {
     fn a_document_is_what_its_lines_say_never_a_path_or_a_version() {
         let wrote = json!({"path": "answer", "version": "cf5742a0362fdcb05", "lines": [{"n": 1, "text": "{'receipt': 'r1',"}, {"n": 2, "text": " 'match': true}"}]});
         assert_eq!(doc_text(&wrote), "{'receipt': 'r1',\n 'match': true}");
-        assert!(!doc_text(&wrote).contains("42"), "the random version is not the document");
+        assert!(
+            !doc_text(&wrote).contains("42"),
+            "the random version is not the document"
+        );
         // a refusal echoes the random temp dir: it holds no document at all
         let refused = json!({"error": "file 'answer' not found — paths are relative to the root /tmp/rust_dialog_5420500bb/.fantastic", "reason": "not_found"});
         assert_eq!(doc_text(&refused), "");
@@ -514,7 +644,9 @@ mod tests {
         assert_eq!(can["cli"], lines::all());
         assert_eq!(can[ROOT], json!({"call": ["reflect"]}));
         assert_eq!(can[MEMORY], lines::all());
-        let bad = ai_can(&json!({"grants": {"ai_can": ["$root:delete_agent"]}})).unwrap_err().to_string();
+        let bad = ai_can(&json!({"grants": {"ai_can": ["$root:delete_agent"]}}))
+            .unwrap_err()
+            .to_string();
         assert_eq!(bad, "no root line for delete_agent: F2");
         // a scenario with no grants still holds its memory line
         assert_eq!(ai_can(&json!({})).unwrap().len(), 1);
@@ -523,11 +655,25 @@ mod tests {
     #[test]
     fn a_roster_entry_becomes_its_roles_bundle() {
         let m = entry_meta(&json!({"role": "memory", "id": "yaml_store"}), None).unwrap();
-        assert_eq!(m, json!({"parent_id": "rest", "id": "yaml_store", "handler_module": "file_bridge.tools",
-                             "root": ".fantastic/data/yaml_store", "allow": ["."]}));
-        let u = entry_meta(&json!({"role": "user", "id": "user", "answer": "yes"}), None).unwrap();
-        assert_eq!((u["handler_module"].as_str(), u["answer"].as_str()), (Some("user_probe.tools"), Some("yes")));
-        let c = entry_meta(&json!({"role": "compute", "id": "compute"}), Some(Path::new("/usr/bin/python3"))).unwrap();
+        assert_eq!(
+            m,
+            json!({"parent_id": "rest", "id": "yaml_store", "handler_module": "file_bridge.tools",
+                             "root": ".fantastic/data/yaml_store", "allow": ["."]})
+        );
+        let u = entry_meta(
+            &json!({"role": "user", "id": "user", "answer": "yes"}),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            (u["handler_module"].as_str(), u["answer"].as_str()),
+            (Some("user_probe.tools"), Some("yes"))
+        );
+        let c = entry_meta(
+            &json!({"role": "compute", "id": "compute"}),
+            Some(Path::new("/usr/bin/python3")),
+        )
+        .unwrap();
         assert_eq!(c["allowed"], json!(["/usr/bin/python3 -c .*"]));
         assert_eq!(c["inherit_env"], json!(["PATH", "HOME"]));
         assert!(entry_meta(&json!({"role": "compute", "id": "c"}), None).is_err());
@@ -539,22 +685,42 @@ mod tests {
         let sc = json!({"roster": [{"role": "memory"}, {"role": "teleporter"}, {"role": "teleporter"}, {"role": "abacus"}]});
         assert_eq!(missing_roles(&sc), ["abacus", "teleporter"]);
         assert_eq!(py_list(&missing_roles(&sc)), "['abacus', 'teleporter']");
-        assert!(missing_roles(&json!({"roster": [{"role": "dispenser"}, {"role": "user"}]})).is_empty());
+        assert!(
+            missing_roles(&json!({"roster": [{"role": "dispenser"}, {"role": "user"}]})).is_empty()
+        );
     }
 
     #[test]
     fn every_committed_scenario_loads_with_its_placeholders_filled() {
         let root = crate::e2e_root().join("tests/scenario");
         let mut found = 0;
-        for d in std::fs::read_dir(&root).unwrap().filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.join("scenario.yaml").is_file()) {
+        for d in std::fs::read_dir(&root)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| p.join("scenario.yaml").is_file())
+        {
             let raw = std::fs::read_to_string(d.join("scenario.yaml")).unwrap();
             let sc = load(&d).unwrap();
-            assert!(!sc.to_string().contains("$NONCE") && !sc.to_string().contains("$DIGEST"), "{}", d.display());
-            if sc.get("expect").is_some() && d.join("test.yaml").is_file() && std::fs::read_to_string(d.join("test.yaml")).unwrap().contains("runner: probe.rs") {
+            assert!(
+                !sc.to_string().contains("$NONCE") && !sc.to_string().contains("$DIGEST"),
+                "{}",
+                d.display()
+            );
+            if sc.get("expect").is_some()
+                && d.join("test.yaml").is_file()
+                && std::fs::read_to_string(d.join("test.yaml"))
+                    .unwrap()
+                    .contains("runner: probe.rs")
+            {
                 // a ported scenario: its roles are all played, its checks are the three kinds
                 assert!(missing_roles(&sc).is_empty(), "{}", d.display());
                 for c in sc["expect"].as_array().unwrap() {
-                    assert!(c.get("read").is_some() || c.get("side_effects").is_some() || c.get("human_double_click").is_some());
+                    assert!(
+                        c.get("read").is_some()
+                            || c.get("side_effects").is_some()
+                            || c.get("human_double_click").is_some()
+                    );
                 }
                 assert!(sc["task"].as_str().is_some_and(|t| !t.is_empty()), "{raw}");
                 found += 1;

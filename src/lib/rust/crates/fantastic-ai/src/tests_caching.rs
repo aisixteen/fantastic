@@ -11,10 +11,16 @@ use fantastic_kernel::test_support::as_agent;
 
 /// One verb sent to the agent; its result.
 async fn verb(kernel: &Arc<Kernel>, agent: &AgentId, payload: Value) -> Value {
-    crate::tests::settled(kernel, fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(agent.clone(), payload)]))
-        .await
-        .remove(0)
-        .result
+    crate::tests::settled(
+        kernel,
+        fantastic_kernel::test_support::send_settled(
+            kernel,
+            vec![Item::new(agent.clone(), payload)],
+        ),
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 /// Set record fields on the agent (the mock accepts any record).
@@ -24,10 +30,13 @@ async fn set(kernel: &Arc<Kernel>, agent: &AgentId, fields: Value) {
         .as_object_mut()
         .expect("object")
         .extend(fields.as_object().expect("object").clone());
-    let r = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from("kernel_state"), payload)])
-        .await
-        .remove(0)
-        .result;
+    let r = fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(AgentId::from("kernel_state"), payload)],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(r.get("error").is_none(), "update_agent refused: {r}");
 }
 
@@ -49,13 +58,7 @@ async fn view_with(kernel: &Arc<Kernel>, agent: &AgentId, caching: Caching) -> V
     let state = crate::state::state_for(kernel, agent);
     let (mut msgs, _) = as_agent(
         agent.clone(),
-        crate::assembly::assemble_messages(
-            agent,
-            &state,
-            kernel,
-            "c",
-            caching,
-        ),
+        crate::assembly::assemble_messages(agent, &state, kernel, "c", caching),
     )
     .await
     .expect("assemble");
@@ -157,7 +160,12 @@ async fn mk_caching_kernel(tmp: &TempDir, tag: &str) -> (Arc<Kernel>, AgentId) {
 /// itself, as it received them (cache flags included). An owed recall is a provider
 /// pass of its own, served first, so the pass is the pass whose last message is the
 /// live text.
-async fn pass_messages(kernel: &Arc<Kernel>, agent: &AgentId, starts: &str, text: &str) -> Vec<Value> {
+async fn pass_messages(
+    kernel: &Arc<Kernel>,
+    agent: &AgentId,
+    starts: &str,
+    text: &str,
+) -> Vec<Value> {
     let s = script(
         agent,
         vec![pass("ok"), pass("ok"), pass("ok")],
@@ -165,17 +173,24 @@ async fn pass_messages(kernel: &Arc<Kernel>, agent: &AgentId, starts: &str, text
     );
     let _rx = rebind_backend_inbox(kernel, agent);
     // a `[reply to …]` text is read as a header only on a row the chat wrote (#1243): it is sent as the chat
-    let sent = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
+    let sent = fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(
             agent.clone(),
             json!({"type": "send", "text": text, "client_id": "c"}),
-        )]);
+        )],
+    );
     let reply = if text.starts_with("[reply to") {
-        crate::tests::settled(kernel, fantastic_kernel::test_support::as_agent(agent.clone(), sent)).await
+        crate::tests::settled(
+            kernel,
+            fantastic_kernel::test_support::as_agent(agent.clone(), sent),
+        )
+        .await
     } else {
         crate::tests::settled(kernel, sent).await
     }
-        .remove(0)
-        .result;
+    .remove(0)
+    .result;
     assert!(
         reply.get("error").is_none() && reply.get("raised").is_none(),
         "{reply}"
@@ -540,9 +555,23 @@ async fn a_provider_cache_pass_with_a_large_body_marks_the_tail_and_the_next_pas
     );
     let msgs1 = pass_messages(&kernel, &agent, "[reply to 5 · notes read]", &text).await;
     let len1 = msgs1.len();
-    assert!(msgs1[len1 - 1]["content"].as_str().unwrap().starts_with("[reply to 5 · notes read]\n<folded id="), "{}", msgs1[len1 - 1]);
-    assert_eq!(msgs1[len1 - 1]["cache_mark"], json!(true), "the tail is the last message");
-    assert!(crate::tests::settle(&kernel).await, "the agents never went quiet");
+    assert!(
+        msgs1[len1 - 1]["content"]
+            .as_str()
+            .unwrap()
+            .starts_with("[reply to 5 · notes read]\n<folded id="),
+        "{}",
+        msgs1[len1 - 1]
+    );
+    assert_eq!(
+        msgs1[len1 - 1]["cache_mark"],
+        json!(true),
+        "the tail is the last message"
+    );
+    assert!(
+        crate::tests::settle(&kernel).await,
+        "the agents never went quiet"
+    );
     let msgs2 = pass_messages(&kernel, &agent, "next", "next").await;
     let pair = |m: &Value| (m["role"].clone(), m["content"].clone());
     let cached: Vec<_> = msgs1.iter().map(pair).collect();

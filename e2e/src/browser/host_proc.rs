@@ -21,7 +21,10 @@ impl Proc {
     pub fn spawn(cmd: &mut Command) -> crate::Result<Self> {
         oslayer::group_tokio(cmd);
         cmd.kill_on_drop(true);
-        Ok(Self { child: cmd.spawn()?, gone: false })
+        Ok(Self {
+            child: cmd.spawn()?,
+            gone: false,
+        })
     }
 
     /// The pid.

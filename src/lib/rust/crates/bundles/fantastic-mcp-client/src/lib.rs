@@ -30,19 +30,17 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use base64::Engine;
 use fantastic_ai::credentials::key_reader;
-use fantastic_ai::steps::Settle;
 use fantastic_ai::record::Credentials;
+use fantastic_ai::steps::Settle;
 use fantastic_bundle::py_repr_value;
 use fantastic_kernel::agent::Agent;
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
+use fantastic_kernel::outcome::Blob;
+use fantastic_kernel::refusal::{refusal, TRANSPORT_ERROR, UNAUTHORIZED};
 use fantastic_kernel::DynVerb;
+use fantastic_kernel::{AgentId, Kernel};
 use schemars::JsonSchema;
 use serde::Deserialize;
-use fantastic_kernel::outcome::Blob;
-use fantastic_kernel::refusal::{
-    refusal, TRANSPORT_ERROR, UNAUTHORIZED,
-};
-use fantastic_kernel::{AgentId, Kernel};
 use serde_json::{json, Map, Value};
 
 use crate::wire::{McpError, Mirror, Opts};
@@ -107,7 +105,8 @@ fn reserved(name: &str) -> bool {
 }
 
 fn meta_of(kernel: &Kernel, id: &AgentId) -> Map<String, Value> {
-    kernel.resolve_target(id.as_str())
+    kernel
+        .resolve_target(id.as_str())
         .map(|e| e.record().meta.clone())
         .unwrap_or_default()
 }
@@ -129,7 +128,9 @@ where
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
     key_reader(id, kernel, NAME, false)
-        .read(url, rec, move |rec, r| next(rec, r.map_err(|e| McpError(refusal(UNAUTHORIZED, e.0)))))
+        .read(url, rec, move |rec, r| {
+            next(rec, r.map_err(|e| McpError(refusal(UNAUTHORIZED, e.0))))
+        })
         .await;
 }
 
@@ -315,27 +316,39 @@ impl McpClientBundle {
     async fn boot(&self, id: &AgentId, kernel: &Arc<Kernel>, settle: Settle) {
         let url = url_of(kernel, id);
         let (me, aid, k) = (self.clone(), id.clone(), Arc::clone(kernel));
-        read_key(id, kernel, &url.clone(), settle, move |settle, key| async move {
-            let forker = settle.forker();
-            forker.run(&aid.clone(), "boot", async move {
-                let listed = match key {
-                    Ok(key) => me.list(&aid, &k, &url, key).await,
-                    Err(e) => Err(e),
-                };
-                settle.reply(match listed {
-                    Ok(v) => v,
-                    Err(McpError(reply)) => {
-                        let err = fantastic_kernel::refusal::error_text(&reply);
-                        me.put(aid.as_str(), |s| s.error = err);
-                        reply
-                    }
+        read_key(
+            id,
+            kernel,
+            &url.clone(),
+            settle,
+            move |settle, key| async move {
+                let forker = settle.forker();
+                forker.run(&aid.clone(), "boot", async move {
+                    let listed = match key {
+                        Ok(key) => me.list(&aid, &k, &url, key).await,
+                        Err(e) => Err(e),
+                    };
+                    settle.reply(match listed {
+                        Ok(v) => v,
+                        Err(McpError(reply)) => {
+                            let err = fantastic_kernel::refusal::error_text(&reply);
+                            me.put(aid.as_str(), |s| s.error = err);
+                            reply
+                        }
+                    });
                 });
-            });
-        })
+            },
+        )
         .await;
     }
 
-    async fn list(&self, id: &AgentId, kernel: &Arc<Kernel>, url: &str, key: Option<String>) -> Result<Value, McpError> {
+    async fn list(
+        &self,
+        id: &AgentId,
+        kernel: &Arc<Kernel>,
+        url: &str,
+        key: Option<String>,
+    ) -> Result<Value, McpError> {
         let disc = wire::connect(url, key.as_deref()).await?;
         let mut tools: Vec<Value> = Vec::new();
         let has_tools = disc
@@ -568,7 +581,8 @@ impl Handler for McpClientBundle {
             // the key is read from its store (a step, #795): the verb settles once the
             // server answered
             Call::Boot(_) => {
-                self.boot(agent_id, kernel, fantastic_ai::steps::deferred(kernel)).await;
+                self.boot(agent_id, kernel, fantastic_ai::steps::deferred(kernel))
+                    .await;
                 Ok((None, None))
             }
             // A TOOL of the server, its arguments already checked against its schema
@@ -578,19 +592,28 @@ impl Handler for McpClientBundle {
                 let settle = fantastic_ai::steps::deferred(kernel);
                 let url = url_of(kernel, agent_id);
                 let (me, aid, k) = (self.clone(), agent_id.clone(), Arc::clone(kernel));
-                read_key(agent_id, kernel, &url.clone(), settle, move |settle, key| async move {
-                    let forker = settle.forker();
-                    forker.run(&aid.clone(), "call", async move {
-                        let called = match key {
-                            Ok(key) => me.call(&aid, &tool.name, tool.args, &k, &mirrors, (url, key)).await,
-                            Err(e) => Err(e),
-                        };
-                        match called {
-                            Ok((reply, body)) => settle.reply_with(reply, body),
-                            Err(McpError(reply)) => settle.reply(reply),
-                        }
-                    });
-                })
+                read_key(
+                    agent_id,
+                    kernel,
+                    &url.clone(),
+                    settle,
+                    move |settle, key| async move {
+                        let forker = settle.forker();
+                        forker.run(&aid.clone(), "call", async move {
+                            let called = match key {
+                                Ok(key) => {
+                                    me.call(&aid, &tool.name, tool.args, &k, &mirrors, (url, key))
+                                        .await
+                                }
+                                Err(e) => Err(e),
+                            };
+                            match called {
+                                Ok((reply, body)) => settle.reply_with(reply, body),
+                                Err(McpError(reply)) => settle.reply(reply),
+                            }
+                        });
+                    },
+                )
                 .await;
                 Ok((None, None))
             }

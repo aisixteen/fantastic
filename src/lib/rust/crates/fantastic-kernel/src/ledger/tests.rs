@@ -107,16 +107,29 @@ fn a_second_caller_joins_instead_of_running_twice() {
     let got: Arc<std::sync::Mutex<Option<Outcome>>> = Arc::default();
     let slot = Arc::clone(&got);
     let token = l
-        .join(id_of(&l, "job-2"), Box::new(move |o| *slot.lock().unwrap() = Some(o)))
+        .join(
+            id_of(&l, "job-2"),
+            Box::new(move |o| *slot.lock().unwrap() = Some(o)),
+        )
         .unwrap_or_else(|_| panic!("in flight: the joiner is registered"));
     assert!(got.lock().unwrap().is_none(), "not settled yet");
     let (_, joiners) = l.settle(id_of(&l, "job-2"), done("owner"));
-    assert_eq!(joiners.len(), 1, "the settle hands the joiner back to its settler");
+    assert_eq!(
+        joiners.len(),
+        1,
+        "the settle hands the joiner back to its settler"
+    );
     for j in joiners {
         j(done("owner"));
     }
-    assert_eq!(got.lock().unwrap().clone().expect("delivered").result["v"], "owner");
-    assert!(l.unjoin(id_of(&l, "job-2"), token).is_none(), "delivered once, then gone");
+    assert_eq!(
+        got.lock().unwrap().clone().expect("delivered").result["v"],
+        "owner"
+    );
+    assert!(
+        l.unjoin(id_of(&l, "job-2"), token).is_none(),
+        "delivered once, then gone"
+    );
     // joining a settled execution hands the recorded outcome back
     let Err((_, Some(o))) = l.join(id_of(&l, "job-2"), Box::new(|_| {})) else {
         panic!("a settled execution is not joined");
@@ -545,12 +558,22 @@ fn a_sealed_execution_is_in_flight_until_it_is_released() {
     assert!(l.is_done(id), "sealed counts as settled for the settler");
     assert!(l.unsettled().is_empty());
     assert!(matches!(
-        l.open(id, &json!("sealed-1"), &tid("t"), &Arc::new(json!({"type": "probe"})), 0, Some("sealed-1"), None),
+        l.open(
+            id,
+            &json!("sealed-1"),
+            &tid("t"),
+            &Arc::new(json!({"type": "probe"})),
+            0,
+            Some("sealed-1"),
+            None
+        ),
         Opened::Join(_)
     ));
     let slot: Arc<std::sync::Mutex<Option<Outcome>>> = Arc::default();
     let s = Arc::clone(&slot);
-    assert!(l.join(id, Box::new(move |o| *s.lock().unwrap() = Some(o))).is_ok());
+    assert!(l
+        .join(id, Box::new(move |o| *s.lock().unwrap() = Some(o)))
+        .is_ok());
     let (_, e, _) = l.entries().into_iter().find(|(i, _, _)| *i == id).unwrap();
     assert_eq!(e["status"], json!("in_flight"));
     assert!(e.get("outcome").is_none());
@@ -566,9 +589,20 @@ fn a_sealed_execution_is_in_flight_until_it_is_released() {
     for j in joiners {
         j(Outcome::clone(&released));
     }
-    assert_eq!(slot.lock().unwrap().as_ref().map(|o| o.result.clone()), Some(json!({"v": "kept"})));
+    assert_eq!(
+        slot.lock().unwrap().as_ref().map(|o| o.result.clone()),
+        Some(json!({"v": "kept"}))
+    );
     assert!(matches!(
-        l.open(id, &json!("sealed-1"), &tid("t"), &Arc::new(json!({"type": "probe"})), 0, Some("sealed-1"), None),
+        l.open(
+            id,
+            &json!("sealed-1"),
+            &tid("t"),
+            &Arc::new(json!({"type": "probe"})),
+            0,
+            Some("sealed-1"),
+            None
+        ),
         Opened::Settled(..)
     ));
     let _ = l.release(other);
@@ -613,7 +647,11 @@ fn a_named_call_keeps_its_whole_result_only_up_to_the_size_bound() {
         stored_outcome(&small, true, crate::jsonsafe::BodyAs::Len),
         json!({"status": "completed", "result": {"v": "x"}})
     );
-    let big = Outcome::new(None, Status::Completed, json!({ "v": "x".repeat(10_000_000) }));
+    let big = Outcome::new(
+        None,
+        Status::Completed,
+        json!({ "v": "x".repeat(10_000_000) }),
+    );
     let kept = stored_outcome(&big, true, crate::jsonsafe::BodyAs::Len);
     assert_eq!(kept["status"], json!("completed"));
     assert!(kept["bytes"].as_u64().unwrap() > 10_000_000);

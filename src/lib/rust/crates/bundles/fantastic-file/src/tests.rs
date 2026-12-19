@@ -20,7 +20,12 @@ fn at(root: &Path) -> Result<PathBuf, String> {
 #[test]
 fn an_absolute_path_is_a_transport_error_at_the_agent_layer() {
     let tmp = tempfile::TempDir::new().unwrap();
-    let r = read_stream_reply(&fb(), &at(tmp.path()), &args(json!({"path": "/etc/passwd"}))).0;
+    let r = read_stream_reply(
+        &fb(),
+        &at(tmp.path()),
+        &args(json!({"path": "/etc/passwd"})),
+    )
+    .0;
     assert_eq!(r["reason"], "transport_error");
 }
 
@@ -131,11 +136,7 @@ use serde_json::Map as JsonMap;
 /// A kernel with ONE open file_bridge (`fb`) rooted at `tmp`'s served dir —
 /// the running dir is `tmp` (root loader at `tmp/.fantastic`).
 async fn mk_kernel(tmp: &tempfile::TempDir) -> Arc<Kernel> {
-    mk_kernel_with(
-        tmp,
-        json!({"allow": ["."]}),
-    )
-    .await
+    mk_kernel_with(tmp, json!({"allow": ["."]})).await
 }
 
 /// …with extra record fields (posture, `readonly`, a different `root`).
@@ -166,27 +167,36 @@ async fn mk_kernel_with(tmp: &tempfile::TempDir, extra: Value) -> Arc<Kernel> {
     for (k, v) in extra.as_object().expect("extra is an object") {
         create[k] = v.clone();
     }
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), create)])
-        .await
-        .remove(0)
-        .result;
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from("kernel_state"), create)],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["id"], "fb", "{r}");
     kernel
 }
 
 async fn call(kernel: &Arc<Kernel>, payload: Value) -> Value {
-    fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from("fb"), payload)])
-        .await
-        .remove(0)
-        .result
+    fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(AgentId::from("fb"), payload)],
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 /// A call to the kernel itself (`update_agent`, …).
 async fn call_root(kernel: &Arc<Kernel>, payload: Value) -> Value {
-    fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from("kernel_state"), payload)])
-        .await
-        .remove(0)
-        .result
+    fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(AgentId::from("kernel_state"), payload)],
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 fn served(tmp: &tempfile::TempDir) -> PathBuf {
@@ -273,7 +283,11 @@ fn huge_length_reads_only_what_exists() {
     );
     assert_eq!(b, Some(b"abc".to_vec()), "{m}");
     assert_eq!(m["eof"], true);
-    let (m, b) = read_stream_reply(&fb(), &root, &args(json!({"path": "a.txt", "length": i64::MAX})));
+    let (m, b) = read_stream_reply(
+        &fb(),
+        &root,
+        &args(json!({"path": "a.txt", "length": i64::MAX})),
+    );
     assert_eq!(b, Some(b"abc".to_vec()), "{m}");
 }
 
@@ -299,7 +313,12 @@ fn an_in_root_symlink_pointing_outside_refuses() {
     assert_eq!(b, None);
     let l = list_reply(&fb(), &r, &args(json!({"path": "docs"})));
     assert_eq!(l["reason"], "transport_error", "{l}");
-    let w = write_stream_reply(&r, &args(json!({"path": "docs/new.txt"})), Some(b"x"), false);
+    let w = write_stream_reply(
+        &r,
+        &args(json!({"path": "docs/new.txt"})),
+        Some(b"x"),
+        false,
+    );
     assert_eq!(w["reason"], "transport_error", "{w}");
     assert!(!outside.join("new.txt").exists());
     // An in-root symlink still serves.
@@ -449,10 +468,19 @@ fn entry_refuses(payload: &Value) -> Value {
 fn empty_or_absent_path_delete_rename_mkdir_are_refused_by_the_entry() {
     // an empty path is a wrong value; an absent one is a missing argument
     for (payload, reason) in [
-        (json!({"type": "delete", "path": "", "recursive": true}), "bad_arg"),
+        (
+            json!({"type": "delete", "path": "", "recursive": true}),
+            "bad_arg",
+        ),
         (json!({"type": "delete", "recursive": true}), "missing_arg"),
-        (json!({"type": "rename", "old_path": "", "new_path": "x"}), "bad_arg"),
-        (json!({"type": "rename", "old_path": "a", "new_path": ""}), "bad_arg"),
+        (
+            json!({"type": "rename", "old_path": "", "new_path": "x"}),
+            "bad_arg",
+        ),
+        (
+            json!({"type": "rename", "old_path": "a", "new_path": ""}),
+            "bad_arg",
+        ),
         (json!({"type": "mkdir", "path": ""}), "bad_arg"),
         (json!({"type": "mkdir"}), "missing_arg"),
     ] {
@@ -519,7 +547,11 @@ fn refusal_texts_use_quoted_repr() {
         "list: path must be a directory; 'f.txt' is not one"
     );
     assert_eq!(reply["reason"], "bad_arg");
-    let reply = rename_reply(&r, &args(json!({"old_path": "nope", "new_path": "x"})), false);
+    let reply = rename_reply(
+        &r,
+        &args(json!({"old_path": "nope", "new_path": "x"})),
+        false,
+    );
     assert_eq!(reply["error"], "path 'nope' does not exist");
     assert_eq!(reply["reason"], "not_found");
     let reply = delete_reply(&r, &args(json!({"path": "nope"})), false);
@@ -605,10 +637,22 @@ fn truncate_and_recursive_are_booleans() {
     assert_eq!(reply["deleted"], true, "{reply}");
     // anything but a boolean is refused by the entry, by name
     for (verb, extra, arg) in [
-        ("write_stream", json!({"path": "t.txt", "truncate": "yes"}), "truncate"),
-        ("write_stream", json!({"path": "t.txt", "truncate": 0}), "truncate"),
+        (
+            "write_stream",
+            json!({"path": "t.txt", "truncate": "yes"}),
+            "truncate",
+        ),
+        (
+            "write_stream",
+            json!({"path": "t.txt", "truncate": 0}),
+            "truncate",
+        ),
         ("delete", json!({"path": "d", "recursive": []}), "recursive"),
-        ("delete", json!({"path": "d", "recursive": "y"}), "recursive"),
+        (
+            "delete",
+            json!({"path": "d", "recursive": "y"}),
+            "recursive",
+        ),
     ] {
         let mut payload = extra.clone();
         payload["type"] = json!(verb);
@@ -659,9 +703,7 @@ async fn reflect_keys_come_in_a_fixed_order() {
             .display()
             .to_string())
     );
-    assert_eq!(
-        r["sentence"], crate::MAN
-    );
+    assert_eq!(r["sentence"], crate::MAN);
 }
 
 #[test]
@@ -759,7 +801,10 @@ async fn an_unknown_verb_is_unhandled() {
 /// Two in-kernel callers of `fb`, siblings of it under the root: `stranger` holds
 /// no line on it, `reader` holds `call: ["*"]`.
 fn callers(kernel: &Arc<Kernel>) {
-    for (id, can) in [("stranger", json!({})), ("reader", json!({"fb": {"call": ["*"]}}))] {
+    for (id, can) in [
+        ("stranger", json!({})),
+        ("reader", json!({"fb": {"call": ["*"]}})),
+    ] {
         fantastic_kernel::test_support::register(
             kernel,
             Agent::new(
@@ -778,7 +823,10 @@ fn callers(kernel: &Arc<Kernel>) {
 async fn call_as(kernel: &Arc<Kernel>, who: &str, payload: Value) -> Value {
     fantastic_kernel::test_support::as_agent(
         AgentId::from(who),
-        fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from("fb"), payload)]),
+        fantastic_kernel::test_support::send_settled(
+            kernel,
+            vec![Item::new(AgentId::from("fb"), payload)],
+        ),
     )
     .await
     .remove(0)
@@ -806,7 +854,12 @@ async fn only_a_line_on_the_bridge_lets_an_agent_call_it() {
         assert_eq!(r, unknown, "{payload} → {r}");
     }
     assert_eq!(std::fs::read(dir.join("a.txt")).unwrap(), b"A");
-    let w = call_as(&kernel, "reader", json!({"type": "write", "path": "a.txt", "bytes": "B"})).await;
+    let w = call_as(
+        &kernel,
+        "reader",
+        json!({"type": "write", "path": "a.txt", "bytes": "B"}),
+    )
+    .await;
     assert!(w.get("error").is_none(), "{w}");
     assert_eq!(std::fs::read(dir.join("a.txt")).unwrap(), b"B");
     let l = call_as(&kernel, "reader", json!({"type": "list"})).await;
@@ -818,11 +871,7 @@ async fn readonly_wins_over_root_escape() {
     // The check order is arguments (the entry) → readonly → root clamp → path clamp.
     let tmp = tempfile::TempDir::new().unwrap();
     served(&tmp);
-    let kernel = mk_kernel_with(
-        &tmp,
-        json!({"readonly": true, "root": "../outside"}),
-    )
-    .await;
+    let kernel = mk_kernel_with(&tmp, json!({"readonly": true, "root": "../outside"})).await;
     for payload in [
         json!({"type": "delete", "path": "a"}),
         json!({"type": "rename", "old_path": "a", "new_path": "b"}),
@@ -866,26 +915,32 @@ async fn text_write_stream_with_a_json_bytes_is_an_unknown_argument() {
     }
     // THE RAW CHUNK, on the binary channel: this is the path a
     // `bytes` string of a model's call takes, and it writes.
-    let out = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let out = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("fb"),
             json!({"type": "write_stream", "path": "a.txt", "truncate": true}),
         )
-        .with_binary_key("bytes", b"line one\n".to_vec())])
-        .await
-        .remove(0)
-        .result;
+        .with_binary_key("bytes", b"line one\n".to_vec())],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(out["written"], 9, "{out}");
     assert_eq!(std::fs::read(dir.join("a.txt")).unwrap(), b"line one\n");
 
     // …and it comes back as a CHUNK, in the reply body, with the reply's own
     // `bytes` key nulled in place.
-    let back = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let back = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("fb"),
             json!({"type": "read_stream", "path": "a.txt", "offset": 0}),
         )
-        .with_binary_key("bytes", Vec::new())])
-        .await
-        .remove(0);
+        .with_binary_key("bytes", Vec::new())],
+    )
+    .await
+    .remove(0);
     assert_eq!(back.result["bytes"], Value::Null, "{}", back.result);
     assert_eq!(back.result["eof"], true, "{}", back.result);
     assert_eq!(
@@ -1095,7 +1150,13 @@ async fn the_list_is_validated_at_write() {
     let tmp = tempfile::TempDir::new().unwrap();
     served(&tmp);
     let kernel = mk_kernel_with(&tmp, json!({})).await;
-    for bad in [json!(["../up"]), json!([""]), json!(["/abs"]), json!("docs"), json!([1])] {
+    for bad in [
+        json!(["../up"]),
+        json!([""]),
+        json!(["/abs"]),
+        json!("docs"),
+        json!([1]),
+    ] {
         let r = call_root(
             &kernel,
             json!({"type": "update_agent", "id": "fb", "allow": bad}),
@@ -1206,20 +1267,19 @@ async fn a_readonly_leg_refuses_a_binary_write_before_judging_the_chunk() {
     // never `missing_arg`.
     let tmp = tempfile::TempDir::new().unwrap();
     let dir = served(&tmp);
-    let kernel = mk_kernel_with(
-        &tmp,
-        json!({"allow": ["."], "readonly": true}),
-    )
-    .await;
+    let kernel = mk_kernel_with(&tmp, json!({"allow": ["."], "readonly": true})).await;
     for header in [
         json!({"type": "write_stream", "path": "a.txt", "bytes": "x"}),
         json!({"type": "write_stream", "path": "a.txt"}),
     ] {
-        let out = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("fb"), header.clone())
-                .with_binary_key("bytes", b"data".to_vec())])
-            .await
-            .remove(0)
-            .result;
+        let out = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(AgentId::from("fb"), header.clone())
+                .with_binary_key("bytes", b"data".to_vec())],
+        )
+        .await
+        .remove(0)
+        .result;
         assert_eq!(out["error"], "agent is readonly", "{header} → {out}");
         assert_eq!(out["reason"], "unauthorized", "{header} → {out}");
     }
@@ -1282,7 +1342,10 @@ async fn unknown_type_wire_shape_is_byte_exact() {
     let r = call(&kernel, json!({"type": "it's"})).await;
     assert_eq!(r["verb"], "it's");
     assert!(
-        r["error"].as_str().unwrap().starts_with("unknown verb \"it's\"; "),
+        r["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("unknown verb \"it's\"; "),
         "{r}"
     );
 }
@@ -1299,11 +1362,12 @@ async fn both(
     blob: &[u8],
 ) -> (String, String, Option<Vec<u8>>) {
     let txt = call(kernel, header.clone()).await;
-    let bin = fantastic_kernel::test_support::send_settled(kernel, vec![
-            Item::new(AgentId::from("fb"), header).with_binary_key("bytes", blob.to_vec())
-        ])
-        .await
-        .remove(0);
+    let bin = fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(AgentId::from("fb"), header).with_binary_key("bytes", blob.to_vec())],
+    )
+    .await
+    .remove(0);
     (
         serde_json::to_string(&txt).unwrap(),
         serde_json::to_string(&bin.result).unwrap(),
@@ -1328,9 +1392,11 @@ async fn a_caller_with_no_line_is_refused_identically_on_both_channels() {
         let txt = call_as(&kernel, "stranger", header.clone()).await;
         let bin = fantastic_kernel::test_support::as_agent(
             AgentId::from("stranger"),
-            fantastic_kernel::test_support::send_settled(&kernel, vec![
-                Item::new(AgentId::from("fb"), header.clone()).with_binary_key("bytes", b"x".to_vec())
-            ]),
+            fantastic_kernel::test_support::send_settled(
+                &kernel,
+                vec![Item::new(AgentId::from("fb"), header.clone())
+                    .with_binary_key("bytes", b"x".to_vec())],
+            ),
         )
         .await
         .remove(0);
@@ -1346,11 +1412,7 @@ async fn a_path_outside_the_allow_list_is_refused_identically_on_both_channels()
     let dir = served(&tmp);
     std::fs::create_dir_all(dir.join("pub")).unwrap();
     std::fs::write(dir.join("secret.txt"), b"s").unwrap();
-    let kernel = mk_kernel_with(
-        &tmp,
-        json!({"allow": ["pub"]}),
-    )
-    .await;
+    let kernel = mk_kernel_with(&tmp, json!({"allow": ["pub"]})).await;
     let (txt, bin, body) = both(
         &kernel,
         json!({"type": "read_stream", "path": "secret.txt"}),
@@ -1369,11 +1431,7 @@ async fn a_path_outside_the_allow_list_is_refused_identically_on_both_channels()
 async fn a_readonly_leg_refuses_writes_identically_on_both_channels() {
     let tmp = tempfile::TempDir::new().unwrap();
     served(&tmp);
-    let kernel = mk_kernel_with(
-        &tmp,
-        json!({"allow": ["."], "readonly": true}),
-    )
-    .await;
+    let kernel = mk_kernel_with(&tmp, json!({"allow": ["."], "readonly": true})).await;
     let (txt, bin, body) = both(
         &kernel,
         json!({"type": "write_stream", "path": "a.txt"}),
@@ -1387,12 +1445,7 @@ async fn a_readonly_leg_refuses_writes_identically_on_both_channels() {
     );
     assert_eq!(body, None);
     // a TEXT verb on the binary channel (the `bytes` string of a call) too
-    let (txt, bin, body) = both(
-        &kernel,
-        json!({"type": "write", "path": "a.txt"}),
-        b"x",
-    )
-    .await;
+    let (txt, bin, body) = both(&kernel, json!({"type": "write", "path": "a.txt"}), b"x").await;
     assert_eq!(bin, txt, "{bin}");
     assert_eq!(body, None);
 }
@@ -1405,7 +1458,10 @@ async fn a_binary_verb_the_leg_does_not_own_takes_the_text_path() {
     let (txt, bin, body) = both(&kernel, json!({"type": "frob"}), b"x").await;
     assert_eq!(bin, txt);
     let v: Value = serde_json::from_str(&bin).unwrap();
-    assert_eq!((v["reason"].as_str(), v["verb"].as_str()), (Some("unhandled"), Some("frob")));
+    assert_eq!(
+        (v["reason"].as_str(), v["verb"].as_str()),
+        (Some("unhandled"), Some("frob"))
+    );
     assert_eq!(body, None);
 }
 

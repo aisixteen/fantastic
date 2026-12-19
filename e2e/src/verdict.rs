@@ -41,7 +41,10 @@ impl Outcome {
             Self::Pass(n) | Self::Fail(n) | Self::Skip(n) => n.clone(),
         };
         let ok = matches!(self, Self::Pass(_)) && matches!(fit, Self::Pass(_));
-        Self::of(ok, format!("spatial: {} · fit: {}", note(&self), note(&fit)))
+        Self::of(
+            ok,
+            format!("spatial: {} · fit: {}", note(&self), note(&fit)),
+        )
     }
 
     /// The line the probe process prints (with the blank line before a verdict).
@@ -153,7 +156,10 @@ mod tests {
     #[test]
     fn the_line_is_exact() {
         assert_eq!(verdict_line(true, ""), "\nE2E-VERDICT: PASS");
-        assert_eq!(verdict_line(false, "rust: 1 failed"), "\nE2E-VERDICT: FAIL — rust: 1 failed");
+        assert_eq!(
+            verdict_line(false, "rust: 1 failed"),
+            "\nE2E-VERDICT: FAIL — rust: 1 failed"
+        );
         assert_eq!(Outcome::Skip("why".into()).line(), "E2E-SKIP: why");
     }
 
@@ -163,8 +169,14 @@ mod tests {
         c.need(true, "a");
         c.need(false, "b");
         c.need(false, "c");
-        assert_eq!(c.outcome("rust"), Outcome::Fail("rust: 2 failed — first: b".into()));
-        assert_eq!(Checks::new().outcome("rust"), Outcome::Pass("rust: 0 failed".into()));
+        assert_eq!(
+            c.outcome("rust"),
+            Outcome::Fail("rust: 2 failed — first: b".into())
+        );
+        assert_eq!(
+            Checks::new().outcome("rust"),
+            Outcome::Pass("rust: 0 failed".into())
+        );
         assert_eq!(c.outcome("rust").code(), 1);
     }
 
@@ -174,7 +186,10 @@ mod tests {
         c.need(true, "a");
         assert!(!c.known_bug(763, false, "a peer line is refused"));
         assert!(!c.known_bug(763, false, "the far pass never runs"));
-        assert_eq!(c.outcome("rust"), Outcome::Pass("rust: 0 failed · known bugs: #763".into()));
+        assert_eq!(
+            c.outcome("rust"),
+            Outcome::Pass("rust: 0 failed · known bugs: #763".into())
+        );
         assert!(c.known_bug(842, true, "the page stores its root view"));
         assert_eq!(
             c.outcome("rust"),

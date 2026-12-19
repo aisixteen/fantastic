@@ -723,7 +723,10 @@ impl Kernel {
                 crate::refusal::BAD_ARG,
                 crate::refusal::text(
                     "cancel.service_task",
-                    &[("task_id", &task_id.to_string()), ("verb", &verb.to_string())],
+                    &[
+                        ("task_id", &task_id.to_string()),
+                        ("verb", &verb.to_string()),
+                    ],
                 ),
                 crate::refusal::text("cancel.service_task.hint", &[]),
             );

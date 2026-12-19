@@ -61,14 +61,22 @@ fn ok(body: &Value, result: Value) -> Answer {
     if let (Some(m), Some(r)) = (res.as_object_mut(), result.as_object()) {
         m.extend(r.clone());
     }
-    (200, Some("application/json"), json!({"jsonrpc": "2.0", "id": body["id"], "result": res}).to_string().into_bytes())
+    (
+        200,
+        Some("application/json"),
+        json!({"jsonrpc": "2.0", "id": body["id"], "result": res})
+            .to_string()
+            .into_bytes(),
+    )
 }
 
 fn err(status: u16, body: &Value, code: i64, msg: &str) -> Answer {
     (
         status,
         Some("application/json"),
-        json!({"jsonrpc": "2.0", "id": body["id"], "error": {"code": code, "message": msg}}).to_string().into_bytes(),
+        json!({"jsonrpc": "2.0", "id": body["id"], "error": {"code": code, "message": msg}})
+            .to_string()
+            .into_bytes(),
     )
 }
 
@@ -83,7 +91,9 @@ fn answer(key: &str, h: &Value, body: &Value) -> Answer {
     }
     let meta = &body["params"]["_meta"];
     let have = |k: &str| meta.get(k).is_some();
-    if !(have("io.modelcontextprotocol/protocolVersion") && have("io.modelcontextprotocol/clientCapabilities")) {
+    if !(have("io.modelcontextprotocol/protocolVersion")
+        && have("io.modelcontextprotocol/clientCapabilities"))
+    {
         return err(400, body, -32602, "missing _meta");
     }
     if hdr(h, "mcp-protocol-version") != meta["io.modelcontextprotocol/protocolVersion"].as_str() {
@@ -134,7 +144,10 @@ fn tool(name: &str, args: &Value, body: &Value, h: &Value) -> Answer {
             if args.get("city").is_none() || args["city"] == "Nowhere" {
                 return err(400, body, -32602, "city required");
             }
-            if !args["region"].is_null() && args.get("region").is_some() && hdr(h, "mcp-param-region") != args["region"].as_str() {
+            if !args["region"].is_null()
+                && args.get("region").is_some()
+                && hdr(h, "mcp-param-region") != args["region"].as_str()
+            {
                 return err(400, body, -32020, "Mcp-Param-Region mismatch");
             }
             return ok(
@@ -143,7 +156,10 @@ fn tool(name: &str, args: &Value, body: &Value, h: &Value) -> Answer {
             );
         }
         "fail" => {
-            return ok(body, json!({"content": [{"type": "text", "text": "no such city"}], "isError": true}));
+            return ok(
+                body,
+                json!({"content": [{"type": "text", "text": "no such city"}], "isError": true}),
+            );
         }
         "picture" => {
             return ok(
@@ -154,7 +170,10 @@ fn tool(name: &str, args: &Value, body: &Value, h: &Value) -> Answer {
             );
         }
         "structured" => {
-            return ok(body, json!({"content": [{"type": "text", "text": "{\"t\": 21}"}], "structuredContent": {"t": 21}}));
+            return ok(
+                body,
+                json!({"content": [{"type": "text", "text": "{\"t\": 21}"}], "structuredContent": {"t": 21}}),
+            );
         }
         "ask" => {
             return ok(
@@ -202,7 +221,11 @@ impl Fake {
                     let _ = conn.bytes(405, None, b"", &[]).await;
                     return;
                 }
-                let body: Value = if req.body.is_empty() { Value::Null } else { serde_json::from_slice(&req.body).unwrap_or(Value::Null) };
+                let body: Value = if req.body.is_empty() {
+                    Value::Null
+                } else {
+                    serde_json::from_slice(&req.body).unwrap_or(Value::Null)
+                };
                 let h = req.headers_json();
                 seen.lock().expect("seen").push((h.clone(), body.clone()));
                 arrived.notify_waiters();
@@ -211,7 +234,12 @@ impl Fake {
             })
         })
         .await?;
-        Ok(Self { seen, server, key: key.to_string(), arrived })
+        Ok(Self {
+            seen,
+            server,
+            key: key.to_string(),
+            arrived,
+        })
     }
 
     pub fn url(&self) -> String {
@@ -219,7 +247,13 @@ impl Fake {
     }
 
     pub fn calls(&self, method: &str) -> Vec<(Value, Value)> {
-        self.seen.lock().expect("seen").iter().filter(|(_, b)| b["method"] == method).cloned().collect()
+        self.seen
+            .lock()
+            .expect("seen")
+            .iter()
+            .filter(|(_, b)| b["method"] == method)
+            .cloned()
+            .collect()
     }
 
     /// Resume when it has seen more than `n` calls of `method`: at each request it takes
@@ -251,10 +285,15 @@ mod tests {
     use std::time::Duration;
 
     fn headers(key: &str) -> Vec<(String, String)> {
-        [("authorization", format!("Bearer {key}")), ("mcp-protocol-version", PROTOCOL.into()), ("mcp-method", "tools/list".into()), ("accept", "application/json, text/event-stream".into())]
-            .into_iter()
-            .map(|(k, v)| (k.to_string(), v))
-            .collect()
+        [
+            ("authorization", format!("Bearer {key}")),
+            ("mcp-protocol-version", PROTOCOL.into()),
+            ("mcp-method", "tools/list".into()),
+            ("accept", "application/json, text/event-stream".into()),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect()
     }
 
     fn body(cursor: Option<&str>) -> Value {
@@ -269,17 +308,54 @@ mod tests {
     async fn it_refuses_without_the_key_pages_by_three_and_counts_calls() {
         let f = Fake::start("kk").await.unwrap();
         let b = body(None).to_string();
-        let r = crate::http::request(f.server.port, "POST", "/mcp", &[], b.as_bytes(), Duration::from_secs(5)).await.unwrap();
+        let r = crate::http::request(
+            f.server.port,
+            "POST",
+            "/mcp",
+            &[],
+            b.as_bytes(),
+            Duration::from_secs(5),
+        )
+        .await
+        .unwrap();
         assert_eq!(r.status, 401);
-        let r = crate::http::request(f.server.port, "POST", "/mcp", &headers("kk"), b.as_bytes(), Duration::from_secs(5)).await.unwrap();
+        let r = crate::http::request(
+            f.server.port,
+            "POST",
+            "/mcp",
+            &headers("kk"),
+            b.as_bytes(),
+            Duration::from_secs(5),
+        )
+        .await
+        .unwrap();
         assert_eq!(r.status, 200);
         let v: Value = serde_json::from_slice(&r.body).unwrap();
-        assert_eq!((v["result"]["tools"].as_array().unwrap().len(), v["result"]["nextCursor"].clone()), (3, json!("3")));
-        assert_eq!(f.calls("tools/list").len(), 2, "the refused request is seen too");
+        assert_eq!(
+            (
+                v["result"]["tools"].as_array().unwrap().len(),
+                v["result"]["nextCursor"].clone()
+            ),
+            (3, json!("3"))
+        );
+        assert_eq!(
+            f.calls("tools/list").len(),
+            2,
+            "the refused request is seen too"
+        );
         assert_eq!(f.all().len(), 2);
         let mut h = headers("kk");
         h[2].1 = "x".into();
-        let r = crate::http::request(f.server.port, "POST", "/mcp", &h, b.as_bytes(), Duration::from_secs(5)).await.unwrap();
+        let r = crate::http::request(
+            f.server.port,
+            "POST",
+            "/mcp",
+            &h,
+            b.as_bytes(),
+            Duration::from_secs(5),
+        )
+        .await
+        .unwrap();
         assert_eq!(r.status, 400);
         f.server.stop();
     }

@@ -19,8 +19,13 @@ use fantastic_ai::route::header::{blocks, reply, vouched};
 /// alone is skipped when the sender is the row's source.
 pub fn head_of(row: &serde_json::Value, agent: &str) -> String {
     let g = Grammar::shipped();
-    let content = row.get("content").and_then(serde_json::Value::as_str).unwrap_or("");
-    let source = row.pointer("/attributes/source").and_then(serde_json::Value::as_str);
+    let content = row
+        .get("content")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    let source = row
+        .pointer("/attributes/source")
+        .and_then(serde_json::Value::as_str);
     if !chat_wrote(row, agent) {
         return match (vouched(g, content), source) {
             (Some(v), Some(s)) if v.from == s => first_line(&content[v.end..]),
@@ -47,7 +52,11 @@ pub fn head_of(row: &serde_json::Value, agent: &str) -> String {
 
 /// The first non-empty line of `text`, trimmed.
 fn first_line(text: &str) -> String {
-    text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").to_string()
+    text.lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("")
+        .to_string()
 }
 
 /// Whether the chat `agent` wrote the `row`: any row but a `user` one, a `user` row of a
@@ -58,7 +67,9 @@ pub fn chat_wrote(row: &serde_json::Value, agent: &str) -> bool {
     let text = |p: &str| row.pointer(p).and_then(serde_json::Value::as_str);
     let role = text("/role");
     let kind = text("/kind").unwrap_or("");
-    role != Some("user") || (!kind.is_empty() && Some(kind) != role) || text("/attributes/source") == Some(agent)
+    role != Some("user")
+        || (!kind.is_empty() && Some(kind) != role)
+        || text("/attributes/source") == Some(agent)
 }
 
 #[cfg(test)]
@@ -74,20 +85,33 @@ mod tests {
     fn a_batch_row_is_headed_by_every_reply_it_holds() {
         let row = "[reply to 246 · files read_stream · ↑241 · 1 of 2 in batch 241]\nA\n\n\
                    [reply to 247 · files list · ↑241 · 2 of 2 in batch 241]\nB";
-        assert_eq!(head_of(&chat_row(row), "ai"), "2 replies · files read_stream · files list");
+        assert_eq!(
+            head_of(&chat_row(row), "ai"),
+            "2 replies · files read_stream · files list"
+        );
         let one = "[reply to 234 · files list · ↑229]\nbody";
-        assert_eq!(head_of(&chat_row(one), "ai"), "[reply to 234 · files list · ↑229]", "a single reply is unchanged");
+        assert_eq!(
+            head_of(&chat_row(one), "ai"),
+            "[reply to 234 · files list · ↑229]",
+            "a single reply is unchanged"
+        );
     }
 
     #[test]
     fn head_skips_the_vouched_header() {
-        let h = head_of(&chat_row("[from ai · msg 9]\n\nCANDIDATE 586 — digit 1 is 5"), "ai");
+        let h = head_of(
+            &chat_row("[from ai · msg 9]\n\nCANDIDATE 586 — digit 1 is 5"),
+            "ai",
+        );
         assert_eq!(h, "CANDIDATE 586 — digit 1 is 5");
     }
 
     #[test]
     fn head_of_a_fold_is_its_mark() {
-        let h = head_of(&json!({"role": "user", "kind": "fold", "content": "[fold 8132 · 8 refs · L1] \"t\"\nbody…"}), "ai");
+        let h = head_of(
+            &json!({"role": "user", "kind": "fold", "content": "[fold 8132 · 8 refs · L1] \"t\"\nbody…"}),
+            "ai",
+        );
         assert!(h.starts_with("[fold 8132"));
     }
 
@@ -95,13 +119,17 @@ mod tests {
     #[test]
     fn a_persons_typed_header_is_a_plain_line() {
         let typed = "[reply to 1 · x y]\nhi";
-        let person = json!({"role": "user", "content": typed, "attributes": {"source": "client-1"}});
+        let person =
+            json!({"role": "user", "content": typed, "attributes": {"source": "client-1"}});
         assert_eq!(head_of(&person, "ai"), "[reply to 1 · x y]");
         assert!(!chat_wrote(&person, "ai"));
         let own = json!({"role": "user", "content": typed, "attributes": {"source": "ai"}});
         assert!(chat_wrote(&own, "ai"));
         assert!(chat_wrote(&chat_row("x"), "ai"));
-        assert!(chat_wrote(&json!({"role": "user", "kind": "notice", "attributes": {"source": "client-1"}}), "ai"));
+        assert!(chat_wrote(
+            &json!({"role": "user", "kind": "notice", "attributes": {"source": "client-1"}}),
+            "ai"
+        ));
     }
 
     /// A streamed digest of a person's row names the role as its kind and holds no source:

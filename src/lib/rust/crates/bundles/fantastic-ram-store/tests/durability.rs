@@ -91,7 +91,11 @@ impl Handler for GatedStore {
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         Handler::verbs(&*self.inner)
     }
-    fn dynamic_verbs(&self, agent: &fantastic_kernel::Agent, kernel: &fantastic_kernel::Kernel) -> Vec<fantastic_kernel::DynVerb> {
+    fn dynamic_verbs(
+        &self,
+        agent: &fantastic_kernel::Agent,
+        kernel: &fantastic_kernel::Kernel,
+    ) -> Vec<fantastic_kernel::DynVerb> {
         Handler::dynamic_verbs(&*self.inner, agent, kernel)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
@@ -103,8 +107,12 @@ impl Handler for GatedStore {
         call: Self::Call,
         kernel: &Arc<Kernel>,
     ) -> Result<Reply, BundleError> {
-        if matches!(&call, verbs::Call::Read(r) if r.order.is_some()) && self.gate.refuse_read.load(Ordering::SeqCst) {
-            return Ok(Some(json!({"error": "gate: the store refuses this read", "reason": "unavailable"})));
+        if matches!(&call, verbs::Call::Read(r) if r.order.is_some())
+            && self.gate.refuse_read.load(Ordering::SeqCst)
+        {
+            return Ok(Some(
+                json!({"error": "gate: the store refuses this read", "reason": "unavailable"}),
+            ));
         }
         let verbs::Call::Append(a) = &call else {
             return Handler::handle(&*self.inner, agent_id, call, kernel).await;
@@ -115,7 +123,11 @@ impl Handler for GatedStore {
             .map(|r| {
                 (
                     r.id.map_or(0, |n| n.get() as i64),
-                    r.rest.get("kind").and_then(Value::as_str).unwrap_or("").to_string(),
+                    r.rest
+                        .get("kind")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string(),
                     r.rest.get("parent").and_then(Value::as_i64),
                 )
             })
@@ -123,7 +135,9 @@ impl Handler for GatedStore {
         self.gate.tried.lock().unwrap().push(rows.clone());
         self.gate.ev.notify_waiters();
         if self.gate.refuse.load(Ordering::SeqCst) {
-            return Ok(Some(json!({"error": "gate: the store refuses this append", "reason": "unavailable"})));
+            return Ok(Some(
+                json!({"error": "gate: the store refuses this append", "reason": "unavailable"}),
+            ));
         }
         loop {
             let lifted = self.gate.lifted.notified();
@@ -139,10 +153,14 @@ impl Handler for GatedStore {
             let hit = a.rows.iter().any(|r| {
                 r.rest.get("kind").and_then(Value::as_str) == Some("settle")
                     && r.rest.get("parent").and_then(Value::as_i64) == Some(pid)
-                    && (every || r.rest.get("outcome").and_then(|o| o.get("status")) != Some(&json!("failed")))
+                    && (every
+                        || r.rest.get("outcome").and_then(|o| o.get("status"))
+                            != Some(&json!("failed")))
             });
             if hit {
-                return Ok(Some(json!({"error": format!("gate: the settle row of {pid} cannot be stored")})));
+                return Ok(Some(
+                    json!({"error": format!("gate: the settle row of {pid} cannot be stored")}),
+                ));
             }
         }
         let out = Handler::handle(&*self.inner, agent_id, call, kernel).await?;
@@ -278,9 +296,18 @@ fn registry(gate: &Arc<Gate>, store: &Arc<RamStoreBundle>, agents: &Arc<Agents>)
     register_root_loader(&mut reg);
     reg.register(
         fantastic_ram_store::HANDLER_MODULE,
-        GatedStore { inner: Arc::clone(store), gate: Arc::clone(gate) },
+        GatedStore {
+            inner: Arc::clone(store),
+            gate: Arc::clone(gate),
+        },
     );
-    reg.register("rec.tools", Rec { agents: Arc::clone(agents), gate: Arc::clone(gate) });
+    reg.register(
+        "rec.tools",
+        Rec {
+            agents: Arc::clone(agents),
+            gate: Arc::clone(gate),
+        },
+    );
     reg
 }
 
@@ -289,18 +316,31 @@ fn root_id(k: &Arc<Kernel>) -> String {
 }
 
 async fn op(k: &Arc<Kernel>, target: &str, payload: Value) -> Outcome {
-    send_settled(k, vec![Item::new(AgentId::from(target), payload)]).await.remove(0)
+    send_settled(k, vec![Item::new(AgentId::from(target), payload)])
+        .await
+        .remove(0)
 }
 
 /// A kernel on `dir`: `a` may call `b`, both `rec.tools`; `memory` the gated
 /// store. Started when `start`.
 async fn world(dir: &std::path::Path, start: bool) -> World {
-    let (gate, store, agents) = (Arc::<Gate>::default(), Arc::<RamStoreBundle>::default(), Arc::<Agents>::default());
-    let k = bootstrap(registry(&gate, &store, &agents), BootstrapOptions::one_shot(dir.join(".fantastic"), dir))
-        .expect("boot")
-        .kernel;
+    let (gate, store, agents) = (
+        Arc::<Gate>::default(),
+        Arc::<RamStoreBundle>::default(),
+        Arc::<Agents>::default(),
+    );
+    let k = bootstrap(
+        registry(&gate, &store, &agents),
+        BootstrapOptions::one_shot(dir.join(".fantastic"), dir),
+    )
+    .expect("boot")
+    .kernel;
     op(&k, &root_id(&k), json!({"type": "boot"})).await;
-    for (id, hm) in [("a", "rec.tools"), ("b", "rec.tools"), ("memory", "ram_store.tools")] {
+    for (id, hm) in [
+        ("a", "rec.tools"),
+        ("b", "rec.tools"),
+        ("memory", "ram_store.tools"),
+    ] {
         let r = op(
             &k,
             "kernel",
@@ -317,7 +357,12 @@ async fn world(dir: &std::path::Path, start: bool) -> World {
     if start {
         assert_eq!(k.start(false).await["started"], json!(true));
     }
-    World { k, gate, store, agents }
+    World {
+        k,
+        gate,
+        store,
+        agents,
+    }
 }
 
 /// THE CRASH: what the store of `w` holds NOW — a parked `append` never landed —
@@ -329,7 +374,8 @@ async fn restart(w: &World, dir: &std::path::Path) -> World {
 
 /// [`restart`] with the second kernel's store behind `gate`.
 async fn restart_with(w: &World, dir: &std::path::Path, gate: Arc<Gate>) -> World {
-    let dump = <verbs::Call as Parse>::parse("memory", &json!({"type": "dump"}), &[]).expect("dump");
+    let dump =
+        <verbs::Call as Parse>::parse("memory", &json!({"type": "dump"}), &[]).expect("dump");
     let tables = Handler::handle(&*w.store, &AgentId::from("memory"), dump, &w.k)
         .await
         .expect("dump")
@@ -340,12 +386,20 @@ async fn restart_with(w: &World, dir: &std::path::Path, gate: Arc<Gate>) -> Worl
         fantastic_kernel::persistence::write_record_at(&a.agent_file(), &a.record()).unwrap();
     }
     let (store, agents) = (Arc::<RamStoreBundle>::default(), Arc::<Agents>::default());
-    let k = bootstrap(registry(&gate, &store, &agents), BootstrapOptions::one_shot(dir.join(".fantastic"), dir))
-        .expect("reboot")
-        .kernel;
+    let k = bootstrap(
+        registry(&gate, &store, &agents),
+        BootstrapOptions::one_shot(dir.join(".fantastic"), dir),
+    )
+    .expect("reboot")
+    .kernel;
     op(&k, "memory", json!({"type": "inject", "tables": tables})).await;
     assert_eq!(k.start(false).await["started"], json!(true));
-    World { k, gate, store, agents }
+    World {
+        k,
+        gate,
+        store,
+        agents,
+    }
 }
 
 /// `a` sends `items` (each settles to `a`'s `reply`): the pids.
@@ -379,12 +433,30 @@ async fn replies_run_without_waiting_for_the_store_and_the_rows_land_after() {
     let tmp = tempfile::TempDir::new().unwrap();
     let w = world(tmp.path(), true).await;
     w.gate.hold.store(true, Ordering::SeqCst);
-    let pids = send_as_a(&w.k, (0..20).map(|_| Item::new("b", json!({"type": "ping"}))).collect()).await;
-    until(&w.agents.ev, "20 replies while the store is parked", || replies(&w).len() == 20).await;
-    assert!(pids.iter().all(|pid| !w.gate.stored(*pid)), "no reply waited for its rows");
-    assert!(pids.iter().all(|pid| w.k.rows.contains(*pid)), "the call rows are held in RAM");
+    let pids = send_as_a(
+        &w.k,
+        (0..20)
+            .map(|_| Item::new("b", json!({"type": "ping"})))
+            .collect(),
+    )
+    .await;
+    until(&w.agents.ev, "20 replies while the store is parked", || {
+        replies(&w).len() == 20
+    })
+    .await;
+    assert!(
+        pids.iter().all(|pid| !w.gate.stored(*pid)),
+        "no reply waited for its rows"
+    );
+    assert!(
+        pids.iter().all(|pid| w.k.rows.contains(*pid)),
+        "the call rows are held in RAM"
+    );
     w.gate.lift();
-    until(&w.gate.ev, "every row stored", || pids.iter().all(|pid| w.gate.stored(*pid))).await;
+    until(&w.gate.ev, "every row stored", || {
+        pids.iter().all(|pid| w.gate.stored(*pid))
+    })
+    .await;
 }
 
 /// #1153: NO CALL PATH AWAITS THE STORE. The store's every write never returns (parked
@@ -396,16 +468,40 @@ async fn calls_complete_while_the_stores_write_never_returns() {
     let w = world(tmp.path(), true).await;
     w.gate.hold.store(true, Ordering::SeqCst);
     let before = w.gate.tried().len();
-    let pids = send_as_a(&w.k, (0..5).map(|_| Item::new("b", json!({"type": "ping"}))).collect()).await;
+    let pids = send_as_a(
+        &w.k,
+        (0..5)
+            .map(|_| Item::new("b", json!({"type": "ping"})))
+            .collect(),
+    )
+    .await;
     until(&w.agents.ev, "every reply", || replies(&w).len() == 5).await;
-    until(&w.gate.ev, "a write hanging in the store", || w.gate.tried().len() > before).await;
+    until(&w.gate.ev, "a write hanging in the store", || {
+        w.gate.tried().len() > before
+    })
+    .await;
     let direct = op(&w.k, "b", json!({"type": "ping"})).await;
     assert_eq!(direct.status, Status::Completed, "{}", direct.result);
     let kernel_verb = op(&w.k, "kernel", json!({"type": "reflect"})).await;
-    assert_eq!(kernel_verb.status, Status::Completed, "{}", kernel_verb.result);
+    assert_eq!(
+        kernel_verb.status,
+        Status::Completed,
+        "{}",
+        kernel_verb.result
+    );
     assert_eq!(w.agents.pings.load(Ordering::SeqCst), 6, "every call acted");
-    assert!(w.gate.accepted().iter().flatten().all(|(id, ..)| !pids.contains(id)), "nothing of them was stored");
-    assert!(pids.iter().all(|pid| w.k.rows.contains(*pid)), "their rows are held in RAM");
+    assert!(
+        w.gate
+            .accepted()
+            .iter()
+            .flatten()
+            .all(|(id, ..)| !pids.contains(id)),
+        "nothing of them was stored"
+    );
+    assert!(
+        pids.iter().all(|pid| w.k.rows.contains(*pid)),
+        "their rows are held in RAM"
+    );
     w.gate.lift();
 }
 
@@ -419,37 +515,70 @@ async fn calls_complete_while_the_stores_write_never_returns() {
 async fn a_crash_before_the_store_took_the_settle_cuts_the_call_at_the_next_start() {
     let tmp = tempfile::TempDir::new().unwrap();
     let w = world(tmp.path(), true).await;
-    let pid = send_as_a(&w.k, vec![Item::new("b", json!({"type": "wait"})).with_id("job-cut")]).await[0];
+    let pid = send_as_a(
+        &w.k,
+        vec![Item::new("b", json!({"type": "wait"})).with_id("job-cut")],
+    )
+    .await[0];
     // the call row reaches the store while the call runs
     w.k.flush_executions().await;
-    assert!(w.gate.accepted().iter().flatten().any(|(id, kind, _)| *id == pid && kind == "call"));
+    assert!(w
+        .gate
+        .accepted()
+        .iter()
+        .flatten()
+        .any(|(id, kind, _)| *id == pid && kind == "call"));
     // then the store stalls, and the call settles into it
     w.gate.hold.store(true, Ordering::SeqCst);
     w.agents.go.add_permits(1);
-    until(&w.gate.ev, "the settle row offered to the store", || offered_settle(&w.gate, pid)).await;
+    until(&w.gate.ev, "the settle row offered to the store", || {
+        offered_settle(&w.gate, pid)
+    })
+    .await;
     until(&w.agents.ev, "the reply", || !replies(&w).is_empty()).await;
     assert!(!w.gate.stored(pid));
-    assert_eq!(replies(&w), vec![(pid, false)], "answered without waiting for the store");
+    assert_eq!(
+        replies(&w),
+        vec![(pid, false)],
+        "answered without waiting for the store"
+    );
 
     let w2 = restart(&w, tmp.path()).await;
     // the cut call's settle is sealed until the store took it: the flush (behind
     // any write in flight) is the point where it is seen
     w2.k.flush_executions().await;
-    let ledger = op(&w2.k, "kernel", json!({"type": "ledger", "limit": 1000})).await.result;
+    let ledger = op(&w2.k, "kernel", json!({"type": "ledger", "limit": 1000}))
+        .await
+        .result;
     let cut = ledger["executions"]
         .as_array()
         .and_then(|a| a.iter().find(|e| e["id"] == json!(pid)).cloned())
         .unwrap_or_else(|| panic!("the cut call is in the ledger: {ledger}"));
     assert_eq!(cut["status"], json!("failed"), "{cut}");
     // a named call's ledger entry keeps its whole result
-    assert_eq!(cut["outcome"]["result"]["error"], json!(cut_by_restart()), "{cut}");
+    assert_eq!(
+        cut["outcome"]["result"]["error"],
+        json!(cut_by_restart()),
+        "{cut}"
+    );
 
     // a resend under the same name joins the cut execution: the same answer, no re-run
-    let again = send_as_a(&w2.k, vec![Item::new("b", json!({"type": "wait"})).with_id("job-cut")]).await;
+    let again = send_as_a(
+        &w2.k,
+        vec![Item::new("b", json!({"type": "wait"})).with_id("job-cut")],
+    )
+    .await;
     assert_eq!(again, vec![pid], "the name resolves to the cut execution");
-    until(&w2.agents.ev, "the recorded answer", || !replies(&w2).is_empty()).await;
+    until(&w2.agents.ev, "the recorded answer", || {
+        !replies(&w2).is_empty()
+    })
+    .await;
     assert_eq!(replies(&w2)[0].0, pid);
-    assert_eq!(w2.agents.waits.load(Ordering::SeqCst), 0, "the cut call ran again");
+    assert_eq!(
+        w2.agents.waits.load(Ordering::SeqCst),
+        0,
+        "the cut call ran again"
+    );
 }
 
 /// U9, the other half: the store took the settle before the crash. The call is
@@ -459,19 +588,43 @@ async fn a_crash_before_the_store_took_the_settle_cuts_the_call_at_the_next_star
 async fn a_settle_the_store_took_survives_a_crash_and_a_named_resend_does_not_rerun() {
     let tmp = tempfile::TempDir::new().unwrap();
     let w = world(tmp.path(), true).await;
-    let pid = send_as_a(&w.k, vec![Item::new("b", json!({"type": "ping"})).with_id("job-1")]).await[0];
+    let pid = send_as_a(
+        &w.k,
+        vec![Item::new("b", json!({"type": "ping"})).with_id("job-1")],
+    )
+    .await[0];
     until(&w.agents.ev, "the reply", || !replies(&w).is_empty()).await;
     assert_eq!(replies(&w)[0].0, pid);
-    until(&w.gate.ev, "the call and settle rows stored", || w.gate.stored(pid)).await;
+    until(&w.gate.ev, "the call and settle rows stored", || {
+        w.gate.stored(pid)
+    })
+    .await;
     assert_eq!(w.agents.pings.load(Ordering::SeqCst), 1);
 
     let w2 = restart(&w, tmp.path()).await;
-    let again = send_as_a(&w2.k, vec![Item::new("b", json!({"type": "ping"})).with_id("job-1")]).await;
-    assert_eq!(again, vec![pid], "the name resolves to the recorded execution");
-    until(&w2.agents.ev, "the recorded reply", || !replies(&w2).is_empty()).await;
+    let again = send_as_a(
+        &w2.k,
+        vec![Item::new("b", json!({"type": "ping"})).with_id("job-1")],
+    )
+    .await;
+    assert_eq!(
+        again,
+        vec![pid],
+        "the name resolves to the recorded execution"
+    );
+    until(&w2.agents.ev, "the recorded reply", || {
+        !replies(&w2).is_empty()
+    })
+    .await;
     assert_eq!(replies(&w2)[0].0, pid);
-    assert_eq!(w2.agents.pings.load(Ordering::SeqCst), 0, "the handler ran again");
-    let ledger = op(&w2.k, "kernel", json!({"type": "ledger", "limit": 1000})).await.result;
+    assert_eq!(
+        w2.agents.pings.load(Ordering::SeqCst),
+        0,
+        "the handler ran again"
+    );
+    let ledger = op(&w2.k, "kernel", json!({"type": "ledger", "limit": 1000}))
+        .await
+        .result;
     let entry = ledger["executions"]
         .as_array()
         .and_then(|a| a.iter().find(|e| e["id"] == json!(pid)).cloned())
@@ -481,12 +634,17 @@ async fn a_settle_the_store_took_survives_a_crash_and_a_named_resend_does_not_re
 
 /// Is a settle row of execution `pid` held in RAM?
 fn settle_held(k: &Arc<Kernel>, pid: i64) -> bool {
-    k.rows.all().iter().any(|r| r["kind"] == "settle" && r["parent"] == json!(pid))
+    k.rows
+        .all()
+        .iter()
+        .any(|r| r["kind"] == "settle" && r["parent"] == json!(pid))
 }
 
 /// The ledger entry of execution `pid`.
 async fn entry(k: &Arc<Kernel>, pid: i64) -> Value {
-    let ledger = op(k, "kernel", json!({"type": "ledger", "limit": 1000})).await.result;
+    let ledger = op(k, "kernel", json!({"type": "ledger", "limit": 1000}))
+        .await
+        .result;
     ledger["executions"]
         .as_array()
         .and_then(|a| a.iter().find(|e| e["id"] == json!(pid)).cloned())
@@ -504,7 +662,11 @@ async fn a_settle_refused_on_its_own_is_one_dead_letter_and_a_named_resend_never
     let w = world(tmp.path(), true).await;
     let mut inbox = w.k.ensure_inbox(&AgentId::from("a"));
     w.gate.hold.store(true, Ordering::SeqCst);
-    let pid = send_as_a(&w.k, vec![Item::new("b", json!({"type": "ping"})).with_id("pay-42")]).await[0];
+    let pid = send_as_a(
+        &w.k,
+        vec![Item::new("b", json!({"type": "ping"})).with_id("pay-42")],
+    )
+    .await[0];
     *w.gate.refuse_settle.lock().unwrap() = Some((pid, false));
     until(&w.agents.ev, "the reply", || !replies(&w).is_empty()).await;
     w.gate.lift();
@@ -527,30 +689,65 @@ async fn a_settle_refused_on_its_own_is_one_dead_letter_and_a_named_resend_never
     assert_eq!(entry(&w.k, pid).await["status"], json!("failed"));
 
     // a resend by name joins the dead letter: the call does not run again
-    let again = send_as_a(&w.k, vec![Item::new("b", json!({"type": "ping"})).with_id("pay-42")]).await;
+    let again = send_as_a(
+        &w.k,
+        vec![Item::new("b", json!({"type": "ping"})).with_id("pay-42")],
+    )
+    .await;
     assert_eq!(again, vec![pid], "the name resolves to the dead letter");
-    until(&w.agents.ev, "the recorded answer", || replies(&w).len() == 2).await;
-    assert_eq!(w.agents.pings.load(Ordering::SeqCst), 1, "the call ran again");
-    let r = op(&w.k, "kernel", json!({"type": "ack_deadletter", "id": pid})).await.result;
+    until(&w.agents.ev, "the recorded answer", || {
+        replies(&w).len() == 2
+    })
+    .await;
+    assert_eq!(
+        w.agents.pings.load(Ordering::SeqCst),
+        1,
+        "the call ran again"
+    );
+    let r = op(&w.k, "kernel", json!({"type": "ack_deadletter", "id": pid}))
+        .await
+        .result;
     assert_eq!(r["acked"], json!(true), "{r}");
 
     // a restart does not report it again, and the name still joins it
     let w2 = restart(&w, tmp.path()).await;
-    assert!(w2.k.take_cut(&AgentId::from("a")).is_empty(), "not cut again at the restart");
+    assert!(
+        w2.k.take_cut(&AgentId::from("a")).is_empty(),
+        "not cut again at the restart"
+    );
     // the outcome reached `a` in the first process: the start delivers no second reply
     // (the replacement settle is a record, not a reply)
     assert!(
-        !w2.k.rows.all().iter().any(|r| r["kind"] == "delivered" && r["parent"] == json!(pid)),
+        !w2.k
+            .rows
+            .all()
+            .iter()
+            .any(|r| r["kind"] == "delivered" && r["parent"] == json!(pid)),
         "the start delivered the execution again"
     );
-    assert!(replies(&w2).is_empty(), "a reply before the resend: {:?}", replies(&w2));
-    let again = send_as_a(&w2.k, vec![Item::new("b", json!({"type": "ping"})).with_id("pay-42")]).await;
+    assert!(
+        replies(&w2).is_empty(),
+        "a reply before the resend: {:?}",
+        replies(&w2)
+    );
+    let again = send_as_a(
+        &w2.k,
+        vec![Item::new("b", json!({"type": "ping"})).with_id("pay-42")],
+    )
+    .await;
     assert_eq!(again, vec![pid]);
-    until(&w2.agents.ev, "the recorded answer", || !replies(&w2).is_empty()).await;
+    until(&w2.agents.ev, "the recorded answer", || {
+        !replies(&w2).is_empty()
+    })
+    .await;
     let got = replies(&w2);
     assert_eq!(got.len(), 1, "exactly one reply, the resend's: {got:?}");
     assert_eq!(got[0].0, pid);
-    assert_eq!(w2.agents.pings.load(Ordering::SeqCst), 0, "the call ran again after the restart");
+    assert_eq!(
+        w2.agents.pings.load(Ordering::SeqCst),
+        0,
+        "the call ran again after the restart"
+    );
 }
 
 /// #1153: a settle row refused on its own whose REPLACEMENT is refused too leaves a call
@@ -562,7 +759,11 @@ async fn a_call_whose_settle_and_replacement_are_refused_is_outcome_unknown_on_a
     let tmp = tempfile::TempDir::new().unwrap();
     let w = world(tmp.path(), true).await;
     w.gate.hold.store(true, Ordering::SeqCst);
-    let pid = send_as_a(&w.k, vec![Item::new("b", json!({"type": "ping"})).with_id("pay-42")]).await[0];
+    let pid = send_as_a(
+        &w.k,
+        vec![Item::new("b", json!({"type": "ping"})).with_id("pay-42")],
+    )
+    .await[0];
     *w.gate.refuse_settle.lock().unwrap() = Some((pid, true));
     until(&w.agents.ev, "the reply", || !replies(&w).is_empty()).await;
     w.gate.lift();
@@ -576,17 +777,34 @@ async fn a_call_whose_settle_and_replacement_are_refused_is_outcome_unknown_on_a
         }
         w.k.flush_executions().await;
     }
-    assert!(!settle_held(&w.k, pid), "the refused replacement is not replaced again");
+    assert!(
+        !settle_held(&w.k, pid),
+        "the refused replacement is not replaced again"
+    );
     assert_eq!(w.agents.pings.load(Ordering::SeqCst), 2);
 
-    let again = send_as_a(&w.k, vec![Item::new("b", json!({"type": "ping"})).with_id("pay-42")]).await;
+    let again = send_as_a(
+        &w.k,
+        vec![Item::new("b", json!({"type": "ping"})).with_id("pay-42")],
+    )
+    .await;
     assert_eq!(again, vec![pid], "the name resolves to the call it named");
     until(&w.agents.ev, "the answer", || replies(&w).len() == 3).await;
-    assert_eq!(w.agents.pings.load(Ordering::SeqCst), 2, "the call ran again");
+    assert_eq!(
+        w.agents.pings.load(Ordering::SeqCst),
+        2,
+        "the call ran again"
+    );
     let e = entry(&w.k, pid).await;
     assert_eq!(e["status"], json!("failed"), "{e}");
-    assert_eq!(e["outcome"]["result"]["error"], json!(cut_by_restart()), "{e}");
-    let r = op(&w.k, "kernel", json!({"type": "ack_deadletter", "id": pid})).await.result;
+    assert_eq!(
+        e["outcome"]["result"]["error"],
+        json!(cut_by_restart()),
+        "{e}"
+    );
+    let r = op(&w.k, "kernel", json!({"type": "ack_deadletter", "id": pid}))
+        .await
+        .result;
     assert_eq!(r["acked"], json!(true), "{r}");
 }
 
@@ -597,27 +815,54 @@ async fn a_call_whose_settle_and_replacement_are_refused_is_outcome_unknown_on_a
 async fn a_cut_the_start_could_not_read_is_outcome_unknown_on_a_named_resend() {
     let tmp = tempfile::TempDir::new().unwrap();
     let w = world(tmp.path(), true).await;
-    let pid = send_as_a(&w.k, vec![Item::new("b", json!({"type": "wait"})).with_id("pay-43")]).await[0];
+    let pid = send_as_a(
+        &w.k,
+        vec![Item::new("b", json!({"type": "wait"})).with_id("pay-43")],
+    )
+    .await[0];
     w.k.flush_executions().await;
-    assert!(w.gate.accepted().iter().flatten().any(|(id, kind, _)| *id == pid && kind == "call"));
+    assert!(w
+        .gate
+        .accepted()
+        .iter()
+        .flatten()
+        .any(|(id, kind, _)| *id == pid && kind == "call"));
     w.gate.hold.store(true, Ordering::SeqCst);
     w.agents.go.add_permits(1);
-    until(&w.gate.ev, "the settle row offered to the store", || offered_settle(&w.gate, pid)).await;
+    until(&w.gate.ev, "the settle row offered to the store", || {
+        offered_settle(&w.gate, pid)
+    })
+    .await;
     until(&w.agents.ev, "the reply", || !replies(&w).is_empty()).await;
     assert_eq!(w.agents.waits.load(Ordering::SeqCst), 1);
 
     let gate = Arc::<Gate>::default();
     gate.refuse_read.store(true, Ordering::SeqCst);
     let w2 = restart_with(&w, tmp.path(), Arc::clone(&gate)).await;
-    assert!(w2.k.take_cut(&AgentId::from("a")).is_empty(), "the start read nothing to cut");
+    assert!(
+        w2.k.take_cut(&AgentId::from("a")).is_empty(),
+        "the start read nothing to cut"
+    );
     gate.refuse_read.store(false, Ordering::SeqCst);
-    let again = send_as_a(&w2.k, vec![Item::new("b", json!({"type": "wait"})).with_id("pay-43")]).await;
+    let again = send_as_a(
+        &w2.k,
+        vec![Item::new("b", json!({"type": "wait"})).with_id("pay-43")],
+    )
+    .await;
     assert_eq!(again, vec![pid], "the name resolves to the call it named");
     until(&w2.agents.ev, "the answer", || !replies(&w2).is_empty()).await;
-    assert_eq!(w2.agents.waits.load(Ordering::SeqCst), 0, "the call ran again");
+    assert_eq!(
+        w2.agents.waits.load(Ordering::SeqCst),
+        0,
+        "the call ran again"
+    );
     let e = entry(&w2.k, pid).await;
     assert_eq!(e["status"], json!("failed"), "{e}");
-    assert_eq!(e["outcome"]["result"]["error"], json!(cut_by_restart()), "{e}");
+    assert_eq!(
+        e["outcome"]["result"]["error"],
+        json!(cut_by_restart()),
+        "{e}"
+    );
 }
 
 /// U10 (#1153): a re-send by name of an execution that settled while its rows are not
@@ -629,12 +874,27 @@ async fn a_named_resend_of_a_settled_execution_joins_it_without_waiting_for_the_
     let tmp = tempfile::TempDir::new().unwrap();
     let w = world(tmp.path(), true).await;
     w.gate.hold.store(true, Ordering::SeqCst);
-    let pid = send_as_a(&w.k, vec![Item::new("b", json!({"type": "ping"})).with_id("job-2")]).await[0];
+    let pid = send_as_a(
+        &w.k,
+        vec![Item::new("b", json!({"type": "ping"})).with_id("job-2")],
+    )
+    .await[0];
     until(&w.agents.ev, "the first reply", || replies(&w).len() == 1).await;
-    let joined = send_as_a(&w.k, vec![Item::new("b", json!({"type": "ping"})).with_id("job-2")]).await;
+    let joined = send_as_a(
+        &w.k,
+        vec![Item::new("b", json!({"type": "ping"})).with_id("job-2")],
+    )
+    .await;
     assert_eq!(joined, vec![pid], "the re-send joins the settled execution");
-    until(&w.agents.ev, "both replies, the store still parked", || replies(&w).len() == 2).await;
-    assert_eq!(replies(&w), vec![(pid, false), (pid, false)], "neither waited for the store");
+    until(&w.agents.ev, "both replies, the store still parked", || {
+        replies(&w).len() == 2
+    })
+    .await;
+    assert_eq!(
+        replies(&w),
+        vec![(pid, false), (pid, false)],
+        "neither waited for the store"
+    );
     assert_eq!(w.agents.pings.load(Ordering::SeqCst), 1, "ran once");
     w.gate.lift();
     until(&w.gate.ev, "the rows stored", || w.gate.stored(pid)).await;
@@ -648,22 +908,35 @@ async fn a_call_acts_while_the_store_refuses_every_write_and_its_rows_land_once_
     let w = world(tmp.path(), true).await;
     w.gate.refuse.store(true, Ordering::SeqCst);
     let pid = send_as_a(&w.k, vec![Item::new("b", json!({"type": "ping"}))]).await[0];
-    until(&w.agents.ev, "the reply, the store refusing", || !replies(&w).is_empty()).await;
-    assert_eq!(replies(&w), vec![(pid, false)], "acted and answered without its rows stored");
+    until(&w.agents.ev, "the reply, the store refusing", || {
+        !replies(&w).is_empty()
+    })
+    .await;
+    assert_eq!(
+        replies(&w),
+        vec![(pid, false)],
+        "acted and answered without its rows stored"
+    );
     assert_eq!(w.agents.pings.load(Ordering::SeqCst), 1);
     // refused twice: the rows were retried, and they stay in RAM
     until(&w.gate.ev, "two refused writes of the settle", || {
         w.gate
             .tried()
             .iter()
-            .filter(|b| b.iter().any(|(_, kind, parent)| kind == "settle" && *parent == Some(pid)))
+            .filter(|b| {
+                b.iter()
+                    .any(|(_, kind, parent)| kind == "settle" && *parent == Some(pid))
+            })
             .count()
             >= 2
     })
     .await;
     assert!(w.k.rows.contains(pid), "the call row is held in RAM");
     w.gate.refuse.store(false, Ordering::SeqCst);
-    until(&w.gate.ev, "the rows stored once the store accepts", || w.gate.stored(pid)).await;
+    until(&w.gate.ev, "the rows stored once the store accepts", || {
+        w.gate.stored(pid)
+    })
+    .await;
 }
 
 /// U11: ONE write is in flight and what arrives meanwhile goes in the next, so a
@@ -679,7 +952,13 @@ async fn the_flusher_groups_what_arrives_during_a_write_and_keeps_the_row_order(
     w.k.flush_executions().await;
     let before = w.gate.accepted().len();
     let n = 500;
-    let pids = send_as_a(&w.k, (0..n).map(|_| Item::new("b", json!({"type": "ping"}))).collect()).await;
+    let pids = send_as_a(
+        &w.k,
+        (0..n)
+            .map(|_| Item::new("b", json!({"type": "ping"})))
+            .collect(),
+    )
+    .await;
     until(&w.agents.ev, "every reply", || replies(&w).len() == n).await;
     let writes = w.gate.accepted().len() - before;
     assert!(writes < n / 4, "{n} calls took {writes} writes");
@@ -687,16 +966,25 @@ async fn the_flusher_groups_what_arrives_during_a_write_and_keeps_the_row_order(
     // a lone call: answered at once
     let t = Instant::now();
     send_as_a(&w.k, vec![Item::new("b", json!({"type": "ping"}))]).await;
-    until(&w.agents.ev, "the lone reply", || replies(&w).len() == n + 1).await;
+    until(&w.agents.ev, "the lone reply", || {
+        replies(&w).len() == n + 1
+    })
+    .await;
     let took = t.elapsed();
-    assert!(took < Duration::from_millis(100), "a lone call waited {took:?} (no timer is on its way)");
+    assert!(
+        took < Duration::from_millis(100),
+        "a lone call waited {took:?} (no timer is on its way)"
+    );
 
     w.k.flush_executions().await;
     let batches = w.gate.accepted();
     let mut at: std::collections::HashMap<(String, i64), usize> = std::collections::HashMap::new();
     for (i, b) in batches.iter().enumerate() {
         let ids: Vec<i64> = b.iter().map(|r| r.0).collect();
-        assert!(ids.windows(2).all(|p| p[0] < p[1]), "write {i} out of order: {ids:?}");
+        assert!(
+            ids.windows(2).all(|p| p[0] < p[1]),
+            "write {i} out of order: {ids:?}"
+        );
         for (id, kind, parent) in b {
             match kind.as_str() {
                 "call" => {
@@ -713,7 +1001,10 @@ async fn the_flusher_groups_what_arrives_during_a_write_and_keeps_the_row_order(
         let call = at[&("call".to_string(), pid)];
         let settle = at[&("settle".to_string(), pid)];
         let delivered = at[&("delivered".to_string(), pid)];
-        assert!(call <= settle && settle <= delivered, "{pid}: call {call}, settle {settle}, delivered {delivered}");
+        assert!(
+            call <= settle && settle <= delivered,
+            "{pid}: call {call}, settle {settle}, delivered {delivered}"
+        );
     }
 }
 

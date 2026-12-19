@@ -29,7 +29,6 @@ impl ToolCall {
             arguments,
         }
     }
-
 }
 
 /// Opaque id for one parsed tool call:

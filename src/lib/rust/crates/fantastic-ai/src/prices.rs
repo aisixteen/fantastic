@@ -88,7 +88,10 @@ fn dated_form(model: &str, id: &str) -> bool {
 
 /// The id among `ids` that prices `model`: `model` itself, else the longest id `model`
 /// is a dated form of.
-pub(crate) fn match_id<'a>(ids: impl Iterator<Item = &'a String>, model: &str) -> Option<&'a String> {
+pub(crate) fn match_id<'a>(
+    ids: impl Iterator<Item = &'a String>,
+    model: &str,
+) -> Option<&'a String> {
     let mut best: Option<&String> = None;
     for id in ids {
         if id == model {
@@ -183,7 +186,13 @@ impl Cost {
     /// when `v` names none of them.
     #[must_use]
     pub fn from_breakdown(v: &Value) -> Option<Cost> {
-        let keys = ["uncached_usd", "cache_write_usd", "cache_read_usd", "output_usd", "saved_usd"];
+        let keys = [
+            "uncached_usd",
+            "cache_write_usd",
+            "cache_read_usd",
+            "output_usd",
+            "saved_usd",
+        ];
         if !keys.iter().any(|k| v.get(*k).is_some_and(Value::is_number)) {
             return None;
         }
@@ -344,12 +353,20 @@ mod tests {
     }
 
     fn tally(input: i64, write_5m: i64, read: i64, output: i64) -> Tally {
-        Tally { input, write_5m, write_1h: 0, read, output }
+        Tally {
+            input,
+            write_5m,
+            write_1h: 0,
+            read,
+            output,
+        }
     }
 
     #[test]
     fn the_total_is_uncached_plus_cache_write_plus_cache_read_plus_output() {
-        let b = book(json!({"prices": {"m": {"input": 3.0, "output": 15.0, "cache_read": 0.3, "cache_write_5m": 3.75}}}));
+        let b = book(
+            json!({"prices": {"m": {"input": 3.0, "output": 15.0, "cache_read": 0.3, "cache_write_5m": 3.75}}}),
+        );
         let p = b.prices_for("m").unwrap();
         let c = cost_of("m", tally(200, 200, 600, 50), Tally::default(), &p, None).unwrap();
         // by hand: 200*3 + 200*3.75 + 600*0.3 + 50*15 = 600 + 750 + 180 + 750 = 2280 per 1e6
@@ -371,10 +388,16 @@ mod tests {
         assert_eq!(b.prices_for("m-20261111").unwrap().input, Some(1.0));
         assert_eq!(b.prices_for("m-big-20261111").unwrap().input, Some(2.0));
         assert_eq!(b.prices_for("m-big").unwrap().input, Some(2.0));
-        assert!(b.prices_for("mx").is_none(), "a prefix without a dash is another model");
+        assert!(
+            b.prices_for("mx").is_none(),
+            "a prefix without a dash is another model"
+        );
         assert!(b.prices_for("other").is_none());
         let meta = json!({"prices": {"m": {"input": 1.0, "output": 1.0}}});
-        assert_eq!(entry(meta.as_object().unwrap(), "m-1").unwrap()["input"], json!(1.0));
+        assert_eq!(
+            entry(meta.as_object().unwrap(), "m-1").unwrap()["input"],
+            json!(1.0)
+        );
     }
 
     #[test]
@@ -383,9 +406,13 @@ mod tests {
         assert!(b.is_empty());
         assert!(b.prices_for("m").is_none());
         // an entry missing a base price is no entry
-        assert!(book(json!({"prices": {"m": {"input": 1.0}}})).prices_for("m").is_none());
+        assert!(book(json!({"prices": {"m": {"input": 1.0}}}))
+            .prices_for("m")
+            .is_none());
         // a cache count with no cache price and no provider default: unpriced
-        let p = book(json!({"prices": {"m": {"input": 3.0, "output": 15.0}}})).prices_for("m").unwrap();
+        let p = book(json!({"prices": {"m": {"input": 3.0, "output": 15.0}}}))
+            .prices_for("m")
+            .unwrap();
         assert!(cost_of("m", tally(1, 0, 5, 1), Tally::default(), &p, None).is_none());
         assert!(cost_of("m", tally(1, 5, 0, 1), Tally::default(), &p, None).is_none());
         // the same counts without cache tokens are priced
@@ -400,7 +427,14 @@ mod tests {
         let defaults = cache_defaults_of("anthropic_backend");
         assert!(defaults.is_some());
         assert!(cache_defaults_of("vllm_backend").is_none());
-        let c = cost_of("claude-sonnet-5-5", tally(0, 1_000_000, 1_000_000, 0), Tally::default(), &p, defaults).unwrap();
+        let c = cost_of(
+            "claude-sonnet-5-5",
+            tally(0, 1_000_000, 1_000_000, 0),
+            Tally::default(),
+            &p,
+            defaults,
+        )
+        .unwrap();
         // Sonnet 5.5 reads at 0.05x, a 5-minute write is 1.25x
         assert!((c.cache_read - 0.15).abs() < 1e-12, "{c:?}");
         assert!((c.cache_write - 3.75).abs() < 1e-12, "{c:?}");
@@ -408,10 +442,19 @@ mod tests {
 
     #[test]
     fn the_long_bucket_bills_at_the_long_prices_and_scales_explicit_cache_prices() {
-        let b = book(json!({"prices": {"m": {"input": 3.0, "output": 15.0, "cache_read": 0.3}},
-                            "price_input_long_per_mtok": 6.0, "price_output_long_per_mtok": 22.5}));
+        let b = book(
+            json!({"prices": {"m": {"input": 3.0, "output": 15.0, "cache_read": 0.3}},
+                            "price_input_long_per_mtok": 6.0, "price_output_long_per_mtok": 22.5}),
+        );
         let p = b.prices_for("m").unwrap();
-        let c = cost_of("m", Tally::default(), tally(1_000_000, 0, 1_000_000, 1_000_000), &p, None).unwrap();
+        let c = cost_of(
+            "m",
+            Tally::default(),
+            tally(1_000_000, 0, 1_000_000, 1_000_000),
+            &p,
+            None,
+        )
+        .unwrap();
         assert!((c.uncached - 6.0).abs() < 1e-12);
         assert!((c.output - 22.5).abs() < 1e-12);
         // the explicit read price scales with the input price: 0.3 * 6 / 3
@@ -420,7 +463,13 @@ mod tests {
 
     #[test]
     fn a_breakdown_round_trips() {
-        let c = Cost { uncached: 1.0, cache_write: 2.0, cache_read: 3.0, output: 4.0, saved: -0.5 };
+        let c = Cost {
+            uncached: 1.0,
+            cache_write: 2.0,
+            cache_read: 3.0,
+            output: 4.0,
+            saved: -0.5,
+        };
         let v = Value::Object(c.breakdown());
         assert_eq!(Cost::from_breakdown(&v), Some(c));
         assert_eq!(Cost::from_breakdown(&json!({"usd": 1.0})), None);

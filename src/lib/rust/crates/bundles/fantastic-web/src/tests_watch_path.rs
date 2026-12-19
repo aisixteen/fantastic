@@ -28,16 +28,24 @@ async fn watched_agent(kernel: &Arc<Kernel>, tmp: &TempDir, leg: &str, grant: bo
         if let Some(host) = kernel.resolve_target(leg).and_then(|a| a.parent_id.clone()) {
             super::host_holds(kernel, host.as_str(), lines.clone());
         }
-        let g = call(kernel, "kernel", json!({"type": "update_agent", "id": leg, "can": lines})).await;
+        let g = call(
+            kernel,
+            "kernel",
+            json!({"type": "update_agent", "id": leg, "can": lines}),
+        )
+        .await;
         assert!(g.get("error").is_none(), "grant the leg: {g}");
     }
 }
 
 async fn call(kernel: &Arc<Kernel>, target: &str, payload: Value) -> Value {
-    fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from(target), payload)])
-        .await
-        .remove(0)
-        .result
+    fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(AgentId::from(target), payload)],
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 /// The next TEXT frame, as JSON, within 5 s.
@@ -66,12 +74,11 @@ async fn a_socket_opened_on_an_agent_receives_its_events() {
         .expect("ws connect");
     // Let the auto-watch land before the traffic it must mirror.
     tokio::time::sleep(Duration::from_millis(150)).await;
-    fantastic_kernel::send::as_operator(kernel
-        .emit(
-            &AgentId::from("files"),
-            json!({"type": "job_done", "data": "v-42"}),
-        ))
-        .await;
+    fantastic_kernel::send::as_operator(kernel.emit(
+        &AgentId::from("files"),
+        json!({"type": "job_done", "data": "v-42"}),
+    ))
+    .await;
     let (t, _) = drain_frames(&mut ws, 600).await;
     assert!(
         t.iter()
@@ -105,12 +112,11 @@ async fn a_refused_auto_watch_is_an_error_frame_not_silence() {
     // a denial is the unknown answer
     assert_eq!(first["reason"], "unknown_agent", "{first}");
     // NOT REGISTERED: the agent's events reach nobody on this socket.
-    fantastic_kernel::send::as_operator(kernel
-        .emit(
-            &AgentId::from("files"),
-            json!({"type": "job_done", "data": "leak"}),
-        ))
-        .await;
+    fantastic_kernel::send::as_operator(kernel.emit(
+        &AgentId::from("files"),
+        json!({"type": "job_done", "data": "leak"}),
+    ))
+    .await;
     let (t, _) = drain_frames(&mut ws, 400).await;
     assert!(
         !t.iter().any(|f| f["type"] == "event"),

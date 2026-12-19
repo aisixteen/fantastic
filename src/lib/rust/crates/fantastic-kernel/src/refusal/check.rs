@@ -222,7 +222,11 @@ fn text_calls(src: &str) -> Vec<(&str, Vec<&str>)> {
         let key = &rest[..end];
         let after = rest[end + 1..].trim_start();
         let mut names = Vec::new();
-        if let Some(list) = after.strip_prefix(',').map(str::trim_start).and_then(|a| a.strip_prefix("&[")) {
+        if let Some(list) = after
+            .strip_prefix(',')
+            .map(str::trim_start)
+            .and_then(|a| a.strip_prefix("&["))
+        {
             let mut depth = 1usize;
             let mut close = list.len();
             for (j, c) in list.char_indices() {
@@ -246,7 +250,9 @@ fn text_calls(src: &str) -> Vec<(&str, Vec<&str>)> {
                     continue;
                 };
                 let start = list.len() - open.len();
-                let Some(q) = list[start..].find('"') else { break };
+                let Some(q) = list[start..].find('"') else {
+                    break;
+                };
                 if list[start + q + 1..].trim_start().starts_with(',') {
                     names.push(&list[start..start + q]);
                 }
@@ -334,15 +340,22 @@ pub fn prose_debt_problems(root: &Path, skip: &[&str], debt: &str, debt_file: &s
     for f in prose_literals(root, skip) {
         *count.entry(f).or_default() += 1;
     }
-    for l in debt.lines().filter(|l| !l.is_empty() && !l.starts_with('#')) {
+    for l in debt
+        .lines()
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+    {
         *count.entry(l.to_string()).or_default() -= 1;
     }
     let mut problems = Vec::new();
     for (f, n) in count {
         if n > 0 {
-            problems.push(format!("prose built in code, put it in the crate's resource file: {f}"));
+            problems.push(format!(
+                "prose built in code, put it in the crate's resource file: {f}"
+            ));
         } else if n < 0 {
-            problems.push(format!("no longer in the code, drop it from {debt_file}: {f}"));
+            problems.push(format!(
+                "no longer in the code, drop it from {debt_file}: {f}"
+            ));
         }
     }
     problems
@@ -368,7 +381,9 @@ fn unseen_spans(src: &str) -> Vec<(usize, usize)> {
         } else {
             continue;
         };
-        let Some(close) = lex.closing(open) else { continue };
+        let Some(close) = lex.closing(open) else {
+            continue;
+        };
         let mut end = close + 1;
         if src[at..end].replace(char::is_whitespace, "") == "#[cfg(test)]" {
             // the item: to its `;`, or through its braces
@@ -419,7 +434,12 @@ fn literals_outside(src: &str, spans: &[(usize, usize)]) -> Vec<String> {
                 let close = body.len().saturating_sub(1 + hashes).max(open + 1);
                 return body[open + 1..close].to_string();
             }
-            continued(&literals(&body[open..]).into_iter().next().unwrap_or_default())
+            continued(
+                &literals(&body[open..])
+                    .into_iter()
+                    .next()
+                    .unwrap_or_default(),
+            )
         })
         .collect()
 }
@@ -495,7 +515,10 @@ impl<'a> Lexed<'a> {
                 b'\'' => {
                     // a char literal ('x', '\n', '\u{..}'); else a lifetime
                     let end = if b.get(i + 1) == Some(&b'\\') {
-                        b[i + 2..].iter().position(|&c| c == b'\'').map(|k| i + 2 + k + 1)
+                        b[i + 2..]
+                            .iter()
+                            .position(|&c| c == b'\'')
+                            .map(|k| i + 2 + k + 1)
                     } else {
                         src[i + 1..]
                             .chars()
@@ -516,7 +539,12 @@ impl<'a> Lexed<'a> {
             }
         }
         let ends = strings.iter().chain(&chars).copied().collect();
-        Lexed { src, strings, chars, ends }
+        Lexed {
+            src,
+            strings,
+            chars,
+            ends,
+        }
     }
 
     /// Past the closing quote of the plain string whose opening quote is at `open`.

@@ -243,7 +243,10 @@ pub(crate) async fn default_system_content(
     kernel: &Arc<Kernel>,
     decl: &Decl,
 ) -> Result<String, MemoryStoreError> {
-    let env = load_history(self_id, kernel, false).await?.first().and_then(Env::of);
+    let env = load_history(self_id, kernel, false)
+        .await?
+        .first()
+        .and_then(Env::of);
     let me = self_reflect(self_id, kernel).await;
     refreshed(self_id, kernel).await;
     Ok(crate::model_format::map::system(
@@ -258,7 +261,10 @@ pub(crate) async fn default_system_content(
 pub(crate) async fn self_reflect(self_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
     fantastic_kernel::test_support::settled(
         kernel,
-        vec![fantastic_kernel::Item::new(self_id.clone(), json!({"type": "reflect", "tree": "none"}))],
+        vec![fantastic_kernel::Item::new(
+            self_id.clone(),
+            json!({"type": "reflect", "tree": "none"}),
+        )],
     )
     .await
     .remove(0)
@@ -342,7 +348,11 @@ pub(crate) fn system_content(
 ) -> Result<String, BlockFail> {
     // the block the run fixed at its first request, when there is one (#868): what a pass is
     // sent is what a recall sizes against
-    let fixed = crate::state::state_for(kernel, self_id).system_block.lock().expect("system_block poisoned").clone();
+    let fixed = crate::state::state_for(kernel, self_id)
+        .system_block
+        .lock()
+        .expect("system_block poisoned")
+        .clone();
     if let Some(pieces) = fixed {
         return Ok(crate::model_format::map::system(decl, &pieces));
     }
@@ -523,7 +533,10 @@ pub(crate) fn assemble_read(
     // identical bodies stubbed, and answered reflects reduced to a stub — the
     // model's own distillation carries the facts forward.
     let store_len = store.len();
-    let read: Vec<i64> = store.iter().filter_map(|r| r.get("id").and_then(Value::as_i64)).collect();
+    let read: Vec<i64> = store
+        .iter()
+        .filter_map(|r| r.get("id").and_then(Value::as_i64))
+        .collect();
     // THE DATE THE THREAD BEGAN: its first row's, which is the first message's; a first
     // row with no `ts` (an old or imported one) shows no date rather than the clock's. A
     // restart shows the same. An empty thread shows today's.
@@ -741,8 +754,15 @@ mod tests_history_after_view {
         ];
         let view = json!({"ids": [{"id": 4, "res": "full"}, {"id": 2, "res": "full"}]});
         let listed = listed_entries(&store, view.as_object()).unwrap();
-        let ids: Vec<usize> = render_history(&store, Some(&listed)).iter().map(|r| r.idx).collect();
-        assert_eq!(ids, vec![3, 1, 2, 4], "notice, kept, then the arrival and the row after: {ids:?}");
+        let ids: Vec<usize> = render_history(&store, Some(&listed))
+            .iter()
+            .map(|r| r.idx)
+            .collect();
+        assert_eq!(
+            ids,
+            vec![3, 1, 2, 4],
+            "notice, kept, then the arrival and the row after: {ids:?}"
+        );
     }
 }
 
@@ -757,9 +777,22 @@ mod tests_fixed_block {
     fn the_block_a_recall_sizes_against_is_the_fixed_one() {
         let id = AgentId::from("fixed_block_probe");
         let kernel = Arc::new(Kernel::new());
-        let fixed = vec![SysPiece { part: "system_text".to_string(), body: SysBody::Text("FIXED BLOCK".to_string()) }];
-        *crate::state::state_for(&kernel, &id).system_block.lock().unwrap() = Some(fixed);
-        let got = system_content(&id, &kernel, crate::model_format::of(crate::model_format::DEFAULT), &json!({}), &[]).unwrap();
+        let fixed = vec![SysPiece {
+            part: "system_text".to_string(),
+            body: SysBody::Text("FIXED BLOCK".to_string()),
+        }];
+        *crate::state::state_for(&kernel, &id)
+            .system_block
+            .lock()
+            .unwrap() = Some(fixed);
+        let got = system_content(
+            &id,
+            &kernel,
+            crate::model_format::of(crate::model_format::DEFAULT),
+            &json!({}),
+            &[],
+        )
+        .unwrap();
         assert_eq!(got, "FIXED BLOCK");
     }
 }
@@ -780,9 +813,9 @@ mod tests_worknote {
             .collect::<Vec<_>>()
             .join(" ");
         let h = h.as_str();
-        assert!(
-            h.starts_with("## Working Your thinking lasts one answer; your reply's own text stays.")
-        );
+        assert!(h.starts_with(
+            "## Working Your thinking lasts one answer; your reply's own text stays."
+        ));
         assert!(h.contains("Keep the task's state there, in a few plain lines before your calls (plain text, not a call or an agent)"));
         assert!(h.contains("what was asked and how you will know it is done; the steps and which one you are on; what you found, with where you found it; what you tried that failed; and your next step."));
         assert!(h.contains("A step counts as done only once its result is among what you found"));

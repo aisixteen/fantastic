@@ -1,5 +1,5 @@
 //! Read the page's inline read-only views (store, scheduler): their rows as text
-//! 
+//!
 //!
 //! Each view is its agent's renderer, drawn in the shadow root of its frame's body as
 //! `.ro-view.<name> .body`, one `div` per row; the header carries the `⟳ refresh` button.
@@ -21,15 +21,30 @@ fn in_roots(sel: &str) -> String {
 /// # Errors
 /// As [`Page::cdp`].
 pub async fn lines(pg: &Page, name: &str) -> crate::Result<Vec<String>> {
-    let got = pg.js(&format!("{}.map(d => d.textContent.trim())", in_roots(&format!(".ro-view.{name} .body > div")))).await?;
-    Ok(got.as_array().into_iter().flatten().map(|v| v.as_str().unwrap_or("").to_string()).collect())
+    let got = pg
+        .js(&format!(
+            "{}.map(d => d.textContent.trim())",
+            in_roots(&format!(".ro-view.{name} .body > div"))
+        ))
+        .await?;
+    Ok(got
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|v| v.as_str().unwrap_or("").to_string())
+        .collect())
 }
 
 /// Whether some row of the view satisfies `want` (a function of the row's text) within `secs`.
 ///
 /// # Errors
 /// As [`Page::cdp`].
-pub async fn until_line(pg: &Page, name: &str, want: impl Fn(&str) -> bool, secs: f64) -> crate::Result<bool> {
+pub async fn until_line(
+    pg: &Page,
+    name: &str,
+    want: impl Fn(&str) -> bool,
+    secs: f64,
+) -> crate::Result<bool> {
     for _ in 0..((secs * 5.0) as u64) {
         if lines(pg, name).await?.iter().any(|t| want(t)) {
             return Ok(true);
@@ -45,12 +60,24 @@ pub async fn until_line(pg: &Page, name: &str, want: impl Fn(&str) -> bool, secs
 /// # Errors
 /// As [`Page::cdp`].
 pub async fn refresh(pg: &Page, name: &str) -> crate::Result<bool> {
-    pg.js_true(&format!("(() => {{ const b = {}[0]; if (!b) return false; b.click(); return true; }})()", in_roots(&format!(".ro-view.{name} button.refresh")))).await
+    pg.js_true(&format!(
+        "(() => {{ const b = {}[0]; if (!b) return false; b.click(); return true; }})()",
+        in_roots(&format!(".ro-view.{name} button.refresh"))
+    ))
+    .await
 }
 
 /// Keep what the view showed in the summary (its first 20 rows).
 pub fn shown(info: &mut serde_json::Map<String, Value>, name: &str, rows: &[String]) {
-    info.insert(name.to_string(), Value::Array(rows.iter().take(20).map(|r| Value::String(r.clone())).collect()));
+    info.insert(
+        name.to_string(),
+        Value::Array(
+            rows.iter()
+                .take(20)
+                .map(|r| Value::String(r.clone()))
+                .collect(),
+        ),
+    );
 }
 
 #[cfg(test)]
@@ -60,7 +87,10 @@ mod tests {
     #[test]
     fn rows_are_read_in_the_shadow_roots() {
         let js = in_roots(".ro-view.store .body > div");
-        assert!(js.contains("b.shadowRoot.querySelectorAll(\".ro-view.store .body > div\")"), "{js}");
+        assert!(
+            js.contains("b.shadowRoot.querySelectorAll(\".ro-view.store .body > div\")"),
+            "{js}"
+        );
     }
 
     #[test]

@@ -58,7 +58,9 @@ pub fn calls_made(messages: &[Value], target: Option<&str>, verb: Option<&str>) 
             if !payload.is_object() {
                 continue;
             }
-            if target.is_some_and(|t| args["target_id"] != t) || verb.is_some_and(|v| payload["type"] != v) {
+            if target.is_some_and(|t| args["target_id"] != t)
+                || verb.is_some_and(|v| payload["type"] != v)
+            {
                 continue;
             }
             out.push(CallMade {
@@ -96,7 +98,9 @@ pub fn reply_blocks(messages: &[Value], agent: &str, verb: &str) -> Vec<String> 
 #[must_use]
 pub fn recalled(messages: &[Value], self_id: &str, needle: &str) -> (bool, bool) {
     let called = !calls_made(messages, Some(self_id), Some("recall")).is_empty();
-    let returned = reply_blocks(messages, self_id, "recall").iter().any(|b| b.contains(needle));
+    let returned = reply_blocks(messages, self_id, "recall")
+        .iter()
+        .any(|b| b.contains(needle));
     (called, returned)
 }
 
@@ -111,7 +115,10 @@ pub fn fired(conn: &Connected) -> bool {
 /// The messages compaction dropped, in total.
 #[must_use]
 pub fn dropped_total(conn: &Connected) -> i64 {
-    conn.compactions().iter().map(|d| d["dropped_messages"].as_i64().unwrap_or(0)).sum()
+    conn.compactions()
+        .iter()
+        .map(|d| d["dropped_messages"].as_i64().unwrap_or(0))
+        .sum()
 }
 
 #[cfg(test)]
@@ -122,7 +129,10 @@ mod tests {
 
     fn call(target: &str, verb: &str, extra: Value) -> String {
         let mut payload = json!({"type": verb});
-        payload.as_object_mut().expect("an object").extend(extra.as_object().cloned().unwrap_or_default());
+        payload
+            .as_object_mut()
+            .expect("an object")
+            .extend(extra.as_object().cloned().unwrap_or_default());
         send_text(target, &payload)
     }
 
@@ -137,7 +147,13 @@ mod tests {
         ];
         assert_eq!(calls_made(&msgs, None, None).len(), 3);
         let reads = calls_made(&msgs, Some("notes"), Some("read"));
-        assert_eq!(reads.iter().map(|c| c.payload["path"].as_str().unwrap()).collect::<Vec<_>>(), ["a.txt", "b.txt"]);
+        assert_eq!(
+            reads
+                .iter()
+                .map(|c| c.payload["path"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["a.txt", "b.txt"]
+        );
         let rec = calls_made(&msgs, Some("ai"), Some("recall"));
         assert_eq!((rec.len(), rec[0].payload["id"].clone()), (1, json!("7")));
         assert!(calls_made(&msgs, Some("other"), None).is_empty());
@@ -153,12 +169,19 @@ mod tests {
         ];
         let blocks = reply_blocks(&msgs, "ai", "recall");
         assert_eq!(blocks.len(), 1);
-        assert!(blocks[0].starts_with("[reply to 4 · ai recall") && blocks[0].contains("KITE") && !blocks[0].contains("again"));
+        assert!(
+            blocks[0].starts_with("[reply to 4 · ai recall")
+                && blocks[0].contains("KITE")
+                && !blocks[0].contains("again")
+        );
         assert_eq!(reply_blocks(&msgs, "notes", "read").len(), 2);
         assert_eq!(recalled(&msgs, "ai", "KITE"), (true, true));
         assert_eq!(recalled(&msgs, "ai", "absent"), (true, false));
         // a recall that returned an empty page never carries the secret
-        let empty = vec![json!({"role": "user", "content": "[reply to 4 · ai recall]\n(nothing)"}), msgs[2].clone()];
+        let empty = vec![
+            json!({"role": "user", "content": "[reply to 4 · ai recall]\n(nothing)"}),
+            msgs[2].clone(),
+        ];
         assert_eq!(recalled(&empty, "ai", "KITE"), (true, false));
         assert_eq!(reply_blocks_of("a\n\nb"), ["a\n\nb"]);
     }

@@ -126,16 +126,22 @@ async fn stage(tmp: &TempDir, web: &str) -> (Arc<Kernel>, u16) {
         json!({"type": "create_agent", "parent_id": "kernel",
                "handler_module": "capture.tools", "id": "cap"}),
     ] {
-        let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel"), item)])
-            .await
-            .remove(0)
-            .result;
-        assert!(r.get("error").is_none(), "stage: {r}");
-    }
-    let boot = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from(web), json!({"type": "boot"}))])
+        let r = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(AgentId::from("kernel"), item)],
+        )
         .await
         .remove(0)
         .result;
+        assert!(r.get("error").is_none(), "stage: {r}");
+    }
+    let boot = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from(web), json!({"type": "boot"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(boot["running"], true, "boot: {boot}");
     let port = bound(&kernel, web).await;
     (kernel, port)
@@ -259,11 +265,11 @@ async fn paste_image_reads_its_body_at_data_over_ws_and_rest() {
         rest_png
     );
 
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from("term"),
-            json!({"type": "stop"}),
-        )])
-        .await;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from("term"), json!({"type": "stop"}))],
+    )
+    .await;
     stop(&kernel, web).await;
 }
 
@@ -357,7 +363,10 @@ async fn the_bytes_field_header_names_a_literal_top_level_key() {
         }
     };
     assert_eq!(
-        settles.of(&post(json!({"type": "take", "a": {"b": "kept"}}), Some("a.b")).await).await.0,
+        settles
+            .of(&post(json!({"type": "take", "a": {"b": "kept"}}), Some("a.b")).await)
+            .await
+            .0,
         json!({"channel": "binary", "path": ["a.b"], "len": 3,
                "header": {"type": "take", "a": {"b": "kept"}}})
     );
@@ -373,12 +382,18 @@ async fn the_bytes_field_header_names_a_literal_top_level_key() {
         "the body sits at the literal key, the nested `a.b` untouched"
     );
     assert_eq!(
-        settles.of(&post(json!({"type": "take"}), Some("a.b")).await).await.0,
+        settles
+            .of(&post(json!({"type": "take"}), Some("a.b")).await)
+            .await
+            .0,
         json!({"channel": "binary", "path": ["a.b"], "len": 3, "header": {"type": "take"}}),
         "no `a` in the envelope is no refusal — the key is literal"
     );
     assert_eq!(
-        settles.of(&post(json!({"type": "take"}), None).await).await.0,
+        settles
+            .of(&post(json!({"type": "take"}), None).await)
+            .await
+            .0,
         json!({"channel": "binary", "path": ["bytes"], "len": 3, "header": {"type": "take"}})
     );
     stop(&kernel, web).await;

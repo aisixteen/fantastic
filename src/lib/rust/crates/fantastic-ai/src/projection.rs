@@ -160,12 +160,17 @@ pub(crate) async fn project_context<R, F, Fut>(
         .and_then(Value::as_str)
         .map(str::to_string);
     if matches!(strat.as_deref(), Some("strip" | "fold")) {
-        crate::steps::head(self_id, kernel, (pass, who, messages, rec, next), move |(pass, who, messages, rec, next), r| async move {
-            if let Err(e) = r {
-                return next(rec, pass, Err(ProjectFail::Store(e))).await;
-            }
-            reckon(pass, who, messages, store_len, rec, next).await;
-        })
+        crate::steps::head(
+            self_id,
+            kernel,
+            (pass, who, messages, rec, next),
+            move |(pass, who, messages, rec, next), r| async move {
+                if let Err(e) = r {
+                    return next(rec, pass, Err(ProjectFail::Store(e))).await;
+                }
+                reckon(pass, who, messages, store_len, rec, next).await;
+            },
+        )
         .await;
     } else {
         reckon(pass, who, messages, store_len, rec, next).await;
@@ -187,17 +192,35 @@ pub(crate) async fn projected(
     store_len: usize,
 ) -> Result<Vec<Value>, ProjectFail> {
     let (tx, rx) = tokio::sync::oneshot::channel();
-    project_context(pass, self_id, state, kernel, client_id, name, model_window, messages, store_len, tx, |tx, _pass, r| async move {
-        let _ = tx.send(r);
-    })
+    project_context(
+        pass,
+        self_id,
+        state,
+        kernel,
+        client_id,
+        name,
+        model_window,
+        messages,
+        store_len,
+        tx,
+        |tx, _pass, r| async move {
+            let _ = tx.send(r);
+        },
+    )
     .await;
     rx.await.expect("the projection ran its last step")
 }
 
 /// The strategy's reckoning run to its end (its summaries asked as task requests),
 /// then the projection's end ([`ended`]).
-async fn reckon<R, F, Fut>(pass: Pass, who: For, messages: Vec<Value>, store_len: usize, rec: R, next: F)
-where
+async fn reckon<R, F, Fut>(
+    pass: Pass,
+    who: For,
+    messages: Vec<Value>,
+    store_len: usize,
+    rec: R,
+    next: F,
+) where
     R: Send + 'static,
     F: FnOnce(R, Pass, Result<Vec<Value>, ProjectFail>) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
@@ -208,9 +231,16 @@ where
         Err(ProjectFail::Pending) => Err(Pending),
         other => Ok(other),
     };
-    crate::model_format::pass::drive(k, me, pass, (rec, next), helper, move |(rec, next), pass, fitted| async move {
-        ended(pass, who, fitted, store_len, rec, next).await;
-    })
+    crate::model_format::pass::drive(
+        k,
+        me,
+        pass,
+        (rec, next),
+        helper,
+        move |(rec, next), pass, fitted| async move {
+            ended(pass, who, fitted, store_len, rec, next).await;
+        },
+    )
     .await;
 }
 
@@ -252,28 +282,42 @@ async fn ended<R, F, Fut>(
     notice_row["ts"] = json!(crate::helpers::now_secs());
     let ids: Vec<Value> = std::iter::once(json!({"id": notice_id, "res": "full"}))
         .chain(sh.out_body.iter().filter_map(|m| {
-            m.get("id")
-                .and_then(Value::as_i64)
-                .map(|id| {
-                    // an image row made a placeholder is listed so, and stays one
-                    let res = if res_of(m) == "full" && m.get("image_form").and_then(Value::as_str) == Some(crate::machine::Form::Anchor.name()) { "anchor" } else { res_of(m) };
-                    json!({"id": id, "res": res})
-                })
+            m.get("id").and_then(Value::as_i64).map(|id| {
+                // an image row made a placeholder is listed so, and stays one
+                let res = if res_of(m) == "full"
+                    && m.get("image_form").and_then(Value::as_str)
+                        == Some(crate::machine::Form::Anchor.name())
+                {
+                    "anchor"
+                } else {
+                    res_of(m)
+                };
+                json!({"id": id, "res": res})
+            })
         }))
         .collect();
     let why = format!("projection: {}", sh.strat_name);
     let (me, k) = (who.self_id.clone(), Arc::clone(&who.kernel));
     let mut folds = sh.proj.folds.clone();
     folds.push(notice_row);
-    crate::steps::save_view(&me, &k, &folds, &ids, sh.budget, &why, (pass, who, sh, rec, next), move |(pass, who, sh, rec, next), minted| async move {
-        match minted {
-            Ok(minted) => {
-                let out = shown(&who, sh, &minted, store_len).await;
-                next(rec, pass, Ok(out)).await;
+    crate::steps::save_view(
+        &me,
+        &k,
+        &folds,
+        &ids,
+        sh.budget,
+        &why,
+        (pass, who, sh, rec, next),
+        move |(pass, who, sh, rec, next), minted| async move {
+            match minted {
+                Ok(minted) => {
+                    let out = shown(&who, sh, &minted, store_len).await;
+                    next(rec, pass, Ok(out)).await;
+                }
+                Err(e) => next(rec, pass, Err(ProjectFail::Store(e))).await,
             }
-            Err(e) => next(rec, pass, Err(ProjectFail::Store(e))).await,
-        }
-    })
+        },
+    )
     .await;
 }
 
@@ -305,8 +349,16 @@ fn fit(pass: &Pass, who: &For, messages: &[Value]) -> Result<Fitted, ProjectFail
     // A NEW IMAGE PAST THE MODEL'S LIMIT IS A COMPACTION (#868, owner 2026-12-07): the images
     // the request would carry are counted; over the limit, the compaction runs as for a full
     // window and the older image rows become placeholders in it
-    let max_images = if crate::images::can(&meta, crate::images::NEEDS) { crate::images::limits(&meta).max_images } else { None };
-    let image_count: i64 = messages.iter().filter_map(|m| m.get("images").and_then(Value::as_array)).map(|a| a.len() as i64).sum();
+    let max_images = if crate::images::can(&meta, crate::images::NEEDS) {
+        crate::images::limits(&meta).max_images
+    } else {
+        None
+    };
+    let image_count: i64 = messages
+        .iter()
+        .filter_map(|m| m.get("images").and_then(Value::as_array))
+        .map(|a| a.len() as i64)
+        .sum();
     let images_over = max_images.is_some_and(|n| image_count > n);
     if !images_over && total(&messages) <= (b as f64 * TRIGGER) as i64 {
         *state.projection.lock().expect("projection poisoned") = Some(json!({
@@ -319,10 +371,24 @@ fn fit(pass: &Pass, who: &For, messages: &[Value]) -> Result<Fitted, ProjectFail
     let system_block: Vec<Value> = messages.iter().take(1).cloned().collect();
     // THE EARLIER COMPACTION'S NOTICE is a stored row (#868) the new one replaces: it is no
     // part of what a strategy keeps, drops or summarises
-    let is_notice = |m: &Value| crate::model_format::map::shows(m, |p| matches!(p, crate::model_format::map::Piece::Notice { .. }));
-    let body: Vec<Value> = messages.iter().skip(1).filter(|m| !is_notice(m)).cloned().collect();
+    let is_notice = |m: &Value| {
+        crate::model_format::map::shows(m, |p| {
+            matches!(p, crate::model_format::map::Piece::Notice { .. })
+        })
+    };
+    let body: Vec<Value> = messages
+        .iter()
+        .skip(1)
+        .filter(|m| !is_notice(m))
+        .cloned()
+        .collect();
     // its summary is not lost: a compaction's summary covers it ([`compact`])
-    let earlier: Vec<Value> = messages.iter().skip(1).filter(|m| is_notice(m)).cloned().collect();
+    let earlier: Vec<Value> = messages
+        .iter()
+        .skip(1)
+        .filter(|m| is_notice(m))
+        .cloned()
+        .collect();
     if body.is_empty() {
         *state.projection.lock().expect("projection poisoned") = Some(json!({"fired": false}));
         return Ok(Fitted::Unfired(messages));
@@ -342,22 +408,22 @@ fn fit(pass: &Pass, who: &For, messages: &[Value]) -> Result<Fitted, ProjectFail
             Some(json!({"fired": false, "too_small": true}));
         *state.compaction_mark.lock().expect("mark poisoned") = None;
         let event = json!({
-                "type": "context", "source": self_id.as_str(), "ts": now_secs(),
-                "phase": "too_small",
-                "detail": {
-                    "context_window": window, "system_tokens": sys_tokens,
-                    // WHAT IT COULD NOT FIT — the detail. A probe reading
-                    // `too_small` off the wire needs the size and the head of
-                    // the message that did not fit, not only the window.
-                    "last_message_tokens": last_cost,
-                    "last_message_head": body[body.len() - 1].get("content")
-                        .map(|c| match c.as_str() {
-                            Some(s) => s.chars().take(200).collect::<String>(),
-                            None => c.to_string().chars().take(200).collect::<String>(),
-                        }),
-                    "hint": hint,
-                },
-            });
+            "type": "context", "source": self_id.as_str(), "ts": now_secs(),
+            "phase": "too_small",
+            "detail": {
+                "context_window": window, "system_tokens": sys_tokens,
+                // WHAT IT COULD NOT FIT — the detail. A probe reading
+                // `too_small` off the wire needs the size and the head of
+                // the message that did not fit, not only the window.
+                "last_message_tokens": last_cost,
+                "last_message_head": body[body.len() - 1].get("content")
+                    .map(|c| match c.as_str() {
+                        Some(s) => s.chars().take(200).collect::<String>(),
+                        None => c.to_string().chars().take(200).collect::<String>(),
+                    }),
+                "hint": hint,
+            },
+        });
         return Ok(Fitted::TooSmall {
             event,
             refusal: json!({"error": format!("{name}: context_insufficient — {hint}")}),
@@ -480,7 +546,12 @@ async fn shown(
     minted: &std::collections::BTreeMap<i64, i64>,
     store_len: usize,
 ) -> Vec<Value> {
-    let (self_id, state, kernel, client_id) = (&who.self_id, &who.state, &who.kernel, who.client_id.as_str());
+    let (self_id, state, kernel, client_id) = (
+        &who.self_id,
+        &who.state,
+        &who.kernel,
+        who.client_id.as_str(),
+    );
     let Shaped {
         system_block,
         notice,
@@ -622,7 +693,9 @@ pub fn reaction_from(self_id: &str, rows: &[Value]) -> Value {
     let mut persisted = false;
     let mut recall_count: u64 = 0;
     for m in rows {
-        if m.get("role").and_then(Value::as_str) != Some("assistant") || m.get("kind").and_then(Value::as_str) == Some("attempt") {
+        if m.get("role").and_then(Value::as_str) != Some("assistant")
+            || m.get("kind").and_then(Value::as_str) == Some("attempt")
+        {
             continue;
         }
         // Tool calls live as envelope TEXT inside the assistant content — extract
@@ -661,7 +734,10 @@ mod tests {
     #[test]
     fn a_compaction_lands_the_whole_prompt_at_low_of_the_window() {
         assert_eq!(landing(12000, 4500), 2700);
-        assert_eq!((12000.0 * TRIGGER) as i64 - (4500 + landing(12000, 4500)), 2400);
+        assert_eq!(
+            (12000.0 * TRIGGER) as i64 - (4500 + landing(12000, 4500)),
+            2400
+        );
         assert_eq!(landing(12000, 9000), 0);
     }
 

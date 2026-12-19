@@ -103,7 +103,10 @@ impl Scenario {
     /// A README section's text.
     #[must_use]
     pub fn section(&self, name: &str) -> &str {
-        self.readme.iter().find(|(n, _)| n == name).map_or("", |(_, t)| t.as_str())
+        self.readme
+            .iter()
+            .find(|(n, _)| n == name)
+            .map_or("", |(_, t)| t.as_str())
     }
 }
 
@@ -119,7 +122,12 @@ pub fn split_name(name: &str) -> Option<(String, String)> {
     let (id, slug) = name.split_once('-')?;
     let digits = id.strip_prefix('S')?;
     let ok_id = digits.len() >= 2 && digits.bytes().all(|b| b.is_ascii_digit());
-    let ok_slug = !slug.is_empty() && slug.split('-').all(|w| !w.is_empty() && w.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()));
+    let ok_slug = !slug.is_empty()
+        && slug.split('-').all(|w| {
+            !w.is_empty()
+                && w.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        });
     (ok_id && ok_slug).then(|| (id.to_string(), slug.to_string()))
 }
 
@@ -146,19 +154,36 @@ pub fn sections(md: &str) -> Vec<(String, String)> {
 #[must_use]
 pub fn readme_problems(readme: &[(String, String)], issue: u32) -> Vec<String> {
     let mut out = Vec::new();
-    let names: Vec<&str> = readme.iter().map(|(n, _)| n.as_str()).filter(|n| SECTIONS.contains(n)).collect();
+    let names: Vec<&str> = readme
+        .iter()
+        .map(|(n, _)| n.as_str())
+        .filter(|n| SECTIONS.contains(n))
+        .collect();
     if names != SECTIONS {
-        out.push(format!("its README's sections are {names:?}, not {SECTIONS:?} in that order"));
+        out.push(format!(
+            "its README's sections are {names:?}, not {SECTIONS:?} in that order"
+        ));
     }
-    for (n, t) in readme.iter().filter(|(n, _)| SECTIONS.contains(&n.as_str())) {
+    for (n, t) in readme
+        .iter()
+        .filter(|(n, _)| SECTIONS.contains(&n.as_str()))
+    {
         if t.is_empty() {
             out.push(format!("its README's `## {n}` says nothing"));
         }
     }
     let tag = format!("#{issue}");
-    let named = readme.iter().find(|(n, _)| n == "Issue").is_some_and(|(_, t)| t.split(|c: char| !(c == '#' || c.is_ascii_digit())).any(|w| w == tag));
+    let named = readme
+        .iter()
+        .find(|(n, _)| n == "Issue")
+        .is_some_and(|(_, t)| {
+            t.split(|c: char| !(c == '#' || c.is_ascii_digit()))
+                .any(|w| w == tag)
+        });
     if !named {
-        out.push(format!("its README's `## Issue` does not name {tag} (data.yaml's issue)"));
+        out.push(format!(
+            "its README's `## Issue` does not name {tag} (data.yaml's issue)"
+        ));
     }
     out
 }
@@ -168,21 +193,37 @@ pub fn readme_problems(readme: &[(String, String)], issue: u32) -> Vec<String> {
 /// # Errors
 /// The folder's name, its README or its `data.yaml` is wrong (the error names the folder and what).
 pub fn load(dir: &Path) -> crate::Result<Scenario> {
-    let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let (id, slug) = split_name(&name).ok_or_else(|| format!("scenario folder {name}: its name is not SNN-<slug>"))?;
-    let md = std::fs::read_to_string(dir.join("README.md")).map_err(|e| format!("{id}: no README.md ({e})"))?;
-    let raw = std::fs::read_to_string(dir.join("data.yaml")).map_err(|e| format!("{id}: no data.yaml ({e})"))?;
+    let name = dir
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let (id, slug) = split_name(&name)
+        .ok_or_else(|| format!("scenario folder {name}: its name is not SNN-<slug>"))?;
+    let md = std::fs::read_to_string(dir.join("README.md"))
+        .map_err(|e| format!("{id}: no README.md ({e})"))?;
+    let raw = std::fs::read_to_string(dir.join("data.yaml"))
+        .map_err(|e| format!("{id}: no data.yaml ({e})"))?;
     let data: Data = serde_yaml::from_str(&raw).map_err(|e| format!("{id}: data.yaml: {e}"))?;
     let n = data.expect.settles.len();
     if n != 0 && n != data.calls.len() {
-        return Err(format!("{id}: data.yaml: expect.settles has {n} entries for {} calls (none, or one per call)", data.calls.len()).into());
+        return Err(format!(
+            "{id}: data.yaml: expect.settles has {n} entries for {} calls (none, or one per call)",
+            data.calls.len()
+        )
+        .into());
     }
     let readme = sections(&md);
     let problems = readme_problems(&readme, data.issue);
     if !problems.is_empty() {
         return Err(format!("{id}: {}", problems.join("; ")).into());
     }
-    Ok(Scenario { id, slug, dir: dir.to_path_buf(), readme, data })
+    Ok(Scenario {
+        id,
+        slug,
+        dir: dir.to_path_buf(),
+        readme,
+        data,
+    })
 }
 
 /// Every scenario under `root`, by id; two folders with one id are refused.
@@ -216,8 +257,15 @@ pub fn index(all: &[Scenario]) -> String {
     );
     for sc in all {
         let first = sc.section("Problem").lines().next().unwrap_or("").trim();
-        let ui = if steps::step(&sc.id).is_some() { ", UI step" } else { "" };
-        s.push_str(&format!("- [{} {}]({}-{}/): {first} (#{}{ui})\n", sc.id, sc.slug, sc.id, sc.slug, sc.data.issue));
+        let ui = if steps::step(&sc.id).is_some() {
+            ", UI step"
+        } else {
+            ""
+        };
+        s.push_str(&format!(
+            "- [{} {}]({}-{}/): {first} (#{}{ui})\n",
+            sc.id, sc.slug, sc.id, sc.slug, sc.data.issue
+        ));
     }
     s
 }

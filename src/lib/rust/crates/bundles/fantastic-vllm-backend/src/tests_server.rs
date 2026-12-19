@@ -118,9 +118,20 @@ fn rec(endpoint: &str, extra: Value) -> Map<String, Value> {
 /// The `max_tokens` a pass gets when the chat names none (#632: the output budget is the
 /// chat's), on a server whose window is `window` (#495), with the chat's `knobs`.
 fn default_max_tokens_of(window: i64, knobs: Value) -> i64 {
-    let mut pass = rec("http://vllm.test/v1", json!({"model": MODEL, "context_window": window, "kv_slots": 1}));
+    let mut pass = rec(
+        "http://vllm.test/v1",
+        json!({"model": MODEL, "context_window": window, "kv_slots": 1}),
+    );
     pass.extend(obj(knobs));
-    crate::configure(&Arc::new(Kernel::new()), &AgentId::from("v1"), &pass, Arc::new(NoKey), fantastic_ai::usage::Counter::default()).expect("configured").max_tokens
+    crate::configure(
+        &Arc::new(Kernel::new()),
+        &AgentId::from("v1"),
+        &pass,
+        Arc::new(NoKey),
+        fantastic_ai::usage::Counter::default(),
+    )
+    .expect("configured")
+    .max_tokens
 }
 
 #[test]
@@ -132,7 +143,10 @@ fn a_chat_with_no_max_tokens_gets_the_bounded_default() {
     assert_eq!(default_max_tokens_of(8192, json!({})), 8192);
     assert_eq!(default_max_tokens_of(20000, json!({})), 20000);
     // the chat's own is used as it names it
-    assert_eq!(default_max_tokens_of(65536, json!({"max_tokens": 40000})), 40000);
+    assert_eq!(
+        default_max_tokens_of(65536, json!({"max_tokens": 40000})),
+        40000
+    );
 }
 
 #[tokio::test]
@@ -155,8 +169,7 @@ async fn what_the_record_leaves_out_is_read() {
 #[tokio::test]
 async fn a_field_the_record_sets_is_never_read() {
     let (srv, ep) = default_vllm().await;
-    let full =
-        json!({"model": MODEL, "context_window": 262_144, "kv_slots": 6});
+    let full = json!({"model": MODEL, "context_window": 262_144, "kv_slots": 6});
     let got = server::read(&rec(&ep, full), &NoKey).await.expect("read");
     assert!(got.is_empty());
     assert!(seen(&srv).await.is_empty());
@@ -213,10 +226,7 @@ fn a_model_the_server_does_not_serve_is_refused() {
 #[tokio::test]
 async fn a_door_without_metrics_refuses_naming_kv_slots() {
     let (_srv, ep) = vllm(models(&[(MODEL, 1)]), "not found".into(), 404).await;
-    let r = rec(
-        &ep,
-        json!({"model": MODEL, "context_window": 262_144}),
-    );
+    let r = rec(&ep, json!({"model": MODEL, "context_window": 262_144}));
     let e = server::read(&r, &NoKey).await.unwrap_err();
     let url = ep.trim_end_matches("/v1").to_string() + "/metrics";
     assert_eq!(e.field, "kv_slots");
@@ -287,10 +297,7 @@ async fn metrics_url_on_the_record_wins_and_the_key_stays_on_the_endpoint_host()
     assert_eq!(seen(&srv).await[0].1.as_deref(), Some("Bearer sekret"));
     assert_eq!(seen(&msrv).await[0].1, None);
     // the same host gets the key
-    let r = rec(
-        &ep,
-        json!({"model": MODEL, "context_window": 2}),
-    );
+    let r = rec(&ep, json!({"model": MODEL, "context_window": 2}));
     server::read(&r, &Key).await.expect("read");
     let last = seen(&srv).await.pop().expect("a request");
     assert!(last.0.ends_with("/metrics") && last.1.as_deref() == Some("Bearer sekret"));
@@ -328,18 +335,9 @@ fn a_record_with_only_endpoint_and_kv_overflow_is_accepted() {
 fn a_write_the_server_read_cannot_honour_is_refused() {
     let base = rec("http://vllm.test/v1", json!({}));
     for (meta, fragment) in [
-        (
-            json!({"context_window": "big"}),
-            "context_window",
-        ),
-        (
-            json!({"context_window": 0}),
-            "context_window",
-        ),
-        (
-            json!({"metrics_url": "vllm.test/metrics"}),
-            "metrics_url",
-        ),
+        (json!({"context_window": "big"}), "context_window"),
+        (json!({"context_window": 0}), "context_window"),
+        (json!({"metrics_url": "vllm.test/metrics"}), "metrics_url"),
         (json!({"metrics_url": 9100}), "metrics_url"),
         (
             json!({"endpoint": "http://h:10000/api"}),
@@ -407,10 +405,13 @@ async fn mk_kernel(tmp: &TempDir) -> Arc<Kernel> {
 }
 
 async fn call(kernel: &Arc<Kernel>, target: &str, payload: Value) -> Value {
-    fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from(target), payload)])
-        .await
-        .remove(0)
-        .result
+    fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(AgentId::from(target), payload)],
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 async fn create(kernel: &Arc<Kernel>, meta: Map<String, Value>) -> Value {
@@ -456,10 +457,7 @@ async fn a_complete_the_server_cannot_answer_is_refused_naming_the_field() {
     let tmp = TempDir::new().unwrap();
     let kernel = mk_kernel(&tmp).await;
     let (srv, ep) = vllm(models(&[(MODEL, 1)]), String::new(), 404).await;
-    let mut meta = rec(
-        &ep,
-        json!({"model": MODEL, "context_window": 8192}),
-    );
+    let mut meta = rec(&ep, json!({"model": MODEL, "context_window": 8192}));
     meta.insert("id".into(), json!("v1"));
     create(&kernel, meta).await;
     let r = call(

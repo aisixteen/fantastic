@@ -76,17 +76,32 @@ pub fn origin_for(port: u16) -> String {
 ///
 /// # Errors
 /// An engine that is neither docker nor podman.
-pub fn run_argv(engine: &str, image: &str, name: &str, port: u16, state: &str, work: &str) -> Result<Vec<String>, String> {
+pub fn run_argv(
+    engine: &str,
+    image: &str,
+    name: &str,
+    port: u16,
+    state: &str,
+    work: &str,
+) -> Result<Vec<String>, String> {
     if engine != "docker" && engine != "podman" {
         return Err(format!("engine must be docker or podman, got {engine:?}"));
     }
     let s = |x: &str| x.to_string();
     Ok(vec![
-        s(engine), s("run"), s("--detach"), s("--name"), s(name),
-        s("--publish"), format!("127.0.0.1:{port}:{port}"),
-        s("--env"), format!("FANTASTIC_PORT={port}"),
-        s("--volume"), format!("{state}:{STATE_DIR}"),
-        s("--volume"), format!("{work}:{WORK_DIR}"),
+        s(engine),
+        s("run"),
+        s("--detach"),
+        s("--name"),
+        s(name),
+        s("--publish"),
+        format!("127.0.0.1:{port}:{port}"),
+        s("--env"),
+        format!("FANTASTIC_PORT={port}"),
+        s("--volume"),
+        format!("{state}:{STATE_DIR}"),
+        s("--volume"),
+        format!("{work}:{WORK_DIR}"),
         s(image),
     ])
 }
@@ -98,10 +113,14 @@ pub fn run_argv(engine: &str, image: &str, name: &str, port: u16, state: &str, w
 /// A nonzero exit, or a stop at or past the timeout.
 pub fn stop_verdict(exit_code: i64, elapsed: f64, timeout: f64) -> Res<String> {
     if exit_code != 0 {
-        return Err(fail!("the container exited {exit_code} on stop (0 is an orderly exit; 137 is SIGKILL)"));
+        return Err(fail!(
+            "the container exited {exit_code} on stop (0 is an orderly exit; 137 is SIGKILL)"
+        ));
     }
     if elapsed >= timeout {
-        return Err(fail!("the stop took {elapsed:.1} s, at or past its {timeout} s timeout"));
+        return Err(fail!(
+            "the stop took {elapsed:.1} s, at or past its {timeout} s timeout"
+        ));
     }
     Ok(format!("exited 0 after {elapsed:.1} s"))
 }
@@ -111,7 +130,12 @@ pub fn stop_verdict(exit_code: i64, elapsed: f64, timeout: f64) -> Res<String> {
 /// # Errors
 /// Anything else.
 pub fn parse_exit_code(text: &str) -> Res<i64> {
-    text.trim().parse().map_err(|_| fail!("the container's exit code is {:?}, not a number", text.trim()))
+    text.trim().parse().map_err(|_| {
+        fail!(
+            "the container's exit code is {:?}, not a number",
+            text.trim()
+        )
+    })
 }
 
 /// Whether the shell printed the EXPANSION. The typed line reads `smoke-$((6*7))`,
@@ -152,7 +176,10 @@ pub fn health_ready(status: &str) -> Res<bool> {
 /// No loopback port can be bound.
 #[must_use]
 pub fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).expect("a loopback port").port()
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|l| l.local_addr())
+        .expect("a loopback port")
+        .port()
 }
 
 // ── the engine ───────────────────────────────────────────────────────────────
@@ -172,10 +199,23 @@ pub struct Out {
 /// # Errors
 /// The engine cannot run, or `check` and it exits nonzero.
 pub async fn engine(name: &str, args: &[&str], check: bool) -> Res<Out> {
-    let o = tokio::process::Command::new(name).args(args).output().await.map_err(|e| fail!("{name} {}: {e}", args.join(" ")))?;
-    let out = Out { code: o.status.code().unwrap_or(-1), stdout: String::from_utf8_lossy(&o.stdout).into_owned(), stderr: String::from_utf8_lossy(&o.stderr).into_owned() };
+    let o = tokio::process::Command::new(name)
+        .args(args)
+        .output()
+        .await
+        .map_err(|e| fail!("{name} {}: {e}", args.join(" ")))?;
+    let out = Out {
+        code: o.status.code().unwrap_or(-1),
+        stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&o.stderr).into_owned(),
+    };
     if check && out.code != 0 {
-        return Err(fail!("{name} {}: exit {}: {}", args.join(" "), out.code, out.stderr.trim()));
+        return Err(fail!(
+            "{name} {}: exit {}: {}",
+            args.join(" "),
+            out.code,
+            out.stderr.trim()
+        ));
     }
     Ok(out)
 }
@@ -201,7 +241,16 @@ impl Run {
     #[must_use]
     pub fn new(engine: &str, image: &str, name: &str, state: &str, work: &str) -> Self {
         let port = free_port();
-        Self { engine: engine.into(), image: image.into(), name: name.into(), state: state.into(), work: work.into(), port, authority: authority_for(port), origin: origin_for(port) }
+        Self {
+            engine: engine.into(),
+            image: image.into(),
+            name: name.into(),
+            state: state.into(),
+            work: work.into(),
+            port,
+            authority: authority_for(port),
+            origin: origin_for(port),
+        }
     }
 
     /// `<engine> run` of this container.
@@ -209,8 +258,19 @@ impl Run {
     /// # Errors
     /// The engine refuses.
     pub async fn start(&self) -> Res<()> {
-        let argv = run_argv(&self.engine, &self.image, &self.name, self.port, &self.state, &self.work).map_err(Fail)?;
-        log(&format!("{} run {} (127.0.0.1:{}, the browser's {})", self.engine, self.name, self.port, self.authority));
+        let argv = run_argv(
+            &self.engine,
+            &self.image,
+            &self.name,
+            self.port,
+            &self.state,
+            &self.work,
+        )
+        .map_err(Fail)?;
+        log(&format!(
+            "{} run {} (127.0.0.1:{}, the browser's {})",
+            self.engine, self.name, self.port, self.authority
+        ));
         let args: Vec<&str> = argv[1..].iter().map(String::as_str).collect();
         engine(&self.engine, &args, true).await.map(|_| ())
     }
@@ -221,7 +281,12 @@ impl Run {
     /// The engine refuses.
     pub async fn stop(&self, timeout: f64) -> Res<f64> {
         let t0 = Instant::now();
-        engine(&self.engine, &["stop", "--time", &format!("{}", timeout as i64), &self.name], true).await?;
+        engine(
+            &self.engine,
+            &["stop", "--time", &format!("{}", timeout as i64), &self.name],
+            true,
+        )
+        .await?;
         Ok(t0.elapsed().as_secs_f64())
     }
 
@@ -230,7 +295,15 @@ impl Run {
     /// # Errors
     /// The engine refuses, or answers a non-number.
     pub async fn exit_code(&self) -> Res<i64> {
-        parse_exit_code(&engine(&self.engine, &["inspect", "--format", "{{.State.ExitCode}}", &self.name], true).await?.stdout)
+        parse_exit_code(
+            &engine(
+                &self.engine,
+                &["inspect", "--format", "{{.State.ExitCode}}", &self.name],
+                true,
+            )
+            .await?
+            .stdout,
+        )
     }
 
     /// docker's health status: starting, healthy or unhealthy ('' with no HEALTHCHECK).
@@ -238,7 +311,20 @@ impl Run {
     /// # Errors
     /// The engine refuses.
     pub async fn health_status(&self) -> Res<String> {
-        Ok(engine(&self.engine, &["inspect", "--format", "{{.State.Health.Status}}", &self.name], true).await?.stdout.trim().to_string())
+        Ok(engine(
+            &self.engine,
+            &[
+                "inspect",
+                "--format",
+                "{{.State.Health.Status}}",
+                &self.name,
+            ],
+            true,
+        )
+        .await?
+        .stdout
+        .trim()
+        .to_string())
     }
 
     /// The marker's text as the container sees it now ('' when it is not there).
@@ -246,13 +332,27 @@ impl Run {
     /// # Errors
     /// The engine cannot run.
     pub async fn home_marker(&self) -> Res<String> {
-        Ok(engine(&self.engine, &["exec", &self.name, "cat", &format!("{STATE_DIR}/{HOME_MARKER}")], false).await?.stdout)
+        Ok(engine(
+            &self.engine,
+            &[
+                "exec",
+                &self.name,
+                "cat",
+                &format!("{STATE_DIR}/{HOME_MARKER}"),
+            ],
+            false,
+        )
+        .await?
+        .stdout)
     }
 
     /// `<engine> logs`: the kernel's output, kept beside the checker's log.
     pub async fn save_logs(&self, out: &Path) {
         if let Ok(o) = engine(&self.engine, &["logs", &self.name], false).await {
-            let _ = std::fs::write(out.join(format!("{}.log", self.name)), format!("{}{}", o.stdout, o.stderr));
+            let _ = std::fs::write(
+                out.join(format!("{}.log", self.name)),
+                format!("{}{}", o.stdout, o.stderr),
+            );
         }
     }
 
@@ -261,7 +361,16 @@ impl Run {
     }
 
     async fn call(&self, target: &str, payload: Value) -> Result<Value, CallError> {
-        forward_call(self.port, target, payload, 10.0, self.port, Some(&self.authority), Some(&self.origin)).await
+        forward_call(
+            self.port,
+            target,
+            payload,
+            10.0,
+            self.port,
+            Some(&self.authority),
+            Some(&self.origin),
+        )
+        .await
     }
 }
 
@@ -270,7 +379,14 @@ impl Run {
 async fn step_start(run: &Run, step_s: f64) -> Res<()> {
     at("1");
     run.start().await?;
-    until(None, &format!("GET {CANVAS_PAGE} through the port map (200, the canvas title)"), || async { Ok(run.page(CANVAS_PAGE, CANVAS_TITLE).await.then_some(())) }, step_s, 1.0).await?;
+    until(
+        None,
+        &format!("GET {CANVAS_PAGE} through the port map (200, the canvas title)"),
+        || async { Ok(run.page(CANVAS_PAGE, CANVAS_TITLE).await.then_some(())) },
+        step_s,
+        1.0,
+    )
+    .await?;
     log(&format!("step 1: the page answers at {}", run.authority));
     step_health(run, step_s).await
 }
@@ -279,11 +395,21 @@ async fn step_start(run: &Run, step_s: f64) -> Res<()> {
 /// is waited for; podman runs the check command once, which exits 0 when it passes.
 async fn step_health(run: &Run, step_s: f64) -> Res<()> {
     if run.engine == "docker" {
-        until(None, "the image's HEALTHCHECK reports healthy", || async { Ok(health_ready(&run.health_status().await?)?.then_some(())) }, step_s, 1.0).await?;
+        until(
+            None,
+            "the image's HEALTHCHECK reports healthy",
+            || async { Ok(health_ready(&run.health_status().await?)?.then_some(())) },
+            step_s,
+            1.0,
+        )
+        .await?;
     } else {
         engine(&run.engine, &["healthcheck", "run", &run.name], true).await?;
     }
-    log(&format!("step 1: the image's HEALTHCHECK passes under {}", run.engine));
+    log(&format!(
+        "step 1: the image's HEALTHCHECK passes under {}",
+        run.engine
+    ));
     Ok(())
 }
 
@@ -302,11 +428,21 @@ async fn retried(run: &Run, what: &str, target: &str, payload: Value) -> Res<Opt
 /// Step 2: a call to the root answers over /user/ws, through the port map.
 async fn step_kernel(run: &Run, step_s: f64) -> Res<String> {
     at("2");
-    let reply = until(None, "the root answers reflect over /user/ws", || retried(run, "reflect", ROOT, json!({"type": "reflect"})), step_s, 1.0).await?;
+    let reply = until(
+        None,
+        "the root answers reflect over /user/ws",
+        || retried(run, "reflect", ROOT, json!({"type": "reflect"})),
+        step_s,
+        1.0,
+    )
+    .await?;
     if let Some(e) = reply.get("error") {
         return Err(fail!("reflect on {ROOT} answered an error: {e}"));
     }
-    let mut keys: Vec<&String> = reply.as_object().map(|o| o.keys().collect()).unwrap_or_default();
+    let mut keys: Vec<&String> = reply
+        .as_object()
+        .map(|o| o.keys().collect())
+        .unwrap_or_default();
     keys.sort();
     keys.truncate(8);
     log(&format!("step 2: {ROOT} reflects: {keys:?}"));
@@ -316,8 +452,17 @@ async fn step_kernel(run: &Run, step_s: f64) -> Res<String> {
 /// Step 3: the canvas document and its bundle.
 async fn step_canvas(run: &Run, step_s: f64) -> Res<()> {
     at("3");
-    until(None, &format!("GET {CANVAS_BUNDLE} through the port map (200)"), || async { Ok(run.page(CANVAS_BUNDLE, "").await.then_some(())) }, step_s, 1.0).await?;
-    log(&format!("step 3: the canvas page and its bundle are served ({CANVAS_TITLE:?})"));
+    until(
+        None,
+        &format!("GET {CANVAS_BUNDLE} through the port map (200)"),
+        || async { Ok(run.page(CANVAS_BUNDLE, "").await.then_some(())) },
+        step_s,
+        1.0,
+    )
+    .await?;
+    log(&format!(
+        "step 3: the canvas page and its bundle are served ({CANVAS_TITLE:?})"
+    ));
     Ok(())
 }
 
@@ -328,7 +473,9 @@ async fn step_terminal(run: &Run, root: &str, step_s: f64) -> Res<String> {
         let target = target.to_string();
         async move {
             let ty = payload["type"].as_str().unwrap_or("").to_string();
-            run.call(&target, payload).await.map_err(|e| fail!("{ty} on {target} over /user/ws: {e}"))
+            run.call(&target, payload)
+                .await
+                .map_err(|e| fail!("{ty} on {target} over /user/ws: {e}"))
         }
     };
     // a terminal sits under `user`, as the app's terminal does (kern/terminal.rs)
@@ -339,7 +486,11 @@ async fn step_terminal(run: &Run, root: &str, step_s: f64) -> Res<String> {
     if let Some(e) = made.get("error") {
         return Err(fail!("create_agent {TERM_ID} answered {e}"));
     }
-    let started = call(TERM_ID, json!({"type": "start", "pty": {"cols": 100, "rows": 30}})).await?;
+    let started = call(
+        TERM_ID,
+        json!({"type": "start", "pty": {"cols": 100, "rows": 30}}),
+    )
+    .await?;
     let Some(job) = started["job_id"].as_i64() else {
         return Err(fail!("start on {TERM_ID} answered {started}, not a job"));
     };
@@ -347,11 +498,22 @@ async fn step_terminal(run: &Run, root: &str, step_s: f64) -> Res<String> {
     // means the marker is written
     // `data` is the text a `write` takes (the old check sent it as `bytes`, which the exec bridge
     // now reads as the raw binary slot, and refuses beside `data`)
-    call(TERM_ID, json!({"type": "write", "job_id": job, "data": home_marker_line()})).await?;
-    call(TERM_ID, json!({"type": "write", "job_id": job, "data": SMOKE_LINE})).await?;
+    call(
+        TERM_ID,
+        json!({"type": "write", "job_id": job, "data": home_marker_line()}),
+    )
+    .await?;
+    call(
+        TERM_ID,
+        json!({"type": "write", "job_id": job, "data": SMOKE_LINE}),
+    )
+    .await?;
     // the terminal's output so far; a transient websocket error is retried by the wait
     let printed = || async {
-        match run.call(TERM_ID, json!({"type": "output", "job_id": job})).await {
+        match run
+            .call(TERM_ID, json!({"type": "output", "job_id": job}))
+            .await
+        {
             Ok(v) => {
                 let text = v["output"].as_str().unwrap_or("").to_string();
                 Ok(terminal_printed(&text).then_some(text))
@@ -363,9 +525,25 @@ async fn step_terminal(run: &Run, root: &str, step_s: f64) -> Res<String> {
             Err(CallError::Fail(e)) => Err(Fail(e)),
         }
     };
-    let text = until(None, &format!("the terminal prints {SMOKE_OUTPUT:?}"), printed, step_s, 1.0).await?;
-    let tail: String = text.chars().rev().take(80).collect::<Vec<_>>().into_iter().rev().collect();
-    log(&format!("step 4: the terminal (job {job}) printed {SMOKE_OUTPUT:?}: {tail:?}"));
+    let text = until(
+        None,
+        &format!("the terminal prints {SMOKE_OUTPUT:?}"),
+        printed,
+        step_s,
+        1.0,
+    )
+    .await?;
+    let tail: String = text
+        .chars()
+        .rev()
+        .take(80)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    log(&format!(
+        "step 4: the terminal (job {job}) printed {SMOKE_OUTPUT:?}: {tail:?}"
+    ));
     Ok(TERM_ID.into())
 }
 
@@ -382,13 +560,42 @@ async fn step_stop(run: &Run, timeout: f64) -> Res<()> {
 async fn step_restart(run2: &Run, root: &str, term: &str, step_s: f64) -> Res<()> {
     at("6");
     run2.start().await?;
-    until(None, &format!("GET {CANVAS_PAGE} after the restart (200, the canvas title)"), || async { Ok(run2.page(CANVAS_PAGE, CANVAS_TITLE).await.then_some(())) }, step_s, 1.0).await?;
+    until(
+        None,
+        &format!("GET {CANVAS_PAGE} after the restart (200, the canvas title)"),
+        || async { Ok(run2.page(CANVAS_PAGE, CANVAS_TITLE).await.then_some(())) },
+        step_s,
+        1.0,
+    )
+    .await?;
     let listed = || async {
-        Ok(retried(run2, "list_agents", root, json!({"type": "list_agents"})).await?.filter(|r| (r.is_object() || r.is_array()) && r.to_string().contains(term)))
+        Ok(
+            retried(run2, "list_agents", root, json!({"type": "list_agents"}))
+                .await?
+                .filter(|r| (r.is_object() || r.is_array()) && r.to_string().contains(term)),
+        )
     };
-    until(None, &format!("{term} listed after the restart (the /work volume kept it)"), listed, step_s, 1.0).await?;
-    until(None, &format!("{HOME_MARKER} kept under $FANTASTIC_HOME after the restart (the state volume kept it)"), || async { Ok(marker_kept(&run2.home_marker().await?).then_some(())) }, step_s, 1.0).await?;
-    log(&format!("step 6: the restarted container answers, {term} is still there, and {HOME_MARKER} is kept"));
+    until(
+        None,
+        &format!("{term} listed after the restart (the /work volume kept it)"),
+        listed,
+        step_s,
+        1.0,
+    )
+    .await?;
+    until(
+        None,
+        &format!(
+            "{HOME_MARKER} kept under $FANTASTIC_HOME after the restart (the state volume kept it)"
+        ),
+        || async { Ok(marker_kept(&run2.home_marker().await?).then_some(())) },
+        step_s,
+        1.0,
+    )
+    .await?;
+    log(&format!(
+        "step 6: the restarted container answers, {term} is still there, and {HOME_MARKER} is kept"
+    ));
     Ok(())
 }
 
@@ -427,8 +634,20 @@ impl Drop for Cleanup {
 /// `fantastic-e2e container-check …`: 0 on PASS, 1 on a failed step, 2 on a bad command line.
 #[must_use]
 pub fn main(argv: &[String]) -> i32 {
-    let parsed = Args::parse("container-check", argv, &["engine", "image", "arch", "out", "step", "stop"]).and_then(|a| {
-        Ok((a.choice("engine", &["docker", "podman"])?, a.need("image")?, a.choice("arch", &["amd64", "arm64"])?, PathBuf::from(a.need("out")?), a.num("step", 90.0)?, a.num("stop", 30.0)?))
+    let parsed = Args::parse(
+        "container-check",
+        argv,
+        &["engine", "image", "arch", "out", "step", "stop"],
+    )
+    .and_then(|a| {
+        Ok((
+            a.choice("engine", &["docker", "podman"])?,
+            a.need("image")?,
+            a.choice("arch", &["amd64", "arm64"])?,
+            PathBuf::from(a.need("out")?),
+            a.num("step", 90.0)?,
+            a.num("stop", 30.0)?,
+        ))
     });
     let (eng, image, arch, out, step_s, stop_s) = match parsed {
         Ok(p) => p,
@@ -443,13 +662,19 @@ pub fn main(argv: &[String]) -> i32 {
             return 2;
         }
         set_log_file(out.join(format!("container_check-{eng}-{arch}.log")));
-        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
         let tag = format!("fantastic-smoke-{eng}-{arch}-{stamp}");
         let (state, work) = (format!("{tag}-state"), format!("{tag}-work"));
         let first = Run::new(&eng, &image, &format!("{tag}-1"), &state, &work);
         let second = Run::new(&eng, &image, &format!("{tag}-2"), &state, &work);
         // whatever ends this run (a failed step, a panic, a cancel), the containers and volumes go
-        let _cleanup = Cleanup { engine: eng.clone(), containers: vec![first.name.clone(), second.name.clone()], volumes: vec![state.clone(), work.clone()] };
+        let _cleanup = Cleanup {
+            engine: eng.clone(),
+            containers: vec![first.name.clone(), second.name.clone()],
+            volumes: vec![state.clone(), work.clone()],
+        };
         let result = steps(&first, &second, step_s, stop_s).await;
         // the kernel's own output first: a failed step is debugged from it
         for r in [&first, &second] {
@@ -477,7 +702,12 @@ mod tests {
         let argv = run_argv("docker", "img:t", "n1", 40123, "st", "wk").unwrap();
         assert_eq!(&argv[..2], ["docker", "run"]);
         assert!(argv.contains(&"127.0.0.1:40123:40123".to_string()));
-        assert!(!argv.iter().any(|a| a.starts_with("0.0.0.0") || a == "40123:40123"), "never published on a public interface");
+        assert!(
+            !argv
+                .iter()
+                .any(|a| a.starts_with("0.0.0.0") || a == "40123:40123"),
+            "never published on a public interface"
+        );
     }
 
     #[test]
@@ -495,12 +725,17 @@ mod tests {
         assert!(argv.contains(&format!("wk:{WORK_DIR}")));
         assert_eq!(argv.last().unwrap(), "img:t");
         assert!(argv.contains(&"--detach".to_string()));
-        assert_eq!(argv[argv.iter().position(|a| a == "--name").unwrap() + 1], "n1");
+        assert_eq!(
+            argv[argv.iter().position(|a| a == "--name").unwrap() + 1],
+            "n1"
+        );
     }
 
     #[test]
     fn unknown_engine_is_refused() {
-        assert!(run_argv("nerdctl", "img", "n", 1, "s", "w").unwrap_err().contains("docker or podman"));
+        assert!(run_argv("nerdctl", "img", "n", 1, "s", "w")
+            .unwrap_err()
+            .contains("docker or podman"));
     }
 
     #[test]
@@ -519,22 +754,40 @@ mod tests {
     #[test]
     fn stop_verdicts() {
         assert!(stop_verdict(0, 1.5, 30.0).unwrap().contains("exited 0"));
-        assert!(stop_verdict(137, 10.0, 30.0).unwrap_err().0.contains("exited 137 on stop"));
-        assert!(stop_verdict(0, 30.0, 30.0).unwrap_err().0.contains("at or past"));
-        assert!(stop_verdict(2, 1.0, 30.0).unwrap_err().0.contains("exited 2"));
+        assert!(stop_verdict(137, 10.0, 30.0)
+            .unwrap_err()
+            .0
+            .contains("exited 137 on stop"));
+        assert!(stop_verdict(0, 30.0, 30.0)
+            .unwrap_err()
+            .0
+            .contains("at or past"));
+        assert!(stop_verdict(2, 1.0, 30.0)
+            .unwrap_err()
+            .0
+            .contains("exited 2"));
     }
 
     #[test]
     fn exit_codes() {
         assert_eq!(parse_exit_code("0\n").unwrap(), 0);
         assert_eq!(parse_exit_code(" 137 ").unwrap(), 137);
-        assert!(parse_exit_code("<no value>").unwrap_err().0.contains("not a number"));
+        assert!(parse_exit_code("<no value>")
+            .unwrap_err()
+            .0
+            .contains("not a number"));
     }
 
     #[test]
     fn the_terminal_output_matcher() {
-        assert!(terminal_printed("$ echo smoke-$((6*7))\r\nsmoke-42\r\n$ "), "the expansion counts");
-        assert!(!terminal_printed("$ echo smoke-$((6*7))\r\n"), "the typed line alone does not");
+        assert!(
+            terminal_printed("$ echo smoke-$((6*7))\r\nsmoke-42\r\n$ "),
+            "the expansion counts"
+        );
+        assert!(
+            !terminal_printed("$ echo smoke-$((6*7))\r\n"),
+            "the typed line alone does not"
+        );
         assert!(!terminal_printed(""));
     }
 
@@ -553,7 +806,10 @@ mod tests {
         assert!(health_ready("healthy").unwrap());
         assert!(!health_ready("starting").unwrap());
         assert!(!health_ready("").unwrap());
-        assert!(health_ready("unhealthy").unwrap_err().0.contains("reports unhealthy"));
+        assert!(health_ready("unhealthy")
+            .unwrap_err()
+            .0
+            .contains("reports unhealthy"));
     }
 
     #[test]
@@ -567,13 +823,24 @@ mod tests {
         let d = std::env::temp_dir().join(format!("cc-clean-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let (eng, log) = (d.join("fake-engine2"), d.join("calls.txt"));
-        std::fs::write(&eng, format!("#!/bin/sh\necho \"$@\" >> {}\n", log.display())).unwrap();
+        std::fs::write(
+            &eng,
+            format!("#!/bin/sh\necho \"$@\" >> {}\n", log.display()),
+        )
+        .unwrap();
         {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&eng, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
-        drop(Cleanup { engine: eng.to_str().unwrap().into(), containers: vec!["c1".into(), "c2".into()], volumes: vec!["v1".into()] });
-        assert_eq!(std::fs::read_to_string(&log).unwrap(), "rm --force c1\nrm --force c2\nvolume rm --force v1\n");
+        drop(Cleanup {
+            engine: eng.to_str().unwrap().into(),
+            containers: vec!["c1".into(), "c2".into()],
+            volumes: vec!["v1".into()],
+        });
+        assert_eq!(
+            std::fs::read_to_string(&log).unwrap(),
+            "rm --force c1\nrm --force c2\nvolume rm --force v1\n"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -589,9 +856,18 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&eng, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
-        let run = Run::new(eng.to_str().unwrap(), "img", "fantastic-smoke-x-1", "s", "w");
+        let run = Run::new(
+            eng.to_str().unwrap(),
+            "img",
+            "fantastic-smoke-x-1",
+            "s",
+            "w",
+        );
         run.save_logs(&d).await;
-        assert_eq!(std::fs::read_to_string(d.join("fantastic-smoke-x-1.log")).unwrap(), "kernel line\nwarn\n");
+        assert_eq!(
+            std::fs::read_to_string(d.join("fantastic-smoke-x-1.log")).unwrap(),
+            "kernel line\nwarn\n"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 }

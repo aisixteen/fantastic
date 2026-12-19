@@ -75,13 +75,10 @@ impl DisplaysOs for Fake {
 }
 
 async fn op(k: &Arc<Kernel>, target: &str, payload: Value) -> Value {
-    fantastic_kernel::test_support::send_settled(
-        k,
-        vec![Item::new(AgentId::from(target), payload)],
-    )
-    .await
-    .remove(0)
-    .result
+    fantastic_kernel::test_support::send_settled(k, vec![Item::new(AgentId::from(target), payload)])
+        .await
+        .remove(0)
+        .result
 }
 
 async fn kernel(fake: &Arc<Fake>) -> Arc<Kernel> {
@@ -123,10 +120,9 @@ fn watcher(k: &Arc<Kernel>) -> fantastic_kernel::inbox::InboxReceiver {
     let rx = k.ensure_inbox(&w);
     let k2 = Arc::clone(k);
     tokio::task::block_in_place(|| {
-        tokio::runtime::Handle::current()
-            .block_on(fantastic_kernel::send::as_operator(async move {
-                k2.watch(&AgentId::from("displays"), w).await
-            }))
+        tokio::runtime::Handle::current().block_on(fantastic_kernel::send::as_operator(
+            async move { k2.watch(&AgentId::from("displays"), w).await },
+        ))
     });
     rx
 }

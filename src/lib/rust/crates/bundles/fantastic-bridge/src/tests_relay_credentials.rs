@@ -227,12 +227,23 @@ async fn a_malformed_credentials_field_is_refused_at_the_write() {
 async fn a_relay_dial_reads_its_password_as_a_step() {
     let tmp = TempDir::new().unwrap();
     let mut kernel = Kernel::new();
-    kernel.bundles.register(RELAY_HANDLER_MODULE, RelayConnectorBundle);
+    kernel
+        .bundles
+        .register(RELAY_HANDLER_MODULE, RelayConnectorBundle);
     let leg = id_for("rl_step", &tmp);
     let (store, gate) = fantastic_credential_store::test_support::held_bundle(&leg);
-    kernel.bundles.register(fantastic_credential_store::HANDLER_MODULE, store);
+    kernel
+        .bundles
+        .register(fantastic_credential_store::HANDLER_MODULE, store);
     let k = Arc::new(kernel);
-    let root = Agent::new(AgentId::from("kernel_state"), None, None, Map::new(), tmp.path().join(".fantastic"), false);
+    let root = Agent::new(
+        AgentId::from("kernel_state"),
+        None,
+        None,
+        Map::new(),
+        tmp.path().join(".fantastic"),
+        false,
+    );
     fantastic_kernel::test_support::register(&k, Arc::clone(&root));
     k.set_root(Arc::clone(&root));
     let (url, dials) = recording_relay().await;
@@ -248,9 +259,12 @@ async fn a_relay_dial_reads_its_password_as_a_step() {
     assert_eq!(made["id"], "creds", "{made}");
     set_relay_password(&k, "creds", PW).await;
     // the create boots the leg: its password read goes out, and the create returns
-    let made = tokio::time::timeout(std::time::Duration::from_secs(5), mk_leg(&k, &leg, &url, creds()))
-        .await
-        .expect("the create waited for the store");
+    let made = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        mk_leg(&k, &leg, &url, creds()),
+    )
+    .await
+    .expect("the create waited for the store");
     assert_eq!(made["id"], json!(leg), "{made}");
     for _ in 0..250 {
         if gate.held() >= 1 {
@@ -262,8 +276,14 @@ async fn a_relay_dial_reads_its_password_as_a_step() {
     let (k2, leg2) = (Arc::clone(&k), leg.clone());
     let boot = tokio::spawn(async move { ask(&k2, &leg2, json!({"type": "boot"})).await });
     tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-    assert!(!boot.is_finished(), "the boot was answered before the password was read");
-    assert!(dials.lock().unwrap().is_empty(), "a dial went out before its password was read");
+    assert!(
+        !boot.is_finished(),
+        "the boot was answered before the password was read"
+    );
+    assert!(
+        dials.lock().unwrap().is_empty(),
+        "a dial went out before its password was read"
+    );
     gate.open();
     let booted = tokio::time::timeout(std::time::Duration::from_secs(5), boot)
         .await

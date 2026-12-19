@@ -10,7 +10,7 @@ use std::time::Duration;
 use regex::Regex;
 use serde_json::{json, Map, Value};
 
-use super::{strings, AgentsList, Cell, Part, Q, Sidebar, Ui};
+use super::{strings, AgentsList, Cell, Part, Sidebar, Ui, Q};
 use crate::cdp::Page;
 
 // A PANEL is an agent's renderer, drawn in the shadow root of its frame's body (one page,
@@ -40,13 +40,29 @@ async fn oopif_eval(pg: &Page, expr: &str, url_has: Option<&str>) -> crate::Resu
     let t = Duration::from_secs(15);
     let targets = pg.call("Target.getTargets", json!({}), None, t).await?;
     for ti in targets["targetInfos"].as_array().into_iter().flatten() {
-        if ti["type"] != "iframe" || url_has.is_some_and(|u| !ti["url"].as_str().unwrap_or("").contains(u)) {
+        if ti["type"] != "iframe"
+            || url_has.is_some_and(|u| !ti["url"].as_str().unwrap_or("").contains(u))
+        {
             continue;
         }
         let one = async {
-            let a = pg.call("Target.attachToTarget", json!({"targetId": ti["targetId"], "flatten": true}), None, t).await?;
+            let a = pg
+                .call(
+                    "Target.attachToTarget",
+                    json!({"targetId": ti["targetId"], "flatten": true}),
+                    None,
+                    t,
+                )
+                .await?;
             let sid = a["sessionId"].as_str().ok_or("no session")?.to_string();
-            let r = pg.call("Runtime.evaluate", json!({"expression": expr, "returnByValue": true}), Some(&sid), t).await?;
+            let r = pg
+                .call(
+                    "Runtime.evaluate",
+                    json!({"expression": expr, "returnByValue": true}),
+                    Some(&sid),
+                    t,
+                )
+                .await?;
             crate::Result::Ok(r["result"]["value"].clone())
         };
         if let Ok(v) = one.await {
@@ -72,7 +88,13 @@ fn shadow_each(expr: &str) -> String {
 async fn frame_eval(pg: &Page, expr: &str, url_has: Option<&str>) -> crate::Result<Vec<Value>> {
     let mut vals = Vec::new();
     if url_has.is_none() {
-        vals.extend(pg.js(&shadow_each(expr)).await?.as_array().cloned().unwrap_or_default());
+        vals.extend(
+            pg.js(&shadow_each(expr))
+                .await?
+                .as_array()
+                .cloned()
+                .unwrap_or_default(),
+        );
     }
     vals.extend(oopif_eval(pg, expr, url_has).await?);
     for fr in frames(pg).await? {
@@ -80,7 +102,12 @@ async fn frame_eval(pg: &Page, expr: &str, url_has: Option<&str>) -> crate::Resu
             continue;
         }
         let one = async {
-            let w = pg.cdp("Page.createIsolatedWorld", json!({"frameId": fr["id"], "worldName": "probe"})).await?;
+            let w = pg
+                .cdp(
+                    "Page.createIsolatedWorld",
+                    json!({"frameId": fr["id"], "worldName": "probe"}),
+                )
+                .await?;
             let r = pg.cdp("Runtime.evaluate", json!({"expression": expr, "contextId": w["executionContextId"], "returnByValue": true})).await?;
             crate::Result::Ok(r["result"]["value"].clone())
         };
@@ -97,8 +124,16 @@ impl<'p> Ui<'p> {
     /// # Errors
     /// As [`Page::cdp`].
     pub async fn panel_texts(&self) -> crate::Result<Vec<String>> {
-        let v = frame_eval(self.page(), "document.body ? document.body.innerText : ''", None).await?;
-        Ok(v.iter().filter_map(Value::as_str).map(|s| s.trim().to_string()).collect())
+        let v = frame_eval(
+            self.page(),
+            "document.body ? document.body.innerText : ''",
+            None,
+        )
+        .await?;
+        Ok(v.iter()
+            .filter_map(Value::as_str)
+            .map(|s| s.trim().to_string())
+            .collect())
     }
 
     /// Every panel's text, joined by newlines.
@@ -106,8 +141,16 @@ impl<'p> Ui<'p> {
     /// # Errors
     /// As [`Ui::panel_texts`].
     pub async fn panel_text(&self) -> crate::Result<String> {
-        let v = frame_eval(self.page(), "document.body ? document.body.innerText : ''", None).await?;
-        Ok(v.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("\n"))
+        let v = frame_eval(
+            self.page(),
+            "document.body ? document.body.innerText : ''",
+            None,
+        )
+        .await?;
+        Ok(v.iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join("\n"))
     }
 
     /// Every embedded frame's url.
@@ -115,7 +158,11 @@ impl<'p> Ui<'p> {
     /// # Errors
     /// As [`frames`].
     pub async fn frame_urls(&self) -> crate::Result<Vec<String>> {
-        Ok(frames(self.page()).await?.iter().map(|f| f["url"].as_str().unwrap_or("").to_string()).collect())
+        Ok(frames(self.page())
+            .await?
+            .iter()
+            .map(|f| f["url"].as_str().unwrap_or("").to_string())
+            .collect())
     }
 
     /// The running app's text, from whatever frame loads it.
@@ -123,7 +170,12 @@ impl<'p> Ui<'p> {
     /// # Errors
     /// As [`frame_eval`].
     pub async fn app_text(&self, port: u16) -> crate::Result<String> {
-        let v = frame_eval(self.page(), "document.body ? document.body.innerText : ''", Some(&format!(":{port}"))).await?;
+        let v = frame_eval(
+            self.page(),
+            "document.body ? document.body.innerText : ''",
+            Some(&format!(":{port}")),
+        )
+        .await?;
         Ok(v.iter().filter_map(Value::as_str).collect())
     }
 
@@ -139,7 +191,13 @@ impl<'p> Ui<'p> {
             serde_json::to_string(&label.to_lowercase())?
         );
         // the button appears in a panel frame: read again at each change of the page
-        self.until(secs, || async { Ok(frame_eval(self.page(), &expr, None).await?.iter().any(crate::value::truthy)) }).await
+        self.until(secs, || async {
+            Ok(frame_eval(self.page(), &expr, None)
+                .await?
+                .iter()
+                .any(crate::value::truthy))
+        })
+        .await
     }
 
     /// Whether at least `n` frame bodies have drawn a heading (every panel of a surface drew its view).
@@ -147,7 +205,14 @@ impl<'p> Ui<'p> {
     /// # Errors
     /// The page's.
     pub async fn headings_drawn(&self, n: usize) -> crate::Result<bool> {
-        Ok(frame_eval(self.page(), "!!document.querySelector('h3')", None).await?.iter().filter(|v| v.as_bool() == Some(true)).count() >= n)
+        Ok(
+            frame_eval(self.page(), "!!document.querySelector('h3')", None)
+                .await?
+                .iter()
+                .filter(|v| v.as_bool() == Some(true))
+                .count()
+                >= n,
+        )
     }
 
     /// The text of every panel that holds at least `n` inputs (a form drawn).
@@ -155,8 +220,18 @@ impl<'p> Ui<'p> {
     /// # Errors
     /// As [`frame_eval`].
     pub async fn forms_text(&self, n: usize) -> crate::Result<Vec<String>> {
-        let v = frame_eval(self.page(), &format!("document.querySelectorAll('input').length>={n} ? document.body.innerText : null"), None).await?;
-        Ok(v.iter().filter_map(Value::as_str).map(str::to_string).collect())
+        let v = frame_eval(
+            self.page(),
+            &format!(
+                "document.querySelectorAll('input').length>={n} ? document.body.innerText : null"
+            ),
+            None,
+        )
+        .await?;
+        Ok(v.iter()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect())
     }
 
     /// Fill the first inputs of every panel that holds as many (each value as a person types it) and press the panel's first button; whether any panel took it.
@@ -170,7 +245,10 @@ impl<'p> Ui<'p> {
                 const set=(e,x)=>{{e.value=x; e.dispatchEvent(new Event('input',{{bubbles:true}})); e.dispatchEvent(new Event('change',{{bubbles:true}}))}};
                 v.forEach((x,k)=>set(i[k],x)); const b=document.querySelector('button'); if(b) b.click(); return true}})()"
         );
-        Ok(frame_eval(self.page(), &expr, None).await?.iter().any(crate::value::truthy))
+        Ok(frame_eval(self.page(), &expr, None)
+            .await?
+            .iter()
+            .any(crate::value::truthy))
     }
 
     /// The texts of the panels' outputs: every element whose id starts with `prefix`, keyed by the rest of its id.
@@ -198,7 +276,16 @@ impl<'p> Ui<'p> {
     /// The page's.
     pub async fn frame_bodies(&self) -> crate::Result<Vec<(String, Option<String>)>> {
         let v = self.run("frame_bodies", "(opt(() => all(['[data-part=\"frame\"]'])) ?? []).map(f => { const b = deep(f, '[data-part=\"frame-body\"]')[0]; const r = b && b.shadowRoot; return [f.dataset.agent || '', r ? r.innerHTML : null]; })").await?;
-        Ok(v.as_array().into_iter().flatten().map(|p| (p[0].as_str().unwrap_or("").to_string(), p[1].as_str().map(str::to_string))).collect())
+        Ok(v.as_array()
+            .into_iter()
+            .flatten()
+            .map(|p| {
+                (
+                    p[0].as_str().unwrap_or("").to_string(),
+                    p[1].as_str().map(str::to_string),
+                )
+            })
+            .collect())
     }
 
     /// The urls of the pages the panels embed (`iframe`, `embed`, `object`).
@@ -271,15 +358,28 @@ impl<'p> Ui<'p> {
     ///
     /// # Errors
     /// As [`Page::cdp`].
-    pub async fn reactive_check(&self, proj: &std::path::Path, port: u16) -> crate::Result<Map<String, Value>> {
+    pub async fn reactive_check(
+        &self,
+        proj: &std::path::Path,
+        port: u16,
+    ) -> crate::Result<Map<String, Value>> {
         let pg = self.page();
         let mut r = Map::new();
         let set = |r: &mut Map<String, Value>, k: &str, v: bool| {
             r.insert(k.to_string(), Value::Bool(v));
         };
-        let get = |r: &Map<String, Value>, k: &str| r.get(k).and_then(Value::as_bool).unwrap_or(false);
-        let has = |pat: &'static str| async move { Ok::<bool, Box<dyn std::error::Error + Send + Sync>>(Regex::new(pat)?.is_match(&self.panel_text().await?)) };
-        let app_shows = |want: &'static str| async move { Ok::<bool, Box<dyn std::error::Error + Send + Sync>>(self.app_text(port).await?.contains(want)) };
+        let get =
+            |r: &Map<String, Value>, k: &str| r.get(k).and_then(Value::as_bool).unwrap_or(false);
+        let has = |pat: &'static str| async move {
+            Ok::<bool, Box<dyn std::error::Error + Send + Sync>>(
+                Regex::new(pat)?.is_match(&self.panel_text().await?),
+            )
+        };
+        let app_shows = |want: &'static str| async move {
+            Ok::<bool, Box<dyn std::error::Error + Send + Sync>>(
+                self.app_text(port).await?.contains(want),
+            )
+        };
 
         let c = self.press_panel_button("build", 8.0).await?;
         set(&mut r, "build_clicked", c);
@@ -287,7 +387,11 @@ impl<'p> Ui<'p> {
         set(&mut r, "build_logged", v);
         if !v {
             for t in self.panel_texts().await? {
-                println!("panel ({} chars): {}", t.len(), t.chars().take(120).collect::<String>().replace('\n', " | "));
+                println!(
+                    "panel ({} chars): {}",
+                    t.len(),
+                    t.chars().take(120).collect::<String>().replace('\n', " | ")
+                );
             }
         }
         println!("reactive build_logged: {v}");
@@ -306,11 +410,17 @@ impl<'p> Ui<'p> {
                 "text": self.app_text(port).await?,
                 "runlog": frame_eval(pg, "document.getElementById('l')?.textContent || null", None).await?.into_iter().filter(crate::value::truthy).take(4).collect::<Vec<_>>(),
             });
-            println!("app diag: {}", diag.to_string().chars().take(2000).collect::<String>());
+            println!(
+                "app diag: {}",
+                diag.to_string().chars().take(2000).collect::<String>()
+            );
         }
         let c = self.press_panel_button("stop", 8.0).await?;
         set(&mut r, "stop_clicked", c);
-        let v = get(&r, "stop_clicked") && pg.until_fn(20.0, || has(r"(?i)\bstopped\b|\bexited\b|\bdone\b")).await?;
+        let v = get(&r, "stop_clicked")
+            && pg
+                .until_fn(20.0, || has(r"(?i)\bstopped\b|\bexited\b|\bdone\b"))
+                .await?;
         set(&mut r, "stop_status", v);
         println!("reactive stop_status: {v}");
         std::fs::write(proj.join("app").join("title.txt"), "Hello v2")?;
@@ -339,14 +449,21 @@ impl<'p> Cell<'p> {
     /// The element `element` (an id its author gave it) of this cell's panel.
     #[must_use]
     pub fn guest(&self, element: &str) -> Guest<'p> {
-        Guest { ui: self.ui, cell: self.id.clone(), element: element.to_string() }
+        Guest {
+            ui: self.ui,
+            cell: self.id.clone(),
+            element: element.to_string(),
+        }
     }
 }
 
 impl Guest<'_> {
     /// `f` over the element, `null` when the cell or the element is absent.
     async fn read(&self, what: &str, f: &str) -> crate::Result<Value> {
-        let q = format!("[data-agent={}][data-part=\"frame\"]", serde_json::to_string(&self.cell)?);
+        let q = format!(
+            "[data-agent={}][data-part=\"frame\"]",
+            serde_json::to_string(&self.cell)?
+        );
         self.ui
             .run(
                 &format!("cell({}).guest({}) {what}", self.cell, self.element),
@@ -368,7 +485,11 @@ impl Guest<'_> {
     /// # Errors
     /// The page's.
     pub async fn click(&self) -> crate::Result<bool> {
-        Ok(self.read("click", "(e) => (e.click(), true)").await?.as_bool() == Some(true))
+        Ok(self
+            .read("click", "(e) => (e.click(), true)")
+            .await?
+            .as_bool()
+            == Some(true))
     }
 
     /// Its text; `None` when absent.
@@ -376,7 +497,11 @@ impl Guest<'_> {
     /// # Errors
     /// The page's.
     pub async fn text(&self) -> crate::Result<Option<String>> {
-        Ok(self.read("text", "(e) => e.textContent").await?.as_str().map(str::to_string))
+        Ok(self
+            .read("text", "(e) => e.textContent")
+            .await?
+            .as_str()
+            .map(str::to_string))
     }
 
     /// A playing media element's state `{t, w, err}`: its time, its picture's width, its error code; `Null` when absent.
@@ -384,7 +509,11 @@ impl Guest<'_> {
     /// # Errors
     /// The page's.
     pub async fn media(&self) -> crate::Result<Value> {
-        self.read("media", "(e) => ({t: e.currentTime, w: e.videoWidth, err: e.error && e.error.code})").await
+        self.read(
+            "media",
+            "(e) => ({t: e.currentTime, w: e.videoWidth, err: e.error && e.error.code})",
+        )
+        .await
     }
 }
 
@@ -398,7 +527,11 @@ impl<'p> Ui<'p> {
             .page()
             .js("[...document.body.querySelectorAll('div')].flatMap(h => h.shadowRoot ? [...h.shadowRoot.querySelectorAll('.ro-view.store .body > div')].map(d => d.textContent.trim()) : [])")
             .await?;
-        Ok(v.as_array().into_iter().flatten().filter_map(|s| s.as_str().map(str::to_string)).collect())
+        Ok(v.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|s| s.as_str().map(str::to_string))
+            .collect())
     }
 
     /// Whether the page is a canvas: it holds the canvas or a frame of one.
@@ -420,7 +553,12 @@ impl<'p> AgentsList<'p> {
     /// # Errors
     /// The page's.
     pub async fn scrolls_over(&self, over: f64) -> crate::Result<bool> {
-        Ok(self.scroller().eval(&format!("(s) => s.scrollHeight - s.clientHeight > {over}")).await?.as_bool() == Some(true))
+        Ok(self
+            .scroller()
+            .eval(&format!("(s) => s.scrollHeight - s.clientHeight > {over}"))
+            .await?
+            .as_bool()
+            == Some(true))
     }
 
     /// The list's scroll offset; `None` when it is absent.
@@ -436,7 +574,11 @@ impl<'p> AgentsList<'p> {
     /// # Errors
     /// The list is absent.
     pub async fn wheel(&self, dy: f64) -> crate::Result<()> {
-        let b = self.scroller().rect().await?.ok_or("agents_list.wheel: the list is absent")?;
+        let b = self
+            .scroller()
+            .rect()
+            .await?
+            .ok_or("agents_list.wheel: the list is absent")?;
         self.ui.page().cdp("Input.dispatchMouseEvent", json!({"type": "mouseWheel", "x": b.x + b.w / 2.0, "y": b.y + b.h / 2.0, "deltaX": 0, "deltaY": dy})).await?;
         Ok(())
     }
@@ -475,9 +617,15 @@ mod tests {
     #[test]
     fn a_shadow_eval_binds_document_to_each_root() {
         let js = shadow_each("document.body.innerText");
-        assert!(js.contains("b.shadowRoot") && js.contains("((document)=>(document.body.innerText))(doc)"), "{js}");
+        assert!(
+            js.contains("b.shadowRoot")
+                && js.contains("((document)=>(document.body.innerText))(doc)"),
+            "{js}"
+        );
         // the root's `<style>` comes first: `body` is the view after it
-        assert!(js.contains("e.localName!=='style'") && js.contains("||t.host"), "{js}");
+        assert!(
+            js.contains("e.localName!=='style'") && js.contains("||t.host"),
+            "{js}"
+        );
     }
-
 }

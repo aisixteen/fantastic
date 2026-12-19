@@ -206,7 +206,10 @@ fn protocol_error(url: &str, err: &Value) -> McpError {
         ));
     };
     let code = e.get("code").cloned().unwrap_or(Value::Null);
-    let msg = e.get("message").map(fantastic_ai::helpers::shown).unwrap_or_default();
+    let msg = e
+        .get("message")
+        .map(fantastic_ai::helpers::shown)
+        .unwrap_or_default();
     let data = e.get("data");
     match code.as_i64() {
         Some(-32602) => fail(coded(BAD_ARG, format!("mcp {url}: {msg}"), &code)),

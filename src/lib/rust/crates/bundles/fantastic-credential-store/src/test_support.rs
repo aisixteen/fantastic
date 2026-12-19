@@ -40,7 +40,9 @@ pub async fn ensure_store(kernel: &Arc<Kernel>, dir: &Path, reader: &str) -> Age
     let store = AgentId::from(STORE);
     if !kernel.exists(store.as_str()) {
         let root = kernel.root().expect("ensure_store: the kernel has no root");
-        let r = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
+        let r = fantastic_kernel::test_support::send_settled(
+            kernel,
+            vec![Item::new(
                 root.id.clone(),
                 json!({
                     "type": "create_agent",
@@ -49,10 +51,11 @@ pub async fn ensure_store(kernel: &Arc<Kernel>, dir: &Path, reader: &str) -> Age
                     "id": STORE,
                     "file": dir.join("creds.yaml").to_string_lossy(),
                 }),
-            )])
-            .await
-            .remove(0)
-            .result;
+            )],
+        )
+        .await
+        .remove(0)
+        .result;
         assert_eq!(r["id"], json!(STORE), "ensure_store: {r}");
     }
     if kernel.exists(reader) {
@@ -79,20 +82,26 @@ pub async fn set_key(
     let store = ensure_store(kernel, dir, reader).await;
     let mut refs = meta_map(kernel, &store, "refs");
     refs.insert(ref_.to_string(), json!({"host": endpoint}));
-    let declared = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
+    let declared = fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(
             AgentId::from("kernel"),
             json!({"type": "update_agent", "id": store.0, "refs": refs}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(declared["updated"], json!(true), "set_key: {declared}");
-    let out = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(
+    let out = fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(
             store.clone(),
             json!({"type": "set", "ref": ref_, "fields": {"api_key": key}}),
-        )])
-        .await
-        .remove(0);
+        )],
+    )
+    .await
+    .remove(0);
     assert_eq!(out.result["stored"], json!(true), "set_key: {}", out.result);
 }
 
@@ -114,13 +123,9 @@ pub fn add_credentials(meta: &mut Map<String, Value>, ref_: &str) {
 }
 
 fn meta_map(kernel: &Kernel, id: &AgentId, key: &str) -> Map<String, Value> {
-    kernel.resolve_target(id.as_str())
-        .and_then(|a| {
-            a.record().meta
-                .get(key)
-                .and_then(Value::as_object)
-                .cloned()
-        })
+    kernel
+        .resolve_target(id.as_str())
+        .and_then(|a| a.record().meta.get(key).and_then(Value::as_object).cloned())
         .unwrap_or_default()
 }
 
@@ -187,7 +192,11 @@ impl fantastic_kernel::bundle::Handler for HeldBundle {
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
         fantastic_kernel::bundle::Handler::verbs(&self.inner)
     }
-    fn dynamic_verbs(&self, a: &fantastic_kernel::Agent, kernel: &fantastic_kernel::Kernel) -> Vec<fantastic_kernel::DynVerb> {
+    fn dynamic_verbs(
+        &self,
+        a: &fantastic_kernel::Agent,
+        kernel: &fantastic_kernel::Kernel,
+    ) -> Vec<fantastic_kernel::DynVerb> {
         fantastic_kernel::bundle::Handler::dynamic_verbs(&self.inner, a, kernel)
     }
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {

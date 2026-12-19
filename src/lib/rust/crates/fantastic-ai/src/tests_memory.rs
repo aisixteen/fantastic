@@ -26,16 +26,22 @@ async fn arrive(kernel: &Arc<Kernel>, ai: &AgentId, text: &str) {
 }
 
 async fn call(kernel: &Arc<Kernel>, target: &str, payload: Value) -> Value {
-    fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from(target), payload)])
-        .await
-        .remove(0)
-        .result
+    fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(AgentId::from(target), payload)],
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 async fn call_as(kernel: &Arc<Kernel>, sender: &AgentId, target: &str, payload: Value) -> Value {
     as_agent(
         sender.clone(),
-        fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from(target), payload)]),
+        fantastic_kernel::test_support::send_settled(
+            kernel,
+            vec![Item::new(AgentId::from(target), payload)],
+        ),
     )
     .await
     .remove(0)
@@ -101,17 +107,20 @@ async fn the_endpoints_count_calibrates_the_estimate() {
     ];
     let provider: Arc<dyn Provider> = Arc::new(Reporting(0));
     // under the trigger by our own estimate (~1000 of a ~12k budget)
-    let out = as_agent(ai.clone(), crate::projection::projected(
-        crate::model_format::pass::Pass::for_test(Arc::clone(&provider)),
-        &ai,
-        &state,
-        &kernel,
-        "cli",
-        "mock",
-        crate::constants::DEFAULT_CONTEXT_WINDOW,
-        msgs.clone(),
-        1,
-    ))
+    let out = as_agent(
+        ai.clone(),
+        crate::projection::projected(
+            crate::model_format::pass::Pass::for_test(Arc::clone(&provider)),
+            &ai,
+            &state,
+            &kernel,
+            "cli",
+            "mock",
+            crate::constants::DEFAULT_CONTEXT_WINDOW,
+            msgs.clone(),
+            1,
+        ),
+    )
     .await
     .expect("projection");
     assert_eq!(out, msgs);
@@ -119,17 +128,20 @@ async fn the_endpoints_count_calibrates_the_estimate() {
     assert_eq!(proj["fired"], json!(false), "{proj}");
     // the endpoint said the same prompt was TEN times bigger — the budget shrinks
     *state.calib.lock().unwrap() = Some(10.0);
-    let out = as_agent(ai.clone(), crate::projection::projected(
-        crate::model_format::pass::Pass::for_test(Arc::clone(&provider)),
-        &ai,
-        &state,
-        &kernel,
-        "cli",
-        "mock",
-        crate::constants::DEFAULT_CONTEXT_WINDOW,
-        msgs.clone(),
-        1,
-    ))
+    let out = as_agent(
+        ai.clone(),
+        crate::projection::projected(
+            crate::model_format::pass::Pass::for_test(Arc::clone(&provider)),
+            &ai,
+            &state,
+            &kernel,
+            "cli",
+            "mock",
+            crate::constants::DEFAULT_CONTEXT_WINDOW,
+            msgs.clone(),
+            1,
+        ),
+    )
     .await;
     assert!(out.is_ok(), "{out:?}");
     let proj = state.projection.lock().unwrap().clone().unwrap();
@@ -362,9 +374,12 @@ async fn an_agent_without_a_memory_store_fails_loud() {
     let boot = call(&kernel, ai.as_str(), json!({"type": "boot"})).await;
     assert_eq!(boot["reason"], json!("missing_arg"), "{boot}");
     assert_eq!(boot["arg"], json!("memory_store_id"), "{boot}");
-    let out = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(ai.clone(), json!({"type": "history"}))])
-        .await
-        .remove(0);
+    let out = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(ai.clone(), json!({"type": "history"}))],
+    )
+    .await
+    .remove(0);
     assert!(
         out.result["error"]
             .as_str()
@@ -381,13 +396,25 @@ async fn an_agent_without_a_memory_store_fails_loud() {
 fn sent_order_moves_only_what_the_request_did_not_hold() {
     let u = |id: i64, c: &str| json!({"role": "user", "content": c, "id": id});
     let order = |rows: Vec<Value>| -> Vec<i64> {
-        crate::memory::sent_order(rows).iter().filter_map(|r| r["id"].as_i64()).collect()
+        crate::memory::sent_order(rows)
+            .iter()
+            .filter_map(|r| r["id"].as_i64())
+            .collect()
     };
     // a batch's three replies, all in the request: nothing moves
-    let read = vec![u(1, "r1"), u(2, "r2"), u(3, "r3"), json!({"role": "assistant", "content": "a", "id": 4, "parent": 3})];
+    let read = vec![
+        u(1, "r1"),
+        u(2, "r2"),
+        u(3, "r3"),
+        json!({"role": "assistant", "content": "a", "id": 4, "parent": 3}),
+    ];
     assert_eq!(order(read), [1, 2, 3, 4]);
     // a message that landed while the pass worked: after the answer
-    let mid = vec![u(1, "task"), u(2, "mid"), json!({"role": "assistant", "content": "a", "id": 3, "parent": 1})];
+    let mid = vec![
+        u(1, "task"),
+        u(2, "mid"),
+        json!({"role": "assistant", "content": "a", "id": 3, "parent": 1}),
+    ];
     assert_eq!(order(mid), [1, 3, 2]);
     // the pass's own recall row stays before its answer; the arrival follows
     let own = vec![
@@ -419,16 +446,26 @@ async fn arrivals_that_come_together_land_in_the_order_of_their_ids() {
     for n in 0..24 {
         let (k, a) = (Arc::clone(&kernel), ai.clone());
         tasks.push(tokio::spawn(async move {
-            as_agent(a.clone(), crate::life::arrived(&k, &a, incoming(&format!("m{n}"), "cli"), false)).await.expect("stored")
+            as_agent(
+                a.clone(),
+                crate::life::arrived(&k, &a, incoming(&format!("m{n}"), "cli"), false),
+            )
+            .await
+            .expect("stored")
         }));
     }
     for t in tasks {
         t.await.unwrap();
     }
-    let head = as_agent(ai.clone(), crate::memory::load_history(&ai, &kernel, false)).await.expect("the head");
+    let head = as_agent(ai.clone(), crate::memory::load_history(&ai, &kernel, false))
+        .await
+        .expect("the head");
     let ids: Vec<i64> = head.iter().filter_map(|r| r["id"].as_i64()).collect();
     assert_eq!(ids.len(), 24);
-    assert!(ids.windows(2).all(|w| w[0] < w[1]), "the head is not in id order: {ids:?}");
+    assert!(
+        ids.windows(2).all(|w| w[0] < w[1]),
+        "the head is not in id order: {ids:?}"
+    );
 }
 
 /// A refused append gives the gate and the debt back: the next arrival is stored and the agent
@@ -436,16 +473,31 @@ async fn arrivals_that_come_together_land_in_the_order_of_their_ids() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refused_arrival_releases_the_gate_and_its_debt() {
     let tmp = TempDir::new().unwrap();
-    let (kernel, ai) = mk_kernel(&tmp, "arr_refused") .await;
+    let (kernel, ai) = mk_kernel(&tmp, "arr_refused").await;
     let huge = "x".repeat(2_000_000);
-    let refused = as_agent(ai.clone(), crate::life::arrived(&kernel, &ai, incoming("too big", &huge), false)).await;
+    let refused = as_agent(
+        ai.clone(),
+        crate::life::arrived(&kernel, &ai, incoming("too big", &huge), false),
+    )
+    .await;
     assert!(refused.is_err(), "a row over the cap is refused");
     let next = tokio::time::timeout(
         Duration::from_secs(10),
-        as_agent(ai.clone(), crate::life::arrived(&kernel, &ai, incoming("fine", "cli"), false)),
+        as_agent(
+            ai.clone(),
+            crate::life::arrived(&kernel, &ai, incoming("fine", "cli"), false),
+        ),
     )
     .await
     .expect("the gate was never released");
     assert!(next.is_ok(), "{next:?}");
-    assert_eq!(crate::state::state_for(&kernel, &ai).life.lock().unwrap().open, 0, "nothing is owed");
+    assert_eq!(
+        crate::state::state_for(&kernel, &ai)
+            .life
+            .lock()
+            .unwrap()
+            .open,
+        0,
+        "nothing is owed"
+    );
 }

@@ -51,7 +51,9 @@ use async_trait::async_trait;
 use fantastic_bundle::{py_json_dumps, py_repr_value, py_splitlines, py_strip};
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use fantastic_kernel::outcome::{body_at, Blob};
-use fantastic_kernel::refusal::{missing, refusal, refusal_hint, with, BAD_ARG, EXISTS, NOT_ALLOWED, NOT_FOUND, UNHANDLED};
+use fantastic_kernel::refusal::{
+    missing, refusal, refusal_hint, with, BAD_ARG, EXISTS, NOT_ALLOWED, NOT_FOUND, UNHANDLED,
+};
 use fantastic_kernel::{AgentId, Kernel};
 use fantastic_memory_rows::{as_id, may_copy, row_refs, stage_rows, stage_tables};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -134,23 +136,33 @@ struct Db<'a>(&'a Connection);
 impl Db<'_> {
     fn has(&self, owner: &str, rid: i64) -> rusqlite::Result<bool> {
         self.0
-            .query_row("SELECT 1 FROM rows WHERE owner = ?1 AND id = ?2", params![owner, rid], |_| Ok(()))
+            .query_row(
+                "SELECT 1 FROM rows WHERE owner = ?1 AND id = ?2",
+                params![owner, rid],
+                |_| Ok(()),
+            )
             .optional()
             .map(|o| o.is_some())
     }
 
     /// The owner's ids, ascending (ram_store keeps `order` sorted by id).
     fn ids(&self, owner: &str) -> rusqlite::Result<Vec<i64>> {
-        let mut st = self.0.prepare_cached("SELECT id FROM rows WHERE owner = ?1 ORDER BY id")?;
-        let out = st.query_map(params![owner], |r| r.get::<_, i64>(0))?.collect();
+        let mut st = self
+            .0
+            .prepare_cached("SELECT id FROM rows WHERE owner = ?1 ORDER BY id")?;
+        let out = st
+            .query_map(params![owner], |r| r.get::<_, i64>(0))?
+            .collect();
         out
     }
 
     fn row(&self, owner: &str, rid: i64) -> rusqlite::Result<Option<Row>> {
         self.0
-            .query_row("SELECT doc FROM rows WHERE owner = ?1 AND id = ?2", params![owner, rid], |r| {
-                r.get::<_, String>(0)
-            })
+            .query_row(
+                "SELECT doc FROM rows WHERE owner = ?1 AND id = ?2",
+                params![owner, rid],
+                |r| r.get::<_, String>(0),
+            )
             .optional()
             .map(|o| o.map(|t| doc(&t)))
     }
@@ -172,10 +184,21 @@ impl Db<'_> {
         desc: bool,
         limit: Option<usize>,
     ) -> rusqlite::Result<(Vec<i64>, usize)> {
-        let marks = kinds.map(|k| vec!["?"; k.len()].join(",")).unwrap_or_default();
-        let (page_key, count_key) = if kinds.is_some() { ("page_kinds", "count_kinds") } else { ("page_all", "count_all") };
+        let marks = kinds
+            .map(|k| vec!["?"; k.len()].join(","))
+            .unwrap_or_default();
+        let (page_key, count_key) = if kinds.is_some() {
+            ("page_kinds", "count_kinds")
+        } else {
+            ("page_all", "count_all")
+        };
         let mut args: Vec<rusqlite::types::Value> = vec![owner.to_string().into()];
-        args.extend(kinds.into_iter().flatten().map(|k| rusqlite::types::Value::from(k.clone())));
+        args.extend(
+            kinds
+                .into_iter()
+                .flatten()
+                .map(|k| rusqlite::types::Value::from(k.clone())),
+        );
         args.push(range.0.unwrap_or(i64::MIN).into());
         args.push(range.1.unwrap_or(i64::MAX).into());
         let count_sql = STORE_TEXTS.render(count_key, &[("marks", &marks)]);
@@ -183,17 +206,35 @@ impl Db<'_> {
             .0
             .prepare_cached(&count_sql)?
             .query_row(rusqlite::params_from_iter(args.iter()), |r| r.get(0))?;
-        args.push(limit.map_or(-1, |l| i64::try_from(l).unwrap_or(i64::MAX)).into());
-        let page_sql = STORE_TEXTS.render(page_key, &[("marks", &marks), ("dir", if desc { "DESC" } else { "ASC" })]);
+        args.push(
+            limit
+                .map_or(-1, |l| i64::try_from(l).unwrap_or(i64::MAX))
+                .into(),
+        );
+        let page_sql = STORE_TEXTS.render(
+            page_key,
+            &[
+                ("marks", &marks),
+                ("dir", if desc { "DESC" } else { "ASC" }),
+            ],
+        );
         let mut st = self.0.prepare_cached(&page_sql)?;
-        let ids = st.query_map(rusqlite::params_from_iter(args), |r| r.get::<_, i64>(0))?.collect::<rusqlite::Result<Vec<i64>>>()?;
+        let ids = st
+            .query_map(rusqlite::params_from_iter(args), |r| r.get::<_, i64>(0))?
+            .collect::<rusqlite::Result<Vec<i64>>>()?;
         Ok((ids, usize::try_from(total).unwrap_or(usize::MAX)))
     }
 
     /// The ids `prune` removes, chosen in SQL: the owner's rows below `before` and the rows named in
     /// `wanted`, except those whose `kind` is in `keep`. A row is decoded only when its `kind` is not
     /// text (and so SQL cannot compare it with `keep` as the exact test does).
-    fn doomed(&self, owner: &str, before: Option<i64>, wanted: &HashSet<i64>, keep: &[Value]) -> rusqlite::Result<HashSet<i64>> {
+    fn doomed(
+        &self,
+        owner: &str,
+        before: Option<i64>,
+        wanted: &HashSet<i64>,
+        keep: &[Value],
+    ) -> rusqlite::Result<HashSet<i64>> {
         let texts: Vec<&str> = keep.iter().filter_map(Value::as_str).collect();
         let null_kept = keep.contains(&Value::Null);
         let marks = vec!["?"; texts.len()].join(",");
@@ -206,15 +247,25 @@ impl Db<'_> {
         let mut out: HashSet<i64> = HashSet::new();
         let mut run = |key: &str, bound: i64| -> rusqlite::Result<()> {
             let sql = STORE_TEXTS.render(key, &[("keep", &clause)]);
-            let mut args: Vec<rusqlite::types::Value> = vec![owner.to_string().into(), bound.into()];
-            args.extend(texts.iter().map(|t| rusqlite::types::Value::from((*t).to_string())));
+            let mut args: Vec<rusqlite::types::Value> =
+                vec![owner.to_string().into(), bound.into()];
+            args.extend(
+                texts
+                    .iter()
+                    .map(|t| rusqlite::types::Value::from((*t).to_string())),
+            );
             let mut st = self.0.prepare_cached(&sql)?;
             let found = st
-                .query_map(rusqlite::params_from_iter(args), |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?)))?
+                .query_map(rusqlite::params_from_iter(args), |r| {
+                    Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?))
+                })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             for (i, kind_type) in found {
                 if !matches!(kind_type.as_deref(), None | Some("text" | "null")) {
-                    let kind = self.row(owner, i)?.and_then(|r| r.get("kind").cloned()).unwrap_or(Value::Null);
+                    let kind = self
+                        .row(owner, i)?
+                        .and_then(|r| r.get("kind").cloned())
+                        .unwrap_or(Value::Null);
                     if keep.contains(&kind) {
                         continue;
                     }
@@ -233,9 +284,21 @@ impl Db<'_> {
     }
 
     /// The ids of one owner strictly between `lo` and `hi` (either open), ascending.
-    fn ids_between(&self, owner: &str, lo: Option<i64>, hi: Option<i64>) -> rusqlite::Result<Vec<i64>> {
-        let mut st = self.0.prepare_cached("SELECT id FROM rows WHERE owner = ?1 AND id > ?2 AND id < ?3 ORDER BY id")?;
-        let out = st.query_map(params![owner, lo.unwrap_or(i64::MIN), hi.unwrap_or(i64::MAX)], |r| r.get::<_, i64>(0))?.collect();
+    fn ids_between(
+        &self,
+        owner: &str,
+        lo: Option<i64>,
+        hi: Option<i64>,
+    ) -> rusqlite::Result<Vec<i64>> {
+        let mut st = self.0.prepare_cached(
+            "SELECT id FROM rows WHERE owner = ?1 AND id > ?2 AND id < ?3 ORDER BY id",
+        )?;
+        let out = st
+            .query_map(
+                params![owner, lo.unwrap_or(i64::MIN), hi.unwrap_or(i64::MAX)],
+                |r| r.get::<_, i64>(0),
+            )?
+            .collect();
         out
     }
 
@@ -255,7 +318,10 @@ impl Db<'_> {
         kinds: Option<&[String]>,
         only: Option<&[i64]>,
     ) -> rusqlite::Result<HashMap<i64, Row>> {
-        let pushed = |k: &str| eq.iter().any(|(x, v)| x == k && (v.is_string() || v.as_i64().is_some()));
+        let pushed = |k: &str| {
+            eq.iter()
+                .any(|(x, v)| x == k && (v.is_string() || v.as_i64().is_some()))
+        };
         let index = if pushed("name") {
             " INDEXED BY rows_by_name"
         } else if pushed("parent") {
@@ -298,10 +364,15 @@ impl Db<'_> {
             sql.push_str(STORE_TEXTS.text("only_ids"));
             args.push(json!(only).to_string().into());
         }
-        fn run(st: &mut rusqlite::Statement<'_>, args: Vec<rusqlite::types::Value>) -> rusqlite::Result<HashMap<i64, Row>> {
-            st.query_map(rusqlite::params_from_iter(args), |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
-                .map(|x| x.map(|(i, t)| (i, doc(&t))))
-                .collect()
+        fn run(
+            st: &mut rusqlite::Statement<'_>,
+            args: Vec<rusqlite::types::Value>,
+        ) -> rusqlite::Result<HashMap<i64, Row>> {
+            st.query_map(rusqlite::params_from_iter(args), |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+            })?
+            .map(|x| x.map(|(i, t)| (i, doc(&t))))
+            .collect()
         }
         let mut st = self.0.prepare_cached(&sql)?;
         let out = run(&mut st, args);
@@ -312,16 +383,22 @@ impl Db<'_> {
     fn refs(&self, owner: &str, fold: i64) -> rusqlite::Result<Option<Vec<i64>>> {
         let listed = self
             .0
-            .query_row("SELECT 1 FROM ref_lists WHERE owner = ?1 AND fold = ?2", params![owner, fold], |_| Ok(()))
+            .query_row(
+                "SELECT 1 FROM ref_lists WHERE owner = ?1 AND fold = ?2",
+                params![owner, fold],
+                |_| Ok(()),
+            )
             .optional()?
             .is_some();
         if !listed {
             return Ok(None);
         }
-        let mut st = self
-            .0
-            .prepare_cached("SELECT member FROM fold_refs WHERE owner = ?1 AND fold = ?2 ORDER BY pos")?;
-        let ms = st.query_map(params![owner, fold], |r| r.get::<_, i64>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut st = self.0.prepare_cached(
+            "SELECT member FROM fold_refs WHERE owner = ?1 AND fold = ?2 ORDER BY pos",
+        )?;
+        let ms = st
+            .query_map(params![owner, fold], |r| r.get::<_, i64>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(Some(ms))
     }
 
@@ -331,7 +408,10 @@ impl Db<'_> {
             return Ok(None);
         };
         if let Some(refs) = self.refs(owner, rid)? {
-            out.insert("refs".to_string(), Value::Array(refs.into_iter().map(Value::from).collect()));
+            out.insert(
+                "refs".to_string(),
+                Value::Array(refs.into_iter().map(Value::from).collect()),
+            );
         }
         Ok(Some(out))
     }
@@ -341,8 +421,10 @@ impl Db<'_> {
             "INSERT OR REPLACE INTO ref_lists (owner, fold) VALUES (?1, ?2)",
             params![owner, fold],
         )?;
-        self.0
-            .execute("DELETE FROM fold_refs WHERE owner = ?1 AND fold = ?2", params![owner, fold])?;
+        self.0.execute(
+            "DELETE FROM fold_refs WHERE owner = ?1 AND fold = ?2",
+            params![owner, fold],
+        )?;
         for (pos, m) in members.iter().enumerate() {
             self.0.execute(
                 "INSERT INTO fold_refs (owner, fold, pos, member) VALUES (?1, ?2, ?3, ?4)",
@@ -354,11 +436,10 @@ impl Db<'_> {
 
     /// Put one row's lowercased text into the search index (which keeps trigrams, not the text).
     fn index(&self, owner: &str, rid: i64, text: &str) -> rusqlite::Result<()> {
-        self.0.execute(STORE_TEXTS.text("text_id_put"), params![owner, rid])?;
-        self.0.execute(
-            STORE_TEXTS.text("text_put"),
-            params![text.to_lowercase()],
-        )?;
+        self.0
+            .execute(STORE_TEXTS.text("text_id_put"), params![owner, rid])?;
+        self.0
+            .execute(STORE_TEXTS.text("text_put"), params![text.to_lowercase()])?;
         Ok(())
     }
 
@@ -398,15 +479,18 @@ impl Db<'_> {
     fn delete(&self, owner: &str, doomed: &HashSet<i64>) -> rusqlite::Result<usize> {
         let mut rows = 0usize;
         for rid in doomed {
-            rows += self
-                .0
-                .execute("DELETE FROM rows WHERE owner = ?1 AND id = ?2", params![owner, rid])?;
+            rows += self.0.execute(
+                "DELETE FROM rows WHERE owner = ?1 AND id = ?2",
+                params![owner, rid],
+            )?;
         }
         Ok(rows)
     }
 
     fn dump(&self) -> rusqlite::Result<Value> {
-        let mut st = self.0.prepare("SELECT owner, doc FROM rows ORDER BY owner, id")?;
+        let mut st = self
+            .0
+            .prepare("SELECT owner, doc FROM rows ORDER BY owner, id")?;
         let rows: Vec<Value> = st
             .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
             .map(|x| {
@@ -418,9 +502,12 @@ impl Db<'_> {
                 })
             })
             .collect::<rusqlite::Result<_>>()?;
-        let mut st = self.0.prepare("SELECT owner, fold FROM ref_lists ORDER BY owner, fold")?;
-        let lists: Vec<(String, i64)> =
-            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+        let mut st = self
+            .0
+            .prepare("SELECT owner, fold FROM ref_lists ORDER BY owner, fold")?;
+        let lists: Vec<(String, i64)> = st
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
         let mut fold_refs = Vec::new();
         for (owner, fold) in lists {
             let members = self.refs(&owner, fold)?.unwrap_or_default();
@@ -444,14 +531,16 @@ fn guid(kernel: &Arc<Kernel>) -> Option<String> {
 }
 
 fn record(kernel: &Arc<Kernel>, id: &AgentId) -> Map<String, Value> {
-    kernel.resolve_target(id.as_str())
+    kernel
+        .resolve_target(id.as_str())
         .map(|a| a.record().meta.clone())
         .unwrap_or_default()
 }
 
 /// The agent's own folder (empty when it is gone).
 fn own_root(kernel: &Arc<Kernel>, id: &AgentId) -> PathBuf {
-    kernel.resolve_target(id.as_str())
+    kernel
+        .resolve_target(id.as_str())
         .map(|a| a.root_path.clone())
         .unwrap_or_default()
 }
@@ -482,7 +571,13 @@ fn caller(kernel: &Arc<Kernel>) -> Result<(String, String), Value> {
 
 /// The `read` reply for `page` (ids in answer order) out of `total` matches: each row whole, and
 /// the cursor `next` when the page left some behind.
-fn finish_read(db: &Db<'_>, owner: &str, page: Vec<i64>, total: usize, limit: Option<usize>) -> Result<Value, Value> {
+fn finish_read(
+    db: &Db<'_>,
+    owner: &str,
+    page: Vec<i64>,
+    total: usize,
+    limit: Option<usize>,
+) -> Result<Value, Value> {
     let next = match (limit, page.last()) {
         (Some(_), Some(last)) if total > page.len() => Value::from(*last),
         _ => Value::Null,
@@ -506,7 +601,10 @@ fn query_run(allowed: Vec<(String, Result<PathBuf, String>)>, a: &verbs::Query) 
     let Some((_, resolved)) = allowed.into_iter().find(|(f, _)| *f == a.db) else {
         let mut r = refusal_hint(
             NOT_ALLOWED,
-            format!("sqlite_store: query: {:?} is not in this store's query_allow", a.db),
+            format!(
+                "sqlite_store: query: {:?} is not in this store's query_allow",
+                a.db
+            ),
             "name one entry of the record's `query_allow`, as written there",
         );
         with(&mut r, "arg", json!("db"));
@@ -517,7 +615,10 @@ fn query_run(allowed: Vec<(String, Result<PathBuf, String>)>, a: &verbs::Query) 
         Err(e) => return bad("db", e),
     };
     if !path.is_file() {
-        let mut r = refusal(NOT_FOUND, format!("sqlite_store: query: {:?} does not exist", a.db));
+        let mut r = refusal(
+            NOT_FOUND,
+            format!("sqlite_store: query: {:?} does not exist", a.db),
+        );
         with(&mut r, "arg", json!("db"));
         return r;
     }
@@ -539,7 +640,12 @@ fn query_run(allowed: Vec<(String, Result<PathBuf, String>)>, a: &verbs::Query) 
                 },
             },
             Value::String(s) => rusqlite::types::Value::Text(s.clone()),
-            _ => return bad("params", "each param is null, a boolean, a number or a string".to_string()),
+            _ => {
+                return bad(
+                    "params",
+                    "each param is null, a boolean, a number or a string".to_string(),
+                )
+            }
         });
     }
     let conn = match Connection::open_with_flags(
@@ -557,21 +663,30 @@ fn query_run(allowed: Vec<(String, Result<PathBuf, String>)>, a: &verbs::Query) 
     conn.authorizer(Some(|ctx: rusqlite::hooks::AuthContext<'_>| {
         use rusqlite::hooks::{AuthAction, Authorization};
         match ctx.action {
-            AuthAction::Select | AuthAction::Read { .. } | AuthAction::Function { .. } | AuthAction::Recursive => Authorization::Allow,
+            AuthAction::Select
+            | AuthAction::Read { .. }
+            | AuthAction::Function { .. }
+            | AuthAction::Recursive => Authorization::Allow,
             _ => Authorization::Deny,
         }
     }));
     // One statement: the batch yields a second one when there is one.
     let mut batch = rusqlite::Batch::new(&conn, &a.sql);
     let denied = |e: &rusqlite::Error| match e {
-        rusqlite::Error::SqlInputError { error, .. } => error.code == rusqlite::ErrorCode::AuthorizationForStatementDenied,
-        rusqlite::Error::SqliteFailure(e, _) => e.code == rusqlite::ErrorCode::AuthorizationForStatementDenied,
+        rusqlite::Error::SqlInputError { error, .. } => {
+            error.code == rusqlite::ErrorCode::AuthorizationForStatementDenied
+        }
+        rusqlite::Error::SqliteFailure(e, _) => {
+            e.code == rusqlite::ErrorCode::AuthorizationForStatementDenied
+        }
         _ => false,
     };
     let mut stmt = match batch.next() {
         Ok(Some(s)) => s,
         Ok(None) => return bad("sql", "`sql` holds no statement".to_string()),
-        Err(e) if denied(&e) => return bad("sql", "only a read-only select is allowed".to_string()),
+        Err(e) if denied(&e) => {
+            return bad("sql", "only a read-only select is allowed".to_string())
+        }
         Err(e) => return bad("sql", e.to_string()),
     };
     match batch.next() {
@@ -586,10 +701,18 @@ fn query_run(allowed: Vec<(String, Result<PathBuf, String>)>, a: &verbs::Query) 
     if stmt.parameter_count() != binds.len() {
         return bad(
             "params",
-            format!("the statement has {} placeholder(s), `params` has {}", stmt.parameter_count(), binds.len()),
+            format!(
+                "the statement has {} placeholder(s), `params` has {}",
+                stmt.parameter_count(),
+                binds.len()
+            ),
         );
     }
-    let columns: Vec<String> = stmt.column_names().into_iter().map(str::to_string).collect();
+    let columns: Vec<String> = stmt
+        .column_names()
+        .into_iter()
+        .map(str::to_string)
+        .collect();
     let mut rows = match stmt.query(rusqlite::params_from_iter(binds.iter())) {
         Ok(r) => r,
         Err(e) => return bad("sql", e.to_string()),
@@ -609,7 +732,9 @@ fn query_run(allowed: Vec<(String, Result<PathBuf, String>)>, a: &verbs::Query) 
                         Ok(rusqlite::types::ValueRef::Null) => Value::Null,
                         Ok(rusqlite::types::ValueRef::Integer(n)) => json!(n),
                         Ok(rusqlite::types::ValueRef::Real(f)) => json!(f),
-                        Ok(rusqlite::types::ValueRef::Text(t)) => Value::from(String::from_utf8_lossy(t).into_owned()),
+                        Ok(rusqlite::types::ValueRef::Text(t)) => {
+                            Value::from(String::from_utf8_lossy(t).into_owned())
+                        }
                         Ok(rusqlite::types::ValueRef::Blob(b)) => json!({"bytes": b.len()}),
                         Err(e) => return bad("sql", e.to_string()),
                     });
@@ -682,7 +807,11 @@ pub fn resolve_path(
         return Err(escapes());
     }
     let rest = joined.strip_prefix(probe).map_err(|_| escapes())?;
-    Ok(if rest.as_os_str().is_empty() { real } else { real.join(rest) })
+    Ok(if rest.as_os_str().is_empty() {
+        real
+    } else {
+        real.join(rest)
+    })
 }
 
 /// The `sqlite_store.tools` bundle. Its connections are the KERNEL'S state
@@ -705,7 +834,10 @@ fn conns(kernel: &Kernel) -> Arc<Conns> {
 async fn blocking(f: impl FnOnce() -> Value + Send + 'static) -> Value {
     match tokio::task::spawn_blocking(f).await {
         Ok(v) => v,
-        Err(e) => refusal(UNHANDLED, STORE_TEXTS.render("store_task_failed", &[("why", &e.to_string())])),
+        Err(e) => refusal(
+            UNHANDLED,
+            STORE_TEXTS.render("store_task_failed", &[("why", &e.to_string())]),
+        ),
     }
 }
 
@@ -715,14 +847,22 @@ async fn blocking(f: impl FnOnce() -> Value + Send + 'static) -> Value {
 /// runs before the final flush, which still writes rows. Returns one line per
 /// store that could not checkpoint.
 pub fn close_all(kernel: &Kernel) -> Vec<String> {
-    close_all_within(kernel, std::time::Duration::from_secs_f64(fantastic_kernel::kernel::SHUTDOWN_VERB_TIMEOUT))
+    close_all_within(
+        kernel,
+        std::time::Duration::from_secs_f64(fantastic_kernel::kernel::SHUTDOWN_VERB_TIMEOUT),
+    )
 }
 
 /// [`close_all`], giving a store `wait` to free its connection: a store a read or a prune still
 /// holds past that is left open, and named in the lines returned (SQLite recovers its WAL on the
 /// next open).
 fn close_all_within(kernel: &Kernel, wait: std::time::Duration) -> Vec<String> {
-    let all: Vec<(String, Arc<Mutex<Connection>>)> = conns(kernel).0.lock().expect("sqlite_store poisoned").drain().collect();
+    let all: Vec<(String, Arc<Mutex<Connection>>)> = conns(kernel)
+        .0
+        .lock()
+        .expect("sqlite_store poisoned")
+        .drain()
+        .collect();
     let until = std::time::Instant::now() + wait;
     let mut errs = Vec::new();
     for (id, c) in all {
@@ -737,7 +877,10 @@ fn close_all_within(kernel: &Kernel, wait: std::time::Duration) -> Vec<String> {
             }
         };
         let Some(c) = held else {
-            errs.push(STORE_TEXTS.render("close_busy", &[("id", &id), ("secs", &format!("{:.0}", wait.as_secs_f64()))]));
+            errs.push(STORE_TEXTS.render(
+                "close_busy",
+                &[("id", &id), ("secs", &format!("{:.0}", wait.as_secs_f64()))],
+            ));
             continue;
         };
         if let Err(e) = c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(())) {
@@ -750,7 +893,12 @@ fn close_all_within(kernel: &Kernel, wait: std::time::Duration) -> Vec<String> {
 impl SqliteStoreBundle {
     /// The store's connection, opened (and the schema ensured) on first use.
     fn conn(&self, id: &AgentId, kernel: &Arc<Kernel>) -> Result<Arc<Mutex<Connection>>, Value> {
-        if let Some(c) = conns(kernel).0.lock().expect("sqlite_store poisoned").get(&id.0) {
+        if let Some(c) = conns(kernel)
+            .0
+            .lock()
+            .expect("sqlite_store poisoned")
+            .get(&id.0)
+        {
             return Ok(Arc::clone(c));
         }
         let path =
@@ -760,13 +908,17 @@ impl SqliteStoreBundle {
                 r
             })?;
         if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| refusal(UNHANDLED, format!("sqlite_store: {}: {e}", dir.display())))?;
+            std::fs::create_dir_all(dir)
+                .map_err(|e| refusal(UNHANDLED, format!("sqlite_store: {}: {e}", dir.display())))?;
         }
         let c = Connection::open(&path).map_err(db_err)?;
         // first: switching to WAL takes a lock another opener may hold for a moment
-        c.busy_timeout(std::time::Duration::from_secs(5)).map_err(db_err)?;
-        c.pragma_update(None, "journal_mode", "WAL").map_err(db_err)?;
-        let sync = match serde_json::from_value::<record::Record>(Value::Object(record(kernel, id))) {
+        c.busy_timeout(std::time::Duration::from_secs(5))
+            .map_err(db_err)?;
+        c.pragma_update(None, "journal_mode", "WAL")
+            .map_err(db_err)?;
+        let sync = match serde_json::from_value::<record::Record>(Value::Object(record(kernel, id)))
+        {
             Ok(r) => r.synchronous,
             Err(e) => return Err(refusal(BAD_ARG, format!("sqlite_store: the record: {e}"))),
         };
@@ -776,22 +928,30 @@ impl SqliteStoreBundle {
         };
         c.pragma_update(None, "synchronous", sync).map_err(db_err)?;
         // A deleted row's bytes are zeroed in place, not left in a free page.
-        c.pragma_update(None, "secure_delete", "ON").map_err(db_err)?;
+        c.pragma_update(None, "secure_delete", "ON")
+            .map_err(db_err)?;
         let old_index = c
-            .query_row(STORE_TEXTS.text("text_idx_sql"), [], |r| r.get::<_, String>(0))
+            .query_row(STORE_TEXTS.text("text_idx_sql"), [], |r| {
+                r.get::<_, String>(0)
+            })
             .ok()
             .filter(|sql| !sql.contains("contentless_delete"));
         if old_index.is_some() {
             // A database whose index still holds its own copy of the text: built again, once.
             // Drop, schema and re-insert are ONE transaction, so a failure rolls all back and the next open retries.
-            c.execute_batch(STORE_TEXTS.text("text_idx_drop")).map_err(db_err)?;
-            let done = c.execute_batch(STORE_TEXTS.text("schema")).and_then(|()| reindex(&c)).and_then(|()| c.execute_batch("COMMIT"));
+            c.execute_batch(STORE_TEXTS.text("text_idx_drop"))
+                .map_err(db_err)?;
+            let done = c
+                .execute_batch(STORE_TEXTS.text("schema"))
+                .and_then(|()| reindex(&c))
+                .and_then(|()| c.execute_batch("COMMIT"));
             if let Err(e) = done {
                 let _ = c.execute_batch("ROLLBACK");
                 return Err(db_err(e));
             }
         } else {
-            c.execute_batch(STORE_TEXTS.text("schema")).map_err(db_err)?;
+            c.execute_batch(STORE_TEXTS.text("schema"))
+                .map_err(db_err)?;
         }
         let c = Arc::new(Mutex::new(c));
         conns(kernel)
@@ -835,7 +995,11 @@ impl SqliteStoreBundle {
             match out {
                 Ok(v) => match tx.commit() {
                     Ok(()) => {
-                        if fold_wal && v.get("pruned").and_then(Value::as_u64).is_some_and(|n| n > 0) {
+                        if fold_wal
+                            && v.get("pruned")
+                                .and_then(Value::as_u64)
+                                .is_some_and(|n| n > 0)
+                        {
                             let _ = c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
                         }
                         v
@@ -852,7 +1016,11 @@ impl SqliteStoreBundle {
     }
 
     /// The files in `query_allow` as written, each resolved by [`resolve_path`] (the same rules as `path`).
-    fn allowed(&self, id: &AgentId, kernel: &Arc<Kernel>) -> Vec<(String, Result<PathBuf, String>)> {
+    fn allowed(
+        &self,
+        id: &AgentId,
+        kernel: &Arc<Kernel>,
+    ) -> Vec<(String, Result<PathBuf, String>)> {
         let rec = record(kernel, id);
         let own = own_root(kernel, id);
         rec.get("query_allow")
@@ -866,8 +1034,8 @@ impl SqliteStoreBundle {
                 let r = resolve_path(&one, kernel, &own).map_err(|e| {
                     // `resolve_path` speaks of `path`, and may carry a host path
                     let e = e.replace("`path`", "`query_allow`");
-                    let host_path = e.starts_with("sqlite_store: /")
-                        || e.contains(&own.display().to_string());
+                    let host_path =
+                        e.starts_with("sqlite_store: /") || e.contains(&own.display().to_string());
                     if host_path {
                         "the `query_allow` entry does not resolve".to_string()
                     } else {
@@ -889,7 +1057,10 @@ impl SqliteStoreBundle {
         let rec = record(kernel, id);
         let counts = self
             .tx(id, kernel, |db| {
-                let q = |sql: &str| db.0.query_row(sql, [], |r| r.get::<_, i64>(0)).map_err(db_err);
+                let q = |sql: &str| {
+                    db.0.query_row(sql, [], |r| r.get::<_, i64>(0))
+                        .map_err(db_err)
+                };
                 Ok(json!([
                     q("SELECT COUNT(DISTINCT owner) FROM rows")?,
                     q("SELECT COUNT(*) FROM rows")?,
@@ -899,10 +1070,7 @@ impl SqliteStoreBundle {
         let n = |i: usize| counts.get(i).cloned().unwrap_or(Value::Null);
         let mut out = Map::new();
         out.insert("id".to_string(), Value::from(id.0.clone()));
-        out.insert(
-            "sentence".to_string(),
-            Value::from(MAN),
-        );
+        out.insert("sentence".to_string(), Value::from(MAN));
         out.insert("durable".to_string(), Value::Bool(true));
         out.insert(
             "path".to_string(),
@@ -911,7 +1079,10 @@ impl SqliteStoreBundle {
         out.insert("owners".to_string(), n(0));
         out.insert("rows".to_string(), n(1));
         if counts.get("error").is_some() {
-            out.insert("error".to_string(), counts.get("error").cloned().unwrap_or(Value::Null));
+            out.insert(
+                "error".to_string(),
+                counts.get("error").cloned().unwrap_or(Value::Null),
+            );
         }
         out.insert("optional_verbs".to_string(), json!(["search"]));
         // the allowlist `query` reads, as (file, size) rows; a file not there yet has no size
@@ -919,7 +1090,10 @@ impl SqliteStoreBundle {
             .allowed(id, kernel)
             .into_iter()
             .map(|(file, p)| {
-                let size = p.ok().and_then(|p| std::fs::metadata(p).ok()).map(|m| m.len());
+                let size = p
+                    .ok()
+                    .and_then(|p| std::fs::metadata(p).ok())
+                    .map(|m| m.len());
                 json!({"file": file, "size": size})
             })
             .collect();
@@ -935,11 +1109,17 @@ impl SqliteStoreBundle {
         let k = Arc::clone(kernel);
         self.tx(id, kernel, move |db| {
             let staged = stage_rows(&a.rows, || k.mint_id())?;
-            let batch: HashSet<i64> = staged.iter().filter_map(|r| r.get("id").and_then(as_id)).collect();
+            let batch: HashSet<i64> = staged
+                .iter()
+                .filter_map(|r| r.get("id").and_then(as_id))
+                .collect();
             for r in &staged {
                 let rid = r.get("id").and_then(Value::as_i64).unwrap_or(0);
                 if db.has(&owner, rid).map_err(db_err)? {
-                    let mut e = refusal(EXISTS, format!("append: row {rid} already exists for this owner"));
+                    let mut e = refusal(
+                        EXISTS,
+                        format!("append: row {rid} already exists for this owner"),
+                    );
                     with(&mut e, "id", json!(rid));
                     return Err(e);
                 }
@@ -962,13 +1142,19 @@ impl SqliteStoreBundle {
                 if !missing_refs.is_empty() {
                     let mut e = refusal(
                         NOT_FOUND,
-                        format!("append: row {rid} refs rows that do not exist for this owner: {}", py_repr_value(&Value::Array(missing_refs))),
+                        format!(
+                            "append: row {rid} refs rows that do not exist for this owner: {}",
+                            py_repr_value(&Value::Array(missing_refs))
+                        ),
                     );
                     with(&mut e, "arg", json!("rows"));
                     return Err(e);
                 }
             }
-            let ids: Vec<Value> = staged.iter().map(|r| r.get("id").cloned().unwrap_or(Value::Null)).collect();
+            let ids: Vec<Value> = staged
+                .iter()
+                .map(|r| r.get("id").cloned().unwrap_or(Value::Null))
+                .collect();
             let n = staged.len();
             db.insert(&owner, &staged).map_err(db_err)?;
             Ok(json!({"ids": ids, "appended": n}))
@@ -993,7 +1179,12 @@ impl SqliteStoreBundle {
             // that kind, found in the `kind` index. The same bounds are applied
             // again below — idempotent.
             let (lo, hi) = if let Some(flk) = flk {
-                (db.marker(&owner, flk).map_err(db_err)?.map(|m| m.saturating_sub(1)), None)
+                (
+                    db.marker(&owner, flk)
+                        .map_err(db_err)?
+                        .map(|m| m.saturating_sub(1)),
+                    None,
+                )
             } else {
                 match (desc, after) {
                     (true, Some(a)) => (None, Some(before.map_or(a, |b| b.min(a)))),
@@ -1005,7 +1196,10 @@ impl SqliteStoreBundle {
             // still in play.
             let needs_rows = a.kinds.is_some() || a.r#match.as_ref().is_some_and(|m| !m.is_empty());
             let kinds: Option<Vec<String>> = a.kinds.as_ref().and_then(|k| {
-                let s: Vec<String> = k.iter().filter_map(|x| x.as_str().map(str::to_string)).collect();
+                let s: Vec<String> = k
+                    .iter()
+                    .filter_map(|x| x.as_str().map(str::to_string))
+                    .collect();
                 (s.len() == k.len() && !s.is_empty()).then_some(s)
             });
             let no_match = a.r#match.as_ref().is_none_or(|m| m.is_empty());
@@ -1016,12 +1210,21 @@ impl SqliteStoreBundle {
             if flk.is_none() && a.ids.is_none() && (kinds_exact || !needs_rows) {
                 let limit = a.limit.map(|l| usize::try_from(l).unwrap_or(usize::MAX));
                 let (page, total) = db
-                    .ids_page(&owner, (lo, hi), kinds.as_deref().filter(|_| kinds_exact), desc, limit)
+                    .ids_page(
+                        &owner,
+                        (lo, hi),
+                        kinds.as_deref().filter(|_| kinds_exact),
+                        desc,
+                        limit,
+                    )
                     .map_err(db_err)?;
                 return finish_read(db, &owner, page, total, limit);
             }
             let (mut ids, rows) = if !needs_rows {
-                (db.ids_between(&owner, lo, hi).map_err(db_err)?, HashMap::new())
+                (
+                    db.ids_between(&owner, lo, hi).map_err(db_err)?,
+                    HashMap::new(),
+                )
             } else {
                 // SQLite narrows by the `match` fields (strings, integers) and the
                 // `kinds` first — a superset of the exact filter below, which still
@@ -1032,14 +1235,18 @@ impl SqliteStoreBundle {
                     .as_ref()
                     .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
                     .unwrap_or_default();
-                let rows = db.rows_between(&owner, lo, hi, &eq, kinds.as_deref(), a.ids.as_deref()).map_err(db_err)?;
+                let rows = db
+                    .rows_between(&owner, lo, hi, &eq, kinds.as_deref(), a.ids.as_deref())
+                    .map_err(db_err)?;
                 let mut ids: Vec<i64> = rows.keys().copied().collect();
                 ids.sort_unstable();
                 (ids, rows)
             };
             let row_of = |i: &i64| rows.get(i).cloned().unwrap_or_default();
             if let Some(kinds) = a.kinds.as_ref().filter(|_| !kinds_exact) {
-                ids.retain(|i| kinds.contains(&row_of(i).get("kind").cloned().unwrap_or(Value::Null)));
+                ids.retain(|i| {
+                    kinds.contains(&row_of(i).get("kind").cloned().unwrap_or(Value::Null))
+                });
             }
             if let Some(m) = a.r#match.as_ref() {
                 ids.retain(|i| {
@@ -1093,18 +1300,22 @@ impl SqliteStoreBundle {
                 // The contentless index answers a phrase of three characters or more; a shorter
                 // query has no trigram to look up, so every row is a candidate and the line scan decides.
                 let found = if q.chars().count() >= 3 {
-                    let mut st = db
-                        .0
-                        .prepare_cached(STORE_TEXTS.text("text_match"))
-                        .map_err(db_err)?;
+                    let mut st =
+                        db.0.prepare_cached(STORE_TEXTS.text("text_match"))
+                            .map_err(db_err)?;
                     let found = st
-                        .query_map(params![owner, format!("\"{}\"", q.replace('"', "\"\""))], |r| r.get::<_, i64>(0))
+                        .query_map(
+                            params![owner, format!("\"{}\"", q.replace('"', "\"\""))],
+                            |r| r.get::<_, i64>(0),
+                        )
                         .map_err(db_err)?
                         .collect::<rusqlite::Result<HashSet<i64>>>()
                         .map_err(db_err)?;
                     found
                 } else {
-                    let mut st = db.0.prepare_cached(STORE_TEXTS.text("text_ids_of")).map_err(db_err)?;
+                    let mut st =
+                        db.0.prepare_cached(STORE_TEXTS.text("text_ids_of"))
+                            .map_err(db_err)?;
                     let found = st
                         .query_map(params![owner], |r| r.get::<_, i64>(0))
                         .map_err(db_err)?
@@ -1122,7 +1333,9 @@ impl SqliteStoreBundle {
                 if !hits.contains(i) {
                     continue;
                 }
-                let Some(row) = db.row(&owner, *i).map_err(db_err)? else { continue };
+                let Some(row) = db.row(&owner, *i).map_err(db_err)? else {
+                    continue;
+                };
                 let text = text_of(&row);
                 for (n, line) in py_splitlines(&text).into_iter().enumerate() {
                     if line.to_lowercase().contains(&q) {
@@ -1184,7 +1397,10 @@ impl SqliteStoreBundle {
             let batch: HashSet<i64> = ids.iter().copied().collect();
             for rid in &ids {
                 if db.has(&to, *rid).map_err(db_err)? {
-                    let mut e = refusal(EXISTS, format!("copy: row {rid} already exists for {}", a.to));
+                    let mut e = refusal(
+                        EXISTS,
+                        format!("copy: row {rid} already exists for {}", a.to),
+                    );
                     with(&mut e, "id", json!(rid));
                     return Err(e);
                 }
@@ -1213,7 +1429,10 @@ impl SqliteStoreBundle {
                 if !missing_refs.is_empty() {
                     let mut e = refusal(
                         NOT_FOUND,
-                        format!("copy: row {rid} refs rows that are not copied: {}", py_repr_value(&Value::Array(missing_refs))),
+                        format!(
+                            "copy: row {rid} refs rows that are not copied: {}",
+                            py_repr_value(&Value::Array(missing_refs))
+                        ),
                     );
                     with(&mut e, "arg", json!("ids"));
                     return Err(e);
@@ -1233,10 +1452,7 @@ impl SqliteStoreBundle {
         };
         self.tx(id, kernel, move |db| {
             // The WHOLE store is replaced, in this one transaction.
-            db.0
-                .execute_batch(
-                    STORE_TEXTS.text("wipe_all"),
-                )
+            db.0.execute_batch(STORE_TEXTS.text("wipe_all"))
                 .map_err(db_err)?;
             let mut rows = 0usize;
             for (owner, rs) in &staged.rows {
@@ -1251,7 +1467,13 @@ impl SqliteStoreBundle {
         .await
     }
 
-    async fn put_bytes(&self, id: &AgentId, a: verbs::PutBytes, body: Option<&Blob>, kernel: &Arc<Kernel>) -> Value {
+    async fn put_bytes(
+        &self,
+        id: &AgentId,
+        a: verbs::PutBytes,
+        body: Option<&Blob>,
+        kernel: &Arc<Kernel>,
+    ) -> Value {
         let (owner, _) = match caller(kernel) {
             Ok(o) => o,
             Err(r) => return r,
@@ -1272,7 +1494,12 @@ impl SqliteStoreBundle {
         .await
     }
 
-    async fn get_bytes(&self, id: &AgentId, a: verbs::GetBytes, kernel: &Arc<Kernel>) -> (Value, Option<Blob>) {
+    async fn get_bytes(
+        &self,
+        id: &AgentId,
+        a: verbs::GetBytes,
+        kernel: &Arc<Kernel>,
+    ) -> (Value, Option<Blob>) {
         let (owner, _) = match caller(kernel) {
             Ok(o) => o,
             Err(r) => return (r, None),
@@ -1280,36 +1507,40 @@ impl SqliteStoreBundle {
         let key = a.ref_name.clone();
         let found: Arc<Mutex<Option<Vec<u8>>>> = Arc::default();
         let stash = Arc::clone(&found);
-        let out = self.tx(id, kernel, move |db| {
-            let row = db
-                .0
-                .query_row(
-                    "SELECT media_type, data FROM blobs WHERE owner = ?1 AND ref = ?2",
-                    rusqlite::params![owner, key],
-                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)),
-                )
-                .optional()
-                .map_err(db_err)?;
-            match row {
-                Some((media, bytes)) => {
-                    let head = json!({"ref": key, "media_type": media, "bytes": bytes.len()});
-                    *stash.lock().expect("bytes poisoned") = Some(bytes);
-                    Ok(head)
+        let out = self
+            .tx(id, kernel, move |db| {
+                let row =
+                    db.0.query_row(
+                        "SELECT media_type, data FROM blobs WHERE owner = ?1 AND ref = ?2",
+                        rusqlite::params![owner, key],
+                        |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)),
+                    )
+                    .optional()
+                    .map_err(db_err)?;
+                match row {
+                    Some((media, bytes)) => {
+                        let head = json!({"ref": key, "media_type": media, "bytes": bytes.len()});
+                        *stash.lock().expect("bytes poisoned") = Some(bytes);
+                        Ok(head)
+                    }
+                    None => {
+                        let mut r =
+                            refusal(NOT_FOUND, format!("get_bytes: no bytes under ref `{key}`"));
+                        with(&mut r, "ref", Value::from(key.clone()));
+                        Err(r)
+                    }
                 }
-                None => {
-                    let mut r = refusal(NOT_FOUND, format!("get_bytes: no bytes under ref `{key}`"));
-                    with(&mut r, "ref", Value::from(key.clone()));
-                    Err(r)
-                }
-            }
-        })
-        .await;
+            })
+            .await;
         let bytes = found.lock().expect("bytes poisoned").take();
         (out, bytes.map(|b| Blob::key("data", b)))
     }
 
     async fn dump(&self, id: &AgentId, kernel: &Arc<Kernel>) -> Value {
-        self.tx(id, kernel, |db| Ok(json!({"tables": db.dump().map_err(db_err)?}))).await
+        self.tx(id, kernel, |db| {
+            Ok(json!({"tables": db.dump().map_err(db_err)?}))
+        })
+        .await
     }
 }
 
@@ -1348,7 +1579,12 @@ impl Handler for SqliteStoreBundle {
         Some(RATATUI.to_string())
     }
 
-    async fn handle(&self, agent_id: &AgentId, call: Self::Call, kernel: &Arc<Kernel>) -> Result<Reply, BundleError> {
+    async fn handle(
+        &self,
+        agent_id: &AgentId,
+        call: Self::Call,
+        kernel: &Arc<Kernel>,
+    ) -> Result<Reply, BundleError> {
         use verbs::Call;
         let out = match call {
             Call::Reflect(_) => self.reflect(agent_id, kernel).await,
@@ -1369,16 +1605,36 @@ impl Handler for SqliteStoreBundle {
             Call::Append(a) => {
                 let out = self.append(agent_id, a, kernel).await;
                 // one `appended` event per new row; a refusal has no `ids`
-                for id in out.get("ids").and_then(Value::as_array).into_iter().flatten() {
-                    kernel.emit(agent_id, json!({"type": "appended", "table": "rows", "id": id})).await;
+                for id in out
+                    .get("ids")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
+                    kernel
+                        .emit(
+                            agent_id,
+                            json!({"type": "appended", "table": "rows", "id": id}),
+                        )
+                        .await;
                 }
                 out
             }
             // one `appended` event per copied row, as `append` publishes
             Call::CopyRows(a) => {
                 let out = self.copy(agent_id, a, kernel).await;
-                for id in out.get("ids").and_then(Value::as_array).into_iter().flatten() {
-                    kernel.emit(agent_id, json!({"type": "appended", "table": "rows", "id": id})).await;
+                for id in out
+                    .get("ids")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
+                    kernel
+                        .emit(
+                            agent_id,
+                            json!({"type": "appended", "table": "rows", "id": id}),
+                        )
+                        .await;
                 }
                 out
             }
@@ -1390,14 +1646,22 @@ impl Handler for SqliteStoreBundle {
             Call::Prune(a) => {
                 let out = self.prune(agent_id, a, kernel).await;
                 if let Some(n) = out.get("pruned").and_then(Value::as_u64).filter(|n| *n > 0) {
-                    kernel.emit(agent_id, json!({"type": "pruned", "n": n})).await;
+                    kernel
+                        .emit(agent_id, json!({"type": "pruned", "n": n}))
+                        .await;
                 }
                 out
             }
             Call::Inject(a) => {
                 let out = self.inject(agent_id, a, kernel).await;
-                if let Some(rows) = out.get("rows").filter(|_| out.get("error").is_none()).cloned() {
-                    kernel.emit(agent_id, json!({"type": "injected", "rows": rows})).await;
+                if let Some(rows) = out
+                    .get("rows")
+                    .filter(|_| out.get("error").is_none())
+                    .cloned()
+                {
+                    kernel
+                        .emit(agent_id, json!({"type": "injected", "rows": rows}))
+                        .await;
                 }
                 out
             }
@@ -1430,7 +1694,9 @@ impl Handler for SqliteStoreBundle {
                 let out = self.put_bytes(agent_id, a, body.as_ref(), kernel).await;
                 // published as the other writes are: `bytes_put {ref}`
                 if out.get("error").is_none() {
-                    kernel.emit(agent_id, json!({"type": "bytes_put", "ref": out["ref"]})).await;
+                    kernel
+                        .emit(agent_id, json!({"type": "bytes_put", "ref": out["ref"]}))
+                        .await;
                 }
                 Ok((Some(out), None))
             }
@@ -1471,7 +1737,11 @@ impl Handler for SqliteStoreBundle {
     /// NOT a close before the final flush, and never a delete: a teardown walk
     /// must not lose the kernel's last rows. The host closes the file after the
     /// flush ([`close_all`]).
-    async fn on_shutdown(&self, _agent_id: &AgentId, _kernel: &Arc<Kernel>) -> Result<(), BundleError> {
+    async fn on_shutdown(
+        &self,
+        _agent_id: &AgentId,
+        _kernel: &Arc<Kernel>,
+    ) -> Result<(), BundleError> {
         Ok(())
     }
 }
@@ -1484,4 +1754,5 @@ pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
     fantastic_kernel::texts::Texts::new(include_str!("res/schema.txt"));
 
 /// The store's SQL and its few messages (`res/store.txt`), by key: code names the key, the file holds the text.
-static STORE_TEXTS: fantastic_kernel::texts::Texts = fantastic_kernel::texts::Texts::new(include_str!("res/store.txt"));
+static STORE_TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/store.txt"));

@@ -15,7 +15,11 @@ pub(crate) fn create_private_dir(d: &Path) -> io::Result<()> {
 
 /// Create the new file `p` for writing, `0600` from the start; refused if it exists.
 pub(crate) fn create_private_file(p: &Path) -> io::Result<File> {
-    fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(p)
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(p)
 }
 
 /// The permission bits of the file at `p`, links followed (`0o777` and below).

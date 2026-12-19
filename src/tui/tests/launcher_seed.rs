@@ -59,7 +59,10 @@ fn an_embedder_launcher_writes_its_blueprint_after_the_stock_one() {
     let dir = fresh("emb");
     let argv = vec!["canvas".to_string()];
     if fantastic_tui::starts_kernel(&argv) {
-        assert_eq!(fantastic_tui::seed_dir_with(&dir.join(".fantastic"), &[EMB]), Ok(true));
+        assert_eq!(
+            fantastic_tui::seed_dir_with(&dir.join(".fantastic"), &[EMB]),
+            Ok(true)
+        );
     }
     for f in STOCK.iter().chain([
         &".fantastic/agents/user/agents/probe/agent.yaml",

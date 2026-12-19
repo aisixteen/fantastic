@@ -31,7 +31,10 @@ fn a_nested_dict_and_a_list_are_json_too() {
 fn a_multiline_value_is_one_escaped_line() {
     let r = render_reply(&json!({"text": "one\ntwo \"q\" \\ <call>x</call>"}));
     assert!(!r.contains('\n'), "{r}");
-    assert_eq!(serde_json::from_str::<serde_json::Value>(&r).unwrap()["text"], "one\ntwo \"q\" \\ <call>x</call>");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&r).unwrap()["text"],
+        "one\ntwo \"q\" \\ <call>x</call>"
+    );
 }
 
 #[test]
@@ -56,10 +59,13 @@ fn reply_scalars_are_their_text() {
 #[test]
 fn render_call_is_what_calls_of_reads() {
     for g in sets() {
-        let call = call_in(g, &Call {
-            name: "send".into(),
-            arguments: json!({"routing": {"target_id": "notes", "reply_to": null}, "payload": {"type": "read", "path": "a.md"}}),
-        });
+        let call = call_in(
+            g,
+            &Call {
+                name: "send".into(),
+                arguments: json!({"routing": {"target_id": "notes", "reply_to": null}, "payload": {"type": "read", "path": "a.md"}}),
+            },
+        );
         let text = render_call(g, &call);
         assert!(text.starts_with('{') && text.ends_with('}'), "{text}");
         let got = calls_of(g, &text);
@@ -67,6 +73,9 @@ fn render_call_is_what_calls_of_reads() {
         assert_eq!(got[0].name, "send");
         assert_eq!(got[0].arguments["target_id"], "notes");
         assert_eq!(got[0].arguments["reply_to"], serde_json::Value::Null);
-        assert_eq!(got[0].arguments["payload"], json!({"type": "read", "path": "a.md"}));
+        assert_eq!(
+            got[0].arguments["payload"],
+            json!({"type": "read", "path": "a.md"})
+        );
     }
 }

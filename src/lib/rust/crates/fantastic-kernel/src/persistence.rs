@@ -134,10 +134,7 @@ pub(crate) async fn store_write(
 /// provider no longer in the tree answers the unknown-agent refusal.
 async fn store_send(kernel: &Arc<Kernel>, item: Item) -> (Value, Option<bytes::Bytes>) {
     let Some(store) = kernel.agents.get(&item.target).map(|e| Arc::clone(&e)) else {
-        return (
-            crate::refusal::unknown_agent(item.target.as_str()),
-            None,
-        );
+        return (crate::refusal::unknown_agent(item.target.as_str()), None);
     };
     let out = Box::pin(kernel.bookkeeping(&store, item.payload, item.binary)).await;
     // a store's chunk is the reply's `bytes` — one anywhere else is not a chunk
@@ -196,7 +193,13 @@ pub fn find_store_for(kernel: &Kernel, loader: &Agent) -> Option<AgentId> {
     // Resolve LEXICALLY (absolutize + fold `.`/`..`) — no filesystem touch, so the check
     // holds before the dir exists. A loader with no folder has no store.
     let want = loader_dir(kernel, loader).ok()?;
-    let named = loader.meta.read().ok()?.get("store_id").and_then(Value::as_str).map(AgentId::from)?;
+    let named = loader
+        .meta
+        .read()
+        .ok()?
+        .get("store_id")
+        .and_then(Value::as_str)
+        .map(AgentId::from)?;
     let store = kernel.agents.get(&named).map(|e| Arc::clone(&e))?;
     // in the loader's own tree: its parents lead up to the loader
     let mut up = store.parent_id.clone();
@@ -339,7 +342,10 @@ pub fn check_store_allow(kernel: &Kernel, loader: &Agent) {
             &missing.join(", "),
             &Value::String(crate::refusal::text(
                 "persist.allow_hides_records",
-                &[("allow", &fantastic_bundle::py_repr_value(allow.as_ref().unwrap_or(&Value::Null)))],
+                &[(
+                    "allow",
+                    &fantastic_bundle::py_repr_value(allow.as_ref().unwrap_or(&Value::Null)),
+                )],
             )),
         );
     }
@@ -554,11 +560,7 @@ pub async fn forget_path(kernel: &Arc<Kernel>, loader: &Agent, agent_root: &Path
     )
     .await
     .0;
-    if out
-        .as_object()
-        .is_some()
-        && crate::refusal::is_refused(&out)
-    {
+    if out.as_object().is_some() && crate::refusal::is_refused(&out) {
         persist_failed(kernel, &loader.id, &store_id, &reldir, &out);
     }
 }
@@ -574,7 +576,12 @@ pub async fn forget_path(kernel: &Arc<Kernel>, loader: &Agent, agent_root: &Path
 /// `OSError` text when a relative root cannot absolutize
 /// ([`fantastic_bundle::realpath`]).
 pub(crate) fn clamp(root: &Path, rel: &str) -> Result<PathBuf, String> {
-    let escapes = || crate::refusal::text("persistence.escapes_root", &[("path", &fantastic_bundle::quote_str(rel))]);
+    let escapes = || {
+        crate::refusal::text(
+            "persistence.escapes_root",
+            &[("path", &fantastic_bundle::quote_str(rel))],
+        )
+    };
     let root_p = fantastic_bundle::realpath(root)?;
     if fantastic_bundle::is_absolute(rel) {
         return Err(escapes());
@@ -888,12 +895,21 @@ impl PersistWriter {
 
     /// Whether `id`'s last write did not land (it is queued again).
     pub(crate) fn failed(&self, id: &AgentId) -> bool {
-        self.dirty.lock().expect("dirty poisoned").failed.contains(id)
+        self.dirty
+            .lock()
+            .expect("dirty poisoned")
+            .failed
+            .contains(id)
     }
 
     /// The `next_id` the last landed write of `id`'s record carried, at least.
     pub(crate) fn landed_next_id(&self, id: &AgentId) -> Option<i64> {
-        self.dirty.lock().expect("dirty poisoned").landed_next_id.get(id).copied()
+        self.dirty
+            .lock()
+            .expect("dirty poisoned")
+            .landed_next_id
+            .get(id)
+            .copied()
     }
 
     /// The ids queued for the next write — a test seam.
@@ -1048,7 +1064,10 @@ struct Taken<'a> {
 impl Taken<'_> {
     /// Queue `aid` again (its write did not land).
     fn requeue(&self, aid: AgentId) {
-        let mut d = self.dirty.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut d = self
+            .dirty
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if !d.persist.contains(&aid) {
             d.persist.push(aid);
         }
@@ -1060,13 +1079,20 @@ impl Drop for Taken<'_> {
         if self.persist.is_empty() && self.forget.is_empty() {
             return;
         }
-        let mut d = self.dirty.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut d = self
+            .dirty
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         // marked again since the drain took them: queued once, in the taken order
         d.persist.retain(|i| !self.persist.contains(i));
         let back: Vec<AgentId> = self.persist.drain(..).chain(d.persist.drain(..)).collect();
         d.persist = back;
         // a re-created id's dir is no longer to be removed (`mark_persist` dropped it)
-        let live: Vec<(AgentId, PathBuf)> = self.forget.drain(..).filter(|(i, _)| !d.persist.contains(i)).collect();
+        let live: Vec<(AgentId, PathBuf)> = self
+            .forget
+            .drain(..)
+            .filter(|(i, _)| !d.persist.contains(i))
+            .collect();
         let newer = std::mem::take(&mut d.forget);
         d.forget = live.into_iter().chain(newer).collect();
     }
@@ -1116,12 +1142,21 @@ async fn flush_records(
         }
         dirty.lock().expect("dirty poisoned").unwritten.remove(&aid);
         // read BEFORE the write: the record it writes carries this bound or a later one
-        let next_id = agent.meta.read().expect("meta poisoned").get("next_id").and_then(Value::as_i64);
+        let next_id = agent
+            .meta
+            .read()
+            .expect("meta poisoned")
+            .get("next_id")
+            .and_then(Value::as_i64);
         // still at the front while it is written: a drain cut here puts it back
         let landed = matches!(persist(kernel, &loader, &agent).await, Ok(true));
         taken.persist.pop_front();
         if !landed && !kernel.storage.is_in_memory() {
-            dirty.lock().expect("dirty poisoned").failed.insert(aid.clone());
+            dirty
+                .lock()
+                .expect("dirty poisoned")
+                .failed
+                .insert(aid.clone());
             taken.requeue(aid.clone());
             failed.push(aid.0);
         } else {
@@ -1140,7 +1175,10 @@ async fn flush_records(
     if failed.is_empty() {
         Ok(())
     } else {
-        Err(crate::refusal::text("persistence.records_not_written", &[("ids", &failed.join(", "))]))
+        Err(crate::refusal::text(
+            "persistence.records_not_written",
+            &[("ids", &failed.join(", "))],
+        ))
     }
 }
 

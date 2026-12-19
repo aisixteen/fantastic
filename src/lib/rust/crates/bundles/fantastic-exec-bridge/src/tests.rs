@@ -9,9 +9,9 @@
 //! tests need no interpreter at all.
 
 use super::*;
-use fantastic_kernel::Parse;
 use fantastic_kernel::Agent;
 use fantastic_kernel::Item;
+use fantastic_kernel::Parse;
 use serde_json::Map;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -119,10 +119,13 @@ async fn mk_kernel_with(tmp: &TempDir, extra: Map<String, Value>) -> (Arc<Kernel
     for (k, v) in extra {
         obj.insert(k, v);
     }
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), create)])
-        .await
-        .remove(0)
-        .result;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from("kernel_state"), create)],
+    )
+    .await
+    .remove(0)
+    .result;
     (kernel, AgentId::from(pid.as_str()))
 }
 
@@ -195,13 +198,16 @@ async fn the_record_declaration_shapes_the_fields() {
         ("inherit_env", json!([""]), "inherit_env[0]"),
         ("inherit_env", json!("PATH"), "inherit_env"),
     ] {
-        let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+        let r = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
                 AgentId::from("kernel_state"),
                 json!({"type": "update_agent", "id": a.as_str(), field: value.clone()}),
-            )])
-            .await
-            .remove(0)
-            .result;
+            )],
+        )
+        .await
+        .remove(0)
+        .result;
         assert_eq!(r["reason"], "bad_arg", "{field}={value}: {r}");
         assert_eq!(r["arg"], json!(arg), "{field}={value}: {r}");
     }
@@ -213,30 +219,56 @@ async fn reflect_advertises_the_allowlist_not_interpreters() {
     let mut meta = Map::new();
     meta.insert("allowed".to_string(), json!(["ls( .*)?"]));
     let (kernel, a) = mk_kernel_with(&tmp, meta).await;
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "reflect"}))])
-        .await
-        .remove(0)
-        .result;
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(a.clone(), json!({"type": "reflect"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["id"], a.as_str());
-    assert_eq!(
-        r["sentence"], crate::MAN
-    );
+    assert_eq!(r["sentence"], crate::MAN);
     assert_eq!(r["running"], 0);
     // THE GATE is advertised.
     assert_eq!(r["allowed"], json!(["ls( .*)?"]));
     // THE VERBS are rendered from the declaration: builtin ones, in declared order.
-    let names: Vec<&str> = r["verbs"].as_object().expect("verbs").keys().map(String::as_str).collect();
+    let names: Vec<&str> = r["verbs"]
+        .as_object()
+        .expect("verbs")
+        .keys()
+        .map(String::as_str)
+        .collect();
     assert_eq!(
         names,
         [
-            "shutdown", "start", "run", "status", "stop", "interrupt", "clear", "write", "resize",
-            "ack", "output", "tail", "grep", "paste_image", "connector", "monitor", "monitors",
-            "unmonitor", "declare_verbs", "reflect"
+            "shutdown",
+            "start",
+            "run",
+            "status",
+            "stop",
+            "interrupt",
+            "clear",
+            "write",
+            "resize",
+            "ack",
+            "output",
+            "tail",
+            "grep",
+            "paste_image",
+            "connector",
+            "monitor",
+            "monitors",
+            "unmonitor",
+            "declare_verbs",
+            "reflect"
         ],
         "{r}"
     );
     assert!(
-        r["verbs"]["start"].as_str().unwrap().starts_with("args: command:string matching /\\S/?"),
+        r["verbs"]["start"]
+            .as_str()
+            .unwrap()
+            .starts_with("args: command:string matching /\\S/?"),
         "{r}"
     );
 }
@@ -253,7 +285,12 @@ async fn every_start_refusal_carries_a_code() {
     let ask = |p: Value| {
         let kernel = Arc::clone(&kernel);
         let a = a.clone();
-        async move { fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a, p)]).await.remove(0).result }
+        async move {
+            fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a, p)])
+                .await
+                .remove(0)
+                .result
+        }
     };
 
     let r = ask(json!({"type": "start"})).await;
@@ -292,13 +329,16 @@ async fn an_unknown_job_id_is_not_found_on_every_verb() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
     for verb in ["status", "stop", "interrupt"] {
-        let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+        let r = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
                 a.clone(),
                 json!({"type": verb, "job_id": 999_999}),
-            )])
-            .await
-            .remove(0)
-            .result;
+            )],
+        )
+        .await
+        .remove(0)
+        .result;
         assert_eq!(r["reason"], "not_found", "{verb}: {r}");
         assert_eq!(r["job_id"], 999_999, "{verb}: {r}");
     }
@@ -315,17 +355,22 @@ async fn a_job_id_is_the_jobs_task_id_and_nothing_else_names_it() {
     };
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
-    let r = started(&kernel, &a.clone(), py_start(&py, "import time; time.sleep(30)", false)).await;
+    let r = started(
+        &kernel,
+        &a.clone(),
+        py_start(&py, "import time; time.sleep(30)", false),
+    )
+    .await;
     let jid = r["job_id"]
         .as_i64()
         .unwrap_or_else(|| panic!("an int job_id: {r}"));
-    let ps = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            AgentId::from("kernel"),
-            json!({"type": "ps"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+    let ps = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from("kernel"), json!({"type": "ps"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(
         ps["tasks"]
             .as_array()
@@ -335,37 +380,43 @@ async fn a_job_id_is_the_jobs_task_id_and_nothing_else_names_it() {
         "the job's id must be a row of `ps`: {ps}"
     );
     for verb in ["status", "stop", "interrupt", "clear", "write", "output"] {
-        let bad_arg = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+        let bad_arg = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
                 a.clone(),
                 json!({"type": verb, "job_id": jid.to_string()}),
-            )])
-            .await
-            .remove(0)
-            .result;
+            )],
+        )
+        .await
+        .remove(0)
+        .result;
         assert_eq!(
             (&bad_arg["reason"], &bad_arg["arg"]),
             (&json!("bad_arg"), &json!("job_id")),
             "{verb}: {bad_arg}"
         );
     }
-    let snap = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let snap = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             a.clone(),
             json!({"type": "status", "job_id": jid}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     let snap = &snap["jobs"][0];
     assert_eq!(snap["job_id"], json!(jid), "{snap}");
     assert!(
         snap.get("task_id").is_none(),
         "no second copy of the id: {snap}"
     );
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            a.clone(),
-            json!({"type": "stop", "job_id": jid}),
-        )])
-        .await;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(a.clone(), json!({"type": "stop", "job_id": jid}))],
+    )
+    .await;
 }
 
 /// A command that matches no `allowed` pattern is refused, naming the patterns, and
@@ -376,16 +427,24 @@ async fn start_refuses_unlisted_command() {
     let mut meta = Map::new();
     meta.insert("allowed".to_string(), json!(["ls( .*)?"])); // only ls
     let (kernel, a) = mk_kernel_with(&tmp, meta).await;
-    let r = started(&kernel, &a.clone(), json!({"type": "start", "command": "/bin/rm", "args": ["-rf", "/"]})).await;
+    let r = started(
+        &kernel,
+        &a.clone(),
+        json!({"type": "start", "command": "/bin/rm", "args": ["-rf", "/"]}),
+    )
+    .await;
     assert!(
         r["error"].as_str().unwrap_or("").contains("not allowed"),
         "an unlisted command must refuse naming the patterns: {r}"
     );
     assert!(r["job_id"].is_null(), "nothing may be spawned: {r}");
-    let st = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "status"}))])
-        .await
-        .remove(0)
-        .result;
+    let st = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(a.clone(), json!({"type": "status"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(
         st["jobs"].as_array().map(Vec::len),
         Some(0),
@@ -444,14 +503,27 @@ async fn only_a_line_on_the_bridge_lets_an_agent_run_a_job() {
         assert_eq!(r, unknown, "{p} → {r}");
     }
     let st = send_as(&kernel, "holder", &a, json!({"type": "status"})).await;
-    assert_eq!(st["jobs"].as_array().map(Vec::len), Some(0), "the stranger spawned: {st}");
+    assert_eq!(
+        st["jobs"].as_array().map(Vec::len),
+        Some(0),
+        "the stranger spawned: {st}"
+    );
     let mut rx = inbox(&kernel, &a);
-    let r = send_as(&kernel, "holder", &a, json!({"type": "start", "command": "echo", "args": ["x"]})).await;
+    let r = send_as(
+        &kernel,
+        "holder",
+        &a,
+        json!({"type": "start", "command": "echo", "args": ["x"]}),
+    )
+    .await;
     assert!(!r["job_id"].is_null(), "the holder's start must run: {r}");
     let done = until(&mut rx, |v| v["type"] == "job_done", 25)
         .await
         .expect("no job_done");
-    assert!(fantastic_exec::jobs::printed(&kernel, &a, &done, "stdout").contains('x'), "{done}");
+    assert!(
+        fantastic_exec::jobs::printed(&kernel, &a, &done, "stdout").contains('x'),
+        "{done}"
+    );
 }
 
 /// SIGINT reaches the job — the program catches it and exits cleanly.
@@ -477,10 +549,13 @@ for _ in range(300):
     // the handler is in once the job says so: an interrupt before it kills python
     ready(&mut rx).await;
 
-    let n = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(pid.clone(), json!({"type": "interrupt"}))])
-        .await
-        .remove(0)
-        .result;
+    let n = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(pid.clone(), json!({"type": "interrupt"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(
         n["interrupted"].as_u64().unwrap_or(0) >= 1,
         "interrupt returned {n}"
@@ -490,10 +565,12 @@ for _ in range(300):
         .await
         .expect("no job_done after interrupt");
     assert!(
-        json!(fantastic_exec::jobs::printed(&kernel, &pid, &done, "stdout"))
-            .as_str()
-            .unwrap_or("")
-            .contains("CAUGHT"),
+        json!(fantastic_exec::jobs::printed(
+            &kernel, &pid, &done, "stdout"
+        ))
+        .as_str()
+        .unwrap_or("")
+        .contains("CAUGHT"),
         "handler did not run: {done}"
     );
 }
@@ -507,23 +584,34 @@ async fn stop_sigkills_the_job() {
     let tmp = TempDir::new().unwrap();
     let (kernel, pid) = mk_kernel(&tmp).await;
     let mut rx = inbox(&kernel, &pid);
-    let r = started(&kernel, &pid.clone(), py_start(&py, SAY_READY_THEN_SLEEP, false)).await;
+    let r = started(
+        &kernel,
+        &pid.clone(),
+        py_start(&py, SAY_READY_THEN_SLEEP, false),
+    )
+    .await;
     assert!(r["job_id"].is_i64(), "start failed: {r}");
     ready(&mut rx).await;
 
-    let n = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(pid.clone(), json!({"type": "stop"}))])
-        .await
-        .remove(0)
-        .result;
+    let n = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(pid.clone(), json!({"type": "stop"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(n["killed"].as_u64().unwrap_or(0) >= 1, "stop returned {n}");
 
     until(&mut rx, |v| v["type"] == "job_done", 20)
         .await
         .expect("no job_done after stop");
-    let st = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(pid.clone(), json!({"type": "status"}))])
-        .await
-        .remove(0)
-        .result;
+    let st = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(pid.clone(), json!({"type": "status"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     let status = st["jobs"][0]["status"].as_str().unwrap_or("");
     assert_ne!(status, "running", "row left stuck running: {st}");
 }
@@ -610,7 +698,8 @@ async fn the_child_self_reaps_when_the_control_socket_closes() {
         "-c".to_string(),
         program,
     ];
-    let mut sp = fantastic_exec::spawn::spawn_job(&argv, "owner_agent", &base_env(), ".").expect("spawn");
+    let mut sp =
+        fantastic_exec::spawn::spawn_job(&argv, "owner_agent", &base_env(), ".").expect("spawn");
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert!(
         sp.child.try_wait().expect("try_wait").is_none(),
@@ -632,7 +721,8 @@ fn inbox(kernel: &Arc<Kernel>, id: &AgentId) -> fantastic_kernel::inbox::InboxRe
 }
 
 /// A job that says `READY` once it runs, then sleeps.
-const SAY_READY_THEN_SLEEP: &str = "import sys, time\nprint('READY')\nsys.stdout.flush()\ntime.sleep(30)\n";
+const SAY_READY_THEN_SLEEP: &str =
+    "import sys, time\nprint('READY')\nsys.stdout.flush()\ntime.sleep(30)\n";
 
 /// Until the job printed its `READY` line: it runs, its setup done.
 async fn ready(rx: &mut fantastic_kernel::inbox::InboxReceiver) {
@@ -704,7 +794,12 @@ async fn a_bare_command_is_found_on_the_childs_path_only() {
     let mut extra = Map::new();
     extra.insert("allowed".to_string(), json!([".*"]));
     let (kernel, a) = mk_kernel_with(&tmp, extra.clone()).await;
-    let r = started(&kernel, &a.clone(), json!({"type": "start", "command": "echo", "args": ["x"]})).await;
+    let r = started(
+        &kernel,
+        &a.clone(),
+        json!({"type": "start", "command": "echo", "args": ["x"]}),
+    )
+    .await;
     assert_eq!(
         (&r["reason"], &r["arg"]),
         (&json!("missing_arg"), &json!("PATH")),
@@ -718,7 +813,12 @@ async fn a_bare_command_is_found_on_the_childs_path_only() {
     );
     let (k2, b) = mk_kernel_with(&tmp2, extra).await;
     let mut rx = inbox(&k2, &b);
-    let r = started(&k2, &b.clone(), json!({"type": "start", "command": "ft_only_here"})).await;
+    let r = started(
+        &k2,
+        &b.clone(),
+        json!({"type": "start", "command": "ft_only_here"}),
+    )
+    .await;
     assert!(r["job_id"].is_i64(), "{r}");
     let done = until(&mut rx, |p| p["type"] == "job_done", 10)
         .await
@@ -731,7 +831,12 @@ async fn a_bare_command_is_found_on_the_childs_path_only() {
         "{done}"
     );
     // …and one only the kernel's PATH holds is not found.
-    let r = started(&k2, &b.clone(), json!({"type": "start", "command": "echo", "args": ["x"]})).await;
+    let r = started(
+        &k2,
+        &b.clone(),
+        json!({"type": "start", "command": "echo", "args": ["x"]}),
+    )
+    .await;
     assert_eq!(r["reason"], "transport_error", "{r}");
     assert!(r["error"].as_str().unwrap().contains("No such file"), "{r}");
 }
@@ -747,20 +852,34 @@ async fn a_start_acks_its_job_at_once_and_records_the_invocation() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
     let t0 = std::time::Instant::now();
-    let r = started(&kernel, &a.clone(), py_start(&py, "import time; time.sleep(30)", false)).await;
+    let r = started(
+        &kernel,
+        &a.clone(),
+        py_start(&py, "import time; time.sleep(30)", false),
+    )
+    .await;
     assert!(r["job_id"].is_i64(), "no job_id: {r}");
     assert_eq!(r["status"], "running");
     assert!(t0.elapsed() < Duration::from_secs(5), "start blocked");
-    let st = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "status", "job_id": r["job_id"]}))])
-        .await
-        .remove(0)
-        .result;
+    let st = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
+            a.clone(),
+            json!({"type": "status", "job_id": r["job_id"]}),
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(st["jobs"][0]["command"], json!(py.to_string_lossy()));
     assert_eq!(st["jobs"][0]["args"][0], json!("-u"));
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "stop"}))])
-        .await
-        .remove(0)
-        .result;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(a.clone(), json!({"type": "stop"}))],
+    )
+    .await
+    .remove(0)
+    .result;
 }
 
 /// A FLOOD IS PACED: a program printing far faster than a view reads sends a few
@@ -774,14 +893,25 @@ async fn a_flood_of_lines_is_paced_and_the_last_line_goes_out() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
     let mut rx = inbox(&kernel, &a);
-    let _ = started(&kernel, &a.clone(), py_start(
-                &py,
-                "for i in range(1, 20001):\n    print(f'line {i}')\n",
-                false,
-            )).await;
+    let _ = started(
+        &kernel,
+        &a.clone(),
+        py_start(
+            &py,
+            "for i in range(1, 20001):\n    print(f'line {i}')\n",
+            false,
+        ),
+    )
+    .await;
     let mut progress: Vec<Value> = Vec::new();
     let done = loop {
-        let Some(v) = until(&mut rx, |v| v["type"] == "progress" || v["type"] == "job_done", 30).await else {
+        let Some(v) = until(
+            &mut rx,
+            |v| v["type"] == "progress" || v["type"] == "job_done",
+            30,
+        )
+        .await
+        else {
             panic!("no job_done; {} progress events", progress.len());
         };
         if v["type"] == "job_done" {
@@ -817,9 +947,21 @@ async fn a_held_line_goes_out_while_the_program_is_silent() {
                 "import time\nfor i in range(1, 501):\n    print(f'b {i}', flush=True)\ntime.sleep(30)\n",
                 false,
             )).await;
-    let last = until(&mut rx, |v| v["type"] == "progress" && v["line"] == "b 500", 10).await;
-    assert!(last.is_some(), "the burst's last line never went out while the job slept");
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "stop"}))]).await;
+    let last = until(
+        &mut rx,
+        |v| v["type"] == "progress" && v["line"] == "b 500",
+        10,
+    )
+    .await;
+    assert!(
+        last.is_some(),
+        "the burst's last line never went out while the job slept"
+    );
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(a.clone(), json!({"type": "stop"}))],
+    )
+    .await;
 }
 
 /// Every line is printed to its stream, and `n` is ONE sequence across stdout AND stderr.
@@ -831,23 +973,32 @@ async fn progress_streams_per_line_with_a_shared_counter() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
     let mut rx = inbox(&kernel, &a);
-    let _ = started(&kernel, &a.clone(), py_start(
-                &py,
-                "import sys\nprint('o1')\nprint('e1', file=sys.stderr)\nprint('o2')\n",
-                false,
-            )).await;
+    let _ = started(
+        &kernel,
+        &a.clone(),
+        py_start(
+            &py,
+            "import sys\nprint('o1')\nprint('e1', file=sys.stderr)\nprint('o2')\n",
+            false,
+        ),
+    )
+    .await;
     let done = until(&mut rx, |v| v["type"] == "job_done", 20)
         .await
         .expect("no job_done");
     assert_eq!(done["ok"], true, "job failed: {done}");
-    assert!(json!(fantastic_exec::jobs::printed(&kernel, &a, &done, "stdout"))
-        .as_str()
-        .unwrap()
-        .contains("o1"));
-    assert!(json!(fantastic_exec::jobs::printed(&kernel, &a, &done, "stderr"))
-        .as_str()
-        .unwrap()
-        .contains("e1"));
+    assert!(
+        json!(fantastic_exec::jobs::printed(&kernel, &a, &done, "stdout"))
+            .as_str()
+            .unwrap()
+            .contains("o1")
+    );
+    assert!(
+        json!(fantastic_exec::jobs::printed(&kernel, &a, &done, "stderr"))
+            .as_str()
+            .unwrap()
+            .contains("e1")
+    );
 }
 
 /// The connector round-trip: a program that includes the wire client reaches ANOTHER
@@ -859,13 +1010,23 @@ async fn the_program_can_send_to_another_agent_and_read_the_reply() {
     };
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
-    fantastic_kernel::test_support::grant(&kernel, a.as_str(), "kernel_state", json!({"call": ["reflect"]}));
+    fantastic_kernel::test_support::grant(
+        &kernel,
+        a.as_str(),
+        "kernel_state",
+        json!({"call": ["reflect"]}),
+    );
     let mut rx = inbox(&kernel, &a);
-    let _ = started(&kernel, &a.clone(), py_start(
-                &py,
-                "r = kernel.send('kernel_state', {'type': 'reflect'})\nprint('GOT', r.get('id'))\n",
-                true,
-            )).await;
+    let _ = started(
+        &kernel,
+        &a.clone(),
+        py_start(
+            &py,
+            "r = kernel.send('kernel_state', {'type': 'reflect'})\nprint('GOT', r.get('id'))\n",
+            true,
+        ),
+    )
+    .await;
     let done = until(&mut rx, |v| v["type"] == "job_done", 25)
         .await
         .expect("no job_done");
@@ -903,19 +1064,25 @@ threading.Event().wait()
 "#;
     let _ = started(&kernel, &a.clone(), py_start(&py, code, true)).await;
     wait_drains(&kernel, &a, &["inbox_drain"], 30).await;
-    let ack = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "ping"}))])
-        .await
-        .remove(0)
-        .result;
+    let ack = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(a.clone(), json!({"type": "ping"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(ack["queued"], true, "not queued: {ack}");
     let pong = until(&mut rx, |v| v["type"] == "pong", 20)
         .await
         .expect("program never received the message");
     assert_eq!(pong["count"], 1, "delivered more than once: {pong}");
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "stop"}))])
-        .await
-        .remove(0)
-        .result;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(a.clone(), json!({"type": "stop"}))],
+    )
+    .await
+    .remove(0)
+    .result;
 }
 
 /// The ack is not delivery. Mail sent before the program has registered its
@@ -947,10 +1114,13 @@ threading.Event().wait()
     let _ = started(&kernel, &a.clone(), py_start(&py, code, true)).await;
     // Sent as soon as the program declared `ping`: it is still in its 2.5 s startup sleep.
     wait_declared(&kernel, &a, 30).await;
-    let ack = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "ping"}))])
-        .await
-        .remove(0)
-        .result;
+    let ack = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(a.clone(), json!({"type": "ping"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(ack["queued"], true, "not queued: {ack}");
     let rows = kernel.tasks.rows();
     assert!(
@@ -961,10 +1131,13 @@ threading.Event().wait()
         until(&mut rx, |v| v["type"] == "pong", 1).await.is_none(),
         "a ping sent before on_message was delivered"
     );
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "stop"}))])
-        .await
-        .remove(0)
-        .result;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(a.clone(), json!({"type": "stop"}))],
+    )
+    .await
+    .remove(0)
+    .result;
 }
 
 /// A verb nobody declared is refused by name, with the list the agent answers: there
@@ -973,14 +1146,20 @@ threading.Event().wait()
 async fn an_undeclared_verb_is_refused_by_name() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "ping"}))])
-        .await
-        .remove(0)
-        .result;
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(a.clone(), json!({"type": "ping"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["reason"], "unhandled", "{r}");
     assert_eq!(r["verb"], "ping", "{r}");
     assert!(
-        r["error"].as_str().unwrap_or("").contains("answers: shutdown, start"),
+        r["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("answers: shutdown, start"),
         "{r}"
     );
 }
@@ -1002,7 +1181,10 @@ async fn declare_verbs_needs_a_running_job_and_a_free_name() {
     // a name the agent answers is refused by the shared registry
     let list = json!([{"name": "start", "description": "x", "inputSchema": {"type": "object"}}]);
     let r = crate::mail::declare_for_test_result(&kernel, &a, &list).expect_err("reserved");
-    assert!(r["error"].as_str().unwrap().contains("already a verb"), "{r}");
+    assert!(
+        r["error"].as_str().unwrap().contains("already a verb"),
+        "{r}"
+    );
 }
 
 /// A program's sends carry the RUNNER's identity and are
@@ -1019,23 +1201,36 @@ async fn the_program_is_gated_as_its_runner_not_as_the_operator() {
     // two SIBLING runners under the root: `a` holds a line on `ok_sib` only (a line
     // on the root would reach both — a line reaches the target's whole tree)
     for id in ["sib", "ok_sib"] {
-        let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+        let _ = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
                 AgentId::from("kernel_state"),
                 json!({"type": "create_agent", "parent_id": "kernel_state", "id": id,
                        "handler_module": "exec_bridge.tools"}),
-            )])
-            .await
-            .remove(0)
-            .result;
+            )],
+        )
+        .await
+        .remove(0)
+        .result;
     }
-    fantastic_kernel::test_support::grant(&kernel, a.as_str(), "ok_sib", json!({"call": ["reflect"]}));
+    fantastic_kernel::test_support::grant(
+        &kernel,
+        a.as_str(),
+        "ok_sib",
+        json!({"call": ["reflect"]}),
+    );
     let mut rx = inbox(&kernel, &a);
-    let _ = started(&kernel, &a.clone(), py_start(
-                &py,
-                "r = kernel.send('sib', {'type': 'reflect'})\nprint('SIB', r.get('reason'))\n\
+    let _ = started(
+        &kernel,
+        &a.clone(),
+        py_start(
+            &py,
+            "r = kernel.send('sib', {'type': 'reflect'})\nprint('SIB', r.get('reason'))\n\
                  r2 = kernel.send('ok_sib', {'type': 'reflect'})\nprint('CORE', r2.get('id'))\n",
-                true,
-            )).await;
+            true,
+        ),
+    )
+    .await;
     let done = until(&mut rx, |v| v["type"] == "job_done", 25)
         .await
         .expect("no job_done");
@@ -1057,10 +1252,13 @@ async fn the_program_is_gated_as_its_runner_not_as_the_operator() {
 async fn the_connector_verb_hands_over_the_reference_client() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "connector"}))])
-        .await
-        .remove(0)
-        .result;
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(a.clone(), json!({"type": "connector"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     let src = r["source"].as_str().expect("source");
     assert!(
         src.contains("FANTASTIC_CTRL_FD") && src.contains("def send("),
@@ -1162,34 +1360,45 @@ async fn a_stream_chunk_crosses_the_wire_raw() {
     fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
     kernel.set_root(Arc::clone(&root));
     let a = AgentId::from(agent_id_for(&tmp).as_str());
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "create_agent", "parent_id": "kernel", "id": a.as_str(),
                    "handler_module": HANDLER_MODULE, "allowed": [".*"],
                    "cwd": tmp.path().to_string_lossy(),
                    "can": {"blob": {"call": ["*"]}}}),
-        )])
-        .await
-        .remove(0)
-        .result;
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "create_agent", "parent_id": "kernel_state", "id": "blob",
                    "handler_module": "blob.tools"}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     let mut rx = inbox(&kernel, &a);
-    let _ = started(&kernel, &a.clone(), py_start(
-                &py,
-                "raw = bytes(range(256)) * 3\n\
+    let _ = started(
+        &kernel,
+        &a.clone(),
+        py_start(
+            &py,
+            "raw = bytes(range(256)) * 3\n\
                  w = kernel.send('blob', {'type': 'write_stream', 'path': 'b', 'bytes': raw})\n\
                  r = kernel.send('blob', {'type': 'read_stream', 'path': 'b', 'bytes': b''})\n\
                  print('WROTE', w['written'], 'READ', len(r['bytes']), r['bytes'] == raw, \
                  type(r['bytes']).__name__)\n",
-                true,
-            )).await;
+            true,
+        ),
+    )
+    .await;
     let done = until(&mut rx, |v| v["type"] == "job_done", 25)
         .await
         .expect("no job_done");
@@ -1236,22 +1445,30 @@ async fn a_text_sends_bytes_reply_comes_back_raw() {
         json!({"type": "create_agent", "parent_id": "kernel_state", "id": "blob",
                "handler_module": "blob.tools"}),
     ] {
-        let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), rec)])
-            .await
-            .remove(0)
-            .result;
+        let r = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(AgentId::from("kernel_state"), rec)],
+        )
+        .await
+        .remove(0)
+        .result;
         assert!(r.get("error").is_none(), "{r}");
     }
     let mut rx = inbox(&kernel, &a);
-    let _ = started(&kernel, &a.clone(), py_start(
-                &py,
-                "raw = bytes(range(256))\n\
+    let _ = started(
+        &kernel,
+        &a.clone(),
+        py_start(
+            &py,
+            "raw = bytes(range(256))\n\
                  kernel.send('blob', {'type': 'write_stream', 'path': 'b', 'bytes': raw})\n\
                  r = kernel.send('blob', {'type': 'read_stream', 'path': 'b'})\n\
                  print('READ', r.get('error'), type(r.get('bytes')).__name__, \
                  r.get('bytes') == raw)\n",
-                true,
-            )).await;
+            true,
+        ),
+    )
+    .await;
     let done = until(&mut rx, |v| v["type"] == "job_done", 25)
         .await
         .expect("no job_done");
@@ -1311,10 +1528,13 @@ async fn a_text_read_stream_is_answered_by_one_binary_frame() {
             "fb",
         ),
     ] {
-        let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), rec)])
-            .await
-            .remove(0)
-            .result;
+        let r = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(AgentId::from("kernel_state"), rec)],
+        )
+        .await
+        .remove(0)
+        .result;
         assert_eq!(r["id"], id, "{r}");
     }
 
@@ -1423,12 +1643,15 @@ async fn a_denied_watch_reaches_the_program_and_registers_nothing() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
     // A sibling the runner holds no edge to: watch must refuse.
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "create_agent", "parent_id": "kernel", "id": "secret",
                    "handler_module": HANDLER_MODULE}),
-        )])
-        .await;
+        )],
+    )
+    .await;
 
     let (mut child, stop, relay) = wire(&kernel, &a, 9001);
     wire_write(&mut child, &json!({"op": "watch", "src": "secret"})).await;
@@ -1444,9 +1667,10 @@ async fn a_denied_watch_reaches_the_program_and_registers_nothing() {
     let proxy = AgentId::from("_xbw_9001_secret");
     assert!(!kernel.inboxes.contains_key(&proxy), "proxy inbox leaked");
     let mut spy = inbox(&kernel, &proxy);
-    fantastic_kernel::send::as_operator(kernel
-        .emit(&AgentId::from("secret"), json!({"type": "ping"})))
-        .await;
+    fantastic_kernel::send::as_operator(
+        kernel.emit(&AgentId::from("secret"), json!({"type": "ping"})),
+    )
+    .await;
     assert!(spy.try_recv().is_none(), "the watcher row leaked");
 
     stop.notify_one();
@@ -1568,9 +1792,15 @@ async fn a_refused_mail_is_never_queued_for_the_program() {
     crate::mail::declare_for_test(&kernel, &a, &["probe_mail", "after"]);
     let mut rx = manual_owner_inbox(&kernel, &a, 9101);
     let proxy = AgentId::from("_xbself_9101");
-    assert!(fantastic_kernel::send::as_operator(kernel.watch(&a, proxy)).await.is_none());
+    assert!(fantastic_kernel::send::as_operator(kernel.watch(&a, proxy))
+        .await
+        .is_none());
     let out = send_as(&kernel, "stranger", &a, json!({"type": "probe_mail"})).await;
-    assert_eq!(out, fantastic_kernel::refusal::unknown_agent(a.as_str()), "{out}");
+    assert_eq!(
+        out,
+        fantastic_kernel::refusal::unknown_agent(a.as_str()),
+        "{out}"
+    );
     send_as(&kernel, "holder", &a, json!({"type": "after"})).await;
     let first = rx.recv().await.expect("after queued");
     assert_eq!(*first.payload, json!({"type": "after"}));
@@ -1588,14 +1818,18 @@ async fn a_builtin_verb_is_never_mail() {
     let (kernel, a) = mk_kernel(&tmp).await;
     crate::mail::declare_for_test(&kernel, &a, &["probe_mail"]);
     let mut rx = manual_owner_inbox(&kernel, &a, 9104);
-    assert!(fantastic_kernel::send::as_operator(kernel
-        .watch(&a, AgentId::from("_xbself_9104")))
-        .await
-        .is_none());
+    assert!(
+        fantastic_kernel::send::as_operator(kernel.watch(&a, AgentId::from("_xbself_9104")))
+            .await
+            .is_none()
+    );
     let w = json!({"type": "write", "job_id": 1, "data": "keys\n"});
     send_to(&kernel, &a, w).await;
     let it = rx.recv().await.expect("write queued");
-    assert_eq!(fantastic_exec::relay::drain_verdict(&kernel, &it.payload, &a, crate::mail::is_mail), None);
+    assert_eq!(
+        fantastic_exec::relay::drain_verdict(&kernel, &it.payload, &a, crate::mail::is_mail),
+        None
+    );
 }
 
 /// The fanout mirrors every payload sent to the leg into the owner inbox; the program
@@ -1714,22 +1948,31 @@ async fn a_cancelled_job_finalises_to_stopped_and_clear_removes_it() {
     };
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
-    let r = started(&kernel, &a.clone(), py_start(&py, "import time; time.sleep(30)", false)).await;
+    let r = started(
+        &kernel,
+        &a.clone(),
+        py_start(&py, "import time; time.sleep(30)", false),
+    )
+    .await;
     // The job's id IS its task id: `cancel` takes it as it is.
     let job_id = TaskId(r["job_id"].as_i64().expect("job_id"));
     let task_id = job_id.get();
-    let c = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let c = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel"),
             json!({"type": "cancel", "task_id": task_id}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(c["cancelled"], true, "{c}");
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     loop {
-        let done = jobs::jobs(&kernel).lock()
+        let done = jobs::jobs(&kernel)
+            .lock()
             .get(&(a.clone(), job_id))
             .is_some_and(|j| j.status == "stopped");
         if done || tokio::time::Instant::now() > deadline {
@@ -1738,15 +1981,21 @@ async fn a_cancelled_job_finalises_to_stopped_and_clear_removes_it() {
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    let cleared = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "clear"}))])
-        .await
-        .remove(0)
-        .result;
+    let cleared = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(a.clone(), json!({"type": "clear"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(cleared["cleared"].as_u64().unwrap_or(0) >= 1, "{cleared}");
-    let st = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a, json!({"type": "status"}))])
-        .await
-        .remove(0)
-        .result;
+    let st = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(a, json!({"type": "status"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(st["jobs"].as_array().map(Vec::len), Some(0), "{st}");
 }
 
@@ -1766,7 +2015,10 @@ async fn a_job_cancelled_before_its_pump_first_runs_still_finalises() {
     let (job_id, _) = crate::start_job(
         &a,
         Some(&py.to_string_lossy()),
-        Some(vec!["-c".to_string(), "import time; time.sleep(30)".to_string()]),
+        Some(vec![
+            "-c".to_string(),
+            "import time; time.sleep(30)".to_string(),
+        ]),
         None,
         &kernel,
     )
@@ -1786,7 +2038,7 @@ async fn a_job_cancelled_before_its_pump_first_runs_still_finalises() {
     }
     let (status, code, closed) = {
         let table = jobs::jobs(&kernel);
-    let g = table.lock();
+        let g = table.lock();
         let j = &g[&(a.clone(), job_id)];
         (j.status.clone(), j.exit_code, j.monitors_closed)
     };
@@ -1807,7 +2059,8 @@ async fn job_started_comes_before_the_jobs_first_output() {
     let (kernel, a) = mk_kernel(&tmp).await;
     let mut rx = inbox(&kernel, &a);
     let of_a_job = |v: &Value| {
-        ["job_started", "progress", "output", "job_done"].contains(&v["type"].as_str().unwrap_or(""))
+        ["job_started", "progress", "output", "job_done"]
+            .contains(&v["type"].as_str().unwrap_or(""))
     };
     for _ in 0..100 {
         let (k, item) = (
@@ -1817,15 +2070,23 @@ async fn job_started_comes_before_the_jobs_first_output() {
                 json!({"type": "start", "command": sh.to_string_lossy(), "pty": {"cols": 80, "rows": 24}}),
             ),
         );
-        let settle = tokio::spawn(async move { fantastic_kernel::test_support::send_settled(&k, vec![item]).await });
-        let first = until(&mut rx, of_a_job, 20).await.expect("an event of the job");
+        let settle = tokio::spawn(async move {
+            fantastic_kernel::test_support::send_settled(&k, vec![item]).await
+        });
+        let first = until(&mut rx, of_a_job, 20)
+            .await
+            .expect("an event of the job");
         assert_eq!(first["type"], "job_started", "{first}");
         let jid = first["job_id"].clone();
         let w = json!({"type": "write", "job_id": jid, "data": format!("x{}", fantastic_exec::sys::ENTER)});
         fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), w)]).await;
-        until(&mut rx, |v| v["type"] == "job_done" && v["job_id"] == jid, 20)
-            .await
-            .expect("its job_done");
+        until(
+            &mut rx,
+            |v| v["type"] == "job_done" && v["job_id"] == jid,
+            20,
+        )
+        .await
+        .expect("its job_done");
         settle.await.expect("the start acked");
     }
 }
@@ -1847,14 +2108,19 @@ async fn stop_releases_the_proxies_a_real_job_held() {
     };
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
-    let r = started(&kernel, &a.clone(), py_start(
-                &py,
-                "import threading\n\
+    let r = started(
+        &kernel,
+        &a.clone(),
+        py_start(
+            &py,
+            "import threading\n\
                  kernel.watch(kernel.self_id, lambda p: None)\n\
                  kernel.on_message(lambda p: None)\n\
                  threading.Event().wait()\n",
-                true,
-            )).await;
+            true,
+        ),
+    )
+    .await;
     let job_id = r["job_id"].as_i64().expect("job_id");
     let proxies = [
         AgentId::from(format!("_xbw_{job_id}_{a}").as_str()),
@@ -1866,8 +2132,11 @@ async fn stop_releases_the_proxies_a_real_job_held() {
         assert!(kernel.inboxes.contains_key(p), "{p} was never registered");
     }
 
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "stop"}))])
-        .await;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(a.clone(), json!({"type": "stop"}))],
+    )
+    .await;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     while tokio::time::Instant::now() < deadline
         && proxies.iter().any(|p| kernel.inboxes.contains_key(p))
@@ -1914,10 +2183,13 @@ async fn reflect_reports_the_record_as_written() {
 async fn shutdown_is_answered_by_the_shared_entry() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "shutdown"}))])
-        .await
-        .remove(0)
-        .result;
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(a.clone(), json!({"type": "shutdown"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r, Value::Null, "{r}");
 }
 
@@ -1931,13 +2203,16 @@ async fn refusal_texts_quote_their_values() {
     assert_eq!(r["reason"], "unhandled", "{r}");
     assert_eq!(r["verb"], Value::Null, "{r}");
     // `no job {jid!r}`.
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             a.clone(),
             json!({"type": "status", "job_id": 424_242}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["error"], "exec_bridge: no job 424242");
     assert_eq!(r["reason"], "not_found");
     // `command not allowed: {line!r} — this leg permits: {pats}` — the line repr'd,
@@ -2002,22 +2277,28 @@ fn allowed_accepts_named_groups_backreferences_and_lookaround() {
 async fn job_id_is_an_int_or_absent() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             a.clone(),
             json!({"type": "status", "job_id": null}),
-        )])
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
+    assert_eq!(r["jobs"], json!([]), "null job_id means ALL: {r}");
+    for not_int in [json!(""), json!([]), json!("7"), json!(7.5), json!(true)] {
+        let r = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
+                a.clone(),
+                json!({"type": "status", "job_id": not_int}),
+            )],
+        )
         .await
         .remove(0)
         .result;
-    assert_eq!(r["jobs"], json!([]), "null job_id means ALL: {r}");
-    for not_int in [json!(""), json!([]), json!("7"), json!(7.5), json!(true)] {
-        let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-                a.clone(),
-                json!({"type": "status", "job_id": not_int}),
-            )])
-            .await
-            .remove(0)
-            .result;
         assert_eq!(
             (&r["reason"], &r["arg"]),
             (&json!("bad_arg"), &json!("job_id")),
@@ -2032,26 +2313,29 @@ async fn job_id_is_an_int_or_absent() {
         "job_id".to_string(),
         fantastic_kernel::test_support::non_finite("Infinity"),
     );
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), Value::Object(inf))])
-        .await
-        .remove(0)
-        .result;
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(a.clone(), Value::Object(inf))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["reason"], json!("bad_arg"), "{r}");
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            a.clone(),
-            json!({"type": "status", "job_id": 0}),
-        )])
-        .await
-        .remove(0)
-        .result;
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(a.clone(), json!({"type": "status", "job_id": 0}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["reason"], "not_found", "0 is an id, not ALL: {r}");
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            a.clone(),
-            json!({"type": "stop", "job_id": 7}),
-        )])
-        .await
-        .remove(0)
-        .result;
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(a.clone(), json!({"type": "stop", "job_id": 7}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(r["error"], "exec_bridge: no job 7");
     assert_eq!(r["job_id"], json!(7), "the raw value is echoed: {r}");
 }
@@ -2064,7 +2348,12 @@ async fn start_checks_its_arguments_and_coerces_none() {
     let call = |p: Value| {
         let kernel = Arc::clone(&kernel);
         let a = a.clone();
-        async move { fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a, p)]).await.remove(0).result }
+        async move {
+            fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a, p)])
+                .await
+                .remove(0)
+                .result
+        }
     };
     // A command of nothing but whitespace does not match the declared pattern: refused,
     // not a spawn of "".
@@ -2128,13 +2417,21 @@ async fn status_lists_jobs_in_start_order() {
     let (kernel, a) = mk_kernel(&tmp).await;
     let mut ids = Vec::new();
     for _ in 0..3 {
-        let r = started(&kernel, &a.clone(), py_start(&py, "import time; time.sleep(30)", false)).await;
+        let r = started(
+            &kernel,
+            &a.clone(),
+            py_start(&py, "import time; time.sleep(30)", false),
+        )
+        .await;
         ids.push(r["job_id"].as_i64().expect("job_id"));
     }
-    let st = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "status"}))])
-        .await
-        .remove(0)
-        .result;
+    let st = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(a.clone(), json!({"type": "status"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     let listed: Vec<i64> = st["jobs"]
         .as_array()
         .expect("jobs")
@@ -2142,10 +2439,13 @@ async fn status_lists_jobs_in_start_order() {
         .filter_map(|j| j["job_id"].as_i64())
         .collect();
     assert_eq!(listed, ids, "status must list jobs in start order");
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "stop"}))])
-        .await
-        .remove(0)
-        .result;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(a.clone(), json!({"type": "stop"}))],
+    )
+    .await
+    .remove(0)
+    .result;
 }
 
 /// The id in a `status` snapshot is an INT — the job's task id, the
@@ -2157,19 +2457,30 @@ async fn status_job_id_is_the_integer_task_id() {
     };
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
-    let _ = started(&kernel, &a.clone(), py_start(&py, "import time; time.sleep(30)", false)).await;
-    let st = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "status"}))])
-        .await
-        .remove(0)
-        .result;
+    let _ = started(
+        &kernel,
+        &a.clone(),
+        py_start(&py, "import time; time.sleep(30)", false),
+    )
+    .await;
+    let st = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(a.clone(), json!({"type": "status"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(
         st["jobs"][0]["job_id"].is_i64(),
         "job_id must be an int: {st}"
     );
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "stop"}))])
-        .await
-        .remove(0)
-        .result;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(a.clone(), json!({"type": "stop"}))],
+    )
+    .await
+    .remove(0)
+    .result;
 }
 
 /// A NAMED `clear` follows the bare form's rule: a `running` (or `stopping`) row
@@ -2183,22 +2494,33 @@ async fn a_named_clear_refuses_a_running_job() {
     };
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
-    let r = started(&kernel, &a.clone(), py_start(&py, "import time; time.sleep(30)", false)).await;
+    let r = started(
+        &kernel,
+        &a.clone(),
+        py_start(&py, "import time; time.sleep(30)", false),
+    )
+    .await;
     let jid = r["job_id"].as_i64().expect("job_id");
     let clear = || async {
-        fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
                 a.clone(),
                 json!({"type": "clear", "job_id": jid}),
-            )])
-            .await
-            .remove(0)
-            .result
-    };
-    // A BARE clear leaves it — it is running.
-    let bare = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "clear"}))])
+            )],
+        )
         .await
         .remove(0)
-        .result;
+        .result
+    };
+    // A BARE clear leaves it — it is running.
+    let bare = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(a.clone(), json!({"type": "clear"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(bare["cleared"], 0, "a running row is not swept: {bare}");
     let named = clear().await;
     assert_eq!(
@@ -2209,17 +2531,20 @@ async fn a_named_clear_refuses_a_running_job() {
         )
     );
     assert!(
-        jobs::jobs(&kernel).lock().contains_key(&(a.clone(), TaskId(jid))),
+        jobs::jobs(&kernel)
+            .lock()
+            .contains_key(&(a.clone(), TaskId(jid))),
         "the row stays"
     );
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            a.clone(),
-            json!({"type": "stop", "job_id": jid}),
-        )])
-        .await;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(a.clone(), json!({"type": "stop", "job_id": jid}))],
+    )
+    .await;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     loop {
-        let done = jobs::jobs(&kernel).lock()
+        let done = jobs::jobs(&kernel)
+            .lock()
             .get(&(a.clone(), TaskId(jid)))
             .is_some_and(|j| j.status == "stopped");
         if done || tokio::time::Instant::now() > deadline {
@@ -2229,10 +2554,13 @@ async fn a_named_clear_refuses_a_running_job() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert_eq!(clear().await, json!({"cleared": 1}));
-    let st = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "status"}))])
-        .await
-        .remove(0)
-        .result;
+    let st = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(a.clone(), json!({"type": "status"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(st["jobs"], json!([]));
 }
 
@@ -2247,11 +2575,16 @@ async fn output_is_collected_raw() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
     let mut rx = inbox(&kernel, &a);
-    let _ = started(&kernel, &a.clone(), py_start(
-                &py,
-                "import sys\nsys.stdout.buffer.write(b'a\\r\\nb\\xff')\n",
-                false,
-            )).await;
+    let _ = started(
+        &kernel,
+        &a.clone(),
+        py_start(
+            &py,
+            "import sys\nsys.stdout.buffer.write(b'a\\r\\nb\\xff')\n",
+            false,
+        ),
+    )
+    .await;
     let done = until(&mut rx, |v| v["type"] == "job_done", 20)
         .await
         .expect("no job_done");
@@ -2273,7 +2606,12 @@ async fn an_overlong_line_is_read_whole() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
     let mut rx = inbox(&kernel, &a);
-    let _ = started(&kernel, &a.clone(), py_start(&py, "print('x' * 200000)\n", false)).await;
+    let _ = started(
+        &kernel,
+        &a.clone(),
+        py_start(&py, "print('x' * 200000)\n", false),
+    )
+    .await;
     let done = until(&mut rx, |v| v["type"] == "job_done", 25)
         .await
         .expect("no job_done");
@@ -2284,7 +2622,10 @@ async fn an_overlong_line_is_read_whole() {
         "stdout len {}",
         out.len()
     );
-    assert_eq!(json!(fantastic_exec::jobs::printed(&kernel, &a, &done, "stderr")), "");
+    assert_eq!(
+        json!(fantastic_exec::jobs::printed(&kernel, &a, &done, "stderr")),
+        ""
+    );
     assert!(done.get("error").is_none(), "{done}");
 }
 
@@ -2301,16 +2642,28 @@ async fn a_killed_job_reports_negative_signal_exit_code() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
     let mut rx = inbox(&kernel, &a);
-    let _ = started(&kernel, &a.clone(), py_start(&py, SAY_READY_THEN_SLEEP, false)).await;
+    let _ = started(
+        &kernel,
+        &a.clone(),
+        py_start(&py, SAY_READY_THEN_SLEEP, false),
+    )
+    .await;
     ready(&mut rx).await;
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "stop"}))])
-        .await
-        .remove(0)
-        .result;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(a.clone(), json!({"type": "stop"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     let done = until(&mut rx, |v| v["type"] == "job_done", 20)
         .await
         .expect("no job_done");
-    assert_eq!(done["exit_code"], fantastic_exec::sys::KILLED_EXIT_CODE, "{done}");
+    assert_eq!(
+        done["exit_code"],
+        fantastic_exec::sys::KILLED_EXIT_CODE,
+        "{done}"
+    );
     assert_eq!(done["ok"], false, "{done}");
 }
 
@@ -2324,11 +2677,16 @@ async fn liveness_is_process_exit_not_pipe_eof() {
     };
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
-    let _ = started(&kernel, &a.clone(), py_start(
-                &py,
-                "import os, sys, time\nsys.stdout.flush()\nos.close(1)\nos.close(2)\ntime.sleep(4)\n",
-                false,
-            )).await;
+    let _ = started(
+        &kernel,
+        &a.clone(),
+        py_start(
+            &py,
+            "import os, sys, time\nsys.stdout.flush()\nos.close(1)\nos.close(2)\ntime.sleep(4)\n",
+            false,
+        ),
+    )
+    .await;
     // Give both pipes time to hit EOF while the process is still sleeping.
     tokio::time::sleep(Duration::from_millis(800)).await;
     assert_eq!(
@@ -2337,20 +2695,29 @@ async fn liveness_is_process_exit_not_pipe_eof() {
         "reflect counts a live process whose pipes are closed"
     );
     crate::mail::declare_for_test(&kernel, &a, &["ping"]);
-    let mail = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "ping"}))])
-        .await
-        .remove(0)
-        .result;
+    let mail = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(a.clone(), json!({"type": "ping"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(mail["queued"], true, "mail must reach a live job: {mail}");
-    let st = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "status"}))])
-        .await
-        .remove(0)
-        .result;
+    let st = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(a.clone(), json!({"type": "status"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(st["jobs"][0]["exit_code"], json!(null), "{st}");
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "stop"}))])
-        .await
-        .remove(0)
-        .result;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(a.clone(), json!({"type": "stop"}))],
+    )
+    .await
+    .remove(0)
+    .result;
 }
 
 /// A spawn failure reads as an `OSError` does.
@@ -2358,7 +2725,12 @@ async fn liveness_is_process_exit_not_pipe_eof() {
 async fn spawn_failure_text_names_errno_and_command() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
-    let r = started(&kernel, &a.clone(), json!({"type": "start", "command": "nope"})).await;
+    let r = started(
+        &kernel,
+        &a.clone(),
+        json!({"type": "start", "command": "nope"}),
+    )
+    .await;
     assert_eq!(
         r["error"],
         "exec_bridge: spawn failed: [Errno 2] No such file or directory: 'nope'"
@@ -2373,10 +2745,22 @@ async fn spawn_failure_text_names_errno_and_command() {
 async fn a_shell_line_as_command_is_told_how_to_run() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
-    let r = started(&kernel, &a.clone(), json!({"type": "run", "command": "ls; git status"})).await;
-    assert_eq!((r["reason"].clone(), r["arg"].clone()), (json!("bad_arg"), json!("command")), "{r}");
+    let r = started(
+        &kernel,
+        &a.clone(),
+        json!({"type": "run", "command": "ls; git status"}),
+    )
+    .await;
+    assert_eq!(
+        (r["reason"].clone(), r["arg"].clone()),
+        (json!("bad_arg"), json!("command")),
+        "{r}"
+    );
     let hint = r["hint"].as_str().unwrap_or_default();
-    assert!(hint.contains("executable alone") && hint.contains("[\"-c\", LINE]"), "{r}");
+    assert!(
+        hint.contains("executable alone") && hint.contains("[\"-c\", LINE]"),
+        "{r}"
+    );
 }
 
 /// A MISSING `cwd` is named, not the command (the `noexec:chdir` text).
@@ -2390,7 +2774,12 @@ async fn a_missing_cwd_is_named_not_the_command() {
     extra.insert("allowed".to_string(), json!([".*"]));
     extra.insert("cwd".to_string(), json!(gone.to_string_lossy()));
     let (kernel, a) = mk_kernel_with(&tmp, extra).await;
-    let r = started(&kernel, &a.clone(), json!({"type": "start", "command": "/bin/echo", "args": ["x"]})).await;
+    let r = started(
+        &kernel,
+        &a.clone(),
+        json!({"type": "start", "command": "/bin/echo", "args": ["x"]}),
+    )
+    .await;
     // `[Errno 2] No such file or directory` — chdir's ENOENT; on Windows
     // CreateProcessW's ERROR_DIRECTORY, `[Errno 20] Not a directory`
     assert_eq!(
@@ -2588,7 +2977,11 @@ async fn the_relay_forwards_a_send_untouched_and_a_binary_one_through_the_batch(
     let (kernel, a) = mk_kernel(&tmp).await;
     let tap = AgentId::from("tap_relay");
     let mut tap_rx = kernel.ensure_inbox(&tap);
-    assert!(fantastic_kernel::send::as_operator(kernel.watch(&a, tap.clone())).await.is_none());
+    assert!(
+        fantastic_kernel::send::as_operator(kernel.watch(&a, tap.clone()))
+            .await
+            .is_none()
+    );
     let (mut child, stop, relay) = wire(&kernel, &a, 9006);
 
     // A program calling its OWN runner — a "cycle" by the ai_core guard's
@@ -2644,7 +3037,10 @@ async fn the_relay_forwards_a_send_untouched_and_a_binary_one_through_the_batch(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn arg_refusals_are_byte_exact_in_key_order() {
     let ask = |k: Arc<Kernel>, a: AgentId, p: Value| async move {
-        let r = fantastic_kernel::test_support::send_settled(&k, vec![Item::new(a, p)]).await.remove(0).result;
+        let r = fantastic_kernel::test_support::send_settled(&k, vec![Item::new(a, p)])
+            .await
+            .remove(0)
+            .result;
         serde_json::to_string(&r).unwrap()
     };
     let open = || {
@@ -2735,7 +3131,12 @@ async fn tail_and_grep_read_a_running_job() {
     let ask = |p: Value| {
         let k = Arc::clone(&kernel);
         let a = a.clone();
-        async move { fantastic_kernel::test_support::send_settled(&k, vec![Item::new(a, p)]).await.remove(0).result }
+        async move {
+            fantastic_kernel::test_support::send_settled(&k, vec![Item::new(a, p)])
+                .await
+                .remove(0)
+                .result
+        }
     };
     let t = ask(json!({"type": "tail", "job_id": jid, "lines": 2, "stream": "stdout"})).await;
     assert_eq!(t["status"], "running", "{t}");
@@ -2784,17 +3185,35 @@ async fn status_is_a_snapshot_of_a_running_job() {
     };
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
-    let job = started(&kernel, &a, py_start(&py, "import time; time.sleep(30)", false)).await;
+    let job = started(
+        &kernel,
+        &a,
+        py_start(&py, "import time; time.sleep(30)", false),
+    )
+    .await;
     let jid = job["job_id"].as_i64().expect("job_id");
     let t0 = std::time::Instant::now();
-    let st = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "status", "job_id": jid}))])
-        .await
-        .remove(0)
-        .result;
+    let st = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
+            a.clone(),
+            json!({"type": "status", "job_id": jid}),
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(st["jobs"][0]["status"], "running", "{st}");
-    assert!(t0.elapsed() < Duration::from_secs(1), "took {:?}", t0.elapsed());
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), json!({"type": "stop", "job_id": jid}))])
-        .await;
+    assert!(
+        t0.elapsed() < Duration::from_secs(1),
+        "took {:?}",
+        t0.elapsed()
+    );
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(a.clone(), json!({"type": "stop", "job_id": jid}))],
+    )
+    .await;
 }
 
 /// `status` on a job this agent never had answers at once: `not_found`.
@@ -2803,13 +3222,16 @@ async fn status_of_an_unknown_job_answers_at_once() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
     let t0 = std::time::Instant::now();
-    let st = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let st = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             a.clone(),
             json!({"type": "status", "job_id": 999_999}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     let took = t0.elapsed();
     assert!(took < std::time::Duration::from_secs(1), "took {took:?}");
     assert_eq!(st["reason"], "not_found", "{st}");
@@ -2833,17 +3255,20 @@ async fn run_returns_the_output_in_one_reply() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
     let program = format!("{LF_STDIO}import sys; print(\"hello\"); sys.exit(3)");
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             a.clone(),
             json!({
                 "type": "run",
                 "command": py.to_string_lossy(),
                 "args": ["-u", "-c", program],
             }),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     let jid = r["job_id"].as_i64().expect("job_id");
     assert_ne!(r["status"], "running", "{r}");
     assert_eq!(r["exit_code"], 3, "{r}");
@@ -2856,11 +3281,14 @@ async fn run_returns_the_output_in_one_reply() {
             .unwrap_or(false),
         "{r}"
     );
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             a.clone(),
             json!({"type": "clear", "job_id": jid}),
-        )])
-        .await;
+        )],
+    )
+    .await;
 }
 
 /// THE ASYNC RUN (#795): the call is acked at once, and its settle comes when the
@@ -2873,29 +3301,44 @@ async fn run_settles_when_the_process_exits() {
     };
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
-    let program = format!("{LF_STDIO}import sys, time; time.sleep(0.6); print(\"late\"); sys.exit(4)");
+    let program =
+        format!("{LF_STDIO}import sys, time; time.sleep(0.6); print(\"late\"); sys.exit(4)");
     let (tx, rx) = tokio::sync::oneshot::channel();
     let t0 = std::time::Instant::now();
-    let ack = fantastic_kernel::send::as_operator(
-        kernel.call(
-            Item::new(
-                a.clone(),
-                json!({"type": "run", "command": py.to_string_lossy(), "args": ["-u", "-c", program]}),
-            ),
-            move |o| async move {
-                let _ = tx.send((o, std::time::Instant::now()));
-            },
+    let ack = fantastic_kernel::send::as_operator(kernel.call(
+        Item::new(
+            a.clone(),
+            json!({"type": "run", "command": py.to_string_lossy(), "args": ["-u", "-c", program]}),
         ),
-    )
+        move |o| async move {
+            let _ = tx.send((o, std::time::Instant::now()));
+        },
+    ))
     .await;
-    assert_eq!(ack.status, fantastic_kernel::Status::Accepted, "{:?}", ack.result);
-    assert!(t0.elapsed() < Duration::from_millis(500), "the ack waited for the job");
+    assert_eq!(
+        ack.status,
+        fantastic_kernel::Status::Accepted,
+        "{:?}",
+        ack.result
+    );
+    assert!(
+        t0.elapsed() < Duration::from_millis(500),
+        "the ack waited for the job"
+    );
     let (o, at) = tokio::time::timeout(Duration::from_secs(20), rx)
         .await
         .expect("the run settled")
         .expect("delivered");
-    assert!(at.duration_since(t0) >= Duration::from_millis(500), "settled before the exit");
-    assert_eq!(o.status, fantastic_kernel::Status::Completed, "{}", o.result);
+    assert!(
+        at.duration_since(t0) >= Duration::from_millis(500),
+        "settled before the exit"
+    );
+    assert_eq!(
+        o.status,
+        fantastic_kernel::Status::Completed,
+        "{}",
+        o.result
+    );
     assert_eq!(o.result["exit_code"], 4, "{}", o.result);
     assert_ne!(o.result["status"], "running", "{}", o.result);
     assert!(
@@ -2918,18 +3361,28 @@ async fn a_run_past_its_deadline_times_out_and_its_job_dies() {
     let (kernel, a) = mk_kernel(&tmp).await;
     let program = format!("{LF_STDIO}import time; time.sleep(30)");
     let t0 = std::time::Instant::now();
-    let o = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let o = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             a.clone(),
             json!({"type": "run", "command": py.to_string_lossy(), "args": ["-u", "-c", program]}),
         )
-        .with_timeout(0.5)])
-        .await
-        .remove(0);
+        .with_timeout(0.5)],
+    )
+    .await
+    .remove(0);
     assert_eq!(o.status, fantastic_kernel::Status::TimedOut, "{}", o.result);
-    assert!(t0.elapsed() < Duration::from_secs(5), "took {:?}", t0.elapsed());
+    assert!(
+        t0.elapsed() < Duration::from_secs(5),
+        "took {:?}",
+        t0.elapsed()
+    );
     let mut live = true;
     for _ in 0..50 {
-        live = jobs::jobs(&kernel).lock().values().any(|j| j.owner == a && jobs::alive(j));
+        live = jobs::jobs(&kernel)
+            .lock()
+            .values()
+            .any(|j| j.owner == a && jobs::alive(j));
         if !live {
             break;
         }
@@ -2952,11 +3405,15 @@ async fn run_refuses_bad_arguments() {
         "args": ["-u", "-c", "print(1)"],
     });
     let mut payload = base.clone();
-    payload.as_object_mut().unwrap().insert("tail".to_string(), json!(0));
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), payload)])
-        .await
-        .remove(0)
-        .result;
+    payload
+        .as_object_mut()
+        .unwrap()
+        .insert("tail".to_string(), json!(0));
+    let r =
+        fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), payload)])
+            .await
+            .remove(0)
+            .result;
     assert_eq!(r["reason"], "bad_arg", "{r}");
     assert_eq!(r["arg"], "tail", "{r}");
 }
@@ -2968,7 +3425,12 @@ fn renderer_is_declared() {
     let src = Handler::renderer(&ExecBridgeBundle, &Map::new()).expect("a renderer");
     assert!(src.contains("ctx.page.terminal(ctx)"), "{src}");
     // the agent's head (#1002): its jobs from its own `status`, live on its own job events
-    for kept in ["type: \"status\"", "\"job_started\"", "\"progress\"", "\"job_done\""] {
+    for kept in [
+        "type: \"status\"",
+        "\"job_started\"",
+        "\"progress\"",
+        "\"job_done\"",
+    ] {
         assert!(src.contains(kept), "{kept}: {src}");
     }
 }
@@ -2977,20 +3439,37 @@ fn renderer_is_declared() {
 async fn reflect_has_no_view() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
-    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a, json!({"type": "reflect"}))])
-        .await
-        .remove(0)
-        .result;
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(a, json!({"type": "reflect"}))],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(r.get("view").is_none(), "{r}");
 }
 
 /// Start `echo n` and wait for its `job_done`: a finished job, still in the table.
-async fn finished_job(kernel: &Arc<Kernel>, a: &AgentId, rx: &mut fantastic_kernel::inbox::InboxReceiver, n: usize) -> i64 {
-    let r = send_as_root(kernel, a, json!({"type": "start", "command": "echo", "args": [n.to_string()]})).await;
+async fn finished_job(
+    kernel: &Arc<Kernel>,
+    a: &AgentId,
+    rx: &mut fantastic_kernel::inbox::InboxReceiver,
+    n: usize,
+) -> i64 {
+    let r = send_as_root(
+        kernel,
+        a,
+        json!({"type": "start", "command": "echo", "args": [n.to_string()]}),
+    )
+    .await;
     let jid = r["job_id"].as_i64().expect("no job_id");
-    until(rx, |v| v["type"] == "job_done" && v["job_id"] == json!(jid), 25)
-        .await
-        .expect("no job_done");
+    until(
+        rx,
+        |v| v["type"] == "job_done" && v["job_id"] == json!(jid),
+        25,
+    )
+    .await
+    .expect("no job_done");
     jid
 }
 
@@ -3028,13 +3507,29 @@ async fn status_lists_every_job_short() {
     let rows = st["jobs"].as_array().expect("jobs");
     assert_eq!(rows.len(), 11, "{st}");
     for row in rows {
-        assert_eq!(row_keys(row), ["exit_code", "job_id", "pty", "started_at", "status"], "{st}");
+        assert_eq!(
+            row_keys(row),
+            ["exit_code", "job_id", "pty", "started_at", "status"],
+            "{st}"
+        );
     }
-    let by_id = |id: i64| rows.iter().find(|r| r["job_id"] == json!(id)).unwrap_or_else(|| panic!("job {id} not listed: {st}"));
+    let by_id = |id: i64| {
+        rows.iter()
+            .find(|r| r["job_id"] == json!(id))
+            .unwrap_or_else(|| panic!("job {id} not listed: {st}"))
+    };
     for id in &done {
-        assert_eq!((&by_id(*id)["status"], &by_id(*id)["exit_code"]), (&json!("done"), &json!(0)), "{st}");
+        assert_eq!(
+            (&by_id(*id)["status"], &by_id(*id)["exit_code"]),
+            (&json!("done"), &json!(0)),
+            "{st}"
+        );
     }
-    assert_eq!((&by_id(running)["status"], &by_id(running)["exit_code"]), (&json!("running"), &Value::Null), "{st}");
+    assert_eq!(
+        (&by_id(running)["status"], &by_id(running)["exit_code"]),
+        (&json!("running"), &Value::Null),
+        "{st}"
+    );
     let one = send_as_root(&kernel, &a, json!({"type": "status", "job_id": done[3]})).await;
     assert_eq!(one["jobs"][0]["command"], json!("echo"), "{one}");
     assert_eq!(one["jobs"][0]["last_line"], json!("3"), "{one}");
@@ -3062,15 +3557,29 @@ async fn a_job_that_ends_between_two_statuses_shows_its_end() {
     let jid = run["job_id"].as_i64().unwrap();
     ready(&mut rx).await;
     let before = send_as_root(&kernel, &a, json!({"type": "status"})).await;
-    assert_eq!(before["jobs"], json!([{"job_id": jid, "status": "running", "exit_code": null, "started_at": before["jobs"][0]["started_at"], "pty": false}]), "{before}");
+    assert_eq!(
+        before["jobs"],
+        json!([{"job_id": jid, "status": "running", "exit_code": null, "started_at": before["jobs"][0]["started_at"], "pty": false}]),
+        "{before}"
+    );
     let _ = send_as_root(&kernel, &a, json!({"type": "stop", "job_id": jid})).await;
-    until(&mut rx, |v| v["type"] == "job_done" && v["job_id"] == json!(jid), 25)
-        .await
-        .expect("no job_done");
+    until(
+        &mut rx,
+        |v| v["type"] == "job_done" && v["job_id"] == json!(jid),
+        25,
+    )
+    .await
+    .expect("no job_done");
     let after = send_as_root(&kernel, &a, json!({"type": "status"})).await;
     assert_eq!(after["jobs"].as_array().map(Vec::len), Some(1), "{after}");
     assert_ne!(after["jobs"][0]["status"], json!("running"), "{after}");
     let one = send_as_root(&kernel, &a, json!({"type": "status", "job_id": jid})).await;
-    assert_eq!(one["jobs"][0]["status"], after["jobs"][0]["status"], "{one}");
-    assert_eq!(one["jobs"][0]["exit_code"], after["jobs"][0]["exit_code"], "{one}");
+    assert_eq!(
+        one["jobs"][0]["status"], after["jobs"][0]["status"],
+        "{one}"
+    );
+    assert_eq!(
+        one["jobs"][0]["exit_code"], after["jobs"][0]["exit_code"],
+        "{one}"
+    );
 }

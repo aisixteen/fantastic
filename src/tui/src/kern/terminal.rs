@@ -45,7 +45,9 @@ fn shell() -> Result<String, String> {
     let var = crate::sys::SHELL_VAR;
     match std::env::var(var) {
         Ok(s) if !s.trim().is_empty() => Ok(s),
-        _ => Err(format!("{var} is not set — the terminal runs ${var} and guesses no other")),
+        _ => Err(format!(
+            "{var} is not set — the terminal runs ${var} and guesses no other"
+        )),
     }
 }
 
@@ -137,7 +139,9 @@ fn recorded(host: &Host, id: &str) -> Option<Vec<String>> {
 /// The argv a record's `allowed` list names: exactly one pattern, an
 /// [`exactly`] line.
 fn argv_of(allowed: &Value) -> Option<Vec<String>> {
-    let [pat] = allowed.as_array()?.as_slice() else { return None };
+    let [pat] = allowed.as_array()?.as_slice() else {
+        return None;
+    };
     shlex_split(&unescape(pat.as_str()?))
 }
 
@@ -329,7 +333,8 @@ fn live_pty(status: &Value) -> Option<i64> {
     status.get("jobs")?.as_array()?.iter().find_map(|j| {
         let live = j.get("pty").and_then(Value::as_bool) == Some(true)
             && j.get("status").and_then(Value::as_str) == Some("running");
-        live.then(|| j.get("job_id").and_then(Value::as_i64)).flatten()
+        live.then(|| j.get("job_id").and_then(Value::as_i64))
+            .flatten()
     })
 }
 
@@ -339,13 +344,17 @@ pub async fn close(host: &Host, done: Done<Result<(), String>>) {
         Ok(id) => id,
         Err(e) => return done(Err(e)).await,
     };
-    host.operator_then("kernel", json!({"type": "delete_agent", "id": id}), move |out| async move {
-        done(match out.result.get("error").and_then(Value::as_str) {
-            Some(e) => Err(format!("could not close `{id}`: {e}")),
-            None => Ok(()),
-        })
-        .await;
-    })
+    host.operator_then(
+        "kernel",
+        json!({"type": "delete_agent", "id": id}),
+        move |out| async move {
+            done(match out.result.get("error").and_then(Value::as_str) {
+                Some(e) => Err(format!("could not close `{id}`: {e}")),
+                None => Ok(()),
+            })
+            .await;
+        },
+    )
     .await;
 }
 

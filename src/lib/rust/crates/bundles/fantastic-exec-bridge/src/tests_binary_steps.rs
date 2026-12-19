@@ -249,20 +249,26 @@ async fn a_job_round_trips_a_literal_key_through_the_kernel() {
         json!({"type": "create_agent", "parent_id": "kernel_state", "id": "echo",
                "handler_module": "binpath_echo.tools"}),
     ] {
-        let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), rec)])
-            .await
-            .remove(0)
-            .result;
+        let r = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(AgentId::from("kernel_state"), rec)],
+        )
+        .await
+        .remove(0)
+        .result;
         assert!(r.get("error").is_none(), "{r}");
     }
     let tap = AgentId::from("tap_binpath");
     let mut tap_rx = kernel.ensure_inbox(&tap);
-    assert!(fantastic_kernel::send::as_operator(kernel
-        .watch(&AgentId::from("echo"), tap.clone()))
-        .await
-        .is_none());
+    assert!(
+        fantastic_kernel::send::as_operator(kernel.watch(&AgentId::from("echo"), tap.clone()))
+            .await
+            .is_none()
+    );
     let mut rx = inbox(&kernel, &a);
-    let started = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let started = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             a.clone(),
             py_start(
                 &py,
@@ -271,10 +277,11 @@ async fn a_job_round_trips_a_literal_key_through_the_kernel() {
                  print('GOT', r['keys'], r['x.y'] == b'\\x00raw\\xff', r['x'])\n",
                 true,
             ),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert!(started.get("error").is_none(), "{started}");
     let done = until(&mut rx, |v| v["type"] == "job_done", 25)
         .await

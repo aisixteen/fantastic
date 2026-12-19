@@ -5,8 +5,8 @@
 //! content_block_stop, message_delta (stop_reason end_turn), message_stop. A scripted
 //! `<think>T</think>A` streams T as a thinking block, then A as text.
 
-use super::{halves, split_think, sse, Inner, Plan, Probed, Wire};
 use super::hex;
+use super::{halves, split_think, sse, Inner, Plan, Probed, Wire};
 use serde_json::{json, Map, Value};
 
 pub(super) fn error_body(m: &Inner, status: u16, message: &str) -> Value {
@@ -40,7 +40,10 @@ pub(super) fn probe(m: &Inner, path: &str) -> Option<Probed> {
     }
     if path.starts_with("/v1/models/") {
         let name = path.rsplit('/').next().unwrap_or("");
-        return Some(Probed::Json(404, error_body(m, 404, &format!("model: {name}"))));
+        return Some(Probed::Json(
+            404,
+            error_body(m, 404, &format!("model: {name}")),
+        ));
     }
     None
 }
@@ -68,27 +71,41 @@ pub(super) fn on_pass(m: &Inner, text: &str, p: u64, c: u64, plan: Plan) -> Wire
     // block with no text: a model thinking with its display off (#973). Only such a block takes
     // `Plan::stall_mid`, held right after its `content_block_start`; any other answer streams as
     // before, its plan ignored.
-    let opened = text.strip_prefix("<think>").is_some_and(|r| r.contains("</think>"));
+    let opened = text
+        .strip_prefix("<think>")
+        .is_some_and(|r| r.contains("</think>"));
     let empty = opened && think.trim().is_empty();
     let thought = !think.is_empty() || empty;
     let mut index = 0;
     let mut pause_at = None;
     if thought {
-        out.push(ev("content_block_start", json!({"index": index, "content_block": {"type": "thinking", "thinking": ""}})));
+        out.push(ev(
+            "content_block_start",
+            json!({"index": index, "content_block": {"type": "thinking", "thinking": ""}}),
+        ));
         if empty && !plan.stall_mid.is_zero() {
             pause_at = Some((out.len(), plan.stall_mid));
         }
         if !empty {
             for t in halves(&think) {
-                out.push(ev("content_block_delta", json!({"index": index, "delta": {"type": "thinking_delta", "thinking": t}})));
+                out.push(ev(
+                    "content_block_delta",
+                    json!({"index": index, "delta": {"type": "thinking_delta", "thinking": t}}),
+                ));
             }
         }
         out.push(ev("content_block_stop", json!({"index": index})));
         index += 1;
     }
-    out.push(ev("content_block_start", json!({"index": index, "content_block": {"type": "text", "text": ""}})));
+    out.push(ev(
+        "content_block_start",
+        json!({"index": index, "content_block": {"type": "text", "text": ""}}),
+    ));
     for t in halves(&answer) {
-        out.push(ev("content_block_delta", json!({"index": index, "delta": {"type": "text_delta", "text": t}})));
+        out.push(ev(
+            "content_block_delta",
+            json!({"index": index, "delta": {"type": "text_delta", "text": t}}),
+        ));
     }
     out.push(ev("content_block_stop", json!({"index": index})));
     out.push(ev(
@@ -96,5 +113,9 @@ pub(super) fn on_pass(m: &Inner, text: &str, p: u64, c: u64, plan: Plan) -> Wire
         json!({"delta": {"stop_reason": "end_turn", "stop_sequence": null}, "usage": {"output_tokens": c}}),
     ));
     out.push(ev("message_stop", json!({})));
-    Wire { content_type: "text/event-stream; charset=utf-8", chunks: out, pause_at }
+    Wire {
+        content_type: "text/event-stream; charset=utf-8",
+        chunks: out,
+        pause_at,
+    }
 }

@@ -89,7 +89,12 @@ impl Handler for Measuring {
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
     }
-    async fn handle(&self, _id: &AgentId, call: Self::Call, _kernel: &Arc<Kernel>) -> Result<Reply, BundleError> {
+    async fn handle(
+        &self,
+        _id: &AgentId,
+        call: Self::Call,
+        _kernel: &Arc<Kernel>,
+    ) -> Result<Reply, BundleError> {
         use store_verbs::Call;
         Ok(Some(match call {
             Call::Read(_) => json!({"rows": [], "next": null}),
@@ -98,7 +103,11 @@ impl Handler for Measuring {
                 let rows = a.rows.len();
                 drop(a);
                 let without = LIVE.load(Ordering::SeqCst);
-                self.seen.lock().unwrap().push(Seen { with, without, rows });
+                self.seen.lock().unwrap().push(Seen {
+                    with,
+                    without,
+                    rows,
+                });
                 json!({"appended": rows})
             }
             Call::Prune(a) => json!({"pruned": a.ids.len()}),
@@ -125,15 +134,27 @@ impl Handler for Quiet {
     fn record(&self) -> &'static fantastic_kernel::RecordDecl {
         fantastic_kernel::fixture_record!()
     }
-    async fn handle(&self, _id: &AgentId, _call: Self::Call, _kernel: &Arc<Kernel>) -> Result<Reply, BundleError> {
+    async fn handle(
+        &self,
+        _id: &AgentId,
+        _call: Self::Call,
+        _kernel: &Arc<Kernel>,
+    ) -> Result<Reply, BundleError> {
         Ok(None)
     }
 }
 
 async fn create(k: &Arc<Kernel>, items: Vec<Value>) {
-    let items = items.into_iter().map(|p| Item::new(AgentId::from("kernel"), p)).collect();
+    let items = items
+        .into_iter()
+        .map(|p| Item::new(AgentId::from("kernel"), p))
+        .collect();
     for o in fantastic_kernel::test_support::send_settled(k, items).await {
-        assert!(o.result.get("error").is_none(), "setup refused: {}", o.result);
+        assert!(
+            o.result.get("error").is_none(),
+            "setup refused: {}",
+            o.result
+        );
     }
 }
 
@@ -142,24 +163,43 @@ async fn a_flush_holds_no_rendered_copy_of_the_rows_it_hands_the_store() {
     let seen: Arc<Mutex<Vec<Seen>>> = Arc::default();
     let mut reg = BundleRegistry::new();
     reg.register("quiet.tools", Quiet);
-    reg.register("measuring.store", Measuring { seen: Arc::clone(&seen) });
+    reg.register(
+        "measuring.store",
+        Measuring {
+            seen: Arc::clone(&seen),
+        },
+    );
     fantastic_kernel::test_support::register_root_loader(&mut reg);
-    let k = Arc::clone(&bootstrap(reg, BootstrapOptions::in_memory()).expect("boot").kernel);
+    let k = Arc::clone(
+        &bootstrap(reg, BootstrapOptions::in_memory())
+            .expect("boot")
+            .kernel,
+    );
     let root = k.root().expect("root").id.0.clone();
     create(&k, vec![json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "measuring.store", "id": "memory"})]).await;
-    create(&k, vec![json!({"type": "update_agent", "id": root, "memory_store_id": "memory"})]).await;
+    create(
+        &k,
+        vec![json!({"type": "update_agent", "id": root, "memory_store_id": "memory"})],
+    )
+    .await;
     create(&k, vec![json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "quiet.tools", "id": "q"})]).await;
 
     // NOT STARTED YET: no flusher runs, so the rows of these calls stay held; the
     // start's flush takes them in one batch
-    let calls: Vec<Item> = (0..2_000).map(|i| Item::new(AgentId::from("q"), json!({"type": "ping", "n": i}))).collect();
+    let calls: Vec<Item> = (0..2_000)
+        .map(|i| Item::new(AgentId::from("q"), json!({"type": "ping", "n": i})))
+        .collect();
     fantastic_kernel::test_support::send_settled(&k, calls).await;
     let held = k.rows.len();
     assert!(held >= 2_000, "the calls' rows are held: {held}");
 
     let before = LIVE.load(Ordering::SeqCst);
     let started = fantastic_kernel::send::as_operator(k.start(false)).await;
-    assert_eq!(started.get("started"), Some(&json!(true)), "kernel_start: {started}");
+    assert_eq!(
+        started.get("started"),
+        Some(&json!(true)),
+        "kernel_start: {started}"
+    );
     // each flush is awaited (its end is the event) until the rows left RAM
     for _ in 0..16 {
         if k.rows.is_empty() {
@@ -168,11 +208,22 @@ async fn a_flush_holds_no_rendered_copy_of_the_rows_it_hands_the_store() {
         let out = fantastic_kernel::send::as_operator(k.flush_executions()).await;
         assert!(out.get("error").is_none(), "flush: {out}");
     }
-    assert!(k.rows.is_empty(), "the flushes took every row: {} left", k.rows.len());
+    assert!(
+        k.rows.is_empty(),
+        "the flushes took every row: {} left",
+        k.rows.len()
+    );
 
     let seen = seen.lock().unwrap().clone();
-    let big = seen.iter().max_by_key(|s| s.rows).copied().expect("the store was written");
-    assert!(big.rows >= held, "one batch carried the rows: {big:?}, {held} held");
+    let big = seen
+        .iter()
+        .max_by_key(|s| s.rows)
+        .copied()
+        .expect("the store was written");
+    assert!(
+        big.rows >= held,
+        "one batch carried the rows: {big:?}, {held} held"
+    );
     // the rendered rows the store was handed, and what the flush holds besides them
     let handed = big.with - big.without;
     let kept = big.without - before;

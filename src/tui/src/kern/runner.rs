@@ -40,7 +40,12 @@ pub fn spawn(host: Arc<Host>, tx: mpsc::Sender<Ev>) -> mpsc::Sender<Cmd> {
     // Deep enough that a burst of keys never blocks the render loop; bounded so a
     // wedged handler applies backpressure instead of growing without limit.
     let (ctx, mut crx) = mpsc::channel::<Cmd>(256);
-    let r = Arc::new(Runner { host, tx, watches: Default::default(), typing: Default::default() });
+    let r = Arc::new(Runner {
+        host,
+        tx,
+        watches: Default::default(),
+        typing: Default::default(),
+    });
     tokio::spawn(async move {
         while let Some(cmd) = crx.recv().await {
             if matches!(cmd, Cmd::Quit) {
@@ -64,7 +69,9 @@ impl Runner {
     /// write is sent when the previous one SETTLED: chained on its settle, nothing
     /// waits for it.
     fn type_in(r: &Arc<Self>, cmd: Cmd) {
-        let Cmd::Typed { target, .. } = &cmd else { return };
+        let Cmd::Typed { target, .. } = &cmd else {
+            return;
+        };
         let first = {
             let mut typing = r.typing.lock().expect("typing poisoned");
             let t = typing.entry(target.to_string()).or_default();
@@ -84,9 +91,21 @@ impl Runner {
 
     /// One typed write; its settle (or its launch's refusal) sends the agent's next one.
     async fn write(r: Arc<Self>, cmd: Cmd) {
-        let Cmd::Typed { target, job_id, data } = &cmd else { return };
+        let Cmd::Typed {
+            target,
+            job_id,
+            data,
+        } = &cmd
+        else {
+            return;
+        };
         let payload = json!({"type":"write","job_id":job_id,"data":data});
-        let (host, tx, what, to) = (Arc::clone(&r.host), r.tx.clone(), cmd.what(), target.clone());
+        let (host, tx, what, to) = (
+            Arc::clone(&r.host),
+            r.tx.clone(),
+            cmd.what(),
+            target.clone(),
+        );
         let next = Arc::clone(&r);
         r.host
             .operator_then(target, payload, move |out| async move {
@@ -101,7 +120,9 @@ impl Runner {
     fn typed(r: &Arc<Self>, target: &str) {
         let next = {
             let mut typing = r.typing.lock().expect("typing poisoned");
-            let Some(t) = typing.get_mut(target) else { return };
+            let Some(t) = typing.get_mut(target) else {
+                return;
+            };
             let next = t.queue.pop_front();
             if next.is_none() {
                 t.busy = false;
@@ -147,29 +168,43 @@ impl Runner {
                     &self.host.clone(),
                     *cols,
                     *rows,
-                    done(move |r: Result<crate::kern::terminal::Attach, String>| async move {
-                        match r {
-                            Ok(a) => {
-                                // The tree first: it is what gives the pane its panel.
-                                if let Some(t) = host.tree() {
-                                    let _ = tx.send(Ev::Got(Got::Tree(t))).await;
+                    done(
+                        move |r: Result<crate::kern::terminal::Attach, String>| async move {
+                            match r {
+                                Ok(a) => {
+                                    // The tree first: it is what gives the pane its panel.
+                                    if let Some(t) = host.tree() {
+                                        let _ = tx.send(Ev::Got(Got::Tree(t))).await;
+                                    }
+                                    let _ = tx
+                                        .send(Ev::Got(Got::TermAttached {
+                                            job_id: a.job_id,
+                                            replay: a.replay,
+                                        }))
+                                        .await;
                                 }
-                                let _ = tx.send(Ev::Got(Got::TermAttached { job_id: a.job_id, replay: a.replay })).await;
+                                Err(why) => {
+                                    let _ = tx.send(Ev::Note(why)).await;
+                                }
                             }
-                            Err(why) => {
-                                let _ = tx.send(Ev::Note(why)).await;
-                            }
-                        }
-                    }),
+                        },
+                    ),
                 )
                 .await;
             }
-            Cmd::Backends => self.got(Got::Backends(fantastic_setup::setup::backends(&self.host))).await,
+            Cmd::Backends => {
+                self.got(Got::Backends(fantastic_setup::setup::backends(&self.host)))
+                    .await
+            }
             Cmd::KeyMode => {
-                let r = fantastic_setup::keys::mode().map(|(m, w)| (m.map(|m| m.name().to_string()), w));
+                let r = fantastic_setup::keys::mode()
+                    .map(|(m, w)| (m.map(|m| m.name().to_string()), w));
                 self.got(Got::KeyMode(r)).await
             }
-            Cmd::Keys => self.got(Got::Keys(fantastic_setup::keys::shell_stored(&self.host))).await,
+            Cmd::Keys => {
+                self.got(Got::Keys(fantastic_setup::keys::shell_stored(&self.host)))
+                    .await
+            }
             Cmd::Saved => send_shelf(Arc::clone(&self.host), self.tx.clone(), false).await,
             Cmd::Prefer { name } => {
                 let (host, tx) = (Arc::clone(&self.host), self.tx.clone());
@@ -179,7 +214,8 @@ impl Runner {
                     done(move |r: Result<Option<String>, String>| async move {
                         let r = r.map(|p| match p {
                             Some(n) => format!("`{n}` is your default for new AI agents"),
-                            None => "no default AI set-up — new AI agents start from nothing".to_string(),
+                            None => "no default AI set-up — new AI agents start from nothing"
+                                .to_string(),
                         });
                         let _ = tx.send(Ev::Got(Got::Setup(r))).await;
                         send_shelf(host, tx, false).await;
@@ -187,7 +223,12 @@ impl Runner {
                 )
                 .await;
             }
-            Cmd::WizardCreate { name, module, texts, key } => {
+            Cmd::WizardCreate {
+                name,
+                module,
+                texts,
+                key,
+            } => {
                 let (host, tx) = (Arc::clone(&self.host), self.tx.clone());
                 fantastic_setup::wizard::create(
                     &self.host.clone(),
@@ -208,7 +249,12 @@ impl Runner {
                 )
                 .await;
             }
-            Cmd::WizardSaveEdit { name, module, texts, key } => {
+            Cmd::WizardSaveEdit {
+                name,
+                module,
+                texts,
+                key,
+            } => {
                 let (host, tx, name2) = (Arc::clone(&self.host), self.tx.clone(), name.clone());
                 fantastic_setup::wizard::save_edit(
                     &self.host.clone(),
@@ -288,7 +334,14 @@ impl Runner {
                         agent,
                         if full { None } else { *after },
                         done(move |(rows, next): fantastic_host::RowsGot| async move {
-                            let _ = tx.send(Ev::Got(Got::Rows { agent: who, rows, full, next })).await;
+                            let _ = tx
+                                .send(Ev::Got(Got::Rows {
+                                    agent: who,
+                                    rows,
+                                    full,
+                                    next,
+                                }))
+                                .await;
                         }),
                     )
                     .await;
@@ -301,14 +354,18 @@ impl Runner {
             Cmd::Reflect { agent } => {
                 let (tx, what, who) = (self.tx.clone(), cmd.what(), agent.clone());
                 self.host
-                    .operator_then(agent, json!({"type":"reflect","tree":"none","tier":"detailed"}), move |out| async move {
-                        let _ = tx
-                            .send(Ev::Got(match Host::read(out) {
-                                Ok(reply) => Got::Reflect { agent: who, reply },
-                                Err(err) => Got::Refused { what, err },
-                            }))
-                            .await;
-                    })
+                    .operator_then(
+                        agent,
+                        json!({"type":"reflect","tree":"none","tier":"detailed"}),
+                        move |out| async move {
+                            let _ = tx
+                                .send(Ev::Got(match Host::read(out) {
+                                    Ok(reply) => Got::Reflect { agent: who, reply },
+                                    Err(err) => Got::Refused { what, err },
+                                }))
+                                .await;
+                        },
+                    )
                     .await;
             }
 
@@ -317,14 +374,24 @@ impl Runner {
                 let (tx, what, who) = (self.tx.clone(), cmd.what(), agent.clone());
                 let root = self.host.root.clone();
                 self.host
-                    .operator_then(&root, json!({"type": "renderer", "id": agent}), move |out| async move {
-                        let _ = tx
-                            .send(Ev::Got(match Host::read(out) {
-                                Ok(reply) => Got::Renderer { agent: who, ratatui: reply.get("ratatui").and_then(Value::as_str).map(str::to_string) },
-                                Err(err) => Got::Refused { what, err },
-                            }))
-                            .await;
-                    })
+                    .operator_then(
+                        &root,
+                        json!({"type": "renderer", "id": agent}),
+                        move |out| async move {
+                            let _ = tx
+                                .send(Ev::Got(match Host::read(out) {
+                                    Ok(reply) => Got::Renderer {
+                                        agent: who,
+                                        ratatui: reply
+                                            .get("ratatui")
+                                            .and_then(Value::as_str)
+                                            .map(str::to_string),
+                                    },
+                                    Err(err) => Got::Refused { what, err },
+                                }))
+                                .await;
+                        },
+                    )
                     .await;
             }
 
@@ -335,7 +402,9 @@ impl Runner {
                 self.host
                     .operator_then(agent, payload, move |out| async move {
                         if let Err(e) = Host::read(out) {
-                            let _ = tx.send(Ev::Note(format!("{who}: subscribe refused: {e}"))).await;
+                            let _ = tx
+                                .send(Ev::Note(format!("{who}: subscribe refused: {e}")))
+                                .await;
                         }
                     })
                     .await;
@@ -350,7 +419,9 @@ impl Runner {
     /// The synthesized reader for `agent`'s mirror. Named for this terminal (its client),
     /// so a trace shows whose screen was reading.
     fn watcher_of(&self, agent: &str) -> fantastic_kernel::AgentId {
-        fantastic_kernel::AgentId::from(format!("{}#watch:{agent}", self.host.cfg.client_id).as_str())
+        fantastic_kernel::AgentId::from(
+            format!("{}#watch:{agent}", self.host.cfg.client_id).as_str(),
+        )
     }
 
     async fn watch(&self, agent: &fantastic_host::model::AgentId) {
@@ -364,20 +435,27 @@ impl Runner {
         // the shell is the in-process operator
         if let Some(refusal) = fantastic_kernel::send::as_operator(k.watch(&src, w.clone())).await {
             k.remove_inbox(&w);
-            self.note(format!("{agent}: watch refused: {refusal}")).await;
+            self.note(format!("{agent}: watch refused: {refusal}"))
+                .await;
             return;
         }
         let tx = self.tx.clone();
         let who = agent.clone();
         let task = tokio::spawn(async move {
             while let Some(item) = rx.recv().await {
-                let ev = Ev::Link(crate::ev::LinkEv::AgentEvent { agent: who.clone(), payload: item.into_payload() });
+                let ev = Ev::Link(crate::ev::LinkEv::AgentEvent {
+                    agent: who.clone(),
+                    payload: item.into_payload(),
+                });
                 if tx.send(ev).await.is_err() {
                     break;
                 }
             }
         });
-        self.watches.lock().expect("watches").insert(agent.clone(), task);
+        self.watches
+            .lock()
+            .expect("watches")
+            .insert(agent.clone(), task);
     }
 
     async fn unwatch(&self, agent: &fantastic_host::model::AgentId) {
@@ -386,7 +464,10 @@ impl Runner {
         };
         task.abort();
         let w = self.watcher_of(agent);
-        self.host.kernel.unwatch(&fantastic_kernel::AgentId::from(agent.as_str()), &w).await;
+        self.host
+            .kernel
+            .unwatch(&fantastic_kernel::AgentId::from(agent.as_str()), &w)
+            .await;
         self.host.kernel.remove_inbox(&w);
     }
 
@@ -394,7 +475,12 @@ impl Runner {
     /// once; its settle comes later as a message to the shell ([`settled`]), and the
     /// agent's log is re-read then. A refusal at launch is the answer now.
     async fn act_send(&self, cmd: &Cmd, target: &fantastic_host::model::AgentId, payload: Value) {
-        let (host, tx, what, to) = (Arc::clone(&self.host), self.tx.clone(), cmd.what(), target.clone());
+        let (host, tx, what, to) = (
+            Arc::clone(&self.host),
+            self.tx.clone(),
+            cmd.what(),
+            target.clone(),
+        );
         self.host
             .operator_then(target, payload, move |out| async move {
                 settled(host, tx, what, to, out).await;
@@ -416,9 +502,16 @@ async fn settled(
     let failed = out.status != fantastic_kernel::Status::Completed;
     match Host::read(out) {
         Ok(reply) => {
-            let _ = tx.send(Ev::Got(Got::Sent { target: target.clone(), reply })).await;
+            let _ = tx
+                .send(Ev::Got(Got::Sent {
+                    target: target.clone(),
+                    reply,
+                }))
+                .await;
             if failed {
-                let _ = tx.send(Ev::Note(format!("{target}: the call did not complete"))).await;
+                let _ = tx
+                    .send(Ev::Note(format!("{target}: the call did not complete")))
+                    .await;
             }
             // the log is read again, then the tasks: the rows' own calls settle first
             let (h2, tx2) = (Arc::clone(&host), tx.clone());
@@ -426,7 +519,14 @@ async fn settled(
                 &target.clone(),
                 None,
                 done(move |(rows, next): fantastic_host::RowsGot| async move {
-                    let _ = tx2.send(Ev::Got(Got::Rows { agent: target, rows, full: true, next })).await;
+                    let _ = tx2
+                        .send(Ev::Got(Got::Rows {
+                            agent: target,
+                            rows,
+                            full: true,
+                            next,
+                        }))
+                        .await;
                     let _ = tx2.send(Ev::Got(Got::Ps(h2.tasks()))).await;
                 }),
             )
@@ -448,11 +548,17 @@ async fn made_shelf(host: Arc<Host>, tx: mpsc::Sender<Ev>, r: Result<String, Str
     let h = Arc::clone(&host);
     fantastic_setup::saved::shelf(
         &h,
-        done(move |s: Result<fantastic_setup::saved::Shelf, String>| async move {
-            let _ = tx.send(Ev::Got(Got::Saved(s))).await;
-            let _ = tx.send(Ev::Got(Got::Keys(fantastic_setup::keys::shell_stored(&host)))).await;
-            let _ = tx.send(Ev::Got(Got::Created(r))).await;
-        }),
+        done(
+            move |s: Result<fantastic_setup::saved::Shelf, String>| async move {
+                let _ = tx.send(Ev::Got(Got::Saved(s))).await;
+                let _ = tx
+                    .send(Ev::Got(Got::Keys(fantastic_setup::keys::shell_stored(
+                        &host,
+                    ))))
+                    .await;
+                let _ = tx.send(Ev::Got(Got::Created(r))).await;
+            },
+        ),
     )
     .await;
 }
@@ -462,12 +568,18 @@ async fn send_shelf(host: Arc<Host>, tx: mpsc::Sender<Ev>, keys: bool) {
     let h = Arc::clone(&host);
     fantastic_setup::saved::shelf(
         &h,
-        done(move |s: Result<fantastic_setup::saved::Shelf, String>| async move {
-            let _ = tx.send(Ev::Got(Got::Saved(s))).await;
-            if keys {
-                let _ = tx.send(Ev::Got(Got::Keys(fantastic_setup::keys::shell_stored(&host)))).await;
-            }
-        }),
+        done(
+            move |s: Result<fantastic_setup::saved::Shelf, String>| async move {
+                let _ = tx.send(Ev::Got(Got::Saved(s))).await;
+                if keys {
+                    let _ = tx
+                        .send(Ev::Got(Got::Keys(fantastic_setup::keys::shell_stored(
+                            &host,
+                        ))))
+                        .await;
+                }
+            },
+        ),
     )
     .await;
 }
@@ -489,7 +601,10 @@ pub fn spawn_row_tail(host: Arc<Host>, tx: mpsc::Sender<Ev>, after: i64) {
             let kind = row.get("kind").and_then(Value::as_str);
             if kind == Some("call")
                 && row.get("caller").is_none_or(Value::is_null)
-                && row.get("verb").and_then(Value::as_str).is_some_and(|v| ["read", "rows", "reflect", "renderer"].contains(&v))
+                && row
+                    .get("verb")
+                    .and_then(Value::as_str)
+                    .is_some_and(|v| ["read", "rows", "reflect", "renderer"].contains(&v))
             {
                 if let Some(pid) = row.get("id").and_then(Value::as_i64) {
                     own.push_back(pid);
@@ -499,12 +614,25 @@ pub fn spawn_row_tail(host: Arc<Host>, tx: mpsc::Sender<Ev>, after: i64) {
                 }
                 continue;
             }
-            if kind == Some("settle") && row.get("parent").and_then(Value::as_i64).is_some_and(|p| own.contains(&p)) {
+            if kind == Some("settle")
+                && row
+                    .get("parent")
+                    .and_then(Value::as_i64)
+                    .is_some_and(|p| own.contains(&p))
+            {
                 continue;
             }
-            let key = if kind == Some("settle") { "settled" } else { "agent" };
-            let Some(agent) = row.get(key).and_then(Value::as_str) else { continue };
-            let ev = Ev::Link(crate::ev::LinkEv::RowsMoved { agent: agent.to_string() });
+            let key = if kind == Some("settle") {
+                "settled"
+            } else {
+                "agent"
+            };
+            let Some(agent) = row.get(key).and_then(Value::as_str) else {
+                continue;
+            };
+            let ev = Ev::Link(crate::ev::LinkEv::RowsMoved {
+                agent: agent.to_string(),
+            });
             if tx.send(ev).await.is_err() {
                 return;
             }
@@ -528,9 +656,19 @@ pub async fn spawn_row_watch(host: Arc<Host>, tx: mpsc::Sender<Ev>) {
     let mut rx = host.kernel.ensure_inbox(&w);
     tokio::spawn(async move {
         while let Some(item) = rx.recv().await {
-            let Some(agent) = item.payload.get("source").and_then(Value::as_str).map(str::to_string) else { continue };
+            let Some(agent) = item
+                .payload
+                .get("source")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+            else {
+                continue;
+            };
             // the agent's own `row` event, as an event of that agent: its view's `on` maps it
-            let ev = Ev::Link(crate::ev::LinkEv::AgentEvent { agent, payload: (*item.payload).clone() });
+            let ev = Ev::Link(crate::ev::LinkEv::AgentEvent {
+                agent,
+                payload: (*item.payload).clone(),
+            });
             if tx.send(ev).await.is_err() {
                 return;
             }
@@ -553,7 +691,11 @@ pub(crate) struct Spill<T> {
 impl<T: Send + 'static> Spill<T> {
     /// A spill into `tx`, its feeder started (on the current runtime).
     pub(crate) fn new(tx: mpsc::Sender<T>) -> Self {
-        let s = Self { tx, q: Arc::default(), wake: Arc::default() };
+        let s = Self {
+            tx,
+            q: Arc::default(),
+            wake: Arc::default(),
+        };
         let (tx, q, wake) = (s.tx.clone(), Arc::clone(&s.q), Arc::clone(&s.wake));
         tokio::spawn(async move {
             loop {
@@ -597,21 +739,28 @@ pub fn subscribe_state(host: &Arc<Host>, tx: mpsc::Sender<Ev>) {
     let tx = Spill::new(tx);
     // The second argument is a traffic event's raw body. The shell shows no bytes,
     // so it is ignored here.
-    let sub: fantastic_kernel::StateSubscriber = Arc::new(move |v: &Value, _body: Option<&fantastic_kernel::Blob>| {
-        // a list the left pane draws said what it lists changed (`kern/kernels`): its event, as
-        // an agent's, so the pane reads it again
-        if v.get("kind").and_then(Value::as_str) == Some("emit")
-            && v.pointer("/payload/type").and_then(Value::as_str) == Some(fantastic_kernels::follow::TREE_CHANGED)
-        {
-            if let (Some(agent), Some(payload)) = (v.get("agent_id").and_then(Value::as_str), v.get("payload")) {
-                tx.push(Ev::Link(crate::ev::LinkEv::AgentEvent { agent: agent.to_string(), payload: payload.clone() }));
+    let sub: fantastic_kernel::StateSubscriber =
+        Arc::new(move |v: &Value, _body: Option<&fantastic_kernel::Blob>| {
+            // a list the left pane draws said what it lists changed (`kern/kernels`): its event, as
+            // an agent's, so the pane reads it again
+            if v.get("kind").and_then(Value::as_str) == Some("emit")
+                && v.pointer("/payload/type").and_then(Value::as_str)
+                    == Some(fantastic_kernels::follow::TREE_CHANGED)
+            {
+                if let (Some(agent), Some(payload)) =
+                    (v.get("agent_id").and_then(Value::as_str), v.get("payload"))
+                {
+                    tx.push(Ev::Link(crate::ev::LinkEv::AgentEvent {
+                        agent: agent.to_string(),
+                        payload: payload.clone(),
+                    }));
+                }
+                return;
             }
-            return;
-        }
-        if let Ok(ev) = serde_json::from_value::<fantastic_host::model::StateEvent>(v.clone()) {
-            tx.push(Ev::Link(crate::ev::LinkEv::State(ev)));
-        }
-    });
+            if let Ok(ev) = serde_json::from_value::<fantastic_host::model::StateEvent>(v.clone()) {
+                tx.push(Ev::Link(crate::ev::LinkEv::State(ev)));
+            }
+        });
     host.kernel.add_state_subscriber(sub);
 }
 

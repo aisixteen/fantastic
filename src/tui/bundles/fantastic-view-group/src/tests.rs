@@ -7,10 +7,13 @@ use serde_json::json;
 
 /// A test call as the operator: the settle's reply.
 async fn op(kernel: &Arc<Kernel>, target: &str, payload: Value) -> Value {
-    fantastic_kernel::send::as_operator(fantastic_kernel::test_support::settled(kernel, vec![Item::new(AgentId::from(target), payload)]))
-        .await
-        .remove(0)
-        .result
+    fantastic_kernel::send::as_operator(fantastic_kernel::test_support::settled(
+        kernel,
+        vec![Item::new(AgentId::from(target), payload)],
+    ))
+    .await
+    .remove(0)
+    .result
 }
 
 /// A kernel with its root `kernel`, a canvas stand-in `canvas` under it, and the group `g` on it
@@ -18,9 +21,19 @@ async fn op(kernel: &Arc<Kernel>, target: &str, payload: Value) -> Value {
 async fn world(layout: Value) -> Arc<Kernel> {
     let mut kernel = Kernel::new();
     kernel.bundles.register(HANDLER_MODULE, ViewGroupBundle);
-    kernel.bundles.register(fantastic_core::HANDLER_MODULE, fantastic_core::KernelStateBundle::default());
+    kernel.bundles.register(
+        fantastic_core::HANDLER_MODULE,
+        fantastic_core::KernelStateBundle::default(),
+    );
     let kernel = Arc::new(kernel);
-    let root = fantastic_kernel::Agent::new(AgentId::from("kernel"), Some(fantastic_core::HANDLER_MODULE.to_string()), None, Default::default(), std::path::PathBuf::new(), false);
+    let root = fantastic_kernel::Agent::new(
+        AgentId::from("kernel"),
+        Some(fantastic_core::HANDLER_MODULE.to_string()),
+        None,
+        Default::default(),
+        std::path::PathBuf::new(),
+        false,
+    );
     fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
     kernel.set_root(root);
     let made = op(&kernel, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": "g", "handler_module": HANDLER_MODULE, "layout": layout})).await;
@@ -37,7 +50,9 @@ fn two() -> Value {
 async fn layout_is(kernel: &Arc<Kernel>, want: &Value) {
     let waited = tokio::time::timeout(std::time::Duration::from_secs(60), async {
         loop {
-            let now = kernel.resolve_target("g").and_then(|a| a.record().meta.get("layout").cloned());
+            let now = kernel
+                .resolve_target("g")
+                .and_then(|a| a.record().meta.get("layout").cloned());
             if now.as_ref() == Some(want) {
                 return;
             }
@@ -47,7 +62,6 @@ async fn layout_is(kernel: &Arc<Kernel>, want: &Value) {
     .await;
     assert!(waited.is_ok(), "the record never held {want}");
 }
-
 
 #[tokio::test]
 async fn reflect_names_the_layout_and_its_members_and_carries_no_view() {
@@ -61,7 +75,12 @@ async fn reflect_names_the_layout_and_its_members_and_carries_no_view() {
 #[tokio::test]
 async fn dock_on_an_edge_splits_and_in_the_centre_makes_a_tab_and_the_record_follows() {
     let kernel = world(two()).await;
-    let r = op(&kernel, "g", json!({"type": "dock", "id": "t3", "target": "t2", "zone": "right"})).await;
+    let r = op(
+        &kernel,
+        "g",
+        json!({"type": "dock", "id": "t3", "target": "t2", "zone": "right"}),
+    )
+    .await;
     assert!(r.get("error").is_none(), "{r}");
     let want = json!({"kind": "tabs", "active": 1, "items": [{"kind": "leaf", "id": "t1"}, {"kind": "split", "dir": "row", "sizes": [0.5, 0.5], "items": [{"kind": "leaf", "id": "t2"}, {"kind": "leaf", "id": "t3"}]}]});
     assert_eq!(r["layout"], want, "{r}");
@@ -71,7 +90,12 @@ async fn dock_on_an_edge_splits_and_in_the_centre_makes_a_tab_and_the_record_fol
 #[tokio::test]
 async fn docking_an_id_already_in_the_targets_tabs_selects_it() {
     let kernel = world(two()).await;
-    let r = op(&kernel, "g", json!({"type": "dock", "id": "t2", "target": "t1", "zone": "center"})).await;
+    let r = op(
+        &kernel,
+        "g",
+        json!({"type": "dock", "id": "t2", "target": "t1", "zone": "center"}),
+    )
+    .await;
     let want = json!({"kind": "tabs", "active": 1, "items": [{"kind": "leaf", "id": "t1"}, {"kind": "leaf", "id": "t2"}]});
     assert_eq!(r["layout"], want, "{r}");
     layout_is(&kernel, &want).await;
@@ -80,9 +104,19 @@ async fn docking_an_id_already_in_the_targets_tabs_selects_it() {
 #[tokio::test]
 async fn dock_refuses_a_target_that_is_no_member_and_an_unknown_zone() {
     let kernel = world(two()).await;
-    let r = op(&kernel, "g", json!({"type": "dock", "id": "t3", "target": "zz", "zone": "left"})).await;
+    let r = op(
+        &kernel,
+        "g",
+        json!({"type": "dock", "id": "t3", "target": "zz", "zone": "left"}),
+    )
+    .await;
     assert_eq!(r["reason"], "not_found", "{r}");
-    let r = op(&kernel, "g", json!({"type": "dock", "id": "t3", "target": "t1", "zone": "diagonal"})).await;
+    let r = op(
+        &kernel,
+        "g",
+        json!({"type": "dock", "id": "t3", "target": "t1", "zone": "diagonal"}),
+    )
+    .await;
     assert!(r.get("error").is_some(), "{r}");
 }
 
@@ -105,7 +139,12 @@ async fn with_one_member_left_the_reply_says_alone_and_the_group_is_not_left_to_
     assert_eq!((&r["alone"], &r["layout"]), (&json!(true), &lone), "{r}");
     layout_is(&kernel, &lone).await;
     // an agent cannot delete itself (the kernel refuses): whoever made it deletes it
-    let r = op(&kernel, "kernel", json!({"type": "delete_agent", "id": "g"})).await;
+    let r = op(
+        &kernel,
+        "kernel",
+        json!({"type": "delete_agent", "id": "g"}),
+    )
+    .await;
     assert_eq!(r["deleted"], json!(true), "{r}");
 }
 
@@ -130,25 +169,51 @@ async fn the_page_edits_its_layout_and_the_group_hears_it_on_its_inbox() {
     .expect("published");
     assert_eq!(heard, json!({"type": "layout", "layout": next}));
     // anything but `layout` is not the page's to change, and a tree that is none is refused
-    let r = op(&kernel, "g", json!({"type": "layout", "layout": next, "display_name": "x"})).await;
+    let r = op(
+        &kernel,
+        "g",
+        json!({"type": "layout", "layout": next, "display_name": "x"}),
+    )
+    .await;
     assert_eq!(r["reason"], "bad_arg", "{r}");
-    let r = op(&kernel, "g", json!({"type": "layout", "layout": {"kind": "nope"}})).await;
+    let r = op(
+        &kernel,
+        "g",
+        json!({"type": "layout", "layout": {"kind": "nope"}}),
+    )
+    .await;
     assert_eq!(r["reason"], "bad_arg", "{r}");
 }
 
 #[tokio::test]
 async fn the_page_dock_and_undock_are_the_verbs() {
     let kernel = world(two()).await;
-    let r = op(&kernel, "g", json!({"type": "dock", "id": "t3", "target": "t1", "zone": "left"})).await;
+    let r = op(
+        &kernel,
+        "g",
+        json!({"type": "dock", "id": "t3", "target": "t1", "zone": "left"}),
+    )
+    .await;
     assert!(r.get("error").is_none(), "{r}");
-    assert_eq!(r["layout"]["items"].as_array().map(Vec::len), Some(2), "{r}");
+    assert_eq!(
+        r["layout"]["items"].as_array().map(Vec::len),
+        Some(2),
+        "{r}"
+    );
 }
 
 /// The renderer: an ES module the page mounts.
 #[test]
 fn renderer_is_declared() {
-    let source = Handler::renderer(&ViewGroupBundle, &Map::new()).expect("the group has a renderer");
-    assert!(source.contains("export function mount(ctx)"), "an ES module with mount");
-    assert!(source.contains("ctx.page.dock"), "it draws through the page's dock view");
+    let source =
+        Handler::renderer(&ViewGroupBundle, &Map::new()).expect("the group has a renderer");
+    assert!(
+        source.contains("export function mount(ctx)"),
+        "an ES module with mount"
+    );
+    assert!(
+        source.contains("ctx.page.dock"),
+        "it draws through the page's dock view"
+    );
     assert!(!source.contains("fantastic."), "no page global: only ctx");
 }

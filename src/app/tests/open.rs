@@ -47,7 +47,10 @@ fn the_web_record_names_the_main_canvas_url() {
     // the page and the canvas are the ones named (the root's ids), not fixed
     assert_eq!(
         canvas_url(&web(json!({"port": 8123})), "page2", "canvas_two"),
-        Ok(("http://127.0.0.1:8123/page2/file/index.html?canvas=canvas_two".to_string(), 8123))
+        Ok((
+            "http://127.0.0.1:8123/page2/file/index.html?canvas=canvas_two".to_string(),
+            8123
+        ))
     );
 }
 

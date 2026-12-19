@@ -39,7 +39,11 @@ impl Env {
     pub fn of(ctx: &Ctx) -> Result<Self> {
         let rt = runtime(&ctx.runtime)?;
         let spec = ensure_runtime(&ctx.repo, &rt)?;
-        Ok(Self { repo: ctx.repo.clone(), rt, spec })
+        Ok(Self {
+            repo: ctx.repo.clone(),
+            rt,
+            spec,
+        })
     }
 
     /// A kernel booted in a fresh throwaway tree named `<rt>_<prefix>…`.
@@ -51,15 +55,26 @@ impl Env {
         // THE KERNEL'S SEND CEILING (`SEND_TIMEOUT`, seconds, from the test's env): the root
         // record's `send_timeout` field, written before boot (`rest` holds no `update` there)
         if let Ok(v) = std::env::var("SEND_TIMEOUT") {
-            let secs: f64 = v.trim().parse().map_err(|e| format!("SEND_TIMEOUT is not a number: {e}"))?;
+            let secs: f64 = v
+                .trim()
+                .parse()
+                .map_err(|e| format!("SEND_TIMEOUT is not a number: {e}"))?;
             std::fs::create_dir_all(work.join(".fantastic"))?;
             std::fs::write(
                 work.join(".fantastic/agent.yaml"),
-                serde_yaml::to_string(&json!({"id": self.spec.root_id, "handler_module": "kernel_state.tools", "send_timeout": secs, "daemon": true}))?,
+                serde_yaml::to_string(
+                    &json!({"id": self.spec.root_id, "handler_module": "kernel_state.tools", "send_timeout": secs, "daemon": true}),
+                )?,
             )?;
         }
         match HostKernel::boot_with(&self.spec, &work, faces.clone()).await {
-            Ok(k) => Ok(Rig { k, work, spec: self.spec.clone(), faces, placeholder: std::sync::atomic::AtomicI64::new(PLACEHOLDER_BASE) }),
+            Ok(k) => Ok(Rig {
+                k,
+                work,
+                spec: self.spec.clone(),
+                faces,
+                placeholder: std::sync::atomic::AtomicI64::new(PLACEHOLDER_BASE),
+            }),
             Err(e) => {
                 crate::system_blocks::keep(&work);
                 let _ = std::fs::remove_dir_all(&work);
@@ -72,7 +87,10 @@ impl Env {
 /// [`Faces`] naming the ids OUTSIDE `rest`'s tree the legs call (`reach`).
 #[must_use]
 pub fn reach(ids: &[&str]) -> Faces {
-    Faces { reach: ids.iter().map(|s| (*s).to_string()).collect(), ..Faces::default() }
+    Faces {
+        reach: ids.iter().map(|s| (*s).to_string()).collect(),
+        ..Faces::default()
+    }
 }
 
 /// `create_agent` under `rest` (the test's world) — the fixture's one way to make an agent.
@@ -97,8 +115,14 @@ pub async fn make(k: &HostKernel, fields: Value) -> Result<Value> {
 ///
 /// # Errors
 /// As [`make`].
-pub async fn file_agent(k: &HostKernel, id: &str, root: &str, description: Option<&str>) -> Result<Value> {
-    let mut f = json!({"id": id, "handler_module": "file_bridge.tools", "allow": ["."], "root": root});
+pub async fn file_agent(
+    k: &HostKernel,
+    id: &str,
+    root: &str,
+    description: Option<&str>,
+) -> Result<Value> {
+    let mut f =
+        json!({"id": id, "handler_module": "file_bridge.tools", "allow": ["."], "root": root});
     if let Some(d) = description {
         f["description"] = json!(d);
     }
@@ -219,7 +243,14 @@ impl Rig {
     ///
     /// # Errors
     /// As [`Rig::create`].
-    pub async fn exec_agent(&self, id: &str, cwd: &str, allowed: &[String], description: &str, parent: Option<&str>) -> Result<Value> {
+    pub async fn exec_agent(
+        &self,
+        id: &str,
+        cwd: &str,
+        allowed: &[String],
+        description: &str,
+        parent: Option<&str>,
+    ) -> Result<Value> {
         self.create(json!({"parent_id": parent.unwrap_or(HOME), "id": id, "handler_module": "exec_bridge.tools",
                            "cwd": cwd, "inherit_env": ["PATH", "HOME"], "allowed": allowed,
                            "description": description}))
@@ -228,7 +259,9 @@ impl Rig {
 
     /// A placeholder id for a row about to be planted (the wire cannot mint a real one).
     pub fn mint_id(&self) -> i64 {
-        self.placeholder.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
+        self.placeholder
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1
     }
 
     /// THE ONE-TASK RUN every organ probe makes: the human (its line on the AI once the
@@ -238,10 +271,36 @@ impl Rig {
     /// # Errors
     /// A refused create or a transport failure.
     pub async fn solo(&self, bk: &Backend, s: Solo<'_>) -> Result<(Connected, String)> {
-        human(&self.k, HumanOpts { ai: Vec::new(), ..HumanOpts::default() }).await?;
-        let mut conn = connect(&self.k, bk, ConnectOpts { can: s.can, limits: Some(Limits::from_env()?), record: s.record, ..ConnectOpts::default() }).await?;
+        human(
+            &self.k,
+            HumanOpts {
+                ai: Vec::new(),
+                ..HumanOpts::default()
+            },
+        )
+        .await?;
+        let mut conn = connect(
+            &self.k,
+            bk,
+            ConnectOpts {
+                can: s.can,
+                limits: Some(Limits::from_env()?),
+                record: s.record,
+                ..ConnectOpts::default()
+            },
+        )
+        .await?;
         human_line(&self.k, &conn.id, None).await?;
-        drive(&self.k, &mut conn, s.task, DriveOpts { client_id: s.client, via: Some("user") }).await?;
+        drive(
+            &self.k,
+            &mut conn,
+            s.task,
+            DriveOpts {
+                client_id: s.client,
+                via: Some("user"),
+            },
+        )
+        .await?;
         let said = conn.text();
         conn.close();
         Ok((conn, said))
@@ -273,5 +332,8 @@ pub const PLACEHOLDER_BASE: i64 = 1_000_000_000;
 /// A map from `(key, value)` pairs.
 #[must_use]
 pub fn map(pairs: &[(&str, Value)]) -> Map<String, Value> {
-    pairs.iter().map(|(k, v)| ((*k).to_string(), v.clone())).collect()
+    pairs
+        .iter()
+        .map(|(k, v)| ((*k).to_string(), v.clone()))
+        .collect()
 }

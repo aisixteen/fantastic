@@ -22,9 +22,9 @@ use ratatui::Frame;
 use serde_json::Value;
 
 use crate::ev::Cmd;
-use fantastic_host::model::AgentId;
 use crate::panel::{Cx, Handled, Needs, Panel, PanelKind};
 use crate::theme;
+use fantastic_host::model::AgentId;
 
 pub struct GenericPanel {
     agent: AgentId,
@@ -77,7 +77,9 @@ impl GenericPanel {
         let label = |t: &str| {
             Line::from(Span::styled(
                 format!("  ── {t} "),
-                Style::default().fg(theme::LABEL).add_modifier(Modifier::BOLD),
+                Style::default()
+                    .fg(theme::LABEL)
+                    .add_modifier(Modifier::BOLD),
             ))
         };
 
@@ -124,13 +126,16 @@ impl GenericPanel {
         out.push(label("LINES · may reach"));
         let lines = r.get("can").and_then(Value::as_object);
         if lines.is_none_or(serde_json::Map::is_empty) {
-            out.push(Line::from(Span::styled("    no line (its own tree only)", Style::default().fg(theme::DIM))));
+            out.push(Line::from(Span::styled(
+                "    no line (its own tree only)",
+                Style::default().fg(theme::DIM),
+            )));
         }
         for (target, level) in lines.into_iter().flatten() {
-            let shown = level
-                .as_object()
-                .and_then(|l| l.iter().next())
-                .map_or_else(|| compact(level), |(lvl, v)| format!("{lvl}: {}", compact(v)));
+            let shown = level.as_object().and_then(|l| l.iter().next()).map_or_else(
+                || compact(level),
+                |(lvl, v)| format!("{lvl}: {}", compact(v)),
+            );
             out.push(Line::from(vec![
                 Span::styled(format!("    {target:<14}"), Style::default().fg(theme::FG)),
                 Span::styled(shown, Style::default().fg(theme::DIM)),
@@ -171,21 +176,31 @@ impl GenericPanel {
         let rows: Vec<_> = cx.store.rows_of(cx.agent).collect();
         if !rows.is_empty() {
             out.push(Line::from(""));
-            out.push(label(&format!("ROWS · {} · newest {}", rows.len(), rows.len().min(3))));
+            out.push(label(&format!(
+                "ROWS · {} · newest {}",
+                rows.len(),
+                rows.len().min(3)
+            )));
             for row in rows.iter().rev().take(3).rev() {
                 // A call row carries no content; its verb (and name) is what it says.
                 let said = row
                     .content
                     .clone()
                     .filter(|c| !c.is_empty())
-                    .or_else(|| row.verb.clone().map(|v| match &row.name {
-                        Some(n) => format!("{v} · {n}"),
-                        None => v,
-                    }))
+                    .or_else(|| {
+                        row.verb.clone().map(|v| match &row.name {
+                            Some(n) => format!("{v} · {n}"),
+                            None => v,
+                        })
+                    })
                     .unwrap_or_default();
                 let head: String = said.chars().take(80).collect::<String>().replace('\n', " ");
                 out.push(Line::from(Span::styled(
-                    format!("    {:>5}  {:<7} {head}", row.id, row.kind.as_deref().unwrap_or("")),
+                    format!(
+                        "    {:>5}  {:<7} {head}",
+                        row.id,
+                        row.kind.as_deref().unwrap_or("")
+                    ),
                     Style::default().fg(theme::DIM),
                 )));
             }
@@ -326,7 +341,12 @@ mod tests {
     fn text(lines: &[Line<'_>]) -> String {
         lines
             .iter()
-            .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect::<String>())
+            .map(|l| {
+                l.spans
+                    .iter()
+                    .map(|s| s.content.as_ref())
+                    .collect::<String>()
+            })
             .collect::<Vec<_>>()
             .join("\n")
     }
@@ -341,12 +361,19 @@ mod tests {
         let p = GenericPanel::new("files".into());
         let store = crate::store::Store::default();
         let a: AgentId = "files".into();
-        let cx = Cx { agent: &a, store: &store, reflect: Some(&r) };
+        let cx = Cx {
+            agent: &a,
+            store: &store,
+            reflect: Some(&r),
+        };
         let t = text(&p.lines(&cx));
         for want in ["files", "LINES · may reach", "read_stream", "VERBS"] {
             assert!(t.contains(want), "default view lacks {want:?}:\n{t}");
         }
-        assert!(t.contains("exec          call: read_stream"), "a line shows its level and verbs:\n{t}");
+        assert!(
+            t.contains("exec          call: read_stream"),
+            "a line shows its level and verbs:\n{t}"
+        );
         assert!(t.contains("memory        call: append, read"), "{t}");
     }
 

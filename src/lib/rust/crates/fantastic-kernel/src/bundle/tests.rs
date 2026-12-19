@@ -47,7 +47,12 @@ async fn register_and_lookup() {
     );
     kernel.register(agent);
     let (reply, body) = b
-        .handle_binary(&AgentId::from("x"), Arc::new(json!({"type": "ping"})), None, &kernel)
+        .handle_binary(
+            &AgentId::from("x"),
+            Arc::new(json!({"type": "ping"})),
+            None,
+            &kernel,
+        )
         .await
         .unwrap();
     assert_eq!(reply, Some(json!({"ok": true})));

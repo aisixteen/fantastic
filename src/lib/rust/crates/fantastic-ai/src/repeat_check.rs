@@ -47,7 +47,14 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Self { chunk_chars: 50, repeats: 10, max_gap_chars: 500, max_distinct_gaps: 9, window_chars: 5000, max_loops: 3 }
+        Self {
+            chunk_chars: 50,
+            repeats: 10,
+            max_gap_chars: 500,
+            max_distinct_gaps: 9,
+            window_chars: 5000,
+            max_loops: 3,
+        }
     }
 }
 
@@ -65,7 +72,8 @@ pub const FIELD: &str = "repeat_check";
 #[must_use]
 pub fn config_in(map: &Map<String, Value>, model: &str) -> Option<Config> {
     let all = map.get(ALL_MODELS);
-    let own = crate::prices::match_id(map.keys().filter(|k| *k != ALL_MODELS), model).and_then(|id| map.get(id));
+    let own = crate::prices::match_id(map.keys().filter(|k| *k != ALL_MODELS), model)
+        .and_then(|id| map.get(id));
     if all.is_none() && own.is_none() {
         return None;
     }
@@ -112,7 +120,16 @@ impl Check {
     /// A check with these parameters, nothing seen yet.
     #[must_use]
     pub fn new(cfg: Config) -> Self {
-        Self { cfg, line: String::new(), in_fence: false, in_call: false, prose: Vec::new(), base: 0, seen: HashMap::new(), next: 0 }
+        Self {
+            cfg,
+            line: String::new(),
+            in_fence: false,
+            in_call: false,
+            prose: Vec::new(),
+            base: 0,
+            seen: HashMap::new(),
+            next: 0,
+        }
     }
 
     /// Feed a piece of the answer: a loop it completes, if any.
@@ -232,12 +249,19 @@ impl Check {
             }
             let gaps: std::collections::HashSet<String> = recent
                 .windows(2)
-                .map(|w| self.prose[w[0] - self.base..w[1] - self.base].iter().collect())
+                .map(|w| {
+                    self.prose[w[0] - self.base..w[1] - self.base]
+                        .iter()
+                        .collect()
+                })
                 .collect();
             if gaps.len() > self.cfg.max_distinct_gaps {
                 continue;
             }
-            return Some(Hit { chunk, seen: at_list.len() });
+            return Some(Hit {
+                chunk,
+                seen: at_list.len(),
+            });
         }
         None
     }
@@ -256,9 +280,17 @@ fn structural(t: &str) -> bool {
     let list = t.starts_with("- ")
         || t.starts_with("* ")
         || t.starts_with("+ ")
-        || t.split_once(". ").is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
-    let divider = !t.is_empty() && t.chars().all(|c| "-_=*+".contains(c) || ('\u{2500}'..='\u{257F}').contains(&c));
-    t.starts_with('|') || list || t.starts_with('#') || t.starts_with('>') || divider || t.starts_with("{\"name\"")
+        || t.split_once(". ")
+            .is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
+    let divider = !t.is_empty()
+        && t.chars()
+            .all(|c| "-_=*+".contains(c) || ('\u{2500}'..='\u{257F}').contains(&c));
+    t.starts_with('|')
+        || list
+        || t.starts_with('#')
+        || t.starts_with('>')
+        || divider
+        || t.starts_with("{\"name\"")
 }
 
 #[cfg(test)]
@@ -270,13 +302,16 @@ mod tests {
         let mut c = Check::new(Config::default());
         // fed in small pieces, as a stream comes
         let chars: Vec<char> = text.chars().collect();
-        chars.chunks(7).find_map(|p| c.feed(&p.iter().collect::<String>()))
+        chars
+            .chunks(7)
+            .find_map(|p| c.feed(&p.iter().collect::<String>()))
     }
 
     /// A short line said again and again is a loop.
     #[test]
     fn a_repeated_line_is_caught() {
-        let text = "I'll set up the scheduler first.\n\n".to_string() + &"I'll call.\n\n".repeat(40);
+        let text =
+            "I'll set up the scheduler first.\n\n".to_string() + &"I'll call.\n\n".repeat(40);
         let hit = run(&text).expect("a loop");
         assert!(hit.chunk.contains("I'll call."), "{hit:?}");
     }
@@ -293,9 +328,13 @@ mod tests {
     /// Ordinary prose, a list whose items share a prefix, code and our calls are not loops.
     #[test]
     fn lists_code_and_calls_are_not_loops() {
-        let list: String = (0..30).map(|i| format!("- I'll check file number {i} for the bug.\n")).collect();
+        let list: String = (0..30)
+            .map(|i| format!("- I'll check file number {i} for the bug.\n"))
+            .collect();
         assert_eq!(run(&list), None, "list items");
-        let prefixed: String = (0..30).map(|i| format!("Step {i}: I'll check the file named part_{i}.py next.\n")).collect();
+        let prefixed: String = (0..30)
+            .map(|i| format!("Step {i}: I'll check the file named part_{i}.py next.\n"))
+            .collect();
         assert_eq!(run(&prefixed), None, "lines sharing a prefix");
         let code = "```\n".to_string() + &"assert add(1, 2) == 3\n".repeat(40) + "```\n";
         assert_eq!(run(&code), None, "code");
@@ -303,7 +342,8 @@ mod tests {
         assert_eq!(run(&call.repeat(20)), None, "calls");
         let json_call = "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"x\"}}}\n";
         assert_eq!(run(&json_call.repeat(20)), None, "json calls");
-        let prose = "The adder subtracts where it should add. The muler adds where it should multiply. \
+        let prose =
+            "The adder subtracts where it should add. The muler adds where it should multiply. \
                      Both are one-line fixes, and the test checks each function on two inputs.\n";
         assert_eq!(run(prose), None, "prose");
     }
@@ -315,7 +355,11 @@ mod tests {
         let line = "I'll call now. ".repeat(800) + "\n";
         let whole = settle(&line, &Config::default());
         let streamed = run(&line);
-        assert_eq!(whole.is_some(), streamed.is_some(), "{whole:?} vs {streamed:?}");
+        assert_eq!(
+            whole.is_some(),
+            streamed.is_some(),
+            "{whole:?} vs {streamed:?}"
+        );
         assert!(whole.is_some());
     }
 
@@ -330,16 +374,48 @@ mod tests {
     fn the_config_is_per_model_and_off_by_default() {
         let meta = |v: Value| v.as_object().unwrap().clone();
         assert_eq!(config_for(&meta(json!({})), "m"), None, "no map");
-        assert_eq!(config_for(&meta(json!({"repeat_check": {"other": {}}})), "m"), None, "another model");
-        assert_eq!(config_for(&meta(json!({"repeat_check": {"m": {}}})), "m"), Some(Config::default()));
-        let c = config_for(&meta(json!({"repeat_check": {"m": {"repeats": 4, "window_chars": 900}}})), "m").unwrap();
+        assert_eq!(
+            config_for(&meta(json!({"repeat_check": {"other": {}}})), "m"),
+            None,
+            "another model"
+        );
+        assert_eq!(
+            config_for(&meta(json!({"repeat_check": {"m": {}}})), "m"),
+            Some(Config::default())
+        );
+        let c = config_for(
+            &meta(json!({"repeat_check": {"m": {"repeats": 4, "window_chars": 900}}})),
+            "m",
+        )
+        .unwrap();
         assert_eq!((c.repeats, c.window_chars, c.chunk_chars), (4, 900, 50));
-        assert_eq!(config_for(&meta(json!({"repeat_check": {"m": {"bogus": 1}}})), "m"), None, "unknown key");
-        assert_eq!(config_for(&meta(json!({"repeat_check": {"m": {"window_chars": 0}}})), "m"), None, "a window smaller than a chunk");
-        let both = meta(json!({"repeat_check": {"all_models": {"repeats": 6, "chunk_chars": 40}, "m": {"repeats": 4}}}));
+        assert_eq!(
+            config_for(&meta(json!({"repeat_check": {"m": {"bogus": 1}}})), "m"),
+            None,
+            "unknown key"
+        );
+        assert_eq!(
+            config_for(
+                &meta(json!({"repeat_check": {"m": {"window_chars": 0}}})),
+                "m"
+            ),
+            None,
+            "a window smaller than a chunk"
+        );
+        let both = meta(
+            json!({"repeat_check": {"all_models": {"repeats": 6, "chunk_chars": 40}, "m": {"repeats": 4}}}),
+        );
         let c = config_for(&both, "m").unwrap();
-        assert_eq!((c.repeats, c.chunk_chars), (4, 40), "the model's keys override all_models");
-        assert_eq!(config_for(&both, "other").map(|c| c.repeats), Some(6), "all_models covers every model");
+        assert_eq!(
+            (c.repeats, c.chunk_chars),
+            (4, 40),
+            "the model's keys override all_models"
+        );
+        assert_eq!(
+            config_for(&both, "other").map(|c| c.repeats),
+            Some(6),
+            "all_models covers every model"
+        );
         let off = meta(json!({"repeat_check": {"all_models": {}, "m": {"repeats": 0}}}));
         assert_eq!(config_for(&off, "m"), None, "repeats 0 turns one model off");
     }

@@ -29,18 +29,18 @@
 use async_trait::async_trait;
 use fantastic_ai::constants::DEFAULT_PASS_TOKENS;
 use fantastic_ai::credentials::KeySource;
+use fantastic_ai::declared::metered;
 use fantastic_ai::provider::{
     stream_idle_of, within, Provider, ProviderError, ProviderEvent, ProviderReport, ProviderStream,
     ReportCell, Unconfigured,
 };
-use fantastic_ai::declared::metered;
 use fantastic_ai::record::{effort_of, Credentials, Effort, ProviderRecord};
 use fantastic_ai::think::ThinkWrap;
 use fantastic_ai::{agent_loop::BackendConfig, helpers, verbs};
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
-use schemars::JsonSchema;
 use fantastic_kernel::{AgentId, Kernel, TaskId};
 use futures_util::StreamExt;
+use schemars::JsonSchema;
 use serde_json::{json, Map, Value};
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -382,7 +382,9 @@ fn decode_chunk_into(
 ) {
     // An `{"error": "..."}` line after the 200 is a failed pass, not an end of stream (issue #945).
     if let Some(e) = parsed.get("error").and_then(Value::as_str) {
-        out.push_back(Err(ProviderError::transport(format!("ollama: stream error: {e}"))));
+        out.push_back(Err(ProviderError::transport(format!(
+            "ollama: stream error: {e}"
+        ))));
         return;
     }
     let Some(msg) = parsed.get("message") else {
@@ -494,25 +496,36 @@ impl Handler for OllamaBackendBundle {
         // `usage` is this agent's counts; every other verb is a provider verb
         let call = match call.provider() {
             Ok(call) => call,
-            Err(a) => return Ok(Some(fantastic_ai::usage::reply(kernel, agent_id.as_str(), BACKEND, a.reset == Some(true)))),
+            Err(a) => {
+                return Ok(Some(fantastic_ai::usage::reply(
+                    kernel,
+                    agent_id.as_str(),
+                    BACKEND,
+                    a.reset == Some(true),
+                )))
+            }
         };
         // A verb that runs a pass first reads a `model` the record leaves out (with the
         // key read for it, a step); a server that does not answer refuses the verb,
         // naming it.
         let (id, k) = (agent_id.clone(), Arc::clone(kernel));
-        let prepare: fantastic_ai::remote_provider::Prepare = Box::new(move |key, args, _chosen| {
-            Box::pin(async move {
-                server::resolve(&id, &k, key.as_ref())
-                    .await
-                    .map(|write| fantastic_ai::remote_provider::Prepared { args, write })
-            })
-        });
+        let prepare: fantastic_ai::remote_provider::Prepare =
+            Box::new(move |key, args, _chosen| {
+                Box::pin(async move {
+                    server::resolve(&id, &k, key.as_ref())
+                        .await
+                        .map(|write| fantastic_ai::remote_provider::Prepared { args, write })
+                })
+            });
         // THE PROVIDER VERBS (`complete`, `models`, `set_default_model`): an AI chat completes here
         fantastic_ai::remote_provider::handle(
             agent_id,
             call,
             kernel,
-            Some(fantastic_ai::remote_provider::Keys { backend: BACKEND, required: false }),
+            Some(fantastic_ai::remote_provider::Keys {
+                backend: BACKEND,
+                required: false,
+            }),
             Some(prepare),
             move |meta, key, usage| build_provider_with(meta, key, usage),
             fantastic_ai::remote_provider::NO_LIVE,
@@ -533,7 +546,14 @@ impl Handler for OllamaBackendBundle {
     ) -> Result<(Reply, Option<fantastic_kernel::outcome::Blob>), BundleError> {
         if let metered::Call::Complete(a) = &call {
             let image = a.image.as_ref();
-            if let Some(r) = fantastic_ai::image_bytes::on_binary(kernel, agent_id.as_str(), BACKEND, &a.rid, image, body) {
+            if let Some(r) = fantastic_ai::image_bytes::on_binary(
+                kernel,
+                agent_id.as_str(),
+                BACKEND,
+                &a.rid,
+                image,
+                body,
+            ) {
                 return Ok((Some(r), None));
             }
         }

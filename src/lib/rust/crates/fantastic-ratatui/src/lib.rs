@@ -13,7 +13,8 @@ mod types;
 pub use draw::{draw, draw_refusal};
 pub use path::{fill_client, fill_row, fill_watcher, text_at, value_at};
 pub use types::{
-    Append, Call, Column, Enter, Field, Input, Layout, On, RatatuiBlock, RatatuiSpan, RatatuiView, Widget,
+    Append, Call, Column, Enter, Field, Input, Layout, On, RatatuiBlock, RatatuiSpan, RatatuiView,
+    Widget,
 };
 
 use std::collections::{HashMap, HashSet};
@@ -26,7 +27,8 @@ use serde_json::Value;
 /// # Errors
 /// A sentence naming what is wrong, to be drawn in place of the view ([`draw_refusal`]).
 pub fn parse(source: &str) -> Result<RatatuiView, String> {
-    let view: RatatuiView = serde_json::from_str(source).map_err(|e| format!("ratatui view: {e}"))?;
+    let view: RatatuiView =
+        serde_json::from_str(source).map_err(|e| format!("ratatui view: {e}"))?;
     view.check()?;
     Ok(view)
 }
@@ -40,11 +42,23 @@ pub fn render_lines(view: &RatatuiView, replies: &Replies, width: u16, height: u
 
 /// [`render_lines`] with a given `state` (focus, selections, inputs, appended text).
 #[must_use]
-pub fn render_lines_in(view: &RatatuiView, replies: &Replies, state: &mut ViewState, width: u16, height: u16) -> Vec<String> {
+pub fn render_lines_in(
+    view: &RatatuiView,
+    replies: &Replies,
+    state: &mut ViewState,
+    width: u16,
+    height: u16,
+) -> Vec<String> {
     let area = ratatui::layout::Rect::new(0, 0, width, height);
     let mut buf = ratatui::buffer::Buffer::empty(area);
     draw(view, replies, state, area, &mut buf);
-    (0..height).map(|y| (0..width).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>()).collect()
+    (0..height)
+        .map(|y| {
+            (0..width)
+                .map(|x| buf[(x, y)].symbol().to_string())
+                .collect::<String>()
+        })
+        .collect()
 }
 
 /// What the front end has read: the latest reply of each block's `read`, by block id.
@@ -94,7 +108,10 @@ impl ViewState {
 
     /// Add `text` to the end of block `id`'s appended text.
     pub fn append(&mut self, id: &str, text: &str) {
-        self.appended.entry(id.to_string()).or_default().push_str(text);
+        self.appended
+            .entry(id.to_string())
+            .or_default()
+            .push_str(text);
     }
 
     /// Empty block `id`'s appended text.
@@ -111,7 +128,14 @@ impl ViewState {
     /// The selected row index of the table or list `id`.
     #[must_use]
     pub fn selected(&self, id: &str) -> Option<usize> {
-        self.tables.get(id).and_then(ratatui::widgets::TableState::selected).or_else(|| self.lists.get(id).and_then(ratatui::widgets::ListState::selected))
+        self.tables
+            .get(id)
+            .and_then(ratatui::widgets::TableState::selected)
+            .or_else(|| {
+                self.lists
+                    .get(id)
+                    .and_then(ratatui::widgets::ListState::selected)
+            })
     }
 
     /// Move the selection of the table or list `id` by `delta` over `len` rows, clamped; a
@@ -123,7 +147,11 @@ impl ViewState {
             self.lists.remove(id);
             return;
         }
-        let at = self.selected(id).unwrap_or(len - 1).saturating_add_signed(delta).min(len - 1);
+        let at = self
+            .selected(id)
+            .unwrap_or(len - 1)
+            .saturating_add_signed(delta)
+            .min(len - 1);
         self.select_at(id, at, len);
     }
 
@@ -133,8 +161,14 @@ impl ViewState {
         } else {
             self.scrolled.insert(id.to_string());
         }
-        self.tables.entry(id.to_string()).or_default().select(Some(at));
-        self.lists.entry(id.to_string()).or_default().select(Some(at));
+        self.tables
+            .entry(id.to_string())
+            .or_default()
+            .select(Some(at));
+        self.lists
+            .entry(id.to_string())
+            .or_default()
+            .select(Some(at));
     }
 
     /// The draw's step for a table or list of `len` rows: a block that was not scrolled back
@@ -146,15 +180,25 @@ impl ViewState {
             self.lists.remove(id);
             return;
         }
-        let at = if self.scrolled.contains(id) { self.selected(id).map_or(len - 1, |i| i.min(len - 1)) } else { len - 1 };
+        let at = if self.scrolled.contains(id) {
+            self.selected(id).map_or(len - 1, |i| i.min(len - 1))
+        } else {
+            len - 1
+        };
         self.select_at(id, at, len);
     }
 
     /// The row of block `id` under the selection, from its reply.
     #[must_use]
-    pub fn selected_row<'a>(&self, block: &RatatuiBlock, replies: &'a Replies) -> Option<&'a Value> {
+    pub fn selected_row<'a>(
+        &self,
+        block: &RatatuiBlock,
+        replies: &'a Replies,
+    ) -> Option<&'a Value> {
         let path = block.rows.as_deref().or(block.items.as_deref())?;
         let reply = replies.get(&block.id)?;
-        value_at(reply, path)?.as_array()?.get(self.selected(&block.id)?)
+        value_at(reply, path)?
+            .as_array()?
+            .get(self.selected(&block.id)?)
     }
 }

@@ -41,9 +41,13 @@ fn no_hook(secs: f64) -> String {
 /// # Errors
 /// The page could not be read, or it has no hook (a release build).
 pub async fn state(pg: &Page) -> crate::Result<Value> {
-    let v = pg.js("window.__fantastic ? window.__fantastic.state() : null").await?;
+    let v = pg
+        .js("window.__fantastic ? window.__fantastic.state() : null")
+        .await?;
     if v.is_null() {
-        return Err("the page has no debug page hook (window.__fantastic): a release build has none".into());
+        return Err(
+            "the page has no debug page hook (window.__fantastic): a release build has none".into(),
+        );
     }
     Ok(v)
 }
@@ -112,7 +116,8 @@ impl PageState {
     /// # Errors
     /// The answer is not a `PageState` (the error names what differs).
     pub fn parse(v: &Value) -> crate::Result<Self> {
-        Self::deserialize(v).map_err(|e| format!("window.__fantastic.state() is no PageState: {e}").into())
+        Self::deserialize(v)
+            .map_err(|e| format!("window.__fantastic.state() is no PageState: {e}").into())
     }
 
     /// The cell `id`, when the canvas has it.
@@ -124,7 +129,11 @@ impl PageState {
     /// The ids of the cells shown (not hidden), in the canvas's order.
     #[must_use]
     pub fn shown(&self) -> Vec<&str> {
-        self.cells.iter().filter(|c| !c.hidden).map(|c| c.id.as_str()).collect()
+        self.cells
+            .iter()
+            .filter(|c| !c.hidden)
+            .map(|c| c.id.as_str())
+            .collect()
     }
 }
 
@@ -175,7 +184,10 @@ pub async fn release_guard(pg: &Page) -> crate::Result<Result<(), String>> {
     let kind = pg.js("typeof window.__fantastic").await?;
     Ok(match kind.as_str() {
         Some("undefined") => Ok(()),
-        other => Err(format!("window.__fantastic is defined on the page ({})", other.unwrap_or("?"))),
+        other => Err(format!(
+            "window.__fantastic is defined on the page ({})",
+            other.unwrap_or("?")
+        )),
     })
 }
 
@@ -205,14 +217,20 @@ mod tests {
     fn a_page_with_no_hook_fails_the_step_and_says_how_a_probe_gets_one() {
         let e = no_hook(30.0);
         assert!(e.starts_with("ui step `the page hook` failed"), "{e}");
-        assert!(e.contains("release build") && e.contains("rig.page_hook"), "{e}");
+        assert!(
+            e.contains("release build") && e.contains("rig.page_hook"),
+            "{e}"
+        );
     }
 
     #[test]
     fn the_hooks_state_reads_whole() {
         let s = PageState::parse(&sample()).expect("a PageState");
         assert_eq!(s.selected.as_deref(), Some("a"));
-        assert_eq!((s.view_mode.chosen.as_str(), s.view_mode.shown.as_str()), ("fit", "col"));
+        assert_eq!(
+            (s.view_mode.chosen.as_str(), s.view_mode.shown.as_str()),
+            ("fit", "col")
+        );
         assert!(s.cell("a").is_some_and(|c| c.drawn));
         assert_eq!(s.shown(), ["a"]);
         assert_eq!(s.open_files[0].path, None);
@@ -226,37 +244,73 @@ mod tests {
     fn a_key_the_page_adds_or_drops_fails_the_read_and_is_named() {
         let mut more = sample();
         more["zoom"] = json!(2);
-        assert!(PageState::parse(&more).unwrap_err().to_string().contains("zoom"));
+        assert!(PageState::parse(&more)
+            .unwrap_err()
+            .to_string()
+            .contains("zoom"));
         let mut less = sample();
         less.as_object_mut().expect("an object").remove("skin");
-        assert!(PageState::parse(&less).unwrap_err().to_string().contains("skin"));
+        assert!(PageState::parse(&less)
+            .unwrap_err()
+            .to_string()
+            .contains("skin"));
         let mut cell = sample();
         cell["cells"][0]["color"] = json!("red");
-        assert!(PageState::parse(&cell).unwrap_err().to_string().contains("color"));
+        assert!(PageState::parse(&cell)
+            .unwrap_err()
+            .to_string()
+            .contains("color"));
     }
 
     /// The keys of interface `name` in `src` (its own lines only, one key per line).
     fn ts_keys(src: &str, name: &str) -> Vec<String> {
-        let at = src.find(&format!("export interface {name} {{")).unwrap_or_else(|| panic!("no interface {name}"));
+        let at = src
+            .find(&format!("export interface {name} {{"))
+            .unwrap_or_else(|| panic!("no interface {name}"));
         let body = &src[at..at + src[at..].find("\n}").expect("the interface closes")];
         body.lines()
             .skip(1)
             .map(str::trim)
             .filter(|l| !l.starts_with("/*") && !l.starts_with('*') && !l.starts_with("//"))
-            .filter_map(|l| l.split_once(':').map(|(k, _)| k.trim_end_matches('?').to_string()))
+            .filter_map(|l| {
+                l.split_once(':')
+                    .map(|(k, _)| k.trim_end_matches('?').to_string())
+            })
             .collect()
     }
 
     #[test]
     fn the_rust_state_has_the_keys_of_the_pages() {
-        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("e2e/ sits in the repo");
-        let hook = std::fs::read_to_string(repo.join("src/tui/web/canvas/src/bundles/canvas/page_hook.ts")).expect("page_hook.ts");
-        let files = std::fs::read_to_string(repo.join("src/tui/web/canvas/src/bundles/files/files_deps.ts")).expect("files_deps.ts");
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("e2e/ sits in the repo");
+        let hook = std::fs::read_to_string(
+            repo.join("src/tui/web/canvas/src/bundles/canvas/page_hook.ts"),
+        )
+        .expect("page_hook.ts");
+        let files = std::fs::read_to_string(
+            repo.join("src/tui/web/canvas/src/bundles/files/files_deps.ts"),
+        )
+        .expect("files_deps.ts");
         let state = sample();
-        let keys = |v: &Value| v.as_object().expect("an object").keys().cloned().collect::<Vec<_>>();
+        let keys = |v: &Value| {
+            v.as_object()
+                .expect("an object")
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>()
+        };
         assert_eq!(ts_keys(&hook, "PageState"), keys(&state), "PageState");
-        assert_eq!(ts_keys(&hook, "HookCell"), keys(&state["cells"][0]), "HookCell");
-        assert_eq!(ts_keys(&files, "Shown"), keys(&state["open_files"][0]), "Shown");
+        assert_eq!(
+            ts_keys(&hook, "HookCell"),
+            keys(&state["cells"][0]),
+            "HookCell"
+        );
+        assert_eq!(
+            ts_keys(&files, "Shown"),
+            keys(&state["open_files"][0]),
+            "Shown"
+        );
         // the sample is what the parser takes whole: its keys are the Rust structs' keys
         PageState::parse(&state).expect("the sample parses");
     }

@@ -58,7 +58,10 @@ pub fn parse_summary(text: &str) -> BTreeMap<String, (String, String)> {
         .filter_map(|l| {
             let mut p = l.splitn(3, '\t');
             let (state, name) = (p.next()?, p.next()?);
-            Some((name.to_string(), (state.to_string(), p.next().unwrap_or("").to_string())))
+            Some((
+                name.to_string(),
+                (state.to_string(), p.next().unwrap_or("").to_string()),
+            ))
         })
         .collect()
 }
@@ -69,12 +72,27 @@ pub fn parse_summary(text: &str) -> BTreeMap<String, (String, String)> {
 /// There is none, or it recorded no head (a run from before `--rerun-changed`).
 pub fn last_run(runs: &Path) -> Result<Last> {
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(runs)
-        .map(|rd| rd.filter_map(std::result::Result::ok).map(|e| e.path()).filter(|p| p.join("SUMMARY.txt").is_file()).collect())
+        .map(|rd| {
+            rd.filter_map(std::result::Result::ok)
+                .map(|e| e.path())
+                .filter(|p| p.join("SUMMARY.txt").is_file())
+                .collect()
+        })
         .unwrap_or_default();
     dirs.sort();
-    let dir = dirs.pop().ok_or_else(|| format!("--rerun-changed: no earlier run under {} (run once first)", runs.display()))?;
+    let dir = dirs.pop().ok_or_else(|| {
+        format!(
+            "--rerun-changed: no earlier run under {} (run once first)",
+            runs.display()
+        )
+    })?;
     let head = std::fs::read_to_string(dir.join("HEAD"))
-        .map_err(|_| format!("--rerun-changed: {} recorded no head (it ran before this flag existed)", dir.display()))?
+        .map_err(|_| {
+            format!(
+                "--rerun-changed: {} recorded no head (it ran before this flag existed)",
+                dir.display()
+            )
+        })?
         .trim()
         .to_string();
     let states = parse_summary(&std::fs::read_to_string(dir.join("SUMMARY.txt"))?);
@@ -82,9 +100,18 @@ pub fn last_run(runs: &Path) -> Result<Last> {
 }
 
 fn git(repo: &Path, args: &[&str]) -> Result<String> {
-    let out = Command::new("git").arg("-C").arg(repo).args(args).output()?;
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(args)
+        .output()?;
     if !out.status.success() {
-        return Err(format!("git {}: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim()).into());
+        return Err(format!(
+            "git {}: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr).trim()
+        )
+        .into());
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
@@ -102,8 +129,15 @@ pub fn head(repo: &Path) -> Result<String> {
 /// # Errors
 /// `git` fails (an unknown head, not a repo).
 pub fn changed_paths(repo: &Path, since: &str) -> Result<Vec<String>> {
-    let mut v: Vec<String> = git(repo, &["diff", "--name-only", since])?.lines().map(str::to_string).collect();
-    v.extend(git(repo, &["ls-files", "--others", "--exclude-standard"])?.lines().map(str::to_string));
+    let mut v: Vec<String> = git(repo, &["diff", "--name-only", since])?
+        .lines()
+        .map(str::to_string)
+        .collect();
+    v.extend(
+        git(repo, &["ls-files", "--others", "--exclude-standard"])?
+            .lines()
+            .map(str::to_string),
+    );
     v.sort();
     v.dedup();
     Ok(v)
@@ -117,7 +151,11 @@ const SHARED: &str = "e2e/src/";
 /// path of `changed` under its dir, or any path of `changed` under [`SHARED`]. A test that is
 /// several at once reports the first of that order.
 #[must_use]
-pub fn pick(all: &[TestCase], last: &BTreeMap<String, (String, String)>, changed: &[String]) -> BTreeMap<String, Why> {
+pub fn pick(
+    all: &[TestCase],
+    last: &BTreeMap<String, (String, String)>,
+    changed: &[String],
+) -> BTreeMap<String, Why> {
     let shared = changed.iter().any(|p| p.starts_with(SHARED));
     all.iter()
         .filter_map(|t| {
@@ -125,7 +163,14 @@ pub fn pick(all: &[TestCase], last: &BTreeMap<String, (String, String)>, changed
             let why = match last.get(&name) {
                 Some((s, _)) if s == "fail" || s == "no verdict" => Why::Failed,
                 None => Why::New,
-                Some(_) if shared || changed.iter().any(|p| p.starts_with(&format!("{}/", t.rel))) => Why::Changed,
+                Some(_)
+                    if shared
+                        || changed
+                            .iter()
+                            .any(|p| p.starts_with(&format!("{}/", t.rel))) =>
+                {
+                    Why::Changed
+                }
                 Some(_) => return None,
             };
             Some((name, why))
@@ -145,14 +190,21 @@ pub fn coverage(
 ) -> String {
     let mut out = format!("# coverage at {head}\n");
     if let Some(l) = last {
-        out += &format!("# rerun of {} (recorded head {})\n", l.dir.display(), l.head);
+        out += &format!(
+            "# rerun of {} (recorded head {})\n",
+            l.dir.display(),
+            l.head
+        );
     }
     let mut tally: BTreeMap<String, usize> = BTreeMap::new();
     let mut lines = String::new();
     for t in all {
         let name = t.name();
         let (state, how) = if let Some((s, _)) = ran.get(&name) {
-            (s.clone(), why.get(&name).map_or("ran", |w| w.word()).to_string())
+            (
+                s.clone(),
+                why.get(&name).map_or("ran", |w| w.word()).to_string(),
+            )
         } else if let Some((s, _)) = last.and_then(|l| l.states.get(&name)) {
             (s.clone(), "carried".to_string())
         } else {
@@ -160,7 +212,11 @@ pub fn coverage(
         };
         *tally.entry(format!("{state} ({how})")).or_default() += 1;
         let cases = t.cases();
-        let cases = if cases.is_empty() { String::new() } else { format!(" · cases: {}", cases.join(","))};
+        let cases = if cases.is_empty() {
+            String::new()
+        } else {
+            format!(" · cases: {}", cases.join(","))
+        };
         lines += &format!("{state}\t{how}\t{name}\t{}{cases}\n", t.title);
     }
     let t: Vec<String> = tally.iter().map(|(k, v)| format!("{k}={v}")).collect();
@@ -193,7 +249,17 @@ mod tests {
     }
 
     fn all() -> Vec<TestCase> {
-        ["A1_ok", "A2_bad", "A3_hung", "A4_muted", "A5_edited", "A6_fresh"].iter().map(|i| case("g", i, &[])).collect()
+        [
+            "A1_ok",
+            "A2_bad",
+            "A3_hung",
+            "A4_muted",
+            "A5_edited",
+            "A6_fresh",
+        ]
+        .iter()
+        .map(|i| case("g", i, &[]))
+        .collect()
     }
 
     #[test]
@@ -206,7 +272,11 @@ mod tests {
 
     #[test]
     fn failed_new_and_changed_tests_are_picked_and_the_rest_are_not() {
-        let changed = vec!["e2e/tests/g/A5_edited/probe.rs".to_string(), "e2e/tests/g/A1_ok_sibling/probe.rs".to_string(), "README.md".to_string()];
+        let changed = vec![
+            "e2e/tests/g/A5_edited/probe.rs".to_string(),
+            "e2e/tests/g/A1_ok_sibling/probe.rs".to_string(),
+            "README.md".to_string(),
+        ];
         let got = pick(&all(), &last(), &changed);
         let want: BTreeMap<String, Why> = [
             ("g.A2_bad", Why::Failed),
@@ -222,7 +292,11 @@ mod tests {
 
     #[test]
     fn a_failed_test_that_also_changed_is_reported_failed() {
-        let got = pick(&all(), &last(), &["e2e/tests/g/A2_bad/test.yaml".to_string()]);
+        let got = pick(
+            &all(),
+            &last(),
+            &["e2e/tests/g/A2_bad/test.yaml".to_string()],
+        );
         assert_eq!(got["g.A2_bad"], Why::Failed);
     }
 
@@ -242,41 +316,79 @@ mod tests {
         .collect();
         assert_eq!(got, want);
         // a path that only starts like it is not shared source
-        assert!(pick(&all(), &last(), &["e2e/srcs/x.rs".to_string()]).get("g.A1_ok").is_none());
+        assert!(pick(&all(), &last(), &["e2e/srcs/x.rs".to_string()])
+            .get("g.A1_ok")
+            .is_none());
     }
 
     #[test]
     fn a_path_with_the_dir_name_as_a_prefix_is_not_a_change() {
         // `A1_ok_sibling/...` shares the prefix `A1_ok` and must not select `A1_ok`
-        let got = pick(&all(), &last(), &["e2e/tests/g/A1_ok_sibling/probe.rs".to_string()]);
+        let got = pick(
+            &all(),
+            &last(),
+            &["e2e/tests/g/A1_ok_sibling/probe.rs".to_string()],
+        );
         assert!(!got.contains_key("g.A1_ok"));
     }
 
     #[test]
     fn the_coverage_report_names_what_ran_why_and_what_was_carried() {
-        let all = vec![case("g", "A1_ok", &[]), case("g", "A2_bad", &["c1", "c2"]), case("g", "A6_fresh", &[])];
+        let all = vec![
+            case("g", "A1_ok", &[]),
+            case("g", "A2_bad", &["c1", "c2"]),
+            case("g", "A6_fresh", &[]),
+        ];
         let why = pick(&all, &last(), &[]);
-        let ran: BTreeMap<String, (String, String)> =
-            [("g.A2_bad".to_string(), ("pass".to_string(), String::new())), ("g.A6_fresh".to_string(), ("fail".to_string(), "x".to_string()))].into();
-        let l = Last { dir: PathBuf::from("runs/1"), head: "abc".into(), states: last() };
+        let ran: BTreeMap<String, (String, String)> = [
+            ("g.A2_bad".to_string(), ("pass".to_string(), String::new())),
+            (
+                "g.A6_fresh".to_string(),
+                ("fail".to_string(), "x".to_string()),
+            ),
+        ]
+        .into();
+        let l = Last {
+            dir: PathBuf::from("runs/1"),
+            head: "abc".into(),
+            states: last(),
+        };
         let r = coverage(&all, &ran, &why, Some(&l), "def");
         assert!(r.contains("# coverage at def"), "{r}");
-        assert!(r.contains("pass\tcarried\tg.A1_ok\ttitle of A1_ok\n"), "{r}");
-        assert!(r.contains("pass\tfailed\tg.A2_bad\ttitle of A2_bad · cases: c1,c2\n"), "{r}");
+        assert!(
+            r.contains("pass\tcarried\tg.A1_ok\ttitle of A1_ok\n"),
+            "{r}"
+        );
+        assert!(
+            r.contains("pass\tfailed\tg.A2_bad\ttitle of A2_bad · cases: c1,c2\n"),
+            "{r}"
+        );
         assert!(r.contains("fail\tnew\tg.A6_fresh\t"), "{r}");
-        assert!(r.contains("# 3 tests: fail (new)=1 · pass (carried)=1 · pass (failed)=1"), "{r}");
+        assert!(
+            r.contains("# 3 tests: fail (new)=1 · pass (carried)=1 · pass (failed)=1"),
+            "{r}"
+        );
     }
 
     #[test]
     fn a_test_neither_run_nor_in_the_last_run_reads_not_run() {
-        let r = coverage(&[case("g", "A9", &[])], &BTreeMap::new(), &BTreeMap::new(), None, "h");
+        let r = coverage(
+            &[case("g", "A9", &[])],
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            None,
+            "h",
+        );
         assert!(r.contains("not run\t-\tg.A9\t"), "{r}");
     }
 
     #[test]
     fn the_last_run_is_the_newest_with_a_summary_and_a_head() {
         let tmp = crate::oslayer::mkdtemp("e2e-unit-rerun-").unwrap();
-        for (d, summary) in [("20260101-000000", "fail\tg.old\t\n"), ("20260102-000000", "pass\tg.new\t\n")] {
+        for (d, summary) in [
+            ("20260101-000000", "fail\tg.old\t\n"),
+            ("20260102-000000", "pass\tg.new\t\n"),
+        ] {
             std::fs::create_dir_all(tmp.join(d)).unwrap();
             std::fs::write(tmp.join(d).join("SUMMARY.txt"), summary).unwrap();
             std::fs::write(tmp.join(d).join("HEAD"), format!("head-{d}\n")).unwrap();
@@ -288,17 +400,30 @@ mod tests {
         assert!(l.states.contains_key("g.new"));
         // a last run with no recorded head is refused by name
         std::fs::remove_file(tmp.join("20260102-000000").join("HEAD")).unwrap();
-        assert!(last_run(&tmp).unwrap_err().to_string().contains("recorded no head"));
+        assert!(last_run(&tmp)
+            .unwrap_err()
+            .to_string()
+            .contains("recorded no head"));
         // no run at all
         std::fs::remove_dir_all(&tmp).unwrap();
-        assert!(last_run(&tmp).unwrap_err().to_string().contains("no earlier run"));
+        assert!(last_run(&tmp)
+            .unwrap_err()
+            .to_string()
+            .contains("no earlier run"));
     }
 
     #[test]
     fn changed_paths_reads_a_commit_a_dirty_file_and_an_untracked_file() {
         let tmp = crate::oslayer::mkdtemp("e2e-unit-rerun-git-").unwrap();
         let g = |args: &[&str]| {
-            let ok = Command::new("git").arg("-C").arg(&tmp).args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).status().unwrap().success();
+            let ok = Command::new("git")
+                .arg("-C")
+                .arg(&tmp)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .status()
+                .unwrap()
+                .success();
             assert!(ok, "git {args:?}");
         };
         g(&["init", "-q"]);
@@ -312,7 +437,10 @@ mod tests {
         std::fs::write(tmp.join("b"), "2").unwrap();
         std::fs::write(tmp.join("c"), "new").unwrap();
         assert_eq!(changed_paths(&tmp, &first).unwrap(), vec!["a", "b", "c"]);
-        assert_eq!(changed_paths(&tmp, &head(&tmp).unwrap()).unwrap(), vec!["b", "c"]);
+        assert_eq!(
+            changed_paths(&tmp, &head(&tmp).unwrap()).unwrap(),
+            vec!["b", "c"]
+        );
         assert!(changed_paths(&tmp, "nope").is_err());
         std::fs::remove_dir_all(&tmp).unwrap();
     }

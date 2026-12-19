@@ -232,7 +232,9 @@ pub struct ProviderRecord {
 /// its record and every request carries one (a helper pass its own, [`Effort::Low`]); each
 /// backend maps it to its own server's control in its mapper, and one with no such control
 /// ignores it and says so in its `reflect`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum Effort {
     /// Low.
@@ -268,7 +270,8 @@ impl Effort {
 /// `None` when the request carries none (the backend then sends no control at all).
 #[must_use]
 pub fn effort_of(meta: &Map<String, Value>) -> Option<Effort> {
-    meta.get("effort").and_then(|v| serde_json::from_value(v.clone()).ok())
+    meta.get("effort")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
 }
 
 /// THE REQUEST KNOBS (#632): what a CHAT sends with each request. They change the
@@ -337,7 +340,11 @@ pub const KNOBS: [&str; 12] = [
 pub fn knobs_of(meta: &Map<String, Value>) -> Map<String, Value> {
     KNOBS
         .iter()
-        .filter_map(|k| meta.get(*k).filter(|v| !v.is_null()).map(|v| ((*k).to_string(), v.clone())))
+        .filter_map(|k| {
+            meta.get(*k)
+                .filter(|v| !v.is_null())
+                .map(|v| ((*k).to_string(), v.clone()))
+        })
         .collect()
 }
 

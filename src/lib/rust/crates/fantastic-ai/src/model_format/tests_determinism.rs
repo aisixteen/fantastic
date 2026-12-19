@@ -35,20 +35,48 @@ fn the_dialect_of_a_model_id_is_a_function() {
     let mut g = Seeded::new(0x0766_D9D9);
     let ids: Vec<String> = (0..2000)
         .map(|_| {
-            let base = *g.pick(&["qwen3-8b", "Qwen/Qwen3-Coder-30B", "gemma-4-27b", "GLM-4.7", "claude-sonnet-5-5", "gpt-5", "deepseek-v3.1", "kimi-k2", "x"]);
-            base.chars().map(|c| if g.below(2) == 0 { c.to_ascii_uppercase() } else { c }).collect()
+            let base = *g.pick(&[
+                "qwen3-8b",
+                "Qwen/Qwen3-Coder-30B",
+                "gemma-4-27b",
+                "GLM-4.7",
+                "claude-sonnet-5-5",
+                "gpt-5",
+                "deepseek-v3.1",
+                "kimi-k2",
+                "x",
+            ]);
+            base.chars()
+                .map(|c| {
+                    if g.below(2) == 0 {
+                        c.to_ascii_uppercase()
+                    } else {
+                        c
+                    }
+                })
+                .collect()
         })
         .collect();
-    let first: Vec<&str> = ids.iter().map(|id| crate::dialect::for_model(id, None).id).collect();
+    let first: Vec<&str> = ids
+        .iter()
+        .map(|id| crate::dialect::for_model(id, None).id)
+        .collect();
     for round in 0..3 {
-        let again: Vec<&str> = ids.iter().map(|id| crate::dialect::for_model(id, None).id).collect();
+        let again: Vec<&str> = ids
+            .iter()
+            .map(|id| crate::dialect::for_model(id, None).id)
+            .collect();
         assert_eq!(again, first, "round {round}");
     }
     let ids = Arc::new(ids);
     let handles: Vec<_> = (0..8)
         .map(|_| {
             let ids = Arc::clone(&ids);
-            std::thread::spawn(move || ids.iter().map(|id| crate::dialect::for_model(id, None).id).collect::<Vec<_>>())
+            std::thread::spawn(move || {
+                ids.iter()
+                    .map(|id| crate::dialect::for_model(id, None).id)
+                    .collect::<Vec<_>>()
+            })
         })
         .collect();
     for h in handles {
@@ -194,17 +222,28 @@ fn by_content(rows: &[Value], content: &str) -> Value {
 
 /// One verb sent to the agent; its result.
 async fn verb(kernel: &Arc<Kernel>, agent: &AgentId, payload: Value) -> Value {
-    crate::tests::settled(kernel, fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(agent.clone(), payload)]))
-        .await
-        .remove(0)
-        .result
+    crate::tests::settled(
+        kernel,
+        fantastic_kernel::test_support::send_settled(
+            kernel,
+            vec![Item::new(agent.clone(), payload)],
+        ),
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 /// A send, once the last chain has ended (each send here is its own chain).
 async fn say(kernel: &Arc<Kernel>, agent: &AgentId, text: &str) {
     // the life's own change events wake it (no poll)
     assert!(crate::tests::settle(kernel).await, "the chain never ended");
-    let r = verb(kernel, agent, json!({"type": "send", "client_id": "cli", "text": text})).await;
+    let r = verb(
+        kernel,
+        agent,
+        json!({"type": "send", "client_id": "cli", "text": text}),
+    )
+    .await;
     assert!(r.get("error").is_none(), "{r}");
     // the life's own change events wake it (no poll)
     assert!(crate::tests::settle(kernel).await, "the chain never ended");
@@ -558,8 +597,16 @@ pub(super) fn rendered_history(renderer: &dyn Renderer) -> String {
         out.push_str(&format!("== row {id} {role} ==\n"));
         // a row another sender wrote stays byte for byte (#1243); any other through the renderer
         let text = row["content"].as_str().unwrap_or("");
-        let others = role == "user" && row.get("kind").is_none() && row.pointer("/attributes/source").and_then(Value::as_str) != Some("ai");
-        out.push_str(&if others { text.to_string() } else if role == "user" { user_row(renderer.name(), text) } else { renderer.render(text) });
+        let others = role == "user"
+            && row.get("kind").is_none()
+            && row.pointer("/attributes/source").and_then(Value::as_str) != Some("ai");
+        out.push_str(&if others {
+            text.to_string()
+        } else if role == "user" {
+            user_row(renderer.name(), text)
+        } else {
+            renderer.render(text)
+        });
         out.push('\n');
     }
     out
@@ -568,7 +615,10 @@ pub(super) fn rendered_history(renderer: &dyn Renderer) -> String {
 /// The fingerprint of the dialect layer (ids, parsers, template bytes), in hex: what a
 /// recorded prefix is valid for.
 pub(super) fn fingerprint() -> String {
-    crate::dialect::fingerprint().iter().map(|b| format!("{b:02x}")).collect()
+    crate::dialect::fingerprint()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// A recorded prefix file: the dialect fingerprint of its header, and the body below the
@@ -651,7 +701,10 @@ impl Renderer for Of {
 
 /// Every declared dialect: `(renderer, its declaration)`.
 fn adapters() -> Vec<(Of, &'static super::Decl)> {
-    crate::dialect::ids().into_iter().map(|id| (Of(super::of(id)), super::of(id))).collect()
+    crate::dialect::ids()
+        .into_iter()
+        .map(|id| (Of(super::of(id)), super::of(id)))
+        .collect()
 }
 
 /// Whether this system has the time zone `tz` (its zoneinfo file).
@@ -724,16 +777,21 @@ fn same_reading(decl: &'static super::Decl, got: &str, want: &str) -> bool {
         return got == want;
     }
     let calls = |t: &str| -> Vec<crate::dialect::Call> {
-        crate::dialect::scan(Grammar::shipped(), t).into_iter().filter_map(|f| match f.body {
-            crate::dialect::Body::Call(c) => Some(c),
-            _ => None,
-        }).collect()
+        crate::dialect::scan(Grammar::shipped(), t)
+            .into_iter()
+            .filter_map(|f| match f.body {
+                crate::dialect::Body::Call(c) => Some(c),
+                _ => None,
+            })
+            .collect()
     };
     let prose = |t: &str| -> String {
         crate::dialect::split(Grammar::shipped(), t)
             .into_iter()
             .filter_map(|s| match s {
-                crate::dialect::Seg::Text(x) => Some(x.split_whitespace().collect::<Vec<_>>().join(" ")),
+                crate::dialect::Seg::Text(x) => {
+                    Some(x.split_whitespace().collect::<Vec<_>>().join(" "))
+                }
                 crate::dialect::Seg::Calls(..) => None,
             })
             .collect::<Vec<_>>()
@@ -755,7 +813,9 @@ fn same_reading(decl: &'static super::Decl, got: &str, want: &str) -> bool {
 
 /// Whether a call of `text` carries `body` as its payload's `bytes`.
 fn calls_body_kept(text: &str, body: &str) -> bool {
-    crate::tool_parse::calls_of(Grammar::shipped(), text).iter().any(|c| c.arguments["payload"]["bytes"] == json!(body))
+    crate::tool_parse::calls_of(Grammar::shipped(), text)
+        .iter()
+        .any(|c| c.arguments["payload"]["bytes"] == json!(body))
 }
 
 /// A send in the internal form.
@@ -855,7 +915,11 @@ fn other_process_same_bytes() {
                         text.push_str(&format!("== row {id} {role} ==\n"));
                         // a user row stays byte for byte, as `rendered_history` writes it
                         let t = row["content"].as_str().unwrap_or("");
-                        text.push_str(&if role == "user" { user_row(r.name(), t) } else { r.render(t) });
+                        text.push_str(&if role == "user" {
+                            user_row(r.name(), t)
+                        } else {
+                            r.render(t)
+                        });
                         text.push('\n');
                     }
                     out.push((name, text));
@@ -898,7 +962,9 @@ fn key_order() {
     assert_eq!(shown, QWEN.render(routed));
     let back = read_whole(QWEN.decl(), &shown).expect("reads back");
     assert_eq!(
-        crate::tool_parse::calls_of(Grammar::shipped(), &back)[0].arguments.get("target_id"),
+        crate::tool_parse::calls_of(Grammar::shipped(), &back)[0]
+            .arguments
+            .get("target_id"),
         Some(&json!("notes")),
         "{back}"
     );
@@ -956,7 +1022,11 @@ fn whitespace_kept() {
         for (r, reader) in adapters() {
             let p = format!("{prose}{tail}");
             assert_eq!(r.render(&p), p, "{}: prose {tail:?}", r.name());
-            assert!(same_reading(reader, &round_trip(&r, reader, &p), &p), "{}: prose {tail:?}", r.name());
+            assert!(
+                same_reading(reader, &round_trip(&r, reader, &p), &p),
+                "{}: prose {tail:?}",
+                r.name()
+            );
             let text = format!("{prose}\n{call}{tail}");
             let rendered = r.render(&text);
             assert_eq!(r.render(&text), rendered, "{}: twice {tail:?}", r.name());
@@ -1000,7 +1070,11 @@ fn unicode_not_normalised() {
                 r.name()
             );
             let back = round_trip(&r, reader, &text);
-            assert!(same_reading(reader, &back, &text), "{}: {form:?}\n got  {back:?}\n want {text:?}", r.name());
+            assert!(
+                same_reading(reader, &back, &text),
+                "{}: {form:?}\n got  {back:?}\n want {text:?}",
+                r.name()
+            );
         }
     }
     let (a, b) = (format!("{nfc}\n"), format!("{nfd}\n"));
@@ -1066,7 +1140,10 @@ fn ids_copied_and_attributes_not_mapped() {
             }
             // a native template numbers its calls (`functions.send:0`): only our own form
             // adds no digit of its own
-            for run in digit_runs(&out).into_iter().filter(|_| r.decl().name() == super::DEFAULT) {
+            for run in digit_runs(&out)
+                .into_iter()
+                .filter(|_| r.decl().name() == super::DEFAULT)
+            {
                 assert!(
                     src.contains(run),
                     "{}: {run} is not in the input: {out}",
@@ -1151,11 +1228,16 @@ impl Seeded {
 
     fn body(&mut self) -> String {
         // the listed bodies, and the opener and closer of a native dialect's block
-        let wrappers = [crate::dialect::written::opener(crate::dialect::written::NATIVE_ID), crate::dialect::written::closer(crate::dialect::written::NATIVE_ID)];
+        let wrappers = [
+            crate::dialect::written::opener(crate::dialect::written::NATIVE_ID),
+            crate::dialect::written::closer(crate::dialect::written::NATIVE_ID),
+        ];
         (0..=self.below(4))
             .map(|_| {
                 let i = self.below(BODIES.len() + wrappers.len());
-                BODIES.get(i).map_or_else(|| wrappers[i - BODIES.len()].clone(), |b| (*b).to_string())
+                BODIES
+                    .get(i)
+                    .map_or_else(|| wrappers[i - BODIES.len()].clone(), |b| (*b).to_string())
             })
             .collect()
     }
@@ -1274,7 +1356,6 @@ impl Seeded {
 
 /// The seeds of D7 and D8.
 const SEEDS: std::ops::Range<u64> = 0x0766_0000..0x0766_0000 + 2000;
-
 
 // D7
 /// Every registered adapter, 2 000 seeded histories: each message rendered twice is
@@ -1690,10 +1771,31 @@ macro_rules! per_dialect {
         }
     };
 }
-per_dialect!(json, xml, qwen38, qwen35, qwen3coder, qwen3, qwen25, deepseek_v31, deepseek_v3, glm47, glm46, glm45, kimi_k2, minimax_m3, minimax_m2, gemma4, inkling, granite);
+per_dialect!(
+    json,
+    xml,
+    qwen38,
+    qwen35,
+    qwen3coder,
+    qwen3,
+    qwen25,
+    deepseek_v31,
+    deepseek_v3,
+    glm47,
+    glm46,
+    glm45,
+    kimi_k2,
+    minimax_m3,
+    minimax_m2,
+    gemma4,
+    inkling,
+    granite
+);
 
 /// A row the chat wrote as the map writes it for the dialect `id`: its calls of our form in
 /// the dialect's own form (#944), as every row's.
 fn user_row(id: &str, text: &str) -> String {
-    crate::dialect::by_id(id).render_text(text).expect("renders")
+    crate::dialect::by_id(id)
+        .render_text(text)
+        .expect("renders")
 }

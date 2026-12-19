@@ -200,19 +200,26 @@ pub(crate) async fn write<R, F, Fut>(
         Some(count) => w.append(count, rows).await,
         None => {
             let ask = json!({"type": "read", "kinds": [KIND], "limit": 1});
-            crate::steps::store(self_id, kernel, ask, None, (w, rows), |(w, rows), r| async move {
-                let n = r
-                    .ok()
-                    .and_then(|(res, _)| res.get("total").and_then(Value::as_u64))
-                    .and_then(|n| usize::try_from(n).ok());
-                match n {
-                    Some(n) => {
-                        *w.state.trace_count.lock().expect("trace_count poisoned") = Some(n);
-                        w.append(n, rows).await;
+            crate::steps::store(
+                self_id,
+                kernel,
+                ask,
+                None,
+                (w, rows),
+                |(w, rows), r| async move {
+                    let n = r
+                        .ok()
+                        .and_then(|(res, _)| res.get("total").and_then(Value::as_u64))
+                        .and_then(|n| usize::try_from(n).ok());
+                    match n {
+                        Some(n) => {
+                            *w.state.trace_count.lock().expect("trace_count poisoned") = Some(n);
+                            w.append(n, rows).await;
+                        }
+                        None => w.end().await,
                     }
-                    None => w.end().await,
-                }
-            })
+                },
+            )
             .await;
         }
     }
@@ -236,17 +243,24 @@ impl Writing {
     async fn append(self, count: usize, rows: Vec<Value>) {
         let n = rows.len();
         let (me, k) = (self.me.clone(), Arc::clone(&self.kernel));
-        crate::steps::store(&me, &k, json!({"type": "append", "rows": rows}), None, self, move |w, r| async move {
-            if r.is_err() {
-                return w.end().await;
-            }
-            let count = count + n;
-            if count <= w.cap {
-                *w.state.trace_count.lock().expect("trace_count poisoned") = Some(count);
-                return w.end().await;
-            }
-            w.prune(count).await;
-        })
+        crate::steps::store(
+            &me,
+            &k,
+            json!({"type": "append", "rows": rows}),
+            None,
+            self,
+            move |w, r| async move {
+                if r.is_err() {
+                    return w.end().await;
+                }
+                let count = count + n;
+                if count <= w.cap {
+                    *w.state.trace_count.lock().expect("trace_count poisoned") = Some(count);
+                    return w.end().await;
+                }
+                w.prune(count).await;
+            },
+        )
         .await;
     }
 
@@ -269,15 +283,23 @@ impl Writing {
                 return w.end().await;
             }
             let (me, k) = (w.me.clone(), Arc::clone(&w.kernel));
-            crate::steps::store(&me, &k, json!({"type": "prune", "ids": ids}), None, w, move |w, r| async move {
-                let pruned = r
-                    .ok()
-                    .and_then(|(res, _)| res.get("pruned").and_then(Value::as_u64))
-                    .and_then(|n| usize::try_from(n).ok())
-                    .unwrap_or(0);
-                *w.state.trace_count.lock().expect("trace_count poisoned") = Some(count.saturating_sub(pruned));
-                w.end().await;
-            })
+            crate::steps::store(
+                &me,
+                &k,
+                json!({"type": "prune", "ids": ids}),
+                None,
+                w,
+                move |w, r| async move {
+                    let pruned = r
+                        .ok()
+                        .and_then(|(res, _)| res.get("pruned").and_then(Value::as_u64))
+                        .and_then(|n| usize::try_from(n).ok())
+                        .unwrap_or(0);
+                    *w.state.trace_count.lock().expect("trace_count poisoned") =
+                        Some(count.saturating_sub(pruned));
+                    w.end().await;
+                },
+            )
             .await;
         })
         .await;
@@ -295,9 +317,18 @@ pub(crate) async fn written(
     events: Vec<Value>,
 ) {
     let (tx, rx) = tokio::sync::oneshot::channel();
-    write(self_id, kernel, state, client_id, row, events, (), move |()| async move {
-        let _ = tx.send(());
-    })
+    write(
+        self_id,
+        kernel,
+        state,
+        client_id,
+        row,
+        events,
+        (),
+        move |()| async move {
+            let _ = tx.send(());
+        },
+    )
     .await;
     let _ = rx.await;
 }
@@ -325,7 +356,9 @@ fn test_cap(kernel: &Kernel, self_id: &AgentId) -> Option<usize> {
 
 #[cfg(test)]
 fn test_caps(kernel: &Kernel) -> Arc<std::sync::Mutex<std::collections::BTreeMap<String, usize>>> {
-    kernel.extension::<std::sync::Mutex<std::collections::BTreeMap<String, usize>>>("ai_core.trace_caps")
+    kernel.extension::<std::sync::Mutex<std::collections::BTreeMap<String, usize>>>(
+        "ai_core.trace_caps",
+    )
 }
 
 /// A test's cap for `self_id`'s traces, in place of [`TRACE_CAP`].

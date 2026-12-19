@@ -9,7 +9,6 @@ use serde_json::{Map, Value};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-
 /// Stable identifier for an agent (newtype around `String`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -183,7 +182,8 @@ impl Agent {
 
     /// Drop `id` from the watchers.
     pub(crate) fn remove_watcher(&self, id: &AgentId) {
-        self.watcher_ids.rcu(|ws| ws.iter().filter(|w| *w != id).cloned().collect::<Vec<_>>());
+        self.watcher_ids
+            .rcu(|ws| ws.iter().filter(|w| *w != id).cloned().collect::<Vec<_>>());
     }
 
     /// Is this an agent on a connected peer kernel (see [`Agent::remote`])?

@@ -65,7 +65,15 @@ pub struct Place {
 
 impl Default for Place {
     fn default() -> Self {
-        Place { x: 0.0, y: 0.0, w: DEFAULT_W, h: DEFAULT_H, hidden: false, min: false, max: false }
+        Place {
+            x: 0.0,
+            y: 0.0,
+            w: DEFAULT_W,
+            h: DEFAULT_H,
+            hidden: false,
+            min: false,
+            max: false,
+        }
     }
 }
 
@@ -118,7 +126,14 @@ pub struct Doc {
 
 impl Default for Doc {
     fn default() -> Self {
-        Doc { v: 1, cells: BTreeMap::new(), order: Vec::new(), bg: Bg::default(), skin: None, terminal_renderer: "auto".into() }
+        Doc {
+            v: 1,
+            cells: BTreeMap::new(),
+            order: Vec::new(),
+            bg: Bg::default(),
+            skin: None,
+            terminal_renderer: "auto".into(),
+        }
     }
 }
 
@@ -163,7 +178,13 @@ impl Doc {
             (Some(x), Some(y)) => (x, y),
             _ => free_spot(self, w, h),
         };
-        Place { x, y, w, h, ..Place::default() }
+        Place {
+            x,
+            y,
+            w,
+            h,
+            ..Place::default()
+        }
     }
 }
 
@@ -172,7 +193,12 @@ impl Doc {
 #[must_use]
 pub fn rect_of(meta: Option<&serde_json::Map<String, Value>>) -> [Option<f64>; 4] {
     let n = |k: &str| meta.and_then(|m| m.get(k)).and_then(Value::as_f64);
-    [n("x").and_then(coord), n("y").and_then(coord), n("w").and_then(size), n("h").and_then(size)]
+    [
+        n("x").and_then(coord),
+        n("y").and_then(coord),
+        n("w").and_then(size),
+        n("h").and_then(size),
+    ]
 }
 
 /// THE FIRST FREE SPOT for a `w`×`h` rect: rows of [`PITCH`] from (PITCH, PITCH), a
@@ -187,7 +213,11 @@ pub fn free_spot(doc: &Doc, w: f64, h: f64) -> (f64, f64) {
     let mut y = PITCH;
     while y <= MAX_COORD {
         // only the cells across this row's band can be hit
-        let band: Vec<&Place> = doc.cells.values().filter(|p| p.y < y + h && y < p.y + p.h).collect();
+        let band: Vec<&Place> = doc
+            .cells
+            .values()
+            .filter(|p| p.y < y + h && y < p.y + p.h)
+            .collect();
         let mut x = PITCH;
         while x <= ROW_END {
             match band.iter().find(|p| p.hits(x, y, w, h)) {
@@ -224,7 +254,12 @@ fn docs(kernel: &Kernel) -> Arc<Docs> {
 /// The document of `me` as it is in RAM now (`None`: not loaded).
 #[must_use]
 pub fn cached(kernel: &Kernel, me: &AgentId) -> Option<Doc> {
-    match docs(kernel).0.lock().expect("canvas docs poisoned").get(me.as_str()) {
+    match docs(kernel)
+        .0
+        .lock()
+        .expect("canvas docs poisoned")
+        .get(me.as_str())
+    {
         Some(Slot::Ready(d)) => Some(d.clone()),
         _ => None,
     }
@@ -233,7 +268,11 @@ pub fn cached(kernel: &Kernel, me: &AgentId) -> Option<Doc> {
 /// Drop `me`'s document from RAM (the canvas is gone or its kernel stops); the next
 /// change loads it again.
 pub fn forget(kernel: &Kernel, me: &AgentId) {
-    docs(kernel).0.lock().expect("canvas docs poisoned").remove(me.as_str());
+    docs(kernel)
+        .0
+        .lock()
+        .expect("canvas docs poisoned")
+        .remove(me.as_str());
 }
 
 /// RUN `edit` ON `me`'s DOCUMENT, after every change asked before it. Loaded: now.
@@ -299,11 +338,19 @@ pub async fn with_doc(host: &Host, by: &By, me: &AgentId, edit: Edit) {
 /// `by`): no store, no row (`not_found`) or bytes that are no document is an empty
 /// canvas. Any other refusal (the store not up yet, a timeout, a refused line) is the
 /// error: never an empty canvas, which a save would write over the stored one.
-pub async fn load(host: &Host, by: &By, me: &AgentId, done: fantastic_host::cps::Done<Result<Doc, String>>) {
+pub async fn load(
+    host: &Host,
+    by: &By,
+    me: &AgentId,
+    done: fantastic_host::cps::Done<Result<Doc, String>>,
+) {
     let Ok(store) = fantastic_setup::ai::chat_store(host, me) else {
         return done(Ok(Doc::default())).await;
     };
-    let item = Item::new(AgentId::from(store.as_str()), json!({"type": "get_bytes", "ref": REF}));
+    let item = Item::new(
+        AgentId::from(store.as_str()),
+        json!({"type": "get_bytes", "ref": REF}),
+    );
     by.own_item(host, item, move |out| async move {
         done(read_doc(&out.result, out.body_bytes())).await;
     })
@@ -315,7 +362,12 @@ fn read_doc(result: &Value, bytes: Option<&[u8]>) -> Result<Doc, String> {
     match (result.get("error"), bytes) {
         (None, Some(b)) => Ok(Doc::parse(b)),
         (None, None) => Ok(Doc::default()),
-        (Some(_), _) if result.get("reason").and_then(Value::as_str) == Some(fantastic_kernel::refusal::NOT_FOUND) => Ok(Doc::default()),
+        (Some(_), _)
+            if result.get("reason").and_then(Value::as_str)
+                == Some(fantastic_kernel::refusal::NOT_FOUND) =>
+        {
+            Ok(Doc::default())
+        }
         (Some(e), _) => Err(e.as_str().map_or_else(|| e.to_string(), str::to_string)),
     }
 }
@@ -323,7 +375,12 @@ fn read_doc(result: &Value, bytes: Option<&[u8]>) -> Result<Doc, String> {
 /// WRITE `me`'s document as it is in RAM now (`put_bytes {ref: "canvas", media_type}`,
 /// the JSON as the body, as `by`). Nothing loaded, or no store: nothing is written.
 /// `done` gets the store's refusal, if any.
-pub async fn save(host: &Host, by: &By, me: &AgentId, done: fantastic_host::cps::Done<Result<(), String>>) {
+pub async fn save(
+    host: &Host,
+    by: &By,
+    me: &AgentId,
+    done: fantastic_host::cps::Done<Result<(), String>>,
+) {
     if cached(&host.kernel, me).is_none() || fantastic_setup::ai::chat_store(host, me).is_err() {
         return done(Ok(())).await;
     }
@@ -358,15 +415,25 @@ fn saves(kernel: &Kernel) -> Arc<Saves> {
 fn write(host: Host, by: By, me: AgentId, dones: Vec<Saved>) -> BoxFuture<'static, ()> {
     use futures_util::FutureExt;
     async move {
-        let (Some(doc), Ok(store)) = (cached(&host.kernel, &me), fantastic_setup::ai::chat_store(&host, &me)) else {
-            let _ = saves(&host.kernel).0.lock().expect("canvas saves poisoned").remove(me.as_str());
+        let (Some(doc), Ok(store)) = (
+            cached(&host.kernel, &me),
+            fantastic_setup::ai::chat_store(&host, &me),
+        ) else {
+            let _ = saves(&host.kernel)
+                .0
+                .lock()
+                .expect("canvas saves poisoned")
+                .remove(me.as_str());
             for d in dones {
                 d(Ok(())).await;
             }
             return;
         };
-        let item = Item::new(AgentId::from(store.as_str()), json!({"type": "put_bytes", "ref": REF, "media_type": MEDIA}))
-            .with_binary_key("data", doc.bytes());
+        let item = Item::new(
+            AgentId::from(store.as_str()),
+            json!({"type": "put_bytes", "ref": REF, "media_type": MEDIA}),
+        )
+        .with_binary_key("data", doc.bytes());
         let (h2, by2, me2) = (host.clone(), by.clone(), me.clone());
         by.own_item(&host, item, move |out| async move {
             let r = match out.result.get("error").and_then(Value::as_str) {
@@ -398,7 +465,13 @@ fn write(host: Host, by: By, me: AgentId, dones: Vec<Saved>) -> BoxFuture<'stati
 
 /// [`save`], its answer let go (the document in RAM stays what the canvas shows).
 pub async fn save_quiet(host: &Host, by: &By, me: &AgentId) {
-    save(host, by, me, fantastic_host::cps::done(|_r: Result<(), String>| async {})).await;
+    save(
+        host,
+        by,
+        me,
+        fantastic_host::cps::done(|_r: Result<(), String>| async {}),
+    )
+    .await;
 }
 
 #[cfg(test)]
@@ -406,7 +479,13 @@ mod tests {
     use super::*;
 
     fn at(x: f64, y: f64, w: f64, h: f64) -> Place {
-        Place { x, y, w, h, ..Place::default() }
+        Place {
+            x,
+            y,
+            w,
+            h,
+            ..Place::default()
+        }
     }
 
     #[test]
@@ -416,18 +495,31 @@ mod tests {
         assert_eq!(free_spot(&doc, DEFAULT_W, DEFAULT_H), (PITCH, PITCH));
         // 40 cells placed one after the other, each in a free spot: no two overlap
         for i in 0..40 {
-            let (w, h) = if i % 3 == 0 { (DEFAULT_W, DEFAULT_H) } else { (200.0 + f64::from(i), 150.0) };
+            let (w, h) = if i % 3 == 0 {
+                (DEFAULT_W, DEFAULT_H)
+            } else {
+                (200.0 + f64::from(i), 150.0)
+            };
             let (x, y) = free_spot(&doc, w, h);
             assert!(x >= PITCH && y >= PITCH && x <= ROW_END, "{i}: ({x}, {y})");
             let p = at(x, y, w, h);
             for (id, q) in &doc.cells {
-                assert!(!q.hits(p.x, p.y, p.w, p.h), "{i} overlaps {id}: {p:?} / {q:?}");
+                assert!(
+                    !q.hits(p.x, p.y, p.w, p.h),
+                    "{i} overlaps {id}: {p:?} / {q:?}"
+                );
             }
             doc.put(&format!("c{i}"), p);
         }
         // a hidden cell holds its spot too
         let mut doc = Doc::default();
-        doc.put("h", Place { hidden: true, ..at(PITCH, PITCH, 100.0, 100.0) });
+        doc.put(
+            "h",
+            Place {
+                hidden: true,
+                ..at(PITCH, PITCH, 100.0, 100.0)
+            },
+        );
         let (x, y) = free_spot(&doc, 100.0, 100.0);
         assert!(!doc.cells["h"].hits(x, y, 100.0, 100.0), "({x}, {y})");
         // a row full to its end wraps to the next
@@ -441,18 +533,33 @@ mod tests {
         assert_eq!((huge.w, huge.h), (MAX_SIZE, MAX_SIZE));
         doc.put("huge", huge);
         let (x, y) = free_spot(&doc, DEFAULT_W, DEFAULT_H);
-        assert!(!doc.cells["huge"].hits(x, y, DEFAULT_W, DEFAULT_H), "({x}, {y})");
+        assert!(
+            !doc.cells["huge"].hits(x, y, DEFAULT_W, DEFAULT_H),
+            "({x}, {y})"
+        );
         // a meta coordinate past the bounds is clamped; a size under the minimum is the minimum
-        assert_eq!(rect_of(json!({"x": f64::MAX, "w": 0, "h": -5}).as_object()), [Some(MAX_COORD), None, Some(MIN_SIZE), Some(MIN_SIZE)]);
+        assert_eq!(
+            rect_of(json!({"x": f64::MAX, "w": 0, "h": -5}).as_object()),
+            [Some(MAX_COORD), None, Some(MIN_SIZE), Some(MIN_SIZE)]
+        );
     }
 
     #[test]
     fn only_a_missing_row_reads_as_an_empty_canvas() {
-        assert_eq!(read_doc(&json!({"error": "no bytes", "reason": "not_found"}), None), Ok(Doc::default()));
+        assert_eq!(
+            read_doc(&json!({"error": "no bytes", "reason": "not_found"}), None),
+            Ok(Doc::default())
+        );
         let mut doc = Doc::default();
         doc.put("a", at(1.0, 2.0, 3.0, 4.0));
-        assert_eq!(read_doc(&json!({"ref": "canvas"}), Some(&doc.bytes())), Ok(doc));
-        for r in [json!({"error": "timed out", "reason": "timeout"}), json!({"error": "no line", "reason": "not_allowed"})] {
+        assert_eq!(
+            read_doc(&json!({"ref": "canvas"}), Some(&doc.bytes())),
+            Ok(doc)
+        );
+        for r in [
+            json!({"error": "timed out", "reason": "timeout"}),
+            json!({"error": "no line", "reason": "not_allowed"}),
+        ] {
             assert!(read_doc(&r, None).is_err(), "{r}");
         }
     }
@@ -465,22 +572,45 @@ mod tests {
         let back = Doc::parse(&doc.bytes());
         assert_eq!(back, doc);
         let v: Value = serde_json::from_slice(&Doc::default().bytes()).unwrap();
-        assert_eq!(v, json!({"v": 1, "cells": {}, "order": [], "bg": {"source": null}, "skin": null, "terminal_renderer": "auto"}));
+        assert_eq!(
+            v,
+            json!({"v": 1, "cells": {}, "order": [], "bg": {"source": null}, "skin": null, "terminal_renderer": "auto"})
+        );
         assert_eq!(Doc::parse(b"not json"), Doc::default());
         // a stored rect out of bounds comes back within them
-        let big = Doc::parse(br#"{"cells": {"a": {"x": 1e300, "y": -1e300, "w": 1e300, "h": 0}}}"#).cells["a"].clone();
-        assert_eq!((big.x, big.y, big.w, big.h), (MAX_COORD, -MAX_COORD, MAX_SIZE, MIN_SIZE));
-        assert_eq!(Doc::parse(br#"{"cells": {"a": {"x": 5}}}"#).cells["a"], Place { x: 5.0, ..Place::default() });
+        let big = Doc::parse(br#"{"cells": {"a": {"x": 1e300, "y": -1e300, "w": 1e300, "h": 0}}}"#)
+            .cells["a"]
+            .clone();
+        assert_eq!(
+            (big.x, big.y, big.w, big.h),
+            (MAX_COORD, -MAX_COORD, MAX_SIZE, MIN_SIZE)
+        );
+        assert_eq!(
+            Doc::parse(br#"{"cells": {"a": {"x": 5}}}"#).cells["a"],
+            Place {
+                x: 5.0,
+                ..Place::default()
+            }
+        );
     }
 
     #[test]
     fn a_create_meta_places_the_cell_and_a_partial_one_fills_in() {
         let doc = Doc::default();
         let m = |v: Value| v.as_object().cloned();
-        assert_eq!(doc.place_for(m(json!({"x": 10, "y": 20, "w": 30, "h": 40})).as_ref()), at(10.0, 20.0, 30.0, 40.0));
-        assert_eq!(doc.place_for(m(json!({"x": 10, "y": 20})).as_ref()), at(10.0, 20.0, DEFAULT_W, DEFAULT_H));
+        assert_eq!(
+            doc.place_for(m(json!({"x": 10, "y": 20, "w": 30, "h": 40})).as_ref()),
+            at(10.0, 20.0, 30.0, 40.0)
+        );
+        assert_eq!(
+            doc.place_for(m(json!({"x": 10, "y": 20})).as_ref()),
+            at(10.0, 20.0, DEFAULT_W, DEFAULT_H)
+        );
         assert_eq!(doc.place_for(None), at(PITCH, PITCH, DEFAULT_W, DEFAULT_H));
         // a non-number is no position
-        assert_eq!(doc.place_for(m(json!({"x": "a", "y": 1, "w": 100})).as_ref()), at(PITCH, PITCH, 100.0, DEFAULT_H));
+        assert_eq!(
+            doc.place_for(m(json!({"x": "a", "y": 1, "w": 100})).as_ref()),
+            at(PITCH, PITCH, 100.0, DEFAULT_H)
+        );
     }
 }

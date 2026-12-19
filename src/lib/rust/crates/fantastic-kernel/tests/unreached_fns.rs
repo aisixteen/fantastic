@@ -63,7 +63,14 @@ fn kernel(tmp: &TempDir, guid: &str) -> Arc<Kernel> {
 }
 
 fn bare(k: &Kernel, id: &str) {
-    let a = Agent::new(AgentId::from(id), None, None, Map::new(), std::path::PathBuf::new(), true);
+    let a = Agent::new(
+        AgentId::from(id),
+        None,
+        None,
+        Map::new(),
+        std::path::PathBuf::new(),
+        true,
+    );
     fantastic_kernel::test_support::register(k, a);
 }
 
@@ -77,7 +84,10 @@ fn an_agent_names_its_record_file_under_its_root() {
         std::path::PathBuf::from("/some/root"),
         true,
     );
-    assert_eq!(a.agent_file(), std::path::Path::new("/some/root/agent.yaml"));
+    assert_eq!(
+        a.agent_file(),
+        std::path::Path::new("/some/root/agent.yaml")
+    );
 }
 
 #[test]
@@ -91,7 +101,10 @@ fn a_record_is_its_mapping_with_the_parent_last() {
         parent_id: Some("p".into()),
     };
     let v = fantastic_kernel::persistence::record_map(&rec);
-    assert_eq!(v, json!({"id": "a", "handler_module": "echo.tools", "port": 7, "parent_id": "p"}));
+    assert_eq!(
+        v,
+        json!({"id": "a", "handler_module": "echo.tools", "port": 7, "parent_id": "p"})
+    );
     let keys: Vec<&String> = v.as_object().unwrap().keys().collect();
     assert_eq!(keys.last().map(|k| k.as_str()), Some("parent_id"));
 }
@@ -103,18 +116,26 @@ fn a_fresh_roots_seed_is_written_once_by_write_seed() {
     let mut reg = BundleRegistry::new();
     fantastic_kernel::test_support::register_root_loader(&mut reg);
     let mut booted = bootstrap(reg, BootstrapOptions::one_shot(&state, tmp.path())).expect("boot");
-    let (path, _) = booted.pending_seed.clone().expect("a lockless boot keeps the seed back");
+    let (path, _) = booted
+        .pending_seed
+        .clone()
+        .expect("a lockless boot keeps the seed back");
     assert!(!path.exists());
     booted.write_seed().expect("write");
     assert!(path.exists());
     assert!(booted.pending_seed.is_none());
-    booted.write_seed().expect("a second call writes nothing and is Ok");
+    booted
+        .write_seed()
+        .expect("a second call writes nothing and is Ok");
 }
 
 #[test]
 fn meta_and_refused_folders_are_listed_and_a_meta_resolves() {
     let reg = BundleRegistry::new();
-    reg.register_meta("m", json!({"name": "m", "base": "echo.tools", "record": {"x": 1}}));
+    reg.register_meta(
+        "m",
+        json!({"name": "m", "base": "echo.tools", "record": {"x": 1}}),
+    );
     reg.refuse_folder("bad", json!({"name": "bad", "error": "no base"}));
     assert_eq!(reg.meta_record("m"), Some(json!({"x": 1})));
     assert_eq!(reg.meta_chain("m"), vec!["m".to_string()]);
@@ -123,16 +144,35 @@ fn meta_and_refused_folders_are_listed_and_a_meta_resolves() {
     let m = rows.iter().find(|r| r["name"] == "m").expect("m listed");
     assert_eq!(m["source"], "folder");
     assert!(m.get("record").is_none());
-    let bad = rows.iter().find(|r| r["name"] == "bad").expect("bad listed");
+    let bad = rows
+        .iter()
+        .find(|r| r["name"] == "bad")
+        .expect("bad listed");
     assert_eq!(bad["error"], "no base");
 }
 
 #[tokio::test]
 async fn forget_of_an_in_memory_kernel_removes_nothing_and_is_ok() {
     let k = Arc::new(Kernel::with_storage(StorageMode::InMemory));
-    let loader = Agent::new(AgentId::from("l"), None, None, Map::new(), "l".into(), false);
-    let agent = Agent::new(AgentId::from("a"), None, None, Map::new(), "a".into(), false);
-    fantastic_kernel::persistence::forget(&k, &loader, &agent).await.expect("ok");
+    let loader = Agent::new(
+        AgentId::from("l"),
+        None,
+        None,
+        Map::new(),
+        "l".into(),
+        false,
+    );
+    let agent = Agent::new(
+        AgentId::from("a"),
+        None,
+        None,
+        Map::new(),
+        "a".into(),
+        false,
+    );
+    fantastic_kernel::persistence::forget(&k, &loader, &agent)
+        .await
+        .expect("ok");
 }
 
 #[tokio::test]
@@ -158,7 +198,9 @@ async fn publish_changes_emits_each_pick_on_the_followers_inbox_until_removed() 
     }
     k.remove_state_subscriber(token);
     k.publish_state(json!({"type": "ping", "n": 3}));
-    assert!(tokio::time::timeout(Duration::from_millis(200), rx.recv()).await.is_err());
+    assert!(tokio::time::timeout(Duration::from_millis(200), rx.recv())
+        .await
+        .is_err());
 }
 
 #[tokio::test]
@@ -171,9 +213,14 @@ async fn a_watcher_is_counted_and_a_quiet_item_reaches_it() {
     let mut rx = k.ensure_inbox(&w);
     assert!(!k.has_watchers(&src).await);
     assert!(!k.has_watchers(&AgentId::from("gone")).await);
-    assert!(fantastic_kernel::send::as_operator(k.watch(&src, w.clone())).await.is_none());
+    assert!(
+        fantastic_kernel::send::as_operator(k.watch(&src, w.clone()))
+            .await
+            .is_none()
+    );
     assert!(k.has_watchers(&src).await);
-    fantastic_kernel::send::as_operator(k.emit_item_quiet(&src, InboxItem::text(json!({"n": 1})))).await;
+    fantastic_kernel::send::as_operator(k.emit_item_quiet(&src, InboxItem::text(json!({"n": 1}))))
+        .await;
     let got = rx.try_recv().expect("mirrored");
     assert_eq!(*got.payload, json!({"n": 1}));
     fantastic_kernel::send::as_operator(k.unwatch(&src, &w)).await;
@@ -205,10 +252,19 @@ fn watchable(log: &Log) -> Arc<PeerRoute> {
 async fn a_route_that_carries_watches_asks_the_peer_and_emits() {
     let log = Log::default();
     let r = watchable(&log);
-    r.watch("desk".into(), true).expect("a watching route").await;
+    r.watch("desk".into(), true)
+        .expect("a watching route")
+        .await;
     r.emit("desk".into(), json!({"a": 1}), None).await;
-    assert_eq!(*log.lock().unwrap(), vec!["watch desk true", "emit desk {\"a\":1}"]);
-    let plain = PeerRoute::new("tab", |_, _, _, _| Box::pin(async {}), |_, _, _| Box::pin(async {}));
+    assert_eq!(
+        *log.lock().unwrap(),
+        vec!["watch desk true", "emit desk {\"a\":1}"]
+    );
+    let plain = PeerRoute::new(
+        "tab",
+        |_, _, _, _| Box::pin(async {}),
+        |_, _, _| Box::pin(async {}),
+    );
     assert!(plain.watch("desk".into(), true).is_none());
 }
 
@@ -221,19 +277,32 @@ async fn a_watched_peer_agent_streams_to_its_watchers_and_a_refusal_ends_the_wat
     let w = AgentId::from("w");
     let mut rx = k.ensure_inbox(&w);
     let target = AgentId::from("g1|desk");
-    assert!(fantastic_kernel::send::as_operator(k.watch(&target, w.clone())).await.is_none());
+    assert!(
+        fantastic_kernel::send::as_operator(k.watch(&target, w.clone()))
+            .await
+            .is_none()
+    );
     assert_eq!(*log.lock().unwrap(), vec!["watch desk true"]);
     assert_eq!(k.peer_watched("g1"), vec!["desk".to_string()]);
     assert!(k.peer_watched("g2").is_empty());
 
     k.peer_event("g1", "desk", &InboxItem::text(json!({"seen": 1})));
-    assert_eq!(*rx.try_recv().expect("streamed").payload, json!({"seen": 1}));
+    assert_eq!(
+        *rx.try_recv().expect("streamed").payload,
+        json!({"seen": 1})
+    );
     k.peer_event("g1", "other", &InboxItem::text(json!({"seen": 2})));
-    assert!(rx.try_recv().is_none(), "an event nobody watches is dropped");
+    assert!(
+        rx.try_recv().is_none(),
+        "an event nobody watches is dropped"
+    );
 
     k.peer_watch_refused("g1", "desk", &InboxItem::text(json!({"error": "refused"})));
     assert_eq!(rx.try_recv().expect("refusal").payload["error"], "refused");
-    assert!(k.peer_watched("g1").is_empty(), "the refused watch is forgotten");
+    assert!(
+        k.peer_watched("g1").is_empty(),
+        "the refused watch is forgotten"
+    );
 }
 
 #[tokio::test]
@@ -250,7 +319,9 @@ async fn spawn_inherit_keeps_the_spawners_identity() {
 #[tokio::test]
 async fn an_asker_names_the_asking_agent_and_call_for_then_runs_then_once() {
     assert!(Asker::current().is_none(), "no origin scope, no asker");
-    let op = fantastic_kernel::send::as_operator(async { Asker::current() }).await.unwrap();
+    let op = fantastic_kernel::send::as_operator(async { Asker::current() })
+        .await
+        .unwrap();
     assert!(op.id().is_none(), "the operator asks as no agent");
 
     let tmp = TempDir::new().unwrap();
@@ -260,14 +331,25 @@ async fn an_asker_names_the_asking_agent_and_call_for_then_runs_then_once() {
     let k2 = Arc::clone(&k);
     fantastic_kernel::send::as_operator(async move {
         let asker = Asker::current().unwrap();
-        k2.call_for_then(&asker, Item::new(AgentId::from("nobody"), json!({"type": "clear"})), move |out| async move {
-            let _ = tx.send(out);
-        })
+        k2.call_for_then(
+            &asker,
+            Item::new(AgentId::from("nobody"), json!({"type": "clear"})),
+            move |out| async move {
+                let _ = tx.send(out);
+            },
+        )
         .await;
     })
     .await;
-    let out = tokio::time::timeout(Duration::from_secs(5), rx).await.expect("then ran").unwrap();
-    assert!(fantastic_kernel::is_refused(&out.result), "{:?}", out.result);
+    let out = tokio::time::timeout(Duration::from_secs(5), rx)
+        .await
+        .expect("then ran")
+        .unwrap();
+    assert!(
+        fantastic_kernel::is_refused(&out.result),
+        "{:?}",
+        out.result
+    );
 }
 
 #[test]
@@ -346,6 +428,9 @@ mod decls {
     fn unparsed_arguments_are_refused_naming_the_verb_and_why() {
         let r = verbs::unparsed("clear", "wrong shape");
         let text = fantastic_kernel::error_text(&r).expect("a refusal");
-        assert!(text.contains("clear") && text.contains("wrong shape"), "{text}");
+        assert!(
+            text.contains("clear") && text.contains("wrong shape"),
+            "{text}"
+        );
     }
 }

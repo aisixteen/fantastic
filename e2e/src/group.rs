@@ -45,7 +45,11 @@ impl Case {
     /// A case of launch state `launch` with a budget of `secs` s.
     #[must_use]
     pub fn new(id: &str, launch: &str, secs: f64) -> Self {
-        Self { id: id.to_string(), launch: launch.to_string(), budget: Duration::from_secs_f64(secs) }
+        Self {
+            id: id.to_string(),
+            launch: launch.to_string(),
+            budget: Duration::from_secs_f64(secs),
+        }
     }
 }
 
@@ -62,11 +66,19 @@ pub struct Outcome {
 
 impl Outcome {
     fn pass(id: &str) -> Self {
-        Self { id: id.to_string(), ok: true, note: format!("{id}: passed") }
+        Self {
+            id: id.to_string(),
+            ok: true,
+            note: format!("{id}: passed"),
+        }
     }
 
     fn fail(id: &str, why: &str) -> Self {
-        Self { id: id.to_string(), ok: false, note: format!("{id}: {why}") }
+        Self {
+            id: id.to_string(),
+            ok: false,
+            note: format!("{id}: {why}"),
+        }
     }
 }
 
@@ -92,12 +104,25 @@ pub fn pick(cases: &[Case], want: &[String]) -> crate::Result<Vec<Case>> {
     if want.is_empty() {
         return Ok(cases.to_vec());
     }
-    let unknown: Vec<&str> = want.iter().filter(|w| !cases.iter().any(|c| &c.id == *w)).map(String::as_str).collect();
+    let unknown: Vec<&str> = want
+        .iter()
+        .filter(|w| !cases.iter().any(|c| &c.id == *w))
+        .map(String::as_str)
+        .collect();
     if !unknown.is_empty() {
         let have: Vec<&str> = cases.iter().map(|c| c.id.as_str()).collect();
-        return Err(format!("no case {} in this group (it has {})", unknown.join(", "), have.join(", ")).into());
+        return Err(format!(
+            "no case {} in this group (it has {})",
+            unknown.join(", "),
+            have.join(", ")
+        )
+        .into());
     }
-    Ok(cases.iter().filter(|c| want.contains(&c.id)).cloned().collect())
+    Ok(cases
+        .iter()
+        .filter(|c| want.contains(&c.id))
+        .cloned()
+        .collect())
 }
 
 /// `cases` cut into balanced parts of at most `max` cases each, per launch state: a launch state
@@ -123,21 +148,33 @@ pub fn split(cases: &[Case], max: usize) -> Vec<Vec<Case>> {
 /// Run `cases`: one `launch` per launch state ([`launches`]), then for each case `reset` and
 /// `play` under its budget, then `end` on the world. Each case is its own pass or fail; a failed launch fails every case
 /// of that launch state and the others still run.
-pub async fn run<S: Send>(cases: &[Case], launch: Launch<S>, reset: Step<S>, play: Step<S>, end: End<S>) -> Vec<Outcome> {
+pub async fn run<S: Send>(
+    cases: &[Case],
+    launch: Launch<S>,
+    reset: Step<S>,
+    play: Step<S>,
+    end: End<S>,
+) -> Vec<Outcome> {
     let mut out = Vec::new();
     for (state, group) in launches(cases) {
-        let mut world = match launch(&state).await {
-            Ok(w) => w,
-            Err(e) => {
-                out.extend(group.iter().map(|c| Outcome::fail(&c.id, &format!("the launch `{state}` failed: {e}"))));
-                continue;
-            }
-        };
+        let mut world =
+            match launch(&state).await {
+                Ok(w) => w,
+                Err(e) => {
+                    out.extend(group.iter().map(|c| {
+                        Outcome::fail(&c.id, &format!("the launch `{state}` failed: {e}"))
+                    }));
+                    continue;
+                }
+            };
         for c in &group {
             out.push(one(&mut world, c, reset, play).await);
         }
         if let Err(e) = end(world).await {
-            out.push(Outcome::fail(&group[0].id, &format!("the launch `{state}` did not end: {e}")));
+            out.push(Outcome::fail(
+                &group[0].id,
+                &format!("the launch `{state}` did not end: {e}"),
+            ));
         }
     }
     out
@@ -147,13 +184,22 @@ pub async fn run<S: Send>(cases: &[Case], launch: Launch<S>, reset: Step<S>, pla
 pub async fn one<S: Send>(world: &mut S, c: &Case, reset: Step<S>, play: Step<S>) -> Outcome {
     let began = Instant::now();
     let both = async {
-        reset(world, c).await.map_err(|e| format!("the reset failed: {e}"))?;
+        reset(world, c)
+            .await
+            .map_err(|e| format!("the reset failed: {e}"))?;
         play(world, c).await.map_err(|e| e.to_string())
     };
     match tokio::time::timeout(c.budget, both).await {
         Ok(Ok(())) => Outcome::pass(&c.id),
         Ok(Err(why)) => Outcome::fail(&c.id, &why),
-        Err(_) => Outcome::fail(&c.id, &format!("no result within its {:.1} s budget (stopped after {:.1} s)", c.budget.as_secs_f64(), began.elapsed().as_secs_f64())),
+        Err(_) => Outcome::fail(
+            &c.id,
+            &format!(
+                "no result within its {:.1} s budget (stopped after {:.1} s)",
+                c.budget.as_secs_f64(),
+                began.elapsed().as_secs_f64()
+            ),
+        ),
     }
 }
 

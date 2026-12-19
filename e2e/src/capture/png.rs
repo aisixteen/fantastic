@@ -23,7 +23,8 @@ impl Image {
     /// The share of pixels the most common colour covers (1.0: one colour).
     #[must_use]
     pub fn dominant_share(&self) -> f64 {
-        let mut counts: std::collections::HashMap<[u8; 4], usize> = std::collections::HashMap::new();
+        let mut counts: std::collections::HashMap<[u8; 4], usize> =
+            std::collections::HashMap::new();
         for px in self.rgba.as_chunks::<4>().0 {
             *counts.entry(*px).or_default() += 1;
         }
@@ -78,7 +79,9 @@ pub fn decode(png: &[u8]) -> crate::Result<Image> {
     while i + 8 <= png.len() {
         let n = u32::from_be_bytes(png[i..i + 4].try_into()?) as usize;
         let kind = &png[i + 4..i + 8];
-        let data = png.get(i + 8..i + 8 + n).ok_or("PNG: a chunk runs past the end")?;
+        let data = png
+            .get(i + 8..i + 8 + n)
+            .ok_or("PNG: a chunk runs past the end")?;
         match kind {
             b"IHDR" => ihdr = Some(data.to_vec()),
             b"IDAT" => z.extend_from_slice(data),
@@ -91,12 +94,20 @@ pub fn decode(png: &[u8]) -> crate::Result<Image> {
     if h.len() < 13 {
         return Err("PNG: a short IHDR".into());
     }
-    let (w, ht) = (u32::from_be_bytes(h[0..4].try_into()?) as usize, u32::from_be_bytes(h[4..8].try_into()?) as usize);
+    let (w, ht) = (
+        u32::from_be_bytes(h[0..4].try_into()?) as usize,
+        u32::from_be_bytes(h[4..8].try_into()?) as usize,
+    );
     let (depth, ctype, interlace) = (h[8], h[9], h[12]);
     let bpp = match (depth, ctype) {
         (8, 2) => 3,
         (8, 6) => 4,
-        _ => return Err(format!("PNG: bit depth {depth}, colour type {ctype} (this reader takes 8-bit RGB or RGBA)").into()),
+        _ => {
+            return Err(format!(
+                "PNG: bit depth {depth}, colour type {ctype} (this reader takes 8-bit RGB or RGBA)"
+            )
+            .into())
+        }
     };
     if interlace != 0 {
         return Err("PNG: interlaced (this reader takes none)".into());
@@ -104,16 +115,29 @@ pub fn decode(png: &[u8]) -> crate::Result<Image> {
     let raw = inflate(z.get(2..).ok_or("PNG: no zlib header")?)?;
     let stride = w * bpp;
     if raw.len() < ht * (stride + 1) {
-        return Err(format!("PNG: {} bytes of pixels, {} wanted", raw.len(), ht * (stride + 1)).into());
+        return Err(format!(
+            "PNG: {} bytes of pixels, {} wanted",
+            raw.len(),
+            ht * (stride + 1)
+        )
+        .into());
     }
     let mut px = vec![0u8; ht * stride];
     for y in 0..ht {
         let f = raw[y * (stride + 1)];
         let src = &raw[y * (stride + 1) + 1..(y + 1) * (stride + 1)];
         for x in 0..stride {
-            let a = if x >= bpp { px[y * stride + x - bpp] } else { 0 };
+            let a = if x >= bpp {
+                px[y * stride + x - bpp]
+            } else {
+                0
+            };
             let b = if y > 0 { px[(y - 1) * stride + x] } else { 0 };
-            let c = if x >= bpp && y > 0 { px[(y - 1) * stride + x - bpp] } else { 0 };
+            let c = if x >= bpp && y > 0 {
+                px[(y - 1) * stride + x - bpp]
+            } else {
+                0
+            };
             let pred = match f {
                 0 => 0,
                 1 => a,
@@ -125,7 +149,15 @@ pub fn decode(png: &[u8]) -> crate::Result<Image> {
             px[y * stride + x] = src[x].wrapping_add(pred);
         }
     }
-    let rgba = if bpp == 4 { px } else { px.as_chunks::<3>().0.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect() };
+    let rgba = if bpp == 4 {
+        px
+    } else {
+        px.as_chunks::<3>()
+            .0
+            .iter()
+            .flat_map(|p| [p[0], p[1], p[2], 255])
+            .collect()
+    };
     Ok(Image { w, h: ht, rgba })
 }
 
@@ -153,7 +185,10 @@ struct Bits<'a> {
 impl Bits<'_> {
     fn take(&mut self, k: u32) -> crate::Result<u32> {
         while self.n < k {
-            let b = *self.d.get(self.pos).ok_or("inflate: the stream ends early")?;
+            let b = *self
+                .d
+                .get(self.pos)
+                .ok_or("inflate: the stream ends early")?;
             self.pos += 1;
             self.acc |= u32::from(b) << self.n;
             self.n += 8;
@@ -209,19 +244,37 @@ impl Huff {
     }
 }
 
-const LEN_BASE: [u16; 29] = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
-const LEN_EXTRA: [u8; 29] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
-const DIST_BASE: [u16; 30] = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577];
-const DIST_EXTRA: [u8; 30] = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
+const LEN_BASE: [u16; 29] = [
+    3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131,
+    163, 195, 227, 258,
+];
+const LEN_EXTRA: [u8; 29] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
+];
+const DIST_BASE: [u16; 30] = [
+    1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537,
+    2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
+];
+const DIST_EXTRA: [u8; 30] = [
+    0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13,
+    13,
+];
 /// The order the code-length code's lengths come in.
-const CL_ORDER: [usize; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+const CL_ORDER: [usize; 19] = [
+    16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
+];
 
 /// A raw deflate stream (RFC 1951), inflated.
 ///
 /// # Errors
 /// A broken stream.
 pub fn inflate(d: &[u8]) -> crate::Result<Vec<u8>> {
-    let mut b = Bits { d, pos: 0, acc: 0, n: 0 };
+    let mut b = Bits {
+        d,
+        pos: 0,
+        acc: 0,
+        n: 0,
+    };
     let mut out = Vec::new();
     loop {
         let last = b.take(1)?;
@@ -229,12 +282,19 @@ pub fn inflate(d: &[u8]) -> crate::Result<Vec<u8>> {
             0 => {
                 b.acc = 0;
                 b.n = 0;
-                let hdr = d.get(b.pos..b.pos + 4).ok_or("inflate: a short stored header")?;
+                let hdr = d
+                    .get(b.pos..b.pos + 4)
+                    .ok_or("inflate: a short stored header")?;
                 let len = usize::from(u16::from_le_bytes([hdr[0], hdr[1]]));
                 if u16::from_le_bytes([hdr[0], hdr[1]]) != !u16::from_le_bytes([hdr[2], hdr[3]]) {
-                    return Err("inflate: a stored block's length and its complement disagree".into());
+                    return Err(
+                        "inflate: a stored block's length and its complement disagree".into(),
+                    );
                 }
-                out.extend_from_slice(d.get(b.pos + 4..b.pos + 4 + len).ok_or("inflate: a stored block runs past the end")?);
+                out.extend_from_slice(
+                    d.get(b.pos + 4..b.pos + 4 + len)
+                        .ok_or("inflate: a stored block runs past the end")?,
+                );
                 b.pos += 4 + len;
             }
             1 => {
@@ -244,7 +304,11 @@ pub fn inflate(d: &[u8]) -> crate::Result<Vec<u8>> {
                 block(&mut b, &mut out, &Huff::new(&l), &Huff::new(&[5u8; 30]))?;
             }
             2 => {
-                let (nlen, ndist, ncode) = (b.take(5)? as usize + 257, b.take(5)? as usize + 1, b.take(4)? as usize + 4);
+                let (nlen, ndist, ncode) = (
+                    b.take(5)? as usize + 257,
+                    b.take(5)? as usize + 1,
+                    b.take(4)? as usize + 4,
+                );
                 let mut cl = [0u8; 19];
                 for &o in &CL_ORDER[..ncode] {
                     cl[o] = b.take(3)? as u8;
@@ -255,7 +319,12 @@ pub fn inflate(d: &[u8]) -> crate::Result<Vec<u8>> {
                     let s = clh.decode(&mut b)?;
                     let (val, rep) = match s {
                         0..=15 => (s as u8, 1),
-                        16 => (*lens.last().ok_or("inflate: a repeat with nothing before it")?, 3 + b.take(2)?),
+                        16 => (
+                            *lens
+                                .last()
+                                .ok_or("inflate: a repeat with nothing before it")?,
+                            3 + b.take(2)?,
+                        ),
                         17 => (0, 3 + b.take(3)?),
                         _ => (0, 11 + b.take(7)?),
                     };
@@ -264,7 +333,12 @@ pub fn inflate(d: &[u8]) -> crate::Result<Vec<u8>> {
                 if lens.len() != nlen + ndist {
                     return Err("inflate: the code lengths overrun".into());
                 }
-                block(&mut b, &mut out, &Huff::new(&lens[..nlen]), &Huff::new(&lens[nlen..]))?;
+                block(
+                    &mut b,
+                    &mut out,
+                    &Huff::new(&lens[..nlen]),
+                    &Huff::new(&lens[nlen..]),
+                )?;
             }
             t => return Err(format!("inflate: block type {t}").into()),
         }
@@ -282,9 +356,11 @@ fn block(b: &mut Bits, out: &mut Vec<u8>, lit: &Huff, dist: &Huff) -> crate::Res
             256 => return Ok(()),
             _ => {
                 let i = usize::from(s - 257);
-                let len = usize::from(*LEN_BASE.get(i).ok_or("inflate: a bad length code")?) + b.take(u32::from(LEN_EXTRA[i]))? as usize;
+                let len = usize::from(*LEN_BASE.get(i).ok_or("inflate: a bad length code")?)
+                    + b.take(u32::from(LEN_EXTRA[i]))? as usize;
                 let di = usize::from(dist.decode(b)?);
-                let back = usize::from(*DIST_BASE.get(di).ok_or("inflate: a bad distance code")?) + b.take(u32::from(DIST_EXTRA[di]))? as usize;
+                let back = usize::from(*DIST_BASE.get(di).ok_or("inflate: a bad distance code")?)
+                    + b.take(u32::from(DIST_EXTRA[di]))? as usize;
                 if back > out.len() {
                     return Err("inflate: a distance before the start".into());
                 }

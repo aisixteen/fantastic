@@ -418,13 +418,14 @@ impl Kernel {
     /// drain gate keeps it open while the kernel stops.
     fn is_control(&self, target: &str, payload: &Value) -> bool {
         let carried;
-        let (target, payload) = match serde_json::from_value::<crate::declared::HandIn>(payload.clone()) {
-            Ok(crate::declared::HandIn::InboundCall { item }) => {
-                carried = item;
-                (carried.target.as_str(), &carried.payload)
-            }
-            Ok(crate::declared::HandIn::Other) | Err(_) => (target, payload),
-        };
+        let (target, payload) =
+            match serde_json::from_value::<crate::declared::HandIn>(payload.clone()) {
+                Ok(crate::declared::HandIn::InboundCall { item }) => {
+                    carried = item;
+                    (carried.target.as_str(), &carried.payload)
+                }
+                Ok(crate::declared::HandIn::Other) | Err(_) => (target, payload),
+            };
         let verb = verb_of(payload);
         let to_root = target == "kernel" || self.root().is_some_and(|r| r.id.as_str() == target);
         to_root && (is_kernel_verb(verb) || verb == "reflect")
@@ -526,7 +527,10 @@ impl Kernel {
     /// (what a FRESH open binds); `caller_id` is the id as JSON
     /// (`Value::Null` when the item carried none), kept for the ledger's
     /// rebind text.
-    fn resolve_execution_id(&self, item: &Item) -> Result<(Option<i64>, Option<String>, Value), Value> {
+    fn resolve_execution_id(
+        &self,
+        item: &Item,
+    ) -> Result<(Option<i64>, Option<String>, Value), Value> {
         use crate::declared::IdOrName;
         let Some(id) = &item.id else {
             return Ok((None, None, Value::Null));
@@ -762,7 +766,11 @@ impl Kernel {
             } else if verb == "reflect" {
                 (self.held(orig, &target.id) == gate::Held::Nothing)
                     .then(|| self.call_denial(orig, &verb, &target, item.target.as_str()))
-            } else if self.allowed(orig, &crate::authz::solver::Act::Call(verb.clone()), &target) {
+            } else if self.allowed(
+                orig,
+                &crate::authz::solver::Act::Call(verb.clone()),
+                &target,
+            ) {
                 None
             } else {
                 Some(self.call_denial(orig, &verb, &target, item.target.as_str()))
@@ -950,9 +958,23 @@ impl Kernel {
                 let ack = Outcome::accepted(Some(TaskId(j.execution_id)));
                 let kernel = Arc::clone(self);
                 tokio::spawn(Inherited::capture().scope(async move {
-                    let Joiner { execution_id, target, verb, recipient, .. } = *j;
+                    let Joiner {
+                        execution_id,
+                        target,
+                        verb,
+                        recipient,
+                        ..
+                    } = *j;
                     kernel
-                        .deliver_to(then, recipient, Some(execution_id), &target, &verb, o, caller)
+                        .deliver_to(
+                            then,
+                            recipient,
+                            Some(execution_id),
+                            &target,
+                            &verb,
+                            o,
+                            caller,
+                        )
                         .await;
                 }));
                 return ack;
@@ -965,13 +987,21 @@ impl Kernel {
         if let Launched::Dispatched(d) = &mut launched {
             if !d.named_fast_reflect {
                 let handle = TaskHandle::new();
-                self.tasks.register(&d.task_id, &d.target.id, &d.verb, current_task(), handle.clone());
+                self.tasks.register(
+                    &d.task_id,
+                    &d.target.id,
+                    &d.verb,
+                    current_task(),
+                    handle.clone(),
+                );
                 d.handle = Some(handle);
             }
         }
         let (pid, fast) = match &launched {
             Launched::Dispatched(d) => (Some(d.task_id), None),
-            Launched::KernelReflectFast(fr) => (None, Some((fr.target.id.clone(), fr.recipient.clone()))),
+            Launched::KernelReflectFast(fr) => {
+                (None, Some((fr.target.id.clone(), fr.recipient.clone())))
+            }
             Launched::Settled(_) | Launched::Joining(_) | Launched::Recorded(..) => {
                 unreachable!("answered above")
             }
@@ -1485,7 +1515,11 @@ impl Kernel {
             outcome: crate::ledger::stored_outcome(out, named, crate::jsonsafe::BodyAs::Len),
             attempts: out.attempts,
         };
-        (dead, self.rows_put_exec(&root.id, None, crate::rows::ExecRow::Settle(settle)).ok())
+        (
+            dead,
+            self.rows_put_exec(&root.id, None, crate::rows::ExecRow::Settle(settle))
+                .ok(),
+        )
     }
 
     /// Run ONE dispatch as a registered, killable task and await it — the unit
@@ -1832,7 +1866,11 @@ impl Kernel {
 
     /// [`Self::emit_quiet`] for a payload that may carry raw bytes: a wire leg's
     /// `settle` for its watchers (a reply body included), kept off the state stream.
-    pub async fn emit_item_quiet(self: &Arc<Self>, target_id: &AgentId, item: crate::inbox::InboxItem) {
+    pub async fn emit_item_quiet(
+        self: &Arc<Self>,
+        target_id: &AgentId,
+        item: crate::inbox::InboxItem,
+    ) {
         self.emit_item_with(target_id, item, false).await;
     }
 
@@ -1998,9 +2036,9 @@ impl Kernel {
         self.state_snapshot()
             .into_iter()
             .filter(|e| {
-                e.get("agent_id").and_then(Value::as_str).is_some_and(|id| {
-                    self.state_watch_covers(watcher, node, &AgentId::from(id))
-                })
+                e.get("agent_id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| self.state_watch_covers(watcher, node, &AgentId::from(id)))
             })
             .collect()
     }
@@ -2031,7 +2069,9 @@ impl Kernel {
     /// Would a fanout on `target` reach anyone: its own reader, a watcher, or a
     /// state tap. The payload is copied for the mirror only when it would.
     pub(crate) fn mirrored(&self, target: &Agent) -> bool {
-        self.inboxes.contains_key(&target.id) || !target.watchers().is_empty() || self.state_wanted()
+        self.inboxes.contains_key(&target.id)
+            || !target.watchers().is_empty()
+            || self.state_wanted()
     }
 
     /// The ONE place a payload reaches an inbox.
@@ -2089,7 +2129,14 @@ impl Kernel {
             .then(|| summarize_payload(&public.payload, public.body.as_ref()));
         if let Some(summary) = &summary {
             self.publish_state_with_body(
-                traffic_event(&target.id, kind, target.in_flight(), sender, summary, &public),
+                traffic_event(
+                    &target.id,
+                    kind,
+                    target.in_flight(),
+                    sender,
+                    summary,
+                    &public,
+                ),
                 public.body.as_ref(),
             );
         }
@@ -2099,7 +2146,11 @@ impl Kernel {
                 continue;
             };
             let wa = self.agents.get(w).map(|e| Arc::clone(&e));
-            let item = if wa.is_some() { mine(cut_for(w)) } else { Some(public.clone()) };
+            let item = if wa.is_some() {
+                mine(cut_for(w))
+            } else {
+                Some(public.clone())
+            };
             if let Some(item) = item {
                 tx.send(item);
             }
@@ -2303,7 +2354,9 @@ impl Drop for SettleOnDrop {
             .take()
             .filter(|r| self.kernel.declares_reply(r));
         // released now, as any settle: nothing waits for the store
-        let (dead, row) = self.kernel.stamp_call_rows(self.execution_id, pid, &out, &self.target);
+        let (dead, row) = self
+            .kernel
+            .stamp_call_rows(self.execution_id, pid, &out, &self.target);
         if let Ok(rt) = tokio::runtime::Handle::try_current() {
             let kernel = Arc::clone(&self.kernel);
             let owed = deliver::Owed {
@@ -2490,8 +2543,8 @@ enum Ran {
 }
 
 pub(crate) mod deliver;
-pub use deliver::{Asker, Deferred};
 pub(crate) use deliver::DeferTable;
+pub use deliver::{Asker, Deferred};
 pub(crate) mod gate;
 mod kernel_verbs;
 use kernel_verbs::{handle_kernel_verb, is_kernel_verb};

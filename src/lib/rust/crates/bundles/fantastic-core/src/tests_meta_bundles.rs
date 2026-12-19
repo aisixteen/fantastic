@@ -48,12 +48,22 @@ async fn an_instance_of_a_meta_bundle_inherits_its_fields_and_runs_its_base() {
     assert_eq!(m["root"], json!("notes"));
     assert_eq!(m["allow"], json!(["."]));
     let rec = kernel.resolve_target("n1").unwrap().record();
-    assert_eq!(rec.handler_module.as_deref(), Some("notes"), "the kind stays the meta bundle");
+    assert_eq!(
+        rec.handler_module.as_deref(),
+        Some("notes"),
+        "the kind stays the meta bundle"
+    );
     // the base's code answers: the file bridge reads its root
-    let read = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("n1"), json!({"type": "read", "path": "a.md"}))])
-        .await
-        .remove(0)
-        .result;
+    let read = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
+            AgentId::from("n1"),
+            json!({"type": "read", "path": "a.md"}),
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(read["lines"][0]["text"], json!("hello"), "{read}");
     // the catalog lists it with its base, and not its fields
     let rows = kernel.bundles.folder_rows();
@@ -66,9 +76,17 @@ async fn an_instance_of_a_meta_bundle_inherits_its_fields_and_runs_its_base() {
 async fn a_field_the_create_names_overrides_the_inherited_one() {
     let tmp = TempDir::new().unwrap();
     let kernel = kernel_with_bundles(&tmp, &[("notes", NOTES)]).await;
-    create(&kernel, json!({"id": "n2", "handler_module": "notes", "root": "elsewhere"})).await;
+    create(
+        &kernel,
+        json!({"id": "n2", "handler_module": "notes", "root": "elsewhere"}),
+    )
+    .await;
     let m = meta(&kernel, "n2");
-    assert_eq!(m["root"], json!("elsewhere"), "the instance's own value wins");
+    assert_eq!(
+        m["root"],
+        json!("elsewhere"),
+        "the instance's own value wins"
+    );
     assert_eq!(m["allow"], json!(["."]), "the rest is inherited");
 }
 
@@ -76,9 +94,19 @@ async fn a_field_the_create_names_overrides_the_inherited_one() {
 async fn bundle_is_no_field_handler_module_is_the_one_kind() {
     let tmp = TempDir::new().unwrap();
     let kernel = kernel_with_bundles(&tmp, &[("notes", NOTES)]).await;
-    let r = create(&kernel, json!({"id": "n3", "handler_module": "file_bridge.tools", "bundle": "notes"})).await;
-    assert!(r.get("error").is_some(), "a `bundle` field is refused, not honoured: {r}");
-    assert!(kernel.resolve_target("n3").is_none(), "nothing was created: {r}");
+    let r = create(
+        &kernel,
+        json!({"id": "n3", "handler_module": "file_bridge.tools", "bundle": "notes"}),
+    )
+    .await;
+    assert!(
+        r.get("error").is_some(),
+        "a `bundle` field is refused, not honoured: {r}"
+    );
+    assert!(
+        kernel.resolve_target("n3").is_none(),
+        "nothing was created: {r}"
+    );
 }
 
 #[tokio::test]
@@ -101,7 +129,10 @@ async fn a_meta_bundle_is_refused_naming_the_field() {
         &tmp,
         &[
             ("nobase", "base: no_such.tools\nsentence: s\n"),
-            ("badrec", "base: file_bridge.tools\nsentence: s\nrecord: [1]\n"),
+            (
+                "badrec",
+                "base: file_bridge.tools\nsentence: s\nrecord: [1]\n",
+            ),
             ("loop_a", "base: loop_b\nsentence: s\n"),
             ("loop_b", "base: loop_a\nsentence: s\n"),
         ],
@@ -109,13 +140,30 @@ async fn a_meta_bundle_is_refused_naming_the_field() {
     .await;
     let rows = kernel.bundles.folder_rows();
     let err = |n: &str| {
-        rows.iter().find(|r| r["name"] == json!(n)).unwrap()["error"].as_str().unwrap_or("").to_string()
+        rows.iter().find(|r| r["name"] == json!(n)).unwrap()["error"]
+            .as_str()
+            .unwrap_or("")
+            .to_string()
     };
-    assert!(err("nobase").contains("base: 'no_such.tools' is no bundle"), "{}", err("nobase"));
-    assert!(err("badrec").contains("record: must be a mapping"), "{}", err("badrec"));
-    assert!(err("loop_a").contains("base:") && err("loop_b").contains("base:"), "{rows:?}");
+    assert!(
+        err("nobase").contains("base: 'no_such.tools' is no bundle"),
+        "{}",
+        err("nobase")
+    );
+    assert!(
+        err("badrec").contains("record: must be a mapping"),
+        "{}",
+        err("badrec")
+    );
+    assert!(
+        err("loop_a").contains("base:") && err("loop_b").contains("base:"),
+        "{rows:?}"
+    );
     let r = create(&kernel, json!({"id": "x", "handler_module": "nobase"})).await;
-    assert!(kernel.bundles.get("nobase").is_none(), "a refused meta bundle resolves to nothing: {r}");
+    assert!(
+        kernel.bundles.get("nobase").is_none(),
+        "a refused meta bundle resolves to nothing: {r}"
+    );
 }
 
 #[tokio::test]
@@ -127,7 +175,8 @@ async fn a_record_loaded_from_disk_inherits_like_a_create() {
         serde_json::Value::Object(m) => m,
         _ => unreachable!(),
     };
-    let child = json!({"id": "n9", "handler_module": "notes", "parent_id": root.id, "root": "mine"});
+    let child =
+        json!({"id": "n9", "handler_module": "notes", "parent_id": root.id, "root": "mine"});
     kernel
         .load_json(&json!({"agents": [root_map, child]}).to_string())
         .unwrap();
@@ -146,7 +195,14 @@ async fn an_embedded_meta_bundle_is_inherited_with_nothing_written_to_a_folder()
     let r = create(&kernel, json!({"id": "e1", "handler_module": "notes"})).await;
     assert_eq!(r["id"], json!("e1"), "{r}");
     assert_eq!(meta(&kernel, "e1")["root"], json!("notes"));
-    assert!(!tmp.path().join(".fantastic").join("bundles").join("notes").exists(), "no folder is written");
+    assert!(
+        !tmp.path()
+            .join(".fantastic")
+            .join("bundles")
+            .join("notes")
+            .exists(),
+        "no folder is written"
+    );
     let rows = kernel.bundles.folder_rows();
     let row = rows.iter().find(|r| r["name"] == json!("notes")).unwrap();
     assert_eq!(row["source"], json!("embedded"), "{row}");
@@ -156,12 +212,20 @@ async fn an_embedded_meta_bundle_is_inherited_with_nothing_written_to_a_folder()
 #[tokio::test]
 async fn a_folder_bundle_overrides_an_embedded_one_of_the_same_name() {
     let tmp = TempDir::new().unwrap();
-    write_bundle(&tmp, "notes", "base: file_bridge.tools\nsentence: Mine.\nrecord:\n  root: mine\n");
+    write_bundle(
+        &tmp,
+        "notes",
+        "base: file_bridge.tools\nsentence: Mine.\nrecord:\n  root: mine\n",
+    );
     let kernel = with_file(&tmp);
     kernel.bundles.register_meta_yaml("notes", NOTES).unwrap();
     crate::folders::load_bundles(&kernel, &tmp.path().join(".fantastic"));
     create(&kernel, json!({"id": "e2", "handler_module": "notes"})).await;
-    assert_eq!(meta(&kernel, "e2")["root"], json!("mine"), "the folder's wins");
+    assert_eq!(
+        meta(&kernel, "e2")["root"],
+        json!("mine"),
+        "the folder's wins"
+    );
     let rows = kernel.bundles.folder_rows();
     let row = rows.iter().find(|r| r["name"] == json!("notes")).unwrap();
     assert_eq!(row["source"], json!("folder"), "{row}");
@@ -170,16 +234,30 @@ async fn a_folder_bundle_overrides_an_embedded_one_of_the_same_name() {
 #[tokio::test]
 async fn a_refused_folder_leaves_the_embedded_one_live_and_says_why() {
     let tmp = TempDir::new().unwrap();
-    write_bundle(&tmp, "notes", "base: file_bridge.tools\nsentence: Bad.\nrecord: [1]\n");
+    write_bundle(
+        &tmp,
+        "notes",
+        "base: file_bridge.tools\nsentence: Bad.\nrecord: [1]\n",
+    );
     let kernel = with_file(&tmp);
     kernel.bundles.register_meta_yaml("notes", NOTES).unwrap();
     crate::folders::load_bundles(&kernel, &tmp.path().join(".fantastic"));
     create(&kernel, json!({"id": "e3", "handler_module": "notes"})).await;
-    assert_eq!(meta(&kernel, "e3")["root"], json!("notes"), "the embedded one stands");
+    assert_eq!(
+        meta(&kernel, "e3")["root"],
+        json!("notes"),
+        "the embedded one stands"
+    );
     let rows = kernel.bundles.folder_rows();
     let row = rows.iter().find(|r| r["name"] == json!("notes")).unwrap();
     assert_eq!(row["source"], json!("embedded"), "{row}");
-    assert!(row["folder_error"].as_str().unwrap_or("").contains("record"), "{row}");
+    assert!(
+        row["folder_error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("record"),
+        "{row}"
+    );
 }
 
 #[tokio::test]
@@ -187,13 +265,29 @@ async fn an_embedded_meta_bundle_is_refused_naming_the_field() {
     let tmp = TempDir::new().unwrap();
     let kernel = kernel_with_bundles(&tmp, &[]).await;
     let b = &kernel.bundles;
-    assert!(b.register_meta_yaml("x", "sentence: s\n").unwrap_err().contains("base: required"));
-    assert!(b.register_meta_yaml("x", "base: no_such.tools\nsentence: s\n").unwrap_err().contains("is no bundle"));
-    assert!(b.register_meta_yaml("x", "base: file_bridge.tools\n").unwrap_err().contains("sentence: required"));
-    assert!(b.register_meta_yaml("x", "base: file_bridge.tools\nsentence: s\nrecord: [1]\n").unwrap_err().contains("record:"));
-    b.register_meta_yaml("a", "base: file_bridge.tools\nsentence: s\n").unwrap();
+    assert!(b
+        .register_meta_yaml("x", "sentence: s\n")
+        .unwrap_err()
+        .contains("base: required"));
+    assert!(b
+        .register_meta_yaml("x", "base: no_such.tools\nsentence: s\n")
+        .unwrap_err()
+        .contains("is no bundle"));
+    assert!(b
+        .register_meta_yaml("x", "base: file_bridge.tools\n")
+        .unwrap_err()
+        .contains("sentence: required"));
+    assert!(b
+        .register_meta_yaml("x", "base: file_bridge.tools\nsentence: s\nrecord: [1]\n")
+        .unwrap_err()
+        .contains("record:"));
+    b.register_meta_yaml("a", "base: file_bridge.tools\nsentence: s\n")
+        .unwrap();
     b.register_meta_yaml("b", "base: a\nsentence: s\n").unwrap();
-    assert!(b.register_meta_yaml("a", "base: b\nsentence: s\n").unwrap_err().contains("leads back"));
+    assert!(b
+        .register_meta_yaml("a", "base: b\nsentence: s\n")
+        .unwrap_err()
+        .contains("leads back"));
 }
 
 #[tokio::test]
@@ -201,7 +295,13 @@ async fn an_embedded_meta_bundle_extends_an_embedded_one() {
     let tmp = TempDir::new().unwrap();
     let kernel = kernel_with_bundles(&tmp, &[]).await;
     kernel.bundles.register_meta_yaml("notes", NOTES).unwrap();
-    kernel.bundles.register_meta_yaml("drafts", "base: notes\nsentence: Drafts.\nrecord:\n  root: drafts\n").unwrap();
+    kernel
+        .bundles
+        .register_meta_yaml(
+            "drafts",
+            "base: notes\nsentence: Drafts.\nrecord:\n  root: drafts\n",
+        )
+        .unwrap();
     create(&kernel, json!({"id": "e4", "handler_module": "drafts"})).await;
     let m = meta(&kernel, "e4");
     assert_eq!(m["root"], json!("drafts"), "the nearer wins");

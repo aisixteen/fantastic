@@ -60,7 +60,11 @@ pub async fn serve(folder: &Path) -> Result<Served, String> {
         .map_err(|_| "the boot never said it started".to_string())
         .and_then(|r| r)
         .map_err(named)?;
-    let url = match rx.await.map_err(|_| "the web never said it served".to_string()).and_then(|()| canvas_of(&kernel)) {
+    let url = match rx
+        .await
+        .map_err(|_| "the web never said it served".to_string())
+        .and_then(|()| canvas_of(&kernel))
+    {
         Ok(u) => u,
         Err(e) => {
             fantastic_tui::stop_kernel(&kernel, QUIT_QUIET).await;
@@ -113,9 +117,12 @@ fn write_run_file(state: &Path, port: u16, url: &str) -> Result<(), String> {
 /// Stop `served`'s kernel in the kernel's order (bounded by [`STOP_GRACE`]), running calls
 /// given [`QUIT_QUIET`], then remove its run file.
 pub async fn stop(served: Served) {
-    if tokio::time::timeout(STOP_GRACE, fantastic_tui::stop_kernel(&served.kernel, QUIT_QUIET))
-        .await
-        .is_err()
+    if tokio::time::timeout(
+        STOP_GRACE,
+        fantastic_tui::stop_kernel(&served.kernel, QUIT_QUIET),
+    )
+    .await
+    .is_err()
     {
         eprintln!(
             "fantastic-app: the kernel of {} did not stop within {} s",

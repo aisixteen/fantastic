@@ -237,7 +237,10 @@ impl ThinkWrap {
     /// A wrapper with no span open, writing the markers of `grammar`. One per provider pass.
     #[must_use]
     pub const fn new(grammar: &'static Grammar) -> Self {
-        Self { open: false, grammar }
+        Self {
+            open: false,
+            grammar,
+        }
     }
 
     /// Reasoning-channel text arrived: `Some` think opener on the pass's first
@@ -323,7 +326,11 @@ impl ThinkMeter {
         s.push_str(token);
         let mut i = 0usize;
         loop {
-            let marker = if self.open { self.grammar.think_close() } else { self.grammar.think_open() };
+            let marker = if self.open {
+                self.grammar.think_close()
+            } else {
+                self.grammar.think_open()
+            };
             if let Some(r) = s[i..].find(marker) {
                 if self.open {
                     self.count(s[i..i + r].chars().count());
@@ -369,7 +376,10 @@ impl ThinkMeter {
     #[must_use]
     pub fn hidden_left(&self) -> Option<std::time::Duration> {
         let t0 = self.hidden_since?;
-        Some(self.cap_hidden.saturating_sub(self.hidden_spent + t0.elapsed()))
+        Some(
+            self.cap_hidden
+                .saturating_sub(self.hidden_spent + t0.elapsed()),
+        )
     }
 
     /// Whether a thinking span is open.
@@ -435,7 +445,9 @@ pub fn note_openai_usage(chunk: &serde_json::Value, report: &crate::provider::Re
         r.completion_tokens = Some(n);
     }
     // the cache split, each only when the response names it (`None` stays "unknown")
-    let details = chunk.get("usage").and_then(|u| u.get("prompt_tokens_details"));
+    let details = chunk
+        .get("usage")
+        .and_then(|u| u.get("prompt_tokens_details"));
     if let Some(n) = details
         .and_then(|d| d.get("cached_tokens"))
         .and_then(serde_json::Value::as_i64)
@@ -518,11 +530,19 @@ mod tests {
     #[test]
     fn a_native_call_block_holds_a_think_closer_as_text() {
         // a `</think>` inside a native call's value is the value's text, not a thought's end
-        let native = crate::dialect::written::call(crate::dialect::written::NATIVE_ID, "send", serde_json::json!({"payload": "a </think> b"}));
+        let native = crate::dialect::written::call(
+            crate::dialect::written::NATIVE_ID,
+            "send",
+            serde_json::json!({"payload": "a </think> b"}),
+        );
         let t = &format!("<think>plan</think>do it {native}");
         assert_eq!(without_thinking(g(), t), &t["<think>plan</think>".len()..]);
         assert_eq!(thinking_fields(g(), t)["thinking"], "plan");
-        let gemma = &crate::dialect::written::call("gemma4", "send", serde_json::json!({"payload": "</think>"}));
+        let gemma = &crate::dialect::written::call(
+            "gemma4",
+            "send",
+            serde_json::json!({"payload": "</think>"}),
+        );
         assert_eq!(without_thinking(g(), gemma), *gemma);
     }
 
@@ -548,9 +568,12 @@ mod tests {
     fn text_before_a_stray_closer_is_thinking() {
         // a reasoning channel split early: the rest of the thought, a call it quotes
         // and its closer arrive as content after the wrapped part
-        let quoted = crate::dialect::written::call(crate::dialect::written::NATIVE_ID, "send", serde_json::json!({}));
-        let text =
-            format!("<think>part one</think> part two quotes {quoted}\n</think>\n\nanswer");
+        let quoted = crate::dialect::written::call(
+            crate::dialect::written::NATIVE_ID,
+            "send",
+            serde_json::json!({}),
+        );
+        let text = format!("<think>part one</think> part two quotes {quoted}\n</think>\n\nanswer");
         assert_eq!(without_thinking(g(), &text), "answer");
         // several strays: the answer follows the last
         assert_eq!(without_thinking(g(), "a</think>b</think>c"), "c");
@@ -598,10 +621,19 @@ mod thinking_fields_tests {
     #[test]
     fn an_empty_span_keeps_thinking_present_and_empty_no_span_no_key() {
         // #973 option C: a pass that thought with no text says so; one that did not, has no key
-        assert_eq!(serde_json::Value::Object(thinking_fields(g(), "<think></think>ok")), serde_json::json!({"thinking": ""}));
-        assert_eq!(serde_json::Value::Object(thinking_fields(g(), "<think> \n </think>ok")), serde_json::json!({"thinking": ""}));
+        assert_eq!(
+            serde_json::Value::Object(thinking_fields(g(), "<think></think>ok")),
+            serde_json::json!({"thinking": ""})
+        );
+        assert_eq!(
+            serde_json::Value::Object(thinking_fields(g(), "<think> \n </think>ok")),
+            serde_json::json!({"thinking": ""})
+        );
         assert!(thinking_fields(g(), "ok, no thought").is_empty());
-        assert_eq!(serde_json::Value::Object(thinking_fields(g(), "<think>plan</think>ok")), serde_json::json!({"thinking": "plan"}));
+        assert_eq!(
+            serde_json::Value::Object(thinking_fields(g(), "<think>plan</think>ok")),
+            serde_json::json!({"thinking": "plan"})
+        );
     }
 
     #[test]
@@ -635,7 +667,10 @@ mod thinking_fields_tests {
             without_thinking_fields(&r),
             Some(json!({"messages": [{"content": "a"}], "total": 1}))
         );
-        assert_eq!(without_thinking_fields(&json!({"rows": [{"content": "a"}]})), None);
+        assert_eq!(
+            without_thinking_fields(&json!({"rows": [{"content": "a"}]})),
+            None
+        );
     }
 
     /// #1201: the cache split of an OpenAI-wire usage reaches the report and the row's `used`;
@@ -651,7 +686,10 @@ mod thinking_fields_tests {
         let r = report.lock().unwrap().clone();
         assert_eq!((r.cache_read, r.cache_write), (Some(70), Some(20)));
         let c = crate::used::Counts::of(&r).expect("counts");
-        assert_eq!((c.prompt, c.cache_read, c.cache_write, c.completion), (10, 70, 20, 5));
+        assert_eq!(
+            (c.prompt, c.cache_read, c.cache_write, c.completion),
+            (10, 70, 20, 5)
+        );
         // the next pass: cleared first, its usage names no cache
         {
             let mut r = report.lock().unwrap();

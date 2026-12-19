@@ -42,7 +42,11 @@ pub struct Saved {
 
 impl Saved {
     fn field(&self, k: &str) -> String {
-        self.record.get(k).and_then(Value::as_str).unwrap_or("").to_string()
+        self.record
+            .get(k)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
     }
     pub fn handler(&self) -> String {
         self.field("handler_module")
@@ -64,10 +68,12 @@ pub struct Shelf {
 }
 
 fn err_of(v: &Value) -> Option<String> {
-    v.get("error").and_then(Value::as_str).map(|e| match v.get("hint").and_then(Value::as_str) {
-        Some(h) => format!("{e} — {h}"),
-        None => e.to_string(),
-    })
+    v.get("error")
+        .and_then(Value::as_str)
+        .map(|e| match v.get("hint").and_then(Value::as_str) {
+            Some(h) => format!("{e} — {h}"),
+            None => e.to_string(),
+        })
 }
 
 /// What is saved: the home's `load_tree`, a call (#795) — `done` gets the shelf with its settle.
@@ -95,13 +101,19 @@ fn shelf_of(r: &Value) -> Result<Shelf, String> {
         .filter_map(|t| {
             Some(Saved {
                 name: t.get("name")?.as_str()?.to_string(),
-                version: t.get("version").and_then(Value::as_str).unwrap_or("").to_string(),
+                version: t
+                    .get("version")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
                 record: t.get("record")?.as_object()?.clone(),
             })
         })
         .collect::<Vec<Saved>>();
     // an AI set-up's chat share is shown on its set-up, never as one of its own
-    let (chats, mut saved): (Vec<Saved>, Vec<Saved>) = saved.into_iter().partition(|s| s.name.ends_with(CHAT_SUFFIX));
+    let (chats, mut saved): (Vec<Saved>, Vec<Saved>) = saved
+        .into_iter()
+        .partition(|s| s.name.ends_with(CHAT_SUFFIX));
     for s in &mut saved {
         if let Some(c) = chats.iter().find(|c| c.name == chat_name(&s.name)) {
             for (k, v) in &c.record {
@@ -128,8 +140,16 @@ pub async fn save(host: &Host, name: &str, record: Value, done: Done<Result<Stri
     let Value::Object(mut record) = record else {
         return persist(host, name, record, done).await;
     };
-    let handler = record.get("handler_module").and_then(Value::as_str).unwrap_or("").to_string();
-    let is_ai = host.kernel.bundles.catalog().any(|(m, b)| m == handler && crate::setup::is_backend(b));
+    let handler = record
+        .get("handler_module")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let is_ai = host
+        .kernel
+        .bundles
+        .catalog()
+        .any(|(m, b)| m == handler && crate::setup::is_backend(b));
     if !is_ai {
         return persist(host, name, Value::Object(record), done).await;
     }
@@ -148,15 +168,28 @@ pub async fn save(host: &Host, name: &str, record: Value, done: Done<Result<Stri
                 Err(e) => return done(Err(e)).await,
             };
             if has_chat {
-                chat.insert("handler_module".into(), json!(fantastic_ai_core::chat_bundle::HANDLER_MODULE));
-                persist(&h, &chat_name, Value::Object(chat), fantastic_host::cps::done(move |r: Result<String, String>| async move {
-                    done(r.map(|_| path)).await;
-                }))
+                chat.insert(
+                    "handler_module".into(),
+                    json!(fantastic_ai_core::chat_bundle::HANDLER_MODULE),
+                );
+                persist(
+                    &h,
+                    &chat_name,
+                    Value::Object(chat),
+                    fantastic_host::cps::done(move |r: Result<String, String>| async move {
+                        done(r.map(|_| path)).await;
+                    }),
+                )
                 .await;
             } else {
-                forget_one(&h, &chat_name, true, fantastic_host::cps::done(move |r: Result<(), String>| async move {
-                    done(r.map(|()| path)).await;
-                }))
+                forget_one(
+                    &h,
+                    &chat_name,
+                    true,
+                    fantastic_host::cps::done(move |r: Result<(), String>| async move {
+                        done(r.map(|()| path)).await;
+                    }),
+                )
                 .await;
             }
         }),
@@ -169,14 +202,18 @@ async fn persist(host: &Host, name: &str, record: Value, done: Done<Result<Strin
         Ok(h) => h,
         Err(e) => return done(Err(e)).await,
     };
-    host.operator_then(&home, json!({"type": "persist_record", "name": name, "record": record}), move |out| async move {
-        let r = out.result;
-        done(match err_of(&r) {
-            Some(e) => Err(e),
-            None => Ok(r["path"].as_str().unwrap_or("").to_string()),
-        })
-        .await;
-    })
+    host.operator_then(
+        &home,
+        json!({"type": "persist_record", "name": name, "record": record}),
+        move |out| async move {
+            let r = out.result;
+            done(match err_of(&r) {
+                Some(e) => Err(e),
+                None => Ok(r["path"].as_str().unwrap_or("").to_string()),
+            })
+            .await;
+        },
+    )
     .await;
 }
 
@@ -185,15 +222,25 @@ async fn forget_one(host: &Host, name: &str, if_any: bool, done: Done<Result<(),
         Ok(h) => h,
         Err(e) => return done(Err(e)).await,
     };
-    host.operator_then(&home, json!({"type": "forget_record", "name": name}), move |out| async move {
-        let r = out.result;
-        done(match err_of(&r) {
-            Some(_) if if_any && r.get("reason").and_then(Value::as_str) == Some(fantastic_kernel::refusal::NOT_FOUND) => Ok(()),
-            Some(e) => Err(e),
-            None => Ok(()),
-        })
-        .await;
-    })
+    host.operator_then(
+        &home,
+        json!({"type": "forget_record", "name": name}),
+        move |out| async move {
+            let r = out.result;
+            done(match err_of(&r) {
+                Some(_)
+                    if if_any
+                        && r.get("reason").and_then(Value::as_str)
+                            == Some(fantastic_kernel::refusal::NOT_FOUND) =>
+                {
+                    Ok(())
+                }
+                Some(e) => Err(e),
+                None => Ok(()),
+            })
+            .await;
+        },
+    )
     .await;
 }
 
@@ -203,13 +250,17 @@ pub async fn prefer(host: &Host, name: Option<&str>, done: Done<Result<Option<St
         Ok(h) => h,
         Err(e) => return done(Err(e)).await,
     };
-    host.operator_then(&home, json!({"type": "prefer", "name": name}), move |out| async move {
-        let r = out.result;
-        done(match err_of(&r) {
-            Some(e) => Err(e),
-            None => Ok(r["preferred"].as_str().map(str::to_string)),
-        })
-        .await;
-    })
+    host.operator_then(
+        &home,
+        json!({"type": "prefer", "name": name}),
+        move |out| async move {
+            let r = out.result;
+            done(match err_of(&r) {
+                Some(e) => Err(e),
+                None => Ok(r["preferred"].as_str().map(str::to_string)),
+            })
+            .await;
+        },
+    )
     .await;
 }

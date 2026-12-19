@@ -24,7 +24,6 @@
 //! - The refs (metadata only — host, field names) are also remembered in the
 //!   user's home, so every project's store knows the keys already stored there.
 
-
 use fantastic_user_home_store::secrets::{Mode, Secrets};
 use serde_json::{json, Map, Value};
 
@@ -37,7 +36,8 @@ pub const STORE_FIELD: &str = "credential_store_id";
 /// The agent whose `credential_store_id` the shell's own flows (the terminal's
 /// set-up wizard) use: the person the root names (`person_id`).
 pub fn shell_holder(h: &Host) -> Result<String, String> {
-    h.root_id(fantastic_host::ids::PERSON).map_err(|e| format!("{e}: the shell's flows have no key store"))
+    h.root_id(fantastic_host::ids::PERSON)
+        .map_err(|e| format!("{e}: the shell's flows have no key store"))
 }
 /// The one credential field a backend sends as its key.
 pub const FIELD: &str = "api_key";
@@ -57,19 +57,31 @@ pub fn mode() -> Result<(Option<Mode>, String), String> {
 /// The `host[:port]` of an endpoint URL, lowercased — the ref's second half.
 pub fn host_of(endpoint: &str) -> Option<String> {
     let rest = endpoint.split_once("://").map_or(endpoint, |(_, r)| r);
-    let h = rest.split(['/', '?', '#']).next().unwrap_or("").rsplit('@').next().unwrap_or("").to_lowercase();
+    let h = rest
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("")
+        .rsplit('@')
+        .next()
+        .unwrap_or("")
+        .to_lowercase();
     (!h.is_empty()).then_some(h)
 }
 
 /// The ref a key for `module` at `endpoint` lives under.
 pub fn ref_for(module: &str, endpoint: &str) -> Result<String, String> {
-    let provider = module.strip_suffix("_backend.tools").or_else(|| module.strip_suffix(".tools")).unwrap_or(module);
+    let provider = module
+        .strip_suffix("_backend.tools")
+        .or_else(|| module.strip_suffix(".tools"))
+        .unwrap_or(module);
     let host = host_of(endpoint).ok_or_else(|| format!("no host in the endpoint {endpoint:?} — fill the endpoint first; a key is bound to its host"))?;
     Ok(format!("{provider}/{host}"))
 }
 
 fn store_meta(h: &Host, store: &str) -> Option<Map<String, Value>> {
-    h.kernel.resolve_target(store).map(|a| a.record().meta.clone())
+    h.kernel
+        .resolve_target(store)
+        .map(|a| a.record().meta.clone())
 }
 
 /// The credential store the flows of `holder` use: the `credential_store_id` of
@@ -79,16 +91,30 @@ fn store_meta(h: &Host, store: &str) -> Option<Map<String, Value>> {
 pub fn store_for(h: &Host, holder: &str) -> Result<String, String> {
     let mut cur = h.kernel.resolve_target(holder);
     while let Some(a) = cur {
-        let named = a.record().meta.get(STORE_FIELD).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
+        let named = a
+            .record()
+            .meta
+            .get(STORE_FIELD)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
         if let Some(s) = named {
             if !h.kernel.exists(&s) {
-                return Err(format!("the credential store `{s}` that `{}` names is not in the tree", a.id.0));
+                return Err(format!(
+                    "the credential store `{s}` that `{}` names is not in the tree",
+                    a.id.0
+                ));
             }
             return Ok(s);
         }
-        cur = a.parent_id.as_ref().and_then(|p| h.kernel.resolve_target(p.as_str()));
+        cur = a
+            .parent_id
+            .as_ref()
+            .and_then(|p| h.kernel.resolve_target(p.as_str()));
     }
-    Err(format!("`{holder}` names no credential store (`{STORE_FIELD}`), nor does an agent above it"))
+    Err(format!(
+        "`{holder}` names no credential store (`{STORE_FIELD}`), nor does an agent above it"
+    ))
 }
 
 /// Every credential store a record names in `credential_store_id`, sorted, once each.
@@ -98,7 +124,14 @@ fn named_stores(h: &Host) -> Vec<String> {
         .agent_ids()
         .into_iter()
         .filter_map(|id| h.kernel.resolve_target(id.as_str()))
-        .filter_map(|a| a.record().meta.get(STORE_FIELD).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string))
+        .filter_map(|a| {
+            a.record()
+                .meta
+                .get(STORE_FIELD)
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        })
         .collect();
     out.sort();
     out.dedup();
@@ -106,7 +139,10 @@ fn named_stores(h: &Host) -> Vec<String> {
 }
 
 fn refs_of(meta: &Map<String, Value>) -> Map<String, Value> {
-    meta.get("refs").and_then(Value::as_object).cloned().unwrap_or_default()
+    meta.get("refs")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default()
 }
 
 /// Every credential store a record names ([`STORE_FIELD`]), each as
@@ -117,9 +153,15 @@ pub async fn ensure_stores(h: &Host, done: Done<Result<(), String>>) {
     ensure_each(h.clone(), left, done).await;
 }
 
-fn ensure_each(h: Host, mut left: Vec<String>, done: Done<Result<(), String>>) -> futures_util::future::BoxFuture<'static, ()> {
+fn ensure_each(
+    h: Host,
+    mut left: Vec<String>,
+    done: Done<Result<(), String>>,
+) -> futures_util::future::BoxFuture<'static, ()> {
     Box::pin(async move {
-        let Some(store) = left.pop() else { return done(Ok(())).await };
+        let Some(store) = left.pop() else {
+            return done(Ok(())).await;
+        };
         let h2 = h.clone();
         ensure_store(
             &h,
@@ -163,8 +205,14 @@ fn store_update(h: &Host, store: &str) -> Result<Option<Value>, String> {
     let Some(m) = s.mode()? else { return Ok(None) };
     // the store's `file` must be ABSOLUTE; a relative FANTASTIC_HOME is made so here
     let home = std::path::absolute(s.home()?).map_err(|e| format!("the user's home: {e}"))?;
-    let mut fields = m.store(&home, store).as_object().cloned().unwrap_or_default();
-    let mut refs = store_meta(h, store).map(|m| refs_of(&m)).unwrap_or_default();
+    let mut fields = m
+        .store(&home, store)
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    let mut refs = store_meta(h, store)
+        .map(|m| refs_of(&m))
+        .unwrap_or_default();
     for (r, host) in s.refs(store)? {
         let e = refs.entry(r).or_insert_with(|| json!({}));
         if let Some(o) = e.as_object_mut() {
@@ -218,20 +266,26 @@ pub async fn set_mode(h: &Host, m: Mode, done: Done<Result<String, String>>) {
 /// Declare ref `r` bound to `host` on the store's record, keeping every other
 /// ref: `refs` is written whole, by the operator.
 async fn declare(h: &Host, store: &str, r: &str, host: &str, done: Done<Result<(), String>>) {
-    let mut refs = store_meta(h, store).map(|m| refs_of(&m)).unwrap_or_default();
+    let mut refs = store_meta(h, store)
+        .map(|m| refs_of(&m))
+        .unwrap_or_default();
     let e = refs.entry(r.to_string()).or_insert_with(|| json!({}));
     if let Some(o) = e.as_object_mut() {
         o.insert("host".into(), json!(host));
         o.entry("fields").or_insert(json!([FIELD]));
     }
     let r = r.to_string();
-    h.operator_then("kernel", json!({"type": "update_agent", "id": store, "refs": refs}), move |out| async move {
-        done(match out.result.get("error").and_then(Value::as_str) {
-            Some(e) => Err(format!("the key's ref {r} could not be declared: {e}")),
-            None => Ok(()),
-        })
-        .await;
-    })
+    h.operator_then(
+        "kernel",
+        json!({"type": "update_agent", "id": store, "refs": refs}),
+        move |out| async move {
+            done(match out.result.get("error").and_then(Value::as_str) {
+                Some(e) => Err(format!("the key's ref {r} could not be declared: {e}")),
+                None => Ok(()),
+            })
+            .await;
+        },
+    )
     .await;
 }
 
@@ -242,11 +296,24 @@ async fn declare(h: &Host, store: &str, r: &str, host: &str, done: Done<Result<(
 /// The store's record and the ref's declaration are the shell's (the ref names are derived
 /// from `module` and `endpoint`; no value in them); the value's `set` goes as `by`: checked
 /// against the asker's lines, or the operator's for [`By::Operator`](crate::ai::By).
-pub async fn store(h: &Host, by: &crate::ai::By, store: &str, module: &str, endpoint: &str, secret: &str, done: Done<Result<String, String>>) {
+pub async fn store(
+    h: &Host,
+    by: &crate::ai::By,
+    store: &str,
+    module: &str,
+    endpoint: &str,
+    secret: &str,
+    done: Done<Result<String, String>>,
+) {
     let s = secrets();
     match s.mode() {
         Ok(Some(_)) => {}
-        Ok(None) => return done(Err("choose where keys are kept first — plain or secure".to_string())).await,
+        Ok(None) => {
+            return done(Err(
+                "choose where keys are kept first — plain or secure".to_string()
+            ))
+            .await
+        }
         Err(e) => return done(Err(e)).await,
     }
     let r = match ref_for(module, endpoint) {
@@ -254,7 +321,12 @@ pub async fn store(h: &Host, by: &crate::ai::By, store: &str, module: &str, endp
         Err(e) => return done(Err(e)).await,
     };
     let by = by.clone();
-    let (h2, secret, endpoint, store) = (h.clone(), secret.to_string(), endpoint.to_string(), store.to_string());
+    let (h2, secret, endpoint, store) = (
+        h.clone(),
+        secret.to_string(),
+        endpoint.to_string(),
+        store.to_string(),
+    );
     ensure_store(
         h,
         &store.clone(),
@@ -283,7 +355,12 @@ pub async fn store(h: &Host, by: &crate::ai::By, store: &str, module: &str, endp
                             if let Some(e) = out.result.get("error").and_then(Value::as_str) {
                                 return done(Err(format!("the key was not stored: {e}"))).await;
                             }
-                            done(secrets().remember_ref(&kept, &remember, &hostname).map(|()| remember)).await;
+                            done(
+                                secrets()
+                                    .remember_ref(&kept, &remember, &hostname)
+                                    .map(|()| remember),
+                            )
+                            .await;
                         },
                     )
                     .await;
@@ -303,7 +380,9 @@ pub fn stored(store: &str) -> Result<Vec<(String, String)>, String> {
 
 /// [`stored`] for the shell's own key store ([`shell_holder`]'s).
 pub fn shell_stored(h: &Host) -> Result<Vec<(String, String)>, String> {
-    shell_holder(h).and_then(|p| store_for(h, &p)).and_then(|s| stored(&s))
+    shell_holder(h)
+        .and_then(|p| store_for(h, &p))
+        .and_then(|s| stored(&s))
 }
 
 /// Whether `module`'s records take a key: `Some(required)` when its record
@@ -316,7 +395,9 @@ pub fn keyed(h: &Host, module: &str) -> Option<bool> {
         .map(|(_, b)| fantastic_kernel::verbs::record_fields(b.record()))
         .and_then(|s| {
             s["fields"].as_array().and_then(|a| {
-                a.iter().find(|f| f["name"] == "credentials").map(|f| f["required"].as_bool().unwrap_or(false))
+                a.iter()
+                    .find(|f| f["name"] == "credentials")
+                    .map(|f| f["required"].as_bool().unwrap_or(false))
             })
         })
 }
@@ -326,20 +407,32 @@ pub fn keyed(h: &Host, module: &str) -> Option<bool> {
 /// key with none stored is refused here, naming the ref. A record that already names
 /// `credentials` in `store` is left as it is; one naming another store (a saved
 /// set-up made in another trust area) is named again, in `store`.
-pub fn attach(h: &Host, store: &str, module: &str, rec: &mut Map<String, Value>) -> Result<(), String> {
-    let named = rec.get("credentials").and_then(|c| c.get("store")).and_then(Value::as_str);
+pub fn attach(
+    h: &Host,
+    store: &str,
+    module: &str,
+    rec: &mut Map<String, Value>,
+) -> Result<(), String> {
+    let named = rec
+        .get("credentials")
+        .and_then(|c| c.get("store"))
+        .and_then(Value::as_str);
     if named == Some(store) {
         return Ok(());
     }
     rec.remove("credentials");
-    let Some(required) = keyed(h, module) else { return Ok(()) };
+    let Some(required) = keyed(h, module) else {
+        return Ok(());
+    };
     let endpoint = rec.get("endpoint").and_then(Value::as_str).unwrap_or("");
     match ref_for(module, endpoint) {
         Ok(r) if has(h, store, &r) => {
             rec.insert("credentials".into(), json!({"store": store, "ref": r}));
             Ok(())
         }
-        Ok(r) if required => Err(format!("no key stored for {r} — store one first (k on the set-up page)")),
+        Ok(r) if required => Err(format!(
+            "no key stored for {r} — store one first (k on the set-up page)"
+        )),
         Err(e) if required => Err(e),
         _ => Ok(()),
     }
@@ -356,10 +449,27 @@ mod tests {
 
     #[test]
     fn a_ref_is_the_provider_and_the_endpoints_host() {
-        assert_eq!(ref_for("responses_backend.tools", "https://api.openai.com/v1/responses").unwrap(), "responses/api.openai.com");
-        assert_eq!(ref_for("vllm_backend.tools", "http://Box.Local:8000/v1").unwrap(), "vllm/box.local:8000");
-        assert!(ref_for("vllm_backend.tools", "").is_err(), "no endpoint, no host, no ref");
-        assert_eq!(ref_for("mcp_client.tools", "http://127.0.0.1:9000/mcp").unwrap(), "mcp_client/127.0.0.1:9000", "an MCP server's key: its bundle name and the url's host");
+        assert_eq!(
+            ref_for(
+                "responses_backend.tools",
+                "https://api.openai.com/v1/responses"
+            )
+            .unwrap(),
+            "responses/api.openai.com"
+        );
+        assert_eq!(
+            ref_for("vllm_backend.tools", "http://Box.Local:8000/v1").unwrap(),
+            "vllm/box.local:8000"
+        );
+        assert!(
+            ref_for("vllm_backend.tools", "").is_err(),
+            "no endpoint, no host, no ref"
+        );
+        assert_eq!(
+            ref_for("mcp_client.tools", "http://127.0.0.1:9000/mcp").unwrap(),
+            "mcp_client/127.0.0.1:9000",
+            "an MCP server's key: its bundle name and the url's host"
+        );
         assert_eq!(host_of("http://u:p@h.example/x"), Some("h.example".into()));
     }
 }

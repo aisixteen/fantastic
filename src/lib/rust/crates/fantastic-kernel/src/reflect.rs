@@ -119,7 +119,11 @@ impl Sight {
 
     /// Cut `rec`, a record of `a`, to what the viewer holds on `a`: `None` when
     /// it holds nothing there.
-    fn cut(&self, a: &Agent, mut rec: crate::agent::AgentRecord) -> Option<crate::agent::AgentRecord> {
+    fn cut(
+        &self,
+        a: &Agent,
+        mut rec: crate::agent::AgentRecord,
+    ) -> Option<crate::agent::AgentRecord> {
         let held = self.held(&a.id);
         if held == Held::Nothing {
             return None;
@@ -820,8 +824,7 @@ fn tree_fields(target: &Agent, obj: &mut Map<String, Value>) {
     // from ONE root reflect. Same keys + order across runtimes.
     if let Ok(meta) = target.meta.read() {
         for k in [
-            "root",
-            // what a file_bridge exposes under its root
+            "root", // what a file_bridge exposes under its root
             "allow",
             // THE LINES, made readable. Without them an agent cannot read its
             // own authority — only discover it by trying, which cost whole
@@ -884,9 +887,8 @@ fn descendant_entries(
         return vec![crate::docs::pruned_stub(target, sight)];
     }
     let listed = seen
-        && handlers.is_none_or(|names| {
-            handler_listed(target.handler_module.as_deref(), names, bundles)
-        });
+        && handlers
+            .is_none_or(|names| handler_listed(target.handler_module.as_deref(), names, bundles));
     let mut out = if listed {
         vec![json!(target.id.0)]
     } else {

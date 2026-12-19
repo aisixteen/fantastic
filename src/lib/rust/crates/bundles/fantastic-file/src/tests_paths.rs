@@ -29,24 +29,30 @@ async fn two_folder_kernel(tmp: &tempfile::TempDir, roots: &[(&str, &str)]) -> A
     fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
     kernel.set_root(root);
     for (name, root) in roots {
-        let r = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+        let r = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
                 AgentId::from("kernel_state"),
                 json!({"type": "create_agent", "parent_id": "kernel",
                        "handler_module": HANDLER_MODULE, "id": name, "root": root, "allow": ["."]}),
-            )])
-            .await
-            .remove(0)
-            .result;
+            )],
+        )
+        .await
+        .remove(0)
+        .result;
         assert_eq!(r["id"], *name, "{r}");
     }
     kernel
 }
 
 async fn ask(kernel: &Arc<Kernel>, to: &str, payload: Value) -> Value {
-    fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from(to), payload)])
-        .await
-        .remove(0)
-        .result
+    fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(AgentId::from(to), payload)],
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 fn first_line(r: &Value) -> Option<String> {
@@ -63,10 +69,7 @@ async fn state_self_and_work_roots_resolve_by_the_rule() {
     .await;
     std::fs::write(tmp.path().join("s/a.txt"), "state side\n").unwrap();
     std::fs::write(tmp.path().join("w/b.txt"), "work side\n").unwrap();
-    let own = kernel.resolve_target("mine")
-        .unwrap()
-        .root_path
-        .clone();
+    let own = kernel.resolve_target("mine").unwrap().root_path.clone();
     std::fs::create_dir_all(&own).unwrap();
     std::fs::write(own.join("x.txt"), "own side\n").unwrap();
 

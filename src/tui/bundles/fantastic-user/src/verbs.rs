@@ -2,8 +2,8 @@
 //! list the agent's own entry checks every call against, and that `reflect` and `docs`
 //! render. `reflect` is declared once, in the kernel.
 
-use schemars::JsonSchema;
 use fantastic_kernel::inquiry::{AnswerInquiry, Inquiries, Inquiry};
+use schemars::JsonSchema;
 use serde::Deserialize;
 
 /// The cells of a canvas within `radius` of a point, nearest first: its children, where its state places them. Returns {canvas, members:[{id, display_name, handler_module, place:{x,y,w,h,hidden,min,max,pin}}]}.

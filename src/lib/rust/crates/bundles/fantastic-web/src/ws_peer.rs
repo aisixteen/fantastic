@@ -132,7 +132,11 @@ async fn call_leg(
     // The route holds the sink WEAKLY: a call still in flight must not keep a
     // closed socket's writer alive.
     let Some(out) = out.upgrade() else {
-        calls.lock().expect("peer calls poisoned").waiting.remove(&fid);
+        calls
+            .lock()
+            .expect("peer calls poisoned")
+            .waiting
+            .remove(&fid);
         answer.answer((disconnected(&leg, &guid), None), Vec::new());
         return;
     };
@@ -159,8 +163,7 @@ async fn watch_leg(out: super::WeakOutTx, agent_id: String, on: bool) {
     };
     let kind = if on { "watch" } else { "unwatch" };
     let f = json!({"type": kind, "src": agent_id});
-    let _ = out
-        .send(Out::Text(fantastic_io_bridge::codec::encode_frame(&f)));
+    let _ = out.send(Out::Text(fantastic_io_bridge::codec::encode_frame(&f)));
 }
 
 /// ONE emit into the dialing kernel: an outbound `{type:"emit", target, payload}`
@@ -298,11 +301,10 @@ impl PeerLink {
             kernel.unregister_peer(guid, &old.route);
             settle_gone(&old.calls, guid);
             if let Some(tx) = old.out.upgrade() {
-                let _ = tx
-                    .send(Out::Close(Some(CloseFrame {
-                        code: CloseCode::Normal,
-                        reason: format!("replaced by a newer hello for {guid}").into(),
-                    })));
+                let _ = tx.send(Out::Close(Some(CloseFrame {
+                    code: CloseCode::Normal,
+                    reason: format!("replaced by a newer hello for {guid}").into(),
+                })));
             }
         }
         kernel.register_peer(guid, &route);
@@ -409,7 +411,11 @@ impl PeerLink {
             return;
         };
         // a kernel leg's ACK: the call runs there, and its settle answers it
-        if frame["type"] == "reply" && frame.get("data").is_some_and(fantastic_io_bridge::inbound::is_ack) {
+        if frame["type"] == "reply"
+            && frame
+                .get("data")
+                .is_some_and(fantastic_io_bridge::inbound::is_ack)
+        {
             return;
         }
         let waiting = self
@@ -470,15 +476,16 @@ impl PeerLink {
 
 /// `{"type": "error", "id": <frame id or "">, ...refusal}`.
 async fn answer_error(out: &super::OutTx, fid: &Value, r: &Value) {
-    let _ = out
-        .send(Out::Text(fantastic_io_bridge::codec::encode_frame(
-            &error_frame(fid, r),
-        )));
+    let _ = out.send(Out::Text(fantastic_io_bridge::codec::encode_frame(
+        &error_frame(fid, r),
+    )));
 }
 
 /// THE LEG SAYS A PEER IS NOW ADDRESSABLE through it (after `hello`), on its own inbox —
 /// the pair of `socket_closed {guid}`: whoever shows the connected kernels re-reads them
 /// on the event.
 async fn peer_connected(kernel: &Arc<Kernel>, leg: &AgentId, guid: &str) {
-    kernel.emit(leg, json!({"type": "peer_connected", "guid": guid})).await;
+    kernel
+        .emit(leg, json!({"type": "peer_connected", "guid": guid}))
+        .await;
 }

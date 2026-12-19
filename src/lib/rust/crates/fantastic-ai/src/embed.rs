@@ -93,7 +93,12 @@ where
 
 /// `embed` verb: store a card row for agent `id`, whose bundle has a renderer. See the module doc. The head's
 /// cards and the row's append are steps (#795); `settle` answers the call.
-pub(crate) async fn embed(agent_id: &AgentId, id: &str, kernel: &Arc<Kernel>, settle: crate::steps::Settle) {
+pub(crate) async fn embed(
+    agent_id: &AgentId,
+    id: &str,
+    kernel: &Arc<Kernel>,
+    settle: crate::steps::Settle,
+) {
     let id = id.to_string();
     if id == agent_id.0 {
         return settle.with(Ok::<_, BundleError>(refused(
@@ -102,9 +107,7 @@ pub(crate) async fn embed(agent_id: &AgentId, id: &str, kernel: &Arc<Kernel>, se
             "embed another agent's id",
         )));
     }
-    let Some(rec) = kernel.resolve_target(id.as_str())
-        .map(|a| a.record())
-    else {
+    let Some(rec) = kernel.resolve_target(id.as_str()).map(|a| a.record()) else {
         return settle.with(Ok::<_, BundleError>(refused(
             NOT_FOUND,
             format!("embed: no agent {id:?}"),
@@ -151,7 +154,12 @@ pub(crate) async fn embed(agent_id: &AgentId, id: &str, kernel: &Arc<Kernel>, se
 
 /// `unembed` verb: take the card of agent `id` out of the chat (a tombstone row).
 /// Works for a live and for a deleted agent; never reads or writes the agent.
-pub(crate) async fn unembed(agent_id: &AgentId, id: &str, kernel: &Arc<Kernel>, settle: crate::steps::Settle) {
+pub(crate) async fn unembed(
+    agent_id: &AgentId,
+    id: &str,
+    kernel: &Arc<Kernel>,
+    settle: crate::steps::Settle,
+) {
     let id = id.trim().to_string();
     let (me, k) = (agent_id.clone(), Arc::clone(kernel));
     on_show(agent_id, kernel, settle, move |settle, live| async move {

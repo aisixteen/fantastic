@@ -117,7 +117,8 @@ pub fn mint_guid() -> String {
 /// The `can` lines of a record, judged at WRITE time against the legal shape
 /// ([`crate::authz::parse_can`]). An absent `can` holds no line.
 pub fn bad_can(meta: &Map<String, Value>) -> Option<String> {
-    meta.get("can").and_then(|v| crate::authz::parse_can(v).err())
+    meta.get("can")
+        .and_then(|v| crate::authz::parse_can(v).err())
 }
 
 /// What one `create` line's `what` says of field `field` of `bundle`.
@@ -369,7 +370,10 @@ impl Kernel {
             .to_string();
         let Some(asker) = asker else {
             let id = supplied.unwrap_or_else(|| mint_id(&bundle));
-            return Ok(AskerCreate { id, forced: Map::new() });
+            return Ok(AskerCreate {
+                id,
+                forced: Map::new(),
+            });
         };
         let id = supplied.unwrap_or_else(|| mint_for(self, &asker, &p.id, &bundle));
         let act = crate::authz::solver::Act::Create {
@@ -380,7 +384,14 @@ impl Kernel {
             return Err(not_installed(&bundle));
         }
         if bundle.is_empty() || !self.allowed(&asker, &act, &p) {
-            return Err(create_denial(self, &asker, &p, parent.as_str(), &bundle, &id));
+            return Err(create_denial(
+                self,
+                &asker,
+                &p,
+                parent.as_str(),
+                &bundle,
+                &id,
+            ));
         }
         // the running agent's forced values: the line's, never the asker's to name
         let line_forced = match crate::send::current_sender() {
@@ -416,7 +427,13 @@ impl Kernel {
                     return Err(crate::refusal::refusal(crate::refusal::INVALID_META, &why));
                 }
                 for line in crate::authz::solver::lines_of(can) {
-                    crate::authz::glue::can_write_in_create(self, &asker, &p.id, &line, &std::collections::HashSet::new())?;
+                    crate::authz::glue::can_write_in_create(
+                        self,
+                        &asker,
+                        &p.id,
+                        &line,
+                        &std::collections::HashSet::new(),
+                    )?;
                 }
             }
         }
@@ -561,7 +578,8 @@ fn stage(
     // creator's, and every key named by the caller's lines and the cap's.
     let mut can_forced = false;
     if let Some(c) = caller {
-        can_forced = apply_create_lines(kernel, c, &parent.id, hm, &id, &mut meta)?.contains_key("can");
+        can_forced =
+            apply_create_lines(kernel, c, &parent.id, hm, &id, &mut meta)?.contains_key("can");
     }
 
     // WRITE-TIME VALIDATION, same gate as `update_agent` (py-canonical), so a
@@ -592,13 +610,18 @@ fn stage(
     // line trims).
     if let Some(can) = meta.get("can").cloned() {
         if caller.is_some() {
-            if let Err(why) = crate::authz::glue::check_live(kernel, &id, Some(&parent.id), &can, Some(made)) {
+            if let Err(why) =
+                crate::authz::glue::check_live(kernel, &id, Some(&parent.id), &can, Some(made))
+            {
                 let mut r = crate::refusal::refusal(crate::refusal::NOT_ALLOWED, why);
                 crate::refusal::with(&mut r, "arg", json!("can"));
                 return Err(r);
             }
         } else {
-            meta.insert("can".to_string(), crate::authz::glue::within_cap(kernel, &id, Some(&parent.id), &can));
+            meta.insert(
+                "can".to_string(),
+                crate::authz::glue::within_cap(kernel, &id, Some(&parent.id), &can),
+            );
         }
     }
 
@@ -611,14 +634,20 @@ fn stage(
             "id",
             &crate::refusal::text(
                 "create_agent.id.want",
-                &[("reserved", &fantastic_bundle::quote_str(crate::refusal::RESERVED_ID))],
+                &[(
+                    "reserved",
+                    &fantastic_bundle::quote_str(crate::refusal::RESERVED_ID),
+                )],
             ),
         ));
     }
     if kernel.agents.contains_key(&AgentId::from(id.as_str())) {
         let mut r = crate::refusal::refusal(
             crate::refusal::EXISTS,
-            crate::refusal::text("create_agent.exists", &[("id", &fantastic_bundle::quote_str(&id))]),
+            crate::refusal::text(
+                "create_agent.exists",
+                &[("id", &fantastic_bundle::quote_str(&id))],
+            ),
         );
         crate::refusal::with(
             &mut r,
@@ -682,7 +711,11 @@ fn flatten_entries(
 ) -> Result<(), Value> {
     for mut entry in entries {
         let want = || {
-            crate::refusal::bad("create_agent", "agents", &crate::refusal::text("create_agent.entry.want", &[]))
+            crate::refusal::bad(
+                "create_agent",
+                "agents",
+                &crate::refusal::text("create_agent.entry.want", &[]),
+            )
         };
         if entry.contains_key("parent_id") || !entry.get("id").is_some_and(Value::is_string) {
             return Err(want());
@@ -696,7 +729,10 @@ fn flatten_entries(
         };
         let nested = args.agents.take().unwrap_or_default();
         let id = args.id.clone().unwrap_or_default();
-        if out.iter().any(|e| e.args.id.as_deref() == Some(id.as_str())) {
+        if out
+            .iter()
+            .any(|e| e.args.id.as_deref() == Some(id.as_str()))
+        {
             return Err(crate::refusal::bad(
                 "create_agent",
                 "agents",
@@ -706,7 +742,10 @@ fn flatten_entries(
                 ),
             ));
         }
-        out.push(Entry { args, under: under.map(str::to_string) });
+        out.push(Entry {
+            args,
+            under: under.map(str::to_string),
+        });
         flatten_entries(nested, Some(&id), out)?;
     }
     Ok(())
@@ -736,14 +775,14 @@ pub(crate) async fn create_agent(
     mut args: crate::declared::kernel::CreateAgent,
 ) -> Value {
     let mut entries = Vec::new();
-    if let Err(refused) = flatten_entries(args.agents.take().unwrap_or_default(), None, &mut entries) {
+    if let Err(refused) =
+        flatten_entries(args.agents.take().unwrap_or_default(), None, &mut entries)
+    {
         return refused;
     }
     // the ids this call makes, for the lines it carries
-    let mut ids: std::collections::HashSet<String> = entries
-        .iter()
-        .filter_map(|e| e.args.id.clone())
-        .collect();
+    let mut ids: std::collections::HashSet<String> =
+        entries.iter().filter_map(|e| e.args.id.clone()).collect();
     let mut staged: Vec<Staged> = Vec::new();
     let top = match stage(kernel, caller, args, &ids) {
         Ok(s) => s,
@@ -789,7 +828,11 @@ pub(crate) async fn create_agent(
 /// The rest of a create: the `added` event, the boot, the parent's `agent_created`.
 /// Answers the new record.
 async fn announce(kernel: &Arc<Kernel>, staged: Staged) -> Value {
-    let Staged { agent: new_agent, parent, carried } = staged;
+    let Staged {
+        agent: new_agent,
+        parent,
+        carried,
+    } = staged;
     let parent = &parent;
     // NO INLINE PERSIST. The record reaches disk through the ROOT LOADER's
     // `persist_writer`, which consumes the `added` event published below and
@@ -827,11 +870,7 @@ async fn announce(kernel: &Arc<Kernel>, staged: Staged) -> Value {
     // with the result's text. A boot that merely answered `{error:…}`
     // (`errored`) or completed prints nothing — no WARN for every refusal.
     if let Some(boot) = boot.filter(|b| b.status == crate::outcome::Status::Failed) {
-        println!(
-            "  [create_agent] {} boot failed: {}",
-            new_id.0,
-            boot.result
-        );
+        println!("  [create_agent] {} boot failed: {}", new_id.0, boot.result);
     }
     // Lifecycle event on the PARENT's inbox, not the root's: whoever watches an
     // agent for new children still sees them arrive. Kernel bookkeeping too —
@@ -1010,7 +1049,10 @@ pub(crate) async fn delete_agent(
         let mut receivers = vec![p.id.clone()];
         receivers.extend(p.watchers().iter().cloned());
         for r in receivers {
-            if kernel.record_cut_for(Some(&r), &target, rec.clone()).is_some() {
+            if kernel
+                .record_cut_for(Some(&r), &target, rec.clone())
+                .is_some()
+            {
                 told.insert(r);
             }
         }
@@ -1086,7 +1128,10 @@ fn drop_lines_on(kernel: &Kernel, gone: &[AgentId]) {
             Ok(can.len() != before)
         });
         if let Err(e) = dropped {
-            crate::elog!("  [delete_agent] the lines of {} on a deleted agent stay: {e}", holder.0);
+            crate::elog!(
+                "  [delete_agent] the lines of {} on a deleted agent stay: {e}",
+                holder.0
+            );
         }
     }
 }

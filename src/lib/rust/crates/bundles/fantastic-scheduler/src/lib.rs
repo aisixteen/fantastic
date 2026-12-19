@@ -160,7 +160,6 @@ impl OnceLockLogSink {
     }
 }
 
-
 // ── bundle impl ─────────────────────────────────────────────────────
 
 /// The scheduler bundle.
@@ -218,10 +217,14 @@ impl Handler for SchedulerBundle {
             verbs::Call::Reflect(_) => (reflect_reply(agent_id, kernel), None),
             verbs::Call::Boot(_) => (boot_reply(agent_id, kernel).await, None),
             verbs::Call::Shutdown(_) => (Value::Null, None),
-            verbs::Call::Schedule(a) => (schedule_reply(agent_id, a, kernel).await, Some(("scheduled", "schedule_id"))),
-            verbs::Call::Unschedule(a) => {
-                (unschedule_reply(agent_id, &a.schedule_id, kernel).await, Some(("unscheduled", "removed")))
-            }
+            verbs::Call::Schedule(a) => (
+                schedule_reply(agent_id, a, kernel).await,
+                Some(("scheduled", "schedule_id")),
+            ),
+            verbs::Call::Unschedule(a) => (
+                unschedule_reply(agent_id, &a.schedule_id, kernel).await,
+                Some(("unscheduled", "removed")),
+            ),
             verbs::Call::List(_) => (list_reply(agent_id, kernel).await, None),
             verbs::Call::Pause(a) => (
                 set_paused(agent_id, a.schedule_id, kernel, "pause", "paused", true).await,
@@ -231,7 +234,9 @@ impl Handler for SchedulerBundle {
                 set_paused(agent_id, a.schedule_id, kernel, "resume", "resumed", false).await,
                 Some(("resumed", "resumed")),
             ),
-            verbs::Call::TickNow(a) => (tick_now_reply(agent_id, &a.schedule_id, kernel).await, None),
+            verbs::Call::TickNow(a) => {
+                (tick_now_reply(agent_id, &a.schedule_id, kernel).await, None)
+            }
             verbs::Call::History(a) => (history_reply(agent_id, a, kernel).await, None),
         };
         if let Some((kind, done)) = changed {
@@ -298,8 +303,13 @@ fn meta_truthy(agent_id: &AgentId, kernel: &Kernel, key: &str) -> bool {
 /// any own write (self-writes are uniform: its ordinary fields only): the `updated` state event names the
 /// changed key — which is what the root loader's writer turns into the persist,
 /// as for every other update.
-async fn update_meta<F, Fut>(agent_id: &AgentId, kernel: &Arc<Kernel>, key: &str, value: Value, then: F)
-where
+async fn update_meta<F, Fut>(
+    agent_id: &AgentId,
+    kernel: &Arc<Kernel>,
+    key: &str,
+    value: Value,
+    then: F,
+) where
     F: FnOnce(Value) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
@@ -371,9 +381,10 @@ async fn file_write(
             json!({"error": "scheduler: the root is not a kernel_state loader — no store"}),
         );
     };
-    let reply = fantastic_kernel::persistence::persist_blob(kernel, &root, &agent_id.0, name, content)
-        .await
-        .map_err(|e| json!({"error": e.to_string()}))?;
+    let reply =
+        fantastic_kernel::persistence::persist_blob(kernel, &root, &agent_id.0, name, content)
+            .await
+            .map_err(|e| json!({"error": e.to_string()}))?;
     if reply.get("error").and_then(Value::as_str).is_some() {
         let mut e = json!({"error": reply["error"]});
         if let Some(reason) = reply.get("reason") {
@@ -431,7 +442,12 @@ async fn append_history(
     kernel: &Arc<Kernel>,
     event: &Value,
 ) -> Result<(), PersistError> {
-    let serial = Arc::clone(schedulers(kernel).history().entry(agent_id.clone()).or_default());
+    let serial = Arc::clone(
+        schedulers(kernel)
+            .history()
+            .entry(agent_id.clone())
+            .or_default(),
+    );
     let _one_at_a_time = serial.lock().await;
     let prev = file_read(agent_id, kernel, HISTORY_BLOB)
         .await
@@ -566,18 +582,38 @@ fn sched_payload(sch: &Value) -> Value {
 }
 
 fn fire_item(agent_id: &AgentId, kernel: &Arc<Kernel>, sch: &Value) -> Item {
-    call_item(agent_id, kernel, sch, &sched_target(sch), sched_payload(sch))
+    call_item(
+        agent_id,
+        kernel,
+        sch,
+        &sched_target(sch),
+        sched_payload(sch),
+    )
 }
 
 /// The call a schedule makes for `target` + `payload` — a fire, or its `only_if` check —
 /// bounded by the schedule's `fire_timeout`.
-fn call_item(agent_id: &AgentId, kernel: &Arc<Kernel>, sch: &Value, target: &str, mut payload: Value) -> Item {
+fn call_item(
+    agent_id: &AgentId,
+    kernel: &Arc<Kernel>,
+    sch: &Value,
+    target: &str,
+    mut payload: Value,
+) -> Item {
     // EVERY CALL NAMES ITS CLIENT (#920): a fire to a verb that requires one and whose
     // stored payload names none is the scheduler's own, as an AI's call is its pass's
     if let Some(p) = payload.as_object_mut() {
-        let verb = p.get("type").and_then(Value::as_str).unwrap_or_default().to_string();
+        let verb = p
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
         let requires = fantastic_kernel::typing::verb_schema(kernel, &target, &verb, &Map::new())
-            .is_some_and(|s| s["required"].as_array().is_some_and(|r| r.iter().any(|f| f == "client_id")));
+            .is_some_and(|s| {
+                s["required"]
+                    .as_array()
+                    .is_some_and(|r| r.iter().any(|f| f == "client_id"))
+            });
         if requires && !p.contains_key("client_id") {
             p.insert("client_id".to_string(), json!(agent_id.as_str()));
         }
@@ -627,14 +663,27 @@ async fn fire_if(agent_id: &AgentId, kernel: &Arc<Kernel>, sch: &Value) {
 }
 
 /// A check settled: the fire starts when the reply is "go"; an error reply is logged.
-async fn checked(agent_id: &AgentId, kernel: &Arc<Kernel>, sch: &Value, out: fantastic_kernel::Outcome) {
-    let failed = out.status != Status::Completed || fantastic_kernel::refusal::error_text(&out.result).is_some();
+async fn checked(
+    agent_id: &AgentId,
+    kernel: &Arc<Kernel>,
+    sch: &Value,
+    out: fantastic_kernel::Outcome,
+) {
+    let failed = out.status != Status::Completed
+        || fantastic_kernel::refusal::error_text(&out.result).is_some();
     if failed {
         let (_, error) = fire_outcome(out.status, out.result);
-        let why = error.as_str().map_or_else(|| TEXTS.text("only_if_error_reply").to_string(), str::to_string);
+        let why = error.as_str().map_or_else(
+            || TEXTS.text("only_if_error_reply").to_string(),
+            str::to_string,
+        );
         log_line(TEXTS.render(
             "only_if_failed",
-            &[("scheduler", agent_id.as_str()), ("schedule", sch["id"].as_str().unwrap_or_default()), ("why", &why)],
+            &[
+                ("scheduler", agent_id.as_str()),
+                ("schedule", sch["id"].as_str().unwrap_or_default()),
+                ("why", &why),
+            ],
         ));
         return;
     }
@@ -656,7 +705,9 @@ fn fire_outcome(status: Status, result: Value) -> (Value, Value) {
     let detail = match &result {
         Value::Object(_) => fantastic_kernel::refusal::error_text(&result).unwrap_or_default(),
         Value::Null => String::new(),
-        other => other.as_str().map_or_else(|| other.to_string(), str::to_string),
+        other => other
+            .as_str()
+            .map_or_else(|| other.to_string(), str::to_string),
     };
     if detail.is_empty() {
         return (Value::Null, json!(status.to_string()));
@@ -852,10 +903,18 @@ async fn schedule_reply(agent_id: &AgentId, a: verbs::Schedule, kernel: &Arc<Ker
     let first = match a.at.as_deref() {
         Some(at) => match next_at(at, a.tz.as_deref(), now) {
             Ok(t) => t,
-            Err(e) => return fantastic_kernel::refusal::refusal(fantastic_kernel::refusal::BAD_ARG, format!("scheduler.schedule: {e}")),
+            Err(e) => {
+                return fantastic_kernel::refusal::refusal(
+                    fantastic_kernel::refusal::BAD_ARG,
+                    format!("scheduler.schedule: {e}"),
+                )
+            }
         },
         None if a.tz.is_some() => {
-            return fantastic_kernel::refusal::refusal(fantastic_kernel::refusal::BAD_ARG, TEXTS.text("tz_needs_at"))
+            return fantastic_kernel::refusal::refusal(
+                fantastic_kernel::refusal::BAD_ARG,
+                TEXTS.text("tz_needs_at"),
+            )
         }
         None => now + interval as f64,
     };
@@ -918,14 +977,24 @@ fn next_at(at: &str, tz: Option<&str>, after: f64) -> Result<f64, String> {
         return Err(bad());
     }
     let zone = match tz {
-        Some(name) => jiff::tz::TimeZone::get(name).map_err(|e| TEXTS.render("unknown_tz", &[("name", &format!("{name:?}")), ("error", &e.to_string())]))?,
+        Some(name) => jiff::tz::TimeZone::get(name).map_err(|e| {
+            TEXTS.render(
+                "unknown_tz",
+                &[("name", &format!("{name:?}")), ("error", &e.to_string())],
+            )
+        })?,
         None => jiff::tz::TimeZone::UTC,
     };
     #[allow(clippy::cast_possible_truncation)]
-    let now = jiff::Timestamp::from_millisecond((after * 1000.0) as i64).map_err(|e| e.to_string())?;
+    let now =
+        jiff::Timestamp::from_millisecond((after * 1000.0) as i64).map_err(|e| e.to_string())?;
     let mut day = now.to_zoned(zone.clone()).date();
     loop {
-        let t = day.at(h, m, 0, 0).to_zoned(zone.clone()).map_err(|e| e.to_string())?.timestamp();
+        let t = day
+            .at(h, m, 0, 0)
+            .to_zoned(zone.clone())
+            .map_err(|e| e.to_string())?
+            .timestamp();
         if t > now {
             #[allow(clippy::cast_precision_loss)]
             return Ok(t.as_millisecond() as f64 / 1000.0);
@@ -999,10 +1068,23 @@ async fn set_paused(
     };
     let reply = json!({flag_key: true, "scheduler_id": agent_id.as_str()});
     let k = Arc::clone(kernel);
-    update_meta(agent_id, kernel, "paused", json!(paused), move |written| async move {
-        let out = if fantastic_kernel::is_refused(&written) { written } else { reply };
-        k.settle_deferred(d.pid(), fantastic_kernel::Outcome::of_reply(Some(d.pid()), out));
-    })
+    update_meta(
+        agent_id,
+        kernel,
+        "paused",
+        json!(paused),
+        move |written| async move {
+            let out = if fantastic_kernel::is_refused(&written) {
+                written
+            } else {
+                reply
+            };
+            k.settle_deferred(
+                d.pid(),
+                fantastic_kernel::Outcome::of_reply(Some(d.pid()), out),
+            );
+        },
+    )
     .await;
     Value::Null
 }
@@ -1023,7 +1105,9 @@ async fn tick_now_reply(agent_id: &AgentId, sid: &str, kernel: &Arc<Kernel>) -> 
         // ROLL THE BUMP BACK (`run_count` is decremented): `save_schedules` already
         // wrote the incremented list into the cache.
         schedules[idx]["run_count"] = json!(count);
-        schedulers(kernel).cache().insert(agent_id.clone(), schedules);
+        schedulers(kernel)
+            .cache()
+            .insert(agent_id.clone(), schedules);
         return persist_err("tick_now", &e);
     }
     // THE OUTCOME, not just the fact. `{fired:true}` alone hides a target that
@@ -1060,7 +1144,8 @@ mod tests;
 
 /// The descriptions of this crate's verb and record schemas, by key (#760).
 /// The model-visible text this crate builds (#760), by key.
-static TEXTS: fantastic_kernel::texts::Texts = fantastic_kernel::texts::Texts::new(include_str!("res/texts.txt"));
+static TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/texts.txt"));
 
 pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
     fantastic_kernel::texts::Texts::new(include_str!("res/schema.txt"));

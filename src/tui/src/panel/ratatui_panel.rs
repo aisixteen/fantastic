@@ -13,7 +13,10 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 
 use crossterm::event::{KeyCode as K, KeyEvent, KeyModifiers};
-use fantastic_ratatui::{Call, draw, draw_refusal, fill_client, fill_row, text_at, value_at, RatatuiBlock, RatatuiView, Replies, ViewState, Widget};
+use fantastic_ratatui::{
+    draw, draw_refusal, fill_client, fill_row, text_at, value_at, Call, RatatuiBlock, RatatuiView,
+    Replies, ViewState, Widget,
+};
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
 use ratatui::widgets::Paragraph;
@@ -21,8 +24,8 @@ use ratatui::Frame;
 use serde_json::{Map, Value};
 
 use crate::ev::Cmd;
-use fantastic_host::model::AgentId;
 use crate::panel::{Cx, Handled, Needs, Panel, PanelKind};
+use fantastic_host::model::AgentId;
 
 /// Where a reply goes when it comes back.
 #[derive(Debug, Clone, PartialEq)]
@@ -98,17 +101,27 @@ impl RatatuiPanel {
 
     /// Queue the read of block `id` (once), when it has one.
     fn want(&mut self, id: &str) {
-        let Some(read) = self.parsed().and_then(|v| v.block(id)).and_then(|b| b.read.clone()) else {
+        let Some(read) = self
+            .parsed()
+            .and_then(|v| v.block(id))
+            .and_then(|b| b.read.clone())
+        else {
             return;
         };
-        let req = Req { payload: read.payload(None), dest: Dest::Block(id.to_string()) };
+        let req = Req {
+            payload: read.payload(None),
+            dest: Dest::Block(id.to_string()),
+        };
         if self.inflight.as_ref() != Some(&req) && !self.queue.contains(&req) {
             self.queue.push_back(req);
         }
     }
 
     fn want_all(&mut self) {
-        let ids: Vec<String> = self.parsed().map(|v| v.blocks.iter().map(|b| b.id.clone()).collect()).unwrap_or_default();
+        let ids: Vec<String> = self
+            .parsed()
+            .map(|v| v.blocks.iter().map(|b| b.id.clone()).collect())
+            .unwrap_or_default();
         for id in ids {
             self.want(&id);
         }
@@ -120,7 +133,10 @@ impl RatatuiPanel {
             return;
         }
         if let Some(req) = self.queue.pop_front() {
-            out.push(Cmd::Send { target: self.agent.clone(), payload: req.payload.clone() });
+            out.push(Cmd::Send {
+                target: self.agent.clone(),
+                payload: req.payload.clone(),
+            });
             self.inflight = Some(req);
         }
     }
@@ -161,7 +177,11 @@ impl RatatuiPanel {
         let Some(path) = b.rows.as_deref().or(b.items.as_deref()) else {
             return 0;
         };
-        self.replies.get(&b.id).and_then(|r| value_at(r, path)).and_then(Value::as_array).map_or(0, Vec::len)
+        self.replies
+            .get(&b.id)
+            .and_then(|r| value_at(r, path))
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len)
     }
 
     /// Enter: the input's call with the typed text, or the table's / list's call on the
@@ -181,7 +201,14 @@ impl RatatuiPanel {
             };
             args.insert(input.arg.clone(), Value::from(text));
             self.state.borrow_mut().set_input(&b.id, "");
-            Req { payload: Call { verb: input.verb.clone(), args }.payload(None), dest: input.into.clone().map_or(Dest::Reread, Dest::Block) }
+            Req {
+                payload: Call {
+                    verb: input.verb.clone(),
+                    args,
+                }
+                .payload(None),
+                dest: input.into.clone().map_or(Dest::Reread, Dest::Block),
+            }
         } else if let Some(e) = &b.enter {
             let row = {
                 let st = self.state.borrow();
@@ -194,7 +221,14 @@ impl RatatuiPanel {
                 Value::Object(m) => m,
                 _ => Map::new(),
             };
-            Req { payload: Call { verb: e.verb.clone(), args }.payload(None), dest: e.into.clone().map_or(Dest::Reread, Dest::Block) }
+            Req {
+                payload: Call {
+                    verb: e.verb.clone(),
+                    args,
+                }
+                .payload(None),
+                dest: e.into.clone().map_or(Dest::Reread, Dest::Block),
+            }
         } else {
             return;
         };
@@ -238,7 +272,10 @@ impl Panel for RatatuiPanel {
     }
 
     fn needs(&self) -> Needs {
-        Needs { rows: false, watch: true }
+        Needs {
+            rows: false,
+            watch: true,
+        }
     }
 
     fn on_key(&mut self, k: KeyEvent, _cx: &Cx<'_>, out: &mut Vec<Cmd>) -> Handled {
@@ -246,7 +283,11 @@ impl Panel for RatatuiPanel {
             return Handled::No;
         }
         if k.code == K::Tab || k.code == K::BackTab {
-            return if self.tab(k.code == K::Tab) { Handled::Yes } else { Handled::No };
+            return if self.tab(k.code == K::Tab) {
+                Handled::Yes
+            } else {
+                Handled::No
+            };
         }
         if self.typing() {
             if k.modifiers.contains(KeyModifiers::CONTROL) {
@@ -270,8 +311,12 @@ impl Panel for RatatuiPanel {
         let moves = matches!(b.widget, Widget::Table | Widget::List) && rows > 0;
         match k.code {
             K::Char('r') => self.reread(out),
-            K::Down | K::Char('j') if moves => self.state.borrow_mut().move_selection(&b.id, 1, rows),
-            K::Up | K::Char('k') if moves => self.state.borrow_mut().move_selection(&b.id, -1, rows),
+            K::Down | K::Char('j') if moves => {
+                self.state.borrow_mut().move_selection(&b.id, 1, rows)
+            }
+            K::Up | K::Char('k') if moves => {
+                self.state.borrow_mut().move_selection(&b.id, -1, rows)
+            }
             K::PageDown if moves => self.state.borrow_mut().move_selection(&b.id, 10, rows),
             K::PageUp if moves => self.state.borrow_mut().move_selection(&b.id, -10, rows),
             K::Enter => self.enter(out),
@@ -297,7 +342,12 @@ impl Panel for RatatuiPanel {
         let appends: Vec<(String, String)> = v
             .blocks
             .iter()
-            .filter_map(|b| b.append.as_ref().filter(|a| ty == Some(a.event.as_str())).map(|a| (b.id.clone(), text_at(event, &a.path))))
+            .filter_map(|b| {
+                b.append
+                    .as_ref()
+                    .filter(|a| ty == Some(a.event.as_str()))
+                    .map(|a| (b.id.clone(), text_at(event, &a.path)))
+            })
             .collect();
         if ids.is_empty() && appends.is_empty() {
             return false;
@@ -331,9 +381,11 @@ impl Panel for RatatuiPanel {
             self.pump(out);
             return true;
         }
-        self.refusal = fantastic_kernel::error_text(reply).map(|e| match reply.get("reason").and_then(Value::as_str) {
-            Some(r) => format!("refused: {e} ({r})"),
-            None => format!("refused: {e}"),
+        self.refusal = fantastic_kernel::error_text(reply).map(|e| {
+            match reply.get("reason").and_then(Value::as_str) {
+                Some(r) => format!("refused: {e} ({r})"),
+                None => format!("refused: {e}"),
+            }
         });
         match req.dest {
             // a refusal keeps what the block showed (its words are on the last line)
@@ -358,21 +410,43 @@ impl Panel for RatatuiPanel {
 
     fn render(&self, f: &mut Frame<'_>, area: Rect, _cx: &Cx<'_>) {
         let (body, last) = match (&self.refusal, area.height > 1) {
-            (Some(_), true) => (Rect { height: area.height - 1, ..area }, Some(Rect { y: area.y + area.height - 1, height: 1, ..area })),
+            (Some(_), true) => (
+                Rect {
+                    height: area.height - 1,
+                    ..area
+                },
+                Some(Rect {
+                    y: area.y + area.height - 1,
+                    height: 1,
+                    ..area
+                }),
+            ),
             _ => (area, None),
         };
         match &self.view {
             None => f.render_widget(Paragraph::new("reading the view…"), body),
             Some(Err(e)) => draw_refusal(e, body, f.buffer_mut()),
-            Some(Ok(v)) => draw(v, &self.replies, &mut self.state.borrow_mut(), body, f.buffer_mut()),
+            Some(Ok(v)) => draw(
+                v,
+                &self.replies,
+                &mut self.state.borrow_mut(),
+                body,
+                f.buffer_mut(),
+            ),
         }
         if let (Some(r), Some(rect)) = (&self.refusal, last) {
-            f.render_widget(Paragraph::new(r.clone()).style(Style::default().fg(Color::Red)), rect);
+            f.render_widget(
+                Paragraph::new(r.clone()).style(Style::default().fg(Color::Red)),
+                rect,
+            );
         }
     }
 
     fn status(&self, _cx: &Cx<'_>) -> Option<String> {
-        Some(format!("{} · ratatui view · Tab block · r read again", self.agent))
+        Some(format!(
+            "{} · ratatui view · Tab block · r read again",
+            self.agent
+        ))
     }
 }
 
@@ -401,11 +475,23 @@ mod tests {
     fn with_cx<R>(f: impl FnOnce(&Cx<'_>) -> R) -> R {
         let store = crate::store::Store::default();
         let a: AgentId = "sched".into();
-        f(&Cx { agent: &a, store: &store, reflect: None })
+        f(&Cx {
+            agent: &a,
+            store: &store,
+            reflect: None,
+        })
     }
 
     fn sent(out: &[Cmd]) -> Vec<Value> {
-        out.iter().filter_map(|c| if let Cmd::Send { payload, .. } = c { Some(payload.clone()) } else { None }).collect()
+        out.iter()
+            .filter_map(|c| {
+                if let Cmd::Send { payload, .. } = c {
+                    Some(payload.clone())
+                } else {
+                    None
+                }
+            })
+            .collect()
     }
 
     fn panel() -> (RatatuiPanel, Vec<Cmd>) {
@@ -417,8 +503,15 @@ mod tests {
 
     fn drawn(p: &RatatuiPanel) -> String {
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(40, 16)).unwrap();
-        term.draw(|f| with_cx(|cx| p.render(f, f.area(), cx))).unwrap();
-        term.backend().buffer().content().chunks(40).map(|r| r.iter().map(|c| c.symbol()).collect::<String>()).collect::<Vec<_>>().join("\n")
+        term.draw(|f| with_cx(|cx| p.render(f, f.area(), cx)))
+            .unwrap();
+        term.backend()
+            .buffer()
+            .content()
+            .chunks(40)
+            .map(|r| r.iter().map(|c| c.symbol()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     #[test]
@@ -427,13 +520,19 @@ mod tests {
         // one read out; the next goes when its reply is in
         assert_eq!(sent(&out), vec![json!({"type": "list"})]);
         let mut out = Vec::new();
-        assert!(p.on_reply(&json!({"jobs": [{"id": "j1", "target": "agent_a"}]}), &mut out));
+        assert!(p.on_reply(
+            &json!({"jobs": [{"id": "j1", "target": "agent_a"}]}),
+            &mut out
+        ));
         assert_eq!(sent(&out), vec![json!({"type": "history"})]);
         let mut out = Vec::new();
         p.on_reply(&json!({"history": [{"result": "all_done"}]}), &mut out);
         assert!(out.is_empty());
         let text = drawn(&p);
-        assert!(text.contains("agent_a") && text.contains("all_done"), "{text}");
+        assert!(
+            text.contains("agent_a") && text.contains("all_done"),
+            "{text}"
+        );
         assert!(p.needs().watch && !p.needs().rows);
     }
 
@@ -445,7 +544,11 @@ mod tests {
         p.on_reply(&json!({"history": []}), &mut out);
         let mut out = Vec::new();
         assert!(p.on_event(&json!({"type": "fired"}), &mut out));
-        assert_eq!(sent(&out), vec![json!({"type": "history"})], "its type's blocks first, then the star's");
+        assert_eq!(
+            sent(&out),
+            vec![json!({"type": "history"})],
+            "its type's blocks first, then the star's"
+        );
         // the star's block follows the first answer
         let mut out = Vec::new();
         p.on_reply(&json!({"history": []}), &mut out);
@@ -453,14 +556,21 @@ mod tests {
         p.on_reply(&json!({"jobs": []}), &mut Vec::new());
         let mut out = Vec::new();
         assert!(p.on_event(&json!({"type": "other"}), &mut out));
-        assert_eq!(sent(&out), vec![json!({"type": "list"})], "an event no type names reads the star's blocks");
+        assert_eq!(
+            sent(&out),
+            vec![json!({"type": "list"})],
+            "an event no type names reads the star's blocks"
+        );
     }
 
     #[test]
     fn enter_sends_the_row_call_into_its_block_and_down_moves_the_selection() {
         let (mut p, _) = panel();
         let mut out = Vec::new();
-        p.on_reply(&json!({"jobs": [{"id": "j1", "target": "a"}, {"id": "j2", "target": "b"}]}), &mut out);
+        p.on_reply(
+            &json!({"jobs": [{"id": "j1", "target": "a"}, {"id": "j2", "target": "b"}]}),
+            &mut out,
+        );
         p.on_reply(&json!({"history": []}), &mut out);
         let mut out = Vec::new();
         with_cx(|cx| {
@@ -481,7 +591,10 @@ mod tests {
         p.on_reply(&json!({"jobs": []}), &mut out);
         p.on_reply(&json!({"history": []}), &mut out);
         assert!(!p.text_input(), "the focus is on the table");
-        assert!(p.tab(true) && p.tab(true) && !p.tab(true), "the third block is the last; the shell's ring goes on from there");
+        assert!(
+            p.tab(true) && p.tab(true) && !p.tab(true),
+            "the third block is the last; the shell's ring goes on from there"
+        );
         assert!(p.text_input());
         let mut out = Vec::new();
         with_cx(|cx| {
@@ -492,7 +605,10 @@ mod tests {
             assert!(out.is_empty());
             assert_eq!(p.on_key(key(K::Enter), cx, &mut out), Handled::Yes);
         });
-        assert_eq!(sent(&out), vec![json!({"type": "search", "limit": 3, "query": "hi"})]);
+        assert_eq!(
+            sent(&out),
+            vec![json!({"type": "search", "limit": 3, "query": "hi"})]
+        );
         // the reply goes to the block `into` names
         let mut out = Vec::new();
         p.on_reply(&json!({"history": [{"result": "from_say"}]}), &mut out);
@@ -528,7 +644,10 @@ mod tests {
             }
             assert_eq!(p.on_key(key(K::Enter), cx, &mut out), Handled::Yes);
         });
-        assert_eq!(sent(&out), vec![json!({"type": "send", "text": "yo", "client_id": "me_tab"})]);
+        assert_eq!(
+            sent(&out),
+            vec![json!({"type": "send", "text": "yo", "client_id": "me_tab"})]
+        );
         // the reply to the send is not shown in a block; the read blocks are asked again
         let mut out = Vec::new();
         assert!(p.on_reply(&json!({"ok": true}), &mut out));
@@ -546,25 +665,43 @@ mod tests {
         assert!(sent(&out).is_empty(), "the call out is not sent twice");
         // the old call's reply is dropped, then the reads go again from the first block
         let mut out = Vec::new();
-        assert!(p.on_reply(&json!({"jobs": [{"id": "stale", "target": "old_target"}]}), &mut out));
+        assert!(p.on_reply(
+            &json!({"jobs": [{"id": "stale", "target": "old_target"}]}),
+            &mut out
+        ));
         assert_eq!(sent(&out), vec![json!({"type": "list"})]);
         let mut out = Vec::new();
-        p.on_reply(&json!({"jobs": [{"id": "j1", "target": "agent_a"}]}), &mut out);
+        p.on_reply(
+            &json!({"jobs": [{"id": "j1", "target": "agent_a"}]}),
+            &mut out,
+        );
         assert_eq!(sent(&out), vec![json!({"type": "history"})]);
-        p.on_reply(&json!({"history": [{"result": "all_done"}]}), &mut Vec::new());
+        p.on_reply(
+            &json!({"history": [{"result": "all_done"}]}),
+            &mut Vec::new(),
+        );
         let text = drawn(&p);
-        assert!(text.contains("agent_a") && text.contains("all_done") && !text.contains("old_target"), "{text}");
+        assert!(
+            text.contains("agent_a") && text.contains("all_done") && !text.contains("old_target"),
+            "{text}"
+        );
     }
 
     #[test]
     fn a_refused_read_shows_the_kernels_words_and_a_bad_view_draws_its_refusal() {
         let (mut p, _) = panel();
         let mut out = Vec::new();
-        p.on_reply(&json!({"error": "not_allowed", "reason": "no_line"}), &mut out);
+        p.on_reply(
+            &json!({"error": "not_allowed", "reason": "no_line"}),
+            &mut out,
+        );
         let text = drawn(&p);
         assert!(text.contains("refused: not_allowed (no_line)"), "{text}");
         // a refused read after a good one leaves the block as it was
-        p.on_reply(&json!({"history": [{"result": "kept_text"}]}), &mut Vec::new());
+        p.on_reply(
+            &json!({"history": [{"result": "kept_text"}]}),
+            &mut Vec::new(),
+        );
         let mut out = Vec::new();
         p.on_event(&json!({"type": "fired"}), &mut out);
         p.on_reply(&json!({"error": "not_allowed"}), &mut Vec::new());
@@ -600,27 +737,49 @@ mod tests {
         assert_eq!(sent(&out), vec![json!({"type": "status"})]);
         // deltas land before that read's reply and send nothing
         let mut out = Vec::new();
-        assert!(p.on_event(&json!({"type": "part_delta", "text": "streamed_"}), &mut out));
+        assert!(p.on_event(
+            &json!({"type": "part_delta", "text": "streamed_"}),
+            &mut out
+        ));
         assert!(p.on_event(&json!({"type": "part_delta", "text": "words"}), &mut out));
         assert!(out.is_empty(), "a delta reads nothing");
         p.on_reply(&json!({"current": {"phase": "streaming"}}), &mut Vec::new());
         let text = drawn(&p);
-        assert!(text.contains("phase streaming") && text.contains("streamed_words"), "{text}");
+        assert!(
+            text.contains("phase streaming") && text.contains("streamed_words"),
+            "{text}"
+        );
         // the part ends: its text is emptied and the conversation and the pass are read
         let mut out = Vec::new();
         assert!(p.on_event(&json!({"type": "part_end"}), &mut out));
         assert_eq!(sent(&out), vec![json!({"type": "rows"})]);
         assert!(!drawn(&p).contains("streamed_words"));
-        p.on_reply(&json!({"rows": [{"content": "streamed_words"}]}), &mut Vec::new());
+        p.on_reply(
+            &json!({"rows": [{"content": "streamed_words"}]}),
+            &mut Vec::new(),
+        );
         p.on_reply(&json!({"current": {"phase": "done"}}), &mut Vec::new());
         let text = drawn(&p);
-        assert_eq!(text.matches("streamed_words").count(), 1, "the row only:\n{text}");
+        assert_eq!(
+            text.matches("streamed_words").count(),
+            1,
+            "the row only:\n{text}"
+        );
         // the next part starts from nothing; a new view starts from nothing too
-        p.on_event(&json!({"type": "part_delta", "text": "left_over"}), &mut Vec::new());
+        p.on_event(
+            &json!({"type": "part_delta", "text": "left_over"}),
+            &mut Vec::new(),
+        );
         p.on_event(&json!({"type": "part_start"}), &mut Vec::new());
         assert!(!drawn(&p).contains("left_over"));
-        p.on_event(&json!({"type": "part_delta", "text": "left_over"}), &mut Vec::new());
-        p.set_view(fantastic_ratatui::parse(&LIVE_VIEW.replace("\"Pass\"", "\"Now\"")), &mut Vec::new());
+        p.on_event(
+            &json!({"type": "part_delta", "text": "left_over"}),
+            &mut Vec::new(),
+        );
+        p.set_view(
+            fantastic_ratatui::parse(&LIVE_VIEW.replace("\"Pass\"", "\"Now\"")),
+            &mut Vec::new(),
+        );
         assert!(!drawn(&p).contains("left_over"));
         // an event no block maps or appends is not taken
         assert!(!p.on_event(&json!({"type": "token", "text": "x"}), &mut Vec::new()));

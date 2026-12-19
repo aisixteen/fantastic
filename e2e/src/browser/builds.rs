@@ -74,7 +74,14 @@ pub async fn cargo(args: &[&str]) -> crate::Result<()> {
         }
     }
     if !child.wait().await?.success() {
-        let tail: String = tail.chars().rev().take(2000).collect::<Vec<_>>().into_iter().rev().collect();
+        let tail: String = tail
+            .chars()
+            .rev()
+            .take(2000)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
         return Err(format!("cargo {} failed:\n{tail}", args.join(" ")).into());
     }
     Ok(())
@@ -139,10 +146,15 @@ mod tests {
     async fn the_lock_is_exclusive_while_held() {
         let d = oslayer::mkdtemp("e2e-unit-build-").unwrap();
         let held = build_lock(&d).await.unwrap();
-        let again = tokio::time::timeout(std::time::Duration::from_millis(300), build_lock(&d)).await;
+        let again =
+            tokio::time::timeout(std::time::Duration::from_millis(300), build_lock(&d)).await;
         assert!(again.is_err(), "a second build lock must wait");
         drop(held);
-        assert!(tokio::time::timeout(std::time::Duration::from_secs(5), build_lock(&d)).await.is_ok());
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_secs(5), build_lock(&d))
+                .await
+                .is_ok()
+        );
         let _ = std::fs::remove_dir_all(d);
     }
 

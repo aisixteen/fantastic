@@ -8,9 +8,9 @@ use std::time::Duration;
 
 use crate::agent_loop::BackendConfig;
 use crate::provider::{Provider, ProviderError, ProviderEvent, ProviderStream};
+use crate::tests_decl::chat_decls;
 use async_trait::async_trait;
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
-use crate::tests_decl::chat_decls;
 use fantastic_kernel::inbox::InboxReceiver;
 use fantastic_kernel::{Agent, AgentId, Item, Kernel};
 use serde_json::{json, Map, Value};
@@ -242,10 +242,13 @@ impl Handler for FakeExec {
 }
 
 async fn create_one(kernel: &Arc<Kernel>, create: Value) {
-    let _ = fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from("kernel_state"), create)])
-        .await
-        .remove(0)
-        .result;
+    let _ = fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(AgentId::from("kernel_state"), create)],
+    )
+    .await
+    .remove(0)
+    .result;
 }
 
 /// A kernel with the mock backend, the fake exec agent and the given agents on it.
@@ -274,8 +277,12 @@ async fn setup(tmp: &TempDir, agents: &[&str], exec: &str) -> Arc<Kernel> {
     kernel.set_root(Arc::clone(&root));
     fantastic_ram_store::test_support::ensure_memory(&kernel).await;
     for id in agents {
-        let memory =
-            fantastic_ram_store::test_support::memory_meta(&kernel, id, json!({"cli": {"call": ["*"]}})).await;
+        let memory = fantastic_ram_store::test_support::memory_meta(
+            &kernel,
+            id,
+            json!({"cli": {"call": ["*"]}}),
+        )
+        .await;
         let mut create = json!({
             "type": "create_agent",
             "parent_id": "kernel",
@@ -318,10 +325,13 @@ async fn setup(tmp: &TempDir, agents: &[&str], exec: &str) -> Arc<Kernel> {
 }
 
 async fn send(kernel: &Arc<Kernel>, to: &str, payload: Value) -> Value {
-    fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from(to), payload)])
-        .await
-        .remove(0)
-        .result
+    fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(AgentId::from(to), payload)],
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 /// Pull everything queued on `rx` into `seen`, until `ok` holds (about 5 seconds at most).
@@ -460,13 +470,19 @@ async fn a_finished_job_wakes_its_owner_once() {
         woken.contains("exit_code"),
         "no exit code in the wake: {woken}"
     );
-    assert!(woken.contains("[reply to "), "the job's end is not the run's reply: {woken}");
+    assert!(
+        woken.contains("[reply to "),
+        "the job's end is not the run's reply: {woken}"
+    );
     assert!(
         woken.contains("hello from the job"),
         "no tail in the wake: {woken}"
     );
     // the job printed 39 lines, of which the tail shows the last
-    assert!(woken.contains("printed") && woken.contains("39"), "no line total in the wake: {woken}");
+    assert!(
+        woken.contains("printed") && woken.contains("39"),
+        "no line total in the wake: {woken}"
+    );
     // absence window: no event can show nothing happened
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(wakes(&served), 1, "the owner was woken more than once");
@@ -490,17 +506,28 @@ async fn a_job_that_ends_later_wakes_its_idle_owner_once() {
     )
     .await;
     assert!(
-        poll_events(&mut rx, &mut seen, |seen| owes(&kernel, owner) && ended_done(seen)).await,
+        poll_events(&mut rx, &mut seen, |seen| owes(&kernel, owner)
+            && ended_done(seen))
+        .await,
         "the pass did not end with the run open: {seen:?}"
     );
     assert_eq!(served.requests.lock().unwrap().len(), 1);
     release(exec);
-    let woken = await_request(&served, WAKE).await.expect("the job's end never woke its owner");
-    assert!(woken.contains("hello from the job"), "no tail in the wake: {woken}");
+    let woken = await_request(&served, WAKE)
+        .await
+        .expect("the job's end never woke its owner");
+    assert!(
+        woken.contains("hello from the job"),
+        "no tail in the wake: {woken}"
+    );
     // absence window: no event can show nothing happened
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(wakes(&served), 1, "the owner was woken more than once");
-    assert_eq!(served.requests.lock().unwrap().len(), 2, "one pass per job end");
+    assert_eq!(
+        served.requests.lock().unwrap().len(),
+        2,
+        "one pass per job end"
+    );
     assert!(!owes(&kernel, owner), "a finished job's run is still owed");
 }
 
@@ -596,6 +623,14 @@ async fn a_deleted_owner_is_not_woken_by_its_jobs_end() {
     release(exec);
     // absence window: no event can show nothing happened
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(wakes(&served), 0, "a deleted owner was woken by its job's end");
-    assert_eq!(served.requests.lock().unwrap().len(), 1, "a deleted owner ran a pass");
+    assert_eq!(
+        wakes(&served),
+        0,
+        "a deleted owner was woken by its job's end"
+    );
+    assert_eq!(
+        served.requests.lock().unwrap().len(),
+        1,
+        "a deleted owner ran a pass"
+    );
 }

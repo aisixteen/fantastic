@@ -32,7 +32,10 @@ const MAN: &str = include_str!("res/man.txt");
 /// the `read_stream` verb as it is declared (its argument schema).
 #[must_use]
 pub fn read_stream_declared() -> Value {
-    let verb = verbs::VERBS.iter().find(|v| v.name == "read_stream").expect("read_stream is declared");
+    let verb = verbs::VERBS
+        .iter()
+        .find(|v| v.name == "read_stream")
+        .expect("read_stream is declared");
     json!({"read_stream": verb.schema()})
 }
 
@@ -51,7 +54,8 @@ pub const INDEX_HTML: &str = "<!doctype html><html><head><meta charset=\"utf-8\"
 fn files() -> &'static BTreeMap<String, Vec<u8>> {
     static FILES: OnceLock<BTreeMap<String, Vec<u8>>> = OnceLock::new();
     FILES.get_or_init(|| {
-        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(CANVAS_ZIP)).expect("the embedded canvas.zip is a zip");
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(CANVAS_ZIP))
+            .expect("the embedded canvas.zip is a zip");
         let mut out = BTreeMap::new();
         for i in 0..zip.len() {
             let mut entry = zip.by_index(i).expect("an entry of the embedded zip");
@@ -59,8 +63,13 @@ fn files() -> &'static BTreeMap<String, Vec<u8>> {
                 continue;
             }
             let mut bytes = Vec::with_capacity(entry.size() as usize);
-            entry.read_to_end(&mut bytes).expect("inflate an entry of the embedded zip");
-            let name = entry.name().expect("an entry name of the embedded zip").to_string();
+            entry
+                .read_to_end(&mut bytes)
+                .expect("inflate an entry of the embedded zip");
+            let name = entry
+                .name()
+                .expect("an entry name of the embedded zip")
+                .to_string();
             out.insert(name, bytes);
         }
         out.insert("index.html".into(), INDEX_HTML.as_bytes().to_vec());
@@ -145,7 +154,10 @@ impl Handler for CanvasPageBundle {
         if let verbs::Call::ReadStream(a) = &call {
             // the chunk rides at the reply's `bytes` key, as the file bridge's does
             let (head, body) = read_stream(a);
-            return Ok((Some(head), body.map(|b| fantastic_kernel::Blob::key("bytes", b))));
+            return Ok((
+                Some(head),
+                body.map(|b| fantastic_kernel::Blob::key("bytes", b)),
+            ));
         }
         Ok((self.handle(agent_id, call, kernel).await?, None))
     }
@@ -160,7 +172,11 @@ mod tests {
     use super::*;
 
     fn rs(path: &str, offset: Option<u64>, length: Option<u64>) -> verbs::ReadStream {
-        verbs::ReadStream { path: path.into(), offset: offset.unwrap_or(0), length }
+        verbs::ReadStream {
+            path: path.into(),
+            offset: offset.unwrap_or(0),
+            length,
+        }
     }
 
     #[test]
@@ -178,7 +194,13 @@ mod tests {
         let names: Vec<&str> = f.keys().map(String::as_str).collect();
         assert_eq!(
             names,
-            ["bundle.min.js", "bundle.min.js.map", "client.min.js", "client.min.js.map", "index.html"],
+            [
+                "bundle.min.js",
+                "bundle.min.js.map",
+                "client.min.js",
+                "client.min.js.map",
+                "index.html"
+            ],
             "the page, the base thin client, their maps and the mount page; nothing else"
         );
         assert!(f["bundle.min.js"].len() > 500_000, "vendors are inlined");
@@ -190,14 +212,17 @@ mod tests {
     /// A kernel holding the agent `id` (its bundle is the one under test).
     fn kernel_with(id: &str) -> std::sync::Arc<Kernel> {
         let kernel = Arc::new(Kernel::new());
-        fantastic_kernel::test_support::register(&kernel, fantastic_kernel::Agent::new(
-            AgentId::from(id),
-            None,
-            None,
-            Default::default(),
-            std::path::PathBuf::new(),
-            false,
-        ));
+        fantastic_kernel::test_support::register(
+            &kernel,
+            fantastic_kernel::Agent::new(
+                AgentId::from(id),
+                None,
+                None,
+                Default::default(),
+                std::path::PathBuf::new(),
+                false,
+            ),
+        );
         kernel
     }
 
@@ -208,10 +233,15 @@ mod tests {
         id: &str,
         payload: Value,
     ) -> (Value, Option<fantastic_kernel::Blob>) {
-        let (reply, body) =
-            fantastic_kernel::Bundle::handle_binary(&CanvasPageBundle, &AgentId::from(id), Arc::new(payload), None, kernel)
-                .await
-                .expect("handled");
+        let (reply, body) = fantastic_kernel::Bundle::handle_binary(
+            &CanvasPageBundle,
+            &AgentId::from(id),
+            Arc::new(payload),
+            None,
+            kernel,
+        )
+        .await
+        .expect("handled");
         (reply.unwrap_or(Value::Null), body)
     }
 
@@ -221,38 +251,108 @@ mod tests {
     #[tokio::test]
     async fn the_canvas_page_checks_every_call_against_its_declared_verbs() {
         let kernel = kernel_with("canvas_page");
-        let r = ask(&kernel, "canvas_page", json!({"type": "zzz_nope"})).await.0;
+        let r = ask(&kernel, "canvas_page", json!({"type": "zzz_nope"}))
+            .await
+            .0;
         assert_eq!(r["reason"], "unhandled", "{r}");
         for n in ["read_stream", "reflect"] {
             assert!(r["error"].as_str().unwrap().contains(n), "{n} in {r}");
         }
         for v in verbs::VERBS {
-            let r = ask(&kernel, "canvas_page", json!({"type": v.name, "zzz_unknown": 1})).await.0;
-            assert_eq!((r["reason"].as_str(), r["arg"].as_str()), (Some("bad_arg"), Some("zzz_unknown")), "{}: {r}", v.name);
+            let r = ask(
+                &kernel,
+                "canvas_page",
+                json!({"type": v.name, "zzz_unknown": 1}),
+            )
+            .await
+            .0;
+            assert_eq!(
+                (r["reason"].as_str(), r["arg"].as_str()),
+                (Some("bad_arg"), Some("zzz_unknown")),
+                "{}: {r}",
+                v.name
+            );
         }
-        let r = ask(&kernel, "canvas_page", json!({"type": "read_stream"})).await.0;
-        assert_eq!((r["reason"].as_str(), r["arg"].as_str()), (Some("missing_arg"), Some("path")), "{r}");
-        let r = ask(&kernel, "canvas_page", json!({"type": "read_stream", "path": 3})).await.0;
-        assert_eq!((r["reason"].as_str(), r["arg"].as_str()), (Some("bad_arg"), Some("path")), "{r}");
-        let r = ask(&kernel, "canvas_page", json!({"type": "read_stream", "path": "index.html", "offset": "0"})).await.0;
-        assert_eq!((r["reason"].as_str(), r["arg"].as_str()), (Some("bad_arg"), Some("offset")), "{r}");
-        let r = ask(&kernel, "canvas_page", json!({"type": "read_stream", "path": "/index.html"})).await.0;
-        assert_eq!((r["reason"].as_str(), r["arg"].as_str()), (Some("bad_arg"), Some("path")), "{r}");
+        let r = ask(&kernel, "canvas_page", json!({"type": "read_stream"}))
+            .await
+            .0;
+        assert_eq!(
+            (r["reason"].as_str(), r["arg"].as_str()),
+            (Some("missing_arg"), Some("path")),
+            "{r}"
+        );
+        let r = ask(
+            &kernel,
+            "canvas_page",
+            json!({"type": "read_stream", "path": 3}),
+        )
+        .await
+        .0;
+        assert_eq!(
+            (r["reason"].as_str(), r["arg"].as_str()),
+            (Some("bad_arg"), Some("path")),
+            "{r}"
+        );
+        let r = ask(
+            &kernel,
+            "canvas_page",
+            json!({"type": "read_stream", "path": "index.html", "offset": "0"}),
+        )
+        .await
+        .0;
+        assert_eq!(
+            (r["reason"].as_str(), r["arg"].as_str()),
+            (Some("bad_arg"), Some("offset")),
+            "{r}"
+        );
+        let r = ask(
+            &kernel,
+            "canvas_page",
+            json!({"type": "read_stream", "path": "/index.html"}),
+        )
+        .await
+        .0;
+        assert_eq!(
+            (r["reason"].as_str(), r["arg"].as_str()),
+            (Some("bad_arg"), Some("path")),
+            "{r}"
+        );
     }
 
     #[tokio::test]
     async fn reflect_and_read_stream_answer() {
         let kernel = kernel_with("canvas_page");
-        let r = ask(&kernel, "canvas_page", json!({"type": "reflect"})).await.0;
+        let r = ask(&kernel, "canvas_page", json!({"type": "reflect"}))
+            .await
+            .0;
         assert_eq!(r["id"], "canvas_page", "{r}");
-        assert!(r["files"].as_array().unwrap().iter().any(|f| f == "index.html"), "{r}");
-        let (head, body) = ask(&kernel, "canvas_page", json!({"type": "read_stream", "path": "index.html", "length": 6})).await;
+        assert!(
+            r["files"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f == "index.html"),
+            "{r}"
+        );
+        let (head, body) = ask(
+            &kernel,
+            "canvas_page",
+            json!({"type": "read_stream", "path": "index.html", "length": 6}),
+        )
+        .await;
         assert_eq!(head["next_offset"], json!(6), "{head}");
         assert_eq!(body.unwrap().bytes, INDEX_HTML.as_bytes()[..6]);
         // the declaration the web host reads off the record names `read_stream`
         let declared = read_stream_declared();
-        assert!(declared["read_stream"]["properties"].get("path").is_some(), "{declared}");
-        assert_eq!(declared["read_stream"]["required"], json!(["path"]), "{declared}");
+        assert!(
+            declared["read_stream"]["properties"].get("path").is_some(),
+            "{declared}"
+        );
+        assert_eq!(
+            declared["read_stream"]["required"],
+            json!(["path"]),
+            "{declared}"
+        );
     }
 
     #[test]
@@ -274,12 +374,20 @@ mod tests {
 
     /// THE RELEASE PAGE GUARD (#922): the page files that name the debug page hook's global as a
     /// whole name (`__fantasticNoise` and `__fantasticWebgl` are other names), in name order.
-    fn naming_the_debug_hook<'a>(files: impl IntoIterator<Item = (&'a String, &'a Vec<u8>)>) -> Vec<String> {
+    fn naming_the_debug_hook<'a>(
+        files: impl IntoIterator<Item = (&'a String, &'a Vec<u8>)>,
+    ) -> Vec<String> {
         let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'$';
         let names = |bytes: &[u8]| {
-            bytes.windows(DEBUG_HOOK.len()).enumerate().any(|(i, w)| w == DEBUG_HOOK && bytes.get(i + DEBUG_HOOK.len()).is_none_or(|&b| !word(b)))
+            bytes.windows(DEBUG_HOOK.len()).enumerate().any(|(i, w)| {
+                w == DEBUG_HOOK && bytes.get(i + DEBUG_HOOK.len()).is_none_or(|&b| !word(b))
+            })
         };
-        let mut out: Vec<String> = files.into_iter().filter(|(_, bytes)| names(bytes)).map(|(name, _)| name.clone()).collect();
+        let mut out: Vec<String> = files
+            .into_iter()
+            .filter(|(_, bytes)| names(bytes))
+            .map(|(name, _)| name.clone())
+            .collect();
         out.sort();
         out
     }
@@ -287,7 +395,11 @@ mod tests {
     #[cfg(not(debug_assertions))]
     #[test]
     fn the_release_page_has_no_debug_hook() {
-        assert_eq!(naming_the_debug_hook(files()), Vec::<String>::new(), "a release build serves no debug page hook (#922)");
+        assert_eq!(
+            naming_the_debug_hook(files()),
+            Vec::<String>::new(),
+            "a release build serves no debug page hook (#922)"
+        );
     }
 
     /// The negative control of [`the_release_page_has_no_debug_hook`]: on a debug build's page the
@@ -295,14 +407,23 @@ mod tests {
     #[cfg(debug_assertions)]
     #[test]
     fn the_debug_page_carries_the_debug_hook_and_the_guard_names_it() {
-        assert_eq!(naming_the_debug_hook(files()), ["bundle.min.js", "bundle.min.js.map"]);
+        assert_eq!(
+            naming_the_debug_hook(files()),
+            ["bundle.min.js", "bundle.min.js.map"]
+        );
     }
 
     #[test]
     fn the_release_page_guard_names_a_planted_hook_and_passes_the_other_names() {
         let planted: BTreeMap<String, Vec<u8>> = [
-            ("a.js", &b"x;Object.defineProperty(w,\"__fantastic\",{value:h})"[..]),
-            ("b.js", b"globalThis.__fantasticNoise=1;window.__fantasticWebgl={}"),
+            (
+                "a.js",
+                &b"x;Object.defineProperty(w,\"__fantastic\",{value:h})"[..],
+            ),
+            (
+                "b.js",
+                b"globalThis.__fantasticNoise=1;window.__fantasticWebgl={}",
+            ),
             ("c.js", b"window.__fantastic.state()"),
             ("d.js", b"ends with __fantastic"),
             ("e.js", b"__fantastic$x __fantastic_y __fantastic9"),

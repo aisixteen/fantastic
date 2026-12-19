@@ -50,7 +50,14 @@ fn parts_are_the_same_at_every_chunk_size() {
         let (ev, sp) = run(&text, n);
         assert_eq!(
             shape(&ev),
-            vec![("start", "text"), ("end", "text"), ("start", "thinking"), ("end", "thinking"), ("start", "text"), ("end", "text")],
+            vec![
+                ("start", "text"),
+                ("end", "text"),
+                ("start", "thinking"),
+                ("end", "thinking"),
+                ("start", "text"),
+                ("end", "text")
+            ],
             "{n}"
         );
         assert_eq!(sp.parts.len(), 3, "{n}");
@@ -72,7 +79,11 @@ fn parts_are_the_same_at_every_chunk_size() {
 fn an_open_block_when_the_pass_ends_is_not_aborted_by_a_call() {
     // a cut call is prose in the stream: nothing opens, nothing aborts
     let (ev, _) = run("{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"x\"},\"payload\":{\"type\":\"wr", 3);
-    assert_eq!(shape(&ev), vec![("start", "text"), ("end", "text")], "{ev:?}");
+    assert_eq!(
+        shape(&ev),
+        vec![("start", "text"), ("end", "text")],
+        "{ev:?}"
+    );
 }
 
 /// ONLY THE ANSWER ACTS: a call inside `<think>` streams as thinking.
@@ -87,16 +98,29 @@ fn a_call_inside_a_thought_is_thinking_text() {
 #[test]
 fn an_empty_thought_opens_and_ends_its_part() {
     let mut sp = PartSplitter::new("ai");
-    assert_eq!(shape(&sp.feed("<think>")), vec![("start", "thinking")], "seen at the marker");
+    assert_eq!(
+        shape(&sp.feed("<think>")),
+        vec![("start", "thinking")],
+        "seen at the marker"
+    );
     assert!(sp.in_think());
     let mut ev = sp.feed(&format!("</think>ok {DONE}"));
     ev.extend(sp.finish());
-    assert_eq!(shape(&ev), vec![("end", "thinking"), ("start", "text"), ("end", "text")], "{ev:?}");
+    assert_eq!(
+        shape(&ev),
+        vec![("end", "thinking"), ("start", "text"), ("end", "text")],
+        "{ev:?}"
+    );
     for n in [1, 3, 100] {
         let (ev, _) = run(&format!("<think></think>ok {DONE}"), n);
         assert_eq!(
             shape(&ev),
-            vec![("start", "thinking"), ("end", "thinking"), ("start", "text"), ("end", "text")],
+            vec![
+                ("start", "thinking"),
+                ("end", "thinking"),
+                ("start", "text"),
+                ("end", "text")
+            ],
             "{n}"
         );
     }
@@ -110,9 +134,16 @@ fn the_cut_marker_is_a_marker_not_a_half_answer() {
     );
     assert_eq!(
         m.lines().collect::<Vec<_>>(),
-        vec!["[model stopped generating]", "said this", "[a send call to x was not sent]"]
+        vec![
+            "[model stopped generating]",
+            "said this",
+            "[a send call to x was not sent]"
+        ]
     );
-    assert_eq!(cut_marker("<think>hmm", "stopped by rx"), "[stopped by rx while thinking]");
+    assert_eq!(
+        cut_marker("<think>hmm", "stopped by rx"),
+        "[stopped by rx while thinking]"
+    );
 }
 
 // ─── through an AI agent ─────────────────────────────────────────────────────
@@ -162,7 +193,10 @@ fn slow_scripts() -> std::sync::MutexGuard<'static, HashMap<String, Arc<SlowScri
 }
 
 fn slow(agent: &AgentId, scripts: &[&str], step: Duration) -> Arc<SlowScript> {
-    let s = Arc::new(SlowScript::new(scripts.iter().map(|t| (*t).to_string()).collect(), step));
+    let s = Arc::new(SlowScript::new(
+        scripts.iter().map(|t| (*t).to_string()).collect(),
+        step,
+    ));
     slow_scripts().insert(agent.as_str().to_string(), Arc::clone(&s));
     s
 }
@@ -197,7 +231,9 @@ impl Provider for SlowProvider {
                     if !step.is_zero() {
                         tokio::time::sleep(step).await;
                     }
-                    script.chunks.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    script
+                        .chunks
+                        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     script.progress.notify_waiters();
                     Ok(ProviderEvent::Token(c))
                 }
@@ -229,7 +265,10 @@ impl Handler for SlowBundle {
         let me = agent_id.as_str().to_string();
         let script_now = move || {
             Arc::clone(slow_scripts().entry(me.clone()).or_insert_with(|| {
-                Arc::new(SlowScript::new(std::collections::VecDeque::new(), Duration::ZERO))
+                Arc::new(SlowScript::new(
+                    std::collections::VecDeque::new(),
+                    Duration::ZERO,
+                ))
             }))
         };
         let reply = verbs::handle(
@@ -303,10 +342,13 @@ async fn ram_store(kernel: &Arc<Kernel>, id: &str) {
 }
 
 async fn call(kernel: &Arc<Kernel>, target: &str, payload: Value) -> Value {
-    fantastic_kernel::test_support::send_settled(kernel, vec![Item::new(AgentId::from(target), payload)])
-        .await
-        .remove(0)
-        .result
+    fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(AgentId::from(target), payload)],
+    )
+    .await
+    .remove(0)
+    .result
 }
 
 /// A registered reader of `src`'s traffic.
@@ -351,7 +393,12 @@ async fn until_requests(s: &Arc<SlowScript>, n: usize) {
 
 /// Wait until the provider has streamed `n` chunks (some text is out).
 async fn until_chunks(s: &Arc<SlowScript>, n: usize) {
-    until_progress(s, |s| s.chunks.load(std::sync::atomic::Ordering::SeqCst) >= n, &format!("{n} chunks")).await;
+    until_progress(
+        s,
+        |s| s.chunks.load(std::sync::atomic::Ordering::SeqCst) >= n,
+        &format!("{n} chunks"),
+    )
+    .await;
 }
 
 /// Wake on each request and chunk until `done`; the bound only FAILS a hang.
@@ -368,7 +415,10 @@ async fn until_progress(s: &Arc<SlowScript>, done: impl Fn(&SlowScript) -> bool,
             woken.await;
         }
     };
-    if tokio::time::timeout(Duration::from_secs(60), wait).await.is_err() {
+    if tokio::time::timeout(Duration::from_secs(60), wait)
+        .await
+        .is_err()
+    {
         panic!("timed out waiting for {what}: {} requests", s.requests());
     }
 }
@@ -398,11 +448,21 @@ async fn a_model_that_stops_with_a_block_open_leaves_the_marker_on_top() {
     let open_call =
         "going\n{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{\"type\":\"refl";
     let fp = slow(&ai, &[open_call, DONE], Duration::ZERO);
-    call(&kernel, ai.as_str(), json!({"type": "send", "client_id": "cli", "text": "go"})).await;
+    call(
+        &kernel,
+        ai.as_str(),
+        json!({"type": "send", "client_id": "cli", "text": "go"}),
+    )
+    .await;
     // a cut pass ends: the next message's pass sees the marker (#795, nothing re-asks
     // it). Sent once the first pass is over: one sent while it reads would be its own
     assert!(crate::tests::settle(&kernel).await);
-    call(&kernel, ai.as_str(), json!({"type": "send", "client_id": "cli", "text": "next"})).await;
+    call(
+        &kernel,
+        ai.as_str(),
+        json!({"type": "send", "client_id": "cli", "text": "next"}),
+    )
+    .await;
     until_requests(&fp, 2).await;
     // the second pass ends before its parts are read
     assert!(crate::tests::settle(&kernel).await);
@@ -447,17 +507,26 @@ async fn stop_during_a_stalled_stream_clears_generating() {
     let k = Arc::clone(&kernel);
     let target = ai.clone();
     let pass_task = tokio::spawn(async move {
-        crate::tests::settled(&k, fantastic_kernel::test_support::send_settled(&k, vec![Item::new(
-            target,
-            json!({"type": "send", "text": "go", "client_id": "tab"}),
-        )]))
+        crate::tests::settled(
+            &k,
+            fantastic_kernel::test_support::send_settled(
+                &k,
+                vec![Item::new(
+                    target,
+                    json!({"type": "send", "text": "go", "client_id": "tab"}),
+                )],
+            ),
+        )
         .await
         .remove(0)
     });
     until_requests(&fp, 1).await;
     let before = as_agent(
         "rx",
-        fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(ai.clone(), json!({"type": "status"}))]),
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(ai.clone(), json!({"type": "status"}))],
+        ),
     )
     .await
     .remove(0)
@@ -465,14 +534,20 @@ async fn stop_during_a_stalled_stream_clears_generating() {
     assert_eq!(before["generating"], json!(true), "{before}");
     let out = as_agent(
         "rx",
-        fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(ai.clone(), json!({"type": "stop"}))]),
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(ai.clone(), json!({"type": "stop"}))],
+        ),
     )
     .await
     .remove(0);
     assert_eq!(out.result, json!({"stopped": true}), "{:?}", out.result);
     let after = as_agent(
         "rx",
-        fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(ai.clone(), json!({"type": "status"}))]),
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(ai.clone(), json!({"type": "status"}))],
+        ),
     )
     .await
     .remove(0)
@@ -535,24 +610,36 @@ async fn stop_closes_a_stalled_pass_the_kernel_cancel_did_not_reach() {
     let k = Arc::clone(&kernel);
     let target = ai.clone();
     let pass_task = tokio::spawn(async move {
-        crate::tests::settled(&k, fantastic_kernel::test_support::send_settled(&k, vec![Item::new(
-            target,
-            json!({"type": "send", "text": "go", "client_id": "tab"}),
-        )]))
+        crate::tests::settled(
+            &k,
+            fantastic_kernel::test_support::send_settled(
+                &k,
+                vec![Item::new(
+                    target,
+                    json!({"type": "send", "text": "go", "client_id": "tab"}),
+                )],
+            ),
+        )
         .await
         .remove(0)
     });
     until_requests(&fp, 1).await;
     let out = as_agent(
         "rx",
-        fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(ai.clone(), json!({"type": "stop"}))]),
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(ai.clone(), json!({"type": "stop"}))],
+        ),
     )
     .await
     .remove(0);
     assert_eq!(out.result, json!({"stopped": true}), "{:?}", out.result);
     let after = as_agent(
         "rx",
-        fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(ai.clone(), json!({"type": "status"}))]),
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(ai.clone(), json!({"type": "status"}))],
+        ),
     )
     .await
     .remove(0)
@@ -570,10 +657,13 @@ async fn stop_closes_a_stalled_pass_the_kernel_cancel_did_not_reach() {
     *fp.step.lock().unwrap() = Duration::ZERO;
     let next = as_agent(
         "rx",
-        fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            ai.clone(),
-            json!({"type": "send", "text": "after", "client_id": "tab"}),
-        )]),
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
+                ai.clone(),
+                json!({"type": "send", "text": "after", "client_id": "tab"}),
+            )],
+        ),
     )
     .await
     .remove(0)
@@ -604,22 +694,37 @@ async fn stop_reaches_a_reply_woken_pass() {
     // the reply is the agent's own arrival, delivered in its task
     as_agent(ai.clone(), async {
         kernel.spawn_task(&ai, "deliver_reply", async move {
-            crate::route::deliver(&k, &target, target.as_str(), "tool reply", "tab", born, false, true)
-                .await;
+            crate::route::deliver(
+                &k,
+                &target,
+                target.as_str(),
+                "tool reply",
+                "tab",
+                born,
+                false,
+                true,
+            )
+            .await;
         });
     })
     .await;
     until_requests(&fp, 1).await;
     let out = as_agent(
         "rx",
-        fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(ai.clone(), json!({"type": "stop"}))]),
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(ai.clone(), json!({"type": "stop"}))],
+        ),
     )
     .await
     .remove(0);
     assert_eq!(out.result, json!({"stopped": true}), "{:?}", out.result);
     let after = as_agent(
         "rx",
-        fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(ai.clone(), json!({"type": "status"}))]),
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(ai.clone(), json!({"type": "status"}))],
+        ),
     )
     .await
     .remove(0)
@@ -636,10 +741,13 @@ async fn stop_reaches_a_reply_woken_pass() {
     *fp.step.lock().unwrap() = Duration::ZERO;
     let next = as_agent(
         "rx",
-        fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            ai.clone(),
-            json!({"type": "send", "text": "after", "client_id": "tab"}),
-        )]),
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
+                ai.clone(),
+                json!({"type": "send", "text": "after", "client_id": "tab"}),
+            )],
+        ),
     )
     .await
     .remove(0)
@@ -667,10 +775,16 @@ async fn stop_aborts_a_send_the_kernel_cancel_does_not_find() {
     let k = Arc::clone(&kernel);
     let target = ai.clone();
     let pass_task = tokio::spawn(async move {
-        crate::tests::settled(&k, fantastic_kernel::test_support::send_settled(&k, vec![Item::new(
-            target,
-            json!({"type": "send", "text": "go", "client_id": "tab"}),
-        )]))
+        crate::tests::settled(
+            &k,
+            fantastic_kernel::test_support::send_settled(
+                &k,
+                vec![Item::new(
+                    target,
+                    json!({"type": "send", "text": "go", "client_id": "tab"}),
+                )],
+            ),
+        )
         .await
         .remove(0)
     });
@@ -684,17 +798,28 @@ async fn stop_aborts_a_send_the_kernel_cancel_does_not_find() {
     }
     let out = as_agent(
         "rx",
-        fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(ai.clone(), json!({"type": "stop"}))]),
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(ai.clone(), json!({"type": "stop"}))],
+        ),
     )
     .await
     .remove(0);
     assert_eq!(out.result, json!({"stopped": true}), "{:?}", out.result);
     // the message was acked when it was stored (#795); the stop's abort ended the pass
     let pass_out = pass_task.await.expect("the pass task");
-    assert_eq!(pass_out.result["accepted"], json!(true), "{:?}", pass_out.result);
+    assert_eq!(
+        pass_out.result["accepted"],
+        json!(true),
+        "{:?}",
+        pass_out.result
+    );
     let after = as_agent(
         "rx",
-        fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(ai.clone(), json!({"type": "status"}))]),
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(ai.clone(), json!({"type": "status"}))],
+        ),
     )
     .await
     .remove(0)
@@ -711,10 +836,13 @@ async fn stop_aborts_a_send_the_kernel_cancel_does_not_find() {
     *fp.step.lock().unwrap() = Duration::ZERO;
     let next = as_agent(
         "rx",
-        fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
-            ai.clone(),
-            json!({"type": "send", "text": "after", "client_id": "tab"}),
-        )]),
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
+                ai.clone(),
+                json!({"type": "send", "text": "after", "client_id": "tab"}),
+            )],
+        ),
     )
     .await
     .remove(0)
@@ -740,17 +868,26 @@ async fn a_receiver_stops_the_stream_and_the_pass_keeps_a_marker() {
     let k = Arc::clone(&kernel);
     let target = ai.clone();
     let pass_task = tokio::spawn(async move {
-        crate::tests::settled(&k, fantastic_kernel::test_support::send_settled(&k, vec![Item::new(
-            target,
-            json!({"type": "send", "text": "go", "client_id": "tab"}),
-        )]))
+        crate::tests::settled(
+            &k,
+            fantastic_kernel::test_support::send_settled(
+                &k,
+                vec![Item::new(
+                    target,
+                    json!({"type": "send", "text": "go", "client_id": "tab"}),
+                )],
+            ),
+        )
         .await
         .remove(0)
     });
     until_chunks(&fp, 4).await; // "partial words" has streamed
     let out = as_agent(
         "rx",
-        fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(ai.clone(), json!({"type": "stop"}))]),
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(ai.clone(), json!({"type": "stop"}))],
+        ),
     )
     .await
     .remove(0);
@@ -807,10 +944,13 @@ async fn rows_is_a_view_of_what_the_agent_holds() {
         let k = Arc::clone(&kernel);
         let target = ai.clone();
         async move {
-            as_agent("viewer", fantastic_kernel::test_support::send_settled(&k, vec![Item::new(target, payload)]))
-                .await
-                .remove(0)
-                .result
+            as_agent(
+                "viewer",
+                fantastic_kernel::test_support::send_settled(&k, vec![Item::new(target, payload)]),
+            )
+            .await
+            .remove(0)
+            .result
         }
     };
     let cold = rows(json!({"type": "rows"})).await;
@@ -820,13 +960,21 @@ async fn rows_is_a_view_of_what_the_agent_holds() {
         "{cold}"
     );
     let fp = slow(&ai, &["hello there", DONE], Duration::ZERO);
-    call(&kernel, ai.as_str(), json!({"type": "send", "client_id": "cli", "text": "hi"})).await;
+    call(
+        &kernel,
+        ai.as_str(),
+        json!({"type": "send", "client_id": "cli", "text": "hi"}),
+    )
+    .await;
     until_requests(&fp, 2).await;
     // the prose attempt is re-asked inside the pass (#795) and its rows land after the
     // second request starts: wait until the head holds the whole pass — hi, done — so
     // the two reads below page one settled head (each `rows` call is atomic; two
     // calls are not one snapshot)
-    assert!(crate::tests::settle(&kernel).await, "the agent never went quiet");
+    assert!(
+        crate::tests::settle(&kernel).await,
+        "the agent never went quiet"
+    );
     let settled = rows(json!({"type": "rows"})).await;
     // hi, the prose attempt and its re-ask (kept, `kind: attempt`), done
     assert_eq!(settled["total"], json!(4), "{settled}");
@@ -849,7 +997,10 @@ async fn rows_is_a_view_of_what_the_agent_holds() {
     ram_store(&kernel, "stranger").await;
     let out = as_agent(
         "stranger",
-        fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(ai.clone(), json!({"type": "rows"}))]),
+        fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(ai.clone(), json!({"type": "rows"}))],
+        ),
     )
     .await
     .remove(0);
@@ -875,10 +1026,16 @@ async fn status_during_a_stream_is_json() {
     let k = Arc::clone(&kernel);
     let target = ai.clone();
     let pass_task = tokio::spawn(async move {
-        crate::tests::settled(&k, fantastic_kernel::test_support::send_settled(&k, vec![Item::new(
-            target,
-            json!({"type": "send", "client_id": "cli", "text": "go"}),
-        )]))
+        crate::tests::settled(
+            &k,
+            fantastic_kernel::test_support::send_settled(
+                &k,
+                vec![Item::new(
+                    target,
+                    json!({"type": "send", "client_id": "cli", "text": "go"}),
+                )],
+            ),
+        )
         .await
         .remove(0)
     });
@@ -911,9 +1068,19 @@ async fn a_cut_pass_sends_nothing_not_even_its_closed_calls() {
         "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{\"type\":\"refl";
     let pass = format!("{done_one} then {open_two}");
     let fp = slow(&ai, &[&pass, DONE], Duration::ZERO);
-    call(&kernel, ai.as_str(), json!({"type": "send", "client_id": "cli", "text": "go"})).await;
+    call(
+        &kernel,
+        ai.as_str(),
+        json!({"type": "send", "client_id": "cli", "text": "go"}),
+    )
+    .await;
     assert!(crate::tests::settle(&kernel).await);
-    call(&kernel, ai.as_str(), json!({"type": "send", "client_id": "cli", "text": "next"})).await;
+    call(
+        &kernel,
+        ai.as_str(),
+        json!({"type": "send", "client_id": "cli", "text": "next"}),
+    )
+    .await;
     until_requests(&fp, 2).await;
     let marker = last_assistant(&fp, 1);
     assert_eq!(
@@ -949,12 +1116,20 @@ async fn deltas_never_reach_the_state_stream() {
     }));
     let said = format!("checking\n{CALL}");
     let fp = slow(&ai, &[said.as_str(), DONE], Duration::ZERO);
-    call(&kernel, ai.as_str(), json!({"type": "send", "client_id": "cli", "text": "go"})).await;
+    call(
+        &kernel,
+        ai.as_str(),
+        json!({"type": "send", "client_id": "cli", "text": "go"}),
+    )
+    .await;
     until_requests(&fp, 2).await;
     // The second request is served while the second pass already streams: its
     // `part_start` may be in the inbox. Judge the first pass's part, up to its end.
     let mut inbox = types(&drain_parts(&mut rx));
-    let first_end = inbox.iter().position(|t| t == "part_end").expect("a part_end");
+    let first_end = inbox
+        .iter()
+        .position(|t| t == "part_end")
+        .expect("a part_end");
     inbox.truncate(first_end + 1);
     assert!(inbox.iter().any(|t| t == "part_delta"), "{inbox:?}");
     assert_eq!(
@@ -1003,4 +1178,3 @@ fn stop_rows_keeps_the_partial_text() {
     assert_eq!(shown, Some("partial words".to_string()));
     assert_eq!(notice, "[your pass was stopped by rx]");
 }
-

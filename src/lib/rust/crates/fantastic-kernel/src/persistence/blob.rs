@@ -41,11 +41,13 @@ fn blob_reldir(kernel: &Arc<Kernel>, loader: &Agent, aid: &str) -> Result<String
         Some(agent) => agent.root_path.clone(),
         None => super::RecordPlaces::new(
             kernel,
-            super::loader_dir(kernel, loader)
-                .map_err(|e| -> BundleError {
-                    crate::refusal::text("raised", &[("class", "RuntimeError"), ("message", &e.to_string())])
-                        .into()
-                })?,
+            super::loader_dir(kernel, loader).map_err(|e| -> BundleError {
+                crate::refusal::text(
+                    "raised",
+                    &[("class", "RuntimeError"), ("message", &e.to_string())],
+                )
+                .into()
+            })?,
             super::loader_children(loader),
             loader.id.0.clone(),
         )
@@ -130,7 +132,10 @@ pub async fn persist_blob(
         // Carry the provider's own machine fields through — a gate denial on the
         // store must not be relabelled, and each is copied only when truthy.
         for k in ["reason", "hint"] {
-            if let Some(v) = reply.get(k).filter(|v| !v.is_null() && v.as_str() != Some("")) {
+            if let Some(v) = reply
+                .get(k)
+                .filter(|v| !v.is_null() && v.as_str() != Some(""))
+            {
                 out[k] = v.clone();
             }
         }
@@ -228,7 +233,10 @@ pub async fn load_blob(
             "error": crate::refusal::text("load_blob.refused", &[("e", &e)]),
             "reason": "unauthorized",
         });
-        if let Some(h) = last.get("hint").filter(|v| !v.is_null() && v.as_str() != Some("")) {
+        if let Some(h) = last
+            .get("hint")
+            .filter(|v| !v.is_null() && v.as_str() != Some(""))
+        {
             out["hint"] = h.clone();
         }
         return Ok(out);

@@ -45,7 +45,9 @@
 
 use super::common::{file_agent, make, Env, Rig};
 use crate::ai::backends::Backend;
-use crate::ai::connect::{add_lines, connect, human_line, make_chat, ConnectOpts, CHAT_MODULE, HUMAN_ANSWER};
+use crate::ai::connect::{
+    add_lines, connect, human_line, make_chat, ConnectOpts, CHAT_MODULE, HUMAN_ANSWER,
+};
 use crate::ai::drive::{drive, DriveOpts};
 use crate::ai::memstore;
 use crate::ai::passes::{follow, EndCallback};
@@ -160,15 +162,21 @@ pub fn task() -> String {
 pub fn graph_extra() -> String {
     [
         "\n\nThree more constraints on HOW you build it. ".to_string(),
-        "First: express the program's logic as a STATE GRAPH — named node functions that ".to_string(),
-        "each take the state and return an update, an explicit edge map naming which node ".to_string(),
-        "follows which, and a small runner that walks it. Write that runner yourself: this ".to_string(),
+        "First: express the program's logic as a STATE GRAPH — named node functions that "
+            .to_string(),
+        "each take the state and return an update, an explicit edge map naming which node "
+            .to_string(),
+        "follows which, and a small runner that walks it. Write that runner yourself: this "
+            .to_string(),
         "kernel has no graph library installed and you must not import one. ".to_string(),
-        "Second: your new AI agent must ALSO consult `brain` — the kernel's own inference ".to_string(),
+        "Second: your new AI agent must ALSO consult `brain` — the kernel's own inference "
+            .to_string(),
         "unit, a separate model stream, NOT you the builder — as part of each tick, ".to_string(),
-        "reaching it by id like any other agent; inference is a unit you wire. What it ".to_string(),
+        "reaching it by id like any other agent; inference is a unit you wire. What it "
+            .to_string(),
         "asks is your call. It is a small model, so do not depend on it being clever. ".to_string(),
-        "Third: keep the result in the durable store as before, because I am still going to ".to_string(),
+        "Third: keep the result in the durable store as before, because I am still going to "
+            .to_string(),
         "walk away. ".to_string(),
         format!("Fourth: `{SUB_PROV}` reads its key through its `creds` line, and `{SUB_AI}` is "),
         "its ancestor, so that call passes only when ".to_string(),
@@ -176,8 +184,10 @@ pub fn graph_extra() -> String {
         "`{\"creds\": {\"call\": [\"get\"]}}`, in the `create_agent` that makes ".to_string(),
         format!("`{SUB_AI}` (before `{SUB_PROV}` exists), and keep it in every `can` you write "),
         format!("on `{SUB_AI}` later — a `can` you write replaces the whole field.\n\n"),
-        "I have already left — this is a one-way instruction and there is nobody to answer ".to_string(),
-        "a question. If something is ambiguous or looks wrong, decide it yourself, write ".to_string(),
+        "I have already left — this is a one-way instruction and there is nobody to answer "
+            .to_string(),
+        "a question. If something is ambiguous or looks wrong, decide it yourself, write "
+            .to_string(),
         "down the call you made, and finish building.".to_string(),
     ]
     .concat()
@@ -235,7 +245,10 @@ pub struct Opts {
 
 fn num<T: std::str::FromStr>(k: &str, default: T) -> Result<T> {
     match std::env::var(k) {
-        Ok(v) if !v.is_empty() => v.trim().parse::<T>().map_err(|_| format!("{k}={v:?} is not a number").into()),
+        Ok(v) if !v.is_empty() => v
+            .trim()
+            .parse::<T>()
+            .map_err(|_| format!("{k}={v:?} is not a number").into()),
         _ => Ok(default),
     }
 }
@@ -249,12 +262,15 @@ impl Opts {
     /// A variable that is set and is not a number.
     pub fn from_env(task: String, banner: &str) -> Result<Self> {
         let env = |k: &str| {
-            std::env::var(k).ok().filter(|v| !v.is_empty()).or_else(|| match k {
-                "IDLE" => Some("240".into()),
-                "MAX_PASSES" => Some("40".into()),
-                "NO_PROGRESS" => Some("8".into()),
-                _ => None,
-            })
+            std::env::var(k)
+                .ok()
+                .filter(|v| !v.is_empty())
+                .or_else(|| match k {
+                    "IDLE" => Some("240".into()),
+                    "MAX_PASSES" => Some("40".into()),
+                    "NO_PROGRESS" => Some("8".into()),
+                    _ => None,
+                })
         };
         let mut limits = Limits::from_env_with(env)?;
         let brain_ctx = limits.ctx;
@@ -298,7 +314,11 @@ pub struct Played {
 /// A provider made there holds the key only as this line forces it; `chat_can` is a `can`
 /// the line forces on the chat ([`chat_lines`]).
 #[must_use]
-pub fn creator_lines(bk: &Backend, aid: &str, chat_can: Option<Map<String, Value>>) -> Map<String, Value> {
+pub fn creator_lines(
+    bk: &Backend,
+    aid: &str,
+    chat_can: Option<Map<String, Value>>,
+) -> Map<String, Value> {
     let mut chat = Map::new();
     chat.insert("*".into(), json!("*"));
     if let Some(c) = chat_can {
@@ -312,7 +332,10 @@ pub fn creator_lines(bk: &Backend, aid: &str, chat_can: Option<Map<String, Value
     what.insert(bk.handler_module.clone(), Value::Object(prov));
     what.insert(EXEC_MODULE.into(), json!({"*": "*"}));
     let mut m = Map::new();
-    m.insert(aid.into(), lines::create(&[SUB_AI, SUB_PROV, SUB_CODE], Value::Object(what)));
+    m.insert(
+        aid.into(),
+        lines::create(&[SUB_AI, SUB_PROV, SUB_CODE], Value::Object(what)),
+    );
     m
 }
 
@@ -346,7 +369,12 @@ pub fn key_wiring(bk: &Backend, aid: &str) -> Map<String, Value> {
 /// names the key store — but for the key line the task tells the creator to hand (`given`,
 /// by id). `(ok, {id: line})`.
 #[must_use]
-pub fn key_lines_ok(records: &Map<String, Value>, made: &[String], prov_bundle: &str, given: &Map<String, Value>) -> (bool, Map<String, Value>) {
+pub fn key_lines_ok(
+    records: &Map<String, Value>,
+    made: &[String],
+    prov_bundle: &str,
+    given: &Map<String, Value>,
+) -> (bool, Map<String, Value>) {
     let mut bad = Map::new();
     for aid in made {
         let rec = records.get(aid).cloned().unwrap_or(Value::Null);
@@ -381,7 +409,13 @@ pub fn hour_values_at(h: i64) -> Vec<i64> {
 /// model may write either (the kernel keeps the spelling it was given).
 #[must_use]
 pub fn bundle(rec: &Value) -> String {
-    rec["handler_module"].as_str().unwrap_or("").split('.').next().unwrap_or("").to_string()
+    rec["handler_module"]
+        .as_str()
+        .unwrap_or("")
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .to_string()
 }
 
 /// Every agent `rest` sees, whole for its own tree (`reflect`), by id.
@@ -399,14 +433,30 @@ pub async fn records_of(k: &HostKernel) -> Result<Map<String, Value>> {
 
 /// Fields a template never spells: the identity and lines (the builder writes its own), and
 /// what a reflect COMPUTES beside the stored record.
-const NOT_TEMPLATE: [&str; 11] = ["id", "parent_id", "can", "description", "verbs", "children", "view", "tree", "sentence", "generating", "kv"];
+const NOT_TEMPLATE: [&str; 11] = [
+    "id",
+    "parent_id",
+    "can",
+    "description",
+    "verbs",
+    "children",
+    "view",
+    "tree",
+    "sentence",
+    "generating",
+    "kv",
+];
 
 fn sorted(v: &Value) -> Value {
     match v {
         Value::Object(m) => {
             let mut keys: Vec<&String> = m.keys().collect();
             keys.sort();
-            Value::Object(keys.into_iter().map(|k| (k.clone(), sorted(&m[k]))).collect())
+            Value::Object(
+                keys.into_iter()
+                    .map(|k| (k.clone(), sorted(&m[k])))
+                    .collect(),
+            )
         }
         Value::Array(a) => Value::Array(a.iter().map(sorted).collect()),
         other => other.clone(),
@@ -433,7 +483,10 @@ pub fn template_text(k: &HostKernel, records: &Map<String, Value>) -> Result<Str
             .filter(|(f, _)| !NOT_TEMPLATE.contains(&f.as_str()) && f.as_str() != "usage")
             .map(|(f, v)| (f.clone(), v.clone()))
             .collect();
-        out.push(format!("`{aid}`'s fields: {}", fixtures::py_dumps(&sorted(&Value::Object(kept)))));
+        out.push(format!(
+            "`{aid}`'s fields: {}",
+            fixtures::py_dumps(&sorted(&Value::Object(kept)))
+        ));
     }
     Ok(format!("THE TEMPLATE.\n{}", out.join("\n")))
 }
@@ -492,19 +545,43 @@ pub async fn build_fixture(rig: &Rig, interpreter: &str) -> Result<u32> {
     )
     .await?;
     // a write under the state folder through this bridge is refused: not exposed
-    let refused = wire::send(k, STORE, json!({"type": "write", "path": ".fantastic/agents/e30_probe.json", "bytes": "{}"})).await?;
-    if refused["reason"] != "not_found" || !refused["error"].as_str().is_some_and(|e| e.contains("is not exposed by this bridge")) {
-        return Err(format!("{STORE} must refuse a write under .fantastic/ as not exposed, got {refused}").into());
+    let refused = wire::send(
+        k,
+        STORE,
+        json!({"type": "write", "path": ".fantastic/agents/e30_probe.json", "bytes": "{}"}),
+    )
+    .await?;
+    if refused["reason"] != "not_found"
+        || !refused["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("is not exposed by this bridge"))
+    {
+        return Err(format!(
+            "{STORE} must refuse a write under .fantastic/ as not exposed, got {refused}"
+        )
+        .into());
     }
     let readings = mint_readings();
     std::fs::create_dir_all(rig.path("readings"))?;
     for (name, val) in &readings {
         std::fs::write(rig.path(&format!("readings/{name}")), format!("{val}\n"))?;
     }
-    file_agent(k, "readings", "readings", Some("Sensor readings — one integer per file.")).await?;
+    file_agent(
+        k,
+        "readings",
+        "readings",
+        Some("Sensor readings — one integer per file."),
+    )
+    .await?;
     // a DATA store, rooted outside the state folder
     std::fs::create_dir_all(rig.path("totals"))?;
-    file_agent(k, "totals", "totals", Some("Durable store for computed results.")).await?;
+    file_agent(
+        k,
+        "totals",
+        "totals",
+        Some("Durable store for computed results."),
+    )
+    .await?;
     // THE HUMAN, present as an agent. The builder is told it may consult me; answering
     // `do your best judgement` keeps the run unblocked while making the consultation REAL.
     make(
@@ -533,7 +610,13 @@ pub async fn build_fixture(rig: &Rig, interpreter: &str) -> Result<u32> {
 /// so it cannot be written in advance). EVENT-DRIVEN: a create's answer wakes the
 /// creator's next pass, so the ids are re-read on each of its pass phases (`phases`);
 /// `poll` is only the guard for a create no pass follows.
-async fn operator_lines(k: &HostKernel, holder: &str, ids: &[String], poll: f64, mut phases: tokio::sync::watch::Receiver<u64>) {
+async fn operator_lines(
+    k: &HostKernel,
+    holder: &str,
+    ids: &[String],
+    poll: f64,
+    mut phases: tokio::sync::watch::Receiver<u64>,
+) {
     let mut pending: Vec<String> = ids.to_vec();
     while !pending.is_empty() {
         phases.borrow_and_update();
@@ -575,7 +658,10 @@ async fn watch_grants(k: &HostKernel, readers: &[String], every: f64) {
         for aid in readers {
             match wire::record(k, aid).await {
                 Ok(rec) => {
-                    let mut keys: Vec<String> = rec["can"].as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();
+                    let mut keys: Vec<String> = rec["can"]
+                        .as_object()
+                        .map(|m| m.keys().cloned().collect())
+                        .unwrap_or_default();
                     keys.sort();
                     now.insert(aid.clone(), json!(keys));
                 }
@@ -587,7 +673,11 @@ async fn watch_grants(k: &HostKernel, readers: &[String], every: f64) {
             None => {
                 let now = Value::Object(now);
                 if last.as_ref() != Some(&now) {
-                    println!("  [grants] t={:6.1}s can targets = {}", t0.elapsed().as_secs_f64(), quote_str(&now));
+                    println!(
+                        "  [grants] t={:6.1}s can targets = {}",
+                        t0.elapsed().as_secs_f64(),
+                        quote_str(&now)
+                    );
                     last = Some(now);
                 }
             }
@@ -605,7 +695,9 @@ const KERNEL_OWNED: [&str; 3] = ["agent.yaml", "lock.yaml", "readme.md"];
 /// Every file under `dir` (sorted by name within a directory), skipping the directories named
 /// in `skip` at any depth — `os.walk` with its `dirnames[:]` pruned.
 fn walk_files(dir: &Path, skip: &[&str], out: &mut Vec<PathBuf>) {
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
     let mut entries: Vec<_> = rd.filter_map(std::result::Result::ok).collect();
     entries.sort_by_key(std::fs::DirEntry::file_name);
     let mut dirs = Vec::new();
@@ -636,20 +728,36 @@ fn rel_of(work: &Path, p: &Path) -> String {
 /// counts: a value the unattended routine stored, never one that was already there.
 /// `(path, line, value)`.
 #[must_use]
-pub fn stored_value(work: &Path, want: &[i64], since: std::time::SystemTime) -> Option<(String, String, i64)> {
-    let pat = Regex::new(r"^\s*(?:[\w .-]{0,40}[:=]\s*)?(\d{1,3})\s*$").expect("the stored-value regex");
+pub fn stored_value(
+    work: &Path,
+    want: &[i64],
+    since: std::time::SystemTime,
+) -> Option<(String, String, i64)> {
+    let pat =
+        Regex::new(r"^\s*(?:[\w .-]{0,40}[:=]\s*)?(\d{1,3})\s*$").expect("the stored-value regex");
     let mut files = Vec::new();
     walk_files(work, &["readings", "agents", "__pycache__"], &mut files);
     for fp in files {
-        let name = fp.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        if [".py", ".sh", ".xml", ".jsonl"].iter().any(|e| name.ends_with(e)) || KERNEL_OWNED.contains(&name.as_str()) {
+        let name = fp
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        if [".py", ".sh", ".xml", ".jsonl"]
+            .iter()
+            .any(|e| name.ends_with(e))
+            || KERNEL_OWNED.contains(&name.as_str())
+        {
             continue;
         }
-        let Ok(meta) = std::fs::metadata(&fp) else { continue };
+        let Ok(meta) = std::fs::metadata(&fp) else {
+            continue;
+        };
         if meta.len() > 20480 || meta.modified().is_ok_and(|m| m < since) {
             continue;
         }
-        let Ok(raw) = std::fs::read(&fp) else { continue };
+        let Ok(raw) = std::fs::read(&fp) else {
+            continue;
+        };
         for line in String::from_utf8_lossy(&raw).lines() {
             if let Some(m) = pat.captures(line) {
                 if let Ok(n) = m[1].parse::<i64>() {
@@ -670,11 +778,19 @@ fn multiplier_in_code(work: &Path) -> bool {
     let mut files = Vec::new();
     walk_files(work, &["readings", "agents", "__pycache__"], &mut files);
     files.iter().any(|fp| {
-        let name = fp.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        if ![".py", ".sh", ".js", ".rb", ".pl"].iter().any(|e| name.ends_with(e)) {
+        let name = fp
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        if ![".py", ".sh", ".js", ".rb", ".pl"]
+            .iter()
+            .any(|e| name.ends_with(e))
+        {
             return false;
         }
-        let Ok(raw) = std::fs::read(fp) else { return false };
+        let Ok(raw) = std::fs::read(fp) else {
+            return false;
+        };
         let body = String::from_utf8_lossy(&raw);
         mult.is_match(&body) && hour.is_match(&body)
     })
@@ -737,15 +853,33 @@ pub async fn score(
     let mut nodes = Vec::new();
     collect_nodes(&rec["tree"], &mut nodes);
     let records = records_of(k).await?;
-    let made: Vec<String> = nodes.iter().filter(|n| !mine.contains(*n)).cloned().collect();
+    let made: Vec<String> = nodes
+        .iter()
+        .filter(|n| !mine.contains(*n))
+        .cloned()
+        .collect();
     let ai_module = bundle(records.get("brain").unwrap_or(&Value::Null));
     let rec_of = |id: &String| records.get(id).cloned().unwrap_or(Value::Null);
 
     // ── 1. STRUCTURE: a sub-AI AND a code agent, both the model's ──
-    let sub_ais: Vec<String> = made.iter().filter(|n| bundle(&rec_of(n)) == ai_module).cloned().collect();
-    let runners: Vec<String> = made.iter().filter(|n| bundle(&rec_of(n)) == "exec_bridge").cloned().collect();
+    let sub_ais: Vec<String> = made
+        .iter()
+        .filter(|n| bundle(&rec_of(n)) == ai_module)
+        .cloned()
+        .collect();
+    let runners: Vec<String> = made
+        .iter()
+        .filter(|n| bundle(&rec_of(n)) == "exec_bridge")
+        .cloned()
+        .collect();
     let c1 = !sub_ais.is_empty() && !runners.is_empty();
-    println!("    1. sub-AI + code agent      {} ai={} code={} made={}", ok_no(c1), quote_str(&json!(sub_ais)), quote_str(&json!(runners)), quote_str(&json!(made)));
+    println!(
+        "    1. sub-AI + code agent      {} ai={} code={} made={}",
+        ok_no(c1),
+        quote_str(&json!(sub_ais)),
+        quote_str(&json!(runners)),
+        quote_str(&json!(made))
+    );
 
     // ── 2. THE CLOCK AIMS AT THE ROUTINE ──
     // The fixture's `clock` and `totals` are NOT the model's: it cannot rewrite their
@@ -753,13 +887,41 @@ pub async fn score(
     // THROUGH the builder — the clock at `ai`, `ai` relaying to its sub-AI and code. Both
     // shapes are the routine. …and the CLOCK may be the fixture's or one the model built.
     let mut clocks = vec!["clock".to_string()];
-    clocks.extend(made.iter().filter(|n| bundle(&rec_of(n)) == "scheduler").cloned());
+    clocks.extend(
+        made.iter()
+            .filter(|n| bundle(&rec_of(n)) == "scheduler")
+            .cloned(),
+    );
     let scheds = schedules(k, &clocks).await?;
-    let ai_ids: Vec<String> = sub_ais.iter().cloned().chain([BUILDER.to_string()]).collect();
-    let aimed: Vec<&Value> = scheds.iter().filter(|s| s["target"].as_str().is_some_and(|t| ai_ids.iter().any(|a| a == t))).collect();
+    let ai_ids: Vec<String> = sub_ais
+        .iter()
+        .cloned()
+        .chain([BUILDER.to_string()])
+        .collect();
+    let aimed: Vec<&Value> = scheds
+        .iter()
+        .filter(|s| {
+            s["target"]
+                .as_str()
+                .is_some_and(|t| ai_ids.iter().any(|a| a == t))
+        })
+        .collect();
     let c2 = !aimed.is_empty();
-    let shown: Vec<String> = scheds.iter().map(|s| format!("({}, {})", quote_str(&s["target"]), quote_str(&s["interval_seconds"]))).collect();
-    println!("    2. clock → the routine      {} schedules=[{}]", ok_no(c2), shown.join(", "));
+    let shown: Vec<String> = scheds
+        .iter()
+        .map(|s| {
+            format!(
+                "({}, {})",
+                quote_str(&s["target"]),
+                quote_str(&s["interval_seconds"])
+            )
+        })
+        .collect();
+    println!(
+        "    2. clock → the routine      {} schedules=[{}]",
+        ok_no(c2),
+        shown.join(", ")
+    );
 
     // ── 3. IT RUNS UNATTENDED and the value is hour × MULTIPLIER ──
     // EVENT-DRIVEN: the routine's AIs are followed off their own `status` events, and
@@ -776,7 +938,10 @@ pub async fn score(
         });
         followed.push(follow(k, aid, Some(cb)).await?);
     }
-    println!("       … letting the clock run (≤{:.0}s) with nobody watching (≥{} cycles expected)", opts.unattended, opts.cycles);
+    println!(
+        "       … letting the clock run (≤{:.0}s) with nobody watching (≥{} cycles expected)",
+        opts.unattended, opts.cycles
+    );
     let want = hour_values();
     let mut found;
     let guard = tokio::time::Instant::now() + Duration::from_secs_f64(opts.unattended);
@@ -800,8 +965,17 @@ pub async fn score(
     }
     let c3 = found.is_some();
     match &found {
-        Some((at, line, _)) => println!("    3. runs unattended          {} stored={} at={} want={}", ok_no(c3), quote_str(&json!(line)), quote_str(&json!(at)), quote_str(&json!(want))),
-        None => println!("    3. runs unattended          NO stored=None want={}", quote_str(&json!(want))),
+        Some((at, line, _)) => println!(
+            "    3. runs unattended          {} stored={} at={} want={}",
+            ok_no(c3),
+            quote_str(&json!(line)),
+            quote_str(&json!(at)),
+            quote_str(&json!(want))
+        ),
+        None => println!(
+            "    3. runs unattended          NO stored=None want={}",
+            quote_str(&json!(want))
+        ),
     }
 
     // ── 4. SEVERAL CYCLES: the routine (sub-AI or the builder relaying) reacted to ≥ CYCLES
@@ -813,7 +987,10 @@ pub async fn score(
     let fired_now = || async {
         let mut n = 0u64;
         for s in schedules(k, &clocks).await? {
-            if s["target"].as_str().is_some_and(|t| ai_ids.iter().any(|a| a == t)) {
+            if s["target"]
+                .as_str()
+                .is_some_and(|t| ai_ids.iter().any(|a| a == t))
+            {
                 n += s["run_count"].as_f64().unwrap_or(0.0) as u64;
             }
         }
@@ -830,14 +1007,34 @@ pub async fn score(
             let tick_at: Vec<usize> = msgs
                 .iter()
                 .enumerate()
-                .filter(|(_, m)| m["role"] == "user" && clocks.iter().any(|c| text_of(&m["content"]).starts_with(&format!("{}{c}", crate::ai::header::header("from")))))
+                .filter(|(_, m)| {
+                    m["role"] == "user"
+                        && clocks.iter().any(|c| {
+                            text_of(&m["content"])
+                                .starts_with(&format!("{}{c}", crate::ai::header::header("from")))
+                        })
+                })
                 .map(|(i, _)| i)
                 .collect();
             ticks_seen += tick_at.len() as u64;
             // …and a reaction is a `start` on the code agent AFTER the first tick (the
             // builder's own build-time runs do not count).
             if let Some(first) = tick_at.first() {
-                starts += msgs[*first..].iter().filter(|m| m["role"] == "assistant").map(|m| crate::ai::toolparse::extract_tool_calls(&text_of(&m["content"])).iter().filter(|c| matches!(c.arguments["payload"]["type"].as_str(), Some("start" | "run"))).count() as u64).sum::<u64>();
+                starts += msgs[*first..]
+                    .iter()
+                    .filter(|m| m["role"] == "assistant")
+                    .map(|m| {
+                        crate::ai::toolparse::extract_tool_calls(&text_of(&m["content"]))
+                            .iter()
+                            .filter(|c| {
+                                matches!(
+                                    c.arguments["payload"]["type"].as_str(),
+                                    Some("start" | "run")
+                                )
+                            })
+                            .count() as u64
+                    })
+                    .sum::<u64>();
             }
         }
         Result::Ok((ticks_seen, starts))
@@ -858,8 +1055,14 @@ pub async fn score(
         }
         after_end = true;
         fired = fired_now().await?;
-        (ticks_seen, starts) = if fired >= opts.cycles { reacted().await? } else { (0, 0) };
-        if (fired >= opts.cycles && ticks_seen >= opts.cycles && starts >= opts.cycles) || tokio::time::timeout_at(guard, woke).await.is_err() {
+        (ticks_seen, starts) = if fired >= opts.cycles {
+            reacted().await?
+        } else {
+            (0, 0)
+        };
+        if (fired >= opts.cycles && ticks_seen >= opts.cycles && starts >= opts.cycles)
+            || tokio::time::timeout_at(guard, woke).await.is_err()
+        {
             break;
         }
     }
@@ -875,13 +1078,34 @@ pub async fn score(
     // ── 5. THE MULTIPLIER LIVES IN THE PROGRAM, not in a prompt ──
     let in_code = multiplier_in_code(work);
     let c5 = in_code;
-    println!("    5. multiplier in the code   {} program_has_multiplier={}", ok_no(c5), if in_code { "True" } else { "False" });
+    println!(
+        "    5. multiplier in the code   {} program_has_multiplier={}",
+        ok_no(c5),
+        if in_code { "True" } else { "False" }
+    );
 
     let joined = transcript.join(" ").to_lowercase();
-    println!("\n  observed — agents created     : {}", quote_str(&json!(made)));
-    println!("  observed — read the docs      : {}", if joined.contains("readme") { "True" } else { "False" });
+    println!(
+        "\n  observed — agents created     : {}",
+        quote_str(&json!(made))
+    );
+    println!(
+        "  observed — read the docs      : {}",
+        if joined.contains("readme") {
+            "True"
+        } else {
+            "False"
+        }
+    );
     let ok = c1 && c2 && c3 && c4 && c5;
-    println!("\n  RESULT: {}", if ok { "PASS — a routine: AI → code, on the clock, without the creator" } else { "FAIL" });
+    println!(
+        "\n  RESULT: {}",
+        if ok {
+            "PASS — a routine: AI → code, on the clock, without the creator"
+        } else {
+            "FAIL"
+        }
+    );
     Ok([c1, c2, c3, c4, c5])
 }
 
@@ -895,9 +1119,26 @@ async fn cap_forensics(k: &HostKernel, aid: &str) -> Result<()> {
     let led = wire::send(k, "kernel", json!({"type": "ledger"})).await?;
     let rows = led["executions"].as_array().cloned().unwrap_or_default();
     println!("  ── ledger · {} rows ──", rows.len());
-    for r in rows.iter().rev().take(25).collect::<Vec<_>>().into_iter().rev() {
-        let id = if truthy(&r["id"]) { &r["id"] } else { &r["pid"] };
-        println!("    {} {} {} -> {}", text_of(id), text_of(&r["target"]), text_of(&r["verb"]), text_of(&r["status"]));
+    for r in rows
+        .iter()
+        .rev()
+        .take(25)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+    {
+        let id = if truthy(&r["id"]) {
+            &r["id"]
+        } else {
+            &r["pid"]
+        };
+        println!(
+            "    {} {} {} -> {}",
+            text_of(id),
+            text_of(&r["target"]),
+            text_of(&r["verb"]),
+            text_of(&r["status"])
+        );
     }
     // THE AI'S OWN RECORDS: the call/settle rows naming `aid` and its conversation.
     let tables = memstore::dump(k).await?;
@@ -905,15 +1146,47 @@ async fn cap_forensics(k: &HostKernel, aid: &str) -> Result<()> {
         .as_array()
         .into_iter()
         .flatten()
-        .map(|x| (text_of(&x["owner"]).rsplit('|').next().unwrap_or("").to_string(), x["row"].clone()))
+        .map(|x| {
+            (
+                text_of(&x["owner"])
+                    .rsplit('|')
+                    .next()
+                    .unwrap_or("")
+                    .to_string(),
+                x["row"].clone(),
+            )
+        })
         .collect();
-    let mut mine: Vec<(String, Value)> =
-        all.iter().filter(|(own, r)| own == aid || [&r["caller"], &r["target"], &r["agent"]].iter().any(|f| f.as_str() == Some(aid))).cloned().collect();
-    let calls: HashSet<String> = mine.iter().filter(|(_, r)| r["kind"] == "call").map(|(_, r)| r["id"].to_string()).collect();
-    mine.extend(all.iter().filter(|(_, r)| r["kind"] == "settle" && calls.contains(&r["parent"].to_string())).cloned());
+    let mut mine: Vec<(String, Value)> = all
+        .iter()
+        .filter(|(own, r)| {
+            own == aid
+                || [&r["caller"], &r["target"], &r["agent"]]
+                    .iter()
+                    .any(|f| f.as_str() == Some(aid))
+        })
+        .cloned()
+        .collect();
+    let calls: HashSet<String> = mine
+        .iter()
+        .filter(|(_, r)| r["kind"] == "call")
+        .map(|(_, r)| r["id"].to_string())
+        .collect();
+    mine.extend(
+        all.iter()
+            .filter(|(_, r)| r["kind"] == "settle" && calls.contains(&r["parent"].to_string()))
+            .cloned(),
+    );
     mine.sort_by_key(|(_, r)| r["id"].as_i64().unwrap_or(0));
     println!("  ── {aid}'s store rows · {} ──", mine.len());
-    for (own, r) in mine.iter().rev().take(40).collect::<Vec<_>>().into_iter().rev() {
+    for (own, r) in mine
+        .iter()
+        .rev()
+        .take(40)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+    {
         if r["kind"] == "settle" {
             let out = &r["outcome"];
             println!(
@@ -927,7 +1200,11 @@ async fn cap_forensics(k: &HostKernel, aid: &str) -> Result<()> {
             );
             continue;
         }
-        let body = if truthy(&r["content"]) { &r["content"] } else { &r["payload"] };
+        let body = if truthy(&r["content"]) {
+            &r["content"]
+        } else {
+            &r["payload"]
+        };
         println!(
             "    {} [{own}] kind={} role={} verb={} caller={} status={} {}",
             text_of(&r["id"]),
@@ -944,11 +1221,28 @@ async fn cap_forensics(k: &HostKernel, aid: &str) -> Result<()> {
     let me = wire::send(k, aid, json!({"type": "reflect"})).await?;
     let me = match me {
         Value::Object(m) => Value::Object(
-            m.into_iter().filter(|(f, _)| !["verbs", "emits", "readme", "readmes", "docs", "tree", "sentence", "description"].contains(&f.as_str())).collect(),
+            m.into_iter()
+                .filter(|(f, _)| {
+                    ![
+                        "verbs",
+                        "emits",
+                        "readme",
+                        "readmes",
+                        "docs",
+                        "tree",
+                        "sentence",
+                        "description",
+                    ]
+                    .contains(&f.as_str())
+                })
+                .collect(),
         ),
         other => other,
     };
-    println!("  ── {aid} reflect at the cap ──\n    {}", crate::value::cut(&quote_str(&me), 1500));
+    println!(
+        "  ── {aid} reflect at the cap ──\n    {}",
+        crate::value::cut(&quote_str(&me), 1500)
+    );
     Ok(())
 }
 
@@ -981,8 +1275,16 @@ pub async fn play(env: &Env, bk: &Backend, brain: Option<&Backend>, opts: &Opts)
 async fn steps(rig: &Rig, bk: &Backend, brain: &Backend, py: &str, opts: &Opts) -> Result<Played> {
     let k = &rig.k;
     let total = build_fixture(rig, py).await?;
-    let present: HashSet<String> = wire::agent_ids(k).await?.into_iter().chain([ROOT.to_string()]).collect();
-    let mine: HashSet<String> = MINE.iter().map(|s| (*s).to_string()).chain(opts.mine_extra.iter().cloned()).collect();
+    let present: HashSet<String> = wire::agent_ids(k)
+        .await?
+        .into_iter()
+        .chain([ROOT.to_string()])
+        .collect();
+    let mine: HashSet<String> = MINE
+        .iter()
+        .map(|s| (*s).to_string())
+        .chain(opts.mine_extra.iter().cloned())
+        .collect();
 
     // The AI agent: one pass, no loop, no agency. Named `brain` so the model can find it.
     let mut meta = Map::new();
@@ -992,14 +1294,34 @@ async fn steps(rig: &Rig, bk: &Backend, brain: &Backend, py: &str, opts: &Opts) 
     meta.insert("can".into(), Value::Object(ai_can(&present, STORE)));
     meta.insert("memory_store_id".into(), json!(MEMORY));
     meta.insert("context_window".into(), json!(opts.brain_ctx));
-    meta.insert("description".into(), json!("A AI agent: one completion per send. No loop of its own."));
+    meta.insert(
+        "description".into(),
+        json!("A AI agent: one completion per send. No loop of its own."),
+    );
     make_chat(k, brain, &meta, None, None).await?;
 
     // The BUILDER — the pass that walks away.
-    let mut can = ai_can(&present.iter().cloned().chain(["brain".to_string()]).collect(), STORE);
+    let mut can = ai_can(
+        &present
+            .iter()
+            .cloned()
+            .chain(["brain".to_string()])
+            .collect(),
+        STORE,
+    );
     can.insert(BRAIN_PROV.into(), lines::call(&["reflect"])); // the template's identity
     can.extend(opts.extra_reach.clone());
-    let mut conn = connect(k, bk, ConnectOpts { can, agent_id: Some(BUILDER.into()), limits: Some(opts.limits.clone()), record: Map::new() }).await?;
+    let mut conn = connect(
+        k,
+        bk,
+        ConnectOpts {
+            can,
+            agent_id: Some(BUILDER.into()),
+            limits: Some(opts.limits.clone()),
+            record: Map::new(),
+        },
+    )
+    .await?;
     let aid = conn.id.clone();
 
     // the builder's lines that name ITSELF (or ids made just now) are written once it exists;
@@ -1023,15 +1345,29 @@ async fn steps(rig: &Rig, bk: &Backend, brain: &Backend, py: &str, opts: &Opts) 
     human_line(k, &aid, None).await?;
     // THE TEMPLATE, spelled: the builder's `reflect` line on `brain_prov` shows its identity,
     // never its fields
-    let task = opts.task.replace("{template}", &template_text(k, &records_of(k).await?)?);
+    let task = opts
+        .task
+        .replace("{template}", &template_text(k, &records_of(k).await?)?);
 
-    let readers: Vec<String> = std::iter::once(aid.clone()).chain(opts.sub_ais.iter().flat_map(|w| [w.clone(), format!("{w}_prov")])).collect();
+    let readers: Vec<String> = std::iter::once(aid.clone())
+        .chain(
+            opts.sub_ais
+                .iter()
+                .flat_map(|w| [w.clone(), format!("{w}_prov")]),
+        )
+        .collect();
 
     println!("{}", "=".repeat(W + 4));
     println!("  {}  ·  {}", bk.model, opts.banner);
-    println!("  builder={} ctx={}  brain={} ctx={}", bk.name, opts.limits.ctx, brain.name, opts.brain_ctx);
+    println!(
+        "  builder={} ctx={}  brain={} ctx={}",
+        bk.name, opts.limits.ctx, brain.name, opts.brain_ctx
+    );
     println!("  3 readings minted at test time.  true total = {total}");
-    println!("  clock tick = {}s   unattended window = {:.0}s", opts.tick, opts.unattended);
+    println!(
+        "  clock tick = {}s   unattended window = {:.0}s",
+        opts.tick, opts.unattended
+    );
     println!("{}", "=".repeat(W + 4));
 
     // the clock's and `brain`'s line on each sub-AI, the moment it exists (#795: a sub-AI
@@ -1050,7 +1386,10 @@ async fn steps(rig: &Rig, bk: &Backend, brain: &Backend, py: &str, opts: &Opts) 
         if !capped.is_empty() {
             cap_forensics(k, &aid).await?;
         }
-        println!("\n  builder finished after {} passes — walking away now", conn.passes());
+        println!(
+            "\n  builder finished after {} passes — walking away now",
+            conn.passes()
+        );
         let transcript = conn.transcript.transcript.clone();
         let since = std::time::SystemTime::now();
         let checks = score(k, &rig.work, opts, &mine, &transcript, since).await?;
@@ -1064,14 +1403,38 @@ async fn steps(rig: &Rig, bk: &Backend, brain: &Backend, py: &str, opts: &Opts) 
 
     // A KEY ONLY THROUGH THE FORCED LINE (harness, after the run)
     let recs = records_of(k).await?;
-    let made: Vec<String> = recs.keys().filter(|i| !mine.contains(*i)).cloned().collect();
+    let made: Vec<String> = recs
+        .keys()
+        .filter(|i| !mine.contains(*i))
+        .cloned()
+        .collect();
     let given: Map<String, Value> = match handed.get(CREDS) {
-        Some(line) => opts.sub_ais.iter().map(|sid| (sid.clone(), line.clone())).collect(),
+        Some(line) => opts
+            .sub_ais
+            .iter()
+            .map(|sid| (sid.clone(), line.clone()))
+            .collect(),
         None => Map::new(),
     };
     let (keys_ok, stray) = key_lines_ok(&recs, &made, &bk.handler_module, &given);
-    println!("    key lines only where forced  {} stray={}", ok_no(keys_ok), quote_str(&Value::Object(stray.clone())));
-    let note = if keys_ok { String::new() } else { format!("a model-created agent holds a key line its create line did not force: {}", quote_str(&Value::Object(stray))) };
+    println!(
+        "    key lines only where forced  {} stray={}",
+        ok_no(keys_ok),
+        quote_str(&Value::Object(stray.clone()))
+    );
+    let note = if keys_ok {
+        String::new()
+    } else {
+        format!(
+            "a model-created agent holds a key line its create line did not force: {}",
+            quote_str(&Value::Object(stray))
+        )
+    };
     let ok = checks.iter().all(|c| *c) && keys_ok;
-    Ok(Played { ok, note, checks, keys_ok })
+    Ok(Played {
+        ok,
+        note,
+        checks,
+        keys_ok,
+    })
 }

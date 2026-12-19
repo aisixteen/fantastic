@@ -110,7 +110,10 @@ mod tests {
 
     #[test]
     fn dumps_spacing_is_comma_and_colon_space() {
-        assert_eq!(py_dumps(&json!([{"a": 1, "b": [1, 2]}, "é\n"])), "[{\"a\": 1, \"b\": [1, 2]}, \"é\\n\"]");
+        assert_eq!(
+            py_dumps(&json!([{"a": 1, "b": [1, 2]}, "é\n"])),
+            "[{\"a\": 1, \"b\": [1, 2]}, \"é\\n\"]"
+        );
         assert_eq!(py_dumps(&json!({})), "{}");
     }
 

@@ -7,7 +7,7 @@
 
 use serde_json::Value;
 
-use super::{js, Q, Ui};
+use super::{js, Ui, Q};
 
 /// Shared page-side definitions: the terminal frames, a screen's text, one frame by agent.
 fn defs() -> String {
@@ -45,7 +45,9 @@ pub fn frames_expr() -> String {
 /// `n` terminals, each with something on its screen.
 #[must_use]
 pub fn up_expr(n: usize) -> String {
-    x(&format!("T().length === {n} && T().every((t) => scr(t.b.xterm).trim().length > 0)"))
+    x(&format!(
+        "T().length === {n} && T().every((t) => scr(t.b.xterm).trim().length > 0)"
+    ))
 }
 
 /// Every terminal's screen shows a ticker line (`1234.567890`).
@@ -63,7 +65,10 @@ pub fn renderers_expr() -> String {
 /// `n` terminals, all drawing with `mode`.
 #[must_use]
 pub fn on_expr(n: usize, mode: &str) -> String {
-    x(&format!("T().length === {n} && T().every((t) => t.b.dataset.renderer === {})", js::lit(mode)))
+    x(&format!(
+        "T().length === {n} && T().every((t) => t.b.dataset.renderer === {})",
+        js::lit(mode)
+    ))
 }
 
 /// All drawing with the DOM renderer, completely: no live WebGL addon, and xterm's own rows hold the text.
@@ -311,7 +316,10 @@ impl<'p> Ui<'p> {
     /// # Errors
     /// As [`Ui::until`].
     pub async fn term_until(&self, secs: f64, expr: &str) -> crate::Result<bool> {
-        self.until(secs, || async { Ok(crate::value::truthy(&self.pg.js(expr).await?)) }).await
+        self.until(secs, || async {
+            Ok(crate::value::truthy(&self.pg.js(expr).await?))
+        })
+        .await
     }
 }
 
@@ -331,7 +339,10 @@ impl<'p> super::Terminal<'p> {
     /// The input is absent, or the page's.
     pub async fn type_raw(&self, text: &str) -> crate::Result<()> {
         self.input().focus().await?;
-        self.ui.pg.cdp("Input.insertText", serde_json::json!({"text": text})).await?;
+        self.ui
+            .pg
+            .cdp("Input.insertText", serde_json::json!({"text": text}))
+            .await?;
         self.ui.pg.enter().await
     }
 }
@@ -342,7 +353,9 @@ impl<'p> Ui<'p> {
     /// # Errors
     /// The page's.
     pub async fn body_color(&self) -> crate::Result<Value> {
-        self.pg.js("getComputedStyle(document.body).backgroundColor").await
+        self.pg
+            .js("getComputedStyle(document.body).backgroundColor")
+            .await
     }
 
     /// The skin's accent token (`--fc-color-accent-base`), as the page computes it.
@@ -358,7 +371,9 @@ impl<'p> Ui<'p> {
     /// # Errors
     /// The page's.
     pub async fn bg_drawn(&self) -> crate::Result<Value> {
-        self.pg.js("document.getElementById('bg')?.dataset.background ?? null").await
+        self.pg
+            .js("document.getElementById('bg')?.dataset.background ?? null")
+            .await
     }
 
     /// The computed background of the frame bezel (its `::before`) of agent `id`; null when it is absent.
@@ -375,7 +390,12 @@ impl<'p> Ui<'p> {
     /// # Errors
     /// The page's.
     pub async fn terminal_foreground(&self, id: &str) -> crate::Result<Value> {
-        self.pg.js(&x(&format!("by({})?.b.xterm?.options?.theme?.foreground ?? null", js::lit(id)))).await
+        self.pg
+            .js(&x(&format!(
+                "by({})?.b.xterm?.options?.theme?.foreground ?? null",
+                js::lit(id)
+            )))
+            .await
     }
 }
 
@@ -401,7 +421,11 @@ impl<'p> Ui<'p> {
             .pg
             .js(&x("[...document.querySelectorAll(FR)].flatMap((f) => { const b = f.querySelector(BD); return [f, ...(b && b.shadowRoot ? [b.shadowRoot] : [])].flatMap((r) => [...r.querySelectorAll('.term-stopped')]); }).filter((o) => !o.hidden).map((o) => o.textContent.trim())"))
             .await?;
-        Ok(v.as_array().into_iter().flatten().filter_map(|s| s.as_str().map(str::to_string)).collect())
+        Ok(v.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|s| s.as_str().map(str::to_string))
+            .collect())
     }
 }
 

@@ -4,8 +4,8 @@
 //! created, in_progress, output_item.added, content_part.added, output_text.delta (×2),
 //! output_text.done, content_part.done, output_item.done, completed.
 
-use super::{halves, sse, Inner, Wire};
 use super::hex;
+use super::{halves, sse, Inner, Wire};
 use serde_json::{json, Map, Value};
 
 pub(super) fn error_body(status: u16, message: &str) -> Value {
@@ -63,17 +63,45 @@ pub(super) fn on_pass(m: &Inner, req: &Value, text: &str, p: u64, c: u64) -> Wir
         Value::Object(o)
     };
     let mut out = vec![
-        ev("response.created", json!({"response": response("in_progress", json!([]), Value::Null)})),
-        ev("response.in_progress", json!({"response": response("in_progress", json!([]), Value::Null)})),
-        ev("response.output_item.added", json!({"output_index": 0, "item": msg0})),
+        ev(
+            "response.created",
+            json!({"response": response("in_progress", json!([]), Value::Null)}),
+        ),
+        ev(
+            "response.in_progress",
+            json!({"response": response("in_progress", json!([]), Value::Null)}),
+        ),
+        ev(
+            "response.output_item.added",
+            json!({"output_index": 0, "item": msg0}),
+        ),
         ev("response.content_part.added", with(json!({"part": part0}))),
     ];
     for d in halves(text) {
-        out.push(ev("response.output_text.delta", with(json!({"delta": d, "logprobs": []}))));
+        out.push(ev(
+            "response.output_text.delta",
+            with(json!({"delta": d, "logprobs": []})),
+        ));
     }
-    out.push(ev("response.output_text.done", with(json!({"text": text, "logprobs": []}))));
-    out.push(ev("response.content_part.done", with(json!({"part": part}))));
-    out.push(ev("response.output_item.done", json!({"output_index": 0, "item": msg})));
-    out.push(ev("response.completed", json!({"response": response("completed", json!([msg]), usage)})));
-    Wire { content_type: "text/event-stream; charset=utf-8", chunks: out, pause_at: None }
+    out.push(ev(
+        "response.output_text.done",
+        with(json!({"text": text, "logprobs": []})),
+    ));
+    out.push(ev(
+        "response.content_part.done",
+        with(json!({"part": part})),
+    ));
+    out.push(ev(
+        "response.output_item.done",
+        json!({"output_index": 0, "item": msg}),
+    ));
+    out.push(ev(
+        "response.completed",
+        json!({"response": response("completed", json!([msg]), usage)}),
+    ));
+    Wire {
+        content_type: "text/event-stream; charset=utf-8",
+        chunks: out,
+        pause_at: None,
+    }
 }

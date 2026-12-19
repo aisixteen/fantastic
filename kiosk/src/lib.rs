@@ -69,7 +69,10 @@ mod tests {
     fn each_renderer_calls_only_its_own_agent() {
         for id in IDS {
             let js = fantastic_system_agents::renderer(id).unwrap();
-            assert!(js.contains("export function mount(ctx)"), "{id} is an ES module renderer");
+            assert!(
+                js.contains("export function mount(ctx)"),
+                "{id} is an ES module renderer"
+            );
             assert!(js.contains("ctx.agent.on("), "{id} hears its state");
             assert!(js.contains("ctx.agent.call("), "{id} calls its own agent");
             assert!(!js.contains("fantastic."), "{id} names no other target");

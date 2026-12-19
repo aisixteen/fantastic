@@ -6,8 +6,8 @@
 //! its probe literals itself (not through `candidates_of`).
 
 use super::*;
-use crate::authz::{parse_can, Level, What};
 use crate::authz::solver::{Act, Basis, Cedar, Sets, Slot as Every};
+use crate::authz::{parse_can, Level, What};
 use crate::send::gate::{sample_id, Candidates, Held, PROBE};
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
@@ -29,7 +29,13 @@ impl<'k> Oracle<'k> {
             .agents
             .iter()
             .map(|e| {
-                let can = e.meta.read().expect("meta").get("can").cloned().unwrap_or(Value::Null);
+                let can = e
+                    .meta
+                    .read()
+                    .expect("meta")
+                    .get("can")
+                    .cloned()
+                    .unwrap_or(Value::Null);
                 (e.key().clone(), cedar.sets(e.key(), can))
             })
             .collect();
@@ -83,12 +89,17 @@ impl<'k> Oracle<'k> {
 
     fn es(&self, p: &AgentId, r: &AgentId) -> Option<Entities> {
         let pe = self.entity(p)?;
-        let v = if p == r { vec![pe] } else { vec![pe, self.entity(r)?] };
+        let v = if p == r {
+            vec![pe]
+        } else {
+            vec![pe, self.entity(r)?]
+        };
         Entities::from_entities(v, None).ok()
     }
 
     fn set(&self, p: &AgentId, basis: Basis) -> Option<&cedar_policy::PolicySet> {
-        self.cedar.set_of(self.sets.get(p).and_then(Option::as_ref), basis)
+        self.cedar
+            .set_of(self.sets.get(p).and_then(Option::as_ref), basis)
     }
 
     fn one(&self, p: &AgentId, act: &Act, r: &AgentId, basis: Basis) -> bool {
@@ -115,7 +126,11 @@ impl<'k> Oracle<'k> {
     }
 
     fn cap_basis(basis: Basis) -> Basis {
-        if basis == Basis::Wide { Basis::Wide } else { Basis::Whole }
+        if basis == Basis::Wide {
+            Basis::Wide
+        } else {
+            Basis::Whole
+        }
     }
 
     fn capped(&self, p: &AgentId, act: &Act, t: &Agent, basis: Basis) -> bool {
@@ -161,13 +176,20 @@ impl<'k> Oracle<'k> {
         let mut c = Candidates::default();
         c.fields.insert("can".to_string());
         c.whos.insert("*".to_string());
-        let named = |v: &[String]| -> Vec<String> { v.iter().filter(|x| *x != "*").cloned().collect() };
+        let named =
+            |v: &[String]| -> Vec<String> { v.iter().filter(|x| *x != "*").cloned().collect() };
         for id in ids {
             let Some(a) = self.agent(id) else { continue };
             if let Some(b) = a.handler_module.as_deref() {
                 c.bundles.insert(b.to_string());
             }
-            let can = a.meta.read().expect("meta").get("can").cloned().unwrap_or(Value::Null);
+            let can = a
+                .meta
+                .read()
+                .expect("meta")
+                .get("can")
+                .cloned()
+                .unwrap_or(Value::Null);
             for l in crate::authz::solver::lines_of(&can) {
                 match &l.level {
                     Level::Call(v) => c.verbs.extend(named(v)),
@@ -326,7 +348,11 @@ fn random_can(rng: &mut Rng, ids: &[String]) -> Value {
                         let mut fs = Map::new();
                         for _ in 0..rng.below(3) {
                             let f = *rng.pick(&["f1", "can", "*"]);
-                            let v = if rng.below(2) == 0 { json!("*") } else { json!("v") };
+                            let v = if rng.below(2) == 0 {
+                                json!("*")
+                            } else {
+                                json!("v")
+                            };
                             fs.insert(f.to_string(), v);
                         }
                         w.insert(rng.pick(&["b1", "b2", "*"]).to_string(), Value::Object(fs));
@@ -357,9 +383,18 @@ fn acts() -> Vec<Act> {
         .map(|s| Act::Call(s.to_string()))
         .collect();
     v.extend(
-        ["f1", "f2", "can", "id", "parent", "handler_module", PROBE, "zz"]
-            .iter()
-            .map(|s| Act::Update(s.to_string())),
+        [
+            "f1",
+            "f2",
+            "can",
+            "id",
+            "parent",
+            "handler_module",
+            PROBE,
+            "zz",
+        ]
+        .iter()
+        .map(|s| Act::Update(s.to_string())),
     );
     v.push(Act::Delete);
     for (b, id) in [("b1", "a1"), ("b2", "x_9"), ("", "q_1"), ("b3", "n_1")] {
@@ -382,7 +417,11 @@ fn check(k: &Kernel, at: &str) -> usize {
     for c in &ids {
         for r in &ids {
             assert_eq!(k.held(c, r), o.held(c, r), "{at}: held {c:?} on {r:?}");
-            assert_eq!(k.in_tree(r, c), o.in_tree(r, c), "{at}: in_tree {r:?} {c:?}");
+            assert_eq!(
+                k.in_tree(r, c),
+                o.in_tree(r, c),
+                "{at}: in_tree {r:?} {c:?}"
+            );
             let Some(t) = k.agents.get(r).map(|e| Arc::clone(&e)) else {
                 continue;
             };
@@ -477,7 +516,12 @@ fn compiled_grants_equal_direct_cedar_on_random_trees() {
                 }
                 4 => {
                     let id = rng.pick(&ids[1..]).clone();
-                    if let Some(a) = k.agents.get(&aid(&id)).filter(|a| !a.is_remote()).map(|e| Arc::clone(&e)) {
+                    if let Some(a) = k
+                        .agents
+                        .get(&aid(&id))
+                        .filter(|a| !a.is_remote())
+                        .map(|e| Arc::clone(&e))
+                    {
                         let can = a.meta.read().expect("meta").get("can").cloned();
                         let parent = a.parent_id.as_ref().map(|p| p.0.clone());
                         put(&k, &id, *rng.pick(&BUNDLES), parent.as_deref(), can);
@@ -502,8 +546,11 @@ fn compiled_grants_equal_direct_cedar_on_random_trees() {
                     // the old tree, and a new one — some ids kept, some new, some
                     // gone — compiles from nothing
                     extra += 1;
-                    let keep: Vec<String> =
-                        ids.iter().filter(|i| !i.contains('|') && rng.below(2) == 0).cloned().collect();
+                    let keep: Vec<String> = ids
+                        .iter()
+                        .filter(|i| !i.contains('|') && rng.below(2) == 0)
+                        .cloned()
+                        .collect();
                     k.grants_clear();
                     put(&k, "a0", Some("kernel"), None, None);
                     let mut fresh = vec!["a0".to_string()];
@@ -554,7 +601,10 @@ fn small() -> Kernel {
 }
 
 fn agent(k: &Kernel, id: &str) -> Arc<Agent> {
-    k.agents.get(&aid(id)).map(|e| Arc::clone(&e)).expect("agent")
+    k.agents
+        .get(&aid(id))
+        .map(|e| Arc::clone(&e))
+        .expect("agent")
 }
 
 fn may(k: &Kernel, c: &str, verb: &str, t: &str) -> bool {
@@ -585,7 +635,13 @@ fn an_edit_is_seen_by_the_next_call_and_racing_edits_end_at_the_last() {
             });
         }
     });
-    let last = agent(&k, "p").meta.read().expect("meta").get("can").cloned().expect("can");
+    let last = agent(&k, "p")
+        .meta
+        .read()
+        .expect("meta")
+        .get("can")
+        .cloned()
+        .expect("can");
     let verb = last["t"]["call"][0].as_str().expect("verb").to_string();
     assert!(may(&k, "p", &verb, "x"), "the last written can: {last}");
     check(&k, "after the race");
@@ -612,11 +668,23 @@ fn racing_edits_end_at_the_last_written_can_round_after_round() {
                 });
             }
         });
-        let last = agent(&k, "p").meta.read().expect("meta").get("can").cloned().expect("can");
+        let last = agent(&k, "p")
+            .meta
+            .read()
+            .expect("meta")
+            .get("can")
+            .cloned()
+            .expect("can");
         let verb = last["t"]["call"][0].as_str().expect("verb");
         let other = if verb == "go" { "stop" } else { "go" };
-        assert!(may(&k, "p", verb, "x"), "round {round}: the last written can: {last}");
-        assert!(!may(&k, "p", other, "x"), "round {round}: the other writer's verb: {last}");
+        assert!(
+            may(&k, "p", verb, "x"),
+            "round {round}: the last written can: {last}"
+        );
+        assert!(
+            !may(&k, "p", other, "x"),
+            "round {round}: the other writer's verb: {last}"
+        );
     }
     check(&k, "after the rounds");
 }
@@ -659,8 +727,16 @@ fn an_orphan_is_compiled_again_when_its_parent_arrives() {
 #[test]
 fn a_replacing_register_recompiles_a_bundle_selection() {
     let k = small();
-    set_can(&k, "home", json!({"t": {"create": {"who": ["*"], "what": "*"}}}));
-    set_can(&k, "p", json!({"t": {"create": {"who": ["*"], "what": {"b1": {}}}}}));
+    set_can(
+        &k,
+        "home",
+        json!({"t": {"create": {"who": ["*"], "what": "*"}}}),
+    );
+    set_can(
+        &k,
+        "p",
+        json!({"t": {"create": {"who": ["*"], "what": {"b1": {}}}}}),
+    );
     assert!(may(&k, "p", "go", "x"));
     assert!(k.allowed(&aid("p"), &Act::Delete, &agent(&k, "x")));
     put(&k, "x", Some("b2"), Some("mid"), None);
@@ -689,7 +765,10 @@ fn a_reader_racing_a_recompile_sees_one_version() {
             s.spawn(move || {
                 let x = agent(&k, "x");
                 while !stop.load(std::sync::atomic::Ordering::Relaxed) {
-                    assert!(k.allowed(&aid("p"), &Act::Call("go".into()), &x), "go refused mid-recompile");
+                    assert!(
+                        k.allowed(&aid("p"), &Act::Call("go".into()), &x),
+                        "go refused mid-recompile"
+                    );
                     let h = k.held(&aid("p"), &aid("x"));
                     assert!(h == Held::Call || h == Held::Update, "torn: {h:?}");
                 }
@@ -713,11 +792,20 @@ fn the_ancestor_check_is_one_lookup_at_any_depth() {
     let k = Kernel::new();
     put(&k, "d0", Some("kernel"), None, None);
     for i in 1..=DEPTH {
-        put(&k, &format!("d{i}"), Some("b1"), Some(&format!("d{}", i - 1)), None);
+        put(
+            &k,
+            &format!("d{i}"),
+            Some("b1"),
+            Some(&format!("d{}", i - 1)),
+            None,
+        );
     }
     let leaf = aid(&format!("d{DEPTH}"));
     let snap = k.grants_snapshot();
-    let node = &snap.slot(k.grant_ix(&leaf).expect("leaf interned")).expect("leaf slot").node;
+    let node = &snap
+        .slot(k.grant_ix(&leaf).expect("leaf interned"))
+        .expect("leaf slot")
+        .node;
     assert_eq!(node.up.len(), DEPTH);
     assert!(node.rest.is_empty());
     for i in 0..DEPTH {
@@ -761,7 +849,11 @@ fn a_grant_change_swaps_the_snapshot_and_an_old_one_keeps_its_answers() {
     let held = |s: &Snapshot| s.slot(x).and_then(|sl| sl.by.get(&p)).map(|e| e.held);
     assert_eq!(held(&before), Some(Held::Call));
     assert_eq!(held(&after), Some(Held::Update));
-    let go = |s: &Snapshot| s.slot(x).and_then(|sl| sl.by.get(&p)).is_some_and(|e| e.call.get(&s.names, "go"));
+    let go = |s: &Snapshot| {
+        s.slot(x)
+            .and_then(|sl| sl.by.get(&p))
+            .is_some_and(|e| e.call.get(&s.names, "go"))
+    };
     assert!(go(&before));
     assert!(std::ptr::eq(
         before.slot(home).expect("home before"),
@@ -804,8 +896,16 @@ fn create(id: &str) -> Act {
 #[test]
 fn a_like_pattern_create_resolves_via_the_prebuilt_set_with_no_writer_lock() {
     let k = small();
-    set_can(&k, "home", json!({"t": {"create": {"who": ["*"], "what": "*"}}}));
-    set_can(&k, "p", json!({"t": {"create": {"who": ["gbr_*"], "what": "*"}}}));
+    set_can(
+        &k,
+        "home",
+        json!({"t": {"create": {"who": ["*"], "what": "*"}}}),
+    );
+    set_can(
+        &k,
+        "p",
+        json!({"t": {"create": {"who": ["gbr_*"], "what": "*"}}}),
+    );
     let x = agent(&k, "x");
     let (tx, rx) = std::sync::mpsc::channel();
     let writer = k.grants.lock();
@@ -839,23 +939,39 @@ fn a_snapshot_swap_rebuilds_the_cedar_set() {
     let k = small();
     let gbr = json!({"t": {"create": {"who": ["gbr_*"], "what": "*"}}});
     let zed = json!({"t": {"create": {"who": ["zed_*"], "what": "*"}}});
-    set_can(&k, "home", json!({"t": {"create": {"who": ["*"], "what": "*"}}}));
+    set_can(
+        &k,
+        "home",
+        json!({"t": {"create": {"who": ["*"], "what": "*"}}}),
+    );
     set_can(&k, "p", gbr.clone());
     let p = k.grant_ix(&aid("p")).expect("p");
     let sets = |s: &Snapshot| s.slot(p).and_then(|sl| sl.sets.clone());
     let before = k.grants_snapshot();
     set_can(&k, "p", zed.clone());
     let after = k.grants_snapshot();
-    let (old, new) = (sets(&before).expect("old set"), sets(&after).expect("new set"));
+    let (old, new) = (
+        sets(&before).expect("old set"),
+        sets(&after).expect("new set"),
+    );
     assert!(!Arc::ptr_eq(&old, &new));
     assert_eq!((&old.can, &new.can), (&gbr, &zed));
     let x = aid("x");
     let ask = |s: &Snapshot, id: &str| {
-        let src = Published { t: &k.grants.t, snap: s };
+        let src = Published {
+            t: &k.grants.t,
+            snap: s,
+        };
         Ask::new(&src, &x).capped(&aid("p"), &create(id), Basis::Whole)
     };
-    assert!(ask(&before, "gbr_1") && !ask(&before, "zed_1"), "the old snapshot keeps its set");
-    assert!(!ask(&after, "gbr_1") && ask(&after, "zed_1"), "the new snapshot asks the new set");
+    assert!(
+        ask(&before, "gbr_1") && !ask(&before, "zed_1"),
+        "the old snapshot keeps its set"
+    );
+    assert!(
+        !ask(&after, "gbr_1") && ask(&after, "zed_1"),
+        "the new snapshot asks the new set"
+    );
     assert!(k.allowed(&aid("p"), &create("zed_1"), &agent(&k, "x")));
     // a replacing register rebuilds every slot: the set is built again from the live can
     put(&k, "mid", Some("b1"), Some("t"), None);
@@ -917,17 +1033,31 @@ fn the_forced_fields_pick_resolves_who_through_cedar() {
         drop(writer);
         let (prefix, literal, star, none, upper, outside) =
             got.expect("the pick answered while the writer lock was held");
-        assert_eq!(prefix, vec![kv("color", "red"), kv("tag", "any")], "gbr_* and * under x");
-        assert_eq!(literal, vec![kv("size", "big"), kv("tag", "any")], "lit_1 and * under x");
+        assert_eq!(
+            prefix,
+            vec![kv("color", "red"), kv("tag", "any")],
+            "gbr_* and * under x"
+        );
+        assert_eq!(
+            literal,
+            vec![kv("size", "big"), kv("tag", "any")],
+            "lit_1 and * under x"
+        );
         assert_eq!(star, vec![kv("tag", "any")], "only * under x");
         assert!(none.is_empty(), "no line on mid's tree names zed_1");
         assert_eq!(upper, vec![kv("color", "red")], "gbr_* on t reaches mid");
         assert!(outside.is_empty(), "home is in no line's tree");
     });
     // a bundle no line selects picks none, whatever the id
-    assert!(crate::lifecycle::matching_create_lines(&k, &aid("p"), &aid("mid"), "b2", "lit_1").is_empty());
+    assert!(
+        crate::lifecycle::matching_create_lines(&k, &aid("p"), &aid("mid"), "b2", "lit_1")
+            .is_empty()
+    );
     // the lines come back in `can` order, as the holder's `who` set indexes them
     let lines = k.who_lines(&aid("p"), &aid("x"), "lit_1");
     let targets: Vec<&Target> = lines.iter().map(|l| &l.target).collect();
-    assert_eq!(targets, vec![&Target::Id("mid".to_string()), &Target::Id("x".to_string())]);
+    assert_eq!(
+        targets,
+        vec![&Target::Id("mid".to_string()), &Target::Id("x".to_string())]
+    );
 }

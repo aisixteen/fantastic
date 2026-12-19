@@ -47,7 +47,11 @@ pub fn keep_body(r: Value) -> Value {
 /// A transport failure.
 pub async fn record(k: &HostKernel, aid: &str) -> Result<Value> {
     let r = k.send(aid, json!({"type": "reflect"})).await?.data;
-    Ok(if !r.is_object() || is_unknown(&r, aid) { json!({}) } else { r })
+    Ok(if !r.is_object() || is_unknown(&r, aid) {
+        json!({})
+    } else {
+        r
+    })
 }
 
 /// Every id of the root's `reflect tree=ids`, following `next`. `rest` holds `reflect`
@@ -64,7 +68,9 @@ pub async fn agent_ids(k: &HostKernel) -> Result<Vec<String>> {
             payload["after"] = json!(a);
         }
         let r = k.send("kernel", payload).await?.data;
-        let Some(tree) = r["tree"].as_array() else { return Ok(ids) };
+        let Some(tree) = r["tree"].as_array() else {
+            return Ok(ids);
+        };
         for x in tree {
             match x {
                 Value::String(s) => ids.push(s.clone()),
@@ -76,7 +82,10 @@ pub async fn agent_ids(k: &HostKernel) -> Result<Vec<String>> {
                 _ => {}
             }
         }
-        after = r["next"].as_str().filter(|s| !s.is_empty()).map(str::to_string);
+        after = r["next"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
         if after.is_none() {
             return Ok(ids);
         }

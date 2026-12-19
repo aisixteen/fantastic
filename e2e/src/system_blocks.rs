@@ -22,15 +22,22 @@ pub fn keep(work: &Path) -> usize {
 /// Copy every [`FILE`] under `work` to `run_dir/system_blocks/<work's name>/<its path>`.
 /// A file that cannot be copied is skipped (audit only). Returns how many were copied.
 pub fn copy(work: &Path, run_dir: &Path) -> usize {
-    let name = work.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let name = work
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let to = run_dir.join("system_blocks").join(name);
     crate::oslayer::walk(work)
         .into_iter()
         .filter(|p| p.file_name().is_some_and(|n| n == FILE) && p.is_file())
         .filter(|p| {
-            let Ok(rel) = p.strip_prefix(work) else { return false };
+            let Ok(rel) = p.strip_prefix(work) else {
+                return false;
+            };
             let dest = to.join(rel);
-            dest.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::copy(p, &dest).is_ok()
+            dest.parent()
+                .is_some_and(|d| std::fs::create_dir_all(d).is_ok())
+                && std::fs::copy(p, &dest).is_ok()
         })
         .count()
 }
@@ -51,9 +58,22 @@ mod tests {
         std::fs::write(a.join("agent.yaml"), "id: ai").unwrap();
         assert_eq!(copy(&work, &run), 2);
         let base = run.join("system_blocks").join(work.file_name().unwrap());
-        assert_eq!(std::fs::read_to_string(base.join(".fantastic/agents/user/agents/ai").join(FILE)).unwrap(), "block a");
-        assert_eq!(std::fs::read_to_string(base.join(".fantastic/agents/user/agents/ai/agents/sub").join(FILE)).unwrap(), "block b");
-        assert!(!base.join(".fantastic/agents/user/agents/ai/agent.yaml").exists());
+        assert_eq!(
+            std::fs::read_to_string(base.join(".fantastic/agents/user/agents/ai").join(FILE))
+                .unwrap(),
+            "block a"
+        );
+        assert_eq!(
+            std::fs::read_to_string(
+                base.join(".fantastic/agents/user/agents/ai/agents/sub")
+                    .join(FILE)
+            )
+            .unwrap(),
+            "block b"
+        );
+        assert!(!base
+            .join(".fantastic/agents/user/agents/ai/agent.yaml")
+            .exists());
         std::fs::remove_dir_all(&work).unwrap();
         std::fs::remove_dir_all(&run).unwrap();
     }

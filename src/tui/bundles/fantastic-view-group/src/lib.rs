@@ -50,7 +50,9 @@ async fn apply(kernel: &Arc<Kernel>, id: &AgentId, next: Option<Node>) -> Value 
     let mut patch = Map::new();
     patch.insert("layout".to_string(), layout.clone());
     kernel.write_own(id, patch, |_| async {}).await;
-    kernel.emit(id, json!({"type": "layout", "layout": layout})).await;
+    kernel
+        .emit(id, json!({"type": "layout", "layout": layout}))
+        .await;
     json!({"layout": layout, "alone": alone})
 }
 
@@ -60,14 +62,20 @@ async fn dock(kernel: &Arc<Kernel>, id: &AgentId, a: verbs::Dock) -> Value {
         return refusal(NOT_FOUND, format!("dock: {} has no layout", id.as_str()));
     };
     if !tree.members().contains(&a.target) {
-        return refusal(NOT_FOUND, format!("dock: {:?} is no member of {}", a.target, id.as_str()));
+        return refusal(
+            NOT_FOUND,
+            format!("dock: {:?} is no member of {}", a.target, id.as_str()),
+        );
     }
     if a.target == a.id {
         return refusal(BAD_ARG, "dock: an agent cannot be docked onto itself");
     }
     match tree.insert(&a.target, a.zone, &a.id) {
         Some(next) => apply(kernel, id, Some(next)).await,
-        None => refusal(BAD_ARG, format!("dock: {:?} cannot be docked onto {:?}", a.id, a.target)),
+        None => refusal(
+            BAD_ARG,
+            format!("dock: {:?} cannot be docked onto {:?}", a.id, a.target),
+        ),
     }
 }
 
@@ -77,7 +85,10 @@ async fn undock(kernel: &Arc<Kernel>, id: &AgentId, a: verbs::Undock) -> Value {
         return refusal(NOT_FOUND, format!("undock: {} has no layout", id.as_str()));
     };
     if !tree.members().contains(&a.id) {
-        return refusal(NOT_FOUND, format!("undock: {:?} is no member of {}", a.id, id.as_str()));
+        return refusal(
+            NOT_FOUND,
+            format!("undock: {:?} is no member of {}", a.id, id.as_str()),
+        );
     }
     apply(kernel, id, tree.remove(&a.id)).await
 }
@@ -118,7 +129,12 @@ impl Handler for ViewGroupBundle {
         Some(RENDERER.to_string())
     }
 
-    async fn handle(&self, agent_id: &AgentId, call: Self::Call, kernel: &Arc<Kernel>) -> Result<Reply, BundleError> {
+    async fn handle(
+        &self,
+        agent_id: &AgentId,
+        call: Self::Call,
+        kernel: &Arc<Kernel>,
+    ) -> Result<Reply, BundleError> {
         match call {
             verbs::Call::Reflect(_) => {
                 let tree = current(kernel, agent_id);

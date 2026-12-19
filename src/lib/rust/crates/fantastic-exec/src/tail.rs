@@ -62,7 +62,13 @@ fn hit(r: &(u64, String, String)) -> Value {
 }
 
 /// `tail {job_id, lines, stream}` — the last lines a job has printed so far.
-pub fn tail_reply(kernel: &Kernel, owner: &AgentId, jid: &JobRef, lines: u64, stream: Stream) -> Value {
+pub fn tail_reply(
+    kernel: &Kernel,
+    owner: &AgentId,
+    jid: &JobRef,
+    lines: u64,
+    stream: Stream,
+) -> Value {
     let n = lines as usize;
     let stream = stream.as_str();
     let table = jobs::jobs(kernel);
@@ -89,7 +95,14 @@ pub fn tail_reply(kernel: &Kernel, owner: &AgentId, jid: &JobRef, lines: u64, st
 
 /// `grep {job_id, match, lines?, stream?}` — the lines printed so far matching a
 /// regex (the last `lines` of them).
-pub fn grep_reply(kernel: &Kernel, owner: &AgentId, job_id: i64, pattern: &str, lines: u64, stream: Stream) -> Value {
+pub fn grep_reply(
+    kernel: &Kernel,
+    owner: &AgentId,
+    job_id: i64,
+    pattern: &str,
+    lines: u64,
+    stream: Stream,
+) -> Value {
     let jid = JobRef::of(job_id);
     let pat = pattern.to_string();
     let rx = match Regex::new(&pat) {

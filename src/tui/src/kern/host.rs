@@ -41,13 +41,12 @@ use fantastic_kernel::{
 use serde_json::{json, Value};
 
 use crate::env::Paths;
-use fantastic_host::model::KernelErr;
 use fantastic_host::cps::Done;
+use fantastic_host::model::KernelErr;
 use fantastic_host::{ClientCfg, Host};
 
 /// The ledger cap: calls kept before the kernel prunes its store (owner 2026-10-09).
 pub const LEDGER_CAP: usize = 100_000;
-
 
 /// Every bundle this shell's roster can name. Deliberately short: the set of
 /// agents is the user's to grow, and registering a bundle nobody declared only
@@ -56,16 +55,25 @@ pub const LEDGER_CAP: usize = 100_000;
 fn registry_with(state: &std::path::Path, extras: &[crate::Extra]) -> BundleRegistry {
     let mut reg = BundleRegistry::new();
     // THE ROOT. Its handler is the durable-state loader; see the module header.
-    reg.register(fantastic_core::HANDLER_MODULE, fantastic_core::KernelStateBundle::default());
+    reg.register(
+        fantastic_core::HANDLER_MODULE,
+        fantastic_core::KernelStateBundle::default(),
+    );
     // The one disk surface. Clamped to its declared root; a path outside is
     // refused rather than normalised.
     reg.register("file_bridge.tools", fantastic_file::FileBundle::default());
     // THE TWO MEMORY STORES: the KERNEL'S execution rows (call / settle / task /
     // ack / flush) in the root's `kernel_memory`, a sqlite_store with the default
     // `synchronous`, and every AI agent's conversation in ONE shared SQLite file (`memory`).
-    reg.register(fantastic_ram_store::HANDLER_MODULE, fantastic_ram_store::RamStoreBundle::default());
+    reg.register(
+        fantastic_ram_store::HANDLER_MODULE,
+        fantastic_ram_store::RamStoreBundle::default(),
+    );
     // THE SCHEDULER (#507): `scheduler.tools` runs a call on an interval, as itself.
-    reg.register(fantastic_scheduler::HANDLER_MODULE, fantastic_scheduler::SchedulerBundle);
+    reg.register(
+        fantastic_scheduler::HANDLER_MODULE,
+        fantastic_scheduler::SchedulerBundle,
+    );
     reg.register(
         fantastic_sqlite_store::HANDLER_MODULE,
         fantastic_sqlite_store::SqliteStoreBundle,
@@ -78,14 +86,23 @@ fn registry_with(state: &std::path::Path, extras: &[crate::Extra]) -> BundleRegi
     );
     // THE BRIDGES: a `ws_bridge` dials another kernel's `web_ws` (an ssh tunnel is an
     // `exec_bridge` job it dials locally); `relay_connector` joins a relay kernel (#469).
-    reg.register(fantastic_bridge::WS_HANDLER_MODULE, fantastic_bridge::WsBridgeBundle);
-    reg.register(fantastic_bridge::RELAY_HANDLER_MODULE, fantastic_bridge::RelayConnectorBundle);
+    reg.register(
+        fantastic_bridge::WS_HANDLER_MODULE,
+        fantastic_bridge::WsBridgeBundle,
+    );
+    reg.register(
+        fantastic_bridge::RELAY_HANDLER_MODULE,
+        fantastic_bridge::RelayConnectorBundle,
+    );
     // THE HUMAN, as an agent. This is the id the terminal acts as, so every act
     // carries a ledger row naming a person instead of an operator injection.
     reg.register(fantastic_user::HANDLER_MODULE, fantastic_user::UserBundle);
     // THE MCP LEG — a bundle from outside the kernel tree; its record is the
     // blueprint's (`web/mcp`).
-    reg.register(fantastic_web_mcp::HANDLER_MODULE, fantastic_web_mcp::WebMcpBundle);
+    reg.register(
+        fantastic_web_mcp::HANDLER_MODULE,
+        fantastic_web_mcp::WebMcpBundle,
+    );
     // THE USER'S HOME (`home`): the saved set-ups, keys and stored fantastic
     // locations in the user's home. Its directory and "here" (this fantastic's
     // state folder) are fixed here, by the binary — never by a record.
@@ -100,21 +117,45 @@ fn registry_with(state: &std::path::Path, extras: &[crate::Extra]) -> BundleRegi
     // agents add routes to it), the canvas's page and its socket leg: the blueprint's
     // records.
     reg.register(fantastic_web::HANDLER_MODULE, fantastic_web::WebBundle);
-    reg.register(fantastic_canvas_page::HANDLER_MODULE, fantastic_canvas_page::CanvasPageBundle);
-    reg.register(fantastic_web_ws::HANDLER_MODULE, fantastic_web_ws::WebWsBundle);
+    reg.register(
+        fantastic_canvas_page::HANDLER_MODULE,
+        fantastic_canvas_page::CanvasPageBundle,
+    );
+    reg.register(
+        fantastic_web_ws::HANDLER_MODULE,
+        fantastic_web_ws::WebWsBundle,
+    );
     // THE SIDEBAR (#871): the left column, a container of its children — the kernel list
     // (`kern/kernels`) above the agent list (`kern/agents`), each with its own views.
-    reg.register(fantastic_sidebar::HANDLER_MODULE, fantastic_sidebar::SidebarBundle);
-    reg.register(fantastic_kernels::HANDLER_MODULE, fantastic_kernels::KernelsBundle);
-    reg.register(fantastic_agents::HANDLER_MODULE, fantastic_agents::AgentsBundle);
+    reg.register(
+        fantastic_sidebar::HANDLER_MODULE,
+        fantastic_sidebar::SidebarBundle,
+    );
+    reg.register(
+        fantastic_kernels::HANDLER_MODULE,
+        fantastic_kernels::KernelsBundle,
+    );
+    reg.register(
+        fantastic_agents::HANDLER_MODULE,
+        fantastic_agents::AgentsBundle,
+    );
     // A VIEW GROUP (#1099): a cell showing several agents' views in tabs and splits.
-    reg.register(fantastic_view_group::HANDLER_MODULE, fantastic_view_group::ViewGroupBundle);
+    reg.register(
+        fantastic_view_group::HANDLER_MODULE,
+        fantastic_view_group::ViewGroupBundle,
+    );
     // THE CANVAS, host side: its node `canvas_root` — creates and deletes its
     // the cells' backends and spawns AI cells from the user's
     // saved set-ups (`kern/backend`).
-    reg.register(fantastic_canvas::HANDLER_MODULE, fantastic_canvas::CanvasBundle);
+    reg.register(
+        fantastic_canvas::HANDLER_MODULE,
+        fantastic_canvas::CanvasBundle,
+    );
     // KEYS: the credential store (`fantastic-setup/keys`) — every provider key, by ref.
-    reg.register(fantastic_credential_store::HANDLER_MODULE, fantastic_credential_store::CredentialStoreBundle::default());
+    reg.register(
+        fantastic_credential_store::HANDLER_MODULE,
+        fantastic_credential_store::CredentialStoreBundle::default(),
+    );
     // Apple's on-device model: linked by `--features foundation-models`.
     #[cfg(feature = "foundation-models")]
     reg.register(
@@ -123,26 +164,50 @@ fn registry_with(state: &std::path::Path, extras: &[crate::Extra]) -> BundleRegi
     );
     // PYTHON CODE AS AN AGENT (`py_agent.tools`): the agent's own record names its
     // program (`command`, `verbs`, `renderer`, `folder`).
-    reg.register(fantastic_py_agent::HANDLER_MODULE, fantastic_py_agent::PyAgentBundle);
-    reg.register(fantastic_mcp_client::HANDLER_MODULE, fantastic_mcp_client::McpClientBundle::default());
+    reg.register(
+        fantastic_py_agent::HANDLER_MODULE,
+        fantastic_py_agent::PyAgentBundle,
+    );
+    reg.register(
+        fantastic_mcp_client::HANDLER_MODULE,
+        fantastic_mcp_client::McpClientBundle::default(),
+    );
     // The AI agent apart from any provider (`ai_chat.tools`): it completes through
     // the provider agent its record names (`provider_id`). Always linked.
-    reg.register(fantastic_ai_core::chat_bundle::HANDLER_MODULE, fantastic_ai_core::chat_bundle::AiChatBundle);
+    reg.register(
+        fantastic_ai_core::chat_bundle::HANDLER_MODULE,
+        fantastic_ai_core::chat_bundle::AiChatBundle,
+    );
     // The vLLM backend: linked by default (feature `vllm`).
     #[cfg(feature = "vllm")]
-    reg.register(fantastic_vllm_backend::HANDLER_MODULE, fantastic_vllm_backend::VllmBundle);
+    reg.register(
+        fantastic_vllm_backend::HANDLER_MODULE,
+        fantastic_vllm_backend::VllmBundle,
+    );
     // The Anthropic Messages backend: linked by default (feature `anthropic`).
     #[cfg(feature = "anthropic")]
-    reg.register(fantastic_anthropic_backend::HANDLER_MODULE, fantastic_anthropic_backend::AnthropicBundle);
+    reg.register(
+        fantastic_anthropic_backend::HANDLER_MODULE,
+        fantastic_anthropic_backend::AnthropicBundle,
+    );
     // The Ollama backend: linked by default (feature `ollama`).
     #[cfg(feature = "ollama")]
-    reg.register(fantastic_ollama_backend::HANDLER_MODULE, fantastic_ollama_backend::OllamaBackendBundle);
+    reg.register(
+        fantastic_ollama_backend::HANDLER_MODULE,
+        fantastic_ollama_backend::OllamaBackendBundle,
+    );
     // The OpenAI-compatible backend: linked by default (feature `openai`).
     #[cfg(feature = "openai")]
-    reg.register(fantastic_openai_backend::HANDLER_MODULE, fantastic_openai_backend::OpenAiBackendBundle);
+    reg.register(
+        fantastic_openai_backend::HANDLER_MODULE,
+        fantastic_openai_backend::OpenAiBackendBundle,
+    );
     // The stdio backend: linked by default (feature `stdio`).
     #[cfg(feature = "stdio")]
-    reg.register(fantastic_stdio_backend::HANDLER_MODULE, fantastic_stdio_backend::StdioBackendBundle);
+    reg.register(
+        fantastic_stdio_backend::HANDLER_MODULE,
+        fantastic_stdio_backend::StdioBackendBundle,
+    );
     // The OpenAI Responses backend: linked by default (feature `responses`).
     #[cfg(feature = "responses")]
     reg.register(
@@ -164,8 +229,16 @@ fn registry_with(state: &std::path::Path, extras: &[crate::Extra]) -> BundleRegi
 /// `localhost:<port>` is the address the guard admits (see `web.rs`). A wildcard over a
 /// recorded concrete `host` (an earlier LAN bind) resets it to loopback, so the guard never
 /// judges by an address the listener no longer names.
-fn web_patch(kernel: &Kernel, id: &AgentId, port: Option<u16>, bind: Option<&str>) -> serde_json::Map<String, Value> {
-    let meta = kernel.resolve_target(id.as_str()).map(|a| a.record().meta).unwrap_or_default();
+fn web_patch(
+    kernel: &Kernel,
+    id: &AgentId,
+    port: Option<u16>,
+    bind: Option<&str>,
+) -> serde_json::Map<String, Value> {
+    let meta = kernel
+        .resolve_target(id.as_str())
+        .map(|a| a.record().meta)
+        .unwrap_or_default();
     let mut patch = serde_json::Map::new();
     if let Some(p) = port {
         patch.insert("port".into(), json!(p));
@@ -186,7 +259,12 @@ fn web_patch(kernel: &Kernel, id: &AgentId, port: Option<u16>, bind: Option<&str
 /// NOTHING WAITS FOR IT (#920, everything async): `then` runs once, from its settle (at once
 /// when there is nothing to write), with the note of a refused write; the boot goes on with
 /// the recorded values.
-async fn set_web_fields(kernel: &Arc<Kernel>, id: &AgentId, patch: serde_json::Map<String, Value>, then: Done<Option<String>>) {
+async fn set_web_fields(
+    kernel: &Arc<Kernel>,
+    id: &AgentId,
+    patch: serde_json::Map<String, Value>,
+    then: Done<Option<String>>,
+) {
     if patch.is_empty() {
         return then(None).await;
     }
@@ -198,7 +276,11 @@ async fn set_web_fields(kernel: &Arc<Kernel>, id: &AgentId, patch: serde_json::M
     let who = id.clone();
     let item = Item::new(AgentId::from("kernel"), update);
     fantastic_kernel::send::as_operator(kernel.call_then(item, move |out| async move {
-        let note = out.result.get("error").and_then(Value::as_str).map(|err| format!("{who}: --port/--host {shown} not set: {err}"));
+        let note = out
+            .result
+            .get("error")
+            .and_then(Value::as_str)
+            .map(|err| format!("{who}: --port/--host {shown} not set: {err}"));
         then(note).await;
     }))
     .await;
@@ -206,7 +288,13 @@ async fn set_web_fields(kernel: &Arc<Kernel>, id: &AgentId, patch: serde_json::M
 
 /// The web host the root names (`web_id`), when it is in the tree.
 pub(crate) fn web_id(kernel: &Kernel) -> Option<String> {
-    let id = kernel.root()?.record().meta.get("web_id")?.as_str()?.to_string();
+    let id = kernel
+        .root()?
+        .record()
+        .meta
+        .get("web_id")?
+        .as_str()?
+        .to_string();
     kernel.exists(&id).then_some(id)
 }
 
@@ -216,7 +304,14 @@ fn parts_of(kernel: &Kernel) -> Vec<String> {
         .agent_ids()
         .into_iter()
         .filter_map(|id| kernel.resolve_target(id.as_str()))
-        .flat_map(|a| a.record().meta.get("parts").and_then(Value::as_array).cloned().unwrap_or_default())
+        .flat_map(|a| {
+            a.record()
+                .meta
+                .get("parts")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+        })
         .filter_map(|v| v.as_str().map(str::to_string))
         .collect()
 }
@@ -226,7 +321,10 @@ fn parts_of(kernel: &Kernel) -> Vec<String> {
 /// — `paused` from its store — is one they see), then everyone else in registration order.
 pub(crate) fn boot_order(kernel: &Kernel) -> Vec<AgentId> {
     let parts = parts_of(kernel);
-    let (mut first, rest): (Vec<AgentId>, Vec<AgentId>) = kernel.agent_ids().into_iter().partition(|id| parts.contains(&id.0));
+    let (mut first, rest): (Vec<AgentId>, Vec<AgentId>) = kernel
+        .agent_ids()
+        .into_iter()
+        .partition(|id| parts.contains(&id.0));
     first.extend(rest);
     first
 }
@@ -261,37 +359,49 @@ async fn boot_the_rest(
             // No `--port` and none recorded (a `web` seeded without one): the web binds port 0
             // itself and writes the port it got to its own record, before its boot settles;
             // later runs reuse it.
-            let recorded = kernel.resolve_target(id.as_str())
-                .is_some_and(|a| a.record().meta.get("port").and_then(Value::as_u64).is_some_and(|p| p > 0));
+            let recorded = kernel.resolve_target(id.as_str()).is_some_and(|a| {
+                a.record()
+                    .meta
+                    .get("port")
+                    .and_then(Value::as_u64)
+                    .is_some_and(|p| p > 0)
+            });
             let picked = match (web_port, recorded) {
                 (None, false) => Some(0),
                 _ => web_port,
             };
             let patch = web_patch(kernel, &id, picked, web_bind);
-            let Some(served) = served.take() else { continue };
+            let Some(served) = served.take() else {
+                continue;
+            };
             let (who, k) = (id.clone(), Arc::clone(kernel));
             // THE WEB'S FIELDS, THEN ITS BOOT, each a call whose settle the next runs from: the
             // web boot settles once it serves and has recorded the port it bound (a lifecycle
             // announce answers at once, before the listener binds); the boot goes on at once,
             // and `served` follows that settle
-            set_web_fields(kernel, &id, patch, fantastic_host::cps::done(move |note: Option<String>| async move {
-                if let Some(n) = note {
-                    tracing::warn!("{n}");
-                }
-                if !declares_boot {
-                    return served(Ok(k)).await;
-                }
-                let item = Item::new(who.clone(), json!({"type": "boot"}));
-                let k2 = Arc::clone(&k);
-                fantastic_kernel::send::as_operator(k.call_then(item, move |out| async move {
-                    let r = match out.result.get("error").and_then(Value::as_str) {
-                        Some(err) => Err(format!("{who}: boot failed: {err}")),
-                        None => Ok(k2),
-                    };
-                    served(r).await;
-                }))
-                .await;
-            }))
+            set_web_fields(
+                kernel,
+                &id,
+                patch,
+                fantastic_host::cps::done(move |note: Option<String>| async move {
+                    if let Some(n) = note {
+                        tracing::warn!("{n}");
+                    }
+                    if !declares_boot {
+                        return served(Ok(k)).await;
+                    }
+                    let item = Item::new(who.clone(), json!({"type": "boot"}));
+                    let k2 = Arc::clone(&k);
+                    fantastic_kernel::send::as_operator(k.call_then(item, move |out| async move {
+                        let r = match out.result.get("error").and_then(Value::as_str) {
+                            Some(err) => Err(format!("{who}: boot failed: {err}")),
+                            None => Ok(k2),
+                        };
+                        served(r).await;
+                    }))
+                    .await;
+                }),
+            )
             .await;
             continue;
         }
@@ -354,7 +464,10 @@ pub async fn boot(
     // this shell's to set (the headless kernel binary parses `--ledger-cap`).
     kernel.set_ledger_cap(Some(LEDGER_CAP));
     let Some(root) = kernel.root().map(|r| r.id.0.clone()) else {
-        return started(Err(KernelErr::Boot("the kernel booted with no root".into()))).await;
+        return started(Err(KernelErr::Boot(
+            "the kernel booted with no root".into(),
+        )))
+        .await;
     };
 
     // The blueprints' root fields (the stock one's and a product's), each only while the root
@@ -393,12 +506,18 @@ pub async fn boot(
     }
     // THE ROOT'S FIELDS, THEN THE START: the start runs from this call's settle, as the
     // shell's own task (not inside the settle's delivery)
-    fantastic_kernel::send::as_operator(kernel.call_then(Item::new(AgentId::from("kernel"), p), move |out| async move {
-        if let Some(e) = out.result.get("error").and_then(Value::as_str) {
-            return started(Err(KernelErr::Boot(format!("could not set the root's fields: {e}")))).await;
-        }
-        tokio::spawn(start_the_rest(host, web_port, web_bind, started, served));
-    }))
+    fantastic_kernel::send::as_operator(kernel.call_then(
+        Item::new(AgentId::from("kernel"), p),
+        move |out| async move {
+            if let Some(e) = out.result.get("error").and_then(Value::as_str) {
+                return started(Err(KernelErr::Boot(format!(
+                    "could not set the root's fields: {e}"
+                ))))
+                .await;
+            }
+            tokio::spawn(start_the_rest(host, web_port, web_bind, started, served));
+        },
+    ))
     .await;
 }
 
@@ -415,8 +534,15 @@ async fn start_the_rest(
     let kernel = Arc::clone(&host.kernel);
     let start = kernel.start(false).await;
     if start.get("started") != Some(&json!(true)) {
-        let why = start.get("error").and_then(Value::as_str).unwrap_or("kernel_start refused");
-        let hint = start.get("hint").and_then(Value::as_str).map(|h| format!(" — {h}")).unwrap_or_default();
+        let why = start
+            .get("error")
+            .and_then(Value::as_str)
+            .unwrap_or("kernel_start refused");
+        let hint = start
+            .get("hint")
+            .and_then(Value::as_str)
+            .map(|h| format!(" — {h}"))
+            .unwrap_or_default();
         return started(Err(KernelErr::Boot(format!("{why}{hint}")))).await;
     }
     let done: Vec<String> = serde_json::from_value(start["booted"].clone()).unwrap_or_default();
@@ -434,11 +560,14 @@ async fn start_the_rest(
     }
     // THE PROJECT'S `.mcp.json`: written by the `mcp` leg's boot, through its
     // bridge (`kern/mcp_config`) — its write error, if any
-    crate::kern::mcp_config::check(&host, fantastic_host::cps::done(|r: Result<(), String>| async move {
-        if let Err(e) = r {
-            tracing::warn!("{e}");
-        }
-    }))
+    crate::kern::mcp_config::check(
+        &host,
+        fantastic_host::cps::done(|r: Result<(), String>| async move {
+            if let Err(e) = r {
+                tracing::warn!("{e}");
+            }
+        }),
+    )
     .await;
     // the state folder's readme, rewritten from the live values
     match (host.kernel.state_dir(), host.kernel.work_dir()) {
@@ -453,11 +582,14 @@ async fn start_the_rest(
         tracing::warn!("{n}");
     }
     // Every credential store's backend, as the user's key mode says (none until chosen).
-    fantastic_setup::keys::ensure_stores(&host, fantastic_host::cps::done(|r: Result<(), String>| async move {
-        if let Err(e) = r {
-            tracing::warn!("{e}");
-        }
-    }))
+    fantastic_setup::keys::ensure_stores(
+        &host,
+        fantastic_host::cps::done(|r: Result<(), String>| async move {
+            if let Err(e) = r {
+                tracing::warn!("{e}");
+            }
+        }),
+    )
     .await;
     started(Ok(host)).await;
 }
@@ -532,7 +664,10 @@ pub async fn boot_all(
         };
         if asked && !canvas && web_id(&host.kernel).is_none() {
             stop(&host.kernel, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
-            return started(Err("--port/--host: the folder has no `web` record to set them on".into())).await;
+            return started(Err(
+                "--port/--host: the folder has no `web` record to set them on".into(),
+            ))
+            .await;
         }
         started(Ok(host)).await;
     });
@@ -597,24 +732,50 @@ mod tests {
             ("kernel_state", "kernel_state.tools", None),
             ("canvas_root", "canvas.tools", Some("kernel_state")),
             ("c1", "vllm_backend.tools", Some("canvas_root")),
-            ("sidebar", fantastic_sidebar::HANDLER_MODULE, Some("kernel_state")),
-            ("kernels", fantastic_kernels::HANDLER_MODULE, Some("sidebar")),
+            (
+                "sidebar",
+                fantastic_sidebar::HANDLER_MODULE,
+                Some("kernel_state"),
+            ),
+            (
+                "kernels",
+                fantastic_kernels::HANDLER_MODULE,
+                Some("sidebar"),
+            ),
             ("agents", fantastic_agents::HANDLER_MODULE, Some("sidebar")),
             ("user", "user.tools", Some("kernel_state")),
         ] {
             // the sidebar names its parts; nothing is picked by its handler
-            let meta = if id == "sidebar" { serde_json::Map::from_iter([("parts".to_string(), json!(["kernels", "agents"]))]) } else { Default::default() };
-            fantastic_kernel::test_support::register(&kernel, fantastic_kernel::Agent::new(
-                AgentId::from(id),
-                Some(hm.to_string()),
-                parent.map(AgentId::from),
-                meta,
-                std::path::PathBuf::new(),
-                false,
-            ));
+            let meta = if id == "sidebar" {
+                serde_json::Map::from_iter([("parts".to_string(), json!(["kernels", "agents"]))])
+            } else {
+                Default::default()
+            };
+            fantastic_kernel::test_support::register(
+                &kernel,
+                fantastic_kernel::Agent::new(
+                    AgentId::from(id),
+                    Some(hm.to_string()),
+                    parent.map(AgentId::from),
+                    meta,
+                    std::path::PathBuf::new(),
+                    false,
+                ),
+            );
         }
         let order: Vec<String> = boot_order(&kernel).into_iter().map(|a| a.0).collect();
-        assert_eq!(order, ["kernels", "agents", "kernel_state", "canvas_root", "c1", "sidebar", "user"]);
+        assert_eq!(
+            order,
+            [
+                "kernels",
+                "agents",
+                "kernel_state",
+                "canvas_root",
+                "c1",
+                "sidebar",
+                "user"
+            ]
+        );
     }
 
     /// The web host is the one the root names, and only while it is in the tree.
@@ -622,18 +783,40 @@ mod tests {
     fn the_web_host_is_the_one_the_root_names() {
         let kernel = Kernel::new();
         let root_with = |meta: serde_json::Map<String, Value>| {
-            fantastic_kernel::Agent::new(AgentId::from("kernel_state"), Some("kernel_state.tools".into()), None, meta, std::path::PathBuf::new(), false)
+            fantastic_kernel::Agent::new(
+                AgentId::from("kernel_state"),
+                Some("kernel_state.tools".into()),
+                None,
+                meta,
+                std::path::PathBuf::new(),
+                false,
+            )
         };
-        let root = root_with(serde_json::Map::from_iter([("web_id".to_string(), json!("front"))]));
+        let root = root_with(serde_json::Map::from_iter([(
+            "web_id".to_string(),
+            json!("front"),
+        )]));
         fantastic_kernel::test_support::register(&kernel, std::sync::Arc::clone(&root));
         kernel.set_root(root);
         assert_eq!(web_id(&kernel), None, "named but not in the tree");
         for (id, hm) in [("front", "web.tools"), ("web", "web.tools")] {
-            fantastic_kernel::test_support::register(&kernel, fantastic_kernel::Agent::new(
-                AgentId::from(id), Some(hm.to_string()), Some(AgentId::from("kernel_state")), Default::default(), std::path::PathBuf::new(), false,
-            ));
+            fantastic_kernel::test_support::register(
+                &kernel,
+                fantastic_kernel::Agent::new(
+                    AgentId::from(id),
+                    Some(hm.to_string()),
+                    Some(AgentId::from("kernel_state")),
+                    Default::default(),
+                    std::path::PathBuf::new(),
+                    false,
+                ),
+            );
         }
-        assert_eq!(web_id(&kernel).as_deref(), Some("front"), "the named one, not any web host");
+        assert_eq!(
+            web_id(&kernel).as_deref(),
+            Some("front"),
+            "the named one, not any web host"
+        );
     }
 
     #[test]
@@ -773,8 +956,15 @@ mod tests {
         let reg = registry_with(here, &[probe_extra]);
         assert!(stock.get(PROBE).is_none(), "not in the stock set");
         assert!(reg.get(PROBE).is_some(), "the extra registered it");
-        assert!(reg.get(fantastic_core::HANDLER_MODULE).is_some(), "the stock set stays");
-        assert_eq!(reg.catalog().count(), stock.catalog().count() + 1, "one bundle more, listed");
+        assert!(
+            reg.get(fantastic_core::HANDLER_MODULE).is_some(),
+            "the stock set stays"
+        );
+        assert_eq!(
+            reg.catalog().count(),
+            stock.catalog().count() + 1,
+            "one bundle more, listed"
+        );
     }
 
     /// `main_with` sets the process's extras; the registry built from `crate::extras()` —
@@ -783,7 +973,12 @@ mod tests {
     fn the_extras_main_with_sets_reach_the_host_registry() {
         crate::set_extras(&[probe_extra]);
         assert_eq!(crate::extras().len(), 1);
-        assert!(registry_with(std::path::Path::new("."), crate::extras()).get(PROBE).is_some(), "the registry built from the process extras has it");
+        assert!(
+            registry_with(std::path::Path::new("."), crate::extras())
+                .get(PROBE)
+                .is_some(),
+            "the registry built from the process extras has it"
+        );
     }
 
     /// A record on disk naming the extra's handler module HYDRATES with the extra,
@@ -792,9 +987,17 @@ mod tests {
     async fn an_extra_bundle_hydrates_its_record() {
         let dir = std::env::temp_dir().join(format!("fc-extra-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let rec = dir.join(".fantastic").join("agents").join("probe").join("agent.yaml");
+        let rec = dir
+            .join(".fantastic")
+            .join("agents")
+            .join("probe")
+            .join("agent.yaml");
         std::fs::create_dir_all(rec.parent().unwrap()).unwrap();
-        std::fs::write(&rec, fantastic_kernel::yaml_io::dump(&json!({"id": "probe", "handler_module": PROBE}))).unwrap();
+        std::fs::write(
+            &rec,
+            fantastic_kernel::yaml_io::dump(&json!({"id": "probe", "handler_module": PROBE})),
+        )
+        .unwrap();
 
         // one_shot: no lock, nothing written
         let booted = bootstrap::bootstrap(
@@ -823,9 +1026,12 @@ mod tests {
 
     /// A booted in-memory kernel from the CLI host's own registry, with `guid`.
     fn host_kernel(guid: &str) -> Arc<Kernel> {
-        let k = bootstrap::bootstrap(registry_with(std::path::Path::new("."), &[]), BootstrapOptions::in_memory())
-            .expect("boots")
-            .kernel;
+        let k = bootstrap::bootstrap(
+            registry_with(std::path::Path::new("."), &[]),
+            BootstrapOptions::in_memory(),
+        )
+        .expect("boots")
+        .kernel;
         let root = k.root().expect("root").id.clone();
         let mut m = serde_json::Map::new();
         m.insert("guid".into(), json!(guid));
@@ -834,7 +1040,10 @@ mod tests {
     }
 
     async fn send(k: &Arc<Kernel>, to: &str, payload: Value) -> Value {
-        fantastic_kernel::test_support::send_settled(k, vec![Item::new(AgentId::from(to), payload)]).await.remove(0).result
+        fantastic_kernel::test_support::send_settled(k, vec![Item::new(AgentId::from(to), payload)])
+            .await
+            .remove(0)
+            .result
     }
 
     fn free_port() -> u16 {
@@ -858,7 +1067,10 @@ mod tests {
     /// A port nothing answers on: the stop is asynchronous, so the close is waited for.
     async fn closes(port: u16) -> bool {
         for _ in 0..100 {
-            if tokio::net::TcpStream::connect(("127.0.0.1", port)).await.is_err() {
+            if tokio::net::TcpStream::connect(("127.0.0.1", port))
+                .await
+                .is_err()
+            {
                 return true;
             }
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
@@ -868,13 +1080,20 @@ mod tests {
 
     /// [`boot_the_rest`], and the web boot's settle it hands `served` (#920: it does not
     /// wait for it): the notes, then that settle's outcome.
-    async fn boot_and_serve(k: &Arc<Kernel>, done: &[String], port: Option<u16>) -> (Vec<String>, Result<(), String>) {
+    async fn boot_and_serve(
+        k: &Arc<Kernel>,
+        done: &[String],
+        port: Option<u16>,
+    ) -> (Vec<String>, Result<(), String>) {
         let (tx, rx) = tokio::sync::oneshot::channel();
         let served = fantastic_host::cps::done(move |r: Result<Arc<Kernel>, String>| async move {
             let _ = tx.send(r.map(|_| ()));
         });
         let notes = boot_the_rest(k, done, port, None, served).await;
-        let r = tokio::time::timeout(std::time::Duration::from_secs(60), rx).await.expect("served (hang guard)").expect("served once");
+        let r = tokio::time::timeout(std::time::Duration::from_secs(60), rx)
+            .await
+            .expect("served (hang guard)")
+            .expect("served once");
         (notes, r)
     }
 
@@ -889,7 +1108,12 @@ mod tests {
         .await;
         assert_eq!(made["id"], id, "{made}");
         // the root names it: the shell's one web host
-        let named = send(k, "kernel", json!({"type": "update_agent", "id": root, "web_id": id})).await;
+        let named = send(
+            k,
+            "kernel",
+            json!({"type": "update_agent", "id": root, "web_id": id}),
+        )
+        .await;
         assert!(named.get("error").is_none(), "{named}");
         // create_agent boots it; stop it, so a boot is what brings it back (as after a rehydrate)
         send(k, id, json!({"type": "stop"})).await;
@@ -920,14 +1144,24 @@ mod tests {
         let root = k.root().expect("root").id.0.clone();
         make_web(&k, "web935c", &root, free_port()).await;
         // a record that holds no port: the stopped web is told 0, as a seeded one carries none
-        let zero = send(&k, "kernel", json!({"type": "update_agent", "id": "web935c", "port": 0})).await;
+        let zero = send(
+            &k,
+            "kernel",
+            json!({"type": "update_agent", "id": "web935c", "port": 0}),
+        )
+        .await;
         assert!(zero.get("error").is_none(), "{zero}");
         let (notes, r) = boot_and_serve(&k, &[root], None).await;
         assert!(notes.is_empty(), "{notes:?}");
         assert_eq!(r, Ok(()), "the web's boot settled served");
-        let got = k.resolve_target("web935c").expect("web").record().meta["port"].as_u64().expect("a port");
+        let got = k.resolve_target("web935c").expect("web").record().meta["port"]
+            .as_u64()
+            .expect("a port");
         assert!(got > 0, "the record holds the port web bound, not 0");
-        assert!(accepts(got as u16).await, "the web listens on the port it reported");
+        assert!(
+            accepts(got as u16).await,
+            "the web listens on the port it reported"
+        );
         send(&k, "web935c", json!({"type": "stop"})).await;
     }
 
@@ -941,11 +1175,7 @@ mod tests {
         let (notes, r) = boot_and_serve(&k, &[root], Some(b)).await;
         assert!(notes.is_empty(), "{notes:?}");
         assert_eq!(r, Ok(()));
-        let got = k.resolve_target("web560b")
-            .expect("web")
-            .record()
-            .meta["port"]
-            .clone();
+        let got = k.resolve_target("web560b").expect("web").record().meta["port"].clone();
         assert_eq!(got, json!(b));
         assert!(accepts(b).await, "the web listens on the given port");
         assert!(!accepts(a).await, "not on the recorded one");
@@ -968,7 +1198,12 @@ mod tests {
         let (notes, r) = boot_and_serve(&k, &[root], None).await;
         assert!(notes.is_empty(), "{notes:?}");
         assert_eq!(r, Ok(()));
-        let web = send(&k, "kernel", json!({"type": "reflect", "tree": "ids", "handler_modules": ["web.tools"]})).await;
+        let web = send(
+            &k,
+            "kernel",
+            json!({"type": "reflect", "tree": "ids", "handler_modules": ["web.tools"]}),
+        )
+        .await;
         assert_eq!(web["tree"], json!([]), "no web agent exists: {web}");
     }
 
@@ -1011,14 +1246,27 @@ mod tests {
         assert_eq!(made["id"], json!(b_id), "{made}");
         for (k, id) in [(&ka, &a_id), (&kb, &b_id)] {
             let r = send(k, id, json!({"type": "boot"})).await;
-            assert!(r["booted"] == json!(true) || r["already"] == json!(true), "{r}");
+            assert!(
+                r["booted"] == json!(true) || r["already"] == json!(true),
+                "{r}"
+            );
         }
-        let r = send(&ka, &a_id, json!({"type": "forward", "target": "far", "payload": {"type": "reflect"}})).await;
+        let r = send(
+            &ka,
+            &a_id,
+            json!({"type": "forward", "target": "far", "payload": {"type": "reflect"}}),
+        )
+        .await;
         assert_eq!(r["id"], "far", "forward reached the far agent: {r}");
     }
 
     #[test]
-    #[cfg(all(feature = "vllm", feature = "anthropic", feature = "ollama", feature = "responses"))]
+    #[cfg(all(
+        feature = "vllm",
+        feature = "anthropic",
+        feature = "ollama",
+        feature = "responses"
+    ))]
     fn the_default_build_links_the_four_ai_backends() {
         let reg = registry_with(std::path::Path::new("."), &[]);
         for m in [
@@ -1056,7 +1304,12 @@ mod tests {
         )
         .await;
         assert_eq!(store["id"], "store", "{store}");
-        let named = send(&k, "kernel", json!({"type": "update_agent", "id": root, "store_id": "store"})).await;
+        let named = send(
+            &k,
+            "kernel",
+            json!({"type": "update_agent", "id": root, "store_id": "store"}),
+        )
+        .await;
         assert!(named.get("error").is_none(), "{named}");
         send(&k, "kernel", json!({"type": "boot"})).await;
         let made = send(
@@ -1073,8 +1326,16 @@ mod tests {
             json!({"type": "schedule", "target": "kernel", "payload": {"type": "reflect"}, "interval_seconds": 3600}),
         )
         .await;
-        let sid = r["schedule_id"].as_str().unwrap_or_else(|| panic!("schedule replied: {r}")).to_string();
-        let r = send(&k, "sched507", json!({"type": "unschedule", "schedule_id": sid})).await;
+        let sid = r["schedule_id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("schedule replied: {r}"))
+            .to_string();
+        let r = send(
+            &k,
+            "sched507",
+            json!({"type": "unschedule", "schedule_id": sid}),
+        )
+        .await;
         assert_eq!(r["removed"], json!(true), "{r}");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1132,7 +1393,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(tmp.join(".fantastic/cli")).expect("dirs");
         fantastic_kernel::lock::acquire(&tmp.join(".fantastic")).expect("lock");
-        std::fs::write(tmp.join(".fantastic").join(crate::kern::web::RUN_FILE), "pid: 1\n").expect("run file");
+        std::fs::write(
+            tmp.join(".fantastic").join(crate::kern::web::RUN_FILE),
+            "pid: 1\n",
+        )
+        .expect("run file");
         tmp
     }
 
@@ -1148,7 +1413,9 @@ mod tests {
             "the lock is released"
         );
         assert!(
-            !tmp.join(".fantastic").join(crate::kern::web::RUN_FILE).exists(),
+            !tmp.join(".fantastic")
+                .join(crate::kern::web::RUN_FILE)
+                .exists(),
             "the run file is gone"
         );
     }
@@ -1176,8 +1443,11 @@ mod tests {
         assert_eq!(made["id"], "hang562", "{made}");
         let k2 = k.clone();
         tokio::spawn(async move {
-            fantastic_kernel::test_support::send_settled(&k2, vec![Item::new("hang562", json!({"type": "hang"}))])
-                .await;
+            fantastic_kernel::test_support::send_settled(
+                &k2,
+                vec![Item::new("hang562", json!({"type": "hang"}))],
+            )
+            .await;
         });
         for _ in 0..250 {
             if ENTERED.load(std::sync::atomic::Ordering::SeqCst) {
@@ -1261,7 +1531,10 @@ mod tests {
         )
         .await;
         assert_eq!(out, Stopped::Cut);
-        assert!(t0.elapsed() >= Duration::from_millis(300), "cut at the grace, not at the signal");
+        assert!(
+            t0.elapsed() >= Duration::from_millis(300),
+            "cut at the grace, not at the signal"
+        );
         assert_released(&tmp);
         let _ = std::fs::remove_dir_all(&tmp);
     }
@@ -1292,7 +1565,10 @@ mod tests {
                     &fantastic_ai::record::clock::RECORD,
                 ]),
         );
-        assert!(unused.is_empty(), "resource keys no schema uses: {unused:?}");
+        assert!(
+            unused.is_empty(),
+            "resource keys no schema uses: {unused:?}"
+        );
     }
 }
 
@@ -1307,7 +1583,9 @@ mod web_fields_tests {
     use crate::kern::web::canvas_tree_tests::harness;
 
     fn field_of(h: &Host, id: &str, key: &str) -> Option<Value> {
-        h.kernel.resolve_target(id).and_then(|a| a.record().meta.get(key).cloned())
+        h.kernel
+            .resolve_target(id)
+            .and_then(|a| a.record().meta.get(key).cloned())
     }
 
     /// The fields `port` / `bind` ask for, written; the note the write's settle hands on.
@@ -1315,11 +1593,19 @@ mod web_fields_tests {
         let id = AgentId::from(id);
         let patch = web_patch(&h.kernel, &id, port, bind);
         let (tx, rx) = tokio::sync::oneshot::channel();
-        set_web_fields(&h.kernel, &id, patch, fantastic_host::cps::done(move |note: Option<String>| async move {
-            let _ = tx.send(note);
-        }))
+        set_web_fields(
+            &h.kernel,
+            &id,
+            patch,
+            fantastic_host::cps::done(move |note: Option<String>| async move {
+                let _ = tx.send(note);
+            }),
+        )
         .await;
-        tokio::time::timeout(std::time::Duration::from_secs(30), rx).await.expect("settled (hang guard)").expect("once")
+        tokio::time::timeout(std::time::Duration::from_secs(30), rx)
+            .await
+            .expect("settled (hang guard)")
+            .expect("once")
     }
 
     fn with_web(name: &str) -> (std::path::PathBuf, Host) {
@@ -1331,7 +1617,8 @@ mod web_fields_tests {
     }
 
     async fn make(h: &Host) {
-        fantastic_host::cps::op(h,
+        fantastic_host::cps::op(
+            h,
             "kernel",
             json!({"type": "create_agent", "parent_id": "kernel", "id": "web",
                 "handler_module": fantastic_core::HANDLER_MODULE, "port": 8088}),
@@ -1343,14 +1630,26 @@ mod web_fields_tests {
     async fn a_port_and_a_lan_host_land_once_and_a_held_one_is_not_written_again() {
         let (dir, h) = with_web("lan");
         make(&h).await;
-        assert_eq!(write(&h, "web", Some(9001), Some("192.168.1.5")).await, None);
+        assert_eq!(
+            write(&h, "web", Some(9001), Some("192.168.1.5")).await,
+            None
+        );
         assert_eq!(field_of(&h, "web", "port"), Some(json!(9001)));
         assert_eq!(field_of(&h, "web", "bind"), Some(json!("192.168.1.5")));
         assert_eq!(field_of(&h, "web", "host"), Some(json!("192.168.1.5")));
         // the same flags again: all held, so nothing is asked
-        assert!(web_patch(&h.kernel, &AgentId::from("web"), Some(9001), Some("192.168.1.5")).is_empty());
+        assert!(web_patch(
+            &h.kernel,
+            &AgentId::from("web"),
+            Some(9001),
+            Some("192.168.1.5")
+        )
+        .is_empty());
         // nothing to write: the continuation runs at once, with no note
-        assert_eq!(write(&h, "web", Some(9001), Some("192.168.1.5")).await, None);
+        assert_eq!(
+            write(&h, "web", Some(9001), Some("192.168.1.5")).await,
+            None
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1385,8 +1684,13 @@ mod web_fields_tests {
     async fn a_refused_write_is_a_note_and_the_boot_goes_on() {
         let (dir, h) = with_web("refused");
         // no such agent: the update is refused, and the refusal is said, with the values
-        let note = write(&h, "nobody", None, Some("0.0.0.0")).await.expect("a note");
-        assert!(note.starts_with("nobody: --port/--host {\"bind\":\"0.0.0.0\"} not set: "), "{note}");
+        let note = write(&h, "nobody", None, Some("0.0.0.0"))
+            .await
+            .expect("a note");
+        assert!(
+            note.starts_with("nobody: --port/--host {\"bind\":\"0.0.0.0\"} not set: "),
+            "{note}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
@@ -1396,8 +1700,8 @@ mod web_fields_tests {
 #[cfg(test)]
 mod call_tests {
     use super::*;
-    use fantastic_host::cps;
     use crate::kern::web::canvas_tree_tests::harness;
+    use fantastic_host::cps;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn scratch(name: &str) -> std::path::PathBuf {
@@ -1413,12 +1717,23 @@ mod call_tests {
         let h = harness(&dir);
         let ran = Arc::new(AtomicUsize::new(0));
         let n = Arc::clone(&ran);
-        let out = cps::run(|d| h.operator_then("kernel", json!({"type": "reflect", "tree": "none"}), move |o| async move {
-            n.fetch_add(1, Ordering::SeqCst);
-            d(o).await;
-        }))
+        let out = cps::run(|d| {
+            h.operator_then(
+                "kernel",
+                json!({"type": "reflect", "tree": "none"}),
+                move |o| async move {
+                    n.fetch_add(1, Ordering::SeqCst);
+                    d(o).await;
+                },
+            )
+        })
         .await;
-        assert_eq!(out.status, fantastic_kernel::Status::Completed, "{:?}", out.result);
+        assert_eq!(
+            out.status,
+            fantastic_kernel::Status::Completed,
+            "{:?}",
+            out.result
+        );
         assert!(out.result.get("error").is_none(), "{:?}", out.result);
         assert_eq!(ran.load(Ordering::SeqCst), 1);
         let _ = std::fs::remove_dir_all(&dir);
@@ -1430,12 +1745,18 @@ mod call_tests {
         let h = harness(&dir);
         let ran = Arc::new(AtomicUsize::new(0));
         let n = Arc::clone(&ran);
-        let out = cps::run(|d| h.operator_then("nobody", json!({"type": "reflect"}), move |o| async move {
-            n.fetch_add(1, Ordering::SeqCst);
-            d(o).await;
-        }))
+        let out = cps::run(|d| {
+            h.operator_then("nobody", json!({"type": "reflect"}), move |o| async move {
+                n.fetch_add(1, Ordering::SeqCst);
+                d(o).await;
+            })
+        })
         .await;
-        assert!(fantastic_kernel::is_refused(&out.result), "{:?}", out.result);
+        assert!(
+            fantastic_kernel::is_refused(&out.result),
+            "{:?}",
+            out.result
+        );
         assert_eq!(ran.load(Ordering::SeqCst), 1, "the continuation ran once");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1444,8 +1765,18 @@ mod call_tests {
     async fn an_asker_call_with_no_asker_is_refused_at_launch_and_the_continuation_still_runs() {
         let dir = scratch("asker");
         let h = harness(&dir);
-        let out = cps::asker_op(&h, &None, "kernel", json!({"type": "reflect", "tree": "none"})).await;
-        assert!(fantastic_kernel::is_refused(&out.result), "{:?}", out.result);
+        let out = cps::asker_op(
+            &h,
+            &None,
+            "kernel",
+            json!({"type": "reflect", "tree": "none"}),
+        )
+        .await;
+        assert!(
+            fantastic_kernel::is_refused(&out.result),
+            "{:?}",
+            out.result
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1453,9 +1784,21 @@ mod call_tests {
     async fn a_secret_call_marks_its_value_in_the_rows() {
         let dir = scratch("secret");
         let h = harness(&dir);
-        let out = cps::run(|d| h.operator_secret_then("kernel", json!({"type": "reflect", "tree": "none", "probe": "s3cr3t"}), &["probe"], move |o| async move { d(o).await })).await;
+        let out = cps::run(|d| {
+            h.operator_secret_then(
+                "kernel",
+                json!({"type": "reflect", "tree": "none", "probe": "s3cr3t"}),
+                &["probe"],
+                move |o| async move { d(o).await },
+            )
+        })
+        .await;
         // the verb refuses the unknown argument; the value is in no row either way
-        assert!(fantastic_kernel::is_refused(&out.result), "{:?}", out.result);
+        assert!(
+            fantastic_kernel::is_refused(&out.result),
+            "{:?}",
+            out.result
+        );
         let rows = serde_json::to_string(&h.kernel.rows.all()).unwrap();
         assert!(!rows.contains("s3cr3t"), "a marked value shows in no row");
         let _ = std::fs::remove_dir_all(&dir);

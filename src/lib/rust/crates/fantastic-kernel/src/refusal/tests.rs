@@ -95,7 +95,10 @@ fn unknown_agent_error_quotes_the_id_with_single_quotes() {
     assert_eq!(v["error"], "no agent 'ghost'");
     // Same helper behind the placeholder hint.
     let p = unknown_agent("<id>");
-    assert_eq!(p["hint"], "'<id>' is a PLACEHOLDER from an example, not an id.");
+    assert_eq!(
+        p["hint"],
+        "'<id>' is a PLACEHOLDER from an example, not an id."
+    );
 }
 
 #[test]

@@ -13,7 +13,9 @@ pub fn same(a: &Value, b: &Value) -> bool {
             (Some(i), Some(j)) => i == j,
             _ => x.as_f64() == y.as_f64() && x.as_f64().is_some(),
         },
-        (Value::Array(x), Value::Array(y)) => x.len() == y.len() && x.iter().zip(y).all(|(p, q)| same(p, q)),
+        (Value::Array(x), Value::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(p, q)| same(p, q))
+        }
         (Value::Object(x), Value::Object(y)) => {
             x.len() == y.len() && x.iter().all(|(k, v)| y.get(k).is_some_and(|w| same(v, w)))
         }
@@ -116,7 +118,10 @@ pub fn py_bool(b: bool) -> &'static str {
 #[must_use]
 pub fn has_num(s: &str, n: &str) -> bool {
     let b = s.as_bytes();
-    s.match_indices(n).any(|(i, _)| (i == 0 || !b[i - 1].is_ascii_digit()) && b.get(i + n.len()).is_none_or(|c| !c.is_ascii_digit()))
+    s.match_indices(n).any(|(i, _)| {
+        (i == 0 || !b[i - 1].is_ascii_digit())
+            && b.get(i + n.len()).is_none_or(|c| !c.is_ascii_digit())
+    })
 }
 
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -126,7 +131,9 @@ const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012
 pub fn b64_encode(b: &[u8]) -> String {
     let mut out = String::new();
     for ch in b.chunks(3) {
-        let n = (u32::from(ch[0]) << 16) | (u32::from(*ch.get(1).unwrap_or(&0)) << 8) | u32::from(*ch.get(2).unwrap_or(&0));
+        let n = (u32::from(ch[0]) << 16)
+            | (u32::from(*ch.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*ch.get(2).unwrap_or(&0));
         for i in 0..4 {
             if i <= ch.len() {
                 out.push(char::from(B64[((n >> (18 - 6 * i)) & 63) as usize]));
@@ -169,8 +176,15 @@ mod tests {
 
     #[test]
     fn whole_numbers_and_capitalized_bools() {
-        assert!(super::has_num("slide 5 is gone", "5") && !super::has_num("slide 15", "5") && super::has_num("5", "5"));
-        assert_eq!((super::py_bool(true), super::py_bool(false)), ("True", "False"));
+        assert!(
+            super::has_num("slide 5 is gone", "5")
+                && !super::has_num("slide 15", "5")
+                && super::has_num("5", "5")
+        );
+        assert_eq!(
+            (super::py_bool(true), super::py_bool(false)),
+            ("True", "False")
+        );
     }
 
     use super::*;
@@ -178,20 +192,36 @@ mod tests {
 
     #[test]
     fn equality_compares_numbers_by_value() {
-        assert!(same(&json!({"a": 1, "b": [1, 2.0]}), &json!({"b": [1.0, 2], "a": 1.0})));
+        assert!(same(
+            &json!({"a": 1, "b": [1, 2.0]}),
+            &json!({"b": [1.0, 2], "a": 1.0})
+        ));
         assert!(!same(&json!({"a": 1}), &json!({"a": 1, "b": null})));
         assert!(!same(&json!("1"), &json!(1)));
     }
 
     #[test]
     fn key_sorted_text() {
-        assert_eq!(sorted_json(&json!({"b": {"d": 1, "c": [2]}, "a": 1})), r#"{"a":1,"b":{"c":[2],"d":1}}"#);
-        assert_ne!(sorted_json(&json!({"a": 1})), sorted_json(&json!({"a": 1.0})));
+        assert_eq!(
+            sorted_json(&json!({"b": {"d": 1, "c": [2]}, "a": 1})),
+            r#"{"a":1,"b":{"c":[2],"d":1}}"#
+        );
+        assert_ne!(
+            sorted_json(&json!({"a": 1})),
+            sorted_json(&json!({"a": 1.0}))
+        );
     }
 
     #[test]
     fn truthiness() {
-        for v in [json!(null), json!(false), json!(0), json!(""), json!([]), json!({})] {
+        for v in [
+            json!(null),
+            json!(false),
+            json!(0),
+            json!(""),
+            json!([]),
+            json!({}),
+        ] {
             assert!(!truthy(&v), "{v}");
         }
         assert!(truthy(&json!({"a": 0})) && truthy(&json!(0.5)));

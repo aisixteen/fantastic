@@ -6,10 +6,10 @@
 //! so `ps` cannot say a pass is running. The AI says it: `thinking` when a pass
 //! starts, `done` or `failed` when it ends.
 
-use crate::host::HostKernel;
 use super::proxy::quote_str;
-use crate::value::truthy;
 use crate::fixtures::passes::Watch;
+use crate::host::HostKernel;
+use crate::value::truthy;
 use crate::Result;
 use regex::Regex;
 use serde_json::{json, Value};
@@ -39,7 +39,14 @@ pub const POLL_BOUND: Duration = Duration::from_secs(30);
 /// Kernel service work and the driver's own calls — never a peer still working. A
 /// `reflect` is a read the driver and the probes poll with, so it is never work in
 /// flight, the AI's own row included: counted, a poll's own call would hold the chain.
-pub const QUIET_VERBS: [&str; 6] = ["ps", "reflect", "persist_writer", "flush_executions", "ws_drain", "inbound_call"];
+pub const QUIET_VERBS: [&str; 6] = [
+    "ps",
+    "reflect",
+    "persist_writer",
+    "flush_executions",
+    "ws_drain",
+    "inbound_call",
+];
 
 /// Is a `ps` row work in flight (not a status poll or service work)?
 fn is_work(t: &Value) -> bool {
@@ -144,7 +151,11 @@ impl Passes {
 
     /// Take one event the watcher read.
     pub fn note(&self, ev: &Value) {
-        let phase = if ev["type"] == "status" { ev["phase"].as_str() } else { None };
+        let phase = if ev["type"] == "status" {
+            ev["phase"].as_str()
+        } else {
+            None
+        };
         let Some(phase) = phase else { return };
         let on = PASS_ON.contains(&phase);
         if !on && !PASS_OFF.contains(&phase) {
@@ -154,7 +165,7 @@ impl Passes {
         {
             let mut st = self.inner.st.lock().expect("passes");
             let was_on = st.phase.as_deref().is_some_and(|p| PASS_ON.contains(&p));
-            let was_off = st.phase.as_deref().is_none_or(|p| !PASS_OFF.contains(&p)) ;
+            let was_off = st.phase.as_deref().is_none_or(|p| !PASS_OFF.contains(&p));
             if phase == "thinking" || (on && !was_on) {
                 st.starts += 1;
             }
@@ -164,7 +175,10 @@ impl Passes {
             }
             let reason = &ev["detail"]["reason"];
             if phase == "failed" || (phase == "done" && !(reason.is_null() || reason == "ok")) {
-                let why = ev["detail"]["error"].as_str().or(reason.as_str()).map_or_else(|| ev["detail"].to_string(), str::to_string);
+                let why = ev["detail"]["error"]
+                    .as_str()
+                    .or(reason.as_str())
+                    .map_or_else(|| ev["detail"].to_string(), str::to_string);
                 st.failures.push(why);
             }
             st.phase = Some(phase.to_string());
@@ -197,12 +211,16 @@ impl Passes {
     pub fn live(&self) -> bool {
         let st = self.inner.st.lock().expect("passes");
         st.phase.as_deref().is_some_and(|p| PASS_ON.contains(&p))
-            && st.at.is_some_and(|t| t.elapsed().as_secs_f64() < SEND_CEILING)
+            && st
+                .at
+                .is_some_and(|t| t.elapsed().as_secs_f64() < SEND_CEILING)
     }
 
     /// Wait for the next change, at most `seconds`; `true` when one came.
     async fn changed_within(rx: &mut watch::Receiver<u64>, seconds: f64) -> bool {
-        tokio::time::timeout(Duration::from_secs_f64(seconds.max(0.0)), rx.changed()).await.is_ok_and(|r| r.is_ok())
+        tokio::time::timeout(Duration::from_secs_f64(seconds.max(0.0)), rx.changed())
+            .await
+            .is_ok_and(|r| r.is_ok())
     }
 
     /// Wait until `n` passes have ENDED, on the pass events themselves (no poll); at
@@ -281,7 +299,10 @@ impl Passes {
     /// # Errors
     /// A failed store dump.
     pub async fn owns_now(&self, k: &HostKernel, aid: &str, rows: &[Value]) -> Result<bool> {
-        if rows.iter().all(|t| t["verb"].as_str().is_some_and(|v| QUIET_VERBS.contains(&v))) {
+        if rows
+            .iter()
+            .all(|t| t["verb"].as_str().is_some_and(|v| QUIET_VERBS.contains(&v)))
+        {
             return Ok(false);
         }
         self.refresh_calls(k, aid).await?;
@@ -297,7 +318,8 @@ impl Passes {
         // a job is the one child that counts: its pump is a task named `start`. Other
         // children of a call the AI made (a clock's schedule loop, a relay, a monitor) run
         // for as long as the thing they serve, and are not the AI's work in flight.
-        rows.iter().any(|t| is_work(t) && (mine(t, "id") || (t["verb"] == "start" && mine(t, "parent"))))
+        rows.iter()
+            .any(|t| is_work(t) && (mine(t, "id") || (t["verb"] == "start" && mine(t, "parent"))))
     }
 
     /// Stop following.
@@ -343,7 +365,10 @@ impl Ends {
         let tx = Arc::new(tx);
         let mut followers = Vec::new();
         // a gone id is not watched (its watch would wait out its own ready bound)
-        let live: Option<HashSet<String>> = super::wire::agent_ids(k).await.ok().map(|v| v.into_iter().collect());
+        let live: Option<HashSet<String>> = super::wire::agent_ids(k)
+            .await
+            .ok()
+            .map(|v| v.into_iter().collect());
         for aid in ids {
             if live.as_ref().is_some_and(|l| !l.contains(*aid)) {
                 println!("  [ends] {aid} is gone: not followed");
@@ -362,13 +387,20 @@ impl Ends {
         if followers.is_empty() {
             println!("  [ends] no agent followed: every wait runs to its bound");
         }
-        Self { rx, _tx: tx, followers }
+        Self {
+            rx,
+            _tx: tx,
+            followers,
+        }
     }
 
     /// The next pass end of any followed agent since the last call (one that landed
     /// meanwhile returns at once), at most `bound` — the guard. Whether one came.
     pub async fn next(&mut self, bound: std::time::Duration) -> bool {
-        let came = matches!(tokio::time::timeout(bound, self.rx.changed()).await, Ok(Ok(())));
+        let came = matches!(
+            tokio::time::timeout(bound, self.rx.changed()).await,
+            Ok(Ok(()))
+        );
         self.rx.borrow_and_update();
         came
     }
@@ -388,7 +420,10 @@ fn registry() -> &'static Mutex<HashMap<String, Passes>> {
 
 /// Register `aid`'s passes.
 pub fn register(aid: &str, p: &Passes) {
-    registry().lock().expect("passes registry").insert(aid.to_string(), p.clone());
+    registry()
+        .lock()
+        .expect("passes registry")
+        .insert(aid.to_string(), p.clone());
 }
 
 /// Messages a test has SCHEDULED for an agent and not yet sent, by agent id. A chain
@@ -401,7 +436,12 @@ fn later() -> &'static Mutex<HashMap<String, HashSet<String>>> {
 
 /// A message for `aid` is scheduled (`key` names it).
 pub fn later_add(aid: &str, key: &str) {
-    later().lock().expect("later").entry(aid.to_string()).or_default().insert(key.to_string());
+    later()
+        .lock()
+        .expect("later")
+        .entry(aid.to_string())
+        .or_default()
+        .insert(key.to_string());
 }
 
 /// The scheduled message `key` for `aid` was sent (or dropped).
@@ -414,7 +454,11 @@ pub fn later_done(aid: &str, key: &str) {
 /// Does `aid` still have a scheduled message?
 #[must_use]
 pub fn later_pending(aid: &str) -> bool {
-    later().lock().expect("later").get(aid).is_some_and(|s| !s.is_empty())
+    later()
+        .lock()
+        .expect("later")
+        .get(aid)
+        .is_some_and(|s| !s.is_empty())
 }
 
 /// The kernel's task table (`ps`, a kernel verb), its rows.
@@ -423,7 +467,9 @@ pub fn later_pending(aid: &str) -> bool {
 /// A transport failure.
 pub async fn ps_rows(k: &HostKernel) -> Result<Vec<Value>> {
     // BOUNDED: `ps` is a status check, not the work
-    let r = k.send_timeout("kernel", json!({"type": "ps"}), POLL_BOUND).await?;
+    let r = k
+        .send_timeout("kernel", json!({"type": "ps"}), POLL_BOUND)
+        .await?;
     Ok(r["tasks"].as_array().cloned().unwrap_or_default())
 }
 
@@ -433,7 +479,9 @@ pub async fn ps_rows(k: &HostKernel) -> Result<Vec<Value>> {
 /// peer's).
 #[must_use]
 pub fn owns(agent: &Value, aid: &str) -> bool {
-    agent.as_str().is_some_and(|a| a == aid || a.strip_suffix("_prov") == Some(aid))
+    agent
+        .as_str()
+        .is_some_and(|a| a == aid || a.strip_suffix("_prov") == Some(aid))
 }
 
 /// The AI's in-flight rows, read from the ROOT — `ps` is a kernel verb.
@@ -441,7 +489,11 @@ pub fn owns(agent: &Value, aid: &str) -> bool {
 /// # Errors
 /// A transport failure.
 pub async fn live_tasks(k: &HostKernel, aid: &str) -> Result<Vec<Value>> {
-    Ok(ps_rows(k).await?.into_iter().filter(|t| owns(&t["agent"], aid) && is_work(t)).collect())
+    Ok(ps_rows(k)
+        .await?
+        .into_iter()
+        .filter(|t| owns(&t["agent"], aid) && is_work(t))
+        .collect())
 }
 
 /// Has `aid` work in flight NOW: a pass (off its own events) or a task of its own in
@@ -450,7 +502,11 @@ pub async fn live_tasks(k: &HostKernel, aid: &str) -> Result<Vec<Value>> {
 /// # Errors
 /// A transport failure.
 pub async fn at_work(k: &HostKernel, aid: &str) -> Result<bool> {
-    let p = registry().lock().expect("passes registry").get(aid).cloned();
+    let p = registry()
+        .lock()
+        .expect("passes registry")
+        .get(aid)
+        .cloned();
     if p.as_ref().is_some_and(Passes::live) {
         return Ok(true);
     }
@@ -477,7 +533,12 @@ pub async fn busy(k: &HostKernel) -> Result<Vec<(String, String)>> {
         .await?
         .into_iter()
         .filter(|t| !t["verb"].as_str().is_some_and(|v| QUIET_VERBS.contains(&v)))
-        .map(|t| (t["agent"].as_str().unwrap_or("").to_string(), t["verb"].as_str().unwrap_or("").to_string()))
+        .map(|t| {
+            (
+                t["agent"].as_str().unwrap_or("").to_string(),
+                t["verb"].as_str().unwrap_or("").to_string(),
+            )
+        })
         .collect())
 }
 
@@ -498,7 +559,10 @@ impl QuietWatch {
     /// A watch that ends after `idle_end` seconds of quiet.
     #[must_use]
     pub fn with(idle_end: f64) -> Self {
-        Self { idle_end, since: None }
+        Self {
+            idle_end,
+            since: None,
+        }
     }
 
     /// Is the kernel quiet for good?
@@ -562,15 +626,25 @@ fn hold(rows: &[Value], aid: &str, owned: bool, idle: f64, waiting: bool) -> Hol
     if owned || rows.iter().any(|t| owns(&t["agent"], aid) && is_work(t)) {
         return Hold::Busy;
     }
-    let peers = rows.iter().any(|t| !owns(&t["agent"], aid) && !t["verb"].as_str().is_some_and(|v| QUIET_VERBS.contains(&v)));
-    if (idle < 30.0 || waiting) && peers { Hold::Peers } else { Hold::Over }
+    let peers = rows.iter().any(|t| {
+        !owns(&t["agent"], aid) && !t["verb"].as_str().is_some_and(|v| QUIET_VERBS.contains(&v))
+    });
+    if (idle < 30.0 || waiting) && peers {
+        Hold::Peers
+    } else {
+        Hold::Over
+    }
 }
 
 impl ChainEnd {
     /// A check of `aid`'s chain.
     #[must_use]
     pub fn new(aid: &str, passes: Option<Passes>) -> Self {
-        Self { aid: aid.to_string(), passes, ps_at: None }
+        Self {
+            aid: aid.to_string(),
+            passes,
+            ps_at: None,
+        }
     }
 
     /// `(cap, busy)`: `cap` is the CHAIN ENDED reason (empty while it has not ended),
@@ -578,7 +652,12 @@ impl ChainEnd {
     ///
     /// # Errors
     /// A transport failure.
-    pub async fn check(&mut self, k: &HostKernel, transcript: &[String], idle: f64) -> Result<(String, bool)> {
+    pub async fn check(
+        &mut self,
+        k: &HostKernel,
+        transcript: &[String],
+        idle: f64,
+    ) -> Result<(String, bool)> {
         let mut said_done = transcript.last().is_some_and(|t| done_re().is_match(t));
         // DONE FOR NOW: the AI is woken by what is in flight — an inquiry's later
         // answer, a peer's report. While a peer works, its chain is not over.
@@ -593,7 +672,10 @@ impl ChainEnd {
             return Ok((String::new(), true));
         }
         let now = Instant::now();
-        if self.ps_at.is_some_and(|t| now.duration_since(t).as_secs_f64() < PS_EVERY) {
+        if self
+            .ps_at
+            .is_some_and(|t| now.duration_since(t).as_secs_f64() < PS_EVERY)
+        {
             return Ok((String::new(), false));
         }
         self.ps_at = Some(now);
@@ -627,7 +709,11 @@ impl ChainEnd {
         Ok((
             format!(
                 "CHAIN ENDED — no pass and nothing in flight after {idle:.0}s{} · ps=[{}]",
-                if idle < 30.0 { " (the model called done)" } else { "" },
+                if idle < 30.0 {
+                    " (the model called done)"
+                } else {
+                    ""
+                },
                 table.join(", ")
             ),
             false,
@@ -677,7 +763,10 @@ mod tests {
         p.note(&json!({"type": "status", "phase": "done", "detail": {"reason": "gave_up"}}));
         p.note(&status("thinking"));
         p.note(&json!({"type": "status", "phase": "done", "detail": {"reason": "ok"}}));
-        assert_eq!(p.failures(), ["context_window: GET x/models answered HTTP 404", "gave_up"]);
+        assert_eq!(
+            p.failures(),
+            ["context_window: GET x/models answered HTTP 404", "gave_up"]
+        );
     }
 
     #[test]
@@ -820,10 +909,18 @@ mod tests {
 
     #[test]
     fn an_error_is_a_failure_except_a_retry() {
-        assert!(errored_status(&json!({"type": "status", "phase": "failed", "detail": {"error": "boom"}})));
-        assert!(!errored_status(&json!({"type": "status", "phase": "retrying", "detail": {"error": "boom"}})));
-        assert!(!errored_status(&json!({"type": "status", "phase": "done", "detail": {}})));
-        assert!(!errored_status(&json!({"type": "token", "detail": {"error": "x"}})));
+        assert!(errored_status(
+            &json!({"type": "status", "phase": "failed", "detail": {"error": "boom"}})
+        ));
+        assert!(!errored_status(
+            &json!({"type": "status", "phase": "retrying", "detail": {"error": "boom"}})
+        ));
+        assert!(!errored_status(
+            &json!({"type": "status", "phase": "done", "detail": {}})
+        ));
+        assert!(!errored_status(
+            &json!({"type": "token", "detail": {"error": "x"}})
+        ));
     }
 
     #[test]

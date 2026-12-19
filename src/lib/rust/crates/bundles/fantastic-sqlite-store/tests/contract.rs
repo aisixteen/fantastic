@@ -52,7 +52,10 @@ fn store(handler: &str, tag: &str) -> Arc<Kernel> {
     fantastic_kernel::test_support::register(&k, Arc::clone(&root));
     k.set_root(root);
     for a in ["alice", "bob"] {
-        fantastic_kernel::test_support::register(&k, agent(a, None, json!({"can": {"mem": {"call": ["*"]}}})));
+        fantastic_kernel::test_support::register(
+            &k,
+            agent(a, None, json!({"can": {"mem": {"call": ["*"]}}})),
+        );
     }
     let mut meta = json!({});
     if handler == SQL {
@@ -71,8 +74,21 @@ async fn replay(handler: &str, scenario: &Value) -> Vec<Value> {
     for (n, step) in scenario["steps"].as_array().unwrap().iter().enumerate() {
         let item = Item::new(AgentId::from("mem"), step["send"].clone());
         let reply = match step["as"].as_str() {
-            None => fantastic_kernel::test_support::send_settled(&k, vec![item]).await.remove(0).result,
-            Some(who) => as_agent(AgentId::from(who), fantastic_kernel::test_support::send_settled(&k, vec![item])).await.remove(0).result,
+            None => {
+                fantastic_kernel::test_support::send_settled(&k, vec![item])
+                    .await
+                    .remove(0)
+                    .result
+            }
+            Some(who) => {
+                as_agent(
+                    AgentId::from(who),
+                    fantastic_kernel::test_support::send_settled(&k, vec![item]),
+                )
+                .await
+                .remove(0)
+                .result
+            }
         };
         for (key, want) in step["expect"].as_object().unwrap() {
             assert_eq!(
@@ -121,7 +137,9 @@ fn alpha(cases: &mut Value) {
             let refused = |arg: &str| json!({"reason": "bad_arg", "arg": arg});
             match (name.as_str(), t) {
                 // an `owner` is no argument of any verb: refused, never read
-                ("owner-is-never-a-writable-field", "append" | "read") if send.get("owner").is_some() => {
+                ("owner-is-never-a-writable-field", "append" | "read")
+                    if send.get("owner").is_some() =>
+                {
                     st["expect"] = refused("owner");
                 }
                 // a blank query does not match the declared pattern: bad_arg by name
@@ -129,7 +147,9 @@ fn alpha(cases: &mut Value) {
                     st["expect"] = refused("query");
                 }
                 // neither selector: the engine names both alternatives
-                ("refusals", "prune") if send.get("before_id").is_none() && send.get("ids").is_none() => {
+                ("refusals", "prune")
+                    if send.get("before_id").is_none() && send.get("ids").is_none() =>
+                {
                     st["expect"] = json!({
                         "reason": "missing_arg",
                         "arg": "before_id | ids",
@@ -144,7 +164,9 @@ fn alpha(cases: &mut Value) {
                     // an empty list is below the declared `minItems`: a wrong value
                     st["expect"] = json!({"reason": "bad_arg", "arg": "rows"});
                 }
-                ("digit-string-refs-are-not-found", "append") if send["rows"][0]["refs"] == json!(["4"]) => {
+                ("digit-string-refs-are-not-found", "append")
+                    if send["rows"][0]["refs"] == json!(["4"]) =>
+                {
                     // a text ref is no row id: refused naming its path, not looked up
                     st["expect"] = json!({"reason": "bad_arg", "arg": "rows[0].refs[0]"});
                 }
@@ -162,7 +184,8 @@ fn alpha(cases: &mut Value) {
                     st["expect"] = json!({"reason": "bad_arg", "arg": "rows[0].refs"});
                 }
                 (_, "inject")
-                    if send["tables"] == json!([1]) || send["tables"]["rows"] == json!({"owner": "x"}) =>
+                    if send["tables"] == json!([1])
+                        || send["tables"]["rows"] == json!({"owner": "x"}) =>
                 {
                     st["expect"] = json!({"reason": "bad_arg"});
                 }

@@ -22,9 +22,9 @@
 use async_trait::async_trait;
 use fantastic_bundle::{py_repr_value, quote_str};
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
+use fantastic_kernel::{yaml_io, Agent, AgentId, Kernel};
 use schemars::JsonSchema;
 use serde::Deserialize;
-use fantastic_kernel::{yaml_io, Agent, AgentId, Kernel};
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 
@@ -183,7 +183,9 @@ fn entry(agent: &Agent, kernel: &Kernel, spec: &Value) -> Result<Entry, Value> {
                  {} — a handler_module is fixed at create; delete the agent \
                  to re-declare it",
                 quote_str(id),
-                live.handler_module.as_deref().map_or("None".to_string(), quote_str),
+                live.handler_module
+                    .as_deref()
+                    .map_or("None".to_string(), quote_str),
                 py_repr_value(declared_hm)
             )));
         }
@@ -255,7 +257,8 @@ fn hydrate(mut h: Hydration) -> std::pin::Pin<Box<dyn std::future::Future<Output
     Box::pin(async move {
         loop {
             let Some(spec) = h.todo.pop_front() else {
-                let reply = json!({ "booted": true, "created": h.created, "reapplied": h.reapplied });
+                let reply =
+                    json!({ "booted": true, "created": h.created, "reapplied": h.reapplied });
                 return h.end(reply);
             };
             let (payload, made) = match entry(&h.agent, &h.kernel, &spec) {
@@ -275,7 +278,8 @@ fn hydrate(mut h: Hydration) -> std::pin::Pin<Box<dyn std::future::Future<Output
                     match made {
                         Err(id) => {
                             if let Some(e) = fantastic_kernel::refusal::error_text(&r) {
-                                let why = format!("static_loader: re-applying {}: {}", quote_str(&id), e);
+                                let why =
+                                    format!("static_loader: re-applying {}: {}", quote_str(&id), e);
                                 return h.end(refused(why));
                             }
                             h.reapplied.push(id);
@@ -286,7 +290,8 @@ fn hydrate(mut h: Hydration) -> std::pin::Pin<Box<dyn std::future::Future<Output
                                 let why = format!(
                                     "static_loader: create failed for {}: {}",
                                     py_repr_value(&spec),
-                                    fantastic_kernel::refusal::error_text(&r).unwrap_or_else(|| r.to_string())
+                                    fantastic_kernel::refusal::error_text(&r)
+                                        .unwrap_or_else(|| r.to_string())
                                 );
                                 return h.end(refused(why));
                             }

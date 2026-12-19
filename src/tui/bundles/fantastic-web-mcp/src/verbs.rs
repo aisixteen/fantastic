@@ -2,8 +2,8 @@
 //! the list the agent's own entry checks every call against, and that `reflect` and
 //! `docs` render. `reflect` is declared once, in the kernel.
 
-use schemars::JsonSchema;
 use fantastic_kernel::inquiry::{AnswerInquiry, Inquiries, Inquiry};
+use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
@@ -74,7 +74,10 @@ impl SendBatch {
         self.items
             .into_iter()
             .map(|it| {
-                let mut item = fantastic_kernel::Item::new(fantastic_kernel::AgentId::from(it.target.as_str()), it.payload.into_value());
+                let mut item = fantastic_kernel::Item::new(
+                    fantastic_kernel::AgentId::from(it.target.as_str()),
+                    it.payload.into_value(),
+                );
                 item.timeout = it.timeout;
                 item
             })
@@ -83,9 +86,11 @@ impl SendBatch {
 }
 
 /// The `reflect` tool, declared like a verb: its schema is the tool's input schema.
-pub static REFLECT_TOOL: fantastic_kernel::Verb = fantastic_kernel::Verb::of::<ReflectTool>("reflect", &crate::SCHEMA_TEXTS);
+pub static REFLECT_TOOL: fantastic_kernel::Verb =
+    fantastic_kernel::Verb::of::<ReflectTool>("reflect", &crate::SCHEMA_TEXTS);
 /// The `send` tool.
-pub static SEND_TOOL: fantastic_kernel::Verb = fantastic_kernel::Verb::of::<SendBatch>("send", &crate::SCHEMA_TEXTS);
+pub static SEND_TOOL: fantastic_kernel::Verb =
+    fantastic_kernel::Verb::of::<SendBatch>("send", &crate::SCHEMA_TEXTS);
 
 fantastic_kernel::verbs! {
     texts: crate::SCHEMA_TEXTS;

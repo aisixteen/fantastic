@@ -146,7 +146,11 @@ struct Budget {
 }
 
 const fn b(cpu_us: f64, min_rate: f64, rows: f64) -> Budget {
-    Budget { cpu_us, min_rate, rows }
+    Budget {
+        cpu_us,
+        min_rate,
+        rows,
+    }
 }
 
 // ─── the stand-in bundle ───────────────────────────────────────────────────
@@ -175,7 +179,11 @@ struct Count {
 
 impl Default for Count {
     fn default() -> Self {
-        Self { n: AtomicU64::new(0), want: AtomicU64::new(u64::MAX), ev: Notify::new() }
+        Self {
+            n: AtomicU64::new(0),
+            want: AtomicU64::new(u64::MAX),
+            ev: Notify::new(),
+        }
     }
 }
 
@@ -278,7 +286,10 @@ impl Handler for Load {
         match call {
             Call::Blob(_) => {
                 let bytes = body.and_then(|b| b.into_at("bytes")).unwrap_or_default();
-                Ok((Some(json!({"size": bytes.len()})), Some(Blob::key("bytes", bytes))))
+                Ok((
+                    Some(json!({"size": bytes.len()})),
+                    Some(Blob::key("bytes", bytes)),
+                ))
             }
             Call::ReplyV(_) => {
                 if body.is_some() {
@@ -555,7 +566,11 @@ async fn create(k: &Arc<Kernel>, items: Vec<Value>) {
             .map(|p| Item::new("kernel", p.clone()))
             .collect::<Vec<_>>();
         for o in send_settled(k, batch).await {
-            assert!(o.result.get("error").is_none(), "setup create refused: {}", o.result);
+            assert!(
+                o.result.get("error").is_none(),
+                "setup create refused: {}",
+                o.result
+            );
         }
     }
 }
@@ -566,7 +581,12 @@ fn agent(id: &str, parent: &str) -> Value {
 
 /// A reader draining `id`'s inbox, bumping its own count and `count` per
 /// payload.
-fn drain(k: &Arc<Kernel>, id: &str, count: impl Fn(&Seen, &Value) + Send + 'static, seen: &Arc<Seen>) {
+fn drain(
+    k: &Arc<Kernel>,
+    id: &str,
+    count: impl Fn(&Seen, &Value) + Send + 'static,
+    seen: &Arc<Seen>,
+) {
     let mut rx = k.ensure_inbox(&AgentId::from(id));
     let seen = Arc::clone(seen);
     let mine = Arc::clone(&seen.readers[id]);
@@ -584,14 +604,24 @@ type Owed = Vec<(String, u64)>;
 /// Each target reader's share of `n` messages sent round-robin over the targets.
 fn targets_owed(n: u64) -> Owed {
     (0..TARGETS as u64)
-        .map(|t| (format!("t{t}"), n / TARGETS as u64 + u64::from(t < n % TARGETS as u64)))
+        .map(|t| {
+            (
+                format!("t{t}"),
+                n / TARGETS as u64 + u64::from(t < n % TARGETS as u64),
+            )
+        })
         .collect()
 }
 
 /// Wait until every reader in `owed` took its share on top of `base`, then say
 /// which did not take EXACTLY it (one short or one over is a lost or a doubled
 /// payload).
-async fn settle_readers(seen: &Seen, base: &std::collections::BTreeMap<String, u64>, owed: &Owed, guard: Instant) -> Vec<String> {
+async fn settle_readers(
+    seen: &Seen,
+    base: &std::collections::BTreeMap<String, u64>,
+    owed: &Owed,
+    guard: Instant,
+) -> Vec<String> {
     let mut wrong = Vec::new();
     for (r, want) in owed {
         let c = &seen.readers[r];
@@ -614,11 +644,19 @@ struct Ran {
 }
 
 fn ran(delivered: u64, expected: u64, owed: Owed) -> Ran {
-    Ran { delivered, expected, owed, wrong: Vec::new() }
+    Ran {
+        delivered,
+        expected,
+        owed,
+        wrong: Vec::new(),
+    }
 }
 
 fn reader_counts(seen: &Seen) -> std::collections::BTreeMap<String, u64> {
-    seen.readers.iter().map(|(r, c)| (r.clone(), c.get())).collect()
+    seen.readers
+        .iter()
+        .map(|(r, c)| (r.clone(), c.get()))
+        .collect()
 }
 
 async fn fixture(scale: f64) -> Fixture {
@@ -632,10 +670,19 @@ async fn fixture(scale: f64) -> Fixture {
     }
     let seen = Arc::new(seen);
     let mut reg = BundleRegistry::new();
-    reg.register("load.tools", Load { seen: Arc::clone(&seen) });
+    reg.register(
+        "load.tools",
+        Load {
+            seen: Arc::clone(&seen),
+        },
+    );
     reg.register("load.store", Sink);
     fantastic_kernel::test_support::register_root_loader(&mut reg);
-    let k = Arc::clone(&bootstrap(reg, BootstrapOptions::in_memory()).expect("boot").kernel);
+    let k = Arc::clone(
+        &bootstrap(reg, BootstrapOptions::in_memory())
+            .expect("boot")
+            .kernel,
+    );
 
     // STARTED, on the sink store: the kernel flushes its execution rows out of RAM
     let root = k.root().expect("root").id.0.clone();
@@ -644,15 +691,26 @@ async fn fixture(scale: f64) -> Fixture {
         vec![json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "load.store", "id": "memory"})],
     )
     .await;
-    create(&k, vec![json!({"type": "update_agent", "id": root, "memory_store_id": "memory"})]).await;
+    create(
+        &k,
+        vec![json!({"type": "update_agent", "id": root, "memory_store_id": "memory"})],
+    )
+    .await;
     let started = fantastic_kernel::send::as_operator(k.start(false)).await;
-    assert_eq!(started.get("started"), Some(&json!(true)), "kernel_start: {started}");
+    assert_eq!(
+        started.get("started"),
+        Some(&json!(true)),
+        "kernel_start: {started}"
+    );
 
     // the items of one batch run at once: a parent is created a batch before
     // its children
     create(
         &k,
-        ["hub", "peer", "crud_parent", "swarm"].iter().map(|id| agent(id, "kernel")).collect(),
+        ["hub", "peer", "crud_parent", "swarm"]
+            .iter()
+            .map(|id| agent(id, "kernel"))
+            .collect(),
     )
     .await;
     // `src` sits in `hub`'s tree: `hub` emits onto it by position
@@ -661,11 +719,18 @@ async fn fixture(scale: f64) -> Fixture {
     items.extend((0..WATCHERS).map(|i| agent(&format!("w{i}"), "hub")));
     items.extend((0..PAIRS).map(|i| agent(&format!("a{i}"), "swarm")));
     create(&k, items).await;
-    let leaves = (0..PAIRS).map(|i| agent(&format!("b{i}"), &format!("a{i}"))).collect();
+    let leaves = (0..PAIRS)
+        .map(|i| agent(&format!("b{i}"), &format!("a{i}")))
+        .collect();
     create(&k, leaves).await;
 
     for i in 0..TARGETS {
-        fantastic_kernel::test_support::grant(&k, "peer", &format!("t{i}"), json!({"call": ["ping"]}));
+        fantastic_kernel::test_support::grant(
+            &k,
+            "peer",
+            &format!("t{i}"),
+            json!({"call": ["ping"]}),
+        );
         drain(&k, &format!("t{i}"), |s, _| s.inbox.bump(), &seen);
     }
     for i in 0..WATCHERS {
@@ -717,7 +782,12 @@ async fn calls(
     let base = f.seen.replies.get();
     let mut sent = 0;
     while sent < n {
-        if !f.seen.replies.reach(base + sent.saturating_sub(WINDOW), guard).await {
+        if !f
+            .seen
+            .replies
+            .reach(base + sent.saturating_sub(WINDOW), guard)
+            .await
+        {
             break;
         }
         let batch: Vec<Item> = (sent..(sent + BATCH).min(n))
@@ -732,9 +802,12 @@ async fn calls(
         let len = batch.len() as u64;
         let acks = as_agent(who, k.send(batch)).await;
         assert!(
-            acks.iter().all(|a| a.status == fantastic_kernel::Status::Accepted),
+            acks.iter()
+                .all(|a| a.status == fantastic_kernel::Status::Accepted),
             "{who}: a call was refused: {}",
-            acks.iter().find(|a| a.status != fantastic_kernel::Status::Accepted).map_or(Value::Null, |a| a.result.clone())
+            acks.iter()
+                .find(|a| a.status != fantastic_kernel::Status::Accepted)
+                .map_or(Value::Null, |a| a.result.clone())
         );
         sent += len;
     }
@@ -744,11 +817,27 @@ async fn calls(
 }
 
 async fn path_call_reply(f: &Fixture, n: u64, guard: Instant) -> Ran {
-    calls(f, "hub", n, |i| json!({"type": "ping", "n": i}), None, guard).await
+    calls(
+        f,
+        "hub",
+        n,
+        |i| json!({"type": "ping", "n": i}),
+        None,
+        guard,
+    )
+    .await
 }
 
 async fn path_call_gated(f: &Fixture, n: u64, guard: Instant) -> Ran {
-    calls(f, "peer", n, |i| json!({"type": "ping", "n": i}), None, guard).await
+    calls(
+        f,
+        "peer",
+        n,
+        |i| json!({"type": "ping", "n": i}),
+        None,
+        guard,
+    )
+    .await
 }
 
 async fn path_binary(f: &Fixture, n: u64, guard: Instant) -> Ran {
@@ -764,7 +853,12 @@ async fn path_call_then(f: &Fixture, n: u64, guard: Instant) -> Ran {
     let base = f.seen.thens.get();
     let mut sent = 0;
     while sent < n {
-        if !f.seen.thens.reach(base + sent.saturating_sub(WINDOW), guard).await {
+        if !f
+            .seen
+            .thens
+            .reach(base + sent.saturating_sub(WINDOW), guard)
+            .await
+        {
             break;
         }
         let end = (sent + BATCH).min(n);
@@ -772,11 +866,19 @@ async fn path_call_then(f: &Fixture, n: u64, guard: Instant) -> Ran {
             for i in sent..end {
                 let seen = Arc::clone(&f.seen);
                 let ack = k
-                    .call(Item::new(target(i), json!({"type": "ping", "n": i})), move |_o: Outcome| async move {
-                        seen.thens.bump();
-                    })
+                    .call(
+                        Item::new(target(i), json!({"type": "ping", "n": i})),
+                        move |_o: Outcome| async move {
+                            seen.thens.bump();
+                        },
+                    )
                     .await;
-                assert_eq!(ack.status, fantastic_kernel::Status::Accepted, "{}", ack.result);
+                assert_eq!(
+                    ack.status,
+                    fantastic_kernel::Status::Accepted,
+                    "{}",
+                    ack.result
+                );
             }
         })
         .await;
@@ -792,13 +894,19 @@ async fn path_emit(f: &Fixture, n: u64, guard: Instant) -> Ran {
     let window = (TARGETS as u64) * 128;
     let mut sent = 0;
     while sent < n {
-        if !f.seen.inbox.reach(base + sent.saturating_sub(window), guard).await {
+        if !f
+            .seen
+            .inbox
+            .reach(base + sent.saturating_sub(window), guard)
+            .await
+        {
             break;
         }
         let end = (sent + BATCH).min(n);
         as_agent("hub", async {
             for i in sent..end {
-                k.emit(&AgentId::from(target(i)), json!({"type": "tick", "n": i})).await;
+                k.emit(&AgentId::from(target(i)), json!({"type": "tick", "n": i}))
+                    .await;
             }
         })
         .await;
@@ -810,12 +918,21 @@ async fn path_emit(f: &Fixture, n: u64, guard: Instant) -> Ran {
 
 /// `emits` emits onto `src`, each mirrored to every watcher: one message = one
 /// copy a watcher reads (the source's own reader counted too).
-async fn watched_emits(f: &Fixture, emits: u64, quiet: bool, watchers: usize, guard: Instant) -> Ran {
+async fn watched_emits(
+    f: &Fixture,
+    emits: u64,
+    quiet: bool,
+    watchers: usize,
+    guard: Instant,
+) -> Ran {
     let k = &f.k;
     let src = AgentId::from("src");
     fantastic_kernel::send::as_operator(async {
         for w in 0..watchers {
-            assert!(k.watch(&src, AgentId::from(format!("w{w}"))).await.is_none());
+            assert!(k
+                .watch(&src, AgentId::from(format!("w{w}")))
+                .await
+                .is_none());
         }
     })
     .await;
@@ -823,7 +940,12 @@ async fn watched_emits(f: &Fixture, emits: u64, quiet: bool, watchers: usize, gu
     let base = f.seen.inbox.get();
     let mut sent = 0;
     while sent < emits {
-        if !f.seen.inbox.reach(base + sent.saturating_sub(128) * per, guard).await {
+        if !f
+            .seen
+            .inbox
+            .reach(base + sent.saturating_sub(128) * per, guard)
+            .await
+        {
             break;
         }
         let end = (sent + BATCH.min(64)).min(emits);
@@ -879,7 +1001,14 @@ fn ws_frame(k: &Kernel, ev: serde_json::Map<String, Value>) -> String {
         if let Some(aid) = frame.get("agent_id").and_then(Value::as_str) {
             let name = k
                 .resolve_target(aid)
-                .and_then(|a| a.record().meta.get("display_name").and_then(Value::as_str).filter(|s| !s.is_empty()).map(Value::from))
+                .and_then(|a| {
+                    a.record()
+                        .meta
+                        .get("display_name")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .map(Value::from)
+                })
                 .unwrap_or_else(|| Value::String(aid.to_string()));
             frame.insert("name".into(), name);
         }
@@ -912,27 +1041,32 @@ async fn state_taps(f: &Fixture, emits: u64, tap: Tap, taps: usize, guard: Insta
             });
             tx
         });
-        tokens.push(k.add_state_subscriber(Arc::new(move |ev: &Value, _| match tap {
-            Tap::Plain => {
-                one.bump();
-                seen.state.bump();
-            }
-            Tap::Cut => {
-                if let Some(k) = weak.upgrade() {
-                    if k.state_watch_event(&node, &node, ev).is_some() {
-                        one.bump();
-                        seen.state.bump();
+        tokens.push(
+            k.add_state_subscriber(Arc::new(move |ev: &Value, _| match tap {
+                Tap::Plain => {
+                    one.bump();
+                    seen.state.bump();
+                }
+                Tap::Cut => {
+                    if let Some(k) = weak.upgrade() {
+                        if k.state_watch_event(&node, &node, ev).is_some() {
+                            one.bump();
+                            seen.state.bump();
+                        }
                     }
                 }
-            }
-            Tap::Ws => {
-                if let (Some(k), Some(tx)) = (weak.upgrade(), sock.as_ref()) {
-                    if let Some(Value::Object(ev)) = k.state_watch_event(&node, &node, ev).map(std::borrow::Cow::into_owned) {
-                        let _ = tx.send(ws_frame(&k, ev));
+                Tap::Ws => {
+                    if let (Some(k), Some(tx)) = (weak.upgrade(), sock.as_ref()) {
+                        if let Some(Value::Object(ev)) = k
+                            .state_watch_event(&node, &node, ev)
+                            .map(std::borrow::Cow::into_owned)
+                        {
+                            let _ = tx.send(ws_frame(&k, ev));
+                        }
                     }
                 }
-            }
-        })));
+            })),
+        );
     }
     // each emit publishes ONE traffic event: its target's (no `t*` is watched)
     let base = f.seen.state.get();
@@ -941,13 +1075,19 @@ async fn state_taps(f: &Fixture, emits: u64, tap: Tap, taps: usize, guard: Insta
     let mut sent = 0;
     while sent < emits {
         // a window of emits in flight: the readers keep pace with the taps
-        if !f.seen.inbox.reach(inbox + sent.saturating_sub(window), guard).await {
+        if !f
+            .seen
+            .inbox
+            .reach(inbox + sent.saturating_sub(window), guard)
+            .await
+        {
             break;
         }
         let end = (sent + BATCH).min(emits);
         as_agent("hub", async {
             for i in sent..end {
-                k.emit(&AgentId::from(target(i)), json!({"type": "tick", "n": i})).await;
+                k.emit(&AgentId::from(target(i)), json!({"type": "tick", "n": i}))
+                    .await;
             }
         })
         .await;
@@ -1009,7 +1149,9 @@ async fn path_many_agents(f: &Fixture, n: u64, guard: Instant) -> Ran {
                     .map(|i| Item::new(child.as_str(), json!({"type": "ping", "n": i})))
                     .collect();
                 let acks = as_agent(me.as_str(), k.send(batch)).await;
-                assert!(acks.iter().all(|a| a.status == fantastic_kernel::Status::Accepted));
+                assert!(acks
+                    .iter()
+                    .all(|a| a.status == fantastic_kernel::Status::Accepted));
                 sent = end;
             }
         }));
@@ -1054,7 +1196,10 @@ async fn path_parent_crud(f: &Fixture, agents: u64, guard: Instant) -> Ran {
     f.seen.parent.reach(base + done, guard).await;
     let got = f.seen.parent.get() - base;
     if done < agents * 3 {
-        eprintln!("parent_crud: {done} of {} calls settled before the guard", agents * 3);
+        eprintln!(
+            "parent_crud: {done} of {} calls settled before the guard",
+            agents * 3
+        );
     }
     ran(got.min(done), agents * 3, Vec::new())
 }
@@ -1086,7 +1231,14 @@ fn kernel_message_io_stays_within_budget() {
         let guard_of = |longer: u64| (Instant::now() + PATH_GUARD * longer as u32).min(test_guard);
         macro_rules! run {
             ($name:literal, $budget:expr, $n:expr, $body:expr) => {
-                run!($name, $budget, $n, $body, 1, ($n / 4).max(($n).min(WINDOW + 48)))
+                run!(
+                    $name,
+                    $budget,
+                    $n,
+                    $body,
+                    1,
+                    ($n / 4).max(($n).min(WINDOW + 48))
+                )
             };
             ($name:literal, $budget:expr, $n:expr, $body:expr, $longer:expr, $warm:expr) => {{
                 // warm the path outside the measure, past its in-flight window and
@@ -1115,38 +1267,119 @@ fn kernel_message_io_stays_within_budget() {
                     }
                 }
                 // a stalled path is measured on what it got through
-                let msgs = if r.delivered < r.expected { r.delivered } else { r.expected };
-                out.push(finish($name, &f.k, p, msgs, r.delivered, r.expected, (warm.delivered, warm.expected), r.owed.len(), wrong, $budget));
+                let msgs = if r.delivered < r.expected {
+                    r.delivered
+                } else {
+                    r.expected
+                };
+                out.push(finish(
+                    $name,
+                    &f.k,
+                    p,
+                    msgs,
+                    r.delivered,
+                    r.expected,
+                    (warm.delivered, warm.expected),
+                    r.owed.len(),
+                    wrong,
+                    $budget,
+                ));
             }};
         }
         // at least past the window of unflushed rows the kernel holds (the rows of a flush window, 3
         // per call), so a debug build's 1x run fills it as its length run does and
         // the two peaks compare like with like
         let n_call = f.n(20_000).max(4_000);
-        run!("call_reply", b(45.0, 50_000.0, 3.0), n_call, path_call_reply);
-        run!("call_gated", b(45.0, 50_000.0, 3.0), n_call, path_call_gated);
+        run!(
+            "call_reply",
+            b(45.0, 50_000.0, 3.0),
+            n_call,
+            path_call_reply
+        );
+        run!(
+            "call_gated",
+            b(45.0, 50_000.0, 3.0),
+            n_call,
+            path_call_gated
+        );
         run!("call_then", b(45.0, 50_000.0, 3.0), n_call, path_call_then);
-        run!("binary_stream", b(60.0, 45_000.0, 3.0), f.n(10_000), path_binary);
+        run!(
+            "binary_stream",
+            b(60.0, 45_000.0, 3.0),
+            f.n(10_000),
+            path_binary
+        );
         run!("emit", b(8.0, 300_000.0, 0.0), f.n(100_000), path_emit);
         // message = one copy read (source + 64 watchers per emit)
-        run!("watch_fanout", b(1.5, 1_600_000.0, 0.0), f.n(2_000), path_watch_fanout);
+        run!(
+            "watch_fanout",
+            b(1.5, 1_600_000.0, 0.0),
+            f.n(2_000),
+            path_watch_fanout
+        );
         // message = one event a tap read
-        run!("state_stream", b(0.6, 2_500_000.0, 0.0), f.n(10_000), path_state_stream);
-        run!("state_watch_cut", b(0.75, 1_600_000.0, 0.0), f.n(10_000), path_state_watch_cut);
+        run!(
+            "state_stream",
+            b(0.6, 2_500_000.0, 0.0),
+            f.n(10_000),
+            path_state_stream
+        );
+        run!(
+            "state_watch_cut",
+            b(0.75, 1_600_000.0, 0.0),
+            f.n(10_000),
+            path_state_watch_cut
+        );
         // message = one frame a socket's reader took (64 sockets per emit)
-        run!("ws_frames", b(8.5, 170_000.0, 0.0), f.n(2_000), path_ws_frames);
+        run!(
+            "ws_frames",
+            b(8.5, 170_000.0, 0.0),
+            f.n(2_000),
+            path_ws_frames
+        );
         // message = one delta copy read (reader + 4 watchers)
-        run!("stream_quiet", b(2.0, 1_100_000.0, 0.0), f.n(20_000), path_stream_quiet);
+        run!(
+            "stream_quiet",
+            b(2.0, 1_100_000.0, 0.0),
+            f.n(20_000),
+            path_stream_quiet
+        );
         // message = one call, from 500 agents at once (nothing windows them:
         // the warm-up is the whole path)
-        run!("many_agents", b(45.0, 50_000.0, 3.0), n_call, path_many_agents, 1, n_call);
+        run!(
+            "many_agents",
+            b(45.0, 50_000.0, 3.0),
+            n_call,
+            path_many_agents,
+            1,
+            n_call
+        );
         // message = one CRUD call. Each batch of BATCH calls waits for its settles
         // (released at once: no call waits for the store); a flush mints no row of
         // its own
-        run!("parent_crud", b(60.0, 7_000.0, 3.02), f.n(2_000), path_parent_crud);
+        run!(
+            "parent_crud",
+            b(60.0, 7_000.0, 3.02),
+            f.n(2_000),
+            path_parent_crud
+        );
         // THE LENGTH RUNS: the same paths, four times longer
-        run!("call_reply x4", b(45.0, 50_000.0, 3.0), n_call * LONGER, path_call_reply, LONGER, n_call);
-        run!("watch_fanout x4", b(1.5, 1_600_000.0, 0.0), f.n(2_000) * LONGER, path_watch_fanout, LONGER, f.n(2_000));
+        run!(
+            "call_reply x4",
+            b(45.0, 50_000.0, 3.0),
+            n_call * LONGER,
+            path_call_reply,
+            LONGER,
+            n_call
+        );
+        run!(
+            "watch_fanout x4",
+            b(1.5, 1_600_000.0, 0.0),
+            f.n(2_000) * LONGER,
+            path_watch_fanout,
+            LONGER,
+            f.n(2_000)
+        );
         (out, peak_rss() - rss_start)
     });
     drop(rt);
@@ -1162,7 +1395,17 @@ fn kernel_message_io_stays_within_budget() {
     let mut over = Vec::new();
     eprintln!(
         "{:<16} {:>8} {:>9} {:>8} {:>11} {:>10} {:>9} {:>10} {:>9} {:>10} {:>6}  verdict",
-        "path", "msgs", "delivered", "wall ms", "msgs/s", "cpu us/msg", "kept KiB", "heap^ KiB", "peak +KiB", "rows/msg", ""
+        "path",
+        "msgs",
+        "delivered",
+        "wall ms",
+        "msgs/s",
+        "cpu us/msg",
+        "kept KiB",
+        "heap^ KiB",
+        "peak +KiB",
+        "rows/msg",
+        ""
     );
     for m in &results {
         let bud = m.budget;
@@ -1199,10 +1442,16 @@ fn kernel_message_io_stays_within_budget() {
         // stored call path (#1153): no call waits for the store, so its PEAK grows with the
         // backlog of rows not stored yet; what it must do is drain — every held row gone
         // once the flusher caught up, and the heap it keeps near the 1x run's
-        let short = m.path.strip_suffix(" x4").and_then(|p| results.iter().find(|r| r.path == p));
+        let short = m
+            .path
+            .strip_suffix(" x4")
+            .and_then(|p| results.iter().find(|r| r.path == p));
         if let Some(short) = short.filter(|_| BACKLOG_IN_RAM.contains(&m.path)) {
             if m.held_after > 0 {
-                why.push(format!("NOT DRAINED: {} rows still held once the flusher caught up", m.held_after));
+                why.push(format!(
+                    "NOT DRAINED: {} rows still held once the flusher caught up",
+                    m.held_after
+                ));
             }
             let near = (short.mem_kept.max(0) as f64 * FLAT_FACTOR) as i64 + FLAT_SLACK;
             if m.mem_kept > near {
@@ -1237,15 +1486,27 @@ fn kernel_message_io_stays_within_budget() {
             m.peak_growth / 1024,
             m.rows_per_msg,
             "",
-            if why.is_empty() { "ok".to_string() } else { why.join("; ") }
+            if why.is_empty() {
+                "ok".to_string()
+            } else {
+                why.join("; ")
+            }
         );
         if !why.is_empty() {
             over.push(format!("{}: {}", m.path, why.join("; ")));
         }
     }
-    eprintln!("kernel_load: peak RSS growth over every path {} KiB (budget {} KiB)", peak_growth / 1024, PEAK_GROWTH / 1024);
+    eprintln!(
+        "kernel_load: peak RSS growth over every path {} KiB (budget {} KiB)",
+        peak_growth / 1024,
+        PEAK_GROWTH / 1024
+    );
     if peak_growth > PEAK_GROWTH {
-        over.push(format!("peak RSS growth {} > {} KiB", peak_growth / 1024, PEAK_GROWTH / 1024));
+        over.push(format!(
+            "peak RSS growth {} > {} KiB",
+            peak_growth / 1024,
+            PEAK_GROWTH / 1024
+        ));
     }
     assert!(over.is_empty(), "over budget:\n  {}", over.join("\n  "));
 }

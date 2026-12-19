@@ -38,20 +38,114 @@ pub const ACT_S: f64 = 10.0;
 pub const PAGE_PARTS: &[(&str, &[&str])] = &[
     (
         "src/tui/web/canvas/src/bundles/canvas/canvas.ts",
-        &["canvas", "world", "view-switch", "view:", "full-hint", "frame", "frame-head", "frame-title", "frame-body", "resize:", "close", "cell-menu", "menu:"],
+        &[
+            "canvas",
+            "world",
+            "view-switch",
+            "view:",
+            "full-hint",
+            "frame",
+            "frame-head",
+            "frame-title",
+            "frame-body",
+            "resize:",
+            "close",
+            "cell-menu",
+            "menu:",
+        ],
     ),
-    ("src/tui/web/canvas/src/bundles/canvas/action_popup.ts", &["action-popup", "action-input", "tile:", "tile-label"]),
-    ("src/tui/web/canvas/src/bundles/terminal_view/terminal_view.ts", &["terminal", "terminal-input", "terminal-stopped", "terminal-start"]),
-    ("src/tui/bundles/fantastic-agents/src/agents_renderer.js", &["agents-list", "agents-scroll", "agent-row:", "row-main", "row-open", "row-line", "row-badge", "row-word", "file:", "files-switch", "full-switch", "in-group"]),
-    ("src/tui/web/canvas/src/bundles/canvas/dock_view.js", &["dock", "leaf", "leaf-head", "leaf-body", "tab:", "dock-handle"]),
-    ("src/tui/web/canvas/src/bundles/canvas/dock_dnd.js", &["dock-overlay"]),
-    ("src/tui/bundles/fantastic-kernels/src/kernels_renderer.js", &["kernels-list", "kernel:"]),
-    ("src/tui/bundles/fantastic-sidebar/src/sidebar_renderer.js", &["show-hide", "slot"]),
-    ("src/tui/web/canvas/src/bundles/files/tree_panel.ts", &["tree-view", "tree-filter", "tree-list", "tree-row:", "tree-twisty", "tree-glyph"]),
-    ("src/tui/web/canvas/src/bundles/preview/preview_view.ts", &["preview-code"]),
+    (
+        "src/tui/web/canvas/src/bundles/canvas/action_popup.ts",
+        &["action-popup", "action-input", "tile:", "tile-label"],
+    ),
+    (
+        "src/tui/web/canvas/src/bundles/terminal_view/terminal_view.ts",
+        &[
+            "terminal",
+            "terminal-input",
+            "terminal-stopped",
+            "terminal-start",
+        ],
+    ),
+    (
+        "src/tui/bundles/fantastic-agents/src/agents_renderer.js",
+        &[
+            "agents-list",
+            "agents-scroll",
+            "agent-row:",
+            "row-main",
+            "row-open",
+            "row-line",
+            "row-badge",
+            "row-word",
+            "file:",
+            "files-switch",
+            "full-switch",
+            "in-group",
+        ],
+    ),
+    (
+        "src/tui/web/canvas/src/bundles/canvas/dock_view.js",
+        &[
+            "dock",
+            "leaf",
+            "leaf-head",
+            "leaf-body",
+            "tab:",
+            "dock-handle",
+        ],
+    ),
+    (
+        "src/tui/web/canvas/src/bundles/canvas/dock_dnd.js",
+        &["dock-overlay"],
+    ),
+    (
+        "src/tui/bundles/fantastic-kernels/src/kernels_renderer.js",
+        &["kernels-list", "kernel:"],
+    ),
+    (
+        "src/tui/bundles/fantastic-sidebar/src/sidebar_renderer.js",
+        &["show-hide", "slot"],
+    ),
+    (
+        "src/tui/web/canvas/src/bundles/files/tree_panel.ts",
+        &[
+            "tree-view",
+            "tree-filter",
+            "tree-list",
+            "tree-row:",
+            "tree-twisty",
+            "tree-glyph",
+        ],
+    ),
+    (
+        "src/tui/web/canvas/src/bundles/preview/preview_view.ts",
+        &["preview-code"],
+    ),
     (
         "src/lib/rust/crates/bundles/fantastic-ai-core/src/chat_renderer.js",
-        &["card", "dialog", "msg:", "tools", "tools-name", "tools-verbs", "tool-call", "tool-text", "think", "think-body", "inquiry", "inquiry-question", "inquiry-option", "inquiry-status", "state", "badge", "name", "text", "send", "code"],
+        &[
+            "card",
+            "dialog",
+            "msg:",
+            "tools",
+            "tools-name",
+            "tools-verbs",
+            "tool-call",
+            "tool-text",
+            "think",
+            "think-body",
+            "inquiry",
+            "inquiry-question",
+            "inquiry-option",
+            "inquiry-status",
+            "state",
+            "badge",
+            "name",
+            "text",
+            "send",
+            "code",
+        ],
     ),
 ];
 
@@ -75,25 +169,41 @@ impl Q {
     /// The element that stands for agent `id`.
     #[must_use]
     pub fn agent(id: &str) -> Self {
-        Q { agent: Some(id.to_string()), part: None, prefix: false }
+        Q {
+            agent: Some(id.to_string()),
+            part: None,
+            prefix: false,
+        }
     }
 
     /// The part `name`.
     #[must_use]
     pub fn part(name: &str) -> Self {
-        Q { agent: None, part: Some(name.to_string()), prefix: false }
+        Q {
+            agent: None,
+            part: Some(name.to_string()),
+            prefix: false,
+        }
     }
 
     /// Every part of a keyed set: `name:<key>` for any key.
     #[must_use]
     pub fn keyed(name: &str) -> Self {
-        Q { agent: None, part: Some(format!("{name}:")), prefix: true }
+        Q {
+            agent: None,
+            part: Some(format!("{name}:")),
+            prefix: true,
+        }
     }
 
     /// The part `name` of agent `id` (on one element).
     #[must_use]
     pub fn of(id: &str, name: &str) -> Self {
-        Q { agent: Some(id.to_string()), part: Some(name.to_string()), prefix: false }
+        Q {
+            agent: Some(id.to_string()),
+            part: Some(name.to_string()),
+            prefix: false,
+        }
     }
 
     /// The CSS selector: the attributes alone.
@@ -104,7 +214,11 @@ impl Q {
             s.push_str(&format!("[data-agent={}]", css_str(a)));
         }
         if let Some(p) = &self.part {
-            s.push_str(&format!("[data-part{}={}]", if self.prefix { "^" } else { "" }, css_str(p)));
+            s.push_str(&format!(
+                "[data-part{}={}]",
+                if self.prefix { "^" } else { "" },
+                css_str(p)
+            ));
         }
         s
     }
@@ -182,7 +296,11 @@ impl<'p> Ui<'p> {
     /// The element a path of steps reaches (the first, when many).
     #[must_use]
     pub fn at(&self, path: &[Q]) -> Part<'p> {
-        Part { ui: *self, path: path.to_vec(), name: path.iter().map(Q::css).collect::<Vec<_>>().join(" ") }
+        Part {
+            ui: *self,
+            path: path.to_vec(),
+            name: path.iter().map(Q::css).collect::<Vec<_>>().join(" "),
+        }
     }
 
     /// The canvas: its view switch, its frames, its camera.
@@ -208,7 +326,15 @@ impl<'p> Ui<'p> {
     /// # Errors
     /// The page's.
     pub async fn leaves(&self) -> crate::Result<Vec<String>> {
-        let v = self.run("dock.leaves", &format!("opt(() => all({}).map((f) => f.dataset.agent)) ?? []", js_path(&[Q::part("leaf")]))).await?;
+        let v = self
+            .run(
+                "dock.leaves",
+                &format!(
+                    "opt(() => all({}).map((f) => f.dataset.agent)) ?? []",
+                    js_path(&[Q::part("leaf")])
+                ),
+            )
+            .await?;
         Ok(strings(&v))
     }
 
@@ -217,14 +343,25 @@ impl<'p> Ui<'p> {
     /// # Errors
     /// The page's.
     pub async fn tabs(&self) -> crate::Result<Vec<String>> {
-        let v = self.run("dock.tabs", &format!("opt(() => all({}).map((t) => t.dataset.part.slice(4))) ?? []", js_path(&[Q::keyed("tab")]))).await?;
+        let v = self
+            .run(
+                "dock.tabs",
+                &format!(
+                    "opt(() => all({}).map((t) => t.dataset.part.slice(4))) ?? []",
+                    js_path(&[Q::keyed("tab")])
+                ),
+            )
+            .await?;
         Ok(strings(&v))
     }
 
     /// Agent `id`'s frame on the canvas.
     #[must_use]
     pub fn cell(&self, id: &str) -> Cell<'p> {
-        Cell { ui: *self, id: id.to_string() }
+        Cell {
+            ui: *self,
+            id: id.to_string(),
+        }
     }
 
     /// The action popup (a double-click on empty canvas).
@@ -260,13 +397,21 @@ impl<'p> Ui<'p> {
     /// The terminal in agent `id`'s frame.
     #[must_use]
     pub fn terminal(&self, id: &str) -> Terminal<'p> {
-        Terminal { ui: *self, id: id.to_string(), dock: false }
+        Terminal {
+            ui: *self,
+            id: id.to_string(),
+            dock: false,
+        }
     }
 
     /// Terminal `id` as a column of a dock (the column view draws no frame: the renderer's host is the leaf).
     #[must_use]
     pub fn column_terminal(&self, id: &str) -> Terminal<'p> {
-        Terminal { ui: *self, id: id.to_string(), dock: true }
+        Terminal {
+            ui: *self,
+            id: id.to_string(),
+            dock: true,
+        }
     }
 
     /// The skin the page wears (the document's `data-skin`); `None` before one is set.
@@ -274,7 +419,11 @@ impl<'p> Ui<'p> {
     /// # Errors
     /// The page's.
     pub async fn skin(&self) -> crate::Result<Option<String>> {
-        Ok(self.run("skin", "document.documentElement.dataset.skin ?? null").await?.as_str().map(str::to_string))
+        Ok(self
+            .run("skin", "document.documentElement.dataset.skin ?? null")
+            .await?
+            .as_str()
+            .map(str::to_string))
     }
 
     /// The page's SEMANTIC STATE (#922), read through the debug page hook `window.__fantastic`:
@@ -331,7 +480,9 @@ impl<'p> Ui<'p> {
     /// # Errors
     /// The page's.
     pub async fn prompts_asked(&self) -> crate::Result<Vec<String>> {
-        Ok(strings(&self.run("prompts_asked", "window.__asked || []").await?))
+        Ok(strings(
+            &self.run("prompts_asked", "window.__asked || []").await?,
+        ))
     }
 
     /// The page's own background colour (the document body's computed `background-color`).
@@ -339,14 +490,27 @@ impl<'p> Ui<'p> {
     /// # Errors
     /// The page's.
     pub async fn backdrop(&self) -> crate::Result<String> {
-        Ok(self.run("backdrop", "getComputedStyle(document.body).backgroundColor").await?.as_str().unwrap_or("").to_string())
+        Ok(self
+            .run(
+                "backdrop",
+                "getComputedStyle(document.body).backgroundColor",
+            )
+            .await?
+            .as_str()
+            .unwrap_or("")
+            .to_string())
     }
 
     /// A real left click at the centre of what `path` reaches, once [`js::PRELUDE`]'s `hit`
     /// says the click lands on it.
     async fn click(&self, step: &str, path: &[Q]) -> crate::Result<()> {
-        let at = self.run(step, &format!("hit(one({}))", js_path(path))).await?;
-        let (x, y) = (at["x"].as_f64().unwrap_or(f64::NAN), at["y"].as_f64().unwrap_or(f64::NAN));
+        let at = self
+            .run(step, &format!("hit(one({}))", js_path(path)))
+            .await?;
+        let (x, y) = (
+            at["x"].as_f64().unwrap_or(f64::NAN),
+            at["y"].as_f64().unwrap_or(f64::NAN),
+        );
         if !x.is_finite() || !y.is_finite() {
             return Err(format!("ui step `{step}` failed: no point to click ({at})").into());
         }
@@ -361,7 +525,10 @@ pub(super) fn js_path(path: &[Q]) -> String {
 
 /// A read of `e` (JS over the element `e`) that answers `null` when the path reaches nothing.
 fn read_body(path: &[Q], expr: &str) -> String {
-    format!("opt(() => {{ const e = one({}); return ({expr}); }})", js_path(path))
+    format!(
+        "opt(() => {{ const e = one({}); return ({expr}); }})",
+        js_path(path)
+    )
 }
 
 /// ONE ELEMENT a path reaches: its reads and its actions.
@@ -382,7 +549,12 @@ impl<'p> Part<'p> {
     }
 
     async fn read(&self, what: &str, expr: &str) -> crate::Result<Value> {
-        self.ui.run(&format!("{} {what}", self.name), &read_body(&self.path, expr)).await
+        self.ui
+            .run(
+                &format!("{} {what}", self.name),
+                &read_body(&self.path, expr),
+            )
+            .await
     }
 
     /// Whether the page has it.
@@ -406,7 +578,11 @@ impl<'p> Part<'p> {
     /// # Errors
     /// The page's.
     pub async fn text(&self) -> crate::Result<Option<String>> {
-        Ok(self.read("text", "txt(e)").await?.as_str().map(str::to_string))
+        Ok(self
+            .read("text", "txt(e)")
+            .await?
+            .as_str()
+            .map(str::to_string))
     }
 
     /// Its box on the screen; `None` when absent.
@@ -414,7 +590,9 @@ impl<'p> Part<'p> {
     /// # Errors
     /// The page's.
     pub async fn rect(&self) -> crate::Result<Option<Rect>> {
-        Ok(crate::cdp::page::rect_of(&self.read("rect", "box(e)").await?))
+        Ok(crate::cdp::page::rect_of(
+            &self.read("rect", "box(e)").await?,
+        ))
     }
 
     /// Its attribute `name` (a state it says: `aria-pressed`, `aria-expanded`); `None` when
@@ -423,7 +601,14 @@ impl<'p> Part<'p> {
     /// # Errors
     /// The page's.
     pub async fn attr(&self, name: &str) -> crate::Result<Option<String>> {
-        Ok(self.read(&format!("attr {name}"), &format!("e.getAttribute({})", js::lit(name))).await?.as_str().map(str::to_string))
+        Ok(self
+            .read(
+                &format!("attr {name}"),
+                &format!("e.getAttribute({})", js::lit(name)),
+            )
+            .await?
+            .as_str()
+            .map(str::to_string))
     }
 
     /// Its computed style `prop` (`display`, `color`); `None` when absent.
@@ -431,7 +616,14 @@ impl<'p> Part<'p> {
     /// # Errors
     /// The page's.
     pub async fn style(&self, prop: &str) -> crate::Result<Option<String>> {
-        Ok(self.read(&format!("style {prop}"), &format!("getComputedStyle(e).getPropertyValue({})", js::lit(prop))).await?.as_str().map(str::to_string))
+        Ok(self
+            .read(
+                &format!("style {prop}"),
+                &format!("getComputedStyle(e).getPropertyValue({})", js::lit(prop)),
+            )
+            .await?
+            .as_str()
+            .map(str::to_string))
     }
 
     /// An input's value; `None` when absent.
@@ -439,7 +631,11 @@ impl<'p> Part<'p> {
     /// # Errors
     /// The page's.
     pub async fn value(&self) -> crate::Result<Option<String>> {
-        Ok(self.read("value", "e.value ?? null").await?.as_str().map(str::to_string))
+        Ok(self
+            .read("value", "e.value ?? null")
+            .await?
+            .as_str()
+            .map(str::to_string))
     }
 
     /// `f` (a JS function of the element, `(e) => …`) on it; `Null` when absent. For a state
@@ -457,7 +653,9 @@ impl<'p> Part<'p> {
     /// # Errors
     /// Absent, not drawn, outside the viewport or covered (the error names the step and why).
     pub async fn click(&self) -> crate::Result<()> {
-        self.ui.click(&format!("click {}", self.name), &self.path).await
+        self.ui
+            .click(&format!("click {}", self.name), &self.path)
+            .await
     }
 
     /// Click it with Shift held (a Shift-click is a different intent: Shift+close deletes).
@@ -465,10 +663,23 @@ impl<'p> Part<'p> {
     /// # Errors
     /// As [`Part::click`].
     pub async fn click_shift(&self) -> crate::Result<()> {
-        let at = self.ui.run(&format!("click_shift {}", self.name), &format!("hit(one({}))", js_path(&self.path))).await?;
-        let (x, y) = (at["x"].as_f64().unwrap_or(f64::NAN), at["y"].as_f64().unwrap_or(f64::NAN));
+        let at = self
+            .ui
+            .run(
+                &format!("click_shift {}", self.name),
+                &format!("hit(one({}))", js_path(&self.path)),
+            )
+            .await?;
+        let (x, y) = (
+            at["x"].as_f64().unwrap_or(f64::NAN),
+            at["y"].as_f64().unwrap_or(f64::NAN),
+        );
         if !x.is_finite() || !y.is_finite() {
-            return Err(format!("ui step `click_shift {}` failed: no point to click ({at})", self.name).into());
+            return Err(format!(
+                "ui step `click_shift {}` failed: no point to click ({at})",
+                self.name
+            )
+            .into());
         }
         self.ui.pg.mouse("mousePressed", x, y, 1, 8).await?;
         self.ui.pg.mouse("mouseReleased", x, y, 1, 8).await
@@ -479,13 +690,32 @@ impl<'p> Part<'p> {
     /// # Errors
     /// As [`Part::click`].
     pub async fn right_click(&self) -> crate::Result<()> {
-        let at = self.ui.run(&format!("right_click {}", self.name), &format!("hit(one({}))", js_path(&self.path))).await?;
-        let (x, y) = (at["x"].as_f64().unwrap_or(f64::NAN), at["y"].as_f64().unwrap_or(f64::NAN));
+        let at = self
+            .ui
+            .run(
+                &format!("right_click {}", self.name),
+                &format!("hit(one({}))", js_path(&self.path)),
+            )
+            .await?;
+        let (x, y) = (
+            at["x"].as_f64().unwrap_or(f64::NAN),
+            at["y"].as_f64().unwrap_or(f64::NAN),
+        );
         if !x.is_finite() || !y.is_finite() {
-            return Err(format!("ui step `right_click {}` failed: no point ({at})", self.name).into());
+            return Err(format!(
+                "ui step `right_click {}` failed: no point ({at})",
+                self.name
+            )
+            .into());
         }
         for typ in ["mousePressed", "mouseReleased"] {
-            self.ui.pg.cdp("Input.dispatchMouseEvent", json!({"type": typ, "x": x, "y": y, "button": "right", "clickCount": 1})).await?;
+            self.ui
+                .pg
+                .cdp(
+                    "Input.dispatchMouseEvent",
+                    json!({"type": typ, "x": x, "y": y, "button": "right", "clickCount": 1}),
+                )
+                .await?;
         }
         Ok(())
     }
@@ -495,8 +725,14 @@ impl<'p> Part<'p> {
     /// # Errors
     /// Absent, or the page's.
     pub async fn hover(&self) -> crate::Result<()> {
-        let r = self.rect().await?.ok_or_else(|| format!("hover {}: it is absent", self.name))?;
-        self.ui.pg.mouse("mouseMoved", r.x + r.w / 2.0, r.y + r.h / 2.0, 0, 0).await
+        let r = self
+            .rect()
+            .await?
+            .ok_or_else(|| format!("hover {}: it is absent", self.name))?;
+        self.ui
+            .pg
+            .mouse("mouseMoved", r.x + r.w / 2.0, r.y + r.h / 2.0, 0, 0)
+            .await
     }
 
     /// Focus it; the page's focus (through shadow roots) must then be it.
@@ -519,10 +755,17 @@ impl<'p> Part<'p> {
     /// As [`Part::focus`], or the value does not read back exactly.
     pub async fn type_text(&self, text: &str) -> crate::Result<()> {
         self.focus().await?;
-        self.ui.pg.cdp("Input.insertText", json!({"text": text})).await?;
+        self.ui
+            .pg
+            .cdp("Input.insertText", json!({"text": text}))
+            .await?;
         let got = self.value().await?;
         if got.as_deref() != Some(text) {
-            return Err(format!("ui step `type into {}` failed: it reads back {got:?}, typed {text:?}", self.name).into());
+            return Err(format!(
+                "ui step `type into {}` failed: it reads back {got:?}, typed {text:?}",
+                self.name
+            )
+            .into());
         }
         Ok(())
     }
@@ -558,7 +801,16 @@ impl<'p> Canvas<'p> {
     /// # Errors
     /// The page's.
     pub async fn view_modes(&self) -> crate::Result<Vec<String>> {
-        let v = self.ui.run("canvas.view_modes", &format!("opt(() => all({}).map((b) => b.dataset.part.slice(5))) ?? []", js_path(&[Q::keyed("view")]))).await?;
+        let v = self
+            .ui
+            .run(
+                "canvas.view_modes",
+                &format!(
+                    "opt(() => all({}).map((b) => b.dataset.part.slice(5))) ?? []",
+                    js_path(&[Q::keyed("view")])
+                ),
+            )
+            .await?;
         Ok(strings(&v))
     }
 
@@ -599,7 +851,8 @@ impl<'p> Canvas<'p> {
     /// # Errors
     /// The page's.
     pub async fn is_mode(&self, mode: &str) -> crate::Result<bool> {
-        Ok(self.shown_mode().await?.as_deref() == Some(mode) && self.view_mode().await?.as_deref() == Some(mode))
+        Ok(self.shown_mode().await?.as_deref() == Some(mode)
+            && self.view_mode().await?.as_deref() == Some(mode))
     }
 
     /// Click the switch's `mode`, then wait for the canvas to draw it.
@@ -608,7 +861,11 @@ impl<'p> Canvas<'p> {
     /// The button is not clickable, or the canvas did not draw `mode` in [`ACT_S`].
     pub async fn set_view_mode(&self, mode: &str) -> crate::Result<()> {
         self.switch(mode).click().await?;
-        self.ui.expect(&format!("canvas.set_view_mode({mode})"), ACT_S, || self.is_mode(mode)).await
+        self.ui
+            .expect(&format!("canvas.set_view_mode({mode})"), ACT_S, || {
+                self.is_mode(mode)
+            })
+            .await
     }
 
     /// A spot on the bare canvas near (x, y) (page coordinates): nothing but the canvas under it, with room for a cell to the right and below it. `None` when there is none.
@@ -625,7 +882,8 @@ impl<'p> Canvas<'p> {
             js_path(&[Q::part("canvas")])
         );
         let v = self.ui.run("canvas.free_spot", &body).await?;
-        Ok(v.as_array().and_then(|a| Some((a.first()?.as_f64()?, a.get(1)?.as_f64()?))))
+        Ok(v.as_array()
+            .and_then(|a| Some((a.first()?.as_f64()?, a.get(1)?.as_f64()?))))
     }
 
     /// The agents with a frame on the canvas, in page order.
@@ -633,7 +891,16 @@ impl<'p> Canvas<'p> {
     /// # Errors
     /// The page's.
     pub async fn cells(&self) -> crate::Result<Vec<String>> {
-        let v = self.ui.run("canvas.cells", &format!("opt(() => all({}).map((f) => f.dataset.agent)) ?? []", js_path(&[Q::part("frame")]))).await?;
+        let v = self
+            .ui
+            .run(
+                "canvas.cells",
+                &format!(
+                    "opt(() => all({}).map((f) => f.dataset.agent)) ?? []",
+                    js_path(&[Q::part("frame")])
+                ),
+            )
+            .await?;
         Ok(strings(&v))
     }
 
@@ -669,7 +936,13 @@ impl<'p> Canvas<'p> {
     /// # Errors
     /// The page's.
     pub async fn camera(&self) -> crate::Result<Option<String>> {
-        Ok(self.ui.at(&[Q::part("world")]).eval("(e) => e.style.transform").await?.as_str().map(str::to_string))
+        Ok(self
+            .ui
+            .at(&[Q::part("world")])
+            .eval("(e) => e.style.transform")
+            .await?
+            .as_str()
+            .map(str::to_string))
     }
 
     /// The hint shown while an agent is viewed full.
@@ -694,7 +967,11 @@ impl<'p> Canvas<'p> {
     pub async fn select(&self, agent: &str) -> crate::Result<()> {
         let list = self.ui.agents_list();
         list.click(agent).await?;
-        self.ui.expect(&format!("canvas.select({agent})"), ACT_S, || async { Ok(list.selected().await?.as_deref() == Some(agent)) }).await
+        self.ui
+            .expect(&format!("canvas.select({agent})"), ACT_S, || async {
+                Ok(list.selected().await?.as_deref() == Some(agent))
+            })
+            .await
     }
 }
 
@@ -741,7 +1018,12 @@ impl<'p> Cell<'p> {
     /// # Errors
     /// The page's.
     pub async fn drawn(&self) -> crate::Result<bool> {
-        Ok(self.body().eval("(e) => (e.shadowRoot?.childElementCount ?? 0) > 0").await?.as_bool() == Some(true))
+        Ok(self
+            .body()
+            .eval("(e) => (e.shadowRoot?.childElementCount ?? 0) > 0")
+            .await?
+            .as_bool()
+            == Some(true))
     }
 
     /// What the body shows; `None` when the frame is absent.
@@ -757,7 +1039,12 @@ impl<'p> Cell<'p> {
     /// # Errors
     /// The page's.
     pub async fn html(&self) -> crate::Result<Option<String>> {
-        Ok(self.body().eval("(e) => e.shadowRoot ? e.shadowRoot.innerHTML : ''").await?.as_str().map(str::to_string))
+        Ok(self
+            .body()
+            .eval("(e) => e.shadowRoot ? e.shadowRoot.innerHTML : ''")
+            .await?
+            .as_str()
+            .map(str::to_string))
     }
 
     /// Where the canvas placed the frame, in world units `[x, y, w, h]`; `None` when absent.
@@ -765,8 +1052,18 @@ impl<'p> Cell<'p> {
     /// # Errors
     /// The page's.
     pub async fn placed(&self) -> crate::Result<Option<[f64; 4]>> {
-        let v = self.frame().eval("(e) => [e.style.left, e.style.top, e.style.width, e.style.height].map(parseFloat)").await?;
-        let n: Vec<f64> = v.as_array().into_iter().flatten().filter_map(Value::as_f64).collect();
+        let v = self
+            .frame()
+            .eval(
+                "(e) => [e.style.left, e.style.top, e.style.width, e.style.height].map(parseFloat)",
+            )
+            .await?;
+        let n: Vec<f64> = v
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_f64)
+            .collect();
         Ok(<[f64; 4]>::try_from(n).ok())
     }
 
@@ -775,8 +1072,16 @@ impl<'p> Cell<'p> {
     /// # Errors
     /// The page's.
     pub async fn size(&self) -> crate::Result<Option<[f64; 2]>> {
-        let v = self.frame().eval("(e) => [e.offsetWidth, e.offsetHeight]").await?;
-        let n: Vec<f64> = v.as_array().into_iter().flatten().filter_map(Value::as_f64).collect();
+        let v = self
+            .frame()
+            .eval("(e) => [e.offsetWidth, e.offsetHeight]")
+            .await?;
+        let n: Vec<f64> = v
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_f64)
+            .collect();
         Ok(<[f64; 2]>::try_from(n).ok())
     }
 
@@ -786,7 +1091,12 @@ impl<'p> Cell<'p> {
     /// The page's.
     pub async fn overflows(&self) -> crate::Result<Option<[bool; 2]>> {
         let v = self.body().eval("(d) => d.shadowRoot ? [d.scrollWidth > d.clientWidth + 1, d.scrollHeight > d.clientHeight + 1] : null").await?;
-        let n: Vec<bool> = v.as_array().into_iter().flatten().filter_map(Value::as_bool).collect();
+        let n: Vec<bool> = v
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_bool)
+            .collect();
         Ok(<[bool; 2]>::try_from(n).ok())
     }
 
@@ -795,7 +1105,11 @@ impl<'p> Cell<'p> {
     /// # Errors
     /// The page's.
     pub async fn pressed(&self, name: &str) -> crate::Result<Option<bool>> {
-        Ok(self.part(name).attr("aria-pressed").await?.map(|v| v == "true"))
+        Ok(self
+            .part(name)
+            .attr("aria-pressed")
+            .await?
+            .map(|v| v == "true"))
     }
 
     /// Whether it is minimized to its bar.
@@ -833,7 +1147,8 @@ impl<'p> Popup<'p> {
     /// Its input.
     #[must_use]
     pub fn input(&self) -> Part<'p> {
-        self.ui.at(&[Q::part("action-popup"), Q::part("action-input")])
+        self.ui
+            .at(&[Q::part("action-popup"), Q::part("action-input")])
     }
 
     /// Whether it is open.
@@ -855,7 +1170,9 @@ impl<'p> Popup<'p> {
         }
         let input = self.input();
         self.ui
-            .expect(&format!("popup.open_at({x}, {y})"), ACT_S, || async { Ok(input.eval(IS_FOCUSED).await?.as_bool() == Some(true)) })
+            .expect(&format!("popup.open_at({x}, {y})"), ACT_S, || async {
+                Ok(input.eval(IS_FOCUSED).await?.as_bool() == Some(true))
+            })
             .await
     }
 
@@ -864,7 +1181,16 @@ impl<'p> Popup<'p> {
     /// # Errors
     /// The page's.
     pub async fn tiles(&self) -> crate::Result<Vec<String>> {
-        let v = self.ui.run("popup.tiles", &format!("opt(() => all({}).map((t) => t.dataset.part.slice(5))) ?? []", js_path(&[Q::part("action-popup"), Q::keyed("tile")]))).await?;
+        let v = self
+            .ui
+            .run(
+                "popup.tiles",
+                &format!(
+                    "opt(() => all({}).map((t) => t.dataset.part.slice(5))) ?? []",
+                    js_path(&[Q::part("action-popup"), Q::keyed("tile")])
+                ),
+            )
+            .await?;
         Ok(strings(&v))
     }
 
@@ -875,7 +1201,14 @@ impl<'p> Popup<'p> {
     pub async fn labels(&self) -> crate::Result<Vec<String>> {
         let v = self
             .ui
-            .run("popup.labels", &format!("opt(() => all({}).map((t) => txt(deep(t, {})[0]))) ?? []", js_path(&[Q::part("action-popup"), Q::keyed("tile")]), js::lit(&Q::part("tile-label").css())))
+            .run(
+                "popup.labels",
+                &format!(
+                    "opt(() => all({}).map((t) => txt(deep(t, {})[0]))) ?? []",
+                    js_path(&[Q::part("action-popup"), Q::keyed("tile")]),
+                    js::lit(&Q::part("tile-label").css())
+                ),
+            )
             .await?;
         Ok(strings(&v))
     }
@@ -906,12 +1239,35 @@ impl<'p> Popup<'p> {
     /// As [`Popup::open_at`]; no such tile in [`ACT_S`]; the tile is covered.
     pub async fn pick(&self, x: f64, y: f64, label: &str) -> crate::Result<()> {
         self.open_at(x, y).await?;
-        self.ui.expect(&format!("popup.pick({label})"), ACT_S, || async { Ok(self.labels().await?.iter().any(|l| l == label)) }).await?;
-        let i = self.labels().await?.iter().position(|l| l == label).ok_or("popup.pick: the tile went")?;
-        let at = self.ui.run(&format!("popup.pick({label})"), &format!("hit(all({})[{i}])", js_path(&[Q::part("action-popup"), Q::keyed("tile")]))).await?;
-        let (px, py) = (at["x"].as_f64().unwrap_or(f64::NAN), at["y"].as_f64().unwrap_or(f64::NAN));
+        self.ui
+            .expect(&format!("popup.pick({label})"), ACT_S, || async {
+                Ok(self.labels().await?.iter().any(|l| l == label))
+            })
+            .await?;
+        let i = self
+            .labels()
+            .await?
+            .iter()
+            .position(|l| l == label)
+            .ok_or("popup.pick: the tile went")?;
+        let at = self
+            .ui
+            .run(
+                &format!("popup.pick({label})"),
+                &format!(
+                    "hit(all({})[{i}])",
+                    js_path(&[Q::part("action-popup"), Q::keyed("tile")])
+                ),
+            )
+            .await?;
+        let (px, py) = (
+            at["x"].as_f64().unwrap_or(f64::NAN),
+            at["y"].as_f64().unwrap_or(f64::NAN),
+        );
         if !px.is_finite() || !py.is_finite() {
-            return Err(format!("ui step `popup.pick({label})` failed: no point to click ({at})").into());
+            return Err(
+                format!("ui step `popup.pick({label})` failed: no point to click ({at})").into(),
+            );
         }
         self.ui.pg.click_at(px, py).await
     }
@@ -922,7 +1278,9 @@ impl<'p> Popup<'p> {
     /// It stayed in [`ACT_S`].
     pub async fn close(&self) -> crate::Result<()> {
         self.ui.pg.cdp("Input.dispatchKeyEvent", json!({"type": "keyDown", "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27})).await?;
-        self.ui.expect("popup.close", ACT_S, || async { Ok(!self.open().await?) }).await
+        self.ui
+            .expect("popup.close", ACT_S, || async { Ok(!self.open().await?) })
+            .await
     }
 
     /// Type `text` into its input (it must read back).
@@ -947,7 +1305,10 @@ impl<'p> Popup<'p> {
     /// # Errors
     /// As [`Part::click`].
     pub async fn choose(&self, kind: &str) -> crate::Result<()> {
-        self.ui.at(&[Q::part("action-popup"), Q::part(&format!("tile:{kind}"))]).click().await
+        self.ui
+            .at(&[Q::part("action-popup"), Q::part(&format!("tile:{kind}"))])
+            .click()
+            .await
     }
 
     /// Double-click at (x, y), type `text`, Enter: what the popup offers first for it is placed there.
@@ -990,7 +1351,11 @@ impl<'p> AgentsList<'p> {
 
     /// An agent row: `agent-row:chat` for a chat agent, `agent-row:tool` for any other.
     fn any_row(id: Option<&str>) -> Q {
-        Q { agent: id.map(str::to_string), part: Some("agent-row:".into()), prefix: true }
+        Q {
+            agent: id.map(str::to_string),
+            part: Some("agent-row:".into()),
+            prefix: true,
+        }
     }
 
     /// The agent rows, in their order.
@@ -998,7 +1363,16 @@ impl<'p> AgentsList<'p> {
     /// # Errors
     /// The page's.
     pub async fn rows(&self) -> crate::Result<Vec<String>> {
-        let v = self.ui.run("agents_list.rows", &format!("opt(() => all({}).map((r) => r.dataset.agent)) ?? []", js_path(&[Self::root(), Self::any_row(None)]))).await?;
+        let v = self
+            .ui
+            .run(
+                "agents_list.rows",
+                &format!(
+                    "opt(() => all({}).map((r) => r.dataset.agent)) ?? []",
+                    js_path(&[Self::root(), Self::any_row(None)])
+                ),
+            )
+            .await?;
         Ok(strings(&v))
     }
 
@@ -1007,7 +1381,16 @@ impl<'p> AgentsList<'p> {
     /// # Errors
     /// The page's.
     pub async fn chats(&self) -> crate::Result<Vec<String>> {
-        let v = self.ui.run("agents_list.chats", &format!("opt(() => all({}).map((r) => r.dataset.agent)) ?? []", js_path(&[Self::root(), Q::part("agent-row:chat")]))).await?;
+        let v = self
+            .ui
+            .run(
+                "agents_list.chats",
+                &format!(
+                    "opt(() => all({}).map((r) => r.dataset.agent)) ?? []",
+                    js_path(&[Self::root(), Q::part("agent-row:chat")])
+                ),
+            )
+            .await?;
         Ok(strings(&v))
     }
 
@@ -1058,7 +1441,10 @@ impl<'p> AgentsList<'p> {
     /// # Errors
     /// The page's.
     pub async fn has_filter(&self) -> crate::Result<bool> {
-        self.ui.at(&[Self::root(), Q::part("filter")]).present().await
+        self.ui
+            .at(&[Self::root(), Q::part("filter")])
+            .present()
+            .await
     }
 
     /// Whether the Waiting for you box is drawn (something asks).
@@ -1066,7 +1452,10 @@ impl<'p> AgentsList<'p> {
     /// # Errors
     /// The page's.
     pub async fn waiting_shown(&self) -> crate::Result<bool> {
-        self.ui.at(&[Self::root(), Q::part("waiting")]).shown().await
+        self.ui
+            .at(&[Self::root(), Q::part("waiting")])
+            .shown()
+            .await
     }
 
     /// Whether the Full switch is on.
@@ -1074,7 +1463,13 @@ impl<'p> AgentsList<'p> {
     /// # Errors
     /// The page's.
     pub async fn full_on(&self) -> crate::Result<bool> {
-        Ok(self.ui.at(&[Self::root(), Q::part("full-switch")]).attr("aria-checked").await?.as_deref() == Some("true"))
+        Ok(self
+            .ui
+            .at(&[Self::root(), Q::part("full-switch")])
+            .attr("aria-checked")
+            .await?
+            .as_deref()
+            == Some("true"))
     }
 
     /// Whether the Files switch is on.
@@ -1082,7 +1477,13 @@ impl<'p> AgentsList<'p> {
     /// # Errors
     /// The page's.
     pub async fn files_on(&self) -> crate::Result<bool> {
-        Ok(self.ui.at(&[Self::root(), Q::part("files-switch")]).attr("aria-checked").await?.as_deref() == Some("true"))
+        Ok(self
+            .ui
+            .at(&[Self::root(), Q::part("files-switch")])
+            .attr("aria-checked")
+            .await?
+            .as_deref()
+            == Some("true"))
     }
 
     /// Type `text` into the filter, replacing what it held (`""` clears it).
@@ -1121,9 +1522,17 @@ impl<'p> AgentsList<'p> {
             return Ok(());
         }
         // the list redraws after a switch: the next one is clicked once it has its box again
-        self.ui.expect(&format!("agents_list.{part} shown"), ACT_S, || async { sw.shown().await }).await?;
+        self.ui
+            .expect(&format!("agents_list.{part} shown"), ACT_S, || async {
+                sw.shown().await
+            })
+            .await?;
         sw.click().await?;
-        self.ui.expect(&format!("agents_list.{part}({on})"), ACT_S, || async { Ok(sw.attr("aria-checked").await?.as_deref() == Some(want.as_str())) }).await
+        self.ui
+            .expect(&format!("agents_list.{part}({on})"), ACT_S, || async {
+                Ok(sw.attr("aria-checked").await?.as_deref() == Some(want.as_str()))
+            })
+            .await
     }
 }
 
@@ -1139,14 +1548,24 @@ impl<'p> Files<'p> {
     /// # Errors
     /// The page's.
     pub async fn rows(&self) -> crate::Result<Vec<String>> {
-        let v = self.ui.run("files.rows", &format!("opt(() => all({}).map((r) => r.dataset.part.slice(5))) ?? []", js_path(&[AgentsList::root(), Q::keyed("file")]))).await?;
+        let v = self
+            .ui
+            .run(
+                "files.rows",
+                &format!(
+                    "opt(() => all({}).map((r) => r.dataset.part.slice(5))) ?? []",
+                    js_path(&[AgentsList::root(), Q::keyed("file")])
+                ),
+            )
+            .await?;
         Ok(strings(&v))
     }
 
     /// `path`'s row.
     #[must_use]
     pub fn row(&self, path: &str) -> Part<'p> {
-        self.ui.at(&[AgentsList::root(), Q::part(&format!("file:{path}"))])
+        self.ui
+            .at(&[AgentsList::root(), Q::part(&format!("file:{path}"))])
     }
 
     /// Open `path` on the canvas: the pointer onto its row (the open button shows on hover),
@@ -1173,7 +1592,16 @@ impl<'p> KernelsList<'p> {
     /// # Errors
     /// The page's.
     pub async fn rows(&self) -> crate::Result<Vec<String>> {
-        let v = self.ui.run("kernels_list.rows", &format!("opt(() => all({}).map((r) => r.dataset.part.slice(7))) ?? []", js_path(&[Q::part("kernels-list"), Q::keyed("kernel")]))).await?;
+        let v = self
+            .ui
+            .run(
+                "kernels_list.rows",
+                &format!(
+                    "opt(() => all({}).map((r) => r.dataset.part.slice(7))) ?? []",
+                    js_path(&[Q::part("kernels-list"), Q::keyed("kernel")])
+                ),
+            )
+            .await?;
         Ok(strings(&v))
     }
 
@@ -1182,7 +1610,10 @@ impl<'p> KernelsList<'p> {
     /// # Errors
     /// As [`Part::click`].
     pub async fn click(&self, key: &str) -> crate::Result<()> {
-        self.ui.at(&[Q::part("kernels-list"), Q::part(&format!("kernel:{key}"))]).click().await
+        self.ui
+            .at(&[Q::part("kernels-list"), Q::part(&format!("kernel:{key}"))])
+            .click()
+            .await
     }
 }
 
@@ -1204,7 +1635,11 @@ impl<'p> Sidebar<'p> {
     /// # Errors
     /// The page's.
     pub async fn shown(&self, id: &str) -> crate::Result<Option<bool>> {
-        Ok(self.toggle(id).attr("aria-expanded").await?.map(|v| v == "true"))
+        Ok(self
+            .toggle(id)
+            .attr("aria-expanded")
+            .await?
+            .map(|v| v == "true"))
     }
 
     /// Show or hide child `id` with its control, then wait for it to say so.
@@ -1216,7 +1651,11 @@ impl<'p> Sidebar<'p> {
             return Ok(());
         }
         self.toggle(id).click().await?;
-        self.ui.expect(&format!("sidebar.set_shown({id}, {on})"), ACT_S, || async { Ok(self.shown(id).await? == Some(on)) }).await
+        self.ui
+            .expect(&format!("sidebar.set_shown({id}, {on})"), ACT_S, || async {
+                Ok(self.shown(id).await? == Some(on))
+            })
+            .await
     }
 }
 
@@ -1295,13 +1734,29 @@ impl<'p> Terminal<'p> {
         self.host().part("terminal").click().await?;
         let on = self.input().eval(IS_FOCUSED).await?;
         if on.as_bool() != Some(true) {
-            return Err(format!("ui step `terminal({}).type_line` failed: the focus is not the terminal's input", self.id).into());
+            return Err(format!(
+                "ui step `terminal({}).type_line` failed: the focus is not the terminal's input",
+                self.id
+            )
+            .into());
         }
         let before = self.text(None).await?.unwrap_or_default();
-        self.ui.pg.cdp("Input.insertText", json!({"text": line})).await?;
+        self.ui
+            .pg
+            .cdp("Input.insertText", json!({"text": line}))
+            .await?;
         self.ui.pg.enter().await?;
         self.ui
-            .expect(&format!("terminal({}).type_line({line:?})", self.id), ACT_S, || async { Ok(self.text(None).await?.is_some_and(|after| line_is_new(&before, &after, line))) })
+            .expect(
+                &format!("terminal({}).type_line({line:?})", self.id),
+                ACT_S,
+                || async {
+                    Ok(self
+                        .text(None)
+                        .await?
+                        .is_some_and(|after| line_is_new(&before, &after, line)))
+                },
+            )
             .await
     }
 }
@@ -1314,7 +1769,11 @@ fn line_is_new(before: &str, after: &str, line: &str) -> bool {
 
 /// A JSON array of strings as a `Vec` (anything else is left out).
 pub(super) fn strings(v: &Value) -> Vec<String> {
-    v.as_array().into_iter().flatten().filter_map(|s| s.as_str().map(str::to_string)).collect()
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|s| s.as_str().map(str::to_string))
+        .collect()
 }
 
 #[cfg(test)]

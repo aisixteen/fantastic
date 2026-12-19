@@ -67,7 +67,10 @@ async fn call(k: &Arc<Kernel>, target: &str, payload: Value) -> Value {
 async fn call_as(k: &Arc<Kernel>, who: &str, target: &str, payload: Value) -> Value {
     as_agent(
         AgentId::from(who),
-        fantastic_kernel::test_support::send_settled(k, vec![Item::new(AgentId::from(target), payload)]),
+        fantastic_kernel::test_support::send_settled(
+            k,
+            vec![Item::new(AgentId::from(target), payload)],
+        ),
     )
     .await
     .remove(0)

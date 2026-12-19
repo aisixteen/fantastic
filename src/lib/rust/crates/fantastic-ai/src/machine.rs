@@ -86,7 +86,12 @@ pub fn render_history(store: &[Value], listed: Option<&[ViewEntry]>) -> Vec<Rend
     // recall row and the fold rows a projection wrote were appended after everything stored then, so a
     // message stored while its summary was asked sits before them and is no row the view
     // dropped. Every row after that newest and not listed follows the listed ones.
-    let view_made = |i: usize| matches!(store[i].get("kind").and_then(Value::as_str), Some("compaction" | "fold" | "recall"));
+    let view_made = |i: usize| {
+        matches!(
+            store[i].get("kind").and_then(Value::as_str),
+            Some("compaction" | "fold" | "recall")
+        )
+    };
     // a listed fold stands for its members: they are no rows the view dropped either
     let by_id: HashMap<i64, usize> = store
         .iter()
@@ -107,7 +112,11 @@ pub fn render_history(store: &[Value], listed: Option<&[ViewEntry]>) -> Vec<Rend
         .or_else(|| entries.iter().map(|e| e.idx).max())
         .unwrap_or(0);
     let listed: std::collections::HashSet<usize> = entries.iter().map(|e| e.idx).collect();
-    out.extend(rows_from(store, newest + 1).into_iter().filter(|r| !listed.contains(&r.idx)));
+    out.extend(
+        rows_from(store, newest + 1)
+            .into_iter()
+            .filter(|r| !listed.contains(&r.idx)),
+    );
     out
 }
 
@@ -130,7 +139,15 @@ fn rows_from(store: &[Value], from: usize) -> Vec<Rendered> {
 /// The kinds of a stored user row that are not a message to read: a late reply, the
 /// harness's own records of a pass that ended, the pause rows, a fold's summary and a
 /// recall's rebuilt context (the agent's own memory work).
-pub(crate) const NOT_ARRIVALS: [&str; 7] = ["late", "withdrawn", "held", "pause", "resume", "fold", "recall"];
+pub(crate) const NOT_ARRIVALS: [&str; 7] = [
+    "late",
+    "withdrawn",
+    "held",
+    "pause",
+    "resume",
+    "fold",
+    "recall",
+];
 /// The kinds of a user row that close a pass: the pass that read the rows before it
 /// ended there.
 pub(crate) const PASS_ENDS: [&str; 2] = ["error", "stopped"];
@@ -204,7 +221,8 @@ pub(crate) fn recalls_first(rows: Vec<Value>) -> Vec<Value> {
     let mut out = Vec::with_capacity(rows.len());
     let mut span: Vec<Value> = Vec::new();
     let flush = |span: &mut Vec<Value>, out: &mut Vec<Value>| {
-        let (recalls, rest): (Vec<Value>, Vec<Value>) = std::mem::take(span).into_iter().partition(is_recall);
+        let (recalls, rest): (Vec<Value>, Vec<Value>) =
+            std::mem::take(span).into_iter().partition(is_recall);
         out.extend(recalls);
         out.extend(rest);
     };
@@ -253,14 +271,21 @@ pub fn context_notice(
 /// its anchor; the rows after it (the messages this pass reads, the new image among them)
 /// stay whole.
 pub(crate) fn anchor_old_images(body: &mut [Value]) {
-    let Some(last_answer) = body.iter().rposition(|m| m.get("role").and_then(Value::as_str) == Some("assistant")) else {
+    let Some(last_answer) = body
+        .iter()
+        .rposition(|m| m.get("role").and_then(Value::as_str) == Some("assistant"))
+    else {
         return;
     };
     for m in body.iter_mut().take(last_answer) {
         if m.get("images").is_none() {
             continue;
         }
-        let info = m.get("image_info").and_then(Value::as_array).cloned().unwrap_or_default();
+        let info = m
+            .get("image_info")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         let id = m.get("id").and_then(Value::as_i64);
         let mut anchored = render(m.take(), &info, id, Form::Anchor);
         anchored["form"] = json!(Form::Anchor.name());

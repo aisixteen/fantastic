@@ -71,12 +71,20 @@ fn the_first_mint_reserves_a_block_and_the_bound_is_reported() {
     assert_eq!(n, 1);
     assert_eq!(bound, Some(1 + ID_BLOCK));
     for _ in 0..(ID_BLOCK / 2 - 1) {
-        assert_eq!(s.mint().1, None, "inside the first half of the block: nothing to persist");
+        assert_eq!(
+            s.mint().1,
+            None,
+            "inside the first half of the block: nothing to persist"
+        );
     }
     // the next block is reserved while half of this one is still unspent
     let (n, bound) = s.mint();
     assert_eq!(n, 1 + ID_BLOCK / 2);
-    assert_eq!(bound, Some(1 + 2 * ID_BLOCK), "half a block left reserves the next");
+    assert_eq!(
+        bound,
+        Some(1 + 2 * ID_BLOCK),
+        "half a block left reserves the next"
+    );
     assert!(n < 1 + ID_BLOCK, "no id of the new block is handed out yet");
 }
 
@@ -135,7 +143,9 @@ async fn a_row_flushed_before_the_tail_reads_it_is_still_delivered() {
     let k = kernel();
     let s = &k.rows;
     let mut tail = k.tail_rows(0);
-    let ids: Vec<i64> = (0..5).map(|_| s.put(&aid("probe"), row("call")).unwrap().0).collect();
+    let ids: Vec<i64> = (0..5)
+        .map(|_| s.put(&aid("probe"), row("call")).unwrap().0)
+        .collect();
     for id in &ids {
         s.remove_many(&[*id]);
     }
@@ -180,14 +190,24 @@ async fn a_stuck_reader_holds_at_most_the_bound_and_no_writer_waits() {
     for _ in 0..n {
         s.put(&aid("probe"), row("call")).unwrap();
     }
-    assert_eq!(s.tail_backlog(), vec![(TAIL_BOUND, true)], "the channel is full and the tail lags");
-    let held: Vec<(i64, std::sync::Weak<Held>)> =
-        s.batch().into_iter().map(|(id, h)| (id, Arc::downgrade(&h))).collect();
+    assert_eq!(
+        s.tail_backlog(),
+        vec![(TAIL_BOUND, true)],
+        "the channel is full and the tail lags"
+    );
+    let held: Vec<(i64, std::sync::Weak<Held>)> = s
+        .batch()
+        .into_iter()
+        .map(|(id, h)| (id, Arc::downgrade(&h)))
+        .collect();
     assert_eq!(held.len(), n);
     let ids: Vec<i64> = held.iter().map(|(id, _)| *id).collect();
     s.remove_many(&ids);
     let alive = held.iter().filter(|(_, w)| w.strong_count() > 0).count();
-    assert_eq!(alive, TAIL_BOUND, "out of RAM, only the rows in the stuck tail's channel are kept");
+    assert_eq!(
+        alive, TAIL_BOUND,
+        "out of RAM, only the rows in the stuck tail's channel are kept"
+    );
 }
 
 /// #860: a lagging reader catches up. It reads what its channel holds, then the rows it
@@ -197,7 +217,9 @@ async fn a_lagging_reader_gets_every_row_in_order_after_catching_up() {
     let k = kernel();
     let s = &k.rows;
     let mut tail = k.tail_rows(0);
-    let put: Vec<i64> = (0..3 * TAIL_BOUND + 7).map(|_| s.put(&aid("probe"), row("call")).unwrap().0).collect();
+    let put: Vec<i64> = (0..3 * TAIL_BOUND + 7)
+        .map(|_| s.put(&aid("probe"), row("call")).unwrap().0)
+        .collect();
     assert_eq!(s.tail_backlog(), vec![(TAIL_BOUND, true)]);
     let mut got = Vec::with_capacity(put.len());
     for _ in 0..put.len() {
@@ -206,9 +228,17 @@ async fn a_lagging_reader_gets_every_row_in_order_after_catching_up() {
         got.push(id);
     }
     assert_eq!(got, put, "every row, in order, once");
-    assert_eq!(s.tail_backlog(), vec![(0, false)], "caught up: no longer lagging");
+    assert_eq!(
+        s.tail_backlog(),
+        vec![(0, false)],
+        "caught up: no longer lagging"
+    );
     let (live, _) = s.put(&aid("probe"), row("call")).unwrap();
-    assert_eq!(tail.recv_row().await.unwrap().0, live, "the puts are sent to it again");
+    assert_eq!(
+        tail.recv_row().await.unwrap().0,
+        live,
+        "the puts are sent to it again"
+    );
 }
 
 // ─── typed rows render the bytes an open row had ────────────────────────────
@@ -218,7 +248,8 @@ async fn a_lagging_reader_gets_every_row_in_order_after_catching_up() {
 fn as_put(mut row: Row, id: i64, agent: &str, ts: f64, stamps: &[Row]) -> Row {
     row.insert("id".into(), Value::Null);
     row.insert("agent".into(), json!(agent));
-    row.entry("ts".to_string()).or_insert_with(|| Value::from(ts));
+    row.entry("ts".to_string())
+        .or_insert_with(|| Value::from(ts));
     row.insert("id".into(), json!(id));
     for st in stamps {
         for (k, v) in st {
@@ -240,7 +271,13 @@ fn ts_of(s: &RowStore, id: i64) -> f64 {
 fn a_typed_call_row_renders_the_open_row_byte_for_byte() {
     for (name, secret, parent, caller, reply_to) in [
         (None, None, None, None, None),
-        (Some("job"), Some(vec!["key".to_string(), "a.b".to_string()]), Some(7), Some("hub"), Some("hub")),
+        (
+            Some("job"),
+            Some(vec!["key".to_string(), "a.b".to_string()]),
+            Some(7),
+            Some("hub"),
+            Some("hub"),
+        ),
     ] {
         let s = RowStore::new();
         let id = s.mint().0;
@@ -259,9 +296,13 @@ fn a_typed_call_row_renders_the_open_row_byte_for_byte() {
             secret: secret.clone(),
             outcome: None,
         };
-        s.put_exec(&aid("t0"), Some(id), ExecRow::Call(Box::new(call))).unwrap();
+        s.put_exec(&aid("t0"), Some(id), ExecRow::Call(Box::new(call)))
+            .unwrap();
         s.stamp_attempts(id, 2);
-        let outcome = json!({"status": "failed", "error": "boom", "reason": "r"}).as_object().unwrap().clone();
+        let outcome = json!({"status": "failed", "error": "boom", "reason": "r"})
+            .as_object()
+            .unwrap()
+            .clone();
         s.stamp_outcome(id, outcome.clone());
         // the row as the launch built it, and as `put` and the stamps completed it
         let mut old = Map::new();
@@ -299,7 +340,12 @@ fn typed_settle_and_delivered_rows_render_the_open_rows_byte_for_byte() {
         .put_exec(
             &aid("kernel_state"),
             None,
-            ExecRow::Settle(SettleRow { parent: 5, settled: "t1".into(), outcome: outcome.clone(), attempts: 3 }),
+            ExecRow::Settle(SettleRow {
+                parent: 5,
+                settled: "t1".into(),
+                outcome: outcome.clone(),
+                attempts: 3,
+            }),
         )
         .unwrap();
     let mut old = Map::new();
@@ -312,7 +358,14 @@ fn typed_settle_and_delivered_rows_render_the_open_rows_byte_for_byte() {
     assert_eq!(dumps(&s.get_one(sid).unwrap()), dumps(&want));
 
     let (did, ..) = s
-        .put_exec(&aid("kernel_state"), None, ExecRow::Delivered { parent: 5, settle: sid })
+        .put_exec(
+            &aid("kernel_state"),
+            None,
+            ExecRow::Delivered {
+                parent: 5,
+                settle: sid,
+            },
+        )
         .unwrap();
     let mut old = Map::new();
     old.insert("kind".into(), json!("delivered"));

@@ -88,16 +88,19 @@ async fn watch_directory_re_emits_directory_events_on_the_connector_inbox() {
                 .result
         }
     };
-    let made = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let made = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "create_agent", "parent_id": "kernel_state",
                    "handler_module": RELAY_HANDLER_MODULE, "id": leg,
                    "transport": "memory", "partner_guid": "B",
                    "heartbeat": 0, "reconnect": 0}),
-        )])
-        .await
-        .remove(0)
-        .result;
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
     assert_eq!(made["id"], json!(leg), "{made}");
 
     let (url, push) = directory_relay().await;
@@ -172,9 +175,12 @@ async fn watch_directory_re_emits_directory_events_on_the_connector_inbox() {
     settle().await;
     assert_eq!(directory_events(&mut rx), Vec::<Value>::new());
 
-    let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
             AgentId::from("kernel_state"),
             json!({"type": "delete_agent", "id": leg}),
-        )])
-        .await;
+        )],
+    )
+    .await;
 }

@@ -69,7 +69,9 @@ pub fn budget(window: i64, output_reserve: i64) -> i64 {
 pub fn as_int(v: &Value) -> Option<i64> {
     match v {
         Value::Number(n) => n.as_i64(),
-        Value::String(s) if !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()) => s.parse().ok(),
+        Value::String(s) if !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()) => {
+            s.parse().ok()
+        }
         _ => None,
     }
 }
@@ -87,7 +89,10 @@ fn key(v: &Value) -> String {
 /// Every id named by any fold's refs.
 #[must_use]
 pub fn covered(rows: &[Value]) -> HashSet<String> {
-    rows.iter().filter(|r| is_fold(r)).flat_map(|r| r["refs"].as_array().into_iter().flatten().map(key)).collect()
+    rows.iter()
+        .filter(|r| is_fold(r))
+        .flat_map(|r| r["refs"].as_array().into_iter().flatten().map(key))
+        .collect()
 }
 
 fn recorded_anchors(rows: &[Value]) -> HashMap<i64, i64> {
@@ -107,7 +112,12 @@ fn recorded_anchors(rows: &[Value]) -> HashMap<i64, i64> {
     out
 }
 
-fn derive(fold: &Value, by_id: &HashMap<String, &Value>, recorded: &HashMap<i64, i64>, seen: &HashSet<String>) -> Option<i64> {
+fn derive(
+    fold: &Value,
+    by_id: &HashMap<String, &Value>,
+    recorded: &HashMap<i64, i64>,
+    seen: &HashSet<String>,
+) -> Option<i64> {
     let fid = key(&fold["id"]);
     if seen.contains(&fid) {
         return None;
@@ -116,9 +126,13 @@ fn derive(fold: &Value, by_id: &HashMap<String, &Value>, recorded: &HashMap<i64,
     seen.insert(fid);
     let mut best: Option<i64> = None;
     for r in fold["refs"].as_array().into_iter().flatten() {
-        let Some(row) = by_id.get(&key(r)) else { continue };
+        let Some(row) = by_id.get(&key(r)) else {
+            continue;
+        };
         let a = if is_fold(row) {
-            as_int(&row["anchor"]).or_else(|| as_int(r).and_then(|i| recorded.get(&i).copied())).or_else(|| derive(row, by_id, recorded, &seen))
+            as_int(&row["anchor"])
+                .or_else(|| as_int(r).and_then(|i| recorded.get(&i).copied()))
+                .or_else(|| derive(row, by_id, recorded, &seen))
         } else {
             as_int(r)
         };
@@ -135,7 +149,11 @@ fn derive(fold: &Value, by_id: &HashMap<String, &Value>, recorded: &HashMap<i64,
 #[must_use]
 pub fn anchors_of(rows: &[Value]) -> HashMap<i64, i64> {
     let recorded = recorded_anchors(rows);
-    let by_id: HashMap<String, &Value> = rows.iter().filter(|r| !r["id"].is_null()).map(|r| (key(&r["id"]), r)).collect();
+    let by_id: HashMap<String, &Value> = rows
+        .iter()
+        .filter(|r| !r["id"].is_null())
+        .map(|r| (key(&r["id"]), r))
+        .collect();
     let mut out = HashMap::new();
     for r in rows.iter().filter(|r| is_fold(r)) {
         let id = as_int(&r["id"]);
@@ -152,8 +170,12 @@ pub fn anchors_of(rows: &[Value]) -> HashMap<i64, i64> {
 /// Row index to the `(anchor, fold)` pairs that sit before it.
 fn placed(rows: &[Value], anchors: &HashMap<i64, i64>) -> HashMap<usize, Vec<(i64, Value)>> {
     let cov = covered(rows);
-    let mut eligible: Vec<(i64, usize)> =
-        rows.iter().enumerate().filter(|(_, x)| !is_fold(x)).filter_map(|(i, x)| as_int(&x["id"]).map(|id| (id, i))).collect();
+    let mut eligible: Vec<(i64, usize)> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, x)| !is_fold(x))
+        .filter_map(|(i, x)| as_int(&x["id"]).map(|id| (id, i)))
+        .collect();
     eligible.sort_unstable();
     let keys: Vec<i64> = eligible.iter().map(|e| e.0).collect();
     let mut least = vec![rows.len(); eligible.len() + 1];
@@ -165,8 +187,15 @@ fn placed(rows: &[Value], anchors: &HashMap<i64, i64>) -> HashMap<usize, Vec<(i6
         if !is_fold(r) || cov.contains(&key(&r["id"])) {
             continue;
         }
-        let Some(a) = as_int(&r["anchor"]).or_else(|| as_int(&r["id"]).and_then(|i| anchors.get(&i).copied())) else { continue };
-        place.entry(least[keys.partition_point(|k| *k < a)]).or_default().push((a, r.clone()));
+        let Some(a) = as_int(&r["anchor"])
+            .or_else(|| as_int(&r["id"]).and_then(|i| anchors.get(&i).copied()))
+        else {
+            continue;
+        };
+        place
+            .entry(least[keys.partition_point(|k| *k < a)])
+            .or_default()
+            .push((a, r.clone()));
     }
     place
 }
@@ -212,10 +241,19 @@ pub struct Sys {
 /// The system text of a pass request body (a string, or the text parts of a list).
 #[must_use]
 pub fn system_text(body: &Value) -> Option<String> {
-    let m = body["messages"].as_array()?.iter().find(|m| m["role"] == "system")?;
+    let m = body["messages"]
+        .as_array()?
+        .iter()
+        .find(|m| m["role"] == "system")?;
     match &m["content"] {
         Value::String(s) => Some(s.clone()),
-        Value::Array(parts) => Some(parts.iter().filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join("")),
+        Value::Array(parts) => Some(
+            parts
+                .iter()
+                .filter_map(|p| p["text"].as_str())
+                .collect::<Vec<_>>()
+                .join(""),
+        ),
         _ => None,
     }
 }
@@ -227,11 +265,37 @@ pub fn system_text(body: &Value) -> Option<String> {
 ///
 /// # Errors
 /// A refused create, a pass that never reached the model, a request with no system block.
-pub async fn measure_system(k: &HostKernel, aid: &str, can: &Map<String, Value>, record: Map<String, Value>) -> Result<Sys> {
+pub async fn measure_system(
+    k: &HostKernel,
+    aid: &str,
+    can: &Map<String, Value>,
+    record: Map<String, Value>,
+) -> Result<Sys> {
     let mock = Mock::start_with(Provider::Vllm, MODEL, Opts::default()).await?;
-    let limits = Limits { idle: 60.0, max_passes: 4, no_progress: 8, ..Limits::default() };
-    let mut conn = connect(k, &Backend::scripted(&mock.url(), MODEL), ConnectOpts { can: can.clone(), agent_id: Some(aid.into()), limits: Some(limits), record }).await?;
-    let out = run_pass(k, aid, json!({"type": "send", "text": "measure", "client_id": "fit"}), 60.0).await;
+    let limits = Limits {
+        idle: 60.0,
+        max_passes: 4,
+        no_progress: 8,
+        ..Limits::default()
+    };
+    let mut conn = connect(
+        k,
+        &Backend::scripted(&mock.url(), MODEL),
+        ConnectOpts {
+            can: can.clone(),
+            agent_id: Some(aid.into()),
+            limits: Some(limits),
+            record,
+        },
+    )
+    .await?;
+    let out = run_pass(
+        k,
+        aid,
+        json!({"type": "send", "text": "measure", "client_id": "fit"}),
+        60.0,
+    )
+    .await;
     let status = wire::send(k, aid, json!({"type": "context_status"})).await;
     conn.close();
     for id in [aid.to_string(), format!("{aid}_prov")] {
@@ -242,14 +306,28 @@ pub async fn measure_system(k: &HostKernel, aid: &str, can: &Map<String, Value>,
     }
     let out = out?;
     if out.failed() {
-        return Err(format!("fit[{aid}]: the measuring pass failed: {}", out.error.unwrap_or_default()).into());
+        return Err(format!(
+            "fit[{aid}]: the measuring pass failed: {}",
+            out.error.unwrap_or_default()
+        )
+        .into());
     }
     let status = status?;
-    let reserve = status["output_reserve"].as_i64().ok_or_else(|| format!("fit[{aid}]: context_status names no output_reserve: {status}"))?;
-    let pass = mock.passes().into_iter().next().ok_or_else(|| format!("fit[{aid}]: the measuring pass never reached the model"))?;
-    let text = system_text(&pass.body_or_empty()).ok_or_else(|| format!("fit[{aid}]: the request carried no system block"))?;
+    let reserve = status["output_reserve"]
+        .as_i64()
+        .ok_or_else(|| format!("fit[{aid}]: context_status names no output_reserve: {status}"))?;
+    let pass = mock
+        .passes()
+        .into_iter()
+        .next()
+        .ok_or_else(|| format!("fit[{aid}]: the measuring pass never reached the model"))?;
+    let text = system_text(&pass.body_or_empty())
+        .ok_or_else(|| format!("fit[{aid}]: the request carried no system block"))?;
     mock.stop();
-    Ok(Sys { tokens: estimate_one(&json!({"role": "system", "content": text})), output_reserve: reserve })
+    Ok(Sys {
+        tokens: estimate_one(&json!({"role": "system", "content": text})),
+        output_reserve: reserve,
+    })
 }
 
 #[cfg(test)]
@@ -286,7 +364,11 @@ mod tests {
         assert_eq!(anchors.get(&9), Some(&2));
         let view = render(&rows, &anchors);
         let ids: Vec<i64> = view.iter().map(|r| r["id"].as_i64().unwrap()).collect();
-        assert_eq!(ids, [1, 9, 4], "members 2 and 3 are hidden, the fold sits where 2 sat");
+        assert_eq!(
+            ids,
+            [1, 9, 4],
+            "members 2 and 3 are hidden, the fold sits where 2 sat"
+        );
         // no fold: the view is the rows
         assert_eq!(render(&rows[..3], &anchors_of(&rows[..3])).len(), 3);
         assert!(view_tokens(&rows) < estimate_tokens(&rows));
@@ -303,10 +385,17 @@ mod tests {
         let a = anchors_of(&rows);
         assert_eq!((a.get(&20), a.get(&21)), (Some(&5), Some(&5)));
         // the outer fold covers the inner one: only it is shown
-        let ids: Vec<i64> = render(&rows, &a).iter().map(|r| r["id"].as_i64().unwrap()).collect();
+        let ids: Vec<i64> = render(&rows, &a)
+            .iter()
+            .map(|r| r["id"].as_i64().unwrap())
+            .collect();
         assert_eq!(ids, [21]);
         // a fold whose members are nowhere and that names no anchor is left out
-        assert!(render(&[json!({"id": 3, "kind": "fold", "refs": [99]})], &HashMap::new()).is_empty());
+        assert!(render(
+            &[json!({"id": 3, "kind": "fold", "refs": [99]})],
+            &HashMap::new()
+        )
+        .is_empty());
     }
 
     #[test]

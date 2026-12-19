@@ -1,6 +1,5 @@
 // THE FRAME'S DIMENSIONS, in one file. Edit here.
 
-
 //! Every dimension the frame is laid out from.
 
 /// rows reserved at the top for a docked title. Zero: the title belongs to the start screen only, and every pane starts at row 0.
@@ -14,4 +13,3 @@ pub const COMPOSER_H: u16 = 2;
 
 /// the status bar
 pub const STATUS_H: u16 = 1;
-

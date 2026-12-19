@@ -23,7 +23,9 @@ use std::sync::Arc;
 const ROOT: &str = "kernel_state";
 
 fn corpus_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("agentic_corpus")
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("agentic_corpus")
 }
 
 fn yaml_to_json(v: serde_yaml::Value) -> Value {
@@ -278,10 +280,13 @@ async fn hydrate(sc: &Scenario) -> Hydration {
             can.entry(lid.clone())
                 .or_insert_with(|| json!({"create": {"who": ["*"], "what": "*"}}));
         }
-        let rec = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from(ROOT), payload)])
-            .await
-            .remove(0)
-            .result;
+        let rec = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(AgentId::from(ROOT), payload)],
+        )
+        .await
+        .remove(0)
+        .result;
         let built = rec.get("error").is_none();
         creates.insert(lid.clone(), rec);
         if built {
@@ -367,7 +372,9 @@ async fn dispatch_item(
                 .expect("an item id is text or an integer"),
         );
     }
-    let mut out = fantastic_kernel::test_support::send_settled(k, vec![item]).await.remove(0);
+    let mut out = fantastic_kernel::test_support::send_settled(k, vec![item])
+        .await
+        .remove(0);
     if let Some(body) = out.body.take() {
         // the chunk, as text, at its own slot of the reply
         let text = Value::String(String::from_utf8_lossy(&body.bytes).into_owned());
@@ -544,10 +551,12 @@ async fn grant_step(h: &Hydration, args: &Value, remove: bool) -> Value {
     let agent_id = args["agent"].as_str().unwrap();
     let other = args["to"].as_str().unwrap();
     let agent = h
-        .kernel.resolve_target(agent_id)
+        .kernel
+        .resolve_target(agent_id)
         .unwrap_or_else(|| panic!("grant: no agent {agent_id:?}"));
     let mut current = agent
-        .record().meta
+        .record()
+        .meta
         .get("can")
         .and_then(Value::as_object)
         .cloned()
@@ -555,7 +564,10 @@ async fn grant_step(h: &Hydration, args: &Value, remove: bool) -> Value {
     if remove {
         current.remove(other);
     } else {
-        let line = args.get("line").cloned().unwrap_or_else(|| json!({"call": ["*"]}));
+        let line = args
+            .get("line")
+            .cloned()
+            .unwrap_or_else(|| json!({"call": ["*"]}));
         current.insert(other.to_string(), line);
     }
     operator(
@@ -693,7 +705,8 @@ async fn run_steps(h: &Hydration, sc: &Scenario, pinned: &mut BTreeMap<String, u
                     if let Some(row) = list.iter().find(|t| {
                         t.get("agent").and_then(Value::as_str) == Some(want_agent)
                             && (!spawned || t.get("parent").is_some_and(|p| !p.is_null()))
-                            && want_verb.is_none_or(|v| t.get("verb").and_then(Value::as_str) == Some(v))
+                            && want_verb
+                                .is_none_or(|v| t.get("verb").and_then(Value::as_str) == Some(v))
                     }) {
                         found = Some(row.clone());
                         break;

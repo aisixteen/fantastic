@@ -40,10 +40,7 @@ fn set_up(_gen: &mut schemars::gen::SchemaGenerator) -> schemars::schema::Schema
         serde_json::json!({"type": "string", "minLength": 1}),
     );
     for k in crate::NOT_SAVED {
-        props.insert(
-            k.into(),
-            serde_json::json!({"enum": []}),
-        );
+        props.insert(k.into(), serde_json::json!({"enum": []}));
     }
     serde_json::from_value(serde_json::json!({
         "type": "object",
@@ -77,4 +74,3 @@ pub struct Prefer {
     #[schemars(length(min = 1), regex(pattern = "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"))]
     pub name: Option<String>,
 }
-

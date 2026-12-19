@@ -15,8 +15,8 @@
 //! plant: the kernel's ledger records every inject WITH its payload, so a round per row
 //! would grow the next dump by the whole store each time.
 
-use super::measure::{budget, measure_system, view_tokens, Sys, FOLD_AT, NOTICE_ENVELOPE_RESERVE};
 use super::arm::{arm_can, record_of, ArmDef};
+use super::measure::{budget, measure_system, view_tokens, Sys, FOLD_AT, NOTICE_ENVELOPE_RESERVE};
 use crate::agentic::common::Rig;
 use crate::ai::memstore;
 use crate::ai::toolparse::send_routed;
@@ -43,7 +43,12 @@ fn fit_windows() -> &'static Mutex<HashMap<String, i64>> {
 /// The window `aid` runs at: its fitted one, or the arms' `window`.
 #[must_use]
 pub fn arm_window(aid: &str) -> i64 {
-    fit_windows().lock().expect("fit windows").get(aid).copied().unwrap_or_else(super::arm::window)
+    fit_windows()
+        .lock()
+        .expect("fit windows")
+        .get(aid)
+        .copied()
+        .unwrap_or_else(super::arm::window)
 }
 
 /// The filler text a fit pads a short past with.
@@ -96,7 +101,14 @@ pub fn remap_row(row: &Value, seen: &Seen) -> Value {
         out.insert("anchor".into(), json!(a));
     }
     if let Some(Value::Array(refs)) = out.get("refs").cloned() {
-        let mapped: Vec<Value> = refs.iter().map(|x| int_of(x).and_then(|i| seen.get(i)).map_or_else(|| x.clone(), |n| json!(n))).collect();
+        let mapped: Vec<Value> = refs
+            .iter()
+            .map(|x| {
+                int_of(x)
+                    .and_then(|i| seen.get(i))
+                    .map_or_else(|| x.clone(), |n| json!(n))
+            })
+            .collect();
         out.insert("refs".into(), Value::Array(mapped));
     }
     let content = row["content"].as_str().map(str::to_string);
@@ -106,7 +118,10 @@ pub fn remap_row(row: &Value, seen: &Seen) -> Value {
         // not exist.
         if crate::ai::header::opens_fold(c) {
             if let Some(new) = row["id"].as_i64().and_then(|o| seen.get(o).map(|n| (o, n))) {
-                let (open, now) = (crate::ai::header::fold_open_of(new.0), crate::ai::header::fold_open_of(new.1));
+                let (open, now) = (
+                    crate::ai::header::fold_open_of(new.0),
+                    crate::ai::header::fold_open_of(new.1),
+                );
                 out.insert("content".into(), json!(c.replacen(&open, &now, 1)));
             }
         }
@@ -120,19 +135,31 @@ pub fn remap_row(row: &Value, seen: &Seen) -> Value {
                 }
             }
             // …and its `↑<call>` link: the pass that made the call this answers.
-            let cur = out.get("content").and_then(Value::as_str).unwrap_or(c).to_string();
+            let cur = out
+                .get("content")
+                .and_then(Value::as_str)
+                .unwrap_or(c)
+                .to_string();
             let (mut head, rest) = match cur.split_once('\n') {
                 Some((h, r)) => (h.to_string(), Some(r.to_string())),
                 None => (cur.clone(), None),
             };
             for (old, new) in &seen.order {
-                let (up, close) = (crate::ai::header::header("up"), crate::ai::header::header("close"));
-                head = head.replace(&format!("{up}{old}{close}"), &format!("{up}{new}{close}")).replace(&format!("{up}{old} "), &format!("{up}{new} "));
+                let (up, close) = (
+                    crate::ai::header::header("up"),
+                    crate::ai::header::header("close"),
+                );
+                head = head
+                    .replace(&format!("{up}{old}{close}"), &format!("{up}{new}{close}"))
+                    .replace(&format!("{up}{old} "), &format!("{up}{new} "));
             }
-            out.insert("content".into(), json!(match rest {
-                Some(r) => format!("{head}\n{r}"),
-                None => head,
-            }));
+            out.insert(
+                "content".into(),
+                json!(match rest {
+                    Some(r) => format!("{head}\n{r}"),
+                    None => head,
+                }),
+            );
         }
     }
     Value::Object(out)
@@ -144,7 +171,12 @@ async fn guid_of(work: &std::path::Path) -> Option<String> {
         let g = std::fs::read_to_string(work.join(".fantastic").join("agent.yaml"))
             .ok()
             .and_then(|t| serde_yaml::from_str::<Value>(&t).ok())
-            .and_then(|v| v["guid"].as_str().filter(|g| !g.is_empty()).map(str::to_string));
+            .and_then(|v| {
+                v["guid"]
+                    .as_str()
+                    .filter(|g| !g.is_empty())
+                    .map(str::to_string)
+            });
         if g.is_some() {
             return g;
         }
@@ -163,12 +195,22 @@ async fn guid_of(work: &std::path::Path) -> Option<String> {
 /// A refused mint, dump or inject; a root record with no guid.
 pub async fn plant(rig: &Rig, aid: &str, rows: &[Value]) -> Result<Vec<i64>> {
     let need = rows.len();
-    let r = rig.call("memory", json!({"type": "append", "rows": vec![json!({"kind": "_mint"}); need]})).await?;
-    let minted: Vec<i64> = r["ids"].as_array().map(|a| a.iter().filter_map(Value::as_i64).collect()).unwrap_or_default();
+    let r = rig
+        .call(
+            "memory",
+            json!({"type": "append", "rows": vec![json!({"kind": "_mint"}); need]}),
+        )
+        .await?;
+    let minted: Vec<i64> = r["ids"]
+        .as_array()
+        .map(|a| a.iter().filter_map(Value::as_i64).collect())
+        .unwrap_or_default();
     if minted.len() != need {
         return Err(format!("memory plant({aid}): minting {need} ids refused: {r}").into());
     }
-    let guid = guid_of(&rig.work).await.ok_or_else(|| format!("memory plant({aid}): the root record carries no guid"))?;
+    let guid = guid_of(&rig.work)
+        .await
+        .ok_or_else(|| format!("memory plant({aid}): the root record carries no guid"))?;
     let mut tables = memstore::dump(&rig.k).await?;
     let leg_key = format!("{guid}|rest");
     let owner = format!("{guid}|{aid}");
@@ -176,7 +218,10 @@ pub async fn plant(rig: &Rig, aid: &str, rows: &[Value]) -> Result<Vec<i64>> {
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|x| !(x["owner"] == leg_key.as_str() && x["row"]["id"].as_i64().is_some_and(|i| minted.contains(&i))))
+        .filter(|x| {
+            !(x["owner"] == leg_key.as_str()
+                && x["row"]["id"].as_i64().is_some_and(|i| minted.contains(&i)))
+        })
         .cloned()
         .collect();
     let mut seen = Seen::default();
@@ -208,9 +253,25 @@ pub async fn plant(rig: &Rig, aid: &str, rows: &[Value]) -> Result<Vec<i64>> {
 }
 
 /// Print and apply the fit; see [`plant_store`].
-async fn fit_planted(rig: &Rig, fb: &str, def: &ArmDef, rows: &mut Vec<Value>, window: i64, band: (f64, f64)) -> Result<()> {
+async fn fit_planted(
+    rig: &Rig,
+    fb: &str,
+    def: &ArmDef,
+    rows: &mut Vec<Value>,
+    window: i64,
+    band: (f64, f64),
+) -> Result<()> {
     let aid = def.id;
-    let Sys { tokens: sys_tok, output_reserve } = measure_system(&rig.k, &format!("fit_{aid}"), &arm_can(fb), record_of(def, window)).await?;
+    let Sys {
+        tokens: sys_tok,
+        output_reserve,
+    } = measure_system(
+        &rig.k,
+        &format!("fit_{aid}"),
+        &arm_can(fb),
+        record_of(def, window),
+    )
+    .await?;
     let body_of = |w: i64| budget(w, output_reserve) - sys_tok - NOTICE_ENVELOPE_RESERVE;
     let mut trigger = (body_of(window) as f64 * FOLD_AT) as i64;
     let (lo, hi) = band;
@@ -225,7 +286,10 @@ async fn fit_planted(rig: &Rig, fb: &str, def: &ArmDef, rows: &mut Vec<Value>, w
         while body_of(w) < want_body {
             w += 256;
         }
-        fit_windows().lock().expect("fit windows").insert(aid.to_string(), w);
+        fit_windows()
+            .lock()
+            .expect("fit windows")
+            .insert(aid.to_string(), w);
         trigger = (body_of(w) as f64 * FOLD_AT) as i64;
         println!(
             "     fit[{aid}]: planted {before:.2}× the fold trigger at window {window} → window {w}: {:.2}× (band {lo:?}–{hi:?}, system {sys_tok})",
@@ -301,7 +365,10 @@ pub struct PlantOpts {
 
 impl Default for PlantOpts {
     fn default() -> Self {
-        Self { band: Some(FIT_ONE), window: None }
+        Self {
+            band: Some(FIT_ONE),
+            window: None,
+        }
     }
 }
 
@@ -317,10 +384,24 @@ impl Default for PlantOpts {
 ///
 /// # Errors
 /// As [`plant`] and the fit's measurement.
-pub async fn plant_store(rig: &Rig, fb: &str, def: &ArmDef, rows: &mut Vec<Value>, opts: PlantOpts) -> Result<()> {
+pub async fn plant_store(
+    rig: &Rig,
+    fb: &str,
+    def: &ArmDef,
+    rows: &mut Vec<Value>,
+    opts: PlantOpts,
+) -> Result<()> {
     let aid = def.id;
     if let Some(band) = opts.band {
-        fit_planted(rig, fb, def, rows, opts.window.unwrap_or_else(super::arm::window), band).await?;
+        fit_planted(
+            rig,
+            fb,
+            def,
+            rows,
+            opts.window.unwrap_or_else(super::arm::window),
+            band,
+        )
+        .await?;
     }
     let ids = plant(rig, aid, rows).await?;
     for (row, real) in rows.iter_mut().zip(ids) {
@@ -350,7 +431,12 @@ pub async fn inject_row(rig: &Rig, aid: &str, row: &mut Value) -> Result<()> {
 /// (`ai_core::folds::clean_title`).
 #[must_use]
 pub fn clean_title(t: &str) -> String {
-    let cleaned: String = t.replace(']', ")").replace('"', "'").split_whitespace().collect::<Vec<_>>().join(" ");
+    let cleaned: String = t
+        .replace(']', ")")
+        .replace('"', "'")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
     let cut: String = cleaned.chars().take(140).collect();
     if cut.is_empty() {
         "(untitled)".to_string()
@@ -385,7 +471,11 @@ pub struct FoldSpec<'a> {
 pub fn make_fold(f: &FoldSpec<'_>) -> Value {
     let (id, title) = (f.id, clean_title(f.title));
     let head = crate::ai::header::fold_head(id, f.refs.len(), f.level, &title);
-    let note = if f.degraded { "  (summary unavailable — refs and titles only)" } else { "" };
+    let note = if f.degraded {
+        "  (summary unavailable — refs and titles only)"
+    } else {
+        ""
+    };
     json!({
         "role": "user", "id": id,
         // A fold sits where its members sat: its parent is its first member's parent, so
@@ -402,14 +492,29 @@ pub fn make_fold(f: &FoldSpec<'_>) -> Value {
 /// message id) and the pass that made it (`↑`).
 #[must_use]
 pub fn read_reply(path: &str, text: &str, call_id: i64, target: &str) -> String {
-    format!("{}\n{}", crate::ai::header::reply_head(&call_id.to_string(), (target, "read"), Some(&format!("read {path}")), Some(&call_id.to_string())), json!({"path": path, "text": text}))
+    format!(
+        "{}\n{}",
+        crate::ai::header::reply_head(
+            &call_id.to_string(),
+            (target, "read"),
+            Some(&format!("read {path}")),
+            Some(&call_id.to_string())
+        ),
+        json!({"path": path, "text": text})
+    )
 }
 
 /// The past a live run would have produced: `goal` (the instruction, a root), then per
 /// `(path, text)` the model's `read` call and its reply. With `tail` the LAST reply is
 /// left out — the run delivers it live.
 #[must_use]
-pub fn planted_reads(rig: &Rig, goal: &str, reads: &[(String, String)], target: &str, tail: bool) -> Vec<Value> {
+pub fn planted_reads(
+    rig: &Rig,
+    goal: &str,
+    reads: &[(String, String)],
+    target: &str,
+    tail: bool,
+) -> Vec<Value> {
     let goal_row = json!({"role": "user", "id": rig.mint_id(), "parent": null, "content": goal});
     let mut prev = goal_row["id"].clone();
     let mut rows = vec![goal_row];
@@ -438,8 +543,10 @@ pub fn closed_roots(rig: &Rig, tasks: &[ClosedRoot], target: &str) -> Vec<Value>
     for (goal, reads, answer) in tasks {
         let mut chain = planted_reads(rig, goal, reads, target, false);
         let last = chain.last().map_or(Value::Null, |r| r["id"].clone());
-        chain.push(json!({"role": "assistant", "id": rig.mint_id(), "parent": last,
-                          "content": format!("{answer} {{\"name\":\"done\",\"arguments\":{{}}}}")}));
+        chain.push(
+            json!({"role": "assistant", "id": rig.mint_id(), "parent": last,
+                          "content": format!("{answer} {{\"name\":\"done\",\"arguments\":{{}}}}")}),
+        );
         rows.extend(chain);
     }
     rows
@@ -450,7 +557,15 @@ pub fn closed_roots(rig: &Rig, tasks: &[ClosedRoot], target: &str) -> Vec<Value>
 /// # Errors
 /// A file that is not there: a planted read of nothing would plant a lie.
 pub fn file_reads(rig: &Rig, paths: &[String]) -> Result<Vec<(String, String)>> {
-    paths.iter().map(|p| Ok((p.clone(), std::fs::read_to_string(rig.path(p)).map_err(|e| format!("plant: {p}: {e}"))?))).collect()
+    paths
+        .iter()
+        .map(|p| {
+            Ok((
+                p.clone(),
+                std::fs::read_to_string(rig.path(p)).map_err(|e| format!("plant: {p}: {e}"))?,
+            ))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -472,7 +587,10 @@ mod tests {
         let call = json!({"role": "assistant", "id": 1_000_000_001_i64, "parent": 1_000_000_009_i64, "content": "x"});
         let r = remap_row(&call, &s);
         assert!(r.get("id").is_none(), "the store is the only allocator");
-        assert_eq!(r["parent"], 1_000_000_009_i64, "an id it does not know passes through");
+        assert_eq!(
+            r["parent"], 1_000_000_009_i64,
+            "an id it does not know passes through"
+        );
         let reply = json!({"role": "user", "id": 1_000_000_003_i64, "parent": 1_000_000_001_i64,
             "content": "[reply to 1000000001 · notes read · \"read a\" · ↑1000000001]\n{\"text\":\"↑1000000001] stays in the body\"}"});
         let r = remap_row(&reply, &s);
@@ -481,13 +599,22 @@ mod tests {
         // a pid that is no row's id is left; the link to the call is still moved
         let reply = json!({"role": "user", "parent": 1_000_000_002_i64,
             "content": "[reply to 1000000050 · notes read · \"r\" · ↑1000000002]\nbody"});
-        assert_eq!(remap_row(&reply, &s)["content"], "[reply to 1000000050 · notes read · \"r\" · ↑8]\nbody");
+        assert_eq!(
+            remap_row(&reply, &s)["content"],
+            "[reply to 1000000050 · notes read · \"r\" · ↑8]\nbody"
+        );
         // a fold names itself in its head, and its refs are remapped
         let fold = json!({"role": "user", "id": 1_000_000_001_i64, "kind": "fold", "refs": [1_000_000_002_i64, 5],
             "anchor": 1_000_000_002_i64, "content": "[fold 1000000001 · 2 refs · L1] \"t\"\nbody"});
         let r = remap_row(&fold, &s);
-        assert_eq!((r["refs"].clone(), r["content"].as_str().unwrap()), (json!([8, 5]), "[fold 7 · 2 refs · L1] \"t\"\nbody"));
-        assert_eq!(r["anchor"], 8, "a fold's anchor moves with its first member");
+        assert_eq!(
+            (r["refs"].clone(), r["content"].as_str().unwrap()),
+            (json!([8, 5]), "[fold 7 · 2 refs · L1] \"t\"\nbody")
+        );
+        assert_eq!(
+            r["anchor"], 8,
+            "a fold's anchor moves with its first member"
+        );
     }
 
     #[test]
@@ -500,19 +627,54 @@ mod tests {
 
     #[test]
     fn a_fold_row_is_the_products() {
-        let f = make_fold(&FoldSpec { refs: &[3, 4], title: "read \"filler\" ] — its  checksum", body: "the body", degraded: false, id: 9, anchor: 3, level: 1, parent: Some(2) });
-        assert_eq!(f["content"], "[fold 9 · 2 refs · L1] \"read 'filler' ) — its checksum\"\nthe body");
-        assert_eq!((f["kind"].as_str(), f["anchor"].as_i64(), f["parent"].as_i64(), f["level"].as_i64()), (Some("fold"), Some(3), Some(2), Some(1)));
+        let f = make_fold(&FoldSpec {
+            refs: &[3, 4],
+            title: "read \"filler\" ] — its  checksum",
+            body: "the body",
+            degraded: false,
+            id: 9,
+            anchor: 3,
+            level: 1,
+            parent: Some(2),
+        });
+        assert_eq!(
+            f["content"],
+            "[fold 9 · 2 refs · L1] \"read 'filler' ) — its checksum\"\nthe body"
+        );
+        assert_eq!(
+            (
+                f["kind"].as_str(),
+                f["anchor"].as_i64(),
+                f["parent"].as_i64(),
+                f["level"].as_i64()
+            ),
+            (Some("fold"), Some(3), Some(2), Some(1))
+        );
         assert_eq!(clean_title("   "), "(untitled)");
         assert_eq!(clean_title(&"x".repeat(200)).len(), 140);
-        let spec = |degraded| FoldSpec { refs: &[1], title: "t", body: "b", degraded, id: 5, anchor: 1, level: 1, parent: None };
-        assert!(make_fold(&spec(true))["content"].as_str().unwrap().contains("(summary unavailable"));
+        let spec = |degraded| FoldSpec {
+            refs: &[1],
+            title: "t",
+            body: "b",
+            degraded,
+            id: 5,
+            anchor: 1,
+            level: 1,
+            parent: None,
+        };
+        assert!(make_fold(&spec(true))["content"]
+            .as_str()
+            .unwrap()
+            .contains("(summary unavailable"));
         assert!(make_fold(&spec(false))["parent"].is_null());
     }
 
     #[test]
     fn the_filler_text_is_one_hundred_fifty_lines_of_the_fox() {
-        assert_eq!(lorem().len(), "the quick brown fox jumps over the lazy dog ".len() * 150);
+        assert_eq!(
+            lorem().len(),
+            "the quick brown fox jumps over the lazy dog ".len() * 150
+        );
         assert!(lorem().starts_with("the quick brown fox"));
     }
 

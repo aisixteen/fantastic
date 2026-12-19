@@ -199,7 +199,8 @@ pub(crate) fn render_fault_pending() -> bool {
 fn shown_as(decl: &Decl, text: &str) -> String {
     decl.dialect.render_text(text).unwrap_or_else(|e| {
         RENDER_FAULT.with(|f| {
-            f.borrow_mut().get_or_insert_with(|| format!("{}: {e}", decl.name()));
+            f.borrow_mut()
+                .get_or_insert_with(|| format!("{}: {e}", decl.name()));
         });
         text.to_string()
     })
@@ -431,7 +432,9 @@ impl Shown {
     /// What a message in flight shows.
     #[must_use]
     pub(crate) fn of(m: &Value) -> Self {
-        let sys = m.get("sys").map(|v| serde_json::from_value::<Vec<SysPiece>>(v.clone()));
+        let sys = m
+            .get("sys")
+            .map(|v| serde_json::from_value::<Vec<SysPiece>>(v.clone()));
         if let Some(Err(e)) = &sys {
             record_fault(texts::FAULT_CORRUPT_ROW.replace("{detail}", &e.to_string()));
         }
@@ -445,8 +448,14 @@ impl Shown {
         };
         Self {
             attempt: m.get("kind").and_then(Value::as_str) == Some("attempt"),
-            source: m.pointer("/attributes/source").and_then(Value::as_str).map(str::to_string),
-            harness: m.get("kind").and_then(Value::as_str).is_some_and(|k| !k.is_empty() && k != "user"),
+            source: m
+                .pointer("/attributes/source")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            harness: m
+                .get("kind")
+                .and_then(Value::as_str)
+                .is_some_and(|k| !k.is_empty() && k != "user"),
             id: m.get("id").and_then(Value::as_i64),
             role: m.get("role").cloned().unwrap_or(Value::Null),
             form: m.get("form").and_then(Value::as_str).map(str::to_string),
@@ -484,7 +493,10 @@ fn marker(decl: &Decl, template: &str, own: &str, vals: &[(&str, String)]) -> St
         all.push(((*k).to_string(), v.clone()));
     }
     let pairs: Vec<(&str, &str)> = all.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-    shown_as(decl, &fill(template.strip_suffix('\n').unwrap_or(template), &pairs))
+    shown_as(
+        decl,
+        &fill(template.strip_suffix('\n').unwrap_or(template), &pairs),
+    )
 }
 
 /// An optional id as a template writes it: the number, or `null`.
@@ -622,7 +634,13 @@ pub(crate) fn row(decl: &Decl, own: &str, pieces: &[Piece]) -> String {
 /// are filled either way.
 #[must_use]
 pub(crate) fn row_as(decl: &Decl, own: &str, pieces: &[Piece], render: bool) -> String {
-    let text_of = |t: &str| if render { shown_as(decl, t) } else { t.to_string() };
+    let text_of = |t: &str| {
+        if render {
+            shown_as(decl, t)
+        } else {
+            t.to_string()
+        }
+    };
     let mut out = String::new();
     let mut run: Vec<&str> = Vec::new();
     let mut first = true;
@@ -660,7 +678,9 @@ pub(crate) fn content(decl: &Decl, own: &str, shown: &Shown) -> Value {
         Body::Pieces(p) if shown.attempt => Value::String(row_as(decl, own, p, false)),
         // a person's row, and any other sender's, is plain text (owner, 2026-12-18, #1243):
         // only the chat's own text is rewritten into the model's form
-        Body::Pieces(p) if shown.is_other_senders(own) => Value::String(row_as(decl, own, p, false)),
+        Body::Pieces(p) if shown.is_other_senders(own) => {
+            Value::String(row_as(decl, own, p, false))
+        }
         Body::Pieces(p) => match shown.role.as_str() {
             Some("assistant" | "system" | "user") => Value::String(row_as(decl, own, p, true)),
             other => {
