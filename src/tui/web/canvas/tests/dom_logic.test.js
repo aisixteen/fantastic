@@ -87,7 +87,7 @@ const STATE = [
 const BUDGET = {
   "bundles/files/tree_panel.js": 26,
   "bundles/canvas/canvas.js": 93,
-  "bundles/canvas/dock_page.js": 29,
+  "bundles/canvas/dock_page.js": 8,
   "bundles/canvas/dock_view.js": 25,
   "bundles/canvas/dock_dnd.js": 4,
 };
