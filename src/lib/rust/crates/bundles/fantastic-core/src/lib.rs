@@ -223,7 +223,9 @@ fn read_tree(root: &Path, live: Option<Map<String, Value>>) -> Result<Vec<Value>
 }
 
 /// Absent or corrupt siblings are skipped; disk position is
-/// authoritative for `parent_id`.
+/// authoritative for `parent_id`. A dir's children come in the order they were
+/// created ([`persistence::ORDER_FILE`]); the ones it does not name follow, in
+/// name order.
 fn walk(
     root: &Path,
     rel_dir: &str,
@@ -239,8 +241,12 @@ fn walk(
     let Ok(entries) = fantastic_fs::list_dir(root, rel_dir) else {
         return Ok(());
     };
-    for entry in entries {
-        let name = fantastic_fs::file_name(&entry);
+    let names: Vec<String> = entries.iter().map(|e| fantastic_fs::file_name(e)).collect();
+    let order = match persistence::order_rel(rel_dir, children_dir) {
+        Some(rel) => read_order(root, &rel)?,
+        None => Vec::new(),
+    };
+    for name in persistence::in_order(names, &order) {
         let rel = format!("{rel_dir}/{name}")
             .trim_start_matches('/')
             .to_string();
@@ -260,6 +266,26 @@ fn walk(
         )?;
     }
     Ok(())
+}
+
+/// The ids an order file names ([`persistence::ORDER_FILE`]), oldest first; none
+/// when it is absent or unreadable. The existence probe raises on a clamp escape.
+fn read_order(root: &Path, rel: &str) -> Result<Vec<String>, BundleError> {
+    if !fantastic_fs::exists(root, rel).map_err(raise_fs)? {
+        return Ok(Vec::new());
+    }
+    Ok(fantastic_fs::read_text(root, rel)
+        .map(|raw| persistence::parse_order(&raw))
+        .unwrap_or_default())
+}
+
+/// The order file in `owner` (an agent's clamped dir) with `id` put last — a new
+/// record's place. A failed write RAISES.
+fn place_last(owner: &Path, id: &str) -> Result<(), BundleError> {
+    let raw = fantastic_fs::read_text(owner, persistence::ORDER_FILE).unwrap_or_default();
+    let body = persistence::order_with(&raw, id);
+    fantastic_fs::write_bytes(owner, persistence::ORDER_FILE, body.as_bytes(), true, None)
+        .map_err(raise_fs)
 }
 
 impl KernelStateBundle {
@@ -328,7 +354,13 @@ impl KernelStateBundle {
             Some(a) => a.root_path.clone(),
             None => at.resolve(id, parent)?,
         };
-        write_record(&clamp(kernel, &path)?, record)?;
+        let here = clamp(kernel, &path)?;
+        let new = !fantastic_fs::exists(&here, persistence::RECORD_FILE).map_err(raise_fs)?;
+        write_record(&here, record)?;
+        // a NEW record goes last in its parent's order
+        if let Some(owner) = persistence::owner_dir(&path, &children_name(agent)).filter(|_| new) {
+            place_last(&clamp(kernel, owner)?, id)?;
+        }
         Ok(json!({ "ok": true }))
     }
 
@@ -353,6 +385,21 @@ impl KernelStateBundle {
         let rp = clamp(kernel, &path)?;
         if fantastic_fs::exists(&rp, "").map_err(raise_fs)? {
             let _ = fantastic_fs::remove(&rp, "", true);
+        }
+        // out of its parent's order (a failed write is swallowed, as the removal's)
+        if let Some(Ok(owner)) =
+            persistence::owner_dir(&path, &children_name(agent)).map(|o| clamp(kernel, o))
+        {
+            let raw = fantastic_fs::read_text(&owner, persistence::ORDER_FILE).unwrap_or_default();
+            if let Some(body) = persistence::order_without(&raw, target) {
+                let _ = fantastic_fs::write_bytes(
+                    &owner,
+                    persistence::ORDER_FILE,
+                    body.as_bytes(),
+                    true,
+                    None,
+                );
+            }
         }
         Ok(json!({ "ok": true }))
     }

@@ -11,6 +11,10 @@
 //! not carry one — the writer refuses it rather than write two truths that can
 //! disagree.
 //!
+//! THE BLUEPRINT'S ORDER IS THE CHILDREN'S ORDER: each level is listed in the kernel's
+//! order file (`children.yaml`) as the blueprint lists it, so a boot walks the tree in that
+//! order, and a later create goes last.
+//!
 //! THE TREE AND ITS LINES ARE THESE RECORDS (grant model v9): every `can` line the
 //! initial tree holds is written here, and no code writes one later. An embedder's
 //! blueprint may add lines to the agents an earlier blueprint wrote, selected by bundle
@@ -146,6 +150,22 @@ impl Written {
     }
 }
 
+/// THE BLUEPRINT'S ORDER: `id` put last in the order file of the agent whose children
+/// dir is `dir` (the kernel's `children.yaml`, beside that agent's `agent.yaml`), so the
+/// kernel walks the tree in the order the blueprint lists it, as it walks one made by
+/// creates.
+fn place_last(dir: &std::path::Path, id: &str) -> Result<(), String> {
+    let owner = dir
+        .parent()
+        .ok_or_else(|| format!("blueprint: {} has no parent", dir.display()))?;
+    let file = owner.join(fantastic_kernel::persistence::ORDER_FILE);
+    let raw = std::fs::read_to_string(&file).unwrap_or_default();
+    atomic::write(
+        &file,
+        fantastic_kernel::persistence::order_with(&raw, id).as_bytes(),
+    )
+}
+
 /// Write one level of the tree under `dir` (which is some `…/agents`), then
 /// recurse into each entry's own `agents:`.
 fn write_level(
@@ -190,6 +210,7 @@ fn write_level(
         let kids = record.remove("agents");
         resolve_root(&mut record);
         atomic::write_yaml(&here.join("agent.yaml"), &Value::Object(record))?;
+        place_last(dir, id)?;
 
         match kids {
             None => {}

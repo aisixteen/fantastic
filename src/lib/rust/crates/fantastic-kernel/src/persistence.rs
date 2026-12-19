@@ -4,11 +4,17 @@
 //! .fantastic/
 //! ├── lock.yaml                 pid: <u32>
 //! ├── agent.yaml                root record
+//! ├── children.yaml             the root's children, in the order they were created
 //! └── agents/
 //!     └── <child_id>/
 //!         ├── agent.yaml
+//!         ├── children.yaml     its own children's order
 //!         └── agents/<grandchild>/...
 //! ```
+//!
+//! **Child order**: a walk reads each children dir in the order its
+//! `children.yaml` names ([`ORDER_FILE`]), so a restart keeps the order the
+//! children were created in; a child the file does not name follows, in name order.
 //!
 //! **Weak loading**: if a persisted child's `handler_module` isn't in
 //! the active runtime's [`crate::bundle::BundleRegistry`], the kernel logs one line
@@ -38,6 +44,97 @@ use std::sync::Arc;
 /// The record file of every agent dir — one block-style YAML mapping, keys in
 /// record order ([`crate::yaml_io::dump`]).
 pub const RECORD_FILE: &str = "agent.yaml";
+
+/// The file in an agent's dir that keeps the ORDER ITS CHILDREN WERE CREATED IN: a
+/// block YAML list of their ids, oldest first ([`crate::yaml_io::dump`]). The root's
+/// sits in the loader's folder, beside its `agent.yaml`. A blueprint writes it in
+/// the blueprint's order, a create puts the new id last, a delete takes it out.
+pub const ORDER_FILE: &str = "children.yaml";
+
+/// An order file's text → the ids it names, oldest first. A text that is not a list
+/// (absent, corrupt) names none; an entry that is not text is skipped.
+#[must_use]
+pub fn parse_order(raw: &str) -> Vec<String> {
+    match crate::yaml_io::load(raw) {
+        Ok(Value::Array(ids)) => ids
+            .into_iter()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The order file's text once `id` is created: out of any place it held, put last.
+#[must_use]
+pub fn order_with(raw: &str, id: &str) -> String {
+    let mut ids = parse_order(raw);
+    ids.retain(|i| i != id);
+    ids.push(id.to_string());
+    dump_order(&ids)
+}
+
+/// The order file's text once `id` is gone; `None` when the file does not name it.
+#[must_use]
+pub fn order_without(raw: &str, id: &str) -> Option<String> {
+    let mut ids = parse_order(raw);
+    let named = ids.len();
+    ids.retain(|i| i != id);
+    (ids.len() != named).then(|| dump_order(&ids))
+}
+
+fn dump_order(ids: &[String]) -> String {
+    crate::yaml_io::dump(&Value::Array(
+        ids.iter().map(|i| Value::from(i.as_str())).collect(),
+    ))
+}
+
+/// A children dir's entry names in CREATION ORDER: the ones `order` names, in its
+/// order, then the rest in the order they came.
+#[must_use]
+pub fn in_order(names: Vec<String>, order: &[String]) -> Vec<String> {
+    let present: std::collections::HashSet<&str> = names.iter().map(String::as_str).collect();
+    let mut taken: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut out: Vec<String> = Vec::with_capacity(names.len());
+    for id in order {
+        if present.contains(id.as_str()) && taken.insert(id.clone()) {
+            out.push(id.clone());
+        }
+    }
+    for name in names {
+        if !taken.contains(&name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+/// The order file of the children dir `rel_dir` (a `…/<cdir>` path): in the dir
+/// that holds it, beside that agent's `agent.yaml`. `None` when `rel_dir` is no
+/// children dir.
+#[must_use]
+pub fn order_rel(rel_dir: &str, cdir: &str) -> Option<String> {
+    let owner = rel_dir.strip_suffix(cdir)?;
+    if !(owner.is_empty() || owner.ends_with('/')) {
+        return None;
+    }
+    let owner = owner.trim_end_matches('/');
+    Some(if owner.is_empty() {
+        ORDER_FILE.to_string()
+    } else {
+        format!("{owner}/{ORDER_FILE}")
+    })
+}
+
+/// The dir of the agent whose children dir holds `agent_root` (`<it>/<cdir>/<id>`);
+/// `None` when `agent_root` sits in no children dir (a root).
+#[must_use]
+pub fn owner_dir<'a>(agent_root: &'a Path, cdir: &str) -> Option<&'a Path> {
+    let kids = agent_root.parent()?;
+    if !kids.ends_with(cdir) {
+        return None;
+    }
+    kids.ancestors().nth(Path::new(cdir).components().count())
+}
 
 /// A record file's text → its mapping, or `None` when it is not one (corrupt,
 /// empty, a scalar). Callers skip or reseed; nothing is repaired.
@@ -316,8 +413,8 @@ fn covers(allow: Option<&Value>, path: &str) -> bool {
 }
 
 /// At a watching loader's boot: the named store whose `allow` does not
-/// expose the records (`agent.yaml` and the children dir) would refuse every
-/// write — say so now. Runs for EVERY watching
+/// expose the records (`agent.yaml`, the children's order and the children dir)
+/// would refuse every write — say so now. Runs for EVERY watching
 /// loader against its own store.
 pub fn check_store_allow(kernel: &Kernel, loader: &Agent) {
     let Some(store_id) = find_store_for(kernel, loader) else {
@@ -330,7 +427,7 @@ pub fn check_store_allow(kernel: &Kernel, loader: &Agent) {
     // The loader's own
     // children-dir name, not a literal.
     let children = loader_children(loader);
-    let missing: Vec<&str> = [RECORD_FILE, children.as_str()]
+    let missing: Vec<&str> = [RECORD_FILE, ORDER_FILE, children.as_str()]
         .into_iter()
         .filter(|p| !covers(allow.as_ref(), p))
         .collect();
@@ -492,18 +589,35 @@ pub async fn persist(kernel: &Arc<Kernel>, loader: &Agent, agent: &Agent) -> Ker
     // `code` field to lift out to a `main.py` sidecar any more: a durable program
     // is a FILE some process (or a `write_stream`) put on disk, not a record field.
     let body = crate::yaml_io::dump(&Value::Object(on_disk));
-    let tmp = format!("{af}.tmp.{}", mint_tmp_suffix());
+    if !replace_via_store(kernel, &loader.id, &store_id, &af, body.into_bytes()).await {
+        return Ok(false);
+    }
+    persist_landed(kernel, &loader.id);
+    Ok(true)
+}
+
+/// Write `body` over the store-relative `path` THROUGH the provider: a TMP sibling
+/// first, then a `rename` onto `path`. `false` — and LOUD (`persist_failed`) — when
+/// either step was refused; the previous file is then untouched.
+async fn replace_via_store(
+    kernel: &Arc<Kernel>,
+    loader: &AgentId,
+    store_id: &AgentId,
+    path: &str,
+    body: Vec<u8>,
+) -> bool {
+    let tmp = format!("{path}.tmp.{}", mint_tmp_suffix());
     let write_meta = store_write(
         kernel,
-        &store_id,
+        store_id,
         serde_json::json!({"type": "write_stream", "path": tmp, "bytes": null, "truncate": true}),
-        body.into_bytes(),
+        body,
     )
     .await;
     if write_failed(&write_meta) {
-        // Leave the previous record untouched; a debris tmp is visible in `list`.
-        persist_failed(kernel, &loader.id, &store_id, &af, &write_meta);
-        return Ok(false);
+        // Leave the previous file untouched; a debris tmp is visible in `list`.
+        persist_failed(kernel, loader, store_id, path, &write_meta);
+        return false;
     }
     // `rename` is a TEXT-channel verb (`fantastic-file`'s stream verbs live on
     // the text channel; no blob rides this call) — the leg's one atomic op.
@@ -511,17 +625,53 @@ pub async fn persist(kernel: &Arc<Kernel>, loader: &Agent, agent: &Agent) -> Ker
         kernel,
         Item::new(
             store_id.clone(),
-            serde_json::json!({"type": "rename", "old_path": tmp, "new_path": af}),
+            serde_json::json!({"type": "rename", "old_path": tmp, "new_path": path}),
         ),
     )
     .await
     .0;
     if write_failed(&moved) {
-        persist_failed(kernel, &loader.id, &store_id, &af, &moved);
-        return Ok(false);
+        persist_failed(kernel, loader, store_id, path, &moved);
+        return false;
+    }
+    true
+}
+
+/// The store-relative order file of the agent at `reldir` ([`ORDER_FILE`]).
+fn order_path(reldir: &str) -> String {
+    if reldir.is_empty() {
+        ORDER_FILE.to_string()
+    } else {
+        format!("{reldir}/{ORDER_FILE}")
+    }
+}
+
+/// A CREATE TAKES ITS PLACE: `agent` put last in its parent's order file, through
+/// the loader's store, once its record is there — a restart then walks the
+/// children in the order they were made. `true` when the order landed, or there is
+/// none to keep (in memory, ephemeral, no store, a parent no longer live).
+async fn place_last(kernel: &Arc<Kernel>, loader: &Agent, agent: &Agent) -> bool {
+    if kernel.storage.is_in_memory() || agent.ephemeral {
+        return true;
+    }
+    let Some(store_id) = find_store_for(kernel, loader) else {
+        return true;
+    };
+    let parent = agent
+        .parent_id
+        .as_ref()
+        .and_then(|p| kernel.agents.get(p).map(|e| Arc::clone(&e)));
+    let Some(parent) = parent.filter(|p| !p.ephemeral) else {
+        return true;
+    };
+    let path = order_path(&loader_reldir(kernel, loader, &parent.root_path));
+    let raw = read_via_store(kernel, &store_id, &path).await;
+    let body = order_with(&String::from_utf8_lossy(&raw), &agent.id.0);
+    if !replace_via_store(kernel, &loader.id, &store_id, &path, body.into_bytes()).await {
+        return false;
     }
     persist_landed(kernel, &loader.id);
-    Ok(true)
+    true
 }
 
 /// Remove an agent's dir THROUGH the named provider (the `delete` verb is
@@ -562,6 +712,21 @@ pub async fn forget_path(kernel: &Arc<Kernel>, loader: &Agent, agent_root: &Path
     .0;
     if out.as_object().is_some() && crate::refusal::is_refused(&out) {
         persist_failed(kernel, &loader.id, &store_id, &reldir, &out);
+        return;
+    }
+    // OUT OF ITS PARENT'S ORDER. A parent whose own dir went first has no order
+    // file left to name it, and nothing is written there (a write would make the
+    // dir again).
+    let (Some(owner), Some(id)) = (
+        owner_dir(agent_root, &loader_children(loader)),
+        agent_root.file_name().and_then(|n| n.to_str()),
+    ) else {
+        return;
+    };
+    let path = order_path(&loader_reldir(kernel, loader, owner));
+    let raw = read_via_store(kernel, &store_id, &path).await;
+    if let Some(body) = order_without(&String::from_utf8_lossy(&raw), id) {
+        replace_via_store(kernel, &loader.id, &store_id, &path, body.into_bytes()).await;
     }
 }
 
@@ -620,7 +785,8 @@ pub(crate) fn read_record_clamped(
         .and_then(|raw| parse_record(&raw)))
 }
 
-/// The records under `rel_dir`, depth-first in name order, each
+/// The records under `rel_dir`, depth-first in CREATION ORDER (the dir's
+/// [`ORDER_FILE`]; the names it does not hold follow, in name order), each
 /// `parent_id` set from its DISK POSITION; corrupt siblings skip. Every path is
 /// [`clamp`]ed under `root_dir` exactly where `fs` clamps it.
 ///
@@ -640,12 +806,18 @@ pub(crate) fn walk_tree(
     let Ok(rd) = fs::read_dir(&abs) else {
         return Ok(());
     };
-    let mut names: Vec<std::ffi::OsString> = rd.flatten().map(|e| e.file_name()).collect();
+    let mut names: Vec<String> = rd
+        .flatten()
+        .filter_map(|e| e.file_name().to_str().map(str::to_string))
+        .collect();
     names.sort();
-    for name in names {
-        let Some(name) = name.to_str() else {
-            continue;
-        };
+    let order = match order_rel(rel_dir, cdir) {
+        Some(rel) => fs::read_to_string(clamp(root_dir, &rel)?)
+            .map(|raw| parse_order(&raw))
+            .unwrap_or_default(),
+        None => Vec::new(),
+    };
+    for name in in_order(names, &order) {
         let rel = format!("{rel_dir}/{name}");
         let Some(mut rec) = read_record_clamped(root_dir, &format!("{rel}/{RECORD_FILE}"))? else {
             continue; // absent or corrupt sibling → skip
@@ -847,6 +1019,9 @@ struct Dirty {
     /// forget. An id leaves the set the moment a drain takes its write (before
     /// the write lands), so a `removed` racing that write still forgets the dir.
     unwritten: std::collections::HashSet<AgentId>,
+    /// Ids `added` whose place, last in their parent's order ([`ORDER_FILE`]), has
+    /// not landed yet: their next landed record write puts them there.
+    created: std::collections::HashSet<AgentId>,
     /// Ids whose LAST write did not land (queued again): what the flush judges the root's
     /// bound by, apart from every other record.
     failed: std::collections::HashSet<AgentId>,
@@ -956,6 +1131,10 @@ fn mark_persist(
     if d.forget.len() == queued && added {
         d.unwritten.insert(aid.clone());
     }
+    // a create (a re-created id too) goes last in its parent's order
+    if added && !kernel.storage.is_in_memory() {
+        d.created.insert(aid.clone());
+    }
     if !d.persist.contains(aid) {
         d.persist.push(aid.clone());
     }
@@ -1003,6 +1182,7 @@ pub fn install_persist_writer(kernel: &Arc<Kernel>, loader_id: &AgentId) -> Pers
                 // a deleted agent's write outcome is no longer asked for
                 d.failed.remove(&aid);
                 d.landed_next_id.remove(&aid);
+                d.created.remove(&aid);
                 let Some(path) = d.paths.remove(&aid) else {
                     return;
                 };
@@ -1149,7 +1329,15 @@ async fn flush_records(
             .get("next_id")
             .and_then(Value::as_i64);
         // still at the front while it is written: a drain cut here puts it back
-        let landed = matches!(persist(kernel, &loader, &agent).await, Ok(true));
+        let mut landed = matches!(persist(kernel, &loader, &agent).await, Ok(true));
+        // A CREATE'S PLACE, once its record is there: a place that did not land is
+        // the write not landing (queued again, record and place)
+        if landed && dirty.lock().expect("dirty poisoned").created.contains(&aid) {
+            landed = place_last(kernel, &loader, &agent).await;
+            if landed {
+                dirty.lock().expect("dirty poisoned").created.remove(&aid);
+            }
+        }
         taken.persist.pop_front();
         if !landed && !kernel.storage.is_in_memory() {
             dirty

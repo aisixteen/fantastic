@@ -2,9 +2,10 @@
 //! the agent list first (#871: the sidebar's child `agents`), so its tap on the kernel's state
 //! stream hears the `paused` each chat says at its own boot when its store says paused.
 //!
-//! The chat sits directly under the root with an id that sorts before `sidebar`, so the disk
-//! walk registers it ahead of the stock tree's agent list: only the boot order puts the list
-//! ahead of it.
+//! The chat sits directly under the root with an id that sorts before `sidebar`, in a tree with
+//! no order file (`children.yaml`: one written before the loader kept the children's order), so
+//! the disk walk registers it in name order, ahead of the stock tree's agent list: only the boot
+//! order puts the list ahead of it.
 //!
 //! Its own integration binary: the bundles clamp against the process cwd and the user home is
 //! an env var, both process-global (see `boot_kernel_public.rs`).
@@ -74,6 +75,8 @@ async fn a_chat_paused_before_a_restart_is_paused_in_the_agent_list_after_it() {
     );
     std::env::set_current_dir(&dir).unwrap();
     let state = dir.join(".fantastic");
+    // no order file: the walk reads the root's children in name order
+    std::fs::remove_file(state.join(fantastic_kernel::persistence::ORDER_FILE)).unwrap();
 
     let k = booted(
         &state,

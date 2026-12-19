@@ -154,8 +154,9 @@ impl Handler for FakeStore {
         let target = self.root.join(path);
         match verb {
             "read_stream" => match std::fs::read(&target) {
+                // one page, the whole file: `eof` is part of the provider's reply
                 Ok(bytes) => Ok((
-                    Some(json!({"size": bytes.len()})),
+                    Some(json!({"size": bytes.len(), "eof": true})),
                     Some(fantastic_kernel::Blob::key("bytes", bytes)),
                 )),
                 Err(_) => Ok((Some(json!({"error": "not found"})), None)),
@@ -437,6 +438,119 @@ fn boot_tolerates_a_corrupt_child_record() {
     let kernel = boot_staged(tmp.path());
     assert!(!kernel.exists("broken"));
     assert_eq!(kernel.agent_ids().len(), 1, "only the root");
+}
+
+/// Create `id` under `parent` through the real lifecycle.
+async fn create_noop(kernel: &Arc<Kernel>, parent: &str, id: &str) {
+    let made = fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(
+            AgentId::from("kernel_state"),
+            json!({"type": "create_agent", "parent_id": parent,
+                   "handler_module": "noop.tools", "id": id}),
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
+    assert_eq!(made["id"], json!(id), "{made}");
+}
+
+/// `id`'s children, as the tree holds them.
+fn kids(kernel: &Kernel, id: &str) -> Vec<String> {
+    kernel
+        .resolve_target(id)
+        .expect("agent")
+        .child_ids()
+        .into_iter()
+        .map(|c| c.0)
+        .collect()
+}
+
+/// THE ORDER SURVIVES A RESTART: the loader keeps the order children were created
+/// in (its `children.yaml`, in each parent's dir), and the boot rehydrates them in
+/// that order — not in name order — at every level.
+#[tokio::test]
+async fn after_a_restart_the_children_come_back_in_the_order_they_were_created() {
+    let tmp = fresh_workdir();
+    let state = tmp.path().join(".fantastic");
+    let kernel = kernel_at(&state);
+    fantastic_kernel::test_support::boot_root(&kernel).await;
+    wire_store(&kernel, &state).await;
+    for id in ["zeta", "alpha", "mid"] {
+        create_noop(&kernel, "kernel", id).await;
+    }
+    for id in ["z2", "a2", "m2"] {
+        create_noop(&kernel, "zeta", id).await;
+    }
+    kernel.flush_records().await;
+    assert_eq!(kids(&kernel, "zeta"), ["z2", "a2", "m2"]);
+
+    // the restart: a fresh kernel over what is on disk (the store is not
+    // installed there, so it does not load)
+    let back = boot_staged(tmp.path());
+    assert_eq!(kids(&back, "kernel_state"), ["zeta", "alpha", "mid"]);
+    assert_eq!(kids(&back, "zeta"), ["z2", "a2", "m2"]);
+}
+
+/// A deleted child leaves its parent's order, and a create — the same id made
+/// again included — goes last.
+#[tokio::test]
+async fn a_deleted_child_leaves_the_order_and_a_create_goes_last() {
+    let tmp = fresh_workdir();
+    let state = tmp.path().join(".fantastic");
+    let kernel = kernel_at(&state);
+    fantastic_kernel::test_support::boot_root(&kernel).await;
+    wire_store(&kernel, &state).await;
+    for id in ["x", "y", "w"] {
+        create_noop(&kernel, "kernel", id).await;
+    }
+    kernel.flush_records().await;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
+            AgentId::from("kernel_state"),
+            json!({"type": "delete_agent", "id": "x"}),
+        )],
+    )
+    .await;
+    kernel.flush_records().await;
+    let order = |p: &Path| {
+        fantastic_kernel::persistence::parse_order(
+            &std::fs::read_to_string(p.join(fantastic_kernel::persistence::ORDER_FILE))
+                .unwrap_or_default(),
+        )
+    };
+    assert_eq!(order(&state), ["store", "y", "w"]);
+    create_noop(&kernel, "kernel", "x").await;
+    kernel.flush_records().await;
+    assert_eq!(order(&state), ["store", "y", "w", "x"]);
+    let back = boot_staged(tmp.path());
+    assert_eq!(kids(&back, "kernel_state"), ["y", "w", "x"]);
+}
+
+/// A dir's order file is read first; a child it does not name (a record staged by
+/// hand) follows, in name order, and an id it names with no record is nothing.
+#[test]
+fn the_walk_reads_the_order_then_the_rest_by_name() {
+    let tmp = fresh_workdir();
+    let state = tmp.path().join(".fantastic");
+    for id in ["b", "a", "d", "c"] {
+        let dir = state.join("agents").join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("agent.yaml"),
+            format!("id: {id}\nhandler_module: noop.tools\n"),
+        )
+        .unwrap();
+    }
+    std::fs::write(
+        state.join(fantastic_kernel::persistence::ORDER_FILE),
+        "- c\n- gone\n- a\n",
+    )
+    .unwrap();
+    let kernel = boot_staged(tmp.path());
+    assert_eq!(kids(&kernel, "kernel_state"), ["c", "a", "b", "d"]);
 }
 
 /// The record writer's DIRTY SET SURVIVES a no-store flush.

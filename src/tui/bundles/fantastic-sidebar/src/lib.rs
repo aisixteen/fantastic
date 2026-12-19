@@ -2,7 +2,7 @@
 //! kernel list (`kernels`) beside the agent list (`agents`), each an agent of its own type with
 //! its own renderer. Its children sit under it in the tree (`blueprint.yaml` seeds them), and
 //! they are its parts by position (#920): it names none of them; the order is the kernel's
-//! child order (a restart rebuilds it from the disk walk, alphabetical).
+//! child order (a restart keeps it: the loader rehydrates children in the order they were created).
 //!
 //! On the web its renderer (`sidebar_renderer.js`, compiled in) mounts each child's own renderer
 //! side by side, in the order its `reflect` gives as `parts`. In the TUI the left pane draws it in

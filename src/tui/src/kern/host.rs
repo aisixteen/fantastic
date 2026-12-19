@@ -727,7 +727,8 @@ mod tests {
 
     #[test]
     fn the_lists_boot_before_a_chat_registered_ahead_of_them() {
-        // the disk walk's order on a restart: `canvas_root`'s chat sorts before `sidebar`
+        // `canvas_root`'s chat registered before `sidebar` (a tree the disk walk reads in name
+        // order: one staged with no order file)
         let kernel = Kernel::new();
         for (id, hm, parent) in [
             ("kernel_state", "kernel_state.tools", None),
