@@ -1,14 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import vm from "node:vm";
+import { SidebarVM, mount } from "../../../bundles/fantastic-sidebar/src/sidebar_renderer.js";
 
 // THE SIDEBAR RENDERER (#871): it mounts each child its `reflect` names as `parts`, in that order,
 // each in a part of its own, and takes them all down with it.
-
-const JS = fileURLToPath(new URL("../../../bundles/fantastic-sidebar/src/sidebar_renderer.js", import.meta.url));
-const src = readFileSync(JS, "utf8").replace(/^export function mount/m, "function mount");
 
 class El {
   children = [];
@@ -28,11 +23,10 @@ class El {
   }
 }
 const named = (el, cls) => el.children.find((c) => c.className === cls);
+// the mounted module draws with this page's document
+globalThis.document = { createElement: () => new El() };
 
 test("the parts are mounted in the order the sidebar names them, and unmounted with it", () => {
-  const ctx = vm.createContext({ document: { createElement: () => new El() } });
-  vm.runInContext(`${src}\nthis.mount = mount;`, ctx);
-  const mount = ctx.mount;
   const mounted = [];
   const off = [];
   const body = new El();
@@ -53,18 +47,12 @@ test("the parts are mounted in the order the sidebar names them, and unmounted w
 });
 
 test("a reflect with no parts draws an empty column", () => {
-  const ctx = vm.createContext({ document: { createElement: () => new El() } });
-  vm.runInContext(`${src}\nthis.mount = mount;`, ctx);
-  const mount = ctx.mount;
   const body = new El();
   mount({ root: new El(), body, reflect: {}, page: { mount: () => assert.fail("nothing to mount") } })();
   assert.equal(body.children[0].children.length, 0);
 });
 
 test("each part has its own show/hide control; one part's control leaves the other as it was", () => {
-  const ctx = vm.createContext({ document: { createElement: () => new El() } });
-  vm.runInContext(`${src}\nthis.mount = mount;`, ctx);
-  const mount = ctx.mount;
   const body = new El();
   mount({ root: new El(), body, reflect: { parts: ["kernels", "agents"] }, page: { mount: () => () => {} } });
   const [kernels, agents] = body.children[0].children;
@@ -75,4 +63,15 @@ test("each part has its own show/hide control; one part's control leaves the oth
   assert.equal(named(kernels, "tog").attrs["aria-label"], "Show kernels");
   named(kernels, "tog").handlers["click"]();
   assert.equal(kernels.attrs["data-open"], "true");
+});
+
+// THE VIEW-MODEL (#1100): `SidebarVM` with no DOM: every part shows, and each toggles alone.
+test("the view-model: every part shows at first; a toggle hides one part and shows it again", () => {
+  const vm = new SidebarVM({ parts: ["kernels", "agents"] });
+  assert.deepEqual(vm.shown.value, [{ id: "kernels", open: true }, { id: "agents", open: true }]);
+  vm.toggle("agents");
+  assert.deepEqual(vm.shown.value, [{ id: "kernels", open: true }, { id: "agents", open: false }]);
+  vm.toggle("agents");
+  assert.deepEqual(vm.hidden.value, {});
+  assert.deepEqual(new SidebarVM({}).shown.value, [], "no parts named: none");
 });
