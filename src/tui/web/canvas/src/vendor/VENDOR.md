@@ -15,6 +15,7 @@ this file's git history).
 | `xterm.css` | @xterm/xterm@6.0.0 | `css/xterm.css` | 7112 | `854a7c0fb70e8b1a083c16797ab827299fb18744f5ad34f227b48337e33293c6` | `sha512-TQwDdQGtwwDt+2cgKDLn0IRaSxYu1tSUjgKarSDkUM0ZNiSRXFpjxEsvc/Zgc5kq5omJ+V0a8/kIM2WD3sMOYg==` | MIT |
 | `addon-webgl.js` | @xterm/addon-webgl@0.19.0 **+ fantastic.patch** (REBUILT, see below) | xterm.js tag 6.0.0 `addons/addon-webgl/src` | 127964 | `578070a6268da635af84d58586cd5398aaa992725cbfb43bcc7086001195d9bd` | `sha512-b3fMOsyLVuCeNJWxolACEUE…` (0.19.0 tarball; its `src/` = the tag's) | MIT |
 | `addon-fit.js` | @xterm/addon-fit@0.11.0 | `lib/addon-fit.js` | 1521 | `ba3ea256ce0620a0992a197d6c9baea64823fc93d8da07a9e366ca9943c18527` | `sha512-jYcgT6xtVYhnhgxh3QgYDnnNMYTcf8ElbxxFzX0IZo+vabQqSPAjC3c1wJrKB5E19VwQei89QCiZZP86DCPF7g==` | MIT |
+| `signals-core.js` | @preact/signals-core@1.15.0 | `dist/signals-core.mjs` | 6628 | `3aa112f61e73e4374105f40333b7f6206c7d40d1040d4df1b6e5b71ae1469475` | `sha512-iYhZ8rLdxFjzrBhQol4fKeSgYUJzjVEqeYeIJdT6EbcFSOpbMtA6org/SdJ2mBxVqvRJVdRD67SH+kKGpNTlMg==` | MIT (Copyright (c) 2022-present Preact Team) |
 
 ## Roles
 
@@ -22,6 +23,7 @@ this file's git history).
 - `xterm.js` — UMD — sets window.Terminal
 - `xterm.css` — stylesheet
 - `addon-fit.js` — UMD — sets window.FitAddon
+- `signals-core.js` — ESM — `signal`, `computed`, `effect`, `batch`, `untracked`: the view-models' state (MVVM, #1100); byte-identical to the tarball's `dist/signals-core.mjs`
 - `addon-webgl.js` — ESM — `WebglAddon`: the terminals' renderer, through ONE shared WebGL context (patched)
 
 ## Provenance
@@ -29,6 +31,7 @@ this file's git history).
 - three@0.160.0: `https://registry.npmjs.org/three/-/three-0.160.0.tgz`
 - @xterm/xterm@6.0.0: `https://registry.npmjs.org/@xterm/xterm/-/xterm-6.0.0.tgz`
 - @xterm/addon-fit@0.11.0: `https://registry.npmjs.org/@xterm/addon-fit/-/addon-fit-0.11.0.tgz`
+- @preact/signals-core@1.15.0: `https://registry.npmjs.org/@preact/signals-core/-/signals-core-1.15.0.tgz`
 - @xterm/xterm@6.0.0 `lib/xterm.js`, ONE edit in `getCoordsRelativeToElement` (module 5251):
   the offset from the element's box is divided by the element's on-screen scale
   (`getBoundingClientRect().width / offsetWidth`, same for height) before the padding is

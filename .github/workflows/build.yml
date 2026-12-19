@@ -254,7 +254,7 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
       - name: unit tests (canvas page)
         working-directory: src/tui/web/canvas
-        run: node --test "tests/**/*.test.js"
+        run: node --import ./tests/import_map.js --test "tests/**/*.test.js"
       - name: unit tests (demo)
         working-directory: src/tui/demo/web
         run: node --test "tests/**/*.test.js"

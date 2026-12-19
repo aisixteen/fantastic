@@ -44,21 +44,26 @@ pub const HANDLER_MODULE: &str = "canvas_page.tools";
 /// The canvas page's files, embedded at build time: (path under the page, bytes).
 static PAGE_FILES: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/page_files.rs"));
 
-/// The mount page: an import map naming the vendored libraries (the page's modules import them
-/// by these bare names), xterm's stylesheet (the terminals copy it into their shadow roots), and
-/// the page's one entry module. Relative, so it loads under whatever id the agent was given.
-pub const INDEX_HTML: &str = concat!(
-    "<!doctype html><html><head><meta charset=\"utf-8\"><title>Aisixteen Fantastic · canvas</title>",
-    "<link rel=\"icon\" type=\"image/png\" href=\"/_assets/favicon.png\">\n",
-    "<script type=\"importmap\">{\"imports\":{",
-    "\"three\":\"./vendor/three.module.js\",",
-    "\"@xterm/xterm\":\"./vendor/xterm.js\",",
-    "\"@xterm/addon-fit\":\"./vendor/addon-fit.js\",",
-    "\"@xterm/addon-webgl\":\"./vendor/addon-webgl.js\"",
-    "}}</script>\n",
-    "<link rel=\"stylesheet\" href=\"vendor/xterm.css\" data-fantastic-vendor=\"xterm\"></head>\n",
-    "<body><script type=\"module\" src=\"client/boot.js\"></script></body></html>\n"
-);
+/// The page's import map: the bare names its modules import (the vendored libraries), each mapped
+/// to its file under the page. One file, read here and by the page's node units.
+pub const IMPORT_MAP: &str = include_str!("../../../web/canvas/src/import_map.json");
+
+/// The mount page: the import map, xterm's stylesheet (the terminals copy it into their shadow
+/// roots), and the page's one entry module. Relative, so it loads under whatever id the agent
+/// was given.
+pub fn index_html() -> &'static str {
+    static HTML: OnceLock<String> = OnceLock::new();
+    HTML.get_or_init(|| {
+        format!(
+            "<!doctype html><html><head><meta charset=\"utf-8\"><title>Aisixteen Fantastic · canvas</title>\
+             <link rel=\"icon\" type=\"image/png\" href=\"/_assets/favicon.png\">\n\
+             <script type=\"importmap\">{}</script>\n\
+             <link rel=\"stylesheet\" href=\"vendor/xterm.css\" data-fantastic-vendor=\"xterm\"></head>\n\
+             <body><script type=\"module\" src=\"client/boot.js\"></script></body></html>\n",
+            IMPORT_MAP.trim()
+        )
+    })
+}
 
 /// Every served file: the page's files plus `index.html`.
 fn files() -> &'static BTreeMap<String, Vec<u8>> {
@@ -68,7 +73,7 @@ fn files() -> &'static BTreeMap<String, Vec<u8>> {
             .iter()
             .map(|(name, bytes)| ((*name).to_string(), bytes.to_vec()))
             .collect();
-        out.insert("index.html".into(), INDEX_HTML.as_bytes().to_vec());
+        out.insert("index.html".into(), index_html().as_bytes().to_vec());
         out
     })
 }
@@ -177,7 +182,7 @@ mod tests {
 
     #[test]
     fn the_page_head_links_the_favicon() {
-        let head = INDEX_HTML.split("</head>").next().unwrap();
+        let head = index_html().split("</head>").next().unwrap();
         assert!(
             head.contains(r#"<link rel="icon" type="image/png" href="/_assets/favicon.png">"#),
             "the head carries the icon link: {head}"
@@ -191,12 +196,15 @@ mod tests {
             "index.html",
             "client/boot.js",
             "client/index.js",
+            "client/vm.js",
+            "import_map.json",
             "debug.js",
             "vendor/three.module.js",
             "vendor/xterm.js",
             "vendor/xterm.css",
             "vendor/addon-fit.js",
             "vendor/addon-webgl.js",
+            "vendor/signals-core.js",
         ] {
             assert!(f.contains_key(name), "{name} is served: {:?}", f.keys());
         }
@@ -209,25 +217,27 @@ mod tests {
         assert_eq!(body.unwrap(), f["client/index.js"]);
     }
 
-    /// Every bare name the page's modules import is in the mount page's import map, and every
-    /// mapped file is served.
+    /// The mount page carries the import map, and every file the map names is served.
     #[test]
     fn the_import_map_names_every_vendored_library_and_each_is_served() {
-        for (name, file) in [
-            ("three", "vendor/three.module.js"),
-            ("@xterm/xterm", "vendor/xterm.js"),
-            ("@xterm/addon-fit", "vendor/addon-fit.js"),
-            ("@xterm/addon-webgl", "vendor/addon-webgl.js"),
+        let map: Value = serde_json::from_str(IMPORT_MAP).unwrap();
+        let imports = map["imports"].as_object().unwrap();
+        for name in [
+            "three",
+            "@xterm/xterm",
+            "@xterm/addon-fit",
+            "@xterm/addon-webgl",
+            "@preact/signals-core",
         ] {
-            assert!(
-                INDEX_HTML.contains(&format!("\"{name}\":\"./{file}\"")),
-                "{name} -> {file} in {INDEX_HTML}"
-            );
-            assert!(files().contains_key(file), "{file} is served");
+            let file = imports[name].as_str().unwrap();
+            let file = file.strip_prefix("./").unwrap();
+            assert!(files().contains_key(file), "{name} -> {file} is served");
         }
+        assert!(index_html().contains(IMPORT_MAP.trim()), "{}", index_html());
         assert!(
-            INDEX_HTML.contains("<script type=\"module\" src=\"client/boot.js\">"),
-            "{INDEX_HTML}"
+            index_html().contains("<script type=\"module\" src=\"client/boot.js\">"),
+            "{}",
+            index_html()
         );
     }
 
@@ -374,7 +384,7 @@ mod tests {
         )
         .await;
         assert_eq!(head["next_offset"], json!(6), "{head}");
-        assert_eq!(body.unwrap().bytes, INDEX_HTML.as_bytes()[..6]);
+        assert_eq!(body.unwrap().bytes, index_html().as_bytes()[..6]);
         // the declaration the web host reads off the record names `read_stream`
         let declared = read_stream_declared();
         assert!(
@@ -393,10 +403,10 @@ mod tests {
         let (head, body) = read_stream(&rs("index.html", Some(0), Some(10)));
         assert_eq!(head["next_offset"], json!(10));
         assert_eq!(head["eof"], json!(false));
-        assert_eq!(body.unwrap(), INDEX_HTML.as_bytes()[..10]);
+        assert_eq!(body.unwrap(), index_html().as_bytes()[..10]);
         let (head, body) = read_stream(&rs("index.html", Some(10), None));
         assert_eq!(head["eof"], json!(true));
-        assert_eq!(body.unwrap(), INDEX_HTML.as_bytes()[10..]);
+        assert_eq!(body.unwrap(), index_html().as_bytes()[10..]);
         let (head, body) = read_stream(&rs("../secret", None, None));
         assert_eq!(head["reason"], json!("not_found"));
         assert!(body.is_none());

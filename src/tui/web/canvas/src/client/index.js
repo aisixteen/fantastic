@@ -13,6 +13,7 @@ export { Ws, socketUrl } from "./ws.js";
 export { Renderers, blobLoader, measure } from "./renderers.js";
 export { agentUrl, openAgentPage } from "./agent_page.js";
 export { decodeFrame, encodeFrame, FrameError } from "./frame.js";
+export { ViewModel, batch, computed, effect, signal, untracked, view } from "./vm.js";
 
 /** One socket to `canvasId`'s `web_ws` leg and the page bus of that canvas. */
 export function connect(canvasId, o = {}) {
