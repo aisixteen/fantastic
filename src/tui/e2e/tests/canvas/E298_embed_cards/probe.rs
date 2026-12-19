@@ -5,11 +5,18 @@
 //! One scripted chat; a terminal (an exec agent) and a second chat are the agents it embeds.
 //! a) the terminal's card draws the terminal renderer (its `terminal` part), not the html panel;
 //! b) the second chat's card draws the chat renderer (its `dialog` part);
-//! c) `unembed` of the terminal takes its card out of the page, and the chat's card stays.
+//! c) a live update reaches the card and the cell alike: a message to the second chat and its
+//!    answer draw in its card and in its own cell;
+//! d) after a socket drop the card and the cell resume: with no new `embed`, the next answer of
+//!    the second chat draws in both once the page's socket is back;
+//! e) `unembed` of the terminal takes its card out of the page, and the chat's card stays;
+//! f) `unembed` and the cell's removal tear the watch down: once the terminal's card is out and
+//!    its cell deleted, the page sends `unwatch` for it (the page counts its watches per agent and
+//!    sends `unwatch` when the last one ends, so a card that kept its watch holds it back).
 //!
-//! Not covered here (#515 stays open): a live update reaching card and cell alike, the watch torn
-//! down on unembed and on cell removal, reconnect after a socket drop, and a missing grant refused
-//! with one reason. The embed-loop depth cap is a JS unit (`client_renderers.test.js`).
+//! The embed-loop depth cap and the same refusal reason in a cell and in a card are JS units
+//! (`client_renderers.test.js`); a browser probe of a refused card needs an agent the page may
+//! place as a cell yet not render, which the page's leg never has.
 
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
 use fantastic_e2e::browser::rig::Rig;
@@ -40,10 +47,38 @@ fn chat_record(id: &str, endpoint: &str, x: i64) -> Value {
            "kv_slots": 4, "kv_overflow": "evict", "x": x, "y": 40, "w": 440, "h": 520})
 }
 
-async fn drive(stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
+/// Record every frame the page sends on its socket (`window.__sent`), and the socket itself
+/// (`window.__ws`), from here on.
+const SENT_JS: &str = "(() => { if (!window.__sentHook) { window.__sentHook = 1; window.__sent = []; const o = WebSocket.prototype.send; WebSocket.prototype.send = function (d) { window.__ws = this; try { window.__sent.push(JSON.parse(d)); } catch (e) {} return o.call(this, d); }; } })()";
+
+/// Cut the page's socket at once and block the page's next sockets for 3 s.
+const CUT_JS: &str = "(() => { const O = window.__WS0 || (window.__WS0 = WebSocket); window.__blockUntil = Date.now() + 3000; window.WebSocket = function (u, p) { return Date.now() < window.__blockUntil ? new O('ws://127.0.0.1:1/x') : new O(u, p); }; window.WebSocket.prototype = O.prototype; window.WebSocket.OPEN = 1; window.__old = window.__ws; window.__ws && window.__ws.close(); })()";
+
+/// Whether the second chat's answer `needle` is drawn in its card in the first chat and in its own cell.
+async fn in_card_and_cell(ui: &Ui<'_>, needle: &str) -> Result<(bool, bool)> {
+    let card = ui.chat_of(CHAT).card(OTHER).text().await?.is_some_and(|t| t.contains(needle));
+    let rows = ui.chat_of(OTHER).rows().await?;
+    let cell = rows["agent"].as_array().is_some_and(|a| a.iter().any(|m| m.as_str().is_some_and(|t| t.contains(needle))));
+    Ok((card, cell))
+}
+
+/// c) and d): a message to the second chat (from outside the page) and its answer `needle`, in its card and its cell.
+async fn both_draw(rig: &Rig, stub: &Mock, ui: &Ui<'_>, needle: &str) -> Result<(bool, bool)> {
+    stub.reply(&[&format!("{needle} {DONE}")]);
+    rig.cell_call(OTHER, json!({"type": "send", "text": format!("say {needle}"), "client_id": "e298"})).await?;
+    ui.until(30.0, || async {
+        let now = in_card_and_cell(ui, needle).await?;
+        Ok(now.0 && now.1)
+    })
+    .await?;
+    in_card_and_cell(ui, needle).await
+}
+
+async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
     let ui = Ui::new(pg);
     let chat = ui.chat_of(CHAT);
     ui.expect("the chat drew", 30.0, || async { chat.drawn().await }).await?;
+    pg.js(SENT_JS).await?;
     stub.reply(&[
         &format!("{}\n{}\nembedded.\n{DONE}", call("embed", &json!({"id": TERM})), call("embed", &json!({"id": OTHER}))),
         &format!("done. {DONE}"),
@@ -54,10 +89,24 @@ async fn drive(stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map<String, Va
     let chat_card = ui.until(30.0, || async { chat.card_part(OTHER, "dialog").present().await }).await?;
     r.set("b) the second chat's card draws the chat renderer", chat_card);
     chat.wait_quiet(60.0, 3.0).await?;
+    let live = both_draw(rig, stub, &ui, "live-e298").await?;
+    info.insert("live".into(), json!([live.0, live.1]));
+    r.set("c) a live update draws in the card and in the cell alike", live.0 && live.1);
+    pg.js(CUT_JS).await?;
+    let back = ui.until(60.0, || async { pg.js_true("window.__ws && window.__ws !== window.__old && window.__ws.readyState === 1").await }).await?;
+    r.set("d) the page's socket came back", back);
+    let resumed = both_draw(rig, stub, &ui, "after-cut-e298").await?;
+    info.insert("resumed".into(), json!([resumed.0, resumed.1]));
+    r.set("d) after the drop the card (still there) and the cell draw the next answer", resumed.0 && resumed.1 && chat.card(OTHER).present().await?);
     stub.reply(&[&format!("{}\ntaken out.\n{DONE}", call("unembed", &json!({"id": TERM}))), &format!("done. {DONE}")]);
     chat.say("take the terminal out").await?;
     let gone = ui.until(30.0, || async { Ok(!chat.card(TERM).present().await?) }).await?;
-    r.set("c) unembed takes the terminal's card out, the chat's card stays", gone && chat.card(OTHER).present().await?);
+    r.set("e) unembed takes the terminal's card out, the chat's card stays", gone && chat.card(OTHER).present().await?);
+    rig.page_call(CANVAS, CANVAS, json!({"type": "delete", "id": TERM})).await?;
+    let unwatched = ui
+        .until(30.0, || async { pg.js_true(&format!("window.__sent.some(f => f && f.type === 'unwatch' && f.src === {})", json!(TERM))).await })
+        .await?;
+    r.set("f) unembed and the cell's removal tear the terminal's watch down: the page unwatches it", unwatched);
     info.insert("passes".into(), json!(stub.pass_count()));
     Ok(())
 }
@@ -86,11 +135,11 @@ async fn run(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, 
     if let Some(e) = st.get("error") {
         return Err(format!("{TERM}: no shell: {e}").into());
     }
-    let res = drive(stub, &rp, r, info).await;
+    let res = drive(rig, stub, &rp, r, info).await;
     let errs = page_errors(&rp.logs());
     rig.close_page(rp).await?;
     res?;
-    r.set("d) no page error", errs.is_empty());
+    r.set("g) no page error", errs.is_empty());
     Ok(())
 }
 
