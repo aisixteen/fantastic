@@ -43,12 +43,12 @@ export function mcpShape(r, id) {
 //   inputs     reply (the agent's last reflect, or {error})
 //   outputs    shown (`mcpShape`)
 //   commands   read(), relist()
-//   services   agent (ctx.agent: call, reflect, on), id
+//   services   agent (ctx.agent: call, reflect, on), id, page (ctx.page: onReconnect)
 export class McpVM extends ViewModel {
   reply = signal(null);
   shown = computed(() => mcpShape(this.reply.value, this.id));
 
-  constructor({ agent, id }) {
+  constructor({ agent, id, page = {} }) {
     super();
     this.agent = agent;
     this.id = id;
@@ -58,6 +58,8 @@ export class McpVM extends ViewModel {
         if (ev && ev.type === "tools_listed") this.read();
       }),
     );
+    // the page's socket came back: what changed meanwhile is read
+    if (typeof page.onReconnect === "function") this.own(page.onReconnect(() => void this.read()));
     this.read();
   }
 
@@ -124,7 +126,7 @@ export function mount(ctx) {
   root.className = "mcp-view";
   root.dataset.part = "mcp-view";
   ctx.body.appendChild(root);
-  const vm = new McpVM({ agent: ctx.agent, id: ctx.id });
+  const vm = new McpVM({ agent: ctx.agent, id: ctx.id, page: ctx.page });
   const off = view(root, vm, render);
   return () => {
     off();

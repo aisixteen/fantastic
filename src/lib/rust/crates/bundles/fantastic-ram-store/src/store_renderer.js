@@ -94,14 +94,14 @@ const EVENTS = new Set(["appended", "pruned", "injected"]);
 //   inputs     dump (the last `dump` reply), hits (the last search, shaped, or null)
 //   outputs    rows (`storeRows` of `storeState`)
 //   commands   read(), search(query)
-//   services   agent (ctx.agent: call, on)
+//   services   agent (ctx.agent: call, on), page (ctx.page: onReconnect)
 export class StoreVM extends ViewModel {
   dump = signal(undefined);
   hits = signal(null);
   rows = computed(() => (this.dump.value === undefined ? [] : storeRows(storeState(this.dump.value), this.hits.value)));
   #latest = 0;
 
-  constructor({ agent }) {
+  constructor({ agent, page = {} }) {
     super();
     this.agent = agent;
     this.own(
@@ -109,6 +109,8 @@ export class StoreVM extends ViewModel {
         if (EVENTS.has(String(asDict(ev)?.type))) void this.read();
       }),
     );
+    // the page's socket came back: what changed meanwhile is read
+    if (typeof page.onReconnect === "function") this.own(page.onReconnect(() => void this.read()));
     void this.read();
   }
 
@@ -164,7 +166,7 @@ export function mount(ctx) {
   const ctl = el("div", "ctl");
   const body = el("div", "body");
   root.append(bar, ctl, body);
-  const vm = new StoreVM({ agent: ctx.agent });
+  const vm = new StoreVM({ agent: ctx.agent, page: ctx.page });
   again.addEventListener("click", () => void vm.read());
   const input = el("input");
   input.setAttribute("placeholder", "search your own rows");

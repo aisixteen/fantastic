@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { McpVM, mcpShape } from "../../../../lib/rust/crates/bundles/fantastic-mcp-client/src/mcp_renderer.js";
-import { fakeAgent, fakeKernel, flush } from "./testkit.js";
+import { fakeAgent, fakeKernel, fakePage, flush } from "./testkit.js";
 
 // THE MCP CONNECTOR'S VIEW-MODEL (#1100): the agent's reflect shaped for the view, read again on
 // `tools_listed`, and ⟳ as a `boot` on its own agent. No DOM.
@@ -63,4 +63,16 @@ test("a read that lands after the view went changes nothing; dispose ends the wa
   kernel.resolve("reflect", REFLECT);
   await flush();
   assert.equal(vm.reply.value, null);
+});
+
+test("the page's socket came back: the agent's reflect is read again", async () => {
+  const kernel = fakeKernel({ replies: { reflect: { tools: [] } } });
+  const page = fakePage();
+  const vm = new McpVM({ agent: fakeAgent(kernel, "m1"), id: "m1", page });
+  await flush();
+  page.reconnect();
+  await flush();
+  assert.equal(kernel.sent("m1", "reflect").length, 2);
+  vm.dispose();
+  assert.equal(page.listening(), 0);
 });

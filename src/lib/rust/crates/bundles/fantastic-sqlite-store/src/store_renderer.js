@@ -39,14 +39,14 @@ export function filesShape(r, id) {
 //   inputs     reply (the last reflect, or null when the read failed; undefined before the first)
 //   outputs    shown (`filesShape`)
 //   commands   read()
-//   services   agent (ctx.agent: reflect, on), id
+//   services   agent (ctx.agent: reflect, on), id, page (ctx.page: onReconnect)
 export class SqliteStoreVM extends ViewModel {
   reply = signal(undefined);
   shown = computed(() => (this.reply.value === undefined ? null : filesShape(this.reply.value, this.id)));
   #reading = false;
   #again = false;
 
-  constructor({ agent, id }) {
+  constructor({ agent, id, page = {} }) {
     super();
     this.agent = agent;
     this.id = id;
@@ -55,6 +55,8 @@ export class SqliteStoreVM extends ViewModel {
         if (ev && typeof ev === "object" && typeof ev.error !== "string" && WRITES[ev.type] === 1) void this.read();
       }),
     );
+    // the page's socket came back: what changed meanwhile is read
+    if (typeof page.onReconnect === "function") this.own(page.onReconnect(() => void this.read()));
     void this.read();
   }
 
@@ -125,7 +127,7 @@ export function mount(ctx) {
   ctx.root.appendChild(style);
   const root = document.createElement("div");
   ctx.body.appendChild(root);
-  const vm = new SqliteStoreVM({ agent: ctx.agent, id: ctx.id });
+  const vm = new SqliteStoreVM({ agent: ctx.agent, id: ctx.id, page: ctx.page });
   const off = view(root, vm, render);
   return () => {
     off();

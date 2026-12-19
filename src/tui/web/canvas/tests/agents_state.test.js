@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fakeAgent, fakeClock, fakeKernel, flush } from "./testkit.js";
+import { fakeAgent, fakeClock, fakeKernel, fakePage, flush } from "./testkit.js";
 import * as api from "../../../bundles/fantastic-agents/src/agents_renderer.js";
 
 // THE AGENT LIST'S STATE CHANGES (#923): what the list's handlers change in its state (a restore from
@@ -193,4 +193,16 @@ test("the clock's minute draws the ages again; dispose ends the watch, the bus a
   assert.equal(kernel.watching("agents"), 0);
   assert.equal(b.ears.length, 0);
   assert.equal(clock.pending(), 0);
+});
+
+test("the page's socket came back: the tree, chats, phases and questions are read again", async () => {
+  const kernel = fakeKernel({ replies: REPLIES });
+  const page = fakePage();
+  const vm = new api.AgentsVM({ agent: fakeAgent(kernel, "agents"), bus: bus(), id: "agents", page, clock: fakeClock(0) });
+  await flush();
+  page.reconnect();
+  await flush();
+  assert.deepEqual(["tree", "chats", "reflect", "inquiries"].map((t) => kernel.sent("agents", t).length), [2, 2, 2, 2]);
+  vm.dispose();
+  assert.equal(page.listening(), 0);
 });

@@ -121,7 +121,8 @@ const REGION_KINDS = new Set(["empty", "binary", "gone", "error", "text"]);
 //              {kind: text|empty|binary|gone|error|entries, ...})
 //   outputs    head (breadcrumb, glyph kind, name, meta), body (what the well holds)
 //   commands   start, refresh, more
-//   services   agent (ctx.agent: call, on), kind ("file" | "folder"), path, page (ctx.page: files, preview)
+//   services   agent (ctx.agent: call, on), kind ("file" | "folder"), path, page (ctx.page: files, preview,
+//              onReconnect)
 export class FileVM extends ViewModel {
   agents = signal({});
   state = signal(null);
@@ -171,6 +172,7 @@ export class FileVM extends ViewModel {
     const service = kind === "folder" ? page.files : page.preview;
     this.service = typeof service === "function" ? service : null;
     this.serviceOptions = kind === "folder" ? { root: path === "." ? "" : path } : { pinned: path };
+    this.onReconnect = typeof page.onReconnect === "function" ? page.onReconnect : null;
   }
 
   #name() {
@@ -189,6 +191,8 @@ export class FileVM extends ViewModel {
         if (rereads(ev, this.kind, this.path)) this.refresh();
       }),
     );
+    // the page's socket came back: what changed meanwhile is read
+    if (this.onReconnect !== null) this.own(this.onReconnect(() => void this.refresh()));
     this.#call({ type: "watch" });
     // the agent names for the breadcrumb: the kernel's reflect, sent on as the view
     return this.#call({ type: "kernel_reflect" })

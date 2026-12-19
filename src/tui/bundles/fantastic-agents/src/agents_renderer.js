@@ -575,9 +575,10 @@ var RESTORED = ["selected", "selPath", "first", "folded", "open", "filesOn", "fu
 //              the first chat row); what the canvas said: inGroup; tick (the clock's minute)
 //   outputs    title, waiting, rows (the tree), pins, counts, searching, treeNote, pinsNote
 //   commands   select, selectPath, fold, toggleDir, setFiles, toggleFull, setFilter, open, ready,
-//              heard (an event of its agent), told (a message on the bus)
+//              heard (an event of its agent), told (a message on the bus), read (all again: on
+//              each reconnect of the page's socket)
 //   services   agent (ctx.agent: call, reflect, on), bus (ctx.bus: post, on), id, page (ctx.page:
-//              jobs, schedules, watch), clock (now, setInterval, clearInterval)
+//              jobs, schedules, watch, onReconnect), clock (now, setInterval, clearInterval)
 export class AgentsVM extends ViewModel {
   head = signal(null);
   tree = signal(null);
@@ -669,11 +670,20 @@ export class AgentsVM extends ViewModel {
     // ONE MODEL, MANY VIEW-MODELS: the view watches ONLY its own agent, which publishes every change the
     // tree shows (`heardOf`); it reads again only what an event names, never on a timer
     this.#hold(agent.on((ev) => this.heard(ev)));
+    // the page's socket came back: what changed meanwhile is read
+    if (typeof this.page.onReconnect === "function") this.#hold(this.page.onReconnect(() => this.read()));
     this.#refreshTree();
     this.#readPhases();
     this.#readInquiries();
     var t = this.clock.setInterval(() => { this.tick.value = this.tick.peek() + 1; }, 60000);
     this.own(() => this.clock.clearInterval(t));
+  }
+
+  /** Everything the list shows, read again: the tree, the phases, the questions, the open folders
+   *  and each holder's count (the page's socket came back, and what changed meanwhile is read). */
+  read() {
+    Object.keys(this.#holders).forEach((id) => this.#readHolder(id));
+    return Promise.all([this.#refreshTree(), this.#readPhases(), this.#readInquiries()].concat(Object.keys(this.#watching).map((p) => this.#readDir(p))));
   }
 
   /** Say to the host that the list is here (it answers with `restore`). */

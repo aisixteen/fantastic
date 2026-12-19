@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { StoreVM, mount, storeRows, storeState } from "../../../../lib/rust/crates/bundles/fantastic-ram-store/src/store_renderer.js";
-import { fakeAgent, fakeKernel, flush } from "./testkit.js";
+import { fakeAgent, fakeKernel, fakePage, flush } from "./testkit.js";
 
 // THE STORE RENDERER (ram_store, #1100): it reads the store through its own `dump`, and a write
 // the store publishes (`appended`) reads it again by itself. An append has no page route, so the
@@ -99,4 +99,16 @@ test("mount draws into its body, Enter in the box searches, unmounting stops the
   } finally {
     delete globalThis.document;
   }
+});
+
+test("the page's socket came back: dump is read again", async () => {
+  const kernel = fakeKernel({ replies: { dump: { tables: { rows: [], fold_refs: [] } } } });
+  const page = fakePage();
+  const vm = new StoreVM({ agent: fakeAgent(kernel, "r"), page });
+  await flush();
+  page.reconnect();
+  await flush();
+  assert.equal(kernel.sent("r", "dump").length, 2);
+  vm.dispose();
+  assert.equal(page.listening(), 0);
 });

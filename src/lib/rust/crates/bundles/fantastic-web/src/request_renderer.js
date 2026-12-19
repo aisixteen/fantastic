@@ -59,13 +59,13 @@ button:focus-visible{outline:2px solid var(--fc-color-accent-base);outline-offse
 
 //   inputs     shown (the last good reading; a bad reply leaves the last one)
 //   commands   read()
-//   services   agent (ctx.agent: reflect, on)
+//   services   agent (ctx.agent: reflect, on), page (ctx.page: onReconnect)
 export class RequestVM extends ViewModel {
   reading = signal(null);
   shown = computed(() => this.reading.value);
   #latest = 0;
 
-  constructor({ agent }) {
+  constructor({ agent, page = {} }) {
     super();
     this.agent = agent;
     // the agent publishes each request it serves: read again on that event
@@ -74,6 +74,8 @@ export class RequestVM extends ViewModel {
         if (ev && ev.type === "request_served") void this.read();
       }),
     );
+    // the page's socket came back: what changed meanwhile is read
+    if (typeof page.onReconnect === "function") this.own(page.onReconnect(() => void this.read()));
     void this.read();
   }
 
@@ -142,7 +144,7 @@ export function mount(ctx) {
   ctx.root.appendChild(style);
   const root = document.createElement("div");
   ctx.body.appendChild(root);
-  const vm = new RequestVM({ agent: ctx.agent });
+  const vm = new RequestVM({ agent: ctx.agent, page: ctx.page });
   const off = view(root, vm, render);
   return () => {
     off();

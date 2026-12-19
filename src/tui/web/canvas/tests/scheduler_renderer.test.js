@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { SchedulerVM, mount, nextText, schedulerRows, schedulerState } from "../../../../lib/rust/crates/bundles/fantastic-scheduler/src/scheduler_renderer.js";
-import { fakeAgent, fakeClock, fakeKernel, flush } from "./testkit.js";
+import { fakeAgent, fakeClock, fakeKernel, fakePage, flush } from "./testkit.js";
 
 // THE SCHEDULER'S VIEW-MODEL (#1100): it reads `list` and `history` through its own verbs, and a
 // change the scheduler publishes (`scheduled`, `schedule_fired`, `unscheduled`) reads them again
@@ -109,4 +109,16 @@ test("mount draws the rows into its body and unmounting stops the live reads", a
   } finally {
     delete globalThis.document;
   }
+});
+
+test("the page's socket came back: list and history are read again", async () => {
+  const kernel = fakeKernel({ replies: { list: { schedules: [] }, history: { fires: [] } } });
+  const page = fakePage();
+  const vm = new SchedulerVM({ agent: fakeAgent(kernel, "s"), clock: fakeClock(0), page });
+  await flush();
+  page.reconnect();
+  await flush();
+  assert.deepEqual([kernel.sent("s", "list").length, kernel.sent("s", "history").length], [2, 2]);
+  vm.dispose();
+  assert.equal(page.listening(), 0);
 });

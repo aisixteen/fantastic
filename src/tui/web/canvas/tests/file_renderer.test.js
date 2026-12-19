@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { fakeAgent, fakeKernel, flush } from "./testkit.js";
+import { fakeAgent, fakeKernel, fakePage, flush } from "./testkit.js";
 
 // THE FILE VIEW'S RENDERER (#1100): `FileVM` holds what a file or folder view shows, fed by the
 // view's own `read` / `list` replies and its change events; on a page with the file services it only
@@ -146,4 +146,15 @@ test("disposed, a reply that lands later changes nothing", async () => {
   await started;
   assert.equal(kernel.sent("v1", "read").length, 0);
   assert.equal(vm.state.value, null);
+});
+
+test("the page's socket came back: the file is read again", async () => {
+  const page = fakePage();
+  const { kernel, vm } = make({ replies: { read: lines(0, 2, 2) }, page });
+  await vm.start();
+  page.reconnect();
+  await flush();
+  assert.equal(kernel.sent("v1", "read").length, 2);
+  vm.dispose();
+  assert.equal(page.listening(), 0);
 });

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MailVM, badgeOf, mount, rereadOf } from "../../../../lib/rust/crates/bundles/fantastic-mail/src/mail_renderer.js";
-import { fakeAgent, fakeKernel, flush } from "./testkit.js";
+import { fakeAgent, fakeKernel, fakePage, flush } from "./testkit.js";
 
 // THE MAIL VIEW-MODEL (#1100): the account's plain reflect, each mailbox's unseen count by its own
 // `list`, the waiting sends by `inquiries`, and a re-read of only what a published event names.
@@ -150,4 +150,16 @@ test("mount draws the parts by their ids and unmounting ends the watch", async (
   } finally {
     delete globalThis.document;
   }
+});
+
+test("the page's socket came back: the account and its counts are read again", async () => {
+  const kernel = fakeKernel({ replies: { reflect: REFLECT, list: { messages: [] }, inquiries: { inquiries: [] } } });
+  const page = fakePage();
+  const vm = new MailVM({ agent: fakeAgent(kernel, "mail"), id: "mail", page });
+  await flush();
+  page.reconnect();
+  await flush();
+  assert.deepEqual([kernel.sent("mail", "reflect").length, kernel.sent("mail", "list").length], [2, 4]);
+  vm.dispose();
+  assert.equal(page.listening(), 0);
 });

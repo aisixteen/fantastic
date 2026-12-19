@@ -84,7 +84,8 @@ export function jobHeard(ev) {
 //   outputs    rows (`headRows`: the head's lines, oldest job first)
 //   commands   readAll(), readOne(id), heard(event), tick()
 //   services   agent (ctx.agent: call, on), clock ({now, setInterval, clearInterval}), later
-//              (optional: coalesces the output lines to one draw per frame)
+//              (optional: coalesces the output lines to one draw per frame), page (ctx.page:
+//              onReconnect)
 export class ExecTermVM extends ViewModel {
   jobs = signal({});
   now = signal(0);
@@ -96,13 +97,15 @@ export class ExecTermVM extends ViewModel {
   #lines = {};
   #due = false;
 
-  constructor({ agent, clock, later = null }) {
+  constructor({ agent, clock, later = null, page = {} }) {
     super();
     this.agent = agent;
     this.clock = clock;
     this.later = later;
     this.now.value = clock.now() / 1000;
     this.own(agent.on((ev) => this.heard(ev)));
+    // the page's socket came back: the job table is read again
+    if (typeof page.onReconnect === "function") this.own(page.onReconnect(() => void this.readAll()));
     void this.readAll();
     // THE CLOCK: each job's run time, drawn again from what the head holds; it reads nothing
     const ticker = clock.setInterval(() => this.tick(), 1000);
@@ -226,7 +229,7 @@ function mountHead(ctx) {
     clearInterval: (id) => globalThis.clearInterval(id),
   };
   const later = typeof requestAnimationFrame === "function" ? (fn) => requestAnimationFrame(fn) : null;
-  const vm = new ExecTermVM({ agent: ctx.agent, clock, later });
+  const vm = new ExecTermVM({ agent: ctx.agent, clock, later, page: ctx.page });
   const off = view(box, vm, render);
   return () => {
     off();

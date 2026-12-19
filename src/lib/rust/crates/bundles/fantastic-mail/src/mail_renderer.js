@@ -48,7 +48,7 @@ const when = (ts) => (typeof ts === "number" ? new Date(ts * 1000).toLocaleStrin
 //              recent sends), pending (the `inquiries` reply's list, or null before it landed)
 //   outputs    shown: the name, the sign-in, the mailboxes with their badges, the sends, the waiting ones
 //   commands   read(), count(mailbox), readSends(), readPending()
-//   services   agent (ctx.agent: call, reflect, on), id
+//   services   agent (ctx.agent: call, reflect, on), id, page (ctx.page: onReconnect)
 export class MailVM extends ViewModel {
   account = signal(null);
   counts = signal({});
@@ -74,10 +74,12 @@ export class MailVM extends ViewModel {
   });
   #gen = 0;
 
-  constructor({ agent, id }) {
+  constructor({ agent, id, page = {} }) {
     super();
     this.agent = agent;
     this.id = id;
+    // the page's socket came back: the account, its counts and its sends are read again
+    if (typeof page.onReconnect === "function") this.own(page.onReconnect(() => void this.read()));
     this.own(
       agent.on((ev) => {
         const what = rereadOf(ev, this.id);
@@ -195,7 +197,7 @@ export function mount(ctx) {
   ctx.root.appendChild(style);
   const root = document.createElement("div");
   ctx.body.appendChild(root);
-  const vm = new MailVM({ agent: ctx.agent, id: ctx.id });
+  const vm = new MailVM({ agent: ctx.agent, id: ctx.id, page: ctx.page });
   const off = view(root, vm, render);
   return () => {
     off();

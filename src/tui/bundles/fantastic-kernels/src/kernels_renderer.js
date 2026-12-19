@@ -57,12 +57,12 @@ var PARTS = ["kernels-list", "kernel:"];
 //   inputs     kernels (its agent's `kernels`)
 //   outputs    rows (`kernelRows`)
 //   commands   read(), selectKernel(guid)
-//   services   agent (ctx.agent: reflect, on), bus (ctx.bus: post), id
+//   services   agent (ctx.agent: reflect, on), bus (ctx.bus: post), id, page (ctx.page: onReconnect)
 export class KernelsVM extends ViewModel {
   kernels = signal([]);
   rows = computed(() => kernelRows(this.kernels.value));
 
-  constructor({ agent, bus, id, kernels = [] }) {
+  constructor({ agent, bus, id, kernels = [], page = {} }) {
     super();
     this.agent = agent;
     this.bus = bus;
@@ -72,6 +72,8 @@ export class KernelsVM extends ViewModel {
       if (ev && ev.type === "tree_changed") this.read();
     });
     if (typeof off === "function") this.own(off);
+    // the page's socket came back: what changed meanwhile is read
+    if (page && typeof page.onReconnect === "function") this.own(page.onReconnect(() => this.read()));
     this.read();
   }
 
@@ -111,7 +113,7 @@ export function mount(ctx) {
   style.textContent = (typeof ctx.page.skin === "string" ? ctx.page.skin + "\n" : "") + STYLE;
   ctx.root.appendChild(style);
   ctx.body.innerHTML = '<nav class="rail" id="strip" data-part="kernels-list" aria-label="Kernels"></nav>';
-  var vm = new KernelsVM({ agent: ctx.agent, bus: ctx.bus, id: ctx.id, kernels: ctx.reflect && ctx.reflect.kernels });
+  var vm = new KernelsVM({ agent: ctx.agent, bus: ctx.bus, id: ctx.id, kernels: ctx.reflect && ctx.reflect.kernels, page: ctx.page });
   var off = view(ctx.root.getElementById("strip"), vm, render);
   return function () { off(); vm.dispose(); };
 }

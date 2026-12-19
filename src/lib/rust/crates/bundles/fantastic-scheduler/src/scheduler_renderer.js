@@ -104,14 +104,14 @@ const EVENTS = new Set(["schedule_fired", "scheduled", "unscheduled", "paused", 
 //   inputs     data ({list, history}: the last replies), now (seconds, read when they landed)
 //   outputs    rows (`schedulerRows` of `schedulerState`)
 //   commands   read()
-//   services   agent (ctx.agent: call, on), clock (now() in ms)
+//   services   agent (ctx.agent: call, on), clock (now() in ms), page (ctx.page: onReconnect)
 export class SchedulerVM extends ViewModel {
   data = signal(undefined);
   now = signal(0);
   rows = computed(() => (this.data.value === undefined ? [] : schedulerRows(schedulerState(this.data.value.list, this.data.value.history), this.now.value)));
   #latest = 0;
 
-  constructor({ agent, clock = Date }) {
+  constructor({ agent, clock = Date, page = {} }) {
     super();
     this.agent = agent;
     this.clock = clock;
@@ -120,6 +120,8 @@ export class SchedulerVM extends ViewModel {
         if (EVENTS.has(String(asDict(ev)?.type))) void this.read();
       }),
     );
+    // the page's socket came back: what changed meanwhile is read
+    if (typeof page.onReconnect === "function") this.own(page.onReconnect(() => void this.read()));
     void this.read();
   }
 
@@ -166,7 +168,7 @@ export function mount(ctx) {
   bar.appendChild(again);
   const body = el("div", "body");
   root.append(bar, el("div", "ctl"), body);
-  const vm = new SchedulerVM({ agent: ctx.agent });
+  const vm = new SchedulerVM({ agent: ctx.agent, page: ctx.page });
   again.addEventListener("click", () => void vm.read());
   const off = view(body, vm, render);
   return () => {

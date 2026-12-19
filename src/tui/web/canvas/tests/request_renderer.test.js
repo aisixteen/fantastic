@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { RequestVM, clock, credLabel, isWrite, mount, requestShape, statusClass } from "../../../../lib/rust/crates/bundles/fantastic-web/src/request_renderer.js";
-import { fakeAgent, fakeKernel, flush } from "./testkit.js";
+import { fakeAgent, fakeKernel, fakePage, flush } from "./testkit.js";
 
 // THE WEB HOST'S VIEW-MODEL (#1100): the host's plain reflect (the outbound allowlist, a credential
 // ref per host, the recent requests), read again on `request_served`. No DOM for the view-model.
@@ -123,4 +123,16 @@ test("mount draws the parts by their ids; Refresh reads again; unmounting ends t
   } finally {
     delete globalThis.document;
   }
+});
+
+test("the page's socket came back: the host's reflect is read again", async () => {
+  const kernel = fakeKernel({ replies: { reflect: {} } });
+  const page = fakePage();
+  const vm = new RequestVM({ agent: fakeAgent(kernel, "w"), page });
+  await flush();
+  page.reconnect();
+  await flush();
+  assert.equal(kernel.sent("w", "reflect").length, 2);
+  vm.dispose();
+  assert.equal(page.listening(), 0);
 });

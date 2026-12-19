@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as api from "../../../bundles/fantastic-kernels/src/kernels_renderer.js";
-import { fakeAgent, fakeKernel, flush } from "./testkit.js";
+import { fakeAgent, fakeKernel, fakePage, flush } from "./testkit.js";
 
 // THE KERNEL LIST RENDERER (#871): its pure shaping (the agent's `kernels` -> rows).
 
@@ -156,4 +156,16 @@ test("a read that lands after the view went changes nothing; dispose ends the wa
   kernel.resolve("reflect", { kernels: [HERE, PEER] });
   await flush();
   assert.deepEqual(vm.rows.value.map((r) => r.key), ["here"]);
+});
+
+test("the page's socket came back: the agent's list is read again", async () => {
+  const kernel = fakeKernel({ replies: { reflect: { kernels: [HERE, PEER] } } });
+  const page = fakePage();
+  const vm = new api.KernelsVM({ agent: fakeAgent(kernel, "kernels"), bus: { post() {} }, id: "kernels", page });
+  await flush();
+  page.reconnect();
+  await flush();
+  assert.equal(kernel.sent("kernels", "reflect").length, 2);
+  vm.dispose();
+  assert.equal(page.listening(), 0);
 });

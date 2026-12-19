@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { SqliteStoreVM, filesShape, mount, size } from "../../../../lib/rust/crates/bundles/fantastic-sqlite-store/src/store_renderer.js";
-import { fakeAgent, fakeKernel, flush } from "./testkit.js";
+import { fakeAgent, fakeKernel, fakePage, flush } from "./testkit.js";
 
 // THE SQLITE STORE'S VIEW-MODEL (#1100): the files its `query` may read, from the store's plain
 // reflect, read again (one read at a time) on the store's published writes. No DOM.
@@ -97,4 +97,16 @@ test("mount draws the table into its body and unmounting ends the watch", async 
   } finally {
     delete globalThis.document;
   }
+});
+
+test("the page's socket came back: the store's reflect is read again", async () => {
+  const kernel = fakeKernel({ replies: { reflect: { query_allow: [] } } });
+  const page = fakePage();
+  const vm = new SqliteStoreVM({ agent: fakeAgent(kernel, "q"), id: "q", page });
+  await flush();
+  page.reconnect();
+  await flush();
+  assert.equal(kernel.sent("q", "reflect").length, 2);
+  vm.dispose();
+  assert.equal(page.listening(), 0);
 });

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ExecTermVM, cmdText, countText, headRows, jobHeard, jobOf, liveIds, mount, runText } from "../../../../lib/rust/crates/bundles/fantastic-exec-bridge/src/terminal_renderer.js";
-import { fakeAgent, fakeClock, fakeKernel, flush as settle } from "./testkit.js";
+import { fakeAgent, fakeClock, fakeKernel, fakePage, flush as settle } from "./testkit.js";
 
 // THE EXEC AGENT'S HEAD (#1002): over the agent's terminal, its live pipe jobs, one line each (id,
 // command, run time, state, last output line), read from the agent's own `status` and kept live by its
@@ -234,4 +234,16 @@ test("disposing ends the watch and the clock; a reply that lands after it change
   kernel.resolve("status", { jobs: [{ job_id: 1, status: "running", pty: false }] });
   await settle();
   assert.deepEqual(vm.rows.value, []);
+});
+
+test("the page's socket came back: the job table is read again", async () => {
+  const kernel = fakeKernel({ replies: { status: { jobs: [] } } });
+  const page = fakePage();
+  const vm = new ExecTermVM({ agent: fakeAgent(kernel, "x"), clock: fakeClock(0), page });
+  await settle();
+  page.reconnect();
+  await settle();
+  assert.equal(kernel.sent("x", "status").length, 2);
+  vm.dispose();
+  assert.equal(page.listening(), 0);
 });

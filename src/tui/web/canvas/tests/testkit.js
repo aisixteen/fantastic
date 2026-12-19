@@ -6,6 +6,7 @@
 //                             `schedules`), recorded; replies come from `replies[type]` (a value,
 //                             or fn(target, payload)), or are held until `resolve`/`reject`
 //   fakeAgent(kernel, id)     ctx.agent for agent `id` over that kernel (call, reflect, on)
+//   fakePage()                ctx.page's onReconnect, held; reconnect() is the socket coming back
 //   fakeClock(start)          now(), setTimeout/clearTimeout, setInterval/clearInterval; tick(ms)
 //   memoryStorage()           getItem / setItem / removeItem / clear, like localStorage
 
@@ -91,6 +92,23 @@ export function fakeAgent(kernel, id) {
     call: (payload) => kernel.call(id, payload),
     reflect: (args) => kernel.reflect(id, args),
     on: (fn) => kernel.watch(id, fn),
+  };
+}
+
+/** ctx.page's `onReconnect`: `reconnect()` calls every listener, as the page's socket coming back does. */
+export function fakePage() {
+  const ears = new Set();
+  return {
+    onReconnect(fn) {
+      ears.add(fn);
+      return () => ears.delete(fn);
+    },
+    /** the page's socket came back (or the server dropped live events) */
+    reconnect() {
+      for (const fn of [...ears]) fn();
+    },
+    /** how many reconnect listeners are open */
+    listening: () => ears.size,
   };
 }
 
