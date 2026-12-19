@@ -47,7 +47,7 @@
 //                               page's leg's `watch`, its own line); ends with the frame
 //   ctx.page.onReconnect(fn) -> off  fn() when the page's socket came back or the server dropped
 //                               live events: the renderer reads what it shows again; ends with the frame
-//   ctx.page.keep(make) -> value  the page's one value for this frame's agent (a view-model): `make()`
+//   ctx.page.keep(make) -> value  the page's one value for this frame's agent (the VM keep-alive): `make()`
 //                               the first time, the same one after the frame went and mounts again; an
 //                               embed card's is made anew each time
 //

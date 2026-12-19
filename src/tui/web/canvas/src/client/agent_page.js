@@ -12,9 +12,17 @@ export function agentUrl(loc, id) {
   return `${loc.pathname}?canvas=${encodeURIComponent(id)}`;
 }
 
-/** Draw agent `id`'s renderer into `mount`. */
+/** Draw agent `id`'s renderer into `mount`. `o.skin` is the page's skin view-model (the entrypoint's,
+ *  as the canvas page gets it): `ctx.page.skin` reads its token block. */
 export async function openAgentPage(o) {
-  const r = new Renderers({ calls: o.calls, bus: o.bus, canvas: o.id, services: o.services, ...(o.load !== undefined ? { load: o.load } : {}), ...(o.open !== undefined ? { open: o.open } : {}) });
+  const { skin } = o;
+  const services = {
+    ...o.services,
+    get skin() {
+      return skin.text.value;
+    },
+  };
+  const r = new Renderers({ calls: o.calls, bus: o.bus, canvas: o.id, services, ...(o.load !== undefined ? { load: o.load } : {}), ...(o.open !== undefined ? { open: o.open } : {}) });
   const el = document.createElement("div");
   el.style.cssText = "position:fixed;inset:0;overflow:hidden";
   o.mount.appendChild(el);

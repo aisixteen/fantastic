@@ -1,4 +1,5 @@
 import { worldAt } from "../files/drag.js";
+import { effect } from "../../client/vm.js";
 
 // The canvas WebGL host: ONE shared THREE renderer/scene/camera (locked to the
 // canvas pan/zoom) hosting one THREE.Group per GL part. A part is a gl SOURCE
@@ -38,6 +39,30 @@ export function viewportMiddleInWorld(
   return worldAt(viewport.width / 2, viewport.height / 2, box, view);
 }
 
+/** Keep `renderer`'s clear colour on the skin's page colour: set at once, set again whenever the
+ *  skin's values change (a skin picked, the backdrop changed). Returns the stop. */
+export function clearFollowsSkin(renderer, skin) {
+  return effect(() => {
+    const c = skin.values.value.get("color.page.bg");
+    renderer.setClearColor(c.hex, c.alpha);
+  });
+}
+
+/** The page's ONE GL host, owned by the entrypoint: `ensure(opts)` makes it on the first call
+ *  (a canvas that draws no GL part never loads three) and is the same one after; `now()` is it
+ *  once made, else null. `make` is the host factory (a seam for tests). */
+export function glOwner(skin, make = createGlHost) {
+  let host = null;
+  let making = null;
+  return {
+    ensure(opts) {
+      making ??= make({ ...opts, skin }).then((h) => (host = h));
+      return making;
+    },
+    now: () => host,
+  };
+}
+
 /** The page's ONE GL scene. `opts`: {bg (the canvas element it draws on), camera() (the page's
  *  camera now: {z, ox, oy}), box() (the canvas pane's box), skin (the page's skin view-model: the
  *  clear colour)}. */
@@ -49,11 +74,8 @@ export async function createGlHost(opts) {
   // backdrop the page's colour is transparent and the window's material shows
   const renderer = new THREE.WebGLRenderer({ canvas: bg, antialias: false, alpha: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  const clearFromSkin = () => {
-    const c = skin.values.value.get("color.page.bg");
-    renderer.setClearColor(c.hex, c.alpha);
-  };
-  clearFromSkin();
+  // the clear colour follows the skin: set now, and again on each skin change
+  const stopClear = clearFollowsSkin(renderer, skin);
   renderer.setSize(window.innerWidth, window.innerHeight, false);
 
   const scene = new THREE.Scene();
@@ -229,6 +251,7 @@ export async function createGlHost(opts) {
       applyCamera(); // marks the frame dirty
     },
     dispose() {
+      stopClear();
       cancelAnimationFrame(raf);
       for (const id of [...views.keys()]) teardown(id);
       try {

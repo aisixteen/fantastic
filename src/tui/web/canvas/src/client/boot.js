@@ -6,6 +6,8 @@ import { SkinVM } from "../bundles/skin/skin_vm.js";
 import { mountSkin } from "../bundles/skin/skin_view.js";
 import { BackgroundVM } from "../bundles/backgrounds/background_vm.js";
 import { tok } from "../bundles/skin/css.js";
+import { glOwner } from "../bundles/canvas/gl_host.js";
+import { mountTerminal } from "../bundles/terminal_view/terminal_view.js";
 
 // THE CANVAS PAGE'S BOOT: `…/canvas_page/file/index.html?canvas=<id>` opens ONE
 // canvas. The URL names it: the shell serves the main canvas's URL (the root's `canvas_id`,
@@ -52,6 +54,10 @@ export async function boot() {
   const skin = new SkinVM({ backdrop: backdropNow() });
   mountSkin(document, skin);
   const background = new BackgroundVM();
+  // the page's ONE GL host and ONE terminal atlas (the terminal's WebGL addon draws through the
+  // shared context): owned here, handed to whichever page draws them
+  const gl = glOwner(skin);
+  const terminal = (ctx, env) => mountTerminal(ctx, { skin, ...env });
   const canvas = canvasFromQuery(location.search);
   if (canvas === null) {
     refused("the page URL names no canvas (`?canvas=<id>`)");
@@ -74,11 +80,8 @@ export async function boot() {
         files: () => nope("files"),
         preview: () => nope("preview"),
         onReconnect: (fn) => ws.onOpen(fn),
-        get skin() {
-          return skin.text.value;
-        },
       };
-      await openAgentPage({ calls: ws, bus, id: canvas, mount: document.body, services, open });
+      await openAgentPage({ calls: ws, bus, id: canvas, mount: document.body, services, skin, open });
       return;
     }
     state = stateOf(await ws.call(canvas, { type: "state" }), canvas);
@@ -86,7 +89,7 @@ export async function boot() {
     refused(e.message);
     return;
   }
-  await mountCanvas({ ws, bus, canvas, mount: document.body, state, open, skin, background });
+  await mountCanvas({ ws, bus, canvas, mount: document.body, state, open, skin, background, terminal, gl });
 }
 
 if (typeof document !== "undefined" && typeof location !== "undefined") void boot();

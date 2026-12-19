@@ -2,7 +2,6 @@ import { FANTASTIC_DEBUG } from "../../debug.js";
 import { CANVAS_CSS } from "./styles.js";
 import { PROGRAMS_ARGV, codingOf, openActionPopup, withCoding } from "./action_popup.js";
 import { onMac } from "./viewer.js";
-import { createGlHost } from "./gl_host.js";
 import { CELL_MENU, closeIntent } from "./cell_menu.js";
 import { trackDrag } from "./frame_controls.js";
 import { SIDEBAR_TOPIC, VIEW_MODES, effectiveMode, fitSelect } from "./view_mode.js";
@@ -13,7 +12,6 @@ import { DRAG_MIME, boxCentre, decodeDrag, dropPlan, openedItems, worldAt } from
 import { filesShown, renderFileTrees, setFilesDeps } from "../files/files_deps.js";
 import { mountFiles } from "../files/files_view.js";
 import { mountPreview } from "../preview/preview_view.js";
-import { mountTerminal } from "../terminal_view/terminal_view.js";
 import { mountBackground } from "../backgrounds/background_view.js";
 import { KERNEL, Renderers } from "../../client/renderers.js";
 import { effect, untracked } from "../../client/vm.js";
@@ -76,10 +74,11 @@ export const frameHtml = () => `
     `;
 
 
-/** The canvas page: `o` is {ws, bus, canvas, mount, state, open?, skin, background} (`skin` and
- *  `background` are the page's view-models, owned by the entrypoint). */
+/** The canvas page: `o` is {ws, bus, canvas, mount, state, open?, skin, background} (`skin`,
+ *  `background`, `terminal` (mounts the page's terminal) and `gl` (the GL host owner) are the
+ *  page's pieces, owned by the entrypoint). */
 export async function mountCanvas(o) {
-  const { ws, bus, mount, skin, background } = o;
+  const { ws, bus, mount, skin, background, terminal, gl } = o;
   const CANVAS = o.canvas;
   const store = (() => {
     try {
@@ -182,27 +181,23 @@ export async function mountCanvas(o) {
   });
 
   // ─── view: zoom + pan (DOM transform on .canvas-world; GL camera locked) ──
-  let glHost = null;
-  let glMaking = null;
   // the canvas pane and the tab, measured into the view-model (the plan follows them)
   const measured = () => vm.resized(innerWidth, { width: canvas.clientWidth, height: canvas.clientHeight });
   effect(() => {
     const c = vm.camera.value;
     // WHOLE PIXELS (owner 2026-10-13, the flicker)
     world.style.transform = `translate(${Math.round(c.ox)}px, ${Math.round(c.oy)}px) scale(${c.z})`;
-    glHost?.applyCamera();
+    gl.now()?.applyCamera();
   });
 
   // The GL host (shared THREE renderer/scene) is made on the first GL part, so a
   // canvas that draws none never loads three.
   const ensureGlHost = () => {
-    glMaking ??= createGlHost({
+    return gl.ensure({
       bg,
       camera: () => vm.camera.value,
       box: () => canvas.getBoundingClientRect(),
-      skin,
-    }).then((h) => (glHost = h));
-    return glMaking;
+    });
   };
   // the sidebar is drawn once it is mounted, and not in the phone-wide column (a tab under 768px draws the canvas edge to edge)
   let sideMounted = false;
@@ -212,8 +207,8 @@ export async function mountCanvas(o) {
   effect(showSide);
   const refit = () => {
     measured();
-    glHost?.resize();
-    glHost?.applyCamera();
+    gl.now()?.resize();
+    gl.now()?.applyCamera();
   };
   window.addEventListener("resize", refit);
   // THE CANVAS TAKES THE WIDTH THE SIDEBAR FREES: its own box changing (a column shown or hidden) refits it
@@ -303,8 +298,7 @@ export async function mountCanvas(o) {
   });
   const services = {
     terminal: (ctx) =>
-      mountTerminal(ctx, {
-        skin,
+      terminal(ctx, {
         choice: () => vm.terminal.value,
         // fn() on each CHANGE of the terminal choice (not the first read)
         onChoice: (fn) => {
@@ -336,7 +330,7 @@ export async function mountCanvas(o) {
       });
       return () => {
         gone = true;
-        glHost?.removeView(key);
+        gl.now()?.removeView(key);
       };
     },
     // a view group's own view (#1099): its layout, drawn as a dock
@@ -780,7 +774,7 @@ export async function mountCanvas(o) {
   effect(() => {
     document.title = vm.title.value;
   });
-  mountBackground(bg, background, { gl: ensureGlHost, glNow: () => glHost });
+  mountBackground(bg, background, { gl: ensureGlHost, glNow: gl.now });
 
   // THE DEBUG PAGE HOOK (#922): debug builds only. The import is inside the branch: a release
   // page does not serve `page_hook.js`, and never asks for it.

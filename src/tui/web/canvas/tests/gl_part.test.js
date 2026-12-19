@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { glPart } from "../src/bundles/canvas/gl_host.js";
+import { glPart, clearFollowsSkin, glOwner } from "../src/bundles/canvas/gl_host.js";
+import { SkinVM } from "../src/bundles/skin/skin_vm.js";
 
 // A GL PART (the background, a GL cell's renderer): a function, or a gl source that
 // compiles to one taking (THREE, scene, t, onFrame, cleanup).
@@ -32,4 +33,35 @@ test("an_empty_or_broken_source_is_no_part", () => {
   } finally {
     console.error = was;
   }
+});
+
+// THE CLEAR COLOUR follows the skin; THE GL HOST is one, made on first ask (owned by the entrypoint).
+
+test("the_clear_colour_is_set_now_and_again_when_the_skin_changes", () => {
+  const skin = new SkinVM({ backdrop: "web" });
+  const set = [];
+  const stop = clearFollowsSkin({ setClearColor: (hex, alpha) => set.push([hex, alpha]) }, skin);
+  assert.equal(set.length, 1, "set at once");
+  assert.equal(skin.pick("day"), null);
+  assert.equal(set.length, 2, "again on the skin change");
+  assert.notDeepEqual(set[0], set[1]);
+  stop();
+  assert.equal(skin.pick("dark"), null);
+  assert.equal(set.length, 2, "stopped: no more");
+});
+
+test("the_gl_owner_makes_one_host_on_the_first_ask_and_hands_it_the_skin", async () => {
+  const skin = new SkinVM();
+  const made = [];
+  const owner = glOwner(skin, async (o) => {
+    made.push(o);
+    return { host: made.length };
+  });
+  assert.equal(owner.now(), null, "none before the first ask");
+  const a = await owner.ensure({ bg: "bg" });
+  const b = await owner.ensure({ bg: "other" });
+  assert.equal(a, b);
+  assert.equal(made.length, 1);
+  assert.deepEqual([made[0].bg, made[0].skin === skin], ["bg", true]);
+  assert.equal(owner.now(), a);
 });
