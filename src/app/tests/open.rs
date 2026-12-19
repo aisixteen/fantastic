@@ -1,6 +1,6 @@
-//! WHAT THE WINDOW OPENS (`src/open.rs`, included as it is): a folder's paths, the URL its
-//! canvas reports opened only on this machine's loopback, a URL as it is, and a target that
-//! is not a folder refused by name.
+//! WHAT THE WINDOW OPENS (`src/open.rs`, included as it is): a folder's paths, its canvas's
+//! page on the loopback port the app picked, a URL as it is, and a target that is not a
+//! folder refused by name.
 
 #[path = "../src/open.rs"]
 #[allow(dead_code)]
@@ -9,7 +9,7 @@ mod open;
 use std::fs;
 use std::path::PathBuf;
 
-use open::{canvas_url, folder_of, url_target};
+use open::{canvas_page, folder_of, url_target};
 
 /// A fresh, empty folder of this test's own.
 fn folder(name: &str) -> PathBuf {
@@ -21,31 +21,14 @@ fn folder(name: &str) -> PathBuf {
 }
 
 #[test]
-fn the_url_the_canvas_reports_on_the_loopback_opens_as_it_is() {
-    let page = "/canvas_page/file/index.html?canvas=canvas_root";
-    for authority in ["127.0.0.1:8123", "localhost:8088", "[::1]:8088"] {
-        let url = format!("http://{authority}{page}");
-        assert_eq!(canvas_url(&url), Ok(url.clone()));
-    }
-}
-
-#[test]
-fn a_canvas_url_on_a_wildcard_or_off_the_loopback_is_refused() {
-    let page = "/canvas_page/file/index.html?canvas=canvas_root";
-    for (authority, host) in [("0.0.0.0:8088", "0.0.0.0"), ("[::]:8088", "::")] {
-        let url = format!("http://{authority}{page}");
-        assert_eq!(
-            canvas_url(&url),
-            Err(format!("the canvas's URL {url} names {host}, every interface, not only this machine's loopback")),
-            "a wildcard names every interface"
-        );
-    }
-    let url = format!("http://192.168.1.5:8088{page}");
+fn a_folders_canvas_opens_on_the_loopback_at_the_port_the_app_picked() {
     assert_eq!(
-        canvas_url(&url),
-        Err(format!(
-            "the canvas's URL {url} names 192.168.1.5, not this machine's loopback"
-        ))
+        canvas_page(54321, "canvas_page", "canvas_root"),
+        "http://127.0.0.1:54321/canvas_page/file/index.html?canvas=canvas_root"
+    );
+    assert_eq!(
+        canvas_page(8200, "page2", "canvas_two"),
+        "http://127.0.0.1:8200/page2/file/index.html?canvas=canvas_two"
     );
 }
 

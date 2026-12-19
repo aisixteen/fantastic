@@ -1,7 +1,7 @@
 //! AISIXTEEN FANTASTIC, the desktop app: a thin Tauri 2 shell, one window on a
 //! canvas. It runs the chosen folder's canvas kernel IN ITS OWN PROCESS (linked from
-//! the fantastic crates; no subprocess, no CLI), its web on localhost, and the window
-//! opens that canvas's URL. Wiring only — no agentic logic lives here.
+//! the fantastic crates; no subprocess, no CLI), its web on the loopback at a port the app
+//! picks, and the window opens that canvas's URL. Wiring only — no agentic logic lives here.
 //!
 //! ```text
 //!   args · runtime
@@ -12,6 +12,7 @@
 //! ```text
 //!   args      argv → {fullscreen, target}
 //!   open      a folder's paths and canvas URL, a URL target
+//!   ports     each folder's port, the app's pick, kept in its data folder
 //!   kernel    the folder's kernel in this process: serve, stop
 //!   intents   what the user opens → the window's canvas; the folder dialog
 //!   shell     the shell's state and its warnings
@@ -32,6 +33,7 @@ mod kernel;
 mod menu;
 mod open;
 mod page;
+mod ports;
 mod shell;
 mod sys;
 
