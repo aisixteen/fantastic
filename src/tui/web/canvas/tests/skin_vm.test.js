@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { SkinVM, colorSchemeOf, stockOf } from "../src/bundles/skin/skin_vm.js";
 import { STOCK_SKINS, skinShown } from "./skin_stock.js";
+import { readOnOpen } from "../src/client/boot.js";
 import { fakeKernel, flush } from "./testkit.js";
 
 // THE PAGE'S SKIN (#1100; its agent #845): the skin view-model shows what the skin agent says:
@@ -68,4 +69,23 @@ test("it reads the skin agent, and reads it again when the agent says its record
 
 test("the browser's widgets follow the skin: dark and glass are dark, day is light", () => {
   assert.deepEqual(["dark", "glass", "day"].map(colorSchemeOf), ["dark", "dark", "light"]);
+});
+
+test("the page's socket came back: the skin agent is read again, and what it picks now shows", async () => {
+  let reply = { skin: null, stock: STOCK_SKINS };
+  const kernel = fakeKernel({ replies: { reflect: () => reply } });
+  const opened = new Set();
+  const ws = Object.assign(kernel, { onOpen: (fn) => (opened.add(fn), () => opened.delete(fn)) });
+  const vm = new SkinVM({ kernel: ws });
+  const background = { read: () => Promise.resolve(null) };
+  readOnOpen(ws, vm, background);
+  for (const fn of opened) fn();
+  await flush();
+  assert.equal(vm.name.value, "dark");
+  // the pick changed while the socket was down: the reconnect reads it
+  reply = { skin: "day", stock: STOCK_SKINS };
+  for (const fn of opened) fn();
+  await flush();
+  assert.equal(kernel.sent("skin", "reflect").length, 2);
+  assert.equal(vm.name.value, "day");
 });

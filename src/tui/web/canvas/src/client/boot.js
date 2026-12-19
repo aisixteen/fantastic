@@ -36,6 +36,16 @@ function refused(why) {
   document.body.replaceChildren(box);
 }
 
+/** The skin and the background read again on every (re)connect of the page's socket, the first
+ *  open included, and when the server dropped live events (#845): what changed while the page
+ *  heard nothing shows. Returns the end of it. */
+export function readOnOpen(ws, skin, background) {
+  return ws.onOpen(() => {
+    void skin.read();
+    void background.read();
+  });
+}
+
 /** A page service only the canvas page hosts. */
 function nope(name) {
   throw new Error(`ctx.page.${name}: this page draws one agent; the canvas page hosts it`);
@@ -61,7 +71,7 @@ export async function boot() {
   const skin = new SkinVM({ kernel: ws, backdrop: backdropNow() });
   mountSkin(document, skin);
   const background = new BackgroundVM({ kernel: ws });
-  void background.read();
+  readOnOpen(ws, skin, background);
   // the page's ONE GL host and ONE terminal atlas (the terminal's WebGL addon draws through the
   // shared context): owned here, handed to whichever page draws them
   const gl = glOwner(skin);

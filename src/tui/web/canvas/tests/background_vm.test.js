@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { BackgroundVM, bgOf, pickedOf } from "../src/bundles/backgrounds/background_vm.js";
 import { BACKGROUNDS, DEFAULT_BACKGROUND, sourceNamed } from "../src/bundles/backgrounds/stock.js";
+import { readOnOpen } from "../src/client/boot.js";
 import { fakeKernel, flush } from "./testkit.js";
 
 // THE PAGE'S BACKGROUND (#1100; its agent #845): the background agent's record picks a name; the
@@ -56,4 +57,23 @@ test("the agent's record changed: read again; a name the list lacks, or no reply
   assert.equal(vm.name.value, "moire-cloud");
   vm.dispose();
   assert.equal(kernel.watching("background"), 0);
+});
+
+test("the page's socket came back: the background agent is read again, and what it picks now is drawn", async () => {
+  let reply = { background: null };
+  const kernel = fakeKernel({ replies: { reflect: () => reply } });
+  const opened = new Set();
+  const ws = Object.assign(kernel, { onOpen: (fn) => (opened.add(fn), () => opened.delete(fn)) });
+  const vm = new BackgroundVM({ kernel: ws });
+  const skin = { read: () => Promise.resolve(null) };
+  readOnOpen(ws, skin, vm);
+  for (const fn of opened) fn();
+  await flush();
+  assert.equal(vm.name.value, "isoline-ember");
+  // the pick changed while the socket was down: the reconnect reads it
+  reply = { background: "plasma-waves" };
+  for (const fn of opened) fn();
+  await flush();
+  assert.equal(kernel.sent("background", "reflect").length, 2);
+  assert.deepEqual(vm.shown.value, { background: "drawn", source: sourceNamed("plasma-waves") });
 });
