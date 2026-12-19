@@ -1,4 +1,4 @@
-import { extOf, human } from "../../../../../../lib/rust/crates/bundles/fantastic-file/src/file_head.mjs";
+import { extOf, human } from "@fantastic/file_head.mjs";
 
 export { extOf, human };
 

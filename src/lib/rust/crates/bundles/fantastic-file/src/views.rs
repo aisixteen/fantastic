@@ -30,7 +30,9 @@ const FOLDER_GRANTS: [&str; 3] = ["list", "watch_path", "unwatch_path"];
 /// module for a file and a folder, its pure header logic (`file_head.mjs`) spliced in with
 /// the `export` keywords dropped.
 const RENDERER_JS: &str = include_str!("file_renderer.js");
-const HEAD_JS: &str = include_str!("file_head.mjs");
+/// The pure header logic of a file view (an ES module): spliced into [`RENDERER_JS`] here, and
+/// served by the canvas page as a module of its own, so the two drawings of a file share it.
+pub const HEAD_JS: &str = include_str!("file_head.mjs");
 
 /// A string as a JS literal: JSON, with `<` escaped so no value can end a script.
 pub(crate) fn js_string(s: &str) -> String {

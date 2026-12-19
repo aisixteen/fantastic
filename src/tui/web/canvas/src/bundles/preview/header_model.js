@@ -4,7 +4,7 @@
 // (`fantastic-file/src/file_head.mjs`), shared with the html file view; the kind chip
 // and the no-view note are the previewer's.
 
-export { crumbs, lineCount, metaOf, sizeText } from "../../../../../../lib/rust/crates/bundles/fantastic-file/src/file_head.mjs";
+export { crumbs, lineCount, metaOf, sizeText } from "@fantastic/file_head.mjs";
 
 /** The kind chip: what the path is on disk. */
 export function kindOf(mode, agent) {

@@ -10,10 +10,15 @@ import { readFileSync } from "node:fs";
 
 const SRC = new URL("../src/", import.meta.url);
 const { imports } = JSON.parse(readFileSync(new URL("import_map.json", SRC), "utf8"));
+// a file the binary serves from another crate (`fantastic-canvas-page`'s `FILE_HEAD`): node
+// reads it where it is written
+const SERVED = {
+  "./shared/file_head.mjs": new URL("../../../../lib/rust/crates/bundles/fantastic-file/src/file_head.mjs", import.meta.url).href,
+};
 
 registerHooks({
   resolve(specifier, context, next) {
-    if (Object.hasOwn(imports, specifier)) return next(new URL(imports[specifier], SRC).href, context);
+    if (Object.hasOwn(imports, specifier)) return next(SERVED[imports[specifier]] ?? new URL(imports[specifier], SRC).href, context);
     // a prefix entry (`"@fantastic/client/": "./client/"`) maps everything under it
     const prefix = Object.keys(imports).find((k) => k.endsWith("/") && specifier.startsWith(k));
     if (prefix !== undefined) return next(new URL(imports[prefix] + specifier.slice(prefix.length), SRC).href, context);

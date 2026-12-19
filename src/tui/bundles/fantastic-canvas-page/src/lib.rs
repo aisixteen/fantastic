@@ -65,7 +65,7 @@ pub fn index_html() -> &'static str {
     })
 }
 
-/// Every served file: the page's files plus `index.html`.
+/// Every served file: the page's files plus `index.html` and [`FILE_HEAD`].
 fn files() -> &'static BTreeMap<String, Vec<u8>> {
     static FILES: OnceLock<BTreeMap<String, Vec<u8>>> = OnceLock::new();
     FILES.get_or_init(|| {
@@ -74,9 +74,18 @@ fn files() -> &'static BTreeMap<String, Vec<u8>> {
             .map(|(name, bytes)| ((*name).to_string(), bytes.to_vec()))
             .collect();
         out.insert("index.html".into(), index_html().as_bytes().to_vec());
+        out.insert(
+            FILE_HEAD.into(),
+            fantastic_file::HEAD_JS.as_bytes().to_vec(),
+        );
         out
     })
 }
+
+/// Where the page serves the file bridge's header logic (`fantastic_file::HEAD_JS`): a module of
+/// the file bridge's crate, outside the page's folder, so a page module imports it by the bare
+/// name the import map gives it (`@fantastic/file_head.mjs`), never by a path out of the page.
+pub const FILE_HEAD: &str = "shared/file_head.mjs";
 
 /// The bundle. Stateless: the page is in the binary.
 #[derive(Default)]
@@ -239,6 +248,79 @@ mod tests {
             "{}",
             index_html()
         );
+    }
+
+    /// The specifiers a module imports: each `from "x"`, `import "x"` and `import("x")`.
+    fn imports_of(src: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        for lead in ["from ", "import ", "import("] {
+            for (i, _) in src.match_indices(lead) {
+                let rest = &src[i + lead.len()..];
+                let Some(q) = rest.chars().next().filter(|c| *c == '"' || *c == '\'') else {
+                    continue;
+                };
+                if let Some(end) = rest[1..].find(q) {
+                    out.push(rest[1..=end].to_string());
+                }
+            }
+        }
+        out
+    }
+
+    /// Every import of every served module (the vendored libraries left out) loads in the
+    /// browser: a relative one names a served file inside the page, a bare one a name of the
+    /// import map. A path out of the page's folder is a 404, and it stops the whole page.
+    #[test]
+    fn every_import_of_a_served_module_is_a_served_file() {
+        let map: Value = serde_json::from_str(IMPORT_MAP).unwrap();
+        let imports = map["imports"].as_object().unwrap();
+        let mut seen = 0;
+        for (name, bytes) in files() {
+            if name.starts_with("vendor/") || !(name.ends_with(".js") || name.ends_with(".mjs")) {
+                continue;
+            }
+            let src = String::from_utf8_lossy(bytes);
+            for spec in imports_of(&src) {
+                seen += 1;
+                let target = if spec.starts_with('.') {
+                    let mut parts: Vec<&str> = name.split('/').collect();
+                    parts.pop();
+                    let mut out = true;
+                    for seg in spec.split('/') {
+                        match seg {
+                            "." => {}
+                            ".." => out &= parts.pop().is_some(),
+                            s => parts.push(s),
+                        }
+                    }
+                    assert!(out, "{name} imports {spec}: a path out of the page");
+                    parts.join("/")
+                } else {
+                    let mapped = imports
+                        .get(&spec)
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                        .or_else(|| {
+                            imports
+                                .iter()
+                                .find(|(k, _)| k.ends_with('/') && spec.starts_with(k.as_str()))
+                                .and_then(|(k, v)| {
+                                    v.as_str().map(|v| format!("{v}{}", &spec[k.len()..]))
+                                })
+                        });
+                    let Some(m) = mapped else {
+                        panic!("{name} imports {spec}: no name of the import map");
+                    };
+                    m.trim_start_matches("./").to_string()
+                };
+                assert!(
+                    files().contains_key(&target),
+                    "{name} imports {spec}: {target} is not served"
+                );
+            }
+        }
+        assert!(seen > 0, "the scan found the page's imports");
+        assert!(files().contains_key(FILE_HEAD));
     }
 
     /// The debug flag module follows the build's profile (#922).
