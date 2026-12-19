@@ -656,23 +656,37 @@ impl Kernel {
         // longer holds a row, neither does the flush
         drop(held);
         let (mut calls, mut ids, mut settled) = (0, Vec::with_capacity(rows.len()), Vec::new());
+        // the executions a dead-lettered call or settle row is about
+        let mut lost: Vec<i64> = Vec::new();
         for (id, call, settles) in rows {
             let stored = !dead.contains(&id);
             calls += usize::from(call && stored);
             ids.push(id);
-            settled.extend(settles.filter(|_| stored));
+            if stored {
+                settled.extend(settles);
+            } else if let Some(exec) = settles.or(call.then_some(id)) {
+                lost.push(exec);
+            }
         }
+        // A ROW REFUSED ON ITS OWN IS A DEAD LETTER (#1153): its execution is announced
+        // (`on_deadletter`, failed: the store refused its record) and leaves the ledger once
+        // settled, like one whose rows landed; nothing waited for the row
+        let refused = Outcome::new(None, Status::Failed, json!({"reason": crate::refusal::STORE_REFUSED}));
+        let announce: Vec<Deadletter> = lost.iter().map(|exec| self.deadletter(*exec, &refused, 1)).collect();
         // the rows leave RAM (nothing waited for them: each call acted and settled
-        // already), and a settled execution whose settle row landed leaves the ledger;
-        // one whose settle row was dead-lettered stays listed by `ledger` in RAM
+        // already), and a settled execution whose settle row landed, or was dead-lettered,
+        // leaves the ledger
         self.rows.remove_many(&ids);
-        self.ledger.forget_done(settled);
+        self.ledger.forget_done(settled.into_iter().chain(lost));
         let over = {
             let mut st = self.exec.lock();
             st.stored_calls += calls;
             self.ledger.cap().is_some_and(|cap| st.stored_calls > cap)
         };
         drop(guard);
+        for dead in announce {
+            self.announce_deadletter(dead).await;
+        }
         let mut pruned = 0;
         if over {
             pruned = self.prune_executions().await;
@@ -1573,6 +1587,36 @@ mod a_row_the_store_holds_tests {
         let stored = held.lock().unwrap();
         assert!(stored.values().all(|r| r["kind"] != "call"), "the refused rows are not in the store");
         assert!(stored.values().any(|r| r["kind"] == "settle"), "the rows it takes landed: {stored:?}");
+    }
+
+    /// #1153: a settle row the store refuses on its own makes its execution a dead letter:
+    /// `on_deadletter` is announced for it, and it leaves the ledger (it does not stay in RAM
+    /// for good). Nothing waited for the row: the call had acted and settled.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_settle_row_refused_on_its_own_is_announced_as_a_dead_letter_and_forgotten() {
+        let held = Arc::new(Mutex::new(BTreeMap::new()));
+        let k = strict_kernel(Strict { held: Arc::clone(&held), refuse_all: false, poison: Some("settle"), room: Arc::new(AtomicUsize::new(usize::MAX)) }).await;
+        let root = k.root().expect("root").id.clone();
+        let tap = AgentId::from("tap_dead_row");
+        let mut rx = k.ensure_inbox(&tap);
+        assert!(crate::send::as_operator(k.watch(&root, tap.clone())).await.is_none());
+        for _ in 0..2 {
+            crate::test_support::send_settled(&k, vec![Item::new("memory", json!({"type": "reflect"}))]).await;
+        }
+        // the first settle is refused while the second call lands after it: on its own
+        let execs: Vec<i64> = k.rows.all().iter().filter(|r| r["kind"] == "settle").filter_map(|r| r["parent"].as_i64()).collect();
+        let first = *execs.first().expect("a settle row is held");
+        assert!(k.ledger.info(first).is_some(), "the settled execution is in the ledger");
+        let _ = k.flush_executions().await;
+        assert!(!held.lock().unwrap().values().any(|r| r["kind"] == "settle"), "no settle row was stored");
+        assert!(k.ledger.info(first).is_none(), "the dead-lettered execution left the ledger");
+        let mut announced = Vec::new();
+        while let Some(item) = rx.try_recv() {
+            if item.payload["type"] == "on_deadletter" {
+                announced.push(item.payload["id"].as_i64());
+            }
+        }
+        assert!(announced.contains(&Some(first)), "the dead letter was announced: {announced:?}");
     }
 
     /// A kernel on a `Strict` store, with nothing held in RAM yet.
