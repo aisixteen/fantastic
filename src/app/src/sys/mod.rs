@@ -144,10 +144,14 @@ mod tests {
         }
         // the colour IS the stock dark skin's page colour
         let f = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../tui/bundles/fantastic-skin/src/res/stock/dark.tokens.json");
-        let tokens: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(&f).expect("the dark skin"))
-                .expect("json");
+            .join("../tui/web/canvas/src/bundles/skin/stock/dark.js");
+        let module = std::fs::read_to_string(&f).expect("the dark skin");
+        let json = module
+            .trim_end()
+            .strip_prefix("export default ")
+            .and_then(|s| s.strip_suffix(';'))
+            .expect("export default {…};");
+        let tokens: serde_json::Value = serde_json::from_str(json).expect("json");
         let hex = tokens["color"]["page"]["bg"]["$value"]["hex"]
             .as_str()
             .expect("color.page.bg has a hex");

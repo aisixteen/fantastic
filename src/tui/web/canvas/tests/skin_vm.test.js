@@ -89,3 +89,20 @@ test("the page's socket came back: the skin agent is read again, and what it pic
   assert.equal(kernel.sent("skin", "reflect").length, 2);
   assert.equal(vm.name.value, "day");
 });
+
+test("a first read the socket cut off draws the backdrop's stock skin, not a refusal; the re-read corrects it", async () => {
+  let reply = { error: "the page's socket closed before the answer came", reason: "transport_error" };
+  const kernel = fakeKernel({ replies: { reflect: () => reply } });
+  const vm = new SkinVM({ kernel, backdrop: "web" });
+  assert.equal(await vm.read(), null, "the page draws: no 'could not open' box");
+  assert.equal(vm.name.value, "dark", "the web backdrop's stock skin, from the page's own copy");
+  assert.match(vm.text.value, /--fc-color-page-bg:/);
+  // the reconnect reads the agent again: its pick shows
+  reply = { skin: "day", stock: STOCK_SKINS };
+  assert.equal(await vm.read(), null);
+  assert.equal(vm.name.value, "day");
+  // a later cut-off read keeps the skin shown
+  reply = { error: "cut", reason: "transport_error" };
+  assert.equal(await vm.read(), null);
+  assert.equal(vm.name.value, "day");
+});

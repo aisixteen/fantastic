@@ -1,6 +1,6 @@
 // THE SKIN SCHEMA — the design tokens the canvas reads (phase 4, #49): every
 // colour, radius, font family, elevation shadow and motion value its views are
-// drawn with. A skin (the skin agent's stock, `fantastic-skin/src/res/stock`) gives each of
+// drawn with. A skin (the skin agent's stock, `skin/stock/*.js`) gives each of
 // them a value; `tokens.js` compiles it to one CSS
 // custom property per token, `--fc-<path with . as ->`.
 //

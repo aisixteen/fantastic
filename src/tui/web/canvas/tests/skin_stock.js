@@ -1,18 +1,11 @@
-import day from "../../../bundles/fantastic-skin/src/res/stock/day.tokens.json" with { type: "json" };
-import dark from "../../../bundles/fantastic-skin/src/res/stock/dark.tokens.json" with { type: "json" };
-import glass from "../../../bundles/fantastic-skin/src/res/stock/glass.tokens.json" with { type: "json" };
+import { STOCK_SKINS } from "../src/bundles/skin/stock.js";
 import { SkinVM } from "../src/bundles/skin/skin_vm.js";
 import { fakeKernel } from "./testkit.js";
 
-// THE SKIN AGENT'S STOCK, FOR THE UNITS (#845): the stock skins are the skin agent's resources
-// (`fantastic-skin/src/res/stock`), read here from the crate as its reflect gives them, and a
-// skin view-model that has taken that reflect.
+// THE SKIN AGENT'S STOCK, FOR THE UNITS (#845): the stock skins (the page's `skin/stock/*.js`,
+// which the skin agent's reflect carries), and a skin view-model that has taken that reflect.
 
-export const STOCK_SKINS = [
-  { name: "day", tokens: day },
-  { name: "dark", tokens: dark },
-  { name: "glass", tokens: glass },
-];
+export { STOCK_SKINS };
 
 export const stockSkin = (name) => STOCK_SKINS.find((s) => s.name === name);
 

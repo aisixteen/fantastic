@@ -1,6 +1,7 @@
 //! THE SKIN AGENT (`skin.tools`, #845): ONE per kernel, seeded by `blueprint.yaml` with the id
-//! `skin`, which the page addresses. The STOCK SKINS are its resources (`res/stock/*.tokens.json`,
-//! W3C design tokens; their notes in `res/stock.txt`), picked by name: its record's one field,
+//! `skin`, which the page addresses. The STOCK SKINS are the page's one embedded copy
+//! (`web/canvas/src/bundles/skin/stock/*.js`, W3C design tokens, read here at build time; their
+//! notes in `res/stock.txt`), picked by name: its record's one field,
 //! `skin`, names the one shown (absent: the stock skin of the page's backdrop, which the page
 //! knows). A person or an AI picks one with `update_agent skin skin=<name>`; a name the stock list
 //! lacks is refused at the write.
@@ -38,17 +39,34 @@ const MAN: &str = include_str!("res/man.txt");
 static NOTES: fantastic_kernel::texts::Texts =
     fantastic_kernel::texts::Texts::new(include_str!("res/stock.txt"));
 
-/// THE STOCK SKINS, in their order: (name, tokens document).
+/// THE STOCK SKINS, in their order: (name, the page's tokens module).
 const STOCK: [(&str, &str); 3] = [
-    ("day", include_str!("res/stock/day.tokens.json")),
-    ("dark", include_str!("res/stock/dark.tokens.json")),
-    ("glass", include_str!("res/stock/glass.tokens.json")),
+    (
+        "day",
+        include_str!("../../../web/canvas/src/bundles/skin/stock/day.js"),
+    ),
+    (
+        "dark",
+        include_str!("../../../web/canvas/src/bundles/skin/stock/dark.js"),
+    ),
+    (
+        "glass",
+        include_str!("../../../web/canvas/src/bundles/skin/stock/glass.js"),
+    ),
 ];
+
+/// The tokens document of a page module: `export default <the tokens as JSON>;`.
+fn module_json(module: &str) -> Option<&str> {
+    module
+        .trim_end()
+        .strip_prefix("export default ")?
+        .strip_suffix(';')
+}
 
 /// The stock list as reflect gives it: `[{name, note, tokens}]`, parsed once.
 ///
 /// # Panics
-/// A stock tokens file that is not JSON (a build that ships a broken resource).
+/// A stock tokens module that is not `export default <JSON>;` (a build that ships a broken page).
 #[must_use]
 pub fn stock() -> &'static Value {
     static LIST: OnceLock<Value> = OnceLock::new();
@@ -57,7 +75,9 @@ pub fn stock() -> &'static Value {
             STOCK
                 .iter()
                 .map(|(name, doc)| {
-                    let tokens: Value = serde_json::from_str(doc).expect("a stock skin is JSON");
+                    let json =
+                        module_json(doc).expect("a stock skin module: `export default {…};`");
+                    let tokens: Value = serde_json::from_str(json).expect("a stock skin is JSON");
                     json!({"name": name, "note": NOTES.text(name), "tokens": tokens})
                 })
                 .collect(),

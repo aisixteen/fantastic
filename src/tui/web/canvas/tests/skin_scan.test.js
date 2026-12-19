@@ -17,6 +17,8 @@ const SRC = join(APP, "src");
 const COMPILER = "bundles/skin/tokens.js";
 /** The backgrounds' shader list: GLSL programs and their colour sets, drawn in the GL scene, not CSS. */
 const SHADERS = "bundles/backgrounds/list.js";
+/** The stock skins' token documents: the values the tokens ARE, not a source that writes one. */
+const TOKEN_DOCS = /^bundles\/skin\/stock\/[a-z]+\.js$/;
 /** The fewest sources the scans read (47 on 2026-12-11): a wrong root or a
  *  symlink that reads none fails here (#928). */
 const MIN_SOURCES = 40;
@@ -68,7 +70,7 @@ const NAMED = "white|black|red|green|blue|gray|grey|yellow|orange|purple|pink|si
 
 /** Every colour literal in `files`, as `rel:line literal`. */
 function colourLiterals(all) {
-  const files = all.filter((f) => f.rel !== SHADERS);
+  const files = all.filter((f) => f.rel !== SHADERS && !TOKEN_DOCS.test(f.rel));
   return [
     ...hits(files, /#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?!\w)/g),
     ...hits(files, /\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(/g).filter((h) => !h.startsWith(`${COMPILER}:`)),
