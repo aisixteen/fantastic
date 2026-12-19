@@ -137,7 +137,12 @@ pub async fn resolve(
     into: &Path,
 ) -> crate::Result<(PathBuf, PathBuf)> {
     let (repo, features, into) = (repo.to_path_buf(), features.to_vec(), into.to_path_buf());
+    // the build AND the copy under one lock: another test's build (other features) cannot
+    // land in between; a wait behind another test's build says so on its beat (a silent
+    // queue is stopped for no progress)
+    let lock = crate::browser::builds::build_lock(&repo.join(E2E_TARGET)).await?;
     tokio::task::spawn_blocking(move || -> crate::Result<(PathBuf, PathBuf)> {
+        let _lock = lock;
         let mut b: Option<PathBuf> =
             if let Some(a) = std::env::var_os("E2E_ARTIFACTS").filter(|a| !a.is_empty()) {
                 let a = PathBuf::from(a);
@@ -150,9 +155,6 @@ pub async fn resolve(
                     .map(PathBuf::from)
             };
         let (target, built) = (repo.join(E2E_TARGET), repo.join(VARIANTS));
-        // the build AND the copy under one lock: another test's build (other
-        // features) cannot land in between
-        let _lock = cargo_lock_dir(&repo)?;
         let prebuilt = oslayer::exe(&built.join(variant_name(&features)));
         if b.is_none() && prebuilt.is_file() {
             b = Some(prebuilt);
