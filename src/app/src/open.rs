@@ -1,6 +1,6 @@
 //! WHAT THE WINDOW OPENS: a folder, whose canvas kernel the app runs in its own
 //! process (`kernel`), or a canvas URL, opened as it is. Pure: the folder's
-//! paths, and whether the URL its canvas reports may be opened.
+//! paths, and its canvas's page on the loopback port the app picked.
 //!
 //! `tests/open.rs` includes this file as it is, so it names no `crate::` path.
 
@@ -42,30 +42,11 @@ pub fn state_dir(folder: &Path) -> PathBuf {
     folder.join(STATE_DIR)
 }
 
-/// The main canvas's URL as the canvas reports it (its `reflect`'s `url`, `kernel.rs`), opened
-/// only on this machine's loopback: a URL naming a wildcard (`0.0.0.0`, `::`), every
-/// interface, is refused, and so is one naming any address off the loopback.
-pub fn canvas_url(url: &str) -> Result<String, String> {
-    let host = host_of(url);
-    if matches!(host, "0.0.0.0" | "::") {
-        return Err(format!(
-            "the canvas's URL {url} names {host}, every interface, not only this machine's loopback"
-        ));
-    }
-    match Canvas::local(url) {
-        Some(_) => Ok(url.to_string()),
-        None => Err(format!(
-            "the canvas's URL {url} names {host}, not this machine's loopback"
-        )),
-    }
-}
+/// The address every canvas the app serves listens on, and the window opens it at.
+pub const LOOPBACK: &str = "127.0.0.1";
 
-/// The host of `url`'s authority, an IPv6 literal without its brackets.
-fn host_of(url: &str) -> &str {
-    let rest = url.split_once("://").map_or(url, |(_, r)| r);
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    match authority.strip_prefix('[') {
-        Some(v6) => v6.split(']').next().unwrap_or(""),
-        None => authority.rsplit_once(':').map_or(authority, |(h, _)| h),
-    }
+/// The page of canvas `canvas` on the canvas page `page`, served on the loopback at `port`
+/// (the port the app picked, `ports.rs`).
+pub fn canvas_page(port: u16, page: &str, canvas: &str) -> String {
+    format!("http://{LOOPBACK}:{port}/{page}/file/index.html?canvas={canvas}")
 }
