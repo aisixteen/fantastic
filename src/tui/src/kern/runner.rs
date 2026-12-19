@@ -281,11 +281,12 @@ impl Runner {
                     runtime: "rust".into(),
                     // `None` here means NO RECORD PROVIDER IS WIRED: the records
                     // stay in RAM, and the statusline says so rather than
-                    // implying the tree survives a restart.
+                    // implying the tree survives a restart. Wired, it is the one
+                    // the root's own `store_id` names (#920, no literal id).
                     provider: if self.host.volatile() {
                         None
                     } else {
-                        Some("store".into())
+                        self.host.store_id()
                     },
                     guid: None,
                 })
