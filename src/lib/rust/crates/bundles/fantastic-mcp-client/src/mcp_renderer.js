@@ -1,7 +1,10 @@
-// An MCP connector's renderer (`export function mount(ctx)`): its url, the server, and
-// its tools (each one of this agent's verbs, with its signature), live on its
-// `tools_listed`. It reads the page's plain `reflect` of the agent (one-line verb docs).
-// ⟳ is a `boot` on its own agent: it lists the server's tools again.
+import { ViewModel, computed, signal, view } from "@fantastic/client/vm.js";
+
+// AN MCP CONNECTOR'S RENDERER (`export function mount(ctx)`): its url, the server, and its tools
+// (each one of this agent's verbs, with its signature). MVVM (#1100): `McpVM` holds what is shown,
+// fed by the agent's plain `reflect` (one-line verb docs) and read again on its `tools_listed`;
+// `render` draws it; ⟳ is the `relist` command (a `boot` on its own agent: the server lists its
+// tools again).
 const CSS = `
 .mcp-view { padding: 12px 16px; height: 100%; overflow: auto; box-sizing: border-box;
   font: 12px/1.5 var(--fc-font-family-mono); color: var(--fc-color-text-cool); }
@@ -17,6 +20,102 @@ const CSS = `
 .mcp-view .tool b { color: var(--fc-color-status-ok); font-weight: 600; }
 `;
 
+/** Its own verbs, which are not the server's tools. */
+export const OWN = new Set(["boot", "reflect"]);
+
+/** What the view shows of a reflect reply `r` of agent `id`: {error}, or the connector. */
+export function mcpShape(r, id) {
+  if (!r || (typeof r.error === "string" && r.url === undefined)) return { error: r ? r.error : "no reply" };
+  const srv = r.server && typeof r.server === "object" ? r.server : {};
+  const verbs = r.verbs && typeof r.verbs === "object" && !Array.isArray(r.verbs) ? r.verbs : {};
+  return {
+    url: String(r.url ?? id),
+    server: (String(srv.name ?? "—") + " " + String(srv.version ?? "")).trim(),
+    last_error: typeof r.last_error === "string" && r.last_error !== "" ? r.last_error : null,
+    instructions: typeof r.instructions === "string" && r.instructions !== "" ? r.instructions : null,
+    tools: Object.entries(verbs)
+      .filter(([n]) => !OWN.has(n))
+      .map(([name, sig]) => ({ name, sig: typeof sig === "string" ? sig : "" })),
+    skipped: (Array.isArray(r.skipped) ? r.skipped : []).map((s) => "skipped " + String(s.name) + ": " + String(s.why)),
+  };
+}
+
+//   inputs     reply (the agent's last reflect, or {error})
+//   outputs    shown (`mcpShape`)
+//   commands   read(), relist()
+//   services   agent (ctx.agent: call, reflect, on), id
+export class McpVM extends ViewModel {
+  reply = signal(null);
+  shown = computed(() => mcpShape(this.reply.value, this.id));
+
+  constructor({ agent, id }) {
+    super();
+    this.agent = agent;
+    this.id = id;
+    // a listing redraws on `tools_listed`; a failed one shows on its reply (`last_error`)
+    this.own(
+      agent.on((ev) => {
+        if (ev && ev.type === "tools_listed") this.read();
+      }),
+    );
+    this.read();
+  }
+
+  /** The agent's reflect again. */
+  read() {
+    return this.agent.reflect({ tier: "oneliners" }).then(
+      (r) => this.#took(r),
+      (e) => this.#took({ error: String(e) }),
+    );
+  }
+
+  /** The server lists its tools again (the agent's own `boot`), then the view reads it. */
+  relist() {
+    return this.agent.call({ type: "boot" }).then(
+      () => this.read(),
+      (e) => this.#took({ error: String(e) }),
+    );
+  }
+
+  #took(r) {
+    if (!this.disposed) this.reply.value = r ?? null;
+  }
+}
+
+/** The view: `root` drawn from `vm.shown`; ⟳ calls `vm.relist`. */
+export function render(root, vm) {
+  const s = vm.shown.value;
+  const el = (tag, cls, text) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text) e.textContent = text;
+    return e;
+  };
+  root.replaceChildren();
+  if ("error" in s) {
+    root.append(el("div", "err", "✕ " + s.error));
+    return;
+  }
+  root.append(el("div", "url", s.url), el("div", "srv", s.server));
+  if (s.last_error !== null) root.append(el("div", "err", "✕ " + s.last_error));
+  if (s.instructions !== null) root.append(el("div", "skip", s.instructions));
+  const h = el("h4", "", "TOOLS · " + s.tools.length);
+  const again = el("button", "", "⟳ list again");
+  again.title = "ask the server for its tools again";
+  again.dataset.part = "mcp-relist";
+  again.addEventListener("click", () => void vm.relist());
+  h.append(again);
+  root.append(h);
+  for (const t of s.tools) {
+    const row = el("div", "tool");
+    row.dataset.part = "mcp-tool";
+    row.append(el("b", "", t.name));
+    if (t.sig) row.append(" — " + t.sig);
+    root.append(row);
+  }
+  for (const line of s.skipped) root.append(el("div", "skip", line));
+}
+
 export function mount(ctx) {
   const style = document.createElement("style");
   style.textContent = CSS;
@@ -25,55 +124,11 @@ export function mount(ctx) {
   root.className = "mcp-view";
   root.dataset.part = "mcp-view";
   ctx.body.appendChild(root);
-  const el = (tag, cls, text) => {
-    const e = document.createElement(tag);
-    if (cls) e.className = cls;
-    if (text) e.textContent = text;
-    return e;
-  };
-  let gone = false;
-  // its own verbs are not the server's tools
-  const OWN = new Set(["boot", "reflect"]);
-  const draw = (r) => {
-    if (gone) return;
-    root.replaceChildren();
-    if (!r || (typeof r.error === "string" && r.url === undefined)) {
-      root.append(el("div", "err", "✕ " + (r ? r.error : "no reply")));
-      return;
-    }
-    root.append(el("div", "url", String(r.url ?? ctx.id)));
-    const srv = r.server && typeof r.server === "object" ? r.server : {};
-    root.append(el("div", "srv", (String(srv.name ?? "—") + " " + String(srv.version ?? "")).trim()));
-    if (typeof r.last_error === "string" && r.last_error !== "") root.append(el("div", "err", "✕ " + r.last_error));
-    if (typeof r.instructions === "string" && r.instructions !== "") root.append(el("div", "skip", r.instructions));
-    const verbs = r.verbs && typeof r.verbs === "object" && !Array.isArray(r.verbs) ? r.verbs : {};
-    const tools = Object.entries(verbs).filter(([n]) => !OWN.has(n));
-    const h = el("h4", "", "TOOLS · " + tools.length);
-    const again = el("button", "", "⟳ list again");
-    again.title = "ask the server for its tools again";
-    again.dataset.part = "mcp-relist";
-    again.addEventListener("click", relist);
-    h.append(again);
-    root.append(h);
-    for (const [name, sig] of tools) {
-      const row = el("div", "tool");
-      row.dataset.part = "mcp-tool";
-      row.append(el("b", "", name));
-      if (typeof sig === "string" && sig) row.append(" — " + sig);
-      root.append(row);
-    }
-    for (const s of Array.isArray(r.skipped) ? r.skipped : []) root.append(el("div", "skip", "skipped " + String(s.name) + ": " + String(s.why)));
-  };
-  const redraw = () => ctx.agent.reflect({ tier: "oneliners" }).then(draw, (e) => draw({ error: String(e) }));
-  // its own list step; a listing redraws on `tools_listed`, a failure on its reply (`last_error`)
-  const relist = () => ctx.agent.call({ type: "boot" }).then(redraw, (e) => draw({ error: String(e) }));
-  redraw();
-  const off = ctx.agent.on((ev) => {
-    if (ev && ev.type === "tools_listed") redraw();
-  });
+  const vm = new McpVM({ agent: ctx.agent, id: ctx.id });
+  const off = view(root, vm, render);
   return () => {
-    gone = true;
     off();
+    vm.dispose();
     style.remove();
   };
 }
