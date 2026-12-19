@@ -1,21 +1,64 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import vm from "node:vm";
+import { StoreVM, mount, storeRows, storeState } from "../../../../lib/rust/crates/bundles/fantastic-ram-store/src/store_renderer.js";
+import { fakeAgent, fakeKernel, flush } from "./testkit.js";
 
-// THE STORE RENDERER (ram_store): it reads the store through its own `dump`, and a write the
-// store publishes (`appended`) reads it again by itself. An append has no page route, so the
-// live redraw is held here, not in the canvas e2e.
+// THE STORE RENDERER (ram_store, #1100): it reads the store through its own `dump`, and a write
+// the store publishes (`appended`) reads it again by itself. An append has no page route, so the
+// live redraw is held here, not in the canvas e2e. No DOM for the view-model.
 
-const JS = fileURLToPath(new URL("../../../../lib/rust/crates/bundles/fantastic-ram-store/src/store_renderer.js", import.meta.url));
-const src = readFileSync(JS, "utf8").replace(/^export function mount/m, "function mount");
+const texts = (vm) => vm.rows.value.map((r) => `${"  ".repeat(r.depth ?? 0)}${r.text}`);
+
+test("an appended row the store publishes is drawn by itself, read again through dump", async () => {
+  let rows = [];
+  const kernel = fakeKernel({ replies: { dump: () => ({ tables: { rows: rows.slice(), fold_refs: [] } }) } });
+  const vm = new StoreVM({ agent: fakeAgent(kernel, "r") });
+  await flush();
+  assert.deepEqual(texts(vm).slice(0, 2), ["OWNERS · 0 · 0 rows", "  no rows yet"]);
+  rows = [{ owner: "chat_a" }, { owner: "chat_a" }];
+  kernel.emit("r", { type: "appended" });
+  await flush();
+  assert.equal(texts(vm)[0], "OWNERS · 1 · 2 rows");
+  assert.equal(texts(vm)[1], "  chat_a  2 rows  0 folds");
+  // an event the view does not name reads nothing
+  const before = kernel.calls.length;
+  kernel.emit("r", { type: "boot" });
+  await flush();
+  assert.equal(kernel.calls.length, before);
+  vm.dispose();
+  assert.equal(kernel.watching("r"), 0, "disposing stops the live reads");
+});
+
+test("owners count their rows and folds; a refusal says the owners are not readable", () => {
+  const s = storeState({ tables: { rows: [{ owner: "b" }, { owner: "a" }, { owner: "a" }], fold_refs: [{ owner: "a" }] } });
+  assert.deepEqual(storeRows(s, null).map((r) => r.text), ["OWNERS · 2 · 3 rows", "a  2 rows  1 folds", "b  1 rows  0 folds", "SEARCH", "search your own rows"]);
+  assert.equal(storeRows(storeState({ error: "denied" }), null)[0].text, "owners not readable: denied");
+});
+
+test("a search shows its hits; an empty query asks nothing; a refusal is shown", async () => {
+  const kernel = fakeKernel({
+    replies: {
+      dump: { tables: { rows: [], fold_refs: [] } },
+      search: (_t, p) => (p.query === "bad" ? { error: "no" } : { matches: [{ id: 3, line: 7, text: "hi" }], total: 5, truncated: true }),
+    },
+  });
+  const vm = new StoreVM({ agent: fakeAgent(kernel, "r") });
+  await flush();
+  await vm.search("   ");
+  assert.equal(kernel.sent("r", "search").length, 0);
+  await vm.search(" hello ");
+  assert.deepEqual(kernel.sent("r", "search"), [{ type: "search", query: "hello" }]);
+  assert.deepEqual(texts(vm).slice(-2), ['  "hello" · 5 hits (truncated)', "  3:7  hi"]);
+  await vm.search("bad");
+  assert.equal(texts(vm).at(-1), "refused: no");
+});
 
 class El {
   children = [];
   attrs = {};
   className = "";
   textContent = "";
+  listeners = {};
   appendChild(c) {
     this.children.push(c);
     return c;
@@ -30,54 +73,30 @@ class El {
   setAttribute(k, v) {
     this.attrs[k] = v;
   }
-  addEventListener() {}
-}
-const find = (el, cls) => {
-  if (el.className.split(" ").includes(cls)) return el;
-  for (const c of el.children) {
-    const f = find(c, cls);
-    if (f) return f;
+  addEventListener(t, fn) {
+    this.listeners[t] = fn;
   }
-  return undefined;
-};
-const texts = (el) => el.children.map((c) => c.textContent);
-const settle = () => new Promise((r) => setTimeout(r, 0));
+}
 
-test("an appended row the store publishes is drawn by itself, read again through dump", async () => {
-  const ctx = vm.createContext({ document: { createElement: () => new El() } });
-  vm.runInContext(`${src}\nthis.mount = mount;`, ctx);
-  const mount = ctx.mount;
-  let rows = [];
-  const calls = [];
-  let listener = null;
+test("mount draws into its body, Enter in the box searches, unmounting stops the live reads", async () => {
+  const kernel = fakeKernel({ replies: { dump: { tables: { rows: [], fold_refs: [] } }, search: { matches: [], total: 0 } } });
   const body = new El();
-  const unmount = mount({
-    root: new El(),
-    body,
-    agent: {
-      call: async (p) => {
-        calls.push(p);
-        return p.type === "dump" ? { tables: { rows: rows.slice(), fold_refs: [] } } : {};
-      },
-      on: (fn) => {
-        listener = fn;
-        return () => (listener = null);
-      },
-    },
-  });
-  await settle();
-  const view = find(body, "body");
-  assert.deepEqual(texts(view).slice(0, 2), ["OWNERS · 0 · 0 rows", "  no rows yet"]);
-  rows = [{ owner: "chat_a" }, { owner: "chat_a" }];
-  listener({ type: "appended" });
-  await settle();
-  assert.equal(texts(view)[0], "OWNERS · 1 · 2 rows");
-  assert.equal(texts(view)[1], "  chat_a  2 rows  0 folds");
-  // an event the view does not name reads nothing
-  const before = calls.length;
-  listener({ type: "boot" });
-  await settle();
-  assert.equal(calls.length, before);
-  unmount();
-  assert.equal(listener, null, "unmounting stops the live reads");
+  globalThis.document = { createElement: () => new El() };
+  try {
+    const unmount = mount({ root: new El(), body, agent: fakeAgent(kernel, "r") });
+    await flush();
+    const [, ctl, view] = body.children[0].children;
+    assert.equal(view.children[0].textContent, "OWNERS · 0 · 0 rows");
+    const [input] = ctl.children;
+    input.value = "q";
+    let stopped = false;
+    input.listeners.keydown({ key: "Enter", stopPropagation: () => (stopped = true) });
+    await flush();
+    assert.ok(stopped, "a key typed in the box is not the canvas's");
+    assert.deepEqual(kernel.sent("r", "search"), [{ type: "search", query: "q" }]);
+    unmount();
+    assert.equal(kernel.watching("r"), 0);
+  } finally {
+    delete globalThis.document;
+  }
 });
