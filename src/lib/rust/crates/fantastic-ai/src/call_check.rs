@@ -86,17 +86,17 @@ fn git_risky_re() -> &'static [(&'static str, Regex)] {
     static R: OnceLock<Vec<(&'static str, Regex)>> = OnceLock::new();
     R.get_or_init(|| {
         [
-            ("git stash", r"\bgit\b[^;&|\n]*?\sstash\b"),
+            (crate::REFUSALS.text("call_check.git_stash"), r"\bgit\b[^;&|\n]*?\sstash\b"),
             (
-                "git reset --hard",
+                crate::REFUSALS.text("call_check.git_reset"),
                 r"\bgit\b[^;&|\n]*?\sreset\b[^;&|\n]*\s--hard\b",
             ),
             (
-                "git clean -f",
+                crate::REFUSALS.text("call_check.git_clean"),
                 r"\bgit\b[^;&|\n]*?\sclean\b[^;&|\n]*\s(?:-[A-Za-z]*f[A-Za-z]*|--force)\b",
             ),
             (
-                "git push --force",
+                crate::REFUSALS.text("call_check.git_push"),
                 r"\bgit\b[^;&|\n]*?\spush\b[^;&|\n]*\s(?:--force(?:-with-lease)?|-[A-Za-z]*f[A-Za-z]*)\b",
             ),
         ]

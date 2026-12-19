@@ -1,0 +1,41 @@
+@@ availability_shape
+fm_availability answered something that is not {{available, reason}}: {raw}
+
+@@ device_not_eligible
+device not eligible — this device cannot run Apple Intelligence
+
+@@ apple_intelligence_not_enabled
+Apple Intelligence is not enabled — turn it on in System Settings > Apple Intelligence & Siri
+
+@@ model_not_ready
+model not ready — the on-device model is still downloading or preparing; retry once it is ready
+
+@@ platform
+platform not macOS 26+ — this is {what}
+
+@@ unavailable
+the on-device model is unavailable: {reason}
+
+@@ effort_ignored
+ignored: the on-device model has no reasoning control
+
+@@ context_window
+context_window must be a positive int no larger than the on-device model's window ({size} tokens)
+
+@@ last_not_user
+{name}: the last message is not a user message (role {r}) — the on-device session answers a prompt
+
+@@ no_result
+the on-device stream ended without a result
+
+@@ delta_not_utf8
+the on-device stream sent a delta that is not UTF-8 ({e})
+
+@@ nul_byte
+request_json carries a NUL byte — the C ABI takes a NUL-terminated string
+
+@@ stream_refused
+fm_stream refused to start (handle 0: a NULL callback)
+
+@@ availability_null
+fm_availability returned NULL

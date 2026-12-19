@@ -44,9 +44,9 @@ use std::sync::{Arc, Mutex};
 /// tells the model nothing about how to retry, so it re-derives the envelope from
 /// the system prompt instead. Every other error on this path states the fix; so
 /// does this one.
-pub const NO_TARGET_ERROR: &str = "no target_id, so nothing was dispatched — a \
-send must name the AGENT it goes to: \"routing\": {\"target_id\": \"agent\"}, \"payload\": {\"type\": \
-\"verb\"}. Send `kernel` the verb `reflect` for the list of agent ids.";
+pub fn no_target_error() -> &'static str {
+    crate::REFUSALS.text("route.no_target")
+}
 
 /// What a send with no payload gets told, `{target}` filled in.
 ///
@@ -61,11 +61,7 @@ pub fn no_payload_error(target: &str) -> String {
     // `{target!r}`: the repr picks the quote (double when the text holds a
     // single one) and escapes `\`, `\t`, `\n` — wrapping the raw text in single
     // quotes printed `send to 'it's'` and `send to 'tab	there'`.
-    format!(
-        "send to {} carried no payload, so nothing was dispatched. \
-         A call names its verb in `type`, e.g. \"type\": \"reflect\".",
-        quote_str(target)
-    )
+    crate::REFUSALS.render("route.no_payload", &[("target", &quote_str(target))])
 }
 
 /// HAND `text` TO `dest` as a message. `born` is `dest`'s incarnation (and, to the agent
@@ -381,7 +377,10 @@ pub fn origin_line(result: &Value, target: &str, verb: &str, payload: &Value) ->
         .chars()
         .take(200)
         .collect();
-    format!("{target} {verb} {shown} — re-send it; the output may differ")
+    crate::REFUSALS.render(
+        "route.resend",
+        &[("target", target), ("verb", verb), ("shown", &shown)],
+    )
 }
 
 fn you_sent(args: &Map<String, Value>) -> Value {
@@ -536,7 +535,10 @@ async fn answer_refused(
         crate::life::notice(
             kernel,
             self_id,
-            &format!("[your inquiry answer did not reach {asker}: {why}]"),
+            &crate::REFUSALS.render(
+                "route.answer_lost",
+                &[("asker", &asker.to_string()), ("why", &why)],
+            ),
             client_id,
         )
         .await;
@@ -561,11 +563,7 @@ pub(crate) async fn answer_inquiry(
             .cloned()
     };
     let Some(client_id) = open else {
-        return Some(
-            "inquiry_answer: nothing asked you in this run — an answer goes to an inquiry you \
-             received (`[inquiry from …]`)"
-                .to_string(),
-        );
+        return Some(crate::REFUSALS.text("route.nothing_asked").to_string());
     };
     let answer = call.arguments.get("answer").cloned().unwrap_or(Value::Null);
     // THE PLACEHOLDER IS NOT AN ANSWER — a model copies the shown example back
@@ -574,11 +572,9 @@ pub(crate) async fn answer_inquiry(
         .as_str()
         .filter(|s| !py_strip(s).trim_matches('.').is_empty());
     let Some(real) = real else {
-        return Some(format!(
-            "that is the PLACEHOLDER, not an answer — `answer` came back as {}. Say what \
-             you actually concluded.",
-            py_repr_value(&answer)
-        ));
+        return Some(
+            crate::REFUSALS.render("route.placeholder", &[("answer", &py_repr_value(&answer))]),
+        );
     };
     let mut body = Map::new();
     body.insert("answer".to_string(), json!(real));
@@ -600,9 +596,7 @@ async fn keep_note(
         .and_then(|v| crate::tool_parse::typed::integer("of", v).ok());
     let summary = call.arguments.get("summary").and_then(Value::as_str);
     let (Some(of), Some(summary)) = (of, summary) else {
-        return Some(
-            "keep: it takes `of` the id of the reply and `summary` what to keep of it".to_string(),
-        );
+        return Some(crate::REFUSALS.text("route.keep_takes").to_string());
     };
     if let Err(why) = crate::memory::keep_check(self_id, kernel, of) {
         return Some(why);
@@ -649,7 +643,7 @@ fn jobs(kernel: &Kernel) -> Arc<JobChains> {
 /// The job id an exec job's end message names: its text opens with
 /// `[exec job <id> ended]` (`fantastic-exec/src/res/exit_message.txt`).
 fn ended_job_id(text: &str) -> Option<i64> {
-    text.strip_prefix("[exec job ")?
+    text.strip_prefix(crate::REFUSALS.text("route.exec_job_open"))?
         .split_once(" ended]")?
         .0
         .parse()
@@ -974,7 +968,7 @@ async fn route_typed(
 
         let Some(target) = target else {
             if let Some(rt) = reply_to {
-                let body = json!({"error": NO_TARGET_ERROR, "you_sent": you_sent(args)});
+                let body = json!({"error": no_target_error(), "you_sent": you_sent(args)});
                 units.push(Unit {
                     dest: rt,
                     target: "-".to_string(),
@@ -1000,13 +994,9 @@ async fn route_typed(
                     _ => "-".to_string(),
                 };
                 let body = json!({
-                    "error": format!(
-                        "reply_to={} names no agent, so nothing was dispatched to {}. \
-                         `reply_to` is where this call's reply goes (left out: back to \
-                         you) and never reaches the target — an argument of the \
-                         target's verb needs the name its docs give.",
-                        quote_str(rt),
-                        quote_str(target)
+                    "error": crate::REFUSALS.render(
+                        "route.reply_to_unknown",
+                        &[("reply_to", &quote_str(rt)), ("target", &quote_str(target))],
                     ),
                     "target": target,
                     "reply_to": rt,
@@ -1175,8 +1165,11 @@ async fn route_typed(
             match serde_json::from_value::<fantastic_kernel::declared::IdOrName>(id.clone()) {
                 Ok(id) => item = item.with_id(id),
                 Err(_) => {
-                    let refused =
-                        fantastic_kernel::refusal::bad("send", "id", "text or an integer");
+                    let refused = fantastic_kernel::refusal::bad(
+                        "send",
+                        "id",
+                        crate::REFUSALS.text("route.text_or_int"),
+                    );
                     if let Some(rt) = reply_to {
                         units.push(Unit {
                             dest: rt,
@@ -1551,9 +1544,13 @@ impl Reply {
             if let Some(obj) = shown.to_mut().as_object_mut() {
                 obj.insert(
                     "error".to_string(),
-                    json!(format!(
-                        "your message to {} hit its {}s deadline \u{2192} dead letter {pid}; resend or drop",
-                        o.target, self.deadline
+                    json!(crate::REFUSALS.render(
+                        "route.deadline",
+                        &[
+                            ("target", &o.target.to_string()),
+                            ("deadline", &self.deadline),
+                            ("pid", &pid.to_string()),
+                        ],
                     )),
                 );
             }
@@ -1690,11 +1687,7 @@ pub(crate) async fn resume_cut(
             let made = c.caller.as_deref() == Some(me) && c.task.is_some();
             let got = c.target == me && c.verb.as_deref() == Some("send");
             if made && c.target == me {
-                Some(format!(
-                    "[your own pass \u{b7} dead letter {}] a reply or reminder on its way to \
-                     you was cut before you read it",
-                    c.id
-                ))
+                Some(crate::REFUSALS.render("route.own_dead_letter", &[("id", &c.id.to_string())]))
             } else if made {
                 let id = c.id.to_string();
                 let head = header::reply_head(
@@ -1742,12 +1735,7 @@ pub(crate) async fn resume_cut(
         }
         return;
     }
-    let text = format!(
-        "[restart] The kernel stopped while this work was in flight, and a new kernel \
-         started on the same records. What was in flight cannot finish; each is a dead \
-         letter now:\n{}\nGo on from here.",
-        lines.join("\n")
-    );
+    let text = crate::REFUSALS.render("route.restart", &[("lines", &lines.join("\n"))]);
     // no arrival carries this notice: the agent's own id is its client
     crate::life::notice(kernel, self_id, &text, self_id.as_str()).await;
 }
@@ -1912,7 +1900,7 @@ mod tests {
     #[test]
     fn the_model_facing_error_strings_are_verbatim() {
         assert_eq!(
-            NO_TARGET_ERROR,
+            no_target_error(),
             "no target_id, so nothing was dispatched — a send must name the AGENT \
              it goes to: \"routing\": {\"target_id\": \"agent\"}, \"payload\": {\"type\": \"verb\"}. \
              Send `kernel` the verb `reflect` for the list of agent ids."

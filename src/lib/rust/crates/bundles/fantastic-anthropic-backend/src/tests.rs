@@ -1000,7 +1000,12 @@ impl wiremock::Respond for Runaway {
         let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
         let bound = body["max_tokens"].as_i64().unwrap_or(0);
         let mut events = vec![start()];
-        events.extend((0..bound / 1024).map(|_| text("\n</invoke")));
+        events.extend((0..bound / 1024).map(|_| {
+            text(&format!(
+                "\n{}",
+                fantastic_ai::grammar::Grammar::shipped().call_close()
+            ))
+        }));
         events.extend(stop("max_tokens"));
         ResponseTemplate::new(200).set_body_raw(sse(&events), "text/event-stream")
     }

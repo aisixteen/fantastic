@@ -54,9 +54,9 @@ fn availability_and_the_window_come_from_the_bridge() {
         FmAvailability::Available => {}
         FmAvailability::Unavailable(r) => assert!(
             [
-                FmReason::DEVICE_NOT_ELIGIBLE,
-                FmReason::APPLE_INTELLIGENCE_NOT_ENABLED,
-                FmReason::MODEL_NOT_READY,
+                FmReason::device_not_eligible(),
+                FmReason::apple_intelligence_not_enabled(),
+                FmReason::model_not_ready(),
                 "platform not macOS 26+ — this is ",
                 "unavailable for a reason this build does not know: ",
             ]

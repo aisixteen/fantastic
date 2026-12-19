@@ -1,0 +1,41 @@
+@@ no_program
+{backend}: `command` names no program
+
+@@ did_not_start
+{backend}: the engine `{engine}` did not start: {e}
+
+@@ exited_before_ready
+{backend}: the engine `{engine}` exited before READY{tail}
+
+@@ reading_failed
+{backend}: reading the engine `{engine}` failed: {e}
+
+@@ writing_failed
+{backend}: writing to the engine `{engine}` failed: {e}{tail}
+
+@@ exited_mid_reply
+{backend}: the engine `{engine}` exited mid-reply{tail}
+
+@@ outside_protocol
+{backend}: the engine `{engine}` printed a line outside the protocol: {line}
+
+@@ effort_ignored
+ignored: the engine protocol has no reasoning control
+
+@@ encoding_failed
+{backend}: encoding the prompt failed: {e}
+
+@@ tokenizer_read_failed
+{backend}: reading the tokenizer failed: {e}
+
+@@ tokenizer_unreadable
+{backend}: the tokenizer `{tokenizer}` cannot be read: {e}
+
+@@ decoding_failed
+{backend}: decoding failed: {e}
+
+@@ engine_gone
+{backend}: the engine is gone
+
+@@ command_required
+{backend}: `command` is required on the agent record — nothing is guessed (update_agent <id> command=[…])

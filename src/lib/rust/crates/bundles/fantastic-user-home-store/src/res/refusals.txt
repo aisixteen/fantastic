@@ -1,0 +1,50 @@
+@@ no_home
+neither {home_var} nor {user_home} is set — no home dir for saved set-ups
+
+@@ readable_by_others
+user_home_store: {path} is readable by others (mode {mode})
+
+@@ changed_since
+{verb}: {name} changed since you read it (you had {want}, it is {have})
+
+@@ changed_since_hint
+load_tree again, then retry
+
+@@ no_bundle
+persist_record: no bundle {hm} is linked into this build
+
+@@ forget_missing
+forget_record: no saved set-up {name}
+
+@@ prefer_missing
+prefer: no saved set-up {name}
+
+@@ not_chosen
+not chosen — pick plain or secure before storing a key
+
+@@ plain_text
+plain text in {dir}, one 0600 file per key store
+
+@@ keychain
+the keychain (namespace {namespace}, one item per key)
+
+@@ refs_not_map
+secrets: {refs} is not a map of key store to refs
+
+@@ refs_store_not_map
+secrets: {refs}: {store} is not a map of ref to host
+
+@@ no_guid
+user_store: the root carries no guid — nothing names this fantastic's folder
+
+@@ folder_taken
+user_store: the folder {name} is another fantastic's (or not one) — pick another name
+
+@@ holds_more
+user_store: {dir} holds more than {info} ({others}) — left as it is
+
+@@ unstore_self
+unstore: {guid} is this fantastic — its folder follows {switch}
+
+@@ unstore_missing
+unstore: no fantastic {guid} is stored

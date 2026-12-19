@@ -167,10 +167,13 @@ impl SessionTable {
                 let idlest = self.live.first().map_or(now, |(_, last)| *last);
                 let retry_after = (ttl - (now - idlest)).max(0.0);
                 return Err(ProviderError {
-                    message: format!(
-                        "{NAME}: all {slots} KV slots on this endpoint are live \
-                         (kv_overflow=reject) — retry in ~{retry_after:.0}s, or set \
-                         kv_overflow=evict to rotate the least-recently-used out"
+                    message: REFUSALS.render(
+                        "kv_slots_full",
+                        &[
+                            ("name", NAME),
+                            ("slots", &slots.to_string()),
+                            ("retry_after", &format!("{retry_after:.0}")),
+                        ],
                     ),
                     // the full table raises its own `KvSlotsFull(RuntimeError)`, and a
                     // raise renders as `<class name>: <message>`.
@@ -429,15 +432,31 @@ impl VllmProvider {
         let adapted = budget.min(call_max.div_euclid(2));
         if adapted < BUDGET_FLOOR {
             tracing::info!(
-                "{NAME}: no thinking_token_budget for a call bounded by max_tokens={call_max} \
-                 (half of it, {adapted}, is under the {BUDGET_FLOOR} floor)"
+                "{}",
+                REFUSALS.render(
+                    "no_thinking_budget",
+                    &[
+                        ("name", NAME),
+                        ("call_max", &call_max.to_string()),
+                        ("adapted", &adapted.to_string()),
+                        ("floor", &BUDGET_FLOOR.to_string()),
+                    ],
+                )
             );
             return Ok(None);
         }
         if adapted != budget {
             tracing::info!(
-                "{NAME}: thinking_token_budget {budget} adapted to {adapted} for a call \
-                 bounded by max_tokens={call_max}"
+                "{}",
+                REFUSALS.render(
+                    "budget_adapted",
+                    &[
+                        ("name", NAME),
+                        ("budget", &budget.to_string()),
+                        ("adapted", &adapted.to_string()),
+                        ("call_max", &call_max.to_string()),
+                    ],
+                )
             );
         }
         Ok(Some(adapted))
@@ -529,17 +548,18 @@ fn classify(
 ) -> ProviderError {
     // every branch here is the LINK failing, not the model or the request (#198)
     if connect && timeout {
-        ProviderError::transport(format!(
-            "{NAME}: no answer from {endpoint} within connect_timeout={}s — the \
-             instance is STOPPED (its SYNs are dropped), or the tunnel/port is wrong",
-            py_g(connect_timeout)
+        ProviderError::transport(REFUSALS.render(
+            "no_answer",
+            &[
+                ("name", NAME),
+                ("endpoint", endpoint),
+                ("seconds", &py_g(connect_timeout)),
+            ],
         ))
     } else if connect {
-        ProviderError::transport(format!(
-            "{NAME}: {endpoint} refused the connection — the host is up but vLLM is \
-             not listening yet (it loads for ~75 s after boot), or the tunnel in front \
-             of it is down"
-        ))
+        ProviderError::transport(
+            REFUSALS.render("refused", &[("name", NAME), ("endpoint", endpoint)]),
+        )
     } else if timeout {
         // the same stall every stream backend reports (#177)
         ProviderError::transport(
@@ -551,9 +571,9 @@ fn classify(
         )
     } else {
         let why = cause.map(|c| format!(" (cause: {c})")).unwrap_or_default();
-        ProviderError::transport(format!(
-            "{NAME}: {endpoint} dropped the stream mid-answer — vLLM died or \
-             restarted{why}; this pass is NOT complete"
+        ProviderError::transport(REFUSALS.render(
+            "dropped_stream",
+            &[("name", NAME), ("endpoint", endpoint), ("why", &why)],
         ))
     }
 }
@@ -614,7 +634,10 @@ impl Provider for VllmProvider {
             })?
         };
         if let Some(out) = rotated {
-            tracing::info!("{NAME}: KV slot rotated — conversation {out} out");
+            tracing::info!(
+                "{}",
+                REFUSALS.render("slot_rotated", &[("name", NAME), ("out", &out.to_string())])
+            );
         }
 
         let client = reqwest::Client::builder()
@@ -622,7 +645,11 @@ impl Provider for VllmProvider {
             // after connect, one deadline per read
             .read_timeout(Duration::from_secs_f64(self.read_clock))
             .build()
-            .map_err(|e| ProviderError::raised(format!("{NAME}: http client: {e}")))?;
+            .map_err(|e| {
+                ProviderError::raised(
+                    REFUSALS.render("http_client", &[("name", NAME), ("e", &e.to_string())]),
+                )
+            })?;
         // THE KEY, read before EACH request :
         // none on the record ⇒ no `Authorization` header at all.
         let key = self
@@ -647,15 +674,20 @@ impl Provider for VllmProvider {
                 .take(500)
                 .collect();
             let why = if matches!(status.as_u16(), 401 | 403) {
-                " — the door wants a key: name it in `credentials` ({store, ref})".to_string()
+                REFUSALS.text("wants_key").to_string()
             } else {
                 String::new()
             };
             // the shared classifier: a 5xx is the LINK (#198), a 401 or 404 no retry mends
-            return Err(ProviderError::raised(format!(
-                "{NAME}: {} answered HTTP {}{why}: {detail}",
-                self.endpoint,
-                status.as_u16()
+            return Err(ProviderError::raised(REFUSALS.render(
+                "answered_http",
+                &[
+                    ("name", NAME),
+                    ("endpoint", &self.endpoint),
+                    ("status", &status.as_u16().to_string()),
+                    ("why", &why),
+                    ("detail", &detail),
+                ],
             ))
             .for_status(status.as_u16()));
         }
@@ -728,14 +760,25 @@ fn consume_sse(
                             // clean completion). The answer is complete: end it as
                             // a clean close, and log what broke.
                             tracing::warn!(
-                                "{NAME}: the stream from {} broke after its finish_reason — \
-                                 the answer is complete: {}",
-                                st.endpoint,
-                                error_chain(&e)
+                                "{}",
+                                REFUSALS.render(
+                                    "broke_after_finish",
+                                    &[
+                                        ("name", NAME),
+                                        ("endpoint", &st.endpoint),
+                                        ("error", &error_chain(&e)),
+                                    ],
+                                )
                             );
                             // the cut tail may be half a line: it is ignored, not an error
                             if let Err(tail) = st.decode_buffered(true, &mut pending) {
-                                tracing::warn!("{NAME}: ignoring the cut tail: {}", tail.message);
+                                tracing::warn!(
+                                    "{}",
+                                    REFUSALS.render(
+                                        "ignoring_tail",
+                                        &[("name", NAME), ("message", &tail.message)],
+                                    )
+                                );
                             }
                             st.end(&mut pending);
                         } else {
@@ -858,7 +901,10 @@ impl SseState {
         })?;
         // An `{"error": {..}}` chunk after the 200 is a failed pass, with its own message (issue #945).
         if let Some(err) = obj.get("error").filter(|e| e.is_object()) {
-            return Err(ProviderError::in_stream_error("vllm: stream error", err));
+            return Err(ProviderError::in_stream_error(
+                REFUSALS.text("stream_error"),
+                err,
+            ));
         }
         // `usage.prompt_tokens` and a `length` finish → `max_tokens`
         fantastic_ai::think::note_openai_usage(&obj, &self.report);
@@ -904,10 +950,9 @@ impl SseState {
             out.push_back(Ok(ProviderEvent::Token(m.to_string())));
         }
         if !self.saw_finish {
-            out.push_back(Err(ProviderError::transport(format!(
-                "{NAME}: the stream from {} ended without a finish_reason — vLLM died \
-                 mid-answer; this pass is NOT complete",
-                self.endpoint
+            out.push_back(Err(ProviderError::transport(REFUSALS.render(
+                "no_finish_reason",
+                &[("name", NAME), ("endpoint", &self.endpoint)],
             ))));
             return;
         }
@@ -926,10 +971,9 @@ impl SseState {
             .as_deref()
             == Some("max_tokens");
         if let (true, Some(bound)) = (cut, self.main_pass_max) {
-            out.push_back(Err(ProviderError::raised(format!(
-                "{NAME}: the pass was cut at max_tokens={bound} (finish_reason=length) — \
-                 it did not finish; raise the chat's max_tokens, or lower \
-                 its effort"
+            out.push_back(Err(ProviderError::raised(REFUSALS.render(
+                "cut_at_max_tokens",
+                &[("name", NAME), ("bound", &bound.to_string())],
             ))));
         }
     }
@@ -942,10 +986,9 @@ impl SseState {
 fn required_int(meta: &Map<String, Value>, key: &str) -> Result<i64, ProviderError> {
     match meta.get(key).and_then(Value::as_i64) {
         Some(n) => Ok(n),
-        None => Err(ProviderError::value_error(format!(
-            "{NAME}: `{key}` is not on the agent record, a positive int, and was not read \
-             from the server (update_agent <id> {key}=…)"
-        ))),
+        None => Err(ProviderError::value_error(
+            REFUSALS.render("not_on_record", &[("name", NAME), ("key", key)]),
+        )),
     }
 }
 
@@ -1016,9 +1059,9 @@ fn configure(
     let sampling = sampling(meta);
     let budget = thinking_cap(meta);
     let Some(kv_overflow) = meta.get("kv_overflow").and_then(Value::as_str) else {
-        return Err(ProviderError::value_error(format!(
-            "{NAME}: `kv_overflow` is not on the agent record (update_agent <id> kv_overflow=…)"
-        )));
+        return Err(ProviderError::value_error(
+            REFUSALS.render("no_kv_overflow", &[("name", NAME)]),
+        ));
     };
     let dialect = meta
         .get("server_dialect")
@@ -1116,11 +1159,7 @@ pub fn validate(meta: &Map<String, Value>, record: &Map<String, Value>) -> Optio
         && !endpoint.trim().is_empty()
         && server::metrics_url(&merged).is_none()
     {
-        return Some(format!(
-            "kv_slots is left to the server, but the endpoint '{endpoint}' does not end in \
-             /v1, so its metrics page is not known — set metrics_url (the server's /metrics \
-             page) or kv_slots"
-        ));
+        return Some(REFUSALS.render("kv_slots_left", &[("endpoint", endpoint)]));
     }
     None
 }
@@ -1402,3 +1441,7 @@ mod tests_server;
 /// The descriptions of this crate's verb and record schemas, by key (#760).
 pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
     fantastic_kernel::texts::Texts::new(include_str!("res/schema.txt"));
+
+/// This crate's refusal and error texts, by key (#760).
+pub(crate) static REFUSALS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/refusals.txt"));

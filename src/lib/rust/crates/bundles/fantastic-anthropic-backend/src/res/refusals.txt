@@ -1,0 +1,65 @@
+@@ http_client
+{name}: http client: {e}
+
+@@ no_answer
+{name}: no answer from {endpoint} within {seconds}s
+
+@@ could_not_connect
+{name}: could not connect to {endpoint}
+
+@@ wants_key
+ — the API wants a key: name it in `credentials` ({store, ref})
+
+@@ answered_http
+{name}: {endpoint} answered HTTP {status}{why}: {detail}
+
+@@ dropped_stream
+{name}: {endpoint} dropped the stream mid-answer; this pass is NOT complete
+
+@@ stream_error
+{name}: {endpoint} stream error: {type}: {message}
+
+@@ usage_log_no_bridge
+{path}: usage_log is set and the record has no file_bridge_id
+
+@@ no_message_stop
+{name}: the stream from {endpoint} ended without message_stop; this pass is NOT complete
+
+@@ cut_at_max_tokens
+{name}: the pass was cut at max_tokens={bound} (stop_reason=max_tokens) — it did not finish; raise the chat's max_tokens, or lower its effort
+
+@@ chat_no_max_tokens
+{name}: the chat names no `max_tokens`, a positive int, and it was not read from the API (update_agent <chat> max_tokens=…)
+
+@@ left_to_api
+{first} is left to the API, but the endpoint '{endpoint}' does not end in /messages, so the model list is not known — set {fields}
+
+@@ no_models_url
+the endpoint {endpoint} does not end in /messages, so the model list is not known
+
+@@ get_failed
+GET {url}: {e}
+
+@@ unreachable
+GET {url} failed — the API is not reachable there
+
+@@ get_answered_http
+GET {url} answered HTTP {code}{why}
+
+@@ no_data_list
+GET {url} answered HTTP 200 without a `data` list — not a model list
+
+@@ field_no_models_url
+{first}: the endpoint {endpoint} does not end in /messages, so the model list is not known — set {first} on the record
+
+@@ field_unreachable
+{first}: GET {url} failed — the API is not reachable there; set {first} on the record
+
+@@ field_answered_http
+{first}: GET {url} answered HTTP {code}{why}; set {first} on the record
+
+@@ names_no
+{f}: {url} names no {src}; set {f} on the record
+
+@@ values_do_not_fit
+the API's values do not fit the record: {bad}

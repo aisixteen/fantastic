@@ -2,6 +2,7 @@
 # The test no_new_prose_stays_in_any_crate (refusal/check_tests.rs) holds the crate to this list:
 # a literal not here fails it, and so does a line here whose literal has left the code. Move a
 # text to a resource file and drop its line; never add one.
+# Left on purpose: fantastic-bundle sits below the kernel and cannot use its Texts (circular); these are Python-compat OSError and path texts.
 oserror.rs: unexpected end of data
 oserror.rs: invalid start byte
 oserror.rs: invalid continuation byte

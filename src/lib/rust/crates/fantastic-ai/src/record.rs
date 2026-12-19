@@ -32,7 +32,7 @@ pub enum ContextStrategy {
 pub enum CallForm {
     /// `{"name": …, "arguments": {…}}`.
     Json,
-    /// `<invoke name="…"><parameter name="…">…</parameter></invoke>`, the same calls.
+    /// The XML twin (the grammar's `xml` tags), the same calls.
     Xml,
 }
 

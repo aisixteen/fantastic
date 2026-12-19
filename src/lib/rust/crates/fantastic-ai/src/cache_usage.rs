@@ -148,7 +148,10 @@ fn chats(kernel: &Kernel) -> Vec<fantastic_kernel::AgentId> {
 /// last answer settles the call.
 pub(crate) async fn cache_usage(kernel: &Arc<Kernel>, settle: crate::steps::Settle) {
     let Some(asker) = Asker::current() else {
-        return settle.reply(refusal(UNKNOWN_AGENT, "cache_usage: no one asked"));
+        return settle.reply(refusal(
+            UNKNOWN_AGENT,
+            crate::REFUSALS.text("cache_usage.no_asker"),
+        ));
     };
     let all = chats(kernel);
     if all.is_empty() {

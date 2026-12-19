@@ -31,7 +31,7 @@ pub fn served_model(body: &str, url: &str) -> Result<String, String> {
     let models = serde_json::from_str::<Value>(body)
         .ok()
         .and_then(|v| v.get("models").and_then(Value::as_array).cloned())
-        .ok_or_else(|| format!("model: GET {url} is not a model list"))?;
+        .ok_or_else(|| crate::REFUSALS.render("not_a_model_list", &[("url", url)]))?;
     let names: Vec<Value> = models
         .iter()
         .filter(|m| m.is_object())
@@ -50,9 +50,7 @@ pub fn served_model(body: &str, url: &str) -> Result<String, String> {
             } else {
                 served
             };
-            Err(format!(
-                "model: {url} serves {served} — not one model; set model on the record"
-            ))
+            Err(crate::REFUSALS.render("serves", &[("url", url), ("served", &served)]))
         }
     }
 }
@@ -82,20 +80,13 @@ pub(crate) async fn read_model_at(
     if let Some(k) = secret.as_deref().filter(|k| !k.is_empty()) {
         req = req.bearer_auth(k);
     }
-    let unreachable = || {
-        format!(
-            "model: GET {url} failed — the server is not reachable there; set model on the record"
-        )
-    };
+    let unreachable = || crate::REFUSALS.render("unreachable", &[("url", &url)]);
     let resp = req.send().await.map_err(|_| (None, unreachable()))?;
     let code = resp.status().as_u16();
     if code != 200 {
         return Err((
             Some(code),
-            format!(
-                "model: GET {url} answered HTTP {code} — the server (or a door in front of it) \
-                 does not serve it; set model on the record"
-            ),
+            crate::REFUSALS.render("http_status", &[("url", &url), ("code", &code.to_string())]),
         ));
     }
     let body = resp.text().await.map_err(|_| (None, unreachable()))?;

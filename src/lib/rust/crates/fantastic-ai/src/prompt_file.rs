@@ -151,10 +151,12 @@ pub(crate) fn current(
     let meta = crate::helpers::agent_meta(self_id, kernel);
     if ref_of(&meta).is_none() {
         if let Some(path) = named(&meta, "system_prompt_file") {
-            return Err(PromptFileError(format!(
-                "{self_id}: system_prompt_file {} is set but the record has no file_bridge_id \
-                 — name the file view it is read through",
-                quote_str(path)
+            return Err(PromptFileError(crate::REFUSALS.render(
+                "prompt_file.no_bridge",
+                &[
+                    ("self_id", &self_id.to_string()),
+                    ("path", &quote_str(path)),
+                ],
             )));
         }
         return Ok(None);
@@ -162,12 +164,14 @@ pub(crate) fn current(
     let table = files(kernel);
     let all = table.lock().expect("prompt files");
     match all.get(self_id.as_str()) {
-        Some(FileState { error: Some(e), .. }) => Err(PromptFileError(format!(
-            "{self_id}: system_prompt_file: {e}"
+        Some(FileState { error: Some(e), .. }) => Err(PromptFileError(crate::REFUSALS.render(
+            "prompt_file.error",
+            &[("self_id", &self_id.to_string()), ("e", &e.to_string())],
         ))),
         Some(st) => Ok(st.text.clone()),
-        None => Err(PromptFileError(format!(
-            "{self_id}: system_prompt_file: not read yet"
+        None => Err(PromptFileError(crate::REFUSALS.render(
+            "prompt_file.not_read",
+            &[("self_id", &self_id.to_string())],
         ))),
     }
 }
@@ -296,7 +300,10 @@ async fn reread<R: Send + 'static>(
             };
             if err.is_none() && txt.as_deref().is_some_and(|t| py_strip(t).is_empty()) {
                 txt = None;
-                err = Some(format!("{} {}: the file is empty", file.0, file.1));
+                err = Some(crate::REFUSALS.render(
+                    "prompt_file.empty",
+                    &[("view", &file.0.to_string()), ("path", &file.1.to_string())],
+                ));
             }
             if let Some(st) = files(&k).lock().expect("prompt files").get_mut(me.as_str()) {
                 st.text = txt;

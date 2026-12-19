@@ -1,0 +1,78 @@
+@@ imap_connect
+mail: IMAP connect to {host}:{port}: {e}
+
+@@ imap_host
+mail: imap host {host}: {e}
+
+@@ imap_tls
+mail: IMAP TLS to {host}:{port}: {e}
+
+@@ imap_greeting
+mail: IMAP greeting from {host}: {e}
+
+@@ imap_login_refused
+mail: IMAP login refused by {host} — check the stored username and password
+
+@@ no_message
+mail: no message {uid} in {mailbox}
+
+@@ too_large
+mail: message {uid} is larger than {max} bytes — not fetched
+
+@@ unreadable
+mail: message {uid} could not be read
+
+@@ no_attachment
+mail: message {uid} has no attachment named {name}
+
+@@ attachment_too_large
+mail: attachment {name} is {size} bytes, over the {max}-byte cap — not returned
+
+@@ no_message_to_reply
+mail: no message {uid} in {mailbox} to reply to
+
+@@ no_field
+{id}: no `{field}` on the record — name the server (host, port, tls)
+
+@@ malformed
+{id}: the record's `{field}` is malformed: {e}
+
+@@ tls_false
+{id}: the record's `{field}` has tls false for a host that is not this machine — refused, nothing connected
+
+@@ no_login
+{me}: no login
+
+@@ mailbox_not_allowed
+{id}: mailbox {mailbox} is not in this agent's `mailboxes`
+
+@@ recipient_not_allowed
+{id}: recipient {bad} is not in this agent's `send_allow` — nothing was asked or sent
+
+@@ send_question
+Send this mail?
+To: {to}
+Subject: {subject}
+
+{text}
+
+@@ reply_needs_mailbox
+{aid}: reply_to_uid needs a mailbox in `mailboxes`
+
+@@ only_a_person
+{id}: answer_inquiry: only a person answers a send's approval, not the agent {who}
+
+@@ mark_needs
+mail: mark needs `seen` or `flag`
+
+@@ bad_username
+the stored username is not a mail address
+
+@@ smtp_host
+smtp host
+
+@@ smtp_login_refused
+mail: SMTP login refused by {host} — check the stored username and password
+
+@@ smtp_send
+mail: SMTP send via {host}: {text}

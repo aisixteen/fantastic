@@ -103,7 +103,7 @@ pub fn mirrors(schema: &Value) -> Result<Vec<Mirror>, String> {
     let mut found = Vec::new();
     walk(schema, &[], &mut found);
     if count_all(schema) != found.len() {
-        return Err("an x-mcp-header outside a chain of `properties` keys".to_string());
+        return Err(crate::REFUSALS.text("header_outside_chain").to_string());
     }
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
@@ -114,13 +114,12 @@ pub fn mirrors(schema: &Value) -> Result<Vec<Mirror>, String> {
                     .all(|c| c.is_ascii_alphanumeric() || TCHAR.contains(c))
         });
         let Some(n) = ok else {
-            return Err(format!(
-                "x-mcp-header {} is not an HTTP header token",
-                py_repr_value(&name)
-            ));
+            return Err(
+                crate::REFUSALS.render("header_not_token", &[("name", &py_repr_value(&name))])
+            );
         };
         if !seen.insert(n.to_lowercase()) {
-            return Err(format!("x-mcp-header {} is not unique", quote_str(n)));
+            return Err(crate::REFUSALS.render("header_not_unique", &[("name", &quote_str(n))]));
         }
         let mut node = schema;
         for key in &path {
@@ -128,10 +127,9 @@ pub fn mirrors(schema: &Value) -> Result<Vec<Mirror>, String> {
         }
         let ty = node.get("type").cloned().unwrap_or(Value::Null);
         if !matches!(ty.as_str(), Some("integer" | "string" | "boolean")) {
-            return Err(format!(
-                "x-mcp-header {} is on a {} property — only integer, string or boolean",
-                quote_str(n),
-                py_repr_value(&ty)
+            return Err(crate::REFUSALS.render(
+                "header_wrong_type",
+                &[("name", &quote_str(n)), ("type", &py_repr_value(&ty))],
             ));
         }
         out.push((n.to_string(), path));
@@ -163,9 +161,9 @@ pub fn param_headers(
                 if big {
                     let mut r = refusal(
                         BAD_ARG,
-                        format!(
-                            "{}={n} is outside the integers an MCP header carries",
-                            path.join(".")
+                        crate::REFUSALS.render(
+                            "int_outside",
+                            &[("path", &path.join(".")), ("n", &n.to_string())],
                         ),
                     );
                     with(&mut r, "arg", json!(path[0]));
@@ -202,7 +200,10 @@ fn protocol_error(url: &str, err: &Value) -> McpError {
     let Some(e) = err.as_object() else {
         return fail(refusal(
             TRANSPORT_ERROR,
-            format!("mcp {url}: a malformed error {}", py_repr_value(err)),
+            crate::REFUSALS.render(
+                "malformed_error",
+                &[("url", url), ("error", &py_repr_value(err))],
+            ),
         ));
     };
     let code = e.get("code").cloned().unwrap_or(Value::Null);
@@ -221,9 +222,13 @@ fn protocol_error(url: &str, err: &Value) -> McpError {
                 .unwrap_or(Value::Null);
             let mut r = coded(
                 TRANSPORT_ERROR,
-                format!(
-                    "mcp {url}: the server speaks {} — this client speaks {PROTOCOL}",
-                    py_repr_value(&supported)
+                crate::REFUSALS.render(
+                    "server_speaks",
+                    &[
+                        ("url", url),
+                        ("speaks", &py_repr_value(&supported)),
+                        ("protocol", PROTOCOL),
+                    ],
                 ),
                 &code,
             );
@@ -237,10 +242,9 @@ fn protocol_error(url: &str, err: &Value) -> McpError {
                 .unwrap_or(Value::Null);
             fail(coded(
                 TRANSPORT_ERROR,
-                format!(
-                    "mcp {url}: the server needs client capabilities {} this client does not \
-                     offer",
-                    py_repr_value(&need)
+                crate::REFUSALS.render(
+                    "needs_capabilities",
+                    &[("url", url), ("need", &py_repr_value(&need))],
                 ),
                 &code,
             ))
@@ -248,8 +252,8 @@ fn protocol_error(url: &str, err: &Value) -> McpError {
         Some(-32020) => {
             let mut r = refusal_hint(
                 TRANSPORT_ERROR,
-                format!("mcp {url}: header mismatch — {msg}"),
-                "the tool's inputSchema may have changed: boot re-lists the tools",
+                crate::REFUSALS.render("header_mismatch", &[("url", url), ("msg", &msg)]),
+                crate::REFUSALS.text("schema_changed"),
             );
             with(&mut r, "mcp_code", code);
             fail(r)
@@ -269,7 +273,7 @@ fn settle(url: &str, msg: &Value) -> Result<Map<String, Value>, McpError> {
     let Some(m) = msg.as_object() else {
         return Err(fail(refusal(
             TRANSPORT_ERROR,
-            format!("mcp {url}: not a JSON-RPC message"),
+            crate::REFUSALS.render("not_jsonrpc", &[("url", url)]),
         )));
     };
     if let Some(err) = m.get("error") {
@@ -278,7 +282,7 @@ fn settle(url: &str, msg: &Value) -> Result<Map<String, Value>, McpError> {
     let Some(result) = m.get("result").and_then(Value::as_object) else {
         return Err(fail(refusal(
             TRANSPORT_ERROR,
-            format!("mcp {url}: a response with no result"),
+            crate::REFUSALS.render("no_result", &[("url", url)]),
         )));
     };
     let rtype = result
@@ -288,7 +292,10 @@ fn settle(url: &str, msg: &Value) -> Result<Map<String, Value>, McpError> {
     if !matches!(rtype.as_str(), Some("complete" | "input_required")) {
         return Err(fail(refusal(
             TRANSPORT_ERROR,
-            format!("mcp {url}: unknown resultType {}", py_repr_value(&rtype)),
+            crate::REFUSALS.render(
+                "unknown_result_type",
+                &[("url", url), ("type", &py_repr_value(&rtype))],
+            ),
         )));
     }
     Ok(result.clone())
@@ -344,7 +351,7 @@ fn send_error(url: &str, e: &reqwest::Error) -> McpError {
     if e.is_connect() {
         fail(refusal(
             NOT_CONNECTED,
-            format!("mcp {url}: cannot connect: {e}"),
+            crate::REFUSALS.render("cannot_connect", &[("url", url), ("e", &e.to_string())]),
         ))
     } else {
         fail(refusal(TRANSPORT_ERROR, format!("mcp {url}: {e}")))
@@ -383,9 +390,13 @@ pub async fn connect(url: &str, key: Option<&str>) -> Result<Map<String, Value>,
     if !names.contains(&PROTOCOL) {
         return Err(fail(refusal(
             TRANSPORT_ERROR,
-            format!(
-                "mcp {url}: the server speaks {} — this client speaks {PROTOCOL}",
-                py_repr_value(&versions)
+            crate::REFUSALS.render(
+                "server_speaks",
+                &[
+                    ("url", url),
+                    ("speaks", &py_repr_value(&versions)),
+                    ("protocol", PROTOCOL),
+                ],
             ),
         )));
     }
@@ -467,14 +478,17 @@ where
     let status = resp.status().as_u16();
     if status == 401 || status == 403 {
         let why = if key.is_some() {
-            "refused the key"
+            crate::REFUSALS.text("refused_key")
         } else {
-            "needs a key"
+            crate::REFUSALS.text("needs_key")
         };
         let mut r = refusal_hint(
             UNAUTHORIZED,
-            format!("mcp {url}: HTTP {status} — the server {why}"),
-            "the key is a credential-store ref: credentials={store, ref}, field api_key",
+            crate::REFUSALS.render(
+                "http_denied",
+                &[("url", url), ("status", &status.to_string()), ("why", why)],
+            ),
+            crate::REFUSALS.text("key_hint"),
         );
         with(&mut r, "http_status", json!(status));
         return Err(fail(r));
@@ -510,7 +524,7 @@ where
         let msg: Value = serde_json::from_slice(&raw).map_err(|e| {
             fail(refusal(
                 TRANSPORT_ERROR,
-                format!("mcp {url}: the answer is not JSON: {e}"),
+                crate::REFUSALS.render("answer_not_json", &[("url", url), ("e", &e.to_string())]),
             ))
         })?;
         return settle(url, &msg);
@@ -538,7 +552,8 @@ where
                     let msg: Value = serde_json::from_str(&event).map_err(|e| {
                         fail(refusal(
                             TRANSPORT_ERROR,
-                            format!("mcp {url}: an SSE event is not JSON: {e}"),
+                            crate::REFUSALS
+                                .render("sse_not_json", &[("url", url), ("e", &e.to_string())]),
                         ))
                     })?;
                     if msg.is_object() && msg.get("id").is_none() && msg.get("method").is_some() {
@@ -553,7 +568,7 @@ where
         }
         return Err(fail(refusal(
             TRANSPORT_CLOSED,
-            format!("mcp {url}: the stream ended before the response"),
+            crate::REFUSALS.render("stream_ended", &[("url", url)]),
         )));
     }
     let shown = if ctype.is_empty() {
@@ -563,6 +578,9 @@ where
     };
     Err(fail(refusal(
         TRANSPORT_ERROR,
-        format!("mcp {url}: unexpected content-type {}", quote_str(&shown)),
+        crate::REFUSALS.render(
+            "unexpected_content_type",
+            &[("url", url), ("type", &quote_str(&shown))],
+        ),
     )))
 }

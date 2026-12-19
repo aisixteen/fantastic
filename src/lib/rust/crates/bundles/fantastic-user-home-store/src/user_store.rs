@@ -121,12 +121,9 @@ impl Me {
     }
 
     fn guid(&self) -> Result<&str, Value> {
-        self.guid.as_deref().ok_or_else(|| {
-            refusal(
-                NOT_FOUND,
-                "user_store: the root carries no guid — nothing names this fantastic's folder",
-            )
-        })
+        self.guid
+            .as_deref()
+            .ok_or_else(|| refusal(NOT_FOUND, crate::REFUSALS.text("no_guid")))
     }
 
     /// The folder's name: the one given, else the guid.
@@ -303,7 +300,10 @@ impl Place {
         let target = fantastics_dir(self.home()?).join(&name);
         let at = self.find(me.guid()?)?;
         if target.exists() && at.as_ref() != Some(&target) {
-            let mut r = refusal(BAD_ARG, format!("user_store: the folder {name:?} is another fantastic's (or not one) — pick another name"));
+            let mut r = refusal(
+                BAD_ARG,
+                crate::REFUSALS.render("folder_taken", &[("name", &format!("{name:?}"))]),
+            );
             with(&mut r, "arg", json!("name"));
             return Err(r);
         }
@@ -323,10 +323,13 @@ impl Place {
         if !others.is_empty() {
             return Err(refusal(
                 BAD_ARG,
-                format!(
-                    "user_store: {} holds more than {INFO} ({}) — left as it is",
-                    dir.display(),
-                    others.join(", ")
+                crate::REFUSALS.render(
+                    "holds_more",
+                    &[
+                        ("dir", &dir.display().to_string()),
+                        ("info", INFO),
+                        ("others", &others.join(", ")),
+                    ],
                 ),
             ));
         }
@@ -358,14 +361,20 @@ impl Place {
         if me.guid.as_deref() == Some(guid) {
             let mut r = refusal_hint(
                 BAD_ARG,
-                format!("unstore: {guid} is this fantastic — its folder follows {SWITCH}"),
+                crate::REFUSALS.render(
+                    "unstore_self",
+                    &[("guid", &guid.to_string()), ("switch", SWITCH)],
+                ),
                 format!("send {{\"type\": \"{SWITCH}\", \"value\": false}}"),
             );
             with(&mut r, "arg", json!("guid"));
             return Err(r);
         }
         let Some(dir) = self.find(guid)? else {
-            let mut r = refusal(NOT_FOUND, format!("unstore: no fantastic {guid} is stored"));
+            let mut r = refusal(
+                NOT_FOUND,
+                crate::REFUSALS.render("unstore_missing", &[("guid", &guid.to_string())]),
+            );
             with(&mut r, "arg", json!("guid"));
             return Err(r);
         };

@@ -50,7 +50,9 @@ pub const HANDLER_MODULE: &str = "mcp_client.tools";
 /// The bundle's name.
 pub const NAME: &str = "mcp_client";
 /// What a binary item past the first carries instead of its bytes.
-pub const OMITTED: &str = "one binary body per reply — this item's bytes were not sent";
+pub fn omitted() -> &'static str {
+    REFUSALS.text("omitted")
+}
 
 /// What the bundle is for — its one short man text.
 const MAN: &str = include_str!("res/man.txt");
@@ -174,7 +176,7 @@ fn b64(url: &str, s: &Value) -> Result<Vec<u8>, McpError> {
         .map_err(|e| {
             McpError(refusal(
                 TRANSPORT_ERROR,
-                format!("mcp {url}: invalid base64 in a content item: {e}"),
+                REFUSALS.render("invalid_base64", &[("url", url), ("e", &e.to_string())]),
             ))
         })
 }
@@ -186,7 +188,7 @@ fn body(url: &str, data: &Value, sent: &mut Option<Blob>) -> Result<Map<String, 
     let mut out = Map::new();
     out.insert("size".into(), json!(raw.len()));
     if sent.is_some() {
-        out.insert("omitted".into(), json!(OMITTED));
+        out.insert("omitted".into(), json!(omitted()));
     } else {
         out.insert("body".into(), json!("bytes"));
         *sent = Some(Blob::key("bytes", raw));
@@ -212,7 +214,7 @@ pub fn answer(
         }
         return Ok((
             json!({
-                "error": format!("{tool}: the server needs input this client cannot give yet"),
+                "error": REFUSALS.render("needs_input", &[("tool", &tool)]),
                 "input_required": ir,
             }),
             None,
@@ -270,7 +272,7 @@ pub fn answer(
             .collect();
         let text = text.join("\n");
         let err = if text.is_empty() {
-            format!("{tool}: the tool reported an error")
+            REFUSALS.render("tool_error", &[("tool", &tool)])
         } else {
             text
         };
@@ -389,7 +391,10 @@ impl McpClientBundle {
                 if seen.contains(c) {
                     return Err(McpError(refusal(
                         TRANSPORT_ERROR,
-                        format!("mcp {url}: tools/list repeated cursor {}", py_repr_value(c)),
+                        REFUSALS.render(
+                            "repeated_cursor",
+                            &[("url", &url), ("cursor", &py_repr_value(c))],
+                        ),
                     )));
                 }
                 seen.push(c.clone());
@@ -401,16 +406,15 @@ impl McpClientBundle {
         for t in tools {
             let name = t.get("name").cloned().unwrap_or(Value::Null);
             let Some(n) = name.as_str().filter(|n| !n.is_empty()) else {
-                skipped.push(json!({"name": name, "why": "a tool with no name"}));
+                skipped.push(json!({"name": name, "why": REFUSALS.text("no_name")}));
                 continue;
             };
             if reserved(n) {
-                skipped
-                    .push(json!({"name": n, "why": "the kernel or this bundle answers that verb"}));
+                skipped.push(json!({"name": n, "why": REFUSALS.text("reserved")}));
                 continue;
             }
             if table.iter().any(|(k, _)| k == n) {
-                skipped.push(json!({"name": n, "why": "listed twice"}));
+                skipped.push(json!({"name": n, "why": REFUSALS.text("listed_twice")}));
                 continue;
             }
             let schema = t.get("inputSchema").cloned().unwrap_or_else(|| json!({}));
@@ -636,3 +640,7 @@ mod tests;
 /// The descriptions of this crate's verb and record schemas, by key (#760).
 pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
     fantastic_kernel::texts::Texts::new(include_str!("res/schema.txt"));
+
+/// This crate's refusal and error texts, by key (#760).
+pub(crate) static REFUSALS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/refusals.txt"));

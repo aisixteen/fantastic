@@ -263,12 +263,9 @@ fn one_shot_bootstrap(
 
 /// The four-line usage for a single positional with no verb, byte for byte. Printed to stderr; the
 /// process then exits 2.
-const USAGE: &str = concat!(
-    "usage: fantastic <id> <verb> [k=v ...]\n",
-    "       fantastic reflect [<id>]\n",
-    "       fantastic                              (interactive REPL when stdin is a tty;\n",
-    "                                               daemon if the root says daemon: true)",
-);
+fn usage() -> &'static str {
+    TEXTS.text("usage")
+}
 
 /// `KEY=value` lines from `.env`
 /// in the cwd into the environment. Blank and `#` lines skipped, a leading
@@ -510,7 +507,7 @@ async fn dispatch(
         // THE DAEMON'S OWN LOCK — the flock the bootstrap takes; a live holder
         // refuses with `init`'s line (see [`one_shot_bootstrap`]).
         let Some(booted) = one_shot_bootstrap(&state_dir, &work_dir, |pid| {
-            format!("[init] another fantastic owns this dir (pid={pid}). Stop it first.")
+            TEXTS.render("init_owned", &[("pid", &pid.to_string())])
         })?
         else {
             return Ok(ExitCode::from(1));
@@ -562,10 +559,7 @@ async fn dispatch(
         // holder refuses with the `[call]` line, not the kernel's LockHeld
         // text (see [`one_shot_bootstrap`]).
         let Some(booted) = one_shot_bootstrap(&state_dir, &work_dir, |pid| {
-            format!(
-                "[call] another fantastic owns this dir (pid={pid}). Stop it, or forward \
-                 your call over the WS bridge (see ws_bridge bundle)."
-            )
+            TEXTS.render("call_owned", &[("pid", &pid.to_string())])
         })?
         else {
             return Ok(ExitCode::from(1));
@@ -603,7 +597,7 @@ async fn dispatch(
         let opts = BootstrapOptions::one_shot(&state_dir, &work_dir);
         let booted = bootstrap::bootstrap(register_default_bundles(), opts)?;
         apply_ledger_cap(&booted, cap);
-        eprintln!("{USAGE}");
+        eprintln!("{}", usage());
         // The exit 2 still runs the shutdown chain.
         stop_kernel(&booted.kernel).await;
         return Ok(ExitCode::from(2));
@@ -669,7 +663,9 @@ async fn dispatch(
         Err(e) => {
             stop_kernel(&kernel).await;
             bootstrap::shutdown(&state_dir)?;
-            return Err(format!("cannot install the stop-signal handlers: {e}").into());
+            return Err(TEXTS
+                .render("no_signal_handlers", &[("e", &e.to_string())])
+                .into());
         }
     };
 
@@ -779,7 +775,7 @@ fn typed_payload(
             return Err(fantastic_kernel::refusal::bad(
                 verb,
                 kv,
-                "written k=v (an argument without `=` is refused, never dropped)",
+                TEXTS.text("written_kv"),
             ));
         };
         pairs.push((k.to_string(), v.to_string()));
@@ -859,7 +855,7 @@ mod catalog_tests {
 /// writes to the PROCESS environment, which the whole test binary shares.
 #[cfg(test)]
 mod cli_shell_tests {
-    use super::{ledger_cap_from, load_dotenv, USAGE};
+    use super::{ledger_cap_from, load_dotenv, usage};
 
     fn write_env(body: &str) -> (tempfile::TempDir, std::path::PathBuf) {
         let tmp = tempfile::TempDir::new().unwrap();
@@ -943,7 +939,7 @@ mod cli_shell_tests {
 
     #[test]
     fn usage_is_four_lines() {
-        let lines: Vec<&str> = USAGE.split('\n').collect();
+        let lines: Vec<&str> = usage().split('\n').collect();
         assert_eq!(lines.len(), 4);
         assert_eq!(lines[0], "usage: fantastic <id> <verb> [k=v ...]");
         assert_eq!(lines[1], "       fantastic reflect [<id>]");

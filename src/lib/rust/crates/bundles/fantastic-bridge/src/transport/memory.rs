@@ -65,7 +65,7 @@ impl MemoryTransport {
         use std::sync::atomic::Ordering;
         if self.own_closed.load(Ordering::SeqCst) || self.peer_closed.load(Ordering::SeqCst) {
             return Err(TransportError::ConnectionClosed(
-                "MemoryTransport closed".into(),
+                crate::REFUSALS.text("mem_closed").into(),
             ));
         }
         self.out
@@ -99,7 +99,7 @@ impl BridgeTransport for MemoryTransport {
             // be detected via the atomic flag.)
             if self.own_closed.load(Ordering::SeqCst) {
                 return Err(TransportError::ConnectionClosed(
-                    "MemoryTransport: own side closed".into(),
+                    crate::REFUSALS.text("mem_own_closed").into(),
                 ));
             }
             if self.peer_closed.load(Ordering::SeqCst) {
@@ -107,7 +107,7 @@ impl BridgeTransport for MemoryTransport {
                     return Ok(v);
                 }
                 return Err(TransportError::ConnectionClosed(
-                    "MemoryTransport: peer closed".into(),
+                    crate::REFUSALS.text("mem_peer_closed").into(),
                 ));
             }
             // Race the queue against the close notification so we
@@ -118,7 +118,7 @@ impl BridgeTransport for MemoryTransport {
                     match msg {
                         Some(v) => return Ok(v),
                         None => return Err(TransportError::ConnectionClosed(
-                            "MemoryTransport: channel dropped".into(),
+                            crate::REFUSALS.text("mem_dropped").into(),
                         )),
                     }
                 }
@@ -128,7 +128,7 @@ impl BridgeTransport for MemoryTransport {
                 }
                 _ = self.own_close.notified() => {
                     return Err(TransportError::ConnectionClosed(
-                        "MemoryTransport: own side closed".into(),
+                        crate::REFUSALS.text("mem_own_closed").into(),
                     ));
                 }
             }

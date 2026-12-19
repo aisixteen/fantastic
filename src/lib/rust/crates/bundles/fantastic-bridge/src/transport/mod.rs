@@ -62,7 +62,11 @@ impl fmt::Display for TransportError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::ConnectionClosed(m) => write!(f, "ConnectionClosed: {m}"),
-            Self::Other(m) => write!(f, "transport error: {m}"),
+            Self::Other(m) => write!(
+                f,
+                "{}",
+                crate::REFUSALS.render("transport_error", &[("m", m)])
+            ),
         }
     }
 }
@@ -116,7 +120,7 @@ pub trait BridgeTransport: Send + Sync {
     /// (memory/ws/relay) override it.
     async fn send_binary(&self, _header: Value, _body: Blob) -> Result<(), TransportError> {
         Err(TransportError::Other(
-            "transport does not carry binary frames".into(),
+            crate::REFUSALS.text("no_binary").into(),
         ))
     }
 
@@ -143,12 +147,12 @@ pub trait BridgeTransport: Send + Sync {
     /// Directory snapshot from a relay-kernel router (`relay_connector` only):
     /// `{peers:[{guid,status,last_seen,since}]}`. Default: not a relay transport.
     async fn list_peers(&self, _timeout_s: f64) -> Value {
-        serde_json::json!({"error": "transport has no relay directory"})
+        serde_json::json!({"error": crate::REFUSALS.text("no_directory")})
     }
     /// Subscribe to the relay directory; `peer_*` events re-emit on the connector
     /// inbox. Default: not a relay transport.
     async fn watch_directory(&self, _timeout_s: f64) -> Value {
-        serde_json::json!({"error": "transport has no relay directory"})
+        serde_json::json!({"error": crate::REFUSALS.text("no_directory")})
     }
     /// Stop the directory subscription. Default: no-op.
     async fn unwatch_directory(&self) -> Value {
@@ -158,6 +162,6 @@ pub trait BridgeTransport: Send + Sync {
     /// reflects into `list_peers` + a `peer_updated` event). Default: not a relay
     /// transport.
     async fn set_identity(&self, _attrs: Value) -> Value {
-        serde_json::json!({"error": "transport has no relay directory"})
+        serde_json::json!({"error": crate::REFUSALS.text("no_directory")})
     }
 }

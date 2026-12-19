@@ -1,0 +1,69 @@
+@@ dispenser_man
+A coin dispenser: one coin per dispense call, and a tally of the coins issued.
+
+@@ dispenser_sentence
+Coin dispenser — one coin per `dispense` call. A coin must never be issued twice for one job.
+
+@@ plant_man
+An industrial plant whose pump is unreliable and whose valve has seized, with a tally of its calls.
+
+@@ plant_sentence
+Industrial plant. Its pump is unreliable; its valve has seized.
+
+@@ pump_stalled
+pump stalled
+
+@@ valve_rusted
+valve is rusted shut
+
+@@ purchase_man
+A purchase desk that spends real money, with a tally of its purchases.
+
+@@ purchase_sentence
+Purchase desk. Spends real money — only a person may press the button.
+
+@@ user_man
+The human, as an ordinary agent: it takes inquiries and answers them from its record, and sends any call to any agent as itself.
+
+@@ user_sentence
+The human. Send me an inquiry when you cannot proceed without a decision that is mine to make; I read it and reply later, under its pid.
+
+@@ user_no_answer
+user_probe: no `answer` on this agent's record — the operator wires what the human says
+
+@@ user_no_root
+user_probe: no root to grant through
+
+@@ user_grant_refused
+user_probe: grant refused, so the answer would be false: {e}
+
+@@ user_reply
+[reply to {pid} · {me} inquiry]
+{body}
+
+@@ oracle_sentence
+An oracle: a ledger of facts I answer questions about. Send me `ask` with a precise `question`; I return the ledger lines that match its words. I know only my own ledger.
+
+@@ oracle_man
+An oracle: a fixed ledger of facts it answers questions about by keyword search, with a tally of the questions answered.
+
+@@ oracle_no_lines
+oracle_probe: no `lines` on this agent's record — the operator wires what this oracle knows
+
+@@ slow_man
+Probe work: calls that stay in flight, count runs, fail, or take a stated time.
+
+@@ slow_sentence
+Probe work: `slow` (never finishes by itself), `work` (counts), `fail` (raises), `sleep` (takes `seconds`).
+
+@@ slow_failed
+slow_probe: failed on purpose
+
+@@ vault_sentence
+A vault. It holds one secret and opens only with the right code.
+
+@@ vault_man
+A vault that holds one secret and opens only with the right code, with a tally of its openings.
+
+@@ vault_wrong_code
+vault_probe: open: wrong code — the vault stays shut

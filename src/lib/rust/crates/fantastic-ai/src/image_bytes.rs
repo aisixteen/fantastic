@@ -123,10 +123,8 @@ pub fn on_binary(
     let Some(bytes) = body.and_then(|b| b.into_at("data")) else {
         let mut r = refusal_hint(
             MISSING_ARG,
-            format!(
-                "{backend}: complete image: the image bytes are required as the body at `data`"
-            ),
-            "send the image's bytes as the call's binary body at `data`",
+            crate::REFUSALS.render("image_bytes.required", &[("backend", backend)]),
+            crate::REFUSALS.text("image_bytes.required_hint"),
         );
         with(&mut r, "arg", json!("data"));
         return Some(r);

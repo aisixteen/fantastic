@@ -109,8 +109,9 @@ where
         Err(_elapsed) => {
             guard.take();
             connected.store(false, Ordering::SeqCst);
-            Err(SendFail::Failed(format!(
-                "timed out after {SEND_TIMEOUT:?} (peer not reading)"
+            Err(SendFail::Failed(crate::REFUSALS.render(
+                "send_timeout",
+                &[("timeout", &format!("{SEND_TIMEOUT:?}"))],
             )))
         }
     }
@@ -131,7 +132,7 @@ impl From<SendFail> for TransportError {
         match f {
             // `ConnectionClosed("relay_connector: not connected")`.
             SendFail::NotConnected => {
-                Self::ConnectionClosed("relay_connector: not connected".into())
+                Self::ConnectionClosed(crate::REFUSALS.text("rc_not_connected_plain").into())
             }
             SendFail::Failed(m) => Self::ConnectionClosed(m),
         }
@@ -227,9 +228,11 @@ pub type ConnectNext = Box<
 /// THE network dial — the one place a relay socket opens:
 /// the WS upgrade request (path GUID + subprotocol + auth header).
 async fn open_ws(url: &str, token: &str) -> Result<WsStream, TransportError> {
-    let mut req = url
-        .into_client_request()
-        .map_err(|e| TransportError::Other(format!("relay url {url}: {e}")))?;
+    let mut req = url.into_client_request().map_err(|e| {
+        TransportError::Other(
+            crate::REFUSALS.render("relay_url", &[("url", url), ("e", &e.to_string())]),
+        )
+    })?;
     {
         let h = req.headers_mut();
         h.append(
@@ -238,17 +241,22 @@ async fn open_ws(url: &str, token: &str) -> Result<WsStream, TransportError> {
         );
         h.append(
             "X-Fantastic-Auth",
-            HeaderValue::from_str(token)
-                .map_err(|e| TransportError::Other(format!("relay auth header: {e}")))?,
+            HeaderValue::from_str(token).map_err(|e| {
+                TransportError::Other(
+                    crate::REFUSALS.render("relay_auth", &[("e", &e.to_string())]),
+                )
+            })?,
         );
     }
     let dial = connect_async_with_config(req, Some(super::ws_config()), false);
     match tokio::time::timeout(HANDSHAKE_TIMEOUT, dial).await {
         Ok(Ok((stream, _resp))) => Ok(stream),
-        Ok(Err(e)) => Err(TransportError::Other(format!("relay connect {url}: {e}"))),
-        Err(_) => Err(TransportError::Other(format!(
-            "relay connect {url}: timeout"
-        ))),
+        Ok(Err(e)) => Err(TransportError::Other(
+            crate::REFUSALS.render("relay_connect", &[("url", url), ("e", &e.to_string())]),
+        )),
+        Err(_) => Err(TransportError::Other(
+            crate::REFUSALS.render("relay_connect_timeout", &[("url", url)]),
+        )),
     }
 }
 
@@ -347,7 +355,7 @@ impl RelayTransport {
         // No socket ⇒ `not_connected` BEFORE an id is spent; then the id
         // counter is bumped and the id is `dir_{n}` — the first id is `dir_1`.
         if self.sink.lock().await.is_none() {
-            return json!({"error":"relay_connector: not connected","reason":"not_connected"});
+            return json!({"error": crate::REFUSALS.text("rc_not_connected_plain"),"reason":"not_connected"});
         }
         let id = format!(
             "dir_{}",
@@ -370,10 +378,10 @@ impl RelayTransport {
             self.relay_pending.lock().unwrap().remove(&id);
             return match fail {
                 SendFail::NotConnected => {
-                    json!({"error":"relay_connector: not connected","reason":"not_connected"})
+                    json!({"error": crate::REFUSALS.text("rc_not_connected_plain"),"reason":"not_connected"})
                 }
                 SendFail::Failed(m) => {
-                    json!({"error": format!("relay_connector: directory send failed: {m}"),
+                    json!({"error": crate::REFUSALS.render("directory_send_failed", &[("m", &m)]),
                            "reason":"transport_error"})
                 }
             };
@@ -383,9 +391,9 @@ impl RelayTransport {
             _ => {
                 self.relay_pending.lock().unwrap().remove(&id);
                 json!({
-                    "error": format!(
-                        "relay_connector: directory timeout after {}s",
-                        fantastic_bundle::py_float_repr(timeout_s)
+                    "error": crate::REFUSALS.render(
+                        "directory_timeout",
+                        &[("secs", &fantastic_bundle::py_float_repr(timeout_s))],
                     ),
                     "reason": "timeout"
                 })
@@ -561,7 +569,9 @@ impl Sup {
         *self.sink.lock().await = None;
         let _ = self
             .tx
-            .send(Err(TransportError::ConnectionClosed("relay closed".into())))
+            .send(Err(TransportError::ConnectionClosed(
+                crate::REFUSALS.text("relay_closed").into(),
+            )))
             .await;
     }
 }
@@ -747,7 +757,7 @@ impl BridgeTransport for RelayTransport {
         match rx.recv().await {
             Some(r) => r,
             None => Err(TransportError::ConnectionClosed(
-                "relay reader ended".into(),
+                crate::REFUSALS.text("relay_reader_ended").into(),
             )),
         }
     }

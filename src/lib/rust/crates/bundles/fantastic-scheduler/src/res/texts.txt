@@ -12,3 +12,30 @@ scheduler {scheduler}: schedule {schedule} not fired, its only_if check failed: 
 
 @@ only_if_error_reply
 an error reply
+
+@@ no_store
+scheduler: the root is not a kernel_state loader — no store
+
+@@ skipping
+scheduler {agent_id}: skipping a schedule: {why}
+
+@@ persist_failed
+scheduler {agent_id}: persist failed: {error}
+
+@@ wrongly_shaped
+stored schedule is wrongly shaped: {e}
+
+@@ history_persist_failed
+scheduler {agent_id}: history persist failed: {error}
+
+@@ tick_crashed
+scheduler tick crashed for {sid}
+
+@@ list_origin
+{agent_id} list — re-send; changes as schedules change
+
+@@ not_found
+schedule {sid} not found
+
+@@ history_origin
+{agent_id} history — re-send; grows as schedules fire

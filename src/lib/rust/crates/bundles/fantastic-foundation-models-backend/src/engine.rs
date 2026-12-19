@@ -10,6 +10,7 @@
 //! must produce itself (a platform the bridge is not built for) use the same
 //! sentences.
 
+use crate::REFUSALS;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
@@ -64,9 +65,7 @@ impl FmAvailability {
         match (available, reason) {
             (Some(true), _) => Self::Available,
             (Some(false), Some(r)) => Self::Unavailable(r.to_string()),
-            _ => Self::Unavailable(format!(
-                "fm_availability answered something that is not {{available, reason}}: {raw}"
-            )),
+            _ => Self::Unavailable(REFUSALS.render("availability_shape", &[("raw", raw)])),
         }
     }
 }
@@ -76,18 +75,25 @@ pub struct FmReason;
 
 impl FmReason {
     /// The device cannot run Apple Intelligence.
-    pub const DEVICE_NOT_ELIGIBLE: &'static str =
-        "device not eligible — this device cannot run Apple Intelligence";
+    #[must_use]
+    pub fn device_not_eligible() -> &'static str {
+        REFUSALS.text("device_not_eligible")
+    }
     /// Apple Intelligence is off.
-    pub const APPLE_INTELLIGENCE_NOT_ENABLED: &'static str =
-        "Apple Intelligence is not enabled — turn it on in System Settings > Apple Intelligence & Siri";
+    #[must_use]
+    pub fn apple_intelligence_not_enabled() -> &'static str {
+        REFUSALS.text("apple_intelligence_not_enabled")
+    }
     /// The model is still downloading or preparing.
-    pub const MODEL_NOT_READY: &'static str = "model not ready — the on-device model is still downloading or preparing; retry once it is ready";
+    #[must_use]
+    pub fn model_not_ready() -> &'static str {
+        REFUSALS.text("model_not_ready")
+    }
 
     /// Not macOS 26 or later, naming what it is instead.
     #[must_use]
     pub fn platform(what: &str) -> String {
-        format!("platform not macOS 26+ — this is {what}")
+        REFUSALS.render("platform", &[("what", what)])
     }
 }
 
@@ -95,7 +101,7 @@ impl FmReason {
 /// `fmUnavailableMessage`.
 #[must_use]
 pub fn unavailable_message(reason: &str) -> String {
-    format!("the on-device model is unavailable: {reason}")
+    REFUSALS.render("unavailable", &[("reason", reason)])
 }
 
 /// One prior message: `user` (a prompt the model was given) or `assistant` (what it

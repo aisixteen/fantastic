@@ -239,9 +239,13 @@ impl RouteTable {
                     .iter()
                     .any(|t| t.method.is_none() && t.path == route.path)
                 {
-                    return Some(format!(
-                        "web: a second catch-all WS {} declared by {child}; {other} already holds it — only one catch-all WS leg per host (give one leg a literal route)",
-                        route.path
+                    return Some(crate::REFUSALS.render(
+                        "second_catch_all",
+                        &[
+                            ("path", &route.path.to_string()),
+                            ("child", &child.to_string()),
+                            ("other", &other.to_string()),
+                        ],
                     ));
                 }
             }
@@ -256,9 +260,14 @@ impl RouteTable {
                         .method
                         .as_ref()
                         .map_or("WS".to_string(), |m| m.to_string());
-                    return Some(format!(
-                        "web: route {kind} {} declared by {child} is already declared by {other}",
-                        route.path
+                    return Some(crate::REFUSALS.render(
+                        "route_taken",
+                        &[
+                            ("kind", &kind),
+                            ("path", &route.path.to_string()),
+                            ("child", &child.to_string()),
+                            ("other", &other.to_string()),
+                        ],
                     ));
                 }
             }
@@ -436,7 +445,7 @@ pub(crate) fn not_found() -> Response {
         StatusCode::NOT_FOUND,
         &[],
         Some("application/json"),
-        br#"{"detail":"Not Found"}"#.to_vec(),
+        crate::REFUSALS.text("detail_not_found").as_bytes().to_vec(),
     )
 }
 
@@ -446,7 +455,10 @@ pub(crate) fn method_not_allowed(allow: &Method) -> Response {
         StatusCode::METHOD_NOT_ALLOWED,
         &[(header::ALLOW, allow.as_str().to_string())],
         Some("application/json"),
-        br#"{"detail":"Method Not Allowed"}"#.to_vec(),
+        crate::REFUSALS
+            .text("detail_method_not_allowed")
+            .as_bytes()
+            .to_vec(),
     )
 }
 

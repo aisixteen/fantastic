@@ -321,7 +321,13 @@ pub(crate) fn self_text(self_id: &AgentId, me: &Value) -> String {
         ),
         other => other,
     };
-    format!("You are `{}`. {}", self_id, render_reflect(&me))
+    crate::REFUSALS.render(
+        "assembly.you_are",
+        &[
+            ("id", &self_id.to_string()),
+            ("reflect", &render_reflect(&me)),
+        ],
+    )
 }
 
 /// THE system block a pass uses, as `decl` writes it: the block the run fixed at its first
@@ -479,7 +485,7 @@ impl From<BlockFail> for fantastic_kernel::bundle::BundleError {
             BlockFail::FoldAnchor(e) => e.into(),
             // the helper's steps answer every task request before they end
             BlockFail::Pending => {
-                MemoryStoreError("a helper's task request was left unanswered".to_string()).into()
+                MemoryStoreError(crate::REFUSALS.text("helper_unanswered").to_string()).into()
             }
         }
     }
@@ -577,7 +583,7 @@ pub(crate) fn assemble_read(
             {
                 "store"
             } else {
-                "store (stale array)"
+                crate::REFUSALS.text("assembly.stale_array")
             }
         }
     };

@@ -1,0 +1,2 @@
+Your summary below was CUT OFF at the budget ({budget} tokens) before it ended. Write it again, shorter, so it ENDS within the budget — keep the title line, the reasons, the binding rules and every quoted error; drop narration. Output only the summary.
+

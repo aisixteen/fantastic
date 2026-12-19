@@ -97,7 +97,7 @@ impl From<crate::assembly::BlockFail> for GenFailure {
             crate::assembly::BlockFail::FoldAnchor(e) => Self::FoldAnchor(e),
             // the helper's steps answer every task request before they end
             crate::assembly::BlockFail::Pending => Self::Store(MemoryStoreError(
-                "a helper's task request was left unanswered".to_string(),
+                crate::REFUSALS.text("helper_unanswered").to_string(),
             )),
         }
     }
@@ -224,7 +224,7 @@ fn observed(run: &mut Run, how: Result<Generation, GenFailure>) {
 /// the notice is the request's last message, after them. No imperative: the model decides
 /// what to answer.
 fn arrived_notice(n: usize) -> String {
-    format!("[{n} message(s) arrived while you were working — they are above.]")
+    crate::REFUSALS.render("loop.arrived", &[("n", &n.to_string())])
 }
 
 /// A PASS'S FIRST STEP: take the tail, assemble, send the request; the step ends there.
@@ -844,7 +844,7 @@ fn projection_failure(f: crate::projection::ProjectFail) -> GenFailure {
         ProjectFail::FoldAnchor(e) => GenFailure::FoldAnchor(e),
         // the projection's steps answer every summary before they end
         ProjectFail::Pending => GenFailure::Store(MemoryStoreError(
-            "a helper's task request was left unanswered".to_string(),
+            crate::REFUSALS.text("helper_unanswered").to_string(),
         )),
     }
 }
@@ -1839,8 +1839,13 @@ async fn retry(mut run: Run, message: String) {
         "role": "user",
         "parent": Value::Null,
         "kind": "notice",
-        "content": format!(
-            "[retry {attempt}/{retries}] the link dropped ({message}) — retrying the pass"
+        "content": crate::REFUSALS.render(
+            "loop.retry",
+            &[
+                ("attempt", &attempt.to_string()),
+                ("retries", &retries.to_string()),
+                ("message", &message.to_string()),
+            ],
         ),
     });
     // the visible notice row is a step; the retry goes on once the store took it
@@ -1889,10 +1894,7 @@ fn failed_row(run: &Run, reason: &str) -> Value {
     json!({
         "role": "user",
         "kind": "error",
-        "content": format!(
-            "[pass failed] {reason}. No answer was stored, and nothing this pass meant \
-             to send was dispatched."
-        ),
+        "content": crate::REFUSALS.render("loop.pass_failed", &[("reason", reason)]),
         "id": run.kernel.mint_id(),
         "parent": run.parent,
     })

@@ -1,0 +1,38 @@
+@@ no_such_ref
+{name}: no such ref {ref}
+
+@@ record_backend
+{name}: the record's backend: {e}
+
+@@ no_home
+Could not determine home directory.
+
+@@ bound_to_host
+{name}: ref {ref} is bound to host {bound}, not {other} — refused, nothing read
+
+@@ not_private
+{name}: credential file {file} must be a regular file owned by this user with mode 0600 (is 0o{mode}, uid {uid}) — refused, nothing read
+
+@@ no_keychain
+credential_store: the keychain backend has no OS keychain
+
+@@ no_keychain_on
+credential_store: the keychain backend has no OS keychain on {os} in this runtime — choose backend file or env
+
+@@ env_unset
+{name}: ref {ref} reads {field} from ${var}, which is unset
+
+@@ env_no_put
+'_Env' object has no attribute 'put'
+
+@@ env_no_drop
+'_Env' object has no attribute 'drop'
+
+@@ env_set_read_only
+{name} set: the env backend is read-only — set the environment variable and name it in the ref's `env`
+
+@@ no_value
+{name}: ref {ref} has no value in the backend
+
+@@ env_forget_read_only
+{name} forget: the env backend is read-only — unset the environment variable its ref names

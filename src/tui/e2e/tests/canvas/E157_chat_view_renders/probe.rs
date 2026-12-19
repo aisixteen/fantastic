@@ -13,7 +13,7 @@
 //! e) a message to the chat from outside the page (its own `send`, another client) while
 //!    the stub holds the answer: the view shows it before any answer, then once, above it (#963);
 //! f) a second chat whose provider writes calls in the `xml` form: the person's message is
-//!    answered in words and a raw `<invoke>` call; once the pass settles the bubble shows
+//!    answered in words and a raw call in our XML twin's form; once the pass settles the bubble shows
 //!    the words alone, with no reload (#951).
 //!
 //! The model is the parity chat stub: each request's newest message picks the pass.
@@ -37,8 +37,16 @@ const ASK: &str = r#"{"name":"send","arguments":{"routing":{"target_id":"user"},
 const OUTSIDE: &str = "a note from outside the page";
 const HOLD: f64 = 6.0;
 /// The xml chat's answer: words, then a raw `done` call in the `xml` form.
-const XML_ANSWER: &str = "All set.\n<invoke name=\"done\">\n</invoke>";
-const XML_FIRST: &str = "Warmed up.\n<invoke name=\"done\">\n</invoke>";
+fn xml_words(words: &str) -> String {
+    use fantastic_e2e::ai::grammar::{xml_close, xml_open};
+    format!("{words}\n{}\n{}", xml_open("done"), xml_close())
+}
+fn xml_answer() -> String {
+    xml_words("All set.")
+}
+fn xml_first() -> String {
+    xml_words("Warmed up.")
+}
 
 /// The scripted model: the newest message picks the pass.
 fn responder(req: &Value) -> (String, Plan) {
@@ -60,10 +68,10 @@ fn responder(req: &Value) -> (String, Plan) {
         return (format!("Outside answered. {DONE}"), Plan::stalled(HOLD));
     }
     if last.contains("first settle xml") {
-        return (XML_FIRST.to_string(), Plan::default());
+        return (xml_first(), Plan::default());
     }
     if last.contains("settle xml") {
-        return (XML_ANSWER.to_string(), Plan::default());
+        return (xml_answer(), Plan::default());
     }
     (format!("ok {DONE}"), Plan::default())
 }
@@ -165,14 +173,14 @@ async fn settled_xml(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &m
         return Err(format!("the xml chat view never drew: {made}").into());
     }
     // what the bubbles show live, kept as they change: the raw call is seen streaming
-    xml.record_agent_text("</invoke>").await?;
+    xml.record_agent_text(fantastic_e2e::ai::grammar::xml_close()).await?;
     xml.say("first settle xml").await?;
-    let first = streamed_and_ended(pg, "chat_e157x", XML_FIRST, 25.0).await?;
+    let first = streamed_and_ended(pg, "chat_e157x", &xml_first(), 25.0).await?;
     xml.say("please settle xml").await?;
-    let ended = streamed_and_ended(pg, "chat_e157x", XML_ANSWER, 25.0).await?;
+    let ended = streamed_and_ended(pg, "chat_e157x", &xml_answer(), 25.0).await?;
     let words = |g: &Value| {
         let agent = strings(&g["agent"]);
-        agent.iter().any(|m| m.trim() == "Warmed up.") && agent.iter().any(|m| m.trim() == "All set.") && !agent.iter().any(|m| m.contains("<invoke"))
+        agent.iter().any(|m| m.trim() == "Warmed up.") && agent.iter().any(|m| m.trim() == "All set.") && !agent.iter().any(|m| m.contains(fantastic_e2e::ai::grammar::xml_close()))
     };
     let got = std::sync::Mutex::new(json!({}));
     pg.until_fn(10.0, || async {
@@ -295,8 +303,8 @@ mod tests {
         assert_eq!(pick("[reply to 4 · user inquiry]\nred"), format!("Thanks, noted. {DONE}"));
         assert_eq!(pick("something"), format!("ok {DONE}"));
         assert_eq!(pick(&format!("[from x]\n{OUTSIDE}")), format!("Outside answered. {DONE}"));
-        assert_eq!(pick("please settle xml"), XML_ANSWER);
-        assert_eq!(pick("first settle xml"), XML_FIRST);
+        assert_eq!(pick("please settle xml"), xml_answer());
+        assert_eq!(pick("first settle xml"), xml_first());
     }
 
     #[test]

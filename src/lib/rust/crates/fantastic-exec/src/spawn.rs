@@ -23,7 +23,7 @@ pub struct NoPath;
 
 impl std::fmt::Display for NoPath {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("no PATH in the child environment")
+        f.write_str(crate::REFUSALS.text("no_path"))
     }
 }
 
@@ -127,7 +127,7 @@ fn spawn(
     let Some((exe, rest)) = argv.split_first() else {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
-            "empty argv",
+            crate::REFUSALS.text("empty_argv"),
         ));
     };
     let program = resolve(exe, cwd, env)?;

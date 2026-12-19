@@ -1,0 +1,17 @@
+@@ no_model
+openai_backend: no `model` set — this connector does not guess one. Name a model on the agent record (model=...).
+
+@@ request_failed
+openai: request failed: {e}
+
+@@ status_code
+{error} (status code: {code})
+
+@@ stream_error_in
+openai: stream error: {e}
+
+@@ stream_error
+openai: stream error
+
+@@ cut_at_max_tokens
+{backend}: the pass was cut at max_tokens={bound} (finish_reason=length) — it did not finish; raise the chat's max_tokens, or lower its effort

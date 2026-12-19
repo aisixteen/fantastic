@@ -194,9 +194,9 @@ impl ProviderError {
     #[must_use]
     pub fn timed_out(secs: f64) -> Self {
         Self {
-            message: format!(
-                "send: timeout after {}s",
-                fantastic_bundle::py_float_repr(secs)
+            message: crate::REFUSALS.render(
+                "provider.timeout",
+                &[("secs", &fantastic_bundle::py_float_repr(secs))],
             ),
             kind: TIMED_OUT,
             class: ErrorClass::Pass,
@@ -347,10 +347,13 @@ impl Stalled {
     /// raise, so the call ends with an error row and `status(failed, reason='error')`.
     #[must_use]
     pub fn error(&self, name: &str, endpoint: &str) -> ProviderError {
-        ProviderError::transport(format!(
-            "{name}: stream_stalled — {endpoint} sent no bytes for {}s; this pass is NOT \
-             complete",
-            self.idle_secs
+        ProviderError::transport(crate::REFUSALS.render(
+            "provider.stalled",
+            &[
+                ("name", name),
+                ("endpoint", endpoint),
+                ("secs", &self.idle_secs.to_string()),
+            ],
         ))
     }
 }
@@ -601,7 +604,7 @@ impl Drop for DoneOnce {
         if let Some(done) = self.0.take() {
             if let Ok(h) = tokio::runtime::Handle::try_current() {
                 let task = self.1.clone().scope(done(Err(ProviderError::cancelled(
-                    "the request was cancelled",
+                    crate::REFUSALS.text("provider.cancelled"),
                 ))));
                 h.spawn(task);
             }

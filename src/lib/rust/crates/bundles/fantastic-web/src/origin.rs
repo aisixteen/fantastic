@@ -123,12 +123,8 @@ pub(crate) fn guard(
         );
         return Some(refuse(
             websocket,
-            format!(
-                "host {} is not this server's own authority",
-                quote_str(&host)
-            ),
-            "address the host by its bound host:port (a loopback bind also answers \
-localhost, 127.0.0.1 and [::1] on that port)",
+            crate::REFUSALS.render("foreign_host", &[("host", &quote_str(&host))]),
+            crate::REFUSALS.text("foreign_host_hint"),
         ));
     }
     let gated = websocket || !matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS);
@@ -151,8 +147,8 @@ localhost, 127.0.0.1 and [::1] on that port)",
     );
     Some(refuse(
         websocket,
-        format!("origin {} is not allowed on this host", quote_str(&origin)),
-        "add it to the web record's allowed_origins",
+        crate::REFUSALS.render("origin_not_allowed", &[("origin", &quote_str(&origin))]),
+        crate::REFUSALS.text("origin_hint"),
     ))
 }
 

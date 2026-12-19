@@ -1,0 +1,89 @@
+@@ omitted
+one binary body per reply — this item's bytes were not sent
+
+@@ invalid_base64
+mcp {url}: invalid base64 in a content item: {e}
+
+@@ needs_input
+{tool}: the server needs input this client cannot give yet
+
+@@ tool_error
+{tool}: the tool reported an error
+
+@@ repeated_cursor
+mcp {url}: tools/list repeated cursor {cursor}
+
+@@ no_name
+a tool with no name
+
+@@ reserved
+the kernel or this bundle answers that verb
+
+@@ listed_twice
+listed twice
+
+@@ header_outside_chain
+an x-mcp-header outside a chain of `properties` keys
+
+@@ header_not_token
+x-mcp-header {name} is not an HTTP header token
+
+@@ header_not_unique
+x-mcp-header {name} is not unique
+
+@@ header_wrong_type
+x-mcp-header {name} is on a {type} property — only integer, string or boolean
+
+@@ int_outside
+{path}={n} is outside the integers an MCP header carries
+
+@@ malformed_error
+mcp {url}: a malformed error {error}
+
+@@ server_speaks
+mcp {url}: the server speaks {speaks} — this client speaks {protocol}
+
+@@ needs_capabilities
+mcp {url}: the server needs client capabilities {need} this client does not offer
+
+@@ header_mismatch
+mcp {url}: header mismatch — {msg}
+
+@@ schema_changed
+the tool's inputSchema may have changed: boot re-lists the tools
+
+@@ not_jsonrpc
+mcp {url}: not a JSON-RPC message
+
+@@ no_result
+mcp {url}: a response with no result
+
+@@ unknown_result_type
+mcp {url}: unknown resultType {type}
+
+@@ cannot_connect
+mcp {url}: cannot connect: {e}
+
+@@ refused_key
+refused the key
+
+@@ needs_key
+needs a key
+
+@@ http_denied
+mcp {url}: HTTP {status} — the server {why}
+
+@@ key_hint
+the key is a credential-store ref: credentials={store, ref}, field api_key
+
+@@ answer_not_json
+mcp {url}: the answer is not JSON: {e}
+
+@@ sse_not_json
+mcp {url}: an SSE event is not JSON: {e}
+
+@@ stream_ended
+mcp {url}: the stream ended before the response
+
+@@ unexpected_content_type
+mcp {url}: unexpected content-type {type}

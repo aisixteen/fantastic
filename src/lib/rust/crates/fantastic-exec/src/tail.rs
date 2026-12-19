@@ -89,7 +89,10 @@ pub fn tail_reply(
         "lines": rows[rows.len().saturating_sub(n)..].iter().map(row).collect::<Vec<_>>(),
         "printed": printed,
         "dropped": dropped,
-        "origin": format!("{owner} tail {{job_id: {shown}}} — the output NOW; re-send, it moves"),
+        "origin": crate::REFUSALS.render(
+            "tail_origin",
+            &[("owner", &owner.to_string()), ("shown", &shown.to_string())],
+        ),
     })
 }
 
@@ -107,7 +110,13 @@ pub fn grep_reply(
     let pat = pattern.to_string();
     let rx = match Regex::new(&pat) {
         Ok(r) => r,
-        Err(e) => return bad("grep", "match", &format!("a valid regex ({e})")),
+        Err(e) => {
+            return bad(
+                "grep",
+                "match",
+                &crate::REFUSALS.render("valid_regex", &[("e", &e.to_string())]),
+            )
+        }
     };
     let n = lines as usize;
     let stream = stream.as_str();
@@ -129,9 +138,13 @@ pub fn grep_reply(
         "total": hits.len(),
         "scanned": rows.len(),
         "dropped": dropped,
-        "origin": format!(
-            "{owner} grep {{job_id: {shown}, match: {}}} — the output NOW; re-send, it moves",
-            quote_str(&pat)
+        "origin": crate::REFUSALS.render(
+            "grep_origin",
+            &[
+                ("owner", &owner.to_string()),
+                ("shown", &shown.to_string()),
+                ("pattern", &quote_str(&pat)),
+            ],
         ),
     })
 }

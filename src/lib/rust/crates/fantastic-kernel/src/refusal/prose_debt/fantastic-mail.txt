@@ -2,39 +2,12 @@
 # The test no_new_prose_stays_in_any_crate (refusal/check_tests.rs) holds the crate to this list:
 # a literal not here fails it, and so does a line here whose literal has left the code. Move a
 # text to a resource file and drop its line; never add one.
-imap.rs: mail: IMAP connect to {host}:{port}: {e}
-imap.rs: mail: imap host {host}: {e}
-imap.rs: mail: IMAP TLS to {host}:{port}: {e}
-imap.rs: mail: IMAP greeting from {host}: {e}
-imap.rs: mail: IMAP login refused by {host} — check the stored username and password
+# Left on purpose: IMAP/SMTP protocol commands and the test_servers.rs wire fixtures, not model-visible prose.
 imap.rs: (UID FLAGS BODY.PEEK[HEADER])
 imap.rs: (UID RFC822.SIZE)
-imap.rs: mail: no message {uid} in {mailbox}
-imap.rs: mail: message {uid} is larger than {MAX_MESSAGE} bytes — not fetched
 imap.rs: (UID FLAGS BODY.PEEK[])
-imap.rs: mail: no message {uid} in {mailbox}
-imap.rs: mail: message {uid} could not be read
-imap.rs: mail: message {uid} has no attachment named {name:?}
-imap.rs: mail: attachment {name:?} is {} bytes, over the {MAX_ATTACHMENT}-byte cap — not returned
 imap.rs: (UID BODY.PEEK[HEADER])
-imap.rs: mail: no message {uid} in {mailbox} to reply to
 imap.rs: (UID FLAGS)
-imap.rs: mail: no message {uid} in {mailbox}
-lib.rs: {id}: no `{field}` on the record — name the server (host, port, tls)
-lib.rs: {id}: the record's `{field}` is malformed: {e}
-lib.rs: {id}: the record's `{field}` has tls false for a host that is not this machine — refused, nothing connected
-lib.rs: {me}: no login
-lib.rs: {id}: mailbox {mailbox:?} is not in this agent's `mailboxes`
-lib.rs: {id}: recipient {bad:?} is not in this agent's `send_allow` — nothing was asked or sent
-lib.rs: Send this mail?\nTo: {}\nSubject: {}\n\n{}
-lib.rs: {aid}: reply_to_uid needs a mailbox in `mailboxes`
-lib.rs: {id}: answer_inquiry: only a person answers a send's approval, not the agent {who}
-lib.rs: mail: mark needs `seen` or `flag`
-smtp.rs: the stored username is not a mail address
-smtp.rs: smtp host
-smtp.rs: smtp host
-smtp.rs: mail: SMTP login refused by {host} — check the stored username and password
-smtp.rs: mail: SMTP send via {host}: {text}
 test_servers.rs: From: {from}\r\nTo: me@corp.test\r\nSubject: {subject}\r\nDate: Mon, 16 Nov 2026 10:00:00 +0000\r\nMessage-ID: <{id}>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=XX\r\n\r\n--XX\r\nContent-Type: text/plain\r\n\r\nsee attached\r\n--XX\r\nContent-Type: application/pdf; name=\"plan.pdf\"\r\nContent-Disposition: attachment; filename=\"plan.pdf\"\r\nContent-Transfer-Encoding: base64\r\n\r\nQUJDREVGR0g=\r\n--XX--\r\n
 test_servers.rs: * OK fake imap ready\r\n
 test_servers.rs: {tag} OK LOGIN completed\r\n

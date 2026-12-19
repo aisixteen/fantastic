@@ -529,29 +529,22 @@ async fn search(
     .await;
 }
 
-const RECALL_PROMPT: &str = "You are rebuilding your own working context. Below is the HEAD of your
-conversation as one line per row: id · kind · title · size · ↑parent. Fold rows stand for
-finished stretches (their members are one descent away). Everything is currently at
-DIGEST resolution; your budget for the body is {budget} tokens and the digests use
-{used}. Replies ALREADY IN THIS HISTORY (their calls need not be repeated; the task itself may be unfinished):
-{done}
-Choose which rows you want IN FULL next pass (expansions cost their size) and say in one
-sentence why. Reply JSON only:
-{\"expand\": [<id>, ...], \"why\": \"<one sentence>\"}
-
-{lines}";
-
+fn recall_prompt() -> &'static str {
+    crate::REFUSALS.text("recall.prompt")
+}
 /// What a recall prompt line shows in place of the id of a fold this recall made:
 /// its provisional id (`-1`, `-2`, …) is never minted, so it is not shown.
-const NEW_FOLD_MARK: &str = "new fold";
+fn new_fold_mark() -> &'static str {
+    crate::REFUSALS.text("recall.new_fold")
+}
 
 /// A row id as a recall prompt line shows it: a minted id as is, a provisional
-/// (fold made by this recall) as [`NEW_FOLD_MARK`].
+/// (fold made by this recall) as [`new_fold_mark`].
 fn shown_id(id: i64) -> String {
     if id > 0 {
         id.to_string()
     } else {
-        NEW_FOLD_MARK.to_string()
+        new_fold_mark().to_string()
     }
 }
 
@@ -627,11 +620,16 @@ pub(crate) async fn context_clear(
                 "kind": "clear",
                 "refs": members,
                 "title": if why.is_empty() { "cleared" } else { why.as_str() },
-                "content": format!(
-                    "[cleared {rid} · {} rows]{} — a new thread; the rows before it are this \
-                     clear's members, reachable by id (grep, recall, history fold={rid}).",
-                    members.len(),
-                    if why.is_empty() { String::new() } else { format!(" {why}") }
+                "content": crate::REFUSALS.render(
+                    "recall.cleared",
+                    &[
+                        ("rid", &rid.to_string()),
+                        ("count", &members.len().to_string()),
+                        (
+                            "why",
+                            &if why.is_empty() { String::new() } else { format!(" {why}") },
+                        ),
+                    ],
                 ),
             });
             let (me2, k2) = (me.clone(), Arc::clone(&k));
@@ -733,8 +731,11 @@ pub(crate) async fn context_fold(
     {
         return settle.with(Ok::<_, crate::assembly::BlockFail>(refusal_hint(
             LOCKED,
-            format!("{verb}: a pass is running for {agent_id}"),
-            "fold once the running pass has answered",
+            crate::REFUSALS.render(
+                "recall.running",
+                &[("verb", verb), ("agent_id", &agent_id.to_string())],
+            ),
+            crate::REFUSALS.text("recall.running_hint"),
         )));
     }
     // The view is rendered as the next pass renders it, so the fold
@@ -746,7 +747,7 @@ pub(crate) async fn context_fold(
             let mut v = refusal_hint(
                 BAD_ARG,
                 format!("{verb}: {why}"),
-                "set caching to none or provider_cache",
+                crate::REFUSALS.text("recall.caching_hint"),
             );
             with(&mut v, "arg", Value::from("caching"));
             return settle.with(Ok::<_, crate::assembly::BlockFail>(v));
@@ -762,7 +763,7 @@ pub(crate) async fn context_fold(
             return settle.with(Ok::<_, crate::assembly::BlockFail>(bad(
                 verb,
                 "summary",
-                "a non-empty string",
+                crate::REFUSALS.text("recall.non_empty"),
             )))
         }
     };
@@ -841,14 +842,17 @@ fn plan_fold(
     let empty = |arg: &str, why: &str| {
         let mut v = refusal_hint(
             BAD_ARG,
-            format!("{verb}: the range is empty — {why}"),
-            "name a range of rows that are in the view, from first to last",
+            crate::REFUSALS.render("recall.range_empty", &[("verb", verb), ("why", why)]),
+            crate::REFUSALS.text("recall.range_empty_hint"),
         );
         with(&mut v, "arg", Value::from(arg));
         v
     };
     if view.is_empty() {
-        return Ok(FoldPlan::Answer(empty("from", "the view holds no rows")));
+        return Ok(FoldPlan::Answer(empty(
+            "from",
+            crate::REFUSALS.text("recall.no_rows"),
+        )));
     }
     // The default `from` is the row after the last fold or clear in the view.
     let default_from = view
@@ -863,7 +867,7 @@ fn plan_fold(
                 return Ok(FoldPlan::Answer(bad(
                     verb,
                     "from",
-                    "a row id in this agent's view",
+                    crate::REFUSALS.text("recall.row_id"),
                 )))
             }
         },
@@ -876,13 +880,16 @@ fn plan_fold(
                 return Ok(FoldPlan::Answer(bad(
                     verb,
                     "to",
-                    "a row id in this agent's view",
+                    crate::REFUSALS.text("recall.row_id"),
                 )))
             }
         },
     };
     if from_p > to_p {
-        return Ok(FoldPlan::Answer(empty("to", "to comes before from")));
+        return Ok(FoldPlan::Answer(empty(
+            "to",
+            crate::REFUSALS.text("recall.to_before_from"),
+        )));
     }
     // THE PRIMER IS PINNED: the cached prefix ends at its row, so a range that starts at
     // or before that row (a range before it, or one that includes it) would move bytes
@@ -891,12 +898,14 @@ fn plan_fold(
         if from_p <= pp {
             let mut v = refusal_hint(
                 BAD_ARG,
-                format!(
-                    "{verb}: the primer is pinned — row {} ends the cached prefix, so a range \
-                     may not start at or before it",
-                    primer.unwrap_or_default()
+                crate::REFUSALS.render(
+                    "recall.primer_pinned",
+                    &[
+                        ("verb", verb),
+                        ("row", &primer.unwrap_or_default().to_string()),
+                    ],
                 ),
-                "fold rows after the primer; the primer and the rows before it stay as they are",
+                crate::REFUSALS.text("recall.primer_pinned_hint"),
             );
             with(&mut v, "arg", Value::from("from"));
             return Ok(FoldPlan::Answer(v));
@@ -906,8 +915,8 @@ fn plan_fold(
     if span.iter().any(|&i| is_boundary(&rows[i])) {
         let mut v = refusal_hint(
             BAD_ARG,
-            format!("{verb}: the range crosses a fold or clear row"),
-            "fold the rows on each side of it separately; a fold row is never folded again by a range",
+            crate::REFUSALS.render("recall.crosses_fold", &[("verb", verb)]),
+            crate::REFUSALS.text("recall.crosses_fold_hint"),
         );
         with(&mut v, "arg", Value::from("from"));
         return Ok(FoldPlan::Answer(v));
@@ -971,8 +980,11 @@ pub(crate) async fn context_forget(
         return settle.with(Ok::<_, crate::memory::MemoryStoreError>(
             fantastic_kernel::refusal::refusal_hint(
                 fantastic_kernel::refusal::LOCKED,
-                format!("context_forget: a pass is running for {agent_id}"),
-                "compact once the running pass has answered",
+                crate::REFUSALS.render(
+                    "recall.forget_running",
+                    &[("agent_id", &agent_id.to_string())],
+                ),
+                crate::REFUSALS.text("recall.forget_running_hint"),
             ),
         ));
     }
@@ -1315,7 +1327,7 @@ fn reckon_recall(
     }
     if rows.is_empty() {
         return Ok(RecallPlan::Answer(
-            json!({"kept": 0, "expanded": 0, "dropped": 0, "folded": 0, "why": "empty store", "degraded": false}),
+            json!({"kept": 0, "expanded": 0, "dropped": 0, "folded": 0, "why": crate::REFUSALS.text("recall.empty_store"), "degraded": false}),
         ));
     }
     // THE TYPE THE NEXT PASS IS SENT IN (`decl`: the pass's, else the one the chat's
@@ -1361,7 +1373,7 @@ fn reckon_recall(
     );
     if view.is_empty() {
         return Ok(RecallPlan::Answer(
-            json!({"kept": 0, "expanded": 0, "dropped": 0, "folded": 0, "why": "no addressable rows", "degraded": false}),
+            json!({"kept": 0, "expanded": 0, "dropped": 0, "folded": 0, "why": crate::REFUSALS.text("recall.no_addressable"), "degraded": false}),
         ));
     }
     let digest = |r: &Value| -> Value {
@@ -1414,7 +1426,7 @@ fn reckon_recall(
     head.sort_unstable();
 
     // 2. ONE MODEL CALL — the model chooses expansions; a bad answer changes nothing.
-    let mut why = "mechanical fit".to_string();
+    let mut why = crate::REFUSALS.text("recall.mechanical_fit").to_string();
     let mut degraded = true;
     let mut expand: HashSet<i64> = HashSet::new();
     if let Some(pass) = pass {
@@ -1476,11 +1488,11 @@ fn reckon_recall(
             }
         }
         let done_text = if done.is_empty() {
-            "(nothing yet)".to_string()
+            crate::REFUSALS.text("recall.nothing_yet").to_string()
         } else {
             done[done.len().saturating_sub(40)..].join("\n")
         };
-        let prompt = RECALL_PROMPT
+        let prompt = recall_prompt()
             .replace("{budget}", &body_budget.to_string())
             .replace("{used}", &used.to_string())
             .replace("{done}", &done_text)
@@ -1559,7 +1571,13 @@ fn reckon_recall(
             .chars()
             .take(100)
             .collect();
-        format!(" · live task: {} \"{text}\"", row_id(l).unwrap_or(0))
+        crate::REFUSALS.render(
+            "recall.live_task",
+            &[
+                ("row", &row_id(l).unwrap_or(0).to_string()),
+                ("text", &text),
+            ],
+        )
     });
     Ok(RecallPlan::Write {
         folds,
@@ -1625,9 +1643,15 @@ async fn written<R, F, Fut>(
         "parent": Value::Null,
         "kind": "recall",
         "title": why,
-        "content": format!(
-            "[recall {rid} · kept {} rows, {} in full] {why}{live_txt}",
-            kept, expanded
+        "content": crate::REFUSALS.render(
+            "recall.header",
+            &[
+                ("rid", &rid.to_string()),
+                ("kept", &kept.to_string()),
+                ("expanded", &expanded.to_string()),
+                ("why", &why),
+                ("live_txt", &live_txt),
+            ],
         ),
     });
     let mut ids = ids;

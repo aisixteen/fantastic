@@ -1228,7 +1228,7 @@ async fn reflect_key_order_per_family() {
             "port",
         ]
     );
-    assert_eq!(r["sentence"], json!(crate::WS_MAN));
+    assert_eq!(r["sentence"], json!(crate::ws_man()));
     assert_eq!(r["transport"], json!("ws"), "the record's transport");
     assert_eq!(r["connected"], json!(false));
     // the declared verbs, in declaration order
@@ -1273,7 +1273,7 @@ async fn reflect_key_order_per_family() {
             "exposes",
         ]
     );
-    assert_eq!(r["sentence"], json!(crate::RELAY_MAN));
+    assert_eq!(r["sentence"], json!(crate::relay_man()));
     assert_eq!(r["transport"], json!("relay"), "the record's transport");
     assert_eq!(r["reconnect"], json!(0));
     assert_eq!(r["role"], Value::Null, "no role declared: none reported");

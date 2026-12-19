@@ -3,6 +3,7 @@
 # (refusal/check_tests.rs) holds the code to this list: a literal that is not here
 # fails it, and so does a line here whose literal has left the code. Move a text to
 # refusal/res/refusals.txt (read with refusal::text) and drop its line; never add one.
+# Left on purpose: the yaml reader's messages mirror a Python YAML loader's error text byte for byte (a compat contract), not model-visible prose.
 yaml_io/read.rs: expected a single document in the stream
 yaml_io/read.rs: failed to initialise the YAML parser
 yaml_io/read.rs: parse error
