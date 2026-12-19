@@ -77,10 +77,11 @@ pub async fn serve(folder: &Path) -> Result<Served, String> {
     })
 }
 
-/// The canvas's page on the booted kernel: the web host, its canvas page and the canvas,
-/// found by what they are (#920).
+/// The canvas's page on the booted kernel: the canvas (a `main` one first), the web host its
+/// record names (`web_id`) and the canvas page that host holds (#1271).
 fn canvas_of(kernel: &Kernel) -> Result<String, String> {
-    let (web_id, page, canvas) = fantastic_tui::canvas_agents(kernel)?;
+    let canvas = fantastic_tui::find::canvas(kernel)?;
+    let (web_id, page) = fantastic_tui::served_by(kernel, &canvas)?;
     let web = kernel
         .resolve_target(&web_id)
         .map(|a| a.record().meta)

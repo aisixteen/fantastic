@@ -31,6 +31,9 @@ The skin agent the page that opens it shows (an agent id, `skin.tools`).
 @@ record.Record.background_id
 The background agent the page that opens it draws (an agent id, `background.tools`).
 
+@@ record.Record.web_id
+The web host that serves its page (an agent id, `web.tools`): its URL is that host's, the canvas page it holds and `?canvas=<id>`.
+
 @@ verb.boot
 The kernel starts the canvas: it checks its state against its children (entries with no child dropped, children with no entry placed) and from here on follows its children's create, update and delete on its own inbox. Idempotent. Answers {following: true}.
 

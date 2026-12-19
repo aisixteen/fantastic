@@ -44,7 +44,7 @@ pub fn state_dir(folder: &Path) -> PathBuf {
 }
 
 /// The URL of the main canvas `canvas`, on the canvas page `page` the `web` record `web`
-/// serves (found by bundle, `kernel.rs`): the page on
+/// serves (the web host the canvas names, `kernel.rs`): the page on
 /// the address it listens on (`fantastic_web::listen_host`; an IPv6 literal bracketed).
 /// A record with no port, or one listening off this machine's loopback, is refused; a
 /// wildcard (`0.0.0.0`, `::`) listens on every interface, so it is refused too.

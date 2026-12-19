@@ -68,66 +68,17 @@ async fn create(h: &Host, spec: Value, done: Done<Result<(), String>>) {
     )
     .await;
 }
-/// The page of canvas `canvas` at `authority`, served by the canvas page `page`: one canvas
-/// per tab, by `?canvas` (the page has no default: the URL names it).
-#[must_use]
-pub fn page_url(authority: &str, page: &str, canvas: &str) -> String {
-    format!("http://{authority}/{page}/file/index.html?canvas={canvas}")
-}
-
 /// What `ensure` serves: the canvas's page.
 #[derive(Debug, Clone)]
 pub struct Urls {
     pub canvas: String,
 }
 
-/// A wildcard listener address (`0.0.0.0`, `::`): it listens on every address, and a
-/// browser cannot dial it.
-pub fn is_wildcard(host: &str) -> bool {
-    matches!(host, "0.0.0.0" | "::")
-}
-
-/// The authority a browser dials for a `web` listening at `host` on `port`. A wildcard
-/// is reached at `localhost`, which the Host guard admits on the loopback identity
-/// (`fantastic_web`'s `origin.rs`); an IPv6 literal is bracketed, as a URL spells it;
-/// any other address is itself.
-pub fn canvas_authority(host: &str, port: u16) -> String {
-    match host {
-        h if is_wildcard(h) => format!("localhost:{port}"),
-        h if h.contains(':') => format!("[{h}]:{port}"),
-        h => format!("{h}:{port}"),
-    }
-}
-
-/// THE CANVAS'S AGENTS, found by what they are (#920): the web host this run serves through
-/// (`kern::host::web_host`), the canvas page it holds, and the canvas
-/// ([`fantastic_host::find::canvas`]): `(web, page, canvas)`, or why one is missing.
-pub fn canvas_agents(k: &fantastic_kernel::Kernel) -> Result<(String, String, String), String> {
-    use fantastic_host::find;
-    let web = crate::kern::host::web_host(k).ok_or_else(|| {
-        format!(
-            "the tree holds no web host (`{}`) holding a canvas page",
-            find::WEB
-        )
-    })?;
-    let page = find::under(k, &web, find::PAGE)
-        .into_iter()
-        .next()
-        .ok_or_else(|| {
-            format!(
-                "the web host `{web}` holds no canvas page (`{}`)",
-                find::PAGE
-            )
-        })?;
-    let canvas = find::canvas(k)?;
-    Ok((web, page, canvas))
-}
-
-/// Find the canvas's agents by what they are (#920): the web host (`kern::host::web_host`),
-/// the canvas page it holds, and the canvas ([`fantastic_host::find::canvas`]); check the
-/// `--port`/`--host` asked for are what the web host holds (`kern::host::boot` set them before
-/// the listener booted), and return the page's URL on that canvas. Creates no agent and writes
-/// no line: they are the blueprint's records. Read once the web boot SETTLED
+/// The canvas's URL, from the canvas itself (#1271): the canvas ([`fantastic_host::find::canvas`])
+/// names the web host that serves it (`web_id`); check the `--port`/`--host` asked for are what
+/// that host holds (`kern::host::boot` set them before the listener booted), and return the URL
+/// the canvas reports on it ([`fantastic_canvas::link::url_of`]). Creates no agent and writes no
+/// line: they are the blueprint's records. Read once the web boot SETTLED
 /// (`kern::host::boot_all`'s `served`, #920): by then the record holds the port the listener
 /// bound; nothing waits here.
 pub fn ensure(
@@ -135,13 +86,8 @@ pub fn ensure(
     port: Option<u16>,
     bind: Option<&str>,
 ) -> Result<Urls, String> {
-    use fantastic_host::find;
-    let web_id = crate::kern::host::web_host(k).ok_or_else(|| {
-        format!(
-            "the tree holds no web host (`{}`) holding a canvas page",
-            find::WEB
-        )
-    })?;
+    let canvas = fantastic_host::find::canvas(k)?;
+    let web_id = fantastic_canvas::link::web_of(k, &canvas)?;
     let web = record_of(k, &web_id);
     let recorded = web
         .get("port")
@@ -155,9 +101,9 @@ pub fn ensure(
             return Err(format!("--host {b}: the `web` leg still binds {bound}"));
         }
     }
-    let port = match (recorded, port) {
+    match (recorded, port) {
         // Repeating the recorded port changes nothing, so it is not a conflict.
-        (Some(r), Some(p)) if r == p => p,
+        (Some(r), Some(p)) if r == p => {}
         // `kern::host::boot` already set a new --port on the record before the
         // listener booted; a mismatch here means that write was refused.
         (r, Some(p)) => {
@@ -166,43 +112,12 @@ pub fn ensure(
                 r.map_or("?".into(), |r| r.to_string())
             ))
         }
-        (Some(r), None) => r,
+        (Some(_), None) => {}
         (None, None) => return Err("the `web` record has no port".into()),
-    };
-    let (_, page, canvas) = canvas_agents(k)?;
+    }
     Ok(Urls {
-        canvas: page_url(&canvas_authority(&bound, port), &page, &canvas),
+        canvas: fantastic_canvas::link::url_of(k, &canvas)?,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_page_url_opens_one_canvas_by_its_query() {
-        assert_eq!(
-            page_url("127.0.0.1:8123", "canvas_page", "canvas_root"),
-            "http://127.0.0.1:8123/canvas_page/file/index.html?canvas=canvas_root"
-        );
-        assert_eq!(
-            page_url("localhost:8088", "canvas_page", "canvas_garage"),
-            "http://localhost:8088/canvas_page/file/index.html?canvas=canvas_garage"
-        );
-    }
-
-    #[test]
-    fn a_wildcard_bind_is_reached_at_localhost_and_other_addresses_are_themselves() {
-        // a browser cannot dial a wildcard: the guard admits `localhost` for it
-        assert_eq!(canvas_authority("0.0.0.0", 8088), "localhost:8088");
-        assert_eq!(canvas_authority("::", 8088), "localhost:8088");
-        // a loopback bind keeps the address it names
-        assert_eq!(canvas_authority("127.0.0.1", 8123), "127.0.0.1:8123");
-        assert_eq!(canvas_authority("localhost", 8123), "localhost:8123");
-        // a LAN address answers itself; an IPv6 literal is bracketed as a URL spells it
-        assert_eq!(canvas_authority("192.168.1.5", 8088), "192.168.1.5:8088");
-        assert_eq!(canvas_authority("::1", 8088), "[::1]:8088");
-    }
 }
 
 /// The canvas tree on a real kernel: `new_canvas` nests a child canvas under the canvas
@@ -356,12 +271,13 @@ pub(crate) mod canvas_tree_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A new canvas names what its parent names for its chats: store and system block.
+    /// A new canvas names what its parent names for its chats: store and system block; and the
+    /// web host that serves its parent serves it (`web_id`, #1271).
     #[tokio::test]
     async fn a_new_canvas_names_its_parents_chat_store_and_block() {
         let dir = scratch("fields");
         let h = canvas_world(&dir).await;
-        let fields = json!({"memory_store_id": "memory", "file_bridge_id": "prompt_file", "system_prompt_file": "prompt.md"});
+        let fields = json!({"memory_store_id": "memory", "file_bridge_id": "prompt_file", "system_prompt_file": "prompt.md", "web_id": WEB});
         let mut p = fields.as_object().unwrap().clone();
         p.insert("type".into(), json!("update_agent"));
         p.insert("id".into(), json!(MAIN));
@@ -408,14 +324,21 @@ pub(crate) mod canvas_tree_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A `web` record as a recorded run left it: its port, and its `bind` (or `host`) when `--host` named one.
-    /// Put in the tree unbooted, so no listener runs here.
+    /// A `web` record as a recorded run left it: its port, and its `bind` (or `host`) when `--host` named one;
+    /// and the main canvas naming it (`web_id`). Put in the tree unbooted, so no listener runs here.
     async fn recorded_web(h: &Host, extra: Value) {
         let mut spec = json!({"port": 8088});
         for (k, v) in extra.as_object().cloned().unwrap_or_default() {
             spec[k] = v;
         }
         put(h, WEB, fantastic_web::HANDLER_MODULE, "kernel", spec);
+        put(
+            h,
+            MAIN,
+            fantastic_canvas::HANDLER_MODULE,
+            "kernel",
+            json!({"main": true, "web_id": WEB}),
+        );
     }
 
     #[tokio::test]
@@ -478,19 +401,52 @@ pub(crate) mod canvas_tree_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// #920: `ensure` finds the canvas's agents by what they are, whatever their ids: the web
-    /// host holding a canvas page, that page, and the canvas (a `main` one first). The URL
-    /// names the page and the canvas found.
+    /// #1271: `ensure` names the URL the canvas reports: the canvas (a `main` one first) names
+    /// the web host that serves it (`web_id`), whatever other web hosts the tree holds, and the
+    /// URL is on that host's page.
     #[tokio::test]
-    async fn ensure_finds_the_web_host_its_page_and_the_canvas_by_bundle() {
-        let dir = scratch("by-bundle");
+    async fn ensure_names_the_canvas_url_on_the_web_host_its_record_names() {
+        let dir = scratch("by-web-id");
         let h = harness(&dir);
+        // a web host holding a page of its own, which the canvas does not name
+        put(
+            &h,
+            "a_web",
+            fantastic_web::HANDLER_MODULE,
+            "kernel",
+            json!({"port": 9000}),
+        );
+        put(
+            &h,
+            "a_page",
+            fantastic_canvas_page::HANDLER_MODULE,
+            "a_web",
+            json!({}),
+        );
         put(
             &h,
             "front",
             fantastic_web::HANDLER_MODULE,
             "kernel",
             json!({"port": 8123}),
+        );
+        let Err(err) = ensure(&h.kernel, None, None) else {
+            panic!("no canvas yet")
+        };
+        assert!(err.contains("no canvas"), "{err}");
+        put(
+            &h,
+            "a_board",
+            fantastic_canvas::HANDLER_MODULE,
+            "kernel",
+            json!({"web_id": "a_web"}),
+        );
+        put(
+            &h,
+            "canvas_two",
+            fantastic_canvas::HANDLER_MODULE,
+            "kernel",
+            json!({"main": true, "web_id": "front"}),
         );
         let Err(err) = ensure(&h.kernel, None, None) else {
             panic!("no page yet")
@@ -502,24 +458,6 @@ pub(crate) mod canvas_tree_tests {
             fantastic_canvas_page::HANDLER_MODULE,
             "front",
             json!({}),
-        );
-        let Err(err) = ensure(&h.kernel, None, None) else {
-            panic!("no canvas yet")
-        };
-        assert!(err.contains("no canvas"), "{err}");
-        put(
-            &h,
-            "a_board",
-            fantastic_canvas::HANDLER_MODULE,
-            "kernel",
-            json!({}),
-        );
-        put(
-            &h,
-            "canvas_two",
-            fantastic_canvas::HANDLER_MODULE,
-            "kernel",
-            json!({"main": true}),
         );
         let urls = ensure(&h.kernel, None, None).unwrap();
         assert_eq!(

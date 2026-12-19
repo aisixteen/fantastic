@@ -14,6 +14,8 @@ fantastic-ai = { path = "../../../lib/rust/crates/fantastic-ai" }
 fantastic-ai-core = { path = "../../../lib/rust/crates/bundles/fantastic-ai-core" }
 fantastic-py-agent = { path = "../../../lib/rust/crates/bundles/fantastic-py-agent" }
 fantastic-mcp-client = { path = "../../../lib/rust/crates/bundles/fantastic-mcp-client" }
+# the address a web host listens on (`listen_host`): a canvas's URL is on its web host (`link`)
+fantastic-web = { path = "../../../lib/rust/crates/bundles/fantastic-web" }
 async-trait = "0.1"
 getrandom = "0.2"
 serde = { version = "1", features = ["derive"] }

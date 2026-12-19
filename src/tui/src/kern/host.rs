@@ -248,7 +248,7 @@ fn web_patch(
     }
     if let Some(addr) = bind {
         patch.insert("bind".into(), json!(addr));
-        if !crate::kern::web::is_wildcard(addr) {
+        if !fantastic_canvas::link::is_wildcard(addr) {
             patch.insert("host".into(), json!(addr));
         } else if meta.contains_key("host") {
             patch.insert("host".into(), json!("127.0.0.1"));
