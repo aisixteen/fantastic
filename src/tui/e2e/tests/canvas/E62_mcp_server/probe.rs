@@ -69,11 +69,20 @@ async fn after(rig: &Rig, fake: &Fake, r: &mut Map<String, Value>, info: &mut Ma
     let key = fake.key.as_str();
     // b) the agent, its ref, no key on any record
     // the connector agents, under the canvas's node (not the `mcp` leg's own bridge)
-    let recs: Vec<std::path::PathBuf> = fantastic_e2e::oslayer::walk(&rig.proj.join(".fantastic").join("agents"))
-        .into_iter()
-        .filter(|p| p.file_name().is_some_and(|n| n == "agent.yaml") && p.parent().and_then(|d| d.file_name()).is_some_and(|n| n.to_string_lossy().starts_with("mcp_")))
-        .filter(|p| p.to_string_lossy().replace('\\', "/").contains("canvas_root/agents/"))
-        .collect();
+    let agents = rig.proj.join(".fantastic").join("agents");
+    let find = || -> Vec<std::path::PathBuf> {
+        fantastic_e2e::oslayer::walk(&agents)
+            .into_iter()
+            .filter(|p| p.file_name().is_some_and(|n| n == "agent.yaml") && p.parent().and_then(|d| d.file_name()).is_some_and(|n| n.to_string_lossy().starts_with("mcp_")))
+            .filter(|p| p.to_string_lossy().replace('\\', "/").contains("canvas_root/agents/"))
+            .collect()
+    };
+    // the page shows the agent from the live kernel; its record reaches disk when the store
+    // flushes, later on a loaded host: the record's own file event ends the wait (#131)
+    let secs = rig.limits["seconds"].as_f64().unwrap_or(0.0);
+    let flushed = || find().first().is_some_and(|p| fantastic_e2e::browser::canvas::yaml_or_empty(p)["id"].is_string());
+    info.insert("record_flushed".into(), json!(fantastic_e2e::fswatch::until(&rig.proj.join(".fantastic"), flushed, secs).await));
+    let recs = find();
     info.insert("agents".into(), json!(recs.iter().map(|p| p.strip_prefix(&rig.proj).unwrap_or(p).to_string_lossy().into_owned()).collect::<Vec<_>>()));
     let rec = recs.first().map_or_else(|| json!({}), |p| fantastic_e2e::browser::canvas::yaml_or_empty(p));
     let aid = rec["id"].as_str().unwrap_or("").to_string();
