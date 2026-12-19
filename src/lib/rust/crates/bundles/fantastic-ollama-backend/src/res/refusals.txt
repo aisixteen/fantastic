@@ -1,0 +1,23 @@
+@@ no_model
+ollama_backend: no `model` set — this connector does not guess one. Name a model on the agent record (model=...).
+
+@@ request_failed
+ollama: request failed: {e}
+
+@@ status_code
+{error} (status code: {code})
+
+@@ stream_error
+ollama: stream error: {e}
+
+@@ not_a_model_list
+model: GET {url} is not a model list
+
+@@ serves
+model: {url} serves {served} — not one model; set model on the record
+
+@@ unreachable
+model: GET {url} failed — the server is not reachable there; set model on the record
+
+@@ http_status
+model: GET {url} answered HTTP {code} — the server (or a door in front of it) does not serve it; set model on the record

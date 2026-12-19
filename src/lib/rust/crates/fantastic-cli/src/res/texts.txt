@@ -3,3 +3,21 @@
 
 @@ stdin_eof
 stdin EOF
+
+@@ usage
+usage: fantastic <id> <verb> [k=v ...]
+       fantastic reflect [<id>]
+       fantastic                              (interactive REPL when stdin is a tty;
+                                               daemon if the root says daemon: true)
+
+@@ init_owned
+[init] another fantastic owns this dir (pid={pid}). Stop it first.
+
+@@ call_owned
+[call] another fantastic owns this dir (pid={pid}). Stop it, or forward your call over the WS bridge (see ws_bridge bundle).
+
+@@ no_signal_handlers
+cannot install the stop-signal handlers: {e}
+
+@@ written_kv
+written k=v (an argument without `=` is refused, never dropped)

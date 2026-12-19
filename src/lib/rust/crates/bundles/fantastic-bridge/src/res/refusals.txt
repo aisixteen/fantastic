@@ -1,0 +1,71 @@
+@@ ws_man
+A cross-kernel bridge: it dials a far kernel's web_ws leg and forwards calls to it, watches its agents and serves the far side's calls and watches as this leg, gated as the leg. Emits bridge_up and bridge_down on its inbox.
+
+@@ relay_man
+A cross-kernel bridge through a relay kernel: it dials the relay with a group password from a credential store, forwards calls to a partner kernel by guid, serves the partner's calls as this leg, keeps a directory of peers, and redials by itself. Emits bridge_up and bridge_down on its inbox.
+
+@@ rc_not_connected
+relay_connector.{op}: not connected
+
+@@ boot_first
+call boot first
+
+@@ set_identity_not_connected
+relay_connector.set_identity: not connected
+
+@@ no_transport
+bridge: the record has no `transport`
+
+@@ boot_failed
+bridge: {kind} boot failed: {e}
+
+@@ boot_failed_hello
+bridge: {kind} boot failed: hello: {e}
+
+@@ peer_id_required
+peer_id required for the ws transport
+
+@@ port_required
+ws transport requires port
+
+@@ host_required
+ws transport requires host (nothing is guessed)
+
+@@ guid_not_written
+relay_connector: guid not written: {written}
+
+@@ relay_requires
+relay_connector requires relay_url, partner_guid
+
+@@ no_credentials
+relay_connector: no `credentials` on {agent_id} — name the relay password's credential store and ref (update_agent {agent_id} credentials={{store: <id>, ref: <ref>}}; the ref's field `password`, bound to the relay's host)
+
+@@ not_running
+not running
+
+@@ shut_down
+bridge shut down
+
+@@ forward_not_connected
+bridge.forward: not connected
+
+@@ forward_send_failed
+bridge.forward: send failed: {e}
+
+@@ remote_not_connected
+bridge.{kind}_remote: not connected
+
+@@ remote_send_failed
+bridge.{kind}_remote: send failed: {e}
+
+@@ watch_no_agent
+watch: no agent {agent} (an id, or `kernel`)
+
+@@ remote_error
+remote error: {err}
+
+@@ transport_closed
+bridge transport closed
+
+@@ memory_needs_injection
+bridge: memory transport requires test injection

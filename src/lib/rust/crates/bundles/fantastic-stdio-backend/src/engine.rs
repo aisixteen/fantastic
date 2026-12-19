@@ -20,7 +20,7 @@ use std::time::Duration;
 use fantastic_ai::provider::{within, ProviderError};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader, Lines};
 
-use crate::BACKEND;
+use crate::{BACKEND, REFUSALS};
 
 /// How many of the engine's last output lines an error quotes.
 const TAIL_LINES: usize = 20;
@@ -91,7 +91,7 @@ impl Session {
     /// within `idle`.
     pub(crate) async fn spawn(command: &[String], idle: Duration) -> Result<Self, ProviderError> {
         let (program, args) = command.split_first().ok_or_else(|| {
-            ProviderError::value_error(format!("{BACKEND}: `command` names no program"))
+            ProviderError::value_error(REFUSALS.render("no_program", &[("backend", BACKEND)]))
         })?;
         let mut child = tokio::process::Command::new(program)
             .args(args)
@@ -102,9 +102,13 @@ impl Session {
             .spawn()
             .map_err(|e| {
                 ProviderError::permanent(
-                    format!(
-                        "{BACKEND}: the engine `{}` did not start: {e}",
-                        label(command)
+                    REFUSALS.render(
+                        "did_not_start",
+                        &[
+                            ("backend", BACKEND),
+                            ("engine", &label(command)),
+                            ("e", &e.to_string()),
+                        ],
                     ),
                     fantastic_kernel::refusal::NOT_FOUND,
                 )
@@ -153,10 +157,13 @@ impl Session {
                 Some(l) if l.trim_end_matches('\r') == "READY" => return Ok(()),
                 Some(l) => keep(&self.tail, l),
                 None => {
-                    return Err(ProviderError::raised(format!(
-                        "{BACKEND}: the engine `{}` exited before READY{}",
-                        label(command),
-                        self.tail_text()
+                    return Err(ProviderError::raised(REFUSALS.render(
+                        "exited_before_ready",
+                        &[
+                            ("backend", BACKEND),
+                            ("engine", &label(command)),
+                            ("tail", &self.tail_text()),
+                        ],
                     )))
                 }
             }
@@ -171,9 +178,13 @@ impl Session {
     ) -> Result<Option<String>, ProviderError> {
         match within(idle, self.lines.next_line()).await {
             Ok(Ok(l)) => Ok(l),
-            Ok(Err(e)) => Err(ProviderError::transport(format!(
-                "{BACKEND}: reading the engine `{}` failed: {e}",
-                label(command)
+            Ok(Err(e)) => Err(ProviderError::transport(REFUSALS.render(
+                "reading_failed",
+                &[
+                    ("backend", BACKEND),
+                    ("engine", &label(command)),
+                    ("e", &e.to_string()),
+                ],
             ))),
             Err(stalled) => Err(stalled.error(BACKEND, &label(command))),
         }
@@ -211,28 +222,39 @@ impl Session {
         }
         .await;
         wrote.map_err(|e| {
-            ProviderError::transport(format!(
-                "{BACKEND}: writing to the engine `{}` failed: {e}{}",
-                label(command),
-                self.tail_text()
+            ProviderError::transport(REFUSALS.render(
+                "writing_failed",
+                &[
+                    ("backend", BACKEND),
+                    ("engine", &label(command)),
+                    ("e", &e.to_string()),
+                    ("tail", &self.tail_text()),
+                ],
             ))
         })
     }
 
     /// The error of an engine whose output ended mid-reply.
     pub(crate) fn exited(&self, command: &[String]) -> ProviderError {
-        ProviderError::transport(format!(
-            "{BACKEND}: the engine `{}` exited mid-reply{}",
-            label(command),
-            self.tail_text()
+        ProviderError::transport(REFUSALS.render(
+            "exited_mid_reply",
+            &[
+                ("backend", BACKEND),
+                ("engine", &label(command)),
+                ("tail", &self.tail_text()),
+            ],
         ))
     }
 
     /// The error of a line that is no part of the protocol.
     pub(crate) fn broken(&self, command: &[String], line: &str) -> ProviderError {
-        ProviderError::raised(format!(
-            "{BACKEND}: the engine `{}` printed a line outside the protocol: {line:?}",
-            label(command)
+        ProviderError::raised(REFUSALS.render(
+            "outside_protocol",
+            &[
+                ("backend", BACKEND),
+                ("engine", &label(command)),
+                ("line", &format!("{line:?}")),
+            ],
         ))
     }
 

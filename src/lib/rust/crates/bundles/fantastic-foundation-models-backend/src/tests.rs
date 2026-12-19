@@ -404,11 +404,11 @@ async fn reflect_shows_availability_the_window_and_the_knobs() {
     assert!(!keys.contains(&"concurrency"));
 
     engine.set_availability(FmAvailability::Unavailable(
-        FmReason::MODEL_NOT_READY.to_string(),
+        FmReason::model_not_ready().to_string(),
     ));
     let r = fx.call(json!({"type": "reflect"})).await;
     assert_eq!(r["available"], json!(false));
-    assert_eq!(r["unavailable_reason"], json!(FmReason::MODEL_NOT_READY));
+    assert_eq!(r["unavailable_reason"], json!(FmReason::model_not_ready()));
 }
 
 /// THE EFFORT (#965): the on-device model has no reasoning control, so a chat's effort is
@@ -431,7 +431,7 @@ async fn an_effort_is_ignored_and_reflect_says_so() {
     );
     assert_eq!(engine.requests().len(), 1);
     let r = fx.call(json!({"type": "reflect"})).await;
-    assert_eq!(r["effort"], json!(EFFORT_IGNORED));
+    assert_eq!(r["effort"], json!(effort_ignored()));
 }
 
 #[tokio::test]
@@ -773,7 +773,8 @@ async fn the_default_system_block_fits_the_on_device_window() {
 
 #[tokio::test]
 async fn a_send_on_an_unavailable_model_fails_loud_naming_the_reason() {
-    let engine = Arc::new(FakeEngine::new().unavailable(FmReason::APPLE_INTELLIGENCE_NOT_ENABLED));
+    let engine =
+        Arc::new(FakeEngine::new().unavailable(FmReason::apple_intelligence_not_enabled()));
     let fx = kernel(&engine, json!({})).await;
     assert_eq!(
         fx.created["id"],
@@ -784,7 +785,7 @@ async fn a_send_on_an_unavailable_model_fails_loud_naming_the_reason() {
     let errs = fx.error_rows().await;
     let want = format!(
         "foundation_models_backend: the on-device model is unavailable: {}",
-        FmReason::APPLE_INTELLIGENCE_NOT_ENABLED
+        FmReason::apple_intelligence_not_enabled()
     );
     assert!(errs.iter().any(|e| e.contains(&want)), "{errs:?}");
     assert!(
@@ -797,7 +798,7 @@ async fn a_send_on_an_unavailable_model_fails_loud_naming_the_reason() {
 /// `disabled`, so the chat gives up at once instead of asking again.
 #[tokio::test]
 async fn an_unavailable_model_is_a_failure_no_retry_mends() {
-    let engine = Arc::new(FakeEngine::new().unavailable(FmReason::DEVICE_NOT_ELIGIBLE));
+    let engine = Arc::new(FakeEngine::new().unavailable(FmReason::device_not_eligible()));
     let fx = kernel(&engine, json!({})).await;
     let r = fx
         .call(json!({"type": "complete", "rid": "c~1",
@@ -819,14 +820,14 @@ async fn unavailability_is_named_before_the_window_is_judged() {
     let engine = Arc::new(
         FakeEngine::new()
             .context_size(4096)
-            .unavailable(FmReason::DEVICE_NOT_ELIGIBLE),
+            .unavailable(FmReason::device_not_eligible()),
     );
     let fx = kernel(&engine, json!({})).await;
     fx.send("hi", json!({})).await;
     let errs = fx.error_rows().await;
     let want = format!(
         "foundation_models_backend: the on-device model is unavailable: {}",
-        FmReason::DEVICE_NOT_ELIGIBLE
+        FmReason::device_not_eligible()
     );
     assert!(errs.iter().any(|e| e.contains(&want)), "{errs:?}");
     assert!(engine.requests().is_empty());
@@ -938,9 +939,9 @@ fn the_pinned_texts_are_fmcores_words() {
     };
     // FMCore's reason sentences and refusals — the ones this crate spells itself
     for reason in [
-        FmReason::DEVICE_NOT_ELIGIBLE,
-        FmReason::APPLE_INTELLIGENCE_NOT_ENABLED,
-        FmReason::MODEL_NOT_READY,
+        FmReason::device_not_eligible(),
+        FmReason::apple_intelligence_not_enabled(),
+        FmReason::model_not_ready(),
     ] {
         has(&core_src, "FMCore", &format!("\"{reason}\""));
     }

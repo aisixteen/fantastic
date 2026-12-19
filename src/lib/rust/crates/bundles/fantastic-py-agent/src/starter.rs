@@ -45,13 +45,19 @@ fn find(name: &str) -> Result<(&'static str, Files), String> {
         .find(|(n, _, _)| *n == name)
         .map(|(_, r, f)| (*r, *f))
         .ok_or_else(|| {
-            format!(
-                "starter: no starter `{name}` — the starters are {}",
-                STARTERS
-                    .iter()
-                    .map(|(n, _, _)| *n)
-                    .collect::<Vec<_>>()
-                    .join(", ")
+            crate::TEXTS.render(
+                "starter_unknown",
+                &[
+                    ("name", name),
+                    (
+                        "starters",
+                        &STARTERS
+                            .iter()
+                            .map(|(n, _, _)| *n)
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                    ),
+                ],
             )
         })
 }
@@ -62,10 +68,7 @@ fn patch_of(settings: &str) -> Result<Map<String, Value>, String> {
     let fields: Map<String, Value> =
         serde_json::from_str(settings).map_err(|e| format!("starter: {e}"))?;
     if let Some(k) = fields.keys().find(|k| !SETS.contains(&k.as_str())) {
-        return Err(format!(
-            "starter: `{k}` is not a field a starter sets — only {}",
-            SETS.join(", ")
-        ));
+        return Err(crate::TEXTS.render("starter_field", &[("k", k), ("only", &SETS.join(", "))]));
     }
     Ok(fields)
 }
@@ -76,20 +79,20 @@ pub(crate) fn check(record: &Map<String, Value>) -> Result<(), String> {
     let name = record
         .get("starter")
         .and_then(Value::as_str)
-        .ok_or("starter: a starter's name")?;
+        .ok_or_else(|| crate::TEXTS.text("starter_name").to_string())?;
     patch_of(find(name)?.0)?;
     match record.get("folder").and_then(Value::as_str) {
         Some(f) if !f.is_empty() => Ok(()),
-        _ => Err("folder: required — the new folder the starter's program files go in".to_string()),
+        _ => Err(crate::TEXTS.text("starter_folder").to_string()),
     }
 }
 
 /// Write `files` into `folder`, a NEW folder: one that exists is refused.
 fn write_files(folder: &Path, files: &[(&str, &str)]) -> Result<(), String> {
     if folder.exists() {
-        return Err(format!(
-            "{} already exists — a starter goes in a new folder",
-            folder.display()
+        return Err(crate::TEXTS.render(
+            "folder_exists",
+            &[("folder", &folder.display().to_string())],
         ));
     }
     std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;

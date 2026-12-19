@@ -26,10 +26,12 @@ pub fn required_meta(
 ) -> Result<String, crate::provider::ProviderError> {
     match meta.get(key).and_then(Value::as_str) {
         Some(v) if !v.trim().is_empty() => Ok(v.to_string()),
-        _ => Err(crate::provider::ProviderError::value_error(format!(
-            "{backend}: `{key}` is required on the agent record — nothing is guessed \
-             (update_agent <id> {key}=…)"
-        ))),
+        _ => Err(crate::provider::ProviderError::value_error(
+            crate::REFUSALS.render(
+                "helpers.required_on_record",
+                &[("backend", backend), ("key", key)],
+            ),
+        )),
     }
 }
 

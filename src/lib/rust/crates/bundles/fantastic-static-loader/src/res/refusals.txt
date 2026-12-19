@@ -1,0 +1,38 @@
+@@ no_path
+static_loader: no {field} path on the record
+
+@@ cannot_read
+static_loader: cannot read manifest {path}: {e}
+
+@@ not_yaml
+static_loader: manifest {path} is not valid YAML: {e}
+
+@@ not_a_mapping
+static_loader: manifest {path} must be a mapping with `agents:`
+
+@@ agents_not_list
+static_loader: `agents:` in {path} must be a list
+
+@@ needs_handler_module
+static_loader: each roster entry needs a handler_module: {spec}
+
+@@ needs_id
+static_loader: roster entry needs an explicit id: {spec}
+
+@@ outside_loader
+static_loader: {id} exists outside this loader — a manifest re-applies only the agents it placed
+
+@@ handler_module_fixed
+static_loader: {id} exists as {live} but the manifest declares {declared} — a handler_module is fixed at create; delete the agent to re-declare it
+
+@@ reapplying
+static_loader: re-applying {id}: {e}
+
+@@ create_failed
+static_loader: create failed for {spec}: {e}
+
+@@ field_not_path
+static_loader: {field} must be a non-empty path string
+
+@@ no_agent
+no agent {agent_id}

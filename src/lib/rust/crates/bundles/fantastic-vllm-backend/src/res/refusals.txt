@@ -1,0 +1,86 @@
+@@ kv_slots_full
+{name}: all {slots} KV slots on this endpoint are live (kv_overflow=reject) — retry in ~{retry_after}s, or set kv_overflow=evict to rotate the least-recently-used out
+
+@@ no_thinking_budget
+{name}: no thinking_token_budget for a call bounded by max_tokens={call_max} (half of it, {adapted}, is under the {floor} floor)
+
+@@ budget_adapted
+{name}: thinking_token_budget {budget} adapted to {adapted} for a call bounded by max_tokens={call_max}
+
+@@ no_answer
+{name}: no answer from {endpoint} within connect_timeout={seconds}s — the instance is STOPPED (its SYNs are dropped), or the tunnel/port is wrong
+
+@@ refused
+{name}: {endpoint} refused the connection — the host is up but vLLM is not listening yet (it loads for ~75 s after boot), or the tunnel in front of it is down
+
+@@ dropped_stream
+{name}: {endpoint} dropped the stream mid-answer — vLLM died or restarted{why}; this pass is NOT complete
+
+@@ slot_rotated
+{name}: KV slot rotated — conversation {out} out
+
+@@ http_client
+{name}: http client: {e}
+
+@@ wants_key
+ — the door wants a key: name it in `credentials` ({store, ref})
+
+@@ answered_http
+{name}: {endpoint} answered HTTP {status}{why}: {detail}
+
+@@ broke_after_finish
+{name}: the stream from {endpoint} broke after its finish_reason — the answer is complete: {error}
+
+@@ ignoring_tail
+{name}: ignoring the cut tail: {message}
+
+@@ stream_error
+vllm: stream error
+
+@@ no_finish_reason
+{name}: the stream from {endpoint} ended without a finish_reason — vLLM died mid-answer; this pass is NOT complete
+
+@@ cut_at_max_tokens
+{name}: the pass was cut at max_tokens={bound} (finish_reason=length) — it did not finish; raise the chat's max_tokens, or lower its effort
+
+@@ not_on_record
+{name}: `{key}` is not on the agent record, a positive int, and was not read from the server (update_agent <id> {key}=…)
+
+@@ no_kv_overflow
+{name}: `kv_overflow` is not on the agent record (update_agent <id> kv_overflow=…)
+
+@@ kv_slots_left
+kv_slots is left to the server, but the endpoint '{endpoint}' does not end in /v1, so its metrics page is not known — set metrics_url (the server's /metrics page) or kv_slots
+
+@@ unreachable
+{field}: GET {url} failed — the server is not reachable there; set {field} on the record
+
+@@ http_status
+{field}: GET {url} answered HTTP {status} — the server (or a door in front of it) does not serve it; set {field} on the record
+
+@@ not_a_model_list
+{field}: GET {url} is not a model list
+
+@@ serves
+model: {url} serves {served} — not one model; set model on the record
+
+@@ does_not_serve
+{field}: {url} does not serve model '{model}' — it serves {served}
+
+@@ names_no_window
+{field}: {url} names no max_model_len or meta.n_ctx for {id}; set {field} on the record
+
+@@ info_lines
+kv_slots: {url} carries {count} {info} lines, not one — set kv_slots on the record
+
+@@ no_concurrency
+kv_slots: {url} names no kv_cache_max_concurrency — set kv_slots on the record
+
+@@ under_one
+kv_slots: {url} holds {raw} full-length conversations, under one — set kv_slots on the record
+
+@@ no_metrics_url
+kv_slots: the endpoint {endpoint} does not end in /v1, so the server's metrics page is not known — set metrics_url or kv_slots on the record
+
+@@ values_do_not_fit
+the server's values do not fit the record: {bad}

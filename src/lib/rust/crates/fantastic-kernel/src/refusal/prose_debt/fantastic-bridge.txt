@@ -2,34 +2,6 @@
 # The test no_new_prose_stays_in_any_crate (refusal/check_tests.rs) holds the crate to this list:
 # a literal not here fails it, and so does a line here whose literal has left the code. Move a
 # text to a resource file and drop its line; never add one.
-lib.rs: relay_connector.{}: not connected
-lib.rs: call boot first
-lib.rs: relay_connector.set_identity: not connected
-lib.rs: call boot first
-lib.rs: A cross-kernel bridge: it dials a far kernel's web_ws leg and forwards calls to it, watches its agents and serves the far side's calls and watches as this leg, gated as the leg. Emits bridge_up and bridge_down on its inbox.
-lib.rs: A cross-kernel bridge through a relay kernel: it dials the relay with a group password from a credential store, forwards calls to a partner kernel by guid, serves the partner's calls as this leg, keeps a directory of peers, and redials by itself. Emits bridge_up and bridge_down on its inbox.
-lib.rs: bridge: the record has no `transport`
-lib.rs: bridge: {kind} boot failed: {e}
-lib.rs: bridge: {kind} boot failed: {e}
-lib.rs: bridge: {kind} boot failed: hello: {}
-lib.rs: peer_id required for the ws transport
-lib.rs: ws transport requires port
-lib.rs: ws transport requires host (nothing is guessed)
-lib.rs: relay_connector: guid not written: {written}
-lib.rs: relay_connector requires relay_url, partner_guid
-lib.rs: relay_connector: no `credentials` on {agent_id} — name the relay password's credential store and ref (update_agent {agent_id} credentials={{store: <id>, ref: <ref>}}; the ref's field `password`, bound to the relay's host)
-lib.rs: not running
-lib.rs: bridge shut down
-lib.rs: bridge.forward: not connected
-lib.rs: call boot first
-lib.rs: bridge.forward: send failed: {}
-lib.rs: bridge.{kind}_remote: not connected
-lib.rs: call boot first
-lib.rs: bridge.{kind}_remote: send failed: {}
-lib.rs: watch: no agent {} (an id, or `kernel`)
-lib.rs: remote error: {err}
-lib.rs: bridge transport closed
-lib.rs: bridge: memory transport requires test injection
 transport/memory.rs: MemoryTransport closed
 transport/memory.rs: MemoryTransport: own side closed
 transport/memory.rs: MemoryTransport: peer closed

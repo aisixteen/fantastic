@@ -132,13 +132,15 @@ impl FoundationModelsBackendBundle {
             json!(self.engine.context_size()),
         );
         // THE EFFORT (#965): the on-device model has no reasoning control to map it to
-        out.insert("effort".to_string(), json!(EFFORT_IGNORED));
+        out.insert("effort".to_string(), json!(effort_ignored()));
         Value::Object(out)
     }
 }
 
 /// What `reflect` says of a pass's effort (#965): this backend sends none.
-pub const EFFORT_IGNORED: &str = "ignored: the on-device model has no reasoning control";
+pub fn effort_ignored() -> &'static str {
+    REFUSALS.text("effort_ignored")
+}
 
 /// What the bundle is for — its one short man text.
 const MAN: &str = include_str!("res/man.txt");
@@ -190,12 +192,7 @@ impl Handler for FoundationModelsBackendBundle {
         meta.get("context_window")
             .and_then(Value::as_i64)
             .filter(|n| *n > size)
-            .map(|_| {
-                format!(
-                    "context_window must be a positive int no larger than the on-device \
-                     model's window ({size} tokens)"
-                )
-            })
+            .map(|_| REFUSALS.render("context_window", &[("size", &size.to_string())]))
     }
 
     /// The default model and the listed models (`fantastic_ai::PROVIDER_RATATUI`).
@@ -295,10 +292,9 @@ impl FoundationModelsProvider {
                 || "none".to_string(),
                 |m| fantastic_ai::helpers::shown(&role(m)),
             );
-            return Err(ProviderError::raised(format!(
-                "{NAME}: the last message is not a user message (role {r}) — the on-device \
-                 session answers a prompt"
-            )));
+            return Err(ProviderError::raised(
+                REFUSALS.render("last_not_user", &[("name", NAME), ("r", &r)]),
+            ));
         };
         Ok(FmRequest {
             instructions: instructions.join("\n\n"),
@@ -376,7 +372,7 @@ fn events(stream: FmStream, report: ReportCell) -> ProviderStream {
                     None
                 }
                 Some(FmEvent::Done { error: Some(e), .. } | FmEvent::Broken(e)) => failed(e),
-                None => failed("the on-device stream ended without a result".to_string()),
+                None => failed(REFUSALS.text("no_result").to_string()),
             }
         },
     ))
@@ -392,3 +388,7 @@ mod tests_fake;
 /// The descriptions of this crate's verb and record schemas, by key (#760).
 pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
     fantastic_kernel::texts::Texts::new(include_str!("res/schema.txt"));
+
+/// This crate's refusal and error texts, by key (#760).
+pub(crate) static REFUSALS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/refusals.txt"));

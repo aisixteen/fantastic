@@ -79,9 +79,9 @@ mod bridge {
         let slice = unsafe { std::slice::from_raw_parts(bytes, len) };
         let ev = match std::str::from_utf8(slice) {
             Ok(s) => FmEvent::Text(s.to_owned()),
-            Err(e) => FmEvent::Broken(format!(
-                "the on-device stream sent a delta that is not UTF-8 ({e})"
-            )),
+            Err(e) => {
+                FmEvent::Broken(crate::REFUSALS.render("delta_not_utf8", &[("e", &e.to_string())]))
+            }
         };
         // A closed receiver = the consumer is gone (and has cancelled).
         let _ = ctx.tx.send(ev);
@@ -131,10 +131,7 @@ mod bridge {
         /// refusals.
         pub fn stream_json(&self, request_json: &str) -> FmStream {
             let Ok(json) = CString::new(request_json) else {
-                return FmStream::failed(
-                    "request_json carries a NUL byte — the C ABI takes a NUL-terminated string"
-                        .to_string(),
-                );
+                return FmStream::failed(crate::REFUSALS.text("nul_byte").to_string());
             };
             let (tx, rx) = mpsc::unbounded_channel();
             let ctx = Box::into_raw(Box::new(Ctx { tx })) as *mut c_void;
@@ -147,9 +144,7 @@ mod bridge {
                 // SAFETY: the pointer came from `Box::into_raw` above and the
                 // bridge kept no copy.
                 drop(unsafe { Box::from_raw(ctx as *mut Ctx) });
-                return FmStream::failed(
-                    "fm_stream refused to start (handle 0: a NULL callback)".to_string(),
-                );
+                return FmStream::failed(crate::REFUSALS.text("stream_refused").to_string());
             }
             // SAFETY: cancelling any handle is allowed; a finished one is a no-op.
             FmStream::new(rx, move || unsafe { fm_cancel(handle) })
@@ -161,7 +156,9 @@ mod bridge {
             // SAFETY: returns a heap string the caller owns, or NULL.
             let p = unsafe { fm_availability() };
             if p.is_null() {
-                return FmAvailability::Unavailable("fm_availability returned NULL".to_string());
+                return FmAvailability::Unavailable(
+                    crate::REFUSALS.text("availability_null").to_string(),
+                );
             }
             // SAFETY: a NUL-terminated string from the bridge; copied, then
             // released with the bridge's own `fm_free`.

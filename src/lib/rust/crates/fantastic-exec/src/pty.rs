@@ -226,12 +226,12 @@ fn pty_job(verb: &str, kernel: &Kernel, owner: &AgentId, jid: &JobRef) -> Result
         return Err(crate::no_such_job(jid));
     };
     let Some(pty) = job.pty.clone() else {
-        return Err(bad(verb, "job_id", "a PTY job (started with `pty`)"));
+        return Err(bad(verb, "job_id", crate::REFUSALS.text("pty_job_started")));
     };
     if !jobs::alive(job) || pty.lock().eof {
         let mut v = refusal(
             NOT_FOUND,
-            format!("exec_bridge: job {} has ended", jid.id.0),
+            crate::REFUSALS.render("job_ended_pty", &[("job", &jid.id.0.to_string())]),
         );
         with(&mut v, "job_id", json!(jid.id.0));
         return Err(v);
@@ -256,11 +256,7 @@ pub async fn write_reply(
         Err(e) => return e,
     };
     if data.is_some() == (raw.is_some() || bytes.is_some()) {
-        return bad(
-            "write",
-            "data",
-            "exactly one of data (a string) or bytes (verbatim)",
-        );
+        return bad("write", "data", crate::REFUSALS.text("one_of_data"));
     }
     let buf: Vec<u8> = match (raw, bytes, data) {
         (Some(r), _, _) => r.to_vec(),
@@ -271,7 +267,10 @@ pub async fn write_reply(
     let _guard = pty.write_lock.lock().await;
     match write_all(&pty, &buf).await {
         Ok(n) => json!({"written": n}),
-        Err(e) => refusal(TRANSPORT_ERROR, format!("exec_bridge: write failed: {e}")),
+        Err(e) => refusal(
+            TRANSPORT_ERROR,
+            crate::REFUSALS.render("write_failed", &[("e", &e.to_string())]),
+        ),
     }
 }
 
@@ -287,7 +286,10 @@ pub fn resize_reply(kernel: &Kernel, owner: &AgentId, job_id: i64, cols: u16, ro
         g.rows = rows;
     }
     if let Err(e) = pty.master.resize(cols, rows) {
-        return refusal(TRANSPORT_ERROR, format!("exec_bridge: resize failed: {e}"));
+        return refusal(
+            TRANSPORT_ERROR,
+            crate::REFUSALS.render("resize_failed", &[("e", &e.to_string())]),
+        );
     }
     json!({"resized": true, "cols": cols, "rows": rows})
 }
@@ -329,11 +331,7 @@ pub fn output_reply(
         return crate::no_such_job(&jid);
     };
     let Some(pty) = job.pty.clone() else {
-        return bad(
-            "output",
-            "job_id",
-            "a PTY job (a pipe job's output is in `status`)",
-        );
+        return bad("output", "job_id", crate::REFUSALS.text("pty_job_output"));
     };
     drop(g);
     let mut text: String = {
@@ -366,7 +364,10 @@ pub fn output_reply(
     json!({
         "job_id": jid.id.0,
         "output": text,
-        "origin": format!("{owner} output {{job_id: {shown}}} — the ring NOW; re-send, it moves"),
+        "origin": crate::REFUSALS.render(
+            "output_origin",
+            &[("owner", &owner.to_string()), ("shown", &shown.to_string())],
+        ),
     })
 }
 
@@ -374,7 +375,7 @@ pub fn output_reply(
 /// checked first, then `data` refuses.
 pub fn paste_image_text(kernel: &Kernel, owner: &AgentId, job_id: i64) -> Value {
     match pty_job("paste_image", kernel, owner, &JobRef::of(job_id)) {
-        Ok(_) => bad("paste_image", "data", "raw bytes"),
+        Ok(_) => bad("paste_image", "data", crate::REFUSALS.text("raw_bytes")),
         Err(e) => e,
     }
 }
@@ -395,7 +396,7 @@ pub async fn paste_image_reply(
         return bad(
             "paste_image",
             "data",
-            &format!("at most {MAX_PASTE_IMAGE} bytes"),
+            &crate::REFUSALS.render("at_most", &[("max", &MAX_PASTE_IMAGE.to_string())]),
         );
     }
     let ext = mime.ext();
@@ -411,7 +412,7 @@ pub async fn paste_image_reply(
                 Err(e) => {
                     return refusal(
                         TRANSPORT_ERROR,
-                        format!("exec_bridge: paste_image failed: {e}"),
+                        crate::REFUSALS.render("paste_failed", &[("e", &e.to_string())]),
                     )
                 }
             },
@@ -423,7 +424,7 @@ pub async fn paste_image_reply(
     if let Err(e) = fantastic_fs::write_bytes(&dir, &name, data, false, None) {
         return refusal(
             TRANSPORT_ERROR,
-            format!("exec_bridge: paste_image failed: {e}"),
+            crate::REFUSALS.render("paste_failed", &[("e", &e.to_string())]),
         );
     }
     let path = dir.join(&name).to_string_lossy().to_string();
@@ -432,7 +433,7 @@ pub async fn paste_image_reply(
     if let Err(e) = write_all(&pty, format!("{path} ").as_bytes()).await {
         return refusal(
             TRANSPORT_ERROR,
-            format!("exec_bridge: paste_image failed: {e}"),
+            crate::REFUSALS.render("paste_failed", &[("e", &e.to_string())]),
         );
     }
     json!({"path": path, "bytes": data.len()})

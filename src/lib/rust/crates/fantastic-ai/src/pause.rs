@@ -221,7 +221,8 @@ pub(crate) async fn resume(
             }
             let since = v.since.unwrap_or_else(now_secs);
             let secs = (now_secs() - since).max(0.0);
-            let mut content = format!("[resumed after a pause of {secs:.0}s]");
+            let mut content =
+                crate::REFUSALS.render("pause.resumed", &[("secs", &format!("{secs:.0}"))]);
             if let Some(note) = note {
                 content.push_str(&format!(" {note}"));
             }

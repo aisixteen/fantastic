@@ -108,10 +108,12 @@ fn host_of(url: &str) -> String {
 impl KeySource for ReadKey {
     async fn key(&self, endpoint: &str) -> Result<Option<String>, CredentialError> {
         if host_of(endpoint) != self.host {
-            return Err(CredentialError(format!(
-                "the key was read for {}, not for {}",
-                self.host,
-                host_of(endpoint)
+            return Err(CredentialError(crate::REFUSALS.render(
+                "credentials.wrong_host",
+                &[
+                    ("read_for", &self.host.to_string()),
+                    ("asked", &host_of(endpoint).to_string()),
+                ],
             )));
         }
         self.key.clone()
@@ -196,13 +198,14 @@ impl KeyReader {
                 let key = values.remove(0);
                 // named by its ref, never by its value
                 if !header_safe(&key) {
-                    return Err(CredentialError(format!(
-                        "{backend}: credential {} in {}: {} is not a legal HTTP header value (a \
-                         control or non-ASCII character, or whitespace at an edge) — store it \
-                         again without",
-                        quote_str(&r),
-                        quote_str(&store),
-                        quote_str(FIELD)
+                    return Err(CredentialError(crate::REFUSALS.render(
+                        "credentials.not_header_safe",
+                        &[
+                            ("backend", backend),
+                            ("ref", &quote_str(&r)),
+                            ("store", &quote_str(&store)),
+                            ("field", &quote_str(FIELD)),
+                        ],
                     )));
                 }
                 Ok(Some(key))
@@ -278,9 +281,9 @@ impl KeyReader {
             if self.required {
                 return next(
                     rec,
-                    Err(CredentialError(format!(
-                        "{backend}: no `credentials` on {id} — name the key's credential store and \
-                         ref (update_agent {id} credentials={{store: <id>, ref: <ref>}})"
+                    Err(CredentialError(crate::REFUSALS.render(
+                        "credentials.none_named",
+                        &[("backend", backend), ("id", &id.to_string())],
                     ))),
                 )
                 .await;
@@ -327,11 +330,14 @@ fn fields_of(
         match res.get("fields").and_then(|f| f.get(name.as_str())) {
             Some(Value::String(v)) if !v.is_empty() => values.push(v.clone()),
             _ => {
-                return Err(CredentialError(format!(
-                    "{backend}: credential {} in {} has no {} field",
-                    quote_str(r),
-                    quote_str(store),
-                    quote_str(name)
+                return Err(CredentialError(crate::REFUSALS.render(
+                    "credentials.no_field",
+                    &[
+                        ("backend", backend),
+                        ("ref", &quote_str(r)),
+                        ("store", &quote_str(store)),
+                        ("field", &quote_str(name)),
+                    ],
                 )))
             }
         }

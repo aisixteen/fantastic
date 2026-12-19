@@ -51,9 +51,5 @@ pub(crate) fn keychain_delete(_service: &str, _account: &str) -> Result<(), Stri
 /// The loud answer of a platform with no keychain in this runtime.
 #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "windows")))]
 fn no_keychain() -> String {
-    format!(
-        "credential_store: the keychain backend has no OS keychain on {} in this runtime \
-         — choose backend file or env",
-        std::env::consts::OS
-    )
+    crate::REFUSALS.render("no_keychain_on", &[("os", std::env::consts::OS)])
 }

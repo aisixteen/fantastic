@@ -23,7 +23,7 @@ pub(crate) fn declare_reply(kernel: &Kernel, owner: &AgentId, a: &verbs::Declare
     if !jobs::has_running_job(kernel, owner) {
         return fantastic_kernel::refusal::refusal(
             fantastic_kernel::refusal::NOT_FOUND,
-            "exec_bridge: declare_verbs needs a running job — the verbs are its program's",
+            crate::REFUSALS.text("declare_needs_job"),
         );
     }
     let list = serde_json::to_value(&a.verbs).unwrap_or_default();

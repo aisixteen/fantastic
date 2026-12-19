@@ -377,9 +377,7 @@ async fn file_write(
     content: &str,
 ) -> Result<(), PersistError> {
     let Some(root) = loader(kernel) else {
-        return Err(
-            json!({"error": "scheduler: the root is not a kernel_state loader — no store"}),
-        );
+        return Err(json!({"error": TEXTS.text("no_store")}));
     };
     let reply =
         fantastic_kernel::persistence::persist_blob(kernel, &root, &agent_id.0, name, content)
@@ -511,7 +509,10 @@ async fn tick_loop(agent_id: AgentId, kernel: Arc<Kernel>) {
                     continue;
                 }
                 if let Err(why) = check_stored(sch) {
-                    log_line(format!("scheduler {agent_id}: skipping a schedule: {why}"));
+                    log_line(TEXTS.render(
+                        "skipping",
+                        &[("agent_id", &agent_id.to_string()), ("why", &why)],
+                    ));
                     continue;
                 }
                 let next_run = sch["next_run"].as_f64().unwrap_or_default();
@@ -535,9 +536,15 @@ async fn tick_loop(agent_id: AgentId, kernel: Arc<Kernel>) {
             if !due.is_empty() {
                 if let Err(e) = save_schedules(&agent_id, &kernel, &schedules).await {
                     // Warning "scheduler <sid>: persist failed: <error>" — an ABSENT `error` key reads `None`.
-                    log_line(format!(
-                        "scheduler {agent_id}: persist failed: {}",
-                        fantastic_kernel::refusal::error_text(&e).unwrap_or_default()
+                    log_line(TEXTS.render(
+                        "persist_failed",
+                        &[
+                            ("agent_id", &agent_id.to_string()),
+                            (
+                                "error",
+                                &fantastic_kernel::refusal::error_text(&e).unwrap_or_default(),
+                            ),
+                        ],
                     ));
                 }
                 // NEVER AWAITED (#722, #795): each fire is acked at once and its
@@ -568,7 +575,7 @@ async fn tick_loop(agent_id: AgentId, kernel: Arc<Kernel>) {
 fn check_stored(sch: &Value) -> Result<(), String> {
     serde_json::from_value::<verbs::Stored>(sch.clone())
         .map(|_| ())
-        .map_err(|e| format!("stored schedule is wrongly shaped: {e}"))
+        .map_err(|e| TEXTS.render("wrongly_shaped", &[("e", &e.to_string())]))
 }
 
 /// A schedule's `target`; `check_stored` has already required a string.
@@ -765,9 +772,15 @@ async fn fired(
     });
     if let Err(e) = append_history(agent_id, kernel, &event).await {
         // Warning "scheduler <sid>: history persist failed: <error>".
-        log_line(format!(
-            "scheduler {agent_id}: history persist failed: {}",
-            fantastic_kernel::refusal::error_text(&e).unwrap_or_default()
+        log_line(TEXTS.render(
+            "history_persist_failed",
+            &[
+                ("agent_id", &agent_id.to_string()),
+                (
+                    "error",
+                    &fantastic_kernel::refusal::error_text(&e).unwrap_or_default(),
+                ),
+            ],
         ));
     }
     // ONE delivery per tick: the payload send IS the tick; a
@@ -875,7 +888,7 @@ async fn boot_reply(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
             .await
             .is_err()
         {
-            log_line(format!("scheduler tick crashed for {sid}"));
+            log_line(TEXTS.render("tick_crashed", &[("sid", &sid.to_string())]));
         }
     });
     tasks.insert(agent_id.clone(), task);
@@ -1028,7 +1041,7 @@ async fn list_reply(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
     let schedules: Vec<Value> = load_schedules(agent_id, kernel).await;
     json!({
         "schedules": schedules,
-        "origin": format!("{agent_id} list — re-send; changes as schedules change"),
+        "origin": TEXTS.render("list_origin", &[("agent_id", &agent_id.to_string())]),
     })
 }
 
@@ -1093,7 +1106,7 @@ async fn tick_now_reply(agent_id: &AgentId, sid: &str, kernel: &Arc<Kernel>) -> 
     let sid = json!(sid);
     let mut schedules = load_schedules(agent_id, kernel).await;
     let Some(idx) = schedules.iter().position(|s| is_sched(s, &sid)) else {
-        return json!({"error": format!("schedule {} not found", py_repr_value(&sid))});
+        return json!({"error": TEXTS.render("not_found", &[("sid", &py_repr_value(&sid))])});
     };
     if let Err(why) = check_stored(&schedules[idx]) {
         return json!({"error": format!("tick_now: {why}")});
@@ -1135,7 +1148,7 @@ async fn history_reply(agent_id: &AgentId, a: verbs::History, kernel: &Arc<Kerne
     json!({
         "history": entries,
         "count": n,
-        "origin": format!("{agent_id} history — re-send; grows as schedules fire"),
+        "origin": TEXTS.render("history_origin", &[("agent_id", &agent_id.to_string())]),
     })
 }
 

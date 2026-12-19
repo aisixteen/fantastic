@@ -97,7 +97,9 @@ fn compile_pattern(pat: &str) -> Result<fancy_regex::Regex, fancy_regex::Error> 
 
 /// Appended to an allowlist refusal when `command` holds several words and `args`
 /// is empty.
-pub const COMMAND_ONE_PROGRAM: &str = " — `command` is ONE program and is quoted as one word; put its arguments in `args` (a list), e.g. command=python3 args=[\"-c\", \"print(1)\"]";
+pub fn command_one_program() -> &'static str {
+    REFUSALS.text("command_one_program")
+}
 
 /// `None` when `line` fullmatches an allowed pattern; else the refusal text.
 ///
@@ -109,11 +111,7 @@ pub const COMMAND_ONE_PROGRAM: &str = " — `command` is ONE program and is quot
 pub fn command_permitted(meta: &Map<String, Value>, line: &str) -> Option<String> {
     let pats = allowed_patterns(meta);
     if pats.is_empty() {
-        return Some(
-            "exec_bridge: no commands are allowed on this leg — an operator must \
-             set `allowed=[<regex>, ...]` naming what may run"
-                .to_string(),
-        );
+        return Some(REFUSALS.text("none_allowed").to_string());
     }
     for pat in &pats {
         // A broken pattern permits nothing; validate_meta refuses new ones. The
@@ -129,10 +127,12 @@ pub fn command_permitted(meta: &Map<String, Value>, line: &str) -> Option<String
         }
     }
     // the line is quoted and the list printed as a list of strings.
-    Some(format!(
-        "exec_bridge: command not allowed: {} — this leg permits: {}",
-        quote_str(line),
-        py_repr_value(&json!(pats))
+    Some(REFUSALS.render(
+        "not_allowed",
+        &[
+            ("line", &quote_str(line)),
+            ("permits", &py_repr_value(&json!(pats))),
+        ],
     ))
 }
 
@@ -291,9 +291,9 @@ impl Handler for ExecBridgeBundle {
         // `allowed` must hold compilable regexes: what a declaration cannot say.
         for pat in allowed_patterns(meta) {
             if let Err(e) = compile_pattern(&pat) {
-                return Some(format!(
-                    "allowed contains a broken regex {}: {e}",
-                    quote_str(&pat)
+                return Some(REFUSALS.render(
+                    "broken_regex",
+                    &[("pattern", &quote_str(&pat)), ("e", &e.to_string())],
                 ));
             }
         }
@@ -398,10 +398,7 @@ impl Handler for ExecBridgeBundle {
                 } else {
                     let mut r = refusal(
                         UNHANDLED,
-                        format!(
-                            "exec_bridge: {} is mail and no job is running to receive it",
-                            quote_str(&c.name)
-                        ),
+                        REFUSALS.render("mail_no_job", &[("verb", &quote_str(&c.name))]),
                     );
                     with(&mut r, "verb", json!(c.name));
                     r
@@ -590,7 +587,7 @@ fn cwd_refusal(cwd: &str, why: &str) -> Value {
     let mut v = refusal_hint(
         MISSING_ARG,
         format!("exec_bridge: cwd {cwd:?}: {why}"),
-        "set `cwd` to a folder under the work folder, or @state/…",
+        REFUSALS.text("cwd_hint"),
     );
     with(&mut v, "arg", json!("cwd"));
     v
@@ -634,14 +631,10 @@ async fn start_job(
             None => {
                 let mut v = refusal_hint(
                     MISSING_ARG,
-                    format!(
-                        "exec_bridge: start named no command and the child's environment \
-                         has no {SHELL_VAR} to run — a PTY start without `command` runs \
-                         the shell the record passes down, never a guessed one"
-                    ),
-                    format!(
-                        "update_agent {agent_id} inherit_env=[\"{SHELL_VAR}\"] \
-                         (or env={{\"{SHELL_VAR}\": …}}), or name `command`"
+                    REFUSALS.render("no_shell", &[("var", SHELL_VAR)]),
+                    REFUSALS.render(
+                        "no_shell_hint",
+                        &[("agent_id", &agent_id.to_string()), ("var", SHELL_VAR)],
                     ),
                 );
                 with(&mut v, "arg", json!(SHELL_VAR));
@@ -681,22 +674,29 @@ async fn start_job(
                 .unwrap_or_else(|| format!("${SHELL_VAR}"));
             let mut permitted = vec![shell];
             permitted.extend(tail);
-            why.push_str(&format!(
-                " (`shell={}` permits only the PTY line {})",
-                serde_json::to_string(meta.get("shell").unwrap_or(&Value::Null))
-                    .unwrap_or_default(),
-                quote_str(&shlex_join(&permitted))
-            ));
+            why.push_str(
+                &REFUSALS.render(
+                    "shell_permits",
+                    &[
+                        (
+                            "shell",
+                            &serde_json::to_string(meta.get("shell").unwrap_or(&Value::Null))
+                                .unwrap_or_default(),
+                        ),
+                        ("line", &quote_str(&shlex_join(&permitted))),
+                    ],
+                ),
+            );
         }
         if args.is_empty() && command.split_whitespace().count() > 1 {
             // A whole line in `command` is quoted as ONE word, so no pattern over
             // `<program> <args>` can ever match it — say where the words go.
-            why.push_str(COMMAND_ONE_PROGRAM);
+            why.push_str(command_one_program());
         }
         return Err(refusal_hint(
             UNAUTHORIZED,
             why,
-            "the leg's `allowed` policy decides; an operator may widen it",
+            REFUSALS.text("allowed_hint"),
         ));
     }
     let Some(cwd) = meta
@@ -707,8 +707,7 @@ async fn start_job(
     else {
         let mut v = refusal_hint(
             MISSING_ARG,
-            "exec_bridge: this leg names no `cwd` — where a command runs is the operator's \
-             decision, never guessed",
+            REFUSALS.text("no_cwd"),
             format!("update_agent {agent_id} cwd=<dir>"),
         );
         with(&mut v, "arg", json!("cwd"));
@@ -743,15 +742,8 @@ async fn start_job(
         Err(e) if e.get_ref().is_some_and(|r| r.is::<spawn::NoPath>()) => {
             let mut v = refusal_hint(
                 MISSING_ARG,
-                format!(
-                    "exec_bridge: {} is a bare command and this leg gives the child no PATH \
-                     to find it in — the kernel's own PATH is not the child's",
-                    quote_str(&command)
-                ),
-                format!(
-                    "update_agent {agent_id} inherit_env=[\"PATH\"] (or env={{\"PATH\": …}}), \
-                     or start an absolute path"
-                ),
+                REFUSALS.render("bare_command", &[("command", &quote_str(&command))]),
+                REFUSALS.render("bare_command_hint", &[("agent_id", &agent_id.to_string())]),
             );
             with(&mut v, "arg", json!("PATH"));
             return Err(v);
@@ -763,20 +755,14 @@ async fn start_job(
             // 'python3'` would send the model hunting an interpreter that is there.
             let cwd_failed = sys::cwd_failed(&e, &cwd);
             let culprit = if cwd_failed { &cwd } else { &command };
-            let error = format!(
-                "exec_bridge: spawn failed: {}",
-                io_error_str(&e, std::path::Path::new(culprit))
+            let error = REFUSALS.render(
+                "spawn_failed",
+                &[("error", &io_error_str(&e, std::path::Path::new(culprit)))],
             );
             // A whole shell line given as `command` is looked up as ONE file name.
             // No shell reads it: say how a line is given instead.
             if !cwd_failed && command.trim().contains(char::is_whitespace) {
-                let mut v = refusal_hint(
-                    BAD_ARG,
-                    error,
-                    "`command` is the executable alone and each argument one item of `args`; \
-                     no shell reads it. A shell line runs as `command` \"sh\", `args` \
-                     [\"-c\", LINE], where `allowed` permits it",
-                );
+                let mut v = refusal_hint(BAD_ARG, error, REFUSALS.text("command_alone_hint"));
                 with(&mut v, "arg", json!("command"));
                 return Err(v);
             }
@@ -785,10 +771,7 @@ async fn start_job(
     };
     let spawn::Spawned { child, ctrl } = spawned;
     let Some(pid) = child.id() else {
-        return Err(refusal(
-            TRANSPORT_ERROR,
-            "exec_bridge: child exited before it could be tracked",
-        ));
+        return Err(refusal(TRANSPORT_ERROR, REFUSALS.text("child_exited")));
     };
     let (rd, wr) = ctrl.into_split();
     // THE PROGRAM'S SENDS ARE THIS AGENT'S SENDS — `spawn_task` carries the
@@ -954,10 +937,12 @@ fn status_reply(agent_id: &AgentId, a: &verbs::Status, kernel: &Kernel) -> Value
         Some(jid) => match jid.find(&g, agent_id) {
             Some(j) => json!({
                 "jobs": [jobs::snap(jid.id, j, true)],
-                "origin": format!(
-                    "{agent_id} status {{job_id: {}}} — a live job; re-send for its \
-                     output NOW, which may differ",
-                    jid.id.get()
+                "origin": REFUSALS.render(
+                    "status_job_origin",
+                    &[
+                        ("agent_id", &agent_id.to_string()),
+                        ("job_id", &jid.id.get().to_string()),
+                    ],
                 ),
             }),
             None => no_such_job(&jid),
@@ -973,7 +958,7 @@ fn status_reply(agent_id: &AgentId, a: &verbs::Status, kernel: &Kernel) -> Value
                     "pty": j.pty.is_some(),
                 }))
                 .collect::<Vec<_>>(),
-            "origin": format!("{agent_id} status — the job table NOW, short (a job's detail: status job_id=); re-send, it changes"),
+            "origin": REFUSALS.render("status_table_origin", &[("agent_id", &agent_id.to_string())]),
         }),
     }
 }
@@ -1082,9 +1067,12 @@ fn clear_reply(agent_id: &AgentId, want: Option<&JobRef>, kernel: &Kernel) -> Va
                 return bad(
                     "clear",
                     "job_id",
-                    &format!(
-                        "a finished job (job {} is {} — `stop` it, then clear)",
-                        jid.id.0, j.status
+                    &REFUSALS.render(
+                        "clear_running",
+                        &[
+                            ("job", &jid.id.0.to_string()),
+                            ("status", &j.status.to_string()),
+                        ],
                     ),
                 );
             }
@@ -1118,3 +1106,7 @@ fn now_secs() -> f64 {
 /// The descriptions of this crate's verb and record schemas, by key (#760).
 pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
     fantastic_kernel::texts::Texts::new(include_str!("res/schema.txt"));
+
+/// This crate's refusal and error texts, by key (#760).
+pub(crate) static REFUSALS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/refusals.txt"));

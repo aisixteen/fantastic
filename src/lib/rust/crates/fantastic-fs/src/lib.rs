@@ -52,6 +52,10 @@ pub mod test_support;
 #[cfg(test)]
 mod tests;
 
+/// This crate's refusal texts, by key (#760).
+static TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/refusals.txt"));
+
 /// Clamp `root` to `base` (the folder the kernel's
 /// [`fantastic_kernel::Kernel::record_root`] names: the state folder for `@state`/`@self`,
 /// the work folder otherwise). A relative root resolves under `base`; an absolute root is
@@ -69,10 +73,7 @@ pub fn resolve_root(root: &str, base: &Path) -> Result<PathBuf, String> {
     };
     let resolved = realpath(&joined)?;
     if !resolved.starts_with(&base) {
-        return Err(format!(
-            "fs: root {} escapes the running dir",
-            quote_str(root)
-        ));
+        return Err(TEXTS.render("root_escapes", &[("root", &quote_str(root))]));
     }
     Ok(resolved)
 }
@@ -89,10 +90,12 @@ pub fn resolve(root: &Path, path: &str) -> Result<PathBuf, String> {
     if is_absolute(path) {
         // An absolute path is a hard escape — refused, never silently re-rooted
         // (a stripped slash would serve `/etc/passwd` as `root/etc/passwd`).
-        return Err(format!(
-            "fs: path {} escapes root{}",
-            quote_str(path),
-            not_found_hint(&root_p, path)
+        return Err(TEXTS.render(
+            "path_escapes",
+            &[
+                ("path", &quote_str(path)),
+                ("hint", &not_found_hint(&root_p, path)),
+            ],
         ));
     }
     let target = if path.is_empty() {
@@ -108,10 +111,12 @@ pub fn resolve(root: &Path, path: &str) -> Result<PathBuf, String> {
             target.display(),
             root_p.display()
         );
-        return Err(format!(
-            "fs: path {} escapes root{}",
-            quote_str(path),
-            not_found_hint(&root_p, path)
+        return Err(TEXTS.render(
+            "path_escapes",
+            &[
+                ("path", &quote_str(path)),
+                ("hint", &not_found_hint(&root_p, path)),
+            ],
         ));
     }
     Ok(target)
@@ -124,19 +129,22 @@ pub fn not_found_hint(root: &Path, path: &str) -> String {
     let root_s = root.display().to_string();
     if is_absolute(path) {
         if let Ok(rel) = Path::new(path).strip_prefix(root) {
-            return format!(
-                " — paths are relative to the root {root_s}, e.g. {}",
-                rel.display()
+            return TEXTS.render(
+                "relative_to_e_g",
+                &[("root", &root_s), ("example", &rel.display().to_string())],
             );
         }
-        return format!(" — paths are relative to the root {root_s}");
+        return TEXTS.render("relative_to", &[("root", &root_s)]);
     }
     if let Some(base) = root.file_name().and_then(|n| n.to_str()) {
         if let Some(stripped) = path.strip_prefix(&format!("{base}/")) {
-            return format!(" — paths are relative to the root {root_s}, e.g. {stripped}");
+            return TEXTS.render(
+                "relative_to_e_g",
+                &[("root", &root_s), ("example", stripped)],
+            );
         }
     }
-    format!(" — paths are relative to the root {root_s}")
+    TEXTS.render("relative_to", &[("root", &root_s)])
 }
 
 /// The UNRESOLVED leaf under a resolved parent, the
@@ -300,7 +308,7 @@ pub fn write_bytes(
         Ok(())
     } else {
         if mode.is_some() {
-            return Err("fs: `mode` needs an atomic write".to_string());
+            return Err(TEXTS.text("mode_needs_atomic").to_string());
         }
         std::fs::write(&target, data).map_err(|e| io_error_str(&e, &target))
     }
@@ -361,13 +369,14 @@ pub struct NotPrivate {
 
 impl std::fmt::Display for NotPrivate {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "fs: {} is not a private file (mode 0o{:o}, uid {}) — refused, nothing read",
-            self.path.display(),
-            self.mode,
-            self.uid
-        )
+        f.write_str(&TEXTS.render(
+            "not_private",
+            &[
+                ("path", &self.path.display().to_string()),
+                ("mode", &format!("{:o}", self.mode)),
+                ("uid", &self.uid.to_string()),
+            ],
+        ))
     }
 }
 

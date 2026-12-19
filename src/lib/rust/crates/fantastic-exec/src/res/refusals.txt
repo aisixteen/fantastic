@@ -1,0 +1,72 @@
+@@ pump_error
+[pump error] Separator is not found, and chunk exceed the limit
+
+@@ no_job
+exec_bridge: no job {job}
+
+@@ the_operator
+the operator
+
+@@ job_ended
+job ended
+
+@@ lines_dropped
+
+(+{dropped} earlier lines dropped)
+
+@@ monitor_dead
+exec_bridge {owner}: monitor {id} (job {job_id}) dead — {notify} refused the delivery: {why}
+
+@@ running_job
+a RUNNING job — this one has exited
+
+@@ no_agent_to_notify
+monitor: no agent {agent} to notify
+
+@@ valid_regex
+a valid regex ({e})
+
+@@ no_monitor
+exec_bridge: no monitor {mid}
+
+@@ pty_job_started
+a PTY job (started with `pty`)
+
+@@ job_ended_pty
+exec_bridge: job {job} has ended
+
+@@ one_of_data
+exactly one of data (a string) or bytes (verbatim)
+
+@@ write_failed
+exec_bridge: write failed: {e}
+
+@@ resize_failed
+exec_bridge: resize failed: {e}
+
+@@ pty_job_output
+a PTY job (a pipe job's output is in `status`)
+
+@@ output_origin
+{owner} output {{job_id: {shown}}} — the ring NOW; re-send, it moves
+
+@@ raw_bytes
+raw bytes
+
+@@ at_most
+at most {max} bytes
+
+@@ paste_failed
+exec_bridge: paste_image failed: {e}
+
+@@ no_path
+no PATH in the child environment
+
+@@ empty_argv
+empty argv
+
+@@ tail_origin
+{owner} tail {{job_id: {shown}}} — the output NOW; re-send, it moves
+
+@@ grep_origin
+{owner} grep {{job_id: {shown}, match: {pattern}}} — the output NOW; re-send, it moves

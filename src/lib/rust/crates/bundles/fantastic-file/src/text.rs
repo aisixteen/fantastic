@@ -186,7 +186,10 @@ fn not_found(root: &std::path::Path, path: &str) -> Value {
     let hint = fantastic_fs::not_found_hint(root, path);
     let mut v = rf::refusal(
         rf::NOT_FOUND,
-        format!("file {} not found{hint}", quote_str(path)),
+        crate::REFUSALS.render(
+            "file_not_found",
+            &[("path", &quote_str(path)), ("hint", &hint)],
+        ),
     );
     rf::with(&mut v, "path", json!(path));
     v
@@ -454,11 +457,7 @@ async fn edit(
         Err(e) => return rf::bad("edit", "bytes", &format!("a well-formed patch — {e}")),
     };
     if hunks.is_empty() {
-        return rf::bad(
-            "edit",
-            "bytes",
-            "at least one `<<<<<<< SEARCH` / `=======` / `>>>>>>> REPLACE` block",
-        );
+        return rf::bad("edit", "bytes", crate::REFUSALS.text("needs_block"));
     }
     let allow = allow_list(meta);
     // #206 — a block may name its file on its opening line. Either every block

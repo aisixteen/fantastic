@@ -76,7 +76,7 @@ fn write_beside(dir: &std::path::Path, text: &str) -> std::io::Result<()> {
     if !dir.is_dir() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::NotFound,
-            "the chat's folder is not there",
+            crate::REFUSALS.text("audit.no_folder"),
         ));
     }
     let tmp = dir.join(format!("{FILE}.tmp"));

@@ -386,11 +386,9 @@ async fn boot_reply(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<Value, B
     if !already {
         // A falsy `port` RAISES — no default, no fallback.
         let Some(port) = read_port(agent_id, kernel) else {
-            return Err(format!(
-                "RuntimeError: webapp {agent_id}: rec.port is required (no default). \
-Set port on create_agent or via update_agent."
-            )
-            .into());
+            return Err(REFUSALS
+                .render("port_required", &[("agent_id", &agent_id.to_string())])
+                .into());
         };
         servers(kernel).lock().insert(
             agent_id.clone(),
@@ -534,9 +532,9 @@ fn mount_all(mut b: Booting) -> std::pin::Pin<Box<dyn std::future::Future<Output
 /// the bound port is on this agent's reflect. The URL names the BOUND host — a host bound
 /// to a LAN address does not answer at 127.0.0.1. Then the boot settles.
 async fn announce_and_end(b: Booting, port: u16) {
-    let line = format!(
-        "listening on http://{}:{}/ · rest/ws are children (reflect kernel for ids)",
-        b.host, port
+    let line = REFUSALS.render(
+        "listening",
+        &[("host", &b.host.to_string()), ("port", &port.to_string())],
     );
     let _ack = b
         .kernel
@@ -672,7 +670,7 @@ async fn mount_reply(agent_id: &AgentId, child_id: &str, kernel: &Arc<Kernel>) -
         .get(agent_id)
         .map(|h| Arc::clone(&h.table))
     else {
-        return json!({"error": "web.mount: not running"});
+        return json!({"error": REFUSALS.text("mount_not_running")});
     };
     let d = match kernel.defer() {
         Ok(d) => d,
@@ -703,7 +701,7 @@ async fn unmount_reply(agent_id: &AgentId, child_id: &str, kernel: &Kernel) -> V
         .get(agent_id)
         .map(|h| Arc::clone(&h.table))
     else {
-        return json!({"error": "web.unmount: not running"});
+        return json!({"error": REFUSALS.text("unmount_not_running")});
     };
     table.write().await.unmount(&child);
     json!({"unmounted": child.0})
@@ -832,3 +830,7 @@ mod tests;
 /// The descriptions of this crate's verb and record schemas, by key (#760).
 pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
     fantastic_kernel::texts::Texts::new(include_str!("res/schema.txt"));
+
+/// This crate's refusal and error texts, by key (#760).
+pub(crate) static REFUSALS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/refusals.txt"));

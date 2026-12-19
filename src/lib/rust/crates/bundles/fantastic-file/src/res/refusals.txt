@@ -1,0 +1,59 @@
+@@ readonly
+agent is readonly
+
+@@ readonly_hint
+this leg accepts reads only; an operator may clear `readonly`
+
+@@ no_agent
+no agent {agent_id}
+
+@@ outside_view
+{verb}: {path} is outside this {kind} view's path {own}
+
+@@ view_hint
+a view reaches only its own path; open a view of that path (open_view)
+
+@@ file_not_found
+file {path} not found{hint}
+
+@@ not_the_root
+a path inside the root, not the root itself
+
+@@ one_raw_chunk
+bytes (one raw chunk)
+
+@@ pump_sink_is_source
+another file than source_path when the sink is the source — a pump onto its own source truncates it after the first chunk
+
+@@ pump_read_failed
+pump: read from {src} failed: {meta}
+
+@@ pump_write_failed
+pump: write to {sink} failed: {meta}
+
+@@ pump_no_progress
+pump: source {src} made no progress at offset {offset}
+
+@@ not_exposed
+{verb}: {path} is not exposed by this bridge
+
+@@ expose_hint
+expose it first — `allow {path}` (whoever holds that grant)
+
+@@ path_missing
+path {path} does not exist
+
+@@ not_a_dir
+a directory; {path} is not one
+
+@@ list_origin
+{agent_id} list {path} — list {{path: {path}}}; changes as files change
+
+@@ needs_block
+at least one `<<<<<<< SEARCH` / `=======` / `>>>>>>> REPLACE` block
+
+@@ edit_grammar
+one or more blocks: `<<<<<<< SEARCH` / <old lines> / `=======` / <new lines> / `>>>>>>> REPLACE`; each SEARCH must match its document EXACTLY ONCE. `edit` is a TRANSACTION over `edits:[{path, hunks, if_match?}]` — even one file rides the array; the blob holds every edit's hunks concatenated in `edits` order, split by the per-edit `hunks` count — with ONE file, `hunks` may be left out and every block applies to it; with several files, a block may name its file on its first line (`<<<<<<< SEARCH path`), and then no hunks are needed; any failure anywhere writes nothing. Text that holds conflict markers takes the 8-character fence instead: `<<<<<<<< SEARCH` / `========` / `>>>>>>>> REPLACE` (N `<`, `=`, `>` with N ≥ 8).
+
+@@ compose
+every content-carrying verb (`write`, `edit`, `append`) takes its document in `bytes`, one JSON string in the payload: the document exactly as it should land, with each newline written `\n`, each quote `\"` and each backslash `\\` — the JSON escapes are undone before it is written, so nothing else is escaped and no fence is needed. An edit names its files as an array in the payload: `"edits": [{"path": "a.py", "hunks": 2}]`.

@@ -575,7 +575,7 @@ async fn binary_content_arrives_as_raw_bytes() {
     );
     assert_eq!(
         out.result["content"][1]["resource"],
-        json!({"uri": "mem://x", "mimeType": "application/octet-stream", "size": PNG.len(), "omitted": OMITTED})
+        json!({"uri": "mem://x", "mimeType": "application/octet-stream", "size": PNG.len(), "omitted": omitted()})
     );
 }
 

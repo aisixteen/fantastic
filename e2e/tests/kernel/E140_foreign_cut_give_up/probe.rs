@@ -9,7 +9,7 @@
 //! `web_rest`.
 //!
 //!   A. the BOSS asks the AI (`inquiry`); the model writes a foreign call tag
-//!      (an `<invoke name="send">` in a foreign form, followed by a loop of closers) on every attempt: each
+//!      (a call tag of our XML twin in a foreign form, followed by a loop of closers) on every attempt: each
 //!      attempt fails at the tag and is re-asked inside the same pass (request k+1 is
 //!      request 1's messages plus one `{attempt as written, report}` pair per failed
 //!      attempt, the report `[malformed call — nothing ran]`); after exactly
@@ -54,7 +54,7 @@ const ATTEMPT: &str = "Sending it.";
 
 /// A call in a foreign form, then a loop of closers: every attempt fails at the tag.
 fn foreign() -> String {
-    format!("{ATTEMPT}\n<invoke name=\"send\">{}", "</call>\n".repeat(400))
+    format!("{ATTEMPT}\n{}{}", fantastic_e2e::ai::grammar::xml_open("send"), "</call>\n".repeat(400))
 }
 
 fn stop_reason() -> String {
@@ -237,7 +237,7 @@ async fn steps(hk: &HostKernel, m: &Mock, mb: &Mock, c: &mut Checks) -> Result<(
     m.clear();
     mb.clear();
     m.reply(&[
-        &format!("<think>PLAN-{token} then invoke</think>Sending it.\n<invoke name=\"send\">"),
+        &format!("<think>PLAN-{token} then invoke</think>Sending it.\n{}", fantastic_e2e::ai::grammar::xml_open("send")),
         &format!("<think>KEEP-{token}</think>Done here.\n{DONE}"),
     ]);
     let out = hk.send(AI, json!({"type": "send", "client_id": "cli", "text": "go C"})).await?;

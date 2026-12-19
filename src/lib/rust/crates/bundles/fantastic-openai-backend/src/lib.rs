@@ -105,10 +105,7 @@ impl Provider for OpenAiProvider {
         max_tokens: Option<i64>,
     ) -> Result<ProviderStream, ProviderError> {
         if self.model.is_empty() {
-            return Err(ProviderError::raised(
-                "openai_backend: no `model` set — this connector does not guess one. \
-                 Name a model on the agent record (model=...).",
-            ));
+            return Err(ProviderError::raised(REFUSALS.text("no_model")));
         }
         // the agent's cache marks are anthropic's; the OpenAI wire takes role and content
         // only, a message's images as `image_url` parts of its content (#622)
@@ -163,8 +160,9 @@ impl Provider for OpenAiProvider {
         let sent = within(self.stream_idle, req.send())
             .await
             .map_err(|s| s.error(BACKEND, &self.endpoint))?;
-        let resp =
-            sent.map_err(|e| ProviderError::transport(format!("openai: request failed: {e}")))?;
+        let resp = sent.map_err(|e| {
+            ProviderError::transport(REFUSALS.render("request_failed", &[("e", &e.to_string())]))
+        })?;
         if !resp.status().is_success() {
             let code = resp.status().as_u16();
             let text = resp.text().await.unwrap_or_default();
@@ -179,7 +177,10 @@ impl Provider for OpenAiProvider {
                 })
                 .unwrap_or(text);
             return Err(ProviderError {
-                message: format!("{error} (status code: {code})"),
+                message: REFUSALS.render(
+                    "status_code",
+                    &[("error", &error), ("code", &code.to_string())],
+                ),
                 kind: "ResponseError",
                 // the shared classifier: a 5xx is the link, a 401 or 404 no retry mends
                 class: fantastic_ai::provider::http_class(code),
@@ -249,9 +250,9 @@ fn consume_sse(
                         Ok(bytes) => st.buf.extend_from_slice(&bytes),
                         Err(e) => {
                             finished = true;
-                            pending.push_back(Err(ProviderError::transport(format!(
-                                "openai: stream error: {e}"
-                            ))));
+                            pending.push_back(Err(ProviderError::transport(
+                                REFUSALS.render("stream_error_in", &[("e", &e.to_string())]),
+                            )));
                             continue;
                         }
                     }
@@ -294,9 +295,9 @@ fn main_pass_cut(st: &SseState) -> Option<ProviderError> {
         .as_deref()
         == Some("max_tokens");
     let bound = st.main_pass_max.filter(|_| cut)?;
-    Some(ProviderError::raised(format!(
-        "{BACKEND}: the pass was cut at max_tokens={bound} (finish_reason=length) — it did not \
-         finish; raise the chat's max_tokens, or lower its effort"
+    Some(ProviderError::raised(REFUSALS.render(
+        "cut_at_max_tokens",
+        &[("backend", BACKEND), ("bound", &bound.to_string())],
     )))
 }
 
@@ -321,7 +322,7 @@ fn decode_line(
     // An `{"error": {..}}` line after the 200 is a failed pass, not an end of stream (issue #945).
     if let Some(err) = parsed.get("error").filter(|e| e.is_object()) {
         out.push_back(Err(ProviderError::in_stream_error(
-            "openai: stream error",
+            REFUSALS.text("stream_error"),
             err,
         )));
         return;
@@ -576,6 +577,10 @@ fn reflect_reply(agent_id: &AgentId, kernel: &Kernel) -> Value {
 
 #[cfg(test)]
 mod tests;
+
+/// This crate's refusal and error texts, by key (#760).
+pub(crate) static REFUSALS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/refusals.txt"));
 
 /// The descriptions of this crate's verb and record schemas, by key (#760).
 pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =

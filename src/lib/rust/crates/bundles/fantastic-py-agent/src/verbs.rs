@@ -22,7 +22,7 @@ pub struct Shutdown {
 }
 
 fn stopped() -> String {
-    "the kernel stopped".to_string()
+    crate::TEXTS.text("stopped_default").to_string()
 }
 
 fantastic_kernel::verbs! {

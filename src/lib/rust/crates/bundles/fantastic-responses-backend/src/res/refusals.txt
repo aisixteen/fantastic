@@ -1,0 +1,35 @@
+@@ build_client
+build client: {e}
+
+@@ no_content
+(no content)
+
+@@ no_endpoint
+responses_backend: no `endpoint` set — this connector does not guess a host. Name the full …/v1/responses URL on the agent record (endpoint=...).
+
+@@ no_model
+responses_backend: no `model` set — this connector does not guess one. Name a model on the agent record (model=...).
+
+@@ illegal_header
+api_key has illegal header chars: {e}
+
+@@ no_content_type
+no content-type
+
+@@ cut_mid_stream
+ (no terminal event — connection cut mid-stream)
+
+@@ ended_without_completing
+responses stream ended without completing: status={status} reason={reason} items={items}{tail}
+
+@@ native_function_call
+responses stream carried a native function_call item ({name}): the model wrote a JSON tool call, which this kernel does not parse — calls are `{{json}}` text
+
+@@ stream_failed
+responses stream failed: {error}
+
+@@ stream_error
+responses stream error: {error}
+
+@@ sampling_owned
+responses_backend: `sampling` may not set {keys} — those are the pass's (`model`, the chat's `max_tokens` and `effort`) or the provider's own

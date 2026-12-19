@@ -26,7 +26,7 @@ use tool_parser::ParserFactory;
 use crate::grammar::Grammar;
 
 mod native;
-use native::THOUGHT_TAGS;
+use native::{hermes_open, per_call_marker, thought_tags};
 pub(crate) use native::{native_blocks, wrapper_openers};
 
 /// One call, pure JSON, AS WRITTEN: its names are the grammar's ([`Grammar`]).
@@ -64,8 +64,8 @@ enum Source {
     /// Our own pure-JSON form (`{json}`), for the ids that must stay on it.
     Default,
     /// The crate's parser `parser`, the bundled chat template `template`.
-    /// `per_call` is the literal that opens EACH call of a format whose marker opens a
-    /// whole section of them (empty: the marker opens one call).
+    /// `per_call` names (in `res/dialect.json`) the literal that opens EACH call of a format
+    /// whose marker opens a whole section of them (empty: the marker opens one call).
     Crate {
         parser: &'static str,
         template: &'static str,
@@ -124,7 +124,7 @@ const DIALECTS: &[(&str, &[&str], Source)] = &[
         crate_calls(
             "deepseek31",
             include_str!("templates/deepseek_v31.jinja"),
-            DEEPSEEK_CALL,
+            "deepseek",
         ),
     ),
     (
@@ -133,7 +133,7 @@ const DIALECTS: &[(&str, &[&str], Source)] = &[
         crate_calls(
             "deepseek",
             include_str!("templates/deepseek_v3.jinja"),
-            DEEPSEEK_CALL,
+            "deepseek",
         ),
     ),
     (
@@ -154,11 +154,7 @@ const DIALECTS: &[(&str, &[&str], Source)] = &[
     (
         "kimi_k2",
         &["kimi-k2"],
-        crate_calls(
-            "kimik2",
-            include_str!("templates/kimi_k2.jinja"),
-            "<|tool_call_begin|>",
-        ),
+        crate_calls("kimik2", include_str!("templates/kimi_k2.jinja"), "kimi_k2"),
     ),
     (
         "minimax_m3",
@@ -207,9 +203,6 @@ const fn crate_calls(
     }
 }
 
-/// What opens each call inside DeepSeek's calls section.
-const DEEPSEEK_CALL: &str = "<｜tool▁call▁begin｜>";
-
 type Built = Vec<(&'static str, &'static [&'static str], Arc<Dialect>)>;
 
 /// Every declared dialect in [`Grammar::offering`]`(line_summary)`, built once per set:
@@ -229,7 +222,7 @@ fn built_in(line_summary: bool) -> &'static Built {
                         parser,
                         template,
                         per_call,
-                    } => crate_dialect(id, parser, template, per_call, g),
+                    } => crate_dialect(id, parser, template, per_call_marker(per_call), g),
                     Source::Custom(make) => make(g),
                 };
                 (*id, *frags, Arc::new(d))
@@ -1133,7 +1126,7 @@ fn crate_dialect(
             .ok_or_else(|| format!("{id}: a call turn ends unlike a plain turn"))?;
         // an empty thought the template writes before the calls (`<think></think>`) is no part of them
         let mut out = body.trim();
-        for (open, close) in THOUGHT_TAGS {
+        for (open, close) in thought_tags() {
             out = out
                 .strip_prefix(open)
                 .and_then(|r| r.trim_start().strip_prefix(close))
@@ -1170,10 +1163,8 @@ fn crate_dialect(
         // (the crate would read it as `{}`; owner, 2026-12-03)
         if parser == "qwen" {
             let mut at = 0usize;
-            while let Some(o) = text[at..]
-                .find("<tool_call>")
-                .map(|r| at + r + "<tool_call>".len())
-            {
+            let open = hermes_open();
+            while let Some(o) = text[at..].find(open).map(|r| at + r + open.len()) {
                 let body = text[o..].trim_start();
                 if let Some(Ok(v)) = serde_json::Deserializer::from_str(body)
                     .into_iter::<Value>()

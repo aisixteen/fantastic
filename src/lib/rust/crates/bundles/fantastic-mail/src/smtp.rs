@@ -32,7 +32,7 @@ pub(crate) async fn send(
     let from: Address = m
         .from
         .parse()
-        .map_err(|e| bad("the stored username is not a mail address", &e))?;
+        .map_err(|e| bad(crate::REFUSALS.text("bad_username"), &e))?;
     let mut b = Message::builder()
         .from(Mailbox::new(None, from))
         .subject(m.subject)
@@ -54,10 +54,11 @@ pub(crate) async fn send(
     let builder = if !tls {
         AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(host)
     } else if port == 465 {
-        AsyncSmtpTransport::<Tokio1Executor>::relay(host).map_err(|e| bad("smtp host", &e))?
+        AsyncSmtpTransport::<Tokio1Executor>::relay(host)
+            .map_err(|e| bad(crate::REFUSALS.text("smtp_host"), &e))?
     } else {
         AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(host)
-            .map_err(|e| bad("smtp host", &e))?
+            .map_err(|e| bad(crate::REFUSALS.text("smtp_host"), &e))?
     };
     let transport = builder
         .port(port)
@@ -68,14 +69,12 @@ pub(crate) async fn send(
         if e.is_permanent() && text.contains("535") {
             Fail::new(
                 UNAUTHORIZED,
-                format!(
-                    "mail: SMTP login refused by {host} — check the stored username and password"
-                ),
+                crate::REFUSALS.render("smtp_login_refused", &[("host", host)]),
             )
         } else {
             Fail::new(
                 TRANSPORT_ERROR,
-                format!("mail: SMTP send via {host}: {text}"),
+                crate::REFUSALS.render("smtp_send", &[("host", host), ("text", &text)]),
             )
         }
     })

@@ -9,3 +9,114 @@ a bundle's handler module
 
 @@ subagent.fork_needs_store
 a fork needs this agent's memory store
+
+@@ fork.no_row
+no row {at} in this conversation
+
+@@ fork.no_row_hint
+name a row of this conversation (see `history`)
+
+@@ fork.cuts_fold
+row {at} cuts fold {id}: some of its members are before it, some after
+
+@@ fork.cuts_fold_hint
+fork at a row before the fold or after all of it
+
+@@ fork.open_pass
+row {at} is inside a pass that is not finished
+
+@@ fork.open_pass_hint
+fork at the end of a finished pass, or at a `mark`
+
+@@ fork.copy_refused
+the memory store refused the copy: {e}
+
+@@ fork.copy_refused_hint
+this agent must hold `copy` on its memory store
+
+@@ fork.agent_gone
+the agent is gone
+
+@@ fork.no_bundle
+the agent runs no bundle
+
+@@ mark.label
+a non-empty string
+
+@@ mark.running
+a pass is running for {agent_id}
+
+@@ mark.running_hint
+mark once the running pass has answered
+
+@@ mark.empty
+there is nothing in the conversation to mark
+
+@@ mark.empty_hint
+mark after the first pass
+
+@@ mark.ended_hint
+mark once the pass has ended
+
+@@ audit.no_folder
+the chat's folder is not there
+
+@@ cache_usage.no_asker
+cache_usage: no one asked
+
+@@ caching.illegal
+caching={value} is not one of the legal values: {modes}
+
+@@ caching.primer
+cache_primer_until={value} must be a row id (a positive int)
+
+@@ credentials.wrong_host
+the key was read for {read_for}, not for {asked}
+
+@@ credentials.not_header_safe
+{backend}: credential {ref} in {store}: {field} is not a legal HTTP header value (a control or non-ASCII character, or whitespace at an edge) — store it again without
+
+@@ credentials.none_named
+{backend}: no `credentials` on {id} — name the key's credential store and ref (update_agent {id} credentials={{store: <id>, ref: <ref>}})
+
+@@ credentials.no_field
+{backend}: credential {ref} in {store} has no {field} field
+
+@@ helpers.required_on_record
+{backend}: `{key}` is required on the agent record — nothing is guessed (update_agent <id> {key}=…)
+
+@@ image_bytes.required
+{backend}: complete image: the image bytes are required as the body at `data`
+
+@@ image_bytes.required_hint
+send the image's bytes as the call's binary body at `data`
+
+@@ line_summary.takes_text
+line_summary: it takes `text`, one short line saying what you are doing now
+
+@@ line_summary.no_ts
+row {row} holds a line_summary but no attributes.ts
+
+@@ pause.resumed
+[resumed after a pause of {secs}s]
+
+@@ prompt_file.no_bridge
+{self_id}: system_prompt_file {path} is set but the record has no file_bridge_id — name the file view it is read through
+
+@@ prompt_file.error
+{self_id}: system_prompt_file: {e}
+
+@@ prompt_file.not_read
+{self_id}: system_prompt_file: not read yet
+
+@@ prompt_file.empty
+{view} {path}: the file is empty
+
+@@ provider.timeout
+send: timeout after {secs}s
+
+@@ provider.stalled
+{name}: stream_stalled — {endpoint} sent no bytes for {secs}s; this pass is NOT complete
+
+@@ provider.cancelled
+the request was cancelled

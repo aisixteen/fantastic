@@ -141,7 +141,10 @@ fn entry_map(entry: &Value) -> Map<String, Value> {
 }
 
 fn no_such_ref(r: &str) -> Value {
-    let mut out = refusal(NOT_FOUND, format!("{NAME}: no such ref {}", quote_str(r)));
+    let mut out = refusal(
+        NOT_FOUND,
+        REFUSALS.render("no_such_ref", &[("name", NAME), ("ref", &quote_str(r))]),
+    );
     with(&mut out, "arg", json!("ref"));
     out
 }
@@ -231,7 +234,12 @@ fn same_hosts(a: &[String], b: &[String]) -> bool {
 fn backend_kind(rec: &Map<String, Value>) -> Result<record::BackendKind, BundleError> {
     serde_json::from_value::<record::Kind>(Value::Object(rec.clone()))
         .map(|k| k.backend.unwrap_or_default())
-        .map_err(|e| raise("ValueError", format!("{NAME}: the record's backend: {e}")))
+        .map_err(|e| {
+            raise(
+                "ValueError",
+                REFUSALS.render("record_backend", &[("name", NAME), ("e", &e.to_string())]),
+            )
+        })
 }
 
 // ─── where the values live ───────────────────────────────────────
@@ -254,7 +262,7 @@ fn expanduser(p: &str) -> Result<String, BundleError> {
         return Ok(p.to_string());
     }
     // A failure is raised when nothing expanded the `~`.
-    sys::expanduser(p).ok_or_else(|| raise("RuntimeError", "Could not determine home directory."))
+    sys::expanduser(p).ok_or_else(|| raise("RuntimeError", REFUSALS.text("no_home")))
 }
 
 /// Every mapping's keys in order, all the way down.
@@ -280,11 +288,17 @@ fn sorted(v: &Value) -> Value {
 fn host_mismatch(r: &str, bound: &Value, other: Option<&str>) -> Value {
     let mut out = refusal(
         BAD_ARG,
-        format!(
-            "{NAME}: ref {} is bound to host {}, not {} — refused, nothing read",
-            quote_str(r),
-            py_repr_value(bound),
-            other.map_or_else(|| "None".to_string(), quote_str)
+        REFUSALS.render(
+            "bound_to_host",
+            &[
+                ("name", NAME),
+                ("ref", &quote_str(r)),
+                ("bound", &py_repr_value(bound)),
+                (
+                    "other",
+                    &other.map_or_else(|| "None".to_string(), quote_str),
+                ),
+            ],
         ),
     );
     with(&mut out, "arg", json!("host"));
@@ -339,10 +353,14 @@ impl FileBackend {
             Err(fantastic_fs::PrivateReadError::NotPrivate(np)) => {
                 return Err(raise(
                     "PermissionError",
-                    format!(
-                        "{NAME}: credential file {} must be a regular file owned by this user \
-                         with mode 0600 (is 0o{:o}, uid {}) — refused, nothing read",
-                        self.shown, np.mode, np.uid
+                    REFUSALS.render(
+                        "not_private",
+                        &[
+                            ("name", NAME),
+                            ("file", &self.shown),
+                            ("mode", &format!("{:o}", np.mode)),
+                            ("uid", &np.uid.to_string()),
+                        ],
                     ),
                 ));
             }
@@ -403,7 +421,7 @@ struct KeychainBackend {
 
 /// A keychain failure, raised as `keyring` errors are.
 fn raise_keychain(e: String) -> BundleError {
-    if e.starts_with("credential_store: the keychain backend has no OS keychain") {
+    if e.starts_with(REFUSALS.text("no_keychain")) {
         raise("RuntimeError", e)
     } else {
         raise("KeyringError", e)
@@ -486,10 +504,14 @@ fn env_get(rec: &Map<String, Value>, r: &str) -> Result<Option<Map<String, Value
             _ => {
                 return Err(raise(
                     "LookupError",
-                    format!(
-                        "{NAME}: ref {} reads {} from ${var}, which is unset",
-                        quote_str(r),
-                        quote_str(field)
+                    REFUSALS.render(
+                        "env_unset",
+                        &[
+                            ("name", NAME),
+                            ("ref", &quote_str(r)),
+                            ("field", &quote_str(field)),
+                            ("var", var),
+                        ],
                     ),
                 ));
             }
@@ -522,10 +544,7 @@ impl Backend {
             Self::File(b) => b.put(r, at_rest),
             Self::Keychain(b) => b.put(r, at_rest),
             // The env backend has no `put`; `set` refuses the env backend first.
-            Self::Env(_) => Err(raise(
-                "AttributeError",
-                "'_Env' object has no attribute 'put'",
-            )),
+            Self::Env(_) => Err(raise("AttributeError", REFUSALS.text("env_no_put"))),
         }
     }
 
@@ -533,10 +552,7 @@ impl Backend {
         match self {
             Self::File(b) => b.drop_ref(r),
             Self::Keychain(b) => b.drop_ref(r),
-            Self::Env(_) => Err(raise(
-                "AttributeError",
-                "'_Env' object has no attribute 'drop'",
-            )),
+            Self::Env(_) => Err(raise("AttributeError", REFUSALS.text("env_no_drop"))),
         }
     }
 }
@@ -749,10 +765,7 @@ impl CredentialStoreBundle {
         if matches!(backend_kind(&rec)?, record::BackendKind::Env) {
             let mut out = refusal(
                 BAD_ARG,
-                format!(
-                    "{NAME} set: the env backend is read-only — set the environment variable and \
-                     name it in the ref's `env`"
-                ),
+                REFUSALS.render("env_set_read_only", &[("name", NAME)]),
             );
             with(&mut out, "arg", json!("backend"));
             return Ok(Step::Done(out));
@@ -816,7 +829,7 @@ impl CredentialStoreBundle {
         let Some(fields) = fields.filter(|f| !f.is_empty()) else {
             let mut out = refusal(
                 NOT_FOUND,
-                format!("{NAME}: ref {} has no value in the backend", quote_str(r)),
+                REFUSALS.render("no_value", &[("name", NAME), ("ref", &quote_str(r))]),
             );
             with(&mut out, "arg", json!("ref"));
             return Ok(out);
@@ -862,10 +875,7 @@ impl CredentialStoreBundle {
         if matches!(backend_kind(&rec)?, record::BackendKind::Env) {
             let mut out = refusal(
                 BAD_ARG,
-                format!(
-                    "{NAME} forget: the env backend is read-only — unset the environment \
-                     variable its ref names"
-                ),
+                REFUSALS.render("env_forget_read_only", &[("name", NAME)]),
             );
             with(&mut out, "arg", json!("backend"));
             return Ok(Step::Done(out));
@@ -1028,3 +1038,7 @@ mod tests;
 /// The descriptions of this crate's verb and record schemas, by key (#760).
 pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
     fantastic_kernel::texts::Texts::new(include_str!("res/schema.txt"));
+
+/// This crate's refusal and error texts, by key (#760).
+pub(crate) static REFUSALS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/refusals.txt"));

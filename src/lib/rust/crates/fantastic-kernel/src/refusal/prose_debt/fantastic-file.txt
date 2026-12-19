@@ -2,30 +2,8 @@
 # The test no_new_prose_stays_in_any_crate (refusal/check_tests.rs) holds the crate to this list:
 # a literal not here fails it, and so does a line here whose literal has left the code. Move a
 # text to a resource file and drop its line; never add one.
-lib.rs: agent is readonly
-lib.rs: this leg accepts reads only; an operator may clear `readonly`
-lib.rs: no agent {agent_id}
-lib.rs: {verb}: {} is outside this {kind} view's path {}
-lib.rs: a view reaches only its own path; open a view of that path (open_view)
-lib.rs: file {} not found{}
-lib.rs: a path inside the root, not the root itself
-lib.rs: bytes (one raw chunk)
-lib.rs: another file than source_path when the sink is the source — a pump onto its own source truncates it after the first chunk
-lib.rs: pump: read from {} failed: {}
-lib.rs: pump: write to {} failed: {}
-lib.rs: pump: source {} made no progress at offset {}
-lib.rs: {verb}: {} is not exposed by this bridge
-lib.rs: expose it first — `allow {path}` (whoever holds that grant)
-lib.rs: one or more blocks: `<<<<<<< SEARCH` / <old lines> / `=======` / <new lines> / `>>>>>>> REPLACE`; each SEARCH must match its document EXACTLY ONCE. `edit` is a TRANSACTION over `edits:[{path, hunks, if_match?}]` — even one file rides the array; the blob holds every edit's hunks concatenated in `edits` order, split by the per-edit `hunks` count — with ONE file, `hunks` may be left out and every block applies to it; with several files, a block may name its file on its first line (`<<<<<<< SEARCH path`), and then no hunks are needed; any failure anywhere writes nothing. Text that holds conflict markers takes the 8-character fence instead: `<<<<<<<< SEARCH` / `========` / `>>>>>>>> REPLACE` (N `<`, `=`, `>` with N ≥ 8).
-lib.rs: every content-carrying verb (`write`, `edit`, `append`) takes its document in `bytes`, one JSON string in the payload: the document exactly as it should land, with each newline written `\\n`, each quote `\\\"` and each backslash `\\\\` — the JSON escapes are undone before it is written, so nothing else is escaped and no fence is needed. An edit names its files as an array in the payload: `\"edits\": [{\"path\": \"a.py\", \"hunks\": 2}]`.
-lib.rs: path {} does not exist
-lib.rs: a directory; {} is not one
-lib.rs: {agent_id} list {path_str} — list {{path: {path_str}}}; changes as files change
-lib.rs: path {} does not exist
-lib.rs: path {} does not exist
 text.rs: bytes ({what} — str is utf-8-encoded)
 text.rs: version mismatch — the document changed since you read it
-text.rs: file {} not found{hint}
 text.rs: a text file (this one is binary)
 text.rs: valid utf-8 (this file is not)
 text.rs: {bridge} {path} lines {}-{} version {ver} — read {{path: {path}, offset: {off}, limit: {limit}}}; a different version means the file changed since
@@ -37,7 +15,6 @@ text.rs: a block has no closing `{close}`
 text.rs: the patch — all hunks, in edits order
 text.rs: valid utf-8 (the patch is text)
 text.rs: a well-formed patch — {e}
-text.rs: at least one `<<<<<<< SEARCH` / `=======` / `>>>>>>> REPLACE` block
 text.rs: name the file on every block or on none
 text.rs: a block names {file}, which is not in edits
 text.rs: each path at most once — put all of a file's hunks in one edit

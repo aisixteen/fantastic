@@ -75,14 +75,21 @@ pub(crate) async fn open(
     let tcp = TcpStream::connect((host, port)).await.map_err(|e| {
         Fail::new(
             fantastic_kernel::refusal::TRANSPORT_ERROR,
-            format!("mail: IMAP connect to {host}:{port}: {e}"),
+            crate::REFUSALS.render(
+                "imap_connect",
+                &[
+                    ("host", host),
+                    ("port", &port.to_string()),
+                    ("e", &e.to_string()),
+                ],
+            ),
         )
     })?;
     let conn: Conn = if tls {
         let name = ServerName::try_from(host.to_string()).map_err(|e| {
             Fail::new(
                 fantastic_kernel::refusal::BAD_ARG,
-                format!("mail: imap host {host}: {e}"),
+                crate::REFUSALS.render("imap_host", &[("host", host), ("e", &e.to_string())]),
             )
         })?;
         let s = tokio_rustls::TlsConnector::from(tls_config())
@@ -91,7 +98,14 @@ pub(crate) async fn open(
             .map_err(|e| {
                 Fail::new(
                     fantastic_kernel::refusal::TRANSPORT_ERROR,
-                    format!("mail: IMAP TLS to {host}:{port}: {e}"),
+                    crate::REFUSALS.render(
+                        "imap_tls",
+                        &[
+                            ("host", host),
+                            ("port", &port.to_string()),
+                            ("e", &e.to_string()),
+                        ],
+                    ),
                 )
             })?;
         Box::new(s)
@@ -102,7 +116,10 @@ pub(crate) async fn open(
     client.read_response().await.map_err(|e| {
         Fail::new(
             fantastic_kernel::refusal::TRANSPORT_ERROR,
-            scrub(&format!("mail: IMAP greeting from {host}: {e}"), pass),
+            scrub(
+                &crate::REFUSALS.render("imap_greeting", &[("host", host), ("e", &e.to_string())]),
+                pass,
+            ),
         )
     })?;
     match client.login(user, pass).await {
@@ -110,7 +127,7 @@ pub(crate) async fn open(
         // the server's words are not repeated: they may echo the login
         Err(_) => Err(Fail::new(
             fantastic_kernel::refusal::UNAUTHORIZED,
-            format!("mail: IMAP login refused by {host} — check the stored username and password"),
+            crate::REFUSALS.render("imap_login_refused", &[("host", host)]),
         )),
     }
 }
@@ -255,13 +272,19 @@ async fn raw(
     let Some(first) = size.first() else {
         return Err(Fail::new(
             fantastic_kernel::refusal::NOT_FOUND,
-            format!("mail: no message {uid} in {mailbox}"),
+            crate::REFUSALS.render(
+                "no_message",
+                &[("uid", &uid.to_string()), ("mailbox", mailbox)],
+            ),
         ));
     };
     if first.size.is_some_and(|n| n as usize > MAX_MESSAGE) {
         return Err(Fail::new(
             fantastic_kernel::refusal::LIMIT,
-            format!("mail: message {uid} is larger than {MAX_MESSAGE} bytes — not fetched"),
+            crate::REFUSALS.render(
+                "too_large",
+                &[("uid", &uid.to_string()), ("max", &MAX_MESSAGE.to_string())],
+            ),
         ));
     }
     let got: Vec<_> = s
@@ -274,7 +297,10 @@ async fn raw(
     let Some(f) = got.first() else {
         return Err(Fail::new(
             fantastic_kernel::refusal::NOT_FOUND,
-            format!("mail: no message {uid} in {mailbox}"),
+            crate::REFUSALS.render(
+                "no_message",
+                &[("uid", &uid.to_string()), ("mailbox", mailbox)],
+            ),
         ));
     };
     let flags = f.flags().map(|x| flag_name(&x)).collect();
@@ -294,7 +320,7 @@ pub(crate) async fn fetch(
     let Some(m) = MessageParser::default().parse(&bytes) else {
         return Err(Fail::new(
             fantastic_kernel::refusal::TRANSPORT_ERROR,
-            format!("mail: message {uid} could not be read"),
+            crate::REFUSALS.render("unreadable", &[("uid", &uid.to_string())]),
         ));
     };
     let attachments: Vec<Value> = m
@@ -317,14 +343,24 @@ pub(crate) async fn fetch(
         else {
             return Err(Fail::new(
                 fantastic_kernel::refusal::NOT_FOUND,
-                format!("mail: message {uid} has no attachment named {name:?}"),
+                crate::REFUSALS.render(
+                    "no_attachment",
+                    &[("uid", &uid.to_string()), ("name", &format!("{name:?}"))],
+                ),
             ));
         };
         let bytes = a.contents();
         if bytes.len() > MAX_ATTACHMENT {
             return Err(Fail::new(
                 fantastic_kernel::refusal::LIMIT,
-                format!("mail: attachment {name:?} is {} bytes, over the {MAX_ATTACHMENT}-byte cap — not returned", bytes.len()),
+                crate::REFUSALS.render(
+                    "attachment_too_large",
+                    &[
+                        ("name", &format!("{name:?}")),
+                        ("size", &bytes.len().to_string()),
+                        ("max", &MAX_ATTACHMENT.to_string()),
+                    ],
+                ),
             ));
         }
         out["attachment"] = json!({"name": name, "size": bytes.len(), "base64": base64::engine::general_purpose::STANDARD.encode(bytes)});
@@ -357,7 +393,10 @@ pub(crate) async fn thread_of(
     else {
         return Err(Fail::new(
             fantastic_kernel::refusal::NOT_FOUND,
-            format!("mail: no message {uid} in {mailbox} to reply to"),
+            crate::REFUSALS.render(
+                "no_message_to_reply",
+                &[("uid", &uid.to_string()), ("mailbox", mailbox)],
+            ),
         ));
     };
     let id = m.message_id().unwrap_or_default().to_string();
@@ -403,7 +442,10 @@ pub(crate) async fn mark(
     let Some(f) = got.first() else {
         return Err(Fail::new(
             fantastic_kernel::refusal::NOT_FOUND,
-            format!("mail: no message {uid} in {mailbox}"),
+            crate::REFUSALS.render(
+                "no_message",
+                &[("uid", &uid.to_string()), ("mailbox", mailbox)],
+            ),
         ));
     };
     Ok(

@@ -1,0 +1,17 @@
+@@ root_escapes
+fs: root {root} escapes the running dir
+
+@@ path_escapes
+fs: path {path} escapes root{hint}
+
+@@ relative_to_e_g
+ — paths are relative to the root {root}, e.g. {example}
+
+@@ relative_to
+ — paths are relative to the root {root}
+
+@@ mode_needs_atomic
+fs: `mode` needs an atomic write
+
+@@ not_private
+fs: {path} is not a private file (mode 0o{mode}, uid {uid}) — refused, nothing read
