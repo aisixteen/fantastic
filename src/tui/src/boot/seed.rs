@@ -507,6 +507,7 @@ mod tests {
         assert_eq!(
             inset,
             vec![
+                "background",
                 "canvas_root",
                 "cli_credentials",
                 "exec",
@@ -515,6 +516,7 @@ mod tests {
                 "memory",
                 "page_credentials",
                 "programs",
+                "skin",
                 "store",
                 "web"
             ]
