@@ -1,9 +1,0 @@
-# WHAT to measure and HOW LONG to allow. Scripted: a stub vLLM model (no key, no GPU).
-id: embed_cards
-group: canvas
-title: "a chat embeds a terminal and another chat; each card draws with its own renderer, live and after a socket drop; unembed and removal take the card and its watch out (#515)"
-runner: probe.rs
-costs: free
-limits:
-  seconds: 150
-env: {}

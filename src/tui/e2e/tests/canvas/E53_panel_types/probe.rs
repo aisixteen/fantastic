@@ -1,200 +1,244 @@
-//! E53 panel_types — html, GL, terminal, stream: render + survive reloads.
+//! E53 panel_types — the PANEL KINDS group (#925): every cell kind renders and survives reloads,
+//! and media plays across a reload, on ONE launch.
 //!
-//! Why whole product: html, GL, terminal and stream panels render in a real browser and survive reloads.
+//! Why whole product: html, GL, terminal, stream and media panels render in a real browser and survive reloads.
 //!
-//! It runs once in each Chrome run its registry tag lists (#926), each check named by its run:
-//! wide draws frames (the free canvas, then fit); narrow (under 768 px) forces col, which draws
-//! every cell as a leaf of the dock: the same cells after the reloads, read as leaves, the
-//! terminal's replay in its leaf. Col leaves no free canvas to double-click, so the terminal the
-//! narrow run reads is the one the wide run made.
+//! The cases its `test.yaml` lists under `cases:`, in order, each its own pass or fail, every
+//! check named by its case:
+//! * `E53`: E53's pass on the free canvas ([`e53::case`]);
+//! * `E53_fit`: E53's pass in the page's own default view (fit, #905): its html panel is the
+//!   first agent, so no other cell may be there;
+//! * `E54`: E54 media ([`e54::case`]): a served video and an AudioContext, before and after a reload.
+//!
+//! The one launch: a debug build (E53 reads the page hook), a fresh project, E54's clip made
+//! and `media/` served by the canvas's file leg. Between cases ([`reset`]), by calls only: the
+//! panels the last case made by the page's `create` are deleted, then every other child it left
+//! (the terminal E53's double click made, its id the page's); every page of a case closes with
+//! its storage cleared, so each case sets its own view.
 
+#[path = "case.rs"]
+mod e53;
+#[path = "../E54_media/case.rs"]
+mod e54;
+
+use fantastic_e2e::browser::canvas::CANVAS;
+use fantastic_e2e::browser::ordered_checks::Checks;
+use fantastic_e2e::browser::reset;
 use fantastic_e2e::browser::rig::Rig;
-use fantastic_e2e::cdp::Page;
-use fantastic_e2e::ui::Ui;
+use fantastic_e2e::group::{self, Case, Fut};
 use fantastic_e2e::probe::{Ctx, Probe};
-use fantastic_e2e::ui_registry::{self, Driver, Run};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
 
-pub const PROBE: Probe = Probe { id: "panel_types", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
+pub const PROBE: Probe = Probe {
+    id: "panel_types",
+    endpoints: &[],
+    roster: &[],
+    run: |ctx| Box::pin(main(ctx)),
+};
 
-/// A program with no verbs and no web handlers: the panel only draws.
-const STILL_PY: &str = "import fantastic_agent as fa\n\nfa.serve({})\n";
+/// The group's one launch state: a debug build with the page hook, `media/` served, its clip made.
+const LAUNCH: &str = "hook+media";
 
-/// The html panel: its renderer draws one marked paragraph.
-const HTML_JS: &str = "export function mount(ctx) {\n  ctx.body.innerHTML = \"<p id='x'>html-53</p>\";\n}\n";
+/// The group's cases in order, each with its budget. The members' old `limits.seconds` (30, 25)
+/// guarded each wait; a whole pass (a terminal, two reloads, a Chrome relaunch for narrow) needs more.
+const CASES: [(&str, f64); 3] = [("E53", 90.0), ("E53_fit", 90.0), ("E54", 60.0)];
 
-/// The GL cell: a panel whose renderer draws a plane in the page's GL host.
-const GL_JS: &str = "export function mount(ctx) {
-  return ctx.page.gl(ctx, (THREE, scene) => { scene.add(new THREE.Mesh(new THREE.PlaneGeometry(1,1))); });
-}
-";
+static DIR: OnceLock<PathBuf> = OnceLock::new();
 
-/// The cells the page draws, sorted: its frames, or the dock's leaves in col (`col`).
-async fn sorted_ids(ui: &Ui<'_>, col: bool) -> Result<Vec<String>> {
-    let mut v = if col { ui.leaves().await? } else { ui.frames().await? };
-    v.sort();
-    Ok(v)
-}
+/// What the world hands back as it ends ([`end`]).
+static BACK: Mutex<Option<Back>> = Mutex::new(None);
 
-/// What every terminal the page draws shows: in frames, or in the dock's leaves in col (`col`).
-async fn terms_text(ui: &Ui<'_>, col: bool) -> Result<String> {
-    if !col {
-        return ui.terminals_text().await;
-    }
-    let mut all = String::new();
-    for id in ui.leaves().await? {
-        if let Some(t) = ui.column_terminal(&id).text(None).await? {
-            all.push_str(&t);
-        }
-    }
-    Ok(all)
+/// The checks and notes the cases set, the page waits that ran out, the host's log.
+struct Back {
+    r: Checks,
+    info: Map<String, Value>,
+    misses: Vec<String>,
+    log: PathBuf,
 }
 
-/// Whether some renderer the page draws shows `text`: in a frame, or in a leaf of the dock in col (`col`).
-async fn shows(ui: &Ui<'_>, col: bool, text: &str) -> Result<bool> {
-    if !col {
-        return ui.some_panel_shows(text).await;
-    }
-    for id in ui.leaves().await? {
-        if ui.leaf(&id).part("leaf-body").text().await?.is_some_and(|t| t.contains(text)) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+/// The group's world: one host, the checks of every case.
+struct World {
+    rig: Rig,
+    /// Every check, named `<case id>: <its old name>`.
+    r: Checks,
+    /// Every note, keyed `<case id>: <its old key>`.
+    info: Map<String, Value>,
+    /// What the last case's `create` calls made: (canvas, the agent that holds it, its id).
+    made: Vec<(String, String, String)>,
+    /// The main canvas's children as the last case began.
+    before: Option<BTreeSet<String>>,
+    /// Why the launch made no clip for E54, when it made none.
+    clip: Option<String>,
 }
 
-async fn drive(rig: &Rig, rp: &Page, fit: bool, col: bool) -> Result<(Value, Vec<Value>, Vec<String>, Value)> {
-    let seconds = rig.limits["seconds"].as_f64().unwrap_or(0.0);
-    let url = rig.url.clone();
-    // the terminal is made by a double click on the free canvas and read in a frame of its own: spatial only
-    // (fit draws the first agent alone, the html panel: its reload is what the fit pass reads; col
-    // leaves no free canvas: the narrow run reads the terminal the wide run made, in its leaf)
-    let ui = Ui::new(rp);
-    let mut echoed = false;
-    if !fit && !col {
-        ui.popup().spot(700.0, 450.0, "terminal").await?;
-        ui.expect("a terminal drawn", 20.0, || async { Ok(!ui.canvas().terminals().await?.is_empty()) }).await?;
-        let term = ui.terminal(&ui.canvas().terminals().await?[0]);
-        // keys register only once the shell has loaded (owner 2026-10-13): its
-        // prompt drawn, not a guessed wait
-        ui.expect("the shell's prompt", 30.0, || async { Ok(!ui.terminals_text().await?.trim().is_empty()) }).await?;
-        term.type_raw("echo MARK-53").await?;
-        // the shell echoed it (a reload before that has nothing to replay)
-        echoed = ui.until(20.0, || async { Ok(ui.terminals_text().await?.contains("MARK-53")) }).await?;
+impl World {
+    /// Check `name` of case `c`.
+    fn check(&mut self, c: &Case, name: &str, ok: bool) {
+        self.r.set(&format!("{}: {name}", c.id), ok);
     }
-    // what the terminal showed before the reloads (a failure's evidence)
-    let term_before = json!(terms_text(&ui, col).await?);
-    let diag = json!({
-        "echoed": echoed,
-        "term_before": term_before.as_str().unwrap_or("").trim().chars().take(600).collect::<String>(),
-        "overlay_before": ui.stopped_veils().await?.join(" | "),
-    });
-    // the loader's flush lands before any reload: the page has settled (the cell drawn and placed)
-    rp.settled().await?;
-    if col {
-        // the dock is up before its leaves are: every cell the page shows has its leaf (the page's own state says which)
-        ui.until(seconds, || async {
-            let mut want: Vec<String> = ui.state().await?.shown().into_iter().map(String::from).collect();
-            want.sort();
-            Ok(!want.is_empty() && sorted_ids(&ui, true).await? == want)
-        })
+
+    /// Note `key` of case `c`.
+    fn note(&mut self, c: &Case, key: &str, v: Value) {
+        self.info.insert(format!("{}: {key}", c.id), v);
+    }
+
+    /// Panel `id` (see [`Rig::panel_record`]) made live on the main canvas at `rect` by the page's
+    /// own `create` (no restart), kept for the reset to delete.
+    async fn panel(
+        &mut self,
+        id: &str,
+        name: &str,
+        rect: [i64; 4],
+        renderer_js: &str,
+        program_py: &str,
+        web: &Value,
+    ) -> Result<()> {
+        let r = reset::create_panel(
+            &self.rig,
+            &mut self.made,
+            CANVAS,
+            id,
+            name,
+            rect,
+            renderer_js,
+            "",
+            program_py,
+            web,
+        )
         .await?;
-    }
-    let before = json!(sorted_ids(&ui, col).await?);
-    // the loader's flush: every cell on the page has its record in the host's files (the file system's own event)
-    let ids: Vec<String> = before.as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect();
-    let flushed = fantastic_e2e::fswatch::until(&rig.proj.join(".fantastic"), || ids.iter().all(|i| rig.host_record(i).is_some()), seconds).await;
-    if !flushed {
-        return Err(format!("the loader never flushed every cell ({ids:?}) to its record in {seconds} s").into());
-    }
-    let n_before = before.as_array().map_or(0, Vec::len);
-    let mut seen = Vec::new();
-    for _ in 0..2 {
-        rp.open(&url).await?;
-        let ui = Ui::new(rp);
-        ui.until(seconds, || async { Ok(sorted_ids(&ui, col).await?.len() >= n_before) }).await?;
-        if !fit {
-            ui.until(seconds, || async { Ok(!terms_text(&ui, col).await?.trim().is_empty()) }).await?;
+        match r.get("error") {
+            Some(e) => Err(format!("create {id}: {e}").into()),
+            None => Ok(()),
         }
-        // the html renderer mounts after the frame is placed: its paragraph drawn, not a guessed wait
-        ui.until(seconds, || async { shows(&ui, col, "html-53").await }).await?;
-        rp.settled().await?;
-        let term_text = json!(terms_text(&ui, col).await?);
-        seen.push(json!({
-            "ids": sorted_ids(&ui, col).await?,
-            "term": terms_text(&ui, col).await?.contains("MARK-53"),
-            "html": shows(&ui, col, "html-53").await?,
-            "term_text": term_text.as_str().unwrap_or("").trim().chars().take(300).collect::<String>(),
-            "overlay": ui.stopped_veils().await?.join(" | "),
-        }));
     }
-    let errors: Vec<String> = rp.logs().into_iter().filter(|e| !e.contains("WebGL") && e.contains("EXC")).collect();
-    Ok((before, seen, errors, diag))
 }
 
-/// One run's verdict: the same cells after each reload, the terminal's replay (but in the fit
-/// pass, which makes none) and the html panel intact, and no page exception.
-fn verdict(before: &Value, seen: &[Value], errors: &[String], fit: bool) -> bool {
-    before.as_array().is_some_and(|a| !a.is_empty()) && seen.iter().all(|s| s["ids"] == *before && (fit || fantastic_e2e::value::truthy(&s["term"])) && fantastic_e2e::value::truthy(&s["html"])) && errors.is_empty()
+fn launch(_: &str) -> Fut<'_, World> {
+    Box::pin(async move {
+        let dir = DIR.get().ok_or("the group's test dir is not set")?;
+        let mut rig = Rig::new_as(dir, false, "group")?;
+        // E53 reads the page's semantic state (the debug page hook): every case runs on that build
+        rig.page_hook = true;
+        // the launch's page keeps no view: each case sets its own
+        rig.view = None;
+        rig.build(&[], None).await?;
+        rig.make_home()?;
+        // E54's clip, before the boot: a clip that could not be made fails E54 alone
+        let clip = e54::clip(&rig).await.err().map(|e| e.to_string());
+        let up = async {
+            rig.init(&[], &[], false).await?;
+            // the canvas's one file leg, `static_files` (deny-all): expose media/ (E54)
+            rig.stop().await;
+            rig.patch_host_agent("static_files", &json!({"allow": ["media/"]}))?;
+            rig.start().await
+        }
+        .await;
+        if let Err(e) = up {
+            rig.stop().await;
+            return Err(e);
+        }
+        Ok(World {
+            rig,
+            r: Checks::new(),
+            info: Map::new(),
+            made: Vec::new(),
+            before: None,
+            clip,
+        })
+    })
 }
 
-/// Each run its registry tag lists (#926): a Chrome run opens the page at the run's viewport and
-/// drives it; a run WebKitGTK drives is not a page of this probe, its note says so. Col is forced
-/// under 768 px whatever is chosen, so the fit pass's narrow page is the spatial pass's narrow page.
-async fn runs(rig: &mut Rig, fit: bool, test: &str) -> Result<Vec<(String, bool)>> {
-    let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
-    let mut r = Vec::new();
-    for run in ui_registry::runs_of(&cfg, &all, test)? {
-        let tag = run.name();
-        if cfg.driver(run) != Driver::Chrome {
-            rig.summary.insert(format!("{tag} run"), json!("not here: WebKitGTK is driven by its own probe (E88)"));
-            continue;
+/// Between cases, by calls: the panels the last case made, then every other child it left. Its
+/// pages closed with their storage cleared ([`reset::clear_page`]): the next page remembers no
+/// view, column tree or tab.
+fn reset<'a>(w: &'a mut World, _: &'a Case) -> Fut<'a, ()> {
+    Box::pin(async move {
+        // the panels the last case made, last made first
+        reset::delete_made(&w.rig, std::mem::take(&mut w.made)).await?;
+        // what the page made itself (E53's double-click terminal): every child the last case left
+        if let Some(before) = w.before.take() {
+            reset::delete_new(&w.rig, CANVAS, CANVAS, &before).await?;
         }
-        if fit && run == Run::Narrow {
-            rig.summary.insert(format!("{tag} run"), json!("not here: col is forced under 768 px whatever is chosen (view_mode.js effectiveMode): the spatial pass's narrow run draws this page"));
-            continue;
+        w.before = Some(reset::children(&w.rig, CANVAS).await?);
+        Ok(())
+    })
+}
+
+/// Case `c`'s body; it fails when one of its own checks does.
+fn play<'a>(w: &'a mut World, c: &'a Case) -> Fut<'a, ()> {
+    Box::pin(async move {
+        match c.id.as_str() {
+            "E53" => e53::case(w, c, false).await?,
+            "E53_fit" => e53::case(w, c, true).await?,
+            "E54" => e54::case(w, c).await?,
+            other => return Err(format!("{other}: no such case in this group").into()),
         }
-        let rp = rig.run_page(&cfg, run, &[]).await?;
-        let res = drive(rig, &rp, fit, run == Run::Narrow).await;
-        rig.close_page(rp).await?;
-        let (before, seen, errors, diag) = res?;
-        let n = before.as_array().map_or(0, Vec::len);
-        println!("{tag}: cells {before} · after reloads {} · errors {:?}", Value::Array(seen.clone()), &errors[..errors.len().min(3)]);
-        let ok = verdict(&before, &seen, &errors, fit);
-        r.push((format!("{tag}: {n} kinds of cell, same after 2 reloads, terminal replay + html intact"), ok));
-        rig.summary.insert(format!("{tag} before"), before);
-        rig.summary.insert(format!("{tag} after"), json!(seen));
-        rig.summary.insert(format!("{tag} errors"), json!(errors));
-        rig.summary.insert(format!("{tag} terminal"), diag);
-    }
-    Ok(r)
+        let own = format!("{}: ", c.id);
+        let failed = w.r.failed().iter().filter(|n| n.starts_with(&own)).count();
+        if failed > 0 {
+            return Err(format!("{failed} of its checks failed").into());
+        }
+        Ok(())
+    })
+}
+
+fn end(mut w: World) -> Fut<'static, ()> {
+    Box::pin(async move {
+        w.rig.stop().await;
+        let back = Back {
+            r: w.r,
+            info: w.info,
+            misses: std::mem::take(&mut w.rig.misses),
+            log: w.rig.log.clone(),
+        };
+        *BACK.lock().map_err(|_| "a poisoned lock")? = Some(back);
+        Ok(())
+    })
 }
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
-    // the free canvas, then the page's own default view (fit, #905)
-    let spatial = pass(&ctx, false).await?;
-    let fit = pass(&ctx, true).await?;
-    Ok(spatial.with_fit(fit))
-}
-
-async fn pass(ctx: &Ctx, fit: bool) -> Result<Outcome> {
-    let mut rig = if fit { Rig::new_fit(&ctx.dir, false)? } else { Rig::new(&ctx.dir, false)? };
-    rig.page_hook = true;
-    rig.build(&[], None).await?;
-    rig.make_home()?;
-    rig.init(&[], &[], false).await?;
-    rig.panel("h1", "h1", [700, 60, 340, 240], HTML_JS, "", STILL_PY, &json!({"display_name": "Panel"})).await?;
-    rig.panel("g1", "g1", [1100, 60, 280, 200], GL_JS, "", STILL_PY, &json!({"display_name": "Scene"})).await?;
-    let test = ctx.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let res = runs(&mut rig, fit, &test).await;
-    rig.stop().await;
-    let r = res?;
-    rig.summary.insert("checks".into(), Value::Object(r.iter().map(|(k, v)| (k.clone(), json!(v))).collect()));
-    let ok = !r.is_empty() && r.iter().all(|(_, v)| *v);
-    let note = r.iter().map(|(k, v)| format!("{k}: {}", if *v { "True" } else { "False" })).collect::<Vec<_>>().join("; ");
-    Ok(rig.finish(ok, &note))
+    let mut rig = Rig::new(&ctx.dir, false)?;
+    let _ = DIR.set(ctx.dir.clone());
+    let spec: Value = serde_yaml::from_str(&std::fs::read_to_string(ctx.dir.join("test.yaml"))?)?;
+    let want: Vec<String> = spec["cases"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_string)
+        .collect();
+    let all: Vec<Case> = CASES
+        .iter()
+        .map(|(id, secs)| Case::new(id, LAUNCH, *secs))
+        .collect();
+    // one launch for the cases: each reset by calls, each its own pass or fail
+    let outcomes = group::run(&group::pick(&all, &want)?, launch, reset, play, end).await;
+    let back = BACK.lock().map_err(|_| "a poisoned lock")?.take();
+    let (r, mut info) = match back {
+        Some(b) => {
+            rig.misses = b.misses;
+            rig.log = b.log;
+            (b.r, b.info)
+        }
+        None => (Checks::new(), Map::new()),
+    };
+    for o in &outcomes {
+        info.insert(o.id.clone(), json!(o.note));
+    }
+    // a case that failed or did not run to its end (its launch, its reset, an error, its budget) fails the group
+    let (passed, why) = group::verdict(&outcomes);
+    r.record(&mut rig, info, 3000);
+    let note = if passed {
+        r.note_count()
+    } else {
+        format!("{} · {why}", r.note_count())
+    };
+    Ok(rig.finish(passed && r.all(), &note))
 }
 
 #[cfg(test)]
@@ -202,19 +246,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_seeds_name_what_they_draw() {
-        assert!(HTML_JS.contains("<p id='x'>html-53</p>"));
-        assert!(GL_JS.contains("ctx.page.gl(ctx,"));
-    }
-
-    #[test]
-    fn a_run_holds_the_same_cells_its_replay_and_its_html() {
-        let before = json!(["g1", "h1", "t1"]);
-        let seen = vec![json!({"ids": ["g1", "h1", "t1"], "term": true, "html": true}); 2];
-        assert!(verdict(&before, &seen, &[], false));
-        assert!(!verdict(&before, &seen, &["EXC".to_string()], false));
-        let no_term = vec![json!({"ids": ["g1", "h1", "t1"], "term": false, "html": true})];
-        assert!(!verdict(&before, &no_term, &[], false) && verdict(&before, &no_term, &[], true));
-        assert!(!verdict(&json!([]), &[], &[], true));
+    fn the_yaml_lists_every_case_in_order() {
+        let spec: Value = serde_yaml::from_str(include_str!("test.yaml")).unwrap();
+        let ids: Vec<&str> = CASES.iter().map(|(id, _)| *id).collect();
+        assert_eq!(spec["cases"], json!(ids));
     }
 }

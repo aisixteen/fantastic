@@ -6,6 +6,7 @@ title: "every cell kind renders and survives two reloads"
 runner: probe.rs
 costs: free
 limits:
-  seconds: 30
+  seconds: 240   # the cases' budgets together (#925): E53 90, E53_fit 90, E54 60
 env: {}
 duration: 26   # seconds in a green run (rig 2026-11-11): the pool starts the longest first (the launcher)
+cases: [E53, E53_fit, E54]

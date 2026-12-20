@@ -1,416 +1,314 @@
-//! E157 chat_view_renders — the chat's renderer (the `fantastic-ai-core` chat bundle's
-//! `renderer`) drawn in its frame body's shadow root, from a scripted model:
+//! E157 chat_view_renders — THE HOST of the Chat-A group (#925): ONE launch for the chat view's
+//! cases, each reset by calls, never by a relaunch; each case its own pass or fail.
 //!
-//! Why whole product: the chat's renderer draws bubbles, code chips and tool rows in a shadow root of a real browser from a scripted model.
+//! Why whole product: each case drives the chat's renderer in a real browser over the packaged host, from a scripted model.
 //!
-//! a) the person says hello: a person bubble; the model answers in words with a `code`
-//!    span and a run of two calls: an agent bubble with a code chip, and ONE row
-//!    `2 tool calls` that opens to its calls;
-//! b) the person asks a question: the model asks the person with its own inquiry (sent to
-//!    itself, kind single): a card with the options, the header's state `asks you`;
-//! c) a click on an option answers it in the chat (a message with the question's `re`):
-//!    `answered`, the state pill gone;
-//! d) a page reload: the cell draws the same history again;
-//! e) a message to the chat from outside the page (its own `send`, another client) while
-//!    the stub holds the answer: the view shows it before any answer, then once, above it (#963);
-//! f) a second chat whose provider writes calls in the `xml` form: the person's message is
-//!    answered in words and a raw call in our XML twin's form; once the pass settles the bubble shows
-//!    the words alone, with no reload (#951).
+//! The cases, in the order its `test.yaml` lists them under `cases:`, each body in its own `case.rs`:
+//! * E157 — the chat view renders: bubbles, the tool row, an inquiry, a reload, a message from
+//!   outside, the xml call form, the history controls (`case.rs` beside this file);
+//! * E297 — a `line_summary` call shows on the tree row and the chat head (`../E297_line_summary_view/case.rs`);
+//! * E299 — Send now cuts the reply in flight; Enter, Stop, Esc (`../E299_force_send/case.rs`);
+//! * E302 — the view re-reads after a socket cut or dropped events (`../E302_chat_reconnect/case.rs`).
 //!
-//! Then the view's history controls (#923, one wiring check each), read back from the chat's history:
-//! g) Earlier: messages from outside fill the history past the rows the view keeps; the control
-//!    offers the rows past them, as many as the history holds, and a press draws the first message again;
-//! h) Down: the view scrolled up by the wheel offers it; a press brings the last message back;
-//! i) Clear: the history stores a clear row.
+//! THE LAUNCH: one host (the CLI with vLLM), one scripted vLLM stub, and every case's chats
+//! seeded together as records with their providers at the stub (distinct ids: a chat with lines
+//! to its provider is no record a call can make).
 //!
-//! The model is the parity chat stub: each request's newest message picks the pass.
+//! THE RESET before each case: a page the case before left open is closed, its storage cleared;
+//! every chat of the launch runs no pass (one still running is stopped), so no pass of a case
+//! before lands in this case's stub counts; the case's own chats are shown and every other one
+//! hidden (seeded cells overlap: a real click must hit the case's own); the case's scripted
+//! model is set on the stub. Each case opens its own page and closes it with its storage cleared.
+//!
+//! Each check keeps its old name, prefixed with its case id (`E297: a) the chat head shows the
+//! line`). A case that errs, or runs out of its budget, also fails `<id>: the case ran to its end`.
 
-use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
-use fantastic_e2e::browser::rig::{chat_cells, Rig};
-use fantastic_e2e::cdp::Page;
-use fantastic_e2e::mocks::{newest_message, Mock, Plan, DONE};
+use fantastic_e2e::browser::canvas::CANVAS;
+use fantastic_e2e::browser::ordered_checks::Checks;
+use fantastic_e2e::browser::reset;
+use fantastic_e2e::browser::rig::{Rig, RigPage};
+use fantastic_e2e::group::{self, Case, Fut};
+use fantastic_e2e::kernel_fx;
+use fantastic_e2e::mocks::Mock;
 use fantastic_e2e::probe::{Ctx, Probe};
-use fantastic_e2e::ui::Ui;
-use fantastic_e2e::value::truthy;
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 
-pub const PROBE: Probe = Probe { id: "chat_view_renders", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
+#[path = "case.rs"]
+mod e157;
+#[path = "../E297_line_summary_view/case.rs"]
+mod e297;
+#[path = "../E299_force_send/case.rs"]
+mod e299;
+#[path = "../E302_chat_reconnect/case.rs"]
+mod e302;
 
-const LIST: &str = r#"{"name":"send","arguments":{"routing":{"target_id":"chat_e157"},"payload":{"type":"inquiries"}}}"#;
-/// The question to the person: the chat's own `inquiry`, sent to itself (#1260).
-const ASK: &str = r#"{"name":"send","arguments":{"routing":{"target_id":"chat_e157"},"payload":{"type":"inquiry","text":"Which colour?","kind":"single","options":["red","blue"]}}}"#;
-/// The message sent to the chat from outside the page, and how long the stub holds its answer.
-const OUTSIDE: &str = "a note from outside the page";
-const HOLD: f64 = 6.0;
-/// The xml chat's answer: words, then a raw `done` call in the `xml` form.
-fn xml_words(words: &str) -> String {
-    use fantastic_e2e::ai::grammar::{xml_close, xml_open};
-    format!("{words}\n{}\n{}", xml_open("done"), xml_close())
-}
-fn xml_answer() -> String {
-    xml_words("All set.")
-}
-fn xml_first() -> String {
-    xml_words("Warmed up.")
-}
+pub const PROBE: Probe = Probe {
+    id: "chat_view_renders",
+    endpoints: &[],
+    roster: &[],
+    run: |ctx| Box::pin(main(ctx)),
+};
 
-/// The scripted model: the newest message picks the pass.
-fn responder(req: &Value) -> (String, Plan) {
-    let last = newest_message(req);
-    let first_line = last.split('\n').next().unwrap_or("");
-    if last.starts_with("[reply to") && first_line.contains("inquiry") {
-        return (format!("Thanks, noted. {DONE}"), Plan::default());
-    }
-    if last.starts_with("[reply to") {
-        return (format!("Both calls are back. {DONE}"), Plan::default());
-    }
-    if last.contains("hello") {
-        return (format!("Listing with `ls` now.\n{LIST}\n{LIST}"), Plan::default());
-    }
-    if last.contains("ask me") {
-        return (ASK.to_string(), Plan::default());
-    }
-    if last.contains(OUTSIDE) {
-        return (format!("Outside answered. {DONE}"), Plan::stalled(HOLD));
-    }
-    if last.contains("first settle xml") {
-        return (xml_first(), Plan::default());
-    }
-    if last.contains("settle xml") {
-        return (xml_answer(), Plan::default());
-    }
-    (format!("ok {DONE}"), Plan::default())
+/// The group's one launch state: the vLLM stub and every case's chats seeded.
+const LAUNCH: &str = "chats";
+
+/// How long the reset waits for every chat of the launch to run no pass.
+const QUIET_SECS: u64 = 30;
+
+/// One case of the group.
+struct Member {
+    /// Its id, the member folder's stem.
+    id: &'static str,
+    /// Its budget: the member's own `limits.seconds` before the group.
+    secs: f64,
+    /// Its chats: shown while it runs, every other chat of the launch hidden.
+    chats: &'static [&'static str],
+    /// Its chats as records, seeded at the launch.
+    seeds: fn(&Mock) -> (Vec<Value>, Vec<(String, Value)>),
+    /// Its scripted model, set on the stub before it.
+    script: fn(&Mock),
 }
 
-fn strings(v: &Value) -> Vec<&str> {
-    v.as_array().into_iter().flatten().filter_map(Value::as_str).collect()
+/// Every case of the group.
+static MEMBERS: [Member; 4] = [
+    Member {
+        id: "E157",
+        secs: 180.0,
+        chats: e157::CHATS,
+        seeds: e157::seeds,
+        script: e157::script,
+    },
+    Member {
+        id: "E297",
+        secs: 90.0,
+        chats: e297::CHATS,
+        seeds: e297::seeds,
+        script: e297::script,
+    },
+    Member {
+        id: "E299",
+        secs: 180.0,
+        chats: e299::CHATS,
+        seeds: e299::seeds,
+        script: e299::script,
+    },
+    Member {
+        id: "E302",
+        secs: 300.0,
+        chats: e302::CHATS,
+        seeds: e302::seeds,
+        script: e302::script,
+    },
+];
+
+fn member(id: &str) -> Result<&'static Member> {
+    MEMBERS
+        .iter()
+        .find(|m| m.id == id)
+        .ok_or_else(|| format!("{id}: no case of this group").into())
 }
 
-fn len_of(v: &Value) -> usize {
-    v.as_array().map_or(0, Vec::len)
+static DIR: OnceLock<PathBuf> = OnceLock::new();
+/// What the world held when it ended: the checks and every case's info notes.
+static OUT: Mutex<Option<(Checks, Map<String, Value>)>> = Mutex::new(None);
+
+/// THE GROUP'S WORLD: the host and the stub of the one launch, the page a case has open, and
+/// the checks every case sets.
+pub struct World {
+    /// The host.
+    pub rig: Rig,
+    /// The scripted vLLM model every chat of the launch asks.
+    pub stub: Mock,
+    /// The page the running case has open.
+    pub page: Option<RigPage>,
+    /// The group's one set of checks.
+    pub r: Checks,
+    /// The running case's info notes.
+    pub info: Map<String, Value>,
+    /// Every case's info notes, by case id.
+    notes: Map<String, Value>,
+    /// The case whose notes `info` holds.
+    case: Option<String>,
 }
 
-/// The chat's rows once `pred` holds of them (they must have drawn), read at each change of the page for `secs`.
-async fn until(pg: &Page, pred: impl Fn(&Value) -> bool, secs: f64) -> Result<Value> {
-    let got = std::sync::Mutex::new(json!({}));
-    pg.until_fn(secs, || async {
-        let now = Ui::new(pg).chat_of(MAIN).rows().await?;
-        let hit = truthy(&now) && pred(&now);
-        *got.lock().expect("lock") = now;
-        Ok(hit)
+impl World {
+    /// File the running case's info notes under its id.
+    fn file(&mut self) {
+        if let Some(id) = self.case.take() {
+            self.notes
+                .insert(id, Value::Object(std::mem::take(&mut self.info)));
+        }
+    }
+}
+
+fn launch(state: &str) -> Fut<'_, World> {
+    Box::pin(async move {
+        let dir = DIR.get().ok_or("the group's test dir is not set")?;
+        let mut rig = Rig::new_as(dir, false, state)?;
+        rig.build(&["vllm"], None).await?;
+        let stub = Mock::vllm("stub").await?;
+        rig.make_home()?;
+        // every case's chats with their providers at the stub, seeded together once
+        let (mut cells, mut agents) = (Vec::new(), Vec::new());
+        for m in &MEMBERS {
+            let (c, a) = (m.seeds)(&stub);
+            cells.extend(c);
+            agents.extend(a);
+        }
+        if let Err(e) = rig.init(&cells, &agents, false).await {
+            rig.stop().await;
+            stub.stop();
+            return Err(e);
+        }
+        Ok(World {
+            rig,
+            stub,
+            page: None,
+            r: Checks::default(),
+            info: Map::new(),
+            notes: Map::new(),
+            case: None,
+        })
+    })
+}
+
+/// Whether chat `id` runs no pass now: its `status` is not generating and holds no current call.
+async fn idle(rig: &Rig, id: &str) -> Result<bool> {
+    let st = rig.cell_call(id, json!({"type": "status"})).await?;
+    if let Some(e) = st.get("error") {
+        return Err(format!("{id} status: {e}").into());
+    }
+    Ok(
+        st["generating"] != json!(true)
+            && !st["current"].as_object().is_some_and(|c| !c.is_empty()),
+    )
+}
+
+/// Every chat of the launch runs no pass: one a case before left running (it failed or ran out
+/// of its budget) is stopped, so none lands in the next case's stub counts.
+async fn quiet(rig: &Rig) -> Result<()> {
+    let all: Vec<&str> = MEMBERS
+        .iter()
+        .flat_map(|m| m.chats.iter().copied())
+        .collect();
+    for id in &all {
+        if !idle(rig, id).await? {
+            let stopped = rig.cell_call(id, json!({"type": "stop"})).await?;
+            if let Some(e) = stopped.get("error") {
+                return Err(format!("{id} stop: {e}").into());
+            }
+        }
+    }
+    let held = kernel_fx::until(Duration::from_secs(QUIET_SECS), || async {
+        for id in &all {
+            if !idle(rig, id).await? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     })
     .await?;
-    let got = got.into_inner().expect("lock");
-    Ok(got)
-}
-
-/// The chat of a) to e), and of g) to i).
-const MAIN: &str = "chat_e157";
-/// The newest history rows the view keeps (`chat_renderer.js`, `historyTail`): the rest is what Earlier loads.
-const KEEP: i64 = 300;
-/// The chat of f): its calls in the `xml` form.
-const XML: &str = "chat_e157x";
-
-/// The two chats as records, each with its provider (the stub) beneath it, placed at their
-/// cells; each frame draws the chat bundle's renderer.
-fn chats(stub: &Mock) -> (Vec<Value>, Vec<(String, Value)>) {
-    let plug = json!({"handler_module": "vllm_backend.tools", "endpoint": stub.url(), "model": "stub",
-        "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"});
-    let (mut cells, agents) = chat_cells(&plug, &[(MAIN, [300, 200, 440, 520]), (XML, [800, 200, 440, 520])]);
-    cells[1]["call_form"] = json!("xml");
-    (cells, agents)
-}
-
-async fn open_chat(pg: &Page) -> Result<()> {
-    if !Ui::new(pg).chat_of(MAIN).wait_drawn(30.0).await? {
-        return Err("the chat view never drew".into());
+    if held {
+        Ok(())
+    } else {
+        Err(format!("a chat of the launch still runs a pass after {QUIET_SECS} s").into())
     }
-    Ok(())
 }
 
-/// e) a message from outside the page: drawn when stored, before the held answer; then
-/// once, above the answer.
-async fn outside(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    let before = stub.posts();
-    let sent = rig.cell_call(MAIN, json!({"type": "send", "text": OUTSIDE, "client_id": "outside"})).await?;
-    info.insert("outside_sent".into(), sent);
-    until(pg, |g| strings(&g["user"]).iter().any(|m| m.contains(OUTSIDE)), HOLD - 2.0).await?;
-    // the stub holds the pass's answer from its arrival: the view is read once it has arrived
-    let held = stub.until(|m| m.posts() > before, std::time::Duration::from_secs(3)).await;
-    let got = Ui::new(pg).chat_of(MAIN).rows().await?;
-    info.insert("outside_early".into(), json!({"held": held, "user": got["user"], "agent": got["agent"]}));
-    r.set(
-        "8 a message from outside shows before its answer",
-        held && strings(&got["user"]).iter().any(|m| m.contains(OUTSIDE)) && !strings(&got["agent"]).iter().any(|m| m.contains("Outside answered")),
-    );
-    until(pg, |g| strings(&g["agent"]).iter().any(|m| m.contains("Outside answered")), 20.0).await?;
-    // the bubbles in the order the dialog draws them: the person's note once, above the answer
-    let seq = Ui::new(pg).chat_of(MAIN).sequence().await?;
-    let mine: Vec<usize> = seq.iter().enumerate().filter(|(_, (role, text))| role == "user" && text.contains(OUTSIDE)).map(|(i, _)| i).collect();
-    let answer_at = seq.iter().position(|(role, text)| role == "assistant" && text.contains("Outside answered"));
-    let order = json!({"n": mine.len(), "at": mine.first().map_or(-1, |i| *i as i64), "answer": answer_at.map_or(-1, |i| i as i64)});
-    info.insert("outside_after".into(), order.clone());
-    r.set(
-        "9 after its answer it shows once, above the answer",
-        order["n"] == 1 && order["at"].as_i64().unwrap_or(-1) >= 0 && order["at"].as_i64() < order["answer"].as_i64(),
-    );
-    Ok(())
-}
-
-/// Until chat cell `id` has streamed `raw` live (the recorder below saw a bubble opening with
-/// its words and holding a raw call) and then ended
-/// its pass (its call's end read: idle, reason ok), at most `secs`.
-async fn streamed_and_ended(pg: &Page, id: &str, raw: &str, secs: f64) -> Result<bool> {
-    let chat = Ui::new(pg).chat_of(id);
-    let head = raw.split('\n').next().unwrap_or(raw).to_string();
-    pg.until_fn(secs, || async {
-        let seen = chat.recorded().await?.iter().any(|t| t.trim().starts_with(&head));
-        let (phase, reason) = chat.phase().await?;
-        Ok(seen && phase == "idle" && reason == "ok")
+fn reset_case<'a>(w: &'a mut World, c: &'a Case) -> Fut<'a, ()> {
+    Box::pin(async move {
+        w.file();
+        w.case = Some(c.id.clone());
+        let m = member(&c.id)?;
+        if let Some(rp) = w.page.take() {
+            reset::clear_page(&mut w.rig, rp).await?;
+        }
+        quiet(&w.rig).await?;
+        reset::hide_except(&w.rig, CANVAS, m.chats).await?;
+        (m.script)(&w.stub);
+        Ok(())
     })
-    .await
 }
 
-/// f) a chat writing calls in the `xml` form: once a pass settles, its bubble is the
-/// answer's words, the raw call gone, with no reload. Two passes: the first of a fresh
-/// view is drawn again anyway (its view still owes a redraw from its boot); the second
-/// is the case.
-async fn settled_xml(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    let xml = Ui::new(pg).chat_of(XML);
-    let drawn = xml.wait_drawn(30.0).await?;
-    if !drawn {
-        return Err("the xml chat view never drew".into());
-    }
-    // what the bubbles show live, kept as they change: the raw call is seen streaming
-    xml.record_agent_text(fantastic_e2e::ai::grammar::xml_close()).await?;
-    xml.say("first settle xml").await?;
-    let first = streamed_and_ended(pg, XML, &xml_first(), 25.0).await?;
-    xml.say("please settle xml").await?;
-    let ended = streamed_and_ended(pg, XML, &xml_answer(), 25.0).await?;
-    let words = |g: &Value| {
-        let agent = strings(&g["agent"]);
-        agent.iter().any(|m| m.trim() == "Warmed up.") && agent.iter().any(|m| m.trim() == "All set.") && !agent.iter().any(|m| m.contains(fantastic_e2e::ai::grammar::xml_close()))
-    };
-    let got = std::sync::Mutex::new(json!({}));
-    pg.until_fn(10.0, || async {
-        let now = xml.rows().await?;
-        let hit = words(&now);
-        *got.lock().expect("lock") = now;
-        Ok(hit)
+fn play<'a>(w: &'a mut World, c: &'a Case) -> Fut<'a, ()> {
+    Box::pin(async move {
+        match c.id.as_str() {
+            "E157" => e157::case(w).await,
+            "E297" => e297::case(w).await,
+            "E299" => e299::case(w).await,
+            "E302" => e302::case(w).await,
+            id => Err(format!("{id}: no case of this group").into()),
+        }
     })
-    .await?;
-    let got = got.into_inner().expect("lock");
-    let live = json!(xml.recorded().await?);
-    let hist = rig.cell_call(XML, json!({"type": "history"})).await?;
-    let rows: Vec<Value> = hist["rows"].as_array().cloned().unwrap_or_default().iter().map(|x| json!([x["id"], x["role"], x["kind"], x["head"]])).collect();
-    info.insert("history_xml".into(), json!(rows));
-    info.insert("xml_settled".into(), json!({"first": first, "ended": ended, "view": got, "live_raw": live}));
-    r.set(
-        "10 a settled xml answer shows its words, no raw call, with no reload",
-        first && ended && strings(&got["user"]).iter().any(|m| m.contains("please settle xml")) && words(&got),
-    );
-    Ok(())
 }
 
-/// How many rows the chat's history holds now (its `total`).
-async fn total(rig: &Rig) -> Result<i64> {
-    Ok(rig.cell_call(MAIN, json!({"type": "history"})).await?["total"].as_i64().unwrap_or(0))
+fn end(mut w: World) -> Fut<'static, ()> {
+    Box::pin(async move {
+        // the last case's page, when it ran out of its budget with it open
+        let closed = match w.page.take() {
+            Some(rp) => reset::clear_page(&mut w.rig, rp).await,
+            None => Ok(()),
+        };
+        w.file();
+        w.rig.stop().await;
+        let wrote = w.stub.write_requests(&w.rig.art.join("stub").join("stub"));
+        w.stub.stop();
+        *OUT.lock().map_err(|_| "a poisoned lock")? = Some((w.r, w.notes));
+        closed.and(wrote)
+    })
 }
 
-/// Whether the chat runs no pass now (its `status` has no current call).
-async fn idle(rig: &Rig) -> Result<bool> {
-    let st = rig.cell_call(MAIN, json!({"type": "status"})).await?;
-    Ok(!st["current"].as_object().is_some_and(|c| !c.is_empty()))
-}
-
-/// g) to i): Earlier, Down and Clear, each pressed and read back.
-async fn history_controls(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    let ui = Ui::new(pg);
-    let chat = ui.chat_of(MAIN);
-    // g) more rows than the view keeps: messages from outside the page, until the history holds them
-    let mut sent = 0;
-    while total(rig).await? < KEEP + 20 {
-        for _ in 0..20 {
-            rig.cell_call(MAIN, json!({"type": "send", "text": format!("an older note {sent}"), "client_id": "outside"})).await?;
-            sent += 1;
-        }
-    }
-    // the passes they woke have ended, and the view, idle (no Stop), offers the rows past the ones it keeps
-    let (earlier, stop) = (chat.part("earlier")?, chat.part("stop")?);
-    let got = std::sync::Mutex::new(json!({}));
-    let offered = ui
-        .until(60.0, || async {
-            let (n, text) = (total(rig).await?, earlier.text().await?.unwrap_or_default());
-            let hit = idle(rig).await? && earlier.shown().await? && !stop.shown().await? && text == format!("Earlier: {} messages", n - KEEP);
-            *got.lock().expect("lock") = json!({"total": n, "control": text});
-            Ok(hit)
-        })
-        .await?;
-    // what the view draws: its person bubbles (how many, the first and the last)
-    let drawn = || async {
-        let rows = chat.rows().await?;
-        let u = strings(&rows["user"]);
-        Ok::<Value, fantastic_e2e::Error>(json!({"users": u.len(), "first": u.first(), "last": u.last(), "control": earlier.text().await?, "shown": earlier.shown().await?}))
+/// The cases `spec`'s `cases:` lists, in its order, and a failure for each id it lists that is
+/// no case of the group and for each case of the group it does not list.
+fn cases_of(spec: &Value) -> (Vec<Case>, Vec<group::Outcome>) {
+    let listed: Vec<&str> = spec["cases"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let fail = |id: &str, why: &str| group::Outcome {
+        id: id.to_string(),
+        ok: false,
+        note: format!("{id}: {why}"),
     };
-    let at_offer = drawn().await?;
-    // the history read page by page as the view reads it (newest first, then `before` the oldest
-    // id read): how many rows the pages give, how many distinct, against the total it says
-    let (mut ids, mut before, mut said) = (Vec::<i64>::new(), Value::Null, 0);
-    for _ in 0..50 {
-        let mut ask = json!({"type": "history"});
-        if before.is_i64() {
-            ask["before"] = before.clone();
-        }
-        let page = rig.cell_call(MAIN, ask).await?;
-        if !before.is_i64() {
-            said = page["total"].as_i64().unwrap_or(0);
-        }
-        ids.extend(page["rows"].as_array().into_iter().flatten().filter_map(|x| x["id"].as_i64()));
-        before = page["next"].clone();
-        if !before.is_i64() {
-            break;
+    let mut cases = Vec::new();
+    let mut bad = Vec::new();
+    for id in &listed {
+        match member(id) {
+            Ok(m) => cases.push(Case::new(m.id, LAUNCH, m.secs)),
+            Err(_) => bad.push(fail(id, "`cases:` names no case of this group")),
         }
     }
-    let distinct = ids.iter().collect::<std::collections::HashSet<_>>().len();
-    info.insert("history_pages".into(), json!({"total": said, "rows": ids.len(), "distinct": distinct}));
-    // #1277: the pages lose and repeat rows (an id bound over the sent order); fixed, they give every row once
-    let every_row_once = said > 0 && ids.len() as i64 == said && distinct as i64 == said;
-    let first_hidden = !strings(&chat.rows().await?["user"]).iter().any(|m| m.contains("hello there"));
-    let (mut drew_first, mut none_left) = (false, false);
-    let mut after = json!(null);
-    if offered {
-        // the control heads the dialog: the wheel scrolls up to it first, as a person does
-        let dialog = chat.part("dialog")?;
-        chat.scroll(-100_000.0).await?;
-        ui.until(10.0, || async {
-            Ok(match (dialog.rect().await?, earlier.rect().await?) {
-                (Some(d), Some(e)) => e.y >= d.y && e.y + e.h <= d.y + d.h,
-                _ => false,
-            })
-        })
-        .await?;
-        earlier.click().await?;
-        drew_first = ui.until(30.0, || async { Ok(strings(&chat.rows().await?["user"]).iter().any(|m| m.contains("hello there"))) }).await?;
-        none_left = drew_first && ui.until(5.0, || async { Ok(!earlier.shown().await?) }).await?;
-        after = drawn().await?;
+    for m in MEMBERS.iter().filter(|m| !listed.contains(&m.id)) {
+        bad.push(fail(
+            m.id,
+            "a case of this group that `cases:` does not list",
+        ));
     }
-    info.insert("earlier".into(), json!({"sent": sent, "offered": got.into_inner().expect("lock"), "drawn": at_offer, "first_hidden": first_hidden, "drew_first": drew_first, "none_left": none_left, "after_press": after, "total_after": total(rig).await?}));
-    r.set(
-        "12 Earlier offers the rows the history holds past the newest 300, and a press draws the first message again",
-        offered && first_hidden && drew_first,
-    );
-    // a known bug (#1277): the history's pages skip and repeat rows, so Earlier never reaches 0;
-    // the bug is gone once the pages give every row once and no Earlier is left after the press
-    r.known_bug(
-        1277,
-        every_row_once && none_left,
-        "12b the history's pages give every row once, so no Earlier is left after the press (history paging, #1277)",
-    );
-    // h) scrolled up by the wheel, the view offers Down; a press brings the last message back
-    let down = chat.part("down")?;
-    chat.scroll(-3000.0).await?;
-    let up = ui.until(10.0, || async { down.shown().await }).await?;
-    let left_end = !chat.at_end().await?;
-    let mut back = false;
-    if up {
-        down.click().await?;
-        back = ui.until(10.0, || async { Ok(chat.at_end().await? && !down.shown().await?) }).await?;
-    }
-    info.insert("down".into(), json!({"offered": up, "left_end": left_end, "back": back}));
-    r.set("13 Down, offered once the view is scrolled up, brings the last message back", up && left_end && back);
-    // i) Clear: a new thread, the history's clear row
-    chat.part("clear")?.click().await?;
-    let cleared = ui
-        .until(30.0, || async {
-            let h = rig.cell_call(MAIN, json!({"type": "history"})).await?;
-            Ok(h["rows"].as_array().is_some_and(|a| a.iter().any(|x| x["kind"] == "clear")))
-        })
-        .await?;
-    r.set("14 Clear starts a new thread: the history stores a clear row", cleared);
-    Ok(())
-}
-
-async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    open_chat(pg).await?;
-    let got = until(pg, |g| truthy(&g["name"]), 25.0).await?;
-    info.insert("head".into(), json!({"name": got["name"]}));
-    r.set("1 the view draws, header names the chat", truthy(&got["name"]));
-    let chat = Ui::new(pg).chat_of(MAIN);
-    chat.say("hello there").await?;
-    let got = until(pg, |g| strings(&g["agent"]).iter().any(|m| m.contains("Both calls are back")) && truthy(&g["tools"]), 25.0).await?;
-    info.insert("pass1".into(), got.clone());
-    r.set("2 a person bubble", strings(&got["user"]).iter().any(|m| m.contains("hello there")));
-    r.set("3 an agent bubble with a code chip", strings(&got["agent"]).iter().any(|m| m.contains("Listing with")) && strings(&got["code"]).contains(&"ls"));
-    let tools = got["tools"].as_array().cloned().unwrap_or_default();
-    r.set("4 ONE row, 2 tool calls, two entries", tools.len() == 1 && tools[0]["n"] == "2 tool calls" && tools[0]["calls"] == 2);
-    chat.say("please ask me").await?;
-    let got = until(pg, |g| truthy(&g["inquiries"]), 25.0).await?;
-    info.insert("pass2".into(), got.clone());
-    let inq = got["inquiries"].get(0).cloned().unwrap_or_else(|| json!({}));
-    r.set(
-        "5 an inquiry card with its options, state asks you",
-        inq["q"] == "Which colour?"
-            && inq["options"] == json!(["red", "blue"])
-            && got["state"]["pill"].as_str().unwrap_or("").starts_with("asks you")
-            && !truthy(&got["state"]["pill_hidden"]),
-    );
-    chat.choose("red").await?;
-    let got = until(pg, |g| truthy(&g["inquiries"]) && truthy(&g["inquiries"][0]["answered"]) && truthy(&g["state"]["pill_hidden"]), 25.0).await?;
-    info.insert("pass3".into(), got.clone());
-    let inq = got["inquiries"].get(0).cloned().unwrap_or_else(|| json!({}));
-    r.set(
-        "6 a click answers it: answered, asks you gone",
-        truthy(&inq["answered"]) && inq["status"].as_str().unwrap_or("").contains("red") && truthy(&got["state"]["pill_hidden"]),
-    );
-    let before_user = len_of(&got["user"]);
-    pg.open(&rig.url).await?;
-    let ok = chat.wait_drawn(30.0).await?;
-    let got = if ok { until(pg, |g| len_of(&g["user"]) >= before_user && len_of(&g["tools"]) >= 2, 25.0).await? } else { json!({}) };
-    info.insert("reloaded".into(), got.clone());
-    r.set(
-        "7 a reload replays the history",
-        truthy(&got)
-            && strings(&got["user"]).iter().any(|m| m.contains("hello there"))
-            && len_of(&got["tools"]) >= 2
-            && got["tools"][0]["n"] == "2 tool calls"
-            && !strings(&got["user"]).iter().any(|m| m.contains("[reply to"))
-            && strings(&got["agent"]).iter().any(|m| m.contains("Both calls are back")),
-    );
-    let hist = rig.cell_call(MAIN, json!({"type": "history"})).await?;
-    let rows: Vec<Value> = hist["rows"].as_array().cloned().unwrap_or_default().iter().map(|x| json!([x["role"], x["kind"], x["head"]])).collect();
-    info.insert("history".into(), json!(rows));
-    outside(rig, stub, pg, r, info).await?;
-    settled_xml(rig, pg, r, info).await?;
-    history_controls(rig, pg, r, info).await?;
-    let errs = page_errors(&pg.logs());
-    r.set("11 no page error", errs.is_empty());
-    info.insert("page_errors".into(), json!(errs));
-    Ok(())
-}
-
-async fn run(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    let (cells, agents) = chats(stub);
-    rig.init(&cells, &agents, false).await?;
-    let rp = rig.page(1600, 1000, &[]).await?;
-    let res = drive(rig, stub, &rp, r, info).await;
-    rig.close_page(rp).await?;
-    res
+    (cases, bad)
 }
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut rig = Rig::new(&ctx.dir, false)?;
-    rig.build(&["vllm"], None).await?;
-    let stub = Mock::vllm("stub").await?;
-    stub.set_script(responder);
-    rig.make_home()?;
-    let (mut r, mut info) = (Checks::default(), Map::new());
-    let res = run(&mut rig, &stub, &mut r, &mut info).await;
-    rig.stop().await;
-    stub.write_requests(&rig.art.join("stub").join("stub"))?;
-    stub.stop();
-    res?;
+    let _ = DIR.set(ctx.dir.clone());
+    let (cases, mut outcomes) = cases_of(&rig.spec);
+    outcomes.extend(group::run(&cases, launch, reset_case, play, end).await);
+    let (mut r, mut info) = OUT
+        .lock()
+        .map_err(|_| "a poisoned lock")?
+        .take()
+        .unwrap_or_default();
+    for o in outcomes.iter().filter(|o| !o.ok) {
+        r.set(&format!("{}: the case ran to its end", o.id), false);
+    }
+    let notes: Vec<&str> = outcomes.iter().map(|o| o.note.as_str()).collect();
+    info.insert("cases".into(), json!(notes));
     Ok(r.finish(&mut rig, info, 4000))
 }
 
@@ -418,25 +316,41 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
 mod tests {
     use super::*;
 
-    fn pick(text: &str) -> String {
-        responder(&json!({"messages": [{"content": text}]})).0
+    #[test]
+    fn the_cases_are_the_listed_members_in_order() {
+        let (cases, bad) = cases_of(&json!({"cases": ["E297", "E157", "E302", "E299"]}));
+        let ids: Vec<&str> = cases.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["E297", "E157", "E302", "E299"]);
+        assert!(bad.is_empty());
+        assert!(cases.iter().all(|c| c.launch == LAUNCH));
+        assert_eq!(cases[0].budget, Duration::from_secs(90));
     }
 
     #[test]
-    fn the_newest_message_picks_the_pass() {
-        assert!(pick("hello there").starts_with("Listing with `ls` now.\n"));
-        assert_eq!(pick("hello").matches(r#""name":"send""#).count(), 2);
-        assert_eq!(pick("please ask me"), ASK);
-        assert_eq!(pick("[reply to 3]\nx"), format!("Both calls are back. {DONE}"));
-        assert_eq!(pick("[reply to 4 · user inquiry]\nred"), format!("Thanks, noted. {DONE}"));
-        assert_eq!(pick("something"), format!("ok {DONE}"));
-        assert_eq!(pick(&format!("[from x]\n{OUTSIDE}")), format!("Outside answered. {DONE}"));
-        assert_eq!(pick("please settle xml"), xml_answer());
-        assert_eq!(pick("first settle xml"), xml_first());
+    fn an_unknown_or_an_unlisted_case_fails() {
+        let (cases, bad) = cases_of(&json!({"cases": ["E157", "E999"]}));
+        assert_eq!(cases.len(), 1);
+        let notes: Vec<&str> = bad.iter().map(|o| o.note.as_str()).collect();
+        assert_eq!(
+            notes,
+            [
+                "E999: `cases:` names no case of this group",
+                "E297: a case of this group that `cases:` does not list",
+                "E299: a case of this group that `cases:` does not list",
+                "E302: a case of this group that `cases:` does not list",
+            ]
+        );
     }
 
     #[test]
-    fn a_message_is_picked_as_sent() {
-        assert!(pick("hello").starts_with("Listing"));
+    fn every_chat_belongs_to_one_case() {
+        let mut ids: Vec<&str> = MEMBERS
+            .iter()
+            .flat_map(|m| m.chats.iter().copied())
+            .collect();
+        let n = ids.len();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), n, "every chat belongs to one case");
     }
 }

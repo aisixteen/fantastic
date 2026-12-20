@@ -8,7 +8,9 @@
 //! * the wave 5b pieces: [`host_proc`] (the process guard), [`ordered_checks`] (the checks and
 //!   the verdict tail), [`export_probe`], [`term_probe`];
 //! * [`page_hook`] — the debug page hook `window.__fantastic` (#922): state, in-place switches,
-//!   and the release page guard.
+//!   and the release page guard;
+//! * [`reset`] — the reset between the cases of a group (#925): what a case made deleted, the
+//!   page's storage cleared, the other cases' cells hidden.
 
 pub mod builds;
 pub mod canvas;
@@ -20,5 +22,6 @@ pub mod host_view;
 pub mod kiosk;
 pub mod ordered_checks;
 pub mod page_hook;
+pub mod reset;
 pub mod rig;
 pub mod term_probe;

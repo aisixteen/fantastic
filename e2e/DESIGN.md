@@ -10,6 +10,10 @@
   - `probe.rs` exports `pub const PROBE: Probe`.
 - `build.rs` registers every `<root>/<group>/<id>/probe.rs` by its directory, for the
   roots `e2e/tests`, `src/tui/e2e/tests` and `kiosk/e2e/tests`. Adding a test is still adding a directory.
+- A group test (one launch, `group::run`, #925) is a HOST folder whose `test.yaml` lists its cases under `cases:`.
+  Each other case keeps its own folder `<case>_<name>/` with a `case.rs` (no `test.yaml`, no `probe.rs`), which
+  the host's `probe.rs` includes with `#[path]`. A member folder stays a UI test for `ui_registry.yaml`, its
+  `case.rs` is read by the markup scans, and a change under it reruns its host (`--rerun-changed`).
 
 ## Another repo's harness (#848)
 
@@ -146,8 +150,8 @@ or installed, and the gym is a paid benchmark with its own flags and campaign lo
   group, all of its scenarios (no env var or flag carries a scenario id to the probe). A shard that selects nothing says
   `shard selects nothing` and returns 0; an empty selection without a shard is refused.
 - `--rerun-changed` (#928): of the selected tests, runs the last run's `fail` / `no verdict` ones, the ones it has no
-  line for, and the ones with a file under their test dir that differs from the head the last run recorded (its
-  `HEAD` file). A file that differs under `e2e/src/` (the launcher and the shared probe code) marks every test
+  line for, and the ones with a file under their test dir, or under a member folder of one of their cases, that
+  differs from the head the last run recorded (its `HEAD` file). A file that differs under `e2e/src/` (the launcher and the shared probe code) marks every test
   changed. With none of the three it says so and returns 0. Every run writes `HEAD` and `COVERAGE.txt` beside
   `SUMMARY.txt`: per test, its state, why it ran (failed, new, changed, or carried from the last run) and what it
   covers (title, cases).

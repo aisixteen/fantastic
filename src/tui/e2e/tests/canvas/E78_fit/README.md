@@ -1,10 +1,12 @@
 # E78 `fit` — a panel sizes its frame to its content
 
+Runs as a case of E155's group (#925): `E155_store_view/probe.rs` runs `case.rs` here. Its checks are named `E78: <run>: <check>`; its three panels are made by the page's `create` in the case; its runs are still its own registry entry's (`E78_fit`).
+
 The thin-client spec has no `fit` verb; this twin follows open point O5's default: the
 renderer context has `ctx.fit({max_width?})` (page JS: measures the body, sends the
 canvas `move` with the new w/h, resolves `{width, height, overflowed}`).
 
-Three py_agent panels (`Rig::panel`): `sb` and `tb` draw a 640×360 box, `tx` a long
+Three py_agent panels (the page's `create`): `sb` and `tb` draw a 640×360 box, `tx` a long
 paragraph; each body has 8 px padding. Each panel's verb `fit` emits `{type: fit}` to
 its renderer, which calls `ctx.fit` and reports the result through its own verbs
 (`fitted`), kept for its verb `last`. The probe asks as the page does: the panel's

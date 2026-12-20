@@ -179,15 +179,19 @@ const MARKUP: &[&str] = &[
     "click_button",
 ];
 
-/// Every canvas probe: its dir name and source.
+/// Every canvas probe: its dir name and source (its `probe.rs` and, for a group's host or
+/// member, its `case.rs`, #925).
 fn canvas_probes() -> Vec<(String, String)> {
     let dir = repo().join("src/tui/e2e/tests/canvas");
     let mut v: Vec<(String, String)> = std::fs::read_dir(&dir)
         .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
         .flatten()
         .filter_map(|e| {
-            let src = std::fs::read_to_string(e.path().join("probe.rs")).ok()?;
-            Some((e.file_name().to_string_lossy().into_owned(), src))
+            let src: String = ["probe.rs", "case.rs"]
+                .iter()
+                .filter_map(|f| std::fs::read_to_string(e.path().join(f)).ok())
+                .collect();
+            (!src.is_empty()).then(|| (e.file_name().to_string_lossy().into_owned(), src))
         })
         .collect();
     v.sort();

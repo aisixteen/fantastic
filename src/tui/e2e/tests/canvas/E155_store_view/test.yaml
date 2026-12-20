@@ -1,8 +1,9 @@
 # WHAT to measure and HOW LONG to allow — never a model or an endpoint. Scripted: no model.
 id: store_view
 group: canvas
-title: "the canvas store view of a seeded store reads its dump (tables.rows) and draws (#505, #508)"
+title: "the Renderers group (#925) on one launch: the store view of a seeded store reads its dump and draws (#505, #508), the scheduler view (#507), an agent's own page (#848 B1), a view drawn from its reflect (#483), ctx.fit (O5), and a reactive dev surface (#839)"
 runner: probe.rs
 costs: free
-limits: {seconds: 300}
+limits: {seconds: 1290}
 env: {}
+cases: [E155, E156, E275, E93, E78, E56]

@@ -1,55 +1,212 @@
-//! E155 store_view — the canvas store view over an empty `ram_store.tools` (#505).
+//! E155 store_view — HOST of the Renderers group (#925): the renderer probes E155, E156, E275,
+//! E93, E78 and E56 on ONE launch, each a case reset by calls (never a relaunch), each its own
+//! pass or fail.
 //!
-//! Why whole product: the canvas draws the store bundle's renderer in a real browser over an empty `ram_store.tools`, a seeded child of the canvas.
+//! Why whole product: each case draws an agent's renderer in a real browser over a real host.
 //!
-//! The store is a seeded child of the canvas (the canvas places it); its frame draws the
-//! store bundle's renderer, which reads the empty store. The dump shape and the verbs are
-//! unit tests of fantastic-ram-store.
+//! The launch seeds what no call can make: E155's `ram_store`, E156's scheduler and E275's
+//! `ram_store` (all three at 40,40), E56's exec `dev` (its port picked here) and its five panels
+//! with their lines on `dev`. E93's and E78's panels (no lines) are made by the page's `create`
+//! in their cases. Each case's reset deletes what the last case's `create` calls made, then hides
+//! every cell of the canvas but the case's own (cells seeded at one rect overlap); each case
+//! closes its last page with the origin's storage cleared, so the next case opens a fresh page.
+//! Every check keeps its member's name, prefixed `<case id>: `.
 
-use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
-use fantastic_e2e::browser::host_view::{lines, shown, until_line};
+#[path = "case.rs"]
+mod e155;
+#[path = "../E156_scheduler_view/case.rs"]
+mod e156;
+#[path = "../E275_agent_page/case.rs"]
+mod e275;
+#[path = "../E56_dev_reactive/case.rs"]
+mod e56;
+#[path = "../E78_fit/case.rs"]
+mod e78;
+#[path = "../E93_reflect_view/case.rs"]
+mod e93;
+
+use fantastic_e2e::browser::ordered_checks::Checks;
+use fantastic_e2e::browser::reset;
 use fantastic_e2e::browser::rig::Rig;
-use fantastic_e2e::cdp::Page;
+use fantastic_e2e::group::{self, Case, Fut};
+use fantastic_e2e::host::free_port;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
 
-pub const PROBE: Probe = Probe { id: "store_view", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
+pub const PROBE: Probe = Probe {
+    id: "store_view",
+    endpoints: &[],
+    roster: &[],
+    run: |ctx| Box::pin(main(ctx)),
+};
 
-const ID: &str = "e155_store";
-const VIEW: &str = "store";
 const CANVAS: &str = "canvas_root";
+/// The group's one launch state: every case shares it.
+const LAUNCH: &str = "renderers";
+/// The cases in their order (the `cases:` of this folder's `test.yaml`), each with its
+/// member's old `limits.seconds` as its budget.
+const CASES: [(&str, f64); 6] = [
+    ("E155", 300.0),
+    ("E156", 300.0),
+    ("E275", 120.0),
+    ("E93", 300.0),
+    ("E78", 150.0),
+    ("E56", 120.0),
+];
 
-async fn body(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    let placed = rig.rects(CANVAS).await?.get(ID).cloned().unwrap_or(Value::Null);
-    info.insert("placed".into(), placed.clone());
-    r.set("0b it is placed", placed.get("w").is_some());
-    r.set("0c the view reads the empty store", until_line(pg, VIEW, |t| t == "no rows yet", 30.0).await?);
-    shown(info, "view_rows", &lines(pg, VIEW).await?);
-    let errs = page_errors(&pg.logs());
-    r.set("5 no page error", errs.is_empty());
-    info.insert("page_errors".into(), json!(errs));
-    Ok(())
+static DIR: OnceLock<PathBuf> = OnceLock::new();
+/// What the world held when it ended: the checks, the info, the page waits that ran out.
+type Left = (Checks, Map<String, Value>, Vec<String>);
+static LEFT: Mutex<Option<Left>> = Mutex::new(None);
+
+/// The group's world: one host, its seeds, and what the cases have found.
+struct World {
+    rig: Rig,
+    /// E56's dev server port, picked at the launch (its exec record and programs carry it).
+    port: u16,
+    /// What the last case's `create` calls made: (canvas, holder, id).
+    made: Vec<(String, String, String)>,
+    r: Checks,
+    info: Map<String, Value>,
 }
 
-async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    let rp = rig.page(1200, 800, &[]).await?;
-    let res = body(rig, &rp, r, info).await;
-    rig.close_page(rp).await?;
-    res
+/// The seeded cells case `id` shows; the reset hides every other cell of the canvas.
+fn keep(id: &str) -> &'static [&'static str] {
+    match id {
+        "E155" => &[e155::ID],
+        "E156" => &[e156::SCHED],
+        "E275" => &[e275::ID],
+        "E56" => &e56::SHOWN,
+        // E93's and E78's panels are made in their cases, after the reset
+        _ => &[],
+    }
+}
+
+fn launch(_: &str) -> Fut<'_, World> {
+    Box::pin(async move {
+        let dir = DIR.get().ok_or("the group's test dir is not set")?;
+        let mut rig = Rig::new_as(dir, false, "group")?;
+        rig.build(&[], None).await?;
+        rig.make_home()?;
+        let port = free_port()?;
+        let mut cells = vec![e155::seed(), e156::seed(), e275::seed()];
+        cells.extend(e56::seeds(&rig, port)?);
+        if let Err(e) = rig.init(&cells, &e56::host_agents(port), false).await {
+            rig.stop().await;
+            return Err(e);
+        }
+        Ok(World {
+            rig,
+            port,
+            made: Vec::new(),
+            r: Checks::new(),
+            info: Map::new(),
+        })
+    })
+}
+
+fn reset<'a>(w: &'a mut World, c: &'a Case) -> Fut<'a, ()> {
+    Box::pin(async move {
+        // (each case closes its last page with the origin's storage cleared: reset::clear_page)
+        reset::delete_made(&w.rig, std::mem::take(&mut w.made)).await?;
+        reset::hide_except(&w.rig, CANVAS, keep(&c.id)).await
+    })
+}
+
+fn play<'a>(w: &'a mut World, c: &'a Case) -> Fut<'a, ()> {
+    Box::pin(async move {
+        let mut info = Map::new();
+        let (rig, r, made) = (&mut w.rig, &mut w.r, &mut w.made);
+        let res = match c.id.as_str() {
+            "E155" => e155::case(rig, r, &mut info).await,
+            "E156" => e156::case(rig, r, &mut info).await,
+            "E275" => e275::case(rig, r, &mut info).await,
+            "E93" => e93::case(rig, r, &mut info, made).await,
+            "E78" => e78::case(rig, r, &mut info, made).await,
+            "E56" => e56::case(rig, w.port, r, &mut info).await,
+            other => Err(format!("{other}: no such case in this group").into()),
+        };
+        w.info.insert(c.id.clone(), Value::Object(info));
+        res?;
+        // a failed check of the case fails the case
+        let own = format!("{}: ", c.id);
+        let failed = w.r.failed().iter().filter(|n| n.starts_with(&own)).count();
+        if failed == 0 {
+            Ok(())
+        } else {
+            Err(format!("{failed} of its checks failed").into())
+        }
+    })
+}
+
+fn end(mut w: World) -> Fut<'static, ()> {
+    Box::pin(async move {
+        w.rig.stop().await;
+        let misses = std::mem::take(&mut w.rig.misses);
+        *LEFT.lock().map_err(|_| "a poisoned lock")? = Some((w.r, w.info, misses));
+        Ok(())
+    })
 }
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut rig = Rig::new(&ctx.dir, false)?;
-    rig.build(&[], None).await?;
-    rig.make_home()?;
-    // a seeded child of the canvas, placed by its x/y/w/h; no grant fields
-    let cell = json!({"id": ID, "handler_module": "ram_store.tools", "x": 40, "y": 40, "w": 520, "h": 360});
-    rig.init(&[cell], &[], false).await?;
-    let (mut r, mut info) = (Checks::default(), Map::new());
-    let res = run(&mut rig, &mut r, &mut info).await;
-    rig.stop().await;
-    res?;
-    Ok(r.finish(&mut rig, info, 3000))
+    let _ = DIR.set(ctx.dir.clone());
+    let cases: Vec<Case> = CASES
+        .iter()
+        .map(|(id, secs)| Case::new(id, LAUNCH, *secs))
+        .collect();
+    let outcomes = group::run(&cases, launch, reset, play, end).await;
+    let (r, mut info, misses) = LEFT
+        .lock()
+        .map_err(|_| "a poisoned lock")?
+        .take()
+        .unwrap_or_default();
+    rig.misses = misses;
+    let (ok, cases_note) = group::verdict(&outcomes);
+    let notes: Map<String, Value> = outcomes
+        .iter()
+        .map(|o| (o.id.clone(), json!(o.note)))
+        .collect();
+    info.insert("cases".into(), Value::Object(notes));
+    let note = if ok {
+        r.note_count()
+    } else {
+        format!("{} · {cases_note}", r.note_count())
+    };
+    let all = r.all();
+    r.record(&mut rig, info, 3000);
+    Ok(rig.finish(ok && all, &note))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_yaml_lists_the_cases_in_their_order() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../src/tui/e2e/tests/canvas/E155_store_view/test.yaml");
+        let spec: Value =
+            serde_yaml::from_str(&std::fs::read_to_string(dir).expect("its test.yaml")).unwrap();
+        let listed: Vec<&str> = spec["cases"]
+            .as_array()
+            .expect("cases:")
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert_eq!(listed, CASES.map(|c| c.0));
+    }
+
+    #[test]
+    fn a_seeded_cell_is_shown_only_in_its_own_case() {
+        assert_eq!(keep("E155"), [e155::ID]);
+        assert_eq!(keep("E156"), [e156::SCHED]);
+        assert_eq!(keep("E275"), [e275::ID]);
+        assert!(keep("E93").is_empty() && keep("E78").is_empty());
+        assert!(e56::SHOWN.contains(&"dev"));
+    }
 }

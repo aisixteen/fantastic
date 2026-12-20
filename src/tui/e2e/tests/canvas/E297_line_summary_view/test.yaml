@@ -1,9 +1,0 @@
-# WHAT to measure and HOW LONG to allow. Scripted: a stub vLLM model (no key, no GPU).
-id: line_summary_view
-group: canvas
-title: "a chat's line_summary call shows on the open tree row and the chat head, with no reload (#709)"
-runner: probe.rs
-costs: free
-limits:
-  seconds: 90
-env: {}

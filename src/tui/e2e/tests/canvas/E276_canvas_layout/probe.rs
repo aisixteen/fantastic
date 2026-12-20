@@ -1,270 +1,252 @@
-//! E276 canvas_layout — #904: the canvas page is `kernels | agents | canvas`.
+//! E276 canvas_layout — THE LAYOUT GROUP (#925): E276, E277 and E278 on ONE launch.
 //!
-//! Why whole product: real mouse clicks in a real browser hide and show the kernels and agents columns, and the canvas box takes the freed width.
+//! Why whole product: real mouse clicks in a real browser drive the canvas page's columns, its
+//! view switch and its fit start, on one real host.
 //!
-//! The sidebar agent's renderer is mounted beside the canvas (a shadow root on `#side`); it mounts
-//! the `kernels` and `agents` renderers as two columns, each with its own show/hide control. A
-//! click on a control (a real mouse click at its box) hides or shows that column alone; the
-//! canvas's box takes the freed width. Both skins (`day`, `dark`) draw the lists. A kernel that
-//! dials in is a row of the kernels list; a click on it says `select_kernel` on the page bus.
-//! It runs once in each Chrome run its registry tag lists (#926): wide drives the columns; narrow
-//! (under the 768px breakpoint) draws no sidebar, so it holds the canvas edge to edge.
+//! The cases are the ones this folder's `test.yaml` lists under `cases:`, in that order, each a
+//! member folder's body (`case.rs`): E276 the page is `kernels | agents | canvas` (#904), E277
+//! the view switch `fit | col | spatial` (#905), E278 fit on a canvas with no cell (#905). Each
+//! case is its own pass or fail ([`group::run`]); every check keeps its member's name, prefixed
+//! with the case id (`E277: wide: 1 …`).
+//!
+//! THE LAUNCH: a debug CLI (the cases read the page's semantic state through the debug page
+//! hook, #922), the page's own default view (fit), and every chat a case needs seeded as records,
+//! each on a provider that is never asked: E276's thirty (`c00`..`c29`, enough that the agents
+//! list scrolls) and `a`, `b` (E277's and E278's).
+//! THE RESET before a case, calls only: the canvases the last case's calls made are deleted
+//! (E278's peer), then every child of the canvas the case does not start with (what a case made,
+//! as E276's `c99`, and the chats seeded for a case that has run: E276's, so `a` is the first chat
+//! again for E277 and E278); the browser's storage is cleared (the view a case chose); the skin is
+//! put back as the launch had it (E276 and E277 pick day, then dark).
 
-use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
+#[path = "case.rs"]
+mod e276;
+#[path = "../E277_canvas_view/case.rs"]
+mod e277;
+#[path = "../E278_canvas_fit_start/case.rs"]
+mod e278;
+
+use fantastic_e2e::browser::ordered_checks::Checks;
+use fantastic_e2e::browser::reset::{children, clear_page, delete_made, delete_new};
 use fantastic_e2e::browser::rig::{chat_cells, idle_plug, Rig};
-use fantastic_e2e::cdp::Page;
-use fantastic_e2e::ui::Ui;
+use fantastic_e2e::group::{self, Case, Fut};
 use fantastic_e2e::probe::{Ctx, Probe};
-use fantastic_e2e::ui_registry::{self, Driver, Run};
-use fantastic_e2e::ws::PeerKernel;
+use fantastic_e2e::ui_registry::{self, Run};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
 
-pub const PROBE: Probe = Probe { id: "canvas_layout", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
+pub const PROBE: Probe = Probe {
+    id: "canvas_layout",
+    endpoints: &[],
+    roster: &[],
+    run: |ctx| Box::pin(main(ctx)),
+};
 
 const CANVAS: &str = "canvas_root";
-/// The guid of the kernel that dials in (check 10): a kernel names its own.
-const PEER: &str = "e276peer";
+/// The one launch state: every case of the group shares it.
+const PAGE: &str = "page";
+/// Each case and its budget in s, the reset and the play together: its old `limits.seconds`.
+const BUDGETS: [(&str, f64); 3] = [(e276::ID, 180.0), (e277::ID, 120.0), (e278::ID, 150.0)];
+/// E277's and E278's chats `a` and `b`, each id and its cell. The two cases share them: E278's page
+/// is the empty peer canvas, where `b`'s cell on `canvas_root` plays no part.
+const CHATS: [(&str, [i64; 4]); 2] = [("a", [40, 40, 520, 360]), ("b", [640, 40, 520, 360])];
 
-/// The 1px line the sidebar draws after each column (`border-right`, `sidebar_renderer.js`): the controls' boxes this probe reads do not include it.
-const LINE: f64 = 1.0;
-
-fn n(v: &Value, k: &str) -> f64 {
-    v.get(k).and_then(Value::as_f64).unwrap_or(f64::NAN)
+/// The group's world: one host, and the checks of every case.
+pub struct World {
+    rig: Rig,
+    /// The checks of every case, each named `<case id>: <its member's name>`.
+    r: Checks,
+    info: Map<String, Value>,
+    /// This folder's name: the registry entry whose runs every case runs (#926).
+    test: String,
+    /// The children of the canvas the next case starts with: the launch's, less the chats seeded
+    /// for a case that has run.
+    keep: BTreeSet<String>,
+    /// What the last case's calls made, `(canvas, holder, id)`: its new canvases.
+    made: Vec<(String, String, String)>,
+    /// The skin agent's `skin` as the launch left it.
+    skin: Value,
+    /// A case has run on this launch (its pages kept what the browser keeps).
+    played: bool,
 }
 
-/// A box as `{x, y, r, w, h}`, rounded; null when the element is absent.
-fn rounded(r: Option<fantastic_e2e::cdp::Rect>) -> Value {
-    r.map_or(Value::Null, |b| json!({"x": b.x.round(), "y": b.y.round(), "r": (b.x + b.w).round(), "w": b.w.round(), "h": b.h.round()}))
-}
+static DIR: OnceLock<PathBuf> = OnceLock::new();
+/// The world, handed back by [`end`] for the verdict.
+static DONE: Mutex<Option<World>> = Mutex::new(None);
 
-/// The three boxes now: kernels column, agents column, canvas.
-async fn boxes(ui: &Ui<'_>) -> Result<(Value, Value, Value)> {
-    let sb = ui.sidebar();
-    Ok((rounded(sb.toggle("kernels").rect().await?), rounded(sb.toggle("agents").rect().await?), rounded(ui.canvas().pane().rect().await?)))
-}
-
-async fn open_of(ui: &Ui<'_>, id: &str) -> Result<String> {
-    Ok(ui.sidebar().shown(id).await?.map_or(String::new(), |b| b.to_string()))
-}
-
-/// A real click on a column's show/hide control, then the wait for the column's new state.
-async fn toggle(ui: &Ui<'_>, id: &str, to: &str) -> Result<bool> {
-    ui.sidebar().set_shown(id, to == "true").await?;
-    // the canvas's box settles on the page's width: its left edge meets the last column's right edge
-    ui.until(10.0, || async {
-        let (_, a, c) = boxes(ui).await?;
-        Ok(a.is_object() && c.is_object() && (n(&c, "x") - n(&a, "r")).abs() <= 1.0)
-    })
-    .await
-}
-
-/// The lists drawn: a kernel row, an agent row.
-async fn drawn(ui: &Ui<'_>) -> Result<bool> {
-    Ok(!ui.kernels_list().rows().await?.is_empty() && !ui.agents_list().rows().await?.is_empty())
-}
-
-async fn skin_ok(ui: &Ui<'_>, rig: &Rig, name: &str, light: bool) -> Result<bool> {
-    // the skin picked by name on the skin agent (#845), as a person or an AI does
-    let set = rig.page_call(CANVAS, "kernel", json!({"type": "update_agent", "id": "skin", "skin": name})).await?;
-    if set.get("error").is_some() {
-        return Ok(false);
-    }
-    ui.until(10.0, || async { Ok(ui.skin().await?.as_deref() == Some(name)) }).await?;
-    ui.until(20.0, || async { drawn(ui).await }).await?;
-    // the control's text against the page behind it
-    ui.sidebar().readable("agents", light).await
-}
-
-/// The wide run: the columns, their controls, the skins, the list's scroll and the kernel row.
-async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, run: Run, width: f64) -> Result<()> {
-    let tag = run.name();
-    let ui = &Ui::new(pg);
-    ui.until(30.0, || async { ui.canvas().present().await }).await?;
-    // 1: both lists draw, kernels then agents, left of the canvas
-    r.set(&format!("{tag}: 1 the page draws kernels and agents, both lists drawn"), ui.until(30.0, || async { drawn(ui).await }).await?);
-    let (k0, a0, c0) = boxes(ui).await?;
-    info.insert(format!("{tag} boxes_open"), json!({"kernels": k0, "agents": a0, "canvas": c0}));
-    // 2: side by side, filling the page
-    r.set(
-        &format!("{tag}: 2 kernels | agents | canvas side by side, no gap"),
-        n(&k0, "x") == 0.0
-            && (n(&k0, "r") - n(&a0, "x")).abs() <= 1.0
-            && (n(&a0, "r") - n(&c0, "x")).abs() <= 1.0
-            && (n(&c0, "r") - width).abs() <= 1.0
-            && n(&k0, "w") > 28.0
-            && n(&a0, "w") > 28.0,
-    );
-    // 3: kernels alone
-    let mut ok = toggle(ui, "kernels", "false").await? && open_of(ui, "agents").await? == "true";
-    let (k1, a1, c1) = boxes(ui).await?;
-    ok &= n(&k1, "w") <= 30.0 && (n(&a1, "w") - n(&a0, "w")).abs() <= 1.0;
-    ok &= (n(&c1, "w") - (n(&c0, "w") + n(&k0, "w") - n(&k1, "w"))).abs() <= 1.0 && (n(&c1, "r") - width).abs() <= 1.0;
-    ok &= toggle(ui, "kernels", "true").await?;
-    let (k2, _, c2) = boxes(ui).await?;
-    ok &= (n(&k2, "w") - n(&k0, "w")).abs() <= 1.0 && (n(&c2, "w") - n(&c0, "w")).abs() <= 1.0;
-    r.set(&format!("{tag}: 3 kernels hides and shows alone; the canvas takes its width"), ok);
-    // 4: agents alone
-    let mut ok = toggle(ui, "agents", "false").await? && open_of(ui, "kernels").await? == "true";
-    let (_, a1, c1) = boxes(ui).await?;
-    ok &= n(&a1, "w") <= 30.0 && (n(&c1, "w") - (n(&c0, "w") + n(&a0, "w") - n(&a1, "w"))).abs() <= 1.0 && (n(&c1, "r") - width).abs() <= 1.0;
-    ok &= toggle(ui, "agents", "true").await?;
-    let (_, a2, c2) = boxes(ui).await?;
-    ok &= (n(&a2, "w") - n(&a0, "w")).abs() <= 1.0 && (n(&c2, "w") - n(&c0, "w")).abs() <= 1.0;
-    r.set(&format!("{tag}: 4 agents hides and shows alone; the canvas takes its width"), ok);
-    // 5: both hidden, then both shown
-    let mut ok = toggle(ui, "kernels", "false").await? && toggle(ui, "agents", "false").await?;
-    let (k1, a1, c1) = boxes(ui).await?;
-    info.insert(format!("{tag} boxes_hidden"), json!({"kernels": k1, "agents": a1, "canvas": c1}));
-    ok &= (n(&c1, "w") - (width - n(&k1, "w") - n(&a1, "w") - 2.0 * LINE)).abs() <= 1.0;
-    ok &= toggle(ui, "kernels", "true").await? && toggle(ui, "agents", "true").await?;
-    let (_, _, c2) = boxes(ui).await?;
-    ok &= (n(&c2, "w") - n(&c0, "w")).abs() <= 1.0;
-    r.set(&format!("{tag}: 5 both hidden: the canvas is the page less two strips; shown again: as first"), ok);
-    // 6: the light and the dark skin
-    let light = skin_ok(ui, rig, "day", true).await?;
-    let dark = skin_ok(ui, rig, "dark", false).await?;
-    info.insert(format!("{tag} skins"), json!({"day": light, "dark": dark}));
-    r.set(&format!("{tag}: 6 both skins draw the lists with readable controls"), light && dark);
-    scroll_kept(rig, ui, r, info, tag).await?;
-    kernel_click(rig, ui, r, info, tag).await
-}
-
-/// 10 (#923): a kernel that dials in (as a `ws_bridge` leg does) is a row of the kernels list; a
-/// click on its row says `select_kernel` with its guid on the page bus, heard as the canvas's
-/// other tabs hear it. Nothing on the page acts on it yet (a switch waits for the peer lines, #763).
-async fn kernel_click(rig: &Rig, ui: &Ui<'_>, r: &mut Checks, info: &mut Map<String, Value>, tag: &str) -> Result<()> {
-    let list = ui.kernels_list();
-    let peer = PeerKernel::hello(rig.port, PEER, "e276_leg").await?;
-    let res: Result<()> = async {
-        let listed = ui.until(20.0, || async { Ok(list.rows().await?.iter().any(|k| k == PEER)) }).await?;
-        info.insert(format!("{tag} kernel_rows"), json!(list.rows().await?));
-        r.set(&format!("{tag}: 10a a kernel that dials in is a row of the kernels list"), listed);
-        ui.hear(CANVAS, "sidebar").await?;
-        if listed {
-            list.click(PEER).await?;
-        }
-        let said = listed
-            && ui
-                .until(10.0, || async { Ok(ui.heard("sidebar").await?.iter().any(|m| m["data"]["type"] == "select_kernel" && m["data"]["guid"] == PEER)) })
-                .await?;
-        info.insert(format!("{tag} bus_sidebar"), json!(ui.heard("sidebar").await?));
-        r.set(&format!("{tag}: 10b a click on its row says select_kernel with its guid on the page bus"), said);
-        Ok(())
-    }
-    .await;
-    peer.close().await;
-    res
-}
-
-/// How many chats the list holds before the page opens: enough that it scrolls.
-const CHATS: usize = 30;
-
-/// The chats, as records (each with a provider that is never asked), and their cells.
-fn chats() -> (Vec<Value>, Vec<(String, Value)>) {
-    let ids: Vec<String> = (0..CHATS).map(|i| format!("c{i:02}")).collect();
-    let at: Vec<(&str, [i64; 4])> = ids.iter().enumerate().map(|(i, id)| (id.as_str(), [40 + 20 * i as i64, 40, 300, 200])).collect();
+/// Every chat the cases need, as records ([`chat_cells`] on [`idle_plug`]) and their cells.
+fn seeds() -> (Vec<Value>, Vec<(String, Value)>) {
+    let mut at = e276::chats();
+    at.extend(CHATS.iter().map(|(id, cell)| ((*id).to_string(), *cell)));
+    let at: Vec<(&str, [i64; 4])> = at.iter().map(|(id, cell)| (id.as_str(), *cell)).collect();
     chat_cells(&idle_plug(), &at)
 }
 
-/// A chat the page makes while it is open (the canvas's `create`, exactly the record): a row of
-/// the list. The page's leg gives it no line, so it is a row and a cell only.
-fn chat_named(id: &str) -> Value {
-    json!({"type": "create", "record": {"id": id, "handler_module": "ai_chat.tools", "model": "none", "memory_store_id": "memory"},
-        "meta": {"x": 40, "y": 40, "w": 300, "h": 200}})
-}
-
-/// 9: the agents list keeps its scroll position and the row in view when the tree changes.
-async fn scroll_kept(rig: &Rig, ui: &Ui<'_>, r: &mut Checks, info: &mut Map<String, Value>, tag: &str) -> Result<()> {
-    let list = ui.agents_list();
-    let long = ui.until(30.0, || async { list.scrolls_over(120.0).await }).await?;
-    r.set(&format!("{tag}: 9a the agents list is longer than its box"), long);
-    list.wheel(600.0).await?;
-    let scrolled = ui.until(10.0, || async { Ok(list.scroll_top().await?.is_some_and(|t| t > 300.0)) }).await?;
-    let before = list.view().await?;
-    r.set(&format!("{tag}: 9b a wheel over the list scrolls it down"), scrolled && n(&before, "top") > 300.0 && before["id"].is_string());
-    // a new agent changes the tree: the list repaints
-    // an agent above the first row in view is deleted (its rows leave the list above the reader's row); one is made below the list
-    let above = rig.page_call(CANVAS, CANVAS, json!({"type": "delete", "id": "c01"})).await?;
-    let below = rig.page_call(CANVAS, CANVAS, chat_named("c99")).await?;
-    r.set(&format!("{tag}: 9c an agent above the view is deleted and one is made below it"), above.get("error").is_none() && below.get("error").is_none());
-    let row = ui
-        .until(20.0, || async {
-            let rows = list.rows().await?;
-            Ok(!rows.iter().any(|i| i == "c01") && rows.iter().any(|i| i == "c99"))
-        })
-        .await?;
-    r.set(&format!("{tag}: 9d the list repaints: the deleted row is gone, the new row is there"), row);
-    let after = list.view().await?;
-    info.insert(format!("{tag} scroll"), json!({"before": before, "after": after}));
-    r.set(
-        &format!("{tag}: 9e the scroll position and the row in view stay"),
-        after["id"] == before["id"] && (n(&after, "off") - n(&before, "off")).abs() <= 1.0,
-    );
-    Ok(())
-}
-
-/// The narrow run: under the 768px breakpoint the page draws the column view edge to edge and no
-/// sidebar (`sideHidden`, `canvas_state.js`), so there is no column, control or kernel row to press.
-/// The edge is the tab's own width, as the page reads it (its state's viewport): the registry asks
-/// for `asked`, and a browser window may not go that narrow.
-async fn narrow(pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, run: Run, asked: f64) -> Result<()> {
-    let tag = run.name();
-    let ui = Ui::new(pg);
-    ui.until(30.0, || async { ui.canvas().present().await }).await?;
-    ui.hooked(30.0).await?;
-    // the phone-wide column draws the canvas edge to edge: the sidebar takes none of its width
-    let no_side = ui.until(30.0, || async { Ok(!ui.sidebar().toggle("kernels").shown().await?) }).await?;
-    let vp = ui.state().await?.viewport;
-    let c = ui.canvas().pane().rect().await?;
-    info.insert(format!("{tag} canvas"), json!(rounded(c)));
-    info.insert(format!("{tag} viewport"), json!({"asked": asked, "tab": vp.width, "class": vp.class}));
-    r.set(
-        &format!("{tag}: 7 a tab narrower than 768px draws the canvas edge to edge, no sidebar"),
-        no_side && vp.class == "column" && c.is_some_and(|c| c.x.round() == 0.0 && (c.w - vp.width).abs() <= 1.0),
-    );
-    info.insert(
-        format!("{tag} not here"),
-        json!("checks 1-6, 9 and 10 are the wide run's: under 768px the page draws no sidebar (sideHidden, canvas_state.js), so no kernels or agents column, no show/hide control and no kernel row"),
-    );
-    Ok(())
-}
-
-async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, test: &str) -> Result<()> {
-    // enough chats that the agents list scrolls, seeded as records
-    let (cells, agents) = chats();
-    rig.init(&cells, &agents, false).await?;
-    let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
-    for run in ui_registry::runs_of(&cfg, &all, test)? {
-        if cfg.driver(run) != Driver::Chrome {
-            info.insert(format!("{} run", run.name()), json!("not here: WebKitGTK is driven by its own probe (E88)"));
-            continue;
-        }
-        let width = f64::from(cfg.viewport(run).0);
-        let rp = rig.run_page(&cfg, run, &[]).await?;
-        let res = if run == Run::Narrow { narrow(&rp, r, info, run, width).await } else { body(rig, &rp, r, info, run, width).await };
-        let errs = page_errors(&rp.logs());
-        info.insert(format!("{} page_errors", run.name()), json!(errs));
-        rig.close_page(rp).await?;
-        res?;
-        r.set(&format!("{}: 8 no page error", run.name()), errs.is_empty());
+/// The chats seeded for case `id` alone: the reset after it deletes them.
+fn owned(id: &str) -> Vec<String> {
+    if id == e276::ID {
+        e276::chats().into_iter().map(|(c, _)| c).collect()
+    } else {
+        Vec::new()
     }
-    Ok(())
+}
+
+/// The skin agent's `skin` now (null: none picked).
+async fn skin_of(rig: &Rig) -> Result<Value> {
+    let got = rig
+        .page_call(CANVAS, "skin", json!({"type": "reflect"}))
+        .await?;
+    if let Some(e) = got.get("error") {
+        return Err(format!("the skin agent's reflect: {e}").into());
+    }
+    Ok(got.get("skin").cloned().unwrap_or(Value::Null))
+}
+
+fn launch(_: &str) -> Fut<'_, World> {
+    Box::pin(async move {
+        let dir = DIR.get().ok_or("the group's test dir is not set")?;
+        let test = dir
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let mut rig = Rig::new(dir, false)?;
+        // the page's own default view (fit), as a person gets it
+        rig.view = None;
+        // the cases read the page's semantic state (#922: the debug page hook)
+        rig.page_hook = true;
+        rig.build(&[], None).await?;
+        rig.make_home()?;
+        let (cells, agents) = seeds();
+        let up: Result<(BTreeSet<String>, Value)> = async {
+            rig.init(&cells, &agents, false).await?;
+            Ok((children(&rig, CANVAS).await?, skin_of(&rig).await?))
+        }
+        .await;
+        match up {
+            Ok((keep, skin)) => Ok(World {
+                rig,
+                r: Checks::default(),
+                info: Map::new(),
+                test,
+                keep,
+                made: Vec::new(),
+                skin,
+                played: false,
+            }),
+            Err(e) => {
+                rig.stop().await;
+                Err(e)
+            }
+        }
+    })
+}
+
+fn reset<'a>(w: &'a mut World, c: &'a Case) -> Fut<'a, ()> {
+    Box::pin(async move {
+        // the canvases the last case's calls made, last made first
+        delete_made(&w.rig, std::mem::take(&mut w.made)).await?;
+        // every other child the case does not start with: what a case made, the chats of a case that has run
+        let gone = delete_new(&w.rig, CANVAS, CANVAS, &w.keep).await?;
+        if !gone.is_empty() {
+            w.info
+                .insert(format!("{}: the reset deleted", c.id), json!(gone));
+        }
+        if w.played {
+            // a page at the wide run's size, its origin's storage cleared as it closes: no view an earlier case chose
+            let (cfg, _) = ui_registry::load(&fantastic_e2e::repo_root())?;
+            let rp = w.rig.run_page(&cfg, Run::Wide, &[]).await?;
+            clear_page(&mut w.rig, rp).await?;
+        }
+        // the skin as the launch left it
+        if skin_of(&w.rig).await? != w.skin {
+            let set = w
+                .rig
+                .page_call(
+                    CANVAS,
+                    "kernel",
+                    json!({"type": "update_agent", "id": "skin", "skin": w.skin}),
+                )
+                .await?;
+            if let Some(e) = set.get("error") {
+                return Err(format!("the skin back to {}: {e}", w.skin).into());
+            }
+        }
+        Ok(())
+    })
+}
+
+fn play<'a>(w: &'a mut World, c: &'a Case) -> Fut<'a, ()> {
+    Box::pin(async move {
+        w.played = true;
+        // the chats seeded for this case alone go at the next reset, whatever this play does
+        let own = owned(&c.id);
+        w.keep.retain(|id| !own.contains(id));
+        match c.id.as_str() {
+            e276::ID => e276::case(w).await?,
+            e277::ID => e277::case(w).await?,
+            e278::ID => e278::case(w).await?,
+            other => return Err(format!("{other}: no case of this group").into()),
+        }
+        let mine = format!("{}: ", c.id);
+        let failed: Vec<&str> =
+            w.r.failed()
+                .into_iter()
+                .filter(|n| n.starts_with(&mine))
+                .collect();
+        if failed.is_empty() {
+            Ok(())
+        } else {
+            Err(format!("failed: {}", failed.join("; ")).into())
+        }
+    })
+}
+
+fn end(mut w: World) -> Fut<'static, ()> {
+    Box::pin(async move {
+        w.rig.stop().await;
+        *DONE.lock().map_err(|_| "a poisoned lock")? = Some(w);
+        Ok(())
+    })
 }
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
-    let mut rig = Rig::new(&ctx.dir, false)?;
-    // the page's own default view (fit), as a person gets it
-    rig.view = None;
-    // the narrow run reads the tab's width from the page's state (#922: the debug page hook)
-    rig.page_hook = true;
-    rig.build(&[], None).await?;
-    rig.make_home()?;
-    let (mut r, mut info) = (Checks::default(), Map::new());
-    let test = ctx.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let res = run(&mut rig, &mut r, &mut info, &test).await;
-    rig.stop().await;
-    res?;
-    Ok(r.finish(&mut rig, info, 3000))
+    let _ = DIR.set(ctx.dir.clone());
+    let spec: Value = serde_yaml::from_str(&std::fs::read_to_string(ctx.dir.join("test.yaml"))?)?;
+    let named: Vec<String> = spec["cases"]
+        .as_array()
+        .map(|v| {
+            v.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut cases = Vec::new();
+    let mut out = Vec::new();
+    for id in &named {
+        match BUDGETS.iter().find(|(c, _)| *c == id.as_str()) {
+            Some((_, secs)) => cases.push(Case::new(id, PAGE, *secs)),
+            None => out.push(group::Outcome {
+                id: id.clone(),
+                ok: false,
+                note: format!("{id}: `cases:` names no case of this group"),
+            }),
+        }
+    }
+    out.extend(group::run(&cases, launch, reset, play, end).await);
+    let (ok, note) = group::verdict(&out);
+    let done = DONE.lock().map_err(|_| "a poisoned lock")?.take();
+    match done {
+        Some(mut w) => {
+            w.r.record(&mut w.rig, w.info, 3000);
+            let all = ok && w.r.all();
+            Ok(w.rig.finish(all, &format!("{} · {note}", w.r.note_count())))
+        }
+        // the launch failed: no world to read the checks from
+        None => Ok(Rig::new_as(&ctx.dir, false, "verdict")?.finish(false, &note)),
+    }
 }

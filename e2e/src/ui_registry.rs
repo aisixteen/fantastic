@@ -310,13 +310,33 @@ pub fn in_run(all: &[Entry], cfg: &Config, run: Run) -> Vec<String> {
         .collect()
 }
 
-/// The UI tests that exist: the dir name of every test of a browser group in `suite`.
+/// The UI tests that exist: the dir name of every test of a browser group in `suite`, and of
+/// every member folder of a group test there (#925: a case keeps its folder and its entry).
 #[must_use]
 pub fn ui_tests(suite: &[crate::suite::TestCase]) -> BTreeSet<String> {
-    suite
+    let mut out = BTreeSet::new();
+    for t in suite
         .iter()
         .filter(|t| crate::suite::CHROME_GROUPS.contains(&t.group.as_str()))
-        .filter_map(|t| t.dir.file_name().map(|n| n.to_string_lossy().into_owned()))
+    {
+        out.extend(t.dir.file_name().map(|n| n.to_string_lossy().into_owned()));
+        out.extend(members(t));
+    }
+    out
+}
+
+/// The member folders of group test `t` (#925): its siblings named `<case>_…` that hold the
+/// case's `case.rs`, for each case of its `cases:`.
+#[must_use]
+pub fn members(t: &crate::suite::TestCase) -> Vec<String> {
+    let cases = t.cases();
+    let Some(rd) = t.dir.parent().and_then(|p| std::fs::read_dir(p).ok()) else {
+        return Vec::new();
+    };
+    rd.flatten()
+        .filter(|e| e.path().join("case.rs").is_file())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| cases.iter().any(|c| n.starts_with(&format!("{c}_"))))
         .collect()
 }
 

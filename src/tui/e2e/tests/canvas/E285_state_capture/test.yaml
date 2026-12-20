@@ -7,3 +7,4 @@ costs: free
 limits:
   seconds: 2400
 env: {}
+cases: [E285]

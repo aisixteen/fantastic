@@ -163,12 +163,7 @@ pub fn pick(
             let why = match last.get(&name) {
                 Some((s, _)) if s == "fail" || s == "no verdict" => Why::Failed,
                 None => Why::New,
-                Some(_)
-                    if shared
-                        || changed
-                            .iter()
-                            .any(|p| p.starts_with(&format!("{}/", t.rel))) =>
-                {
+                Some(_) if shared || changed.iter().any(|p| touches(t, p)) => {
                     Why::Changed
                 }
                 Some(_) => return None,
@@ -176,6 +171,24 @@ pub fn pick(
             Some((name, why))
         })
         .collect()
+}
+
+/// `p` is under `t`'s dir, or under the folder of one of its cases (#925: a group's member
+/// folder `<the host's parent>/<case>_…/` holds that case's `case.rs`).
+fn touches(t: &TestCase, p: &str) -> bool {
+    if p.starts_with(&format!("{}/", t.rel)) {
+        return true;
+    }
+    let Some((parent, _)) = t.rel.rsplit_once('/') else {
+        return false;
+    };
+    let Some((dir, _)) = p
+        .strip_prefix(&format!("{parent}/"))
+        .and_then(|rest| rest.split_once('/'))
+    else {
+        return false;
+    };
+    t.cases().iter().any(|c| dir.starts_with(&format!("{c}_")))
 }
 
 /// The coverage report: for every test of the suite, what it covers (its title and the cases it
@@ -319,6 +332,18 @@ mod tests {
         assert!(pick(&all(), &last(), &["e2e/srcs/x.rs".to_string()])
             .get("g.A1_ok")
             .is_none());
+    }
+
+    #[test]
+    fn a_change_in_a_member_folder_marks_its_group_changed() {
+        let host = case("g", "A7_host", &["A7", "A8"]);
+        let all = vec![host, case("g", "A9_other", &[])];
+        let mut last = BTreeMap::new();
+        last.insert(all[0].name(), ("pass".to_string(), String::new()));
+        last.insert(all[1].name(), ("pass".to_string(), String::new()));
+        let got = pick(&all, &last, &["e2e/tests/g/A8_member/case.rs".to_string()]);
+        assert_eq!(got.get(&all[0].name()), Some(&Why::Changed));
+        assert!(!got.contains_key(&all[1].name()));
     }
 
     #[test]

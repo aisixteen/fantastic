@@ -1,5 +1,21 @@
 # E157 · chat_view_renders — the chat's renderer draws in a canvas frame
 
+**The host of the Chat-A group (#925).** Its `test.yaml` lists the cases under `cases:`;
+`probe.rs` launches once for all of them and runs them in that order, each reset by calls
+(a page left open closed with its storage cleared, a pass a case before left running stopped, the case's own
+chats shown and the others hidden, the case's scripted model set on the stub); `--id <case>`
+runs the whole group. Each check keeps its old name, prefixed `<case id>: `.
+
+| case | budget | body |
+|---|---|---|
+| E157 | 180 s | `case.rs` here: the checks below |
+| E297 | 90 s | `../E297_line_summary_view/case.rs`: a `line_summary` call on the tree row and the chat head (#709) |
+| E299 | 180 s | `../E299_force_send/case.rs`: Send now cuts the reply in flight; Enter, Stop, Esc (#1103, #923) |
+| E302 | 300 s | `../E302_chat_reconnect/case.rs`: the view re-reads after a socket cut or dropped events (#1244) |
+
+The launch seeds every case's chats with their providers at one vLLM stub: `chat_e157`,
+`chat_e157x` (E157), `chat_e297` (E297), `chat_e299` (E299), `chat_cut`, `chat_dropped` (E302).
+
 Scripted (`costs: free`): the model is the parity chat stub; its responder plays
 three passes (a reply and a run of two calls, an inquiry, a closing reply), then
 a message from outside the page whose answer it holds 6 s, and a second chat whose

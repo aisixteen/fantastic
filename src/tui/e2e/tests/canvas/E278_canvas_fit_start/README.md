@@ -1,5 +1,7 @@
 # E278 · canvas_fit_start — fit on a canvas with no cell (#905)
 
+Runs as a case of E276's group (#925), its last: `case.rs` is run by `E276_canvas_layout/probe.rs` on the group's one launch, where `a` and `b` are seeded; its runs are the group's registry entry's (`E276_canvas_layout`, tag `layout`); each check name starts with `E278: `.
+
 Free (`costs: free`, no model). Two chats (`a` and `b`, on a provider that is never asked, seeded as records) are cells of
 `canvas_root`; the page opened is a second, empty canvas, so fit has no cell to show and nothing is picked. The agents
 list is the kernel's, so it holds the chats.

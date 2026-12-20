@@ -1,5 +1,7 @@
 # E69 column
 
+Runs as a case of E286's group (#925): `case.rs` here, played by `../E286_view_group/probe.rs` on its one launch (the last case); the panels are made by the page's `create`, and every check name starts `E69: `.
+
 Owner 2026-10-11: the layout moves cells, never agents. Two panels are placed on the free canvas (the canvas's state); a 390px-wide tab (under 768px) draws the column view (#1099): one dock, a split row with each cell a column, in the canvas's order, none of them a free frame; a 1500px tab still draws the canvas rects; neither agent record carries geometry.
 
 **Runs (#926):** one page per Chrome run of the registry's `layout` tag, the check names carrying the
