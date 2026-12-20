@@ -232,7 +232,12 @@ impl Surface<'_> {
         }
     }
 
-    async fn manifest(&self) -> crate::Result<Value> {
+    /// What [`manifest::READ`] answers on this surface (the parts drawn now, the viewport), for
+    /// [`Manifest::of`].
+    ///
+    /// # Errors
+    /// The page could not be read, or the read threw.
+    pub async fn manifest(&self) -> crate::Result<Value> {
         let body = crate::ui::js::wrap(manifest::READ);
         let v = match self {
             Self::Chrome(pg) => pg.js(&body).await?,

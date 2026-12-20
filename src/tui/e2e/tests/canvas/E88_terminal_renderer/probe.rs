@@ -2,21 +2,26 @@
 //!
 //! Why whole product: four streaming terminals run in real Chrome and real WebKitGTK webviews, and each renderer's keystroke latency and its choice by user agent are measured.
 //!
-//! Four streaming terminals (E65's `seeds(4)` and ticker). The Chrome lane (every OS)
-//! checks that auto is WebGL, that the view's `terminal_renderer` switches the terminals
-//! live and persists, that the shell's flag picks DOM, and measures keystroke -> render
-//! latency per renderer. The WebKitGTK lane (Linux only, and required there) opens the
-//! same canvas in a real WebKitGTK webview, where auto is DOM by the user agent, and
-//! measures it again.
+//! Four streaming terminals (E65's `seeds(4)` and ticker). It runs once in each run its
+//! registry tag lists (#926, `ui_registry::runs_of`), at the viewport and through the driver
+//! the registry gives the run. The wide run (Chrome) checks that auto is WebGL, that the
+//! view's `terminal_renderer` switches the terminals live and persists, that the shell's flag
+//! picks DOM, and measures keystroke -> render latency per renderer. The narrow run (Chrome,
+//! under the breakpoint) draws col: the terminals are the column dock's leaves, so it checks the
+//! same renderer wiring on the leaves and notes that the latency is not measured there. The
+//! webkit run (Linux only, and required there) opens the same canvas in a real WebKitGTK
+//! webview, where auto is DOM by the user agent, and measures it again. Check names carry
+//! the run.
 //!
-//! lane runs through WebKitWebDriver (`fantastic_e2e::webdriver`); the README says what
-//! that changes.
+//! The webkit run goes through WebKitWebDriver (`fantastic_e2e::webdriver`); the README says
+//! what that changes.
 
 use fantastic_e2e::browser::rig::{py_typed, Rig};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::fixtures::token_hex;
 use fantastic_e2e::probe::{knob, Ctx, Probe};
-use fantastic_e2e::ui::term;
+use fantastic_e2e::ui::{term, Ui};
+use fantastic_e2e::ui_registry::{self, Driver, Run};
 use fantastic_e2e::value::truthy;
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::webdriver::{self, WebKitGtk};
@@ -51,6 +56,38 @@ fn seeds(n: usize) -> Vec<(Value, [i64; 4])> {
         .collect()
 }
 
+/// The renderer each terminal of the column view draws with (its leaf body's `data-renderer`,
+/// as `term::renderers_expr` reads a frame body's), in `cids` order.
+async fn column_renderers(ui: &Ui<'_>, cids: &[String]) -> Result<Vec<Option<String>>> {
+    let mut out = Vec::new();
+    for id in cids {
+        out.push(ui.leaf(id).part("leaf-body").attr("data-renderer").await?);
+    }
+    Ok(out)
+}
+
+/// Every terminal of the column view draws with `mode`.
+async fn columns_on(ui: &Ui<'_>, cids: &[String], mode: &str) -> Result<bool> {
+    Ok(column_renderers(ui, cids).await?.iter().all(|r| r.as_deref() == Some(mode)))
+}
+
+/// The column view holds the `cids` terminals: each a leaf of its dock, its terminal mounted.
+/// (A column off screen holds its output, so its screen is not read.)
+async fn columns_up(ui: &Ui<'_>, cids: &[String]) -> Result<bool> {
+    let mut leaves = ui.leaves().await?;
+    leaves.sort();
+    let mut want = cids.to_vec();
+    want.sort();
+    if leaves != want {
+        return Ok(false);
+    }
+    for id in cids {
+        if !ui.column_terminal(id).present().await? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
 
 /// The page the measurement runs on: the CDP page of the Chrome lane, or the WebKitGTK
 /// window of the other. One enum, so one measurement serves both.
@@ -158,6 +195,8 @@ struct Scene<'a> {
     table: &'a mut Map<String, Value>,
     t0: Instant,
     cids: Vec<String>,
+    /// the four streams are started: once, host-side, by the first Chrome run (every run shares the jobs)
+    streaming: bool,
 }
 
 impl Scene<'_> {
@@ -207,19 +246,30 @@ impl Scene<'_> {
         self.r.insert(k.to_string(), json!(v));
     }
 
-    // ── the Chrome lane ─────────────────────────────────────────────
-    async fn chrome(&mut self, pg: &Page) -> Result<()> {
-        let mut lane = Lane::Chrome(pg);
-        let cids = self.cids.clone();
-        step(self.t0, "chrome: waiting for 4 terminals");
-        let up_ok = lane.until(&term::up_expr(N), 60.0).await?;
-        self.set("chrome: 4 terminals up", up_ok);
+    /// Start the four streams (each terminal types the ticker), once: the first Chrome run does,
+    /// with its check named by that run.
+    async fn streams(&mut self, tag: &str) -> Result<()> {
+        if self.streaming {
+            return Ok(());
+        }
+        self.streaming = true;
         let mut started = Vec::new();
         for i in 0..N {
             started.push(self.stream(i).await?);
         }
         self.info.insert("streams_started".into(), json!(format!("{}/{N}", started.iter().filter(|s| **s).count())));
-        self.set("4 terminals streaming 5 lines/s", started.iter().all(|s| *s));
+        self.set(&format!("{tag}: 4 terminals streaming 5 lines/s"), started.iter().all(|s| *s));
+        Ok(())
+    }
+
+    // ── a Chrome run with frames (wide) ─────────────────────────────
+    async fn chrome(&mut self, pg: &Page, tag: &str) -> Result<()> {
+        let mut lane = Lane::Chrome(pg);
+        let cids = self.cids.clone();
+        step(self.t0, &format!("{tag}: chrome: waiting for 4 terminals"));
+        let up_ok = lane.until(&term::up_expr(N), 60.0).await?;
+        self.set(&format!("{tag}: chrome: 4 terminals up"), up_ok);
+        self.streams(tag).await?;
         // every terminal has drawn a ticker line (the stream's first output on screen)
         lane.until(&term::ticking_expr(), 30.0).await?;
         // 1: auto is webgl
@@ -227,12 +277,12 @@ impl Scene<'_> {
         lane.until(&term::on_expr(N, "webgl"), 10.0).await?;
         let rs = lane.js(&term::renderers_expr()).await?;
         a["in_use"] = rs[0].clone();
-        self.info.insert("1_auto".into(), a.clone());
-        self.info.insert("1_renderers".into(), rs.clone());
+        self.info.insert(format!("{tag} 1_auto"), a.clone());
+        self.info.insert(format!("{tag} 1_renderers"), rs.clone());
         let ok = a["terminal_renderer"] == "auto" && a["in_use"] == "webgl" && rs == json!(vec!["webgl"; N]);
-        self.set("auto is webgl in Chrome", ok);
+        self.set(&format!("{tag}: auto is webgl in Chrome"), ok);
         // 2: webgl
-        step(self.t0, "chrome: measuring webgl");
+        step(self.t0, &format!("{tag}: chrome: measuring webgl"));
         let mut chrome = Map::new();
         chrome.insert("webgl".into(), measure(&mut lane, &cids).await?);
         // 3: the switch to dom, live
@@ -241,37 +291,37 @@ impl Scene<'_> {
         let t = Instant::now();
         let complete = lane.until(&term::dom_complete_expr(N), 5.0).await?;
         set3["in_use"] = lane.js(&term::renderers_expr()).await?[0].clone();
-        self.info.insert("3_set".into(), set3.clone());
-        self.info.insert("3_seconds".into(), json!((t.elapsed().as_secs_f64() * 100.0).round_ties_even() / 100.0));
+        self.info.insert(format!("{tag} 3_set"), set3.clone());
+        self.info.insert(format!("{tag} 3_seconds"), json!((t.elapsed().as_secs_f64() * 100.0).round_ties_even() / 100.0));
         let detail = lane.js(&term::dom_detail_expr()).await?;
-        self.info.insert("3_detail".into(), detail);
+        self.info.insert(format!("{tag} 3_detail"), detail);
         let g0 = num(&lane.js(&term::webgl_renders_expr()).await?);
         // the count of webgl renders over about 1 s of the page's frames is the subject (none may happen after the switch)
         lane.js(&term::frames_wait_expr(60)).await?;
         let g1 = num(&lane.js(&term::webgl_renders_expr()).await?);
-        self.info.insert("3_webgl_renders_over_1s".into(), json!(g1 - g0));
+        self.info.insert(format!("{tag} 3_webgl_renders_over_1s"), json!(g1 - g0));
         let no_reload = lane.js("window.__rProbe === 1").await? == json!(true);
-        self.set("the switch to dom is live and complete", complete && g1 == g0 && no_reload && set3["in_use"] == "dom");
+        self.set(&format!("{tag}: the switch to dom is live and complete"), complete && g1 == g0 && no_reload && set3["in_use"] == "dom");
         let disk3 = self.disk_until("dom").await?;
-        self.info.insert("3_disk".into(), disk3.clone());
+        self.info.insert(format!("{tag} 3_disk"), disk3.clone());
         // 4: dom
-        step(self.t0, "chrome: measuring dom");
+        step(self.t0, &format!("{tag}: chrome: measuring dom"));
         chrome.insert("dom".into(), measure(&mut lane, &cids).await?);
         // 5: auto comes back
         let mut set5 = self.view(Some("auto")).await?;
         let drawn5 = lane.until(&term::on_expr(N, "webgl"), 5.0).await?;
         set5["in_use"] = lane.js(&term::renderers_expr()).await?[0].clone();
-        self.info.insert("5_set".into(), set5.clone());
+        self.info.insert(format!("{tag} 5_set"), set5.clone());
         let back = drawn5 && set5["in_use"] == "webgl";
-        self.set("auto comes back", back);
+        self.set(&format!("{tag}: auto comes back"), back);
         let disk5 = self.disk_until("auto").await?;
-        self.info.insert("5_disk".into(), disk5.clone());
-        self.set("the setting persists on the view", disk3 == "dom" && disk5 == "auto");
+        self.info.insert(format!("{tag} 5_disk"), disk5.clone());
+        self.set(&format!("{tag}: the setting persists on the view"), disk3 == "dom" && disk5 == "auto");
         chrome.insert("auto".into(), chrome["webgl"].clone());
         let answered = ["webgl", "dom"].iter().all(|k| chrome[*k]["unanswered"] == 0);
-        self.table.insert("chrome".into(), Value::Object(chrome));
-        self.set("every Chrome-lane sample answered", answered);
-        step(self.t0, "chrome: the flag path");
+        self.table.insert(tag.to_string(), Value::Object(chrome));
+        self.set(&format!("{tag}: every Chrome-lane sample answered"), answered);
+        step(self.t0, &format!("{tag}: chrome: the flag path"));
         // 6: the flag path
         pg.cdp("Page.addScriptToEvaluateOnNewDocument", json!({"source": SHELL})).await?;
         pg.open(&self.rig.url).await?;
@@ -281,21 +331,85 @@ impl Scene<'_> {
         let drawn = lane.until(&term::on_expr(N, "dom"), 10.0).await?;
         let rs6 = lane.js(&term::renderers_expr()).await?;
         f["in_use"] = rs6[0].clone();
-        self.info.insert("6_flag".into(), f.clone());
-        self.info.insert("6_renderers".into(), rs6);
-        self.set("the shell's flag picks dom", drawn && f["in_use"] == "dom");
+        self.info.insert(format!("{tag} 6_flag"), f.clone());
+        self.info.insert(format!("{tag} 6_renderers"), rs6);
+        self.set(&format!("{tag}: the shell's flag picks dom"), drawn && f["in_use"] == "dom");
         let console: Vec<String> = pg.logs().into_iter().filter(|x| !x.contains("WebGL")).take(6).collect();
-        self.info.insert("chrome_console".into(), json!(console));
+        self.info.insert(format!("{tag} chrome_console"), json!(console));
         Ok(())
     }
 
-    // ── the WebKitGTK lane (Linux only) ─────────────────────────────
-    async fn webkitgtk(&mut self) -> Result<()> {
+    // ── a Chrome run under the breakpoint (narrow): col forced ───────
+    /// Col draws the terminals as the column dock's leaves, not frames: the renderer wiring is
+    /// read on the leaves; the latency is not measured (the measurement types into and reads the
+    /// terminals' frames, and a column off screen holds its output).
+    async fn narrow(&mut self, pg: &Page, tag: &str) -> Result<()> {
+        let ui = Ui::new(pg);
         let cids = self.cids.clone();
-        step(self.t0, "webkitgtk: starting");
-        let mut wk = WebKitGtk::start(&self.rig.url, 1400, 900, &self.rig.art).await?;
-        let res = self.webkitgtk_steps(&mut wk, &cids).await;
-        step(self.t0, "webkitgtk: closing");
+        let col = ui.until(30.0, || async { Ok(ui.canvas().shown_mode().await?.as_deref() == Some("col")) }).await?;
+        self.set(&format!("{tag}: the page draws col, forced by its width"), col);
+        step(self.t0, &format!("{tag}: chrome: waiting for 4 terminals"));
+        let up_ok = ui.until(60.0, || async { columns_up(&ui, &cids).await }).await?;
+        self.set(&format!("{tag}: chrome: 4 terminals up (the column's leaves)"), up_ok);
+        self.streams(tag).await?;
+        // 1: auto is webgl
+        let mut a = self.view(None).await?;
+        let on = ui.until(10.0, || async { columns_on(&ui, &cids, "webgl").await }).await?;
+        let rs = column_renderers(&ui, &cids).await?;
+        a["in_use"] = json!(rs[0]);
+        self.info.insert(format!("{tag} 1_auto"), a.clone());
+        self.info.insert(format!("{tag} 1_renderers"), json!(rs));
+        self.set(&format!("{tag}: auto is webgl in Chrome"), on && a["terminal_renderer"] == "auto");
+        self.info.insert(format!("{tag} latency"), json!("not measured: the measurement (ui::term) types into and reads the terminals' frames; col draws them as the dock's leaves, and a column off screen holds its output"));
+        // 3: the switch to dom, live
+        pg.js("window.__rProbe = 1").await?;
+        let mut set3 = self.view(Some("dom")).await?;
+        let live = ui.until(5.0, || async { columns_on(&ui, &cids, "dom").await }).await?;
+        set3["in_use"] = json!(column_renderers(&ui, &cids).await?[0]);
+        self.info.insert(format!("{tag} 3_set"), set3.clone());
+        let g0 = num(&pg.js(&term::webgl_renders_expr()).await?);
+        // the count of webgl renders over about 1 s of the page's frames is the subject (none may happen after the switch)
+        pg.js(&term::frames_wait_expr(60)).await?;
+        let g1 = num(&pg.js(&term::webgl_renders_expr()).await?);
+        self.info.insert(format!("{tag} 3_webgl_renders_over_1s"), json!(g1 - g0));
+        let no_reload = pg.js("window.__rProbe === 1").await? == json!(true);
+        self.set(&format!("{tag}: the switch to dom is live (the column's leaves)"), live && g1 == g0 && no_reload && set3["in_use"] == "dom");
+        self.info.insert(format!("{tag}: the switch to dom is live and complete"), json!("its xterm rows read (ui::term::dom_complete_expr) is a frame's only; the leaves' renderer is checked instead"));
+        let disk3 = self.disk_until("dom").await?;
+        self.info.insert(format!("{tag} 3_disk"), disk3.clone());
+        // 5: auto comes back
+        let mut set5 = self.view(Some("auto")).await?;
+        let back = ui.until(5.0, || async { columns_on(&ui, &cids, "webgl").await }).await?;
+        set5["in_use"] = json!(column_renderers(&ui, &cids).await?[0]);
+        self.info.insert(format!("{tag} 5_set"), set5.clone());
+        self.set(&format!("{tag}: auto comes back"), back && set5["in_use"] == "webgl");
+        let disk5 = self.disk_until("auto").await?;
+        self.info.insert(format!("{tag} 5_disk"), disk5.clone());
+        self.set(&format!("{tag}: the setting persists on the view"), disk3 == "dom" && disk5 == "auto");
+        step(self.t0, &format!("{tag}: chrome: the flag path"));
+        // 6: the flag path
+        pg.cdp("Page.addScriptToEvaluateOnNewDocument", json!({"source": SHELL})).await?;
+        pg.open(&self.rig.url).await?;
+        let up6 = ui.until(60.0, || async { columns_up(&ui, &cids).await }).await?;
+        let mut f = self.view(None).await?;
+        let drawn = ui.until(10.0, || async { columns_on(&ui, &cids, "dom").await }).await?;
+        let rs6 = column_renderers(&ui, &cids).await?;
+        f["in_use"] = json!(rs6[0]);
+        self.info.insert(format!("{tag} 6_flag"), f.clone());
+        self.info.insert(format!("{tag} 6_renderers"), json!(rs6));
+        self.set(&format!("{tag}: the shell's flag picks dom"), up6 && drawn && f["in_use"] == "dom");
+        let console: Vec<String> = pg.logs().into_iter().filter(|x| !x.contains("WebGL")).take(6).collect();
+        self.info.insert(format!("{tag} chrome_console"), json!(console));
+        Ok(())
+    }
+
+    // ── a WebKitGTK run (webkit, Linux only) ────────────────────────
+    async fn webkitgtk(&mut self, tag: &str, (width, height): (u32, u32)) -> Result<()> {
+        let cids = self.cids.clone();
+        step(self.t0, &format!("{tag}: webkitgtk: starting"));
+        let mut wk = WebKitGtk::start(&self.rig.url, width, height, &self.rig.art).await?;
+        let res = self.webkitgtk_steps(&mut wk, &cids, tag).await;
+        step(self.t0, &format!("{tag}: webkitgtk: closing"));
         wk.close().await;
         let log: Vec<String> = wk.logs();
         let tailed: Vec<&String> = log.iter().skip(log.len().saturating_sub(6)).collect();
@@ -303,7 +417,7 @@ impl Scene<'_> {
         res
     }
 
-    async fn webkitgtk_steps(&mut self, wk: &mut WebKitGtk, cids: &[String]) -> Result<()> {
+    async fn webkitgtk_steps(&mut self, wk: &mut WebKitGtk, cids: &[String], tag: &str) -> Result<()> {
         self.info.insert("webkitgtk_ua".into(), json!(wk.ua));
         let mut lane = Lane::Gtk(wk);
         // the page's viewport, as the window gave it
@@ -314,9 +428,9 @@ impl Scene<'_> {
         // drawn side by side in spatial, chosen as a user would, before the page loads again
         lane.js("(window.__before_reload = true, localStorage.setItem('fantastic:canvas:canvas_root:view', 'spatial'), location.reload(), true)").await?;
         lane.until(&format!("!window.__before_reload && {}", term::canvas_up_expr()), 30.0).await?;
-        step(self.t0, "webkitgtk: waiting for 4 terminals");
+        step(self.t0, &format!("{tag}: webkitgtk: waiting for 4 terminals"));
         let up_ok = lane.until(&term::up_expr(N), 60.0).await?;
-        self.set("webkitgtk: 4 terminals up", up_ok);
+        self.set(&format!("{tag}: webkitgtk: 4 terminals up"), up_ok);
         // 7: auto is dom by the user agent
         let mut a = self.view(None).await?;
         let drawn = lane.until(&term::on_expr(N, "dom"), 10.0).await?;
@@ -324,9 +438,9 @@ impl Scene<'_> {
         a["in_use"] = rs7[0].clone();
         self.info.insert("7_auto".into(), a.clone());
         self.info.insert("7_renderers".into(), rs7);
-        self.set("auto is dom in WebKitGTK by its user agent", drawn && a["in_use"] == "dom");
+        self.set(&format!("{tag}: auto is dom in WebKitGTK by its user agent"), drawn && a["in_use"] == "dom");
         // 8: dom (auto)
-        step(self.t0, "webkitgtk: measuring dom");
+        step(self.t0, &format!("{tag}: webkitgtk: measuring dom"));
         let mut gtk = Map::new();
         gtk.insert("dom".into(), measure(&mut lane, cids).await?);
         gtk.insert("auto".into(), gtk["dom"].clone());
@@ -336,9 +450,9 @@ impl Scene<'_> {
         lane.until(&term::on_expr(N, "webgl"), 10.0).await?;
         let rs9 = lane.js(&term::renderers_expr()).await?;
         self.info.insert("9_renderers".into(), rs9);
-        step(self.t0, "webkitgtk: measuring webgl");
+        step(self.t0, &format!("{tag}: webkitgtk: measuring webgl"));
         gtk.insert("webgl".into(), measure(&mut lane, cids).await?);
-        self.table.insert("webkitgtk".into(), Value::Object(gtk));
+        self.table.insert(tag.to_string(), Value::Object(gtk));
         let back = self.view(Some("auto")).await?;
         self.info.insert("9_back".into(), back);
         lane.until(&term::on_expr(N, "dom"), 10.0).await?;
@@ -350,7 +464,7 @@ impl Scene<'_> {
     }
 }
 
-/// The latency table of the verdict line: render and presented p50/p95 per lane and renderer.
+/// The latency table of the verdict line: render and presented p50/p95 per run and renderer.
 fn latency_note(table: &Map<String, Value>) -> String {
     let mut parts = Vec::new();
     for (lane, rows) in table {
@@ -370,6 +484,7 @@ fn latency_note(table: &Map<String, Value>) -> String {
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let p95: f64 = knob("LATENCY_P95_MS").and_then(|v| v.parse().ok()).unwrap_or(250.0);
+    let test = ctx.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let mut rig = Rig::new(&ctx.dir, false)?;
     rig.build(&[], None).await?;
     rig.make_home()?;
@@ -403,26 +518,41 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
             let started = rig.cell_call(id, json!({"type": "start", "pty": {"cols": 80, "rows": 24}})).await?;
             info.insert(format!("start_{id}"), started);
         }
-        let pg = rig.page(1400, 900, &[]).await?;
-        let chrome = {
-            let mut sc = Scene { rig: &rig, r: &mut r, info: &mut info, table: &mut table, t0, cids: cids.clone() };
-            sc.chrome(&pg.pg).await
-        };
-        // the page is closed before the WebKitGTK window opens
-        let closed = rig.close_page(pg).await;
-        chrome?;
-        closed?;
-        let mut sc = Scene { rig: &rig, r: &mut r, info: &mut info, table: &mut table, t0, cids: cids.clone() };
-        if !linux {
-            sc.info.insert("webkitgtk".into(), json!(format!("not run: the WebKitGTK lane is Linux only (this is {})", std::env::consts::OS)));
-            return Ok(());
+        // each run of the registry's tag (#926), at its viewport, through its driver
+        let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
+        let mut streaming = false;
+        for run in ui_registry::runs_of(&cfg, &all, &test)? {
+            let tag = run.name();
+            match cfg.driver(run) {
+                Driver::Chrome => {
+                    let pg = rig.run_page(&cfg, run, &[]).await?;
+                    let res = {
+                        let mut sc = Scene { rig: &rig, r: &mut r, info: &mut info, table: &mut table, t0, cids: cids.clone(), streaming };
+                        let res = if run == Run::Narrow { sc.narrow(&pg.pg, tag).await } else { sc.chrome(&pg.pg, tag).await };
+                        streaming = sc.streaming;
+                        res
+                    };
+                    // the page is closed before the next run opens its own
+                    let closed = rig.close_page(pg).await;
+                    res?;
+                    closed?;
+                }
+                Driver::Webkitgtk => {
+                    let mut sc = Scene { rig: &rig, r: &mut r, info: &mut info, table: &mut table, t0, cids: cids.clone(), streaming };
+                    if !linux {
+                        sc.info.insert(format!("{tag} run"), json!(format!("not run: WebKitGTK is Linux only (this is {})", std::env::consts::OS)));
+                        continue;
+                    }
+                    if let Some(why) = webdriver::missing() {
+                        sc.r.insert(format!("{tag}: WebKitGTK: {}", webdriver::INSTALL), json!(false));
+                        sc.info.insert(format!("{tag} run"), json!(why));
+                        continue;
+                    }
+                    sc.webkitgtk(tag, cfg.viewport(run)).await?;
+                }
+            }
         }
-        if let Some(why) = webdriver::missing() {
-            sc.r.insert(format!("WebKitGTK: {}", webdriver::INSTALL), json!(false));
-            sc.info.insert("webkitgtk".into(), json!(why));
-            return Ok(());
-        }
-        sc.webkitgtk().await
+        Ok(())
     }
     .await;
     rig.stop().await;
