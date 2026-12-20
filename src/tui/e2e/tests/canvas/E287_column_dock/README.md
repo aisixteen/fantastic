@@ -1,5 +1,7 @@
 # E287 `column_dock` — the column view drawn as a dock (#1099)
 
+Runs as a case of E286's group (#925): `case.rs` here, played by `../E286_view_group/probe.rs` on its one launch; the terminals are made by the page's `create`, and every check name starts `E287: `.
+
 Two ticking terminals (`c_a`, `c_b`) with the canvas in col view.
 
 1. the page draws one dock;

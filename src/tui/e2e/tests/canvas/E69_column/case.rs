@@ -9,19 +9,22 @@
 //! (390 x 844, col forced) is the phone tab, the columns of one dock. Each run reads the records
 //! after its page (no layout writes geometry back), and the narrow run reads the canvas state
 //! after the column view was drawn (the column view is never written back).
+//!
+//! THE LAST CASE of the docks group (#925) that E286's `probe.rs` hosts: the host made the launch
+//! (the debug page hook, init) and resets between cases (the cells of earlier cases deleted, the
+//! browser's storage cleared); this case sets the spatial view and makes its two panels by the
+//! page's `create` (no host restart). Every check name starts `E69: `.
 
 use fantastic_e2e::browser::ordered_checks::Checks;
-use fantastic_e2e::browser::rig::{Rig, GEOMETRY};
+use fantastic_e2e::browser::rig::{with, Rig, GEOMETRY};
 use fantastic_e2e::cdp::Page;
-use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::ui::Ui;
 use fantastic_e2e::ui_registry::{self, Driver, Run};
-use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
 
-pub const PROBE: Probe = Probe { id: "column", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
-
+/// The case id: the first word of every check name.
+const ID: &str = "E69";
 /// The least width the column view gives a column (`dock_styles.js`).
 const COLUMN_MIN_W: f64 = 320.0;
 /// The canvas the cells are on.
@@ -99,35 +102,27 @@ fn no_geometry(rig: &Rig, r: &mut Checks, info: &mut Map<String, Value>, tag: &s
     r.set(&format!("{tag}: cells_carry_no_geometry"), ok);
 }
 
-async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, test: &str) -> Result<()> {
-    rig.init(&[], &[], false).await?;
-    rig.panel("a", "e69_a", [900, 100, 340, 240], &html_renderer("<p>A</p>"), "", STILL_PY, &json!({"display_name": "A"})).await?;
-    rig.panel("b", "e69_b", [100, 500, 300, 200], &html_renderer("<p>B</p>"), "", STILL_PY, &json!({"display_name": "B"})).await?;
+/// THE CASE, on the group's launched host: panels `a` and `b` made by the page's `create`, then one
+/// page in each Chrome run of the group's registry entry.
+pub(super) async fn case(w: &mut super::World) -> Result<()> {
+    let super::World { rig, r, info, test, .. } = w;
+    rig.view = Some("spatial".to_string());
+    let a = rig.panel_record("a", "e69_a", &html_renderer("<p>A</p>"), "", STILL_PY, &json!({"display_name": "A"}))?;
+    super::create(rig, &with(a, json!({"x": 900, "y": 100, "w": 340, "h": 240}))).await?;
+    let b = rig.panel_record("b", "e69_b", &html_renderer("<p>B</p>"), "", STILL_PY, &json!({"display_name": "B"}))?;
+    super::create(rig, &with(b, json!({"x": 100, "y": 500, "w": 300, "h": 200}))).await?;
     let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
-    for run in ui_registry::runs_of(&cfg, &all, test)? {
-        let tag = run.name();
+    for run in ui_registry::runs_of(&cfg, &all, test.as_str())? {
+        let tag = format!("{ID}: {}", run.name());
         if cfg.driver(run) != Driver::Chrome {
             info.insert(format!("{tag} run"), json!("not here: WebKitGTK is driven by its own probe (E88)"));
             continue;
         }
         let rp = rig.run_page(&cfg, run, &[]).await?;
-        let res = if run == Run::Narrow { phone(rig, &rp, r, info, tag).await } else { desktop(rig, &rp, r, info, tag).await };
+        let res = if run == Run::Narrow { phone(rig, &rp, r, info, &tag).await } else { desktop(rig, &rp, r, info, &tag).await };
         rig.close_page(rp).await?;
         res?;
-        no_geometry(rig, r, info, tag);
+        no_geometry(rig, r, info, &tag);
     }
     Ok(())
-}
-
-async fn main(ctx: Ctx) -> Result<Outcome> {
-    let mut rig = Rig::new(&ctx.dir, false)?;
-    rig.page_hook = true;
-    rig.build(&[], None).await?;
-    rig.make_home()?;
-    let (mut r, mut info) = (Checks::new(), Map::new());
-    let test = ctx.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let res = run(&mut rig, &mut r, &mut info, &test).await;
-    rig.stop().await;
-    res?;
-    Ok(r.finish(&mut rig, info, 6000))
 }
