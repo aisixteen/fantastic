@@ -23,7 +23,14 @@ There are 8 rounds × 4 terminals = 32 samples per renderer, 150 ms apart; one
 still unanswered after 5 s counts as 5000 ms. Each renderer also gets one 1 s
 rAF frame-rate sample, for information.
 
-CHROME LANE (every OS, `rig.page(1400, 900)`):
+THE RUNS (#926). The probe runs once in each run its registry tag (`layout`) lists, at the
+viewport and through the driver the registry's `runs:` map gives the run (`rig.run_page` for
+Chrome, `WebKitGtk::start` at the run's viewport for WebKitGTK); every check name starts with
+the run (`wide: auto is webgl in Chrome`). The four streams are started once, by the first Chrome
+run (`<run>: 4 terminals streaming 5 lines/s`). `wide` is the Chrome lane below, `webkit` the
+WebKitGTK lane; `narrow` is the narrow run below.
+
+CHROME LANE (the `wide` run, every OS, Chrome at 1400 x 900):
 
 1. `terminal_renderer` with no name answers `in_use: webgl`; every terminal frame body has
    `dataset.renderer === "webgl"`;
@@ -40,7 +47,16 @@ CHROME LANE (every OS, `rig.page(1400, 900)`):
    backdrop: web}`, the page opens again → `auto` answers `in_use: dom`, and the
    terminals draw with DOM.
 
-WEBKITGTK LANE (Linux only, and required there; run after the Chrome page is
+NARROW RUN (Chrome, portrait, under the 768 px breakpoint): col is forced, and col draws the
+terminals as the column dock's leaves, not frames. Checked on the leaves (each leaf body's
+`data-renderer`): the page draws col · 4 terminals up (the column's leaves: each a leaf with its
+terminal mounted; a column off screen holds its output, so its screen is not read) · auto is webgl
+· the switch to dom is live (every leaf on `dom` within 5 s, no WebGL render over 1 s, no reload) ·
+auto comes back · the setting persists on the view · the shell's flag picks dom. Not measured, and
+said in `info`: the latency (the measurement types into and reads the terminals' frames) and the
+xterm-rows half of "live and complete" (a frame's read).
+
+WEBKITGTK LANE (the `webkit` run; Linux only, and required there; run after the Chrome pages are
 closed): a real WebKitGTK webview, driven through WebKitWebDriver (MiniBrowser) under xvfb. With no WebKitWebDriver the probe FAILS naming what to install. On macOS and Windows the lane is
 not run, and `info` says so.
 
@@ -65,8 +81,8 @@ those two frames cost 100–200 ms on their own; its presented p50 and p95 were
 249–254 ms. The relative bound keeps PRESENTED: a slow presentation path is
 WebKitGTK's risk, and Chrome on the same runner is its measure.
 
-`info.table` is `{lane: {renderer: {p50, p95, max (presented), render: {p50,
-p95, max}, n, unanswered, fps}}}`, and the verdict line carries each lane's
+`info.table` is `{run: {renderer: {p50, p95, max (presented), render: {p50,
+p95, max}, n, unanswered, fps}}}` (the `wide` and `webkit` runs), and the verdict line carries each run's
 render and presented p50/p95, so a CI log keeps them on a pass too. When a
 latency bound fails, the numbers go on #52 and the bound stays: changing it is
 the maintainer's call.
@@ -78,7 +94,7 @@ Run it by hand with
 shared CDP client. THE WEBKITGTK LANE NOW RUNS UNDER WEBKITWEBDRIVER (`fantastic_e2e::webdriver`, one
 W3C client over `http.rs`, shared with the Linux app e2e): `WebKitWebDriver` (under `xvfb-run -a -s
 "-screen 0 1600x1200x24"` when there is no display) opens WebKitGTK's `MiniBrowser` in automation
-mode, the window is set to 1400 x 900, and a script is `execute/async` of `return await (expr)`. No
+mode, the window is set to the webkit run's viewport (1400 x 900 in the registry), and a script is `execute/async` of `return await (expr)`. No
 python3-gi: install `webkit2gtk-driver xvfb` (the lane FAILS naming that when they are missing).
 
 What a bare `Gtk.Window` (the former GTK host) would differ in:

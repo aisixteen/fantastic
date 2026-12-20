@@ -5,5 +5,5 @@ title: "a page whose canvas has no cell (#905): fit starts on the agents list's 
 runner: probe.rs
 costs: free
 limits:
-  seconds: 90
+  seconds: 150
 env: {}

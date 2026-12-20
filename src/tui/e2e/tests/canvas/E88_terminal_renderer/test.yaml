@@ -5,6 +5,6 @@ title: "terminal renderer: auto is WebGL in Chrome and DOM in WebKitGTK (the she
 runner: probe.rs
 costs: free
 limits:
-  seconds: 420
+  seconds: 540
 env:
   LATENCY_P95_MS: "250"
