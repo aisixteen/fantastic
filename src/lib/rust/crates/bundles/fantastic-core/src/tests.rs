@@ -228,6 +228,40 @@ async fn load_tree_reads_the_children_in_the_order_persist_record_made_them() {
     assert_eq!(ids(send(json!({"type": "load_tree"})).await), ["aa", "mm"]);
 }
 
+/// In a dir with NO order file (a tree written before the loader kept the order),
+/// `persist_record` puts a new record behind the children already there.
+#[tokio::test]
+async fn persist_record_in_a_tree_with_no_order_file_puts_the_new_record_last() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = booted(&tmp);
+    let send = |p: serde_json::Value| root_reflect(&kernel, p);
+    for id in ["zz", "aa"] {
+        send(json!({"type": "persist_record", "record": {
+            "id": id, "handler_module": "file_bridge.tools", "parent_id": "kernel_state"
+        }}))
+        .await;
+    }
+    std::fs::remove_file(
+        tmp.path()
+            .join(".fantastic")
+            .join(fantastic_kernel::persistence::ORDER_FILE),
+    )
+    .unwrap();
+    send(json!({"type": "persist_record", "record": {
+        "id": "mm", "handler_module": "file_bridge.tools", "parent_id": "kernel_state"
+    }}))
+    .await;
+    let tree = send(json!({"type": "load_tree"})).await;
+    let ids: Vec<&str> = tree["records"]
+        .as_array()
+        .expect("records")
+        .iter()
+        .filter_map(|r| r["id"].as_str())
+        .filter(|i| ["zz", "aa", "mm"].contains(i))
+        .collect();
+    assert_eq!(ids, ["aa", "zz", "mm"]);
+}
+
 /// The ROOT loader's tree is hydrated at boot, so no
 /// AGENT writes it — not a sibling's record, not its own. The operator still does.
 #[tokio::test]

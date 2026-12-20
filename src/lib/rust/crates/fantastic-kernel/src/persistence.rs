@@ -48,7 +48,8 @@ pub const RECORD_FILE: &str = "agent.yaml";
 /// The file in an agent's dir that keeps the ORDER ITS CHILDREN WERE CREATED IN: a
 /// block YAML list of their ids, oldest first ([`crate::yaml_io::dump`]). The root's
 /// sits in the loader's folder, beside its `agent.yaml`. A blueprint writes it in
-/// the blueprint's order, a create puts the new id last, a delete takes it out.
+/// the blueprint's order, a create puts the new id last (in a dir that has none yet,
+/// behind the children already there), a delete takes it out.
 pub const ORDER_FILE: &str = "children.yaml";
 
 /// An order file's text → the ids it names, oldest first. A text that is not a list
@@ -80,6 +81,14 @@ pub fn order_without(raw: &str, id: &str) -> Option<String> {
     let named = ids.len();
     ids.retain(|i| i != id);
     (ids.len() != named).then(|| dump_order(&ids))
+}
+
+/// The order file's text once `id` is created in a dir that has NO order file yet (a tree
+/// written before the loader kept the order): the children already there (`present`, in
+/// the order a walk reads them) keep their places, ahead of `id`, which goes last.
+#[must_use]
+pub fn order_first(present: &[String], id: &str) -> String {
+    order_with(&dump_order(present), id)
 }
 
 fn dump_order(ids: &[String]) -> String {
@@ -666,7 +675,20 @@ async fn place_last(kernel: &Arc<Kernel>, loader: &Agent, agent: &Agent) -> bool
     };
     let path = order_path(&loader_reldir(kernel, loader, &parent.root_path));
     let raw = read_via_store(kernel, &store_id, &path).await;
-    let body = order_with(&String::from_utf8_lossy(&raw), &agent.id.0);
+    let body = if raw.is_empty() {
+        // NO ORDER FILE YET: the siblings made before it (the tree's order, as the boot
+        // walked them) keep their places ahead of it
+        let present: Vec<String> = parent
+            .children_snapshot()
+            .iter()
+            .take_while(|c| c.id != agent.id)
+            .filter(|c| !c.ephemeral)
+            .map(|c| c.id.0.clone())
+            .collect();
+        order_first(&present, &agent.id.0)
+    } else {
+        order_with(&String::from_utf8_lossy(&raw), &agent.id.0)
+    };
     if !replace_via_store(kernel, &loader.id, &store_id, &path, body.into_bytes()).await {
         return false;
     }

@@ -529,6 +529,26 @@ async fn a_deleted_child_leaves_the_order_and_a_create_goes_last() {
     assert_eq!(kids(&back, "kernel_state"), ["y", "w", "x"]);
 }
 
+/// A TREE WITH NO ORDER FILE (written before the loader kept the order): a create
+/// goes last, behind the children already there, not ahead of them.
+#[tokio::test]
+async fn a_create_in_a_tree_with_no_order_file_goes_behind_the_children_there() {
+    let tmp = fresh_workdir();
+    let state = tmp.path().join(".fantastic");
+    let kernel = kernel_at(&state);
+    fantastic_kernel::test_support::boot_root(&kernel).await;
+    wire_store(&kernel, &state).await;
+    for id in ["zeta", "alpha"] {
+        create_noop(&kernel, "kernel", id).await;
+    }
+    kernel.flush_records().await;
+    std::fs::remove_file(state.join(fantastic_kernel::persistence::ORDER_FILE)).unwrap();
+    create_noop(&kernel, "kernel", "mid").await;
+    kernel.flush_records().await;
+    let back = boot_staged(tmp.path());
+    assert_eq!(kids(&back, "kernel_state"), ["zeta", "alpha", "mid"]);
+}
+
 /// A dir's order file is read first; a child it does not name (a record staged by
 /// hand) follows, in name order, and an id it names with no record is nothing.
 #[test]

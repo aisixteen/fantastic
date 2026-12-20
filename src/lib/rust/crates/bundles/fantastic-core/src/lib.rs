@@ -279,11 +279,21 @@ fn read_order(root: &Path, rel: &str) -> Result<Vec<String>, BundleError> {
         .unwrap_or_default())
 }
 
-/// The order file in `owner` (an agent's clamped dir) with `id` put last — a new
-/// record's place. A failed write RAISES.
-fn place_last(owner: &Path, id: &str) -> Result<(), BundleError> {
-    let raw = fantastic_fs::read_text(owner, persistence::ORDER_FILE).unwrap_or_default();
-    let body = persistence::order_with(&raw, id);
+/// The order file in `owner` (an agent's clamped dir, its children in `cdir`) with `id`
+/// put last — a new record's place; in a dir with no order file yet, behind the children
+/// already there, in the walk's order. A failed write RAISES.
+fn place_last(owner: &Path, cdir: &str, id: &str) -> Result<(), BundleError> {
+    let body = match fantastic_fs::read_text(owner, persistence::ORDER_FILE) {
+        Ok(raw) => persistence::order_with(&raw, id),
+        Err(_) => {
+            let present: Vec<String> = fantastic_fs::list_dir(owner, cdir)
+                .unwrap_or_default()
+                .iter()
+                .map(|e| fantastic_fs::file_name(e))
+                .collect();
+            persistence::order_first(&present, id)
+        }
+    };
     fantastic_fs::write_bytes(owner, persistence::ORDER_FILE, body.as_bytes(), true, None)
         .map_err(raise_fs)
 }
@@ -358,8 +368,9 @@ impl KernelStateBundle {
         let new = !fantastic_fs::exists(&here, persistence::RECORD_FILE).map_err(raise_fs)?;
         write_record(&here, record)?;
         // a NEW record goes last in its parent's order
-        if let Some(owner) = persistence::owner_dir(&path, &children_name(agent)).filter(|_| new) {
-            place_last(&clamp(kernel, owner)?, id)?;
+        let cdir = children_name(agent);
+        if let Some(owner) = persistence::owner_dir(&path, &cdir).filter(|_| new) {
+            place_last(&clamp(kernel, owner)?, &cdir, id)?;
         }
         Ok(json!({ "ok": true }))
     }
