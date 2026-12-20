@@ -9,8 +9,8 @@
 //!
 //! 1. builds the product (`fantastic`, whose build embeds the canvas app's module files —
 //!    the `canvas_page` agent serves them);
-//! 2. runs `fantastic canvas --port N` over a fresh directory (it inits from the
-//!    blueprint);
+//! 2. runs `fantastic canvas` over a fresh directory (it inits from the blueprint; its web
+//!    host binds a port the OS picks and records it);
 //! 3. drives the page in headless Chrome (dblclick, typing, drag, close) and restarts
 //!    the host between runs;
 //! 4. checks every step on the page AND on disk.
@@ -21,7 +21,6 @@ use super::builds;
 use super::host_proc::Proc;
 use crate::cdp::chrome::{chrome_path, launch_argv};
 use crate::cdp::{attach, Chrome, Page};
-use crate::host::free_port;
 use crate::oslayer;
 use crate::ui::Ui;
 use crate::verdict::Outcome;
@@ -52,7 +51,7 @@ pub struct Host {
     pub binary: PathBuf,
     /// The project dir it runs over.
     pub cwd: PathBuf,
-    /// The port named on its first run.
+    /// The port its web host serves on: its record, read at each start.
     pub port: u16,
     child: Option<Proc>,
     /// Its output.
@@ -64,29 +63,25 @@ pub struct Host {
 impl Host {
     /// A host not started yet; its log sits beside `cwd`.
     #[must_use]
-    pub fn new(binary: &Path, cwd: &Path, port: u16) -> Self {
+    pub fn new(binary: &Path, cwd: &Path) -> Self {
         let log = cwd.parent().unwrap_or(cwd).join("host.log");
         Self {
             binary: binary.to_path_buf(),
             cwd: cwd.to_path_buf(),
-            port,
+            port: 0,
             child: None,
             log,
             url: None,
         }
     }
 
-    /// Start it, waiting for the canvas url it announces. The port is named on the
-    /// first run, read from `web`'s record after that.
+    /// Start it, waiting for the canvas url it announces. No port is named: the first run's
+    /// web host binds one the OS picks and records it, a later run serves on the recorded one,
+    /// and the port is read from that record.
     ///
     /// # Errors
     /// The host exited, or never announced the canvas in 30 s.
     pub async fn start(&mut self) -> crate::Result<()> {
-        let first = !self.cwd.join(".fantastic").exists();
-        let mut args = vec!["canvas".to_string()];
-        if first {
-            args.extend(["--port".to_string(), self.port.to_string()]);
-        }
         {
             use std::io::Write;
             let mut f = std::fs::OpenOptions::new()
@@ -101,7 +96,7 @@ impl Host {
             .open(&self.log)?;
         let err = out.try_clone()?;
         let mut cmd = tokio::process::Command::new(&self.binary);
-        cmd.args(&args)
+        cmd.arg("canvas")
             .current_dir(&self.cwd)
             .stdin(Stdio::null())
             .stdout(out)
@@ -118,6 +113,15 @@ impl Host {
             }
         }
         if let Some(u) = url {
+            let web = self.cwd.join(".fantastic/agents/web");
+            let rec = web.join("agent.yaml");
+            self.port = crate::host::bound_port(
+                &web,
+                || crate::host::recorded_port(&rec),
+                child.exit(),
+                &self.log,
+            )
+            .await?;
             self.url = Some(u);
             self.child = Some(child);
             return Ok(());
@@ -1198,14 +1202,13 @@ pub async fn run_all(sc: &Value, tmp: &Path) -> crate::Result<bool> {
     let cwd = tmp.join("work");
     std::fs::create_dir_all(&cwd)?;
     let binary = builds::build_bin(tmp).await?;
-    let port = free_port()?;
     let w = &sc["window"];
     let (ww, wh) = window(w)?;
     let exe = chrome_path()?;
     let user_data = tmp.join("chrome");
     let argv = launch_argv(&exe, false, ww, wh, &user_data, &[]);
     let mut br = Chrome::launch(argv, &tmp.join("chrome.log"), &user_data)?;
-    let mut host = Host::new(&binary, &cwd, port);
+    let mut host = Host::new(&binary, &cwd);
     let mut failures = 0;
     let out: crate::Result<()> = async {
         host.start().await?;
@@ -1226,7 +1229,7 @@ pub async fn run_all(sc: &Value, tmp: &Path) -> crate::Result<bool> {
         // the blueprint's garage is a cell of the main canvas: hidden, as the frame's own
         // control hides it, so the runs' clicks land on the bare canvas (`Rig::hide_garage`)
         let hid = page_call(
-            port,
+            host.port,
             CANVAS,
             CANVAS,
             json!({"type": "hide", "id": super::rig::GARAGE}),

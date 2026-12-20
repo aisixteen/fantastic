@@ -29,7 +29,8 @@ never touches it.
 | `show-picked` | a file tree placed, then a hidden cell shown again by the canvas's `show` (the page's control): its frame is back where it was and typed output lands (`shown-25`) |
 
 Runner: `e2e/src/browser/canvas.rs` (the scenario player). Host: the product,
-`fantastic canvas --port N`. Page: the canvas app `src/tui/web/canvas`, embedded in the
+`fantastic canvas` (its first boot's web host binds a port the OS picks and records it;
+the restart serves on the recorded one). Page: the canvas app `src/tui/web/canvas`, embedded in the
 binary, opened at `/canvas_page/file/index.html?canvas=canvas_root`.
 
     cargo run --manifest-path e2e/Cargo.toml --locked -- --id canvas

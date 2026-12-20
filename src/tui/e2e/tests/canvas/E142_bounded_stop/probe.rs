@@ -110,10 +110,9 @@ async fn until_refused(rig: &Rig, guard: Duration) -> Result<(bool, String)> {
 async fn run(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
     let lock = rig.proj.join(".fantastic").join("lock.yaml");
     let web = rig.proj.join(".fantastic").join("agents").join("web").join("agent.yaml");
+    // first boot: the store from the blueprint; its web host binds a port the OS picks and records it
+    let mut first = rig.launch(&["canvas".to_string()]).await?;
     let port = u64::from(rig.port);
-    // first boot: the store from the blueprint
-    let args: Vec<String> = ["canvas", "--port", &rig.port.to_string()].iter().map(|s| (*s).to_string()).collect();
-    let mut first = rig.launch(&args).await?;
     first.stop().await;
     // the root's AI as its records: a chat `ai` and its provider `ai_provider`
     seed_root_ai(rig, &stub.url())?;

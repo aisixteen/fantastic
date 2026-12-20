@@ -20,7 +20,6 @@ use super::host_proc::Proc;
 use crate::ai::backends::{backend, Backend};
 use crate::cdp::chrome::{chrome_path, launch_argv};
 use crate::cdp::{attach, Chrome, Page};
-use crate::host::free_port;
 use crate::oslayer::{self, make_private, private_dirs, read_lossy};
 use crate::verdict::Outcome;
 use regex::Regex;
@@ -420,7 +419,7 @@ pub struct Rig {
     warm: Option<Chrome>,
     /// The main canvas's page: `http://127.0.0.1:<port>/canvas_page/file/index.html?canvas=canvas_root`.
     pub url: String,
-    /// The port the host serves on.
+    /// The port the host serves on: its web host's record, read at each start.
     pub port: u16,
     /// The summary written at `finish`.
     pub summary: Map<String, Value>,
@@ -525,7 +524,7 @@ impl Rig {
             host: None,
             warm: None,
             url: String::new(),
-            port: free_port()?,
+            port: 0,
             summary: Map::from_iter([("id".to_string(), json!(id))]),
             misses: Vec::new(),
             view: Some("spatial".to_string()),
@@ -642,17 +641,14 @@ impl Rig {
         )]
     }
 
-    /// Start `fantastic canvas`, waiting for its url and its send channel.
+    /// Start `fantastic canvas`, waiting for its url and its send channel. No port is named: the
+    /// first boot's web host binds one the OS picks and records it, and a later start serves on
+    /// the recorded one.
     ///
     /// # Errors
     /// The host exited, or never announced the canvas or opened its channel.
     pub async fn start(&mut self) -> crate::Result<()> {
-        let first = !self.proj.join(".fantastic").exists();
-        let mut args = vec!["canvas".to_string()];
-        if first {
-            args.extend(["--port".into(), self.port.to_string()]);
-        }
-        self.host = Some(self.launch(&args).await?);
+        self.host = Some(self.launch(&["canvas".to_string()]).await?);
         Ok(())
     }
 
@@ -686,7 +682,6 @@ impl Rig {
         // guarded from the spawn: an error, a cancel or no announcement kills the group
         let mut host = Proc::spawn(&mut cmd)?;
         let announce = Regex::new(r"(?m)^fantastic: the canvas: (\S+)")?;
-        let mut found = None;
         // the host log's own file events end the wait; the host's exit ends it too
         let said = {
             let log = self.log.clone();
@@ -705,22 +700,19 @@ impl Rig {
             }
             seen
         };
-        if let Some(u) = said {
-            found = Some(u);
-        }
-        let Some(url) = found else {
+        if said.is_none() {
             return Err("the host never announced the canvas".into());
-        };
-        self.port = url
-            .split_once("://")
-            .map_or("", |(_, r)| r)
-            .split('/')
-            .next()
-            .unwrap_or("")
-            .rsplit(':')
-            .next()
-            .and_then(|p| p.parse().ok())
-            .unwrap_or(self.port); // what the host really serves on
+        }
+        // what the host really serves on: the port its web host bound and wrote to its record
+        let web = self.state().join("agents").join("web");
+        let rec = web.join("agent.yaml");
+        self.port = crate::host::bound_port(
+            &web,
+            || crate::host::recorded_port(&rec),
+            host.exit(),
+            &self.log,
+        )
+        .await?;
         self.url = self.url_of(CANVAS);
         // the URL is printed before the kernel's send channel opens: wait for it
         let state = self.proj.join(".fantastic");

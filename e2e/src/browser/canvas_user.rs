@@ -8,7 +8,6 @@ use super::canvas::{cell_frames, Host, CANVAS, CANVAS_MODULE, FOLDER, TREE_MODUL
 use crate::cdp::chrome::{chrome_path, launch_argv};
 use crate::cdp::page::{list_pages, new_tab};
 use crate::cdp::{Chrome, Page};
-use crate::host::free_port;
 use crate::oslayer;
 use crate::ui::Ui;
 use crate::verdict::Outcome;
@@ -187,7 +186,7 @@ pub async fn run(sc: &Value, tmp: &Path) -> crate::Result<bool> {
     let cwd = tmp.join("work");
     std::fs::create_dir_all(&cwd)?;
     let binary = builds::build_bin(tmp).await?;
-    let mut host = Host::new(&binary, &cwd, free_port()?);
+    let mut host = Host::new(&binary, &cwd);
     let mut browsers: Vec<Browser> = Vec::new();
     let mut results: Vec<(String, Vec<String>)> = Vec::new();
     let out: crate::Result<()> = async {

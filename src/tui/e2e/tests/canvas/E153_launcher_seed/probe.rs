@@ -17,7 +17,6 @@ use fantastic_e2e::browser::canvas::tail_of;
 use fantastic_e2e::browser::host_proc::Proc;
 use fantastic_e2e::browser::ordered_checks::Checks;
 use fantastic_e2e::browser::rig::Rig;
-use fantastic_e2e::host::free_port;
 use fantastic_e2e::mcp::client::exit_code;
 use fantastic_e2e::oslayer::has_all;
 use fantastic_e2e::probe::{Ctx, Probe};
@@ -135,7 +134,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
     // a) each kernel-starting mode seeds a fresh folder
     let modes: Vec<(&str, Vec<String>)> = vec![
         ("headless", vec!["--headless".into()]),
-        ("canvas", vec!["canvas".into(), "--port".into(), free_port()?.to_string()]),
+        ("canvas", vec!["canvas".into()]),
         ("mcp", vec!["mcp".into()]),
     ];
     for (kind, argv) in modes {
