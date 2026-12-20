@@ -8,12 +8,13 @@ real coding agent (it prints a marker, then echoes what is typed).
 | check | what |
 |---|---|
 | bare | a fresh canvas has no top bar, no floating bar, no cell (the sidebar is the page's left column beside the canvas, #904) |
-| coding_listed | the double-click's `host · coding agents` lists the fake, its full path as the hint (the `programs` finder, through the login shell) |
+| coding_seen | the double-click's popup lists the fake (the `programs` finder, through the login shell) |
+| coding_listed | its tile is titled by its name alone, no path (owner 2026-10-09) |
 | coding_clicked · coding_runs · coding_echoes | its tile starts it in a terminal cell; it prints its marker and echoes a typed line |
 | coding_cell · coding_exact | the terminal's exec agent runs the full path (its job); it allows exactly that line |
 | tree_cell · tree_lists_backend | a `file tree` cell from the double-click; the terminal's exec agent is a folder in it (its folders clicked open) |
-| canvases_cell | a `canvases` cell marks the open canvas |
 | peer_opened · peer_empty · peer_own_records | `new_canvas` makes `canvas_second`, opened at `?canvas=canvas_second`: empty; its own record and state |
+| peer_mounted | a page opened on the peer draws its canvas |
 | bundle_runs | a py_agent bundle with a renderer runs the instance made on the peer |
 | headless_canvas_refused | `--headless canvas` is refused and leaves the directory untouched (no page: once, with no run in its name) |
 
