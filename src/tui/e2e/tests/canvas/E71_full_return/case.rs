@@ -11,17 +11,21 @@
 //! wide is the full view and its way back above; narrow (under 768 px) forces col, which draws
 //! the cells as the dock's leaves with no frame, no ⤢ and no view switch: there is no full view to
 //! leave, so the narrow run holds that both cells are leaves, and says why the rest is not there.
+//!
+//! It runs as a case of E87's group (#925, `../E87_skins/probe.rs`): on the group's one launch,
+//! its two panels made by the page's `create`; its checks named `E71: <run>: <name>`.
 
-use fantastic_e2e::browser::rig::Rig;
+use fantastic_e2e::browser::ordered_checks::Checks;
+use fantastic_e2e::browser::reset;
+use fantastic_e2e::browser::rig::{with, Rig};
 use fantastic_e2e::cdp::Page;
-use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::ui::{term, Ui};
 use fantastic_e2e::ui_registry::{self, Driver, Run};
-use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
 
-pub const PROBE: Probe = Probe { id: "full_return", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
+/// Its registry entry (#926): the runs its tag lists.
+const TEST: &str = "E71_full_return";
 
 /// The background the probe picks on the background agent (#845): a plain full-screen shader of
 /// the page's list, by name.
@@ -133,7 +137,8 @@ async fn run(rig: &mut Rig, r: &mut Vec<(String, bool)>, info: &mut Map<String, 
         let mut ri = Map::new();
         let rp = rig.run_page(&cfg, run, &[]).await?;
         let res = if run == Run::Narrow { narrow(&rp, &mut ri).await } else { wide(rig, &rp, &mut ri, throttle).await };
-        rig.close_page(rp).await?;
+        // closed with its origin's localStorage cleared: the next page is a fresh one (#925)
+        reset::clear_page(rig, rp).await?;
         res?;
         r.extend(checks(run, &ri).into_iter().map(|(k, v)| (format!("{tag}: {k}"), v)));
         info.insert(tag.into(), Value::Object(ri));
@@ -141,27 +146,25 @@ async fn run(rig: &mut Rig, r: &mut Vec<(String, bool)>, info: &mut Map<String, 
     Ok(())
 }
 
-async fn main(ctx: Ctx) -> Result<Outcome> {
+/// THE CASE (#925): the two white panels made by the page's `create` on the group's host, then
+/// each run; its checks on `r` as `<id>: <run>: <name>`, its facts in `info` under `id`.
+pub async fn case(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, id: &str) -> Result<()> {
     let throttle = fantastic_e2e::probe::knob("E71_THROTTLE").and_then(|v| v.parse().ok()).unwrap_or(8.0);
-    let mut rig = Rig::new(&ctx.dir, false)?;
-    rig.build(&[], None).await?;
-    rig.make_home()?;
-    let test = ctx.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let mut info: Map<String, Value> = Map::new();
-    let mut r: Vec<(String, bool)> = Vec::new();
+    let mut facts: Map<String, Value> = Map::new();
+    let mut named: Vec<(String, bool)> = Vec::new();
     let res: Result<()> = async {
-        rig.init(&[], &[], false).await?;
-        rig.panel("a", "e71_a", [100, 100, 300, 200], &white("A"), "", STILL_PY, &json!({"display_name": "A"})).await?;
-        rig.panel("b", "e71_b", [500, 300, 300, 200], &white("B"), "", STILL_PY, &json!({"display_name": "B"})).await?;
-        run(&mut rig, &mut r, &mut info, throttle, &test).await
+        let a = rig.panel_record("a", "e71_a", &white("A"), "", STILL_PY, &json!({"display_name": "A"}))?;
+        super::create(rig, &with(a, json!({"x": 100, "y": 100, "w": 300, "h": 200}))).await?;
+        let b = rig.panel_record("b", "e71_b", &white("B"), "", STILL_PY, &json!({"display_name": "B"}))?;
+        super::create(rig, &with(b, json!({"x": 500, "y": 300, "w": 300, "h": 200}))).await?;
+        run(rig, &mut named, &mut facts, throttle, TEST).await
     }
     .await;
-    rig.stop().await;
-    res?;
-    rig.summary.insert("checks".into(), Value::Object(r.iter().map(|(k, v)| (k.clone(), json!(v))).collect()));
-    rig.summary.insert("info".into(), Value::Object(info));
-    let failed: Vec<&str> = r.iter().filter(|(_, v)| !*v).map(|(k, _)| k.as_str()).collect();
-    Ok(rig.finish(failed.is_empty(), &if failed.is_empty() { "all checks pass".to_string() } else { format!("failed: {}", failed.join(", ")) }))
+    for (k, v) in &named {
+        r.set(&format!("{id}: {k}"), *v);
+    }
+    info.insert(id.into(), Value::Object(facts));
+    res
 }
 
 #[cfg(test)]

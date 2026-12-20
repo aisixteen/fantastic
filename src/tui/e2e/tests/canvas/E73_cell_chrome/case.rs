@@ -19,20 +19,24 @@
 //! wide is the free canvas above; narrow (under 768 px) forces col, which draws the cells as the
 //! dock's leaves with no frame, so no chrome, corner or head control: the narrow run holds that the
 //! leaves are every shown cell, and says why the rest is not there.
+//!
+//! It runs as a case of E87's group (#925, `../E87_skins/probe.rs`): on the group's one launch,
+//! its six file views made by the page's `create`; its checks named `E73: <run>: <name>`.
 
+use fantastic_e2e::browser::ordered_checks::Checks;
+use fantastic_e2e::browser::reset;
 use fantastic_e2e::browser::rig::{calls_to, Rig};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::lines::ROOT;
 use fantastic_e2e::oslayer::read_lossy;
-use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::ui::{Ui, ACT_S, Q};
 use fantastic_e2e::ui_registry::{self, Driver, Run};
-use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
 use std::time::Instant;
 
-pub const PROBE: Probe = Probe { id: "cell_chrome", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
+/// Its registry entry (#926): the runs its tag lists.
+const TEST: &str = "E73_cell_chrome";
 
 /// The animated background behind the cells: a plain shader of the page's list, picked by name
 /// on the background agent (#845).
@@ -388,7 +392,8 @@ async fn run(rig: &mut Rig, r: &mut Vec<(String, bool)>, info: &mut Map<String, 
         let rp = rig.run_page(&cfg, run, &[]).await?;
         let res = if run == Run::Narrow { narrow(rig, &rp, &mut ri).await } else { wide(rig, &rp, &mut ri).await };
         ri.insert("console".into(), json!(rp.logs().into_iter().filter(|x| !x.contains("WebGL")).take(6).collect::<Vec<_>>()));
-        rig.close_page(rp).await?;
+        // closed with its origin's localStorage cleared: the next page is a fresh one (#925)
+        reset::clear_page(rig, rp).await?;
         res?;
         let named = if run == Run::Narrow { narrow_checks(&ri) } else { checks(&ri) };
         r.extend(named.into_iter().map(|(k, v)| (format!("{tag}: {k}"), v)));
@@ -447,38 +452,34 @@ fn narrow_checks(info: &Map<String, Value>) -> Vec<(&'static str, bool)> {
     vec![("col_draws_every_shown_cell_as_a_leaf_and_no_frame", shown && frames && col && info.get("leaves_ok") == Some(&json!(true)))]
 }
 
-async fn main(ctx: Ctx) -> Result<Outcome> {
-    let mut rig = Rig::new(&ctx.dir, false)?;
-    rig.page_hook = true;
-    rig.build(&[], None).await?;
-    rig.make_home()?;
-    let test = ctx.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let mut info: Map<String, Value> = Map::new();
-    let mut r: Vec<(String, bool)> = Vec::new();
+/// THE CASE (#925): the six file views made by the page's `create` on the group's host, then each
+/// run; its checks on `r` as `<id>: <run>: <name>`, its facts in `info` under `id`.
+pub async fn case(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, id: &str) -> Result<()> {
+    let mut facts: Map<String, Value> = Map::new();
+    let mut named: Vec<(String, bool)> = Vec::new();
     let res: Result<()> = async {
         std::fs::create_dir_all(rig.proj.join("cells"))?;
         for i in 0..6 {
             std::fs::write(rig.proj.join("cells").join(format!("c{i}.txt")), format!("cell {i}\n"))?;
         }
-        let cells: Vec<Value> = (0..6).map(cell).collect();
-        rig.init(&cells, &[], false).await?;
-        run(&mut rig, &mut r, &mut info, &test).await
+        for i in 0..6 {
+            super::create(rig, &cell(i)).await?;
+        }
+        run(rig, &mut named, &mut facts, TEST).await
     }
     .await;
-    rig.stop().await;
-    res?;
-    rig.summary.insert("checks".into(), Value::Object(r.iter().map(|(k, v)| (k.clone(), json!(v))).collect()));
-    rig.summary.insert("info".into(), Value::Object(info.clone()));
-    println!("{}", serde_json::to_string_pretty(&info)?.chars().take(2500).collect::<String>());
-    let failed: Vec<&str> = r.iter().filter(|(_, v)| !*v).map(|(k, _)| k.as_str()).collect();
-    let out = rig.finish(failed.is_empty(), &if failed.is_empty() { "all checks pass".to_string() } else { format!("failed: {}", failed.join(", ")) });
-    // the frame-cost evidence on every run, last before the verdict so a CI log tail keeps it
-    let wide = info.get(Run::Wide.name()).cloned().unwrap_or(Value::Null);
+    for (k, v) in &named {
+        r.set(&format!("{id}: {k}"), *v);
+    }
+    println!("{}", serde_json::to_string_pretty(&facts)?.chars().take(2500).collect::<String>());
+    // the frame-cost evidence on every run
+    let wide = facts.get(Run::Wide.name()).cloned().unwrap_or(Value::Null);
     let g = |k: &str| wide.get(k).cloned().unwrap_or(Value::Null);
     let evidence = json!({"baseline_fps": g("baseline_fps"), "rest": g("samples")["rest"], "sweep": g("samples")["sweep"],
         "gpu_cpu": g("gpu_cpu"), "best_rest": g("rest"), "best_sweep": g("sweep")});
     println!("E73 evidence: {evidence}");
-    Ok(out)
+    info.insert(id.into(), Value::Object(facts));
+    res
 }
 
 #[cfg(test)]
