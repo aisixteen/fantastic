@@ -2,7 +2,7 @@
 //!
 //! Why whole product: a real model wires cells over the message bus and real clicks in a real browser drive the counts.
 
-use fantastic_e2e::browser::rig::{ask_seeded, Rig};
+use fantastic_e2e::browser::rig::{ask_seeded, Rig, AI};
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::ui::Ui;
 use fantastic_e2e::value::{py_bool};
@@ -97,12 +97,17 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
 
     // the AI's lines on the panels it wires: the sources and the mixer
     let panels: Vec<&str> = vec!["kick", "snare", "hat", "noise", "mixer"];
-    let lines: Value = panels.iter().map(|p| ((*p).to_string(), json!({"call": ["*"]}))).collect::<serde_json::Map<String, Value>>().into();
-    rig.init_with_chat((250, 300), &lines, &[], &[]).await?;
+    rig.init_with_chat((250, 300), &json!({}), &[], &[]).await?;
     for (cid, name, x) in [("kick", "Kick", 700), ("snare", "Snare", 950), ("hat", "Hat", 1200), ("noise", "Noise", 1450)] {
         rig.panel(cid, cid, [x, 80, 220, 150], &source_js(name), SOURCE_VERBS, &source_py(cid), &json!({"display_name": name})).await?;
     }
     rig.panel("mixer", "mixer", [1150, 420, 300, 220], MIXER_JS, MIXER_VERBS, MIXER_PY, &json!({"display_name": "Mixer"})).await?;
+    // a line names an agent that exists: the chat gets its lines once the panels are made
+    rig.stop().await;
+    let mut can = rig.host_record(AI).and_then(|r| r["can"].as_object().cloned()).unwrap_or_default();
+    can.extend(panels.iter().map(|p| ((*p).to_string(), json!({"call": ["*"]}))));
+    rig.patch_host_agent(AI, &json!({"can": can}))?;
+    rig.start().await?;
 
     let res = drive(&mut rig).await;
     rig.stop().await;

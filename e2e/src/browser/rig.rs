@@ -1210,8 +1210,12 @@ impl Rig {
         web: &Value,
     ) -> crate::Result<Value> {
         let rec = self.panel_record(id, name, renderer_js, verbs_yaml, program_py, web)?;
-        self.place(CANVAS, &rec, rect[0], rect[1], rect[2], rect[3])
-            .await
+        let r = self
+            .place(CANVAS, &rec, rect[0], rect[1], rect[2], rect[3])
+            .await;
+        // a probe that seeds many panels writes as it goes: the launcher's no-progress stop
+        println!("  · panel {id} placed");
+        r
     }
 
     /// The `py_agent` record of panel `id` (see [`Rig::panel`]), its program files written.
