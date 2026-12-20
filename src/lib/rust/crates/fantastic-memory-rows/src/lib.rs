@@ -14,6 +14,13 @@ use serde_json::{json, Map, Value};
 
 pub mod verbs;
 
+#[cfg(test)]
+mod tests;
+
+/// This crate's refusal texts, by key (#760): code names the key, the file holds the text.
+pub(crate) static REFUSALS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/refusals.txt"));
+
 /// One stored row (without `refs` — those live in `fold_refs`).
 /// One stored row.
 pub type Row = Map<String, Value>;
@@ -49,7 +56,7 @@ pub fn stage_rows(
         if !batch.insert(rid) {
             let mut e = refusal(
                 EXISTS,
-                format!("append: row {rid} already exists for this owner"),
+                REFUSALS.render("append_exists", &[("rid", &rid.to_string())]),
             );
             with(&mut e, "id", json!(rid));
             return Err(e);
@@ -89,11 +96,11 @@ pub fn stage_tables(tables: &verbs::StoreTables) -> Result<Staged, Value> {
     for item in tables.rows.iter().flatten() {
         let owner = item.get("owner").and_then(Value::as_str);
         let (Some(_), Some(owner)) = (item.as_object(), owner) else {
-            return Err(bad_tables("inject: every row needs {owner, row}"));
+            return Err(bad_tables(&REFUSALS.render("inject_needs_owner_row", &[])));
         };
         let row = item.get("row").and_then(Value::as_object);
         let Some(id) = row.and_then(|r| r.get("id")).and_then(as_id) else {
-            return Err(bad_tables("inject: every row needs an int id"));
+            return Err(bad_tables(REFUSALS.text("inject_needs_id")));
         };
         let mut r: Row = row
             .expect("checked")
@@ -113,7 +120,13 @@ pub fn stage_tables(tables: &verbs::StoreTables) -> Result<Staged, Value> {
         for r in rs {
             let id = r.get("id").and_then(Value::as_i64).unwrap_or(0);
             if !seen.insert(id) {
-                let mut e = refusal(EXISTS, format!("inject: duplicate row ({owner}, {id})"));
+                let mut e = refusal(
+                    EXISTS,
+                    REFUSALS.render(
+                        "inject_duplicate",
+                        &[("owner", owner), ("id", &id.to_string())],
+                    ),
+                );
                 with(&mut e, "id", json!(id));
                 return Err(e);
             }
@@ -135,14 +148,18 @@ pub fn stage_tables(tables: &verbs::StoreTables) -> Result<Staged, Value> {
             .cloned()
             .unwrap_or_default();
         let Some(fold) = fold.filter(|f| has(&owner, *f)) else {
-            return Err(bad_tables(&format!(
-                "inject: fold_refs names no row {}",
-                fold.map_or_else(|| "None".to_string(), |f| f.to_string())
+            return Err(bad_tables(&REFUSALS.render(
+                "inject_fold_no_row",
+                &[(
+                    "fold",
+                    &fold.map_or_else(|| "None".to_string(), |f| f.to_string()),
+                )],
             )));
         };
         if !members.iter().all(|m| has(&owner, as_id(m).unwrap_or(-1))) {
-            return Err(bad_tables(&format!(
-                "inject: fold {fold} refs a missing row"
+            return Err(bad_tables(&REFUSALS.render(
+                "inject_fold_missing_member",
+                &[("fold", &fold.to_string())],
             )));
         }
         fold_refs.push((owner, fold, members.iter().filter_map(as_id).collect()));

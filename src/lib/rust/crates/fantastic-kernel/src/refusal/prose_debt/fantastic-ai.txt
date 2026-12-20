@@ -1,8 +1,0 @@
-# Prose fantastic-ai still builds from a literal (#760): one `<path under src>: <literal>` a line.
-# The test no_new_prose_stays_in_any_crate (refusal/check_tests.rs) holds the crate to this list:
-# a literal not here fails it, and so does a line here whose literal has left the code. Move a
-# text to a resource file and drop its line; never add one.
-# Held back: memory.rs and life.rs are being changed by another group.
-memory.rs: {self_id}: no `memory_store_id` — an AI agent keeps its conversation in a memory store and runs without none. Create one (e.g. a ram_store), set memory_store_id on {self_id}, and give {self_id} a line on it (can: {{<store>: {{call: [append, read, search]}}}})
-memory.rs: {self_id}: memory store {} {verb} failed: {err}{hint}
-memory.rs: keep: there is no reply with id {of} in your conversation
