@@ -21,17 +21,20 @@
 //! h) the shell runs `sh mark.sh` (a line into `marks.log`): the cell shows it as its last
 //!    command; the host restarts, the cell is STOPPED and offers ▶ run that command: a press runs
 //!    it again (a second line).
+//!
+//! It runs as the LAST case of E79's group (#925, `E79_reload_repaint/probe.rs`): h) restarts
+//! the host. Its checks are named `E81: <check>`.
 
+use super::World;
 use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::browser::term_probe::{raw_tty_py, term_cell};
 use fantastic_e2e::cdp::Page;
-use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::ui::Ui;
-use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
 
-pub const PROBE: Probe = Probe { id: "terminal_input_box", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
+/// The case id: the first word of its checks.
+pub const ID: &str = "E81";
 
 const REC_BODY: &str = r#"import os, sys
 sys.stdout.write("READY\r\n")
@@ -50,6 +53,12 @@ const SHELL: &str = "cell_shell";
 /// last command to be read (once a second).
 const MARK_SH: &str = "echo ran >> marks.log\nsleep 3\n";
 const MARK: &str = "sh mark.sh";
+
+/// The programs the group's launch writes into the project for this case.
+#[must_use]
+pub fn files() -> Vec<(&'static str, String)> {
+    vec![("rec.py", format!("{}{REC_BODY}", raw_tty_py())), ("mark.sh", MARK_SH.to_string())]
+}
 
 fn got(log: &std::path::Path) -> String {
     std::fs::read(log).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
@@ -180,35 +189,30 @@ async fn drive(rig: &mut Rig, log: &std::path::Path, r: &mut Vec<(&'static str, 
 }
 
 
-async fn main(ctx: Ctx) -> Result<Outcome> {
-    let mut rig = Rig::new(&ctx.dir, false)?;
-    rig.build(&[], None).await?;
-    rig.make_home()?;
-    std::fs::create_dir_all(&rig.proj)?;
-    std::fs::write(rig.proj.join("rec.py"), format!("{}{REC_BODY}", raw_tty_py()))?;
-    std::fs::write(rig.proj.join("mark.sh"), MARK_SH)?;
-    let log = rig.proj.join("keys.log");
+/// THE CASE (#925): its two terminals made by the page's create (the group's reset deletes
+/// them), the recorder's program started, then the page. It restarts the host (h): the group runs
+/// it last.
+///
+/// # Errors
+/// A create, the start, the restart or the page failed.
+pub async fn case(w: &mut World) -> Result<()> {
+    let log = w.rig.proj.join("keys.log");
     let mut r: Vec<(&'static str, bool)> = Vec::new();
     let mut info: Map<String, Value> = Map::new();
     let res: Result<()> = async {
         // the exec agent the frame shows, placed with `meta`; its program started by the operator (the page attaches)
         let (cell, argv) = term_cell(CELL, "rec.py", [40, 40, 600, 300]);
-        rig.init(&[cell, shell_cell()], &[], false).await?;
-        info.insert("start".into(), rig.start_term(CELL, &argv).await?);
-        drive(&mut rig, &log, &mut r, &mut info).await
+        w.terminal(&cell).await?;
+        w.terminal(&shell_cell()).await?;
+        info.insert("start".into(), w.rig.start_term(CELL, &argv).await?);
+        drive(&mut w.rig, &log, &mut r, &mut info).await
     }
     .await;
-    rig.stop().await;
-    res?;
-    let ok = !r.is_empty() && r.iter().all(|(_, v)| *v);
-    rig.summary.insert("checks".into(), Value::Object(r.iter().map(|(k, v)| ((*k).to_string(), json!(v))).collect()));
-    rig.summary.insert("info".into(), Value::Object(info.clone()));
-    let note = if ok {
-        "typed and committed text reach the program once; the box stays empty".to_string()
-    } else {
-        format!("failed: {} · {}", r.iter().filter(|(_, v)| !*v).map(|(k, _)| *k).collect::<Vec<_>>().join(", "), Value::Object(info.clone()))
-    };
-    Ok(rig.finish(ok, &note))
+    if res.is_ok() && r.iter().all(|(_, v)| *v) {
+        info.insert("note".into(), json!("typed and committed text reach the program once; the box stays empty"));
+    }
+    w.fold(ID, r, info);
+    res
 }
 
 #[cfg(test)]

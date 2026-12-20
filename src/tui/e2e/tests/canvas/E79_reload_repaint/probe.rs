@@ -1,134 +1,251 @@
-//! E79 reload_repaint — a page reload re-attaches a terminal whose program is
-//! full-screen (owner 2026-10-15: after a reload `claude` came back, `htop` and
-//! `sudo mactop` stayed blank):
+//! E79 reload_repaint — HOST of the Terminal-A group (#925): ONE launch for the terminal
+//! cases its `test.yaml` lists under `cases:`, each reset by calls, each its own pass or fail.
 //!
-//! Why whole product: a real page reload re-attaches a full-screen program in a real terminal, which repaints on SIGWINCH.
+//! Why whole product: real pages re-attach, click, type and reload real terminals whose real PTY
+//! programs answer; one host serves every case.
 //!
-//! a) a terminal cell runs PAINTER: alternate screen, and on SIGWINCH (polled on
-//!    Windows, which has none) it reads the size and repaints `PAINT-<n>` ONLY if the
-//!    size differs from its last paint — the way curses programs (htop) do;
-//! b) the page reloads; the re-attach shrinks the PTY by a row and restores it;
-//! c) PAINTER painted again (its counter rose) and its paint is on screen — two
-//!    resizes landing before the program reads the size would leave it unchanged
-//!    and nothing repainted.
+//! The cases, in order (the bodies in each member's `case.rs`):
+//! * E79 (`case.rs` here): a full-screen program repaints after a page reload re-attaches it;
+//! * E80 (`../E80_terminal_zoom_click/case.rs`): a click lands on the cell under the pointer at
+//!   every canvas zoom;
+//! * E82 (`../E82_reload_backlog/case.rs`): many reloads of a busy terminal leave no unacked
+//!   output behind, its PTY never pauses;
+//! * E81 (`../E81_terminal_input_box/case.rs`): the hidden input box, the popup key and the
+//!   terminal's controls; it restarts the host (run again), so it runs LAST.
 //!
-//! It runs once in each Chrome run its registry tag lists (#926), the checks named by the run:
-//! wide draws the terminal as a frame; narrow (under the breakpoint) forces col, which draws it as
-//! a column of the dock, and a reload re-attaches it the same way.
+//! The launch: the CLI built, the project holding every case's program (painter, clicks, ticker,
+//! rec, mark.sh), the host started bare. Each case makes its terminals by the page's own `create`
+//! and starts their programs. The reset before a case deletes what the last case made (its jobs
+//! and PTY counters go with it) and gives the next case a fresh page (no remembered view, column
+//! tree or dock tabs; the canvas zoom is the page's own memory, back at 1). Every check is named
+//! `<case>: <its old name>`; a case that errors or runs over its budget fails by its note.
 
-use fantastic_e2e::browser::rig::Rig;
-use fantastic_e2e::browser::term_probe::term_cell;
-use fantastic_e2e::oslayer::read_lossy;
+use fantastic_e2e::browser::canvas::CANVAS;
+use fantastic_e2e::browser::ordered_checks::Checks;
+use fantastic_e2e::browser::reset;
+use fantastic_e2e::browser::rig::{split_place, Rig, DEFAULT_SIZE};
+use fantastic_e2e::group::{self, Case, Fut};
 use fantastic_e2e::probe::{Ctx, Probe};
-use fantastic_e2e::ui::{Terminal, Ui};
-use fantastic_e2e::ui_registry::{self, Config, Driver, Run};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
-use regex::Regex;
 use serde_json::{json, Map, Value};
+use std::sync::{Mutex, PoisonError};
 
-pub const PROBE: Probe = Probe { id: "reload_repaint", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
+#[path = "case.rs"]
+mod e79;
+#[path = "../E80_terminal_zoom_click/case.rs"]
+mod e80;
+#[path = "../E81_terminal_input_box/case.rs"]
+mod e81;
+#[path = "../E82_reload_backlog/case.rs"]
+mod e82;
 
-const PAINTER: &str = r#"import os, signal, sys, time
-n, last, flag = 0, None, [True]
-# A curses program hears SIGWINCH; a console without it (Windows) reads its size
-# every tick — either way it repaints only on a CHANGED size.
-winch = getattr(signal, "SIGWINCH", None)
-if winch is not None:
-    signal.signal(winch, lambda *a: flag.__setitem__(0, True))
-sys.stdout.write("\x1b[?1049h")
-while True:
-    if flag[0] or winch is None:
-        flag[0] = False
-        size = os.get_terminal_size()
-        if size != last:
-            last, n = size, n + 1
-            sys.stdout.write(f"\x1b[H\x1b[2JPAINT-{n} {size.lines}x{size.columns}")
-            sys.stdout.flush()
-            with open("paints.log", "a") as log:
-                log.write(f"{time.time():.3f} {n} {size.lines}x{size.columns}\n")
-    time.sleep(0.05)
-"#;
-const CELL: &str = "cell_paint";
-/// The terminal's on-screen text, from xterm's own buffer ("" before it draws).
-async fn term_text(term: &Terminal<'_>) -> Result<String> {
-    Ok(term.text(None).await?.unwrap_or_default())
+pub const PROBE: Probe = Probe {
+    id: "reload_repaint",
+    endpoints: &[],
+    roster: &[],
+    run: |ctx| Box::pin(main(ctx)),
+};
+
+/// The group's one launch state: the bare host over a project holding every case's program.
+const LAUNCH: &str = "programs";
+
+/// Each case's id and its budget (s): the member's own `limits.seconds` before the group.
+const BUDGETS: [(&str, f64); 4] = [
+    (e79::ID, 60.0),
+    (e80::ID, 120.0),
+    (e82::ID, 120.0),
+    (e81::ID, 210.0),
+];
+
+/// The info printed at the end, its first characters.
+const INFO_PRINT: usize = 6000;
+
+/// THE GROUP'S WORLD: the rig (one host for every case), the one set of checks every case
+/// sets, the info, and what the last case made.
+pub struct World {
+    rig: Rig,
+    r: Checks,
+    info: Map<String, Value>,
+    /// What the last case made: (canvas, the agent that holds it, its id).
+    made: Vec<(String, String, String)>,
+    /// How many checks the cases have set.
+    checks: usize,
+    /// How many cases have played on this launch.
+    played: usize,
 }
 
-fn paints(text: &str) -> i64 {
-    let re = Regex::new(r"PAINT-(\d+)").expect("regex");
-    re.captures_iter(text).filter_map(|c| c[1].parse::<i64>().ok()).max().unwrap_or(0)
+impl World {
+    /// A terminal cell `rec` (an exec agent with its `x, y, w, h`, [`term_cell`]) made on the
+    /// main canvas by the page's own `create`, placed at its rect; the reset deletes it.
+    ///
+    /// [`term_cell`]: fantastic_e2e::browser::term_probe::term_cell
+    ///
+    /// # Errors
+    /// The record names no id, or the create was refused.
+    async fn terminal(&mut self, rec: &Value) -> Result<()> {
+        let (fields, meta) = split_place(rec);
+        let id = fields
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or("a terminal names its id")?
+            .to_string();
+        let mut p = json!({"type": "create", "record": Value::Object(fields)});
+        if let Some(m) = meta {
+            p["meta"] = m;
+        }
+        let made = self.rig.page_call(CANVAS, CANVAS, p).await?;
+        if let Some(e) = made.get("error") {
+            return Err(format!("create {id}: {e}").into());
+        }
+        self.made.push((CANVAS.to_string(), CANVAS.to_string(), id));
+        Ok(())
+    }
+
+    /// Case `id`'s checks `r` and info, each under its name prefixed `<id>: `.
+    fn fold<N: AsRef<str>>(&mut self, id: &str, r: Vec<(N, bool)>, info: Map<String, Value>) {
+        for (name, ok) in r {
+            self.checks += 1;
+            self.r.set(&format!("{id}: {}", name.as_ref()), ok);
+        }
+        for (k, v) in info {
+            self.info.insert(format!("{id}: {k}"), v);
+        }
+    }
 }
 
-async fn drive(rig: &mut Rig, cfg: &Config, run: Run, r: &mut Vec<(String, bool)>, info: &mut Map<String, Value>) -> Result<()> {
-    let tag = run.name();
-    let pg = rig.run_page(cfg, run, &[]).await?;
-    let ui = Ui::new(&pg);
-    // narrow forces col: the terminal is a column of the dock, not a frame
-    let term = if run == Run::Narrow { ui.column_terminal(CELL) } else { ui.terminal(CELL) };
-    let painted = || async { Ok(paints(&term_text(&term).await?) > 0) };
-    r.push((format!("{tag}: painted"), ui.until(20.0, painted).await?));
-    pg.settled().await?; // the first fit's resizes are answered once the page has drawn and its transitions ended
-    let before = paints(&term_text(&term).await?);
-    info.insert(format!("{tag} before"), json!(before));
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
-    info.insert(format!("{tag} reload_at"), json!(format!("{now:.3}")));
-    pg.open(&rig.url).await?;
-    r.push((format!("{tag}: reattached"), ui.until(20.0, painted).await?));
-    // the repaint is the painter's next PAINT line past the count read before the reload (the guard bounds a stall)
-    ui.until(20.0, || async { Ok(paints(&term_text(&term).await?) > before) }).await?;
-    let text = term_text(&term).await?;
-    let after = paints(&text);
-    info.insert(format!("{tag} after"), json!(after));
-    info.insert(format!("{tag} screen"), json!(text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect::<String>()));
-    r.push((format!("{tag}: repainted"), after > before));
-    info.insert(format!("{tag} page_errors"), json!(pg.logs().into_iter().filter(|e| e.contains("EXC")).take(3).collect::<Vec<_>>()));
-    rig.close_page(pg).await
+/// The world between `main` and the launch: `group::run` launches with no argument but the
+/// launch state, and its end consumes the world.
+static WORLD: Mutex<Option<World>> = Mutex::new(None);
+
+fn put(w: World) {
+    *WORLD.lock().unwrap_or_else(PoisonError::into_inner) = Some(w);
 }
 
+fn take() -> Option<World> {
+    WORLD.lock().unwrap_or_else(PoisonError::into_inner).take()
+}
 
-async fn main(ctx: Ctx) -> Result<Outcome> {
-    let mut rig = Rig::new(&ctx.dir, false)?;
+/// The CLI built, every case's program in the project, the host started bare (no garage frame,
+/// no tree cell) and a Chrome left warm.
+async fn up(rig: &mut Rig) -> Result<()> {
     rig.build(&[], None).await?;
     rig.make_home()?;
     std::fs::create_dir_all(&rig.proj)?;
-    std::fs::write(rig.proj.join("painter.py"), PAINTER)?;
-    let mut r: Vec<(String, bool)> = Vec::new();
-    let mut info: Map<String, Value> = Map::new();
-    let test = ctx.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let mut ran: Vec<&'static str> = Vec::new();
-    let res: Result<()> = async {
-        // the exec agent the frame shows, placed with `meta`; its program started by the operator (the page attaches)
-        let (cell, argv) = term_cell(CELL, "painter.py", [40, 40, 520, 320]);
-        rig.init(&[cell], &[], false).await?;
-        info.insert("start".into(), rig.start_term(CELL, &argv).await?);
-        let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
-        for run in ui_registry::runs_of(&cfg, &all, &test)? {
-            if cfg.driver(run) != Driver::Chrome {
-                info.insert(format!("{} run", run.name()), json!("not here: WebKitGTK is driven by its own probe (E88)"));
-                continue;
+    let files = [e79::files(), e80::files(), e82::files(), e81::files()];
+    for (name, text) in files.into_iter().flatten() {
+        std::fs::write(rig.proj.join(name), text)?;
+    }
+    rig.init(&[], &[], false).await
+}
+
+fn launch(_: &str) -> Fut<'_, World> {
+    Box::pin(async move {
+        let mut w = take().ok_or("the group's world is not set")?;
+        match up(&mut w.rig).await {
+            Ok(()) => Ok(w),
+            Err(e) => {
+                w.rig.stop().await;
+                put(w);
+                Err(e)
             }
-            drive(&mut rig, &cfg, run, &mut r, &mut info).await?;
-            ran.push(run.name());
+        }
+    })
+}
+
+fn reset<'a>(w: &'a mut World, _: &'a Case) -> Fut<'a, ()> {
+    Box::pin(async move {
+        if w.played == 0 {
+            // a fresh launch: nothing made, no page opened yet
+            return Ok(());
+        }
+        // the last case's terminals, last made first: their jobs and PTY counters go with them
+        reset::delete_made(&w.rig, std::mem::take(&mut w.made)).await?;
+        // the origin's localStorage cleared through a page of the canvas, then closed: the next
+        // case's page keeps no view, column tree or dock tabs of the last one's
+        let (pw, ph) = DEFAULT_SIZE;
+        let pg = w.rig.page(pw, ph, &[]).await?;
+        reset::clear_page(&mut w.rig, pg).await
+    })
+}
+
+fn play<'a>(w: &'a mut World, c: &'a Case) -> Fut<'a, ()> {
+    Box::pin(async move {
+        w.played += 1;
+        let before = w.checks;
+        match c.id.as_str() {
+            e79::ID => e79::case(w).await?,
+            e80::ID => e80::case(w).await?,
+            e82::ID => e82::case(w).await?,
+            e81::ID => e81::case(w).await?,
+            other => return Err(format!("no body for case {other}").into()),
+        }
+        if w.checks == before {
+            return Err("the case made no check".into());
         }
         Ok(())
+    })
+}
+
+fn end(mut w: World) -> Fut<'static, ()> {
+    Box::pin(async move {
+        w.rig.stop().await;
+        put(w);
+        Ok(())
+    })
+}
+
+/// The cases `spec`'s `cases:` lists, in its order, each with its budget; and the ids it lists
+/// that are no case of this group.
+fn cases_of(spec: &Value) -> (Vec<Case>, Vec<String>) {
+    let (mut cases, mut unknown) = (Vec::new(), Vec::new());
+    for id in spec
+        .get("cases")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        match BUDGETS.iter().find(|(c, _)| *c == id) {
+            Some((_, secs)) => cases.push(Case::new(id, LAUNCH, *secs)),
+            None => unknown.push(id.to_string()),
+        }
     }
-    .await;
-    rig.stop().await;
-    res?;
-    let log = rig.proj.join("paints.log");
-    let lines: Vec<String> = if log.is_file() { read_lossy(&log).lines().map(str::to_string).collect() } else { Vec::new() };
-    info.insert("paints".into(), json!(lines));
-    let ok = !r.is_empty() && r.iter().all(|(_, v)| *v);
-    rig.summary.insert("checks".into(), Value::Object(r.iter().map(|(k, v)| (k.clone(), json!(v))).collect()));
-    rig.summary.insert("info".into(), Value::Object(info.clone()));
-    let note = if ok {
-        let each: Vec<String> = ran.iter().map(|t| format!("{t}: paints {} → {}", info[&format!("{t} before")], info[&format!("{t} after")])).collect();
-        format!("{} across the reload", each.join(", "))
-    } else {
-        format!("failed: {} · {}", r.iter().filter(|(_, v)| !*v).map(|(k, _)| k.as_str()).collect::<Vec<_>>().join(", "), Value::Object(info.clone()))
-    };
-    Ok(rig.finish(ok, &note))
+    (cases, unknown)
+}
+
+async fn main(ctx: Ctx) -> Result<Outcome> {
+    let spec: Value = serde_yaml::from_str(&std::fs::read_to_string(ctx.dir.join("test.yaml"))?)?;
+    let (cases, unknown) = cases_of(&spec);
+    put(World {
+        rig: Rig::new(&ctx.dir, false)?,
+        r: Checks::default(),
+        info: Map::new(),
+        made: Vec::new(),
+        checks: 0,
+        played: 0,
+    });
+    let outcomes = group::run(&cases, launch, reset, play, end).await;
+    let mut w = take().ok_or("the group's world was not handed back")?;
+    for id in &unknown {
+        w.r.set(
+            &format!("{id}: `cases:` names no case of this group"),
+            false,
+        );
+    }
+    // a case that errored, ran over its budget or made no check fails by its note
+    for o in outcomes.iter().filter(|o| !o.ok) {
+        w.r.set(&o.note, false);
+    }
+    if cases.is_empty() {
+        w.r.set("the group's `cases:` names a case", false);
+    }
+    w.info
+        .insert("cases".into(), json!(group::verdict(&outcomes).1));
+    let World {
+        mut rig, r, info, ..
+    } = w;
+    Ok(r.finish(&mut rig, info, INFO_PRINT))
 }
 
 #[cfg(test)]
@@ -136,8 +253,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_newest_paint_counts() {
-        assert_eq!(paints("PAINT-2 24x80 PAINT-11 x"), 11);
-        assert_eq!(paints("nothing"), 0);
+    fn the_cases_follow_the_yaml_and_refuse_a_stranger() {
+        let spec = json!({"cases": ["E79", "E80", "E99", "E81"]});
+        let (cases, unknown) = cases_of(&spec);
+        let ids: Vec<&str> = cases.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["E79", "E80", "E81"]);
+        assert_eq!(unknown, ["E99"]);
+        assert!(cases.iter().all(|c| c.launch == LAUNCH));
+        assert_eq!(cases[2].budget.as_secs(), 210);
+    }
+
+    #[test]
+    fn the_checked_in_yaml_lists_every_case_once_the_restart_last() {
+        let dir = fantastic_e2e::repo_root().join("src/tui/e2e/tests/canvas/E79_reload_repaint");
+        let spec: Value =
+            serde_yaml::from_str(&std::fs::read_to_string(dir.join("test.yaml")).unwrap()).unwrap();
+        let (cases, unknown) = cases_of(&spec);
+        assert!(unknown.is_empty(), "{unknown:?}");
+        let ids: Vec<&str> = cases.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["E79", "E80", "E82", "E81"]);
     }
 }

@@ -15,19 +15,24 @@
 //! wide is the free canvas, zoomed by the wheel on its background; narrow (under the breakpoint)
 //! forces col, which draws the terminal as a column of the dock over the whole pane, at scale 1:
 //! the press at zoom 1 holds there, and the zoomed presses are noted as not applying.
+//!
+//! It runs as a case of E79's group (#925, `E79_reload_repaint/probe.rs`): its checks are named
+//! `E80: <run>: <check>`.
 
+use super::World;
 use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::browser::term_probe::{raw_tty_py, term_cell};
 use fantastic_e2e::ui::{term, Terminal, Ui};
 use fantastic_e2e::ui_registry::{self, Config, Driver, Run};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::oslayer::read_lossy;
-use fantastic_e2e::probe::{Ctx, Probe};
-use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
 
-pub const PROBE: Probe = Probe { id: "terminal_zoom_click", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
+/// The case id: the first word of its checks.
+pub const ID: &str = "E80";
+/// Its registry entry (#926): the runs it plays.
+const ENTRY: &str = "E80_terminal_zoom_click";
 
 const CLICKS_BODY: &str = r#"import os, re, sys
 sys.stdout.write("\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b[HREADY")
@@ -43,6 +48,13 @@ while True:
 const CELL: &str = "cell_clicks";
 const COL: f64 = 6.0;
 const ROW: f64 = 4.0;
+
+/// The program the group's launch writes into the project for this case.
+#[must_use]
+pub fn files() -> Vec<(&'static str, String)> {
+    vec![("clicks.py", format!("{}{CLICKS_BODY}", raw_tty_py()))]
+}
+
 fn clicks(log: &std::path::Path) -> Vec<String> {
     if log.is_file() {
         read_lossy(log).lines().map(str::to_string).collect()
@@ -140,45 +152,39 @@ async fn drive(rig: &mut Rig, log: &std::path::Path, cfg: &Config, run: Run, r: 
 }
 
 
-async fn main(ctx: Ctx) -> Result<Outcome> {
-    let mut rig = Rig::new(&ctx.dir, false)?;
-    rig.build(&[], None).await?;
-    rig.make_home()?;
-    std::fs::create_dir_all(&rig.proj)?;
-    std::fs::write(rig.proj.join("clicks.py"), format!("{}{CLICKS_BODY}", raw_tty_py()))?;
-    let log = rig.proj.join("clicks.log");
+/// THE CASE (#925): its terminal made by the page's create (the group's reset deletes it), its
+/// program started, then each Chrome run its registry entry lists. The canvas zoom is the page's
+/// own (a fresh page starts at 1): each run's page is closed at its end.
+///
+/// # Errors
+/// The create, the start or a page failed.
+pub async fn case(w: &mut World) -> Result<()> {
+    let log = w.rig.proj.join("clicks.log");
     let mut r: Vec<(String, bool)> = Vec::new();
     let mut info: Map<String, Value> = Map::new();
-    let test = ctx.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let res: Result<()> = async {
         // the exec agent the frame shows, placed with `meta`; its program started by the operator (the page attaches)
         let (cell, argv) = term_cell(CELL, "clicks.py", [500, 300, 420, 300]);
-        rig.init(&[cell], &[], false).await?;
-        info.insert("start".into(), rig.start_term(CELL, &argv).await?);
+        w.terminal(&cell).await?;
+        info.insert("start".into(), w.rig.start_term(CELL, &argv).await?);
         let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
-        for run in ui_registry::runs_of(&cfg, &all, &test)? {
+        for run in ui_registry::runs_of(&cfg, &all, ENTRY)? {
             if cfg.driver(run) != Driver::Chrome {
                 info.insert(format!("{} run", run.name()), json!("not here: WebKitGTK is driven by its own probe (E88)"));
                 continue;
             }
-            drive(&mut rig, &log, &cfg, run, &mut r, &mut info).await?;
+            drive(&mut w.rig, &log, &cfg, run, &mut r, &mut info).await?;
         }
         Ok(())
     }
     .await;
-    rig.stop().await;
-    res?;
-    let ok = !r.is_empty() && r.iter().all(|(_, v)| *v);
-    rig.summary.insert("checks".into(), Value::Object(r.iter().map(|(k, v)| (k.clone(), json!(v))).collect()));
-    rig.summary.insert("info".into(), Value::Object(info.clone()));
-    let note = if ok {
+    if res.is_ok() && r.iter().all(|(_, v)| *v) {
         // the presses made, in order: their run and the scale each landed at
         let scales: Vec<String> = r.iter().filter_map(|(k, _)| info.get(k).map(|v| format!("{k} {}", v["scale"]))).collect();
-        format!("a press lands on ({}, {}): {}", COL as i64, ROW as i64, scales.join(", "))
-    } else {
-        format!("failed: {} · {}", r.iter().filter(|(_, v)| !*v).map(|(k, _)| k.as_str()).collect::<Vec<_>>().join(", "), Value::Object(info.clone()))
-    };
-    Ok(rig.finish(ok, &note))
+        info.insert("note".into(), json!(format!("a press lands on ({}, {}): {}", COL as i64, ROW as i64, scales.join(", "))));
+    }
+    w.fold(ID, r, info);
+    res
 }
 
 #[cfg(test)]
