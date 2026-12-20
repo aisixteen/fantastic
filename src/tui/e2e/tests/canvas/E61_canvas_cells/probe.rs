@@ -25,8 +25,8 @@
 //! has no column either. Its first double-click is on the bare canvas in the page's middle; once a
 //! column fills the pane, its second is on the strip above the columns (the canvas's own, where
 //! the view switch sits in a wide tab and none is drawn under 768 px). Each run makes its own peer
-//! canvas and card, and the cells a run made on the main canvas are deleted after it, so the next
-//! run starts on a bare canvas again.
+//! canvas and card, and the cells a run made on the main canvas are deleted after it (its peer
+//! canvas among them: a peer is a child of the main canvas), so the next run starts on a bare canvas again.
 
 use fantastic_e2e::browser::dev_surface::shlex_join;
 use fantastic_e2e::browser::ordered_checks::Checks;
@@ -186,13 +186,16 @@ fn job_lines(status: &Value) -> Vec<Value> {
         .collect()
 }
 
-/// What a run made on the main canvas: its coding terminal and its tree.
+/// What a run made on the main canvas: its coding terminal, its tree and its peer canvas (a
+/// child of the main canvas, so a cell of it), and the card on that peer.
 struct Made {
     backend: String,
     tree: Option<String>,
+    peer: String,
+    card: String,
 }
 
-async fn first(rig: &mut Rig, fake: &Path, r: &mut Checks, info: &mut Map<String, Value>, reveal_log: &mut Vec<Value>, cfg: &ui_registry::Config, run: Run) -> Result<(Made, String)> {
+async fn first(rig: &mut Rig, fake: &Path, r: &mut Checks, info: &mut Map<String, Value>, reveal_log: &mut Vec<Value>, cfg: &ui_registry::Config, run: Run) -> Result<Made> {
     let tag = run.name();
     let [(cx, cy), (tx, ty)] = spots(run);
     let secs = rig.limits["seconds"].as_f64().unwrap_or(0.0);
@@ -258,7 +261,7 @@ async fn first(rig: &mut Rig, fake: &Path, r: &mut Checks, info: &mut Map<String
     pg.frames(6).await?;
     r.set(&format!("{tag}: peer_empty"), empty(pg, &peer, run).await?);
     rig.close_page(rp).await?;
-    Ok((Made { backend, tree }, peer))
+    Ok(Made { backend, tree, peer, card: String::new() })
 }
 
 async fn second(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, cfg: &ui_registry::Config, run: Run, peer: &str, card: &str) -> Result<()> {
@@ -290,7 +293,8 @@ const CARD_PY: &str = "import fantastic_agent as fa\n\nfa.serve({})\n";
 /// One run: a) to f) on its own pages, peer and card.
 async fn drive(rig: &mut Rig, fake: &Path, r: &mut Checks, info: &mut Map<String, Value>, reveal_log: &mut Vec<Value>, cfg: &ui_registry::Config, run: Run) -> Result<Made> {
     let tag = run.name();
-    let (made, peer) = first(rig, fake, r, info, reveal_log, cfg, run).await?;
+    let mut made = first(rig, fake, r, info, reveal_log, cfg, run).await?;
+    let peer = made.peer.clone();
     // the peer is a canvas of its own: its own record, its own state
     let g1 = rig.canvas_state(ROOT).await?["canvas"].clone();
     let g2 = rig.canvas_state(&peer).await?["canvas"].clone();
@@ -302,6 +306,7 @@ async fn drive(rig: &mut Rig, fake: &Path, r: &mut Checks, info: &mut Map<String
     let seeded = rig.seed(&peer, &rec).await.unwrap_or_else(|e| json!({"error": e.to_string()}));
     info.insert(format!("{tag} card"), seeded);
     second(rig, r, info, cfg, run, &peer, &card).await?;
+    made.card = card;
     Ok(made)
 }
 
@@ -314,8 +319,14 @@ async fn runs(rig: &mut Rig, fake: &Path, r: &mut Checks, info: &mut Map<String,
         }
         let made = drive(rig, fake, r, info, reveal_log, &cfg, run).await?;
         // the next run starts on a bare main canvas: the cells this one made there are deleted
-        for id in std::iter::once(made.backend).chain(made.tree).filter(|id| !id.is_empty()) {
-            rig.page_call(ROOT, ROOT, json!({"type": "delete", "id": id})).await?;
+        // (its peer canvas is one: a child of the main canvas), the card on the peer first
+        let mut steps = vec![(made.peer.clone(), made.card)];
+        steps.extend([Some(made.backend), made.tree, Some(made.peer)].into_iter().flatten().map(|id| (ROOT.to_string(), id)));
+        for (canvas, id) in steps.into_iter().filter(|(c, id)| !c.is_empty() && !id.is_empty()) {
+            let said = rig.page_call(&canvas, &canvas, json!({"type": "delete", "id": id})).await?;
+            if said.get("error").is_some() {
+                return Err(format!("{canvas} delete {id}: {said}").into());
+            }
         }
     }
     Ok(())

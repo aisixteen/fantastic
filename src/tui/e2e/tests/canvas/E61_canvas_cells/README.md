@@ -22,5 +22,6 @@ real coding agent (it prints a marker, then echoes what is typed).
 each cell as a frame. `narrow` (390 x 844) forces col: no sidebar, each cell a column of one dock, so
 `bare` also wants no column, the terminal, the tree and the card are read in their columns, and the
 second double-click is on the strip above the columns. Each run makes its own peer
-(`canvas_second`, `canvas_second_narrow`) and card, and deletes the cells it made on the main canvas.
+(`canvas_second`, `canvas_second_narrow`) and card, and deletes the cells it made on the main canvas
+(the peer is one: a child of the main canvas, so a column of the next run's narrow page).
 The `webkit` run is not driven here (E88 drives WebKitGTK).
