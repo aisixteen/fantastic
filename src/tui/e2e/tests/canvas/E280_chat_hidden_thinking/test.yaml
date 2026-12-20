@@ -5,6 +5,6 @@ title: "the chat view's cases on one host (#925): an empty thinking block shows 
 runner: probe.rs
 costs: free
 limits:
-  seconds: 231
+  seconds: 450   # the cases' budgets together (#925): E280 90, E281 90, E298 150, E304 120
 env: {}
 cases: [E280, E281, E298, E304]
