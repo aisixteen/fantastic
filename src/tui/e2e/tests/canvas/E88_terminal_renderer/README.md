@@ -1,5 +1,21 @@
 # E88 `terminal_renderer` — the terminals' renderer per webview
 
+THE GROUP (#925, Terminal-B). E88 hosts a group: `probe.rs` launches once and runs the cases its
+`test.yaml` lists under `cases:`, in order, each its own pass or fail within its own budget:
+
+| case | what | budget |
+|---|---|---|
+| E88 | this README: the terminals' renderer per webview (`case.rs`) | 540 s |
+| E70 | `../E70_mobile_scroll/case.rs`: a phone-wide tab with a live terminal, lines typed, then the column scrolled burst after burst; the frame rate and the host's call lines per second hold (`no_blur_cost`, `host_quiet_at_rest` per Chrome run) | 180 s |
+
+The launch: a fresh project holding E65's `ticker.py`, the canvas with no cell, the free canvas
+(spatial). Each case makes its cells by the page's `create` (E88 its four terminals, E70 its
+terminal and panels `a`, `b`). The reset before each case, through calls only: what the cases made
+is deleted (last made first), then every other child the canvas did not have at launch (E70 counts
+the host's call lines at rest, so E88's streaming terminals are gone before it starts); the canvas's
+`terminal_renderer` back to `auto`; the page's storage cleared. Every check name starts with its
+case (`E88: wide: auto is webgl in Chrome`). `--id E70` runs the whole group.
+
 Phase 7 (#52): a view's terminals draw with the shared WebGL renderer, except
 in WebKitGTK (the app on Linux, GNOME Web), where `auto` uses xterm's DOM
 renderer. WebKitGTK can back WebGL with a slow path that reports no error, so
@@ -9,8 +25,8 @@ it is known by the webview: by the shell's flag
 choice is the canvas state's `terminal_renderer`, and what draws (`in_use`) is each
 frame body's `dataset.renderer`. No check reads a `why`.
 
-Seeded: 4 terminals, each an exec agent placed under the canvas (E65's `seeds(4)`),
-its login shell started by the operator, each running E65's `ticker.py` through its
+Made by the page: 4 terminals, each an exec agent the page's `create` places on the canvas at
+E65's `seeds(4)` geometry, its login shell started by the operator, each running E65's `ticker.py` through its
 own `write`, so 4 terminals stream 5 lines/s. The host-side jobs are shared by every lane.
 
 THE MEASUREMENT, the same in every lane: `window.__measure(cid, mk)` types
@@ -26,8 +42,8 @@ rAF frame-rate sample, for information.
 THE RUNS (#926). The probe runs once in each run its registry tag (`layout`) lists, at the
 viewport and through the driver the registry's `runs:` map gives the run (`rig.run_page` for
 Chrome, `WebKitGtk::start` at the run's viewport for WebKitGTK); every check name starts with
-the run (`wide: auto is webgl in Chrome`). The four streams are started once, by the first Chrome
-run (`<run>: 4 terminals streaming 5 lines/s`). `wide` is the Chrome lane below, `webkit` the
+the case and the run (`E88: wide: auto is webgl in Chrome`). The four streams are started once, by
+the first Chrome run (`E88: <run>: 4 terminals streaming 5 lines/s`). `wide` is the Chrome lane below, `webkit` the
 WebKitGTK lane; `narrow` is the narrow run below.
 
 CHROME LANE (the `wide` run, every OS, Chrome at 1400 x 900):
@@ -87,9 +103,9 @@ render and presented p50/p95, so a CI log keeps them on a pass too. When a
 latency bound fails, the numbers go on #52 and the bound stays: changing it is
 the maintainer's call.
 
-## The probe (`probe.rs`)
+## The probe (`probe.rs`, the group's host; this case in `case.rs`)
 
-Run it by hand with
+Run the group by hand with
 `fantastic-e2e probe src/tui/e2e/tests/canvas/E88_terminal_renderer`. The Chrome lane is the
 shared CDP client. THE WEBKITGTK LANE NOW RUNS UNDER WEBKITWEBDRIVER (`fantastic_e2e::webdriver`, one
 W3C client over `http.rs`, shared with the Linux app e2e): `WebKitWebDriver` (under `xvfb-run -a -s
