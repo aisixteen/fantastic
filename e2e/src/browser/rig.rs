@@ -202,7 +202,12 @@ pub fn canvas_hand() -> Map<String, Value> {
         CANVAS.to_string(),
         json!({"call": CANVAS_VERBS, "create": {"who": ["*"], "what": "*"}}),
     );
-    m.insert("files".to_string(), json!({"call": ["*"]}));
+    // the project's files as the main canvas holds them (its blueprint line): a child gets
+    // no more than its parent holds
+    m.insert(
+        "files".to_string(),
+        json!({"call": ["list", "read", "watch_path", "unwatch_path", "watch"]}),
+    );
     m
 }
 
@@ -1905,7 +1910,11 @@ mod tests {
             chat["can"].get("exec").is_none(),
             "no line on an agent the probe did not hand it"
         );
-        assert_eq!(chat["can"]["files"], json!({"call": ["*"]}));
+        assert_eq!(
+            chat["can"]["files"],
+            json!({"call": ["list", "read", "watch_path", "unwatch_path", "watch"]}),
+            "the main canvas's own line on the files, no more"
+        );
         assert_eq!(prov["id"], "ai_x_provider");
         assert_eq!(
             (
