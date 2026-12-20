@@ -400,9 +400,12 @@ fn fit(pass: &Pass, who: &For, messages: &[Value]) -> Result<Fitted, ProjectFail
     // there's no room for BOTH, fail loud (so the trim below never drops the live message).
     if body_budget < last_cost + NOTICE_ENVELOPE_RESERVE {
         let window = resolve_context_window(&meta, model_window);
-        let hint = format!(
-            "the system prompt ({sys_tokens} tok) leaves no room in the {window}-token \
-             window for even one message; reduce agents/menu or raise context_window"
+        let hint = crate::REFUSALS.render(
+            "projection.too_small",
+            &[
+                ("sys_tokens", &sys_tokens.to_string()),
+                ("window", &window.to_string()),
+            ],
         );
         *state.projection.lock().expect("projection poisoned") =
             Some(json!({"fired": false, "too_small": true}));
@@ -440,10 +443,13 @@ fn fit(pass: &Pass, who: &For, messages: &[Value]) -> Result<Fitted, ProjectFail
         // `f"... {strat_name!r} (valid: {strategy_names()})"` — the repr of
         // the VALUE, and `str(list)` of the registry's names.
         return Err(ProjectFail::Refusal(json!({
-            "error": format!(
-                "{name}: unknown context_strategy {} (valid: {})",
-                py_repr_value(&strat_value),
-                py_repr_value(&json!(crate::strategies::STRATEGY_NAMES)),
+            "error": crate::REFUSALS.render(
+                "projection.unknown_strategy",
+                &[
+                    ("name", &name.to_string()),
+                    ("value", &py_repr_value(&strat_value)),
+                    ("valid", &py_repr_value(&json!(crate::strategies::STRATEGY_NAMES))),
+                ],
             ),
         })));
     };
@@ -455,17 +461,24 @@ fn fit(pass: &Pass, who: &For, messages: &[Value]) -> Result<Fitted, ProjectFail
         // a request over the model's image limit is refused for that reason (#915), not as a full context
         if images_over {
             return Err(ProjectFail::Refusal(json!({
-                "error": format!(
-                    "{name}: too many images: {image_count} in the request, and this model takes {} per request — remove images, clear, or choose another context_strategy",
-                    max_images.unwrap_or_default()
+                "error": crate::REFUSALS.render(
+                    "projection.too_many_images",
+                    &[
+                        ("name", &name.to_string()),
+                        ("image_count", &image_count.to_string()),
+                        ("max", &max_images.unwrap_or_default().to_string()),
+                    ],
                 ),
             })));
         }
         return Err(ProjectFail::Refusal(json!({
-            "error": format!(
-                "{name}: context full: {}k of {}k tokens — clear, fold by hand, or raise context_window",
-                total(&messages) / 1000,
-                b / 1000
+            "error": crate::REFUSALS.render(
+                "projection.context_full",
+                &[
+                    ("name", &name.to_string()),
+                    ("used", &(total(&messages) / 1000).to_string()),
+                    ("budget", &(b / 1000).to_string()),
+                ],
             ),
         })));
     }

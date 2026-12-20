@@ -75,65 +75,50 @@ macro_rules! fold_sections {
 
 /// The fold ask, `{budget}` filled in.
 pub const FOLD_PROMPT: &str = concat!(
-    "FOLD this finished piece of work in AT MOST ~{budget} tokens. First line: a \
-one-sentence title (what it was and how it ended). Then a blank line. Then these ",
+    include_str!("../res/fold_head_titled.txt"),
     fold_sections!()
 );
 
 /// The fold ask for a stretch whose title is its latest `line_summary` (#709): the
 /// summariser writes only the body.
-pub const FOLD_BODY_PROMPT: &str = concat!(
-    "FOLD this finished piece of work in AT MOST ~{budget} tokens. Its title is \
-written already: write only these ",
-    fold_sections!()
-);
+pub const FOLD_BODY_PROMPT: &str =
+    concat!(include_str!("../res/fold_head_body.txt"), fold_sections!());
 
 /// The one re-summarise for an OVERSIZED summary.
-pub const RESUMMARIZE: &str =
-    "Your summary below is ~{got} tokens; the budget is {budget}. Rewrite it to fit — \
-keep the title line, the reasons, the binding rules and every quoted error; drop \
-narration. Output only the summary.\n\n";
+pub const RESUMMARIZE: &str = include_str!("../res/fold_resummarize.txt");
 
 /// The one re-summarise for a summary that leaves out ids or paths its members name
 /// (`{missing}`, `{budget}`).
 pub const RESUMMARIZE_STATE: &str = include_str!("../res/fold_state_missing.txt");
 
 /// The one re-summarise for a CUT summary.
-pub const RESUMMARIZE_CUT: &str =
-    "Your summary below was CUT OFF at the budget ({budget} tokens) before it ended. \
-Write it again, shorter, so it ENDS within the budget — keep the title line, the \
-reasons, the binding rules and every quoted error; drop narration. Output only \
-the summary.\n\n";
+pub const RESUMMARIZE_CUT: &str = include_str!("../res/fold_resummarize_cut.txt");
 
 /// [`RESUMMARIZE`] for a body without a title line.
-pub const RESUMMARIZE_BODY: &str =
-    "Your summary below is ~{got} tokens; the budget is {budget}. Rewrite it to fit — \
-keep the reasons, the binding rules and every quoted error; drop narration. Output \
-only the summary.\n\n";
+pub const RESUMMARIZE_BODY: &str = include_str!("../res/fold_resummarize_body.txt");
 
 /// [`RESUMMARIZE_CUT`] for a body without a title line.
-pub const RESUMMARIZE_BODY_CUT: &str =
-    "Your summary below was CUT OFF at the budget ({budget} tokens) before it ended. \
-Write it again, shorter, so it ENDS within the budget — keep the reasons, the \
-binding rules and every quoted error; drop narration. Output only the summary.\n\n";
+pub const RESUMMARIZE_BODY_CUT: &str = include_str!("../res/fold_resummarize_body_cut.txt");
 
 /// The runtime's own lines besides the reply and fold headers (the grammar's) — never
 /// "what the user said".
-const RUNTIME: [&str; 6] = [
-    "[no call",
-    "[context-notice",
-    "[recall",
-    "[late reply",
-    "[cleared ",
-    "[fork of ",
-];
+fn runtime_prefixes() -> [&'static str; 6] {
+    [
+        crate::REFUSALS.text("fold.runtime_no_call"),
+        "[context-notice",
+        "[recall",
+        crate::REFUSALS.text("fold.runtime_late_reply"),
+        "[cleared ",
+        crate::REFUSALS.text("fold.runtime_fork"),
+    ]
+}
 
-/// Whether `c` opens with a line the runtime wrote: a reply or fold header, or one of [`RUNTIME`].
+/// Whether `c` opens with a line the runtime wrote: a reply or fold header, or one of [`runtime_prefixes`].
 fn is_runtime_line(c: &str) -> bool {
     let g = crate::grammar::Grammar::shipped();
     c.starts_with(g.header("reply"))
         || c.starts_with(g.header("fold"))
-        || RUNTIME.iter().any(|p| c.starts_with(p))
+        || runtime_prefixes().iter().any(|p| c.starts_with(p))
 }
 
 fn path_re() -> &'static regex::Regex {
@@ -236,7 +221,10 @@ pub fn mechanical_index(rows: &[Value], chain: &[usize]) -> String {
     if !idents.is_empty() {
         lines.push(format!("identifiers: {}", idents.join(", ")));
     }
-    lines.extend(said.into_iter().map(|u| format!("user said: {u}")));
+    lines.extend(
+        said.into_iter()
+            .map(|u| crate::REFUSALS.render("fold.user_said", &[("u", &u)])),
+    );
     if lines.is_empty() {
         String::new()
     } else {
@@ -404,16 +392,22 @@ pub(crate) fn summarize(
         }
         if retries == SUMMARY_RETRIES {
             let ids: Vec<i64> = chain.iter().filter_map(|&i| row_id(&rows[i])).collect();
-            return Err(FoldFail::Summary(FoldSummaryError(format!(
-                "fold: the summary of rows {}…{} was {} its {budget}-token budget after \
-                 {SUMMARY_RETRIES} re-summarises — nothing folded",
-                ids.first().copied().unwrap_or(0),
-                ids.last().copied().unwrap_or(0),
-                if cut {
-                    "cut off at".to_string()
-                } else {
-                    format!("~{got} tokens, over")
-                }
+            return Err(FoldFail::Summary(FoldSummaryError(crate::REFUSALS.render(
+                "fold.failed",
+                &[
+                    ("from", &ids.first().copied().unwrap_or(0).to_string()),
+                    ("to", &ids.last().copied().unwrap_or(0).to_string()),
+                    (
+                        "how",
+                        &if cut {
+                            crate::REFUSALS.text("fold.cut_off_at").to_string()
+                        } else {
+                            format!("~{got} tokens, over")
+                        },
+                    ),
+                    ("budget", &budget.to_string()),
+                    ("retries", &SUMMARY_RETRIES.to_string()),
+                ],
             ))));
         }
         retries += 1;
@@ -621,6 +615,14 @@ pub fn fold_down(
     let total = |ms: &[Value]| ctx.pass.tokens_all(ms);
     let mut view = render(&rows);
     let mut folds: Vec<Value> = Vec::new();
+    // A QUESTION TO THE PERSON STILL OPEN (#1260) is never folded: its row stays in the view
+    // until the answer comes ([`crate::asked`])
+    let held = crate::asked::held_rows(&rows, ctx.self_id.as_str());
+    let unheld = |span: Vec<usize>, rows: &[Value]| -> Vec<usize> {
+        span.into_iter()
+            .filter(|&i| !row_id(&rows[i]).is_some_and(|id| held.contains(&id)))
+            .collect()
+    };
     if total(&view) > (budget as f64 * FOLD_AT) as i64 && rows.len() > 2 {
         let target = (budget as f64 * LOW) as i64;
         // ONE FOLD, SIZED BY TOKENS: the oldest rows that bring the view to LOW,
@@ -628,8 +630,8 @@ pub fn fold_down(
         // that still leaves the view over LOW, or nothing foldable is left.
         while total(&view) > target {
             let need = total(&view) - target + SUMMARY_BUDGET;
-            let span = next_span(&rows, &view, KEEP_TAIL, need, &size);
-            if span.is_empty() {
+            let span = unheld(next_span(&rows, &view, KEEP_TAIL, need, &size), &rows);
+            if span.len() < 2 {
                 break;
             }
             let fr = summarize_fold(ctx, &rows, &span)?;
@@ -772,6 +774,64 @@ mod tests {
             rows.push(json!({"role": "assistant", "id": 10 + i, "content": "x".repeat(2000)}));
         }
         rows
+    }
+
+    /// #1260: a question to the person still open is never folded; once answered it folds
+    /// like any row.
+    #[tokio::test]
+    async fn a_fold_leaves_an_open_question_to_the_person_in_the_view() {
+        let own = "asker_ai";
+        let g = crate::grammar::Grammar::shipped();
+        let tag = crate::route::header::reply_head(g, "2", (own, "inquiry"), None, None, None);
+        let asked = json!({"role": "user", "id": 2, "content": format!("{tag}\n{}", json!({"accepted": true, "re": 2, "text": "which one?", "kind": "text"})), "attributes": {"source": own}});
+        let mut rows = vec![
+            json!({"role": "user", "id": 1, "content": "the goal"}),
+            asked,
+        ];
+        for i in 0..12 {
+            rows.push(json!({"role": "assistant", "id": 10 + 2 * i, "content": "x".repeat(2000)}));
+            rows.push(json!({"role": "user", "id": 11 + 2 * i, "content": "ok", "attributes": {"source": "p"}}));
+        }
+        let kernel = Arc::new(fantastic_kernel::Kernel::new());
+        let me = fantastic_kernel::AgentId::from(own);
+        let run = |rows: Vec<Value>| {
+            let answers: Vec<String> = (0..8)
+                .map(|_| "TITLE\n\nwhat happened".to_string())
+                .collect();
+            let refs: Vec<&str> = answers.iter().map(String::as_str).collect();
+            let dp = Pass::for_test(Scripted::new(&refs, 0));
+            let (kernel, me) = (Arc::clone(&kernel), me.clone());
+            async move {
+                let ctx = ProjectionCtx {
+                    budget: 4000,
+                    recent_n: 6,
+                    pass: &dp,
+                    self_id: &me,
+                    kernel: &kernel,
+                    client_id: "cli",
+                };
+                crate::model_format::pass::settled(&dp, None, |_| {
+                    match fold_down(&rows, &ctx, 4000) {
+                        Ok(v) => Ok(v),
+                        Err(FoldFail::Pending) => Err(Pending),
+                        Err(other) => panic!("{other:?}"),
+                    }
+                })
+                .await
+            }
+        };
+        let (_, view, folds, _) = run(rows.clone()).await;
+        assert!(!folds.is_empty(), "the view was over the watermark");
+        assert!(
+            view.iter().any(|r| row_id(r) == Some(2)),
+            "the open question stays"
+        );
+        assert!(folds.iter().all(|f| !crate::folds::refs_of(f).contains(&2)));
+        // answered: the question row folds like the rest
+        let head = crate::route::header::from_head(g, "p", &[], None, Some(2), &[]);
+        rows.insert(2, json!({"role": "user", "id": 3, "content": format!("{head}\nthe first"), "attributes": {"source": "p"}}));
+        let (_, _, folds, _) = run(rows).await;
+        assert!(folds.iter().any(|f| crate::folds::refs_of(f).contains(&2)));
     }
 
     #[tokio::test]

@@ -1,6 +1,6 @@
-//! E53 panel_types — html, GL, terminal, set-up: render + survive reloads.
+//! E53 panel_types — html, GL, terminal, stream: render + survive reloads.
 //!
-//! Why whole product: html, GL, terminal and set-up panels render in a real browser and survive reloads.
+//! Why whole product: html, GL, terminal and stream panels render in a real browser and survive reloads.
 
 use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::ui::Ui;
@@ -101,7 +101,7 @@ async fn pass(ctx: &Ctx, fit: bool) -> Result<Outcome> {
     let mut rig = if fit { Rig::new_fit(&ctx.dir, false)? } else { Rig::new(&ctx.dir, false)? };
     rig.page_hook = true;
     rig.build(&[], None).await?;
-    rig.make_home(None, "plug")?;
+    rig.make_home()?;
     rig.init(&[], &[], false).await?;
     rig.panel("h1", "h1", [700, 60, 340, 240], HTML_JS, "", STILL_PY, &json!({"display_name": "Panel"})).await?;
     rig.panel("g1", "g1", [1100, 60, 280, 200], GL_JS, "", STILL_PY, &json!({"display_name": "Scene"})).await?;

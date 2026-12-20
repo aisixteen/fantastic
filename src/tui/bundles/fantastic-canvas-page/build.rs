@@ -1,63 +1,74 @@
-//! PACK THE CANVAS, then embed it. `src/tui/web/canvas/scripts/pack.sh` builds
-//! `canvas.zip` (the page's `bundle.min.js` and the base thin client's
-//! `client.min.js`) with the canvas's vendored, sha-pinned esbuild
-//! (`scripts/esbuild_pack.sh`, `tools/esbuild`; POSIX sh, no npm, no node); the
-//! zip is copied into OUT_DIR and `include_bytes!`d, so the binary carries the
-//! whole page and nothing is written beside it.
+//! EMBED THE CANVAS PAGE. The page is plain JS, served as native ES modules exactly as it is
+//! written (no bundler): every file under `src/tui/web/canvas/src` is `include_bytes!`d into the
+//! binary through a generated file list (`OUT_DIR/page_files.rs`), so the binary carries the
+//! whole page and nothing is written beside it or into the tree.
 //!
-//! A failed pack FAILS THE BUILD — a binary without its page is not a build.
-//!
-//! The page follows the binary's profile: a build with debug assertions packs
-//! `PACK_PROFILE=debug` (unminified, with the debug page hook `window.__fantastic`, #922),
-//! any other `PACK_PROFILE=release` (minified, no hook; `pack.sh` fails a release pack that
-//! names it).
+//! The page follows the binary's profile (#922): a build with debug assertions serves `debug.js`
+//! with its flag true and serves the debug page hook (`bundles/canvas/page_hook.js`); any other
+//! build serves `debug.js` as it is (false) and leaves the hook's module out.
 
-use std::path::PathBuf;
-use std::process::Command;
+use std::path::{Path, PathBuf};
+
+/// The debug page hook's module, relative to the page's root: served by debug builds only.
+const PAGE_HOOK: &str = "bundles/canvas/page_hook.js";
+/// The page's debug flag module, relative to the page's root.
+const DEBUG_FLAG: &str = "debug.js";
+
+fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
+    let mut entries: Vec<_> = std::fs::read_dir(dir)
+        .expect("read a page dir")
+        .map(|e| e.expect("a page dir entry").path())
+        .collect();
+    entries.sort();
+    for p in entries {
+        if p.is_dir() {
+            walk(root, &p, out);
+            continue;
+        }
+        let rel = p
+            .strip_prefix(root)
+            .expect("under the page root")
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join("/");
+        out.push((rel, p));
+    }
+}
 
 fn main() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets it"));
-    let app = manifest
-        .join("../../web/canvas")
+    let root = manifest
+        .join("../../web/canvas/src")
         .canonicalize()
-        .expect("the canvas app is in the tree");
-    // Rebuild when the app, its pack scripts or the esbuild pin change. The pin is
-    // the manifest, not `tools/` whole: the packer builds its binary under
-    // `tools/esbuild/<platform>/` on a clean checkout, which must not re-trigger.
-    for dir in [
-        app.join("src"),
-        app.join("scripts"),
-        app.join("tools/esbuild/SHA256SUMS"),
-    ] {
-        println!("cargo:rerun-if-changed={}", dir.display());
-    }
-    println!("cargo:rerun-if-env-changed=SOURCE_DATE_EPOCH");
-    // Pack into OUT_DIR, never the source tree: parallel builds of one checkout must not race.
-    let pack_dir =
-        PathBuf::from(std::env::var("OUT_DIR").expect("cargo sets it")).join("canvas-pack");
-    std::fs::create_dir_all(&pack_dir).expect("create the pack dir under OUT_DIR");
-    let zip = pack_dir.join("canvas.zip");
+        .expect("the canvas page is in the tree");
+    println!("cargo:rerun-if-changed={}", root.display());
+    let out_dir = PathBuf::from(std::env::var("OUT_DIR").expect("cargo sets it"));
     // cargo sets CARGO_CFG_DEBUG_ASSERTIONS for a build script when the profile has debug assertions
-    let profile = if std::env::var_os("CARGO_CFG_DEBUG_ASSERTIONS").is_some() {
-        "debug"
-    } else {
-        "release"
-    };
-    let out = Command::new("sh")
-        .arg("scripts/pack.sh")
-        // Forward slashes: Git-for-Windows sh mangles `D:\…` (esbuild_pack.sh makes it absolute).
-        .arg(zip.to_string_lossy().replace('\\', "/"))
-        .current_dir(&app)
-        .env("PACK_PROFILE", profile)
-        .output()
-        .expect("sh runs");
-    if !out.status.success() {
-        panic!(
-            "canvas pack failed:\n{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
+    let debug = std::env::var_os("CARGO_CFG_DEBUG_ASSERTIONS").is_some();
+    let mut files = Vec::new();
+    walk(&root, &root, &mut files);
+    let mut list = String::from("&[\n");
+    for (rel, path) in files {
+        // every directory is watched by its own path: a file added or removed rebuilds
+        if let Some(parent) = path.parent() {
+            println!("cargo:rerun-if-changed={}", parent.display());
+        }
+        println!("cargo:rerun-if-changed={}", path.display());
+        if rel == PAGE_HOOK && !debug {
+            continue;
+        }
+        let path = if rel == DEBUG_FLAG && debug {
+            let flag = out_dir.join("debug.js");
+            std::fs::write(&flag, "export const FANTASTIC_DEBUG = true;\n")
+                .expect("write the debug flag module");
+            flag
+        } else {
+            path
+        };
+        let path = path.to_string_lossy().into_owned();
+        list.push_str(&format!("    ({rel:?}, include_bytes!({path:?})),\n"));
     }
-    let dest = PathBuf::from(std::env::var("OUT_DIR").expect("cargo sets it")).join("canvas.zip");
-    std::fs::copy(&zip, &dest).expect("copy canvas.zip into OUT_DIR");
+    list.push(']');
+    std::fs::write(out_dir.join("page_files.rs"), list).expect("write the page file list");
 }

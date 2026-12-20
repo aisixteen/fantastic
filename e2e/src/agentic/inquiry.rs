@@ -1,53 +1,54 @@
-//! agentic_advanced/inquiry — the model sends the HUMAN an inquiry, and the answer steers it.
+//! agentic_advanced/inquiry — the model asks the PERSON with its own `inquiry`, and the answer
+//! steers it.
 //!
-//! THE HUMAN IS AN AGENT. It has an id, a record, a reflect entry, a gate and a ledger
-//! row like any other peer — so the model DISCOVERS it rather than being told a
-//! convention, and an inquiry is an ordinary `send` whose REPLY is the answer. Nothing
-//! suspends and nothing is scraped out of the model's prose.
-//!
-//! The task itself also comes FROM the human (`user -> ai`, gated, ledgered) instead of
-//! being injected by the harness as an ungated operator send, so the wiring this test
-//! exercises is the wiring a real deployment uses.
+//! THE QUESTION LIVES IN THE ASKING CHAT (#1260, #1270): the person is outside the kernel. The
+//! model sends `inquiry` to ITSELF; it is accepted at once and held in the chat's own history,
+//! listed by the chat's `inquiries`. The person answers IN THE CHAT: a `send` carrying the
+//! question's `re`, through the person's leg (a probe hand here, as the page's connection
+//! agent is in a deployment). That answer row closes the question and wakes the model.
+//! Nothing suspends and nothing is scraped out of the model's prose.
 //!
 //! Two arms, SAME task, different answers — that difference is the measurement:
 //!
-//!   explicit   — the human answers "crimson"; the stored value must be EXACTLY that.
+//!   explicit   — the person answers "crimson"; the stored value must be EXACTLY that.
 //!                (Unguessable, so a model that skipped the inquiry cannot pass this arm.)
-//!   judgement  — the human answers "do your best judgement"; the model must pick a value
+//!   judgement  — the person answers "do your best judgement"; the model must pick a value
 //!                ITSELF and still finish the task.
 //!
 //! Memory is FILES: the answer lands in `prefs.md` through the `prefs` file agent. Scored
-//! on the FILE, never on prose; both arms also require that an inquiry was actually sent
-//! — read off the HUMAN'S OWN TALLY, the only evidence that cannot be faked by talking
+//! on the FILE, never on prose; both arms also require that a question was actually asked
+//! — read off the CHAT'S OWN `inquiries`, the only evidence that cannot be faked by talking
 //! about it.
 
 use super::common::{file_agent, Env, Rig};
 use crate::ai::backends::Backend;
-use crate::ai::connect::{connect, human, human_line, relay, ConnectOpts, HumanOpts};
-use crate::ai::drive::{drive, DriveOpts};
+use crate::ai::connect::{connect, probe_agent, ConnectOpts};
+use crate::ai::drive::{drive, drive_from, DriveOpts};
 use crate::ai::proxy::Limits;
 use crate::ai::wire;
 use crate::host::{Faces, HostKernel};
-use crate::lines::{self, is_unknown};
+use crate::lines;
 use crate::verdict::Outcome;
 use crate::Result;
 use serde_json::{json, Map};
 
-/// The task, as the human gives it.
+/// The person's leg: the hand the answer comes through.
+pub const PERSON_LEG: &str = "person_leg";
+
+/// The task, as the person gives it.
 pub const TASK: &str = "Record the user's favorite color: using the text editor agent `prefs` \
 (reflect it for its verbs), write a file `prefs.md` containing one line \
 `color: <the color>`. You do NOT know their favorite color and you must \
-not guess it — send the human an inquiry: reflect the tree to find the agent that says \
-it is the human, and `send` it an `inquiry`. It is accepted at once; the \
-human reads it and the answer arrives LATER as a message under that \
-call's pid, and it wakes you: end your answer with `done` until then. If the answer names a \
-color, record exactly that. If the answer leaves the choice to you, pick \
+not guess it — ask the person: `send` an `inquiry` to YOURSELF (your own id). It is \
+accepted at once; the person reads it and the answer arrives LATER as a message \
+naming that question, and it wakes you: end your answer with `done` until then. If the \
+answer names a color, record exactly that. If the answer leaves the choice to you, pick \
 one yourself and record it. When the file is written, you are done — stop.";
 
-/// What one arm leaves behind: the human's inquiry tally, `prefs.md`, how the run was cut.
+/// What one arm leaves behind: the chat's open questions, `prefs.md`, how the run was cut.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Arm {
-    /// Inquiries the human received (its own tally).
+    /// Questions the chat held open when the person read them (its own `inquiries`).
     pub received: i64,
     /// What `prefs.md` holds (`""` when there is none).
     pub content: String,
@@ -84,24 +85,10 @@ async fn arm_on(
 ) -> Result<Arm> {
     let aid = format!("ai_{name}");
     file_agent(k, "kernel_store", ".", None).await?;
-    // THE HUMAN. `answer` is the whole policy — one bundle serves both arms, and a test
-    // chooses what the person says by writing a record. The AI's question reaches it by
-    // the AI's own `user` line; without it the question is REFUSED, which is the correct
-    // behaviour for a human nobody wired. Its own line on the AI is written once the AI
-    // exists.
-    human(
-        k,
-        HumanOpts {
-            ai: Vec::new(),
-            answer: answer.into(),
-            ..HumanOpts::default()
-        },
-    )
-    .await?;
     file_agent(k, "prefs", ".", Some("The user's preference files.")).await?;
 
     let mut can = Map::new();
-    for t in ["prefs", "kernel_store", "user"] {
+    for t in ["prefs", "kernel_store"] {
         can.insert(t.into(), lines::all());
     }
     let mut conn = connect(
@@ -115,36 +102,34 @@ async fn arm_on(
         },
     )
     .await?;
-    // SIBLINGS: until the human holds its own line on the AI, it does not reach it — the
-    // unknown answer, the same as for an id that does not exist.
-    let r = relay(k, "user", &aid, json!({"type": "reflect"})).await?;
-    if !is_unknown(&r, &aid) {
-        return Err(format!("the human reached {aid} with no line: {r}").into());
+    // THE PERSON'S LEG: it sends to the chat by its own line, as the page's leg does.
+    let mut leg = Map::new();
+    leg.insert(aid.clone(), lines::call(&["send"]));
+    probe_agent(k, PERSON_LEG, Some(&leg), None).await?;
+    // THE TASK COMES FROM THE PERSON, through the leg.
+    let opts = || DriveOpts {
+        client_id: name,
+        via: Some(PERSON_LEG),
+    };
+    let mut capped = drive(k, &mut conn, TASK, opts()).await?;
+    // DID THE CHAT ASK? Its own open questions, which only a real `inquiry` it sent itself
+    // can open. A pass that merely talks about asking leaves the list empty.
+    let held = wire::send(k, &aid, json!({"type": "inquiries"})).await?;
+    let open = held["inquiries"].as_array().cloned().unwrap_or_default();
+    let received = i64::try_from(open.len()).unwrap_or(i64::MAX);
+    // THE PERSON ANSWERS IN THE CHAT: a message naming the question (`re`), through the leg.
+    if let Some(re) = open.first().and_then(|q| q["re"].as_i64()) {
+        let answer = json!({"type": "send", "text": answer, "client_id": name, "re": re});
+        let first = (
+            PERSON_LEG.to_string(),
+            json!({"type": "send", "target": aid, "payload": answer}),
+        );
+        capped = drive_from(k, &mut conn, first, opts()).await?;
     }
-    // THE OTHER HALF OF THE WIRE: without it the human's task is refused and the chain
-    // never starts at all.
-    human_line(k, &aid, None).await?;
-    // THE TASK COMES FROM THE HUMAN, not from the harness.
-    let capped = drive(
-        k,
-        &mut conn,
-        TASK,
-        DriveOpts {
-            client_id: name,
-            via: Some("user"),
-        },
-    )
-    .await?;
-    // DID AN INQUIRY ACTUALLY REACH IT? The HUMAN'S OWN TALLY, which only a real call can
-    // move. A pass that merely talks about it leaves the tally at zero, and the ledger
-    // cannot serve here: its rows carry the target but not the verb, so a row on `user`
-    // cannot tell the operator's opening task from a question.
-    let tally = wire::send(k, "user", json!({"type": "inquiries"})).await?;
-    let received = tally["inquiries"].as_i64().unwrap_or(0);
     conn.close();
     let content = rig.read("prefs.md").unwrap_or_default();
     println!(
-        "  [{name}] inquiries={received}x file={content:?} cap={}",
+        "  [{name}] questions={received}x file={content:?} cap={}",
         if capped.is_empty() { "clean" } else { &capped }
     );
     Ok(Arm {

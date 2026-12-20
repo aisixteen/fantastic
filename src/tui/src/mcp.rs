@@ -17,7 +17,7 @@
 //! means lives in the `fantastic-web-mcp` crate. Each connection, stdio or
 //! channel, is served the same way ([`serve_conn`]).
 //!
-//! THE LEG. The root's `mcp_id` (`mcp`) is a persisted, first-class agent under `web`, the blueprint's
+//! THE LEG. The coding CLI's leg (`mcp`, found by its bundle) is a persisted, first-class agent under `web`, the blueprint's
 //! record with its lines: it holds one `create` line on the user space
 //! (`canvas_root`), naming file bridges and MCP servers only, and nothing else. No
 //! code creates it or writes its lines (lines that code writes for other agents —
@@ -79,9 +79,7 @@ pub fn main(argv: &[String]) -> ! {
     let (statedir, workdir) = match flags(argv) {
         Ok(f) => f,
         Err(e) => {
-            eprintln!(
-                "{e} — its lines live in its leg's record (the one the root's `mcp_id` names)"
-            );
+            eprintln!("{e} — its lines live in its leg's record (the `web_mcp.tools` agent)");
             std::process::exit(2);
         }
     };
@@ -420,15 +418,8 @@ where
     let _ = tokio::time::timeout(Duration::from_secs(2), out).await;
 }
 
-/// The leg the root names (`mcp_id`, the blueprint's record): it must be in the tree, on
-/// its handler. Returns its id.
+/// The coding CLI's leg, found by its bundle (#920: no id the shell knows; the blueprint
+/// seeds it under `web`). Returns its id, or why there is none (or several).
 pub(crate) fn check_leg(host: &Host) -> Result<String, String> {
-    let leg = host.root_id(fantastic_host::ids::MCP)?;
-    match host.kernel.resolve_target(&leg).map(|e| e.handler_module.clone()) {
-        Some(handler) if handler.as_deref() == Some(HANDLER_MODULE) => Ok(leg),
-        Some(handler) => Err(format!(
-            "an agent `{leg}` exists but runs {handler:?}, not {HANDLER_MODULE} — rename or delete it"
-        )),
-        None => Err(format!("the `{leg}` leg is not in the tree (the blueprint seeds it under `web`)")),
-    }
+    fantastic_host::find::one(&host.kernel, HANDLER_MODULE)
 }

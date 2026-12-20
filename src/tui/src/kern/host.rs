@@ -94,17 +94,14 @@ fn registry_with(state: &std::path::Path, extras: &[crate::Extra]) -> BundleRegi
         fantastic_bridge::RELAY_HANDLER_MODULE,
         fantastic_bridge::RelayConnectorBundle,
     );
-    // THE HUMAN, as an agent. This is the id the terminal acts as, so every act
-    // carries a ledger row naming a person instead of an operator injection.
-    reg.register(fantastic_user::HANDLER_MODULE, fantastic_user::UserBundle);
     // THE MCP LEG — a bundle from outside the kernel tree; its record is the
     // blueprint's (`web/mcp`).
     reg.register(
         fantastic_web_mcp::HANDLER_MODULE,
         fantastic_web_mcp::WebMcpBundle,
     );
-    // THE USER'S HOME (`home`): the saved set-ups, keys and stored fantastic
-    // locations in the user's home. Its directory and "here" (this fantastic's
+    // THE USER'S HOME (`home`): the key refs and stored fantastic locations in
+    // the user's home. Its directory and "here" (this fantastic's
     // state folder) are fixed here, by the binary — never by a record.
     reg.register(
         fantastic_user_home_store::user_store::HANDLER_MODULE,
@@ -144,23 +141,29 @@ fn registry_with(state: &std::path::Path, extras: &[crate::Extra]) -> BundleRegi
         fantastic_view_group::HANDLER_MODULE,
         fantastic_view_group::ViewGroupBundle,
     );
+    // THE PAGE'S SKIN AND BACKGROUND (#845): one agent each, the stock list theirs, the
+    // one shown picked by name in the record (the blueprint's `skin` and `background`).
+    reg.register(fantastic_skin::HANDLER_MODULE, fantastic_skin::SkinBundle);
+    reg.register(
+        fantastic_background::HANDLER_MODULE,
+        fantastic_background::BackgroundBundle,
+    );
+    // THE TUI'S CHANNEL (#1260): the person's acts in this shell, each sent onward as it.
+    reg.register(
+        fantastic_tui_channel::HANDLER_MODULE,
+        fantastic_tui_channel::TuiChannelBundle,
+    );
     // THE CANVAS, host side: its node `canvas_root` — creates and deletes its
-    // the cells' backends and spawns AI cells from the user's
-    // saved set-ups (`kern/backend`).
+    // cells' agents and places them.
     reg.register(
         fantastic_canvas::HANDLER_MODULE,
         fantastic_canvas::CanvasBundle,
     );
-    // KEYS: the credential store (`fantastic-setup/keys`) — every provider key, by ref.
+    // KEYS: the credential store — every provider key, by ref; its backend and refs are
+    // its own record's.
     reg.register(
         fantastic_credential_store::HANDLER_MODULE,
         fantastic_credential_store::CredentialStoreBundle::default(),
-    );
-    // Apple's on-device model: linked by `--features foundation-models`.
-    #[cfg(feature = "foundation-models")]
-    reg.register(
-        fantastic_foundation_models_backend::HANDLER_MODULE,
-        fantastic_foundation_models_backend::FoundationModelsBackendBundle::system(),
     );
     // PYTHON CODE AS AN AGENT (`py_agent.tools`): the agent's own record names its
     // program (`command`, `verbs`, `renderer`, `folder`).
@@ -245,7 +248,7 @@ fn web_patch(
     }
     if let Some(addr) = bind {
         patch.insert("bind".into(), json!(addr));
-        if !crate::kern::web::is_wildcard(addr) {
+        if !fantastic_canvas::link::is_wildcard(addr) {
             patch.insert("host".into(), json!(addr));
         } else if meta.contains_key("host") {
             patch.insert("host".into(), json!("127.0.0.1"));
@@ -286,33 +289,30 @@ async fn set_web_fields(
     .await;
 }
 
-/// The web host the root names (`web_id`), when it is in the tree.
-pub(crate) fn web_id(kernel: &Kernel) -> Option<String> {
-    let id = kernel
-        .root()?
-        .record()
-        .meta
-        .get("web_id")?
-        .as_str()?
-        .to_string();
-    kernel.exists(&id).then_some(id)
+/// THE WEB HOST this run serves through, found by what it is (#920, no id the shell knows):
+/// the web host (`web.tools`) that holds a canvas page, else the only web host. `--port` and
+/// `--host` are set on it, and the boot follows its settle. Any other web host boots like
+/// every agent.
+pub(crate) fn web_host(kernel: &Kernel) -> Option<String> {
+    use fantastic_host::find;
+    let webs = find::by_bundle(kernel, find::WEB);
+    webs.iter()
+        .find(|w| !find::under(kernel, w, find::PAGE).is_empty())
+        .cloned()
+        .or_else(|| match webs.as_slice() {
+            [one] => Some(one.clone()),
+            _ => None,
+        })
 }
 
-/// The agents a sidebar draws (`parts`, on every record that names them): booted first.
+/// The agents a sidebar draws: the children of every sidebar (`sidebar.tools`), found by its
+/// bundle and their place (#920, no list of ids). Booted first.
 fn parts_of(kernel: &Kernel) -> Vec<String> {
-    kernel
-        .agent_ids()
+    fantastic_host::find::by_bundle(kernel, fantastic_sidebar::HANDLER_MODULE)
         .into_iter()
-        .filter_map(|id| kernel.resolve_target(id.as_str()))
-        .flat_map(|a| {
-            a.record()
-                .meta
-                .get("parts")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default()
-        })
-        .filter_map(|v| v.as_str().map(str::to_string))
+        .filter_map(|s| kernel.resolve_target(&s))
+        .flat_map(|s| s.child_ids())
+        .map(|c| c.0)
         .collect()
 }
 
@@ -348,8 +348,8 @@ async fn boot_the_rest(
 ) -> Vec<String> {
     let mut served = Some(served);
     let mut notes = Vec::new();
-    // the web host the root names (`web_id`)
-    let web = web_id(kernel);
+    // the web host this run serves through (found by its bundle, #920)
+    let web = web_host(kernel);
     for id in boot_order(kernel) {
         if done.contains(&id.0) {
             continue;
@@ -581,16 +581,6 @@ async fn start_the_rest(
     for n in notes {
         tracing::warn!("{n}");
     }
-    // Every credential store's backend, as the user's key mode says (none until chosen).
-    fantastic_setup::keys::ensure_stores(
-        &host,
-        fantastic_host::cps::done(|r: Result<(), String>| async move {
-            if let Err(e) = r {
-                tracing::warn!("{e}");
-            }
-        }),
-    )
-    .await;
     started(Ok(host)).await;
 }
 
@@ -631,9 +621,10 @@ pub async fn stop(kernel: &Arc<Kernel>, quiet: Duration) {
 /// NOTHING WAITS (#920, everything async): `started` runs once, with the host once the
 /// kernel is up and its agents booted, or why it is not. `served` runs once, from the `web`
 /// boot's settle (at once when no `web` boots). With `canvas`, it gets the canvas's URLs,
-/// checked and read from the records then ([`crate::kern::web::ensure`]: the record holds
-/// the bound port by that settle), or why there are none; a refused web boot is an `Err`
-/// too. With no canvas it gets `Ok(None)`, and a refused web boot is a warning.
+/// checked against the records then and asked of the canvas ([`crate::kern::web::ensure`]:
+/// the record holds the bound port by that settle), or why there are none; a refused web
+/// boot is an `Err` too. With no canvas it gets `Ok(None)`, and a refused web boot is a
+/// warning.
 pub async fn boot_all(
     paths: &Paths,
     extras: &[crate::Extra],
@@ -646,23 +637,35 @@ pub async fn boot_all(
     let asked = web_port.is_some() || web_bind.is_some();
     let bind = web_bind.clone();
     let on_settle = fantastic_host::cps::done(move |r: Result<Arc<Kernel>, String>| async move {
-        let out = match (r, canvas) {
-            (Err(e), true) => Err(e),
+        let k = match (r, canvas) {
+            (Err(e), true) => return served(Err(e)).await,
             (Err(e), false) => {
                 tracing::warn!("{e}");
-                Ok(None)
+                return served(Ok(None)).await;
             }
-            (Ok(_), false) => Ok(None),
-            (Ok(k), true) => crate::kern::web::ensure(&k, web_port, bind.as_deref()).map(Some),
+            (Ok(_), false) => return served(Ok(None)).await,
+            (Ok(k), true) => k,
         };
-        served(out).await;
+        let Some(root) = k.root().map(|r| r.id.0.clone()) else {
+            return served(Err("the kernel booted with no root".into())).await;
+        };
+        let host = Host {
+            kernel: k,
+            cfg: ClientCfg::here(),
+            root,
+        };
+        let then =
+            fantastic_host::cps::done(move |urls: Result<crate::kern::web::Urls, String>| {
+                served(urls.map(Some))
+            });
+        crate::kern::web::ensure(&host, web_port, bind.as_deref(), then).await;
     });
     let on_started = fantastic_host::cps::done(move |r: Result<Host, KernelErr>| async move {
         let host = match r {
             Ok(h) => Arc::new(h),
             Err(e) => return started(Err(format!("{e}"))).await,
         };
-        if asked && !canvas && web_id(&host.kernel).is_none() {
+        if asked && !canvas && web_host(&host.kernel).is_none() {
             stop(&host.kernel, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
             return started(Err(
                 "--port/--host: the folder has no `web` record to set them on".into(),
@@ -685,8 +688,7 @@ pub(crate) enum Stopped {
 /// Run the clean stop, but never past `grace`. A SECOND STOP SIGNAL HURRIES IT
 /// ([`Kernel::hurry_shutdown`], as the CLI does): running calls are no longer waited for,
 /// what remains is cancelled and settled, and the rows are still flushed. Only a real hang
-/// is cut at the grace; a cut releases the lock and removes the run file, so the caller
-/// only exits.
+/// is cut at the grace; a cut releases the lock, so the caller only exits.
 pub(crate) async fn stop_bounded(
     kernel: &Kernel,
     clean: impl std::future::Future<Output = ()>,
@@ -716,7 +718,6 @@ pub(crate) async fn stop_bounded(
     if let Err(e) = bootstrap::shutdown(state) {
         tracing::warn!("stop: {e}")
     }
-    crate::kern::web::remove_run_file(state);
     Stopped::Cut
 }
 
@@ -726,7 +727,8 @@ mod tests {
 
     #[test]
     fn the_lists_boot_before_a_chat_registered_ahead_of_them() {
-        // the disk walk's order on a restart: `canvas_root`'s chat sorts before `sidebar`
+        // `canvas_root`'s chat registered before `sidebar` (a tree the disk walk reads in name
+        // order: one staged with no order file)
         let kernel = Kernel::new();
         for (id, hm, parent) in [
             ("kernel_state", "kernel_state.tools", None),
@@ -743,15 +745,11 @@ mod tests {
                 Some("sidebar"),
             ),
             ("agents", fantastic_agents::HANDLER_MODULE, Some("sidebar")),
-            ("user", "user.tools", Some("kernel_state")),
+            ("exec", "exec_bridge.tools", Some("kernel_state")),
         ] {
-            // the sidebar names its parts; nothing is picked by its handler
-            let meta = if id == "sidebar" {
-                serde_json::Map::from_iter([("parts".to_string(), json!(["kernels", "agents"]))])
-            } else {
-                Default::default()
-            };
-            fantastic_kernel::test_support::register(
+            // the sidebar's children are its parts, by position (#920)
+            let meta = serde_json::Map::new();
+            fantastic_kernel::test_support::adopt(
                 &kernel,
                 fantastic_kernel::Agent::new(
                     AgentId::from(id),
@@ -773,49 +771,49 @@ mod tests {
                 "canvas_root",
                 "c1",
                 "sidebar",
-                "user"
+                "exec"
             ]
         );
     }
 
-    /// The web host is the one the root names, and only while it is in the tree.
+    /// #920: the web host is found by what it is: the one holding a canvas page, else the
+    /// only one; several with no page among them is none.
     #[test]
-    fn the_web_host_is_the_one_the_root_names() {
+    fn the_web_host_is_the_one_holding_a_page_else_the_only_one() {
         let kernel = Kernel::new();
-        let root_with = |meta: serde_json::Map<String, Value>| {
-            fantastic_kernel::Agent::new(
-                AgentId::from("kernel_state"),
-                Some("kernel_state.tools".into()),
-                None,
-                meta,
-                std::path::PathBuf::new(),
-                false,
-            )
-        };
-        let root = root_with(serde_json::Map::from_iter([(
-            "web_id".to_string(),
-            json!("front"),
-        )]));
+        let root = fantastic_kernel::Agent::new(
+            AgentId::from("kernel_state"),
+            Some("kernel_state.tools".into()),
+            None,
+            Default::default(),
+            std::path::PathBuf::new(),
+            false,
+        );
         fantastic_kernel::test_support::register(&kernel, std::sync::Arc::clone(&root));
         kernel.set_root(root);
-        assert_eq!(web_id(&kernel), None, "named but not in the tree");
-        for (id, hm) in [("front", "web.tools"), ("web", "web.tools")] {
+        let add = |id: &str, hm: &str, parent: &str| {
             fantastic_kernel::test_support::register(
                 &kernel,
                 fantastic_kernel::Agent::new(
                     AgentId::from(id),
                     Some(hm.to_string()),
-                    Some(AgentId::from("kernel_state")),
+                    Some(AgentId::from(parent)),
                     Default::default(),
                     std::path::PathBuf::new(),
                     false,
                 ),
             );
-        }
+        };
+        assert_eq!(web_host(&kernel), None, "no web host in the tree");
+        add("web", "web.tools", "kernel_state");
+        assert_eq!(web_host(&kernel).as_deref(), Some("web"), "the only one");
+        add("api", "web.tools", "kernel_state");
+        assert_eq!(web_host(&kernel), None, "two, and no page names either");
+        add("page", "canvas_page.tools", "api");
         assert_eq!(
-            web_id(&kernel).as_deref(),
-            Some("front"),
-            "the named one, not any web host"
+            web_host(&kernel).as_deref(),
+            Some("api"),
+            "the one holding the page"
         );
     }
 
@@ -829,8 +827,9 @@ mod tests {
             "ram_store.tools",
             "user_store.tools",
             "canvas.tools",
+            "skin.tools",
+            "background.tools",
             "exec_bridge.tools",
-            "user.tools",
             "web_mcp.tools",
             "web.tools",
             "canvas_page.tools",
@@ -908,6 +907,7 @@ mod tests {
         #[allow(unused_mut)]
         let mut want: Vec<&str> = vec![
             "ai_chat.tools",
+            "background.tools",
             "canvas.tools",
             "canvas_page.tools",
             "credential_store.tools",
@@ -919,20 +919,19 @@ mod tests {
             "ram_store.tools",
             "relay_connector.tools",
             "scheduler.tools",
+            "skin.tools",
             "sidebar.tools",
             "view_group.tools",
             "kernels.tools",
             "agents.tools",
             "sqlite_store.tools",
-            "user.tools",
+            "tui_channel.tools",
             "user_store.tools",
             "web.tools",
             "web_mcp.tools",
             "web_ws.tools",
             "ws_bridge.tools",
         ];
-        #[cfg(feature = "foundation-models")]
-        want.push(fantastic_foundation_models_backend::HANDLER_MODULE);
         #[cfg(feature = "vllm")]
         want.push(fantastic_vllm_backend::HANDLER_MODULE);
         #[cfg(feature = "anthropic")]
@@ -1107,14 +1106,6 @@ mod tests {
         )
         .await;
         assert_eq!(made["id"], id, "{made}");
-        // the root names it: the shell's one web host
-        let named = send(
-            k,
-            "kernel",
-            json!({"type": "update_agent", "id": root, "web_id": id}),
-        )
-        .await;
-        assert!(named.get("error").is_none(), "{named}");
         // create_agent boots it; stop it, so a boot is what brings it back (as after a rehydrate)
         send(k, id, json!({"type": "stop"})).await;
     }
@@ -1387,17 +1378,12 @@ mod tests {
         reg.register(HANG, StopHang);
     }
 
-    /// A temp project with the lock held and a run file written.
+    /// A temp project with the lock held.
     fn locked_dir(name: &str) -> std::path::PathBuf {
         let tmp = std::env::temp_dir().join(format!("fc-stop-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
-        std::fs::create_dir_all(tmp.join(".fantastic/cli")).expect("dirs");
+        std::fs::create_dir_all(tmp.join(".fantastic")).expect("dirs");
         fantastic_kernel::lock::acquire(&tmp.join(".fantastic")).expect("lock");
-        std::fs::write(
-            tmp.join(".fantastic").join(crate::kern::web::RUN_FILE),
-            "pid: 1\n",
-        )
-        .expect("run file");
         tmp
     }
 
@@ -1411,12 +1397,6 @@ mod tests {
                 .unwrap()
                 .is_none(),
             "the lock is released"
-        );
-        assert!(
-            !tmp.join(".fantastic")
-                .join(crate::kern::web::RUN_FILE)
-                .exists(),
-            "the run file is gone"
         );
     }
 
@@ -1494,7 +1474,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_hang_past_the_grace_is_cut_with_the_lock_and_run_file_gone() {
+    async fn a_hang_past_the_grace_is_cut_with_the_lock_released() {
         let tmp = locked_dir("cut");
         let t0 = std::time::Instant::now();
         let out = stop_bounded(
@@ -1671,7 +1651,7 @@ mod web_fields_tests {
         assert_eq!(write(&h, "web", None, Some("192.168.1.5")).await, None);
         assert_eq!(field_of(&h, "web", "host"), Some(json!("192.168.1.5")));
         // `--host 0.0.0.0` then moves the listener only: the identity must not stay on the LAN
-        // address (the guard would refuse the `localhost:<port>` the run file names)
+        // address (the guard would refuse the `localhost:<port>` the canvas URL names)
         assert_eq!(write(&h, "web", None, Some("0.0.0.0")).await, None);
         assert_eq!(field_of(&h, "web", "bind"), Some(json!("0.0.0.0")));
         assert_eq!(field_of(&h, "web", "host"), Some(json!("127.0.0.1")));

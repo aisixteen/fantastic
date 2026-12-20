@@ -5,8 +5,9 @@
 //!    (`{self}`, `{howto}`) and the CLI's building rules — so the first
 //!    pass's system block is the default one (who it is, the tree, the how-tos)
 //!    and the rules;
-//! b) a canvas AI names it (`system_prompt_file: {bridge: prompt_file, path:
-//!    prompt.md}`) and reads it through the bridge, as itself;
+//! b) a canvas AI, seeded as its records (the chat and its provider), names it
+//!    (`file_bridge_id: prompt_file`, `system_prompt_file: prompt.md`) and reads it
+//!    through the bridge, as itself;
 //! c) an EDIT of the file is the block after a RESTART (#868: the system block is fixed
 //!    for a run, like a record edit); the placeholders are still filled (its own id), the
 //!    replaced default is gone.
@@ -17,7 +18,7 @@
 //! "ok" to everything in plain text (a pass ends).
 
 use fantastic_e2e::browser::canvas::yaml_or_empty;
-use fantastic_e2e::browser::rig::{open_chat, Rig};
+use fantastic_e2e::browser::rig::{chat_cells, show_chat, Rig};
 use fantastic_e2e::ui::Ui;
 use fantastic_e2e::mocks::{Mock, Request};
 use fantastic_e2e::probe::{Ctx, Probe};
@@ -79,7 +80,7 @@ async fn drive(rig: &mut Rig, mock: &Mock, r: &mut Map<String, Value>, info: &mu
     // a) seeded, the default layout
     let seeded = if prompt.exists() { std::fs::read_to_string(&prompt)? } else { String::new() };
     r.insert("seeded".into(), json!(seeded.starts_with("{self}\n\n{howto}\n\n## Building here\n") && seeded.contains("create_agent")));
-    open_chat(rig, &rp, 400, 300).await?;
+    show_chat(&rp).await?;
     Ui::new(&rp).chat(0).say("hello").await?;
     r.insert("pass1".into(), json!(passes(mock, secs, 1).await));
     let s1 = seen(mock).first().map(|p| p.0.clone()).unwrap_or_default();
@@ -127,11 +128,12 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     // the model: the shared vLLM mock, answering "ok" to everything (a pass ends)
     let mock = Mock::vllm("stub").await?;
     mock.set_responder(|_| Some("ok".to_string()));
-    // the saved set-up: every count named, so nothing is read from the (stub) server
+    // the AI's records: every count named, so nothing is read from the (stub) server
     let record = json!({"handler_module": "vllm_backend.tools", "endpoint": mock.url(), "model": "stub",
                         "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"});
-    rig.make_home(Some(&record), "plug")?;
-    rig.init(&[], &[], false).await?;
+    rig.make_home()?;
+    let (cells, agents) = chat_cells(&record, &[("chat_e63", [400, 300, 440, 520])]);
+    rig.init(&cells, &agents, false).await?;
     let (mut r, mut info) = (Map::new(), Map::new());
     let res = drive(&mut rig, &mock, &mut r, &mut info).await;
     rig.stop().await;

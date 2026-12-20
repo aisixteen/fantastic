@@ -40,7 +40,7 @@ fn children_of(tree: &Value, id: &str) -> Vec<String> {
 }
 
 /// The readme's text from the live values.
-fn body_of(tree: &Value, root: &str, person: &str, mcp: &str, state: &Path, work: &Path) -> String {
+fn body_of(tree: &Value, root: &str, mcp: &str, state: &Path, work: &Path) -> String {
     // `prompt.md` is in the state folder itself: its view's `path` on the `store` bridge
     let prompt = state.join(crate::kern::prompt::FILE).display().to_string();
     let bin = std::env::current_exe()
@@ -68,15 +68,10 @@ fn body_of(tree: &Value, root: &str, person: &str, mcp: &str, state: &Path, work
         state = state.display(),
         work = work.display(),
     );
-    for (title, parent) in [
-        ("The root's agents".to_string(), root),
-        (format!("`{person}`'s agents"), person),
-    ] {
-        body.push_str(&format!("\n## {title}\n"));
-        for r in children_of(tree, parent) {
-            body.push_str(&r);
-            body.push('\n');
-        }
+    body.push_str("\n## The root's agents\n");
+    for r in children_of(tree, root) {
+        body.push_str(&r);
+        body.push('\n');
     }
     body
 }
@@ -89,7 +84,6 @@ pub async fn write_readme(h: &Host, state: &Path, work: &Path) -> Result<(), Str
     let Some(store) = h.store_id() else {
         return Err("the root names no `store_id`: the readme has no bridge".to_string());
     };
-    let person = h.root_id(fantastic_host::ids::PERSON)?;
     let (state, work) = (state.to_path_buf(), work.to_path_buf());
     let host = h.clone();
     h.operator_then(
@@ -99,7 +93,7 @@ pub async fn write_readme(h: &Host, state: &Path, work: &Path) -> Result<(), Str
             let tree = out.result["tree"].clone();
             let host2 = host.clone();
             let write = move |mcp: String| async move {
-                let body = body_of(&tree, host2.root.as_str(), &person, &mcp, &state, &work);
+                let body = body_of(&tree, host2.root.as_str(), &mcp, &state, &work);
                 host2
                     .operator_then(
                         &store,
@@ -146,17 +140,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_readme_lists_the_children_of_the_roots_and_the_users_agents_from_the_reflected_tree() {
+    fn the_readme_lists_the_children_of_the_root_from_the_reflected_tree() {
         let tree = json!({"id": "kernel", "children": [
-            {"id": "user", "handler_module": "user.tools", "display_name": "user", "children": [
-                {"id": "web", "handler_module": "web.tools", "display_name": "web", "children": []},
+            {"id": "web", "handler_module": "web.tools", "display_name": "web", "children": [
+                {"id": "mcp", "handler_module": "web_mcp.tools", "display_name": "mcp", "children": []},
             ]},
             {"id": "store", "handler_module": "file_bridge.tools", "display_name": "store", "children": []},
         ]});
         let body = body_of(
             &tree,
             "kernel",
-            "user",
             "/s/.mcp.json",
             Path::new("/s"),
             Path::new("/w"),
@@ -167,5 +160,9 @@ mod tests {
         );
         assert!(body.contains("- `web` (web.tools) web"), "{body}");
         assert!(body.contains("`/s/.mcp.json`"), "{body}");
+        assert!(
+            !body.contains("- `mcp`"),
+            "only the root's own children: {body}"
+        );
     }
 }

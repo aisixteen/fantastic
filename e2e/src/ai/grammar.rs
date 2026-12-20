@@ -200,9 +200,13 @@ fn stray_end(text: &str) -> usize {
         let close = text[i..].find(think_close()).map(|r| i + r);
         let marker = open.into_iter().chain(close).min();
         // a native block or a call before the next marker is skipped whole
-        let native = NATIVE
+        let native = native()
             .iter()
-            .filter_map(|(o, c)| text[i..].find(o).map(|r| (i + r, o.len(), *c)))
+            .filter_map(|(o, c)| {
+                text[i..]
+                    .find(o.as_str())
+                    .map(|r| (i + r, o.len(), c.as_str()))
+            })
             .min_by_key(|(k, _, _)| *k);
         if let Some((k, olen, c)) = native.filter(|(k, _, _)| marker.is_some_and(|m| *k < m)) {
             match text[k + olen..].find(c) {
@@ -241,20 +245,29 @@ fn stray_end(text: &str) -> usize {
     }
 }
 
-/// The native call markers (a call written after one still open is wrapped, not ours).
-const NATIVE: [(&str, &str); 8] = [
-    ("<tool_call>", "</tool_call>"),
-    ("<minimax:tool_call>", "</minimax:tool_call>"),
-    ("]<]minimax[>[<tool_call>", "]<]minimax[>[</tool_call>"),
-    ("<|tool_call>", "<tool_call|>"),
-    (
-        "<\u{ff5c}tool\u{2581}calls\u{2581}begin\u{ff5c}>",
-        "<\u{ff5c}tool\u{2581}calls\u{2581}end\u{ff5c}>",
-    ),
-    ("<|tool_calls_section_begin|>", "<|tool_calls_section_end|>"),
-    ("<|content_invoke_tool_json|>", "<|end_message|>"),
-    ("<|content_invoke_tool_text|>", "<|end_message|>"),
-];
+/// The product's native call markers (`fantastic-ai/src/res/dialect.json`): a call
+/// written after one still open is wrapped, not ours.
+const DIALECT: &str =
+    include_str!("../../../src/lib/rust/crates/fantastic-ai/src/res/dialect.json");
+
+/// The native call markers of [`DIALECT`]: (opener, closer).
+fn native() -> &'static Vec<(String, String)> {
+    static T: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
+    T.get_or_init(|| {
+        let d: Value = serde_json::from_str(DIALECT).expect("the dialect table is JSON");
+        d["native"]
+            .as_array()
+            .expect("the dialect table has native markers")
+            .iter()
+            .map(|p| {
+                (
+                    p[0].as_str().expect("opener").to_string(),
+                    p[1].as_str().expect("closer").to_string(),
+                )
+            })
+            .collect()
+    })
+}
 
 /// Whether a tag or native marker opened in `before` is still open (the call after it is
 /// wrapped): a `<name …>` with no `</name>` after it, or a native marker unclosed.
@@ -276,10 +289,10 @@ fn wrapped(before: &str) -> bool {
         }
     }
     !open.is_empty()
-        || NATIVE.iter().any(|(o, c)| {
+        || native().iter().any(|(o, c)| {
             before
-                .rfind(o)
-                .is_some_and(|at| !before[at + o.len()..].contains(c))
+                .rfind(o.as_str())
+                .is_some_and(|at| !before[at + o.len()..].contains(c.as_str()))
         })
 }
 
@@ -398,6 +411,19 @@ fn xml_tags() -> &'static std::collections::HashMap<String, String> {
             .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
             .collect()
     })
+}
+
+/// The opening of one call in our `xml` form: its tag, the tool's name and the name's end.
+#[must_use]
+pub fn xml_open(name: &str) -> String {
+    let t = xml_tags();
+    format!("{}{name}{}", t["call_open"], t["name_close"])
+}
+
+/// The closing of one call in our `xml` form.
+#[must_use]
+pub fn xml_close() -> &'static str {
+    &xml_tags()["call_close"]
 }
 
 /// One call as our `xml` form writes it: the tool's name, then one block per argument

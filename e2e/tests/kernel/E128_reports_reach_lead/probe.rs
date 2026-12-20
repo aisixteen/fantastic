@@ -106,7 +106,7 @@ async fn marker(hk: &HostKernel, c: &mut Checks, aid: &str, m: &Mock, token: &st
 async fn make(hk: &HostKernel, c: &mut Checks, aid: &str, mock: &Mock, model: &str, mut can: Map<String, Value>) -> Result<()> {
     let pv = format!("{aid}_prov");
     let rec = hk
-        .create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "id": pv, "kv_slots": 4, "kv_overflow": "evict",
+        .create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "max_tokens": 8192, "id": pv, "kv_slots": 4, "kv_overflow": "evict",
                        "can": {"memory": all()}, "endpoint": mock.url(), "model": model, "context_window": 262144,
                        "memory_store_id": "memory"}))
         .await?;
@@ -114,7 +114,7 @@ async fn make(hk: &HostKernel, c: &mut Checks, aid: &str, mock: &Mock, model: &s
     can.insert(pv.clone(), provider());
     let rec = hk
         .create(json!({"parent_id": "rest", "handler_module": "ai_chat.tools", "id": aid, "provider_id": pv, "model": model,
-                       "max_tokens": 8192, "context_window": 262144, "memory_store_id": "memory", "can": Value::Object(can)}))
+                       "context_window": 262144, "memory_store_id": "memory", "can": Value::Object(can)}))
         .await?;
     c.need(rec["id"] == aid, format!("create {aid}: {}", short(&rec, 200)));
     Ok(())

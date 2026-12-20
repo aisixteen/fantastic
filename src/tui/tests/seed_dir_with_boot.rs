@@ -13,7 +13,7 @@ const EMBEDDER: &str = "\
 agents:
   - id: probe
     handler_module: ram_store.tools
-  - id: user
+  - bundle: sidebar.tools
     agents:
       - id: probe2
         handler_module: ram_store.tools
@@ -37,10 +37,13 @@ async fn embedder_agents_hydrate_under_their_written_ids_and_disk_parents() {
     );
     reg.register("file_bridge.tools", fantastic_file::FileBundle::default());
     reg.register(
+        fantastic_sidebar::HANDLER_MODULE,
+        fantastic_sidebar::SidebarBundle,
+    );
+    reg.register(
         fantastic_ram_store::HANDLER_MODULE,
         fantastic_ram_store::RamStoreBundle::default(),
     );
-    reg.register(fantastic_user::HANDLER_MODULE, fantastic_user::UserBundle);
 
     let booted = bootstrap::bootstrap(reg, BootstrapOptions::daemon(dir.join(".fantastic"), &dir))
         .expect("boots over the seeded dir");
@@ -57,9 +60,9 @@ async fn embedder_agents_hydrate_under_their_written_ids_and_disk_parents() {
         parent_of("probe"),
         Some(bootstrap::DEFAULT_ROOT_ID.to_string())
     );
-    assert_eq!(parent_of("probe2"), Some("user".to_string()));
+    assert_eq!(parent_of("probe2"), Some("sidebar".to_string()));
     assert_eq!(
-        parent_of("user"),
+        parent_of("sidebar"),
         Some(bootstrap::DEFAULT_ROOT_ID.to_string())
     );
 

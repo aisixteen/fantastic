@@ -32,9 +32,7 @@
 # (ubuntu-latest, ubuntu-24.04-arm, xcode-27, windows-latest) — a `-large` /
 # `-xlarge` label is billed even on a public repo; never name one here.
 #
-# macOS is `xcode-27` (macOS 27 + Xcode 27, a preview image): the Apple
-# Foundation Models bridge the rust kernel links needs the macOS 27 SDK. The
-# swift kernel runtime is retired (#53); only the bridge package stays.
+# macOS is `xcode-27` (macOS 27 + Xcode 27, a preview image).
 
 name: build
 
@@ -67,10 +65,6 @@ on:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
-  # esbuild and tsgo are built from pinned source: the canvas packer
-  # (src/tui/web/canvas/scripts/esbuild_pack.sh) and checker (scripts/tsgo.sh)
-  # provision them with this toolchain; naming it here means no second download.
-  GO_VERSION: "1.23.4"
   NODE_VERSION: "24"
   # debian:trixie-slim, a multi-arch index (both runners pull their own
   # architecture), pinned by digest: debian:trixie-20260918-slim
@@ -173,11 +167,6 @@ jobs:
         # every crate's tests, even after one fails: a Windows run otherwise
         # stopped at the first failing crate and hid the rest
         run: cargo test --workspace --locked --no-fail-fast $CARGO_PROFILE
-      - name: Foundation Models bridge (swift tests)
-        # the swift package inside the on-device backend crate: its own suite,
-        # against a fake engine (no model, no macOS 26)
-        if: runner.os == 'macOS'
-        run: swift test -c ${{ inputs.profile }} --package-path crates/bundles/fantastic-foundation-models-backend/swift
 
   cli:
     if: inputs.units
@@ -195,13 +184,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/setup-go@v6
-        with:
-          go-version: ${{ env.GO_VERSION }}
-          cache: false
-      - name: zip (the canvas packer's; not on the Windows image)
-        if: runner.os == 'Windows'
-        run: choco install zip --no-progress -y
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ inputs.cleanup || github.ref == 'refs/heads/main' }}
@@ -228,13 +210,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/setup-go@v6
-        with:
-          go-version: ${{ env.GO_VERSION }}
-          cache: false
-      - name: zip (the canvas packer's; not on the Windows image)
-        if: runner.os == 'Windows'
-        run: choco install zip --no-progress -y
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ inputs.cleanup || github.ref == 'refs/heads/main' }}
@@ -257,9 +232,8 @@ jobs:
           chmod +x binaries/fantastic-$t$X
           cargo test --locked --no-fail-fast
 
-  # The canvas page and the demo: typecheck with the pinned tsgo (built from
-  # source with Go, sha-checked; no npm), unit tests with node --test. Linux x64
-  # only: tools/tsgo/SHA256SUMS pins that platform.
+  # The canvas page and the demo: plain JS, unit tests with node --test (no npm,
+  # no build step).
   canvas:
     if: inputs.units
     needs: plan
@@ -268,23 +242,15 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v6
-        with:
-          go-version: ${{ env.GO_VERSION }}
-          cache: false
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
-      - name: typecheck (canvas page)
-        run: sh src/tui/web/canvas/scripts/tsgo.sh -p src/tui/web/canvas/tsconfig.json
-      - name: typecheck (demo)
-        run: sh src/tui/web/canvas/scripts/tsgo.sh -p src/tui/demo/web/tsconfig.json
       - name: unit tests (canvas page)
         working-directory: src/tui/web/canvas
-        run: node --test "tests/**/*.test.ts"
+        run: node --import ./tests/import_map.js --test "tests/**/*.test.js"
       - name: unit tests (demo)
         working-directory: src/tui/demo/web
-        run: node --test "tests/**/*.test.ts"
+        run: node --test "tests/**/*.test.js"
 
   # ── the shipping binaries (+ the e2e's) ──────────────────────────────────
   binaries:
@@ -302,16 +268,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
-      - uses: actions/setup-go@v6
-        with:
-          go-version: ${{ env.GO_VERSION }}
-          cache: false
       - name: musl (the static Linux targets)
         if: contains(matrix.target, 'musl')
         run: sudo apt-get update -q && sudo apt-get install -y -q musl-tools
-      - name: zip (the canvas packer's; not on the Windows image)
-        if: runner.os == 'Windows'
-        run: choco install zip --no-progress -y
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ inputs.cleanup || github.ref == 'refs/heads/main' }}
@@ -372,10 +331,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
-      - uses: actions/setup-go@v6
-        with:
-          go-version: ${{ env.GO_VERSION }}
-          cache: false
       - name: musl (the static Linux targets)
         if: contains(matrix.target, 'musl')
         run: sudo apt-get update -q && sudo apt-get install -y -q musl-tools
@@ -428,13 +383,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.app }}
-      - uses: actions/setup-go@v6
-        with:
-          go-version: ${{ env.GO_VERSION }}
-          cache: false
-      - name: zip (the canvas packer's; not on the Windows image)
-        if: runner.os == 'Windows'
-        run: choco install zip --no-progress -y
       - name: the desktop app's libraries (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -y -q libwebkit2gtk-4.1-dev libssl-dev librsvg2-dev

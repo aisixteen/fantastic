@@ -15,9 +15,6 @@ use windows_sys::Win32::System::Console::{
 pub(crate) const TTY: &str = "CONOUT$";
 /// The sink that discards everything written to it.
 pub(crate) const NULL_DEVICE: &str = "NUL";
-/// The variable naming the user's shell — what the terminal runs: `cmd.exe`,
-/// the one Windows always names, as unix names `$SHELL`.
-pub(crate) const SHELL_VAR: &str = "COMSPEC";
 
 /// The console, opened read-write to draw the TUI on: its active screen buffer,
 /// whatever stdout is (crossterm reads keys from `CONIN$`, and sets raw mode

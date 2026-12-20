@@ -6,7 +6,7 @@
 //! handler runs here, [`Host::asker_then`] for whoever asked for the running verb. The
 //! ack comes at once and the rest of the work runs in the continuation with the settle.
 //!
-//! A library, so a bundle crate (the canvas backend, the set-up flows) calls the kernel
+//! A library, so a bundle crate (the canvas backend) calls the kernel
 //! the same way the shell does without living in the shell. Booting the kernel (the
 //! bundle registry, the blueprint's root fields, the web host) stays the shell's:
 //! `fantastic_tui::kern::host::boot` builds a [`Host`] from these parts.
@@ -22,52 +22,112 @@ pub mod model;
 use cps::Done;
 use model::{AgentId as MyId, KernelErr, Record, Row, RowsAfter, Task, TreeNode};
 
-/// THE ROOT'S ID FIELDS (#1125): the agents the shell's own code reaches are named on the
-/// kernel's root record, as `store_id` and `web_id` are; their default ids are the seed's
-/// (`blueprint.yaml`, `root:`). Code reads the field ([`root_id`]), never an id.
-pub mod ids {
-    /// The person's own agent (the human): the shell creates its agents under it.
-    pub const PERSON: &str = "person_id";
-    /// The main canvas: the page's default, and the parent of a `run` cell.
-    pub const CANVAS: &str = "canvas_id";
-    /// The root AI the shell's `ai BACKEND` makes (a chat; its provider is named on it).
-    pub const AI: &str = "ai_id";
-    /// The user-home store (saved set-ups, the preferred one).
-    pub const HOME: &str = "home_id";
-    /// The shell's own terminal (an exec agent).
-    pub const TERM: &str = "term_id";
-    /// The coding CLI's MCP leg.
-    pub const MCP: &str = "mcp_id";
-    /// The web host.
-    pub const WEB: &str = "web_id";
-    /// The canvas page the web host serves.
-    pub const CANVAS_PAGE: &str = "canvas_page_id";
-    /// The page's leg.
-    pub const CANVAS_WS: &str = "canvas_ws_id";
-    /// The file view every view's cells load from.
-    pub const STATIC_FILES: &str = "static_files_id";
-}
+/// AGENTS FOUND BY WHAT THEY ARE (#920): the kernel's agents are flat peers, and what
+/// makes one special is what it does, never an id this shell knows. Host code that needs
+/// "a canvas", "the web host" or "a chat" finds it by its bundle (`handler_module`; picking
+/// by bundle name is allowed, owner 2026-12-11) and by where it sits in the tree.
+pub mod find {
+    use fantastic_kernel::Kernel;
+    use serde_json::Value;
 
-/// The agent id the kernel's root names in `field` (one of [`ids`]), or why there is none.
-pub fn root_id(kernel: &Kernel, field: &str) -> Result<String, String> {
-    kernel
-        .root()
-        .and_then(|r| {
-            r.record()
-                .meta
-                .get(field)
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-        })
-        .ok_or_else(|| format!("the root names no `{field}`"))
+    /// The canvas bundle.
+    pub const CANVAS: &str = "canvas.tools";
+    /// The chat bundle.
+    pub const CHAT: &str = "ai_chat.tools";
+    /// The user-home store.
+    pub const HOME: &str = "user_store.tools";
+    /// The web host.
+    pub const WEB: &str = "web.tools";
+    /// The canvas page a web host serves.
+    pub const PAGE: &str = "canvas_page.tools";
+    /// A web host's page connection (a page socket's leg).
+    pub const LEG: &str = "web_ws.tools";
+    /// A web host's coding-CLI connection.
+    pub const MCP_LEG: &str = "web_mcp.tools";
+    /// An exec agent (a terminal, when it sits on a canvas).
+    pub const EXEC: &str = "exec_bridge.tools";
+
+    fn bundle_of(kernel: &Kernel, id: &str) -> Option<String> {
+        kernel.resolve_target(id)?.record().handler_module
+    }
+
+    fn parent_of(kernel: &Kernel, id: &str) -> Option<String> {
+        kernel.resolve_target(id)?.record().parent_id
+    }
+
+    /// Every agent of bundle `bundle`, in id order.
+    #[must_use]
+    pub fn by_bundle(kernel: &Kernel, bundle: &str) -> Vec<String> {
+        let mut out: Vec<String> = kernel
+            .agent_ids()
+            .into_iter()
+            .map(|a| a.0)
+            .filter(|id| bundle_of(kernel, id).as_deref() == Some(bundle))
+            .collect();
+        out.sort();
+        out
+    }
+
+    /// The agents of bundle `bundle` directly under `parent`, in id order.
+    #[must_use]
+    pub fn under(kernel: &Kernel, parent: &str, bundle: &str) -> Vec<String> {
+        by_bundle(kernel, bundle)
+            .into_iter()
+            .filter(|id| parent_of(kernel, id).as_deref() == Some(parent))
+            .collect()
+    }
+
+    /// The canvases no other canvas holds (the outermost ones), a `main` one first, then in
+    /// id order.
+    #[must_use]
+    pub fn top_canvases(kernel: &Kernel) -> Vec<String> {
+        let mut out: Vec<String> = by_bundle(kernel, CANVAS)
+            .into_iter()
+            .filter(|id| {
+                parent_of(kernel, id)
+                    .and_then(|p| bundle_of(kernel, &p))
+                    .as_deref()
+                    != Some(CANVAS)
+            })
+            .collect();
+        let main = |id: &String| {
+            kernel
+                .resolve_target(id)
+                .is_some_and(|a| a.record().meta.get("main").and_then(Value::as_bool) == Some(true))
+        };
+        out.sort_by_key(|id| !main(id));
+        out
+    }
+
+    /// The canvas host code places things on when nobody named one: the first of
+    /// [`top_canvases`].
+    pub fn canvas(kernel: &Kernel) -> Result<String, String> {
+        top_canvases(kernel)
+            .into_iter()
+            .next()
+            .ok_or_else(|| format!("the tree holds no canvas (`{CANVAS}`)"))
+    }
+
+    /// The one agent of bundle `bundle`, or why there is none (or several).
+    pub fn one(kernel: &Kernel, bundle: &str) -> Result<String, String> {
+        match by_bundle(kernel, bundle).as_slice() {
+            [one] => Ok(one.clone()),
+            [] => Err(format!("the tree holds no `{bundle}` agent")),
+            many => Err(format!(
+                "the tree holds {} `{bundle}` agents ({}): name one",
+                many.len(),
+                many.join(", ")
+            )),
+        }
+    }
 }
 
 /// WHO THIS TERMINAL IS when it acts in the kernel.
 ///
 /// No host, no port and no leg id: this shell does not dial anything, and the
 /// wire between it and the kernel is not its decision to make. The person it acts for
-/// is the root's `person_id` ([`ids::PERSON`]).
+/// is outside the kernel (#1270): this terminal speaks as the operator, and hands the
+/// person's own acts to its channel agent, which sends them as itself (#1260).
 #[derive(Debug, Clone)]
 pub struct ClientCfg {
     /// `tui-<hex6>`: this terminal's own client, named by every message it sends
@@ -349,11 +409,6 @@ impl Host {
             .collect()
     }
 
-    /// The agent the root names in `field` (one of [`ids`]), or why there is none.
-    pub fn root_id(&self, field: &str) -> Result<String, String> {
-        root_id(&self.kernel, field)
-    }
-
     /// The persistence bridge: the agent the root's `store_id` names (the blueprint's
     /// file_bridge over the state folder), if any.
     #[must_use]
@@ -479,21 +534,48 @@ pub(crate) mod tests {
         assert_eq!(id.len(), 10);
     }
 
-    /// #1125: a root naming another agent in an id field is followed; a root naming
-    /// none, or an empty id, is said by the field.
+    /// #920: host code finds agents by what they are: their bundle, and where they sit. A
+    /// canvas inside a canvas is not a top one, a `main` canvas comes first, a terminal is an
+    /// exec agent a canvas holds, and `one` says when there is none or several.
     #[test]
-    fn a_root_id_field_names_the_agent_and_a_missing_one_is_said() {
-        let (h, dir) = host("root-ids");
+    fn agents_are_found_by_bundle_and_place() {
+        let (h, dir) = host("find");
+        let add = |id: &str, hm: &str, parent: &str, meta: Map<String, Value>| {
+            fantastic_kernel::test_support::register(
+                &h.kernel,
+                Agent::new(
+                    AgentId::from(id),
+                    Some(hm.to_string()),
+                    Some(AgentId::from(parent)),
+                    meta,
+                    dir.join(".fantastic"),
+                    false,
+                ),
+            );
+        };
+        let main = Map::from_iter([("main".to_string(), json!(true))]);
+        add("a_board", find::CANVAS, "kernel", Map::new());
+        add("z_main", find::CANVAS, "kernel", main);
+        add("inner", find::CANVAS, "z_main", Map::new());
+        add("shell", find::EXEC, "inner", Map::new());
+        add("exec", find::EXEC, "kernel", Map::new());
+        add("web", find::WEB, "kernel", Map::new());
+        add("page", find::PAGE, "web", Map::new());
+        let k = &h.kernel;
         assert_eq!(
-            h.root_id(ids::PERSON).unwrap_err(),
-            "the root names no `person_id`"
+            find::by_bundle(k, find::CANVAS),
+            ["a_board", "inner", "z_main"]
         );
-        let mut m = Map::new();
-        m.insert(ids::PERSON.into(), json!("someone"));
-        m.insert(ids::TERM.into(), json!(""));
-        fantastic_kernel::test_support::update(&h.kernel, &AgentId::from("kernel"), m);
-        assert_eq!(h.root_id(ids::PERSON).as_deref(), Ok("someone"));
-        assert!(h.root_id(ids::TERM).is_err(), "an empty id names nobody");
+        assert_eq!(find::top_canvases(k), ["z_main", "a_board"]);
+        assert_eq!(find::canvas(k).as_deref(), Ok("z_main"));
+        assert_eq!(find::under(k, "web", find::PAGE), ["page"]);
+        assert_eq!(find::one(k, find::WEB).as_deref(), Ok("web"));
+        assert!(find::one(k, find::HOME)
+            .unwrap_err()
+            .contains("no `user_store.tools`"));
+        assert!(find::one(k, find::EXEC)
+            .unwrap_err()
+            .contains("2 `exec_bridge.tools`"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

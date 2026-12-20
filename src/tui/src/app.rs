@@ -16,7 +16,6 @@ use serde_json::{json, Value};
 
 use crate::ev::{Cmd, Ev, Got, LinkEv, What};
 use crate::panel::ratatui_panel::RatatuiPanel;
-use crate::panel::setup::{SetupPanel, SETUP_ID};
 use crate::panel::{self, Cx, Panel, PanelKind};
 use crate::store::Store;
 use crate::ui::composer::{Composer, Draft, Mode};
@@ -43,29 +42,16 @@ pub enum Link {
     Up,
 }
 
-/// The agents the screen picks by id: the ones the root names (#1125), read off the host
-/// once the kernel is up (`vm.rs`); none before, and none for a field the root does not carry.
+/// The agent the terminal pane shows: the cell `fantastic run COMMAND` made; none while the
+/// pane is closed. No id is known ahead.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Named {
-    /// The shell's terminal (`term_id`).
+    /// The terminal the pane shows.
     pub term: Option<AgentId>,
-    /// The root AI (`ai_id`).
-    pub ai: Option<AgentId>,
-    /// The web host (`web_id`).
-    pub web: Option<AgentId>,
 }
 
 impl Named {
-    pub fn of(h: &fantastic_host::Host) -> Self {
-        use fantastic_host::ids;
-        Self {
-            term: h.root_id(ids::TERM).ok(),
-            ai: h.root_id(ids::AI).ok(),
-            web: h.root_id(ids::WEB).ok(),
-        }
-    }
-
-    /// Is `id` the shell's terminal?
+    /// Is `id` the terminal the pane shows?
     pub fn is_term(&self, id: &str) -> bool {
         self.term.as_deref() == Some(id)
     }
@@ -78,7 +64,7 @@ const OWN_READS: [&str; 3] = ["read", "rows", "reflect"];
 pub struct App {
     pub cfg: ClientCfg,
     pub link: Link,
-    /// The agents the root names that the screen picks by id.
+    /// The terminal the pane shows.
     pub named: Named,
 
     // ── what the kernel is ───────────────────────────────────────────────
@@ -102,7 +88,7 @@ pub struct App {
     /// The recipe the screen opens on (the last one named), taken on the
     /// first tree.
     pub want: Option<crate::recipe::Recipe>,
-    /// `t` was pressed: hand the terminal the keyboard once it exists.
+    /// A pane was opened on `run`'s cell: hand its terminal the keyboard once it exists.
     pub term_opening: bool,
 
     // ── the tree pane ────────────────────────────────────────────────────
@@ -260,14 +246,6 @@ impl App {
         std::mem::take(&mut self.out)
     }
 
-    /// Select agent `agent` (a filter that hides it is dropped, a collapsed
-    /// ancestor opened) with its composer focused — a just-made AI agent.
-    fn goto(&mut self, agent: AgentId) {
-        if self.reveal(&agent) {
-            self.focus = Focus::Composer;
-        }
-    }
-
     /// Select agent `agent` in the tree: a filter that hides it is dropped, a collapsed
     /// ancestor opened. False (and said) when it is not in the tree.
     pub(crate) fn reveal(&mut self, agent: &AgentId) -> bool {
@@ -293,27 +271,22 @@ impl App {
         true
     }
 
-    /// Open the screen on a recipe. `web`: the `web` host. `ai`: the first ai
-    /// agent with the composer focused — type and it works; with none, the
-    /// set-up page (the recipe has no model to add one with yet).
+    /// Open the screen on a recipe. `canvas`: the web host (found by its bundle, #920). `run`:
+    /// the cell it made.
     fn open_recipe(&mut self, r: crate::recipe::Recipe) {
         use crate::recipe::Recipe;
-        let at = |id: &Option<AgentId>| {
-            id.as_ref()
-                .and_then(|id| self.trows.iter().position(|t| &t.id == id))
-        };
+        use fantastic_host::find;
+        let at =
+            |id: Option<&AgentId>| id.and_then(|id| self.trows.iter().position(|t| &t.id == id));
         let (target, focus) = match r {
-            Recipe::Canvas => (at(&self.named.web), Focus::Panel),
-            // the ROOT AI first (`fantastic-setup/root_ai`), else any
-            Recipe::Ai => match at(&self.named.ai) {
-                Some(i) => (Some(i), Focus::Composer),
-                None => (
-                    self.trows.iter().position(|t| t.id == SETUP_ID),
-                    Focus::Panel,
-                ),
-            },
-            // the terminal `run` made (with the canvas the program is a cell there)
-            Recipe::Run => (at(&self.named.term), Focus::Term),
+            Recipe::Canvas => (at(self.of_bundle(find::WEB).first()), Focus::Panel),
+            // the cell `run` made: its pane opens once it is made (`Got::RunCell`)
+            Recipe::Run => {
+                if self.named.term.is_none() {
+                    return;
+                }
+                (at(self.named.term.as_ref()), Focus::Term)
+            }
         };
         let Some(i) = target else {
             self.note(format!("{r:?}: nothing to open"));
@@ -324,6 +297,18 @@ impl App {
         self.select(id, kind);
         self.focus = focus;
         self.dirty = true;
+    }
+
+    /// The agents of bundle `bundle` in the tree, in id order (#920: found by what they are).
+    pub(crate) fn of_bundle(&self, bundle: &str) -> Vec<AgentId> {
+        let mut out: Vec<AgentId> = self
+            .modules()
+            .into_iter()
+            .filter(|(_, m)| m == bundle)
+            .map(|(id, _)| id)
+            .collect();
+        out.sort();
+        out
     }
 
     /// Every agent's handler module, from the tree.
@@ -345,15 +330,27 @@ impl App {
             .is_some_and(|t| self.panels.contains_key(t))
     }
 
-    /// `t`: open the terminal (and give it the keyboard), or close it.
-    pub fn toggle_term(&mut self) {
-        if self.term_open() {
-            self.push(Cmd::CloseTerminal);
-            return;
-        }
+    /// Show terminal `term` in the pane: any other pane it had goes, and the pane attaches.
+    fn open_term(&mut self, term: AgentId) {
+        self.drop_term_pane(&term);
+        self.named.term = Some(term.clone());
         let (cols, rows) = self.term_size();
         self.term_opening = true;
-        self.push(Cmd::OpenTerminal { cols, rows });
+        self.push(Cmd::OpenTerminal {
+            agent: term,
+            cols,
+            rows,
+        });
+    }
+
+    /// `term`'s pane goes, with its watch.
+    fn drop_term_pane(&mut self, term: &AgentId) {
+        self.panels.remove(term);
+        self.watched.remove(term);
+        self.reflect_asked.remove(term);
+        if self.focus == Focus::Term {
+            self.focus = Focus::Tree;
+        }
     }
 
     /// The size the terminal pane will be drawn at, so a shell started at it
@@ -376,14 +373,23 @@ impl App {
         (cols, rows)
     }
 
-    /// The tree just changed: a terminal that appeared gets its pane and its
-    /// watch; one that vanished loses them.
+    /// The tree just changed: the terminal being opened gets its pane and its watch; the
+    /// pane's terminal that vanished loses them.
     fn sync_term(&mut self) {
         let Some(term) = self.named.term.clone() else {
             return;
         };
         let exists = self.all_agents().contains(&term);
-        if exists && !self.term_open() {
+        if !exists {
+            if self.term_open() {
+                self.drop_term_pane(&term);
+            }
+            if !self.term_opening {
+                self.named.term = None;
+            }
+            return;
+        }
+        if self.term_opening && !self.term_open() {
             self.select(term.clone(), PanelKind::Terminal);
             if !self.reflect_asked.contains(&term) {
                 self.reflect_asked.insert(term.clone());
@@ -391,23 +397,8 @@ impl App {
                     agent: term.clone(),
                 });
             }
-            // A `term` this run did not open (rehydrated from disk) has no pane
-            // attached to a job: `boot` starts nothing, so the client attaches —
-            // to its live job, or a fresh shell.
-            if !self.term_opening {
-                let (cols, rows) = self.term_size();
-                self.push(Cmd::OpenTerminal { cols, rows });
-            }
         }
-        if !exists && self.term_open() {
-            self.panels.remove(&term);
-            self.watched.remove(&term);
-            self.reflect_asked.remove(&term);
-            if self.focus == Focus::Term {
-                self.focus = Focus::Tree;
-            }
-        }
-        if exists && self.term_opening {
+        if self.term_opening {
             self.term_opening = false;
             self.focus = Focus::Term;
             if let Some(p) = self.panels.get_mut(&term) {
@@ -787,13 +778,22 @@ impl App {
                     }
                 }
             }
-            Got::TermAttached { job_id, replay } => {
-                if let Some(p) = self
-                    .named
-                    .term
-                    .as_ref()
-                    .and_then(|t| self.panels.get_mut(t))
-                {
+            Got::RunCell(cell) => {
+                // the cell `run` made (without the canvas): the pane shows it
+                self.open_term(cell);
+                self.dirty = true;
+            }
+            Got::TermAttached {
+                agent,
+                job_id,
+                replay,
+            } => {
+                // a pane closed (or moved on) before its attach came: nothing to draw
+                let shown = self.named.term.as_ref() == Some(&agent);
+                if shown && !self.term_open() {
+                    self.select(agent.clone(), PanelKind::Terminal);
+                }
+                if let Some(p) = self.panels.get_mut(&agent).filter(|_| shown) {
                     if let Some(t) = p
                         .as_any_mut()
                         .downcast_mut::<crate::panel::terminal::TerminalPanel>()
@@ -863,58 +863,6 @@ impl App {
             }
             Got::Sent { target, reply } => {
                 self.on_reply(&target, &reply);
-            }
-            Got::Backends(b) => {
-                if let Some(p) = self.panels.get_mut(SETUP_ID) {
-                    if let Some(s) = p.as_any_mut().downcast_mut::<SetupPanel>() {
-                        s.set_backends(b);
-                    }
-                }
-                self.dirty = true;
-            }
-            Got::KeyMode(m) => {
-                if let Some(p) = self.panels.get_mut(SETUP_ID) {
-                    if let Some(s) = p.as_any_mut().downcast_mut::<SetupPanel>() {
-                        s.set_key_mode(m);
-                    }
-                }
-                self.dirty = true;
-            }
-            Got::Saved(t) => {
-                if let Some(p) = self.panels.get_mut(SETUP_ID) {
-                    if let Some(s) = p.as_any_mut().downcast_mut::<SetupPanel>() {
-                        s.set_shelf(t);
-                    }
-                }
-                self.dirty = true;
-            }
-            Got::Keys(k) => {
-                if let Some(p) = self.panels.get_mut(SETUP_ID) {
-                    if let Some(s) = p.as_any_mut().downcast_mut::<SetupPanel>() {
-                        s.set_keys(k);
-                    }
-                }
-                self.dirty = true;
-            }
-            Got::Created(r) => {
-                if let Some(p) = self.panels.get_mut(SETUP_ID) {
-                    if let Some(s) = p.as_any_mut().downcast_mut::<SetupPanel>() {
-                        s.set_created(&r);
-                    }
-                }
-                // the new agent selected, its chat open, the composer ready
-                if let Ok(id) = r {
-                    self.goto(id.as_str().into());
-                }
-                self.dirty = true;
-            }
-            Got::Setup(r) => {
-                if let Some(p) = self.panels.get_mut(SETUP_ID) {
-                    if let Some(s) = p.as_any_mut().downcast_mut::<SetupPanel>() {
-                        s.set_result(r);
-                    }
-                }
-                self.dirty = true;
             }
             Got::Refused { what, err } => self.on_refusal(what, err),
         }
@@ -1247,40 +1195,6 @@ mod tests {
             ..leaf("root")
         }));
         assert!(app.drafts.is_empty(), "a's line went with a");
-    }
-
-    /// #1125: the shell's terminal is the agent the root names (`term_id`): a tree holding
-    /// it gives it the terminal pane; an agent merely called `term` is no terminal.
-    #[test]
-    fn the_terminal_is_the_agent_the_root_names() {
-        let leaf = |id: &str| TreeNode {
-            id: id.into(),
-            parent_id: None,
-            handler_module: Some("x.tools".into()),
-            display_name: None,
-            description: None,
-            children: vec![],
-        };
-        let mut app = App::new();
-        app.screen = ratatui::layout::Rect::new(0, 0, 120, 40);
-        app.on_got(Got::Tree(TreeNode {
-            children: vec![leaf("term")],
-            ..leaf("root")
-        }));
-        assert!(!app.term_open(), "no id named: no terminal");
-        app.named.term = Some("shell2".into());
-        app.on_got(Got::Tree(TreeNode {
-            children: vec![leaf("term"), leaf("shell2")],
-            ..leaf("root")
-        }));
-        assert!(app.term_open());
-        let is_term = |app: &mut App, id: &str| {
-            app.panels
-                .get_mut(id)
-                .is_some_and(|p| p.as_any_mut().is::<crate::panel::terminal::TerminalPanel>())
-        };
-        assert!(is_term(&mut app, "shell2"));
-        assert!(!is_term(&mut app, "term"));
     }
 
     #[test]

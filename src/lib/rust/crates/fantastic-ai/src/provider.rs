@@ -194,9 +194,9 @@ impl ProviderError {
     #[must_use]
     pub fn timed_out(secs: f64) -> Self {
         Self {
-            message: format!(
-                "send: timeout after {}s",
-                fantastic_bundle::py_float_repr(secs)
+            message: crate::REFUSALS.render(
+                "provider.timeout",
+                &[("secs", &fantastic_bundle::py_float_repr(secs))],
             ),
             kind: TIMED_OUT,
             class: ErrorClass::Pass,
@@ -347,10 +347,13 @@ impl Stalled {
     /// raise, so the call ends with an error row and `status(failed, reason='error')`.
     #[must_use]
     pub fn error(&self, name: &str, endpoint: &str) -> ProviderError {
-        ProviderError::transport(format!(
-            "{name}: stream_stalled — {endpoint} sent no bytes for {}s; this pass is NOT \
-             complete",
-            self.idle_secs
+        ProviderError::transport(crate::REFUSALS.render(
+            "provider.stalled",
+            &[
+                ("name", name),
+                ("endpoint", endpoint),
+                ("secs", &self.idle_secs.to_string()),
+            ],
         ))
     }
 }
@@ -468,8 +471,8 @@ pub trait Provider: Send + Sync {
     /// assembly and the projection. `Err` fails the pass with that refusal,
     /// exactly as a failed pass does. The pass builds its provider before
     /// anything else and a raise there ends the pass; a provider that knows up
-    /// front it cannot answer (foundation_models_backend: the on-device model
-    /// is unavailable) says so here. Default: ready.
+    /// front it cannot answer (a model that is unavailable on this machine) says
+    /// so here. Default: ready.
     fn ready(&self) -> Result<(), ProviderError> {
         Ok(())
     }
@@ -531,9 +534,7 @@ pub type Launched = Box<dyn FnOnce(fantastic_kernel::TaskId) + Send>;
 /// is left of its pass's ceiling, `ceiling` seconds whole): past it, `done` gets the
 /// timeout. `launched` gets the execution the request runs as, once it exists, for
 /// `stop` and `cancel` (never, when it was refused before one existed: `done` has its
-/// error). `effort` is this request's own (#965: a helper pass sends
-/// [`crate::record::Effort::Low`]); `None`, the chat's. An in-process provider reads its
-/// own record and takes none.
+/// error). The request's knobs are the provider's own (#632).
 #[allow(clippy::too_many_arguments)]
 pub async fn begin(
     provider: Arc<dyn Provider>,
@@ -541,7 +542,6 @@ pub async fn begin(
     owner: &fantastic_kernel::AgentId,
     messages: Vec<Value>,
     max_tokens: Option<i64>,
-    effort: Option<crate::record::Effort>,
     deadline: (Duration, f64),
     abort: Arc<tokio::sync::Notify>,
     live: Arc<dyn Live>,
@@ -550,7 +550,7 @@ pub async fn begin(
 ) {
     if let Some(remote) = provider.remote() {
         return remote
-            .begin(messages, max_tokens, effort, deadline, live, done, launched)
+            .begin(messages, max_tokens, deadline, live, done, launched)
             .await;
     }
     let done = DoneOnce(Some(done), fantastic_kernel::Inherited::capture());
@@ -601,7 +601,7 @@ impl Drop for DoneOnce {
         if let Some(done) = self.0.take() {
             if let Ok(h) = tokio::runtime::Handle::try_current() {
                 let task = self.1.clone().scope(done(Err(ProviderError::cancelled(
-                    "the request was cancelled",
+                    crate::REFUSALS.text("provider.cancelled"),
                 ))));
                 h.spawn(task);
             }

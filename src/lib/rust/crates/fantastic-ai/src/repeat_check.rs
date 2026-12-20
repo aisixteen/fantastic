@@ -2,7 +2,7 @@
 //! whole `max_tokens`.
 //!
 //! OPTIONAL, PER MODEL, OFF BY DEFAULT. The CHAT's record holds it (the loop is the
-//! chat's behaviour, as its sampling knobs are; its provider only carries the request):
+//! chat's behaviour; its provider only carries the request, with its own knobs, #632):
 //! `repeat_check` maps a model id (matched as `prices` is) to the check's parameters, and
 //! its `all_models` entry holds them for whatever model the chat runs; a model's own keys
 //! override those of `all_models`. A chat whose model has neither is never checked;
@@ -17,7 +17,7 @@
 //! assistant answers (21.6M characters).
 //!
 //! WHAT IS NOT PROSE: a code fence and what is inside it, a table row, a list item, a
-//! heading, a quote, a divider, and our own calls (an `<invoke …>` block, a JSON call line).
+//! heading, a quote, a divider, and our own calls (a block of the XML twin, a JSON call line).
 //! Repeating them is normal; each one also restarts the tracking, so a repeat never spans
 //! across one.
 
@@ -105,7 +105,7 @@ pub struct Check {
     line: String,
     /// Inside a code fence.
     in_fence: bool,
-    /// Inside one of our `<invoke …>` calls.
+    /// Inside one of our XML twin's calls.
     in_call: bool,
     /// The prose kept, and the absolute position of its first character.
     prose: Vec<char>,
@@ -184,13 +184,17 @@ impl Check {
         if self.in_fence {
             return None;
         }
-        if t.starts_with("<invoke") {
-            self.in_call = !t.contains("</invoke>");
+        let g = crate::grammar::Grammar::shipped();
+        let close = g.call_close();
+        // the opener without its attribute: the first word of the grammar's call opener
+        let open = g.call_open().split_whitespace().next().unwrap_or_default();
+        if t.starts_with(open) {
+            self.in_call = !t.contains(close);
             self.reset();
             return None;
         }
         if self.in_call {
-            if t.contains("</invoke>") {
+            if t.contains(close) {
                 self.in_call = false;
             }
             return None;

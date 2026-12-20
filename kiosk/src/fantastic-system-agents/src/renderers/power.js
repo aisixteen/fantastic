@@ -29,7 +29,6 @@ export function mount(ctx) {
   <div id="buttons" class="row"></div>
   <div id="err" class="err"></div>
   `;
-  const ID = "power";
   const $ = (id) => ctx.root.getElementById(id);
   const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
   const VERBS = ["power_off", "reboot", "suspend", "hibernate"];

@@ -1,0 +1,367 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import * as chatState from "../../../../lib/rust/crates/bundles/fantastic-ai-core/src/chat_state.js";
+import * as renderer from "../../../../lib/rust/crates/bundles/fantastic-ai-core/src/chat_renderer.js";
+import { fakeAgent, fakeClock, fakeKernel, flush } from "./testkit.js";
+
+// THE CHAT RENDERER (#983): an exec job's end message is not the person's bubble; its JSON result is pretty-printed.
+
+// the shaping functions; an assistant row's cost is chat_state's `passCost`, as the view-model hands it
+const api = { ...renderer, shapeRows: (rows, thoughts, texts, agent) => renderer.shapeRows(rows, thoughts, texts, agent, chatState.passCost) };
+const plain = (v) => JSON.parse(JSON.stringify(v));
+const row = (id, role, head, source) => ({ id, role, head, kind: "msg", ...(source === undefined ? {} : { attributes: { source } }) });
+
+test("an exec job's end message is muted, not the person's bubble, and its JSON is pretty-printed", () => {
+  const head = '[exec job 7 ended] {"job_id":7,"status":"done","exit_code":0}';
+  const out = plain(api.shapeRows([row(1, "user", head)]));
+  assert.equal(out.length, 1);
+  assert.equal(out[0]["kind"], "msg");
+  assert.equal(out[0]["muted"], true, "drawn grey");
+  assert.equal(out[0]["text"], '[exec job 7 ended]\n{\n  "job_id": 7,\n  "status": "done",\n  "exit_code": 0\n}');
+});
+
+test("an exec end message whose result is not JSON stays as it is (still muted)", () => {
+  const head = "[exec job 8 ended] it just stopped {not json";
+  const out = plain(api.shapeRows([row(1, "user", head)]));
+  assert.equal(out[0]["muted"], true);
+  assert.equal(out[0]["text"], head);
+});
+
+test("a normal user message is still the person's bubble", () => {
+  const out = plain(api.shapeRows([row(1, "user", "hello"), row(2, "user", "[from planner · msg 4] [exec job 7 ended] {}", "planner")]));
+  assert.equal(out[0]["muted"], undefined);
+  assert.deepEqual([out[0]["role"], out[0]["text"]], ["user", "hello"]);
+  assert.equal(out[1]["muted"], undefined, "a message from another agent is not an exec end");
+  assert.equal(out[1]["sender"], "planner");
+});
+
+test("the head in the middle of a user text, or on an assistant row, is not an exec end", () => {
+  const out = plain(api.shapeRows([row(1, "user", "see [exec job 7 ended] {}"), row(2, "assistant", '[exec job 7 ended] {"a":1}')]));
+  assert.equal(out.length, 2);
+  assert.equal(out[0]["muted"], undefined, "mid-text: still the person's bubble");
+  assert.deepEqual([out[0]["role"], out[0]["text"]], ["user", "see [exec job 7 ended] {}"]);
+  assert.equal(out[1]["muted"], undefined, "an assistant row is never muted");
+  assert.equal(out[1]["role"], "assistant");
+});
+
+test("a row whose thinking is EMPTY (the pass thought, text hidden, #973) gets no thought box; one with text keeps it", () => {
+  const m = api.thoughtsOf([{ id: 1, thinking: "" }, { id: 2, thinking: "plan" }, { id: 3 }]);
+  assert.equal(m.has(1), false, "an empty thinking draws no box");
+  assert.equal(m.get(2)?.["text"], "plan");
+  assert.equal(m.has(3), false);
+});
+
+// AN AI CELL SHOWS THE TAIL (#217): the newest history rows over every page, and a run of one
+// report collapsed into one row.
+
+const MALFORMED = "[malformed call — nothing ran]";
+
+test("historyTail reads the newest page, then pages back only until keep rows are drawn", async () => {
+  // 600 rows in pages of 200: the newest page has no cursor, an older one `before` its first id
+  const page = (to) => Array.from({ length: 200 }, (_, i) => ({ id: to - 199 + i, role: "user", head: "m", bytes: 2 }));
+  const asked = [];
+  const call = async (args) => {
+    asked.push(args);
+    const to = args["before"] === undefined ? 600 : (args["before"]) - 1;
+    return { rows: page(to), next: to > 200 ? to - 199 : null, total: 600 };
+  };
+  const t = plain([await api.historyTail(call, 300)])[0];
+  const ids = (t["rows"]).map((r) => r["id"]);
+  assert.equal(ids.length, 300);
+  assert.equal(ids[0], 301, "the 300 newest of 600");
+  assert.equal(ids[299], 600, "oldest first, the newest last");
+  assert.equal(t["lastId"], 600);
+  assert.equal(t["bytes"], 800, "the bytes of the pages read");
+  assert.equal(t["earlier"], 300, "the rows not drawn");
+  assert.deepEqual(plain(asked), [{ type: "history" }, { type: "history", before: 401 }], "never the oldest page");
+});
+
+test("historyTail stops on a null answer and keeps what it read", async () => {
+  let n = 0;
+  const call = async () => (n++ === 0 ? { rows: [{ id: 1, head: "a" }, { id: 2, head: "b" }], next: 2 } : null);
+  const t = plain([await api.historyTail(call)])[0];
+  assert.equal(n, 2, "one page, then the null answer");
+  assert.deepEqual((t["rows"]).map((r) => r["id"]), [1, 2]);
+  assert.equal(t["earlier"], 0);
+});
+
+test("ten identical malformed-call reports draw as ONE report row, x10", () => {
+  const rows = Array.from({ length: 10 }, (_, i) => row(i + 1, "user", `${MALFORMED} drop the wrapper`));
+  const out = plain(api.shapeRows(rows));
+  assert.equal(out.length, 1);
+  assert.deepEqual([out[0]["kind"], out[0]["text"]], ["report", `${MALFORMED} drop the wrapper ×10`]);
+});
+
+test("reports with another head, or after a message, are not folded into the run", () => {
+  const out = plain(
+    api.shapeRows([
+      row(1, "user", `${MALFORMED} a`),
+      row(2, "user", `${MALFORMED} a`),
+      row(3, "user", `${MALFORMED} b`),
+      row(4, "user", "hello"),
+      row(5, "user", `${MALFORMED} b`),
+    ]),
+  );
+  assert.deepEqual(
+    out.map((r) => [r["kind"], r["text"]]),
+    [
+      ["report", `${MALFORMED} a ×2`],
+      ["report", `${MALFORMED} b`],
+      ["msg", "hello"],
+      ["report", `${MALFORMED} b`],
+    ],
+  );
+});
+
+// THE HEAD READER (#687): the thoughts kept on rows come from the `rows` verb read from the head.
+
+test("readHead pages the rows verb from the head, follows next, stops on a null next; thoughtsOf finds the thoughts", async () => {
+  const asked = [];
+  const call = async (args) => {
+    asked.push(args);
+    return args["after"] === undefined
+      ? { rows: [{ id: 1, thinking: "first" }, { id: 2 }], next: 2 }
+      : { rows: [{ id: 3, thinking: "third", thinking_cut: 40 }], next: null };
+  };
+  const rows = await api.readHead(call, 2);
+  assert.deepEqual(plain(asked), [{ type: "rows", limit: 2 }, { type: "rows", limit: 2, after: 2 }]);
+  assert.deepEqual(plain(rows).map((r) => r["id"]), [1, 2, 3]);
+  const m = api.thoughtsOf(rows);
+  assert.deepEqual([...m.keys()], [1, 3]);
+  assert.deepEqual(plain([m.get(3)])[0], { text: "third", cut: 40 });
+});
+
+test("readHead starts at the drawn rows: `from` is the id before the first one (firstId)", async () => {
+  const asked = [];
+  const call = async (args) => {
+    asked.push(args);
+    return { rows: [{ id: 41 }, { id: 42 }], next: null };
+  };
+  const from = api.firstId([{ kind: "card" }, { id: 41 }, { id: 42 }]);
+  assert.equal(from, 40, "the first row WITH an id, less one");
+  assert.deepEqual(plain(await api.readHead(call, 200, from)).map((r) => r["id"]), [41, 42]);
+  assert.deepEqual(plain(asked), [{ type: "rows", limit: 200, after: 40 }], "never from the head's first row");
+  assert.equal(api.firstId([]), undefined);
+});
+
+test("readHead stops on a null answer and keeps the rows read", async () => {
+  let n = 0;
+  const call = async () => (n++ === 0 ? { rows: [{ id: 1 }], next: 1 } : null);
+  assert.deepEqual(plain(await api.readHead(call)).map((r) => r["id"]), [1]);
+  assert.equal(n, 2);
+});
+
+test("send now is offered only while a reply is generated, and it sends force", () => {
+  for (const ph of ["thinking", "streaming", "tool_calling"]) assert.equal(api.sendNowShown(ph), true, ph);
+  for (const ph of ["idle", "done", "failed", "paused", ""]) assert.equal(api.sendNowShown(ph), false, ph);
+  assert.deepEqual(plain(api.sendArgs("hi", "web_1", true)), { type: "send", text: "hi", client_id: "web_1", force: true });
+  assert.deepEqual(plain(api.sendArgs("hi", "web_1", false)), { type: "send", text: "hi", client_id: "web_1" });
+});
+
+// A TOOL CALL'S TEXT (#1116): the first 20 lines, then a button that shows the rest.
+const mk = (tag, cls, txt) => ({ tag, cls, textContent: txt ?? "", dataset: {}, type: "", onclick: null });
+const lines = (n) => Array.from({ length: n }, (_, i) => `line ${i + 1}`).join("\n");
+const shown = (f) => f.textContent.split("\n").length;
+
+test("a tool text of 20 lines or fewer is drawn whole, with no expander", () => {
+  for (const n of [1, 20]) {
+    const out = api.toolText(mk, lines(n));
+    assert.equal(out.length, 1, `${n} lines: the text alone`);
+    assert.equal(out[0].tag, "pre");
+    assert.equal(out[0].dataset["part"], "tool-text");
+    assert.equal(out[0].textContent, lines(n));
+  }
+});
+
+test("a tool text over 20 lines draws exactly 20 lines and an expander", () => {
+  const out = api.toolText(mk, lines(45));
+  assert.equal(out.length, 2, "the text, then the expander");
+  const [pre, more] = out;
+  assert.equal(pre.tag, "pre");
+  assert.equal(pre.dataset["part"], "tool-text", "the text keeps its part");
+  assert.equal(shown(pre), 20);
+  assert.equal(pre.textContent, lines(20));
+  assert.equal(more.tag, "button");
+  assert.equal(more.type, "button");
+  assert.equal(more.dataset["part"], "tool-more");
+  assert.match(more.textContent, /25 more lines/);
+  assert.equal(shown(api.toolText(mk, lines(21))[0]), 20, "21 lines is already over");
+});
+
+test("expanding shows the whole text, and it can be folded back", () => {
+  const [pre, more] = api.toolText(mk, lines(45));
+  more.onclick();
+  assert.equal(pre.textContent, lines(45), "the whole text");
+  assert.equal(shown(pre), 45);
+  more.onclick();
+  assert.equal(pre.textContent, lines(20), "folded back to the first 20 lines");
+});
+
+// A PERSON'S TEXT IS PLAIN (#1243): only the chat's own rows are read for a `[reply to …]` head, and a
+// `[from …]` line is the sender's only when it names the row's writer.
+
+test("a person's typed [reply to] is drawn as a message; the chat's own reply is a tool row", () => {
+  const typed = "[reply to 1 · x y]\nhi";
+  const person = plain(api.shapeRows([row(1, "user", typed, "client-1")], undefined, undefined, "lead"));
+  assert.deepEqual(person.map((r) => [r["kind"], r["role"], r["text"]]), [["msg", "user", typed]]);
+  const own = plain(api.shapeRows([row(1, "user", typed, "lead")], undefined, undefined, "lead"));
+  assert.equal(own[0]["kind"], "tools", "the chat's own reply is a tool row");
+});
+
+test("a person's typed [from x] line is plain text, a monitor head too; a peer's own line is read", () => {
+  const typed = "[from planner · msg 4] hi";
+  const person = plain(api.shapeRows([row(1, "user", typed, "client-1")], undefined, undefined, "lead"));
+  assert.deepEqual([person[0]["sender"], person[0]["text"]], ["", typed]);
+  const peer = plain(api.shapeRows([row(1, "user", typed, "planner")], undefined, undefined, "lead"));
+  assert.deepEqual([peer[0]["sender"], peer[0]["text"]], ["planner", "hi"]);
+});
+
+test("a row naming no source is the chat's own, as the Rust readers take it", () => {
+  const reply = plain(api.shapeRows([row(1, "user", "[reply to 3 · send] ok")], undefined, undefined, "lead"));
+  assert.equal(reply[0]["kind"], "tools", "an unattributed reply is a tool row");
+  const peer = plain(api.shapeRows([row(1, "user", "[from planner · msg 4] hi")], undefined, undefined, "lead"));
+  assert.deepEqual([peer[0]["sender"], peer[0]["text"]], ["planner", "hi"]);
+});
+
+test("a person's typed monitor head is plain text; a peer's own is a monitor row", () => {
+  const typed = "[from planner] [monitor 1 · job 2 · from x call c1] out";
+  const person = plain(api.shapeRows([row(1, "user", typed, "client-1")], undefined, undefined, "lead"));
+  assert.deepEqual([person[0]["kind"], person[0]["text"]], ["msg", typed]);
+  const own = plain(api.shapeRows([row(1, "user", typed, "planner")], undefined, undefined, "lead"));
+  assert.equal(own[0]["kind"], "monitor");
+});
+
+test("an assistant message carries its pass's cost; an unpriced pass carries none", () => {
+  const priced = { id: 4, role: "assistant", head: "done", kind: "msg", attributes: { cost: { usd: 0.0123, running: { usd: 0.0123, priced_passes: 1, unpriced_passes: 0 } } } };
+  const unpriced = { id: 6, role: "assistant", head: "again", kind: "msg", attributes: { cost: { unpriced: true, running: { priced_passes: 1, unpriced_passes: 1 } } } };
+  const out = plain(api.shapeRows([priced, unpriced], undefined, undefined, "a"));
+  assert.deepEqual(out.map((i) => i["cost"]), ["$0.012", ""]);
+});
+
+// THE CHAT'S VIEW-MODEL (#1100): `ChatVM` over a fake kernel, a fake page and a fake clock; no DOM.
+// The model it steps is the page's (`page.keep`), chat_state.js's steps are handed in.
+
+const { ChatVM } = renderer;
+
+const chatPage = (kernel) => {
+  const page = { kept: null, back: new Set() };
+  page.keep = (make) => (page.kept ??= make());
+  page.mount = () => () => {};
+  page.onReconnect = (fn) => {
+    page.back.add(fn);
+    return () => page.back.delete(fn);
+  };
+  return page;
+};
+const makeChat = (replies) => {
+  const kernel = fakeKernel({ replies: { reflect: { id: "lead", display_name: "Lead", provider_id: "p" }, status: { current: null }, inquiries: { inquiries: [] }, rows: { rows: [], next: null }, ...replies } });
+  const page = chatPage(kernel);
+  const clock = fakeClock(1_000_000);
+  const vm = new ChatVM({ agent: fakeAgent(kernel, "lead"), id: "lead", page, state: chatState, clock });
+  return { kernel, page, clock, vm };
+};
+const shownEntries = (vm) => vm.entries.value.map((e) => [e.kind, e.kind === "msg" ? (e.live ? e.text.value : e.text) : e.kind === "inquiry" ? e.q.text : e.kind === "notice" ? e.text : ""]);
+
+test("the view-model boots: reflect, the history, the agent's state, the questions; the head is idle", async () => {
+  const { kernel, vm } = makeChat({ history: { rows: [row(1, "user", "hello"), row(2, "assistant", "hi there")] } });
+  await flush();
+  assert.deepEqual(kernel.sent("lead").map((p) => p.type), ["reflect", "history", "status", "inquiries"]);
+  assert.equal(vm.name.value, "Lead");
+  assert.equal(vm.placeholder.value, "Message Lead");
+  assert.deepEqual(shownEntries(vm), [["msg", "hello"], ["msg", "hi there"]]);
+  assert.deepEqual(vm.head.value, { state: "idle", glyph: "", label: "", phase: "idle", reason: "", cost: "", status: "", stop: false, sendNow: false, down: false });
+});
+
+test("a send is queued, settles by its stored row, and the composer empties (#1245)", async () => {
+  const stored = [];
+  const { kernel, page, vm } = makeChat({ history: () => ({ rows: stored.slice() }), send: { accepted: true, re: 1 } });
+  await flush();
+  vm.typed("plan it");
+  vm.press();
+  assert.deepEqual(vm.queue.value.map((q) => q.text), ["plan it"]);
+  assert.equal(vm.draft.value, "");
+  assert.equal(vm.head.value.stop, true, "a queued send shows Stop");
+  assert.deepEqual(kernel.sent("lead", "send"), [{ type: "send", text: "plan it", client_id: page.kept.me }]);
+  stored.push(row(1, "user", "plan it"));
+  vm.resync();
+  await flush();
+  await flush();
+  assert.deepEqual(vm.queue.value, []);
+  assert.deepEqual(shownEntries(vm), [["msg", "plan it"]]);
+});
+
+test("the send button stops a running call of this view when the composer is empty", async () => {
+  const { kernel, page, vm } = makeChat({ history: { rows: [] }, stop: {} });
+  await flush();
+  kernel.emit("lead", { type: "status", source: "lead", client_id: page.kept.me, phase: "thinking", detail: { send_id: "a" } });
+  assert.deepEqual([vm.head.value.state, vm.head.value.label, vm.head.value.status, vm.head.value.sendNow], ["working", "thinking", "thinking…", true]);
+  vm.press();
+  assert.deepEqual(kernel.sent("lead", "stop"), [{ type: "stop" }]);
+  assert.equal(vm.escape(), true, "Escape stops it too");
+});
+
+test("a live thought streams into its entry and is summed up with its time at its end", async () => {
+  const { kernel, page, clock, vm } = makeChat({ history: { rows: [] } });
+  await flush();
+  const ev = (p) => kernel.emit("lead", { source: "lead", client_id: page.kept.me, ...p });
+  ev({ type: "part_start", kind: "thinking", stream_id: "t" });
+  ev({ type: "part_delta", stream_id: "t", text: "who " });
+  ev({ type: "part_delta", stream_id: "t", text: "first" });
+  const [e] = vm.entries.value;
+  assert.deepEqual([e.kind, e.text.value, e.busy.value, e.summary.value], ["think", "who first", true, "thinking"]);
+  clock.tick(2500);
+  ev({ type: "part_end", stream_id: "t" });
+  assert.deepEqual([e.busy.value, e.summary.value], [false, "thought for 2.5s"]);
+  ev({ type: "part_start", kind: "thinking", stream_id: "u" });
+  ev({ type: "part_end", stream_id: "u" });
+  assert.equal(vm.entries.value.length, 1, "an empty thought leaves no entry");
+  ev({ type: "part_start", kind: "text", stream_id: "x" });
+  ev({ type: "part_delta", stream_id: "x", text: "half" });
+  ev({ type: "part_abort", stream_id: "x", reason: "stopped" });
+  assert.equal(vm.entries.value[1].notSent.value, "stopped", "an aborted text is marked not sent");
+});
+
+test("a question opens a card; the answer is a message in the chat with the question's re (#1260)", async () => {
+  let open = [{ re: 4, text: "which one?", kind: "single", options: ["a", { value: "b", label: "Bee" }], ts: 280 }];
+  const { kernel, page, vm } = makeChat({ history: { rows: [] }, inquiries: () => ({ inquiries: open }), send: { accepted: true, re: 9 } });
+  await flush();
+  const [card] = vm.entries.value;
+  assert.deepEqual(card.q, { re: 4, kind: "single", text: "which one?", options: [{ value: "a", label: "a" }, { value: "b", label: "Bee" }] });
+  assert.equal(vm.head.value.label, "asks you · 12 min");
+  assert.equal(vm.head.value.status, "asks you");
+  open = [];
+  vm.answer(card, "b", "Bee");
+  assert.equal(card.state.value, "sending");
+  vm.answer(card, "a", "a");
+  await flush();
+  await flush();
+  assert.deepEqual(kernel.sent("lead", "send"), [{ type: "send", text: "b", client_id: page.kept.me, re: 4 }], "one answer, in the chat");
+  assert.deepEqual([card.state.value, card.status.value], ["answered", "✓ you answered: Bee"]);
+  assert.deepEqual(vm.entries.value, [card], "the answered card stays");
+  assert.equal(vm.head.value.state, "idle");
+});
+
+test("a refused answer opens the card again with the reason", async () => {
+  const { vm } = makeChat({ history: { rows: [] }, inquiries: { inquiries: [{ re: 2, text: "ok?", kind: "confirm" }] }, send: { error: "closed" } });
+  await flush();
+  const [card] = vm.entries.value;
+  vm.answerTyped(card, "   ");
+  assert.equal(card.state.value, "open", "an empty typed answer sends nothing");
+  vm.answer(card, "yes");
+  await flush();
+  assert.deepEqual([card.state.value, card.status.value], ["open", "✕ closed"]);
+});
+
+test("dispose ends the watch, the reconnect hook and the clock; a reply after it changes nothing", async () => {
+  const kernel = fakeKernel();
+  const page = chatPage(kernel);
+  const clock = fakeClock(0);
+  const vm = new ChatVM({ agent: fakeAgent(kernel, "lead"), id: "lead", page, state: chatState, clock });
+  assert.deepEqual([kernel.watching("lead"), page.back.size, clock.pending()], [1, 1, 1]);
+  vm.dispose();
+  assert.deepEqual([kernel.watching("lead"), page.back.size, clock.pending()], [0, 0, 0]);
+  kernel.resolve("reflect", { id: "lead", display_name: "Late" });
+  await flush();
+  assert.equal(vm.name.value, "");
+  assert.deepEqual(kernel.sent("lead").map((p) => p.type), ["reflect"]);
+});

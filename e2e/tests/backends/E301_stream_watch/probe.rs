@@ -59,12 +59,35 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     Ok(c.outcome(&ctx.runtime))
 }
 
-/// A chat on the provider; `extra` joins its record.
-async fn chat(hk: &HostKernel, id: &str, extra: Value, c: &mut Checks) -> Result<()> {
+/// A provider `pid` on the mock whose passes take `max_tokens` (the request knobs are the
+/// provider's, #632).
+async fn make_provider(hk: &HostKernel, mock: &Mock, pid: &str, max_tokens: u64, c: &mut Checks) -> Result<()> {
+    let r = hk
+        .create(json!({"parent_id": "rest", "handler_module": "openai_backend.tools", "id": pid,
+                       "endpoint": mock.url(), "model": MODEL, "context_window": 262144, "max_tokens": max_tokens,
+                       "credentials": {"store": "creds", "ref": "mock"},
+                       "memory_store_id": "memory", "can": {"memory": all(), "creds": fantastic_e2e::fixtures::get()}}))
+        .await?;
+    c.need(r["id"] == pid, format!("create the provider {pid}: {}", short(&r, 200)));
+    Ok(())
+}
+
+/// A chat on the provider; `extra` joins its record. A `max_tokens` in it is a provider's
+/// knob: the chat gets a provider of its own (`<id>_prov`) that takes it.
+async fn chat(hk: &HostKernel, mock: &Mock, id: &str, extra: Value, c: &mut Checks) -> Result<()> {
+    let mut extra = extra.as_object().cloned().unwrap_or_default();
+    let prov = match extra.remove("max_tokens").and_then(|v| v.as_u64()) {
+        Some(max) => {
+            let pid = format!("{id}_prov");
+            make_provider(hk, mock, &pid, max, c).await?;
+            pid
+        }
+        None => PROV.to_string(),
+    };
     let mut rec = json!({"parent_id": "rest", "handler_module": "ai_chat.tools", "id": id,
-                         "provider_id": PROV, "model": MODEL, "max_tokens": 8192, "context_window": 262144,
-                         "memory_store_id": "memory", "can": {"memory": all(), PROV: provider_line()}});
-    rec.as_object_mut().expect("a map").extend(extra.as_object().cloned().unwrap_or_default());
+                         "provider_id": prov, "model": MODEL, "context_window": 262144,
+                         "memory_store_id": "memory", "can": {"memory": all(), prov.clone(): provider_line()}});
+    rec.as_object_mut().expect("a map").extend(extra);
     let r = hk.create(rec).await?;
     c.need(r["id"] == id, format!("create {id}: {}", short(&r, 200)));
     Ok(())
@@ -97,32 +120,26 @@ async fn steps(hk: &HostKernel, mock: &Mock, c: &mut Checks) -> Result<()> {
     let refs = json!({"mock": {"host": mock.host(), "env": {"api_key": KEY_VAR}}});
     let r = hk.send(&hk.root_id, json!({"type": "update_agent", "id": "creds", "refs": refs})).await?;
     c.need(r["updated"] == true, format!("creds: the mock's ref: {}", short(&r, 200)));
-    let r = hk
-        .create(json!({"parent_id": "rest", "handler_module": "openai_backend.tools", "id": PROV,
-                       "endpoint": mock.url(), "model": MODEL, "context_window": 262144,
-                       "credentials": {"store": "creds", "ref": "mock"},
-                       "memory_store_id": "memory", "can": {"memory": all(), "creds": fantastic_e2e::fixtures::get()}}))
-        .await?;
-    c.need(r["id"] == PROV, format!("create the provider: {}", short(&r, 200)));
+    make_provider(hk, mock, PROV, 8192, c).await?;
     let on = json!({"repeat_check": {"all_models": {}}});
     let (open, close) = (think_open(), think_close());
 
     // ── alone: end of the answer ───────────────────────────────────────────
-    chat(hk, "sw_end", json!({}), c).await?;
+    chat(hk, mock, "sw_end", json!({}), c).await?;
     let tail = prose(60, "AFTER-DONE");
     let (reqs, _, out) = case(hk, mock, "sw_end", vec![format!("{}{DONE}\n{tail}", prose(2, "before"))]).await?;
     c.need(!out.failed() && reqs.len() == 1, format!("end: one request, the pass ends: {} {}", reqs.len(), out.note(200)));
     c.need(!out.response.clone().unwrap_or_default().contains("AFTER-DONE"), "end: the text after the done is not kept");
 
     // ── alone: thinking cap (half of max_tokens 200: 100 tokens) ──────────
-    chat(hk, "sw_think", json!({"max_tokens": 200}), c).await?;
+    chat(hk, mock, "sw_think", json!({"max_tokens": 200}), c).await?;
     let thought = format!("{open}{}{close}", "pondering the adder once more ".repeat(100));
     let (reqs, _, out) = case(hk, mock, "sw_think", vec![thought, DONE.to_string()]).await?;
     c.need(!out.failed() && reqs.len() == 2, format!("thinking: cut and asked again: {} {}", reqs.len(), out.note(200)));
     c.need(reqs.get(1).is_some_and(|r| last_user(r).contains(THINK_NOTE)), "thinking: the re-ask carries the thinking note");
 
     // ── alone: repeat ──────────────────────────────────────────────────────
-    chat(hk, "sw_repeat", on.clone(), c).await?;
+    chat(hk, mock, "sw_repeat", on.clone(), c).await?;
     let (reqs, took, out) = case(hk, mock, "sw_repeat", vec![looping(), DONE.to_string()]).await?;
     c.need(!out.failed() && reqs.len() == 2, format!("repeat: dropped and asked again: {} {}", reqs.len(), out.note(200)));
     c.need(took < EARLY, format!("repeat: dropped early ({:.1}s; the whole stream takes {}s)", took.as_secs_f64(), LOOP_LINES * 2 / 1000));
@@ -133,31 +150,31 @@ async fn steps(hk: &HostKernel, mock: &Mock, c: &mut Checks) -> Result<()> {
     // ── alone: off, and a model entry overriding all_models ───────────────
     let short_loop = "I'll call.\n\n".repeat(300) + DONE;
     for (id, rec) in [("sw_off", json!({})), ("sw_override", json!({"repeat_check": {"all_models": {}, MODEL: {"repeats": 0}}}))] {
-        chat(hk, id, rec, c).await?;
+        chat(hk, mock, id, rec, c).await?;
         let (reqs, _, out) = case(hk, mock, id, vec![short_loop.clone()]).await?;
         c.need(!out.failed() && reqs.len() == 1, format!("{id}: not checked, one request: {} {}", reqs.len(), out.note(200)));
     }
 
     // ── alone: max_loops in a row fail the pass ────────────────────────────
-    chat(hk, "sw_fail", json!({"repeat_check": {"all_models": {"max_loops": 2}}}), c).await?;
+    chat(hk, mock, "sw_fail", json!({"repeat_check": {"all_models": {"max_loops": 2}}}), c).await?;
     let (reqs, _, out) = case(hk, mock, "sw_fail", vec![looping(), looping()]).await?;
     c.need(reqs.len() == 2, format!("max_loops: two requests, no third: {}", reqs.len()));
     c.need(out.failed() && out.note(400).contains("repeat_check"), format!("max_loops: the pass fails with the repeat error: {}", out.note(300)));
 
     // ── together ──────────────────────────────────────────────────────────
-    chat(hk, "sw_end_first", on.clone(), c).await?;
+    chat(hk, mock, "sw_end_first", on.clone(), c).await?;
     let (reqs, _, out) = case(hk, mock, "sw_end_first", vec![format!("{}{DONE}\n{}", prose(2, "x"), looping())]).await?;
     c.need(!out.failed() && reqs.len() == 1, format!("together: a done before the loop ends it, no re-ask: {}", reqs.len()));
 
     // the cap (50 tokens, ~200 chars) comes before the first block (256 + 32 bytes): whichever
     // check fires first ends the stream
-    chat(hk, "sw_think_first", json!({"max_tokens": 100, "repeat_check": {"all_models": {}}}), c).await?;
+    chat(hk, mock, "sw_think_first", json!({"max_tokens": 100, "repeat_check": {"all_models": {}}}), c).await?;
     let (reqs, _, out) = case(hk, mock, "sw_think_first", vec![format!("{open}{}", looping()), DONE.to_string()]).await?;
     let note = reqs.get(1).map(last_user).unwrap_or_default();
     c.need(!out.failed() && note.contains(THINK_NOTE) && !note.contains(REPEAT_NOTE),
            format!("together: a loop inside a thought past its cap is a thinking cut: {}", short(&json!(note), 160)));
 
-    chat(hk, "sw_after_thought", on, c).await?;
+    chat(hk, mock, "sw_after_thought", on, c).await?;
     let (reqs, _, out) = case(hk, mock, "sw_after_thought", vec![format!("{open}a short thought{close}{}", looping()), DONE.to_string()]).await?;
     c.need(!out.failed() && reqs.get(1).is_some_and(|r| last_user(r).contains(REPEAT_NOTE)),
            format!("together: a loop after a short thought is caught: {}", reqs.len()));

@@ -1,0 +1,14 @@
+@@ record.Record
+The TUI channel's own record fields: none.
+
+@@ verb.inbound_call
+Send `item` onward AS THIS CHANNEL and settle with the onward call's reply: how the person's act in the TUI becomes the channel's own call, judged by the channel's lines.
+
+@@ verb.inbound_call.item
+The call to send onward.
+
+@@ verb.inbound_call.item.target
+The agent the call goes to.
+
+@@ verb.inbound_call.item.payload
+The call: a verb frame with its own `type`.

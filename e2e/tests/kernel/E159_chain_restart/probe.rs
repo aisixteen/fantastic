@@ -104,7 +104,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
 async fn make_ai(hk: &HostKernel, c: &mut Checks, aid: &str, mock: &Mock, can: Value) -> Result<()> {
     let prov = format!("{aid}_prov");
     let rec = hk
-        .create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "id": prov, "endpoint": mock.url(),
+        .create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "max_tokens": 8192, "id": prov, "endpoint": mock.url(),
                        "model": mock.model(), "kv_slots": 4, "kv_overflow": "evict", "context_window": 262144,
                        "memory_store_id": "memory", "can": {"memory": all()}}))
         .await?;
@@ -113,7 +113,7 @@ async fn make_ai(hk: &HostKernel, c: &mut Checks, aid: &str, mock: &Mock, can: V
     can.as_object_mut().expect("a map").insert(prov.clone(), provider());
     let rec = hk
         .create(json!({"parent_id": "rest", "handler_module": "ai_chat.tools", "id": aid, "provider_id": prov,
-                       "model": mock.model(), "max_tokens": 8192, "context_window": 262144,
+                       "model": mock.model(), "context_window": 262144,
                        "memory_store_id": "memory", "can": can}))
         .await?;
     c.need(rec["id"] == aid, format!("create {aid}: {}", cut(&rec.to_string(), 200)));

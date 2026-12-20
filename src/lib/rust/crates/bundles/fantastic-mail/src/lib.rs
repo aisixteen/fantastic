@@ -132,7 +132,7 @@ fn endpoint(m: &Map<String, Value>, field: &str, id: &AgentId) -> Result<Endpoin
     let Some(v) = m.get(field).filter(|v| !v.is_null()) else {
         let mut r = refusal(
             rf::MISSING_ARG,
-            format!("{id}: no `{field}` on the record — name the server (host, port, tls)"),
+            REFUSALS.render("no_field", &[("id", &id.to_string()), ("field", field)]),
         );
         rf::with(&mut r, "arg", json!(field));
         return Err(r);
@@ -140,7 +140,14 @@ fn endpoint(m: &Map<String, Value>, field: &str, id: &AgentId) -> Result<Endpoin
     let ep: Endpoint = serde_json::from_value(v.clone()).map_err(|e| {
         let mut r = refusal(
             rf::BAD_ARG,
-            format!("{id}: the record's `{field}` is malformed: {e}"),
+            REFUSALS.render(
+                "malformed",
+                &[
+                    ("id", &id.to_string()),
+                    ("field", field),
+                    ("e", &e.to_string()),
+                ],
+            ),
         );
         rf::with(&mut r, "arg", json!(field));
         r
@@ -150,7 +157,10 @@ fn endpoint(m: &Map<String, Value>, field: &str, id: &AgentId) -> Result<Endpoin
         .trim_matches(|c| c == '[' || c == ']')
         .to_ascii_lowercase();
     if ep.tls == Some(false) && !["127.0.0.1", "::1", "localhost"].contains(&host.as_str()) {
-        let mut r = refusal(rf::BAD_ARG, format!("{id}: the record's `{field}` has tls false for a host that is not this machine — refused, nothing connected"));
+        let mut r = refusal(
+            rf::BAD_ARG,
+            REFUSALS.render("tls_false", &[("id", &id.to_string()), ("field", field)]),
+        );
         rf::with(&mut r, "arg", json!(field));
         return Err(r);
     }
@@ -187,7 +197,10 @@ where
                         password,
                     })
                 }
-                Ok(_) => Err(refusal(rf::UNAUTHORIZED, format!("{me}: no login"))),
+                Ok(_) => Err(refusal(
+                    rf::UNAUTHORIZED,
+                    REFUSALS.render("no_login", &[("me", &me.to_string())]),
+                )),
                 Err(e) => Err(refusal(rf::UNAUTHORIZED, e.0)),
             };
             next(rec, login)
@@ -229,7 +242,13 @@ fn gate_mailbox(id: &AgentId, m: &Map<String, Value>, mailbox: &str) -> Result<(
     }
     let mut r = refusal(
         rf::NOT_ALLOWED,
-        format!("{id}: mailbox {mailbox:?} is not in this agent's `mailboxes`"),
+        REFUSALS.render(
+            "mailbox_not_allowed",
+            &[
+                ("id", &id.to_string()),
+                ("mailbox", &format!("{mailbox:?}")),
+            ],
+        ),
     );
     rf::with(&mut r, "arg", json!("mailbox"));
     Err(r)
@@ -319,7 +338,13 @@ impl MailBundle {
         let m = meta(kernel, id);
         let allow = list_of(&m, "send_allow");
         if let Some(bad) = a.to.iter().find(|t| !recipient_allowed(&allow, t)) {
-            let mut r = refusal(rf::NOT_ALLOWED, format!("{id}: recipient {bad:?} is not in this agent's `send_allow` — nothing was asked or sent"));
+            let mut r = refusal(
+                rf::NOT_ALLOWED,
+                REFUSALS.render(
+                    "recipient_not_allowed",
+                    &[("id", &id.to_string()), ("bad", &format!("{bad:?}"))],
+                ),
+            );
             rf::with(&mut r, "arg", json!("to"));
             return settle.reply(r);
         }
@@ -339,11 +364,13 @@ impl MailBundle {
                     return settle.reply(r);
                 }
                 // ask; the answer settles this call later (nothing waits on the person)
-                let text = format!(
-                    "Send this mail?\nTo: {}\nSubject: {}\n\n{}",
-                    a.to.join(", "),
-                    a.subject,
-                    a.text
+                let text = REFUSALS.render(
+                    "send_question",
+                    &[
+                        ("to", &a.to.join(", ")),
+                        ("subject", &a.subject),
+                        ("text", &a.text),
+                    ],
                 );
                 // the inquiry is held under this call's execution: its pid is the `re`; the
                 // mail agent asks for itself, so its own id is the client the answer names
@@ -434,7 +461,7 @@ impl MailBundle {
                 let Some(first) = list_of(&m, "mailboxes").into_iter().next() else {
                     return done(refusal(
                         rf::NOT_ALLOWED,
-                        format!("{aid}: reply_to_uid needs a mailbox in `mailboxes`"),
+                        REFUSALS.render("reply_needs_mailbox", &[("aid", &aid.to_string())]),
                     ))
                     .await;
                 };
@@ -553,7 +580,13 @@ impl MailBundle {
         // Approval is a person's: an operator send has no origin agent. Any agent (the
         // asker, another AI) answering is refused, and the inquiry stays open.
         if let Some(who) = current_origin() {
-            let mut r = refusal(rf::NOT_ALLOWED, format!("{id}: answer_inquiry: only a person answers a send's approval, not the agent {who}"));
+            let mut r = refusal(
+                rf::NOT_ALLOWED,
+                REFUSALS.render(
+                    "only_a_person",
+                    &[("id", &id.to_string()), ("who", &who.to_string())],
+                ),
+            );
             rf::with(&mut r, "arg", json!("re"));
             return r;
         }
@@ -679,10 +712,7 @@ async fn imap_read(ep: &Endpoint, login: &Login, op: &Read) -> Result<Value, Val
         }
         Read::Mark(a) => {
             if a.seen.is_none() && a.flag.is_none() {
-                Err(Fail::new(
-                    rf::MISSING_ARG,
-                    "mail: mark needs `seen` or `flag`",
-                ))
+                Err(Fail::new(rf::MISSING_ARG, REFUSALS.text("mark_needs")))
             } else {
                 imap::mark(&mut s, &ep.host, pass, &a.mailbox, a.uid, a.seen, a.flag).await
             }
@@ -794,3 +824,7 @@ mod tests;
 /// The descriptions of this crate's verb and record schemas, by key (#760).
 pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
     fantastic_kernel::texts::Texts::new(include_str!("res/schema.txt"));
+
+/// This crate's refusal and error texts, by key (#760).
+pub(crate) static REFUSALS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/refusals.txt"));

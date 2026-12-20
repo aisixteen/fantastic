@@ -1,0 +1,9 @@
+# WHAT to measure and HOW LONG to allow. Scripted: a stub Anthropic model (no key, no GPU).
+id: chat_cost
+group: canvas
+title: "the chat view shows each pass's cost and the chat's running total moving as passes end, from a scripted provider's reported usage and the provider's prices; an unpriced chat shows nothing (#970)"
+runner: probe.rs
+costs: free
+limits:
+  seconds: 120
+env: {}

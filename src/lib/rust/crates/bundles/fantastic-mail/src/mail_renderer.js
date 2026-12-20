@@ -1,7 +1,12 @@
 // mail's renderer (`export function mount(ctx)`): the account, its mailboxes with
 // their unseen counts, the sends waiting for the person, and the recent sends. It
-// reads its plain `reflect` (`ctx.agent.reflect`) and its own verbs
+// reads its plain `reflect` (`agent.reflect`) and its own verbs
 // `list` and `inquiries`, and reads again on what the agent publishes.
+// MVVM (#1100): `MailVM` holds the account, the unseen counts, the waiting sends and the
+// recent ones; `render` draws them as TEXT; an event the agent publishes reads again only
+// what it names.
+import { ViewModel, batch, computed, signal, view } from "@fantastic/client/vm.js";
+
 const CSS = `
 .view{padding:20px max(24px, calc((100% - 780px) / 2));color:var(--fc-color-text-primary);font:14px/1.5 var(--fc-font-family-sans);box-sizing:border-box;height:100%;overflow:auto}
 .view *{box-sizing:border-box}
@@ -18,143 +23,186 @@ h2{font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;
 pre{white-space:pre-wrap;margin:6px 0 0;font:inherit}
 `;
 
-export function mount(ctx) {
-  const AGENT = ctx.id;
+/** What an unseen count shows: its text and its badge's class. */
+export function badgeOf(count) {
+  if (count === undefined) return { text: "…", cls: "badge" };
+  if (count === "down") return { text: "unavailable", cls: "badge" };
+  if (count === null) return { text: "unavailable", cls: "badge err" };
+  return { text: count === 100 ? "100+ unseen" : count + " unseen", cls: count > 0 ? "badge new" : "badge" };
+}
+
+/** What an event the agent published asks the view to read again: a closed list. "sends" (a mail
+ *  was sent), "box" (a message was marked: that box's count), "pending" (a send's question to the
+ *  person opened or closed), or "". */
+export function rereadOf(ev, id) {
+  if (!ev || typeof ev !== "object" || typeof ev.error === "string") return "";
+  if (ev.type === "sent" && typeof ev.message_id === "string") return "sends";
+  if (ev.type === "marked" && typeof ev.mailbox === "string") return "box";
+  if ((ev.type === "inquiry_opened" || ev.type === "inquiry_closed") && ev.holder === id) return "pending";
+  return "";
+}
+
+const when = (ts) => (typeof ts === "number" ? new Date(ts * 1000).toLocaleString() : "");
+
+//   inputs     account (the last reflect, or {}), counts (mailbox -> unseen), sends (the reflect's
+//              recent sends), pending (the `inquiries` reply's list, or null before it landed)
+//   outputs    shown: the name, the sign-in, the mailboxes with their badges, the sends, the waiting ones
+//   commands   read(), count(mailbox), readSends(), readPending()
+//   services   agent (ctx.agent: call, reflect, on), id, page (ctx.page: onReconnect)
+export class MailVM extends ViewModel {
+  account = signal(null);
+  counts = signal({});
+  sends = signal([]);
+  pending = signal(null);
+  shown = computed(() => {
+    const r = this.account.value;
+    if (r === null) return null;
+    if (r.failed) return { failed: true, name: this.id };
+    const names = Array.isArray(r.mailboxes) ? r.mailboxes : [];
+    const counts = this.counts.value;
+    return {
+      name: r.account || r.id || this.id,
+      login: "sign-in: " + (r.login || "none"),
+      boxes: names.map((name) => ({ name, ...badgeOf(counts[name]) })),
+      sends: this.sends.value.map((s) => ({
+        subject: s.subject || "(no subject)",
+        when: when(s.ts),
+        to: "to " + (s.to || []).join(", ") + " · approved by " + (s.approved_by || "?"),
+      })),
+      pending: this.pending.value === null ? null : this.pending.value.map((i) => ({ re: "re " + i.re, text: i.text || "" })),
+    };
+  });
+  #gen = 0;
+
+  constructor({ agent, id, page = {} }) {
+    super();
+    this.agent = agent;
+    this.id = id;
+    // the page's socket came back: the account, its counts and its sends are read again
+    if (typeof page.onReconnect === "function") this.own(page.onReconnect(() => void this.read()));
+    this.own(
+      agent.on((ev) => {
+        const what = rereadOf(ev, this.id);
+        if (what === "sends") void this.readSends();
+        else if (what === "box") void this.count(ev.mailbox);
+        else if (what === "pending") void this.readPending();
+      }),
+    );
+    void this.read();
+  }
+
+  /** The account again: its mailboxes (each counted again), its recent sends, the waiting sends. */
+  read() {
+    const gen = ++this.#gen;
+    return this.agent.reflect().then(
+      (r) => {
+        if (gen !== this.#gen || this.disposed) return;
+        const account = r || {};
+        batch(() => {
+          this.account.value = account;
+          this.counts.value = {};
+          this.sends.value = recent(account);
+        });
+        for (const name of Array.isArray(account.mailboxes) ? account.mailboxes : []) void this.count(name);
+        void this.readPending();
+      },
+      () => {
+        if (gen === this.#gen && !this.disposed && this.account.value === null) this.account.value = { failed: true };
+      },
+    );
+  }
+
+  /** The recent sends again (a mail was sent); the mailboxes stay as they were. */
+  readSends() {
+    return this.agent.reflect().then(
+      (r) => {
+        if (!this.disposed) this.sends.value = recent(r || {});
+      },
+      () => {},
+    );
+  }
+
+  /** `mailbox`'s unseen count again; a mailbox this view does not list is not counted. */
+  count(mailbox) {
+    const names = this.account.value?.mailboxes;
+    if (!Array.isArray(names) || !names.includes(mailbox)) return Promise.resolve();
+    const gen = this.#gen;
+    const set = (v) => {
+      if (gen === this.#gen && !this.disposed) this.counts.value = { ...this.counts.value, [mailbox]: v };
+    };
+    return this.agent.call({ type: "list", mailbox, unseen: true, limit: 100 }).then(
+      (r) => set(r && Array.isArray(r.messages) ? r.messages.length : null),
+      () => set("down"),
+    );
+  }
+
+  /** The sends waiting for the person. */
+  readPending() {
+    return this.agent.call({ type: "inquiries" }).then(
+      (r) => {
+        if (!this.disposed) this.pending.value = r && Array.isArray(r.inquiries) ? r.inquiries : [];
+      },
+      () => {},
+    );
+  }
+}
+
+function recent(r) {
+  return Array.isArray(r.recent_sends) ? r.recent_sends.slice().reverse() : [];
+}
+
+/** The view: the account, then three sections; each part keeps its `id`. */
+export function render(root, vm) {
+  const s = vm.shown.value;
   const el = (tag, cls, txt) => {
     const e = document.createElement(tag);
     if (cls) e.className = cls;
     if (txt !== undefined) e.textContent = txt;
     return e;
   };
-  const style = el("style");
-  style.textContent = CSS;
-  ctx.root.appendChild(style);
-  const nodes = {};
-  const part = (tag, id, cls) => {
+  const part = (tag, id, cls, kids = []) => {
     const e = el(tag, cls);
     e.id = id;
-    nodes[id] = e;
+    e.append(...kids);
     return e;
   };
-  ctx.body.append(
-    part("h1", "name"),
-    part("div", "login", "sub"),
+  const empty = (t) => el("div", "sub", t);
+  const card = (cls, kids) => {
+    const c = el("div", cls);
+    c.append(...kids);
+    return c;
+  };
+  const row = (a, b) => card("row", [a, b]);
+  const sendCard = (x) => card("card", [row(el("span", "", x.subject), el("span", "sub", x.when)), el("div", "sub", x.to)]);
+  root.replaceChildren();
+  if (s === null || s.failed) {
+    root.append(part("h1", "name", "", s === null ? [] : [s.name]), part("div", "login", "sub"), el("h2", "", "Mailboxes"), part("div", "boxes"), el("h2", "", "Waiting for approval"), part("div", "pending"), el("h2", "", "Recent sends (since start)"), part("div", "sends"));
+    return;
+  }
+  root.append(
+    part("h1", "name", "", [s.name]),
+    part("div", "login", "sub", [s.login]),
     el("h2", "", "Mailboxes"),
-    part("div", "boxes"),
+    part("div", "boxes", "", s.boxes.length ? s.boxes.map((b) => card("card", [row(el("span", "", b.name), el("span", b.cls, b.text))])) : [empty("no mailbox is allowed")]),
     el("h2", "", "Waiting for approval"),
-    part("div", "pending"),
+    part("div", "pending", "", s.pending === null ? [] : s.pending.length ? s.pending.map((i) => card("card warn", [el("div", "mono", i.re), el("pre", "", i.text)])) : [empty("nothing waiting")]),
     el("h2", "", "Recent sends (since start)"),
-    part("div", "sends"),
+    part("div", "sends", "", s.sends.length ? s.sends.map(sendCard) : [empty("nothing sent since start")]),
   );
-  const $ = (id) => nodes[id];
-  const call = (p) => ctx.agent.call(p);
-  const when = (ts) => (typeof ts === "number" ? new Date(ts * 1000).toLocaleString() : "");
-  const empty = (box, t) => box.appendChild(el("div", "sub", t));
-  let badges = {}; // mailbox -> its unseen badge
-  function box(parent, name) {
-    const card = el("div", "card");
-    const row = el("div", "row");
-    row.appendChild(el("span", "", name));
-    const b = el("span", "badge", "…");
-    badges[name] = b;
-    row.appendChild(b);
-    card.appendChild(row);
-    parent.appendChild(card);
-    count(name);
-  }
-  function count(name) {
-    const b = badges[name];
-    if (!b) return;
-    call({ type: "list", mailbox: name, unseen: true, limit: 100 }).then(
-      (r) => {
-        b.className = "badge";
-        const n = r && Array.isArray(r.messages) ? r.messages.length : null;
-        if (n === null) {
-          b.textContent = "unavailable";
-          b.className = "badge err";
-          return;
-        }
-        b.textContent = n === 100 ? "100+ unseen" : n + " unseen";
-        if (n > 0) b.className = "badge new";
-      },
-      () => {
-        b.textContent = "unavailable";
-      },
-    );
-  }
-  function render(r) {
-    $("name").textContent = r.account || r.id || AGENT;
-    $("login").textContent = "sign-in: " + (r.login || "none");
-    const boxes = $("boxes");
-    boxes.textContent = "";
-    badges = {};
-    const names = Array.isArray(r.mailboxes) ? r.mailboxes : [];
-    if (!names.length) empty(boxes, "no mailbox is allowed");
-    for (const n of names) box(boxes, n);
-    drawSends(r);
-  }
-  function drawSends(r) {
-    const sends = $("sends");
-    sends.textContent = "";
-    const list = Array.isArray(r.recent_sends) ? r.recent_sends.slice().reverse() : [];
-    if (!list.length) empty(sends, "nothing sent since start");
-    for (const s of list) {
-      const c = el("div", "card");
-      const row = el("div", "row");
-      row.appendChild(el("span", "", s.subject || "(no subject)"));
-      row.appendChild(el("span", "sub", when(s.ts)));
-      c.appendChild(row);
-      c.appendChild(el("div", "sub", "to " + (s.to || []).join(", ") + " · approved by " + (s.approved_by || "?")));
-      sends.appendChild(c);
-    }
-  }
-  function pending() {
-    call({ type: "inquiries" }).then(
-      (r) => {
-        const box = $("pending");
-        box.textContent = "";
-        const q = r && Array.isArray(r.inquiries) ? r.inquiries : [];
-        if (!q.length) empty(box, "nothing waiting");
-        for (const i of q) {
-          const c = el("div", "card warn");
-          c.appendChild(el("div", "mono", "re " + i.re));
-          c.appendChild(el("pre", "", i.text || ""));
-          box.appendChild(c);
-        }
-      },
-      () => {},
-    );
-  }
-  function load() {
-    ctx.agent.reflect().then(
-      (r) => {
-        render(r || {});
-        pending();
-      },
-      () => {
-        $("name").textContent = AGENT;
-      },
-    );
-  }
-  // what an event the agent published asks the view to read again — a closed list:
-  // "sends" (a mail was sent), "box" (a message was marked: that box's count), "pending"
-  // (a send's question to the person opened or closed), or ""
-  function rereadOf(ev) {
-    if (!ev || typeof ev !== "object" || typeof ev.error === "string") return "";
-    if (ev.type === "sent" && typeof ev.message_id === "string") return "sends";
-    if (ev.type === "marked" && typeof ev.mailbox === "string") return "box";
-    if ((ev.type === "inquiry_opened" || ev.type === "inquiry_closed") && ev.holder === AGENT) return "pending";
-    return "";
-  }
-  load();
-  const off = ctx.agent.on((ev) => {
-    const what = rereadOf(ev);
-    if (what === "sends") ctx.agent.reflect().then((r) => drawSends(r || {}), () => {});
-    else if (what === "box") count(ev.mailbox);
-    else if (what === "pending") pending();
-  });
+}
+
+export function mount(ctx) {
+  const style = document.createElement("style");
+  style.textContent = CSS;
+  ctx.root.appendChild(style);
+  const root = document.createElement("div");
+  ctx.body.appendChild(root);
+  const vm = new MailVM({ agent: ctx.agent, id: ctx.id, page: ctx.page });
+  const off = view(root, vm, render);
   return () => {
     off();
+    vm.dispose();
+    root.remove();
     style.remove();
   };
 }

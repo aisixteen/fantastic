@@ -108,7 +108,7 @@ async fn make_ai(hk: &HostKernel, c: &mut Checks, aid: &str, mock: &Mock, mut ca
     let prov = format!("{aid}_prov");
     let model = mock.model().to_string();
     let rec = hk
-        .create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "id": prov, "endpoint": mock.url(), "model": model,
+        .create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "max_tokens": 8192, "id": prov, "endpoint": mock.url(), "model": model,
                        "kv_slots": 4, "kv_overflow": "evict", "context_window": 262144, "memory_store_id": "memory",
                        "can": {"memory": all()}}))
         .await?;
@@ -117,7 +117,7 @@ async fn make_ai(hk: &HostKernel, c: &mut Checks, aid: &str, mock: &Mock, mut ca
     can.insert(prov.clone(), provider());
     let rec = hk
         .create(json!({"parent_id": "rest", "handler_module": "ai_chat.tools", "id": aid, "provider_id": prov, "model": model,
-                       "max_tokens": 8192, "context_window": 262144, "memory_store_id": "memory", "can": Value::Object(can)}))
+                       "context_window": 262144, "memory_store_id": "memory", "can": Value::Object(can)}))
         .await?;
     c.need(rec["id"] == aid, format!("create {aid}: {}", short(&rec, 200)));
     Ok(())

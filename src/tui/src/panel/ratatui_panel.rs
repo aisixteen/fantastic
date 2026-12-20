@@ -319,6 +319,11 @@ impl Panel for RatatuiPanel {
             }
             K::PageDown if moves => self.state.borrow_mut().move_selection(&b.id, 10, rows),
             K::PageUp if moves => self.state.borrow_mut().move_selection(&b.id, -10, rows),
+            // back to the end, following new rows again (#1242)
+            K::End if moves => {
+                let last = isize::try_from(rows).unwrap_or(isize::MAX);
+                self.state.borrow_mut().move_selection(&b.id, last, rows)
+            }
             K::Enter => self.enter(out),
             _ => return Handled::No,
         }
@@ -582,6 +587,31 @@ mod tests {
         let mut out = Vec::new();
         p.on_reply(&json!({"history": [{"result": "for_j2"}]}), &mut out);
         assert!(drawn(&p).contains("for_j2"));
+    }
+
+    /// #1242: scrolled back from the end, the rows hold and the down mark shows; End goes
+    /// back to the end and follows again.
+    #[test]
+    fn a_scrolled_back_table_shows_the_down_mark_and_end_returns_to_the_end() {
+        let (mut p, _) = panel();
+        let mut out = Vec::new();
+        p.on_reply(
+            &json!({"jobs": [{"id": "j1", "target": "a"}, {"id": "j2", "target": "b"}, {"id": "j3", "target": "c"}]}),
+            &mut out,
+        );
+        p.on_reply(&json!({"history": []}), &mut out);
+        assert!(!drawn(&p).contains('↓'), "at the end: no mark");
+        with_cx(|cx| {
+            assert_eq!(p.on_key(key(K::Up), cx, &mut out), Handled::Yes);
+        });
+        assert!(p.state.borrow().is_scrolled("jobs"));
+        assert!(drawn(&p).contains("↓ new"), "{}", drawn(&p));
+        with_cx(|cx| {
+            assert_eq!(p.on_key(key(K::End), cx, &mut out), Handled::Yes);
+        });
+        assert!(!p.state.borrow().is_scrolled("jobs"));
+        assert_eq!(p.state.borrow().selected("jobs"), Some(2));
+        assert!(!drawn(&p).contains('↓'));
     }
 
     #[test]

@@ -344,8 +344,16 @@ fn key_of(
             Ok(Some(k.to_string()))
         }
         _ => {
-            let why = error_text(&out.result)
-                .unwrap_or_else(|| format!("{store}/{r} holds no usable {KEY_FIELD}"));
+            let why = error_text(&out.result).unwrap_or_else(|| {
+                crate::REFUSALS.render(
+                    "no_usable_key",
+                    &[
+                        ("store", &store.to_string()),
+                        ("ref", &r.to_string()),
+                        ("field", KEY_FIELD),
+                    ],
+                )
+            });
             let mut e = refusal(
                 STORE_REFUSED,
                 format!("request: credential {store}/{r} for {loc}: {why}"),
@@ -422,11 +430,8 @@ fn bad(arg: &str, msg: impl Into<String>, hint: &str) -> Value {
 fn not_allowed(url: &Url, why: &str) -> Value {
     let mut e = refusal_hint(
         NOT_ALLOWED,
-        format!(
-            "request: host {} is not in request_allow ({why})",
-            netloc(url)
-        ),
-        "name the host in the web agent's request_allow as scheme://host[:port]",
+        crate::REFUSALS.render("host_not_allowed", &[("host", &netloc(url)), ("why", why)]),
+        crate::REFUSALS.text("host_not_allowed_hint"),
     );
     with(&mut e, "host", json!(netloc(url)));
     e
@@ -486,20 +491,23 @@ fn transport(e: &reqwest::Error) -> Value {
     if e.is_timeout() {
         return refusal_hint(
             TIMEOUT,
-            "request: the host did not answer in time",
-            "raise timeout (at most 120 seconds) or retry",
+            crate::REFUSALS.text("no_answer"),
+            crate::REFUSALS.text("no_answer_hint"),
         );
     }
     let what = if e.is_connect() {
-        "could not connect to the host"
+        crate::REFUSALS.text("cannot_connect")
     } else if e.is_redirect() {
-        "too many redirects"
+        crate::REFUSALS.text("too_many_redirects")
     } else if e.is_body() || e.is_decode() {
-        "the reply body could not be read"
+        crate::REFUSALS.text("body_unreadable")
     } else {
-        "the call failed in transit"
+        crate::REFUSALS.text("failed_in_transit")
     };
-    refusal(TRANSPORT_ERROR, format!("request: {what}"))
+    refusal(
+        TRANSPORT_ERROR,
+        crate::REFUSALS.render("transport", &[("what", what)]),
+    )
 }
 
 fn parse_method(m: &str) -> Option<Method> {
@@ -529,25 +537,22 @@ fn plan(a: &Request, allow: &[String]) -> Result<Plan, Value> {
     if allow.iter().all(|e| parse_allow(e).is_none()) {
         return Err(refusal_hint(
             DISABLED,
-            "request: this web agent's record names no request_allow host",
-            "update_agent the web agent with request_allow=[\"https://host\"]",
+            crate::REFUSALS.text("no_allow_host"),
+            crate::REFUSALS.text("no_allow_host_hint"),
         ));
     }
     let Some(method) = parse_method(&a.method) else {
         return Err(bad(
             "method",
-            format!(
-                "request: method {:?} is not one of GET HEAD POST PUT PATCH DELETE OPTIONS",
-                a.method
-            ),
-            "use one of GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS",
+            crate::REFUSALS.render("bad_method", &[("method", &format!("{:?}", a.method))]),
+            crate::REFUSALS.text("bad_method_hint"),
         ));
     };
     let mut url = Url::parse(&a.url).map_err(|_| {
         bad(
             "url",
-            "request: url is not an absolute http(s) URL",
-            "give scheme://host[:port]/path",
+            crate::REFUSALS.text("url_not_absolute"),
+            crate::REFUSALS.text("url_hint"),
         )
     })?;
     if !matches!(url.scheme(), "http" | "https")
@@ -557,15 +562,12 @@ fn plan(a: &Request, allow: &[String]) -> Result<Plan, Value> {
     {
         return Err(bad(
             "url",
-            "request: url must be http(s) with a host and no user information",
-            "give scheme://host[:port]/path",
+            crate::REFUSALS.text("url_not_http"),
+            crate::REFUSALS.text("url_hint"),
         ));
     }
     if !allowed(&url, allow) {
-        return Err(not_allowed(
-            &url,
-            "scheme, host and port must match exactly",
-        ));
+        return Err(not_allowed(&url, crate::REFUSALS.text("must_match")));
     }
     if let Some(q) = &a.query {
         let mut pairs = url.query_pairs_mut();
@@ -577,10 +579,8 @@ fn plan(a: &Request, allow: &[String]) -> Result<Plan, Value> {
                 _ => {
                     return Err(bad(
                         "query",
-                        format!(
-                            "request: query value of {k:?} must be text, a number or a boolean"
-                        ),
-                        "pass scalar query values",
+                        crate::REFUSALS.render("query_value", &[("key", &format!("{k:?}"))]),
+                        crate::REFUSALS.text("query_value_hint"),
                     ))
                 }
             };
@@ -592,8 +592,8 @@ fn plan(a: &Request, allow: &[String]) -> Result<Plan, Value> {
         if FORBIDDEN_HEADERS.contains(&k.to_ascii_lowercase().as_str()) {
             return Err(bad(
                 "headers",
-                format!("request: header {k:?} is the agent's, not the caller's"),
-                "the host's credential supplies the Authorization header; drop it",
+                crate::REFUSALS.render("header_agents", &[("key", &format!("{k:?}"))]),
+                crate::REFUSALS.text("header_agents_hint"),
             ));
         }
         let (Ok(name), Ok(value)) = (
@@ -602,8 +602,8 @@ fn plan(a: &Request, allow: &[String]) -> Result<Plan, Value> {
         ) else {
             return Err(bad(
                 "headers",
-                format!("request: header {k:?} is not a legal header"),
-                "use plain header names and text values",
+                crate::REFUSALS.render("header_illegal", &[("key", &format!("{k:?}"))]),
+                crate::REFUSALS.text("header_illegal_hint"),
             ));
         };
         headers.insert(name, value);
@@ -612,8 +612,8 @@ fn plan(a: &Request, allow: &[String]) -> Result<Plan, Value> {
         (Some(_), Some(_)) => {
             return Err(bad(
                 "body",
-                "request: give json or body, not both",
-                "drop one of them",
+                crate::REFUSALS.text("json_and_body"),
+                crate::REFUSALS.text("json_and_body_hint"),
             ))
         }
         (Some(j), None) => (Some(serde_json::to_vec(j).unwrap_or_default()), true),
@@ -624,8 +624,8 @@ fn plan(a: &Request, allow: &[String]) -> Result<Plan, Value> {
     if !(0.001..=MAX_TIMEOUT).contains(&secs) {
         return Err(bad(
             "timeout",
-            format!("request: timeout must be between 0.001 and {MAX_TIMEOUT} seconds"),
-            "give seconds",
+            crate::REFUSALS.render("timeout_range", &[("max", &MAX_TIMEOUT.to_string())]),
+            crate::REFUSALS.text("timeout_hint"),
         ));
     }
     Ok(Plan {
@@ -689,7 +689,7 @@ pub(crate) async fn serve(
             let host = netloc(&hop.plan.url);
             finish(
                 hop,
-                refusal(TRANSPORT_ERROR, "request: no HTTP client could be built"),
+                refusal(TRANSPORT_ERROR, crate::REFUSALS.text("no_client")),
                 host,
                 None,
             )
@@ -723,8 +723,8 @@ struct Hop {
 fn timed_out() -> Value {
     refusal_hint(
         TIMEOUT,
-        "request: the host did not answer in time",
-        "raise timeout (at most 120 seconds) or retry",
+        crate::REFUSALS.text("no_answer"),
+        crate::REFUSALS.text("no_answer_hint"),
     )
 }
 
@@ -801,12 +801,17 @@ fn next_hop(hop: Hop) -> Boxed {
                                     let mut hop = hop;
                                     hop.hops += 1;
                                     if hop.hops > MAX_REDIRECTS {
-                                        let r =
-                                            refusal(TRANSPORT_ERROR, "request: too many redirects");
+                                        let r = refusal(
+                                            TRANSPORT_ERROR,
+                                            crate::REFUSALS.text("request_redirects"),
+                                        );
                                         return finish(hop, r, host, Some(status)).await;
                                     }
                                     if !allowed(&url, &hop.allow) {
-                                        let r = not_allowed(&url, "a redirect left the allowlist");
+                                        let r = not_allowed(
+                                            &url,
+                                            crate::REFUSALS.text("redirect_left"),
+                                        );
                                         return finish(hop, r, host, Some(status)).await;
                                     }
                                     if drop_body {
@@ -844,7 +849,7 @@ enum Exchange {
 async fn exchange(hop: &Hop, secret: Option<&str>) -> Exchange {
     let Some(client) = hop.client.as_ref() else {
         return Exchange::Done(
-            refusal(TRANSPORT_ERROR, "request: no HTTP client could be built"),
+            refusal(TRANSPORT_ERROR, crate::REFUSALS.text("no_client")),
             None,
         );
     };
@@ -882,8 +887,8 @@ async fn exchange(hop: &Hop, secret: Option<&str>) -> Exchange {
                 return Exchange::Done(
                     bad(
                         "url",
-                        "request: a redirect named an unusable location",
-                        "check the host",
+                        crate::REFUSALS.text("redirect_unusable"),
+                        crate::REFUSALS.text("redirect_unusable_hint"),
                     ),
                     Some(status.as_u16()),
                 );

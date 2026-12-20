@@ -64,8 +64,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
         return Ok(rig.finish(false, &why));
     }
     rig.build(&[], None).await?;
-    let record = rig.plug_record();
-    rig.make_home(Some(&record), "plug")?;
+    rig.make_home()?;
 
     rig.init_with_chat((250, 300), &json!({}), &[], &[]).await?;
     git(&rig.proj, &["init", "-q"]).await?;

@@ -126,10 +126,10 @@ impl Secrets {
             .map(|d| d.display().to_string())
             .unwrap_or_else(|e| e);
         match mode {
-            None => "not chosen — pick plain or secure before storing a key".to_string(),
-            Some(Mode::Plain) => format!("plain text in {dir}, one 0600 file per key store"),
+            None => crate::REFUSALS.text("not_chosen").to_string(),
+            Some(Mode::Plain) => crate::REFUSALS.render("plain_text", &[("dir", &dir)]),
             Some(Mode::Secure) => {
-                format!("the keychain (namespace {KEYCHAIN_NAMESPACE}, one item per key)")
+                crate::REFUSALS.render("keychain", &[("namespace", KEYCHAIN_NAMESPACE)])
             }
         }
     }
@@ -148,15 +148,16 @@ impl Secrets {
         };
         let v: Value = serde_json::from_slice(&b).map_err(|e| format!("secrets: {REFS}: {e}"))?;
         let Value::Object(all) = v else {
-            return Err(format!("secrets: {REFS} is not a map of key store to refs"));
+            return Err(crate::REFUSALS.render("refs_not_map", &[("refs", REFS)]));
         };
         for (store, refs) in &all {
             let ok = refs
                 .as_object()
                 .is_some_and(|m| m.values().all(Value::is_string));
             if !ok {
-                return Err(format!(
-                    "secrets: {REFS}: {store:?} is not a map of ref to host"
+                return Err(crate::REFUSALS.render(
+                    "refs_store_not_map",
+                    &[("refs", REFS), ("store", &format!("{store:?}"))],
                 ));
             }
         }

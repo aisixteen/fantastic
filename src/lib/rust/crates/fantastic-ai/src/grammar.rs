@@ -122,30 +122,40 @@ pub enum GrammarError {
 impl fmt::Display for GrammarError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Shape(why) => write!(f, "call grammar: {why}"),
-            Self::Missing(e) => write!(f, "call grammar: `{e}` is missing"),
+            Self::Shape(why) => {
+                f.write_str(&crate::REFUSALS.render("grammar.shape", &[("why", why)]))
+            }
+            Self::Missing(e) => {
+                f.write_str(&crate::REFUSALS.render("grammar.missing", &[("e", e)]))
+            }
             Self::NotOneChar(e) => f.write_str(&crate::model_format::fill(
                 crate::model_format::texts::GRAMMAR_NOT_ONE_CHAR,
                 &[("e", e)],
             )),
-            Self::Unknown(e) => write!(f, "call grammar: `{e}` is not an entry of the grammar"),
-            Self::NotText(e) => write!(f, "call grammar: `{e}` is not a string"),
-            Self::Empty(e) => write!(f, "call grammar: `{e}` is empty"),
-            Self::Duplicate(a, b) => write!(f, "call grammar: `{a}` and `{b}` are the same text"),
-            Self::Prefix(a, b) => write!(f, "call grammar: `{a}` is a prefix of `{b}`"),
-            Self::Collide(a, b) => write!(
-                f,
-                "call grammar: the opener `{a}` and the closer `{b}` hold each other"
-            ),
-            Self::Escaping(e, c) => {
-                write!(f, "call grammar: `{e}` holds {c:?}, which breaks escaping")
+            Self::Unknown(e) => {
+                f.write_str(&crate::REFUSALS.render("grammar.unknown", &[("e", e)]))
             }
-            Self::SameName(a, b) => write!(
-                f,
-                "call grammar: the names `{a}` and `{b}` are the same text"
+            Self::NotText(e) => {
+                f.write_str(&crate::REFUSALS.render("grammar.not_text", &[("e", e)]))
+            }
+            Self::Empty(e) => f.write_str(&crate::REFUSALS.render("grammar.empty", &[("e", e)])),
+            Self::Duplicate(a, b) => {
+                f.write_str(&crate::REFUSALS.render("grammar.duplicate", &[("a", a), ("b", b)]))
+            }
+            Self::Prefix(a, b) => {
+                f.write_str(&crate::REFUSALS.render("grammar.prefix", &[("a", a), ("b", b)]))
+            }
+            Self::Collide(a, b) => {
+                f.write_str(&crate::REFUSALS.render("grammar.collide", &[("a", a), ("b", b)]))
+            }
+            Self::Escaping(e, c) => f.write_str(
+                &crate::REFUSALS.render("grammar.escaping", &[("e", e), ("c", &format!("{c:?}"))]),
             ),
+            Self::SameName(a, b) => {
+                f.write_str(&crate::REFUSALS.render("grammar.same_name", &[("a", a), ("b", b)]))
+            }
             Self::Clash(e, what) => {
-                write!(f, "call grammar: the name `{e}` clashes with the {what}")
+                f.write_str(&crate::REFUSALS.render("grammar.clash", &[("e", e), ("what", what)]))
             }
         }
     }
@@ -186,9 +196,9 @@ fn group<const N: usize>(
     let obj = root
         .get(g)
         .ok_or_else(|| GrammarError::Missing(g.to_string()))?;
-    let obj = obj
-        .as_object()
-        .ok_or_else(|| GrammarError::Shape(format!("`{g}` is not an object")))?;
+    let obj = obj.as_object().ok_or_else(|| {
+        GrammarError::Shape(crate::REFUSALS.render("grammar.not_object", &[("g", &g.to_string())]))
+    })?;
     if let Some(k) = obj.keys().find(|k| !ids.contains(&k.as_str())) {
         return Err(GrammarError::Unknown(format!("{g}.{k}")));
     }
@@ -218,9 +228,9 @@ impl Grammar {
     pub fn load(text: &str) -> Result<Self, GrammarError> {
         let root: Value =
             serde_json::from_str(text).map_err(|e| GrammarError::Shape(e.to_string()))?;
-        let root = root
-            .as_object()
-            .ok_or_else(|| GrammarError::Shape("the file is not an object".to_string()))?;
+        let root = root.as_object().ok_or_else(|| {
+            GrammarError::Shape(crate::REFUSALS.text("grammar.file_not_object").to_string())
+        })?;
         const GROUPS: [&str; 6] = ["think", "xml", "keys", "tools", "routing", "headers"];
         if let Some(k) = root.keys().find(|k| !GROUPS.contains(&k.as_str())) {
             return Err(GrammarError::Unknown(k.clone()));

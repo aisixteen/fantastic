@@ -1,17 +1,15 @@
 //! THE CANVAS'S PAGE VERBS: the page's frame controls and its `state` read,
 //! each one of the canvas's own declared verbs ([`super::verbs`]), called by the page
 //! directly. What a control changes on an agent goes to the kernel AS THE CANVAS, under
-//! its own lines; what is the canvas's own (hide, min, max, background, skin, terminal
+//! its own lines; what is the canvas's own (hide, min, max, terminal
 //! renderer) is its state in the memory store ([`super::state`]).
 //!
 //! | verb | args | does | reply |
 //! |---|---|---|---|
-//! | `state` | — | read | `{canvas, display_name, cells, order, bg, skin, terminal_renderer}` |
+//! | `state` | — | read | `{canvas, display_name, cells, order, terminal_renderer}` |
 //! | `move` | `id, x, y, w, h` | `update_agent {id, meta:{x,y,w,h}}` | the update's reply |
 //! | `lock` | `id, on` | `update_agent {id, delete_lock}` | the update's reply |
 //! | `hide` `show` `min` `max` | `id` | the cell's flags | `{id, place}` |
-//! | `bg` | `source` | the background | `{bg}` |
-//! | `skin` | `name` | the skin | `{skin}` |
 //! | `terminal_renderer` | `value` | `auto`, `webgl` or `dom` | `{terminal_renderer}` |
 
 use fantastic_kernel::refusal::{BAD_ARG, NOT_FOUND};
@@ -83,24 +81,6 @@ pub(crate) async fn flag(
     flags(host, by, me, verb, id, done).await;
 }
 
-/// `bg {source}`.
-pub(crate) async fn bg(host: &Host, by: &By, me: &AgentId, a: verbs::Bg, done: Done<Value>) {
-    canvas_level(host, by, me, done, move |doc| {
-        doc.bg.source = a.source;
-        json!({"bg": doc.bg})
-    })
-    .await;
-}
-
-/// `skin {name}`.
-pub(crate) async fn skin(host: &Host, by: &By, me: &AgentId, a: verbs::Skin, done: Done<Value>) {
-    canvas_level(host, by, me, done, move |doc| {
-        doc.skin = a.name;
-        json!({"skin": doc.skin})
-    })
-    .await;
-}
-
 /// `terminal_renderer {value}`.
 pub(crate) async fn terminal_renderer(
     host: &Host,
@@ -155,7 +135,7 @@ pub(crate) async fn state_of(host: &Host, by: &By, me: &AgentId, done: Done<Valu
                 .unwrap_or_else(|| me2.0.clone());
             let reply = json!({
                 "canvas": me2.0, "display_name": display, "cells": cells, "order": doc.order,
-                "bg": doc.bg, "skin": doc.skin, "terminal_renderer": doc.terminal_renderer,
+                "terminal_renderer": doc.terminal_renderer,
             });
             async move {
                 for id in &dropped {
@@ -223,7 +203,7 @@ async fn flags(
     .await;
 }
 
-/// A canvas-level change (`bg`, `skin`, `terminal_renderer`): `change` sets
+/// A canvas-level change (`terminal_renderer`): `change` sets
 /// it and answers what it now is, which the page is told as `canvas`.
 async fn canvas_level<F>(host: &Host, by: &By, me: &AgentId, done: Done<Value>, change: F)
 where

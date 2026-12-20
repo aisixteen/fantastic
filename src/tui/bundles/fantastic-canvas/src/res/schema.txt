@@ -4,26 +4,32 @@ The canvas node's own record fields.
 @@ record.Record.main
 `true` marks the main canvas, listed first.
 
-@@ record.Record.credential_store_id
-The credential store this agent's key flows use (an agent id, `kern/keys`).
-
 @@ record.Record.memory_store_id
-The memory store its chats, kept dialogs and document live in (an agent id), named on each chat it makes.
+The memory store its kept dialogs and document live in (an agent id).
 
-@@ record.Record.file_bridge_id
-The file view the system block of its chats is read through (an agent id), named on each chat it makes that names none of its own.
+@@ record.Record.sidebar_id
+The agent whose renderer is the page's left column beside it (an agent id, #920).
 
-@@ record.Record.system_prompt_file
-The system block's file in that view, named with it.
+@@ record.Record.programs_id
+The agent that finds the coding agents on the person's login PATH (an agent id): the page's '+' popup runs its one line when it first opens.
 
-@@ record.Record.person_id
-The person its chats ask their questions of (an agent id): their line on it.
+@@ record.Record.files_id
+The project's file bridge a dropped file's view sits on (an agent id).
+
+@@ record.Record.skin_id
+The skin agent the page that opens it shows (an agent id, `skin.tools`).
+
+@@ record.Record.background_id
+The background agent the page that opens it draws (an agent id, `background.tools`).
+
+@@ record.Record.web_id
+The web host that serves its page (an agent id, `web.tools`): its URL is that host's, the canvas page it holds and `?canvas=<id>`.
 
 @@ verb.boot
 The kernel starts the canvas: it checks its state against its children (entries with no child dropped, children with no entry placed) and from here on follows its children's create, update and delete on its own inbox. Idempotent. Answers {following: true}.
 
 @@ verb.state
-The canvas as the page draws it. Returns {canvas, display_name, cells, order, bg, skin, terminal_renderer}.
+The canvas as the page draws it. Returns {canvas, display_name, cells, order, terminal_renderer}.
 
 @@ verb.move
 Place and size a cell. Returns the update's reply.
@@ -76,18 +82,6 @@ Maximize a cell, or restore it (a toggle; it clears `min`). Returns {id, place}.
 @@ verb.max.id
 A cell of this canvas.
 
-@@ verb.bg
-Set the canvas's background. Returns {bg}.
-
-@@ verb.bg.source
-The background's source; absent, none.
-
-@@ verb.skin
-Set the canvas's skin. Returns {skin}.
-
-@@ verb.skin.name
-The skin's name; absent, the default.
-
 @@ verb.terminal_renderer
 How the canvas's terminals draw. Returns {terminal_renderer}.
 
@@ -95,7 +89,7 @@ How the canvas's terminals draw. Returns {terminal_renderer}.
 `auto`, `webgl` or `dom`.
 
 @@ verb.create
-One direct child of this agent; asking for an existing child of the same handler again answers it. An AI (its handler names a memory store) is made as every AI is: on the project's memory store, granted that store and the human's chat verbs. Returns {id, …}.
+One direct child of this agent, made as asked; asking for an existing child of the same handler again answers it. Returns {id, …}.
 
 @@ verb.create.record
 The child: `handler_module`, `id` (optional) and its own record fields; no parent or grants of the caller's.
@@ -125,19 +119,16 @@ Delete an agent under this one, and its subtree.
 The agent to delete: one under this node.
 
 @@ verb.presets
-The default AI set-up, the coding agents found on PATH, and the canvas's presets: the records the page makes and the ids it names. Returns {preferred, executables, records: {terminal, file}, sidebar}.
+The canvas's presets: the records the page makes and the ids it names. Returns {records: {terminal, file}, sidebar, programs}.
 
 @@ verb.spawn
-Make one AI cell's backend from a saved set-up (else the default; none and no name is refused, naming how to set one), or place a starter: `bundle` makes a NEW python agent (a `py_agent.tools` agent with its program folder) from that starter. Returns {id, root, saved, handler_module, model}.
-
-@@ verb.spawn.saved
-The saved set-up to make the AI from; absent, the owner's default.
+Place a starter: a NEW python agent (a `py_agent.tools` agent with its program folder) made from that starter. Returns {id, root, folder, kind}.
 
 @@ verb.spawn.bundle
 A starter to make a NEW python agent from.
 
 @@ verb.spawn.stamp
-The caller's own fields for the backend root, copied unread; the agent's own structure (parent, id, handler) is set after it.
+The caller's own fields for the agent, copied unread; the agent's own structure (parent, id, handler) is set after it.
 
 @@ verb.spawn.stamp.type
 Structural: not the caller's to set.
@@ -156,9 +147,6 @@ Structural: not the caller's to set.
 
 @@ verb.spawn.stamp.agents
 Structural: not the caller's to set.
-
-@@ verb.spawn.peer_grants
-Any grant key: more egress for the AI.
 
 @@ verb.spawn.meta
 Where the new cell sits on the canvas (`x`, `y`, `w`, `h`).
@@ -182,40 +170,13 @@ The kept dialog's AI.
 The new name.
 
 @@ verb.dialogs
-The kept dialogs. Returns {dialogs:[{id, name, saved, live}]}.
+The kept dialogs. Returns {dialogs:[{id, name, live}]}.
 
 @@ verb.reopen
-Bind a new cell to a kept dialog: the live AI when another cell has it, else the same AI re-made here, its history intact. Returns {id, root, saved, name, shared}.
+Bind a new cell to a kept dialog's live AI; an AI no longer in the tree is refused. Returns {id, root, name, shared}.
 
 @@ verb.reopen.id
 The kept dialog's AI.
-
-@@ verb.reopen.stamp
-As `spawn`'s.
-
-@@ verb.reopen.stamp.type
-Structural: not the caller's to set.
-
-@@ verb.reopen.stamp.id
-Structural: not the caller's to set.
-
-@@ verb.reopen.stamp.parent_id
-Structural: not the caller's to set.
-
-@@ verb.reopen.stamp.guid
-Structural: not the caller's to set.
-
-@@ verb.reopen.stamp.handler_module
-Structural: not the caller's to set.
-
-@@ verb.reopen.stamp.agents
-Structural: not the caller's to set.
-
-@@ verb.reopen.peer_grants
-As `spawn`'s.
-
-@@ verb.reopen.meta
-As `spawn`'s.
 
 @@ verb.new_canvas
 A CHILD canvas `canvas_<name>` of this one, shown here as a cell: deleting this canvas deletes it. Its own cells and its own state. Open it at the page URL with `?canvas=<id>`. Returns {id}.
@@ -227,22 +188,16 @@ The canvas's name: lowercase letters, digits and `_`; the node is `canvas_<name>
 Every canvas, the main one first. Returns {canvases:[{id, main, name}]}.
 
 @@ verb.add_mcp
-One remote MCP server as an agent under this canvas: its tools are its verbs. The key is stored in the credential store (choose where keys are kept first). Returns {id}.
+One remote MCP server as an agent under this canvas: its tools are its verbs. A key it needs is its record's. Returns {id}.
 
 @@ verb.add_mcp.url
 The server's MCP endpoint.
 
-@@ verb.add_mcp.key
-A static API key, sent as Bearer to that host only.
-
 @@ verb.configure_mcp
-An MCP agent's settings changed (a new key stored for the url's host and named), then it connects and lists its tools again (`boot`). Neither given: a reset, it reconnects as it is. Returns {id, url}.
+An MCP agent's endpoint changed, then it connects and lists its tools again (`boot`). No url: a reset, it reconnects as it is. Returns {id, url}.
 
 @@ verb.configure_mcp.id
 An MCP agent of this canvas.
 
 @@ verb.configure_mcp.url
 A new endpoint.
-
-@@ verb.configure_mcp.key
-A new key.

@@ -9,7 +9,7 @@
 //! c) the chat view is mounted again (the page reloads) right after a message that opens an inquiry: the new view draws the inquiry card and the state pill, draws a later message's answer live, and the console holds no badge error.
 
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
-use fantastic_e2e::browser::rig::Rig;
+use fantastic_e2e::browser::rig::{chat_cells, Rig};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::mocks::{newest_message, Mock, Plan, DONE};
 use fantastic_e2e::probe::{Ctx, Probe};
@@ -22,7 +22,8 @@ use serde_json::{json, Map, Value};
 
 pub const PROBE: Probe = Probe { id: "chat_long_text_badge_gone", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
-const ASK: &str = r#"{"name":"send","arguments":{"routing":{"target_id":"user"},"payload":{"type":"inquiry","text":"Which colour?","kind":"single","options":["red","blue"]}}}"#;
+/// The question to the person: the chat's own `inquiry`, sent to itself (#1260).
+const ASK: &str = r#"{"name":"send","arguments":{"routing":{"target_id":"chat_e281"},"payload":{"type":"inquiry","text":"Which colour?","kind":"single","options":["red","blue"]}}}"#;
 const LEN: usize = 400;
 /// The tool call the stub makes: the reply is the error naming this unknown verb, so the reply text holds a long unbroken token and a run of ═.
 const TOOL: &str = r#"{"name":"send","arguments":{"routing":{"target_id":"chat_e281"},"payload":{"type":"══════════════════════════════════════zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"}}}"#;
@@ -39,7 +40,7 @@ fn responder(req: &Value) -> (String, Plan) {
         return (format!("tool done {DONE}"), Plan::default());
     }
     if last.contains("ask me") {
-        return (ASK.to_string(), Plan::default());
+        return (ASK.replace("chat_e281", &CHAT.lock().expect("lock")), Plan::default());
     }
     if last.contains("long") {
         return (format!("{} {DONE}", "y".repeat(LEN)), Plan::default());
@@ -67,16 +68,11 @@ async fn until(pg: &Page, pred: impl Fn(&Value) -> bool, secs: f64) -> Result<Va
     Ok(got.into_inner().expect("lock"))
 }
 
-async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, tag: &str) -> Result<()> {
-    let chat = format!("chat_e281_{tag}");
-    *CHAT.lock().expect("lock") = chat.clone();
-    let made = rig
-        .page_call("canvas_root", "canvas_root", json!({"type": "create", "record": {"id": chat, "handler_module": "vllm_backend.tools", "endpoint": stub.url(), "model": "stub", "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"}, "meta": {"x": 300, "y": 200, "w": 440, "h": 520}}))
-        .await?;
-    info.insert(format!("{tag} made"), made.clone());
+async fn drive(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, tag: &str) -> Result<()> {
+    *CHAT.lock().expect("lock") = format!("chat_e281_{tag}");
     let chat = Ui::new(pg).chat(0);
     if !chat.wait_drawn(30.0).await? {
-        return Err(format!("the chat view never drew: {made}").into());
+        return Err(format!("the chat view never drew ({tag})").into());
     }
     chat.say(&format!("long {}", "x".repeat(LEN))).await?;
     until(pg, |g| g["agent"].as_array().is_some_and(|a| a.iter().any(|m| m.as_str().is_some_and(|t| t.starts_with("yyyy")))), 30.0).await?;
@@ -117,17 +113,21 @@ async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map
 }
 
 /// The runs of this test (its registry tag's runs): each Chrome run opens the page at the viewport the registry gives it
-/// (#926), the chat made for it and deleted after. A run WebKitGTK drives is not a page of this probe: its note says so.
+/// (#926), the chat seeded for it as records (the host restarted) and deleted after. A run WebKitGTK drives is not a page of this probe: its note says so.
 async fn run(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, Value>, test: &str) -> Result<()> {
     let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
-    rig.init(&[], &[], false).await?;
+    let plug = json!({"handler_module": "vllm_backend.tools", "endpoint": stub.url(), "model": "stub", "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"});
     for run in ui_registry::runs_of(&cfg, &all, test)? {
         if cfg.driver(run) != Driver::Chrome {
             info.insert(format!("{} run", run.name()), json!("not here: WebKitGTK is driven by its own probe (E88)"));
             continue;
         }
+        let id = format!("chat_e281_{}", run.name());
+        let (cells, agents) = chat_cells(&plug, &[(id.as_str(), [300, 200, 440, 520])]);
+        rig.stop().await;
+        rig.init(&cells, &agents, false).await?;
         let rp = rig.run_page(&cfg, run, &[]).await?;
-        let res = drive(rig, stub, &rp, r, info, run.name()).await;
+        let res = drive(rig, &rp, r, info, run.name()).await;
         rig.close_page(rp).await?;
         res?;
         rig.page_call("canvas_root", "canvas_root", json!({"type": "delete", "id": format!("chat_e281_{}", run.name())})).await?;
@@ -141,7 +141,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     rig.build(&["vllm"], None).await?;
     let stub = Mock::vllm("stub").await?;
     stub.set_script(responder);
-    rig.make_home(Some(&json!({"handler_module": "vllm_backend.tools", "endpoint": stub.url(), "model": "stub", "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"})), "plug")?;
+    rig.make_home()?;
     let (mut r, mut info) = (Checks::default(), Map::new());
     let test = ctx.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let res = run(&mut rig, &stub, &mut r, &mut info, &test).await;

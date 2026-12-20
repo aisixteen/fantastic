@@ -185,6 +185,27 @@ impl Handler for ThinkerProvider {
     }
 }
 
+/// The provider agent `p` the direct `complete` tests run as: its record's `max_tokens` is
+/// 20 (#632: the knobs are the provider's), so its passes think at most 10 tokens.
+fn provider_p(kernel: &Arc<Kernel>, tmp: &TempDir) {
+    provider_with(kernel, tmp, "p", json!({"max_tokens": 20}));
+}
+
+/// A thinker provider `id` whose record is `meta` (#632: its knobs are its own).
+fn provider_with(kernel: &Arc<Kernel>, tmp: &TempDir, id: &str, meta: Value) {
+    fantastic_kernel::test_support::register(
+        kernel,
+        fantastic_kernel::Agent::new(
+            AgentId::from(id),
+            Some("thinker.tools".into()),
+            None,
+            meta.as_object().cloned().unwrap_or_default(),
+            tmp.path().join(id),
+            false,
+        ),
+    );
+}
+
 /// THE SCRIPTED STREAM THAT THINKS PAST THE BUDGET, through `complete`: the pass stops
 /// being read at the cap, its thinking span is closed and its stop reason says why; a
 /// server that enforces the budget itself is read whole; a side call is bounded by its
@@ -196,7 +217,10 @@ async fn complete_cuts_a_thinking_past_the_budget() {
         k.bundles.register("thinker.tools", ThinkerProvider)
     })
     .await;
-    let run = |args: Value, enforces: bool| {
+    provider_p(&kernel, &tmp);
+    // a provider whose record names no max_tokens
+    provider_with(&kernel, &tmp, "p0", json!({}));
+    let run_on = |who: &'static str, args: Value, enforces: bool| {
         let kernel = Arc::clone(&kernel);
         async move {
             let a: crate::declared::Complete = serde_json::from_value(args).unwrap();
@@ -208,31 +232,24 @@ async fn complete_cuts_a_thinking_past_the_budget() {
                 n: 100,
                 pulled: Arc::clone(&pulled),
             });
-            let r = crate::remote_provider::complete(&AgentId::from("p"), &a, &kernel, p).await;
+            let r = crate::remote_provider::complete(&AgentId::from(who), &a, &kernel, p).await;
             (r, pulled.load(Ordering::SeqCst))
         }
     };
+    let run = |args: Value, enforces: bool| run_on("p", args, enforces);
     let msgs = json!([{"role": "user", "content": "hi"}]);
-    // a chat whose max_tokens is 20 thinks at most 10 tokens
-    let (r, pulled) = run(
-        json!({"messages": msgs, "rid": "r1", "knobs": {"max_tokens": 20}}),
-        false,
-    )
-    .await;
+    // a provider whose max_tokens is 20 thinks at most 10 tokens
+    let (r, pulled) = run(json!({"messages": msgs, "rid": "r1"}), false).await;
     assert_eq!(r["stop_reason"], json!(crate::think::THINKING_CUT), "{r}");
     assert!(
         pulled <= 13,
         "the request is dropped at the cap: {pulled} chunks read"
     );
-    let (r, pulled) = run(
-        json!({"messages": msgs, "rid": "r2", "knobs": {"max_tokens": 20}}),
-        true,
-    )
-    .await;
+    let (r, pulled) = run(json!({"messages": msgs, "rid": "r2"}), true).await;
     assert_eq!(r["stop_reason"], Value::Null, "{r}");
     assert_eq!(pulled, 103, "an enforcing server's stream is read whole");
     let (r, pulled) = run(
-        json!({"messages": msgs, "rid": "r3", "max_tokens": 2000, "knobs": {"max_tokens": 20}}),
+        json!({"messages": msgs, "rid": "r3", "max_tokens": 2000}),
         false,
     )
     .await;
@@ -241,7 +258,7 @@ async fn complete_cuts_a_thinking_past_the_budget() {
         (Value::Null, 103),
         "a side call: {r}"
     );
-    let (r, pulled) = run(json!({"messages": msgs, "rid": "r4"}), false).await;
+    let (r, pulled) = run_on("p0", json!({"messages": msgs, "rid": "r4"}), false).await;
     assert_eq!(
         (r["stop_reason"].clone(), pulled),
         (Value::Null, 103),
@@ -335,8 +352,8 @@ async fn a_cut_thinking_is_re_asked_once_and_answers() {
     let (kernel, chat) = chat_on_thinker(
         &tmp,
         "thinker_once",
-        json!({"max_tokens": 20}),
-        json!({"runaway": 1}),
+        json!({}),
+        json!({"max_tokens": 20, "runaway": 1}),
     )
     .await;
     let r = crate::tests::settled(
@@ -371,8 +388,8 @@ async fn a_second_cut_stops_the_pass() {
     let (kernel, chat) = chat_on_thinker(
         &tmp,
         "thinker_twice",
-        json!({"max_tokens": 20}),
-        json!({"runaway": 99}),
+        json!({}),
+        json!({"max_tokens": 20, "runaway": 99}),
     )
     .await;
     let r = crate::tests::settled(
@@ -412,8 +429,8 @@ async fn an_enforcing_server_is_not_cut() {
     let (kernel, chat) = chat_on_thinker(
         &tmp,
         "thinker_enforced",
-        json!({"max_tokens": 20}),
-        json!({"runaway": 1, "enforces": true}),
+        json!({}),
+        json!({"max_tokens": 20, "runaway": 1, "enforces": true}),
     )
     .await;
     let r = crate::tests::settled(
@@ -487,9 +504,11 @@ async fn complete_cuts_a_hidden_thinking_held_past_the_cap() {
         k.bundles.register("thinker.tools", ThinkerProvider)
     })
     .await;
-    let a: crate::declared::Complete =
-        serde_json::from_value(json!({"messages": [{"role": "user", "content": "hi"}], "rid": "h1", "knobs": {"max_tokens": 20}}))
-            .unwrap();
+    provider_p(&kernel, &tmp);
+    let a: crate::declared::Complete = serde_json::from_value(
+        json!({"messages": [{"role": "user", "content": "hi"}], "rid": "h1"}),
+    )
+    .unwrap();
     let p: Arc<dyn Provider> = Arc::new(Thinker {
         enforces: false,
         hidden: true,
@@ -526,7 +545,7 @@ async fn complete_cuts_a_hidden_thinking_held_past_the_cap() {
     );
 }
 
-/// A pass with no cap (its knobs name no `max_tokens`, #860) has no clock either: a span
+/// A pass with no cap (its provider names no `max_tokens`, #860) has no clock either: a span
 /// that opens and streams nothing is never cut by the harness.
 #[tokio::test(start_paused = true)]
 async fn a_hidden_thinking_with_no_cap_is_not_timed() {
@@ -566,8 +585,8 @@ async fn a_hidden_thinking_past_the_cap_is_re_asked_once_and_answers() {
     let (kernel, chat) = chat_on_thinker(
         &tmp,
         "thinker_hidden_once",
-        json!({"max_tokens": 20}),
-        json!({"runaway": 1, "hidden": true}),
+        json!({}),
+        json!({"max_tokens": 20, "runaway": 1, "hidden": true}),
     )
     .await;
     let r = crate::tests::settled(
@@ -617,8 +636,8 @@ async fn a_second_hidden_cut_stops_the_pass() {
     let (kernel, chat) = chat_on_thinker(
         &tmp,
         "thinker_hidden_twice",
-        json!({"max_tokens": 20}),
-        json!({"runaway": 99, "hidden": true}),
+        json!({}),
+        json!({"max_tokens": 20, "runaway": 99, "hidden": true}),
     )
     .await;
     let r = crate::tests::settled(

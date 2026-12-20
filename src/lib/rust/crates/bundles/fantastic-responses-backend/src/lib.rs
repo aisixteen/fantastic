@@ -132,7 +132,7 @@ fn build_client() -> Result<reqwest::Client, String> {
         .pool_max_idle_per_host(0)
         .http1_only()
         .build()
-        .map_err(|e| format!("build client: {e}"))
+        .map_err(|e| REFUSALS.render("build_client", &[("e", &e.to_string())]))
 }
 
 /// The cached client for this agent — the transport only: the key is read per
@@ -200,7 +200,7 @@ fn to_responses(messages: &[Value]) -> (Option<Value>, Vec<Value>) {
                 if !content.is_empty() {
                     parts.push(json!({"type": part, "text": content}));
                 } else if parts.is_empty() {
-                    parts.push(json!({"type": part, "text": "(no content)"}));
+                    parts.push(json!({"type": part, "text": REFUSALS.text("no_content")}));
                 }
                 items.push(json!({
                     "type": "message",
@@ -274,17 +274,10 @@ impl Provider for ResponsesProvider {
         // The order: the endpoint, then the model, then the key (read
         // inside the pass, before the request).
         if self.endpoint.is_empty() {
-            return Err(ProviderError::raised(
-                "responses_backend: no `endpoint` set — this connector does not \
-                 guess a host. Name the full …/v1/responses URL on the agent \
-                 record (endpoint=...).",
-            ));
+            return Err(ProviderError::raised(REFUSALS.text("no_endpoint")));
         }
         if self.model.is_empty() {
-            return Err(ProviderError::raised(
-                "responses_backend: no `model` set — this connector does not guess \
-                 one. Name a model on the agent record (model=...).",
-            ));
+            return Err(ProviderError::raised(REFUSALS.text("no_model")));
         }
         // THE KEY ORDER — `model, input, max_output_tokens, stream, store,
         // instructions, reasoning`, then the record's sampling knobs.
@@ -317,8 +310,10 @@ impl Provider for ResponsesProvider {
         // THE KEY, read before EACH request
         // in the headers; a refused read raises inside the pass.
         let key = self.key.key(&self.endpoint).await?.unwrap_or_default();
-        let mut auth = reqwest::header::HeaderValue::from_str(&format!("Bearer {key}"))
-            .map_err(|e| ProviderError::raised(format!("api_key has illegal header chars: {e}")))?;
+        let mut auth =
+            reqwest::header::HeaderValue::from_str(&format!("Bearer {key}")).map_err(|e| {
+                ProviderError::raised(REFUSALS.render("illegal_header", &[("e", &e.to_string())]))
+            })?;
         auth.set_sensitive(true);
         if wire_on() {
             println!("{}", wire_request_line(&body, items.len()));
@@ -368,7 +363,7 @@ impl Provider for ResponsesProvider {
             }
             attempt += 1;
             let ctype_shown = if ctype.is_empty() {
-                "no content-type"
+                REFUSALS.text("no_content_type")
             } else {
                 ctype.as_str()
             };
@@ -466,15 +461,18 @@ impl SseState {
             return None;
         }
         let tail = if self.final_response.is_none() {
-            " (no terminal event — connection cut mid-stream)"
+            REFUSALS.text("cut_mid_stream")
         } else {
             ""
         };
-        Some(format!(
-            "responses stream ended without completing: status={} reason={} items={}{tail}",
-            py_repr_value(&status),
-            py_repr_value(&reason),
-            py_repr_value(&Value::Array(self.kinds.clone())),
+        Some(REFUSALS.render(
+            "ended_without_completing",
+            &[
+                ("status", &py_repr_value(&status)),
+                ("reason", &py_repr_value(&reason)),
+                ("items", &py_repr_value(&Value::Array(self.kinds.clone()))),
+                ("tail", tail),
+            ],
         ))
     }
 }
@@ -532,11 +530,9 @@ fn decode_sse_line(st: &mut SseState, line: &str) -> Result<Vec<ProviderEvent>, 
             }
             if kind.as_str() == Some("function_call") {
                 let name = item.get("name").cloned().unwrap_or(Value::Null);
-                return Err(ProviderError::raised(format!(
-                    "responses stream carried a native function_call item ({}): the \
-                     model wrote a JSON tool call, which this kernel does not parse — \
-                     calls are `{{json}}` text",
-                    py_repr_value(&name)
+                return Err(ProviderError::raised(REFUSALS.render(
+                    "native_function_call",
+                    &[("name", &py_repr_value(&name))],
                 )));
             }
         }
@@ -593,9 +589,9 @@ fn decode_sse_line(st: &mut SseState, line: &str) -> Result<Vec<ProviderEvent>, 
                 .cloned()
                 .unwrap_or(Value::Null);
             return Err(ProviderError::in_stream(
-                format!(
-                    "responses stream failed: {}",
-                    fantastic_ai::helpers::shown(&err)
+                REFUSALS.render(
+                    "stream_failed",
+                    &[("error", &fantastic_ai::helpers::shown(&err))],
                 ),
                 fantastic_ai::provider::in_stream_kind(&err),
             ));
@@ -612,9 +608,9 @@ fn decode_sse_line(st: &mut SseState, line: &str) -> Result<Vec<ProviderEvent>, 
                 top
             };
             return Err(ProviderError::in_stream(
-                format!(
-                    "responses stream error: {}",
-                    fantastic_ai::helpers::shown(&obj)
+                REFUSALS.render(
+                    "stream_error",
+                    &[("error", &fantastic_ai::helpers::shown(&obj))],
                 ),
                 code,
             ));
@@ -762,6 +758,9 @@ pub struct ResponsesRecord {
     /// The fields every provider takes.
     #[serde(flatten)]
     pub provider: ProviderRecord,
+    /// The request knobs this provider sends with every pass, loaded from its own settings (#632).
+    #[serde(flatten)]
+    pub knobs: fantastic_ai::record::RequestKnobs,
 }
 
 fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; ResponsesRecord);
@@ -899,7 +898,7 @@ fn build_provider_with(
         (Ok(e), Ok(m)) => (e, m),
         (Err(e), _) | (_, Err(e)) => return Arc::new(Unconfigured(e)),
     };
-    // the calling chat's knob, else the default
+    // the provider's knob (#632), else the default
     let max_tokens = meta
         .get("max_tokens")
         .and_then(Value::as_i64)
@@ -915,11 +914,9 @@ fn build_provider_with(
         .unwrap_or_default();
     if !owned.is_empty() {
         owned.sort_unstable();
-        return Arc::new(Unconfigured(ProviderError::value_error(format!(
-            "responses_backend: `sampling` may not set {} — those are the pass's \
-             (`model`, the chat's `max_tokens` and `effort`) or the provider's own",
-            owned.join(", ")
-        ))));
+        return Arc::new(Unconfigured(ProviderError::value_error(
+            REFUSALS.render("sampling_owned", &[("keys", &owned.join(", "))]),
+        )));
     }
     let sampling: Map<String, Value> = raw_sampling
         .map(|m| {
@@ -963,6 +960,10 @@ fn reflect_reply(agent_id: &AgentId, kernel: &Kernel) -> Value {
 
 #[cfg(test)]
 mod tests;
+
+/// This crate's refusal and error texts, by key (#760).
+pub(crate) static REFUSALS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/refusals.txt"));
 
 /// The descriptions of this crate's verb and record schemas, by key (#760).
 pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =

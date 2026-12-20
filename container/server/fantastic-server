@@ -3,7 +3,7 @@
 # the canvas folder /work. It binds 0.0.0.0, so a port mapping reaches it; the
 # image publishes nothing by itself (see container/server/README.md: map 127.0.0.1 only).
 # Extra arguments are recipes, as on the command line:
-#   docker run … fantastic-server ai ollama -p 11434
+#   docker run … fantastic-server run git status
 #
 # exec: the canvas becomes the process tini forwards SIGTERM to. It stops in
 # order (the kernel drains, and its lock is released) and tini reaps the rest.

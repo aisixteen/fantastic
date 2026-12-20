@@ -1,0 +1,219 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { fakeAgent, fakeClock, fakeKernel, fakePage, flush } from "./testkit.js";
+import * as api from "../../../bundles/fantastic-agents/src/agents_renderer.js";
+
+// THE AGENT LIST'S STATE CHANGES (#923): what the list's handlers change in its state (a restore from
+// its host, a fold, an open folder, the watches, a selected agent leaving the tree, an event of its
+// agent), as the renderer's pure functions. The browser e2e checks one wiring per control.
+
+// compared as plain JSON
+const plain = (v) => JSON.parse(JSON.stringify(v));
+
+test("a restore for another view, or no restore, changes nothing", () => {
+  assert.equal(api.restoredInto({}, null, "me"), null);
+  assert.equal(api.restoredInto({}, { type: "state" }, "me"), null);
+  assert.equal(api.restoredInto({}, { type: "restore", to: "other", state: { selected: "a" } }, "me"), null);
+  assert.notEqual(api.restoredInto({}, { type: "restore", to: "me", state: {} }, "me"), null, "to this view");
+  assert.notEqual(api.restoredInto({}, { type: "restore", state: {} }, "me"), null, "to no one: every view");
+});
+
+test("a restore naming the agent the host shows selects it and no file; nothing else is touched", () => {
+  assert.deepEqual(plain(api.restoredInto({ selected: "x" }, { type: "restore", state: { selected: "a" } }, "me")), { selected: "a", selPath: "" });
+});
+
+test("a restore with selected \"\" asks for the first agent row, only when nothing is selected", () => {
+  assert.deepEqual(plain(api.restoredInto({ selected: "" }, { type: "restore", state: { selected: "" } }, "me")), { first: true });
+  assert.deepEqual(plain(api.restoredInto({ selected: "a" }, { type: "restore", state: { selected: "" } }, "me")), {});
+  assert.deepEqual(plain(api.restoredInto({ selected: "" }, { type: "restore", state: {} }, "me")), {}, "no selected key: no first pick");
+});
+
+test("a restore with a kept state brings back the folds, the open folders, the files switch and full", () => {
+  const r = api.restoredInto({}, { type: "restore", state: { folded: { a: true, b: false }, open: { src: true }, filesOn: true, full: true } }, "me");
+  assert.deepEqual(plain(r), { folded: { a: true }, open: { src: true }, filesOn: true, full: true });
+  const bare = api.restoredInto({}, { type: "restore", state: { folded: {} } }, "me");
+  assert.deepEqual(plain(bare), { folded: {}, open: {}, filesOn: false, full: false }, "a kept state with nothing on: all off");
+});
+
+test("a flip turns a flag on and off again, and leaves the others and the old map alone", () => {
+  const m = { a: true };
+  const on = api.flipped(m, "b");
+  assert.deepEqual(plain(on), { a: true, b: true });
+  assert.deepEqual(plain(api.flipped(on, "b")), { a: true, b: false });
+  assert.deepEqual(plain(api.flipped(m, "a")), { a: false });
+  assert.deepEqual(m, { a: true });
+  assert.deepEqual(plain(api.flipped(undefined, "x")), { x: true });
+});
+
+test("a selected agent that left the tree: nothing selected and the first row picked; one still there, or none, stands", () => {
+  const tree = { id: "root", children: [{ id: "a", children: [] }] };
+  assert.deepEqual(plain(api.treeLost("gone", tree)), { selected: "", first: true });
+  assert.equal(api.treeLost("a", tree), null);
+  assert.equal(api.treeLost("", tree), null);
+  assert.equal(api.treeLost("gone", null), null, "no tree read: nothing to judge");
+});
+
+test("the watches: the folders wanted and not held start, those held and not wanted end", () => {
+  assert.deepEqual(plain(api.watchPlan([".", "src"], { ".": true, old: true })), { add: ["src"], drop: ["old"] });
+  assert.deepEqual(plain(api.watchPlan([], { ".": true })), { add: [], drop: ["."] }, "files off: every watch ends");
+  assert.deepEqual(plain(api.watchPlan(["."], {})), { add: ["."], drop: [] });
+  assert.deepEqual(plain(api.watchPlan(["."], { ".": true })), { add: [], drop: [] });
+});
+
+const ST = { selected: "", status: { a: "thinking" }, lines: {}, lists: { ".": [], src: [] } };
+const NONE = { tree: false, inquiries: false, dirs: {} };
+
+test("an event: a new phase or line is drawn at once; a repeated phase or an unknown event is nothing", () => {
+  assert.deepEqual(plain(api.heardInto(ST, NONE, { type: "status_changed", agent: "b", phase: "streaming" })), { status: { a: "thinking", b: "streaming" } });
+  assert.deepEqual(plain(api.heardInto(ST, NONE, { type: "status_changed", agent: "a", phase: "idle" })), { status: {} }, "idle: at rest");
+  assert.equal(api.heardInto(ST, NONE, { type: "status_changed", agent: "a", phase: "thinking" }), null, "the same phase");
+  assert.equal(api.heardInto(ST, NONE, { type: "status_changed", agent: "z", phase: "idle" }), null, "idle for one at rest");
+  assert.deepEqual(plain(api.heardInto(ST, NONE, { type: "line_summary_changed", agent: "a", text: "hi", ts: 5 })), { lines: { a: { text: "hi", ts: 5 } } });
+  assert.equal(api.heardInto(ST, NONE, { type: "nope" }), null);
+  assert.equal(api.heardInto(ST, NONE, { type: "tree_changed", error: "x" }), null, "a copy of a refused call");
+});
+
+test("an event that needs a read: the tree, the inquiries, or the folder that holds a changed entry, added to what is due", () => {
+  assert.deepEqual(plain(api.heardInto(ST, NONE, { type: "tree_changed" })), { due: { tree: true, inquiries: false, dirs: {} } });
+  assert.deepEqual(plain(api.heardInto(ST, NONE, { type: "inquiries_changed" })), { due: { tree: false, inquiries: true, dirs: {} } });
+  const files = api.heardInto(ST, { tree: true, inquiries: false, dirs: { ".": true } }, { type: "files_changed", path: "src/a.ts", change: "added" });
+  assert.deepEqual(plain(files), { due: { tree: true, inquiries: false, dirs: { ".": true, src: true } } });
+  const unlisted = api.heardInto(ST, NONE, { type: "files_changed", path: "lib/a.ts", change: "removed" });
+  assert.deepEqual(plain(unlisted), { due: { tree: false, inquiries: false, dirs: {} } }, "a folder the view does not list is not read");
+  const held = { tree: false, inquiries: false, dirs: {} };
+  api.heardInto(ST, held, { type: "tree_changed" });
+  assert.deepEqual(held, NONE, "what is due is not changed in place");
+});
+
+test("something is due when the tree, the inquiries or a folder wait to be read", () => {
+  assert.equal(api.isDue(NONE), false);
+  assert.equal(api.isDue({ tree: true, inquiries: false, dirs: {} }), true);
+  assert.equal(api.isDue({ tree: false, inquiries: true, dirs: {} }), true);
+  assert.equal(api.isDue({ tree: false, inquiries: false, dirs: { ".": true } }), true);
+});
+
+// THE VIEW-MODEL (#1100): `AgentsVM` fed by its agent's replies and events and by the bus, with no DOM.
+const TREE = { id: "root", children: [{ id: "lead", children: [{ id: "files", children: [] }] }, { id: "mem", children: [] }] };
+const REPLIES = {
+  tree: { id: "root", display_name: "demo", tree: TREE },
+  chats: { tree: ["lead"] },
+  inquiries: { inquiries: [{ asker: "lead", text: "go?", ts: 0, re: "q1" }] },
+  reflect: { phases: { lead: "thinking" }, files_root: "/w/proj", files_id: "files" },
+  list: { files: [{ name: "a.txt", path: "a.txt", type: "file" }] },
+};
+function bus() {
+  const posts = [];
+  const ears = [];
+  return {
+    posts,
+    ears,
+    post: (topic, msg) => void posts.push([topic, msg]),
+    on: (topic, fn) => (ears.push([topic, fn]), () => ears.splice(ears.findIndex((e) => e[1] === fn), 1)),
+    say: (msg) => ears.forEach(([, fn]) => fn(msg)),
+  };
+}
+const make = (replies = REPLIES) => {
+  const kernel = fakeKernel({ replies });
+  const b = bus();
+  const clock = fakeClock(30000);
+  const vm = new api.AgentsVM({ agent: fakeAgent(kernel, "agents"), bus: b, id: "agents", page: {}, clock });
+  return { kernel, bus: b, clock, vm };
+};
+
+test("the view-model says ready, reads its tree, chats, questions and phases, and shows them", async () => {
+  const { kernel, bus: b, vm } = make();
+  assert.deepEqual(b.posts, [["sidebar", { from: "agents", type: "ready" }]]);
+  await flush();
+  assert.deepEqual(kernel.sent("agents").map((p) => p.type).sort(), ["chats", "inquiries", "reflect", "tree"]);
+  assert.equal(vm.title.value, "demo");
+  assert.deepEqual(vm.rows.value.map((r) => `${r.id}:${r.depth}:${r.state ? r.state.kind : ""}`), ["lead:0:ask"]);
+  assert.deepEqual(vm.pins.value.map((r) => r.kind + ":" + (r.id ?? r.name)), ["agent:files", "project:proj"]);
+  assert.deepEqual(vm.waiting.value, [{ asker: "lead", who: "lead", text: "go?", age: "now", re: "q1" }]);
+});
+
+test("the host's restore selects what it shows; a pick says select or select_file", async () => {
+  const { bus: b, vm } = make();
+  await flush();
+  b.say({ type: "restore", state: { selected: "lead" } });
+  assert.equal(vm.selected.value, "lead");
+  assert.equal(b.posts.length, 1, "a restore says nothing back");
+  vm.select("mem");
+  vm.selectPath("a.txt");
+  assert.deepEqual(b.posts.slice(1).map(([, m]) => m), [
+    { from: "agents", type: "select", id: "mem" },
+    { from: "agents", type: "select_file", path: "a.txt" },
+  ]);
+  assert.deepEqual([vm.selected.value, vm.selPath.value], ["", "a.txt"]);
+});
+
+test("a file's open on the canvas says open_file, a folder's open_dir (#1100)", async () => {
+  const { bus: b, vm } = make();
+  await flush();
+  vm.openOnCanvas("docs/a.md", false);
+  vm.openOnCanvas("docs", true);
+  assert.deepEqual(b.posts.slice(1).map(([, m]) => m), [
+    { from: "agents", type: "open_file", path: "docs/a.md" },
+    { from: "agents", type: "open_dir", path: "docs" },
+  ]);
+});
+
+test("a host showing nothing: the first chat row is selected, as a click would", async () => {
+  const { bus: b, vm } = make();
+  await flush();
+  b.say({ type: "restore", state: { selected: "" } });
+  assert.equal(vm.selected.value, "lead");
+  assert.deepEqual(b.posts.at(-1)[1], { from: "agents", type: "select", id: "lead" });
+});
+
+test("a fold, the files switch and full each say the kept state; files on watch and read the root", async () => {
+  const { kernel, bus: b, vm } = make();
+  await flush();
+  vm.fold("lead");
+  vm.toggleFull();
+  vm.setFiles(true);
+  assert.deepEqual(b.posts.slice(1).map(([, m]) => m.state), [
+    { folded: { lead: true }, open: {}, filesOn: false, full: false },
+    { folded: { lead: true }, open: {}, filesOn: false, full: true },
+    { folded: { lead: true }, open: {}, filesOn: true, full: true },
+  ]);
+  await flush();
+  assert.deepEqual(kernel.sent("agents", "watch_path"), [{ type: "watch_path", path: "." }]);
+  assert.deepEqual(vm.lists.value, { ".": [{ name: "a.txt", path: "a.txt", type: "file" }] });
+  vm.setFiles(false);
+  assert.deepEqual(kernel.sent("agents", "unwatch_path"), [{ type: "unwatch_path", path: "." }]);
+});
+
+test("a tree_changed reads the tree again; one heard during the read is read once right after", async () => {
+  const { kernel, vm } = make();
+  await flush();
+  vm.heard({ type: "tree_changed" });
+  vm.heard({ type: "tree_changed" });
+  vm.heard({ type: "tree_changed" });
+  await flush();
+  await flush();
+  assert.equal(kernel.sent("agents", "tree").length, 3, "the first read, the event's read, one read for those heard meanwhile");
+});
+
+test("the clock's minute draws the ages again; dispose ends the watch, the bus and the clock", async () => {
+  const { kernel, bus: b, clock, vm } = make();
+  await flush();
+  assert.equal(vm.waiting.value[0].age, "now");
+  clock.tick(60000);
+  assert.equal(vm.waiting.value[0].age, "2m");
+  vm.dispose();
+  assert.equal(kernel.watching("agents"), 0);
+  assert.equal(b.ears.length, 0);
+  assert.equal(clock.pending(), 0);
+});
+
+test("the page's socket came back: the tree, chats, phases and questions are read again", async () => {
+  const kernel = fakeKernel({ replies: REPLIES });
+  const page = fakePage();
+  const vm = new api.AgentsVM({ agent: fakeAgent(kernel, "agents"), bus: bus(), id: "agents", page, clock: fakeClock(0) });
+  await flush();
+  page.reconnect();
+  await flush();
+  assert.deepEqual(["tree", "chats", "reflect", "inquiries"].map((t) => kernel.sent("agents", t).length), [2, 2, 2, 2]);
+  vm.dispose();
+  assert.equal(page.listening(), 0);
+});

@@ -1,4 +1,4 @@
-//! THE CANVAS TREE: every canvas (the main one under `user`, each nested one under a canvas)
+//! THE CANVAS TREE: every canvas (found by its bundle: the outermost ones, each nested one under a canvas)
 //! and `new_canvas`, which nests a child canvas under the canvas that asks (moved here from
 //! the host, #932).
 
@@ -16,12 +16,12 @@ fn meta(h: &Host, id: &str) -> Map<String, Value> {
         .unwrap_or_default()
 }
 
-/// Every canvas: each canvas under the person the root names (`person_id`), and each
-/// canvas nested under a canvas (`new_canvas` on it), at any depth. Sorted; none when the
-/// root names no person.
+/// Every canvas, by its bundle and its nesting (#920): the outermost canvases (no canvas holds
+/// them), and each canvas nested under a canvas (`new_canvas` on it), at any depth. Sorted.
 pub fn canvases(h: &Host) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut parents: Vec<String> = h.root_id(fantastic_host::ids::PERSON).into_iter().collect();
+    let top = fantastic_host::find::top_canvases(&h.kernel);
+    let mut out: Vec<String> = top.clone();
+    let mut parents: Vec<String> = top;
     while let Some(parent) = parents.pop() {
         for a in h
             .kernel
@@ -44,14 +44,15 @@ pub fn canvases(h: &Host) -> Vec<String> {
 }
 
 /// `new_canvas {name}` (`canvas.tools`, sent to the canvas `parent`): a CHILD
-/// canvas `canvas_<name>` of `parent`, holding NO line: grants are explicit, so whoever
-/// makes the canvas writes the lines it should hold. The PARENT
+/// canvas `canvas_<name>` of `parent`, holding ONE line: the line follows `web_id`, so a
+/// child naming its parent's web host holds `reflect` on it (its own URL, `link`). Every
+/// other line is explicit: whoever makes the canvas writes the lines it should hold. The PARENT
 /// sends the create AS ITSELF (`by`'s own call): its create line and its cap judge the
 /// child and every line it hands out, so a canvas whose create line does not name
 /// `canvas.tools` makes none. Returns its node id. A name taken anywhere is refused.
 pub async fn new_canvas(
     h: &Host,
-    by: &fantastic_setup::ai::By,
+    by: &super::By,
     parent: &str,
     name: &str,
     done: Done<Result<String, String>>,
@@ -76,13 +77,8 @@ pub async fn new_canvas(
     ]
     .into_iter()
     .collect();
-    if let Err(refused) = fantastic_setup::ai::asker_may_create(
-        h,
-        by,
-        &fantastic_kernel::AgentId::from(parent),
-        &asked,
-    )
-    .await
+    if let Err(refused) =
+        super::by::asker_may_create(h, by, &fantastic_kernel::AgentId::from(parent), &asked).await
     {
         return done(Err(
             fantastic_kernel::refusal::error_text(&refused).unwrap_or_else(|| "refused".into())
@@ -91,17 +87,30 @@ pub async fn new_canvas(
     }
     let mut spec = json!({"type": "create_agent", "parent_id": parent, "id": node,
         "handler_module": HANDLER_MODULE, "main": false});
-    // what its chats are given, as its parent names it: their store, system block and person
+    // as its parent names them: the store its kept dialogs and document live in; what the
+    // page beside it consumes (#920): the sidebar, the finder, the files; and the web host
+    // that serves it (#1271)
     let pm = meta(h, parent);
     for k in [
         "memory_store_id",
-        "file_bridge_id",
-        "system_prompt_file",
-        "person_id",
+        "sidebar_id",
+        "programs_id",
+        "files_id",
+        "skin_id",
+        "background_id",
+        "web_id",
     ] {
         if let Some(v) = pm.get(k) {
             spec[k] = v.clone();
         }
+    }
+    // the line follows `web_id`: `reflect` on that host, judged by the parent's cap with the create
+    if let Some(web) = pm
+        .get(crate::link::WEB_FIELD)
+        .and_then(Value::as_str)
+        .filter(|w| !w.is_empty())
+    {
+        spec["can"] = json!({web: {"call": ["reflect"]}});
     }
     by.own(h, "kernel", spec, move |out| async move {
         match fantastic_kernel::refusal::error_text(&out.result) {

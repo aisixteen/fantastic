@@ -78,7 +78,7 @@ async fn marker(hk: &HostKernel, c: &mut Checks, m: &Mock, label: &str) -> Resul
 async fn steps(hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result<()> {
     // a provider (the vllm_backend) and the chat (ai_chat.tools) naming it
     let rec = hk
-        .create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "id": PROV,
+        .create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "max_tokens": 8192, "id": PROV,
                        "endpoint": m.url(), "model": MODEL,
                        "context_window": 262144, "kv_slots": 4, "kv_overflow": "evict",
                        "memory_store_id": "memory", "can": {"memory": all()}}))
@@ -86,7 +86,7 @@ async fn steps(hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result<()> {
     c.need(rec["id"] == PROV, format!("create {PROV}: {}", short(&rec, 200)));
     let rec = hk
         .create(json!({"parent_id": "rest", "handler_module": "ai_chat.tools", "id": AI,
-                       "provider_id": PROV, "model": MODEL, "max_tokens": 8192,
+                       "provider_id": PROV, "model": MODEL, 
                        "transport_retries": RETRIES,
                        "context_window": 262144, "memory_store_id": "memory",
                        "can": {"memory": all(), PROV: provider()}}))

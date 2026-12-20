@@ -50,8 +50,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
         return Ok(rig.finish(false, &why));
     }
     rig.build(&[], None).await?;
-    let record = rig.plug_record();
-    rig.make_home(Some(&record), "plug")?;
+    rig.make_home()?;
 
     let port = free_port()?;
     write_project(&rig.proj, "Hello v1")?;

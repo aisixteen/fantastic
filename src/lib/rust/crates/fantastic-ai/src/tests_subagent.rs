@@ -44,8 +44,8 @@ fn can_of(m: &Map<String, Value>) -> Map<String, Value> {
 async fn parent_with_settings(kernel: &Arc<Kernel>, a: &AgentId) -> Map<String, Value> {
     update(
         kernel,
-        json!({"type": "update_agent", "id": a.as_str(), "call_form": "json", "temperature": 0.3,
-            "top_p": 0.9, "repeat_check": {"all_models": {"max_loops": 2}},
+        json!({"type": "update_agent", "id": a.as_str(), "call_form": "json", "context_titles": true,
+            "line_summaries": true, "repeat_check": {"all_models": {"max_loops": 2}},
             "post_system_prompt": "the parent's directive", "cache_primer_until": 40}),
     )
     .await;
@@ -103,13 +103,17 @@ async fn fields_are_set_instead_of_the_copy() {
     let out = verb(
         &kernel,
         &a,
-        json!({"type": "subagent", "id": "sa_own", "fields": {"temperature": 0.9, "can": can}}),
+        json!({"type": "subagent", "id": "sa_own", "fields": {"context_titles": false, "can": can}}),
     )
     .await;
     assert_eq!(out["id"], "sa_own", "{out}");
     let km = agent_meta(&AgentId::from("sa_own"), &kernel);
-    assert_eq!(km["temperature"], json!(0.9));
-    assert_eq!(km["top_p"], json!(0.9), "the rest is still copied");
+    assert_eq!(km["context_titles"], json!(false));
+    assert_eq!(
+        km["line_summaries"],
+        json!(true),
+        "the rest is still copied"
+    );
     assert_eq!(km["can"], can, "a whole `can` named is the child's");
 }
 
@@ -144,7 +148,7 @@ async fn another_bundles_record_wins_over_the_copy_and_its_lines_join() {
         json!("the tester directive"),
         "the bundle's own record first"
     );
-    for k in ["model", "temperature", "call_form", "repeat_check"] {
+    for k in ["model", "context_titles", "call_form", "repeat_check"] {
         assert_eq!(
             km.get(k),
             pm.get(k),
@@ -194,14 +198,14 @@ async fn the_model_starts_a_subagent_of_its_own() {
     can.insert(a.as_str().into(), json!({"call": ["*"]}));
     update(
         &kernel,
-        json!({"type": "update_agent", "id": a.as_str(), "can": can, "temperature": 0.3}),
+        json!({"type": "update_agent", "id": a.as_str(), "can": can, "context_titles": true}),
     )
     .await;
     let mut args = Map::new();
     args.insert("target_id".into(), json!(a.as_str()));
     args.insert(
         "payload".into(),
-        json!({"type": "subagent", "id": "sa_mkid", "fields": {"top_p": 0.5}}),
+        json!({"type": "subagent", "id": "sa_mkid", "fields": {"line_summaries": true}}),
     );
     let answer = call_text("send", &args) + r#"{"name":"done","arguments":{}}"#;
     let s = script(
@@ -244,8 +248,8 @@ async fn the_model_starts_a_subagent_of_its_own() {
         Some(a.to_string()),
         "made under the model's chat: {km:?}"
     );
-    assert_eq!(km["temperature"], json!(0.3));
-    assert_eq!(km["top_p"], json!(0.5));
+    assert_eq!(km["context_titles"], json!(true));
+    assert_eq!(km["line_summaries"], json!(true));
     assert_eq!(can_of(&km)["$parent"], json!({"call": ["send"]}));
 }
 

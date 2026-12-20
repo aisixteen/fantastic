@@ -102,7 +102,9 @@ pub(crate) const PING_TIMEOUT: Duration = Duration::from_secs(20);
 /// The close code websockets uses when the keepalive ping goes unanswered.
 pub(crate) const CLOSE_INTERNAL_ERROR: u16 = 1011;
 /// The close reason websockets sends with it.
-pub(crate) const KEEPALIVE_TIMEOUT_REASON: &str = "keepalive ping timeout";
+pub(crate) fn keepalive_timeout_reason() -> &'static str {
+    crate::REFUSALS.text("keepalive_timeout")
+}
 
 /// The envelope key a reply's body sits under: the walk
 /// of `{type:reply, id, data:{…bytes…}}` finds the chunk below `data`, at the
@@ -158,7 +160,7 @@ fn frame_error() -> Value {
     let mut out = Map::new();
     out.insert("type".to_string(), json!("error"));
     let bad =
-        fantastic_kernel::refusal::bad("frame", "frame", "a well-formed call/emit/watch envelope");
+        fantastic_kernel::refusal::bad("frame", "frame", crate::REFUSALS.text("bad_envelope"));
     if let Value::Object(m) = bad {
         for (k, v) in m {
             out.insert(k, v);
@@ -442,7 +444,7 @@ pub(crate) async fn ws_loop(
                     let _ = out_tx
                         .send(Out::Close(Some(CloseFrame {
                             code: CloseCode::from(CLOSE_INTERNAL_ERROR),
-                            reason: KEEPALIVE_TIMEOUT_REASON.into(),
+                            reason: keepalive_timeout_reason().into(),
                         })));
                     break;
                 }
@@ -493,10 +495,13 @@ pub(crate) async fn ws_loop(
             "call" => {
                 // the marks are a list of paths: anything else is refused here,
                 // before the call runs
-                let denial = secret
-                    .as_ref()
-                    .is_some_and(|m| !m.is_array())
-                    .then(|| fantastic_kernel::refusal::bad("secret", "secret", "a list of paths"));
+                let denial = secret.as_ref().is_some_and(|m| !m.is_array()).then(|| {
+                    fantastic_kernel::refusal::bad(
+                        "secret",
+                        "secret",
+                        crate::REFUSALS.text("list_of_paths"),
+                    )
+                });
                 if let Some(data) = denial {
                     let f = json!({"type": "reply", "id": fid, "data": data});
                     let _ = out.send(Out::Text(encode_frame(&f)));
@@ -928,9 +933,9 @@ impl Conn {
         let Some(target) = self.kernel.resolve_target(&src) else {
             let mut r = fantastic_kernel::refusal(
                 fantastic_kernel::refusal::UNKNOWN_AGENT,
-                format!(
-                    "watch: no agent {} (an id, or `kernel`)",
-                    fantastic_bundle::quote_str(&src)
+                crate::REFUSALS.render(
+                    "watch_no_agent",
+                    &[("agent", &fantastic_bundle::quote_str(&src))],
                 ),
             );
             fantastic_kernel::refusal::with(&mut r, "src", json!(src));

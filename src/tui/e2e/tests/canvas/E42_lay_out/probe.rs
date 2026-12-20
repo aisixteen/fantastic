@@ -44,8 +44,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
         return Ok(rig.finish(false, &why));
     }
     rig.build(&[], None).await?;
-    let record = rig.plug_record();
-    rig.make_home(Some(&record), "plug")?;
+    rig.make_home()?;
 
     let spots = [(1300, 600), (760, 120), (1120, 380), (820, 700), (1500, 200), (980, 520)];
     let order = [4, 1, 6, 2, 5, 3];

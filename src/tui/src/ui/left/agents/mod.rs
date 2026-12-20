@@ -2,7 +2,7 @@
 //! three looks (`side.rs`): the tree (`tree.rs`, the default), flat, or the rail. Its rows
 //! are the app's (`App::trows`, built by [`rows`]), and selecting one opens that agent's UI
 //! on the right. Its keys: ↑↓/jk/gG move, ←→/hl fold, Enter opens, `/` filters, `v` tree ↔
-//! flat, `<` rail, `>` back, `t`/`T` the in-app terminal.
+//! flat, `<` rail, `>` back, `T` the in-app terminal (`fantastic run`'s pane).
 
 pub mod side;
 pub mod tree;
@@ -14,9 +14,6 @@ use ratatui::layout::Rect;
 use ratatui::Frame;
 
 use crate::app::{App, Focus};
-use crate::panel::setup::SETUP_ID;
-use crate::panel::PanelKind;
-use crate::presence::Presence;
 use crate::ui::layout::TREE_W;
 use side::SideView;
 use tree::TreeRow;
@@ -32,7 +29,7 @@ pub fn width(app: &App) -> u16 {
 }
 
 /// The list's rows in its current look, and how many plumbing agents FLAT folds into
-/// `+ N system`. The set-up row ("add an ai agent") comes last while no filter is on.
+/// `+ N system`.
 #[must_use]
 pub fn rows(app: &App) -> (Vec<TreeRow>, usize) {
     let mut out = tree::flatten(&tree::Src {
@@ -66,19 +63,6 @@ pub fn rows(app: &App) -> (Vec<TreeRow>, usize) {
         });
         out = rows;
         folded = n;
-    }
-    // THE SET-UP ROW, last: how a new ai agent gets written.
-    if app.filter.is_none() && !out.is_empty() {
-        out.push(TreeRow {
-            id: SETUP_ID.into(),
-            depth: 1,
-            label: "add an ai agent".into(),
-            kind: PanelKind::Setup,
-            live: false,
-            has_children: false,
-            collapsed: false,
-            presence: Presence::Idle,
-        });
     }
     (out, folded)
 }
@@ -190,7 +174,6 @@ pub fn key(app: &mut App, k: KeyEvent) {
                 app.reflow();
             }
         }
-        KeyCode::Char('t') => app.toggle_term(),
         KeyCode::Char('v') => toggle_side(app),
         KeyCode::Char('<') => rail(app, true),
         KeyCode::Char('>') => rail(app, false),
@@ -281,26 +264,22 @@ mod tests {
     }
 
     #[test]
-    fn the_set_up_row_comes_last_and_a_filter_drops_it() {
+    fn the_list_shows_its_own_agent_and_a_filter_narrows_it() {
         let mut app = crate::ui::frame::tests::app();
         let (all, _) = rows(&app);
-        assert_eq!(all.last().map(|r| r.id.as_str()), Some(SETUP_ID));
         assert!(
             all.iter().any(|r| r.id == "agents"),
             "the list shows its own agent too"
         );
-        app.filter = Some("user".into());
+        app.filter = Some("files".into());
         let (found, _) = rows(&app);
         assert_eq!(
             found.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
-            ["user"]
+            ["files"]
         );
         app.tree = None;
         app.filter = None;
-        assert!(
-            rows(&app).0.is_empty(),
-            "no tree read yet: no rows, no set-up row"
-        );
+        assert!(rows(&app).0.is_empty(), "no tree read yet: no rows");
     }
 
     #[test]
@@ -309,17 +288,17 @@ mod tests {
         app.reflow();
         key(&mut app, key_of(KeyCode::Char('/')));
         assert!(app.filtering);
-        for c in "us".chars() {
+        for c in "fi".chars() {
             filter_key(&mut app, key_of(KeyCode::Char(c)));
         }
         assert_eq!(
             app.trows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
-            ["user"]
+            ["files"]
         );
         filter_key(&mut app, key_of(KeyCode::Enter));
         assert_eq!(
             (app.filtering, app.filter.as_deref()),
-            (false, Some("us")),
+            (false, Some("fi")),
             "Enter keeps the filter"
         );
         key(&mut app, key_of(KeyCode::Esc));
@@ -334,12 +313,12 @@ mod tests {
         let want = app
             .trows
             .iter()
-            .position(|r| r.id == "user")
-            .expect("the user row");
+            .position(|r| r.id == "files")
+            .expect("the files row");
         click(&mut app, area, area.y + want as u16);
         assert_eq!(
             (app.sel, app.selected().map(String::as_str)),
-            (want, Some("user"))
+            (want, Some("files"))
         );
         click(&mut app, area, area.y + area.height - 1);
         assert_eq!(app.sel, want, "the hint line selects nothing");

@@ -1,0 +1,174 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { PreviewVM } from "../src/bundles/preview/preview_vm.js";
+import { FilesVM } from "../src/bundles/files/files_vm.js";
+import { WatchHub } from "../src/bundles/files/file_bridge.js";
+import { FakeBridge, settle } from "./fake_bridge.js";
+
+// THE PREVIEWER'S VIEW-MODEL (#1100): what it is bound to (the tree's selection, or a pinned path),
+// the file it loads and holds live, and the header, note and body models the view draws. No DOM.
+
+function disk() {
+  const b = new FakeBridge();
+  b.put("a.txt", "one\ntwo\n");
+  b.put("docs/readme.md", "# Title\n");
+  b.put("pic.png", "x");
+  b.mkdir("empty");
+  return b;
+}
+
+function preview(b = disk(), state = {}) {
+  const files = new FilesVM({});
+  const saved = [];
+  const vm = new PreviewVM({ bridge: b, hub: new WatchHub(b, b.subscribe), selfId: "pv1", persist: (s) => saved.push(s), files, state });
+  return { vm, files, saved };
+}
+
+test("with no selection it shows nothing, and says so", async () => {
+  const { vm } = preview();
+  await settle();
+  assert.deepEqual(vm.body.value, { k: "message", cls: "pv-empty", text: "Select a file or an agent in the tree." });
+  assert.equal(vm.header.value.hidden, true);
+  assert.equal(vm.header.value.title, "nothing selected");
+  vm.dispose();
+});
+
+test("it follows the tree: a selected text file is read, held live, and drawn as text", async () => {
+  const b = disk();
+  const { vm, files, saved } = preview(b);
+  files.select({ path: "a.txt", agent: null });
+  await settle();
+  assert.deepEqual(vm.body.value, { k: "text", text: "one\ntwo\n", name: "a.txt", big: false, warn: null });
+  const h = vm.header.value;
+  assert.equal(h.title, "a.txt");
+  assert.equal(h.kind, "file");
+  assert.equal(h.live, true);
+  assert.equal(h.meta, "2 lines · 8 bytes · txt");
+  assert.equal(h.pinned, false);
+  assert.ok(b.watched.has("a.txt"));
+  assert.deepEqual(saved[saved.length - 1], { follow: true, pinned: null, mode: "file", path: "a.txt" });
+  b.put("a.txt", "one\ntwo\nthree\n");
+  await settle();
+  assert.equal(vm.body.value.text, "one\ntwo\nthree\n", "a change on disk shows");
+  vm.dispose();
+});
+
+test("markdown is drawn rendered, or as its source with the Source chip", async () => {
+  const { vm, files } = preview();
+  files.select({ path: "docs/readme.md", agent: null });
+  await settle();
+  assert.equal(vm.body.value.k, "markdown");
+  assert.equal(vm.body.value.dir, "docs");
+  assert.deepEqual(vm.header.value.sourceChip, { active: false });
+  vm.setSource(true);
+  assert.equal(vm.body.value.k, "text");
+  assert.equal(vm.body.value.text, "# Title\n");
+  assert.deepEqual(vm.header.value.sourceChip, { active: true });
+  vm.dispose();
+});
+
+test("a folder is a listing, folders first; an empty one says so; a binary is a card", async () => {
+  const { vm, files } = preview();
+  files.select({ path: "docs", agent: null });
+  await settle();
+  assert.deepEqual(vm.body.value, { k: "dir", rows: [{ name: "⋯ readme.md", size: "8 B" }] });
+  assert.equal(vm.header.value.kind, "folder");
+  files.select({ path: "empty", agent: null });
+  await settle();
+  assert.deepEqual(vm.body.value, { k: "message", cls: "pv-empty", text: "This folder is empty." });
+  files.select({ path: "pic.png", agent: null });
+  await settle();
+  assert.deepEqual(vm.body.value, { k: "card", lines: ["pic.png", "png · 1 B", "binary: no content is shown"] });
+  vm.dispose();
+});
+
+test("a file that is not there is an error, a file deleted under it is a card that shows again if it comes back", async () => {
+  const b = disk();
+  const { vm, files } = preview(b);
+  files.select({ path: "nope.txt", agent: null });
+  await settle();
+  assert.equal(vm.body.value.cls, "pv-error");
+  files.select({ path: "a.txt", agent: null });
+  await settle();
+  b.remove("a.txt");
+  await settle();
+  assert.deepEqual(vm.body.value, { k: "card", lines: ["a.txt was deleted on disk", "it shows again if it comes back"] });
+  assert.equal(vm.header.value.live, false);
+  b.put("a.txt", "back\n");
+  await settle();
+  assert.equal(vm.body.value.text, "back\n");
+  vm.dispose();
+});
+
+test("pinned, it ignores the tree; the chip pins what it shows and lets go again", async () => {
+  const { vm, files, saved } = preview(disk(), { pinned: "a.txt" });
+  await settle();
+  assert.equal(vm.body.value.name, "a.txt");
+  files.select({ path: "docs/readme.md", agent: null });
+  await settle();
+  assert.equal(vm.body.value.name, "a.txt", "a pinned preview does not follow");
+  assert.equal(vm.header.value.pinned, true);
+  await vm.togglePin();
+  await settle();
+  assert.equal(vm.header.value.pinned, false);
+  assert.equal(vm.body.value.k, "markdown", "followed again: the tree's file shows");
+  await vm.togglePin();
+  assert.equal(vm.header.value.pinned, true);
+  assert.deepEqual(saved[saved.length - 1], { follow: false, pinned: "docs/readme.md", mode: "file", path: "docs/readme.md" });
+  vm.dispose();
+});
+
+test("Pin with nothing shown says to select a file; the note goes when the body changes", async () => {
+  const { vm, files } = preview();
+  await settle();
+  vm.togglePin();
+  assert.equal(vm.note.value, "nothing to pin: select a file first");
+  files.select({ path: "a.txt", agent: null });
+  await settle();
+  assert.equal(vm.note.value, null);
+  vm.dispose();
+});
+
+test("a large file is read a page at a time; the pager runs over the file's lines", async () => {
+  const b = disk();
+  b.put("big.txt", "line\n".repeat(250_000));
+  const { vm, files } = preview(b);
+  files.select({ path: "big.txt", agent: null });
+  await settle();
+  const first = vm.body.value;
+  assert.equal(first.k, "large");
+  assert.match(first.label, /^page 1\/\d+ · /);
+  assert.equal(first.prev.off, true);
+  assert.equal(first.next.off, false);
+  await vm.page(first.next.to);
+  assert.match(vm.body.value.label, /^page 2\//);
+  vm.dispose();
+});
+
+test("an agent selected by id is shown live; one with no view of its own shows its name card", async () => {
+  const { vm, files } = preview();
+  files.select({ path: null, agent: "a1" });
+  await settle();
+  assert.deepEqual(vm.body.value, { k: "agent", agent: "a1" });
+  assert.equal(vm.header.value.kind, "agent");
+  assert.equal(vm.showsAgent("a1"), true);
+  assert.equal(vm.showsAgent("a2"), false);
+  assert.deepEqual(vm.noView("a1", "no view for chat.tools"), { card: { name: "a1", tag: "chat" } });
+  assert.deepEqual(vm.noView("a1", "boom"), { error: "agent a1: boom" });
+  files.select({ path: "a.txt", agent: null });
+  await settle();
+  assert.equal(vm.showsAgent("a1"), false);
+  assert.equal(vm.body.value.k, "text");
+  vm.dispose();
+});
+
+test("disposed, it lets go of every watch", async () => {
+  const b = disk();
+  const { vm, files } = preview(b);
+  files.select({ path: "a.txt", agent: null });
+  await settle();
+  assert.equal(b.watched.size > 0, true);
+  vm.dispose();
+  await settle();
+  assert.equal(b.watched.size, 0);
+});

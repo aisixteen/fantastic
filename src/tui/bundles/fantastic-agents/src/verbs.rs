@@ -6,7 +6,7 @@
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-/// The kernel starts the agent list: from here on it follows the kernel (agents created, deleted and updated, each chat's call phase, the person's open questions, the project's files added and removed) and publishes each change on its own inbox. Idempotent. Answers {following: true}.
+/// The kernel starts the agent list: from here on it follows the kernel (agents created, deleted and updated, each chat's call phase, the chats' open questions to the person, the project's files added and removed) and publishes each change on its own inbox. Idempotent. Answers {following: true}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Boot {}
@@ -21,7 +21,7 @@ pub struct Tree {}
 #[serde(deny_unknown_fields)]
 pub struct Chats {}
 
-/// The person's open questions: `inquiries` on the agent `person_id` names, read as the agent list.
+/// The questions the AI chats asked the person and hold open, oldest first: {inquiries:[{re, asker, text, kind, options, request_id, ts}]}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Inquiries {}

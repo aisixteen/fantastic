@@ -68,10 +68,9 @@ pub fn mode_of(meta: &Map<String, Value>) -> Result<Caching, String> {
     match raw.as_str() {
         Some("none") => Ok(Caching::None),
         Some("provider_cache") => Ok(Caching::ProviderCache),
-        _ => Err(format!(
-            "caching={} is not one of the legal values: {}",
-            py_repr_value(raw),
-            MODES.join(", ")
+        _ => Err(crate::REFUSALS.render(
+            "caching.illegal",
+            &[("value", &py_repr_value(raw)), ("modes", &MODES.join(", "))],
         )),
     }
 }
@@ -85,10 +84,7 @@ pub fn primer_of(meta: &Map<String, Value>) -> Result<Option<i64>, String> {
     match meta.get("cache_primer_until") {
         None | Some(Value::Null) => Ok(None),
         Some(v) => v.as_i64().filter(|n| *n > 0).map(Some).ok_or_else(|| {
-            format!(
-                "cache_primer_until={} must be a row id (a positive int)",
-                py_repr_value(v)
-            )
+            crate::REFUSALS.render("caching.primer", &[("value", &py_repr_value(v))])
         }),
     }
 }

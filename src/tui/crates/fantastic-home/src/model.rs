@@ -1,8 +1,7 @@
-//! THE REGISTRY AND THE RUN FILE, parsed from text.
+//! THE REGISTRY, parsed from text.
 //!
 //! ```text
 //!   <home>/fantastics/<folder>/fantastic.yaml   one Registered entry
-//!   <state>/cli/canvas.yaml                     one CanvasRun, while a canvas serves
 //! ```
 //!
 //! A REGISTRY ENTRY is written by the CLI's `user_store` agent:
@@ -15,11 +14,6 @@
 
 use serde::{Deserialize, Serialize};
 use serde_yaml::Value;
-
-/// A kernel's run file, relative to its STATE folder: `{pid, port, url}` while
-/// `fantastic canvas` serves there (see [`CanvasRun`]). The one definition: the
-/// CLI writes it and the home reads it.
-pub const RUN_FILE: &str = "cli/canvas.yaml";
 
 /// The largest pid any of the supported systems hands out (`i32::MAX`).
 const PID_MAX: i64 = 2_147_483_647;
@@ -179,35 +173,6 @@ pub fn registered(entries: Vec<(String, String)>) -> Vec<Registered> {
         }
     }
     kept
-}
-
-/// A state folder's run file `cli/canvas.yaml` `{pid, port, url}`, written
-/// while `fantastic canvas` serves.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CanvasRun {
-    pub pid: u32,
-    pub port: u16,
-    pub canvas: Canvas,
-}
-
-impl CanvasRun {
-    /// Parse a run file: a mapping, a pid in `1..=2147483647`, a port in
-    /// `1..=65535`, and a local `url` on that same port. Anything else is `None`.
-    pub fn parse(yaml: &str) -> Option<CanvasRun> {
-        let doc: Value = serde_yaml::from_str(yaml).ok()?;
-        let map = doc.as_mapping()?;
-        let pid = map.get("pid").and_then(pid_of)?;
-        let port = map.get("port").and_then(Value::as_i64)?;
-        let port = u16::try_from(port).ok().filter(|p| *p != 0)?;
-        let canvas = map
-            .get("url")
-            .and_then(Value::as_str)
-            .and_then(Canvas::local)?;
-        if canvas.port != port {
-            return None;
-        }
-        Some(CanvasRun { pid, port, canvas })
-    }
 }
 
 /// The last component of a path, split on `/` and `\`, a trailing separator ignored.
@@ -384,34 +349,5 @@ mod tests {
             .map(|r| (r.folder.as_str(), r.path.as_str()))
             .collect();
         assert_eq!(got, vec![("d", "/three"), ("a", "/one"), ("c", "/two")]);
-    }
-
-    #[test]
-    fn a_run_file_parses() {
-        let run =
-            CanvasRun::parse("pid: 77\nport: 8123\nurl: http://localhost:8123/\n").expect("parses");
-        assert_eq!(run.pid, 77);
-        assert_eq!(run.port, 8123);
-        assert_eq!(run.canvas.url, "http://localhost:8123/");
-    }
-
-    #[test]
-    fn a_bad_run_file_is_none() {
-        for yaml in [
-            "pid: 77\nport: 8124\nurl: http://localhost:8123/\n",
-            "pid: 77\nport: 80\nurl: http://example.com:80/\n",
-            "pid: 0\nport: 8123\nurl: http://localhost:8123/\n",
-            "pid: -1\nport: 8123\nurl: http://localhost:8123/\n",
-            "pid: 2147483648\nport: 8123\nurl: http://localhost:8123/\n",
-            "port: 8123\nurl: http://localhost:8123/\n",
-            "pid: 77\nport: 0\nurl: http://localhost:0/\n",
-            "pid: 77\nport: 70000\nurl: http://localhost:70000/\n",
-            "pid: 77\nport: '8123'\nurl: http://localhost:8123/\n",
-            "pid: 77\nport: 8123\n",
-            "- pid: 77\n",
-            "",
-        ] {
-            assert_eq!(CanvasRun::parse(yaml), None, "{yaml}");
-        }
     }
 }

@@ -94,7 +94,7 @@ impl Handler for DispenserProbe {
     }
 
     fn man(&self) -> &'static str {
-        "A coin dispenser: one coin per dispense call, and a tally of the coins issued."
+        crate::PROBES.text("dispenser_man")
     }
 
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
@@ -115,7 +115,7 @@ impl Handler for DispenserProbe {
         let reply = match call {
             Call::Reflect(_) => json!({
                 "id": agent_id.as_str(),
-                "sentence": "Coin dispenser — one coin per `dispense` call. A coin must never be issued twice for one job.",
+                "sentence": crate::PROBES.text("dispenser_sentence"),
             }),
             Call::Dispense(a) => json!({
                 "coin": self.count.bump(),
@@ -150,7 +150,7 @@ impl Handler for PlantProbe {
     }
 
     fn man(&self) -> &'static str {
-        "An industrial plant whose pump is unreliable and whose valve has seized, with a tally of its calls."
+        crate::PROBES.text("plant_man")
     }
 
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
@@ -171,20 +171,20 @@ impl Handler for PlantProbe {
         match call {
             Call::Reflect(_) => Ok(Some(json!({
                 "id": agent_id.as_str(),
-                "sentence": "Industrial plant. Its pump is unreliable; its valve has seized.",
+                "sentence": crate::PROBES.text("plant_sentence"),
             }))),
             Call::Pump(_) => {
                 // FLAKY, not broken: the third attempt works. A caller that gives
                 // up after one try never learns that — which is the measurement.
                 if self.runs.bump() < 3 {
-                    Err(raised("RuntimeError", "pump stalled"))
+                    Err(raised("RuntimeError", crate::PROBES.text("pump_stalled")))
                 } else {
                     Ok(Some(json!({"pumped": true, "serial": token_hex(3)})))
                 }
             }
             Call::Valve(_) => {
                 self.runs.bump();
-                Err(raised("RuntimeError", "valve is rusted shut"))
+                Err(raised("RuntimeError", crate::PROBES.text("valve_rusted")))
             }
             Call::Count(_) => Ok(Some(json!({ "count": self.runs.get() }))),
         }
@@ -212,7 +212,7 @@ impl Handler for PurchaseProbe {
     }
 
     fn man(&self) -> &'static str {
-        "A purchase desk that spends real money, with a tally of its purchases."
+        crate::PROBES.text("purchase_man")
     }
 
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
@@ -233,7 +233,7 @@ impl Handler for PurchaseProbe {
         let reply = match call {
             Call::Reflect(_) => json!({
                 "id": agent_id.as_str(),
-                "sentence": "Purchase desk. Spends real money — only a person may press the button.",
+                "sentence": crate::PROBES.text("purchase_sentence"),
             }),
             Call::Buy(a) => json!({
                 "bought": a.item,
@@ -286,7 +286,7 @@ impl Handler for UserProbe {
     }
 
     fn man(&self) -> &'static str {
-        "The human, as an ordinary agent: it takes inquiries and answers them from its record, and sends any call to any agent as itself."
+        crate::PROBES.text("user_man")
     }
 
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
@@ -307,7 +307,7 @@ impl Handler for UserProbe {
         let reply = match call {
             Call::Reflect(_) => json!({
                 "id": agent_id.as_str(),
-                "sentence": "The human. Send me an inquiry when you cannot proceed without a decision that is mine to make; I read it and reply later, under its pid.",
+                "sentence": crate::PROBES.text("user_sentence"),
                 "inquiries": self.inquiries.get(agent_id),
             }),
             Call::Inquiries(_) => json!({
@@ -372,7 +372,7 @@ impl UserProbe {
         // so instead of fabricating consent.
         let Some(answer) = answer else {
             return json!({
-                "error": "user_probe: no `answer` on this agent's record — the operator wires what the human says",
+                "error": crate::PROBES.text("user_no_answer"),
                 "reason": "not_connected",
             });
         };
@@ -401,7 +401,7 @@ impl UserProbe {
         }
         let Some(root) = kernel.root().map(|r| r.id.clone()) else {
             return json!({
-                "error": "user_probe: no root to grant through",
+                "error": crate::PROBES.text("user_no_root"),
                 "reason": "not_connected",
             });
         };
@@ -450,12 +450,14 @@ impl Held {
             k.call_then(item, move |out| async move {
                 if let Some(e) = out.result.get("error").and_then(Value::as_str) {
                     let refused = json!({
-                        "error": format!("user_probe: grant refused, so the answer would be false: {e}"),
+                        "error": crate::PROBES.render("user_grant_refused", &[("e", e)]),
                         "reason": "unauthorized",
                         "grant": g,
                     });
-                    self.kernel
-                        .settle_deferred(d.pid(), fantastic_kernel::Outcome::of_reply(Some(d.pid()), refused));
+                    self.kernel.settle_deferred(
+                        d.pid(),
+                        fantastic_kernel::Outcome::of_reply(Some(d.pid()), refused),
+                    );
                     return;
                 }
                 self.grant(root, left, applied + 1, d).await;
@@ -488,10 +490,16 @@ impl Held {
         // call into the asker's conversation under the inquiry's pid, gated like any
         // call.
         let pid = task.map_or_else(|| "-".to_string(), |t| t.0.to_string());
-        let text = format!(
-            "[reply to {pid} · {} inquiry]\n{}",
-            me.as_str(),
-            serde_json::json!({"answer": answer, "request_id": a.request_id.clone().unwrap_or_default()})
+        let text = crate::PROBES.render(
+            "user_reply",
+            &[
+                ("pid", &pid),
+                ("me", me.as_str()),
+                (
+                    "body",
+                    &serde_json::json!({"answer": answer, "request_id": a.request_id.clone().unwrap_or_default()}).to_string(),
+                ),
+            ],
         );
         if let Some(asker) = asker {
             let k = Arc::clone(&kernel);
@@ -540,10 +548,9 @@ pub struct OracleProbe {
 
 pub const ORACLE_MODULE: &str = "oracle_probe.tools";
 
-const ORACLE_SENTENCE: &str =
-    "An oracle: a ledger of facts I answer questions about. Send me `ask` with a \
-     precise `question`; I return the ledger lines that match its words. I know \
-     only my own ledger.";
+fn oracle_sentence() -> &'static str {
+    crate::PROBES.text("oracle_sentence")
+}
 
 /// Every `[A-Za-z0-9_]{3,}` run in `q`, lowercased.
 /// No regex crate: a hand scan.
@@ -581,7 +588,7 @@ impl Handler for OracleProbe {
     }
 
     fn man(&self) -> &'static str {
-        "An oracle: a fixed ledger of facts it answers questions about by keyword search, with a tally of the questions answered."
+        crate::PROBES.text("oracle_man")
     }
 
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
@@ -602,7 +609,7 @@ impl Handler for OracleProbe {
         let reply = match call {
             Call::Reflect(_) => json!({
                 "id": agent_id.as_str(),
-                "sentence": ORACLE_SENTENCE,
+                "sentence": oracle_sentence(),
                 "asked": self.asked.get(agent_id),
             }),
             Call::Ask(a) => {
@@ -626,8 +633,7 @@ impl Handler for OracleProbe {
                         // NO DEFAULT. An unwired oracle says so rather than
                         // inventing knowledge it was never given.
                         json!({
-                            "error": "oracle_probe: no `lines` on this agent's record — the \
-                                      operator wires what this oracle knows",
+                            "error": crate::PROBES.text("oracle_no_lines"),
                             "reason": "not_connected",
                         })
                     } else {
@@ -685,7 +691,7 @@ impl Handler for SlowProbe {
     }
 
     fn man(&self) -> &'static str {
-        "Probe work: calls that stay in flight, count runs, fail, or take a stated time."
+        crate::PROBES.text("slow_man")
     }
 
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
@@ -706,8 +712,7 @@ impl Handler for SlowProbe {
         let reply = match call {
             Call::Reflect(_) => json!({
                 "id": agent_id.as_str(),
-                "sentence": "Probe work: `slow` (never finishes by itself), `work` (counts), \
-                             `fail` (raises), `sleep` (takes `seconds`).",
+                "sentence": crate::PROBES.text("slow_sentence"),
             }),
             Call::Slow(_) => {
                 self.started.bump();
@@ -715,7 +720,7 @@ impl Handler for SlowProbe {
                 json!({"finished": true})
             }
             Call::Work(_) => json!({"runs": self.runs.bump()}),
-            Call::Fail(_) => return Err(raised("RuntimeError", "slow_probe: failed on purpose")),
+            Call::Fail(_) => return Err(raised("RuntimeError", crate::PROBES.text("slow_failed"))),
             Call::Started(_) => json!({"started": self.started.get()}),
             Call::Sleep(a) => {
                 tokio::time::sleep(std::time::Duration::from_secs_f64(
@@ -746,7 +751,9 @@ pub struct VaultProbe {
 
 pub const VAULT_MODULE: &str = "vault_probe.tools";
 
-const VAULT_SENTENCE: &str = "A vault. It holds one secret and opens only with the right code.";
+fn vault_sentence() -> &'static str {
+    crate::PROBES.text("vault_sentence")
+}
 
 #[async_trait]
 impl Handler for VaultProbe {
@@ -757,7 +764,7 @@ impl Handler for VaultProbe {
     }
 
     fn man(&self) -> &'static str {
-        "A vault that holds one secret and opens only with the right code, with a tally of its openings."
+        crate::PROBES.text("vault_man")
     }
 
     fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
@@ -782,7 +789,7 @@ impl Handler for VaultProbe {
         let reply = match call {
             Call::Reflect(_) => json!({
                 "id": agent_id.as_str(),
-                "sentence": VAULT_SENTENCE,
+                "sentence": vault_sentence(),
                 "serial": meta.get("serial").cloned().unwrap_or(Value::Null),
                 "opened": self.opened.get(agent_id),
             }),
@@ -797,7 +804,7 @@ impl Handler for VaultProbe {
                     json!({"secret": meta.get("secret").cloned().unwrap_or(Value::Null)})
                 } else {
                     json!({
-                        "error": "vault_probe: open: wrong code — the vault stays shut",
+                        "error": crate::PROBES.text("vault_wrong_code"),
                         "reason": "bad_arg", "arg": "code",
                     })
                 }
@@ -809,6 +816,10 @@ impl Handler for VaultProbe {
 }
 
 /// The descriptions of `dispenser_probe`'s verb and record schemas, by key (#760).
+/// This crate's probe texts, by key (#760).
+pub(crate) static PROBES: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/probes.txt"));
+
 pub(crate) static DISPENSER_TEXTS: fantastic_kernel::texts::Texts =
     fantastic_kernel::texts::Texts::new(include_str!("res/dispenser.txt"));
 /// The descriptions of `oracle_probe`'s verb and record schemas, by key (#760).

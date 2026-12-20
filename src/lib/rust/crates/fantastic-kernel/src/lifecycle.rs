@@ -943,6 +943,37 @@ pub fn keep_memory(kernel: &Kernel, id: &AgentId) -> bool {
         .contains(id)
 }
 
+const DELETED_KEY: &str = "lifecycle.deleted";
+
+/// The ids deleted in this process (#1266).
+#[derive(Default)]
+pub struct Deleted(std::sync::Mutex<std::collections::HashSet<AgentId>>);
+
+/// True once `id` was deleted in this process and nothing was created under it
+/// since: a memory store refuses its writes. A pass of a deleted agent can still
+/// be running (the delete never waits for it), and a write it sent before the
+/// delete can reach the store after the purge; refused, its text never lands. The
+/// mark is RAM only: a late write cannot outlive the process that sent it.
+#[must_use]
+pub fn deleted(kernel: &Kernel, id: &AgentId) -> bool {
+    kernel
+        .extension::<Deleted>(DELETED_KEY)
+        .0
+        .lock()
+        .expect("deleted poisoned")
+        .contains(id)
+}
+
+/// An agent registered under `id` is not deleted ([`deleted`]).
+pub(crate) fn undelete(kernel: &Kernel, id: &AgentId) {
+    kernel
+        .extension::<Deleted>(DELETED_KEY)
+        .0
+        .lock()
+        .expect("deleted poisoned")
+        .remove(id);
+}
+
 /// Implementation of the `delete_agent` system verb. `caller` is the deleter:
 /// `None` for the operator. An agent deletes an agent only when its lines
 /// (capped) allow `delete` on that agent — a `create` line selecting it; the
@@ -1070,6 +1101,14 @@ pub(crate) async fn delete_agent(
             .expect("keep_memory poisoned")
             .extend(gone.iter().cloned());
     }
+    // MARKED BEFORE ANY HOOK RUNS (#1266): the purge an `on_delete` hook starts
+    // reaches the store after the mark, so a write handled after the purge is refused
+    kernel
+        .extension::<Deleted>(DELETED_KEY)
+        .0
+        .lock()
+        .expect("deleted poisoned")
+        .extend(gone.iter().cloned());
     cascade_delete(kernel, &target).await;
     drop_lines_on(kernel, &gone);
     if keep {

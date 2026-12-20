@@ -6,3 +6,66 @@ nothing respawns: delete the agent and create it again, or set restart: true on 
 
 @@ restart_failed
 restart failed
+
+@@ security
+a py_agent program runs with the user's OS rights — its own subprocesses, files and network never pass a gate
+
+@@ command_required
+command: required — the program, one word (a path or a name found on PATH), its arguments in `args`
+
+@@ args_list
+args: a list of strings
+
+@@ folder_required
+folder: required — the program's folder (its cwd; the renderer is read from it)
+
+@@ verbs_required
+verbs: required — a map of verb → {doc: <text>, schema: <JSON schema of the call's arguments, an object>}; `{}` only when `renderer` names a renderer
+
+@@ verbs_reserved
+verbs: {verbs} — answered by the kernel; name the program's verbs otherwise
+
+@@ not_started
+not started
+
+@@ bare_command
+{name}: {command} is a bare command and the program gets no PATH to find it in — the kernel's own PATH is not the child's
+
+@@ inherit_env_hint
+the agent's record: inherit_env [PATH] (or an absolute command)
+
+@@ spawn_failed
+{name}: spawn failed: {error}
+
+@@ serves_mismatch
+{name}: the program serves {got} but the record declares {declared} — they must match
+
+@@ exited
+{id}: its program exited (code {code})
+
+@@ not_running
+{id}: its program is not running
+
+@@ stopped
+{id}: its program stopped
+
+@@ kernel_stopped
+{id}: the kernel stopped
+
+@@ starter_unknown
+starter: no starter `{name}` — the starters are {starters}
+
+@@ starter_field
+starter: `{k}` is not a field a starter sets — only {only}
+
+@@ starter_name
+starter: a starter's name
+
+@@ starter_folder
+folder: required — the new folder the starter's program files go in
+
+@@ folder_exists
+{folder} already exists — a starter goes in a new folder
+
+@@ stopped_default
+the kernel stopped

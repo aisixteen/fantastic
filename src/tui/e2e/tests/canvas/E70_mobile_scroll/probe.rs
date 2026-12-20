@@ -17,15 +17,9 @@ use std::time::Instant;
 
 pub const PROBE: Probe = Probe { id: "mobile_scroll", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
-// an animated background (a full-screen fragment shader, every frame)
-const BG: &str = "
-const m = new THREE.ShaderMaterial({uniforms:{u:{value:0}}, depthTest:false, depthWrite:false,
-  vertexShader:'void main(){gl_Position=vec4(position.xy,0.,1.);}',
-  fragmentShader:'uniform float u; void main(){vec2 p=gl_FragCoord.xy/900.; gl_FragColor=vec4(0.5+0.5*sin(u+p.x*9.),0.3,0.5+0.5*cos(u+p.y*7.),1.);}'});
-const q = new THREE.Mesh(new THREE.PlaneGeometry(2,2), m); q.frustumCulled=false; q.renderOrder=-1; scene.add(q);
-onFrame(t => { m.uniforms.u.value = t; });
-cleanup.push(() => { q.geometry.dispose(); m.dispose(); });
-";
+/// An animated background (a full-screen fragment shader, every frame): a plain shader of the
+/// page's list, picked by name on the background agent (#845).
+const BG: &str = "plasma-waves";
 /// The canvas the cells are on.
 const CANVAS: &str = "canvas_root";
 /// A program with no verbs and no web handlers: the panel only draws.
@@ -65,7 +59,7 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, width: u32) -> Result
     pg.settled().await?;
     // the GPU process's CPU and the frame rate as shipped vs with every backdrop blur removed,
     // over an animated background
-    rig.page_call(CANVAS, CANVAS, json!({"type": "bg", "source": BG})).await?;
+    rig.page_call(CANVAS, "kernel", json!({"type": "update_agent", "id": "background", "background": BG})).await?;
     pg.settled().await?; // the background is drawn
     if width >= 768 {
         // desktop: the chrome (and its blur) shows on the cell pointed at
@@ -83,7 +77,7 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, width: u32) -> Result
     }
     info.insert("shipped_fps".into(), pg.js(&terms::fps_over_expr(3000)).await?);
     info.insert("shipped_gpu_cpu".into(), json!((cpu.iter().sum::<f64>() / cpu.len() as f64).round_ties_even() as i64));
-    // the chrome carries no backdrop blur (styles.ts:35-37, 67): every rendered element is read from computed style, not a timing control
+    // the chrome carries no backdrop blur (styles.js): every rendered element is read from computed style, not a timing control
     info.insert("blur_walk".into(), pg.js(&terms::blur_walk_expr()).await?);
     // two 3 s windows, averaged: one window is too noisy to gate on
     let base = [f(&pg.js(&terms::fps_over_expr(3000)).await?), f(&pg.js(&terms::fps_over_expr(3000)).await?)];
@@ -124,7 +118,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let width: u32 = fantastic_e2e::probe::knob("E70_WIDTH").and_then(|v| v.parse().ok()).unwrap_or(390);
     let mut rig = Rig::new(&ctx.dir, false)?;
     rig.build(&[], None).await?;
-    rig.make_home(None, "plug")?;
+    rig.make_home()?;
     let mut info: Map<String, Value> = Map::new();
     let res: Result<()> = async {
         rig.init(&[term()], &[], false).await?;

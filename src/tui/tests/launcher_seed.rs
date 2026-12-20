@@ -5,11 +5,11 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 const STOCK: [&str; 5] = [
-    ".fantastic/agents/user/agent.yaml",
-    ".fantastic/agents/user/agents/exec/agent.yaml",
-    ".fantastic/agents/user/agents/files/agent.yaml",
-    ".fantastic/agents/user/agents/store/agent.yaml",
-    ".fantastic/agents/user/agents/memory/agent.yaml",
+    ".fantastic/agents/canvas_root/agent.yaml",
+    ".fantastic/agents/exec/agent.yaml",
+    ".fantastic/agents/files/agent.yaml",
+    ".fantastic/agents/store/agent.yaml",
+    ".fantastic/agents/memory/agent.yaml",
 ];
 
 fn fresh(tag: &str) -> PathBuf {
@@ -55,7 +55,7 @@ fn starts_kernel_is_public_and_bound_to_the_mode() {
 
 #[test]
 fn an_embedder_launcher_writes_its_blueprint_after_the_stock_one() {
-    const EMB: &str = "agents:\n  - id: user\n    agents:\n      - id: probe\n        handler_module: ram_store.tools\n  - id: probe_top\n    handler_module: ram_store.tools\n";
+    const EMB: &str = "agents:\n  - bundle: sidebar.tools\n    agents:\n      - id: probe\n        handler_module: ram_store.tools\n  - id: probe_top\n    handler_module: ram_store.tools\n";
     let dir = fresh("emb");
     let argv = vec!["canvas".to_string()];
     if fantastic_tui::starts_kernel(&argv) {
@@ -65,14 +65,14 @@ fn an_embedder_launcher_writes_its_blueprint_after_the_stock_one() {
         );
     }
     for f in STOCK.iter().chain([
-        &".fantastic/agents/user/agents/probe/agent.yaml",
+        &".fantastic/agents/sidebar/agents/probe/agent.yaml",
         &".fantastic/agents/probe_top/agent.yaml",
     ]) {
         assert!(dir.join(f).is_file(), "missing {f}");
     }
     let dir2 = fresh("emb2");
     fantastic_tui::seed_dir(&dir2.join(".fantastic")).unwrap();
-    let u = ".fantastic/agents/user/agent.yaml";
+    let u = ".fantastic/agents/sidebar/agent.yaml";
     assert_eq!(
         std::fs::read(dir.join(u)).unwrap(),
         std::fs::read(dir2.join(u)).unwrap()

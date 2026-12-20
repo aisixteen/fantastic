@@ -45,7 +45,7 @@ use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use fantastic_kernel::outcome::{body_at, Blob};
 use fantastic_kernel::refusal::{missing, refusal, refusal_hint, with, BAD_ARG, EXISTS, NOT_FOUND};
 use fantastic_kernel::{AgentId, Kernel};
-use fantastic_memory_rows::{as_id, may_copy, row_refs, stage_rows, stage_tables, Row};
+use fantastic_memory_rows::{as_id, may_copy, may_write, row_refs, stage_rows, stage_tables, Row};
 use serde_json::{json, Map, Value};
 
 /// The `handler_module` this bundle answers to.
@@ -374,12 +374,15 @@ impl RamStoreBundle {
     }
 
     fn append(&self, id: &AgentId, a: &verbs::Append, kernel: &Arc<Kernel>) -> Value {
-        let (owner, _) = match caller(kernel) {
+        let (owner, who) = match caller(kernel) {
             Ok(o) => o,
             Err(r) => return r,
         };
         let rows = &a.rows;
         self.with_tables(id, |t| {
+            if let Err(r) = may_write(kernel, &who) {
+                return r;
+            }
             let staged = match stage_rows(rows, || kernel.mint_id()) {
                 Ok(s) => s,
                 Err(e) => return e,
@@ -591,7 +594,7 @@ impl RamStoreBundle {
         body: Option<&Blob>,
         kernel: &Arc<Kernel>,
     ) -> Value {
-        let (owner, _) = match caller(kernel) {
+        let (owner, who) = match caller(kernel) {
             Ok(o) => o,
             Err(r) => return r,
         };
@@ -602,10 +605,15 @@ impl RamStoreBundle {
         let key = a.ref_name.clone();
         let media = a.media_type.clone();
         self.with_tables(id, |t| {
+            may_write(kernel, &who)?;
             t.blobs
                 .insert((owner, key.clone()), (media.clone(), bytes.to_vec()));
-        });
-        json!({"ref": key, "media_type": media, "bytes": n})
+            Ok(())
+        })
+        .map_or_else(
+            |r| r,
+            |()| json!({"ref": key, "media_type": media, "bytes": n}),
+        )
     }
 
     fn get_bytes(
@@ -643,6 +651,9 @@ impl RamStoreBundle {
         let g = guid(kernel).unwrap_or_default();
         let (from, to) = (format!("{g}|{}", a.from), format!("{g}|{}", a.to));
         self.with_tables(id, |t| {
+            if let Err(r) = may_write(kernel, &a.to) {
+                return r;
+            }
             let mut ids = t.ids(&from);
             if let Some(want) = &a.ids {
                 let wanted: HashSet<i64> = want.iter().copied().collect();

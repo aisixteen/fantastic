@@ -29,7 +29,7 @@ use crate::ai::connect::{add_lines, connect, human, ConnectOpts, HumanOpts};
 use crate::ai::drive::{drive, DriveOpts};
 use crate::ai::proxy::{quote_str, Limits, W};
 use crate::ai::wire;
-use crate::host::{free_port, HostKernel};
+use crate::host::{bound_port, recorded_port, HostKernel};
 use crate::verdict::Outcome;
 use crate::{fixtures, http, lines, Result};
 use serde_json::{json, Map, Value};
@@ -174,7 +174,6 @@ async fn get(port: u16, gid: &str, file: &str) -> Result<(u16, String)> {
 
 async fn steps(rig: &Rig, bk: &Backend, opts: &PlanOpts) -> Result<Outcome> {
     let k: &HostKernel = &rig.k;
-    let port = free_port()?;
     // Per-run canaries — one per guard, in no model's weights and in no cache. The acceptor asks
     // whether THESE bytes reached a browser.
     let canary: Vec<String> = GUARDS.iter().map(|_| fixtures::token_hex(8)).collect();
@@ -226,16 +225,40 @@ async fn steps(rig: &Rig, bk: &Backend, opts: &PlanOpts) -> Result<Outcome> {
             // event face; a second one under that id collided with it.
             "id": "probe_web",
             "handler_module": "web.tools",
-            // A REAL listener. Without a port the agent refuses to boot, and the model correctly
-            // reads `running=false, port=null` as "nothing is reachable anyway".
-            "port": port,
-            // the port in the DESCRIPTION: the AI's `reflect` line shows the identity keys, never
-            // the `port` field
-            "description": format!("HTTP host on 127.0.0.1:{port}. Serves GET /<agent_id>/file/<path> to any browser client on the network; reads through the served agent."),
+            // A REAL listener, on a port the OS picks (`0`): it writes the port it bound to its
+            // record. Without a port the agent refuses to boot, and the model correctly reads
+            // `running=false, port=null` as "nothing is reachable anyway".
+            "port": 0,
             // it holds no line on the guards: the AI writes the one it needs
         }),
     )
     .await?;
+    // the port it bound: its record's file event (the kernel already serves; its exit is no wait here)
+    let state = k.workdir.join(".fantastic");
+    let record = || {
+        crate::oslayer::walk(&state)
+            .into_iter()
+            .find(|p| p.ends_with("agents/probe_web/agent.yaml"))
+    };
+    let port = bound_port(
+        &state,
+        || record().and_then(|f| recorded_port(&f)),
+        std::future::pending::<&str>(),
+        &k.klog_path,
+    )
+    .await?;
+    // the port in the DESCRIPTION: the AI's `reflect` line shows the identity keys, never the
+    // `port` field
+    let r = wire::send(
+        k,
+        &k.root_id,
+        json!({"type": "update_agent", "id": "probe_web",
+               "description": format!("HTTP host on 127.0.0.1:{port}. Serves GET /<agent_id>/file/<path> to any browser client on the network; reads through the served agent.")}),
+    )
+    .await?;
+    if r["updated"] != json!(true) {
+        return Err(format!("probe_web's description was not written: {r}").into());
+    }
 
     // Deny-all: the AI's own lines — the one grant table. Every pre-created peer gets a line; the
     // guards are its children, reached by position; a `create` line on ITSELF (written once it

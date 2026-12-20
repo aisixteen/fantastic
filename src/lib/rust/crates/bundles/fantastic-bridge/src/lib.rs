@@ -117,8 +117,8 @@ impl Family {
     /// What this derivation is for — its one man text.
     fn sentence(self) -> &'static str {
         match self {
-            Family::Ws => WS_MAN,
-            Family::Relay => RELAY_MAN,
+            Family::Ws => ws_man(),
+            Family::Relay => relay_man(),
         }
     }
 }
@@ -279,8 +279,8 @@ async fn directory_reply(
         }
         return Ok(refusal_hint(
             NOT_CONNECTED,
-            format!("relay_connector.{}: not connected", op.name()),
-            "call boot first",
+            REFUSALS.render("rc_not_connected", &[("op", op.name())]),
+            REFUSALS.text("boot_first"),
         ));
     };
     Ok(match op {
@@ -322,7 +322,7 @@ async fn directory_reply(
 }
 
 /// `set_identity` (`relay_connector` only): advertise/update this peer's directory
-/// typing — `role`/`owner_guid`/`exposes` (all optional, merged over the record).
+/// typing — `role`/`exposes` (all optional, merged over the record).
 /// Persists the change so it re-announces on the next boot, then pushes it to the
 /// relay live (→ `peer_updated`). Mirrors py `_set_identity`.
 async fn set_identity_reply(
@@ -338,20 +338,17 @@ async fn set_identity_reply(
     else {
         return refusal_hint(
             NOT_CONNECTED,
-            "relay_connector.set_identity: not connected",
-            "call boot first",
+            REFUSALS.text("set_identity_not_connected"),
+            REFUSALS.text("boot_first"),
         );
     };
     // Merge only the provided well-known keys into the record + persist (explicit
-    // null retracts a field, e.g. owner_guid:null = become standalone).
+    // null retracts a field, e.g. role:null = a plain kernel again).
     // The leg's own fields, written with `update_agent` as itself — the `updated`
     // state event is what the root loader's writer persists.
     let mut patch = serde_json::Map::new();
     if let Some(role) = a.role {
         patch.insert("role".into(), json!(role));
-    }
-    if let Some(owner) = a.owner_guid {
-        patch.insert("owner_guid".into(), json!(owner));
     }
     if let Some(exposes) = a.exposes {
         patch.insert("exposes".into(), json!(exposes));
@@ -430,10 +427,14 @@ fn forward_marks(f: &verbs::Forward) -> Vec<String> {
 }
 
 /// What the bundle is for — its one short man text (ws_bridge).
-const WS_MAN: &str = "A cross-kernel bridge: it dials a far kernel's web_ws leg and forwards calls to it, watches its agents and serves the far side's calls and watches as this leg, gated as the leg. Emits bridge_up and bridge_down on its inbox.";
+fn ws_man() -> &'static str {
+    REFUSALS.text("ws_man")
+}
 
 /// What the bundle is for — its one short man text (relay_connector).
-const RELAY_MAN: &str = "A cross-kernel bridge through a relay kernel: it dials the relay with a group password from a credential store, forwards calls to a partner kernel by guid, serves the partner's calls as this leg, keeps a directory of peers, and redials by itself. Emits bridge_up and bridge_down on its inbox.";
+fn relay_man() -> &'static str {
+    REFUSALS.text("relay_man")
+}
 
 /// The ONE handler both derivations share: the verbs every leg answers are written
 /// once here; a derivation adds only its own arms (`|agent, kernel| { arms }`), and
@@ -557,7 +558,7 @@ bridge_handler!(
     WsBridgeBundle,
     ws,
     "ws_bridge",
-    WS_MAN,
+    ws_man(),
     Family::Ws,
     |agent_id, kernel| {}
 );
@@ -566,7 +567,7 @@ bridge_handler!(
     RelayConnectorBundle,
     relay,
     "relay_connector",
-    RELAY_MAN,
+    relay_man(),
     Family::Relay,
     |agent_id, kernel| {
         verbs::relay::Call::ListPeers(a) => {
@@ -656,19 +657,14 @@ fn mint_guid() -> String {
 }
 
 /// Assemble the directory-attributes blob to advertise from the record's well-known
-/// keys (`role`/`owner_guid`/`exposes`). Defaults are OMITTED (role=kernel /
-/// owner_guid=null / exposes=[]) so a plain peer advertises nothing — the relay's
-/// own defaults stand. Opaque to the relay; mirrors py `_identity_from_record`.
+/// keys (`role`/`exposes`). Defaults are OMITTED (role=kernel / exposes=[]) so a
+/// plain peer advertises nothing — the relay's own defaults stand. Opaque to the
+/// relay; mirrors py `_identity_from_record`.
 fn identity_from_meta(agent_id: &AgentId, kernel: &Kernel) -> Value {
     let mut attrs = serde_json::Map::new();
     if let Some(role) = meta_string(agent_id, kernel, "role") {
         if role != "kernel" {
             attrs.insert("role".into(), Value::String(role));
-        }
-    }
-    if let Some(owner) = meta_value(agent_id, kernel, "owner_guid") {
-        if !owner.is_null() {
-            attrs.insert("owner_guid".into(), owner);
         }
     }
     if let Some(exposes) = meta_value(agent_id, kernel, "exposes") {
@@ -726,13 +722,14 @@ fn reflect_reply(family: Family, agent_id: &AgentId, kernel: &Kernel) -> Value {
             }
         }
         Family::Relay => {
-            for key in ["relay_url", "guid", "partner_guid", "reconnect", "role"] {
-                out.insert(
-                    key.into(),
-                    meta_value(agent_id, kernel, key).unwrap_or(Value::Null),
-                );
-            }
-            for key in ["owner_guid", "exposes"] {
+            for key in [
+                "relay_url",
+                "guid",
+                "partner_guid",
+                "reconnect",
+                "role",
+                "exposes",
+            ] {
                 out.insert(
                     key.into(),
                     meta_value(agent_id, kernel, key).unwrap_or(Value::Null),
@@ -787,7 +784,7 @@ fn boot_kind(agent_id: &AgentId, kernel: &Kernel) -> Result<String, Value> {
     // The record declares its `transport` (required); the builder is chosen by
     // the derivation, not by the kind.
     meta_string(agent_id, kernel, "transport")
-        .ok_or_else(|| json!({"error": "bridge: the record has no `transport`"}))
+        .ok_or_else(|| json!({"error": REFUSALS.text("no_transport")}))
 }
 
 /// A `ws` leg's `boot`, with the remote agents a dropped link was watching: the new
@@ -811,7 +808,9 @@ fn boot_ws<'a>(
             Some(Err(refusal)) => return refusal,
             None => match build_ws_transport(agent_id, kernel).await {
                 Ok(t) => t,
-                Err(e) => return json!({"error": format!("bridge: {kind} boot failed: {e}")}),
+                Err(e) => {
+                    return json!({"error": REFUSALS.render("boot_failed", &[("kind", &kind.to_string()), ("e", &e.to_string())])})
+                }
             },
         };
         booted(Family::Ws, agent_id, kernel, kind, transport, carried).await
@@ -861,7 +860,7 @@ async fn boot_relay(agent_id: &AgentId, kernel: &Arc<Kernel>, done: BootDone) {
             Box::pin(async move {
                 let v = match built {
                     Ok(t) => booted(Family::Relay, &id, &k, kind.clone(), t, HashSet::new()).await,
-                    Err(e) => json!({"error": format!("bridge: {kind} boot failed: {e}")}),
+                    Err(e) => json!({"error": REFUSALS.render("boot_failed", &[("kind", &kind.to_string()), ("e", &e.to_string())])}),
                 };
                 let joiners = relay_booting(&k)
                     .0
@@ -917,7 +916,7 @@ fn booted<'a>(
                 let hello = json!({"type": "hello", "guid": guid, "leg": agent_id.as_str()});
                 if let Err(e) = transport.send_frame(hello).await {
                     transport.close().await;
-                    return json!({"error": format!("bridge: {kind} boot failed: hello: {}", transport_error_text(&e))});
+                    return json!({"error": REFUSALS.render("boot_failed_hello", &[("kind", &kind.to_string()), ("e", &transport_error_text(&e))])});
                 }
             }
         }
@@ -962,12 +961,12 @@ async fn build_ws_transport(
     kernel: &Arc<Kernel>,
 ) -> Result<Arc<dyn BridgeTransport>, String> {
     let peer_id = meta_string(agent_id, kernel, "peer_id")
-        .ok_or_else(|| "peer_id required for the ws transport".to_string())?;
+        .ok_or_else(|| REFUSALS.text("peer_id_required").to_string())?;
     let port = meta_value(agent_id, kernel, "port")
         .and_then(|p| p.as_u64())
-        .ok_or_else(|| "ws transport requires port".to_string())?;
+        .ok_or_else(|| REFUSALS.text("port_required").to_string())?;
     let host = meta_string(agent_id, kernel, "host")
-        .ok_or_else(|| "ws transport requires host (nothing is guessed)".to_string())?;
+        .ok_or_else(|| REFUSALS.text("host_required").to_string())?;
     let url = format!("ws://{host}:{port}/{peer_id}/ws");
     WsTransport::connect(&url)
         .await
@@ -994,7 +993,10 @@ async fn build_relay_transport(agent_id: &AgentId, kernel: &Arc<Kernel>, next: B
     kernel
         .write_own(agent_id, patch, move |written| async move {
             if fantastic_kernel::is_refused(&written) {
-                return next(Err(format!("relay_connector: guid not written: {written}"))).await;
+                return next(Err(
+                    REFUSALS.render("guid_not_written", &[("written", &written.to_string())])
+                ))
+                .await;
             }
             dial_relay(me, k, args, next).await;
         })
@@ -1051,7 +1053,7 @@ fn relay_args(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<RelayArgs, Str
     let relay_url = meta_string(agent_id, kernel, "relay_url");
     let partner = meta_string(agent_id, kernel, "partner_guid");
     let (Some(relay_url), Some(partner)) = (relay_url, partner) else {
-        return Err("relay_connector requires relay_url, partner_guid".to_string());
+        return Err(REFUSALS.text("relay_requires").to_string());
     };
     let heartbeat =
         meta_f64(agent_id, kernel, "heartbeat").unwrap_or(crate::record::DEFAULT_HEARTBEAT_SECS);
@@ -1061,11 +1063,7 @@ fn relay_args(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<RelayArgs, Str
     // no field ⇒ the boot fails loud, before any identity is minted or anything
     // dialed.
     if meta_value(agent_id, kernel, "credentials").is_none_or(|v| v.is_null()) {
-        return Err(format!(
-            "relay_connector: no `credentials` on {agent_id} — name the relay password's \
-             credential store and ref (update_agent {agent_id} credentials={{store: <id>, \
-             ref: <ref>}}; the ref's field `password`, bound to the relay's host)"
-        ));
+        return Err(REFUSALS.render("no_credentials", &[("agent_id", &agent_id.to_string())]));
     }
     // `guid` (our WS path) is auto-minted ONCE on first boot if absent and
     // persisted into the record, so every later hydration re-dials the SAME path;
@@ -1117,7 +1115,7 @@ fn own_guid(kernel: &Kernel) -> Option<String> {
 async fn shutdown_reply(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
     let removed = bridges(kernel).lock().remove(agent_id);
     let Some(state) = removed else {
-        return json!({"stopped": true, "reason": "not running"});
+        return json!({"stopped": true, "reason": REFUSALS.text("not_running")});
     };
     // Tear down the read task — cancelled first so the close below doesn't race
     // a frame mid-parse. Through the TABLE, not a raw abort: the task is a `ps`
@@ -1134,7 +1132,7 @@ async fn shutdown_reply(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
     emit_bridge_down(agent_id, &state, kernel).await;
     // Reject every in-flight forward:
     // callers see a ConnectionError flavour.
-    fail_pending(kernel, &state, "bridge shut down");
+    fail_pending(kernel, &state, REFUSALS.text("shut_down"));
     json!({"stopped": true})
 }
 
@@ -1162,8 +1160,8 @@ async fn forward_core(
             return Some((
                 refusal_hint(
                     NOT_CONNECTED,
-                    "bridge.forward: not connected",
-                    "call boot first",
+                    REFUSALS.text("forward_not_connected"),
+                    REFUSALS.text("boot_first"),
                 ),
                 None,
             ))
@@ -1220,7 +1218,7 @@ async fn forward_core(
             settle_forward(
                 kernel,
                 d,
-                json!({"error": format!("bridge.forward: send failed: {}", transport_error_text(&e))}),
+                json!({"error": REFUSALS.render("forward_send_failed", &[("e", &transport_error_text(&e))])}),
                 None,
                 Vec::new(),
             );
@@ -1248,8 +1246,8 @@ async fn watch_remote_reply(
         None => {
             return refusal_hint(
                 NOT_CONNECTED,
-                format!("bridge.{kind}_remote: not connected"),
-                "call boot first",
+                REFUSALS.render("remote_not_connected", &[("kind", &kind.to_string())]),
+                REFUSALS.text("boot_first"),
             )
         }
     };
@@ -1263,7 +1261,7 @@ async fn watch_remote_reply(
     let frame = json!({ "type": kind, "src": target });
     if let Err(e) = state.transport.send_frame(frame).await {
         return json!({
-            "error": format!("bridge.{kind}_remote: send failed: {}", transport_error_text(&e))
+            "error": REFUSALS.render("remote_send_failed", &[("kind", &kind.to_string()), ("e", &transport_error_text(&e))])
         });
     }
     if kind == "watch" {
@@ -1519,7 +1517,7 @@ async fn serve_watch(leg: &AgentId, state: &Arc<BridgeState>, kernel: &Arc<Kerne
     let Some(target) = kernel.resolve_target(src) else {
         let r = fantastic_kernel::refusal(
             fantastic_kernel::refusal::UNKNOWN_AGENT,
-            format!("watch: no agent {} (an id, or `kernel`)", quote_str(src)),
+            REFUSALS.render("watch_no_agent", &[("agent", &quote_str(src))]),
         );
         refuse_watch(state, id.clone(), src, &r).await;
         return;
@@ -1764,7 +1762,7 @@ async fn read_loop(
                     settle_forward(
                         &kernel,
                         d,
-                        json!({ "error": format!("remote error: {err}") }),
+                        json!({ "error": REFUSALS.render("remote_error", &[("err", &err.to_string())]) }),
                         None,
                         Vec::new(),
                     );
@@ -1803,7 +1801,7 @@ async fn read_loop(
     }
     drop_served(&state, &kernel).await;
     emit_bridge_down(&agent_id, &state, &kernel).await;
-    fail_pending(&kernel, &state, "bridge transport closed");
+    fail_pending(&kernel, &state, REFUSALS.text("transport_closed"));
     // A dialled `ws` link that dropped is dialled again. Any other end of this
     // loop is not a drop to heal: the memory transport is a test pair, and the
     // relay transport heals its own socket.
@@ -1909,9 +1907,8 @@ fn injected_for(kind: &str, agent_id: &AgentId) -> Option<Result<Arc<dyn BridgeT
     #[cfg(any(test, feature = "test-support"))]
     if kind == "memory" {
         return Some(
-            take_injected(agent_id).ok_or_else(
-                || json!({"error": "bridge: memory transport requires test injection"}),
-            ),
+            take_injected(agent_id)
+                .ok_or_else(|| json!({"error": REFUSALS.text("memory_needs_injection")})),
         );
     }
     let _ = (kind, agent_id);
@@ -1946,3 +1943,7 @@ mod relay_directory;
 /// The descriptions of this crate's verb and record schemas, by key (#760).
 pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
     fantastic_kernel::texts::Texts::new(include_str!("res/schema.txt"));
+
+/// This crate's refusal and error texts, by key (#760).
+pub(crate) static REFUSALS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/refusals.txt"));

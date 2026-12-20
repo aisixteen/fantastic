@@ -5,28 +5,54 @@
 
 use crate::grammar::Grammar;
 
-/// The thought tags of the bundled templates: (opener, closer).
-pub(super) const THOUGHT_TAGS: [(&str, &str); 2] =
-    [("<think>", "</think>"), ("<mm:think>", "</mm:think>")];
+/// The tag table of the bundled templates (`res/dialect.json`).
+#[derive(serde::Deserialize)]
+struct Table {
+    /// The thought tags: (opener, closer).
+    thought: Vec<(String, String)>,
+    /// The native dialects' call blocks (opener, closer); the first is the hermes form's.
+    native: Vec<(String, String)>,
+    /// What opens each call inside a section of them, by dialect family.
+    per_call: std::collections::BTreeMap<String, String>,
+}
 
-/// The native dialects' call blocks (opener, closer).
-const NATIVE: [(&str, &str); 8] = [
-    ("<tool_call>", "</tool_call>"),
-    ("<minimax:tool_call>", "</minimax:tool_call>"),
-    ("]<]minimax[>[<tool_call>", "]<]minimax[>[</tool_call>"),
-    ("<|tool_call>", "<tool_call|>"),
-    ("<｜tool▁calls▁begin｜>", "<｜tool▁calls▁end｜>"),
-    ("<|tool_calls_section_begin|>", "<|tool_calls_section_end|>"),
-    ("<|content_invoke_tool_json|>", "<|end_message|>"),
-    ("<|content_invoke_tool_text|>", "<|end_message|>"),
-];
+fn table() -> &'static Table {
+    static TABLE: std::sync::OnceLock<Table> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        serde_json::from_str(include_str!("../res/dialect.json")).expect("res/dialect.json")
+    })
+}
+
+/// The thought tags of the bundled templates: (opener, closer).
+pub(super) fn thought_tags() -> impl Iterator<Item = (&'static str, &'static str)> {
+    table()
+        .thought
+        .iter()
+        .map(|(o, c)| (o.as_str(), c.as_str()))
+}
+
+/// What opens each call inside the calls section of the family `family` (empty: none).
+pub(super) fn per_call_marker(family: &str) -> &'static str {
+    if family.is_empty() {
+        return "";
+    }
+    table()
+        .per_call
+        .get(family)
+        .unwrap_or_else(|| panic!("res/dialect.json has no per_call {family:?}"))
+}
+
+/// The hermes form's call opener, the first of the native table.
+pub(super) fn hermes_open() -> &'static str {
+    &table().native[0].0
+}
 
 /// Every call block a model may write other than our JSON form (opener, closer): our XML
 /// twin's, in the grammar `g`, then the native dialects'. A think closer inside one is a
 /// value's text, never a thought's end ([`crate::think::stray_end`]).
 pub(crate) fn native_blocks(g: &Grammar) -> Vec<(&str, &str)> {
     std::iter::once((g.call_open(), g.call_close()))
-        .chain(NATIVE)
+        .chain(table().native.iter().map(|(o, c)| (o.as_str(), c.as_str())))
         .collect()
 }
 
@@ -38,6 +64,6 @@ pub(crate) fn wrapper_openers(g: &Grammar) -> Vec<&str> {
         .into_iter()
         .map(|(open, _)| open)
         .chain(std::iter::once(g.think_open()))
-        .chain(THOUGHT_TAGS.iter().map(|(open, _)| *open))
+        .chain(thought_tags().map(|(open, _)| open))
         .collect()
 }

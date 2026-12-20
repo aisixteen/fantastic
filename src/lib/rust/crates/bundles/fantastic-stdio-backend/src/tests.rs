@@ -228,7 +228,7 @@ async fn a_pass_sends_the_templated_prompt_ids_and_streams_the_raw_reply() {
 }
 
 #[tokio::test]
-async fn the_chats_knobs_are_sent_as_pairs_and_the_bound_as_max_new() {
+async fn the_providers_knobs_are_sent_as_pairs_and_the_bound_as_max_new() {
     let tmp = TempDir::new().unwrap();
     let f = fake(tmp.path(), &["abcdef"], &[]);
     let slot = Arc::default();
@@ -506,8 +506,15 @@ async fn last_answer(kernel: &Arc<Kernel>, chat: &AgentId) -> String {
 async fn a_chat_completes_through_the_engine_and_reads_its_native_call() {
     let tmp = TempDir::new().unwrap();
     // qwen3's own call form: the pass ends on the model's `done`
-    let answer = "Hello<tool_call>\n{\"name\": \"done\", \"arguments\": {}}\n</tool_call>";
-    let f = fake(tmp.path(), &[answer], &[]);
+    let call = fantastic_ai::dialect::Call {
+        name: "done".into(),
+        arguments: json!({}),
+    };
+    let answer = format!(
+        "Hello{}",
+        (fantastic_ai::dialect::by_id("qwen3").render)(&[call]).expect("renders")
+    );
+    let f = fake(tmp.path(), &[&answer], &[]);
     let (kernel, backend) = mk_kernel(&tmp, &f).await;
     let chat = pair_chat(&kernel, &backend).await;
     let ack = fantastic_kernel::test_support::send_settled(
@@ -545,7 +552,7 @@ async fn reflect_names_the_engine_and_that_effort_is_ignored() {
     assert_eq!(r["sentence"], MAN);
     assert_eq!(r["command"], json!(f.command));
     assert_eq!(r["tokenizer"], json!(f.tokenizer));
-    assert_eq!(r["effort"], EFFORT_IGNORED);
+    assert_eq!(r["effort"], effort_ignored());
     assert_eq!(r["model"], MODEL);
 }
 

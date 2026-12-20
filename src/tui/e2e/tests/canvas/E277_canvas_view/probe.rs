@@ -10,7 +10,7 @@
 //! the switch's pressed button, the boxes and the colours stay screen checks.
 
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
-use fantastic_e2e::browser::rig::Rig;
+use fantastic_e2e::browser::rig::{chat_cells, idle_plug, Rig};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::ui::Ui;
@@ -81,7 +81,8 @@ fn lum(c: &str) -> f64 {
 }
 
 async fn skin_ok(ui: &Ui<'_>, rig: &Rig, name: &str, light: bool) -> Result<bool> {
-    let set = rig.page_call(CANVAS, CANVAS, json!({"type": "skin", "name": name})).await?;
+    // the skin picked by name on the skin agent (#845), as a person or an AI does
+    let set = rig.page_call(CANVAS, "kernel", json!({"type": "update_agent", "id": "skin", "skin": name})).await?;
     if set.get("error").is_some() {
         return Ok(false);
     }
@@ -109,10 +110,14 @@ async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
     // 2: the browser keeps the choice
     let mut ok = choose(&ui, "spatial").await?;
     pg.open(&rig.url).await?;
+    // a reload lays the page out again: the sidebar column draws beside the canvas and moves its
+    // switch, so the next press waits for it, as at the start
+    ok &= ui.until(30.0, || async { Ok(list.shown().await? && !list.rows().await?.is_empty()) }).await?;
     ok &= ui.until(30.0, || ui.mode_is("spatial")).await?;
     ok &= modes(&ui).await?.0 == "spatial";
     ok &= choose(&ui, "col").await?;
     pg.open(&rig.url).await?;
+    ok &= ui.until(30.0, || async { Ok(list.shown().await? && !list.rows().await?.is_empty()) }).await?;
     ok &= ui.until(30.0, || ui.mode_is("col")).await?;
     r.set("2 a reload keeps the choice", ok);
     // the list shows the whole kernel (its Full switch): the agent fit shows, and the sidebar's own row, are rows then
@@ -126,6 +131,8 @@ async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
     if !found {
         return Ok(());
     }
+    // b sits below the fold of the whole tree: the wheel brings its row in, as a person scrolls to it
+    info.insert("wheeled_to_b".into(), json!(list.wheel_to(&list.row("b")).await?));
     list.click("b").await?;
     let ok = fit_fills(&ui, "b").await?;
     r.set("4 fit: a click on b in the agents list shows b", ok);
@@ -160,20 +167,9 @@ async fn skin_ok_in_fit(ui: &Ui<'_>, rig: &Rig, name: &str, light: bool) -> Resu
 }
 
 async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    // two chats (rows of the agents list), made as the canvas makes every AI: a provider that is never asked
-    for (id, x) in [("a", 40), ("b", 640)] {
-        let made = rig
-            .page_call(
-                CANVAS,
-                CANVAS,
-                json!({"type": "create", "record": {"id": id, "handler_module": "vllm_backend.tools", "endpoint": "http://127.0.0.1:9", "model": "none",
-                    "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"}, "meta": {"x": x, "y": 40, "w": 520, "h": 360}}),
-            )
-            .await?;
-        if made.get("error").is_some() {
-            return Err(format!("could not make {id}: {made}").into());
-        }
-    }
+    // two chats (rows of the agents list), seeded as records: a provider that is never asked
+    let (cells, agents) = chat_cells(&idle_plug(), &[("a", [40, 40, 520, 360]), ("b", [640, 40, 520, 360])]);
+    rig.init(&cells, &agents, false).await?;
     let rp = rig.page(WIDTH, 900, &[]).await?;
     let res = body(rig, &rp, r, info).await;
     let errs = page_errors(&rp.logs());
@@ -190,8 +186,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     rig.view = None;
     rig.page_hook = true;
     rig.build(&[], None).await?;
-    rig.make_home(None, "plug")?;
-    rig.init(&[], &[], false).await?;
+    rig.make_home()?;
     let (mut r, mut info) = (Checks::default(), Map::new());
     let res = run(&mut rig, &mut r, &mut info).await;
     rig.stop().await;

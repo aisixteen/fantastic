@@ -101,7 +101,7 @@ pub struct Rows {
     pub limit: Option<i64>,
 }
 
-/// Ask this agent an inquiry: accepted at once ({accepted, re, request_id}); the answer it later gives with `inquiry_answer` reaches the asker as a message under the inquiry's pid.
+/// Ask this agent an inquiry: accepted at once ({accepted, re, request_id}); the answer it later gives with `inquiry_answer` reaches the asker as a message under the inquiry's pid. Sent by the chat to itself, it asks the person: accepted with the question ({accepted, re, request_id, text, kind}), shown in this chat until a message with that `re` answers it.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Inquiry {
@@ -312,7 +312,7 @@ pub struct Unwatch {
     pub watcher: Option<String>,
 }
 
-/// The open questions this chat asked the person, read from the person as this chat. Returns the person's `inquiries` reply.
+/// The open questions this chat asked the person (its own `inquiry`), read from its history. Returns {inquiries:[{re, asker, text, kind, options, request_id, ts}]}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Inquiries {}
@@ -340,10 +340,8 @@ pub struct Complete {
     pub model: Option<String>,
     /// The calling chat's call form (#1149): the form this pass's answer is read in, and a prompt-rendering provider writes the how-to in; absent, json.
     pub call_form: Option<crate::record::CallForm>,
-    /// A side call's own output bound (a fold summary); absent, the pass is the chat's pass, bounded by its knobs' max_tokens.
+    /// A side call's own output bound (a fold summary); absent, the pass is the chat's pass, bounded by this provider's max_tokens.
     pub max_tokens: Option<i64>,
-    /// The calling chat's request knobs (temperature, top_p, …, max_tokens): this pass's request carries them; absent ones are the backend's defaults.
-    pub knobs: Option<crate::record::RequestKnobs>,
     /// The calling chat's repeat check (#1192), its record's `repeat_check` map as it stands: read with this pass's model; absent, none.
     pub repeat_check: Option<Map<String, Value>>,
     /// Tags every token event.

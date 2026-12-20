@@ -3,10 +3,14 @@
 //! subprocess, no CLI. The same seed, boot and stop the CLI's modes run.
 //!
 //! ```text
-//!   serve(folder) ──seed_dir_with · boot_kernel──▶ the `web` record's port ──▶ the canvas URL
-//!                 ──▶ the run file `<folder>/.fantastic/cli/canvas.yaml` {pid, port, url}
-//!   stop(served)  ──stop_kernel (bounded) ──▶ the run file removed
+//!   serve(folder) ──seed_dir_with · the port picked (`ports`) · boot_kernel(port, loopback)
+//!                 ──▶ the web served ──▶ the main canvas's page on that port; the port remembered
+//!   stop(served)  ──the port remembered · stop_kernel (bounded)
 //! ```
+//!
+//! THE APP DECIDES THE ADDRESS: it picks the port and boots the web host on it, on the
+//! loopback, through the options `--port`/`--host` pass; it reads no record or file of the
+//! folder to learn where its canvas is, and asks no agent for it.
 //!
 //! One kernel per process (kernels are flat peers, never several in one process): the
 //! shell stops the one it holds before it serves another folder.
@@ -16,8 +20,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use fantastic_tui::fantastic_kernel::Kernel;
+use fantastic_tui::find;
 
-use crate::open;
+use crate::{open, ports};
 
 /// The longest the kernel's orderly stop may take at a quit or a switch; past it, the
 /// process exit releases the lock.
@@ -33,17 +38,23 @@ pub struct Served {
     pub folder: PathBuf,
     /// Its main canvas's page.
     pub url: String,
+    /// The port its web host serves on, the app's pick.
+    port: u16,
+    /// Where the app keeps each folder's port (`ports.rs`).
+    memory: PathBuf,
     kernel: Arc<Kernel>,
 }
 
-/// Seed `folder` when it is fresh (the stock tree), boot its kernel in this process
-/// (the `web` listener on the port its record holds, or a free one picked and
-/// recorded), and, once the web's boot settled, write its run file. A folder another kernel holds is refused with
-/// the lock error; every refusal names the folder.
-pub async fn serve(folder: &Path) -> Result<Served, String> {
+/// Seed `folder` when it is fresh (the stock tree), pick its port (the one `memory` keeps
+/// for it when it is free on the loopback, else a free one), boot its kernel in this
+/// process with its web host on the loopback at that port, and, once the web's boot
+/// settled, name its main canvas's page there; the port is remembered then. A folder
+/// another kernel holds is refused with the lock error; every refusal names the folder.
+pub async fn serve(folder: &Path, memory: &Path) -> Result<Served, String> {
     let named = |e: String| format!("{}: {e}", folder.display());
     let state = open::state_dir(folder);
     fantastic_tui::seed_dir_with(&state, &[]).map_err(named)?;
+    let port = ports::pick(open::LOOPBACK, ports::remembered(memory, folder)).map_err(named)?;
     // THE KERNEL UP, THEN THE WEB SERVED: the boot waits for neither (#920); each is a
     // message, and this window has nothing to show before both
     let (up_tx, up_rx) = tokio::sync::oneshot::channel();
@@ -54,69 +65,72 @@ pub async fn serve(folder: &Path) -> Result<Served, String> {
     let served = fantastic_tui::done(move |()| async move {
         let _ = tx.send(());
     });
-    fantastic_tui::boot_kernel(&state, folder, &[], None, None, started, served).await;
+    fantastic_tui::boot_kernel(
+        &state,
+        folder,
+        &[],
+        Some(port),
+        Some(open::LOOPBACK.to_string()),
+        started,
+        served,
+    )
+    .await;
     let kernel = up_rx
         .await
         .map_err(|_| "the boot never said it started".to_string())
         .and_then(|r| r)
         .map_err(named)?;
-    let url = match rx
+    let url = rx
         .await
         .map_err(|_| "the web never said it served".to_string())
-        .and_then(|()| canvas_of(&kernel))
-    {
+        .and_then(|()| main_page(&kernel, port));
+    let url = match url {
         Ok(u) => u,
         Err(e) => {
             fantastic_tui::stop_kernel(&kernel, QUIT_QUIET).await;
             return Err(named(e));
         }
     };
+    // the port served on, remembered off this flow: the window opens without waiting for the disk
+    let (m, f) = (memory.to_path_buf(), folder.to_path_buf());
+    tokio::task::spawn_blocking(move || remember(&m, &f, port));
     Ok(Served {
         folder: folder.to_path_buf(),
         url,
+        port,
+        memory: memory.to_path_buf(),
         kernel,
     })
 }
 
-/// The canvas's page on the booted kernel, its run file written: the web host, the canvas
-/// page and the main canvas the root names (#1125).
-fn canvas_of(kernel: &Kernel) -> Result<String, String> {
-    use fantastic_tui::ids;
-    let web_id = fantastic_tui::root_id(kernel, ids::WEB)?;
-    let page = fantastic_tui::root_id(kernel, ids::CANVAS_PAGE)?;
-    let canvas = fantastic_tui::root_id(kernel, ids::CANVAS)?;
-    for id in [&page, &canvas] {
-        if !kernel.exists(id) {
-            return Err(format!("the canvas's `{id}` is not in the tree"));
-        }
-    }
-    let web = kernel
-        .resolve_target(&web_id)
-        .map(|a| a.record().meta)
-        .ok_or_else(|| format!("the `{web_id}` record is not in the tree"))?;
-    let (url, port) = open::canvas_url(&web, &page, &canvas)?;
-    let state = kernel.state_dir()?;
-    write_run_file(&state, port, &url)?;
-    Ok(url)
+/// The main canvas's page on `port` (#920): the canvas found by its bundle (a `main` one
+/// first) on the canvas page a web host holds, found by its bundle too. No record of the
+/// web host is read, and no agent is asked: the app picked the port.
+fn main_page(kernel: &Kernel, port: u16) -> Result<String, String> {
+    let canvas = find::canvas(kernel)?;
+    let page = find::by_bundle(kernel, find::WEB)
+        .iter()
+        .find_map(|w| find::under(kernel, w, find::PAGE).into_iter().next())
+        .ok_or_else(|| format!("no web host holds a canvas page (`{}`)", find::PAGE))?;
+    Ok(open::canvas_page(port, &page, &canvas))
 }
 
-/// The run file, written whole (a temporary file renamed over it).
-fn write_run_file(state: &Path, port: u16, url: &str) -> Result<(), String> {
-    let file = state.join(fantastic_home::RUN_FILE);
-    let tmp = file.with_extension("yaml.tmp");
-    let write = || -> std::io::Result<()> {
-        if let Some(dir) = file.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        std::fs::write(&tmp, open::run_text(std::process::id(), port, url))?;
-        std::fs::rename(&tmp, &file)
-    };
-    write().map_err(|e| format!("the run file {}: {e}", file.display()))
+/// Keep `port` as `folder`'s in `memory`; a failure is said on stderr (the next start picks
+/// a free port).
+fn remember(memory: &Path, folder: &Path, port: u16) {
+    if let Err(e) = ports::remember(memory, folder, port) {
+        eprintln!(
+            "fantastic-app: {}: its port {port} is not remembered: {e}",
+            folder.display()
+        );
+    }
 }
 
 /// Stop `served`'s kernel in the kernel's order (bounded by [`STOP_GRACE`]), running calls
-/// given [`QUIT_QUIET`], then remove its run file.
+/// given [`QUIT_QUIET`]. Its port is remembered first, in this flow: the process may end
+/// right after the stop.
 pub async fn stop(served: Served) {
+    remember(&served.memory, &served.folder, served.port);
     if tokio::time::timeout(
         STOP_GRACE,
         fantastic_tui::stop_kernel(&served.kernel, QUIT_QUIET),
@@ -130,5 +144,4 @@ pub async fn stop(served: Served) {
             STOP_GRACE.as_secs()
         );
     }
-    let _ = std::fs::remove_file(open::run_file(&served.folder));
 }

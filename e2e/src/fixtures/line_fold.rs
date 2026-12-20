@@ -221,7 +221,7 @@ impl Rig {
         let rec = self
             .hk
             .create(
-                json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "id": PROV,
+                json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "max_tokens": 8192, "id": PROV,
                            "endpoint": self.mock.url(), "model": MODEL,
                            "context_window": 262_144, "kv_slots": 4, "kv_overflow": "evict",
                            "memory_store_id": "memory", "can": {"memory": lines::all()}}),
@@ -233,12 +233,14 @@ impl Rig {
         );
         let rec = self
             .hk
-            .create(json!({"parent_id": "rest", "handler_module": "ai_chat.tools", "id": AI,
-                           "provider_id": PROV, "model": MODEL, "max_tokens": 8192, "context_window": WINDOW,
+            .create(
+                json!({"parent_id": "rest", "handler_module": "ai_chat.tools", "id": AI,
+                           "provider_id": PROV, "model": MODEL, "context_window": WINDOW,
                            "output_reserve": RESERVE, "context_strategy": "fold",
                            "line_summaries": true, "system_prompt": "You are a test chat.",
                            "memory_store_id": "memory",
-                           "can": {"memory": lines::all(), PROV: provider()}}))
+                           "can": {"memory": lines::all(), PROV: provider()}}),
+            )
             .await?;
         self.need(
             rec["id"] == AI,

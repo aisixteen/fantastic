@@ -232,7 +232,7 @@ Verbs: `reflect`, `state`, then
 ## lock (`lock.tools`, id `lock`)
 
 OS needs: logind (the user's display session) on the system bus, and
-`<home>/lock.yaml` (`<home>` as the saved set-ups: `FANTASTIC_HOME`, else
+`<home>/lock.yaml` (`<home>` the user's home: `FANTASTIC_HOME`, else
 `~/.fantastic`; mode 0600, the PIN as an Argon2id hash).
 
 **A kiosk UI lock, not a security boundary**: code already running as the user

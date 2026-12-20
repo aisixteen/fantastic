@@ -17,7 +17,6 @@ use crate::driver::{self, Driver, Machine, Port, Step};
 use crate::sys::{self, NetworkOs};
 
 pub const HANDLER_MODULE: &str = "network.tools";
-pub const ID: &str = "network";
 /// The agent's renderer (an ES module, `export function mount(ctx)`).
 pub const RENDERER: &str = include_str!("renderers/network.js");
 

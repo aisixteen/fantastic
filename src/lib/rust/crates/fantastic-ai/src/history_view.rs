@@ -67,9 +67,9 @@ pub fn point_to_docs(target: &str, verb: &str, result: &Value) -> Option<Value> 
     }
     let hint = if reason == Some("unhandled") && o.get("verb").and_then(Value::as_str) == Some(verb)
     {
-        format!("the verbs {target} answers: send {target} {{type: reflect, tier: oneliners}}")
+        crate::REFUSALS.render("history.verbs_hint", &[("target", target)])
     } else if reason == Some("missing_arg") && o.get("arg").is_some_and(Value::is_string) {
-        format!("how to call it: send {target} {{type: reflect, verb: '{verb}', tier: detailed}}")
+        crate::REFUSALS.render("history.call_hint", &[("target", target), ("verb", verb)])
     } else {
         return None;
     };

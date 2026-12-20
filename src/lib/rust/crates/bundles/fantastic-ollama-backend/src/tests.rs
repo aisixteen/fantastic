@@ -379,10 +379,9 @@ async fn thinking_streams_wrapped_and_persists_stripped() {
     );
 }
 
-/// Set the paired chat's request knobs (#632: they are the chat's, sent with each pass).
-async fn chat_knobs(kernel: &Arc<Kernel>, backend: &AgentId, knobs: Value) {
-    let chat = pair_chat(kernel, backend).await;
-    let mut payload = json!({"type": "update_agent", "id": chat.as_str()});
+/// Set the provider's request knobs (#632: they are the provider's, sent with each pass).
+async fn provider_knobs(kernel: &Arc<Kernel>, backend: &AgentId, knobs: Value) {
+    let mut payload = json!({"type": "update_agent", "id": backend.as_str()});
     payload
         .as_object_mut()
         .unwrap()
@@ -400,7 +399,7 @@ async fn chat_knobs(kernel: &Arc<Kernel>, backend: &AgentId, knobs: Value) {
 #[tokio::test]
 async fn sends_no_temperature_unless_the_chat_names_one() {
     // No client default (owner 2026-12-02): a chat that names no `temperature`
-    // sends none and the server's own applies; the chat's knob is sent as named (#632).
+    // sends none and the server's own applies; the provider's knob is sent as named (#632).
     let tmp = TempDir::new().unwrap();
     let server = MockServer::start().await;
     let body = ndjson_body(&[json!({"message": {"content": "ok"}, "done": true})]);
@@ -418,15 +417,15 @@ async fn sends_no_temperature_unless_the_chat_names_one() {
     let sent: Value = serde_json::from_slice(&reqs[0].body).unwrap();
     assert!(sent["options"].get("temperature").is_none(), "{sent}");
 
-    // the chat's knob: the next request carries it.
-    chat_knobs(&kernel, &backend, json!({"temperature": 0.15})).await;
+    // the provider's knob: the next request carries it.
+    provider_knobs(&kernel, &backend, json!({"temperature": 0.15})).await;
     let _ = send_once(&kernel, &backend, "c").await;
     let reqs = server.received_requests().await.unwrap();
     let last: Value = serde_json::from_slice(&reqs.last().unwrap().body).unwrap();
     assert_eq!(last["options"]["temperature"], json!(0.15));
 }
 
-/// The `num_predict` a request carries when the chat's knobs are `knobs` (#495, #632).
+/// The `num_predict` a request carries when the provider's knobs are `knobs` (#495, #632).
 /// The answer ends the pass (a `done` call), so no later pass of it reaches a port
 /// that another case's server has since taken.
 async fn sent_num_predict(tag: &str, knobs: Value) -> Value {
@@ -442,7 +441,7 @@ async fn sent_num_predict(tag: &str, knobs: Value) -> Value {
         .await;
     let (kernel, backend) = mk_kernel_with(&tmp, tag, &server.uri(), json!({})).await;
     let _rx = rebind_backend_inbox(&kernel, &backend);
-    chat_knobs(&kernel, &backend, knobs).await;
+    provider_knobs(&kernel, &backend, knobs).await;
     send_once(&kernel, &backend, "c_np").await;
     let reqs = server.received_requests().await.unwrap();
     let sent: Value = serde_json::from_slice(&reqs[0].body).unwrap();

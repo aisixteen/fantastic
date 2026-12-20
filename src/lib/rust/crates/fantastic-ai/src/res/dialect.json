@@ -1,0 +1,20 @@
+{
+  "thought": [
+    ["<think>", "</think>"],
+    ["<mm:think>", "</mm:think>"]
+  ],
+  "native": [
+    ["<tool_call>", "</tool_call>"],
+    ["<minimax:tool_call>", "</minimax:tool_call>"],
+    ["]<]minimax[>[<tool_call>", "]<]minimax[>[</tool_call>"],
+    ["<|tool_call>", "<tool_call|>"],
+    ["<｜tool▁calls▁begin｜>", "<｜tool▁calls▁end｜>"],
+    ["<|tool_calls_section_begin|>", "<|tool_calls_section_end|>"],
+    ["<|content_invoke_tool_json|>", "<|end_message|>"],
+    ["<|content_invoke_tool_text|>", "<|end_message|>"]
+  ],
+  "per_call": {
+    "deepseek": "<｜tool▁call▁begin｜>",
+    "kimi_k2": "<|tool_call_begin|>"
+  }
+}

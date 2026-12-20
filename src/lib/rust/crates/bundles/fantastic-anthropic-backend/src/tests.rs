@@ -841,13 +841,24 @@ async fn sent_body_over(model: &str, extra: Value, max: i64, chat: Value, raw: V
             raw.clone(),
         );
     }
-    if chat.as_object().is_some_and(|o| !o.is_empty()) {
-        let c = pair_chat(&kernel, &AgentId::from(id.as_str())).await;
-        let mut payload = json!({"type": "update_agent", "id": c.as_str()});
-        payload
-            .as_object_mut()
-            .expect("object")
-            .extend(chat.as_object().expect("object").clone());
+    // the request knobs are the provider's (#632), the rest the chat's
+    let (knobs, own): (Map<String, Value>, Map<String, Value>) = chat
+        .as_object()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .partition(|(k, _)| fantastic_ai::record::KNOBS.contains(&k.as_str()));
+    let c = if own.is_empty() {
+        None
+    } else {
+        Some(pair_chat(&kernel, &AgentId::from(id.as_str())).await)
+    };
+    for (target, fields) in [(Some(id.clone()), knobs), (c.map(|c| c.to_string()), own)] {
+        let Some(target) = target.filter(|_| !fields.is_empty()) else {
+            continue;
+        };
+        let mut payload = json!({"type": "update_agent", "id": target});
+        payload.as_object_mut().expect("object").extend(fields);
         let r = call(&kernel, "kernel_state", payload).await;
         assert!(r.get("error").is_none(), "update_agent refused: {r}");
     }
@@ -957,10 +968,10 @@ async fn the_chats_max_tokens_and_temperature_ride_the_request() {
     );
 }
 
-/// #632: a pass's output budget is the chat's, else the API's; a `max_tokens` left on the
-/// provider's record (written before the field moved) never stands in for it.
+/// #632: a pass's output budget is the provider's own `max_tokens`, capped by the model's
+/// maximum.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_max_tokens_left_on_the_provider_is_not_sent() {
+async fn the_providers_own_max_tokens_is_sent() {
     let b = sent_body_over(
         MODEL,
         json!({}),
@@ -969,7 +980,7 @@ async fn a_max_tokens_left_on_the_provider_is_not_sent() {
         json!({"max_tokens": 777}),
     )
     .await;
-    assert_eq!(b["max_tokens"], json!(64000), "{b}");
+    assert_eq!(b["max_tokens"], json!(777), "{b}");
 }
 
 /// #940: what a pass sends is `min(ours, the model's own maximum)`.
@@ -1000,7 +1011,12 @@ impl wiremock::Respond for Runaway {
         let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
         let bound = body["max_tokens"].as_i64().unwrap_or(0);
         let mut events = vec![start()];
-        events.extend((0..bound / 1024).map(|_| text("\n</invoke")));
+        events.extend((0..bound / 1024).map(|_| {
+            text(&format!(
+                "\n{}",
+                fantastic_ai::grammar::Grammar::shipped().call_close()
+            ))
+        }));
         events.extend(stop("max_tokens"));
         ResponseTemplate::new(200).set_body_raw(sse(&events), "text/event-stream")
     }
@@ -2137,15 +2153,24 @@ async fn mk_with_store_id(
     }
     let r = call(&kernel, "kernel_state", payload).await;
     assert_eq!(r["id"], json!(id), "{r}");
-    // the pass's output budget is the chat's (#632): named, so no model entry is read; the
-    // chat's own fields (`chat_extra`) are its record's too
+    // the pass's output budget is the provider's (#632): named, so no model entry is read;
+    // the chat's own fields (`chat_extra`) are its record's
+    let r = call(
+        &kernel,
+        "kernel_state",
+        json!({"type": "update_agent", "id": id, "max_tokens": 1000}),
+    )
+    .await;
+    assert!(r.get("error").is_none(), "{r}");
     let chat = pair_chat(&kernel, &AgentId::from(id)).await;
-    let mut up = json!({"type": "update_agent", "id": chat.as_str(), "max_tokens": 1000});
+    let mut up = json!({"type": "update_agent", "id": chat.as_str()});
     for (k, v) in chat_extra.as_object().cloned().unwrap_or_default() {
         up[k] = v;
     }
-    let r = call(&kernel, "kernel_state", up).await;
-    assert!(r.get("error").is_none(), "{r}");
+    if up.as_object().is_some_and(|o| o.len() > 2) {
+        let r = call(&kernel, "kernel_state", up).await;
+        assert!(r.get("error").is_none(), "{r}");
+    }
     kernel
 }
 
@@ -2301,13 +2326,13 @@ fn effort_and_thinking_display_shape_the_body() {
     );
 }
 
-/// THE OLD THINKING FIELDS ARE GONE (#965): a provider record carrying `effort` or
-/// `thinking_budget` is refused at the write, naming it (the effort is the chat's); a
-/// bad display is refused, and `thinking_display` stays the provider's.
+/// THE OLD THINKING FIELDS ARE GONE (#965): a provider record carrying `thinking_budget`
+/// is refused at the write, naming it; a bad display is refused, and `thinking_display`
+/// stays the provider's, as `effort` is (#632).
 #[test]
 fn an_old_thinking_field_or_a_bad_display_is_refused() {
     for (meta, fragment) in [
-        (json!({"effort": "high"}), "effort"),
+        (json!({"effort": "highest"}), "effort"),
         (json!({"thinking_budget": 2048}), "thinking_budget"),
         (json!({"thinking_display": "verbose"}), "thinking_display"),
     ] {
@@ -2826,7 +2851,6 @@ async fn complete_as(kernel: &Arc<Kernel>, provider: &str, chat: &str) {
         kernel,
         provider,
         json!({"type": "complete", "rid": format!("{chat}~1"), "model": MODEL,
-               "knobs": {"max_tokens": 8000},
                "messages": [{"role": "user", "content": "hi"}]}),
     )
     .await;
@@ -2838,7 +2862,7 @@ async fn by_agent_keeps_a_deleted_agent_and_survives_a_restart() {
     let tmp = TempDir::new().unwrap();
     let (_srv, ep) = api(200, pass_events(35)).await;
     let kernel = boot_disk(&tmp).await;
-    let extra = json!({"context_window": 200000, "prices": {"claude-test-5": {"input": 3.0, "output": 15.0}}});
+    let extra = json!({"context_window": 200000, "max_tokens": 8000, "prices": {"claude-test-5": {"input": 3.0, "output": 15.0}}});
     create_disk_agent(&kernel, "g_prov", &ep, extra).await;
     create_disk_agent(&kernel, "g_chat", &ep, json!({})).await;
     complete_as(&kernel, "g_prov", "g_chat").await;
@@ -3337,11 +3361,11 @@ async fn chat_max_passes(
         NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     );
     let kernel = mk_unbounded_store(&tmp, &ep, &id, extra).await;
-    let chat = pair_chat(&kernel, &AgentId::from(id.as_str())).await;
+    pair_chat(&kernel, &AgentId::from(id.as_str())).await;
     let r = call(
         &kernel,
         "kernel_state",
-        json!({"type": "update_agent", "id": chat.as_str(), "max_tokens": chat_max}),
+        json!({"type": "update_agent", "id": id, "max_tokens": chat_max}),
     )
     .await;
     assert!(r.get("error").is_none(), "{r}");
@@ -3401,7 +3425,7 @@ async fn the_kept_maximum_spares_the_second_pass_its_read() {
     assert_eq!(gets, 1, "the second pass read the entry again");
 }
 
-/// #940: the chat's `max_tokens` knob is a positive int at its write.
+/// #940: the provider's `max_tokens` knob (#632) is a positive int at its write.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_non_positive_chat_max_is_refused_at_the_write() {
     let tmp = TempDir::new().unwrap();
@@ -3412,12 +3436,11 @@ async fn a_non_positive_chat_max_is_refused_at_the_write() {
         json!({}),
     )
     .await;
-    let chat = pair_chat(&kernel, &AgentId::from("capmax_zero")).await;
     for bad in [0, -5] {
         let r = call(
             &kernel,
             "kernel_state",
-            json!({"type": "update_agent", "id": chat.as_str(), "max_tokens": bad}),
+            json!({"type": "update_agent", "id": "capmax_zero", "max_tokens": bad}),
         )
         .await;
         assert!(

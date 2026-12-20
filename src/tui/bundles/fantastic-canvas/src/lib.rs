@@ -1,17 +1,17 @@
-//! THE CANVAS: `canvas_root` under `user` — THE USER SPACE — and every canvas nested
+//! THE CANVAS: `canvas_root`, the main canvas (`main: true`) — THE USER SPACE — and every canvas nested
 //! under it. Each of its direct children is a CELL on its page (the tree, owner
 //! 2026-10-04; v9 2026-11-23; the thin client, canvas phase).
 //!
 //! ```text
 //!   canvas_root                   canvas.tools
-//!   ├── exec_bridge_* · setup_* · ai_<hex>   its cells
+//!   ├── exec_bridge_* · ai_* · py_*   its cells
 //!   └── canvas_garage             a nested canvas: a cell here, a page of its own
 //! ```
 //!
 //! THE PAGE IS ITS WEB SIDE: the page calls this canvas's own verbs (its frame
 //! controls and reads, [`page`]); the canvas does the kernel calls a frame control asks for, as itself,
 //! under its own lines, and keeps what is its own (places, hide/min/max, order,
-//! background) in the memory store ([`state`]). It follows its children's create,
+//! terminal renderer) in the memory store ([`state`]). It follows its children's create,
 //! update and delete on its own inbox from its `boot` on ([`follow`]) and tells the
 //! page `frame`, `redraw`, `drop` and `canvas` there. What an AI reads of all this is
 //! its man text (`docs.md`).
@@ -19,31 +19,20 @@
 //! `create {record}` makes one direct child; `delete {id}` removes an agent of its
 //! subtree.
 //!
-//! AI CELLS. The canvas makes an AI cell wherever you type something that is not
-//! a known kind (design: `tmp/canvas_ai.md`). The cell's AI agent is built from
-//! one of the user's SAVED SET-UPS, and only the CLI may read those
-//! (`fantastic-setup/saved`), so the page asks `canvas_root`. The AI is its direct
-//! child, on the PROJECT's memory store from its first pass (owner D4,
-//! 2026-10-03: no per-cell RAM store; a closed, unkept cell's rows stay in
-//! SQLite). Its record holds its own lines (`user`'s inquiries, the store, the system
-//! block, its provider), handed out by the canvas node from its own lines; the person
-//! reaches it by position (it is in the user space).
-//!
 //! Its verbs are declared in [`verbs`]; `reflect` and `docs` render them.
 //!
 //! The host knows NOTHING of the page's composition. `stamp` is the CALLER's:
-//! record fields it wants on the cell's backend (the canvas stamps its cell's
-//! id, to reconcile its own pairs), copied without being read. `peer_grants` is
-//! more lines for the AI, merged into its `can`.
+//! record fields it wants on the agent a starter makes, copied without being read.
+//!
+//! AI AGENTS are records like any other (owner 2026-12-19, #1165): a chat and its
+//! provider come from yaml records or plain verbs, each record holding its own lines.
+//! `create` makes exactly the record it is given.
 //!
 //! KEPT DIALOGS. `keep {id, name?}` records the dialog: a `dialog` row in the
-//! memory store under `user`'s key (its name, saved set-up and the record to re-make
-//! the AI), the newest row per AI winning — `rename` adds one. `dialogs` lists
-//! them. `reopen {id, stamp?, peer_grants?}` binds a new cell to the dialog: the
-//! live AI when another cell has it open (ONE dialog in several cells, updating
-//! live), else the same AI re-made here — its history is in the store under its
-//! own id. Which cells show an AI is the PAGE's count: it deletes the AI when its
-//! last cell on it closes.
+//! memory store under the canvas's own key (its name), the newest row per AI
+//! winning — `rename` adds one. `dialogs` lists them. `reopen {id}` binds a new
+//! cell to the dialog's live AI (ONE dialog in several cells, updating live); its
+//! history is in the store under its own id.
 
 use std::sync::Arc;
 
@@ -52,16 +41,12 @@ use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use fantastic_kernel::{AgentId, Kernel};
 use serde_json::{json, Map, Value};
 
-use fantastic_ai::remote_provider::PROVIDER_FIELD;
-use fantastic_ai_core::chat_bundle::HANDLER_MODULE as CHAT_HANDLER;
-
 use fantastic_host::cps::{self, Done};
 use fantastic_host::ClientCfg;
 use fantastic_host::Host;
-use fantastic_setup::ai::{
-    chat_part, chat_store, create_child, key_store, make_ai_placed, provider_id, provider_of,
-    store_key, to_kernel, By,
-};
+
+pub use by::By;
+use by::{create_child, store_of, to_kernel};
 
 /// The descriptions of this crate's verb and record schemas, by key (#760).
 pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
@@ -70,7 +55,9 @@ pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
 /// The `handler_module` this bundle answers to.
 pub const HANDLER_MODULE: &str = "canvas.tools";
 
+pub mod by;
 pub mod follow;
+pub mod link;
 pub mod page;
 pub mod record;
 pub mod state;
@@ -87,28 +74,44 @@ const MAN: &str = include_str!("docs.md");
 const CANVAS_RENDERER: &str = include_str!("canvas_renderer.js");
 
 /// THE CANVAS'S PRESETS (`presets.yaml`): the records the page makes (a terminal,
-/// a file view) and the ids it names (the sidebar). Parsed when asked; a broken file is
-/// the verb's refusal.
+/// a file view) and the line a file view holds on its bridge. No id: the canvas's own record
+/// names what it consumes ([`consumed`]). Parsed when asked; a broken file is the verb's refusal.
 const PRESETS: &str = include_str!("presets.yaml");
+
+/// The record fields naming the look of the page that opens a canvas: its reflect carries them.
+pub const LOOK: [&str; 2] = ["skin_id", "background_id"];
 
 /// [`PRESETS`], parsed.
 fn stock_presets() -> Result<Map<String, Value>, String> {
     serde_yaml::from_str(PRESETS).map_err(|e| format!("presets.yaml: {e}"))
 }
 
-/// The memory-store row kind a kept dialog is recorded as (under `user`'s key).
-const DIALOG: &str = "dialog";
+/// The presets as the canvas `rec` gives them (#920): its `sidebar_id` and `programs_id` as
+/// `sidebar` and `programs`, and the file view on its `files_id` with its line there. A field
+/// the record leaves out is left out; the page draws no sidebar, finds no coding agents, or
+/// makes a file view on no bridge.
+fn consumed(mut out: Map<String, Value>, rec: &Map<String, Value>) -> Map<String, Value> {
+    let line = out.remove("file_line").unwrap_or(Value::Null);
+    let named = |k: &str| rec.get(k).and_then(Value::as_str).map(str::to_string);
+    for (field, key) in [("sidebar_id", "sidebar"), ("programs_id", "programs")] {
+        if let Some(id) = named(field) {
+            out.insert(key.into(), json!(id));
+        }
+    }
+    if let (Some(files), Some(file)) = (
+        named("files_id"),
+        out.get_mut("records")
+            .and_then(|r| r.get_mut("file"))
+            .and_then(Value::as_object_mut),
+    ) {
+        file.insert("bridge".into(), json!(files));
+        file.insert("can".into(), json!({ files: line }));
+    }
+    out
+}
 
-/// A saved set-up-record field the dialog snapshot never carries (identity, wiring,
-/// authority — added again when the AI is re-made).
-const NOT_SNAPSHOT: [&str; 6] = [
-    "id",
-    "parent_id",
-    "guid",
-    "agents",
-    "memory_store_id",
-    "can",
-];
+/// The memory-store row kind a kept dialog is recorded as (under the canvas's own key).
+const DIALOG: &str = "dialog";
 
 /// The bundle.
 #[derive(Default)]
@@ -118,6 +121,18 @@ pub fn hex8() -> String {
     let mut b = [0u8; 4];
     let _ = getrandom::getrandom(&mut b);
     b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// The `host[:port]` of an endpoint URL, lowercased: what an MCP agent's id is named by.
+fn host_of(endpoint: &str) -> String {
+    let rest = endpoint.split_once("://").map_or(endpoint, |(_, r)| r);
+    rest.split(['/', '?', '#'])
+        .next()
+        .unwrap_or("")
+        .rsplit('@')
+        .next()
+        .unwrap_or("")
+        .to_lowercase()
 }
 
 impl CanvasBundle {
@@ -130,130 +145,29 @@ impl CanvasBundle {
         })
     }
 
-    /// `presets`: the canvas's presets (`presets.yaml`: the records a pick or a drop makes,
-    /// the sidebar's id, the coding agents' finder's id) and the saved set-ups' default,
-    /// `preferred` left out when the canvas may not read the saved set-ups (a nested canvas
-    /// holds no line on them). It runs nothing: the '+' popup asks the finder itself.
-    async fn presets(host: &Host, done: Done<Value>) {
-        fantastic_setup::saved::shelf(
-            host,
-            cps::done(
-                move |r: Result<fantastic_setup::saved::Shelf, String>| async move {
-                    let answer = match stock_presets() {
-                        Ok(mut out) => {
-                            if let Ok(sh) = r {
-                                out.insert("preferred".into(), json!(sh.preferred));
-                            }
-                            Value::Object(out)
-                        }
-                        Err(e) => fantastic_kernel::refusal::refusal(
-                            fantastic_kernel::refusal::INVALID_META,
-                            e,
-                        ),
-                    };
-                    done(answer).await;
-                },
-            ),
-        )
-        .await;
+    /// `presets`: the canvas's presets (`presets.yaml`: the records a pick or a drop makes;
+    /// with what its own record names it consumes, [`consumed`]). It runs nothing: the '+'
+    /// popup asks the finder itself.
+    fn presets(host: &Host, me: &AgentId) -> Value {
+        let rec = host
+            .kernel
+            .resolve_target(me.as_str())
+            .map(|a| a.record().meta.clone())
+            .unwrap_or_default();
+        match stock_presets() {
+            Ok(out) => Value::Object(consumed(out, &rec)),
+            Err(e) => {
+                fantastic_kernel::refusal::refusal(fantastic_kernel::refusal::INVALID_META, e)
+            }
+        }
     }
 
-    /// `spawn`: `meta` places what it makes on this canvas (the AI's chat, the bundle's instance).
-    async fn spawn(
-        host: &Host,
-        by: &By,
-        me: &AgentId,
-        a: verbs::Spawn,
-        meta: Option<Map<String, Value>>,
-        done: Done<Value>,
-    ) {
-        let (host2, by2, me2) = (host.clone(), by.clone(), me.clone());
-        fantastic_setup::saved::shelf(
-            host,
-            cps::done(move |r: Result<fantastic_setup::saved::Shelf, String>| async move {
-                let (host, by, me) = (host2, by2, me2);
-                let stamp = a.stamp;
-                let peer = a.peer_grants;
-                let shelf = match r {
-                    Ok(s) => s,
-                    Err(e) => return done(fantastic_kernel::refusal_hint(fantastic_kernel::refusal::NOT_FOUND, e, "the user's saved set-ups are not readable")).await,
-                };
-                // a STARTER (the double-click's "python agent"): the starter's program
-                // folder, and one `py_agent.tools` agent holding its record
-                if let Some(kind) = a.bundle.as_deref() {
-                    return Self::spawn_bundle(&host, &by, &me, kind, stamp, meta, done).await;
-                }
-                let name = match a.saved {
-                    Some(n) => n,
-                    None => match &shelf.preferred {
-                        Some(n) => n.clone(),
-                        None => {
-                            return done(fantastic_kernel::refusal_hint(fantastic_kernel::refusal::NOT_FOUND, "no default AI set-up", "open ⚙ AI set-up: save one and make it your default")).await;
-                        }
-                    },
-                };
-                let Some(t) = shelf.saved.iter().find(|t| t.name == name) else {
-                    return done(fantastic_kernel::refusal_hint(fantastic_kernel::refusal::NOT_FOUND, format!("no saved set-up `{name}`"), "open ⚙ AI set-up to see your saved set-ups")).await;
-                };
-                if let Err(r) = fantastic_setup::setup::check_backend(&host, &t.handler()) {
-                    return done(fantastic_kernel::refusal_hint(fantastic_kernel::refusal::BAD_ARG, format!("saved set-up `{name}` is not an AI set-up: {}", r["error"].as_str().unwrap_or("")), "open ⚙ AI set-up to see your saved set-ups")).await;
-                }
-                let ai = format!("ai_{}", hex8());
-                let mut spec: Map<String, Value> = t.record.clone();
-                spec.extend(stamp);
-                // what the set-up is stays what it is, whatever the stamp says
-                spec.insert("handler_module".into(), json!(t.handler()));
-                let (handler, model) = (t.handler(), t.model());
-                let (h2, by2, ai2, name2, me3) = (host.clone(), by.clone(), ai.clone(), name.clone(), me.clone());
-                make_ai_placed(
-                    &host,
-                    &by,
-                    &me,
-                    &me,
-                    &ai,
-                    spec,
-                    peer,
-                    meta,
-                    cps::done(move |r: Result<(), String>| async move {
-                        match r {
-                            // EVERY dialog is KEPT from its start (owner 2026-10-12: no ephemeral
-                            // chats — the canvas and the terminal keep them alike): listed for reopening
-                            Ok(()) => {
-                                let ai3 = ai2.clone();
-                                Self::keep_with(
-                                    &h2,
-                                    &by2,
-                                    &me3,
-                                    ai2,
-                                    None,
-                                    Some(name2.clone()),
-                                    cps::done(move |kept: Value| async move {
-                                        if kept.get("error").is_some() {
-                                            return done(kept).await;
-                                        }
-                                        done(json!({"id": ai3, "root": ai3, "saved": name2, "handler_module": handler, "model": model,
-                                               "dialog_name": kept["name"]}))
-                                        .await;
-                                    }),
-                                )
-                                .await;
-                            }
-                            Err(e) => done(fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("spawn: the AI from saved set-up `{name2}`: {e}"))).await,
-                        }
-                    }),
-                )
-                .await;
-            }),
-        )
-        .await;
-    }
-
-    /// A starter placed (owner's workflow b): ONE `py_agent.tools` agent made under
+    /// `spawn`: a starter placed (owner's workflow b): ONE `py_agent.tools` agent made under
     /// `canvas_root`, its record naming the `starter` and the NEW folder its program goes
     /// in (`programs/py_<hex>/` of the state folder), with `PATH` for the program. At its
     /// first boot the agent writes the starter's files there and takes its program
     /// settings on its own record.
-    async fn spawn_bundle(
+    async fn spawn(
         host: &Host,
         by: &By,
         me: &AgentId,
@@ -332,7 +246,8 @@ impl CanvasBundle {
         false
     }
 
-    /// `create {record}` — one direct child of this backend agent; `meta` places its cell.
+    /// `create {record}` — one direct child of this canvas, exactly as asked; `meta` places
+    /// its cell.
     async fn create(
         host: &Host,
         by: &By,
@@ -342,19 +257,14 @@ impl CanvasBundle {
         done: Done<Value>,
     ) {
         let handler = child.handler_module.clone();
-        let handler = handler.as_str();
         let want_id = child.id.clone();
         let rec = child.into_map();
-        // an AI is a chat on its provider: asked as either, the chat is the child
-        let is_ai =
-            fantastic_setup::setup::check_backend(host, handler).is_ok() || handler == CHAT_HANDLER;
-        let made = if is_ai { CHAT_HANDLER } else { handler };
         // a child asked again is the same child
         if let Some(id) = want_id.as_deref() {
             if let Some(a) = host.kernel.resolve_target(id) {
                 let r = a.record();
                 if r.parent_id.as_deref() == Some(me.0.as_str())
-                    && r.handler_module.as_deref() == Some(made)
+                    && r.handler_module.as_deref() == Some(handler.as_str())
                 {
                     return done(json!({"id": id, "existed": true})).await;
                 }
@@ -364,37 +274,6 @@ impl CanvasBundle {
                 ))
                 .await;
             }
-        }
-        // an AI is made the way every AI is (`make_ai`): a provider and its chat, on the project's
-        // memory store from its first pass, the chat holding its lines on its store and its
-        // provider. Equipment that is an AI reaches its memory store through this.
-        if is_ai {
-            let ai = match want_id {
-                Some(id) => id,
-                None => format!("ai_{}", hex8()),
-            };
-            let ai2 = ai.clone();
-            return make_ai_placed(
-                host,
-                by,
-                me,
-                me,
-                &ai,
-                rec,
-                Map::new(),
-                meta,
-                cps::done(move |r: Result<(), String>| async move {
-                    done(match r {
-                        Ok(()) => json!({"id": ai2}),
-                        Err(e) => fantastic_kernel::refusal(
-                            fantastic_kernel::refusal::BAD_ARG,
-                            format!("create: {e}"),
-                        ),
-                    })
-                    .await;
-                }),
-            )
-            .await;
         }
         let mut spec = rec;
         spec.insert("type".into(), json!("create_agent"));
@@ -416,8 +295,8 @@ impl CanvasBundle {
         .await;
     }
 
-    /// `delete {id}` — an agent of this node's subtree, and its own subtree: a chat takes the
-    /// provider that is its child with it (#918).
+    /// `delete {id}` — an agent of this node's subtree, and its own subtree (a chat takes the
+    /// provider that is its child with it).
     async fn delete(host: &Host, by: &By, me: &AgentId, id: &str, done: Done<Value>) {
         if !Self::below(host, me, id) {
             return done(fantastic_kernel::refusal(
@@ -435,88 +314,40 @@ impl CanvasBundle {
         .await;
     }
 
-    /// `add_mcp {url, key?}` — ONE remote MCP server as an agent (`mcp_client`):
-    /// the key, when given, stored in the credential store bound to the url's
-    /// host; the agent made under this node naming it, holding its line `get` on the store.
+    /// `add_mcp {url}` — ONE remote MCP server as an agent (`mcp_client`) made under this
+    /// node. A key it needs is its record's (`credentials` and its line on the store),
+    /// written like any record.
     async fn add_mcp(host: &Host, by: &By, me: &AgentId, a: verbs::AddMcp, done: Done<Value>) {
         const MCP: &str = fantastic_mcp_client::HANDLER_MODULE;
-        let keys = match key_store(host, by, me) {
-            Ok(k) => k,
-            Err(e) => {
+        let url = a.url;
+        let slug: String = host_of(&url)
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect();
+        let id = format!("mcp_{}_{}", slug.trim_matches('_'), hex8());
+        let mut spec = Map::new();
+        spec.insert("type".into(), json!("create_agent"));
+        spec.insert("parent_id".into(), json!(me.0));
+        spec.insert("id".into(), json!(id));
+        spec.insert("handler_module".into(), json!(MCP));
+        spec.insert("url".into(), json!(url));
+        spec.insert("can".into(), json!({}));
+        create_child(host, by, spec, None, move |r| async move {
+            if let Some(e) = r.get("error").and_then(Value::as_str) {
                 return done(fantastic_kernel::refusal(
                     fantastic_kernel::refusal::BAD_ARG,
                     format!("add_mcp: {e}"),
                 ))
-                .await
-            }
-        };
-        let url = a.url;
-        let stored_url = url.clone();
-        let (h, by2, me2, keys2) = (host.clone(), by.clone(), me.clone(), keys.clone());
-        let after_key = move |r: Result<(), String>| async move {
-            if let Err(e) = r {
-                return done(fantastic_kernel::refusal(
-                    fantastic_kernel::refusal::BAD_ARG,
-                    format!("add_mcp: the key: {e}"),
-                ))
                 .await;
             }
-            let host_part = fantastic_setup::keys::host_of(&url).unwrap_or_default();
-            let slug: String = host_part
-                .chars()
-                .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-                .collect();
-            let id = format!("mcp_{}_{}", slug.trim_matches('_'), hex8());
-            let mut spec = Map::new();
-            spec.insert("type".into(), json!("create_agent"));
-            spec.insert("parent_id".into(), json!(me2.0));
-            spec.insert("id".into(), json!(id));
-            spec.insert("handler_module".into(), json!(MCP));
-            spec.insert("url".into(), json!(url));
-            spec.insert("can".into(), json!({}));
-            if let Ok(r) = fantastic_setup::keys::ref_for(MCP, &url) {
-                if fantastic_setup::keys::has(&h, &keys2, &r) {
-                    spec.insert("credentials".into(), json!({"store": keys2, "ref": r}));
-                    // its line on the store, written here by the creator: `create_agent` boots it, and its
-                    // boot already lists the server's tools with the key
-                    spec.insert("can".into(), json!({keys2.clone(): {"call": ["get"]}}));
-                }
-            }
-            create_child(&h, &by2, spec, None, move |r| async move {
-                if let Some(e) = r.get("error").and_then(Value::as_str) {
-                    return done(fantastic_kernel::refusal(
-                        fantastic_kernel::refusal::BAD_ARG,
-                        format!("add_mcp: {e}"),
-                    ))
-                    .await;
-                }
-                done(json!({"id": id})).await;
-            })
-            .await;
-        };
-        match a.key {
-            Some(key) => {
-                store_key(
-                    host,
-                    by,
-                    &keys,
-                    MCP,
-                    &stored_url,
-                    &key,
-                    cps::done(move |r: Result<String, String>| async move {
-                        after_key(r.map(|_| ())).await
-                    }),
-                )
-                .await;
-            }
-            None => after_key(Ok(())).await,
-        }
+            done(json!({"id": id})).await;
+        })
+        .await;
     }
 
-    /// `configure_mcp {id, url?, key?}` — an MCP agent's SETTINGS (owner 2026-10-11:
-    /// "settings to edit mcp and reset"): a new url and / or key (stored bound to
-    /// the url's host, named on the record), then `boot` — it connects again and
-    /// lists the server's tools. Neither given: a reset (reconnect as it is).
+    /// `configure_mcp {id, url?}` — an MCP agent's SETTINGS (owner 2026-10-11:
+    /// "settings to edit mcp and reset"): a new url, then `boot` — it connects again and
+    /// lists the server's tools. No url: a reset (reconnect as it is).
     async fn configure_mcp(host: &Host, by: &By, a: verbs::ConfigureMcp, done: Done<Value>) {
         const MCP: &str = fantastic_mcp_client::HANDLER_MODULE;
         let id = a.id;
@@ -553,114 +384,35 @@ impl CanvasBundle {
                 }
             },
         };
-        // the MCP agent's canvas: the node it sits under
-        let at = host
-            .kernel
-            .resolve_target(id.as_str())
-            .and_then(|a| a.parent_id.clone())
-            .unwrap_or_else(|| AgentId::from(id.as_str()));
-        let keys = match key_store(host, by, &at) {
-            Ok(k) => k,
-            Err(e) => {
+        let upd = json!({"type": "update_agent", "id": id, "url": url});
+        let (h, by2) = (host.clone(), by.clone());
+        to_kernel(host, by, upd, move |r| async move {
+            if let Some(e) = r.get("error").and_then(Value::as_str) {
                 return done(fantastic_kernel::refusal(
                     fantastic_kernel::refusal::BAD_ARG,
                     format!("configure_mcp: {e}"),
                 ))
-                .await
-            }
-        };
-        let stored_url = url.clone();
-        let (h, by2, keys2) = (host.clone(), by.clone(), keys.clone());
-        let after_key = move |r: Result<(), String>| async move {
-            if let Err(e) = r {
-                return done(fantastic_kernel::refusal(
-                    fantastic_kernel::refusal::BAD_ARG,
-                    format!("configure_mcp: the key: {e}"),
-                ))
                 .await;
             }
-            let mut upd = json!({"type": "update_agent", "id": id, "url": url});
-            // the key for the url's host, when one is stored — named; its line `get` is the
-            // canvas's own hand-out (it holds the line; the asker holds none on the store)
-            let mut key_line = None;
-            if let Ok(r) = fantastic_setup::keys::ref_for(MCP, &url) {
-                if fantastic_setup::keys::has(&h, &keys2, &r) {
-                    upd["credentials"] = json!({"store": keys2, "ref": r});
-                    let mut can = meta
-                        .get("can")
-                        .and_then(Value::as_object)
-                        .cloned()
-                        .unwrap_or_default();
-                    can.insert(keys2.clone(), json!({"call": ["get"]}));
-                    key_line = Some(json!({"type": "update_agent", "id": id, "can": can}));
-                }
-            }
-            let (h2, by3) = (h.clone(), by2.clone());
             // the reconnect is the asker's too: it updated the agent, it boots it
-            let reboot = move |done: Done<Value>| async move {
-                let (h5, by5) = (h2.clone(), by3.clone());
-                by5.asker(
-                    &h5,
-                    &id.clone(),
-                    json!({"type": "boot"}),
-                    move |b| async move {
-                        if let Some(e) = b.result.get("error").and_then(Value::as_str) {
-                            return done(fantastic_kernel::refusal(
-                                fantastic_kernel::refusal::BAD_ARG,
-                                format!("configure_mcp: reconnecting: {e}"),
-                            ))
-                            .await;
-                        }
-                        done(json!({"id": id, "url": url})).await;
-                    },
-                )
-                .await;
-            };
-            let (h4, by4) = (h.clone(), by2.clone());
-            to_kernel(&h, &by2, upd, move |r| async move {
-                if let Some(e) = r.get("error").and_then(Value::as_str) {
-                    return done(fantastic_kernel::refusal(
-                        fantastic_kernel::refusal::BAD_ARG,
-                        format!("configure_mcp: {e}"),
-                    ))
-                    .await;
-                }
-                match key_line {
-                    None => reboot(done).await,
-                    Some(line) => {
-                        by4.own(&h4, "kernel", line, move |out| async move {
-                            if let Some(e) = out.result.get("error").and_then(Value::as_str) {
-                                return done(fantastic_kernel::refusal(
-                                    fantastic_kernel::refusal::BAD_ARG,
-                                    format!("configure_mcp: the key line: {e}"),
-                                ))
-                                .await;
-                            }
-                            reboot(done).await;
-                        })
+            by2.asker(
+                &h,
+                &id.clone(),
+                json!({"type": "boot"}),
+                move |b| async move {
+                    if let Some(e) = b.result.get("error").and_then(Value::as_str) {
+                        return done(fantastic_kernel::refusal(
+                            fantastic_kernel::refusal::BAD_ARG,
+                            format!("configure_mcp: reconnecting: {e}"),
+                        ))
                         .await;
                     }
-                }
-            })
+                    done(json!({"id": id, "url": url})).await;
+                },
+            )
             .await;
-        };
-        match a.key {
-            Some(key) => {
-                store_key(
-                    host,
-                    by,
-                    &keys,
-                    MCP,
-                    &stored_url,
-                    &key,
-                    cps::done(move |r: Result<String, String>| async move {
-                        after_key(r.map(|_| ())).await
-                    }),
-                )
-                .await;
-            }
-            None => after_key(Ok(())).await,
-        }
+        })
+        .await;
     }
 
     /// `canvases` — every canvas, the main one (declarative `main: true`) first.
@@ -683,34 +435,38 @@ impl CanvasBundle {
             .map(|a| a.record().meta.clone())
     }
 
-    /// The kept dialogs: `dialog` rows in the AI store, the newest row per AI wins — `{id: {name,
-    /// saved set-up, record}}`. Read with [`By::own`]: inside a handler (the canvas
-    /// node's) the read is that agent's, checked against its own line on the
-    /// store, and the rows are those under its own key; from the shell, the operator's. `done`
-    /// gets them with the read's settle.
+    /// The kept dialogs: `dialog` rows in the AI store, the newest row per AI wins — `{id:
+    /// {name}}`. Read with [`By::own`]: inside a handler (the canvas node's) the read is that
+    /// agent's, checked against its own line on the store, and the rows are those under its
+    /// own key; from the shell, the operator's. `done` gets them with the read's settle.
     pub(crate) async fn dialogs_map(
         host: &Host,
         by: &By,
         me: &AgentId,
         done: Done<Result<Map<String, Value>, String>>,
     ) {
-        let store = match chat_store(host, me) {
+        let store = match store_of(host, me) {
             Ok(s) => s,
             Err(e) => return done(Err(e)).await,
         };
-        by.own(host, &store, json!({"type": "read", "kinds": [DIALOG]}), move |out| async move {
-            let r = out.result;
-            if let Some(e) = r.get("error").and_then(Value::as_str) {
-                return done(Err(format!("backend: reading the kept dialogs: {e}"))).await;
-            }
-            let mut out = Map::new();
-            for row in r["rows"].as_array().cloned().unwrap_or_default() {
-                if let Some(ai) = row.get("ai").and_then(Value::as_str) {
-                    out.insert(ai.to_string(), json!({"name": row.get("name"), "saved": row.get("saved"), "record": row.get("record")}));
+        by.own(
+            host,
+            &store,
+            json!({"type": "read", "kinds": [DIALOG]}),
+            move |out| async move {
+                let r = out.result;
+                if let Some(e) = r.get("error").and_then(Value::as_str) {
+                    return done(Err(format!("backend: reading the kept dialogs: {e}"))).await;
                 }
-            }
-            done(Ok(out)).await;
-        })
+                let mut out = Map::new();
+                for row in r["rows"].as_array().cloned().unwrap_or_default() {
+                    if let Some(ai) = row.get("ai").and_then(Value::as_str) {
+                        out.insert(ai.to_string(), json!({"name": row.get("name")}));
+                    }
+                }
+                done(Ok(out)).await;
+            },
+        )
         .await;
     }
 
@@ -721,14 +477,14 @@ impl CanvasBundle {
         by: &By,
         me: &AgentId,
         ai: &str,
-        d: &Value,
+        name: &Value,
         done: Done<Result<(), String>>,
     ) {
-        let store = match chat_store(host, me) {
+        let store = match store_of(host, me) {
             Ok(s) => s,
             Err(e) => return done(Err(e)).await,
         };
-        let row = json!({"kind": DIALOG, "ai": ai, "name": d.get("name"), "saved": d.get("saved"), "record": d.get("record")});
+        let row = json!({"kind": DIALOG, "ai": ai, "name": name});
         by.own(
             host,
             &store,
@@ -744,37 +500,23 @@ impl CanvasBundle {
         .await;
     }
 
-    /// KEEP: the AI is on the project's memory store from its first pass, so a
-    /// kept dialog is a recorded one — its name, saved set-up and how to re-make it.
+    /// KEEP: the AI is on the project's memory store from its first pass, so a kept dialog
+    /// is a recorded one — its name.
     async fn keep(host: &Host, by: &By, me: &AgentId, a: verbs::Keep, done: Done<Value>) {
-        Self::keep_with(host, by, me, a.id, a.name, None, done).await;
-    }
-
-    /// `keep`, with the saved set-up the AI was made from (`spawn` hands it over;
-    /// the dialog row is the only place it is written).
-    async fn keep_with(
-        host: &Host,
-        by: &By,
-        me: &AgentId,
-        ai: String,
-        name: Option<String>,
-        saved: Option<String>,
-        done: Done<Value>,
-    ) {
-        let Some(meta) = Self::meta_of(host, &ai) else {
+        let ai = a.id;
+        if Self::meta_of(host, &ai).is_none() {
             return done(fantastic_kernel::refusal(
                 fantastic_kernel::refusal::NOT_FOUND,
                 format!("keep: no AI {ai:?}"),
             ))
             .await;
-        };
+        }
         let (h, by2, me2) = (host.clone(), by.clone(), me.clone());
         Self::dialogs_map(
             host,
             by,
             me,
             cps::done(move |r: Result<Map<String, Value>, String>| async move {
-                let host = h;
                 let dialogs = match r {
                     Ok(d) => d,
                     Err(e) => {
@@ -788,45 +530,13 @@ impl CanvasBundle {
                 if let Some(d) = dialogs.get(&ai) {
                     return done(json!({"kept": ai, "name": d["name"]})).await;
                 }
-                let snapshot = |m: &Map<String, Value>| -> Map<String, Value> {
-                    m.iter()
-                        .filter(|(k, _)| !NOT_SNAPSHOT.contains(&k.as_str()))
-                        .map(|(k, v)| (k.clone(), v.clone()))
-                        .collect()
-                };
-                // the handler is on the record, not in its meta
-                let handler_of = |id: &str| {
-                    host.kernel
-                        .resolve_target(id)
-                        .and_then(|a| a.record().handler_module)
-                };
-                // the pair `make_ai` made is ONE provider-shaped record: the provider's fields under the
-                // chat's, the provider's handler (a saved set-up's shape); a chat on a provider of its own
-                // stays a chat record naming it
-                let (mut record, handler) =
-                    match Self::meta_of(&host, &provider_id(&ai)).filter(|_| {
-                        provider_of(&host, &ai).as_deref() == Some(provider_id(&ai).as_str())
-                    }) {
-                        Some(pm) => {
-                            let mut r = snapshot(&pm);
-                            r.extend(
-                                snapshot(&meta)
-                                    .into_iter()
-                                    .filter(|(k, _)| k != PROVIDER_FIELD),
-                            );
-                            (r, handler_of(&provider_id(&ai)))
-                        }
-                        None => (snapshot(&meta), handler_of(&ai)),
-                    };
-                record.insert("handler_module".into(), json!(handler));
-                let name = name.unwrap_or_else(|| ai.clone());
-                let d = json!({"name": name, "saved": saved, "record": record});
+                let name = a.name.unwrap_or_else(|| ai.clone());
                 Self::save_dialog(
-                    &host,
+                    &h,
                     &by2,
                     &me2,
                     &ai.clone(),
-                    &d,
+                    &json!(name),
                     cps::done(move |r: Result<(), String>| async move {
                         done(match r {
                             Ok(()) => json!({"kept": ai, "name": name}),
@@ -862,22 +572,21 @@ impl CanvasBundle {
                         .await
                     }
                 };
-                let Some(mut d) = dialogs.get(&ai).cloned() else {
+                if !dialogs.contains_key(&ai) {
                     return done(fantastic_kernel::refusal_hint(
                         fantastic_kernel::refusal::NOT_FOUND,
                         format!("rename: no kept dialog {ai:?}"),
                         "keep it first",
                     ))
                     .await;
-                };
-                d["name"] = json!(name);
-                let named = d["name"].clone();
+                }
+                let named = json!(name);
                 Self::save_dialog(
                     &h,
                     &by2,
                     &me2,
                     &ai.clone(),
-                    &d,
+                    &named.clone(),
                     cps::done(move |r: Result<(), String>| async move {
                         done(match r {
                             Ok(()) => json!({"id": ai, "name": named}),
@@ -903,7 +612,7 @@ impl CanvasBundle {
             cps::done(move |r: Result<Map<String, Value>, String>| async move {
                 done(match r {
                     Ok(d) => json!({"dialogs": d.iter().map(|(id, v)| json!({
-                        "id": id, "name": v.get("name"), "saved": v.get("saved"),
+                        "id": id, "name": v.get("name"),
                         "live": h.kernel.exists(id.as_str()),
                     })).collect::<Vec<_>>()}),
                     Err(e) => fantastic_kernel::refusal(fantastic_kernel::refusal::NOT_FOUND, e),
@@ -914,20 +623,12 @@ impl CanvasBundle {
         .await;
     }
 
-    /// REOPEN a kept dialog in a new cell: the live AI when another cell has it
-    /// open (one dialog, several cells), else the same AI re-made here
-    /// — its history is in the memory store under its own id.
-    /// `meta` places the re-made AI's cell; a live one is where it is.
-    async fn reopen(
-        host: &Host,
-        by: &By,
-        me: &AgentId,
-        a: verbs::Reopen,
-        meta: Option<Map<String, Value>>,
-        done: Done<Value>,
-    ) {
+    /// REOPEN a kept dialog in a new cell: its live AI (one dialog, several cells). An AI
+    /// that is no longer in the tree is made again from its records, never here; its history
+    /// is in the memory store under its own id.
+    async fn reopen(host: &Host, by: &By, me: &AgentId, a: verbs::Reopen, done: Done<Value>) {
         let ai = a.id;
-        let (h, by2, me2) = (host.clone(), by.clone(), me.clone());
+        let h = host.clone();
         Self::dialogs_map(
             host,
             by,
@@ -935,50 +636,30 @@ impl CanvasBundle {
             cps::done(move |r: Result<Map<String, Value>, String>| async move {
                 let dialogs = match r {
                     Ok(d) => d,
-                    Err(e) => return done(fantastic_kernel::refusal(fantastic_kernel::refusal::NOT_FOUND, e)).await,
+                    Err(e) => {
+                        return done(fantastic_kernel::refusal(
+                            fantastic_kernel::refusal::NOT_FOUND,
+                            e,
+                        ))
+                        .await
+                    }
                 };
                 let Some(d) = dialogs.get(&ai) else {
-                    return done(fantastic_kernel::refusal(fantastic_kernel::refusal::NOT_FOUND, format!("reopen: no kept dialog {ai:?}"))).await;
+                    return done(fantastic_kernel::refusal(
+                        fantastic_kernel::refusal::NOT_FOUND,
+                        format!("reopen: no kept dialog {ai:?}"),
+                    ))
+                    .await;
                 };
-                let stamp = a.stamp;
-                let peer = a.peer_grants;
-                let (saved, named) = (d.get("saved").cloned(), d.get("name").cloned());
-                if h.kernel.exists(ai.as_str()) {
-                    return done(json!({"id": ai, "root": ai, "saved": saved, "name": named, "shared": true})).await;
+                if !h.kernel.exists(ai.as_str()) {
+                    return done(fantastic_kernel::refusal_hint(
+                        fantastic_kernel::refusal::NOT_FOUND,
+                        format!("reopen: the AI {ai:?} of the kept dialog is not in the tree"),
+                        "make it again from its records: its history is in the store under its id",
+                    ))
+                    .await;
                 }
-                let mut spec: Map<String, Value> = d.get("record").and_then(Value::as_object).cloned().unwrap_or_default();
-                let mut handler = spec.get("handler_module").cloned();
-                // a provider named `<ai>_provider` that is still here (one made on its own) is the AI's again: the chat is re-made on it
-                let kept = provider_id(&ai);
-                if handler.as_ref().and_then(Value::as_str) != Some(CHAT_HANDLER) && h.kernel.exists(&kept) {
-                    spec = chat_part(&spec);
-                    spec.insert(PROVIDER_FIELD.into(), json!(kept));
-                    handler = Some(json!(CHAT_HANDLER));
-                }
-                spec.extend(stamp);
-                // what the dialog's AI is stays what it is, whatever the stamp says
-                if let Some(hm) = handler {
-                    spec.insert("handler_module".into(), hm);
-                }
-                let ai2 = ai.clone();
-                make_ai_placed(
-                    &h,
-                    &by2,
-                    &me2,
-                    &me2,
-                    &ai,
-                    spec,
-                    peer,
-                    meta,
-                    cps::done(move |r: Result<(), String>| async move {
-                        done(match r {
-                            Ok(()) => json!({"id": ai2, "root": ai2, "saved": saved, "name": named, "shared": false}),
-                            Err(e) => fantastic_kernel::refusal(fantastic_kernel::refusal::BAD_ARG, format!("reopen: re-making the AI: {e}")),
-                        })
-                        .await;
-                    }),
-                )
-                .await;
+                done(json!({"id": ai, "root": ai, "name": d.get("name"), "shared": true})).await;
             }),
         )
         .await;
@@ -1015,11 +696,40 @@ impl Handler for CanvasBundle {
         call: Self::Call,
         kernel: &Arc<Kernel>,
     ) -> Result<Reply, BundleError> {
+        // REFLECT: what it is, the skin and background its record names for the page that
+        // opens it (#920: the page reads them here, it names no agent of its own), and its own
+        // URL on the web host its record names (`link`, #1271): asked of that host, the
+        // canvas's own call, so the settle follows its reply (#920)
         if let verbs::Call::Reflect(_) = call {
-            return Ok(Some(json!({
+            let rec = kernel
+                .resolve_target(agent_id.as_str())
+                .map(|a| a.record().meta.clone())
+                .unwrap_or_default();
+            let mut out = json!({
                 "handler_module": HANDLER_MODULE,
                 "sentence": MAN.lines().next().unwrap_or(MAN),
-            })));
+            });
+            for k in LOOK {
+                if let Some(v) = rec.get(k).filter(|v| v.is_string()) {
+                    out[k] = v.clone();
+                }
+            }
+            let Some(host) = Self::host(kernel) else {
+                return Ok(Some(out));
+            };
+            let (by, me) = (By::here(), agent_id.clone());
+            let reply = cps::reply_later(kernel, |done| async move {
+                let then = cps::done(move |url: Result<String, String>| async move {
+                    let mut out = out;
+                    if let Ok(url) = url {
+                        out["url"] = json!(url);
+                    }
+                    done(out).await;
+                });
+                link::url(&host, &by, me.as_str(), then).await;
+            })
+            .await;
+            return Ok(Some(reply));
         }
         let Some(host) = Self::host(kernel) else {
             return Ok(Some(fantastic_kernel::refusal(
@@ -1065,8 +775,7 @@ impl Handler for CanvasBundle {
 }
 
 impl CanvasBundle {
-    /// One of the canvas's own verbs; `meta` on `create`, `spawn` and `reopen` places what
-    /// they make.
+    /// One of the canvas's own verbs; `meta` on `create` and `spawn` places what they make.
     pub(crate) async fn run(
         host: &Host,
         by: &By,
@@ -1089,25 +798,19 @@ impl CanvasBundle {
             verbs::Call::Show(a) => page::flag(host, by, me, "show", a.id, done).await,
             verbs::Call::Min(a) => page::flag(host, by, me, "min", a.id, done).await,
             verbs::Call::Max(a) => page::flag(host, by, me, "max", a.id, done).await,
-            verbs::Call::Bg(a) => page::bg(host, by, me, a, done).await,
-            verbs::Call::Skin(a) => page::skin(host, by, me, a, done).await,
             verbs::Call::TerminalRenderer(a) => {
                 page::terminal_renderer(host, by, me, a, done).await
             }
             verbs::Call::Create(a) => Self::create(host, by, me, a.record, a.meta, done).await,
             verbs::Call::Delete(a) => Self::delete(host, by, me, &a.id, done).await,
-            verbs::Call::Presets(_) => Self::presets(host, done).await,
-            verbs::Call::Spawn(mut a) => {
-                let meta = a.meta.take();
-                Self::spawn(host, by, me, a, meta, done).await;
+            verbs::Call::Presets(_) => done(Self::presets(host, me)).await,
+            verbs::Call::Spawn(a) => {
+                Self::spawn(host, by, me, &a.bundle, a.stamp, a.meta, done).await
             }
             verbs::Call::Keep(a) => Self::keep(host, by, me, a, done).await,
             verbs::Call::Rename(a) => Self::rename(host, by, me, a, done).await,
             verbs::Call::Dialogs(_) => Self::dialogs(host, by, me, done).await,
-            verbs::Call::Reopen(mut a) => {
-                let meta = a.meta.take();
-                Self::reopen(host, by, me, a, meta, done).await;
-            }
+            verbs::Call::Reopen(a) => Self::reopen(host, by, me, a, done).await,
             verbs::Call::NewCanvas(a) => {
                 tree::new_canvas(
                     host,
@@ -1133,30 +836,163 @@ impl CanvasBundle {
     }
 }
 
-/// The canvas's `create` of an AI record, on a real kernel (the memory store the AI names,
-/// its grants, and the spec it is made from).
 /// A test host with the canvas registered: for this crate's tests and the host's.
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing {
     use super::*;
+    use fantastic_kernel::Agent;
     use std::path::PathBuf;
 
-    /// A host on a kernel whose root is `kernel`, the human `user`, a canvas `canvas_root`
-    /// and the memory store `memory`.
+    /// What a chat's line on the memory store calls in these tests: its rows, `copy` of them
+    /// to a fork, and `search`.
+    pub const STORE_VERBS: [&str; 4] = ["append", "read", "copy", "search"];
+
+    /// A stand-in under the bundle name it carries: it answers `ping` and `complete`.
+    pub struct Stand(pub &'static str);
+
+    fantastic_kernel::stand_in_verbs!(stand_verbs { Ping "ping" {}, Complete "complete" {} });
+
+    #[async_trait]
+    impl Handler for Stand {
+        type Call = stand_verbs::Call;
+
+        fn name(&self) -> &str {
+            self.0
+        }
+
+        fn man(&self) -> &'static str {
+            "A test stand-in agent."
+        }
+
+        fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
+            stand_verbs::VERBS
+        }
+
+        fn record(&self) -> &'static fantastic_kernel::RecordDecl {
+            fantastic_kernel::fixture_record!()
+        }
+
+        async fn handle(
+            &self,
+            _id: &AgentId,
+            call: Self::Call,
+            _k: &Arc<Kernel>,
+        ) -> Result<Reply, BundleError> {
+            Ok(match call {
+                stand_verbs::Call::Ping(_) => Some(json!({"pong": true})),
+                stand_verbs::Call::Complete(_) => Some(json!({"done": true})),
+                stand_verbs::Call::Reflect(_) => None,
+            })
+        }
+    }
+
+    fantastic_kernel::stand_in_verbs!(store_verbs {
+        Append "append" { rows: Vec<serde_json::Value> },
+        Read "read" { kinds: Option<Vec<String>> },
+    });
+
+    /// A memory store that keeps the rows appended to it and answers a read with all of them.
+    #[derive(Default)]
+    pub struct FakeStore(std::sync::Mutex<Vec<Value>>);
+
+    #[async_trait]
+    impl Handler for FakeStore {
+        type Call = store_verbs::Call;
+
+        fn name(&self) -> &str {
+            "fake_store.tools"
+        }
+
+        fn man(&self) -> &'static str {
+            "A test stand-in memory store."
+        }
+
+        fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
+            store_verbs::VERBS
+        }
+
+        fn record(&self) -> &'static fantastic_kernel::RecordDecl {
+            fantastic_kernel::fixture_record!()
+        }
+
+        async fn handle(
+            &self,
+            id: &AgentId,
+            call: Self::Call,
+            _k: &Arc<Kernel>,
+        ) -> Result<Reply, BundleError> {
+            let mut rows = self.0.lock().unwrap();
+            Ok(Some(match call {
+                store_verbs::Call::Append(a) => {
+                    rows.extend(a.rows);
+                    json!({"ok": true})
+                }
+                store_verbs::Call::Read(_) => json!({"rows": *rows}),
+                store_verbs::Call::Reflect(_) => {
+                    json!({"id": id.as_str(), "sentence": "a store"})
+                }
+            }))
+        }
+    }
+
+    /// A host on a kernel whose root is `kernel`, a canvas `canvas_root` and the memory
+    /// store `memory` (a stand-in), with stand-ins for a chat (`ai_chat.tools`), a provider
+    /// (`vllm_backend.tools`), a file bridge and a row store (`fake_store.tools`). The test
+    /// drives it as the operator.
     pub async fn host(name: &str) -> (Host, PathBuf) {
-        fantastic_setup::testing::host_on(name, HANDLER_MODULE, |k| {
-            k.bundles.register(HANDLER_MODULE, CanvasBundle)
-        })
-        .await
+        let dir = std::env::temp_dir().join(format!("fc-create-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut kernel = Kernel::with_storage(fantastic_kernel::StorageMode::Disk {
+            state_dir: dir.join(".fantastic"),
+            work_dir: dir.clone(),
+        });
+        kernel.bundles.register(
+            fantastic_core::HANDLER_MODULE,
+            fantastic_core::KernelStateBundle::default(),
+        );
+        kernel.bundles.register(HANDLER_MODULE, CanvasBundle);
+        for name in ["vllm_backend.tools", "ai_chat.tools", "file_bridge.tools"] {
+            kernel.bundles.register(name, Stand(name));
+        }
+        kernel
+            .bundles
+            .register("fake_store.tools", FakeStore::default());
+        let kernel = Arc::new(kernel);
+        let root = Agent::new(
+            AgentId::from("kernel"),
+            Some(fantastic_core::HANDLER_MODULE.to_string()),
+            None,
+            Map::new(),
+            dir.join(".fantastic"),
+            false,
+        );
+        fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
+        kernel.set_root(root);
+        let h = Host {
+            kernel,
+            cfg: ClientCfg::here(),
+            root: "kernel".to_string(),
+        };
+        for spec in [
+            json!({"parent_id": "kernel", "id": "memory", "handler_module": fantastic_core::HANDLER_MODULE}),
+            json!({"parent_id": "kernel", "id": "canvas_root", "handler_module": HANDLER_MODULE,
+                   "memory_store_id": "memory", "can": {"memory": {"call": STORE_VERBS}}}),
+        ] {
+            let mut payload = spec.as_object().unwrap().clone();
+            payload.insert("type".into(), json!("create_agent"));
+            let out = cps::op(&h, "kernel", Value::Object(payload)).await;
+            assert!(out.result.get("error").is_none(), "{:?}", out.result);
+        }
+        (h, dir)
     }
 }
 
+/// The canvas's `create`, `delete`, kept dialogs and declared verbs, on a real kernel.
 #[cfg(test)]
 pub(crate) mod create_tests {
+    use super::testing::STORE_VERBS;
     use super::*;
-    use fantastic_setup::ai::{
-        chat_fields, make_ai, pair_specs, ChatFields, STORE_VERBS, USER_VERBS,
-    };
     use std::path::PathBuf;
 
     /// `create` of a `{record}` payload.
@@ -1174,7 +1010,7 @@ pub(crate) mod create_tests {
         .await
     }
 
-    /// A host on a kernel whose root is `kernel`, the human `user`, a canvas `canvas_root`
+    /// A host on a kernel whose root is `kernel`, a canvas `canvas_root`
     /// and the memory store `memory`. The test drives it as the operator.
     pub(crate) async fn host(name: &str) -> (Host, PathBuf) {
         super::testing::host(name).await
@@ -1187,67 +1023,31 @@ pub(crate) mod create_tests {
             .unwrap_or_default()
     }
 
-    pub(crate) const PV: [&str; 3] = ["complete", "watch", "capabilities"];
-
-    pub(crate) fn rec_ai(extra: Value) -> Value {
-        let mut r = json!({"handler_module": "vllm_backend.tools", "id": "helper", "memory_store_id": "memory",
-            "endpoint": "http://box.example:8000/v1", "model": "m1", "kv_overflow": "evict", "context_strategy": "none"});
-        r.as_object_mut()
-            .unwrap()
-            .extend(extra.as_object().cloned().unwrap_or_default());
-        r
+    /// A chat record as the page's leg would ask for one: exactly the record it is made from.
+    fn chat_rec(id: &str, can: Value) -> Value {
+        json!({"handler_module": "ai_chat.tools", "id": id, "provider_id": format!("{id}_provider"),
+               "memory_store_id": "memory", "can": can})
     }
 
     #[tokio::test]
-    async fn an_ai_made_on_a_canvas_is_a_provider_and_a_chat_naming_it() {
-        let (h, dir) = host("ai").await;
+    async fn create_makes_exactly_the_record_it_is_given() {
+        let (h, dir) = host("as-asked").await;
         let me = AgentId::from("canvas_root");
-        let out = create_rec(&h, &me, &json!({"record": rec_ai(json!({}))})).await;
-        assert_eq!(out, json!({"id": "helper"}), "{out}");
-        // one create (#918 rule C): the chat is the canvas's child, its provider the chat's
-        for (id, parent) in [("helper", "canvas_root"), ("helper_provider", "helper")] {
-            let rec = h.kernel.resolve_target(id).unwrap().record();
-            assert_eq!(
-                rec.parent_id.as_deref(),
-                Some(parent),
-                "{id} sits under {parent}"
-            );
-        }
-        let handler = |id: &str| h.kernel.resolve_target(id).unwrap().record().handler_module;
-        assert_eq!(handler("helper").as_deref(), Some("ai_chat.tools"));
-        assert_eq!(
-            handler("helper_provider").as_deref(),
-            Some("vllm_backend.tools")
-        );
-        let (chat, prov) = (record_of(&h, "helper"), record_of(&h, "helper_provider"));
-        // the chat names its provider and holds the conversation; the endpoint is the provider's
+        let rec = chat_rec("helper", json!({"memory": {"call": STORE_VERBS}}));
+        let out = create_rec(&h, &me, &json!({"record": rec})).await;
+        assert_eq!(out["id"], json!("helper"), "{out}");
+        let made = h.kernel.resolve_target("helper").unwrap().record();
+        assert_eq!(made.parent_id.as_deref(), Some("canvas_root"));
+        assert_eq!(made.handler_module.as_deref(), Some("ai_chat.tools"));
+        let chat = record_of(&h, "helper");
         assert_eq!(chat["provider_id"], json!("helper_provider"));
-        assert_eq!(chat["memory_store_id"], json!("memory"));
-        assert_eq!(chat["model"], json!("m1"));
-        assert_eq!(chat["context_strategy"], json!("none"));
-        for f in ["endpoint", "credentials", "kv_overflow", "handler_module"] {
-            assert!(chat.get(f).is_none(), "the chat holds no `{f}`");
-        }
-        assert_eq!(prov["endpoint"], json!("http://box.example:8000/v1"));
-        assert_eq!(prov["kv_overflow"], json!("evict"));
-        assert_eq!(prov["memory_store_id"], json!("memory"));
+        assert_eq!(chat["can"], json!({"memory": {"call": STORE_VERBS}}));
         assert!(
-            prov.get("provider_id").is_none() && prov.get("context_strategy").is_none(),
-            "the provider holds none of the chat's"
+            !h.kernel.exists("helper_provider"),
+            "no provider is made beside it"
         );
-        // the lines, exactly, each in its holder's own record: the chat calls its store and
-        // the provider's complete/watch, the provider its store; the store keeps no list
-        assert_eq!(
-            chat["can"],
-            json!({"user": {"call": USER_VERBS}, "memory": {"call": STORE_VERBS}, "helper_provider": {"call": PV}})
-        );
-        assert_eq!(prov["can"], json!({"memory": {"call": STORE_VERBS}}));
-        assert!(
-            record_of(&h, "memory").get("can").is_none(),
-            "the store holds no line"
-        );
-        // asked again as either handler, it is the same child
-        let again = create_rec(&h, &me, &json!({"record": rec_ai(json!({}))})).await;
+        // asked again as the same handler, it is the same child
+        let again = create_rec(&h, &me, &json!({"record": chat_rec("helper", json!({}))})).await;
         assert_eq!(again, json!({"id": "helper", "existed": true}), "{again}");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1294,10 +1094,7 @@ pub(crate) mod create_tests {
             ("plain_cell", "canvas_root", "fake_store.tools"),
             ("programs", "kernel", "fake_store.tools"),
         ] {
-            let mut spec = json!({"type": "create_agent", "parent_id": parent, "id": id, "handler_module": handler});
-            if id == "canvas_ws" {
-                spec["credential_store_id"] = json!("page_credentials");
-            }
+            let spec = json!({"type": "create_agent", "parent_id": parent, "id": id, "handler_module": handler});
             let r = cps::op(&h, "kernel", spec).await;
             assert!(r.result.get("error").is_none(), "{:?}", r.result);
         }
@@ -1321,49 +1118,17 @@ pub(crate) mod create_tests {
         .result
     }
 
-    /// The page's leg makes an AI on the main canvas under the blueprint's own lines (#917):
-    /// the provider and the chat are made, the chat's line on the provider just made reaches
-    /// that one id by the named create line, and both hold the lines `make_ai` writes.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn the_page_makes_a_chat_under_the_blueprints_named_canvas_line() {
-        let (h, dir) = blueprint_world("blueprint-chat").await;
-        let r = as_page(
-            &h,
-            json!({"type": "create", "record": rec_ai(json!({"id": "pg"}))}),
-        )
-        .await;
-        assert_eq!(r, json!({"id": "pg"}), "{r}");
-        let (chat, prov) = (record_of(&h, "pg"), record_of(&h, "pg_provider"));
-        assert_eq!(chat["provider_id"], json!("pg_provider"));
-        assert_eq!(
-            chat["can"],
-            json!({"user": {"call": USER_VERBS}, "memory": {"call": STORE_VERBS}, "pg_provider": {"call": PV}})
-        );
-        assert_eq!(prov["can"], json!({"memory": {"call": STORE_VERBS}}));
-        assert_eq!(
-            h.kernel
-                .resolve_target("pg_provider")
-                .unwrap()
-                .record()
-                .parent_id
-                .as_deref(),
-            Some("pg"),
-            "the provider is the chat's child"
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// What the page's leg is answered when it makes a chat that also carries a `reflect`
-    /// line on `target` (a peer line on an existing cell).
+    /// What the page's leg is answered when it makes a chat that carries a `reflect` line on
+    /// `target` (a peer line on an existing cell).
     async fn chat_with_peer_line(h: &Host, id: &str, target: &str) -> Value {
-        as_page(h, json!({"type": "create", "record": rec_ai(json!({"id": id, "can": {target: {"call": ["reflect"]}}}))})).await
+        as_page(h, json!({"type": "create", "record": chat_rec(id, json!({target: {"call": ["reflect"]}}))})).await
     }
 
     /// The main canvas's named create line holds no line on the cells it already has: a chat
     /// carrying a peer line on one (a plain cell, a cell with a child, the child) is refused
     /// by the canvas's own lines ("a writer hands out only what its own can holds") and
-    /// nothing of it is made; a line the page's leg and the canvas both hold (`programs`) is handed out,
-    /// and a bundle the line does not name is refused.
+    /// nothing is made; a line the page's leg and the canvas both hold (`programs`) is handed
+    /// out, and a bundle the line does not name is refused.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_peer_line_on_existing_cells_is_the_canvas_lines_to_hand_out() {
         let (h, dir) = blueprint_world("blueprint-peer").await;
@@ -1375,13 +1140,10 @@ pub(crate) mod create_tests {
                 e.contains("'canvas_root' holds no call 'reflect'"),
                 "{target}: {r}"
             );
-            assert!(
-                !h.kernel.exists(&id) && !h.kernel.exists(&format!("{id}_provider")),
-                "{target}: nothing of the pair is made"
-            );
+            assert!(!h.kernel.exists(&id), "{target}: nothing is made");
         }
-        let r = as_page(&h, json!({"type": "create", "record": rec_ai(json!({"id": "p_programs", "can": {"programs": {"call": ["run"]}}}))})).await;
-        assert_eq!(r, json!({"id": "p_programs"}), "{r}");
+        let r = as_page(&h, json!({"type": "create", "record": chat_rec("p_programs", json!({"programs": {"call": ["run"]}}))})).await;
+        assert_eq!(r["id"], json!("p_programs"), "{r}");
         assert_eq!(
             record_of(&h, "p_programs")["can"]["programs"],
             json!({"call": ["run"]})
@@ -1395,27 +1157,20 @@ pub(crate) mod create_tests {
     }
 
     /// RULE C (#918): a chat the page makes on the main canvas may carry lines only on
-    /// agents made in the same create call, or ones the canvas holds itself. An EXISTING
-    /// `ai_chat` cell (`pg`) or provider (`pg_provider`) under `canvas_root` is neither: a
-    /// new chat naming either in a line is refused and nothing of the pair is made.
+    /// agents the canvas holds itself. An EXISTING `ai_chat` cell (`pg`) under `canvas_root`
+    /// is not one: a new chat naming it in a line is refused and nothing is made.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn rule_c_a_new_chat_naming_an_existing_chat_or_provider_is_refused() {
+    async fn rule_c_a_new_chat_naming_an_existing_chat_is_refused() {
         let (h, dir) = blueprint_world("blueprint-rule-c").await;
         let r = as_page(
             &h,
-            json!({"type": "create", "record": rec_ai(json!({"id": "pg"}))}),
+            json!({"type": "create", "record": chat_rec("pg", json!({}))}),
         )
         .await;
-        assert_eq!(r, json!({"id": "pg"}), "{r}");
-        for target in ["pg", "pg_provider"] {
-            let id = format!("c_{target}");
-            let r = as_page(&h, json!({"type": "create", "record": rec_ai(json!({"id": id, "can": {target: {"call": ["complete"]}}}))})).await;
-            assert!(r.get("error").is_some(), "{target}: {r}");
-            assert!(
-                !h.kernel.exists(&id) && !h.kernel.exists(&format!("{id}_provider")),
-                "{target}: nothing of the pair is made"
-            );
-        }
+        assert_eq!(r["id"], json!("pg"), "{r}");
+        let r = as_page(&h, json!({"type": "create", "record": chat_rec("c_pg", json!({"pg": {"call": ["complete"]}}))})).await;
+        assert!(r.get("error").is_some(), "{r}");
+        assert!(!h.kernel.exists("c_pg"), "nothing is made");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1574,7 +1329,7 @@ pub(crate) mod create_tests {
         let r = ask(
             "leg",
             "garage",
-            json!({"handler_module": "user.tools", "id": "u1"}),
+            json!({"handler_module": "file_bridge.tools", "id": "u1"}),
         )
         .await;
         assert!(r.get("error").is_none(), "{r}");
@@ -1623,8 +1378,7 @@ pub(crate) mod create_tests {
     }
 
     /// #616: nothing adds the key's `get` for the asker. A spec naming a key, made through the
-    /// generic `create_agent` path with no line, is made with no `credentials` line; and a pair
-    /// whose provider names no key gets none either.
+    /// generic `create_agent` path with no line, is made with no `credentials` line.
     #[tokio::test]
     async fn a_spec_naming_a_key_gets_no_credentials_line_unless_its_creator_writes_it() {
         let (h, dir) = host("nokeyline").await;
@@ -1640,19 +1394,6 @@ pub(crate) mod create_tests {
         assert!(
             rec.get("can").and_then(|c| c.get("credentials")).is_none(),
             "{rec:?}"
-        );
-        let spec = json!({"handler_module": "vllm_backend.tools", "endpoint": "http://h/v1", "model": "m1"});
-        let (prov, _chat, _asked) = pair_specs(
-            &AgentId::from("canvas_root"),
-            "helper",
-            &chat_fields(false),
-            spec.as_object().unwrap().clone(),
-            Map::new(),
-        );
-        assert_eq!(
-            prov.expect("a provider")["can"],
-            json!({"memory": {"call": STORE_VERBS}}),
-            "no key named, no line on the key store"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1728,78 +1469,16 @@ pub(crate) mod create_tests {
     }
 
     #[tokio::test]
-    async fn a_chat_refused_makes_no_provider() {
-        let (h, dir) = host("refused").await;
-        let me = AgentId::from("canvas_root");
-        let first = cps::run(|d| {
-            make_ai(
-                &h,
-                &By::Operator,
-                &me,
-                &me,
-                "taken",
-                rec_ai(json!({})).as_object().unwrap().clone(),
-                Map::new(),
-                d,
-            )
-        })
-        .await;
-        assert!(first.is_ok(), "{first:?}");
-        // the chat id is taken now: the second make is refused whole, and `taken_provider`
-        // (the first chat's child) is not replaced
-        let before = record_of(&h, "taken_provider");
-        let second = cps::run(|d| {
-            make_ai(
-                &h,
-                &By::Operator,
-                &me,
-                &me,
-                "taken",
-                rec_ai(json!({"endpoint": "http://other/v1"}))
-                    .as_object()
-                    .unwrap()
-                    .clone(),
-                Map::new(),
-                d,
-            )
-        })
-        .await;
-        assert!(second.is_err(), "the chat `taken` exists");
-        assert_eq!(
-            record_of(&h, "taken_provider"),
-            before,
-            "the provider is the first one"
-        );
-        assert!(h.kernel.exists("taken"), "the first chat is untouched");
-        // a provider id that is taken refuses the chat with it
-        let r = cps::op(&h, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": "free_provider", "handler_module": "vllm_backend.tools"})).await;
-        assert!(r.result.get("error").is_none(), "{:?}", r.result);
-        let third = cps::run(|d| {
-            make_ai(
-                &h,
-                &By::Operator,
-                &me,
-                &me,
-                "free",
-                rec_ai(json!({})).as_object().unwrap().clone(),
-                Map::new(),
-                d,
-            )
-        })
-        .await;
-        assert!(
-            third.is_err() && !h.kernel.exists("free"),
-            "no chat without its provider: {third:?}"
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[tokio::test]
     async fn delete_takes_the_chat_and_its_provider() {
         let (h, dir) = host("delete").await;
         let me = AgentId::from("canvas_root");
-        let made = create_rec(&h, &me, &json!({"record": rec_ai(json!({}))})).await;
-        assert_eq!(made, json!({"id": "helper"}), "{made}");
+        for (id, parent, hm) in [
+            ("helper", "canvas_root", "ai_chat.tools"),
+            ("helper_provider", "helper", "vllm_backend.tools"),
+        ] {
+            let r = cps::op(&h, "kernel", json!({"type": "create_agent", "parent_id": parent, "id": id, "handler_module": hm})).await;
+            assert!(r.result.get("error").is_none(), "{:?}", r.result);
+        }
         let out = cps::run(|d| CanvasBundle::delete(&h, &By::Operator, &me, "helper", d)).await;
         assert!(out.get("error").is_none(), "{out}");
         assert!(!h.kernel.exists("helper"), "the chat is gone");
@@ -1807,23 +1486,14 @@ pub(crate) mod create_tests {
             !h.kernel.exists("helper_provider"),
             "its provider, the chat's child, goes with it"
         );
-        // a new pair is made the same way
-        let again = cps::run(|d| {
-            make_ai(
-                &h,
-                &By::Operator,
-                &me,
-                &me,
-                "again",
-                rec_ai(json!({})).as_object().unwrap().clone(),
-                Map::new(),
-                d,
-            )
-        })
-        .await;
-        assert!(again.is_ok(), "{again:?}");
-        assert!(h.kernel.exists("again_provider"));
         // the provider itself is deleted like any agent, the chat stays
+        for (id, parent, hm) in [
+            ("again", "canvas_root", "ai_chat.tools"),
+            ("again_provider", "again", "vllm_backend.tools"),
+        ] {
+            let r = cps::op(&h, "kernel", json!({"type": "create_agent", "parent_id": parent, "id": id, "handler_module": hm})).await;
+            assert!(r.result.get("error").is_none(), "{:?}", r.result);
+        }
         let out =
             cps::run(|d| CanvasBundle::delete(&h, &By::Operator, &me, "again_provider", d)).await;
         assert!(out.get("error").is_none(), "{out}");
@@ -1831,72 +1501,13 @@ pub(crate) mod create_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// KEPT DIALOGS: `keep` records the dialog as a row on the canvas's store, `rename` names
+    /// it again, `dialogs` lists it with its AI live, and `reopen` binds a cell to that live
+    /// AI; a kept AI no longer in the tree is refused by name.
     #[tokio::test]
-    async fn a_chat_asked_for_names_its_provider_and_holds_its_line_on_it() {
-        let (h, dir) = host("chat-only").await;
-        let me = AgentId::from("canvas_root");
-        // in the canvas's tree: a line on it is live by position (#918)
-        let prov = cps::op(&h, "kernel", json!({"type": "create_agent", "parent_id": "canvas_root", "id": "prov", "handler_module": "vllm_backend.tools"}))
-            .await;
-        assert!(prov.result.get("error").is_none(), "{:?}", prov.result);
-        let out = create_rec(
-            &h,
-            &me,
-            &json!({"record": {"handler_module": "ai_chat.tools", "id": "mine", "provider_id": "prov", "memory_store_id": "memory"}}),
-        )
-        .await;
-        assert_eq!(out, json!({"id": "mine"}), "{out}");
-        assert!(!h.kernel.exists("mine_provider"), "no second provider");
-        assert_eq!(record_of(&h, "mine")["can"]["prov"], json!({"call": PV}));
-        assert!(
-            record_of(&h, "prov").get("can").is_none(),
-            "the provider keeps no list of callers"
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[tokio::test]
-    async fn a_chat_naming_no_provider_is_refused_and_a_taken_id_is_refused() {
-        let (h, dir) = host("admit").await;
-        let me = AgentId::from("canvas_root");
-        // a chat naming an agent that is no provider is refused by name, and that agent is untouched
-        let r = create_rec(&h, &me, &json!({"record": {"handler_module": "ai_chat.tools", "id": "mine", "provider_id": "memory", "memory_store_id": "memory"}})).await;
-        assert!(
-            r["error"]
-                .as_str()
-                .is_some_and(|e| e.contains("`memory` is not a provider")),
-            "{r}"
-        );
-        assert!(!h.kernel.exists("mine"));
-        // a chat whose id is taken is refused
-        let prov = cps::op(&h, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": "prov", "handler_module": "vllm_backend.tools"}))
-            .await;
-        assert!(prov.result.get("error").is_none(), "{:?}", prov.result);
-        let ok = create_rec(&h, &me, &json!({"record": {"handler_module": "ai_chat.tools", "id": "other", "provider_id": "prov", "memory_store_id": "memory"}})).await;
-        assert_eq!(ok, json!({"id": "other"}), "{ok}");
-        let again = cps::run(|d| make_ai(&h, &By::Operator, &me, &me, "other", json!({"handler_module": "ai_chat.tools", "provider_id": "prov", "memory_store_id": "memory"}).as_object().unwrap().clone(), Map::new(), d)).await;
-        assert!(again.is_err(), "the chat `other` exists");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[tokio::test]
-    async fn keep_records_the_pair_as_one_provider_shaped_record() {
+    async fn keep_records_a_dialog_and_reopen_binds_its_live_ai() {
         let (h, dir) = host("keep").await;
         let me = AgentId::from("canvas_root");
-        let made = cps::run(|d| {
-            make_ai(
-                &h,
-                &By::Operator,
-                &me,
-                &me,
-                "helper",
-                rec_ai(json!({})).as_object().unwrap().clone(),
-                Map::new(),
-                d,
-            )
-        })
-        .await;
-        assert!(made.is_ok(), "{made:?}");
         // the kept dialog is a row on the project's store: that store keeps rows
         cps::op(
             &h,
@@ -1904,119 +1515,74 @@ pub(crate) mod create_tests {
             json!({"type": "delete_agent", "id": "memory"}),
         )
         .await;
-        let store = cps::op(&h, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": "memory", "handler_module": "fake_store.tools"}))
-            .await;
-        assert!(store.result.get("error").is_none(), "{:?}", store.result);
-        fantastic_kernel::test_support::grant(
-            &h.kernel,
-            fantastic_setup::testing::PERSON,
-            "memory",
-            json!({"call": ["*"]}),
-        );
+        for (id, parent, hm) in [
+            ("memory", "kernel", "fake_store.tools"),
+            ("helper", "canvas_root", "ai_chat.tools"),
+        ] {
+            let r = cps::op(&h, "kernel", json!({"type": "create_agent", "parent_id": parent, "id": id, "handler_module": hm})).await;
+            assert!(r.result.get("error").is_none(), "{:?}", r.result);
+        }
         // the shell's own calls: the operator's
-        let out = fantastic_kernel::send::as_operator(cps::run(|d| {
-            CanvasBundle::keep(
-                &h,
-                &By::Operator,
-                &me,
-                verbs::Keep {
-                    id: "helper".into(),
-                    name: Some("kept".into()),
-                },
-                d,
-            )
+        let call = |c: verbs::Call| {
+            let (h, me) = (h.clone(), me.clone());
+            fantastic_kernel::send::as_operator(async move {
+                cps::run(|d| CanvasBundle::run(&h, &By::Operator, &me, c, d)).await
+            })
+        };
+        let out = call(verbs::Call::Keep(verbs::Keep {
+            id: "helper".into(),
+            name: Some("kept".into()),
         }))
         .await;
-        assert_eq!(out["kept"], json!("helper"), "{out}");
-        let rows = fantastic_kernel::send::as_operator(cps::run(|d| {
-            CanvasBundle::dialogs_map(&h, &By::Operator, &me, d)
+        assert_eq!(out, json!({"kept": "helper", "name": "kept"}), "{out}");
+        let out = call(verbs::Call::Rename(verbs::Rename {
+            id: "helper".into(),
+            name: "renamed".into(),
         }))
-        .await
-        .unwrap();
-        let rec = &rows["helper"]["record"];
-        assert_eq!(
-            rec["handler_module"],
-            json!("vllm_backend.tools"),
-            "the provider's handler, not the chat's"
-        );
-        assert_eq!(
-            rec["endpoint"],
-            json!("http://box.example:8000/v1"),
-            "the provider's fields"
-        );
-        assert_eq!(rec["context_strategy"], json!("none"), "under the chat's");
-        assert!(
-            rec.get("provider_id").is_none(),
-            "the saved set-up names no provider: it is made again at reopen"
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[tokio::test]
-    async fn keep_writes_the_saved_set_up_on_the_dialog_row_and_not_on_the_chat_record() {
-        let (h, dir) = host("keep-saved").await;
-        let me = AgentId::from("canvas_root");
-        let made = cps::run(|d| {
-            make_ai(
-                &h,
-                &By::Operator,
-                &me,
-                &me,
-                "helper",
-                rec_ai(json!({})).as_object().unwrap().clone(),
-                Map::new(),
-                d,
-            )
-        })
         .await;
-        assert!(made.is_ok(), "{made:?}");
-        assert!(
-            meta_has_no_saved(&h, "helper"),
-            "a made chat carries no `saved` field"
+        assert_eq!(out, json!({"id": "helper", "name": "renamed"}), "{out}");
+        let out = call(verbs::Call::Dialogs(verbs::Dialogs {})).await;
+        assert_eq!(
+            out,
+            json!({"dialogs": [{"id": "helper", "name": "renamed", "live": true}]}),
+            "the newest row wins"
+        );
+        let out = call(verbs::Call::Reopen(verbs::Reopen {
+            id: "helper".into(),
+        }))
+        .await;
+        assert_eq!(
+            out,
+            json!({"id": "helper", "root": "helper", "name": "renamed", "shared": true}),
+            "{out}"
         );
         cps::op(
             &h,
             "kernel",
-            json!({"type": "delete_agent", "id": "memory"}),
+            json!({"type": "delete_agent", "id": "helper"}),
         )
         .await;
-        let store = cps::op(&h, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": "memory", "handler_module": "fake_store.tools"}))
-            .await;
-        assert!(store.result.get("error").is_none(), "{:?}", store.result);
-        fantastic_kernel::test_support::grant(
-            &h.kernel,
-            fantastic_setup::testing::PERSON,
-            "memory",
-            json!({"call": ["*"]}),
-        );
-        // what `spawn` hands over: the set-up's name, kept on the row (ai_settings reads it from here)
-        // the shell's own calls: the operator's
-        let out = fantastic_kernel::send::as_operator(cps::run(|d| {
-            CanvasBundle::keep_with(
-                &h,
-                &By::Operator,
-                &me,
-                "helper".into(),
-                None,
-                Some("mine".into()),
-                d,
-            )
+        let out = call(verbs::Call::Reopen(verbs::Reopen {
+            id: "helper".into(),
         }))
         .await;
-        assert_eq!(out["kept"], json!("helper"), "{out}");
-        let rows = fantastic_kernel::send::as_operator(cps::run(|d| {
-            CanvasBundle::dialogs_map(&h, &By::Operator, &me, d)
+        assert!(
+            out["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("not in the tree")),
+            "{out}"
+        );
+        let out = call(verbs::Call::Reopen(verbs::Reopen {
+            id: "nobody".into(),
         }))
-        .await
-        .unwrap();
-        assert_eq!(rows["helper"]["saved"], json!("mine"), "{rows:?}");
-        assert!(rows["helper"]["record"].get("saved").is_none(), "{rows:?}");
-        assert!(meta_has_no_saved(&h, "helper"));
+        .await;
+        assert!(
+            out["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("no kept dialog")),
+            "{out}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    fn meta_has_no_saved(h: &Host, id: &str) -> bool {
-        CanvasBundle::meta_of(h, id).is_some_and(|m| !m.contains_key("saved"))
     }
 
     #[tokio::test]
@@ -2064,17 +1630,15 @@ pub(crate) mod create_tests {
         for (p, arg) in [
             (json!({"type": "create", "record": "x"}), "record"),
             (json!({"type": "delete", "id": 3}), "id"),
-            (json!({"type": "spawn", "saved": ""}), "saved"),
-            (json!({"type": "spawn", "stamp": []}), "stamp"),
+            (json!({"type": "spawn", "bundle": ""}), "bundle"),
             (
-                json!({"type": "spawn", "peer_grants": "all"}),
-                "peer_grants",
+                json!({"type": "spawn", "bundle": "b", "stamp": []}),
+                "stamp",
             ),
             (json!({"type": "keep", "id": "a", "name": 3}), "name"),
             (json!({"type": "rename", "id": "a", "name": 3}), "name"),
-            (json!({"type": "reopen", "id": "a", "stamp": 1}), "stamp"),
+            (json!({"type": "reopen", "id": 1}), "id"),
             (json!({"type": "add_mcp", "url": "  "}), "url"),
-            (json!({"type": "configure_mcp", "id": "a", "key": 3}), "key"),
             (
                 json!({"type": "configure_mcp", "id": "a", "url": ""}),
                 "url",
@@ -2124,17 +1688,12 @@ pub(crate) mod create_tests {
             "handler_module",
             "agents",
         ] {
-            for (verb, extra) in [("spawn", json!({})), ("reopen", json!({"id": "a"}))] {
-                let mut call = extra;
-                call["type"] = json!(verb);
-                call["stamp"] = json!({f: "x"});
-                let r = ask(call).await;
-                assert_eq!(
-                    why(&r),
-                    (Some("bad_arg".into()), Some(format!("stamp.{f}"))),
-                    "{verb} {f}: {r}"
-                );
-            }
+            let r = ask(json!({"type": "spawn", "bundle": "b", "stamp": {f: "x"}})).await;
+            assert_eq!(
+                why(&r),
+                (Some("bad_arg".into()), Some(format!("stamp.{f}"))),
+                "spawn {f}: {r}"
+            );
         }
         // the record declares `main` and no other field
         let bundle = &CanvasBundle as &dyn fantastic_kernel::Bundle;
@@ -2148,33 +1707,6 @@ pub(crate) mod create_tests {
         assert!(bundle
             .check_record("update_agent", &fields(json!({"stray": 1})))
             .is_err());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[tokio::test]
-    async fn an_ai_naming_a_store_of_its_own_holds_its_line_on_that_store() {
-        let (h, dir) = host("own").await;
-        cps::op(&h, "kernel", json!({"type": "create_agent", "parent_id": "canvas_root", "id": "own_store", "handler_module": fantastic_core::HANDLER_MODULE}))
-            .await;
-        let out = create_rec(
-            &h,
-            &AgentId::from("canvas_root"),
-            &json!({"record": {"handler_module": "vllm_backend.tools", "id": "helper2", "memory_store_id": "own_store"}}),
-        )
-        .await;
-        assert_eq!(out, json!({"id": "helper2"}), "{out}");
-        assert_eq!(
-            record_of(&h, "helper2")["memory_store_id"],
-            json!("own_store")
-        );
-        assert_eq!(
-            record_of(&h, "helper2")["can"]["own_store"],
-            json!({"call": STORE_VERBS})
-        );
-        assert!(
-            record_of(&h, "helper2")["can"].get("memory").is_none(),
-            "no line on the project's store"
-        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2194,248 +1726,94 @@ pub(crate) mod create_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    fn the_pair_specs_split_the_fields_and_merge_the_callers_lines_over_the_defaults() {
-        let me = AgentId::from("canvas_root");
-        let spec = json!({
-            "handler_module": "vllm_backend.tools",
-            "endpoint": "http://h/v1",
-            "credentials": {"store": "credentials", "ref": "vllm/h"},
-            "model": "m1",
-            "caching": "auto",
-            "temperature": 0.5,
-            "max_tokens": 4096,
-            "can": {"tool_a": {"call": ["run"]}, "memory": {"call": ["read"]}},
-        });
-        let (prov, chat, asked) = pair_specs(
-            &me,
-            "helper",
-            &chat_fields(true),
-            spec.as_object().unwrap().clone(),
-            Map::from_iter([("peer_b".to_string(), json!({"call": ["send"]}))]),
-        );
-        let prov = prov.expect("a provider");
-        assert_eq!(
-            (
-                prov["type"].clone(),
-                prov["parent_id"].clone(),
-                prov["id"].clone()
-            ),
-            (
-                json!("create_agent"),
-                json!("canvas_root"),
-                json!("helper_provider")
-            )
-        );
-        assert_eq!(prov["handler_module"], json!("vllm_backend.tools"));
-        assert_eq!(prov["endpoint"], json!("http://h/v1"));
-        assert_eq!(prov["model"], json!("m1"));
-        assert!(prov.get("caching").is_none() && prov.get("provider_id").is_none());
-        // the request knobs are the chat's (#632)
-        assert!(
-            prov.get("temperature").is_none() && prov.get("max_tokens").is_none(),
-            "{prov:?}"
-        );
-        assert_eq!(
-            (chat["temperature"].clone(), chat["max_tokens"].clone()),
-            (json!(0.5), json!(4096))
-        );
-        // the key's `get` is the provider's line; the caller's tool lines are the chat's
-        assert_eq!(
-            prov["can"],
-            json!({"memory": {"call": STORE_VERBS}, "credentials": {"call": ["get"]}})
-        );
-        assert_eq!(chat["handler_module"], json!("ai_chat.tools"));
-        assert_eq!(chat["id"], json!("helper"));
-        assert_eq!(chat["provider_id"], json!("helper_provider"));
-        assert_eq!(chat["memory_store_id"], json!("memory"));
-        assert_eq!(chat["caching"], json!("auto"));
-        assert!(chat.get("endpoint").is_none() && chat.get("credentials").is_none());
-        // the caller's own `memory` line wins a clash; the store is named either way
-        assert_eq!(chat["can"]["memory"], json!({"call": ["read"]}));
-        assert_eq!(chat["can"]["tool_a"], json!({"call": ["run"]}));
-        assert_eq!(chat["can"]["peer_b"], json!({"call": ["send"]}));
-        assert_eq!(
-            chat["can"]["helper_provider"],
-            json!({"call": ["complete", "watch", "capabilities"]})
-        );
-        assert!(chat["can"].get("credentials").is_none());
-        assert!(
-            chat.get("callable_by").is_none(),
-            "no target keeps a list of callers"
-        );
-        // the lines a new chat cell gets: the person's questions, the system block's `read` and `watch`
-        assert_eq!(
-            chat["can"]["user"],
-            json!({"call": ["inquiry", "inquiries"]}),
-            "a chat never answers a question"
-        );
-        assert_eq!(
-            chat["can"]["prompt_file"],
-            json!({"call": ["read", "watch"]})
-        );
-        // the lines the ASKER supplied, apart: the caller's (winning a clash) and the peer's
-        assert_eq!(
-            Value::Object(asked),
-            json!({"peer_b": {"call": ["send"]}, "tool_a": {"call": ["run"]}, "memory": {"call": ["read"]}})
-        );
-        // no system block view here: no line on it; the store line carries `copy` for a fork
-        let (_, chat, _) = pair_specs(
-            &me,
-            "h2",
-            &chat_fields(false),
-            json!({"handler_module": "vllm_backend.tools"})
-                .as_object()
-                .unwrap()
-                .clone(),
-            Map::new(),
-        );
-        assert!(chat["can"].get("prompt_file").is_none());
-        assert_eq!(
-            chat["can"]["memory"],
-            json!({"call": ["append", "read", "copy", "search"]})
-        );
-    }
-
-    /// What a canvas's chats are given is what its record names: the store, the person, and
-    /// the system block once its view is in the tree; a canvas naming no store makes no chat.
+    /// `presets` answers the presets and what the canvas's record names, and runs nothing.
     #[tokio::test]
-    async fn a_canvas_names_its_chats_store_person_and_system_block() {
-        let (h, dir) = host("chatfields").await;
-        let f = ChatFields::of(&h, "canvas_root").unwrap();
-        assert_eq!(
-            f,
-            ChatFields {
-                store: "memory".into(),
-                prompt: None,
-                person: Some(fantastic_setup::testing::PERSON.into())
-            },
-            "no view in the tree: no block"
-        );
-        let named = cps::op(&h, "kernel", json!({"type": "update_agent", "id": "canvas_root", "file_bridge_id": "creds", "system_prompt_file": "p.md"})).await;
+    async fn presets_answers_the_records_and_what_the_canvas_names() {
+        let (h, dir) = host("presets").await;
+        let named = cps::op(&h, "kernel", json!({"type": "update_agent", "id": "canvas_root", "sidebar_id": "left", "programs_id": "finder"})).await;
         assert!(named.result.get("error").is_none(), "{:?}", named.result);
-        assert_eq!(
-            ChatFields::of(&h, "canvas_root").unwrap().prompt,
-            Some(("creds".into(), "p.md".into()))
-        );
-        let err = ChatFields::of(&h, fantastic_setup::testing::PERSON).unwrap_err();
-        assert!(err.contains("memory_store_id"), "{err}");
-        // what `pair_specs` writes: the person's questions line and the block, on the chat
-        let (_, chat, _) = pair_specs(
-            &AgentId::from("canvas_root"),
-            "c",
-            &ChatFields::of(&h, "canvas_root").unwrap(),
-            json!({"handler_module": "vllm_backend.tools"})
-                .as_object()
-                .unwrap()
-                .clone(),
-            Map::new(),
-        );
-        assert_eq!(
-            chat["can"][fantastic_setup::testing::PERSON],
-            json!({"call": USER_VERBS})
-        );
-        assert_eq!(
-            (
-                chat["file_bridge_id"].clone(),
-                chat["system_prompt_file"].clone()
-            ),
-            (json!("creds"), json!("p.md"))
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// `presets` answers the presets and the saved set-ups' default, and runs nothing; a
-    /// canvas that may not read the saved set-ups still gets the records, the sidebar and
-    /// the coding agents' finder.
-    #[tokio::test]
-    async fn presets_answers_without_the_saved_set_ups_it_may_not_read() {
-        let (h, dir) = host("presets_saved").await;
-        let home = cps::op(&h, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": fantastic_setup::testing::HOME, "handler_module": fantastic_user_home_store::user_store::HANDLER_MODULE})).await;
-        assert!(home.result.get("error").is_none(), "{:?}", home.result);
         let me = AgentId::from("canvas_root");
-        let ask = || {
-            let item = fantastic_kernel::Item::new(me.clone(), json!({"type": "presets"}));
-            fantastic_kernel::test_support::as_agent(
-                "canvas_root",
-                fantastic_kernel::test_support::send_settled(&h.kernel, vec![item]),
-            )
-        };
-        fantastic_kernel::test_support::grant(
-            &h.kernel,
+        let item = fantastic_kernel::Item::new(me.clone(), json!({"type": "presets"}));
+        let r = fantastic_kernel::test_support::as_agent(
             "canvas_root",
-            fantastic_setup::testing::HOME,
-            json!({"call": ["load_tree"]}),
-        );
-        let r = ask().await.remove(0).result;
-        assert!(r.get("preferred").is_some(), "{r}");
-        assert_eq!(r["programs"], json!("programs"));
-        // no line on the saved set-ups: the rest, no `preferred`
-        fantastic_kernel::test_support::grant(
-            &h.kernel,
-            "canvas_root",
-            fantastic_setup::testing::HOME,
-            json!({"call": ["reflect"]}),
-        );
-        let r = ask().await.remove(0).result;
-        assert!(
-            r.get("error").is_none() && r.get("preferred").is_none(),
-            "{r}"
-        );
+            fantastic_kernel::test_support::send_settled(&h.kernel, vec![item]),
+        )
+        .await
+        .remove(0)
+        .result;
+        assert!(r.get("error").is_none(), "{r}");
+        assert_eq!(r["programs"], json!("finder"), "the record's `programs_id`");
         assert_eq!(
             (
                 r["sidebar"].clone(),
                 r["records"]["file"]["handler_module"].clone()
             ),
-            (json!("sidebar"), json!("file_bridge.tools"))
+            (json!("left"), json!("file_bridge.tools"))
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Every request knob (#632) a spec carries lands on the chat and never on its provider.
-    #[test]
-    fn pair_specs_routes_every_knob_to_the_chat() {
-        let me = AgentId::from("canvas_root");
-        let mut spec = Map::new();
-        spec.insert("handler_module".into(), json!("vllm_backend.tools"));
-        for k in fantastic_ai::record::KNOBS {
-            spec.insert(k.to_string(), json!(format!("v_{k}")));
-        }
-        let (prov, chat, _) = pair_specs(&me, "helper", &chat_fields(false), spec, Map::new());
-        let prov = prov.expect("a provider");
-        for k in fantastic_ai::record::KNOBS {
-            assert_eq!(
-                chat.get(k),
-                Some(&json!(format!("v_{k}"))),
-                "{k} on the chat"
-            );
-            assert!(
-                prov.get(k).is_none(),
-                "{k} leaked to the provider: {prov:?}"
-            );
-        }
+    /// #920: the page reads the skin and the background off the canvas it opens: the canvas's
+    /// reflect carries what its record names, and a canvas naming none carries none.
+    #[tokio::test]
+    async fn the_canvas_reflect_names_the_skin_and_background_its_record_names() {
+        let (h, dir) = host("look").await;
+        let reflect = || async {
+            cps::op(&h, "canvas_root", json!({"type": "reflect"}))
+                .await
+                .result
+        };
+        let r = reflect().await;
+        assert!(
+            r.get("skin_id").is_none() && r.get("background_id").is_none(),
+            "{r}"
+        );
+        let named = cps::op(&h, "kernel", json!({"type": "update_agent", "id": "canvas_root", "skin_id": "look", "background_id": "backdrop"})).await;
+        assert!(named.result.get("error").is_none(), "{:?}", named.result);
+        let r = reflect().await;
+        assert_eq!(
+            (r["skin_id"].clone(), r["background_id"].clone()),
+            (json!("look"), json!("backdrop")),
+            "{r}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The pages records come from the canvass presets: a terminal is an exec agent with a
-    /// login shell, a file view sits on `files` with its line there, and the sidebar is named.
+    /// login shell, a file view sits on the bridge the canvas's record names with its line
+    /// there, and the sidebar and the finder are the ones its record names (#920).
     #[test]
-    fn the_presets_name_the_pages_records_and_ids() {
-        let p = stock_presets().expect("presets.yaml parses");
+    fn the_presets_name_the_pages_records_and_what_the_canvas_consumes() {
+        let p = consumed(
+            stock_presets().expect("presets.yaml parses"),
+            &serde_json::from_value(
+                json!({"sidebar_id": "left", "programs_id": "finder", "files_id": "project"}),
+            )
+            .expect("a record"),
+        );
         assert_eq!(
             p["records"]["terminal"]["handler_module"],
             json!("exec_bridge.tools")
         );
         assert_eq!(p["records"]["terminal"]["shell"], json!("login"));
-        assert_eq!(p["records"]["file"]["bridge"], json!("files"));
+        assert_eq!(p["records"]["file"]["bridge"], json!("project"));
         assert_eq!(
-            p["records"]["file"]["can"]["files"]["call"],
+            p["records"]["file"]["can"]["project"]["call"],
             json!(["list", "read", "watch_path", "unwatch_path", "watch"])
         );
-        assert_eq!(p["sidebar"], json!("sidebar"));
+        assert_eq!(p["sidebar"], json!("left"));
         assert_eq!(
             p["programs"],
-            json!("programs"),
-            "the coding agents' finder, by its id"
+            json!("finder"),
+            "the coding agents' finder, by the record's id"
+        );
+        assert!(p.get("file_line").is_none(), "{p:?}");
+        let bare = consumed(stock_presets().expect("parses"), &Map::new());
+        assert!(
+            bare.get("sidebar").is_none()
+                && bare.get("programs").is_none()
+                && bare["records"]["file"].get("bridge").is_none(),
+            "a canvas that names none consumes none: {bare:?}"
         );
     }
 }

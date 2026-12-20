@@ -138,10 +138,7 @@ impl Provider for OllamaProvider {
     ) -> Result<ProviderStream, ProviderError> {
         // NO guessy default: fail loud before the wire if no model is named.
         if self.model.is_empty() {
-            return Err(ProviderError::raised(
-                "ollama_backend: no `model` set — this connector does not \
-                 guess one. Name a model on the agent record (model=...).",
-            ));
+            return Err(ProviderError::raised(REFUSALS.text("no_model")));
         }
         let mut options = serde_json::Map::new();
         if let Some(t) = self.temperature {
@@ -186,8 +183,9 @@ impl Provider for OllamaProvider {
         let sent = within(self.stream_idle, req.send())
             .await
             .map_err(|s| s.error(BACKEND, &self.endpoint))?;
-        let resp =
-            sent.map_err(|e| ProviderError::transport(format!("ollama: request failed: {e}")))?;
+        let resp = sent.map_err(|e| {
+            ProviderError::transport(REFUSALS.render("request_failed", &[("e", &e.to_string())]))
+        })?;
         if !resp.status().is_success() {
             // THE TEXT: the ollama SDK raises `ResponseError(body,
             // status)`, which reads the body's `error` field (the raw body when
@@ -200,7 +198,10 @@ impl Provider for OllamaProvider {
                 .and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_string))
                 .unwrap_or(text);
             return Err(ProviderError {
-                message: format!("{error} (status code: {code})"),
+                message: REFUSALS.render(
+                    "status_code",
+                    &[("error", &error), ("code", &code.to_string())],
+                ),
                 kind: "ResponseError",
                 // the shared classifier: a 5xx is the link, a 401 or 404 no retry mends
                 class: fantastic_ai::provider::http_class(code),
@@ -281,9 +282,9 @@ fn consume_ndjson(
                             // drops an unterminated tail rather than persisting a
                             // fragment.
                             finished = true;
-                            pending.push_back(Err(ProviderError::transport(format!(
-                                "ollama: stream error: {e}"
-                            ))));
+                            pending.push_back(Err(ProviderError::transport(
+                                REFUSALS.render("stream_error", &[("e", &e.to_string())]),
+                            )));
                             continue;
                         }
                     }
@@ -382,9 +383,9 @@ fn decode_chunk_into(
 ) {
     // An `{"error": "..."}` line after the 200 is a failed pass, not an end of stream (issue #945).
     if let Some(e) = parsed.get("error").and_then(Value::as_str) {
-        out.push_back(Err(ProviderError::transport(format!(
-            "ollama: stream error: {e}"
-        ))));
+        out.push_back(Err(ProviderError::transport(
+            REFUSALS.render("stream_error", &[("e", &e.to_string())]),
+        )));
         return;
     }
     let Some(msg) = parsed.get("message") else {
@@ -455,6 +456,9 @@ pub struct OllamaRecord {
     /// The fields every provider takes.
     #[serde(flatten)]
     pub provider: ProviderRecord,
+    /// The request knobs this provider sends with every pass, loaded from its own settings (#632).
+    #[serde(flatten)]
+    pub knobs: fantastic_ai::record::RequestKnobs,
 }
 
 fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; OllamaRecord);
@@ -512,9 +516,13 @@ impl Handler for OllamaBackendBundle {
         let prepare: fantastic_ai::remote_provider::Prepare =
             Box::new(move |key, args, _chosen| {
                 Box::pin(async move {
-                    server::resolve(&id, &k, key.as_ref())
-                        .await
-                        .map(|write| fantastic_ai::remote_provider::Prepared { args, write })
+                    server::resolve(&id, &k, key.as_ref()).await.map(|write| {
+                        fantastic_ai::remote_provider::Prepared {
+                            args,
+                            write,
+                            pass: Map::new(),
+                        }
+                    })
                 })
             });
         // THE PROVIDER VERBS (`complete`, `models`, `set_default_model`): an AI chat completes here
@@ -632,7 +640,7 @@ fn reflect_reply(agent_id: &AgentId, kernel: &Kernel) -> Value {
     Value::Object(out)
 }
 
-/// The sampling temperature: the pass's (the calling chat's knob), else none (the server's default).
+/// The sampling temperature: the provider's knob (#632), else none (the server's default).
 fn temperature_of(meta: &Map<String, Value>) -> Option<f64> {
     meta.get("temperature").and_then(Value::as_f64)
 }
@@ -650,6 +658,10 @@ mod tests;
 
 #[cfg(test)]
 mod tests_server;
+
+/// This crate's refusal and error texts, by key (#760).
+pub(crate) static REFUSALS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/refusals.txt"));
 
 /// The descriptions of this crate's verb and record schemas, by key (#760).
 pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =

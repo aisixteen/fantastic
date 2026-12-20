@@ -1,7 +1,7 @@
 // THE DOCK'S STYLE (#1099): every colour, radius and font through the skin's tokens. It is put in
 // the shadow root a dock is drawn in (the page's CSS stops there).
 
-import { tint, tok } from "../skin/css.ts";
+import { tint, tok } from "../skin/css.js";
 
 export const DOCK_CSS = `
   .dock { position: relative; display: flex; width: 100%; height: 100%; min-width: 0; min-height: 0; box-sizing: border-box;

@@ -1,0 +1,19 @@
+[package]
+name = "fantastic-background"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+publish = false
+description = "`background.tools` (#845): the one background agent: the page's embedded list of backgrounds by name (stock scenes and plain shaders), the one drawn picked by name in its record."
+
+[dependencies]
+fantastic-kernel = { path = "../../../lib/rust/crates/fantastic-kernel" }
+async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
+schemars = { version = "0.8", features = ["preserve_order"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+tokio = { version = "1.40", features = ["sync", "rt"] }
+
+[dev-dependencies]
+fantastic-kernel = { path = "../../../lib/rust/crates/fantastic-kernel", features = ["test-support"] }
+tokio = { version = "1.40", features = ["macros", "rt-multi-thread", "sync", "time"] }

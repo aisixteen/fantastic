@@ -880,6 +880,7 @@ impl Kernel {
                 order.push(agent.id.clone());
             }
         }
+        crate::lifecycle::undelete(self, &agent.id);
         self.grants_register(&agent);
     }
 

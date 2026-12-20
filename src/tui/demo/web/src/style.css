@@ -1,7 +1,7 @@
 /* THE DEMO — dark, always (the product's rule), one magenta→violet accent.
    One page for a phone and a desktop: below 900px the section list becomes a
    row of chips above the stage; the diagram picks its tall or wide stage from
-   its own box (app.ts). */
+   its own box (app.js). */
 
 :root {
   --bg: #0f0e14;

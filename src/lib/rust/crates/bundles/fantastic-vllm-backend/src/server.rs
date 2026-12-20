@@ -92,10 +92,7 @@ async fn get(
     let unreachable = || {
         fail(
             field,
-            format!(
-                "{field}: GET {url} failed — the server is not reachable there; set \
-                 {field} on the record"
-            ),
+            crate::REFUSALS.render("unreachable", &[("field", field), ("url", &url)]),
         )
     };
     let resp = req.send().await.map_err(|_| unreachable())?;
@@ -105,9 +102,13 @@ async fn get(
             status: Some(status),
             ..fail(
                 field,
-                format!(
-                    "{field}: GET {url} answered HTTP {status} — the server (or a door in \
-                     front of it) does not serve it; set {field} on the record"
+                crate::REFUSALS.render(
+                    "http_status",
+                    &[
+                        ("field", field),
+                        ("url", &url),
+                        ("status", &status.to_string()),
+                    ],
                 ),
             )
         });
@@ -129,7 +130,12 @@ pub fn served_model(
     let data = serde_json::from_str::<Value>(body)
         .ok()
         .and_then(|v| v.get("data").and_then(Value::as_array).cloned())
-        .ok_or_else(|| fail(field, format!("{field}: GET {url} is not a model list")))?;
+        .ok_or_else(|| {
+            fail(
+                field,
+                crate::REFUSALS.render("not_a_model_list", &[("field", field), ("url", url)]),
+            )
+        })?;
     let entries: Vec<Map<String, Value>> = data
         .into_iter()
         .filter_map(|m| m.as_object().cloned())
@@ -153,7 +159,7 @@ pub fn served_model(
             [one] => Ok(one.clone()),
             _ => Err(fail(
                 "model",
-                format!("model: {url} serves {served} — not one model; set model on the record"),
+                crate::REFUSALS.render("serves", &[("url", url), ("served", &served)]),
             )),
         };
     };
@@ -163,7 +169,15 @@ pub fn served_model(
         .ok_or_else(|| {
             fail(
                 field,
-                format!("{field}: {url} does not serve model '{model}' — it serves {served}"),
+                crate::REFUSALS.render(
+                    "does_not_serve",
+                    &[
+                        ("field", field),
+                        ("url", url),
+                        ("model", model),
+                        ("served", &served),
+                    ],
+                ),
             )
         })
 }
@@ -192,8 +206,9 @@ pub fn max_model_len(
             };
             Err(fail(
                 field,
-                format!(
-                    "{field}: {url} names no max_model_len or meta.n_ctx for {id}; set {field} on the record"
+                crate::REFUSALS.render(
+                    "names_no_window",
+                    &[("field", field), ("url", url), ("id", &id)],
                 ),
             ))
         }
@@ -250,10 +265,13 @@ pub fn kv_slots(body: &str, url: &str) -> Result<i64, ServerReadError> {
     if lines.len() != 1 {
         return Err(fail(
             "kv_slots",
-            format!(
-                "kv_slots: {url} carries {} {INFO} lines, not one — set kv_slots on the \
-                 record",
-                lines.len()
+            crate::REFUSALS.render(
+                "info_lines",
+                &[
+                    ("url", url),
+                    ("count", &lines.len().to_string()),
+                    ("info", INFO),
+                ],
             ),
         ));
     }
@@ -264,20 +282,14 @@ pub fn kv_slots(body: &str, url: &str) -> Result<i64, ServerReadError> {
     let Some((raw, value)) = raw.and_then(|r| r.trim().parse::<f64>().ok().map(|f| (r, f))) else {
         return Err(fail(
             "kv_slots",
-            format!(
-                "kv_slots: {url} names no kv_cache_max_concurrency — set kv_slots on the \
-                 record"
-            ),
+            crate::REFUSALS.render("no_concurrency", &[("url", url)]),
         ));
     };
     let slots = value.floor();
     if slots < 1.0 {
         return Err(fail(
             "kv_slots",
-            format!(
-                "kv_slots: {url} holds {raw} full-length conversations, under one — set \
-                 kv_slots on the record"
-            ),
+            crate::REFUSALS.render("under_one", &[("url", url), ("raw", &raw)]),
         ));
     }
     #[allow(clippy::cast_possible_truncation)]
@@ -341,10 +353,7 @@ pub async fn read(
         let Some(url) = metrics_url(rec) else {
             return Err(fail(
                 "kv_slots",
-                format!(
-                    "kv_slots: the endpoint {endpoint} does not end in /v1, so the server's \
-                     metrics page is not known — set metrics_url or kv_slots on the record"
-                ),
+                crate::REFUSALS.render("no_metrics_url", &[("endpoint", &endpoint)]),
             ));
         };
         let key = secret
@@ -390,7 +399,7 @@ pub async fn resolve(
         let first = values.keys().next().cloned().unwrap_or_default();
         let mut r = refusal(
             BAD_ARG,
-            format!("the server's values do not fit the record: {bad}"),
+            crate::REFUSALS.render("values_do_not_fit", &[("bad", &bad)]),
         );
         with(&mut r, "arg", json!(first));
         return Err(r);

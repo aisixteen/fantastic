@@ -11,7 +11,8 @@ Now fit starts on the agents list's first chat, and a click on another chat in t
 
 ## Tested
 
-- Kernel part: two chats `a` and `b` are made on `canvas_root` with the canvas's own `create` call, and
+- Kernel part: two chats `a` and `b` are made on `canvas_root` with the canvas's own `create` call (it makes
+  exactly the record it is given, #1165: an `ai_chat.tools` record with no provider, a row and a cell only), and
   `new_canvas` makes `canvas_second`; each call answers the id it made, and `canvas_second`'s state has no cell.
 - UI part: the page opens on `canvas_second` (1400x900, no remembered view), the UI step clicks chat `b`
   in the agents list, and the page state shows fit chosen and drawn with the one frame `b`.

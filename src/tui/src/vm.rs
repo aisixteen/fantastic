@@ -31,7 +31,7 @@ use tokio::sync::{mpsc, watch};
 
 use crate::app::{App, Link};
 use crate::env::Paths;
-use crate::ev::{BootStep, Cmd, Ev};
+use crate::ev::{Cmd, Ev, Got};
 use fantastic_host::Host;
 
 /// 60 Hz: the most often a CHANGE is drawn (requests between ticks coalesce).
@@ -94,8 +94,6 @@ pub struct Boot {
     pub port: Option<u16>,
     /// `--host`: the address `web` binds, stored on its record like `port`.
     pub bind: Option<String>,
-    /// `ai BACKEND …`: the root AI's backend (`fantastic-setup/root_ai`).
-    pub ai: Option<fantastic_setup::root_ai::Backend>,
     /// `run COMMAND…`: the program the terminal (or a canvas cell) runs.
     pub run: Option<Vec<String>>,
     /// A terminal View is attached (it sizes the ViewModel).
@@ -114,16 +112,13 @@ fn failed() {
     FAILED.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
-/// A boot step the command line asked for (`ai BACKEND …`, `run COMMAND…`) ended: said on
-/// the announce line and in the notes; one that cannot be done is a loud stop, like no page.
+/// The boot step the command line asked for (`run COMMAND…`) ended: said on the announce
+/// line and in the notes; one that cannot be done is a loud stop, like no page.
 fn booted(app: &mut App, boot: &Boot, ev: &Ev) {
-    let Ev::Boot { step, result } = ev else {
+    let Ev::Boot { result } = ev else {
         return;
     };
-    let what = match step {
-        BootStep::Ai => "ai",
-        BootStep::Run => "run",
-    };
+    let what = "run";
     match result {
         Ok(said) => {
             boot.say(&format!("fantastic: {said}"));
@@ -139,13 +134,12 @@ fn booted(app: &mut App, boot: &Boot, ev: &Ev) {
 }
 
 /// THE WEB SERVED (`Ev::Served`, the `web` boot's settle; #920): with the canvas asked for,
-/// its URL is said, the run file written and `home` told (a call: its refusal comes back as
-/// a note); no page is a loud stop, like a boot step that cannot be done. True once served.
+/// its URL is said and `home` told (a call: its refusal comes back as a note); no page is a
+/// loud stop, like a boot step that cannot be done. True once served.
 async fn served(
     app: &mut App,
     boot: &Boot,
     host: Option<&Arc<Host>>,
-    paths: &Paths,
     tx: &mpsc::Sender<Ev>,
     ev: &Ev,
 ) -> bool {
@@ -155,9 +149,6 @@ async fn served(
         Ok(Some(urls)) => {
             boot.say(&format!("fantastic: the canvas: {}", urls.canvas));
             app.note(format!("the canvas: {}", urls.canvas));
-            if let Err(e) = crate::kern::web::write_run_file(&paths.store, urls) {
-                app.note(format!("the run file: {e}"));
-            }
             if let Some(h) = host {
                 let tx2 = tx.clone();
                 crate::kern::user_store::set_canvas(
@@ -317,7 +308,6 @@ async fn run(
             match r {
                 Ok(h) => {
                     app.cfg = h.cfg.clone();
-                    app.named = crate::app::Named::of(&h);
                     app.link = Link::Up;
                     crate::kern::runner::spawn_row_tail(
                         Arc::clone(&h),
@@ -327,27 +317,9 @@ async fn run(
                     crate::kern::runner::spawn_row_watch(Arc::clone(&h), tx.clone()).await;
                     crate::kern::runner::subscribe_state(&h, tx.clone());
                     cmds = Some(crate::kern::runner::spawn(Arc::clone(&h), tx.clone()));
-                    // `ai BACKEND …` and `run COMMAND…`: with or without the canvas. One
-                    // that cannot be done is a loud stop, like no page.
-                    // each says how it ended when its calls settled (an `Ev::Boot`, said below)
-                    if let Some(b) = &boot.ai {
-                        let tx2 = tx.clone();
-                        fantastic_setup::root_ai::run(
-                            &h,
-                            b,
-                            fantastic_host::cps::done(
-                                move |result: Result<String, String>| async move {
-                                    let _ = tx2
-                                        .send(Ev::Boot {
-                                            step: BootStep::Ai,
-                                            result,
-                                        })
-                                        .await;
-                                },
-                            ),
-                        )
-                        .await;
-                    }
+                    // `run COMMAND…`: with or without the canvas. One that cannot be done is a
+                    // loud stop, like no page. It says how it ended when its calls settled (an
+                    // `Ev::Boot`, said below)
                     if let Some(argv) = &boot.run {
                         let tx2 = tx.clone();
                         let line = argv.join(" ");
@@ -360,30 +332,28 @@ async fn run(
                                         let result = r.map(|cell| {
                                             format!("`{line}` runs in the canvas cell `{cell}`")
                                         });
-                                        let _ = tx2
-                                            .send(Ev::Boot {
-                                                step: BootStep::Run,
-                                                result,
-                                            })
-                                            .await;
+                                        let _ = tx2.send(Ev::Boot { result }).await;
                                     },
                                 ),
                             )
                             .await;
                         } else {
-                            crate::kern::terminal::prepare_run(
+                            let host = Arc::clone(&h);
+                            crate::kern::terminal::run_cell(
                                 &h,
                                 argv,
                                 fantastic_host::cps::done(
-                                    move |r: Result<(), String>| async move {
-                                        let result =
-                                            r.map(|()| format!("`{line}` runs in the terminal"));
-                                        let _ = tx2
-                                            .send(Ev::Boot {
-                                                step: BootStep::Run,
-                                                result,
-                                            })
-                                            .await;
+                                    move |r: Result<String, String>| async move {
+                                        // the tree first: it gives the cell its pane
+                                        if let (Ok(cell), Some(t)) = (&r, host.tree()) {
+                                            let _ = tx2.send(Ev::Got(Got::Tree(t))).await;
+                                            let _ =
+                                                tx2.send(Ev::Got(Got::RunCell(cell.clone()))).await;
+                                        }
+                                        let result = r.map(|cell| {
+                                            format!("`{line}` runs in the terminal cell `{cell}`")
+                                        });
+                                        let _ = tx2.send(Ev::Boot { result }).await;
                                     },
                                 ),
                             )
@@ -433,7 +403,7 @@ async fn run(
             }
             // a web settle that came before the start is said now, with the host
             for ev in std::mem::take(&mut held) {
-                web_up |= served(&mut app, &boot, host.as_ref(), &paths, &tx, &ev).await;
+                web_up |= served(&mut app, &boot, host.as_ref(), &tx, &ev).await;
                 app.apply(ev);
             }
             if mcp_up && web_up {
@@ -550,7 +520,7 @@ async fn run(
                         // the web served before the start: held until the host is known
                         Ev::Served(_) if host.is_none() => held.push(ev),
                         ev => {
-                            web_up |= served(&mut app, &boot, host.as_ref(), &paths, &tx, &ev).await;
+                            web_up |= served(&mut app, &boot, host.as_ref(), &tx, &ev).await;
                             booted(&mut app, &boot, &ev);
                             app.apply(ev);
                         }
@@ -609,7 +579,6 @@ async fn run(
             crate::kern::host::Stopped::Clean => {
                 crate::mcp::close_socket(&paths.cli);
                 crate::share::close(&paths.cli);
-                crate::kern::web::remove_run_file(&paths.store);
             }
             crate::kern::host::Stopped::Cut => {
                 crate::mcp::close_socket(&paths.cli);
@@ -749,7 +718,6 @@ mod tests {
             canvas: false,
             port: None,
             bind: None,
-            ai: None,
             run: None,
             tui: false,
             announce: Some(Arc::new(file)),

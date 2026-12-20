@@ -16,7 +16,7 @@
 //!   2. a `write` to a file_bridge, `bytes` a JSON string: the file lands on disk with exactly
 //!      those bytes; the next request carries the `write` reply;
 //!   - 3-5 are ONE pass, re-asked inside it (#766: at most 3 attempts):
-//!   3. attempt 1, a call written WRONG (a foreign form, an `<invoke>` tag): reported at its tag, nothing runs;
+//!   3. attempt 1, a call written WRONG (a foreign form: our XML twin's call tag): reported at its tag, nothing runs;
 //!      request 4 is the RE-ASK with the report (its line and column, "not your call form", the shape);
 //!   4. attempt 2, a call with text after its JSON: not dispatched; request 5 is
 //!      request 4's messages, then this attempt and its fault;
@@ -86,7 +86,7 @@ async fn steps(hk: &HostKernel, m: &Mock, work: &std::path::Path, root: &str, to
         // 2 · a file write, bytes verbatim
         send_text(FILES, &json!({"type": "write", "path": "out.txt", "bytes": format!("{token}\n\"quoted\" & <raw>")})),
         // 3 · attempt 1 of one pass: a call written wrong
-        "I will write it.\n<invoke name=\"send\"><parameter name=\"target_id\">files</parameter><parameter name=\"path\">bad.txt</parameter>".to_string(),
+        format!("I will write it.\n{}<parameter name=\"target_id\">files</parameter><parameter name=\"path\">bad.txt</parameter>", fantastic_e2e::ai::grammar::xml_open("send")),
         // 4 · attempt 2: a call whose JSON is broken
         { let good = send_text(FILES, &json!({"type": "reflect"})); format!("{} oops}}", good.trim_end_matches('}')) },
         // 5 · attempt 3: a call inside the thought, a real one in the answer
@@ -111,7 +111,7 @@ async fn steps(hk: &HostKernel, m: &Mock, work: &std::path::Path, root: &str, to
     c.need(rec["id"] == FILES, format!("create {FILES}: {}", short(&rec, 200)));
     let can = json!({"memory": all(), ROOT: call(&["reflect"]), FILES: all()});
     let rec = hk
-        .create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "id": PROV, "endpoint": m.url(),
+        .create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "max_tokens": 8192, "id": PROV, "endpoint": m.url(),
                        "model": MODEL, "context_window": 262144, "kv_slots": 4, "kv_overflow": "evict",
                        "memory_store_id": "memory", "can": {"memory": all()}}))
         .await?;
@@ -120,7 +120,7 @@ async fn steps(hk: &HostKernel, m: &Mock, work: &std::path::Path, root: &str, to
     can_ai.insert(PROV.into(), provider());
     let rec = hk
         .create(json!({"parent_id": "rest", "handler_module": "ai_chat.tools", "id": AI, "provider_id": PROV,
-                       "model": MODEL, "max_tokens": 8192, "context_window": 262144, "memory_store_id": "memory",
+                       "model": MODEL, "context_window": 262144, "memory_store_id": "memory",
                        "can": Value::Object(can_ai)}))
         .await?;
     c.need(rec["id"] == AI, format!("create {AI}: {}", short(&rec, 200)));
@@ -172,7 +172,7 @@ async fn steps(hk: &HostKernel, m: &Mock, work: &std::path::Path, root: &str, to
     );
     let reask1 = if msgs[3].len() >= 2 { msgs[3][msgs[3].len() - 2].clone() } else { (String::new(), json!("")) };
     c.need(
-        reask1.0 == "assistant" && content_text(&reask1.1).starts_with("I will write it.\n<invoke name=\"send\">"),
+        reask1.0 == "assistant" && content_text(&reask1.1).starts_with(&format!("I will write it.\n{}", fantastic_e2e::ai::grammar::xml_open("send"))),
         format!("request 4's re-ask pair holds attempt 1 as written: {:?}", cut(&content_text(&reask1.1), 120)),
     );
     c.need(u[4].contains("the call cannot be read — a call is not a valid JSON object"), "request 5 carries the broken call's fault");

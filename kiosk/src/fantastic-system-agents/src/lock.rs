@@ -17,7 +17,6 @@ use crate::driver::{self, Driver, Machine, Port, Step};
 use crate::sys::{self, LockOs};
 
 pub const HANDLER_MODULE: &str = "lock.tools";
-pub const ID: &str = "lock";
 /// The agent's renderer (an ES module, `export function mount(ctx)`).
 pub const RENDERER: &str = include_str!("renderers/lock.js");
 

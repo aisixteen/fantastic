@@ -2,32 +2,7 @@
 # The test no_new_prose_stays_in_any_crate (refusal/check_tests.rs) holds the crate to this list:
 # a literal not here fails it, and so does a line here whose literal has left the code. Move a
 # text to a resource file and drop its line; never add one.
-jobs.rs: Separator is not found, and chunk exceed the limit
-jobs.rs: [pump error] {LINE_LIMIT_ERROR}
-lib.rs: exec_bridge: no job {}
-monitor.rs: the operator
-monitor.rs: job ended
-monitor.rs: \n(+{dropped} earlier lines dropped)
-monitor.rs: exec_bridge {}: monitor {id} (job {job_id}) dead — {notify} refused the delivery: {why}
-monitor.rs: a RUNNING job — this one has exited
-monitor.rs: monitor: no agent {} to notify
-monitor.rs: a valid regex ({e})
-monitor.rs: a RUNNING job — this one has exited
-monitor.rs: exec_bridge: no monitor {mid}
-pty.rs: a PTY job (started with `pty`)
-pty.rs: exec_bridge: job {} has ended
-pty.rs: exactly one of data (a string) or bytes (verbatim)
-pty.rs: exec_bridge: write failed: {e}
-pty.rs: exec_bridge: resize failed: {e}
-pty.rs: a PTY job (a pipe job's output is in `status`)
-pty.rs: {owner} output {{job_id: {shown}}} — the ring NOW; re-send, it moves
-pty.rs: raw bytes
-pty.rs: at most {MAX_PASTE_IMAGE} bytes
-pty.rs: exec_bridge: paste_image failed: {e}
-pty.rs: exec_bridge: paste_image failed: {e}
-pty.rs: exec_bridge: paste_image failed: {e}
-spawn.rs: no PATH in the child environment
-spawn.rs: empty argv
+# Left on purpose: test-fixture shell scripts and the windows-only sys/windows.rs strings (not built or testable off Windows).
 sys/unix.rs: #!/bin/sh\necho \"SHELL_UP $*\"\nread line\necho \"GOT $line\"\n
 sys/unix.rs: sleep 303 & nohup sleep 304 >/dev/null 2>&1 & sleep 305
 sys/unix.rs: sleep 300 &\nnohup sleep 301 >/dev/null 2>&1 &\nsleep 302\n
@@ -45,6 +20,3 @@ sys/windows.rs: @echo off\r\necho SHELL_UP %*\r\nset /p line=\r\necho GOT %line%
 sys/windows.rs: start /b ping -n 303 127.0.0.1 >nul & start /b ping -n 304 127.0.0.1 >nul & ping -n 305 127.0.0.1 >nul
 sys/windows.rs: start /b ping -n 300 127.0.0.1 >nul\rstart /b ping -n 301 127.0.0.1 >nul\rping -n 302 127.0.0.1 >nul\r
 sys/windows.rs: import os; g = os.environ.get; print(g('FT_SECRET_RS', 'none') + '/' + g('FT_OPEN_RS', 'none'))
-tail.rs: {owner} tail {{job_id: {shown}}} — the output NOW; re-send, it moves
-tail.rs: a valid regex ({e})
-tail.rs: {owner} grep {{job_id: {shown}, match: {}}} — the output NOW; re-send, it moves

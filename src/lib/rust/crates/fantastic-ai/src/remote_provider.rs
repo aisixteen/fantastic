@@ -17,10 +17,10 @@
 //! [`crate::images`]); the provider keeps no list of callers.
 //!
 //! ONE PROVIDER, MANY CHATS (#632): the provider's record is its IDENTITY (endpoint,
-//! key, model, window, KV policy, timeouts); the REQUEST KNOBS are each chat's own
-//! ([`crate::record::RequestKnobs`]) and ride every `complete` it sends (`knobs`),
-//! laid over the provider's record for that pass only. Every request reads both
-//! records as they are then, so a change to either applies from the next request.
+//! key, model, window, KV policy, timeouts) and its REQUEST KNOBS
+//! ([`crate::record::RequestKnobs`], loaded from its own settings): every chat on it
+//! sends with them. Two chats that need different knobs use two providers. Every request
+//! reads the provider's record as it is then, so a change applies from the next request.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -112,7 +112,7 @@ async fn keep_setting<R, F, Fut>(
     let Some(store) = store_of(agent_id, kernel) else {
         return next(
             rec,
-            Err("the provider names no memory_store_id to keep its settings in".to_string()),
+            Err(crate::REFUSALS.text("remote.no_store").to_string()),
         )
         .await;
     };
@@ -121,11 +121,16 @@ async fn keep_setting<R, F, Fut>(
         json!({"type": "append", "rows": [{"kind": SETTING, "name": name, "value": value}]}),
     );
     crate::steps::call(kernel, item, rec, move |rec, out| async move {
-        let r = match out.result.get("error") {
-            None if out.status == Status::Completed => Ok(()),
-            None => Err(format!("the store did not answer: {}", out.status.as_str())),
-            Some(e) => Err(e.as_str().unwrap_or("the store refused").to_string()),
-        };
+        let r =
+            match out.result.get("error") {
+                None if out.status == Status::Completed => Ok(()),
+                None => Err(crate::REFUSALS
+                    .render("remote.store_silent", &[("status", out.status.as_str())])),
+                Some(e) => Err(e
+                    .as_str()
+                    .unwrap_or(crate::REFUSALS.text("remote.store_refused"))
+                    .to_string()),
+            };
         next(rec, r).await;
     })
     .await;
@@ -379,22 +384,25 @@ pub type Prepare = Box<
         + Send,
 >;
 
-/// What a [`Prepare`] read: the `complete` to run, and the record fields to write back
-/// first (empty: nothing to write).
+/// What a [`Prepare`] read: the `complete` to run, the record fields to write back
+/// first (empty: nothing to write), and the fields laid over the record for this pass
+/// only (empty: none).
 pub struct Prepared {
     /// The `complete` to run.
     pub args: Complete,
     /// The backend's own record fields the read found.
     pub write: Map<String, Value>,
+    /// Fields this pass alone takes over the record (e.g. the output budget the API gave).
+    pub pass: Map<String, Value>,
 }
 
 /// `complete`: one pass on the call's `model`, else the record's `default_model`, with the
-/// call's `knobs` — as STEPS (#795): the default read, the key read, then the pass, its
+/// record's own knobs — as STEPS (#795): the default read, the key read, then the pass, its
 /// own I/O, in a task under this execution (its `cancel` and deadline end the stream);
 /// a model the server named becomes the default (a step), then `settle` settles it.
 /// `prepare`: what the backend reads from its API first. `build` makes the backend's
-/// provider from a record (the agent's, with the pass's `model` and the calling chat's
-/// knobs laid over it) and the key read.
+/// provider from a record (the agent's, with the pass's `model` laid over it) and the key
+/// read.
 pub async fn complete_verb<B>(
     agent_id: &AgentId,
     args: Complete,
@@ -495,13 +503,14 @@ where
         let owner = me.clone();
         let again = forker.clone();
         forker.run(&owner, "complete", async move {
-            let (args, write) = match prepare {
+            let (args, write, pass) = match prepare {
                 Some(p) => match p(Arc::clone(&key), args, chosen.clone()).await {
-                    Ok(p) => (p.args, p.write),
+                    Ok(p) => (p.args, p.write, p.pass),
                     Err(refused) => return settle.reply(refused),
                 },
-                None => (args, Map::new()),
+                None => (args, Map::new(), Map::new()),
             };
+            let args = (args, pass);
             if write.is_empty() {
                 return Self::stream(me, kernel, (build, images), settle, args, chosen, key).await;
             }
@@ -532,7 +541,7 @@ where
         kernel: Arc<Kernel>,
         (build, images): (B, crate::image_bytes::RequestImages),
         settle: crate::steps::Settle,
-        mut args: Complete,
+        (mut args, pass): (Complete, Map<String, Value>),
         chosen: Option<String>,
         key: Arc<dyn crate::credentials::KeySource>,
     ) {
@@ -541,9 +550,9 @@ where
             .as_mut()
             .map(|m| crate::image_bytes::with_data(m, &images))
         {
-            let e = ProviderError::raised(format!(
-                "complete: image ref {r} of this request did not arrive on the binary path"
-            ));
+            let e = ProviderError::raised(
+                crate::REFUSALS.render("remote.image_missing", &[("ref", &r.to_string())]),
+            );
             return settle.reply(failed(&args.rid, &e));
         }
         {
@@ -552,17 +561,8 @@ where
             if let Some(m) = &chosen {
                 over.insert("model".into(), json!(m));
             }
-            // the request knobs are the calling chat's alone: never the provider's record
-            for kn in crate::record::KNOBS {
-                over.remove(kn);
-            }
-            if let Some(Value::Object(knobs)) = args
-                .knobs
-                .as_ref()
-                .and_then(|kn| serde_json::to_value(kn).ok())
-            {
-                over.extend(knobs);
-            }
+            // what this pass alone takes over the record (the API's output budget)
+            over.extend(pass);
             // the call form is the calling chat's alone (#1149), as a prompt-rendering provider writes it
             over.remove(crate::dialect::CALL_FORM);
             if let Some(f) = args.call_form {
@@ -597,10 +597,12 @@ where
                 }
                 None => {
                     if r.get("kind").and_then(Value::as_str) == Some("ValueError") {
-                        r["error"] = json!(format!(
-                            "complete: no model — the chat names none, this provider has no {DEFAULT_FIELD}, \
-                             and its server names none ({})",
-                            r["error"].as_str().unwrap_or("")
+                        r["error"] = json!(crate::REFUSALS.render(
+                            "remote.no_model",
+                            &[
+                                ("default_field", DEFAULT_FIELD),
+                                ("why", r["error"].as_str().unwrap_or("")),
+                            ],
                         ));
                     }
                     settle.reply(r);
@@ -674,7 +676,10 @@ pub async fn set_default_verb(
     if !names.is_empty() && !names.contains(&m) {
         let mut r = refusal(
             NOT_FOUND,
-            format!("set_default_model: `{m}` is not one of this provider's models {names:?}"),
+            crate::REFUSALS.render(
+                "remote.not_a_model",
+                &[("m", &m.to_string()), ("names", &format!("{names:?}"))],
+            ),
         );
         with(&mut r, "arg", json!("model"));
         return settle.reply(r);
@@ -707,7 +712,10 @@ pub async fn complete(
     // the schema lets a call carry `image` instead of `messages`; such a call's bytes are
     // taken at the binary entry, so a pass is never asked for without them
     let Some(messages) = args.messages.as_ref() else {
-        let mut r = refusal(MISSING_ARG, "complete: messages required");
+        let mut r = refusal(
+            MISSING_ARG,
+            crate::REFUSALS.text("remote.messages_required"),
+        );
         with(&mut r, "arg", json!("messages"));
         with(&mut r, "rid", json!(rid));
         return r;
@@ -735,7 +743,7 @@ pub async fn complete(
     let watch = crate::stream_watch::Watch::new(
         &model,
         args.call_form.map(crate::record::CallForm::id),
-        harness_meter(args, provider.as_ref()),
+        harness_meter(agent_id, args, kernel, provider.as_ref()),
         repeat,
     );
     // THE WHOLE ANSWER rides the reply (#795): the chat parses it, never the tokens,
@@ -778,20 +786,21 @@ pub(crate) fn call_form_of(meta: &Map<String, Value>) -> Option<String> {
 }
 
 /// THE HARNESS THINKING CAP (#782): a meter for a chat's PASS (no `max_tokens` of its
-/// own: a side call is bounded by that) at its knobs' cap ([`crate::record::thinking_cap`])
+/// own: a side call is bounded by that) at the provider's knobs' cap ([`crate::record::thinking_cap`])
 /// when the provider's server cannot enforce one; a span open with no text is bounded by
 /// its time ([`ThinkMeter::hidden_left`], #973). Past the cap, [`complete`] closes the
 /// thinking span, drops the request and reports `stop_reason` [`THINKING_CUT`]; the chat
 /// re-asks once for the answer (`agent_loop::attempts`).
-fn harness_meter(args: &Complete, provider: &dyn Provider) -> Option<ThinkMeter> {
+fn harness_meter(
+    agent_id: &AgentId,
+    args: &Complete,
+    kernel: &Kernel,
+    provider: &dyn Provider,
+) -> Option<ThinkMeter> {
     if args.max_tokens.is_some() || provider.enforces_thinking_budget() {
         return None;
     }
-    let knobs = match args.knobs.as_ref().map(serde_json::to_value) {
-        Some(Ok(Value::Object(m))) => m,
-        _ => Map::new(),
-    };
-    crate::record::thinking_cap(&knobs)
+    crate::record::thinking_cap(&crate::helpers::agent_meta(agent_id, kernel))
         .map(|budget| ThinkMeter::new(crate::grammar::Grammar::shipped(), budget))
 }
 
@@ -809,11 +818,15 @@ fn failed(rid: &str, e: &ProviderError) -> Value {
 #[must_use]
 pub fn chat_provider(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Arc<dyn Provider> {
     let meta = crate::helpers::agent_meta(agent_id, kernel);
-    match meta.get(PROVIDER_FIELD).and_then(Value::as_str).filter(|s| !s.is_empty()) {
+    match meta
+        .get(PROVIDER_FIELD)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
         Some(p) => Arc::new(RemoteProvider::new(kernel, agent_id, p)),
-        None => Arc::new(Unconfigured(ProviderError::value_error(format!(
-            "ai_chat: the record names no {PROVIDER_FIELD} (the provider agent this chat completes through)"
-        )))),
+        None => Arc::new(Unconfigured(ProviderError::value_error(
+            crate::REFUSALS.render("remote.no_provider", &[("field", PROVIDER_FIELD)]),
+        ))),
     }
 }
 
@@ -828,8 +841,6 @@ pub struct RemoteProvider {
     model: Arc<Mutex<String>>,
     /// the chat's own `model` (absent: the provider's default)
     chat_model: Option<String>,
-    /// the chat's request knobs, sent with every pass
-    knobs: Map<String, Value>,
     /// the chat's call form (#1149), sent with every pass
     call_form: Option<String>,
     /// The chat's `repeat_check` map (#1192), carried by each `complete`.
@@ -841,7 +852,6 @@ impl RemoteProvider {
     #[must_use]
     pub fn new(kernel: &Arc<Kernel>, chat: &AgentId, provider: &str) -> Self {
         let meta = crate::helpers::agent_meta(chat, kernel);
-        let knobs = crate::record::knobs_of(&meta);
         let chat_model = meta
             .get("model")
             .and_then(Value::as_str)
@@ -855,7 +865,6 @@ impl RemoteProvider {
             .cloned();
         Self {
             chat_model,
-            knobs,
             call_form,
             repeat_check,
             kernel: Arc::clone(kernel),
@@ -900,7 +909,7 @@ where
             };
             let media = head.get("media_type").and_then(Value::as_str).unwrap_or("").to_string();
             let Some(bytes) = body else {
-                let e = format!("{chat}: memory store returned no bytes for image `{image_ref}`");
+                let e = crate::REFUSALS.render("remote.no_bytes", &[("chat", &chat.to_string()), ("image_ref", &image_ref.to_string())]);
                 return next(rec, Err(ProviderError::raised(e))).await;
             };
             let header = json!({"type": "complete", "rid": rid, "image": {"ref": image_ref, "media_type": media}});
@@ -908,10 +917,19 @@ where
             let k = Arc::clone(&kernel);
             crate::steps::call(&k, item, (rec, next), move |(rec, next), out| async move {
                 if out.status != Status::Completed || out.result.get("error").is_some() {
-                    let e = format!(
-                        "ai_chat: provider `{}` took no image `{image_ref}`: {}",
-                        provider.as_str(),
-                        out.result.get("error").and_then(Value::as_str).unwrap_or("it refused")
+                    let e = crate::REFUSALS.render(
+                        "remote.image_refused",
+                        &[
+                            ("provider", provider.as_str()),
+                            ("image_ref", &image_ref.to_string()),
+                            (
+                                "why",
+                                out.result
+                                    .get("error")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or(crate::REFUSALS.text("remote.it_refused")),
+                            ),
+                        ],
                     );
                     return next(rec, Err(ProviderError::raised(e))).await;
                 }
@@ -1057,9 +1075,6 @@ impl RemoteProvider {
         if let Some(m) = &self.repeat_check {
             payload.insert(crate::repeat_check::FIELD.into(), Value::Object(m.clone()));
         }
-        if !self.knobs.is_empty() {
-            payload.insert("knobs".into(), Value::Object(self.knobs.clone()));
-        }
         payload
     }
 
@@ -1073,14 +1088,21 @@ impl RemoteProvider {
         let inbox = self.kernel.ensure_inbox(&reader);
         if let Some(refused) = self.kernel.watch(&self.provider, reader.clone()).await {
             self.kernel.remove_inbox(&reader);
-            return Err(ProviderError::raised(format!(
-                "ai_chat: cannot watch provider `{}`: {}",
-                self.provider.as_str(),
-                refused
-                    .get("error")
-                    .and_then(Value::as_str)
-                    .unwrap_or(&refused.to_string())
-            )));
+            return Err(ProviderError::raised(
+                crate::REFUSALS.render(
+                    "remote.cannot_watch",
+                    &[
+                        ("provider", self.provider.as_str()),
+                        (
+                            "why",
+                            refused
+                                .get("error")
+                                .and_then(Value::as_str)
+                                .unwrap_or(&refused.to_string()),
+                        ),
+                    ],
+                ),
+            ));
         }
         Ok((reader, inbox))
     }
@@ -1157,14 +1179,11 @@ impl RemoteProvider {
     /// stream that holds no lock and wakes nothing; the settle runs `done` with the WHOLE
     /// answer the reply carries (`text`), so a token the live view dropped never changes
     /// what is read. A call refused at launch, or an image not taken, runs `done` with
-    /// why, and `launched` never runs. `effort`, when given, is THIS request's (a helper
-    /// pass's own, #965) in place of the chat's.
-    #[allow(clippy::too_many_arguments)]
+    /// why, and `launched` never runs.
     pub(crate) async fn begin(
         &self,
         messages: Vec<Value>,
         max_tokens: Option<i64>,
-        effort: Option<crate::record::Effort>,
         deadline: (std::time::Duration, f64),
         live: Arc<dyn crate::provider::Live>,
         done: crate::provider::Done,
@@ -1173,10 +1192,7 @@ impl RemoteProvider {
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let rid = format!("{}~{n}", self.chat.as_str());
         let refs = image_refs(&messages);
-        let mut me = self.clone_handle();
-        if let Some(e) = effort {
-            me.knobs.insert("effort".into(), json!(e.name()));
-        }
+        let me = self.clone_handle();
         send_images(
             Arc::clone(&self.kernel),
             self.chat.clone(),
@@ -1208,7 +1224,6 @@ impl RemoteProvider {
             report: Arc::clone(&self.report),
             model: Arc::clone(&self.model),
             chat_model: self.chat_model.clone(),
-            knobs: self.knobs.clone(),
             call_form: self.call_form.clone(),
             repeat_check: self.repeat_check.clone(),
         }
@@ -1279,12 +1294,19 @@ impl RemoteProvider {
         // REFUSED AT LAUNCH (the gate, the target): the continuation never runs
         let done = done.lock().expect("done poisoned").take();
         if let Some(done) = done {
-            done(Err(ProviderError::raised(format!(
-                "ai_chat: complete on `{}` was refused: {}",
-                self.provider.as_str(),
-                fantastic_kernel::refusal::error_text(&out.result)
-                    .unwrap_or_else(|| out.result.to_string())
-            ))))
+            done(Err(ProviderError::raised(
+                crate::REFUSALS.render(
+                    "remote.refused",
+                    &[
+                        ("provider", self.provider.as_str()),
+                        (
+                            "why",
+                            &fantastic_kernel::refusal::error_text(&out.result)
+                                .unwrap_or_else(|| out.result.to_string()),
+                        ),
+                    ],
+                ),
+            )))
             .await;
         }
     }
@@ -1311,16 +1333,17 @@ fn answer_of(
                 .unwrap_or_default()
                 .to_string())
         }
-        Status::Cancelled => Err(ProviderError::cancelled(format!(
-            "ai_chat: complete on `{}` was cancelled",
-            provider.as_str()
-        ))),
+        Status::Cancelled => Err(ProviderError::cancelled(
+            crate::REFUSALS.render("remote.cancelled", &[("provider", provider.as_str())]),
+        )),
         Status::TimedOut => Err(ProviderError::timed_out(ceiling)),
-        _ => Err(ProviderError::raised(format!(
-            "ai_chat: complete on `{}` ended {:?}: {}",
-            provider.as_str(),
-            o.status,
-            o.result
+        _ => Err(ProviderError::raised(crate::REFUSALS.render(
+            "remote.ended",
+            &[
+                ("provider", provider.as_str()),
+                ("status", &format!("{:?}", o.status)),
+                ("result", &o.result.to_string()),
+            ],
         ))),
     }
 }
@@ -1338,9 +1361,9 @@ impl Provider for RemoteProvider {
         _messages: &[Value],
         _max_tokens: Option<i64>,
     ) -> Result<ProviderStream, ProviderError> {
-        Err(ProviderError::raised(format!(
-            "ai_chat: provider `{}` is an agent: its requests are `complete` calls",
-            self.provider.as_str()
+        Err(ProviderError::raised(crate::REFUSALS.render(
+            "remote.is_agent",
+            &[("provider", self.provider.as_str())],
         )))
     }
 

@@ -206,7 +206,7 @@ fn launch(state: &str) -> Fut<'_, World> {
             rig.page_hook = true;
         }
         rig.build(&[], None).await?;
-        rig.make_home(None, "plug")?;
+        rig.make_home()?;
         let up = if page {
             rig.init(&[], &[], false).await
         } else {

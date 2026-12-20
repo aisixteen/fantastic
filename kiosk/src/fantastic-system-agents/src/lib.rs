@@ -12,7 +12,8 @@ pub mod notifications;
 pub mod power;
 pub mod sys;
 
-/// The `handler_module` of each agent, in the order of [`IDS`].
+/// The `handler_module` of each agent: the blueprint seeds one agent of each, and host code
+/// knows an agent by its bundle, never by its id (#920).
 pub const HANDLER_MODULES: [&str; 6] = [
     power::HANDLER_MODULE,
     network::HANDLER_MODULE,
@@ -22,38 +23,29 @@ pub const HANDLER_MODULES: [&str; 6] = [
     lock::HANDLER_MODULE,
 ];
 
-/// The agents' ids, each made under `user` by the `system` recipe.
-pub const IDS: [&str; 6] = [
-    power::ID,
-    network::ID,
-    audio::ID,
-    displays::ID,
-    notifications::ID,
-    lock::ID,
-];
-
-/// What each agent's renderer may call (its own verbs), in the order of [`IDS`].
-pub fn verbs(id: &str) -> &'static [&'static str] {
-    match id {
-        power::ID => &power::VERBS,
-        network::ID => &network::VERBS,
-        audio::ID => &audio::VERBS,
-        displays::ID => &displays::VERBS,
-        notifications::ID => &notifications::VERBS,
-        lock::ID => &lock::VERBS,
+/// What the renderer of an agent of bundle `handler_module` may call (its own verbs).
+pub fn verbs(handler_module: &str) -> &'static [&'static str] {
+    match handler_module {
+        power::HANDLER_MODULE => &power::VERBS,
+        network::HANDLER_MODULE => &network::VERBS,
+        audio::HANDLER_MODULE => &audio::VERBS,
+        displays::HANDLER_MODULE => &displays::VERBS,
+        notifications::HANDLER_MODULE => &notifications::VERBS,
+        lock::HANDLER_MODULE => &lock::VERBS,
         _ => &[],
     }
 }
 
-/// The agent's renderer: the ES module the canvas page mounts in its frame.
-pub fn renderer(id: &str) -> Option<&'static str> {
-    match id {
-        power::ID => Some(power::RENDERER),
-        network::ID => Some(network::RENDERER),
-        audio::ID => Some(audio::RENDERER),
-        displays::ID => Some(displays::RENDERER),
-        notifications::ID => Some(notifications::RENDERER),
-        lock::ID => Some(lock::RENDERER),
+/// The renderer of an agent of bundle `handler_module`: the ES module the canvas page mounts
+/// in its frame.
+pub fn renderer(handler_module: &str) -> Option<&'static str> {
+    match handler_module {
+        power::HANDLER_MODULE => Some(power::RENDERER),
+        network::HANDLER_MODULE => Some(network::RENDERER),
+        audio::HANDLER_MODULE => Some(audio::RENDERER),
+        displays::HANDLER_MODULE => Some(displays::RENDERER),
+        notifications::HANDLER_MODULE => Some(notifications::RENDERER),
+        lock::HANDLER_MODULE => Some(lock::RENDERER),
         _ => None,
     }
 }

@@ -7,12 +7,6 @@ The server's base URL, up to `/v1` (the provider appends `/chat/completions`).
 @@ record.OpenAiRecord.model
 The model name the server serves.
 
-@@ record.OpenAiRecord.temperature
-Sampling temperature; left out, none is sent and the server's own setting applies.
-
-@@ record.OpenAiRecord.max_tokens
-A pass's output budget (tokens).
-
 @@ record.OpenAiRecord.caching
 How the conversation is kept in the model's view.
 
@@ -63,3 +57,54 @@ Per million 5-minute cache-write input tokens.
 
 @@ record.OpenAiRecord.context_window
 The model's window (tokens).
+
+@@ record.OpenAiRecord.temperature
+Sampling temperature.
+
+@@ record.OpenAiRecord.top_p
+Nucleus sampling.
+
+@@ record.OpenAiRecord.top_k
+Top-k sampling.
+
+@@ record.OpenAiRecord.min_p
+Min-p sampling.
+
+@@ record.OpenAiRecord.effort
+How much the model thinks: low | medium | high | max; each backend maps it to its own control, absent sends none.
+
+@@ record.OpenAiRecord.effort.anyOf0
+THE EFFORT (#965): how much a model thinks, in our own four levels. A provider sets it on its record (#632) and every request it sends carries it; each backend maps it to its own server's control in its mapper, and one with no such control ignores it and says so in its `reflect`.
+
+@@ record.OpenAiRecord.effort.anyOf0.oneOf0
+Low.
+
+@@ record.OpenAiRecord.effort.anyOf0.oneOf1
+Medium.
+
+@@ record.OpenAiRecord.effort.anyOf0.oneOf2
+High.
+
+@@ record.OpenAiRecord.effort.anyOf0.oneOf3
+Maximum: a backend whose top level is lower sends its top.
+
+@@ record.OpenAiRecord.presence_penalty
+Presence penalty.
+
+@@ record.OpenAiRecord.frequency_penalty
+Frequency penalty.
+
+@@ record.OpenAiRecord.repetition_penalty
+Repetition penalty.
+
+@@ record.OpenAiRecord.no_repeat_ngram_size
+No n-gram of this size repeats.
+
+@@ record.OpenAiRecord.seed
+Sampling seed.
+
+@@ record.OpenAiRecord.stop
+Stop sequences.
+
+@@ record.OpenAiRecord.max_tokens
+A pass's output budget (tokens); unset, the backend's default for its server.

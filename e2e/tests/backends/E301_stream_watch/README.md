@@ -7,7 +7,7 @@ got and how long the pass took.
 
 Alone:
 - **end**: a `done` mid-answer ends it: one request, the text after the done never stored.
-- **thinking**: a thought past the chat's cap (half its `max_tokens`): asked again with the
+- **thinking**: a thought past the chat's cap (half its provider's `max_tokens`, #632): asked again with the
   thinking note.
 - **repeat**: a looping answer (`repeat_check: {all_models: {}}`) is dropped early (far
   sooner than its whole stream) and asked again as a wrong call is: its answer, then the

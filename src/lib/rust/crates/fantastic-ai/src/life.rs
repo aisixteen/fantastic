@@ -424,6 +424,11 @@ pub(crate) async fn restore_unread<R, F, Fut>(
 /// did not wait through a stop, #1153).
 fn unread_back(kernel: &Kernel, self_id: &AgentId, rows: &[Value]) -> usize {
     let mut back: Vec<Arrival> = Vec::new();
+    // the arrivals an EARLIER process stored: by id under the bound this process loaded,
+    // or written before this process loaded it (#1267: a process killed before its newest
+    // bound reached the record minted ids above the bound loaded here)
+    let (earlier, loaded_at) = (kernel.rows.restored_bound(), kernel.rows.restored_at());
+    let mut before: std::collections::HashSet<i64> = std::collections::HashSet::new();
     for r in rows {
         let kind = r.get("kind").and_then(Value::as_str);
         let role = r.get("role").and_then(Value::as_str);
@@ -446,6 +451,10 @@ fn unread_back(kernel: &Kernel, self_id: &AgentId, rows: &[Value]) -> usize {
         let Some(row_id) = r.get("id").and_then(Value::as_i64) else {
             continue;
         };
+        let ts = r.pointer("/attributes/ts").and_then(Value::as_f64);
+        if row_id < earlier || ts.is_some_and(|t| t < loaded_at) {
+            before.insert(row_id);
+        }
         // the row keeps its sender, not its client: the sender stands as the client
         back.push(Arrival {
             row_id,
@@ -458,10 +467,9 @@ fn unread_back(kernel: &Kernel, self_id: &AgentId, rows: &[Value]) -> usize {
         });
     }
     back.reverse();
-    let earlier = kernel.rows.restored_bound();
     let n = back
         .iter()
-        .filter(|a| !a.notice && a.row_id < earlier)
+        .filter(|a| !a.notice && before.contains(&a.row_id))
         .count();
     let state = state_for(kernel, self_id);
     {
@@ -541,6 +549,27 @@ mod tests_owed {
         );
         let listed = state_for(&kernel, &id).life.lock().unwrap().unread.len();
         assert_eq!(listed, 2, "both are read by the next pass");
+    }
+
+    /// #1267: a process killed before its newest reserved bound reached the record stored
+    /// a message with an id above the bound the next process loads. It was written before
+    /// that load, so it counts as unread at the stop; one written after it does not.
+    #[test]
+    fn a_message_above_the_loaded_bound_written_before_the_load_counts_as_unread() {
+        let kernel = Arc::new(Kernel::new());
+        kernel.rows.restore_counter(Some(100));
+        let at = kernel.rows.restored_at();
+        assert!(at > 0.0, "the load is timed");
+        let id = AgentId::from("unread_above_bound_probe");
+        let rows = vec![
+            json!({"id": 160, "role": "user", "content": "arrived at this boot", "attributes": {"source": "p", "ts": at + 5.0}}),
+            json!({"id": 150, "role": "user", "content": "unread at the kill", "attributes": {"source": "p", "ts": at - 5.0}}),
+        ];
+        assert_eq!(
+            unread_back(&kernel, &id, &rows),
+            1,
+            "the earlier process's message counts, this process's does not"
+        );
     }
 
     #[test]

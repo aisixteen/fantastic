@@ -82,7 +82,7 @@ struct Calls {
 fn disconnected(leg: &str, guid: &str) -> Value {
     refusal(
         TRANSPORT_ERROR,
-        format!("bridge_down: the kernel {guid} (leg {leg}) disconnected before answering"),
+        crate::REFUSALS.render("peer_down", &[("guid", guid), ("leg", leg)]),
     )
 }
 
@@ -228,22 +228,14 @@ impl PeerLink {
             .and_then(Value::as_str)
             .filter(|g| !g.is_empty() && !g.contains('|'));
         let Some(guid) = guid else {
-            let r = bad(
-                "hello",
-                "guid",
-                "the dialing kernel's guid, a non-empty id without `|`",
-            );
+            let r = bad("hello", "guid", crate::REFUSALS.text("hello_guid"));
             answer_error(out, fid, &r).await;
             return;
         };
         let dialer = match frame.get("leg") {
             Some(Value::String(l)) if !l.is_empty() => l.clone(),
             _ => {
-                let r = bad(
-                    "hello",
-                    "leg",
-                    "the dialing kernel leg's id, a non-empty string",
-                );
+                let r = bad("hello", "leg", crate::REFUSALS.text("hello_leg"));
                 answer_error(out, fid, &r).await;
                 return;
             }
@@ -253,7 +245,7 @@ impl PeerLink {
                 let r = bad(
                     "hello",
                     "guid",
-                    &format!("{pinned} (pinned by this connection's first hello)"),
+                    &crate::REFUSALS.render("pinned", &[("pinned", &pinned.to_string())]),
                 );
                 answer_error(out, fid, &r).await;
             }
@@ -303,7 +295,9 @@ impl PeerLink {
             if let Some(tx) = old.out.upgrade() {
                 let _ = tx.send(Out::Close(Some(CloseFrame {
                     code: CloseCode::Normal,
-                    reason: format!("replaced by a newer hello for {guid}").into(),
+                    reason: crate::REFUSALS
+                        .render("replaced", &[("guid", &guid.to_string())])
+                        .into(),
                 })));
             }
         }

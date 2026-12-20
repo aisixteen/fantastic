@@ -1,15 +1,13 @@
 //! Run the canvas user scenario (E21) — headless Chromes over CDP, no model
 //!
 //!
-//! One host, ONE user: a tab opens the canvas, and a popup cell is a child of the canvas
-//! (`user around` is fantastic-user's unit check, `around_answers_the_cells_of_a_canvas_near_a_point_nearest_first`).
+//! One host, ONE user: a tab opens the canvas, and a popup cell is a child of the canvas.
 
 use super::builds;
 use super::canvas::{cell_frames, Host, CANVAS, CANVAS_MODULE, FOLDER, TREE_MODULE};
 use crate::cdp::chrome::{chrome_path, launch_argv};
 use crate::cdp::page::{list_pages, new_tab};
 use crate::cdp::{Chrome, Page};
-use crate::host::free_port;
 use crate::oslayer;
 use crate::ui::Ui;
 use crate::verdict::Outcome;
@@ -19,8 +17,6 @@ use std::time::Duration;
 
 /// One Chrome = one identity (its own storage).
 pub struct Browser {
-    /// Its debugging port.
-    pub port: u16,
     chrome: Chrome,
     used_first: bool,
     size: (u32, u32),
@@ -34,20 +30,11 @@ impl Browser {
     /// No Chrome, or it would not start.
     pub fn launch(tmp: &Path, name: &str, w: &Value) -> crate::Result<Self> {
         let exe = chrome_path()?;
-        let port = free_port()?;
         let size = super::canvas::window(w)?;
-        let argv = launch_argv(
-            &exe,
-            false,
-            size.0,
-            size.1,
-            port,
-            &tmp.join(format!("chrome-{name}")),
-            &[],
-        );
-        let chrome = Chrome::launch(argv, &tmp.join(format!("chrome-{name}.log")), port)?;
+        let user_data = tmp.join(format!("chrome-{name}"));
+        let argv = launch_argv(&exe, false, size.0, size.1, &user_data, &[]);
+        let chrome = Chrome::launch(argv, &tmp.join(format!("chrome-{name}.log")), &user_data)?;
         Ok(Self {
-            port,
             chrome,
             used_first: false,
             size,
@@ -59,7 +46,7 @@ impl Browser {
     /// # Errors
     /// Chrome never answered in 15 s.
     pub async fn ws_url(&mut self) -> crate::Result<String> {
-        let port = self.port;
+        let port = self.chrome.listening(Duration::from_secs(15)).await?;
         let used = self.used_first;
         let url = self
             .chrome
@@ -199,7 +186,7 @@ pub async fn run(sc: &Value, tmp: &Path) -> crate::Result<bool> {
     let cwd = tmp.join("work");
     std::fs::create_dir_all(&cwd)?;
     let binary = builds::build_bin(tmp).await?;
-    let mut host = Host::new(&binary, &cwd, free_port()?);
+    let mut host = Host::new(&binary, &cwd);
     let mut browsers: Vec<Browser> = Vec::new();
     let mut results: Vec<(String, Vec<String>)> = Vec::new();
     let out: crate::Result<()> = async {

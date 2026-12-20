@@ -1,5 +1,5 @@
 //! THE CANVAS'S STATE: one document per canvas in the project's memory store
-//! (`user/memory`, the blueprint's `memory`), under `ref: "canvas"`. The store keys
+//! (the blueprint's `memory`), under `ref: "canvas"`. The store keys
 //! every row by its caller, and each canvas writes as itself, so `ref: "canvas"` is
 //! ONE key PER CANVAS.
 //!
@@ -7,8 +7,6 @@
 //! {"v": 1,
 //!  "cells": {"<id>": {"x", "y", "w", "h", "hidden", "min", "max"}},
 //!  "order": ["<id>"],
-//!  "bg": {"source": null},
-//!  "skin": null,
 //!  "terminal_renderer": "auto"}
 //! ```
 //!
@@ -105,13 +103,6 @@ impl Place {
     }
 }
 
-/// The canvas background.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Bg {
-    pub source: Option<String>,
-}
-
 /// THE DOCUMENT.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -119,8 +110,6 @@ pub struct Doc {
     pub v: u32,
     pub cells: BTreeMap<String, Place>,
     pub order: Vec<String>,
-    pub bg: Bg,
-    pub skin: Option<String>,
     pub terminal_renderer: String,
 }
 
@@ -130,8 +119,6 @@ impl Default for Doc {
             v: 1,
             cells: BTreeMap::new(),
             order: Vec::new(),
-            bg: Bg::default(),
-            skin: None,
             terminal_renderer: "auto".into(),
         }
     }
@@ -344,7 +331,7 @@ pub async fn load(
     me: &AgentId,
     done: fantastic_host::cps::Done<Result<Doc, String>>,
 ) {
-    let Ok(store) = fantastic_setup::ai::chat_store(host, me) else {
+    let Ok(store) = super::by::store_of(host, me) else {
         return done(Ok(Doc::default())).await;
     };
     let item = Item::new(
@@ -381,7 +368,7 @@ pub async fn save(
     me: &AgentId,
     done: fantastic_host::cps::Done<Result<(), String>>,
 ) {
-    if cached(&host.kernel, me).is_none() || fantastic_setup::ai::chat_store(host, me).is_err() {
+    if cached(&host.kernel, me).is_none() || super::by::store_of(host, me).is_err() {
         return done(Ok(())).await;
     }
     {
@@ -415,10 +402,8 @@ fn saves(kernel: &Kernel) -> Arc<Saves> {
 fn write(host: Host, by: By, me: AgentId, dones: Vec<Saved>) -> BoxFuture<'static, ()> {
     use futures_util::FutureExt;
     async move {
-        let (Some(doc), Ok(store)) = (
-            cached(&host.kernel, &me),
-            fantastic_setup::ai::chat_store(&host, &me),
-        ) else {
+        let (Some(doc), Ok(store)) = (cached(&host.kernel, &me), super::by::store_of(&host, &me))
+        else {
             let _ = saves(&host.kernel)
                 .0
                 .lock()
@@ -568,13 +553,13 @@ mod tests {
     fn the_document_round_trips_and_defaults_what_it_lacks() {
         let mut doc = Doc::default();
         doc.put("a", at(1.0, 2.0, 3.0, 4.0));
-        doc.bg.source = Some("void main(){}".into());
+        doc.terminal_renderer = "dom".into();
         let back = Doc::parse(&doc.bytes());
         assert_eq!(back, doc);
         let v: Value = serde_json::from_slice(&Doc::default().bytes()).unwrap();
         assert_eq!(
             v,
-            json!({"v": 1, "cells": {}, "order": [], "bg": {"source": null}, "skin": null, "terminal_renderer": "auto"})
+            json!({"v": 1, "cells": {}, "order": [], "terminal_renderer": "auto"})
         );
         assert_eq!(Doc::parse(b"not json"), Doc::default());
         // a stored rect out of bounds comes back within them

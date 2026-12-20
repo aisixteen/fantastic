@@ -77,7 +77,7 @@ fn complete() -> Value {
 async fn make_provider(hk: &HostKernel, c: &mut Checks, pid: &str, mock: &Mock, model: &str) -> Result<()> {
     let rec = hk
         .create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "id": pid,
-                       "endpoint": mock.url(), "model": model, "context_window": 262144,
+                       "endpoint": mock.url(), "model": model, "context_window": 262144, "max_tokens": 8192,
                        "kv_slots": 4, "kv_overflow": "evict", "memory_store_id": "memory",
                        "can": {"memory": all()}}))
         .await?;
@@ -91,7 +91,7 @@ async fn chat(hk: &HostKernel, c: &mut Checks, cid: &str, provider_id: &str, mod
     lines.extend(can.as_object().cloned().unwrap_or_default());
     let rec = hk
         .create(json!({"parent_id": parent, "handler_module": "ai_chat.tools", "id": cid,
-                       "provider_id": provider_id, "model": model, "max_tokens": 8192,
+                       "provider_id": provider_id, "model": model, 
                        "context_window": 262144, "memory_store_id": "memory", "can": lines}))
         .await?;
     c.need(rec["id"] == cid, format!("create chat {cid}: {}", short(&rec, 160)));
@@ -161,7 +161,7 @@ async fn bridge_steps(far: &HostKernel, hk: &HostKernel, mfar: &Mock, c: &mut Ch
     let far_id = format!("{}|{REMOTE_PROV}", guid.as_str().unwrap_or(""));
     let made = hk
         .send(&hk.root_id, json!({"type": "create_agent", "parent_id": "rest", "handler_module": "ai_chat.tools", "id": REMOTE_AI,
-                                  "provider_id": far_id, "model": MODEL_FAR, "max_tokens": 8192, "context_window": 262144,
+                                  "provider_id": far_id, "model": MODEL_FAR, "context_window": 262144,
                                   "memory_store_id": "memory", "can": {"memory": all(), far_id.clone(): complete()}}))
         .await?;
     if !c.known_bug(763, made["id"] == REMOTE_AI, format!("a chat holding a line on the peer `{far_id}` is created: {}", short(&made.data, 200))) {
@@ -253,7 +253,7 @@ async fn steps(spec: &KernelSpec, hk: &HostKernel, ma: &Mock, mb: &Mock, c: &mut
     c.need(rec["id"] == MID, format!("create {MID} (no line on {PROV}): {}", short(&rec, 160)));
     let capped = hk
         .send(&hk.root_id, json!({"type": "create_agent", "parent_id": MID, "handler_module": "ai_chat.tools", "id": CAPPED,
-                                  "provider_id": PROV, "model": MODEL_A, "max_tokens": 8192, "context_window": 262144,
+                                  "provider_id": PROV, "model": MODEL_A, "context_window": 262144,
                                   "memory_store_id": "memory", "can": {"memory": all(), PROV: complete()}}))
         .await?;
     let want = format!("is over its parent's cap — '{MID}' holds no line on '{PROV}'");

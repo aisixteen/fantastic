@@ -72,7 +72,7 @@ async fn steps(hk: &HostKernel, mock: &Mock, c: &mut Checks) -> Result<()> {
     c.need(r["updated"] == true, format!("creds: the mock's ref: {}", short(&r, 200)));
     let r = hk
         .create(json!({"parent_id": "rest", "handler_module": "openai_backend.tools", "id": PROV,
-                       "endpoint": mock.url(), "model": MODEL, "context_window": 262144,
+                       "endpoint": mock.url(), "model": MODEL, "context_window": 262144, "max_tokens": 8192,
                        "credentials": {"store": "creds", "ref": "mock"},
                        "memory_store_id": "memory", "can": {"memory": all(), "creds": fantastic_e2e::fixtures::get()}}))
         .await?;
@@ -80,8 +80,8 @@ async fn steps(hk: &HostKernel, mock: &Mock, c: &mut Checks) -> Result<()> {
     let check = json!({"all_models": {"max_loops": 2}});
     let r = hk
         .create(json!({"parent_id": "rest", "handler_module": "ai_chat.tools", "id": LEAD,
-                       "provider_id": PROV, "model": MODEL, "max_tokens": 8192, "context_window": 262144,
-                       "temperature": 0.3, "top_p": 0.9, "repeat_check": check,
+                       "provider_id": PROV, "model": MODEL, "context_window": 262144,
+                       "context_titles": true, "line_summaries": true, "repeat_check": check,
                        "memory_store_id": "memory",
                        // `rest`'s own create line on its tree, where the lead and its children are
                        "can": {"memory": all(), PROV: provider_line(), REST: create_any()}}))
@@ -89,7 +89,7 @@ async fn steps(hk: &HostKernel, mock: &Mock, c: &mut Checks) -> Result<()> {
     c.need(r["id"] == LEAD, format!("create the lead: {}", short(&r, 200)));
 
     // ── copy: the lead's model starts a child ─────────────────────────────
-    let make = json!({"type": "subagent", "id": KID, "name": "kid", "fields": {"top_p": 0.5}});
+    let make = json!({"type": "subagent", "id": KID, "name": "kid", "fields": {"line_summaries": false}});
     mock.clear().reply_all([send_text(LEAD, &make), DONE.to_string()]);
     let out = run_pass(hk, LEAD, json!({"type": "send", "client_id": "cli", "text": "start a helper"}), 60.0).await?;
     c.need(!out.failed(), format!("copy: the lead's pass: {}", out.note(200)));
@@ -97,8 +97,8 @@ async fn steps(hk: &HostKernel, mock: &Mock, c: &mut Checks) -> Result<()> {
     for (field, want) in [
         ("provider_id", json!(PROV)),
         ("model", json!(MODEL)),
-        ("temperature", json!(0.3)),
-        ("top_p", json!(0.5)),
+        ("context_titles", json!(true)),
+        ("line_summaries", json!(false)),
         ("repeat_check", check.clone()),
     ] {
         c.need(kid[field] == want, format!("copy: the child's {field} is {want}: {}", short(&kid[field], 120)));

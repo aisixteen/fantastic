@@ -18,26 +18,21 @@ fn write(path: &std::path::Path, v: &Value) {
     std::fs::write(path, fantastic_kernel::yaml_io::dump(v)).unwrap();
 }
 
-/// The shell's records that matter here: the kernel's RAM store, `user`, the
-/// `store` the root persists through, and `home` under `user`. Every line is by
-/// position: none is written.
+/// The shell's records that matter here: the kernel's RAM store, the `store` the root
+/// persists through, and `home`, all under the root. Every line is by position: none is
+/// written.
 fn seed(dir: &std::path::Path) {
     let a = dir.join(".fantastic").join("agents");
-    let under = a.join("user").join("agents");
     write(
         &a.join("kernel_memory").join("agent.yaml"),
-        &json!({"id":"kernel_memory","handler_module":"ram_store.tools","admins":["kernel"]}),
+        &json!({"id":"kernel_memory","handler_module":"ram_store.tools"}),
     );
     write(
-        &a.join("user").join("agent.yaml"),
-        &json!({"id":"user","handler_module":"user.tools"}),
-    );
-    write(
-        &under.join("store").join("agent.yaml"),
+        &a.join("store").join("agent.yaml"),
         &json!({"id":"store","handler_module":"file_bridge.tools","root":".fantastic","allow":["."]}),
     );
     write(
-        &under.join("home").join("agent.yaml"),
+        &a.join("home").join("agent.yaml"),
         &json!({"id":"home","handler_module":user_store::HANDLER_MODULE}),
     );
 }
@@ -53,7 +48,6 @@ fn registry(home: &std::path::Path, here: &std::path::Path) -> BundleRegistry {
         fantastic_ram_store::HANDLER_MODULE,
         fantastic_ram_store::RamStoreBundle::default(),
     );
-    reg.register(fantastic_user::HANDLER_MODULE, fantastic_user::UserBundle);
     reg.register(
         user_store::HANDLER_MODULE,
         UserStore::new(Ok(home.to_path_buf()), here.to_path_buf()),
@@ -72,7 +66,7 @@ async fn act(kernel: &std::sync::Arc<Kernel>, target: &str, payload: Value) -> V
 
 /// The `home` record as it is ON DISK right now.
 fn record_on_disk(dir: &std::path::Path) -> Value {
-    let p = dir.join(".fantastic/agents/user/agents/home/agent.yaml");
+    let p = dir.join(".fantastic/agents/home/agent.yaml");
     fantastic_kernel::yaml_io::load(&std::fs::read_to_string(p).unwrap()).unwrap()
 }
 

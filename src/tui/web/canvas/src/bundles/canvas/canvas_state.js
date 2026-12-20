@@ -1,0 +1,390 @@
+// THE CANVAS PAGE'S STATE (#923): the logic of `canvas.js` as pure functions. Inputs (the canvas's
+// `state` reply and its events, the agents list's picks, clicks and keys, the pane's size) go in;
+// display state (flags, strings, lists, rects, the calls to send) comes out. No DOM, no socket:
+// `canvas.js` reads its inputs off the page, calls these and binds what they return.
+
+import { exactLine } from "./action_popup.js";
+import { layoutFor, ordered } from "./layout.js";
+import { VIEW_MODES, cameraAfterCol, effectiveMode, fitRect, fitTarget, guestKey } from "./view_mode.js";
+import { nameOf } from "../files/paths.js";
+
+// ─── the wire ─────────────────────────────────────────────────────
+
+const num = (v, d) => (typeof v === "number" && Number.isFinite(v) ? v : d);
+const text = (v, d) => (typeof v === "string" ? v : d);
+const obj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+
+/** A cell off the wire, every field defaulted (null: not a cell). */
+export function cellOf(raw) {
+  const r = raw;
+  if (r === null || typeof r !== "object" || typeof r["id"] !== "string" || r["id"] === "") return null;
+  const p = (r["place"] ?? {});
+  return {
+    id: r["id"],
+    display_name: text(r["display_name"], ""),
+    handler_module: text(r["handler_module"], ""),
+    has_renderer: r["has_renderer"] === true,
+    delete_lock: r["delete_lock"] === true,
+    place: {
+      x: num(p["x"], 0),
+      y: num(p["y"], 0),
+      w: num(p["w"], 480),
+      h: num(p["h"], 320),
+      hidden: p["hidden"] === true,
+      min: p["min"] === true,
+      max: p["max"] === true,
+    },
+  };
+}
+
+/** The canvas's `state` reply, every field defaulted; a refusal is thrown. */
+export function stateOf(raw, canvas) {
+  const r = raw;
+  if (r === null || typeof r !== "object") throw new Error(`the canvas ${canvas} answered no state`);
+  if (typeof r["error"] === "string") throw new Error(`the canvas ${canvas} refused its state: ${r["error"]}`);
+  return {
+    canvas: text(r["canvas"], canvas),
+    display_name: text(r["display_name"], canvas),
+    cells: (Array.isArray(r["cells"]) ? r["cells"] : []).map(cellOf).filter((c) => c !== null),
+    order: (Array.isArray(r["order"]) ? r["order"] : []).filter((x) => typeof x === "string"),
+    terminal_renderer: text(r["terminal_renderer"], "auto"),
+  };
+}
+
+/** The canvas's `presets` reply (null: none, or a refusal). */
+export function presetsOf(raw) {
+  const r = raw;
+  if (r === null || typeof r !== "object" || typeof r["error"] === "string") return null;
+  const rec = r["records"];
+  return {
+    ...(obj(rec) && obj(rec["terminal"]) && obj(rec["file"])
+      ? { records: { terminal: rec["terminal"], file: rec["file"], ...(obj(rec["group"]) ? { group: rec["group"] } : {}) } }
+      : {}),
+    ...(typeof r["sidebar"] === "string" ? { sidebar: r["sidebar"] } : {}),
+    ...(typeof r["programs"] === "string" ? { programs: r["programs"] } : {}),
+  };
+}
+
+/** The record a new view group is made from: the presets' `group` (null: none). */
+export const groupPresetOf = (p) => p?.records?.group ?? null;
+
+// ─── the model: the canvas as its state and events say, and fit's pick ───
+
+/** The model before any state: no cell, the `auto` terminal. */
+export const EMPTY = { cells: new Map(), order: [], terminal: "auto", picked: null, docked: new Map() };
+
+/** The model a `state` reply gives; fit's pick is `picked` (a state reply does not change it). */
+export const modelOf = (s, picked, docked = EMPTY.docked) => ({
+  cells: new Map(s.cells.map((c) => [c.id, c])),
+  order: s.order,
+  terminal: s.terminal_renderer,
+  picked,
+  docked,
+});
+
+/** The canvas's event `p` applied to `m` (`frame`, `redraw`, `drop`, `canvas`; any other is nothing). */
+export function heard(m, p) {
+  const none = { model: m, draw: false, remount: null };
+  switch (p["type"]) {
+    case "frame": {
+      const c = cellOf(p["cell"]);
+      if (c === null) return none;
+      const cells = new Map(m.cells).set(c.id, c);
+      const order = m.order.includes(c.id) ? m.order : [...m.order, c.id];
+      return { model: { ...m, cells, order }, draw: true, remount: null };
+    }
+    case "redraw": {
+      const id = p["id"];
+      if (typeof id !== "string") return none;
+      // a renderer that came after its frame was drawn: the frame is made again, now with it
+      const c = m.cells.get(id);
+      if (c !== undefined && !c.has_renderer) return { model: { ...m, cells: new Map(m.cells).set(id, { ...c, has_renderer: true }) }, draw: true, remount: null };
+      return { model: m, draw: false, remount: id };
+    }
+    case "drop": {
+      const id = p["id"];
+      if (typeof id !== "string") return none;
+      const cells = new Map(m.cells);
+      cells.delete(id);
+      return { model: { ...m, cells, order: m.order.filter((x) => x !== id), picked: m.picked === id ? null : m.picked }, draw: true, remount: null };
+    }
+    case "canvas": {
+      const next = { ...m };
+      if (Array.isArray(p["order"])) next.order = p["order"].filter((x) => typeof x === "string");
+      if (typeof p["terminal_renderer"] === "string") next.terminal = p["terminal_renderer"];
+      return { model: next, draw: true, remount: null };
+    }
+    default:
+      return none;
+  }
+}
+
+/** The agents list picked `id` for fit: the next model, drawn again when it changed and fit shows. */
+export function fitPicked(m, id, mode) {
+  if (m.picked === id) return { model: m, draw: false };
+  return { model: { ...m, picked: id }, draw: mode === "fit" };
+}
+
+/** What a delete of `id` (Shift+✕, the head's menu) does: a locked cell is refused with the toast's
+ *  text; otherwise the delete is sent, and a deleted guest that fit picked is picked no more. */
+export function deleted(m, id, mode) {
+  if (m.cells.get(id)?.delete_lock === true) return { refuse: `✕ ${id} is locked — unlock it to delete` };
+  if (m.cells.has(id) || m.picked !== id) return { model: m, draw: false };
+  return { model: { ...m, picked: null }, draw: mode === "fit" };
+}
+
+/** The cell viewed full (maximized and shown), if any: the first in the cells' own order. */
+export const fullCell = (m) => [...m.cells.values()].find((c) => c.place.max && !c.place.hidden);
+
+/** The agent the page shows: the one fit fills the pane with, else the cell viewed full, else the canvas. */
+export const viewedOf = (m, fitShown, canvas) => fitShown ?? fullCell(m)?.id ?? canvas;
+
+/** The cell Esc returns from full view (null: Esc does nothing): none in fit, with the action popup open, or while typing. */
+export function escapes(m, mode, popupOpen, typing) {
+  const full = fullCell(m);
+  if (full === undefined || mode === "fit" || popupOpen || typing) return null;
+  return full.id;
+}
+
+// ─── the frame's head ─────────────────────────────────────────────
+
+/** A cell's title: its display name, else its id. */
+export const titleOf = (c) => (c.display_name !== "" ? c.display_name : c.id);
+
+/** What a frame's head shows: the name (with ` · ` and the id beside it when they differ) and the lock. */
+export function headOf(c) {
+  const title = titleOf(c);
+  const locked = c.delete_lock;
+  return {
+    name: title === c.id ? title : `${title} · `,
+    id: title === c.id ? null : c.id,
+    locked,
+    lock: locked ? "🔒" : "🔓",
+    lockTitle: locked ? "unlock (allow delete)" : "lock (refuse delete)",
+  };
+}
+
+/** An agent the list selected that is no cell of this canvas: drawn for fit only. */
+export const guestOf = (id) => ({ id, display_name: "", handler_module: "", has_renderer: true, delete_lock: false, place: { x: 0, y: 0, w: 480, h: 320, hidden: false, min: false, max: false } });
+
+/** The key `id`'s renderer is mounted under: its own id for a cell, `guest:<id>` for a guest. */
+export const keyOf = (m, id) => (m.cells.has(id) ? id : guestKey(id));
+
+/** A drawn frame is made again: its key changed, its renderer came or went, or the name a name-only frame shows changed. */
+export const remade = (was, wasKey, now, key) =>
+  wasKey !== key || was.has_renderer !== now.has_renderer || (!now.has_renderer && titleOf(was) !== titleOf(now));
+
+// ─── the drawing ──────────────────────────────────────────────────
+
+/** The head controls a frame shows pressed (`aria-pressed`), as the plan says: minimized, viewed full. The page's state of the frame, said where a test reads it (#921). */
+export const pressedOf = (v) => [
+  ["min", v.minimized],
+  ["max", v.full],
+];
+
+/** The drawing of `m` in `mode`, the pane `pane` px. */
+export function planOf(m, mode, pane) {
+  const ids = ordered(m.order, m.cells.keys());
+  const cell = (id) => m.cells.get(id);
+  // a docked cell is drawn by its group (#1099), never as a frame of its own
+  const shown = ids.filter((id) => cell(id).place.hidden !== true && !m.docked.has(id));
+  // FIT (#905): the picked agent (else the first shown cell) alone, sized to the pane; no cell here: a guest. A docked pick is its group.
+  const fitId = mode === "fit" ? fitTarget(m.picked === null ? null : (m.docked.get(m.picked) ?? m.picked), shown) : null;
+  const known = new Map(m.cells);
+  if (fitId !== null && !known.has(fitId)) known.set(fitId, guestOf(fitId));
+  // VIEWED FULL: one maximized shown cell fills the page (not in fit)
+  const fullId = fitId ?? (mode === "fit" ? null : (shown.find((id) => cell(id).place.max) ?? null));
+  const members = fullId !== null ? [fullId] : shown;
+  const layout = mode === "col" ? "column" : "free";
+  // col with nothing viewed full is one dock of every shown cell (`dock_page.js`): no frames
+  const asDock = layout === "column" && fullId === null;
+  const free = {};
+  for (const id of ids) {
+    const p = cell(id).place;
+    free[id] = { x: p.x, y: p.y, width: p.w, height: p.h };
+  }
+  if (fitId !== null) free[fitId] = fitRect(pane.width, pane.height);
+  const mins = new Set(shown.filter((id) => cell(id).place.min));
+  const rects = free;
+  const frames = (asDock ? [] : members).map((id) => {
+    const c = known.get(id);
+    return {
+      id,
+      cell: c,
+      key: keyOf(m, id),
+      rect: rects[id],
+      minimized: fullId === null && mins.has(id),
+      full: id === fullId && fitId === null,
+      max: id === fullId ? "⤡" : "⤢",
+    };
+  });
+  const viewedFull = fullId !== null && fitId === null;
+  return {
+    mode,
+    layout,
+    fitId,
+    fullId,
+    frames,
+    rects,
+    dock: asDock ? shown : null,
+    fullView: viewedFull,
+    fit: fitId !== null,
+    hash: viewedFull ? `#${encodeURIComponent(fullId)}` : "",
+    hint: viewedFull ? titleOf(cell(fullId)) : null,
+  };
+}
+
+/** The view switch's buttons: the pressed one, whether the strip is offered (not under 768px), and the canvas's `data-view`. */
+export function switchOf(chosen, width) {
+  const pressed = Object.fromEntries(VIEW_MODES.map((v) => [v, v === chosen]));
+  return { pressed, hidden: layoutFor(width) === "column", view: effectiveMode(chosen, width) };
+}
+
+/** The sidebar is hidden until mounted, and under 768px (the canvas edge to edge). */
+export const sideHidden = (mounted, width) => !mounted || layoutFor(width) === "column";
+
+// ─── the camera ───────────────────────────────────────────────────
+
+export const ZOOM_MIN = 0.1;
+export const ZOOM_MAX = 5;
+export const ZOOM_LERP = 0.72;
+
+/** The zoom a wheel turn of `deltaY` aims at from `target`: 5% a notch, within ZOOM_MIN..ZOOM_MAX, snapped to 1 near or across it. */
+export function wheelZoom(target, deltaY) {
+  const factor = deltaY > 0 ? 0.95 : 1.05;
+  const next = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, target * factor));
+  return Math.abs(next - 1) < 0.02 || (target - 1) * (next - 1) < 0 ? 1 : next;
+}
+
+/** One animation step of the zoom from `z` toward `target` (the target itself once within 0.0005). */
+export function zoomStep(z, target) {
+  const next = z + (target - z) * ZOOM_LERP;
+  return Math.abs(target - next) < 0.0005 ? target : next;
+}
+
+/** The camera when the layout goes from `prev` to `next`: col keeps what spatial held (`before`) and
+ *  starts at its top; leaving col gives it back. `zoom` is the zoom the wheel aims at from then (null: unchanged). */
+export function layoutCamera(prev, next, view, before) {
+  if (next === prev) return { view, before, zoom: null };
+  if (next === "column") return { view: { ...view, oy: 0 }, before: { ...view }, zoom: null };
+  if (prev === "column") {
+    const back = cameraAfterCol(before);
+    return { view: back, before: null, zoom: back.z };
+  }
+  return { view, before, zoom: null };
+}
+
+/** The camera that centres `r` in the pane at zoom `z`. */
+export const centreOn = (r, pane, z) => ({
+  ox: pane.width / 2 - (r.x + r.width / 2) * z,
+  oy: pane.height / 2 - (r.y + r.height / 2) * z,
+});
+
+/** The head menu's top-left: at the click, kept 4px inside the window. */
+export const menuAt = (x, y, menu, win) => ({
+  left: Math.max(0, Math.min(x, win.width - menu.width - 4)),
+  top: Math.max(0, Math.min(y, win.height - menu.height - 4)),
+});
+
+// ─── the agents list (bus topic `sidebar`) ────────────────────────
+
+/** What the list was last told when fit had nothing to show. */
+export const NOTHING = "\u0000";
+
+/** What the list is told fit shows when fit was not picked from it: `selected` (null: nothing to say) and
+ *  what it was told since. `fitShown` is the id fit fills the pane with (null: fit draws no frame). */
+export function listTold(m, fitShown, fit, told) {
+  if (m.picked !== null) return { selected: null, told };
+  // fit has nothing to show (a canvas with no cell): the list selects its first agent
+  if (fitShown === null) return fit && told !== NOTHING ? { selected: "", told: NOTHING } : { selected: null, told };
+  if (fitShown === "" || fitShown === told) return { selected: null, told };
+  return { selected: fitShown, told: fitShown };
+}
+
+// ─── revealing an agent (the file tree's moveTo / view) ───────────
+
+/** The tree's `moveTo(id)`: fit picks it; elsewhere the camera centres its drawn rect (its own when not drawn). */
+export function moveToOf(m, mode, id, drawn) {
+  if (mode === "fit") return { kind: "pick", id };
+  // a docked agent is shown by its group
+  id = m.docked.get(id) ?? id;
+  const c = m.cells.get(id);
+  if (c === undefined) return { kind: "none" };
+  return { kind: "centre", id, show: c.place.hidden, rect: drawn[id] ?? { x: c.place.x, y: c.place.y, width: c.place.w, height: c.place.h } };
+}
+
+/** The tree's `view(id, focus)`: a focus or fit is `moveTo`; otherwise the cell is viewed full. */
+export function viewOf(m, mode, id, focus, drawn) {
+  if (focus || mode === "fit") return moveToOf(m, mode, id, drawn);
+  const c = m.cells.get(id);
+  if (c === undefined) return { kind: "none" };
+  return { kind: "full", id, show: c.place.hidden, max: !c.place.max };
+}
+
+// ─── making agents (the action popup, a drop) ─────────────────────
+
+/** The file agent a dropped project file or folder becomes: the presets' `file` record
+ *  (its bridge and its line there), with the view, path and name the drop says. */
+export const fileRecord = (preset, kind, path) => ({
+  ...preset,
+  view: kind === "dir" ? "folder" : "file",
+  path: path === "" ? "." : path,
+  display_name: path === "" ? "project" : nameOf(path),
+});
+
+/** The slot a dropped item takes around the drop point (#134): the largest cell the tree opens. */
+export const DROP_SLOT = { width: 520, height: 560 };
+
+/** No presets: nothing to make. */
+export const NO_PRESETS = "✕ the canvas gave no presets: nothing to make";
+
+/** A made frame's `meta`: at world point `w`, rounded, `size` big. */
+export const placeAt = (w, size) => ({ x: Math.round(w.x), y: Math.round(w.y), w: size.w, h: size.h });
+
+/** The pick `p` at world point `w`, with the presets' records. */
+export function makeOf(p, w, records) {
+  if (p.kind === "bundle") return { payload: { type: "spawn", bundle: p.starter, meta: placeAt(w, { w: 480, h: 360 }) }, argv: null };
+  if (p.kind === "mcp") return { kind: "mcp" };
+  if (records === undefined) return { refuse: NO_PRESETS };
+  if (p.kind === "terminal") return { payload: { type: "create", record: { ...records.terminal }, meta: placeAt(w, { w: 480, h: 320 }) }, argv: [] };
+  // a CODING AGENT: the human's own program in a terminal (its exec agent runs EXACTLY that line)
+  if (p.kind === "coding") return { payload: { type: "create", record: { ...records.terminal, display_name: p.name, allowed: [exactLine([p.path])] }, meta: placeAt(w, { w: 760, h: 480 }) }, argv: [p.path] };
+  return { payload: { type: "create", record: { ...fileRecord(records.file, "dir", ""), display_name: "file tree" }, meta: placeAt(w, { w: 360, h: 560 }) }, argv: null };
+}
+
+/** The MCP connector the answer makes (null: no endpoint, nothing made); trimmed. */
+export function mcpMake(url) {
+  const u = url?.trim();
+  if (u === undefined || u === "") return null;
+  return { type: "add_mcp", url: u };
+}
+
+/** The steps of a landing (a drop, the list's open button), asking the canvas for its presets
+ * only when something lands: a message that opens nothing costs no call. */
+export async function landSteps(
+  m,
+  plan,
+  presets,
+) {
+  if (plan.length === 0) return [];
+  return dropSteps(m, plan, (await presets())?.records);
+}
+
+/** The steps a drop takes: each planned item where `dropPlan` put it. */
+export function dropSteps(m, plan, records) {
+  const out = [];
+  for (const { item: it, x, y } of plan) {
+    if (it.kind === "agent") {
+      const c = m.cells.get(it.id);
+      if (c === undefined) out.push({ kind: "say", text: `${it.id} is not on this canvas` });
+      else out.push({ kind: "move", id: it.id, show: c.place.hidden, box: { x, y, w: c.place.w, h: c.place.h } });
+      continue;
+    }
+    if (records === undefined) {
+      out.push({ kind: "stop", text: NO_PRESETS });
+      return out;
+    }
+    out.push({ kind: "make", payload: { type: "create", record: fileRecord(records.file, it.kind, it.path), meta: { x: Math.round(x), y: Math.round(y), w: DROP_SLOT.width, h: DROP_SLOT.height } } });
+  }
+  return out;
+}

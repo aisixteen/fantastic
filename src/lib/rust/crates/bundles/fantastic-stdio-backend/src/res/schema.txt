@@ -51,3 +51,54 @@ Per million 5-minute cache-write input tokens.
 
 @@ record.StdioRecord.context_window
 The model's window (tokens).
+
+@@ record.StdioRecord.temperature
+Sampling temperature.
+
+@@ record.StdioRecord.top_p
+Nucleus sampling.
+
+@@ record.StdioRecord.top_k
+Top-k sampling.
+
+@@ record.StdioRecord.min_p
+Min-p sampling.
+
+@@ record.StdioRecord.effort
+How much the model thinks: low | medium | high | max; each backend maps it to its own control, absent sends none.
+
+@@ record.StdioRecord.effort.anyOf0
+THE EFFORT (#965): how much a model thinks, in our own four levels. A provider sets it on its record (#632) and every request it sends carries it; each backend maps it to its own server's control in its mapper, and one with no such control ignores it and says so in its `reflect`.
+
+@@ record.StdioRecord.effort.anyOf0.oneOf0
+Low.
+
+@@ record.StdioRecord.effort.anyOf0.oneOf1
+Medium.
+
+@@ record.StdioRecord.effort.anyOf0.oneOf2
+High.
+
+@@ record.StdioRecord.effort.anyOf0.oneOf3
+Maximum: a backend whose top level is lower sends its top.
+
+@@ record.StdioRecord.presence_penalty
+Presence penalty.
+
+@@ record.StdioRecord.frequency_penalty
+Frequency penalty.
+
+@@ record.StdioRecord.repetition_penalty
+Repetition penalty.
+
+@@ record.StdioRecord.no_repeat_ngram_size
+No n-gram of this size repeats.
+
+@@ record.StdioRecord.seed
+Sampling seed.
+
+@@ record.StdioRecord.stop
+Stop sequences.
+
+@@ record.StdioRecord.max_tokens
+A pass's output budget (tokens); unset, the backend's default for its server.

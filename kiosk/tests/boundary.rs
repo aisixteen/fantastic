@@ -109,15 +109,10 @@ fn the_kiosk_binary_has_all_six_agents() {
     .into();
     assert_eq!(got, want);
     assert_eq!(
-        fantastic_kiosk::IDS,
-        [
-            "power",
-            "network",
-            "audio",
-            "displays",
-            "notifications",
-            "lock"
-        ]
+        fantastic_kiosk::HANDLER_MODULES
+            .into_iter()
+            .collect::<BTreeSet<&str>>(),
+        want
     );
 }
 

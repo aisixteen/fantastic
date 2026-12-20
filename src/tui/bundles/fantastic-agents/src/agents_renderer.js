@@ -1,14 +1,15 @@
-// THE AGENT LIST'S RENDERER (`agents.tools`): the agent tree
-// with each chat's state, what waits for the person, and the project's files. A plain ES module the
-// page mounts (`export function mount(ctx)`, no imports, no build): its DOM lives in the frame's
-// shadow root (`ctx.root`), inside `ctx.body`. It reads the agent list's own state with its plain
-// `reflect` (`ctx.agent.reflect`), and the rest by the agent list's
-// own verbs (`ctx.agent.call`): `tree` and `chats` (the kernel's reflect), `inquiries`
-// (the person's open questions), `list`, `watch_path` and `unwatch_path` (the project's files),
-// which it sends on as itself. It hears its own events with `ctx.agent.on` and talks
-// to its host on the page bus, topic `sidebar`: `select {id}`, `select_file {path}`,
-// `open_file`/`open_dir {path}`, `ready`, `state {state}` out, and
-// `restore {state, to?}` in.
+import { ViewModel, batch, computed, signal, untracked, view } from "@fantastic/client/vm.js";
+
+// THE AGENT LIST'S RENDERER (`agents.tools`): the agent tree with each chat's state, what waits for
+// the person, and the project's files. ONE served file (`export function mount(ctx)`): its DOM lives
+// in the frame's shadow root (`ctx.root`), inside `ctx.body`. MVVM (#1100): `AgentsVM` holds what is
+// shown, fed by the agent list's plain `reflect` and by the agent list's own verbs, sent on as
+// itself: `tree` and `chats` (the kernel's reflect), `inquiries` (the questions the chats asked
+// the person and hold open, #1260),
+// `list`, `watch_path` and `unwatch_path` (the project's files). It hears its own agent's events
+// and talks to its host on the page bus, topic `sidebar`: `select {id}`, `select_file {path}`,
+// `open_file`/`open_dir {path}`, `ready`, `state {state}` out; `restore {state, to?}` and
+// `groups {marks}` in. `render` draws it; its handlers call the view-model's commands.
 // THE HOLDERS' COUNTS (#1002): each exec agent in the tree shows its live jobs on its row ("2 jobs"),
 // each scheduler its schedules and the next one's time; the page's leg reads them from the holder
 // itself (`ctx.page.jobs` = the exec agent's `status`, `ctx.page.schedules` = the scheduler's `list`)
@@ -163,13 +164,12 @@ var MARKUP = `
 /** The page-bus topic the view and its host talk on. */
 var TOPIC = "sidebar";
 
-// pure
 var CHAT_REPLY_KEYS = ["tree"];
 var ROOT = ".";
 var IGNORED = [".git", "node_modules", "target", "dist", "__pycache__"];
-function oneLine(t) { return String(t == null ? "" : t).replace(/\s+/g, " ").trim(); }
+export function oneLine(t) { return String(t == null ? "" : t).replace(/\s+/g, " ").trim(); }
 // the ids a handler_modules reply lists (tree: "ids" is a flat list of ids)
-function chatSet(reply) {
+export function chatSet(reply) {
   var out = {};
   var t = reply && Array.isArray(reply.tree) ? reply.tree : [];
   t.forEach(function (x) { if (typeof x === "string") out[x] = true; });
@@ -187,13 +187,13 @@ var ENDED = {
 };
 // the outline round the tile of a chat in state `kind`: Working's runs round it (ray),
 // Stalled's is dashed, each other state's is a plain ring, none at rest
-function outlineOf(kind) {
+export function outlineOf(kind) {
   if (kind === "active") return "ol ray";
   if (kind === "stalled") return "ol dash";
   if (Object.prototype.hasOwnProperty.call(ENDED, kind) || kind === "ask") return "ol";
   return "";
 }
-function stateOf(phase, asks) {
+export function stateOf(phase, asks) {
   if (asks) return { kind: "ask", label: "asks you", glyph: "?" };
   phase = typeof phase === "string" ? phase : "";
   if (Object.prototype.hasOwnProperty.call(WORKING, phase)) return { kind: "active", label: WORKING[phase], glyph: "" };
@@ -203,18 +203,18 @@ function stateOf(phase, asks) {
 // a chat's latest line (`line_summary {text, ts}`, `ts` in seconds) while it is recent, else ""
 // (the row then shows its call state, as without a line)
 var RECENT_SECS = 600;
-function recentLine(line, now) {
+export function recentLine(line, now) {
   if (!line || typeof line.text !== "string" || typeof line.ts !== "number") return "";
   return now - line.ts <= RECENT_SECS ? oneLine(line.text) : "";
 }
-function countKids(n) { return n && Array.isArray(n.children) ? n.children.length : 0; }
-function totalBelow(n) {
+export function countKids(n) { return n && Array.isArray(n.children) ? n.children.length : 0; }
+export function totalBelow(n) {
   var c = 0;
   (n && n.children || []).forEach(function (k) { c += 1 + totalBelow(k); });
   return c;
 }
 // a folder listing, directories first, then by name; the folders a tree hides (.git ...) are left out
-function sortedListing(files) {
+export function sortedListing(files) {
   return (Array.isArray(files) ? files : []).filter(function (f) { return f && typeof f.name === "string"; })
     .slice().sort(function (a, b) {
       var da = a.type === "dir" ? 0 : 1, db = b.type === "dir" ? 0 : 1;
@@ -223,7 +223,7 @@ function sortedListing(files) {
     });
 }
 // the project folder as rows: `lists` = {path: files|undefined}, `open` = {path: true}
-function fileRows(lists, open, path, depth) {
+export function fileRows(lists, open, path, depth) {
   var out = [];
   sortedListing(lists[path]).forEach(function (f) {
     var isDir = f.type === "dir";
@@ -243,7 +243,7 @@ function fileRows(lists, open, path, depth) {
 // (a chat) or has one below it; inside, the AI agents show, each under its nearest shown ancestor, and an AI
 // agent's direct tool children show under it; tool-only top-level agents are left out (Full shows the whole
 // tree). The root's row is left out (the files agent is pinned, see pinRows).
-function treeRows(root, chats, folded, status, asks, files, opts) {
+export function treeRows(root, chats, folded, status, asks, files, opts) {
   var rows = [];
   var fl = files && files.on ? files : null;
   var ages = opts && opts.ages || {};
@@ -291,7 +291,7 @@ function treeRows(root, chats, folded, status, asks, files, opts) {
   return rows;
 }
 // the files agent: the agent the list's record names (`files_id`, handed over in its reflect), "" none
-function filesNode(root, id) {
+export function filesNode(root, id) {
   if (!id || !root || typeof root.id !== "string") return null;
   if (root.id === id) return root;
   var kids = root.children || [];
@@ -299,13 +299,13 @@ function filesNode(root, id) {
   return null;
 }
 // the project's folder name: the last part of the files agent's `root` path
-function projectName(rootPath) {
+export function projectName(rootPath) {
   var parts = String(rootPath == null ? "" : rootPath).split("/").filter(function (x) { return x !== ""; });
   return parts.length ? parts[parts.length - 1] : "";
 }
 // the pinned rows under the tree: the files agent, the project folder under it (with its files while they show)
 // and the file views below it. `project` = the folder's name ("" leaves the folder row out).
-function pinRows(root, chats, folded, status, asks, files, project, opts) {
+export function pinRows(root, chats, folded, status, asks, files, project, opts) {
   var f = filesNode(root, opts && opts.filesId);
   if (!f) return [];
   var rows = treeRows(f, chats, folded, status, asks, null, opts);
@@ -319,23 +319,23 @@ function pinRows(root, chats, folded, status, asks, files, project, opts) {
 }
 // the agent the list picks for the person (a host showing nothing, or the selected agent gone): the first CHAT agent row in drawn order,
 // the kernel's root and the non-chat agents (kernel_memory ...: the canvas cannot load them) left out; no chat row: nothing is picked
-function firstAgentRow(rows, rootId) {
+export function firstAgentRow(rows, rootId) {
   for (var i = 0; i < rows.length; i++) if (rows[i].kind === "agent" && rows[i].chat && rows[i].id !== rootId) return rows[i].id;
   return "";
 }
 // is the agent `id` in the tree below `n`
-function hasAgent(n, id) {
+export function hasAgent(n, id) {
   if (!n || typeof n.id !== "string") return false;
   return n.id === id || (n.children || []).some(function (k) { return hasAgent(k, id); });
 }
 // how many agents below `n` have an open question
-function asksUnder(n, asks) {
+export function asksUnder(n, asks) {
   var c = 0;
   (n && n.children || []).forEach(function (k) { if (k && asks[k.id]) c++; c += asksUnder(k, asks); });
   return c;
 }
 // the rows whose name holds `q`, and the rows above them (the branch that leads to a match)
-function filterRows(rows, q) {
+export function filterRows(rows, q) {
   q = String(q == null ? "" : q).trim().toLowerCase();
   if (!q) return rows;
   var keep = rows.map(function () { return false; });
@@ -348,13 +348,13 @@ function filterRows(rows, q) {
   return rows.filter(function (r, i) { return keep[i]; });
 }
 // open inquiries by who asked: {asker: true}
-function askers(inq) {
+export function askers(inq) {
   var out = {};
   (inq || []).forEach(function (q) { if (q && typeof q.asker === "string") out[q.asker] = true; });
   return out;
 }
 // the age of each asker's oldest open question: {asker: "12m"}
-function askAges(inq, now) {
+export function askAges(inq, now) {
   var oldest = {};
   (inq || []).forEach(function (q) {
     if (q && typeof q.asker === "string" && typeof q.ts === "number" && (oldest[q.asker] === undefined || q.ts < oldest[q.asker])) oldest[q.asker] = q.ts;
@@ -363,13 +363,13 @@ function askAges(inq, now) {
   Object.keys(oldest).forEach(function (a) { out[a] = ageText(oldest[a], now); });
   return out;
 }
-function ageText(ts, now) {
+export function ageText(ts, now) {
   if (typeof ts !== "number") return "";
   var s = Math.max(0, now - ts);
   return s < 60 ? "now" : s < 3600 ? Math.round(s / 60) + "m" : s < 86400 ? Math.round(s / 3600) + "h" : Math.round(s / 86400) + "d";
 }
 // "waiting for you": one row per open inquiry, the oldest first
-function waitingRows(inq, names, now) {
+export function waitingRows(inq, names, now) {
   return (inq || []).filter(function (q) { return q && typeof q.asker === "string"; })
     .slice().sort(function (a, b) { return (a.ts || 0) - (b.ts || 0); })
     .map(function (q) {
@@ -378,10 +378,10 @@ function waitingRows(inq, names, now) {
 }
 // what the view keeps across a reload: which branches are folded, which folders are open, whether files
 // show, and whether the tree is full (the whole kernel) or compact
-function keptState(st) {
+export function keptState(st) {
   return { folded: st.folded, open: st.open, filesOn: !!st.filesOn, full: !!st.full };
 }
-function restoredState(saved) {
+export function restoredState(saved) {
   var out = { folded: {}, open: {}, filesOn: false, full: false, selected: "" };
   if (!saved || typeof saved !== "object") return out;
   if (typeof saved.selected === "string") out.selected = saved.selected;
@@ -394,18 +394,18 @@ function restoredState(saved) {
   return out;
 }
 // the folders to hold a watch on: the project's root and every open folder, while files show
-function wantedWatches(filesOn, open) {
+export function wantedWatches(filesOn, open) {
   if (!filesOn) return [];
   return [ROOT].concat(Object.keys(open).filter(function (p) { return open[p]; })).sort();
 }
 // the folder that holds `path` (the project's root for a top-level entry)
-function parentOf(path) {
+export function parentOf(path) {
   var i = String(path).lastIndexOf("/");
   return i < 0 ? ROOT : path.slice(0, i);
 }
 // the folder to read again when an entry came or went (`files_changed {path, change}`): the
 // one that holds it, when the view lists it
-function changedDirs(ev, lists) {
+export function changedDirs(ev, lists) {
   if (!ev || ev.type !== "files_changed" || typeof ev.path !== "string") return [];
   return [parentOf(ev.path)].filter(function (p) { return lists[p] !== undefined; });
 }
@@ -413,11 +413,11 @@ function changedDirs(ev, lists) {
 // publishes what the tree shows changed. What an event of it asks the view to do: "tree"
 // (agents came, went or changed, or a kernel connected or left: read the tree again),
 // "status" (a chat's call moved: the event carries its phase), "line" (a chat wrote a new line:
-// the event carries it), "inquiries" (a question to the
-// person opened or closed: read them again), "files" (an entry came or went: read its
+// the event carries it), "inquiries" (a question a chat asked the
+// person opened or closed, the chat's own event: read them again), "files" (an entry came or went: read its
 // folder again), or "" (nothing). A watcher also receives a COPY OF EVERY CALL made to the
 // agent — this view's own `reflect` of it, another client's — and a copy is never one of these
-function heardOf(ev) {
+export function heardOf(ev) {
   if (!ev || typeof ev !== "object" || typeof ev.type !== "string" || typeof ev.error === "string") return "";
   if (ev.type === "tree_changed") return "tree";
   if (ev.type === "status_changed") return typeof ev.agent === "string" && typeof ev.phase === "string" && ev.phase !== "" ? "status" : "";
@@ -428,31 +428,31 @@ function heardOf(ev) {
 }
 // the chats' phases after `status_changed {agent, phase}`: each chat keeps its last phase
 // (a call's end, a pause) until the next one; `idle` leaves it at rest
-function withPhase(phases, agent, phase) {
+export function withPhase(phases, agent, phase) {
   var out = {};
   Object.keys(phases || {}).forEach(function (k) { if (k !== agent) out[k] = phases[k]; });
   if (phase !== "idle") out[agent] = phase;
   return out;
 }
 // a `status_changed` that repeats the agent's phase (`idle` is no phase) changes nothing on screen
-function sameStatus(phases, agent, phase) {
+export function sameStatus(phases, agent, phase) {
   return phase === "idle" ? !(phases && Object.prototype.hasOwnProperty.call(phases, agent)) : !!phases && phases[agent] === phase;
 }
 // ONE CLOCK for the animations: a negative delay puts a row built at `now` where every running
 // spin (period ms) is, so a rebuilt row carries on instead of restarting from 0
-function animDelay(now, period) { return "-" + (now % period) + "ms"; }
+export function animDelay(now, period) { return "-" + (now % period) + "ms"; }
 // the chats' lines after `line_summary_changed {agent, text, ts}`: each chat keeps its latest
-function withLine(lines, agent, text, ts) {
+export function withLine(lines, agent, text, ts) {
   var out = {};
   Object.keys(lines || {}).forEach(function (k) { if (k !== agent) out[k] = lines[k]; });
   out[agent] = { text: text, ts: ts };
   return out;
 }
-// THE VIEW'S STATE CHANGES (#923): what the mount's handlers change in its state, as pure functions.
+// THE VIEW'S STATE CHANGES (#923): what the view-model's commands change in its state, as pure functions.
 // The view's state after the host's `restore {to?, state}` (null: not for this view): the agent the
 // host shows is selected (no file); `selected: ""` with nothing selected asks for the first agent row;
 // a kept state (it has `folded`) brings back the folds, the open folders, the files switch and full
-function restoredInto(st, m, me) {
+export function restoredInto(st, m, me) {
   if (!m || m.type !== "restore" || (m.to !== undefined && m.to !== me)) return null;
   var r = restoredState(m.state);
   var out = {};
@@ -464,14 +464,14 @@ function restoredInto(st, m, me) {
 // THE VIEW GROUPS' MARKS (#1099): the canvas says on the topic which agents are docked in a group,
 // `{type: "groups", marks: {member: group}}`; null when `m` is no such message. A group is one row of its
 // own; its members stay where they are in the tree and carry the mark "in group".
-function groupsFrom(m) {
+export function groupsFrom(m) {
   if (!m || m.type !== "groups" || !m.marks || typeof m.marks !== "object") return null;
   var out = {};
   Object.keys(m.marks).forEach(function (k) { if (typeof m.marks[k] === "string") out[k] = m.marks[k]; });
   return out;
 }
 // a map of flags with `key` flipped (a fold, an open folder)
-function flipped(map, key) {
+export function flipped(map, key) {
   var out = {};
   Object.keys(map || {}).forEach(function (k) { out[k] = map[k]; });
   out[key] = !out[key];
@@ -479,11 +479,11 @@ function flipped(map, key) {
 }
 // the agent selected left the tree (deleted from the CLI or another tab): nothing is selected and the
 // list selects its first agent row (null: the selection stands)
-function treeLost(selected, tree) {
+export function treeLost(selected, tree) {
   return selected && tree && !hasAgent(tree, selected) ? { selected: "", first: true } : null;
 }
 // the watches to start (`add`) and to end (`drop`) for the folders `want`, `watching` held
-function watchPlan(want, watching) {
+export function watchPlan(want, watching) {
   var have = Object.keys(watching || {});
   return {
     add: want.filter(function (p) { return !watching[p]; }),
@@ -492,7 +492,7 @@ function watchPlan(want, watching) {
 }
 // what an event of the agent list changes (null: nothing): the chats' phases or lines (drawn at
 // once), or what is due to be read (`due`: the tree, the inquiries, the folders)
-function heardInto(st, due, ev) {
+export function heardInto(st, due, ev) {
   var what = heardOf(ev);
   if (what === "status") return sameStatus(st.status, ev.agent, ev.phase) ? null : { status: withPhase(st.status, ev.agent, ev.phase) };
   if (what === "line") return { lines: withLine(st.lines, ev.agent, ev.text, ev.ts) };
@@ -504,11 +504,11 @@ function heardInto(st, due, ev) {
   return { due: next };
 }
 // something is due to be read
-function isDue(due) { return due.tree || due.inquiries || Object.keys(due.dirs).length > 0; }
+export function isDue(due) { return due.tree || due.inquiries || Object.keys(due.dirs).length > 0; }
 // THE HOLDERS (#1002): the agents of the tree whose row shows a count, by what they hold:
 // {id: "jobs"} for an exec agent, {id: "schedules"} for a scheduler
 var HOLDS = { "exec_bridge.tools": "jobs", "scheduler.tools": "schedules" };
-function holdersOf(n, out) {
+export function holdersOf(n, out) {
   if (!n || typeof n.id !== "string") return out;
   if (typeof n.handler_module === "string" && Object.prototype.hasOwnProperty.call(HOLDS, n.handler_module)) out[n.id] = HOLDS[n.handler_module];
   (n.children || []).forEach(function (k) { holdersOf(k, out); });
@@ -517,13 +517,13 @@ function holdersOf(n, out) {
 // an exec agent's live jobs in its `status` reply (`{jobs: [{job_id, status, pty, ...}]}`): running or
 // stopping (an ended job leaves); a PTY job is the terminal itself, drawn by its own view, not counted
 var LIVE_JOB = { running: true, stopping: true };
-function liveJobs(reply) {
+export function liveJobs(reply) {
   var jobs = reply && Array.isArray(reply.jobs) ? reply.jobs : [];
   return jobs.filter(function (j) { return j && j.pty !== true && Object.prototype.hasOwnProperty.call(LIVE_JOB, j.status); });
 }
 // a scheduler's `list` reply (`{schedules: [{next_run, paused, ...}]}`): how many schedules it holds and
 // the earliest next run (seconds) of those not paused (null: none)
-function scheduleSum(reply) {
+export function scheduleSum(reply) {
   var all = reply && Array.isArray(reply.schedules) ? reply.schedules : [];
   var next = null;
   all.forEach(function (s) {
@@ -533,13 +533,13 @@ function scheduleSum(reply) {
   return { n: all.length, next: next };
 }
 // how long until `ts` (seconds), as the row says it: "now" once due, else whole minutes, hours or days
-function untilText(ts, now) {
+export function untilText(ts, now) {
   var s = ts - now;
   if (s <= 0) return "now";
   return s < 3600 ? Math.max(1, Math.ceil(s / 60)) + "m" : s < 86400 ? Math.round(s / 3600) + "h" : Math.round(s / 86400) + "d";
 }
 // a holder's count on its row, "" for none: "1 job", "2 jobs"; "3 schedules · next 5m"
-function countText(kind, sum, now) {
+export function countText(kind, sum, now) {
   if (kind === "jobs") {
     var j = typeof sum === "number" ? sum : 0;
     return j === 0 ? "" : j + (j === 1 ? " job" : " jobs");
@@ -551,17 +551,366 @@ function countText(kind, sum, now) {
 // paused, resumed or fired. A job's output line (`progress`) and a COPY of a call made to the holder
 // (this page's own `status` / `list` among them) change nothing.
 var HOLDER_EVENTS = { jobs: ["job_started", "job_done"], schedules: ["scheduled", "unscheduled", "paused", "resumed", "schedule_fired"] };
-function holderHeard(kind, ev) {
+export function holderHeard(kind, ev) {
   if (!ev || typeof ev !== "object" || typeof ev.type !== "string" || typeof ev.error === "string") return false;
   return (HOLDER_EVENTS[kind] || []).indexOf(ev.type) >= 0;
 }
-// end pure
+
+// the names of the tree's agents: {id: display name}
+function nameMap(n, out) {
+  if (n && typeof n.id === "string") {
+    out[n.id] = String(n.display_name || n.id);
+    (n.children || []).forEach(function (k) { nameMap(k, out); });
+  }
+  return out;
+}
+function failed(r) { return !r || typeof r !== "object" || typeof r.error === "string"; }
+function nothingDue() { return { tree: false, inquiries: false, dirs: {} }; }
+// what a restore sets (`restoredInto`'s keys, each an input of the view-model)
+var RESTORED = ["selected", "selPath", "first", "folded", "open", "filesOn", "full"];
+
+//   inputs     what the agent list said: head (its `tree` reply), tree, chats, status (each chat's
+//              phase), lines (each chat's latest line), inq (the open questions), filesRoot,
+//              filesId, lists (the folders read), sums (each holder's count), error; what the
+//              person picked: folded, open, selected, selPath, filesOn, full, filter, first (pick
+//              the first chat row); what the canvas said: inGroup; tick (the clock's minute)
+//   outputs    title, waiting, rows (the tree), pins, counts, searching, treeNote, pinsNote
+//   commands   select, selectPath, fold, toggleDir, setFiles, toggleFull, setFilter, open, ready,
+//              heard (an event of its agent), told (a message on the bus), read (all again: on
+//              each reconnect of the page's socket)
+//   services   agent (ctx.agent: call, reflect, on), bus (ctx.bus: post, on), id, page (ctx.page:
+//              jobs, schedules, watch, onReconnect), clock (now, setInterval, clearInterval)
+export class AgentsVM extends ViewModel {
+  head = signal(null);
+  tree = signal(null);
+  chats = signal({});
+  status = signal({});
+  lines = signal({});
+  inq = signal([]);
+  filesRoot = signal("");
+  filesId = signal("");
+  lists = signal({});
+  sums = signal({});
+  error = signal("");
+  folded = signal({});
+  open = signal({});
+  selected = signal("");
+  selPath = signal("");
+  filesOn = signal(false);
+  full = signal(false);
+  filter = signal("");
+  first = signal(false);
+  inGroup = signal({});
+  tick = signal(0);
+
+  searching = computed(() => this.filter.value.trim() !== "");
+  title = computed(() => {
+    var h = this.head.value;
+    return (h ? String(h.display_name || h.id || "") : "") || "Agents";
+  });
+  // THE CLOCK: the ages ("12m"), which lines are still recent and when each scheduler's next run is,
+  // drawn again on its minute from what the view-model holds; it reads nothing
+  counts = computed(() => {
+    this.tick.value;
+    var now = this.#secs(), sums = this.sums.value, out = {};
+    Object.keys(sums).forEach(function (id) { var t = countText(sums[id].kind, sums[id].sum, now); if (t) out[id] = t; });
+    return out;
+  });
+  waiting = computed(() => {
+    this.tick.value;
+    return waitingRows(this.inq.value, nameMap(this.tree.value, {}), this.#secs());
+  });
+  rows = computed(() => {
+    this.tick.value;
+    var tree = this.tree.value;
+    if (!tree) return [];
+    var now = this.#secs(), inq = this.inq.value, compact = !this.searching.value && !this.full.value;
+    var files = { on: this.filesOn.value, lists: this.lists.value, open: this.open.value };
+    var opts = { ages: askAges(inq, now), tools: compact, pinned: compact, lines: this.lines.value, counts: this.counts.value, now: now, filesId: this.filesId.value };
+    return filterRows(treeRows(tree, this.chats.value, this.folded.value, this.status.value, askers(inq), files, opts), this.filter.value);
+  });
+  pins = computed(() => {
+    this.tick.value;
+    var tree = this.tree.value;
+    if (this.searching.value || this.full.value || !tree) return [];
+    var now = this.#secs(), inq = this.inq.value;
+    var files = { on: this.filesOn.value, lists: this.lists.value, open: this.open.value };
+    var opts = { ages: askAges(inq, now), lines: this.lines.value, counts: this.counts.value, now: now, filesId: this.filesId.value };
+    return pinRows(tree, this.chats.value, this.folded.value, this.status.value, askers(inq), files, projectName(this.filesRoot.value), opts);
+  });
+  // "reading the files…" under the tree (a search over files not read yet) and under the pins
+  treeNote = computed(() => this.searching.value && this.filesOn.value && this.lists.value[ROOT] === undefined);
+  pinsNote = computed(() => this.filesOn.value && this.lists.value[ROOT] === undefined && this.pins.value.length > 0);
+
+  #due = nothingDue();
+  #reading = false;
+  #watching = {};
+  // THE HOLDERS (#1002): {id: {kind, seq, off}}, one per exec agent and scheduler in the tree
+  #holders = {};
+  #reads = false;
+
+  constructor({ agent, bus, id, page = {}, clock = null }) {
+    super();
+    this.agent = agent;
+    this.bus = bus;
+    this.id = id;
+    this.page = page || {};
+    this.clock = clock || { now: function () { return Date.now(); }, setInterval: function (f, ms) { return setInterval(f, ms); }, clearInterval: function (t) { clearInterval(t); } };
+    this.#reads = typeof this.page.jobs === "function" && typeof this.page.schedules === "function" && typeof this.page.watch === "function";
+    this.own(() => {
+      var hs = this.#holders;
+      this.#holders = {};
+      Object.keys(hs).forEach(function (k) { hs[k].off(); });
+    });
+    // the host showed nothing (it said `restore {selected: ""}`), or the selected agent left: the first
+    // chat row is selected, as a click would
+    this.effect(() => this.#pickFirst());
+    // the host sends what it kept of the last visit (`restore`), after this view says `ready`
+    this.#hold(bus.on(TOPIC, (m) => this.told(m)));
+    this.ready();
+    // ONE MODEL, MANY VIEW-MODELS: the view watches ONLY its own agent, which publishes every change the
+    // tree shows (`heardOf`); it reads again only what an event names, never on a timer
+    this.#hold(agent.on((ev) => this.heard(ev)));
+    // the page's socket came back: what changed meanwhile is read
+    if (typeof this.page.onReconnect === "function") this.#hold(this.page.onReconnect(() => this.read()));
+    this.#refreshTree();
+    this.#readPhases();
+    this.#readInquiries();
+    var t = this.clock.setInterval(() => { this.tick.value = this.tick.peek() + 1; }, 60000);
+    this.own(() => this.clock.clearInterval(t));
+  }
+
+  /** Everything the list shows, read again: the tree, the phases, the questions, the open folders
+   *  and each holder's count (the page's socket came back, and what changed meanwhile is read). */
+  read() {
+    Object.keys(this.#holders).forEach((id) => this.#readHolder(id));
+    return Promise.all([this.#refreshTree(), this.#readPhases(), this.#readInquiries()].concat(Object.keys(this.#watching).map((p) => this.#readDir(p))));
+  }
+
+  /** Say to the host that the list is here (it answers with `restore`). */
+  ready() { this.#post({ type: "ready" }); }
+
+  /** The person picked agent `id`. */
+  select(id) {
+    if (!id) return;
+    batch(() => { this.selected.value = id; this.selPath.value = ""; });
+    this.#post({ type: "select", id: id });
+  }
+
+  /** The person picked the file `path`. */
+  selectPath(path) {
+    batch(() => { this.selPath.value = path; this.selected.value = ""; });
+    this.#post({ type: "select_file", path: path });
+  }
+
+  /** Fold or unfold the branch of agent `id`. */
+  fold(id) {
+    this.folded.value = flipped(this.folded.peek(), id);
+    this.#keep();
+  }
+
+  /** Open or close the folder `path`. */
+  toggleDir(path) {
+    this.open.value = flipped(this.open.peek(), path);
+    this.#keep();
+    this.#syncFiles();
+  }
+
+  /** Show the project's files in the tree, or not. */
+  setFiles(on) {
+    this.filesOn.value = !!on;
+    this.#keep();
+    this.#syncFiles();
+  }
+
+  /** The whole kernel tree, or the compact one. */
+  toggleFull() {
+    this.full.value = !this.full.peek();
+    this.#keep();
+  }
+
+  setFilter(q) { this.filter.value = String(q == null ? "" : q); }
+
+  /** Open `path` on the canvas (its ↗, or a drag out of the panel). Not `open`: that is the open
+   *  folders' signal, an own field that would hide a method of that name. */
+  openOnCanvas(path, dir) { this.#post({ type: dir ? "open_dir" : "open_file", path: path }); }
+
+  /** An event of its agent: a phase or a line now, or what is due to be read. */
+  heard(ev) {
+    var st = { status: this.status.peek(), lines: this.lines.peek(), lists: this.lists.peek() };
+    var r = heardInto(st, this.#due, ev);
+    if (!r) return;
+    batch(() => {
+      if (r.status) this.status.value = r.status;
+      if (r.lines) this.lines.value = r.lines;
+    });
+    if (r.due) {
+      this.#due = r.due;
+      if (!this.#reading) this.#readDue();
+    }
+  }
+
+  /** A message on the topic: the canvas's groups, or the host's restore. */
+  told(m) {
+    var g = groupsFrom(m);
+    if (g) {
+      this.inGroup.value = g;
+      return;
+    }
+    var r = restoredInto({ selected: this.selected.peek() }, m, this.id);
+    if (!r) return;
+    batch(() => { RESTORED.forEach((k) => { if (Object.prototype.hasOwnProperty.call(r, k)) this[k].value = r[k]; }); });
+    this.#syncFiles();
+  }
+
+  #secs() { return this.clock.now() / 1000; }
+  #hold(off) { if (typeof off === "function") this.own(off); }
+  // what the view says to its host: on the page bus, topic `sidebar` (`from` is this agent; a page
+  // with no listener ignores it)
+  #post(msg) { try { this.bus.post(TOPIC, Object.assign({ from: this.id }, msg)); } catch (e) {} }
+  #keep() {
+    this.#post({ type: "state", state: keptState({ folded: this.folded.peek(), open: this.open.peek(), filesOn: this.filesOn.peek(), full: this.full.peek() }) });
+  }
+  // THE ONE WAY OUT: its own agent's verbs (it reads the kernel, the person's questions and the
+  // project's files as itself); a refusal of the call itself is no reply
+  #call(p) { return this.agent.call(p).then(function (r) { return r; }, function () { return null; }); }
+
+  #pickFirst() {
+    if (!this.first.value || this.searching.value) return;
+    var tree = this.tree.value;
+    if (!tree) return;
+    var pick = firstAgentRow(this.rows.value, tree.id);
+    if (pick === "") return;
+    untracked(() => batch(() => { this.first.value = false; this.select(pick); }));
+  }
+
+  #refreshTree() {
+    return Promise.all([this.#call({ type: "tree" }), this.#call({ type: "chats" })]).then((rs) => {
+      if (this.disposed) return;
+      if (failed(rs[0])) {
+        this.error.value = "kernel reflect: " + ((rs[0] && rs[0].error) || "no answer");
+        return;
+      }
+      batch(() => {
+        this.error.value = "";
+        this.head.value = rs[0];
+        var tree = rs[0].tree && !Array.isArray(rs[0].tree) ? rs[0].tree : null;
+        this.tree.value = tree;
+        this.chats.value = failed(rs[1]) ? {} : chatSet(rs[1]);
+        // the agent shown (fit) left the tree (deleted from the CLI or another tab): the list selects
+        // its first agent row, as a click would
+        var lost = treeLost(this.selected.peek(), tree);
+        if (lost) { this.selected.value = lost.selected; this.first.value = lost.first; }
+      });
+      this.#syncHolders();
+    });
+  }
+
+  // the chats' call phases and latest lines now, as the agent list holds them
+  #readPhases() {
+    return this.agent.reflect().then((r) => {
+      if (this.disposed || failed(r)) return;
+      batch(() => {
+        if (r.phases && typeof r.phases === "object") this.status.value = r.phases;
+        if (r.line_summaries && typeof r.line_summaries === "object") this.lines.value = r.line_summaries;
+        if (typeof r.files_root === "string") this.filesRoot.value = r.files_root;
+        this.filesId.value = typeof r.files_id === "string" ? r.files_id : "";
+      });
+    }, function () {});
+  }
+
+  #readInquiries() {
+    return this.#call({ type: "inquiries" }).then((r) => {
+      if (!this.disposed) this.inq.value = failed(r) ? [] : r.inquiries || [];
+    });
+  }
+
+  #readDir(path) {
+    return this.#call({ type: "list", path: path }).then((r) => {
+      if (this.disposed) return;
+      if (failed(r)) {
+        this.error.value = "files: " + ((r && r.error) || "no answer");
+        return;
+      }
+      var lists = Object.assign({}, this.lists.peek());
+      lists[path] = r.files || [];
+      this.lists.value = lists;
+    });
+  }
+
+  // the files agent holds one watch per shown folder (its `watch_path`); what came or went the agent
+  // list publishes (`files_changed`)
+  #syncFiles() {
+    var plan = watchPlan(wantedWatches(this.filesOn.peek(), this.open.peek()), this.#watching);
+    plan.add.forEach((p) => {
+      this.#watching[p] = true;
+      this.#call({ type: "watch_path", path: p });
+      this.#readDir(p);
+    });
+    plan.drop.forEach((p) => {
+      delete this.#watching[p];
+      this.#call({ type: "unwatch_path", path: p });
+    });
+  }
+
+  // what the events asked for, read once; events heard meanwhile are read right after
+  #readDue() {
+    this.#reading = true;
+    var d = this.#due;
+    this.#due = nothingDue();
+    var after = () => {
+      this.#reading = false;
+      if (!this.disposed && isDue(this.#due)) this.#readDue();
+    };
+    var reads = [d.tree ? this.#refreshTree() : null, d.inquiries ? this.#readInquiries() : null];
+    Promise.all(reads.concat(Object.keys(d.dirs).map((p) => this.#readDir(p)))).then(after, after);
+  }
+
+  // the holders follow the tree: one that came is read and heard, one that left (or changed bundle)
+  // is dropped
+  #syncHolders() {
+    if (!this.#reads || this.disposed) return;
+    var tree = this.tree.peek();
+    var want = tree ? holdersOf(tree, {}) : {};
+    var hs = this.#holders;
+    var sums = this.sums.peek(), left = false;
+    Object.keys(hs).forEach(function (id) {
+      if (want[id] === hs[id].kind) return;
+      hs[id].off();
+      delete hs[id];
+      if (Object.prototype.hasOwnProperty.call(sums, id)) { sums = Object.assign({}, sums); delete sums[id]; left = true; }
+    });
+    if (left) this.sums.value = sums;
+    Object.keys(want).forEach((id) => {
+      if (hs[id]) return;
+      var h = { kind: want[id], seq: 0, off: function () {} };
+      hs[id] = h;
+      var off = this.page.watch(id, (ev) => { if (this.#holders[id] === h && holderHeard(h.kind, ev)) this.#readHolder(id); });
+      if (typeof off === "function") h.off = off;
+      this.#readHolder(id);
+    });
+  }
+
+  // the holder's count now, from the holder itself; a read that a later one overtook, or a refusal
+  // (the page's leg holds no line on it), draws nothing
+  #readHolder(id) {
+    var h = this.#holders[id];
+    if (!h) return;
+    var my = ++h.seq;
+    Promise.resolve(h.kind === "jobs" ? this.page.jobs(id) : this.page.schedules(id)).then((r) => {
+      if (this.#holders[id] !== h || h.seq !== my) return;
+      var sums = Object.assign({}, this.sums.peek());
+      sums[id] = { kind: h.kind, sum: failed(r) ? null : h.kind === "jobs" ? liveJobs(r).length : scheduleSum(r) };
+      this.sums.value = sums;
+    }, function () {});
+  }
+}
 
 // The list is rebuilt whole (an empty host shrinks the box's content and the browser clamps scrollTop
 // to 0). A box at the top stays at the top. Otherwise the first agent row at or below the box's top
 // is the anchor: after the rebuild it is scrolled back to the same offset; if it is gone, the nearest
 // row above it that is still there takes its place.
-function rebuilt(box, build) {
+export function rebuilt(box, build) {
   var top = box.scrollTop;
   var edge = 0;
   var above = [], anchor = null, off = 0;
@@ -589,6 +938,156 @@ function rebuilt(box, build) {
     }
   }
 }
+
+// an AI agent's face (the design's robot head, a small png inline: the view loads nothing)
+var ROBOT = '<img class="face" alt="" src="data:image/png;base64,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">';
+var CHEV = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5L10.5 8L6 12.5"/></svg>';
+var TOOL = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 3a3 3 0 0 0 3.2 3.9L6 13.6a1.4 1.4 0 0 1-2-2l6.7-6.7A3 3 0 0 0 9.5 3z"/></svg>';
+var FOLDER = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6l1.4 1.5h5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z"/></svg>';
+var FILE = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M4 2h5l3 3v9H4z"/><path d="M9 2v3h3"/></svg>';
+
+function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function glyph(inner, cls) { var g = el("span", "gl" + (cls ? " " + cls : "")); g.innerHTML = inner; return g; }
+function foldButton(row, foldable, folded, onFold) {
+  var tw = el("button", "tw" + (foldable ? " hov" : " none") + (foldable && !folded ? " open" : ""));
+  tw.type = "button";
+  if (foldable) tw.innerHTML = CHEV;
+  if (foldable) {
+    tw.setAttribute("aria-label", (folded ? "Unfold " : "Fold ") + row.name);
+    tw.setAttribute("aria-expanded", String(!folded));
+    tw.addEventListener("click", function (e) { e.stopPropagation(); onFold(); });
+  }
+  return tw;
+}
+function waitRows(host, vm) {
+  host.textContent = "";
+  var rows = vm.waiting.value, chats = vm.chats.value;
+  host.hidden = rows.length === 0;
+  if (!rows.length) return;
+  var h = el("h2", "", "Waiting for you"); h.appendChild(el("span", "pill", String(rows.length)));
+  host.appendChild(h);
+  rows.forEach(function (w) {
+    var b = el("button", "w hov"); b.type = "button";
+    b.appendChild(glyph(chats[w.asker] ? ROBOT : TOOL, chats[w.asker] ? "ai" : ""));
+    var who = el("span", "who"); who.appendChild(el("b", "", w.who)); who.appendChild(el("span", "", w.text));
+    b.appendChild(who); b.appendChild(el("span", "age", w.age));
+    b.addEventListener("click", function () { vm.select(w.asker); });
+    host.appendChild(b);
+  });
+}
+function agentRow(vm, row) {
+  var selected = vm.selected.value, filesId = vm.filesId.value, inGroup = vm.inGroup.value;
+  var w = el("div", "r a" + (row.chat ? "" : " t") + (selected === row.id ? " sel" : ""));
+  w.setAttribute("role", "treeitem"); w.dataset.id = row.id;
+  w.dataset.agent = row.id; w.dataset.part = "agent-row:" + (row.chat ? "chat" : "tool"); w.setAttribute("aria-selected", String(selected === row.id));
+  w.style.paddingLeft = (row.depth * 14) + "px";
+  w.appendChild(foldButton(row, row.foldable, row.folded, function () { vm.fold(row.id); }));
+  var b = el("button", "main hov"); b.type = "button"; b.title = row.id; b.dataset.part = "row-main";
+  var ol = row.chat && row.state ? outlineOf(row.state.kind) : "";
+  var g = glyph(row.chat ? ROBOT : filesId !== "" && row.id === filesId ? FOLDER : TOOL, row.chat ? "ai" + (ol ? " " + row.state.kind + " " + ol : "") : "");
+  // ONE CLOCK for the animations: a rebuilt row carries on where every running spin is
+  if (row.state && row.state.kind === "active") { var now = vm.clock.now(); g.style.setProperty("--sd", animDelay(now, 1100)); g.style.setProperty("--rd", animDelay(now, 1600)); }
+  if (row.state) { var bd = el("span", "badge " + row.state.kind, row.state.glyph); bd.dataset.part = "row-badge"; g.appendChild(bd); }
+  b.appendChild(g);
+  var two = el("span", "two");
+  var active = row.state && row.state.kind !== "idle";
+  if (row.chat) {
+    two.appendChild(el("span", "name" + (row.depth === 0 ? " top" : ""), row.name));
+    if (row.line) { var sub = el("span", "sub", row.line); sub.title = row.line; sub.dataset.part = "row-line"; two.appendChild(sub); }
+    else if (active) { var wd = el("span", "sub " + row.state.kind, row.state.label); wd.dataset.part = "row-word"; two.appendChild(wd); }
+  } else {
+    var line = el("span", "line");
+    line.appendChild(el("span", "name tool", row.name));
+    if (row.tag) line.appendChild(el("span", "tag", row.tag));
+    if (row.count) line.appendChild(el("span", "cnt", row.count));
+    two.appendChild(line);
+  }
+  // THE VIEW GROUPS' MARKS (#1099): a docked member's row carries the mark "in group"
+  if (inGroup[row.id]) { var mark = el("span", "tag", "in group"); mark.title = "shown in " + inGroup[row.id]; mark.dataset.part = "in-group"; two.appendChild(mark); }
+  b.appendChild(two);
+  if (row.age) b.appendChild(el("span", "age", row.age));
+  if (row.folded && row.asksBelow > 0) b.appendChild(el("span", "asks", row.asksBelow + " asks"));
+  b.addEventListener("click", function () { vm.select(row.id); });
+  w.appendChild(b);
+  return w;
+}
+function fileRow(vm, row, base, body) {
+  var selPath = vm.selPath.value;
+  var w = el("div", "r f" + (row.dir ? " d" : "") + (selPath === row.path ? " sel" : ""));
+  w.setAttribute("role", "treeitem"); w.dataset.path = row.path;
+  w.dataset.part = "file:" + row.path; w.setAttribute("aria-selected", String(selPath === row.path));
+  w.style.paddingLeft = (row.depth * 14) + "px";
+  for (var d = base + 1; d <= row.depth; d++) { var gd = el("span", "gd"); gd.style.left = (d * 14 - 1) + "px"; w.appendChild(gd); }
+  w.appendChild(foldButton(row, row.dir, !row.open, function () { vm.toggleDir(row.path); }));
+  var b = el("button", "main hov"); b.type = "button"; b.title = row.path; b.dataset.part = "row-main";
+  b.appendChild(glyph(row.dir ? FOLDER : FILE));
+  b.appendChild(el("span", "name", row.name));
+  b.addEventListener("click", function () { if (row.dir) vm.toggleDir(row.path); else vm.selectPath(row.path); });
+  w.appendChild(b);
+  var go = el("button", "go hov", "↗"); go.type = "button"; go.dataset.part = "row-open"; go.title = "Open " + row.name + " on the canvas"; go.setAttribute("aria-label", "Open " + row.name + " on the canvas");
+  go.addEventListener("click", function (e) { e.stopPropagation(); vm.openOnCanvas(row.path, row.dir); });
+  w.appendChild(go);
+  // a drag out of the panel onto the canvas: the same "open on the canvas" message (the frame cannot
+  // see the drop point; the host places it as its own open does); one that ended past the panel's
+  // edges left it
+  w.draggable = true;
+  w.addEventListener("dragstart", function (e) { try { e.dataTransfer.setData("text/plain", row.path); } catch (x) {} });
+  w.addEventListener("dragend", function (e) {
+    var r = body ? body.getBoundingClientRect() : null;
+    if (r && (e.clientX < r.left || e.clientY < r.top || e.clientX > r.right || e.clientY > r.bottom)) vm.openOnCanvas(row.path, row.dir);
+  });
+  return w;
+}
+function projectRow(vm, row) {
+  var w = el("div", "r f d");
+  w.setAttribute("role", "treeitem"); w.style.paddingLeft = (row.depth * 14) + "px";
+  w.appendChild(foldButton(row, true, !row.open, function () { vm.setFiles(!vm.filesOn.peek()); }));
+  var b = el("button", "main hov"); b.type = "button"; b.title = vm.filesRoot.value;
+  b.appendChild(glyph(FOLDER));
+  b.appendChild(el("span", "name", row.name));
+  b.addEventListener("click", function () { vm.setFiles(!vm.filesOn.peek()); });
+  w.appendChild(b);
+  return w;
+}
+function treeRowsInto(host, vm, body) {
+  host.textContent = "";
+  if (!vm.tree.value) return;
+  var filesId = vm.filesId.value, base = 0;
+  vm.rows.value.forEach(function (row) {
+    if (row.kind === "file") host.appendChild(fileRow(vm, row, base, body));
+    else { if (filesId !== "" && row.id === filesId) base = row.depth; host.appendChild(agentRow(vm, row)); }
+  });
+  if (vm.treeNote.value) host.appendChild(el("div", "note", "reading the files…"));
+}
+function pinRowsInto(host, vm, body) {
+  host.textContent = "";
+  var rows = vm.pins.value;
+  host.hidden = rows.length === 0;
+  if (host.hidden) return;
+  rows.forEach(function (row) {
+    if (row.kind === "file") host.appendChild(fileRow(vm, row, 1, body));
+    else if (row.kind === "project") host.appendChild(projectRow(vm, row));
+    else host.appendChild(agentRow(vm, row));
+  });
+  if (vm.pinsNote.value) host.appendChild(el("div", "note", "reading the files…"));
+}
+
+/** The view: the shadow root `root` (its MARKUP in place) drawn from `vm`; `body` is the panel a drag
+ *  leaves. Its handlers call the view-model's commands. */
+export function render(root, vm, body) {
+  var $ = function (id) { return root.getElementById(id); };
+  $("ttl").textContent = vm.title.value;
+  var err = $("err"), msg = vm.error.value;
+  err.hidden = !msg; err.textContent = msg;
+  waitRows($("wait"), vm);
+  var tree = $("tree");
+  rebuilt(tree.parentNode, function () { treeRowsInto(tree, vm, body); });
+  var pins = $("pins");
+  rebuilt(pins, function () { pinRowsInto(pins, vm, body); });
+  $("sw").setAttribute("aria-checked", String(vm.filesOn.value));
+  $("full").setAttribute("aria-checked", String(vm.full.value));
+}
+
 export function mount(ctx) {
   var style = document.createElement("style");
   style.textContent = (typeof ctx.page.skin === "string" ? ctx.page.skin + "\n" : "") + STYLE;
@@ -596,310 +1095,12 @@ export function mount(ctx) {
   ctx.body.innerHTML = MARKUP;
   // the Working outline's ray turns a registered angle (`@property` is not read in a shadow root)
   try { CSS.registerProperty({ name: "--ray", syntax: "<angle>", initialValue: "0deg", inherits: false }); } catch (e) {}
-
-  var ME = ctx.id;
-  var st = { filesRoot: "", filesId: "", full: false, root: null, chats: {}, status: {}, lines: {}, inq: [], folded: {}, selected: "", selPath: "", filesOn: false, open: {}, lists: {}, filter: "", first: false, inGroup: {} };
-  var watching = {};
+  var vm = new AgentsVM({ agent: ctx.agent, bus: ctx.bus, id: ctx.id, page: ctx.page });
   var $ = function (id) { return ctx.root.getElementById(id); };
-  // an AI agent's face (the design's robot head, a small png inline: the view loads nothing)
-  var ROBOT = '<img class="face" alt="" src="data:image/png;base64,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">';
-  var CHEV = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5L10.5 8L6 12.5"/></svg>';
-  var TOOL = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 3a3 3 0 0 0 3.2 3.9L6 13.6a1.4 1.4 0 0 1-2-2l6.7-6.7A3 3 0 0 0 9.5 3z"/></svg>';
-  var FOLDER = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6l1.4 1.5h5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z"/></svg>';
-  var FILE = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M4 2h5l3 3v9H4z"/><path d="M9 2v3h3"/></svg>';
-
-  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
-  function say(msg) { var e = $("err"); e.hidden = !msg; e.textContent = msg || ""; }
-  function failed(r) { return !r || typeof r !== "object" || typeof r.error === "string"; }
-  // THE ONE WAY OUT: its own agent's verbs (it reads the kernel, the person's questions and the
-  // project's files as itself)
-  function call(p) { return ctx.agent.call(p).then(function (r) { return r; }, function () { return null; }); }
-  // what the view says to its host: on the page bus, topic `sidebar` (`from` is this agent; a page with no
-  // listener ignores it)
-  function post(msg) { try { ctx.bus.post(TOPIC, Object.assign({ from: ME }, msg)); } catch (e) {} }
-  // a drag that ended past the panel's edges left it (dropped on the canvas)
-  function outside(e) { var r = ctx.body.getBoundingClientRect(); return e.clientX < r.left || e.clientY < r.top || e.clientX > r.right || e.clientY > r.bottom; }
-  function keep() { post({ type: "state", state: keptState(st) }); }
-  function select(id) { if (id) { st.selected = id; st.selPath = ""; post({ type: "select", id: id }); paint(); } }
-  function selectPath(path) { st.selPath = path; st.selected = ""; post({ type: "select_file", path: path }); paint(); }
-
-  function nameMap(n, out) { if (n && typeof n.id === "string") { out[n.id] = String(n.display_name || n.id); (n.children || []).forEach(function (k) { nameMap(k, out); }); } return out; }
-  function glyph(inner, cls) { var g = el("span", "gl" + (cls ? " " + cls : "")); g.innerHTML = inner; return g; }
-  function paintHead() {
-    var n = st.root ? String(st.root.display_name || st.root.id || "") : "";
-    $("ttl").textContent = n || "Agents";
-  }
-  function paintWait() {
-    var host = $("wait"); host.textContent = "";
-    var rows = waitingRows(st.inq, nameMap(st.tree, {}), Date.now() / 1000);
-    host.hidden = rows.length === 0;
-    if (!rows.length) return;
-    var h = el("h2", "", "Waiting for you"); h.appendChild(el("span", "pill", String(rows.length)));
-    host.appendChild(h);
-    rows.forEach(function (w) {
-      var b = el("button", "w hov"); b.type = "button";
-      b.appendChild(glyph(st.chats[w.asker] ? ROBOT : TOOL, st.chats[w.asker] ? "ai" : ""));
-      var who = el("span", "who"); who.appendChild(el("b", "", w.who)); who.appendChild(el("span", "", w.text));
-      b.appendChild(who); b.appendChild(el("span", "age", w.age));
-      b.addEventListener("click", function () { select(w.asker); });
-      host.appendChild(b);
-    });
-  }
-  function foldButton(row, foldable, folded, onFold) {
-    var tw = el("button", "tw" + (foldable ? " hov" : " none") + (foldable && !folded ? " open" : ""));
-    tw.type = "button";
-    if (foldable) tw.innerHTML = CHEV;
-    if (foldable) {
-      tw.setAttribute("aria-label", (folded ? "Unfold " : "Fold ") + row.name);
-      tw.setAttribute("aria-expanded", String(!folded));
-      tw.addEventListener("click", function (e) { e.stopPropagation(); onFold(); });
-    }
-    return tw;
-  }
-  function agentRow(row) {
-    var w = el("div", "r a" + (row.chat ? "" : " t") + (st.selected === row.id ? " sel" : ""));
-    w.setAttribute("role", "treeitem"); w.dataset.id = row.id;
-    w.dataset.agent = row.id; w.dataset.part = "agent-row:" + (row.chat ? "chat" : "tool"); w.setAttribute("aria-selected", String(st.selected === row.id));
-    w.style.paddingLeft = (row.depth * 14) + "px";
-    w.appendChild(foldButton(row, row.foldable, row.folded, function () { st.folded = flipped(st.folded, row.id); keep(); paint(); }));
-    var b = el("button", "main hov"); b.type = "button"; b.title = row.id; b.dataset.part = "row-main";
-    var ol = row.chat && row.state ? outlineOf(row.state.kind) : "";
-    var g = glyph(row.chat ? ROBOT : st.filesId !== "" && row.id === st.filesId ? FOLDER : TOOL, row.chat ? "ai" + (ol ? " " + row.state.kind + " " + ol : "") : "");
-    if (row.state && row.state.kind === "active") { var now = Date.now(); g.style.setProperty("--sd", animDelay(now, 1100)); g.style.setProperty("--rd", animDelay(now, 1600)); }
-    if (row.state) { var bd = el("span", "badge " + row.state.kind, row.state.glyph); bd.dataset.part = "row-badge"; g.appendChild(bd); }
-    b.appendChild(g);
-    var two = el("span", "two");
-    var active = row.state && row.state.kind !== "idle";
-    if (row.chat) {
-      two.appendChild(el("span", "name" + (row.depth === 0 ? " top" : ""), row.name));
-      if (row.line) { var sub = el("span", "sub", row.line); sub.title = row.line; sub.dataset.part = "row-line"; two.appendChild(sub); }
-      else if (active) { var wd = el("span", "sub " + row.state.kind, row.state.label); wd.dataset.part = "row-word"; two.appendChild(wd); }
-    } else {
-      var line = el("span", "line");
-      line.appendChild(el("span", "name tool", row.name));
-      if (row.tag) line.appendChild(el("span", "tag", row.tag));
-      if (row.count) line.appendChild(el("span", "cnt", row.count));
-      two.appendChild(line);
-    }
-    if (st.inGroup[row.id]) { var mark = el("span", "tag", "in group"); mark.title = "shown in " + st.inGroup[row.id]; mark.dataset.part = "in-group"; two.appendChild(mark); }
-    b.appendChild(two);
-    if (row.age) b.appendChild(el("span", "age", row.age));
-    if (row.folded && row.asksBelow > 0) b.appendChild(el("span", "asks", row.asksBelow + " asks"));
-    b.addEventListener("click", function () { select(row.id); });
-    w.appendChild(b);
-    return w;
-  }
-  function fileRow(row, base) {
-    var w = el("div", "r f" + (row.dir ? " d" : "") + (st.selPath === row.path ? " sel" : ""));
-    w.setAttribute("role", "treeitem"); w.dataset.path = row.path;
-    w.dataset.part = "file:" + row.path; w.setAttribute("aria-selected", String(st.selPath === row.path));
-    w.style.paddingLeft = (row.depth * 14) + "px";
-    for (var d = base + 1; d <= row.depth; d++) { var gd = el("span", "gd"); gd.style.left = (d * 14 - 1) + "px"; w.appendChild(gd); }
-    w.appendChild(foldButton(row, row.dir, !row.open, function () { toggleDir(row.path); }));
-    var b = el("button", "main hov"); b.type = "button"; b.title = row.path; b.dataset.part = "row-main";
-    b.appendChild(glyph(row.dir ? FOLDER : FILE));
-    b.appendChild(el("span", "name", row.name));
-    b.addEventListener("click", function () { if (row.dir) toggleDir(row.path); else selectPath(row.path); });
-    w.appendChild(b);
-    var go = el("button", "go hov", "↗"); go.type = "button"; go.dataset.part = "row-open"; go.title = "Open " + row.name + " on the canvas"; go.setAttribute("aria-label", "Open " + row.name + " on the canvas");
-    go.addEventListener("click", function (e) { e.stopPropagation(); post({ type: row.dir ? "open_dir" : "open_file", path: row.path }); });
-    w.appendChild(go);
-    // a drag out of the panel onto the canvas: the same "open on the canvas" message (the
-    // frame cannot see the drop point; the host places it as its own open does)
-    w.draggable = true;
-    w.addEventListener("dragstart", function (e) { try { e.dataTransfer.setData("text/plain", row.path); } catch (x) {} });
-    w.addEventListener("dragend", function (e) {
-      if (outside(e)) post({ type: row.dir ? "open_dir" : "open_file", path: row.path });
-    });
-    return w;
-  }
-  // THE HOLDERS' COUNTS (#1002): {id: {kind, sum, seq, off}}, one per exec agent and scheduler in the tree
-  var holders = {};
-  var page = ctx.page || {};
-  var reads = typeof page.jobs === "function" && typeof page.schedules === "function" && typeof page.watch === "function";
-  function holderCounts() {
-    var out = {}, now = Date.now() / 1000;
-    Object.keys(holders).forEach(function (id) { var t = countText(holders[id].kind, holders[id].sum, now); if (t) out[id] = t; });
-    return out;
-  }
-  // the holder's count now, from the holder itself; a read that a later one overtook, or a refusal (the
-  // page's leg holds no line on it), draws nothing
-  function readHolder(id) {
-    var h = holders[id];
-    if (!h) return;
-    var my = ++h.seq;
-    Promise.resolve(h.kind === "jobs" ? page.jobs(id) : page.schedules(id)).then(function (r) {
-      if (holders[id] !== h || h.seq !== my) return;
-      h.sum = failed(r) ? null : h.kind === "jobs" ? liveJobs(r).length : scheduleSum(r);
-      paintTree(); paintPins();
-    }, function () {});
-  }
-  // the holders follow the tree: one that came is read and heard, one that left (or changed bundle) is dropped
-  function syncHolders() {
-    if (!reads) return;
-    var want = st.tree ? holdersOf(st.tree, {}) : {};
-    Object.keys(holders).forEach(function (id) {
-      if (want[id] === holders[id].kind) return;
-      holders[id].off();
-      delete holders[id];
-    });
-    Object.keys(want).forEach(function (id) {
-      if (holders[id]) return;
-      var h = { kind: want[id], sum: null, seq: 0, off: function () {} };
-      holders[id] = h;
-      var off = page.watch(id, function (ev) { if (holders[id] === h && holderHeard(h.kind, ev)) readHolder(id); });
-      if (typeof off === "function") h.off = off;
-      readHolder(id);
-    });
-  }
-  function paintTree() { rebuilt($("tree").parentNode, paintTreeRows); }
-  function paintTreeRows() {
-    var host = $("tree"); host.textContent = "";
-    if (!st.tree) return;
-    var searching = st.filter.trim() !== "";
-    var rows = filterRows(treeRows(st.tree, st.chats, st.folded, st.status, askers(st.inq), { on: st.filesOn, lists: st.lists, open: st.open }, { ages: askAges(st.inq, Date.now() / 1000), tools: !searching && !st.full, pinned: !searching && !st.full, lines: st.lines, counts: holderCounts(), now: Date.now() / 1000, filesId: st.filesId }), st.filter);
-    var base = 0;
-    rows.forEach(function (row) {
-      if (row.kind === "file") host.appendChild(fileRow(row, base));
-      else { if (st.filesId !== "" && row.id === st.filesId) base = row.depth; host.appendChild(agentRow(row)); }
-    });
-    // the host showed nothing (it said `restore {selected: ""}`): the first agent row is selected, as a click would
-    if (st.first && !searching) {
-      var pick = firstAgentRow(rows, st.tree.id);
-      if (pick !== "") { st.first = false; select(pick); }
-    }
-    if (searching && st.filesOn && st.lists[ROOT] === undefined) host.appendChild(el("div", "note", "reading the files…"));
-  }
-  function projectRow(row) {
-    var w = el("div", "r f d");
-    w.setAttribute("role", "treeitem"); w.style.paddingLeft = (row.depth * 14) + "px";
-    w.appendChild(foldButton(row, true, !row.open, function () { setFiles(!st.filesOn); }));
-    var b = el("button", "main hov"); b.type = "button"; b.title = st.filesRoot;
-    b.appendChild(glyph(FOLDER));
-    b.appendChild(el("span", "name", row.name));
-    b.addEventListener("click", function () { setFiles(!st.filesOn); });
-    w.appendChild(b);
-    return w;
-  }
-  function paintPins() { rebuilt($("pins"), paintPinRows); }
-  function paintPinRows() {
-    var host = $("pins"); host.textContent = "";
-    var searching = st.filter.trim() !== "" || st.full;
-    var files = !searching && st.tree ? pinRows(st.tree, st.chats, st.folded, st.status, askers(st.inq), { on: st.filesOn, lists: st.lists, open: st.open }, projectName(st.filesRoot), { ages: askAges(st.inq, Date.now() / 1000), lines: st.lines, counts: holderCounts(), now: Date.now() / 1000, filesId: st.filesId }) : [];
-    host.hidden = files.length === 0;
-    if (host.hidden) return;
-    files.forEach(function (row) {
-      if (row.kind === "file") host.appendChild(fileRow(row, 1));
-      else if (row.kind === "project") host.appendChild(projectRow(row));
-      else host.appendChild(agentRow(row));
-    });
-    if (st.filesOn && st.lists[ROOT] === undefined && files.length) host.appendChild(el("div", "note", "reading the files…"));
-  }
-  function paintSwitch() { $("sw").setAttribute("aria-checked", String(st.filesOn)); $("full").setAttribute("aria-checked", String(st.full)); }
-  function paint() { paintHead(); paintTree(); paintPins(); paintWait(); paintSwitch(); }
-
-  function toggleDir(path) {
-    st.open = flipped(st.open, path);
-    keep(); paint(); syncFiles();
-  }
-  function setFiles(on) {
-    st.filesOn = on; keep(); paint(); syncFiles();
-  }
-  function readDir(path) {
-    return call({ type: "list", path: path }).then(function (r) {
-      if (failed(r)) { say("files: " + (r && r.error || "no answer")); return; }
-      st.lists[path] = r.files || []; paintTree(); paintPins();
-    });
-  }
-  // the files agent holds one watch per shown folder (its `watch_path`); what came or went the
-  // agent list publishes (`files_changed`)
-  function syncFiles() {
-    var plan = watchPlan(wantedWatches(st.filesOn, st.open), watching);
-    plan.add.forEach(function (p) {
-      watching[p] = true;
-      call({ type: "watch_path", path: p });
-      readDir(p);
-    });
-    plan.drop.forEach(function (p) {
-      delete watching[p];
-      call({ type: "unwatch_path", path: p });
-    });
-  }
-  // the chats' call phases and latest lines now, as the agent list holds them
-  function readPhases() {
-    return ctx.agent.reflect().then(function (r) {
-      if (failed(r)) return;
-      if (r.phases && typeof r.phases === "object") st.status = r.phases;
-      if (r.line_summaries && typeof r.line_summaries === "object") st.lines = r.line_summaries;
-      if (typeof r.files_root === "string") st.filesRoot = r.files_root;
-      st.filesId = typeof r.files_id === "string" ? r.files_id : "";
-    });
-  }
-  function readInquiries() {
-    return call({ type: "inquiries" }).then(function (r) { st.inq = failed(r) ? [] : (r.inquiries || []); });
-  }
-  function refreshTree() {
-    return Promise.all([
-      call({ type: "tree" }),
-      call({ type: "chats" })
-    ]).then(function (rs) {
-      if (failed(rs[0])) { say("kernel reflect: " + (rs[0] && rs[0].error || "no answer")); return []; }
-      say("");
-      st.root = rs[0]; st.tree = rs[0].tree && !Array.isArray(rs[0].tree) ? rs[0].tree : null;
-      st.chats = failed(rs[1]) ? {} : chatSet(rs[1]);
-      // the agent shown (fit) left the tree (deleted from the CLI or another tab): the list selects its first agent row, as a click would
-      var lost = treeLost(st.selected, st.tree);
-      if (lost) { st.selected = lost.selected; st.first = lost.first; }
-      syncHolders();
-    });
-  }
-  // ONE MODEL, MANY VIEW-MODELS: the view watches ONLY its own agent, which publishes every
-  // change the tree shows (`heardOf`); it reads again only what an event names — never on a timer
-  var due = { tree: false, inquiries: false, dirs: {} }, reading = false;
-  function heard(ev) {
-    var r = heardInto(st, due, ev);
-    if (!r) return;
-    if (r.status) st.status = r.status;
-    if (r.lines) st.lines = r.lines;
-    if (r.due) { due = r.due; if (!reading) readDue(); return; }
-    paintTree(); paintPins();
-  }
-  // what the events asked for, read once; events heard meanwhile are read right after
-  function readDue() {
-    reading = true;
-    var d = due; due = { tree: false, inquiries: false, dirs: {} };
-    Promise.all([d.tree ? refreshTree() : null, d.inquiries ? readInquiries() : null].concat(Object.keys(d.dirs).map(readDir))).then(paint, paint).then(function () {
-      reading = false;
-      if (isDue(due)) readDue();
-    });
-  }
-  // THE CLOCK: the ages ("12m"), which lines are still recent and when each scheduler's next run
-  // is, drawn again from what the view holds; it reads nothing
-  function clock() { paintWait(); paintTree(); paintPins(); }
-  // the host sends what it kept of the last visit (`restore`, on the same topic), after this view says `ready`
-  var offBus = ctx.bus.on(TOPIC, function (m) {
-    var g = groupsFrom(m);
-    if (g) { st.inGroup = g; paintTree(); paintPins(); return; }
-    var r = restoredInto(st, m, ME);
-    if (!r) return;
-    Object.assign(st, r);
-    paint(); syncFiles();
-  });
-  $("sw").addEventListener("click", function () { setFiles(!st.filesOn); });
-  $("full").addEventListener("click", function () { st.full = !st.full; keep(); paint(); });
-  $("filter").addEventListener("input", function () { st.filter = $("filter").value; paintTree(); paintPins(); });
-  post({ type: "ready" });
-  paint();
-  var off = ctx.agent.on(heard);
-  Promise.all([refreshTree(), readPhases(), readInquiries()]).then(paint, paint);
-  var ticker = setInterval(clock, 60000);
-
-  // UNMOUNT: the events, the bus and the clock go with the frame
-  return function () {
-    if (typeof off === "function") off();
-    if (typeof offBus === "function") offBus();
-    Object.keys(holders).forEach(function (id) { holders[id].off(); });
-    holders = {};
-    clearInterval(ticker);
-  };
+  $("sw").addEventListener("click", function () { vm.setFiles(!vm.filesOn.peek()); });
+  $("full").addEventListener("click", function () { vm.toggleFull(); });
+  $("filter").addEventListener("input", function () { vm.setFilter($("filter").value); });
+  var off = view(ctx.root, vm, function (root, m) { render(root, m, ctx.body); });
+  // UNMOUNT: the events, the bus, the holders' watches and the clock go with the frame
+  return function () { off(); vm.dispose(); };
 }

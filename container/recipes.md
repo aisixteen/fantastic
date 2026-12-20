@@ -100,8 +100,8 @@ model **calls other agents as tools** and routes its own output.
 ```text
 HOST:      ai backend (vllm_backend | responses_backend | ollama_backend;
              endpoint + model on the record — vllm also kv_slots,
-             kv_overflow; the request knobs, max_tokens among them, are the
-             chat's)
+             kv_overflow; the request knobs, max_tokens among them, are
+             the provider's too)
              + ram_store (its conversation; memory_store_id=…)
 FRONTEND:  ai_view (chat panel)  ── by id ──▶ the backend
 ```

@@ -218,7 +218,7 @@ async fn steps(hk: &HostKernel, m_a: &Mock, m_b: &Mock, c: &mut Checks, needle: 
         .await?;
     c.need(r["updated"] == true, format!("creds: the ref: {}", short(&r, 200)));
     let rec = hk
-        .create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "id": PROV_A,
+        .create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "max_tokens": 8192, "id": PROV_A,
                        "endpoint": m_a.url(), "model": MODEL, "context_window": 262144, "kv_slots": 4,
                        "kv_overflow": "evict", "memory_store_id": "memory", "can": {"memory": all()}}))
         .await?;
@@ -235,7 +235,7 @@ async fn steps(hk: &HostKernel, m_a: &Mock, m_b: &Mock, c: &mut Checks, needle: 
         lines.insert(prov.into(), provider());
         let rec = hk
             .create(json!({"parent_id": "rest", "handler_module": "ai_chat.tools", "id": aid,
-                           "provider_id": prov, "model": MODEL, "max_tokens": 8192, "context_window": 262144,
+                           "provider_id": prov, "model": MODEL, "context_window": 262144,
                            "memory_store_id": "memory", "caching": mode, "can": lines}))
             .await?;
         c.need(rec["id"] == aid, format!("create {aid}: {}", short(&rec, 200)));

@@ -8,7 +8,7 @@ use super::*;
 fn kernel_managed_files_are_reserved() {
     // A sidecar that could overwrite `agent.yaml` would let a consumer rewrite
     // its own record — including its grants — through a byte channel.
-    for reserved in ["agent.yaml", "AGENT.YAML"] {
+    for reserved in ["agent.yaml", "AGENT.YAML", "children.yaml"] {
         assert!(reserved_name(reserved), "{reserved}");
     }
     assert!(!reserved_name("state.yaml"));

@@ -6,7 +6,7 @@ use crate::grammar::Grammar;
 use serde_json::{json, Value};
 
 use super::read::{answer_of, read};
-use super::texts::{self, FAULT_NOT_A_TOOL, FORM, HOWTO_SEND, REPORT_NO_CALL, STOP_REASON};
+use super::texts::{self, FAULT_NOT_A_TOOL, HOWTO_SEND, REPORT_NO_CALL, STOP_REASON};
 use super::{fill, of, Section, DEFAULT};
 use crate::dialect::{self, Body, Call};
 use crate::tool_parse::calls_of;
@@ -205,7 +205,7 @@ fn every_text_that_shows_a_call_shows_a_whole_one() {
             );
         }
     }
-    for t in [FORM, HOWTO_SEND, STOP_REASON, REPORT_NO_CALL] {
+    for t in [HOWTO_SEND, STOP_REASON, REPORT_NO_CALL] {
         assert!(!t.trim().is_empty());
     }
 }

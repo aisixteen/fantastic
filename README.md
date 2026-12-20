@@ -51,8 +51,7 @@ model to take it from there with `create_agent`, `send` and `docs`.
 ## What's in the box
 
 - **AI agents** over vLLM, Ollama, the OpenAI Responses API and Anthropic's
-  Messages API (plus Apple's on-device model on macOS, through a small
-  Swift Foundation Models bridge the Rust kernel links). Tool calling is the
+  Messages API. Tool calling is the
   fantastic's own pure-JSON call (`{"name", "arguments": {"routing", "payload"}}`, in `ai_core`), written in each model's own call dialect — no provider tool API — so any
   capable model drives the same verbs.
 - **IO legs**: `file_bridge` (files, edits, streams, watches; clamped to the
@@ -85,7 +84,7 @@ others), and what Fantastic does instead. "Not built" means exactly that.
 | **Graphs and workflows**: an explicit state-graph or workflow DSL with conditional edges, cycles and fan-out | No graph DSL. The graph is the agent tree plus its grant edges, and a node can be code, a model, a process or a file store — interchangeably. Models wire graphs from the agents' own self-descriptions; a scheduler drives recurring flows |
 | **Durable state**: a per-thread checkpointer; crash-resume through a durable execution engine (Temporal, DBOS, Restate, Inngest) that logs every step and replays to the point of the crash | A kernel ledger: every call and its outcome is a row in a memory-store agent. A named execution is idempotent — a repeat joins it or gets its recorded outcome — with retries and dead letters (listed, acked, never silently re-sent). The agent tree, schedules and conversations are persisted and rehydrate. Not built: replaying an interrupted pass to where it stopped — an interrupted call becomes a dead letter |
 | **Checkpoints and time travel**: replay or fork a run from a past checkpoint; coding CLIs rewind edits through a shadow git repo | The ledger already holds every conversation row and every tree change, so both are a projection away from rewind and fork. Not built: the rewind verb, and the record of replaced file bytes — today one undo slot per edited file |
-| **Human in the loop**: interrupt and resume; approve, edit or reject a tool call; permission modes | The human is an agent (`user`). A model asks through `inquiry` (text, single, multi, confirm) or a plain send and continues when answered; nothing blocks the kernel. Approval splits the rights: a model without the grant proposes a named action, the person who holds it approves, and it runs exactly once under the approver's authority. Not built: passing a denied call into an approval question automatically |
+| **Human in the loop**: interrupt and resume; approve, edit or reject a tool call; permission modes | The person is outside the kernel: they reach it through the terminal, the page or a coding CLI. A model asks through `inquiry` (text, single, multi, confirm) or a plain send and continues when answered; nothing blocks the kernel. Approval splits the rights: a model without the grant proposes a named action, the person who holds it approves, and it runs exactly once under the approver's authority. Not built: passing a denied call into an approval question automatically |
 | **Memory**: thread state, a long-term store with vector search, self-edited memory blocks, instruction files | Every message lives in a memory-store agent (RAM, or SQLite with full-text search in the CLI), per agent, searchable with `grep` and `recall`. Durable notes are files the model writes through a file agent. No vector search, by design: similarity is approximate, and a memory read should return exactly what was written |
 | **Context management**: summarize or compact at a threshold; tool-result clearing | Nested folds: the model summarizes spans of its own history, then folds of folds. Nothing is deleted — `recall`, `grep` and descending into a fold reach everything; `clear` is a boundary, not a deletion. The budget is calibrated from the server's own prompt-size reports |
 | **Streaming and cancellation**: token and event streams, an abort signal | Streamed parts (text, thinking, call drafts) to whoever watches; the receiver can stop a stream. Every dispatch is a kernel task: `ps` lists them, `cancel` kills a whole subtree, real OS processes included. Timeouts are per item and never defaulted |
@@ -94,7 +93,7 @@ others), and what Fantastic does instead. "Not built" means exactly that.
 | **Observability**: OpenTelemetry traces, hosted tracing, eval suites, visual debuggers | A live state stream of who sent what to whom, the ledger, the task table, and the canvas views over them. No OpenTelemetry export; evaluation is the e2e suites and an Exercism benchmark |
 | **Background work**: hosted agent runtimes, cron triggers, cloud background agents | A scheduler (interval-based, persisted, fires under its own grants), command and terminal jobs as kernel tasks, folder-bundle programs as agents. No cron expressions, no hosted platform |
 | **Runtimes**: mostly Python and TypeScript; some .NET, Go, Java | One protocol in Rust; a single static binary; the browser page is a thin client with no kernel of its own; a contract corpus pins identical behaviour across the transports |
-| **Models**: provider SDKs; other providers through adapters | vLLM, Ollama, the OpenAI Responses API, Anthropic, and Apple's on-device model — the same call grammar on all; a KV-cache slot table for shared vLLM servers |
+| **Models**: provider SDKs; other providers through adapters | vLLM, Ollama, the OpenAI Responses API and Anthropic — the same call grammar on all; a KV-cache slot table for shared vLLM servers |
 | **UI**: chat UI kits, generative UI, IDE extensions, studios | A terminal UI and a browser canvas where a model builds live panels, terminals and services and wires them by grants |
 | **Extensibility**: plugins, skill files, tools written in code | Meta yaml bundles (loaded at boot) and `py_agent.tools` agents, whose record holds the program (command, args, verbs, renderer, folder) — self-describing like every other |
 
@@ -219,8 +218,8 @@ From crates.io:
 cargo install fantastic --locked
 ```
 
-This needs Rust ≥ 1.88 and a C compiler. The package carries the canvas page
-prebuilt, so no Go is needed. Its default features are `vllm`, `ollama`,
+This needs Rust ≥ 1.88 and a C compiler. The package carries the canvas page,
+plain JS embedded as it is written. Its default features are `vllm`, `ollama`,
 `responses` and `anthropic`; pick a subset with
 `--no-default-features --features <list>` (with none, the binary has no AI backend).
 
@@ -231,10 +230,8 @@ cargo install --locked --git https://github.com/aisixteen/fantastic fantastic-tu
   --features vllm,ollama,responses,anthropic
 ```
 
-This builds the source tree, which packs the canvas page at build time, so it also
-needs **Go ≥ 1.21**: the page is packed with a pinned esbuild, which the build
-compiles once from pinned source and verifies by sha256
-([`src/tui/web/canvas/tools/esbuild/`](src/tui/web/canvas/tools/esbuild/README.md)).
+This builds the source tree; the canvas page is plain JS, embedded in the binary
+as it is written, with no bundler and no other toolchain.
 Drop `--features` you don't need; with none, the binary has no AI backend.
 
 ### Run from source
@@ -285,7 +282,6 @@ it prints its readme and the command list, and starts and writes nothing.
 fantastic                         # the terminal UI; a fresh folder is seeded on launch
 fantastic canvas [--port N] [--host ADDR]  # the browser canvas, headless; the kernel's message stream on stdout
 fantastic --headless [--port N] [--host ADDR]  # no UI: the message stream; a recorded `web` host still serves its routes (the flags set it)
-fantastic [canvas] ai BACKEND     # the root AI `ai`: vllm -p PORT | ollama -p PORT | responses|anthropic --model M
 fantastic [canvas] run CMD [ARGS] # your own program from $PATH in a terminal (with canvas: a terminal cell)
 fantastic mcp                     # MCP over stdio (tools `reflect`, `send`); attaches to a running kernel, or runs it
 fantastic send '<item json>'      # one call into the running kernel; `$env:NAME` values come from this shell, marked secret
@@ -306,14 +302,16 @@ agent (a terminal, an AI chat, a python agent, an MCP server), or page-side
 content (`html`, `gl`).
 
 - **Double-click** opens the selector, which lists everything that can be placed
-  there: `AI agent`, a terminal, coding agents found on your `PATH` (`claude`,
+  there: a terminal, coding agents found on your `PATH` (`claude`,
   `codex`, `aider`, `opencode`, `fantastic`), `python agent`, `mcp connector`,
   `file tree`, `preview`, `backgrounds`, `user store`, `tips`, and your bundles. Nothing
   floats on the canvas; every surface is a cell.
-- **AI agents** are set up in a two-page wizard: the provider (responses,
-  anthropic, ollama or vllm), then its name, URL, model and key. Saved set-ups
-  live in your home folder, and the ★ one is the default. Nothing is guessed:
-  there are no default endpoints, and keys are never read from the environment.
+- **AI agents** are records you write: a chat (`ai_chat.tools`, naming its
+  `provider_id`) and its provider (`responses`, `anthropic`, `ollama`, `vllm`…:
+  its URL and model), each in `.fantastic/agents/<id>/agent.yaml` with its own
+  lines (`can`). A key is the provider's `credentials` (a store and a ref) and
+  its `get` line on that store. There is no set-up page: nothing is guessed and
+  there are no default endpoints.
 - **Terminals** are `exec_bridge` PTY jobs running your login `$SHELL`, drawn by
   WebGL through one shared GPU context, so hundreds of them stay smooth. Nothing
   starts on its own: after a restart a terminal shows as stopped until you press
@@ -325,10 +323,10 @@ content (`html`, `gl`).
   `?canvas=<node id>` opens it. Its page is a thin client (no kernel of its own)
   and shows only its own subtree. A tab under 768px wide draws the cells as one column, any other
   as the free canvas; the layout moves cells, never the agents.
-- **Grants**: `user`, and every AI under a canvas, may call every host agent
+- **Grants**: every AI under a canvas may call every host agent
   with every verb (god mode). You narrow it with
   `update_agent`.
-- **The system block**: `<state>/agents/user/agents/prompt_file/prompt.md` is every AI's system prompt. Edit
+- **The system block**: `<state>/prompt.md` is every AI's system prompt. Edit
   it, and every AI uses your text from its next pass.
 
 ### Agents, bundles and keys
@@ -338,13 +336,14 @@ content (`html`, `gl`).
   `renderer` (the ES module the canvas mounts in the cell) and the program's
   `folder`. A renderer edit redraws every cell in place. An AI makes agents with
   `create_agent` from the bundles `reflect` lists.
-- **Keys** live in the `credentials` agent, under a ref `<provider>/<host>` that
-  is bound to that host. Storage is the human's choice: plain (one 0600 file) or
-  secure (the keychain). Your home is `FANTASTIC_HOME`, or
-  `~/.fantastic`, and holds saved set-ups, key refs and the list of your
+- **Keys** live in a credential store (`credential_store.tools`), under a ref
+  `<provider>/<host>` that is bound to that host. Where it keeps them is the
+  store's own record (`backend`): a 0600 file, the keychain, or the
+  environment. Your home is `FANTASTIC_HOME`, or
+  `~/.fantastic`, and holds key refs and the list of your
   fantastics (see [Where fantastic keeps your files](#where-fantastic-keeps-your-files)).
-- **Coding CLIs** connect through `<state>/agents/user/agents/mcp_config/.mcp.json`, which every start
-  writes (`claude --mcp-config <state>/agents/user/agents/mcp_config/.mcp.json`). The client is the `mcp`
+- **Coding CLIs** connect through `<state>/agents/web/agents/mcp/agents/mcp_config/.mcp.json`, which every start
+  writes (`claude --mcp-config <state>/agents/web/agents/mcp/agents/mcp_config/.mcp.json`). The client is the `mcp`
   agent, and each tool call is a kernel task that `ps` lists and MCP
   cancellation stops.
 
@@ -358,7 +357,6 @@ Each project keeps its own state in its own `.fantastic/`.
 ~/.fantastic/                    <home>: FANTASTIC_HOME, else ~/.fantastic
 ├─ fantastics/<guid>/fantastic.yaml   the registry of your fantastics
 ├─ user/
-│   ├─ setups/ai_agent/…         saved AI set-ups
 │   ├─ keys/…                    key mode + refs
 │   └─ credentials/<id>.yaml     a credential_store's `file` backend default
 └─ logs/<folder>-<hash8>.log     canvas launch logs, every OS

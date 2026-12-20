@@ -53,8 +53,6 @@ pub(crate) const MARKERS: Markers = Markers {
     notice_stripped: super::NOTICE_STRIPPED,
     notice_tail: include_str!("res/texts/notice_tail.txt"),
 };
-/// The last line of every checker report: the form, in one sentence.
-pub(crate) const FORM: &str = include_str!("res/texts/form.txt");
 /// Where a call's body goes, in the tag form: shown on a refusal for a missing body
 /// (#818). Another type swaps it by exact match for its own form.
 pub(crate) const BODY: &str = include_str!("res/texts/report_body.txt");
@@ -66,15 +64,10 @@ pub(crate) const REPORT_HEAD_RAN: &str = include_str!("res/texts/report_head_ran
 pub(crate) const REPORT_WRAPPED: &str = include_str!("res/texts/report_wrapped.txt");
 /// Why an answer that holds a wrapper tag and no call is refused: `{tag}`.
 pub(crate) const REPORT_WRAPPER_ONLY: &str = include_str!("res/texts/report_wrapper_only.txt");
-/// The line that keeps the way to end the chain open after a wrapper report: `{done}`,
-/// the `done` call as the model writes it.
-pub(crate) const REPORT_FINISHED: &str = include_str!("res/texts/report_finished.txt");
 /// A JSON call object written outside a call.
 pub(crate) const REPORT_JSON: &str = include_str!("res/texts/report_json.txt");
 /// A call of ours written by a model of another call form.
 pub(crate) const REPORT_OTHER_FORM: &str = include_str!("res/texts/report_other_form.txt");
-/// Parameters and a closer written with no call opener before them.
-pub(crate) const REPORT_NO_OPENER: &str = include_str!("res/texts/report_no_opener.txt");
 /// The reason of the `stop` the harness writes after the last malformed attempt: `{n}`,
 /// the number of attempts (1.8). It holds no text of any attempt.
 pub(crate) const STOP_REASON: &str = include_str!("res/texts/stop_reason.txt");

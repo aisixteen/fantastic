@@ -128,17 +128,17 @@ runs:
     after_exit:
       exit_code: 0
       lock_released: true
-      files_exist: [.fantastic/agents/user/agents/web/agents/mcp/agent.yaml, .fantastic/memory.db]
+      files_exist: [.fantastic/agents/web/agents/mcp/agent.yaml, .fantastic/memory.db]
       # no tape, no ledger, no JSON/XML — and the kernel rows go to
       # kernel_memory.db (sqlite): memory.db holds AI rows only
       files_absent: [.fantastic/messages.yaml, .fantastic/ledger.json, .fantastic/messages.xml, .fantastic/agent.json]
       no_kernel_rows: true
       record:
-        .fantastic/agents/user/agents/web/agents/mcp/agent.yaml:
+        .fantastic/agents/web/agents/mcp/agent.yaml:
           handler_module: web_mcp.tools
           can_keys: [canvas_root, cli_credentials]
         # the callee keeps no list of callers: nothing the run did names the leg there
-        .fantastic/agents/user/agents/files/agent.yaml:
+        .fantastic/agents/files/agent.yaml:
           can_lacks: [mcp]
 
   # ── 2 · same directory: bind to the leg, rehydrate ─────────────────────────

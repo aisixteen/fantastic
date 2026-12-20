@@ -32,20 +32,9 @@ pub const PROBE: Probe = Probe { id: "load", endpoints: &[], roster: &[], run: |
 const CANVAS: &str = "canvas_root";
 /// At most this many operator calls at once: N connections at once overran the host's listen backlog.
 const AT_ONCE: usize = 16;
-// a heavy background: a full-screen raymarch-ish fragment shader plus moving meshes
-const BG: &str = r#"
-const m = new THREE.ShaderMaterial({uniforms:{u:{value:0}}, depthTest:false, depthWrite:false,
-  vertexShader:'void main(){gl_Position=vec4(position.xy,0.,1.);}',
-  fragmentShader:'uniform float u; void main(){vec2 p=gl_FragCoord.xy/900.; float c=0.;'+
-    'for(int i=0;i<48;i++){float f=float(i); vec2 q=p+vec2(sin(u*0.3+f),cos(u*0.2+f*1.3))*0.4; c+=0.004/abs(length(q-0.5)-0.2-0.1*sin(f+u));}'+
-    'gl_FragColor=vec4(c*0.2,c*0.4,c,1.);}'});
-const q = new THREE.Mesh(new THREE.PlaneGeometry(2,2), m); q.frustumCulled=false; q.renderOrder=-1; scene.add(q);
-const g = new THREE.Group(); scene.add(g);
-for (let i=0;i<200;i++){ const b=new THREE.Mesh(new THREE.IcosahedronGeometry(1.2,1), new THREE.MeshBasicMaterial({color:0x3355ff, wireframe:true}));
-  b.position.set((Math.random()-.5)*300,(Math.random()-.5)*160,(Math.random()-.5)*80); g.add(b); }
-onFrame(t => { m.uniforms.u.value = t; g.rotation.y = t*0.1; g.children.forEach((b,i)=>{ b.rotation.x = t+i; }); });
-cleanup(() => { q.geometry.dispose(); m.dispose(); });
-"#;
+/// The heavy background the load runs over (a full-screen raymarch-ish shader plus 200 moving
+/// meshes): a plain shader of the page's list, picked by name on the background agent (#845).
+const BG: &str = "raymarch-rings";
 
 const TICKER: &str = "import sys, threading, time\n\
 threading.Thread(target=lambda: [None for _ in sys.stdin], daemon=True).start()\n\
@@ -364,9 +353,9 @@ async fn run(rig: &mut Rig, c: &Cfg, r: &mut Map<String, Value>, info: &mut Map<
     info.insert("pty_fit".into(), json!(format!("{}/{}", fits.iter().filter(|x| truthy(x)).count(), fits.len())));
     // the background
     if c.with_bg {
-        // the canvas's own background (its state), set through its `bg`, as the page does
-        let bg = rig.page_call(CANVAS, CANVAS, json!({"type": "bg", "source": BG})).await?;
-        r.insert("bg_set".into(), json!(bg.get("bg").is_some() && bg.get("error").is_none()));
+        // the page's background, picked by name on the background agent, as a person or an AI does
+        let bg = rig.page_call(CANVAS, "kernel", json!({"type": "update_agent", "id": "background", "background": BG})).await?;
+        r.insert("bg_set".into(), json!(bg.get("updated") == Some(&json!(true))));
     }
     // the OUTPUT load: every terminal streams a line every 200 ms
     let stream_on = fantastic_e2e::probe::knob("LOAD_STREAM").as_deref() != Some("0");
@@ -527,7 +516,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let c = cfg();
     let mut rig = Rig::new(&ctx.dir, false)?;
     rig.build(&[], None).await?;
-    rig.make_home(None, "plug")?;
+    rig.make_home()?;
     let cells = seeds(c.n);
     let ids: Vec<String> = cells.iter().map(|c| c["id"].as_str().unwrap_or("").to_string()).collect();
     // the stream each terminal runs: a timestamp every 200 ms (~5 lines/s), in any shell —

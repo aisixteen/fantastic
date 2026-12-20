@@ -1328,6 +1328,54 @@ async fn a_host_asked_for_port_zero_reports_the_port_it_bound() {
     stop(&kernel, web_id).await;
 }
 
+/// A port already taken: the boot settles with the bind's refusal, says no "listening" and no
+/// `running: true`, and `reflect` says it is not running.
+#[tokio::test]
+async fn a_boot_on_a_taken_port_settles_with_the_binds_refusal() {
+    let taken = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("a port");
+    let port = taken.local_addr().expect("its address").port();
+    let tmp = TempDir::new().unwrap();
+    let kernel = mk_kernel(&tmp, false, false);
+    let web_id = "web_taken_port";
+    fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
+            AgentId::from("kernel_state"),
+            json!({"type": "create_agent", "parent_id": "kernel",
+                   "handler_module": HANDLER_MODULE, "id": web_id, "port": port}),
+        )],
+    )
+    .await;
+    let booted = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from(web_id), json!({"type": "boot"}))],
+    )
+    .await
+    .remove(0);
+    assert_eq!(
+        booted.status,
+        fantastic_kernel::Status::Failed,
+        "{}",
+        booted.result
+    );
+    let error = booted.result["error"].as_str().unwrap_or_default();
+    assert!(
+        error.contains(&format!("cannot listen on 127.0.0.1:{port}")),
+        "{}",
+        booted.result
+    );
+    assert_ne!(booted.result["running"], json!(true));
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from(web_id), json!({"type": "reflect"}))],
+    )
+    .await
+    .remove(0)
+    .result;
+    assert_eq!(r["running"], json!(false), "{r}");
+    drop(taken);
+}
+
 /// A REST leg with its lines dispatches, reflect routes included.
 #[tokio::test]
 async fn open_rest_leg_dispatches_including_the_reflect_routes() {
@@ -1571,7 +1619,7 @@ fn server_pings_and_closes_1011_without_pong() {
     assert_eq!(crate::ws::PING_TIMEOUT, std::time::Duration::from_secs(20));
     assert_eq!(crate::ws::CLOSE_INTERNAL_ERROR, 1011);
     assert_eq!(
-        crate::ws::KEEPALIVE_TIMEOUT_REASON,
+        crate::ws::keepalive_timeout_reason(),
         "keepalive ping timeout"
     );
 }
@@ -2490,17 +2538,15 @@ async fn a_child_created_after_boot_mounts_only_through_mount() {
     stop(&kernel, web_id).await;
 }
 
-/// Boot ANNOUNCES the URL by sending `say` to `cli`, and falls back to
-/// the stderr line only when that send answered something (no cli ⇒ refusal).
-#[tokio::test]
-async fn boot_announces_say_to_cli() {
+/// The host names no client (#920): a client learns where it listens by reflecting it. After
+/// the boot settles, `reflect` names the port the listener bound and its host.
+async fn boot_and_reflect(rec: Value) -> (Arc<Kernel>, String, Value, TempDir) {
     let tmp = TempDir::new().unwrap();
     let mut kernel = Kernel::with_storage(fantastic_kernel::StorageMode::Disk {
         state_dir: tmp.path().join(".fantastic"),
         work_dir: tmp.path().to_path_buf(),
     });
     kernel.bundles.register(HANDLER_MODULE, WebBundle);
-    kernel.bundles.register("cli_probe.tools", SayProbe);
     let kernel = Arc::new(kernel);
     let root = Agent::new(
         AgentId::from("kernel_state"),
@@ -2512,203 +2558,66 @@ async fn boot_announces_say_to_cli() {
     );
     fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
     kernel.set_root(Arc::clone(&root));
-    for item in [
-        json!({"type": "create_agent", "parent_id": "kernel",
-               "handler_module": "cli_probe.tools", "id": "cli"}),
-        json!({"type": "create_agent", "parent_id": "kernel",
-               "handler_module": HANDLER_MODULE, "id": "web_say", "port": ANY_PORT,
-               "can": {"$parent": {"call": ["*"]}, "cli": {"call": ["*"]}}}),
-    ] {
-        let reply = fantastic_kernel::test_support::send_settled(
-            &kernel,
-            vec![Item::new(AgentId::from("kernel_state"), item)],
-        )
-        .await
-        .remove(0)
-        .result;
-        assert!(reply.get("error").is_none(), "stage: {reply}");
+    let id = rec["id"].as_str().unwrap_or_default().to_string();
+    let mut item = json!({"type": "create_agent", "parent_id": "kernel",
+        "handler_module": HANDLER_MODULE, "port": ANY_PORT,
+        "can": {"$parent": {"call": ["*"]}}});
+    for (k, v) in rec.as_object().cloned().unwrap_or_default() {
+        item[k] = v;
     }
-    host_holds_legs_lines(&kernel, "web_say");
-    let _ = fantastic_kernel::test_support::send_settled(
+    let reply = fantastic_kernel::test_support::send_settled(
         &kernel,
-        vec![Item::new(AgentId::from("web_say"), json!({"type": "boot"}))],
+        vec![Item::new(AgentId::from("kernel_state"), item)],
     )
     .await
     .remove(0)
     .result;
-    let port = bound(&kernel, "web_say").await;
-    let said = SAID.lock().expect("said").clone();
-    assert!(
-        said.iter().any(|s| s
-            == &format!(
-            "listening on http://127.0.0.1:{port}/ · rest/ws are children (reflect kernel for ids)"
-        )),
-        "cli never heard the announcement: {said:?}"
-    );
-    stop(&kernel, "web_say").await;
-}
-
-/// The announcement names the host the listener BOUND, not a
-/// hardcoded `127.0.0.1`: a host bound elsewhere does not answer there.
-#[tokio::test]
-async fn boot_announces_the_bound_host() {
-    let tmp = TempDir::new().unwrap();
-    let mut kernel = Kernel::with_storage(fantastic_kernel::StorageMode::Disk {
-        state_dir: tmp.path().join(".fantastic"),
-        work_dir: tmp.path().to_path_buf(),
-    });
-    kernel.bundles.register(HANDLER_MODULE, WebBundle);
-    kernel.bundles.register("cli_probe.tools", SayProbe);
-    let kernel = Arc::new(kernel);
-    let root = Agent::new(
-        AgentId::from("kernel_state"),
-        None,
-        None,
-        Map::new(),
-        tmp.path().join(".fantastic"),
-        false,
-    );
-    fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
-    kernel.set_root(Arc::clone(&root));
-    for item in [
-        json!({"type": "create_agent", "parent_id": "kernel",
-               "handler_module": "cli_probe.tools", "id": "cli"}),
-        json!({"type": "create_agent", "parent_id": "kernel",
-               "handler_module": HANDLER_MODULE, "id": "web_host", "port": ANY_PORT,
-               "host": "localhost",
-               "can": {"$parent": {"call": ["*"]}, "cli": {"call": ["*"]}}}),
-    ] {
-        let reply = fantastic_kernel::test_support::send_settled(
-            &kernel,
-            vec![Item::new(AgentId::from("kernel_state"), item)],
-        )
-        .await
-        .remove(0)
-        .result;
-        assert!(reply.get("error").is_none(), "stage: {reply}");
-    }
-    host_holds_legs_lines(&kernel, "web_host");
-    let _ = fantastic_kernel::test_support::send_settled(
+    assert!(reply.get("error").is_none(), "stage: {reply}");
+    host_holds_legs_lines(&kernel, &id);
+    let booted = fantastic_kernel::test_support::send_settled(
         &kernel,
         vec![Item::new(
-            AgentId::from("web_host"),
+            AgentId::from(id.as_str()),
             json!({"type": "boot"}),
         )],
     )
     .await
     .remove(0)
     .result;
-    let port = bound(&kernel, "web_host").await;
-    let said = SAID.lock().expect("said").clone();
-    assert!(
-        said.iter().any(|s| s
-            == &format!(
-            "listening on http://localhost:{port}/ · rest/ws are children (reflect kernel for ids)"
-        )),
-        "cli never heard the bound host: {said:?}"
-    );
-    stop(&kernel, "web_host").await;
-}
-
-/// #920: a web record that names its client `sink` announces to THAT agent, not to `cli`;
-/// and a record that names none falls to `cli` ([`crate::sink_of`]).
-#[tokio::test]
-async fn boot_announces_to_the_sink_the_record_names() {
-    assert_eq!(crate::sink_of(&Map::new()), "cli");
-    let tmp = TempDir::new().unwrap();
-    let mut kernel = Kernel::with_storage(fantastic_kernel::StorageMode::Disk {
-        state_dir: tmp.path().join(".fantastic"),
-        work_dir: tmp.path().to_path_buf(),
-    });
-    kernel.bundles.register(HANDLER_MODULE, WebBundle);
-    kernel.bundles.register("cli_probe.tools", SayProbe);
-    let kernel = Arc::new(kernel);
-    let root = Agent::new(
-        AgentId::from("kernel_state"),
-        None,
-        None,
-        Map::new(),
-        tmp.path().join(".fantastic"),
-        false,
-    );
-    fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
-    kernel.set_root(Arc::clone(&root));
-    for item in [
-        json!({"type": "create_agent", "parent_id": "kernel",
-               "handler_module": "cli_probe.tools", "id": "page_sink"}),
-        json!({"type": "create_agent", "parent_id": "kernel",
-               "handler_module": HANDLER_MODULE, "id": "web_sink", "port": ANY_PORT,
-               "sink": "page_sink",
-               "can": {"$parent": {"call": ["*"]}, "page_sink": {"call": ["*"]}}}),
-    ] {
-        let reply = fantastic_kernel::test_support::send_settled(
-            &kernel,
-            vec![Item::new(AgentId::from("kernel_state"), item)],
-        )
-        .await
-        .remove(0)
-        .result;
-        assert!(reply.get("error").is_none(), "stage: {reply}");
-    }
-    host_holds_legs_lines(&kernel, "web_sink");
-    let _ = fantastic_kernel::test_support::send_settled(
+    assert_eq!(booted["running"], json!(true), "{booted}");
+    let port = bound(&kernel, &id).await;
+    let r = fantastic_kernel::test_support::send_settled(
         &kernel,
         vec![Item::new(
-            AgentId::from("web_sink"),
-            json!({"type": "boot"}),
+            AgentId::from(id.as_str()),
+            json!({"type": "reflect"}),
         )],
     )
     .await
     .remove(0)
     .result;
-    let port = bound(&kernel, "web_sink").await;
-    let said = SAID.lock().expect("said").clone();
-    assert!(
-        said.iter().any(|s| s
-            == &format!(
-            "listening on http://127.0.0.1:{port}/ · rest/ws are children (reflect kernel for ids)"
-        )),
-        "the named sink never heard the announcement: {said:?}"
-    );
-    stop(&kernel, "web_sink").await;
+    assert_eq!(r["port"], json!(port), "{r}");
+    (kernel, id, r, tmp)
 }
 
-/// Every `say` text the boot announcement sent, for `boot_announces_say_to_cli`.
-static SAID: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+/// #920: the client learns the URL by reflecting the host (no `cli` sink is told): its
+/// reflect names the bound port, on loopback by default.
+#[tokio::test]
+async fn the_client_learns_the_url_by_reflecting_the_host() {
+    let (kernel, id, r, _tmp) = boot_and_reflect(json!({"id": "web_say"})).await;
+    assert_eq!(r["host"], json!("127.0.0.1"), "{r}");
+    assert_eq!(r["running"], json!(true), "{r}");
+    stop(&kernel, &id).await;
+}
 
-/// A stand-in `cli` that records `say` and answers `None`.
-struct SayProbe;
-
-fantastic_kernel::stand_in_verbs!(say_verbs {
-    Say "say" { source: Option<String>, text: String }
-});
-
-#[async_trait::async_trait]
-impl fantastic_kernel::Handler for SayProbe {
-    type Call = say_verbs::Call;
-    fn name(&self) -> &str {
-        "cli_probe"
-    }
-    fn man(&self) -> &'static str {
-        "A test stand-in."
-    }
-    fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
-        say_verbs::VERBS
-    }
-    fn record(&self) -> &'static fantastic_kernel::RecordDecl {
-        fantastic_kernel::fixture_record!()
-    }
-    async fn handle(
-        &self,
-        _agent_id: &AgentId,
-        call: Self::Call,
-        _kernel: &Arc<Kernel>,
-    ) -> Result<fantastic_kernel::bundle::Reply, fantastic_kernel::bundle::BundleError> {
-        if let say_verbs::Call::Say(say) = call {
-            SAID.lock().expect("said").push(say.text);
-        }
-        Ok(None)
-    }
+/// The reflect names the host the record gives the listener, not a hardcoded `127.0.0.1`:
+/// a host bound elsewhere does not answer there.
+#[tokio::test]
+async fn the_reflect_names_the_records_host() {
+    let (kernel, id, r, _tmp) =
+        boot_and_reflect(json!({"id": "web_host", "host": "localhost"})).await;
+    assert_eq!(r["host"], json!("localhost"), "{r}");
+    stop(&kernel, &id).await;
 }
 
 /// A client Close is ECHOED with its payload: the queued reply flushes before the

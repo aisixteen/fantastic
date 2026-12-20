@@ -1,13 +1,10 @@
-// ram_store's renderer (`export function mount(ctx)`): owners, row and fold counts,
-// and a search box over the caller's own text index. Counts only: no row body is
-// drawn. It reads by its own verbs (`dump`, `search`) and reads again on
-// the store's published writes.
-// THE READ-ONLY VIEW BODY (one copy per renderer: a renderer is one module, no
-// imports): a header with ⟳, rows drawn as TEXT (never markup), and the agent's
-// PUBLISHED events as the live path — an event the view names reads it again.
-// `spec`: name (the body's class), load(call) (the reads, its own verbs),
-// shape(data) → rows, events (the change events that read again), controls?(box,
-// {call, redraw}).
+// ram_store's renderer (`export function mount(ctx)`): owners, row and fold counts, and a
+// search box over the caller's own text index. Counts only: no row body is drawn. It reads by
+// its own verbs (`dump`, `search`) and reads again on the store's published writes.
+// MVVM (#1100): `StoreVM` holds the last `dump` reply and the last search; its rows are drawn
+// as TEXT; ⟳ is the `read` command, the box is the `search` command.
+import { ViewModel, computed, signal, view } from "@fantastic/client/vm.js";
+
 const RO_CSS = `
 .ro-view { padding: 10px 14px; height: 100%; overflow: auto; box-sizing: border-box;
   font: 12px/1.5 var(--fc-font-family-mono); color: var(--fc-color-text-cool); }
@@ -46,66 +43,8 @@ function refusalOf(reply) {
   return typeof d.message === "string" ? `${e}: ${d.message}` : e;
 }
 
-/** One line of any value, cut to `n` characters. */
-function brief(v, n) {
-  const s = (typeof v === "string" ? v : JSON.stringify(v) ?? "").replace(/\n/g, " ");
-  return s.length > n ? `${s.slice(0, n)}…` : s;
-}
-
-function mountReadView(ctx, spec) {
-  const el = (tag, cls, t = "") => {
-    const e = document.createElement(tag);
-    if (cls) e.className = cls;
-    if (t) e.textContent = t;
-    return e;
-  };
-  const style = el("style");
-  style.textContent = RO_CSS;
-  ctx.root.appendChild(style);
-  const root = el("div", `ro-view ${spec.name}`);
-  ctx.body.appendChild(root);
-  const call = (p) => ctx.agent.call(p).catch((e) => ({ error: String(e && e.message ? e.message : e) }));
-  const bar = el("div", "bar");
-  const again = el("button", "refresh", "⟳ refresh");
-  again.title = "read it again";
-  bar.appendChild(again);
-  const ctl = el("div", "ctl");
-  const body = el("div", "body");
-  root.append(bar, ctl, body);
-  let data;
-  let gone = false;
-  const redraw = () => {
-    if (data === undefined || gone) return;
-    body.replaceChildren();
-    for (const r of spec.shape(data)) body.appendChild(el("div", r.kind, `${"  ".repeat(r.depth ?? 0)}${r.text}`));
-  };
-  // reads may overlap (an event, a click): only the newest draws
-  let latest = 0;
-  const refresh = async () => {
-    const mine = ++latest;
-    const got = await spec.load(call);
-    if (mine !== latest || gone) return;
-    data = got;
-    redraw();
-  };
-  again.addEventListener("click", () => void refresh());
-  if (spec.controls) spec.controls(ctl, { call, redraw });
-  // LIVE: an event the agent published, of a kind the view names, reads it again
-  const named = new Set(spec.events);
-  const off = ctx.agent.on((ev) => {
-    if (named.has(String(asDict(ev)?.type))) void refresh();
-  });
-  void refresh();
-  return () => {
-    gone = true;
-    off();
-    root.remove();
-    style.remove();
-  };
-}
-
 // THE MODEL: a dump → owners with two numbers; a search → its hits
-function storeState(reply) {
+export function storeState(reply) {
   const s = { owners: {}, total: 0, dumpError: refusalOf(reply), loaded: false };
   const d = asDict(reply);
   if (s.dumpError !== null || d === null) return s;
@@ -118,7 +57,7 @@ function storeState(reply) {
   return s;
 }
 
-function hitsState(query, reply) {
+export function hitsState(query, reply) {
   const matches = asList(asDict(reply)?.matches).map((m) => ({ id: num(m, "id") ?? 0, line: num(m, "line") ?? 0, text: str(m, "text") }));
   return {
     query,
@@ -129,7 +68,7 @@ function hitsState(query, reply) {
   };
 }
 
-function storeRows(s, hits) {
+export function storeRows(s, hits) {
   const out = [];
   if (s.dumpError !== null) out.push(err(`owners not readable: ${s.dumpError}`));
   else if (!s.loaded) out.push(dim("reading…", 1));
@@ -149,33 +88,102 @@ function storeRows(s, hits) {
   return out;
 }
 
+/** The store's writes, as it publishes them. */
+const EVENTS = new Set(["appended", "pruned", "injected"]);
+
+//   inputs     dump (the last `dump` reply), hits (the last search, shaped, or null)
+//   outputs    rows (`storeRows` of `storeState`)
+//   commands   read(), search(query)
+//   services   agent (ctx.agent: call, on), page (ctx.page: onReconnect)
+export class StoreVM extends ViewModel {
+  dump = signal(undefined);
+  hits = signal(null);
+  rows = computed(() => (this.dump.value === undefined ? [] : storeRows(storeState(this.dump.value), this.hits.value)));
+  #latest = 0;
+
+  constructor({ agent, page = {} }) {
+    super();
+    this.agent = agent;
+    this.own(
+      agent.on((ev) => {
+        if (EVENTS.has(String(asDict(ev)?.type))) void this.read();
+      }),
+    );
+    // the page's socket came back: what changed meanwhile is read
+    if (typeof page.onReconnect === "function") this.own(page.onReconnect(() => void this.read()));
+    void this.read();
+  }
+
+  #call(p) {
+    return this.agent.call(p).catch((e) => ({ error: String(e && e.message ? e.message : e) }));
+  }
+
+  /** `dump` again. Reads may overlap (an event, a click): only the newest lands. */
+  read() {
+    const mine = ++this.#latest;
+    return this.#call({ type: "dump" }).then((got) => {
+      if (mine === this.#latest && !this.disposed) this.dump.value = got;
+    });
+  }
+
+  /** A search over the caller's own rows; an empty query asks nothing. */
+  search(text) {
+    const query = String(text).trim();
+    if (query === "") return Promise.resolve();
+    return this.#call({ type: "search", query }).then((got) => {
+      if (!this.disposed) this.hits.value = hitsState(query, got);
+    });
+  }
+}
+
+/** The view: each row as a text div of its kind, indented by its depth. */
+export function render(body, vm) {
+  body.replaceChildren();
+  for (const r of vm.rows.value) {
+    const e = document.createElement("div");
+    e.className = r.kind;
+    e.textContent = `${"  ".repeat(r.depth ?? 0)}${r.text}`;
+    body.appendChild(e);
+  }
+}
+
 export function mount(ctx) {
-  let hits = null;
-  return mountReadView(ctx, {
-    name: "store",
-    // the store's writes, as it publishes them
-    events: ["appended", "pruned", "injected"],
-    load: (call) => call({ type: "dump" }),
-    shape: (reply) => storeRows(storeState(reply), hits),
-    controls(box, { call, redraw }) {
-      const input = document.createElement("input");
-      input.setAttribute("placeholder", "search your own rows");
-      input.setAttribute("name", "query");
-      const go = document.createElement("button");
-      go.textContent = "search";
-      const run = async () => {
-        const query = input.value.trim();
-        if (query === "") return;
-        hits = hitsState(query, await call({ type: "search", query }));
-        redraw();
-      };
-      // typing is typing: no canvas shortcut may take a key
-      input.addEventListener("keydown", (e) => {
-        e.stopPropagation();
-        if (e.key === "Enter") void run();
-      });
-      go.addEventListener("click", () => void run());
-      box.append(input, go);
-    },
+  const el = (tag, cls, t = "") => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (t) e.textContent = t;
+    return e;
+  };
+  const style = el("style");
+  style.textContent = RO_CSS;
+  ctx.root.appendChild(style);
+  const root = el("div", "ro-view store");
+  ctx.body.appendChild(root);
+  const bar = el("div", "bar");
+  const again = el("button", "refresh", "⟳ refresh");
+  again.title = "read it again";
+  bar.appendChild(again);
+  const ctl = el("div", "ctl");
+  const body = el("div", "body");
+  root.append(bar, ctl, body);
+  const vm = new StoreVM({ agent: ctx.agent, page: ctx.page });
+  again.addEventListener("click", () => void vm.read());
+  const input = el("input");
+  input.setAttribute("placeholder", "search your own rows");
+  input.setAttribute("name", "query");
+  const go = el("button", "", "search");
+  // typing is typing: no canvas shortcut may take a key
+  input.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Enter") void vm.search(input.value);
   });
+  go.addEventListener("click", () => void vm.search(input.value));
+  ctl.append(input, go);
+  const off = view(body, vm, render);
+  return () => {
+    off();
+    vm.dispose();
+    root.remove();
+    style.remove();
+  };
 }

@@ -76,41 +76,30 @@ fn load_manifest(agent: &Agent, base: &std::path::Path) -> Result<Vec<Value>, St
     let raw = manifest_meta(agent);
     let path = match raw.as_str() {
         Some(p) if !p.is_empty() => p.to_string(),
-        _ => {
-            return Err(format!(
-                "static_loader: no {} path on the record",
-                quote_str(MANIFEST_FIELD)
-            ))
-        }
+        _ => return Err(REFUSALS.render("no_path", &[("field", &quote_str(MANIFEST_FIELD))])),
     };
     let text = fantastic_fs::read_text(base, &path).map_err(|e| {
-        format!(
-            "static_loader: cannot read manifest {}: {e}",
-            quote_str(&path)
+        REFUSALS.render(
+            "cannot_read",
+            &[("path", &quote_str(&path)), ("e", &e.to_string())],
         )
     })?;
     // YAML 1.1, the kernel's one reader.
     let data = yaml_io::load(&text).map_err(|e| {
-        format!(
-            "static_loader: manifest {} is not valid YAML: {e}",
-            quote_str(&path)
+        REFUSALS.render(
+            "not_yaml",
+            &[("path", &quote_str(&path)), ("e", &e.to_string())],
         )
     })?;
     // an empty document is an empty mapping, not a shape complaint
     let data = if data.is_null() { json!({}) } else { data };
     let Some(obj) = data.as_object() else {
-        return Err(format!(
-            "static_loader: manifest {} must be a mapping with `agents:`",
-            quote_str(&path)
-        ));
+        return Err(REFUSALS.render("not_a_mapping", &[("path", &quote_str(&path))]));
     };
     match obj.get("agents") {
         None => Ok(Vec::new()),
         Some(Value::Array(a)) => Ok(a.clone()),
-        Some(_) => Err(format!(
-            "static_loader: `agents:` in {} must be a list",
-            quote_str(&path)
-        )),
+        Some(_) => Err(REFUSALS.render("agents_not_list", &[("path", &quote_str(&path))])),
     }
 }
 
@@ -136,10 +125,9 @@ fn entry(agent: &Agent, kernel: &Kernel, spec: &Value) -> Result<Entry, Value> {
     // `create_agent`.
     let handler_module = spec.as_object().and_then(|o| o.get("handler_module"));
     if !handler_module.is_some_and(|h| !h.is_null()) {
-        return Err(refused(format!(
-            "static_loader: each roster entry needs a handler_module: {}",
-            py_repr_value(spec)
-        )));
+        return Err(refused(
+            REFUSALS.render("needs_handler_module", &[("spec", &py_repr_value(spec))]),
+        ));
     }
     let obj = spec
         .as_object()
@@ -154,20 +142,17 @@ fn entry(agent: &Agent, kernel: &Kernel, spec: &Value) -> Result<Entry, Value> {
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
     else {
-        return Err(refused(format!(
-            "static_loader: roster entry needs an explicit id: {}",
-            py_repr_value(spec)
-        )));
+        return Err(refused(
+            REFUSALS.render("needs_id", &[("spec", &py_repr_value(spec))]),
+        ));
     };
     if let Some(live) = kernel.resolve_target(id) {
         // Only the loader's OWN children are its roster: an id that lives
         // anywhere else is another agent's, never re-applied from here.
         if live.parent_id.as_ref() != Some(&agent.id) {
-            return Err(refused(format!(
-                "static_loader: {} exists outside this loader — a manifest \
-                 re-applies only the agents it placed",
-                quote_str(id)
-            )));
+            return Err(refused(
+                REFUSALS.render("outside_loader", &[("id", &quote_str(id))]),
+            ));
         }
         // THE MANIFEST IS TRUTH; a store is only a MEDIUM (disk, RAM,
         // cloud, an API). So an id that already exists is RE-APPLIED
@@ -178,16 +163,22 @@ fn entry(agent: &Agent, kernel: &Kernel, spec: &Value) -> Result<Entry, Value> {
         if live.handler_module.as_deref() != declared_hm.as_str() {
             // A bundle cannot be swapped under a live agent (its
             // in-process state belongs to the old one).
-            return Err(refused(format!(
-                "static_loader: {} exists as {} but the manifest declares \
-                 {} — a handler_module is fixed at create; delete the agent \
-                 to re-declare it",
-                quote_str(id),
-                live.handler_module
-                    .as_deref()
-                    .map_or("None".to_string(), quote_str),
-                py_repr_value(declared_hm)
-            )));
+            return Err(refused(
+                REFUSALS.render(
+                    "handler_module_fixed",
+                    &[
+                        ("id", &quote_str(id)),
+                        (
+                            "live",
+                            &live
+                                .handler_module
+                                .as_deref()
+                                .map_or("None".to_string(), quote_str),
+                        ),
+                        ("declared", &py_repr_value(declared_hm)),
+                    ],
+                ),
+            ));
         }
         let mut patch = obj.clone();
         patch.shift_remove("id");
@@ -278,8 +269,10 @@ fn hydrate(mut h: Hydration) -> std::pin::Pin<Box<dyn std::future::Future<Output
                     match made {
                         Err(id) => {
                             if let Some(e) = fantastic_kernel::refusal::error_text(&r) {
-                                let why =
-                                    format!("static_loader: re-applying {}: {}", quote_str(&id), e);
+                                let why = REFUSALS.render(
+                                    "reapplying",
+                                    &[("id", &quote_str(&id)), ("e", &e.to_string())],
+                                );
                                 return h.end(refused(why));
                             }
                             h.reapplied.push(id);
@@ -287,11 +280,16 @@ fn hydrate(mut h: Hydration) -> std::pin::Pin<Box<dyn std::future::Future<Output
                         Ok(spec) => match r.get("id").and_then(Value::as_str) {
                             Some(id) => h.created.push(id.to_string()),
                             None => {
-                                let why = format!(
-                                    "static_loader: create failed for {}: {}",
-                                    py_repr_value(&spec),
-                                    fantastic_kernel::refusal::error_text(&r)
-                                        .unwrap_or_else(|| r.to_string())
+                                let why = REFUSALS.render(
+                                    "create_failed",
+                                    &[
+                                        ("spec", &py_repr_value(&spec)),
+                                        (
+                                            "e",
+                                            &fantastic_kernel::refusal::error_text(&r)
+                                                .unwrap_or_else(|| r.to_string()),
+                                        ),
+                                    ],
                                 );
                                 return h.end(refused(why));
                             }
@@ -383,9 +381,7 @@ impl Handler for StaticLoaderBundle {
             .or_else(|| record.get(MANIFEST_FIELD))?;
         match raw.as_str() {
             Some(p) if !p.is_empty() => None,
-            _ => Some(format!(
-                "static_loader: {MANIFEST_FIELD} must be a non-empty path string"
-            )),
+            _ => Some(REFUSALS.render("field_not_path", &[("field", MANIFEST_FIELD)])),
         }
     }
 
@@ -396,7 +392,9 @@ impl Handler for StaticLoaderBundle {
         kernel: &Arc<Kernel>,
     ) -> Result<Reply, BundleError> {
         let Some(agent) = kernel.resolve_target(agent_id.as_str()) else {
-            return Ok(Some(json!({ "error": format!("no agent {agent_id}") })));
+            return Ok(Some(
+                json!({ "error": REFUSALS.render("no_agent", &[("agent_id", agent_id.as_str())]) }),
+            ));
         };
         let reply = match call {
             declared::Call::Reflect(_) => reflect_reply(&agent),
@@ -412,3 +410,7 @@ mod tests;
 /// The descriptions of this crate's verb and record schemas, by key (#760).
 pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
     fantastic_kernel::texts::Texts::new(include_str!("res/schema.txt"));
+
+/// This crate's refusal and error texts, by key (#760).
+pub(crate) static REFUSALS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/refusals.txt"));

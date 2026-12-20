@@ -177,3 +177,20 @@ pub fn may_copy(kernel: &Kernel, a: &verbs::CopyRows) -> Result<(), Value> {
     }
     Ok(())
 }
+
+/// A WRITE BY A DELETED OWNER IS REFUSED (#1266): rows, bytes or a copy landing under
+/// `owner` after `owner` was deleted in this process
+/// ([`fantastic_kernel::lifecycle::deleted`]). A deleted agent's pass may still be
+/// running, and a write it sent before the delete may reach the store after the
+/// purge. The answer is the unknown one, byte-identical to a missing id. Asked under
+/// the store's own lock, in the same hold as the write, so the purge cannot land
+/// between the check and the write. Shared with every memory store.
+///
+/// # Errors
+/// The unknown answer for `owner`.
+pub fn may_write(kernel: &Kernel, owner: &str) -> Result<(), Value> {
+    if fantastic_kernel::lifecycle::deleted(kernel, &AgentId::from(owner)) {
+        return Err(fantastic_kernel::unknown_agent(owner));
+    }
+    Ok(())
+}

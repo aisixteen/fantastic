@@ -67,7 +67,7 @@ The base is not changed to make these work; each is a generic gap, to be its own
   agent holding a line on `user` (a line covers the target's subtree). A screen that covers
   itself while `lock` says locked, and a post-boot hook, are not in the base.
 - **The popup's host tiles** (a tile per agent that places its view):
-  `action_popup.ts` (the `system` pick and `Presets.system`) and `canvas.ts` (`presets`, `onPick`),
+  `action_popup.js` (the `system` pick and `Presets.system`) and `canvas.js` (`presets`, `onPick`),
   fed by `backend presets` (`src/tui/bundles/fantastic-canvas`). No generic "host agents offered as tiles".
 - **`fantastic readme system`**: `src/tui/src/readme.rs` `CLI_DOCS` is a fixed list; the kiosk's
   doc (`docs/system.md`) has no way into the binary's readme.

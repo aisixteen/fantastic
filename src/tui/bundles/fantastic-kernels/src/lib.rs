@@ -213,20 +213,10 @@ mod tests {
             source.contains("export function mount(ctx)"),
             "an ES module with mount"
         );
-        for kept in [
-            "id=\"strip\"",
-            "ctx.agent.reflect()",
-            "ctx.agent.on",
-            "ctx.bus.post",
-            "select_kernel",
-        ] {
+        for kept in ["id=\"strip\"", "select_kernel"] {
             assert!(source.contains(kept), "the renderer keeps {kept}");
         }
         assert!(!source.contains("fantastic."), "no page global: only ctx");
-        assert!(
-            source.contains("// pure\n") && source.contains("// end pure"),
-            "the pure block the logic tests read"
-        );
     }
 
     /// A route that carries nothing: only its presence in the kernel's route table matters.

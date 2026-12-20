@@ -51,8 +51,9 @@ pub const HANDLER_MODULE: &str = "py_agent.tools";
 /// The bundle's name.
 pub const NAME: &str = "py_agent";
 /// Said in every instance's reflect.
-pub const SECURITY: &str = "a py_agent program runs with the user's OS rights — its own \
-                            subprocesses, files and network never pass a gate";
+pub fn security() -> &'static str {
+    TEXTS.text("security")
+}
 /// Chars of the program's stderr kept for its instance's reflect.
 pub const STDERR_TAIL: usize = 2000;
 /// Chars of one program output line written to the kernel's log; the rest is cut.
@@ -135,11 +136,7 @@ impl Spec {
             .and_then(Value::as_str)
             .filter(|c| !c.is_empty());
         let Some(command) = command else {
-            return Err(
-                "command: required — the program, one word (a path or a name found on PATH), \
-                 its arguments in `args`"
-                    .to_string(),
-            );
+            return Err(TEXTS.text("command_required").to_string());
         };
         let mut argv = vec![command.to_string()];
         match meta.get("args") {
@@ -147,22 +144,19 @@ impl Spec {
             Some(Value::Array(a)) => {
                 for v in a {
                     let Some(s) = v.as_str() else {
-                        return Err("args: a list of strings".to_string());
+                        return Err(TEXTS.text("args_list").to_string());
                     };
                     argv.push(s.to_string());
                 }
             }
-            Some(_) => return Err("args: a list of strings".to_string()),
+            Some(_) => return Err(TEXTS.text("args_list").to_string()),
         }
         let Some(folder) = meta
             .get("folder")
             .and_then(Value::as_str)
             .filter(|f| !f.is_empty())
         else {
-            return Err(
-                "folder: required — the program's folder (its cwd; the renderer is read from it)"
-                    .to_string(),
-            );
+            return Err(TEXTS.text("folder_required").to_string());
         };
         // an agent whose record names a renderer may declare no verb (`verbs: {}`): its
         // renderer draws what it emits
@@ -174,12 +168,7 @@ impl Spec {
             (renders || !m.is_empty()) && m.iter().all(|(k, v)| !k.is_empty() && verb_decl(v))
         });
         let Some(verbs) = verbs.cloned() else {
-            return Err(
-                "verbs: required — a map of verb → {doc: <text>, schema: <JSON schema \
-                 of the call's arguments, an object>}; `{}` only when `renderer` \
-                 names a renderer"
-                    .to_string(),
-            );
+            return Err(TEXTS.text("verbs_required").to_string());
         };
         let taken: Vec<&str> = verbs
             .keys()
@@ -187,10 +176,7 @@ impl Spec {
             .filter(|v| reserved(v))
             .collect();
         if !taken.is_empty() {
-            return Err(format!(
-                "verbs: {} — answered by the kernel; name the program's verbs otherwise",
-                taken.join(", ")
-            ));
+            return Err(TEXTS.render("verbs_reserved", &[("verbs", &taken.join(", "))]));
         }
         Ok(Self {
             argv,
@@ -228,8 +214,11 @@ struct Run {
     pid: i32,
     stop: Arc<Notify>,
     task_ids: Mutex<HashSet<i64>>,
-    /// The last [`STDERR_TAIL`] chars of the program's stderr — said in reflect.
-    stderr: Mutex<String>,
+    /// The last [`STDERR_TAIL`] chars of the program's stderr — said in reflect. Lines
+    /// that come after the program exited are kept too (its exit settles at once, with
+    /// no wait for them, #1267): the next reflect shows them, and a watcher of the tail
+    /// is told each change.
+    stderr: watch::Sender<String>,
     /// When the program was started: a run shorter than [`STEADY`] counts toward the backoff.
     started: Instant,
 }
@@ -340,8 +329,8 @@ impl PyAgentBundle {
         let mut out = json!({
             "id": id.as_str(),
             "folder": folder,
-            "program": run.as_ref().map_or("not started", |r| r.phase.borrow().as_str()),
-            "security": SECURITY,
+            "program": run.as_ref().map_or(TEXTS.text("not_started"), |r| r.phase.borrow().as_str()),
+            "security": security(),
         });
         if let Some(r) = &run {
             if let Some(c) = *r.code.lock().expect("code") {
@@ -350,7 +339,7 @@ impl PyAgentBundle {
             if let Some(e) = r.error.lock().expect("error").clone() {
                 out["program_error"] = json!(e);
             }
-            let tail = r.stderr.lock().expect("stderr").clone();
+            let tail = r.stderr.borrow().clone();
             if !tail.is_empty() {
                 out["stderr_tail"] = json!(tail);
             }
@@ -397,13 +386,14 @@ impl PyAgentBundle {
             Err(e) if e.get_ref().is_some_and(|r| r.is::<NoPath>()) => {
                 let mut v = refusal_hint(
                     MISSING_ARG,
-                    format!(
-                        "{}: {} is a bare command and the program gets no PATH to find it in \
-                         — the kernel's own PATH is not the child's",
-                        name,
-                        quote_str(&spec.argv[0])
+                    TEXTS.render(
+                        "bare_command",
+                        &[
+                            ("name", &name.to_string()),
+                            ("command", &quote_str(&spec.argv[0])),
+                        ],
                     ),
-                    "the agent's record: inherit_env [PATH] (or an absolute command)",
+                    TEXTS.text("inherit_env_hint"),
                 );
                 with(&mut v, "arg", json!("PATH"));
                 return v;
@@ -411,10 +401,15 @@ impl PyAgentBundle {
             Err(e) => {
                 return refusal(
                     TRANSPORT_ERROR,
-                    format!(
-                        "{}: spawn failed: {}",
-                        name,
-                        fantastic_bundle::io_error_str(&e, Path::new(&spec.argv[0]))
+                    TEXTS.render(
+                        "spawn_failed",
+                        &[
+                            ("name", &name.to_string()),
+                            (
+                                "error",
+                                &fantastic_bundle::io_error_str(&e, Path::new(&spec.argv[0])),
+                            ),
+                        ],
                     ),
                 );
             }
@@ -436,7 +431,7 @@ impl PyAgentBundle {
             pid,
             stop: Arc::clone(&stop),
             task_ids: Mutex::new(HashSet::new()),
-            stderr: Mutex::new(String::new()),
+            stderr: watch::Sender::new(String::new()),
             started: Instant::now(),
         });
         runs(kernel)
@@ -490,10 +485,13 @@ impl PyAgentBundle {
                             stop_run(
                                 &me,
                                 &r,
-                                format!(
-                                    "{name}: the program serves {got} but the record declares {} \
-                                     — they must match",
-                                    py_repr_value(&json!(want))
+                                TEXTS.render(
+                                    "serves_mismatch",
+                                    &[
+                                        ("name", &name.to_string()),
+                                        ("got", &got.to_string()),
+                                        ("declared", &py_repr_value(&json!(want))),
+                                    ],
                                 ),
                                 false,
                             );
@@ -535,13 +533,14 @@ impl PyAgentBundle {
                 if let Some(e) = se {
                     drain_lines(e, |l| {
                         log_line(&me_err, l);
-                        let mut t = r3.stderr.lock().expect("stderr");
-                        t.push_str(l);
-                        t.push('\n');
-                        let extra = t.chars().count().saturating_sub(STDERR_TAIL);
-                        if extra > 0 {
-                            *t = t.chars().skip(extra).collect();
-                        }
+                        r3.stderr.send_modify(|t| {
+                            t.push_str(l);
+                            t.push('\n');
+                            let extra = t.chars().count().saturating_sub(STDERR_TAIL);
+                            if extra > 0 {
+                                *t = t.chars().skip(extra).collect();
+                            }
+                        });
                     })
                     .await;
                 }
@@ -561,7 +560,7 @@ impl PyAgentBundle {
                 stop_run(
                     &me2,
                     &r2,
-                    format!("{}: its program exited (code {shown})", me2.as_str()),
+                    TEXTS.render("exited", &[("id", me2.as_str()), ("code", &shown)]),
                     true,
                 );
                 k2.emit(
@@ -598,7 +597,7 @@ impl PyAgentBundle {
             }
             let why = run_of(kernel, id)
                 .and_then(|r| r.error.lock().expect("error").clone())
-                .unwrap_or_else(|| format!("{}: its program is not running", id.as_str()));
+                .unwrap_or_else(|| TEXTS.render("not_running", &[("id", id.as_str())]));
             let restarts = kernel.resolve_target(id.as_str()).is_some_and(|a| {
                 a.record().meta.get("restart").and_then(Value::as_bool) == Some(true)
             });
@@ -617,7 +616,7 @@ impl PyAgentBundle {
                 .lock()
                 .expect("error")
                 .clone()
-                .unwrap_or_else(|| format!("{}: its program stopped", id.as_str()));
+                .unwrap_or_else(|| TEXTS.render("stopped", &[("id", id.as_str())]));
             return refusal(TRANSPORT_CLOSED, why);
         }
         let rid = (run.rid.fetch_add(1, Ordering::SeqCst) + 1).to_string();
@@ -630,7 +629,7 @@ impl PyAgentBundle {
             Ok(v) => v,
             Err(_) => refusal(
                 TRANSPORT_CLOSED,
-                format!("{}: its program stopped", id.as_str()),
+                TEXTS.render("stopped", &[("id", id.as_str())]),
             ),
         }
     }
@@ -804,7 +803,7 @@ impl Handler for PyAgentBundle {
         stop_by_id(
             kernel,
             agent_id,
-            format!("{}: the kernel stopped", agent_id.as_str()),
+            TEXTS.render("kernel_stopped", &[("id", agent_id.as_str())]),
         );
         Ok(())
     }
@@ -835,7 +834,7 @@ mod tests;
 
 /// The descriptions of this crate's verb and record schemas, by key (#760).
 /// The model-visible text this crate builds (#760), by key.
-static TEXTS: fantastic_kernel::texts::Texts =
+pub(crate) static TEXTS: fantastic_kernel::texts::Texts =
     fantastic_kernel::texts::Texts::new(include_str!("res/texts.txt"));
 
 pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =

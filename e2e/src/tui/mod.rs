@@ -137,7 +137,12 @@ pub async fn resolve(
     into: &Path,
 ) -> crate::Result<(PathBuf, PathBuf)> {
     let (repo, features, into) = (repo.to_path_buf(), features.to_vec(), into.to_path_buf());
+    // the build AND the copy under one lock: another test's build (other features) cannot
+    // land in between; a wait behind another test's build says so on its beat (a silent
+    // queue is stopped for no progress)
+    let lock = crate::browser::builds::build_lock(&repo.join(E2E_TARGET)).await?;
     tokio::task::spawn_blocking(move || -> crate::Result<(PathBuf, PathBuf)> {
+        let _lock = lock;
         let mut b: Option<PathBuf> =
             if let Some(a) = std::env::var_os("E2E_ARTIFACTS").filter(|a| !a.is_empty()) {
                 let a = PathBuf::from(a);
@@ -150,9 +155,6 @@ pub async fn resolve(
                     .map(PathBuf::from)
             };
         let (target, built) = (repo.join(E2E_TARGET), repo.join(VARIANTS));
-        // the build AND the copy under one lock: another test's build (other
-        // features) cannot land in between
-        let _lock = cargo_lock_dir(&repo)?;
         let prebuilt = oslayer::exe(&built.join(variant_name(&features)));
         if b.is_none() && prebuilt.is_file() {
             b = Some(prebuilt);
@@ -343,7 +345,7 @@ pub type Pairs = Vec<(String, String)>;
 /// extra env. Nothing is guessed: what is missing is named.
 ///
 /// # Errors
-/// A missing variable, or an overflow that is not a picker option.
+/// A missing variable.
 pub fn live_env(kind: &str, endpoint: &str) -> crate::Result<(Pairs, Pairs)> {
     if kind != "vllm" {
         return Err(format!("live: only `vllm` is wired, got {kind:?}").into());
@@ -370,14 +372,9 @@ pub fn live_env(kind: &str, endpoint: &str) -> crate::Result<(Pairs, Pairs)> {
     if !miss.is_empty() {
         return Err(format!("live vllm scenario: set {}", miss.join(", ")).into());
     }
-    // the record's sizing is the operator's, from the environment (window, output, the
-    // KV table's slots and overflow) — nothing is guessed
-    let sizing = [
-        ("{ctx}", "CTX"),
-        ("{max_tokens}", "MAX_TOKENS"),
-        ("{vllm_kv_slots}", "VLLM_KV_SLOTS"),
-        ("{vllm_kv_overflow}", "VLLM_KV_OVERFLOW"),
-    ];
+    // what the KV table does when it is full is the operator's, from the environment —
+    // nothing is guessed (the counts are read from the server)
+    let sizing = [("{vllm_kv_overflow}", "VLLM_KV_OVERFLOW")];
     let miss: Vec<&str> = sizing
         .iter()
         .map(|(_, v)| *v)
@@ -386,20 +383,10 @@ pub fn live_env(kind: &str, endpoint: &str) -> crate::Result<(Pairs, Pairs)> {
     if !miss.is_empty() {
         return Err(format!("live vllm scenario: set {}", miss.join(", ")).into());
     }
-    // a picker field is driven with ← →: its value's position in the backend's own
-    // option order (`kv_overflow`: evict | reject) becomes that many `right`s
-    let overflow = var("VLLM_KV_OVERFLOW").unwrap_or_default();
-    let order = ["evict", "reject"];
-    let Some(at) = order.iter().position(|o| *o == overflow) else {
-        return Err(format!("VLLM_KV_OVERFLOW must be one of {order:?}, got {overflow:?}").into());
-    };
     let key = key.unwrap_or_default();
-    let rights = vec!["key right"; at + 1].join("\n");
     let mut subst = vec![
         ("{vllm_endpoint}".to_string(), endpoint.to_string()),
         ("{vllm_model}".to_string(), model.unwrap_or_default()),
-        ("{vllm_key}".to_string(), key.clone()),
-        ("{vllm_kv_overflow_keys}".to_string(), rights),
     ];
     subst.extend(
         sizing
@@ -466,13 +453,7 @@ fn list(v: &Value) -> Vec<String> {
 
 /// A run's `after_exit` checks: what is wrong on disk and in the exit.
 #[must_use]
-pub fn after(
-    run: &Value,
-    cwd: &Path,
-    out: &str,
-    state: &mut Map<String, Value>,
-    env: &[(String, String)],
-) -> Vec<String> {
+pub fn after(run: &Value, cwd: &Path, out: &str, state: &mut Map<String, Value>) -> Vec<String> {
     let store = cwd.join(".fantastic");
     let code = out
         .lines()
@@ -523,7 +504,7 @@ pub fn after(
                     .map(|p| format!("unexpected {p}")),
             ),
             "file_contains" => {
-                // {path: [text, …]} — each file holds each text (a saved set-up's model)
+                // {path: [text, …]} — each file holds each text
                 for (p, words) in want.as_object().into_iter().flatten() {
                     let f = cwd.join(p);
                     let body = if f.is_file() {
@@ -540,46 +521,6 @@ pub fn after(
                                 .filter(|w| !body.contains(w.as_str()))
                                 .map(|w| format!("{p} lacks {w:?}")),
                         );
-                    }
-                }
-            }
-            "key_stored_is" => {
-                // every api_key in the run's credential file equals the named variable's
-                // value (length + equality only — a key is never printed)
-                let f = cwd
-                    .join("home")
-                    .join("user")
-                    .join("keys")
-                    .join("cli_credentials.yaml");
-                let doc = if f.is_file() {
-                    disk::read_yaml(&f).unwrap_or_else(|_| json!({}))
-                } else {
-                    json!({})
-                };
-                let got: Vec<String> = doc["refs"]
-                    .as_object()
-                    .into_iter()
-                    .flatten()
-                    .map(|(_, e)| e["fields"]["api_key"].as_str().unwrap_or("").to_string())
-                    .collect();
-                let name = want.as_str().unwrap_or("");
-                // the run's own value (a key read from a file never sits in this process's env)
-                let want_v = env
-                    .iter()
-                    .find(|(k, _)| k == name)
-                    .map(|(_, v)| v.clone())
-                    .or_else(|| std::env::var(name).ok())
-                    .unwrap_or_default();
-                if got.is_empty() {
-                    bad.push("no key stored in cli_credentials.yaml".to_string());
-                }
-                for v in got {
-                    if v != want_v {
-                        bad.push(format!(
-                            "the stored key is not ${name}: {} chars vs {} chars",
-                            v.chars().count(),
-                            want_v.chars().count()
-                        ));
                     }
                 }
             }
@@ -843,7 +784,7 @@ async fn scenario_in(
             }
             bad.extend(got);
         }
-        bad.extend(after(run, &cwd, &rr.out, &mut state, &extra_env));
+        bad.extend(after(run, &cwd, &rr.out, &mut state));
         println!(
             "  {} {rname}{}",
             if bad.is_empty() { "✓" } else { "✕" },
@@ -961,7 +902,7 @@ mod tests {
         let run = json!({"after_exit": {"exit_code": 0, "lock_released": true, "files_exist": ["a.txt", "b.txt"],
                                          "files_absent": ["a.txt"], "file_contains": {"a.txt": ["hello", "nope"]}}});
         let mut st = Map::new();
-        let bad = after(&run, &cwd, "noise\nexit: 0\n", &mut st, &[]);
+        let bad = after(&run, &cwd, "noise\nexit: 0\n", &mut st);
         assert_eq!(
             bad,
             vec!["missing b.txt", "unexpected a.txt", "a.txt lacks \"nope\""]
@@ -971,7 +912,6 @@ mod tests {
             &cwd,
             "exit: timeout\n",
             &mut st,
-            &[],
         );
         assert_eq!(bad, vec!["exit timeout != 0"]);
         std::fs::remove_dir_all(&cwd).unwrap();

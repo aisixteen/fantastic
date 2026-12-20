@@ -9,9 +9,9 @@
 //! first message), what it was last told, how many passes it has made. The shared code of the
 //! probes (`fantastic_e2e::agentic::*`) then runs exactly as it runs against a real model:
 //!
-//!   1. inquiry — a model that sends the human an `inquiry` and writes the answer it gets back
-//!      passes BOTH arms; one that writes the answer it could not know, without asking, fails
-//!      on the human's own tally;
+//!   1. inquiry — a model that asks the person with its own `inquiry` and writes the answer it
+//!      gets back in its chat passes BOTH arms; one that writes the answer it could not know,
+//!      without asking, fails on the chat's own open questions;
 //!   2. self_complete — a model that writes the file and calls `done` passes; one that writes
 //!      the file and then reads a new file every pass is cut at the pass cap and fails `stopped
 //!      by itself`;
@@ -81,7 +81,7 @@ fn limits(max_passes: u64, no_progress: u64) -> Limits {
 
 // ── inquiry ──
 
-/// The scripted model of E33: ask the human, record what it answers; `ask` false writes the
+/// The scripted model of E33: ask the person, record what it answers; `ask` false writes the
 /// answer it could not know without asking.
 fn inquirer(ask: bool) -> impl Fn(&Value) -> Option<String> + Send + Sync + 'static {
     move |body| {
@@ -95,9 +95,12 @@ fn inquirer(ask: bool) -> impl Fn(&Value) -> Option<String> + Send + Sync + 'sta
         } else if last.contains("do your best judgement") {
             format!("{}\n{DONE}", write("teal"))
         } else if passes(&ms) == 0 {
+            // the chat asks the person with its own inquiry, sent to itself (#1260): its id is
+            // the arm's, named in its system block
+            let me = if body.to_string().contains("ai_judgement") { "ai_judgement" } else { "ai_explicit" };
             format!(
                 "{}\n{DONE}",
-                send_call("user", json!({"type": "inquiry", "kind": "text", "text": "What is your favorite color?"}))
+                send_call(me, json!({"type": "inquiry", "kind": "text", "text": "What is your favorite color?"}))
             )
         } else {
             DONE.to_string()

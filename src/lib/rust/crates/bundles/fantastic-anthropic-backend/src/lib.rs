@@ -846,7 +846,11 @@ impl Provider for AnthropicProvider {
         let client = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs_f64(CONNECT_TIMEOUT))
             .build()
-            .map_err(|e| ProviderError::raised(format!("{NAME}: http client: {e}")))?;
+            .map_err(|e| {
+                ProviderError::raised(
+                    REFUSALS.render("http_client", &[("name", NAME), ("e", &e.to_string())]),
+                )
+            })?;
         let key = self
             .key
             .key(&self.endpoint)
@@ -866,12 +870,19 @@ impl Provider for AnthropicProvider {
             .map_err(|s| s.error(NAME, &self.endpoint))?;
         let resp = sent.map_err(|e| {
             ProviderError::transport(if e.is_timeout() {
-                format!(
-                    "{NAME}: no answer from {} within {CONNECT_TIMEOUT}s",
-                    self.endpoint
+                REFUSALS.render(
+                    "no_answer",
+                    &[
+                        ("name", NAME),
+                        ("endpoint", &self.endpoint),
+                        ("seconds", &CONNECT_TIMEOUT.to_string()),
+                    ],
                 )
             } else {
-                format!("{NAME}: could not connect to {}", self.endpoint)
+                REFUSALS.render(
+                    "could_not_connect",
+                    &[("name", NAME), ("endpoint", &self.endpoint)],
+                )
             })
         })?;
         let status = resp.status().as_u16();
@@ -884,15 +895,21 @@ impl Provider for AnthropicProvider {
                 .take(500)
                 .collect();
             let why = if matches!(status, 401 | 403) {
-                " — the API wants a key: name it in `credentials` ({store, ref})"
+                REFUSALS.text("wants_key")
             } else {
                 ""
             };
             // the shared classifier: a 5xx (529 included) is the link, a 401 or 404 no
             // retry mends
-            return Err(ProviderError::raised(format!(
-                "{NAME}: {} answered HTTP {status}{why}: {detail}",
-                self.endpoint
+            return Err(ProviderError::raised(REFUSALS.render(
+                "answered_http",
+                &[
+                    ("name", NAME),
+                    ("endpoint", &self.endpoint),
+                    ("status", &status.to_string()),
+                    ("why", why),
+                    ("detail", &detail),
+                ],
             ))
             .for_status(status));
         }
@@ -989,10 +1006,9 @@ fn consume_sse(
                     Ok(bytes) => st.buf.extend_from_slice(&bytes),
                     Err(_) => {
                         finished = true;
-                        pending.push_back(Err(ProviderError::transport(format!(
-                            "{NAME}: {} dropped the stream mid-answer; this pass is NOT \
-                             complete",
-                            st.endpoint
+                        pending.push_back(Err(ProviderError::transport(REFUSALS.render(
+                            "dropped_stream",
+                            &[("name", NAME), ("endpoint", &st.endpoint)],
                         ))));
                         continue;
                     }
@@ -1228,11 +1244,24 @@ impl SseState {
                 // classed by error.type: a server fault is retried, a refusal is not (#945)
                 let kind = err.get("type").and_then(Value::as_str).unwrap_or("");
                 return Err(ProviderError::in_stream(
-                    format!(
-                        "{NAME}: {} stream error: {}: {}",
-                        self.endpoint,
-                        fantastic_ai::helpers::shown(err.get("type").unwrap_or(&Value::Null)),
-                        fantastic_ai::helpers::shown(err.get("message").unwrap_or(&Value::Null)),
+                    REFUSALS.render(
+                        "stream_error",
+                        &[
+                            ("name", NAME),
+                            ("endpoint", &self.endpoint),
+                            (
+                                "type",
+                                &fantastic_ai::helpers::shown(
+                                    err.get("type").unwrap_or(&Value::Null),
+                                ),
+                            ),
+                            (
+                                "message",
+                                &fantastic_ai::helpers::shown(
+                                    err.get("message").unwrap_or(&Value::Null),
+                                ),
+                            ),
+                        ],
                     ),
                     kind,
                 ));
@@ -1298,9 +1327,8 @@ impl SseState {
             return;
         };
         let Some(bridge) = &self.log.file_bridge_id else {
-            self.usage.lock().expect("usage poisoned").log_error = Some(format!(
-                "{path}: usage_log is set and the record has no file_bridge_id"
-            ));
+            self.usage.lock().expect("usage poisoned").log_error =
+                Some(REFUSALS.render("usage_log_no_bridge", &[("path", path)]));
             return;
         };
         let ts = std::time::SystemTime::now()
@@ -1342,10 +1370,9 @@ impl SseState {
             out.push_back(Ok(ProviderEvent::Token(m.to_string())));
         }
         if !self.stopped {
-            out.push_back(Err(ProviderError::raised(format!(
-                "{NAME}: the stream from {} ended without message_stop; this pass is NOT \
-                 complete",
-                self.endpoint
+            out.push_back(Err(ProviderError::raised(REFUSALS.render(
+                "no_message_stop",
+                &[("name", NAME), ("endpoint", &self.endpoint)],
             ))));
             return;
         }
@@ -1357,9 +1384,9 @@ impl SseState {
             .as_deref()
             == Some("max_tokens");
         if let (true, Some(bound)) = (cut, self.main_pass_max) {
-            out.push_back(Err(ProviderError::raised(format!(
-                "{NAME}: the pass was cut at max_tokens={bound} (stop_reason=max_tokens) — it \
-                 did not finish; raise the chat's max_tokens, or lower its effort"
+            out.push_back(Err(ProviderError::raised(REFUSALS.render(
+                "cut_at_max_tokens",
+                &[("name", NAME), ("bound", &bound.to_string())],
             ))));
         }
     }
@@ -1375,10 +1402,7 @@ fn int_of(v: Option<&Value>) -> Option<i64> {
 /// The pass's output budget: the calling chat's `max_tokens`, else the one read from the API.
 fn pass_max_tokens(meta: &Map<String, Value>) -> Result<i64, ProviderError> {
     int_of(meta.get("max_tokens")).ok_or_else(|| {
-        ProviderError::value_error(format!(
-            "{NAME}: the chat names no `max_tokens`, a positive int, and it was not read \
-             from the API (update_agent <chat> max_tokens=…)"
-        ))
+        ProviderError::value_error(REFUSALS.render("chat_no_max_tokens", &[("name", NAME)]))
     })
 }
 
@@ -1570,11 +1594,13 @@ pub fn validate(meta: &Map<String, Value>, record: &Map<String, Value>) -> Optio
         .filter(|f| *f != "max_tokens")
         .collect();
     if !endpoint.is_empty() && !left.is_empty() && server::models_url(&endpoint).is_none() {
-        return Some(format!(
-            "{} is left to the API, but the endpoint '{endpoint}' does not end in /messages, \
-             so the model list is not known — set {}",
-            left[0],
-            left.join(", ")
+        return Some(REFUSALS.render(
+            "left_to_api",
+            &[
+                ("first", left[0]),
+                ("endpoint", &endpoint),
+                ("fields", &left.join(", ")),
+            ],
         ));
     }
     None
@@ -1634,6 +1660,9 @@ pub struct AnthropicRecord {
     pub models: Option<Vec<String>>,
     /// How the conversation is kept in the model's view.
     pub caching: Option<fantastic_ai::record::CachingMode>,
+    /// The request knobs this provider sends with every pass, loaded from its own settings (#632).
+    #[serde(flatten)]
+    pub knobs: fantastic_ai::record::RequestKnobs,
 }
 
 fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; AnthropicRecord);
@@ -1815,21 +1844,25 @@ async fn run_verb(
             // the key read for it, a step); an API that does not answer refuses the verb,
             // naming the field. The model of the pass, as `complete` resolves it: the
             // call's, else the default.
-            let chat_max = a.knobs.as_ref().and_then(|kn| kn.max_tokens);
+            // the provider's own `max_tokens` knob (#632), capped by the model's maximum
+            let own_max = helpers::agent_meta(agent_id, kernel)
+                .get("max_tokens")
+                .and_then(Value::as_i64);
             let (pid, pk) = (agent_id.clone(), Arc::clone(kernel));
             let prepare: fantastic_ai::remote_provider::Prepare =
                 Box::new(move |key, args, model| {
                     Box::pin(async move {
-                        let mut args = args;
                         let (budget, write) =
-                            server::resolve(&pid, &pk, model, chat_max, key.as_ref()).await?;
-                        // the API's budget for a chat that names none: this pass's
+                            server::resolve(&pid, &pk, model, own_max, key.as_ref()).await?;
+                        // the budget the API gave (or the capped own one): this pass's alone
+                        let mut pass = serde_json::Map::new();
                         if let Some(n) = budget {
-                            args.knobs.get_or_insert_with(Default::default).max_tokens = Some(n);
+                            pass.insert("max_tokens".into(), json!(n));
                         }
                         Ok::<_, serde_json::Value>(fantastic_ai::remote_provider::Prepared {
                             args,
                             write,
+                            pass,
                         })
                     })
                 });
@@ -1884,3 +1917,7 @@ mod tests;
 /// The descriptions of this crate's verb and record schemas, by key (#760).
 pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
     fantastic_kernel::texts::Texts::new(include_str!("res/schema.txt"));
+
+/// This crate's refusal and error texts, by key (#760).
+pub(crate) static REFUSALS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/refusals.txt"));

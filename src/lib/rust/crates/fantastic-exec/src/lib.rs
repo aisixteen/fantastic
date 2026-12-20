@@ -109,7 +109,10 @@ impl JobRef {
 
 /// The `not_found` refusal naming `jid` as it was sent.
 pub fn no_such_job(jid: &JobRef) -> Value {
-    let mut v = refusal(NOT_FOUND, format!("exec_bridge: no job {}", jid.id.0));
+    let mut v = refusal(
+        NOT_FOUND,
+        REFUSALS.render("no_job", &[("job", &jid.id.0.to_string())]),
+    );
     with(&mut v, "job_id", json!(jid.id.0));
     v
 }
@@ -166,3 +169,7 @@ pub fn child_env(meta: &Map<String, Value>) -> Map<String, Value> {
     }
     env
 }
+
+/// This crate's refusal and error texts, by key (#760).
+pub(crate) static REFUSALS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/refusals.txt"));

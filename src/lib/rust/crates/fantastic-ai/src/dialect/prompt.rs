@@ -34,11 +34,8 @@ pub fn template_of(model: &str, call_form: Option<&str>) -> Option<&'static str>
 /// `model`'s dialect bundles no template (it is one of our own forms), or the template
 /// refuses the conversation (its `raise_exception`).
 pub fn render(model: &str, call_form: Option<&str>, messages: &[Value]) -> Result<String, String> {
-    let template = template_of(model, call_form).ok_or_else(|| {
-        format!(
-            "no chat template is bundled for model `{model}`: its calls are one of our own forms"
-        )
-    })?;
+    let template = template_of(model, call_form)
+        .ok_or_else(|| crate::REFUSALS.render("prompt.no_template", &[("model", model)]))?;
     let msgs: Vec<Value> = messages
         .iter()
         .map(|m| {
@@ -53,7 +50,9 @@ pub fn render(model: &str, call_form: Option<&str>, messages: &[Value]) -> Resul
     let env = env_of(template);
     let tpl = env.get_template("chat").map_err(|e| e.to_string())?;
     tpl.render(context! { messages => mj(&Value::Array(msgs)), add_generation_prompt => true })
-        .map_err(|e| format!("the chat template of `{model}` refuses the conversation: {e}"))
+        .map_err(|e| {
+            crate::REFUSALS.render("prompt.refuses", &[("model", model), ("e", &e.to_string())])
+        })
 }
 
 /// The template environment of `template`, built once per process.

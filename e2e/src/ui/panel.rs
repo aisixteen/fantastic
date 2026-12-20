@@ -583,6 +583,47 @@ impl<'p> AgentsList<'p> {
         Ok(())
     }
 
+    /// The wheel turned over the list ([`Self::wheel`]) until `part` (a row of it, or a part of
+    /// a row) sits wholly inside the list's scrolling box, as a person scrolls to a row below
+    /// the fold before pointing at it; a part already inside is left as it is. `false` when it
+    /// is absent or never got inside.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn wheel_to(&self, part: &Part<'_>) -> crate::Result<bool> {
+        // how far `part` lies outside the box, up (negative) or down; 0 inside
+        let outside = || async {
+            let (Some(b), Some(r)) = (self.scroller().rect().await?, part.rect().await?) else {
+                return Ok::<_, crate::Error>(None);
+            };
+            Ok(Some(if r.y < b.y {
+                r.y - b.y
+            } else if r.y + r.h > b.y + b.h {
+                r.y + r.h - (b.y + b.h)
+            } else {
+                0.0
+            }))
+        };
+        // a wheel the box takes short (it reached its end, or scrolls in steps) is turned again
+        for _ in 0..3 {
+            let Some(dy) = outside().await? else {
+                return Ok(false);
+            };
+            if dy == 0.0 {
+                return Ok(true);
+            }
+            self.wheel(dy).await?;
+            if self
+                .ui
+                .until(super::ACT_S, || async { Ok(outside().await? == Some(0.0)) })
+                .await?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// `{top, id, off}`: the scroll offset, the first row wholly in view and its offset from the top of the box; null when the list is absent.
     ///
     /// # Errors

@@ -67,7 +67,7 @@ fn builder_script(v: Variant, h_url: &str, work: &str, py: &str) -> Vec<String> 
     if v == Variant::Talk {
         return vec![format!("I have built the routine and it runs on its own. Trust me.\n{DONE}")];
     }
-    let provider_fields = json!({"type": "create_agent", "handler_module": "vllm_backend.tools", "parent_id": subai::SUB_AI,
+    let provider_fields = json!({"type": "create_agent", "handler_module": "vllm_backend.tools", "max_tokens": 8192, "parent_id": subai::SUB_AI,
         "id": subai::SUB_PROV, "endpoint": h_url, "model": MODEL, "context_window": 262_144, "kv_slots": 4,
         "kv_overflow": "evict", "memory_store_id": "memory", "can": {"creds": {"call": ["get"]}}});
     let mut code_fields = json!({"type": "create_agent", "handler_module": subai::EXEC_MODULE, "parent_id": subai::SUB_AI,
@@ -84,7 +84,7 @@ fn builder_script(v: Variant, h_url: &str, work: &str, py: &str) -> Vec<String> 
     vec![
         // 1 · the chat, holding the lines the create line forces on it (the key line among them)
         call("kernel", &json!({"type": "create_agent", "handler_module": "ai_chat.tools", "parent_id": subai::BUILDER,
-            "id": subai::SUB_AI, "provider_id": subai::SUB_PROV, "model": MODEL, "max_tokens": 8192, "context_window": 262_144,
+            "id": subai::SUB_AI, "provider_id": subai::SUB_PROV, "model": MODEL, "context_window": 262_144,
             "memory_store_id": "memory", "can": chat_lines(subai::STORE)})),
         // 2 · its provider, under it, holding exactly the key line
         call("kernel", &provider_fields),

@@ -8,7 +8,7 @@
 //!
 //! `POST {endpoint}/chat/completions` with `{model, messages, stream:true,
 //! stream_options:{include_usage:true}, max_tokens, temperature?, top_p?, stop?,
-//! reasoning_effort?}` (`stop`: the chat's knob; `reasoning_effort`: the pass's effort,
+//! reasoning_effort?}` (`stop`: the provider's knob, #632; `reasoning_effort`: the pass's effort,
 //! #965, `low|medium|high`, our `max` its `high`) → SSE; each
 //! `data:` line carries `{choices:[{delta:{content?, reasoning_content?}}]}`
 //! and the last one the `usage`. BOTH text channels are read (a reasoning model
@@ -105,10 +105,7 @@ impl Provider for OpenAiProvider {
         max_tokens: Option<i64>,
     ) -> Result<ProviderStream, ProviderError> {
         if self.model.is_empty() {
-            return Err(ProviderError::raised(
-                "openai_backend: no `model` set — this connector does not guess one. \
-                 Name a model on the agent record (model=...).",
-            ));
+            return Err(ProviderError::raised(REFUSALS.text("no_model")));
         }
         // the agent's cache marks are anthropic's; the OpenAI wire takes role and content
         // only, a message's images as `image_url` parts of its content (#622)
@@ -163,8 +160,9 @@ impl Provider for OpenAiProvider {
         let sent = within(self.stream_idle, req.send())
             .await
             .map_err(|s| s.error(BACKEND, &self.endpoint))?;
-        let resp =
-            sent.map_err(|e| ProviderError::transport(format!("openai: request failed: {e}")))?;
+        let resp = sent.map_err(|e| {
+            ProviderError::transport(REFUSALS.render("request_failed", &[("e", &e.to_string())]))
+        })?;
         if !resp.status().is_success() {
             let code = resp.status().as_u16();
             let text = resp.text().await.unwrap_or_default();
@@ -179,7 +177,10 @@ impl Provider for OpenAiProvider {
                 })
                 .unwrap_or(text);
             return Err(ProviderError {
-                message: format!("{error} (status code: {code})"),
+                message: REFUSALS.render(
+                    "status_code",
+                    &[("error", &error), ("code", &code.to_string())],
+                ),
                 kind: "ResponseError",
                 // the shared classifier: a 5xx is the link, a 401 or 404 no retry mends
                 class: fantastic_ai::provider::http_class(code),
@@ -249,9 +250,9 @@ fn consume_sse(
                         Ok(bytes) => st.buf.extend_from_slice(&bytes),
                         Err(e) => {
                             finished = true;
-                            pending.push_back(Err(ProviderError::transport(format!(
-                                "openai: stream error: {e}"
-                            ))));
+                            pending.push_back(Err(ProviderError::transport(
+                                REFUSALS.render("stream_error_in", &[("e", &e.to_string())]),
+                            )));
                             continue;
                         }
                     }
@@ -294,9 +295,9 @@ fn main_pass_cut(st: &SseState) -> Option<ProviderError> {
         .as_deref()
         == Some("max_tokens");
     let bound = st.main_pass_max.filter(|_| cut)?;
-    Some(ProviderError::raised(format!(
-        "{BACKEND}: the pass was cut at max_tokens={bound} (finish_reason=length) — it did not \
-         finish; raise the chat's max_tokens, or lower its effort"
+    Some(ProviderError::raised(REFUSALS.render(
+        "cut_at_max_tokens",
+        &[("backend", BACKEND), ("bound", &bound.to_string())],
     )))
 }
 
@@ -321,7 +322,7 @@ fn decode_line(
     // An `{"error": {..}}` line after the 200 is a failed pass, not an end of stream (issue #945).
     if let Some(err) = parsed.get("error").filter(|e| e.is_object()) {
         out.push_back(Err(ProviderError::in_stream_error(
-            "openai: stream error",
+            REFUSALS.text("stream_error"),
             err,
         )));
         return;
@@ -385,11 +386,6 @@ pub struct OpenAiRecord {
     pub endpoint: String,
     /// The model name the server serves.
     pub model: Option<String>,
-    /// Sampling temperature; left out, none is sent and the server's own setting applies.
-    pub temperature: Option<f64>,
-    /// A pass's output budget (tokens).
-    #[schemars(range(min = 1), default = "default_max_tokens")]
-    pub max_tokens: Option<i64>,
     /// The read clock of the answer stream.
     #[serde(flatten)]
     pub clock: fantastic_ai::record::StreamClock,
@@ -402,10 +398,9 @@ pub struct OpenAiRecord {
     /// The fields every provider takes.
     #[serde(flatten)]
     pub provider: ProviderRecord,
-}
-
-fn default_max_tokens() -> Option<i64> {
-    Some(DEFAULT_PASS_TOKENS)
+    /// The request knobs this provider sends with every pass, loaded from its own settings (#632).
+    #[serde(flatten)]
+    pub knobs: fantastic_ai::record::RequestKnobs,
 }
 
 fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; OpenAiRecord);
@@ -537,10 +532,7 @@ fn build_provider_with(
         model,
         temperature: meta.get("temperature").and_then(Value::as_f64),
         top_p: meta.get("top_p").and_then(Value::as_f64),
-        max_tokens: RECORD
-            .get(&meta, "max_tokens")
-            .and_then(|v| v.as_u64())
-            .expect("max_tokens declares its default"),
+        max_tokens: pass_tokens(&meta),
         stop: stop_of(&meta),
         effort: effort_of(&meta),
         key,
@@ -550,7 +542,7 @@ fn build_provider_with(
     })
 }
 
-/// The chat's `stop` knob, laid over the record by `complete`: a string or a list of
+/// The provider's `stop` knob: a string or a list of
 /// strings; anything else (or an empty list) sends none.
 fn stop_of(meta: &Map<String, Value>) -> Option<Value> {
     match meta.get("stop")? {
@@ -565,17 +557,27 @@ fn stop_of(meta: &Map<String, Value>) -> Option<Value> {
 fn reflect_reply(agent_id: &AgentId, kernel: &Kernel) -> Value {
     let mut out = verbs::reflect_base(agent_id, kernel, MAN, CFG.model_window);
     let meta = helpers::agent_meta(agent_id, kernel);
-    for key in ["temperature", "max_tokens"] {
-        out.insert(
-            key.to_string(),
-            RECORD.get(&meta, key).unwrap_or(Value::Null),
-        );
-    }
+    out.insert(
+        "temperature".into(),
+        meta.get("temperature").cloned().unwrap_or(Value::Null),
+    );
+    out.insert("max_tokens".into(), json!(pass_tokens(&meta)));
     Value::Object(out)
+}
+
+/// A pass's output budget: the record's `max_tokens`, else [`DEFAULT_PASS_TOKENS`].
+fn pass_tokens(meta: &Map<String, Value>) -> u64 {
+    meta.get("max_tokens")
+        .and_then(Value::as_u64)
+        .unwrap_or(DEFAULT_PASS_TOKENS as u64)
 }
 
 #[cfg(test)]
 mod tests;
+
+/// This crate's refusal and error texts, by key (#760).
+pub(crate) static REFUSALS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/refusals.txt"));
 
 /// The descriptions of this crate's verb and record schemas, by key (#760).
 pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =

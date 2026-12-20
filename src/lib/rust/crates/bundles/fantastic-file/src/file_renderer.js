@@ -6,6 +6,11 @@
 // drift. Everything is a call of the view's own verbs: `read` (a file), `list`
 // (a folder), `watch` (its change relay), `kernel_reflect` (the agent names, sent on
 // as the view).
+//
+// MVVM (#1100): `FileVM` holds what is shown (the agent names, the last read or listing),
+// fed by the view's own replies and its change events; `render` draws it; `mount` wires them.
+// On a page with the file services the VM only chooses the service.
+import { ViewModel, computed, signal, view } from "@fantastic/client/vm.js";
 /*{{head}}*/
 const CSS = `
 .view{height:100%;box-sizing:border-box;display:flex;flex-direction:column;min-height:0;overflow:hidden;color:var(--fc-color-text-primary);font:13px/1.45 var(--fc-font-family-sans)}
@@ -109,18 +114,203 @@ const PAGE = 200;
 const FILE_GLYPH = '<svg width="22" height="22" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5h4.5l3 3V13a.5.5 0 0 1-.5.5h-7a.5.5 0 0 1-.5-.5V3a.5.5 0 0 1 .5-.5zM9 2.5v3h3"/></svg>';
 const FOLDER_GLYPH = '<svg width="22" height="22" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4.5a1 1 0 0 1 1-1h3l1.5 1.5H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"/></svg>';
 
+
+const REGION_KINDS = new Set(["empty", "binary", "gone", "error", "text"]);
+
+//   inputs     agents (the names the breadcrumb reads), state (the last read or listing: null, or
+//              {kind: text|empty|binary|gone|error|entries, ...})
+//   outputs    head (breadcrumb, glyph kind, name, meta), body (what the well holds)
+//   commands   start, refresh, more
+//   services   agent (ctx.agent: call, on), kind ("file" | "folder"), path, page (ctx.page: files, preview,
+//              onReconnect)
+export class FileVM extends ViewModel {
+  agents = signal({});
+  state = signal(null);
+  #busy = false;
+  #again = false;
+
+  head = computed(() => {
+    const s = this.state.value;
+    const name = this.#name();
+    let meta = "";
+    if (this.kind === "folder") {
+      if (s && s.kind === "entries") meta = s.entries.length + (s.entries.length === 1 ? " entry" : " entries");
+    } else if (s) meta = s.kind === "text" ? metaOf({ name, lines: s.total }) : s.kind === "empty" ? metaOf({ name, lines: 0 }) : metaOf({ name });
+    return { crumbs: trail(this.path, lookupFor(this.path, this.agents.value)), kind: this.kind, name, meta };
+  });
+
+  body = computed(() => {
+    const s = this.state.value;
+    if (!s) return null;
+    const name = this.#name();
+    const note = (title, line, cls = "") => ({ t: "note", title, line, cls });
+    const items = [];
+    if (s.kind === "empty") items.push(note(this.kind === "folder" ? "This folder is empty." : "This file is empty.", ""));
+    else if (s.kind === "binary") items.push(note("Not a text file.", "Its content is not shown here."));
+    else if (s.kind === "gone") items.push(note(name + " was deleted on disk", "It shows again if it comes back."));
+    else if (s.kind === "error") items.push(this.kind === "folder" ? note("The folder could not be read.", s.error, "err") : note("The file could not be read.", s.error, "err"));
+    else if (s.kind === "entries") {
+      if (!s.entries.length) items.push(note("This folder is empty.", ""));
+      for (const f of s.entries) items.push({ t: "entry", name: f.name + (f.type === "dir" ? "/" : ""), size: f.type !== "dir" && typeof f.size === "number" && f.size >= 0 ? sizeText(f.size) : null });
+    } else {
+      for (const l of s.lines) items.push({ t: "line", n: l.n, text: l.text });
+      if (!s.eof) {
+        items.push(note("Too large to show whole.", "Showing the first " + s.lines.length + " of " + s.total + " lines."));
+        items.push({ t: "more", label: "Show " + PAGE + " more lines" });
+      }
+    }
+    return { region: this.kind === "file" && REGION_KINDS.has(s.kind) ? name : null, items };
+  });
+
+  constructor({ agent, kind, path, page = {} }) {
+    super();
+    this.agent = agent;
+    this.kind = kind;
+    this.path = path;
+    // ON A PAGE WITH THE FILE SERVICES (the canvas): a folder is the live file tree, a file
+    // the previewer pinned to it
+    const service = kind === "folder" ? page.files : page.preview;
+    this.service = typeof service === "function" ? service : null;
+    this.serviceOptions = kind === "folder" ? { root: path === "." ? "" : path } : { pinned: path };
+    this.onReconnect = typeof page.onReconnect === "function" ? page.onReconnect : null;
+  }
+
+  #name() {
+    const c = crumbs(this.path);
+    return this.path === "" ? "project" : c[c.length - 1] || this.path;
+  }
+
+  #call(p) {
+    return this.agent.call(p).then((r) => r, (e) => ({ error: String((e && e.message) || e) }));
+  }
+
+  /** The change relay, the agent names for the breadcrumb, then the first read. */
+  start() {
+    this.own(
+      this.agent.on((ev) => {
+        if (rereads(ev, this.kind, this.path)) this.refresh();
+      }),
+    );
+    // the page's socket came back: what changed meanwhile is read
+    if (this.onReconnect !== null) this.own(this.onReconnect(() => void this.refresh()));
+    this.#call({ type: "watch" });
+    // the agent names for the breadcrumb: the kernel's reflect, sent on as the view
+    return this.#call({ type: "kernel_reflect" })
+      .then((r) => {
+        if (!this.disposed && r && !r.error && r.tree && !Array.isArray(r.tree)) this.agents.value = agentsOf(r.tree);
+      })
+      .then(() => {
+        if (!this.disposed) return this.refresh();
+      });
+  }
+
+  refresh() {
+    return this.kind === "folder" ? this.#list() : this.#read(0);
+  }
+
+  /** The next page of the file's lines. */
+  more() {
+    const s = this.state.value;
+    return this.#read(s && s.kind === "text" ? s.lines.length : 0);
+  }
+
+  // one page of the file, from line `offset`; a first read (0) starts the held lines over
+  #read(offset) {
+    if (this.#busy) {
+      if (offset === 0) this.#again = true;
+      return;
+    }
+    this.#busy = true;
+    const s0 = this.state.value;
+    const held = s0 && s0.kind === "text" ? s0.lines : [];
+    const keep = offset === 0 ? held.length : 0;
+    return this.#call({ type: "read", path: this.path, offset, limit: Math.max(PAGE, keep) }).then((r) => {
+      this.#busy = false;
+      if (this.disposed) return;
+      this.state.value = nextState(held, offset, r);
+      // a change that landed while this read ran shows too
+      if (this.#again) {
+        this.#again = false;
+        return this.#read(0);
+      }
+    });
+  }
+
+  #list() {
+    return this.#call({ type: "list", path: this.path }).then((r) => {
+      if (this.disposed) return;
+      if (r && r.reason === "not_found") this.state.value = { kind: "gone" };
+      else if (!r || typeof r.error === "string") this.state.value = { kind: "error", error: r ? r.error : "no answer" };
+      else this.state.value = { kind: "entries", entries: sortedEntries(r.files) };
+    });
+  }
+}
+
+/** Draw `vm` into the nodes `h` (by id), again on every change of a signal it reads. */
+export function render(h, vm) {
+  const el = (tag, cls, text) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  };
+  const head = vm.head.value;
+  h.crumbs.textContent = "";
+  head.crumbs.forEach((p, i) => {
+    if (i > 0) h.crumbs.appendChild(el("span", "sep", "/"));
+    h.crumbs.appendChild(el("span", i === head.crumbs.length - 1 ? "last" : "", p));
+  });
+  h.glyph.innerHTML = head.kind === "folder" ? FOLDER_GLYPH : FILE_GLYPH;
+  h.name.textContent = head.name;
+  h.meta.textContent = head.meta;
+  h.body.textContent = "";
+  const b = vm.body.value;
+  if (b === null) return;
+  const well = el("div", "well");
+  if (b.region !== null) {
+    well.setAttribute("role", "region");
+    well.setAttribute("aria-label", b.region);
+    well.tabIndex = 0;
+  }
+  for (const it of b.items) {
+    if (it.t === "note") {
+      const n = el("div", "note" + (it.cls ? " " + it.cls : ""));
+      n.appendChild(el("b", "", it.title));
+      if (it.line) n.appendChild(document.createTextNode(it.line));
+      well.appendChild(n);
+    } else if (it.t === "line") {
+      const r = el("div", "ln");
+      const n = el("span", "n", String(it.n));
+      n.setAttribute("aria-hidden", "true");
+      r.append(n, el("span", "t", it.text));
+      well.appendChild(r);
+    } else if (it.t === "entry") {
+      const r = el("div", "ent");
+      r.appendChild(el("span", "nm", it.name));
+      if (it.size !== null) r.appendChild(el("span", "sz", it.size));
+      well.appendChild(r);
+    } else {
+      const m = el("button", "more hov", it.label);
+      m.type = "button";
+      m.addEventListener("click", () => vm.more());
+      well.appendChild(m);
+    }
+  }
+  h.body.appendChild(well);
+}
+
 export function mount(ctx) {
   const PATH = {{path}};
   const KIND = {{kind}};
-  // ON A PAGE WITH THE FILE SERVICES (the canvas): a folder is the live file tree, a file
-  // the previewer pinned to it; every listing, read, write and watch is a call of this
-  // view, sent on to its bridge. Elsewhere this module draws the view itself.
-  const page = ctx.page || {};
-  const service = KIND === "folder" ? page.files : page.preview;
-  if (typeof service === "function") {
+  const vm = new FileVM({ agent: ctx.agent, kind: KIND, path: PATH, page: ctx.page || {} });
+  if (vm.service !== null) {
     // the view's change relay first: the services hear the bridge's changes as its emits
     void ctx.agent.call({ type: "watch" });
-    return KIND === "folder" ? service(ctx, { root: PATH === "." ? "" : PATH }) : service(ctx, { pinned: PATH });
+    const off = vm.service(ctx, vm.serviceOptions);
+    return () => {
+      off();
+      vm.dispose();
+    };
   }
   const el = (tag, cls, text) => {
     const e = document.createElement(tag);
@@ -147,143 +337,11 @@ export function mount(ctx) {
   who.append(part("h1", "name"), part("span", "meta", "meta"));
   header.append(glyph, who);
   ctx.body.append(crumbsBox, header, part("main", "body"));
-  const $ = (id) => nodes[id];
-  const st = { agents: {}, lines: [], total: 0, state: null, busy: false, again: false };
-  let gone = false;
-  const call = (p) => ctx.agent.call(p).then((r) => r, (e) => ({ error: String((e && e.message) || e) }));
-  const baseName = () => {
-    const c = crumbs(PATH);
-    return PATH === "" ? "project" : c[c.length - 1] || PATH;
-  };
-  function paintHead(meta) {
-    const parts = trail(PATH, lookupFor(PATH, st.agents));
-    const host = $("crumbs");
-    host.textContent = "";
-    parts.forEach((p, i) => {
-      if (i > 0) host.appendChild(el("span", "sep", "/"));
-      host.appendChild(el("span", i === parts.length - 1 ? "last" : "", p));
-    });
-    $("glyph").innerHTML = KIND === "folder" ? FOLDER_GLYPH : FILE_GLYPH;
-    $("name").textContent = baseName();
-    $("meta").textContent = meta || "";
-  }
-  function paintNote(host, title, line, cls) {
-    const n = el("div", "note" + (cls ? " " + cls : ""));
-    n.appendChild(el("b", "", title));
-    if (line) n.appendChild(document.createTextNode(line));
-    host.appendChild(n);
-  }
-  function paintFile() {
-    const s = st.state;
-    const body = $("body");
-    body.textContent = "";
-    if (!s) {
-      paintHead("");
-      return;
-    }
-    paintHead(s.kind === "text" ? metaOf({ name: baseName(), lines: s.total }) : s.kind === "empty" ? metaOf({ name: baseName(), lines: 0 }) : metaOf({ name: baseName() }));
-    const well = el("div", "well");
-    well.setAttribute("role", "region");
-    well.setAttribute("aria-label", baseName());
-    well.tabIndex = 0;
-    if (s.kind === "empty") paintNote(well, "This file is empty.", "");
-    else if (s.kind === "binary") paintNote(well, "Not a text file.", "Its content is not shown here.");
-    else if (s.kind === "gone") paintNote(well, baseName() + " was deleted on disk", "It shows again if it comes back.");
-    else if (s.kind === "error") paintNote(well, "The file could not be read.", s.error, "err");
-    else {
-      for (const l of st.lines) {
-        const r = el("div", "ln");
-        const n = el("span", "n", String(l.n));
-        n.setAttribute("aria-hidden", "true");
-        r.append(n, el("span", "t", l.text));
-        well.appendChild(r);
-      }
-      if (!s.eof) {
-        paintNote(well, "Too large to show whole.", "Showing the first " + st.lines.length + " of " + s.total + " lines.");
-        const b = el("button", "more hov", "Show " + PAGE + " more lines");
-        b.type = "button";
-        b.addEventListener("click", () => read(st.lines.length));
-        well.appendChild(b);
-      }
-    }
-    body.appendChild(well);
-  }
-  function paintFolder() {
-    const body = $("body");
-    body.textContent = "";
-    const s = st.state;
-    if (!s) {
-      paintHead("");
-      return;
-    }
-    if (s.kind !== "entries") {
-      paintHead("");
-      const w = el("div", "well");
-      paintNote(w, s.kind === "gone" ? baseName() + " was deleted on disk" : "The folder could not be read.", s.kind === "gone" ? "It shows again if it comes back." : s.error, s.kind === "error" ? "err" : "");
-      body.appendChild(w);
-      return;
-    }
-    paintHead(s.entries.length + (s.entries.length === 1 ? " entry" : " entries"));
-    const well = el("div", "well");
-    if (!s.entries.length) paintNote(well, "This folder is empty.", "");
-    for (const f of s.entries) {
-      const r = el("div", "ent");
-      r.appendChild(el("span", "nm", f.name + (f.type === "dir" ? "/" : "")));
-      if (f.type !== "dir" && typeof f.size === "number" && f.size >= 0) r.appendChild(el("span", "sz", sizeText(f.size)));
-      well.appendChild(r);
-    }
-    body.appendChild(well);
-  }
-  // one page of the file, from line `offset`; a first read (0) starts the held lines over
-  function read(offset) {
-    if (st.busy) {
-      if (offset === 0) st.again = true;
-      return;
-    }
-    st.busy = true;
-    const keep = offset === 0 ? st.lines.length : 0;
-    call({ type: "read", path: PATH, offset, limit: Math.max(PAGE, keep) }).then((r) => {
-      st.busy = false;
-      if (gone) return;
-      const s = nextState(st.lines, offset, r);
-      st.lines = s.kind === "text" ? s.lines : [];
-      st.state = s;
-      paintFile();
-      // a change that landed while this read ran shows too
-      if (st.again) {
-        st.again = false;
-        read(0);
-      }
-    });
-  }
-  function list() {
-    call({ type: "list", path: PATH }).then((r) => {
-      if (gone) return;
-      if (r && r.reason === "not_found") st.state = { kind: "gone" };
-      else if (!r || typeof r.error === "string") st.state = { kind: "error", error: r ? r.error : "no answer" };
-      else st.state = { kind: "entries", entries: sortedEntries(r.files) };
-      paintFolder();
-    });
-  }
-  const refresh = () => (KIND === "folder" ? list() : read(0));
-  // the agent names for the breadcrumb: the kernel's reflect, sent on as the view
-  const names = () =>
-    call({ type: "kernel_reflect" }).then((r) => {
-      if (r && !r.error && r.tree && !Array.isArray(r.tree)) st.agents = agentsOf(r.tree);
-    });
-  const off = ctx.agent.on((ev) => {
-    if (rereads(ev, KIND, PATH)) refresh();
-  });
-  call({ type: "watch" });
-  paintHead("");
-  names().then(() => {
-    if (gone) return;
-    paintHead("");
-    refresh();
-  });
+  const off = view(nodes, vm, render);
+  void vm.start();
   return () => {
-    gone = true;
     off();
+    vm.dispose();
     style.remove();
   };
 }

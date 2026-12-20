@@ -16,7 +16,6 @@ use crate::driver::{self, Driver, Machine, Port, Step};
 use crate::sys::{self, PowerOs};
 
 pub const HANDLER_MODULE: &str = "power.tools";
-pub const ID: &str = "power";
 /// The agent's renderer (an ES module, `export function mount(ctx)`).
 pub const RENDERER: &str = include_str!("renderers/power.js");
 

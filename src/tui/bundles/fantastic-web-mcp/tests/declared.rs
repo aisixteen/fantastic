@@ -63,52 +63,12 @@ async fn every_verb_is_checked_by_its_declaration() {
             v.name
         );
     }
-    for (p, arg) in [
-        (json!({"type": "inbound_send"}), "items"),
-        (json!({"type": "inquiry", "reply_client_id": "t1"}), "text"),
-        (json!({"type": "inquiry", "text": "q"}), "reply_client_id"),
-        (json!({"type": "answer_inquiry"}), "answer"),
-    ] {
+    for (p, arg) in [(json!({"type": "inbound_send"}), "items")] {
         let r = op(&k, "mcp", p.clone()).await;
         assert_eq!(why(&r), (Some("missing_arg"), Some(arg)), "{p}: {r}");
     }
     // wrongly typed, never coerced
-    for (p, arg) in [
-        (json!({"type": "inbound_send", "items": "x"}), "items"),
-        (
-            json!({"type": "inquiry", "text": 3, "reply_client_id": "t1"}),
-            "text",
-        ),
-        (
-            json!({"type": "inquiry", "text": "  ", "reply_client_id": "t1"}),
-            "text",
-        ),
-        (
-            json!({"type": "inquiry", "text": "q", "kind": "poll", "reply_client_id": "t1"}),
-            "kind",
-        ),
-        (
-            json!({"type": "inquiry", "text": "q", "options": [], "reply_client_id": "t1"}),
-            "options",
-        ),
-        (
-            json!({"type": "inquiry", "text": "q", "reply_client_id": ""}),
-            "reply_client_id",
-        ),
-        (json!({"type": "inquiries", "asker": 5}), "asker"),
-        (
-            json!({"type": "answer_inquiry", "re": "7", "answer": "yes"}),
-            "re",
-        ),
-        (
-            json!({"type": "answer_inquiry", "re": 7, "answer": 4}),
-            "answer",
-        ),
-        (
-            json!({"type": "answer_inquiry", "re": 7, "answer": ""}),
-            "answer",
-        ),
-    ] {
+    for (p, arg) in [(json!({"type": "inbound_send", "items": "x"}), "items")] {
         let r = op(&k, "mcp", p.clone()).await;
         assert_eq!(why(&r), (Some("bad_arg"), Some(arg)), "{p}: {r}");
     }
@@ -120,11 +80,11 @@ async fn inbound_send_sends_the_batch_as_the_leg() {
     let r = op(
         &k,
         "mcp",
-        json!({"type": "inbound_send", "items": [{"target": "mcp", "payload": {"type": "inquiries"}, "timeout": 5}]}),
+        json!({"type": "inbound_send", "items": [{"target": "mcp", "payload": {"type": "reflect"}, "timeout": 5}]}),
     )
     .await;
     assert_eq!(r["outcomes"][0]["status"], "completed", "{r}");
-    assert_eq!(r["outcomes"][0]["result"], json!({"inquiries": []}), "{r}");
+    assert_eq!(r["outcomes"][0]["result"]["id"], "mcp", "{r}");
     // an item is a declared shape too
     let r = op(
         &k,
@@ -140,40 +100,19 @@ async fn inbound_send_sends_the_batch_as_the_leg() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_choice_question_keeps_its_options() {
-    let k = setup().await;
-    let r = op(&k, "mcp", json!({"type": "inquiry", "text": "which?", "kind": "single", "options": ["a", "b"], "reply_client_id": "t1"})).await;
-    assert_eq!(r["accepted"], true, "{r}");
-    let r = op(&k, "mcp", json!({"type": "inquiries"})).await;
-    assert_eq!(r["inquiries"][0]["kind"], "single", "{r}");
-    assert_eq!(
-        r["inquiries"][0]["reply_client_id"], "t1",
-        "the client it names: {r}"
-    );
-    assert_eq!(r["inquiries"][0]["options"], json!(["a", "b"]), "{r}");
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn reflect_and_docs_render_the_declarations_and_the_record_is_declared() {
     let k = setup().await;
     let r = op(&k, "mcp", json!({"type": "reflect"})).await;
     assert_eq!(r["id"], "mcp", "{r}");
-    for v in [
-        "inbound_send",
-        "inquiry",
-        "inquiries",
-        "answer_inquiry",
-        "boot",
-        "reflect",
-    ] {
+    for v in ["inbound_send", "boot", "reflect"] {
         assert!(r["verbs"].get(v).is_some(), "{v} in {r}");
     }
     let d = op(&k, "mcp", json!({"type": "reflect", "tier": "detailed"})).await;
     assert!(
-        d["verbs"]["answer_inquiry"]
+        d["verbs"]["inbound_send"]
             .as_str()
             .unwrap()
-            .contains("re:int (req)"),
+            .contains("items:"),
         "{d}"
     );
     assert!(d["man"].as_str().is_some_and(|m| !m.is_empty()), "{d}");

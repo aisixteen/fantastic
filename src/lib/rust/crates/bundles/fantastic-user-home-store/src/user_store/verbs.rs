@@ -5,8 +5,6 @@
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-pub use crate::verbs::{ForgetRecord, LoadTree, PersistRecord, Prefer};
-
 /// The kernel starts the store. With the switch on, this fantastic's folder is written again (a home that cannot be written answers its refusal); off, a folder of this guid left behind is removed. Answers {stored} | {unstored:true} | nothing.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -20,7 +18,7 @@ pub struct Shutdown {
     pub reason: Option<String>,
 }
 
-/// What the home holds. Returns {home, here:{path, guid, name, folder, stored, register_home_folder}, keys:[{ref, host}] (never values), saved:[name], locations:[{folder, guid, name, path, pid, canvas, stored_at, last_seen, here, exists}]}.
+/// What the home holds. Returns {home, here:{path, guid, name, folder, stored, register_home_folder}, keys:[{ref, host}] (never values), locations:[{folder, guid, name, path, pid, canvas, stored_at, last_seen, here, exists}]}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct List {}
@@ -75,8 +73,4 @@ fantastic_kernel::verbs! {
     "set_canvas" => SetCanvas,
     "unstore" => Unstore,
     "unstore_others" => UnstoreOthers,
-    "persist_record" => PersistRecord,
-    "forget_record" => ForgetRecord,
-    "load_tree" => LoadTree,
-    "prefer" => Prefer,
 }

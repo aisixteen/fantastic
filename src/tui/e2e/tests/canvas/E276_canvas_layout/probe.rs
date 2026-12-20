@@ -8,7 +8,7 @@
 //! canvas's box takes the freed width. Both skins (`day`, `dark`) draw the lists.
 
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
-use fantastic_e2e::browser::rig::Rig;
+use fantastic_e2e::browser::rig::{chat_cells, idle_plug, Rig};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::ui::Ui;
 use fantastic_e2e::probe::{Ctx, Probe};
@@ -60,7 +60,8 @@ async fn drawn(ui: &Ui<'_>) -> Result<bool> {
 }
 
 async fn skin_ok(ui: &Ui<'_>, rig: &Rig, name: &str, light: bool) -> Result<bool> {
-    let set = rig.page_call(CANVAS, CANVAS, json!({"type": "skin", "name": name})).await?;
+    // the skin picked by name on the skin agent (#845), as a person or an AI does
+    let set = rig.page_call(CANVAS, "kernel", json!({"type": "update_agent", "id": "skin", "skin": name})).await?;
     if set.get("error").is_some() {
         return Ok(false);
     }
@@ -122,18 +123,21 @@ async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
     Ok(())
 }
 
-/// A chat record the canvas makes for every AI: a provider that is never asked.
-fn chat(i: usize) -> Value {
-    chat_at(&format!("c{i:02}"), i)
+/// How many chats the list holds before the page opens: enough that it scrolls.
+const CHATS: usize = 30;
+
+/// The chats, as records (each with a provider that is never asked), and their cells.
+fn chats() -> (Vec<Value>, Vec<(String, Value)>) {
+    let ids: Vec<String> = (0..CHATS).map(|i| format!("c{i:02}")).collect();
+    let at: Vec<(&str, [i64; 4])> = ids.iter().enumerate().map(|(i, id)| (id.as_str(), [40 + 20 * i as i64, 40, 300, 200])).collect();
+    chat_cells(&idle_plug(), &at)
 }
 
+/// A chat the page makes while it is open (the canvas's `create`, exactly the record): a row of
+/// the list. The page's leg gives it no line, so it is a row and a cell only.
 fn chat_named(id: &str) -> Value {
-    chat_at(id, 0)
-}
-
-fn chat_at(id: &str, i: usize) -> Value {
-    json!({"type": "create", "record": {"id": id, "handler_module": "vllm_backend.tools", "endpoint": "http://127.0.0.1:9", "model": "none",
-        "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"}, "meta": {"x": 40 + 20 * i as i64, "y": 40, "w": 300, "h": 200}})
+    json!({"type": "create", "record": {"id": id, "handler_module": "ai_chat.tools", "model": "none", "memory_store_id": "memory"},
+        "meta": {"x": 40, "y": 40, "w": 300, "h": 200}})
 }
 
 /// 9: the agents list keeps its scroll position and the row in view when the tree changes.
@@ -187,14 +191,9 @@ async fn narrow(rig: &mut Rig, r: &mut Checks, mut errs: Vec<String>) -> Result<
 }
 
 async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    // enough chats that the agents list scrolls
-    for i in 0..30 {
-        let made = rig.page_call(CANVAS, CANVAS, chat(i)).await?;
-        if made.get("error").is_some() {
-            return Err(format!("could not make chat {i}: {made}").into());
-        }
-        println!("  made chat {i}");
-    }
+    // enough chats that the agents list scrolls, seeded as records
+    let (cells, agents) = chats();
+    rig.init(&cells, &agents, false).await?;
     let rp = rig.page(WIDTH as u32, 900, &[]).await?;
     let res = body(rig, &rp, r, info).await;
     let errs = page_errors(&rp.logs());
@@ -209,8 +208,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     // the page's own default view (fit), as a person gets it
     rig.view = None;
     rig.build(&[], None).await?;
-    rig.make_home(None, "plug")?;
-    rig.init(&[], &[], false).await?;
+    rig.make_home()?;
     let (mut r, mut info) = (Checks::default(), Map::new());
     let res = run(&mut rig, &mut r, &mut info).await;
     rig.stop().await;

@@ -23,7 +23,7 @@ brings it back as a new row, whole, never refolded.
   byte, its unfold call `recall` with row B's id.
 - P3: after the next answer the recall reply is never refolded: the recalled body is still
   whole in the request, and the store row B is still whole.
-- P4: a malformed answer after thinking (a call in a foreign form (an `<invoke>` tag) and 50 closers)
+- P4: a malformed answer after thinking (a call in a foreign form (its call tag) and 50 closers)
   is re-asked inside its pass (#766): request 2 is request 1's messages unchanged, then
   the attempt as written, without its thought, and the `[malformed call — nothing ran]`
   report. The store keeps the attempt and its report.

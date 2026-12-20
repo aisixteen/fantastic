@@ -65,7 +65,7 @@ fn stored() -> Vec<(i64, &'static str, String)> {
         "[reply to 11 · notes write · ↑2 · 1 of 2 in batch 2]\n{{\"ok\": true}}\n\n\
          [reply to 12 · kernel grep · ↑2 · 2 of 2 in batch 2]\n\
          call NOT dispatched: `kernel` does not answer `grep`. {}",
-        crate::route::NO_TARGET_ERROR
+        crate::route::no_target_error()
     );
     let keep = format!(
         "{}\n{}",
@@ -74,12 +74,15 @@ fn stored() -> Vec<(i64, &'static str, String)> {
     );
     let correction = format!(
         "[reply to - · - -]\n[malformed call — nothing ran] line 1, col 1: not a call tag\n\
-         write it as:\n{}\n{}",
+         write it as:\n{}\nThe shape: {}",
         call(
             "send",
             json!({"target_id": "notes", "payload": {"type": "reflect"}})
         ),
-        default::FORM
+        call(
+            "send",
+            json!({"routing": {"target_id": "agent id"}, "payload": {"type": "verb"}})
+        )
     );
     vec![
         (1, "user", "Привіт! Склади план.".to_string()),

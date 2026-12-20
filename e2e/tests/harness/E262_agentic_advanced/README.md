@@ -7,8 +7,8 @@ against it, the same code a real model runs through:
 
 | case | script | must |
 |---|---|---|
-| inquiry, perfect | sends the human an `inquiry`, writes the answer it gets back | PASS (both arms) |
-| inquiry, no inquiry | writes `color: crimson` without asking | FAIL on the human's own tally |
+| inquiry, perfect | asks the person with its own `inquiry`, writes the answer it gets back in its chat | PASS (both arms) |
+| inquiry, no inquiry | writes `color: crimson` without asking | FAIL on the chat's own open questions |
 | self_complete, perfect | writes `status.md`, then `done` | PASS |
 | self_complete, never done | writes `status.md`, then reads a new file every pass | FAIL: `stopped by itself` (MAX_PASSES) |
 | multisubai solve, perfect | each solver asks its oracle and its peers, a candidate, two agrees, the code written | PASS |

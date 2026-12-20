@@ -367,30 +367,17 @@ fn browser_reachable(web_id: &AgentId, kernel: &Kernel) -> Vec<String> {
     out
 }
 
-/// The client sink a web record names (`sink`); `cli` when it names none.
-#[must_use]
-pub fn sink_of(rec: &Map<String, Value>) -> String {
-    rec.get("sink")
-        .and_then(Value::as_str)
-        .unwrap_or(DEFAULT_SINK)
-        .to_string()
-}
-
-/// The client sink of a web record that names none.
-pub const DEFAULT_SINK: &str = "cli";
-
-/// Build the host on `rec.port`, mount every child's surface,
-/// THEN start serving, then announce the URL to the record's sink ([`sink_of`]).
+/// Build the host on `rec.port`, mount every child's surface, THEN start serving. The host
+/// names no client: a client learns where it listens from the boot's settle, the record's
+/// `port`, or its `reflect`.
 async fn boot_reply(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<Value, BundleError> {
     let already = servers(kernel).lock().contains_key(agent_id);
     if !already {
         // A falsy `port` RAISES — no default, no fallback.
         let Some(port) = read_port(agent_id, kernel) else {
-            return Err(format!(
-                "RuntimeError: webapp {agent_id}: rec.port is required (no default). \
-Set port on create_agent or via update_agent."
-            )
-            .into());
+            return Err(REFUSALS
+                .render("port_required", &[("agent_id", &agent_id.to_string())])
+                .into());
         };
         servers(kernel).lock().insert(
             agent_id.clone(),
@@ -494,7 +481,16 @@ impl Booting {
 fn mount_all(mut b: Booting) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
     Box::pin(async move {
         let Some(child) = b.todo.pop_front() else {
-            let bound = start_serving(&b.agent_id, &b.state, &b.table, &b.host, b.port).await;
+            // A BIND THAT FAILS settles the boot with its refusal: no "listening" is said and
+            // no `running: true` answered, and `reflect` says it is not running
+            let bound = match start_serving(&b.agent_id, &b.state, &b.table, &b.host, b.port).await
+            {
+                Ok(bound) => bound,
+                Err(reason) => {
+                    b.end(Err(reason));
+                    return;
+                }
+            };
             let port = bound.unwrap_or(b.port);
             if bound.is_some() && read_port(&b.agent_id, &b.kernel) != Some(port) {
                 let mut patch = Map::new();
@@ -528,55 +524,49 @@ fn mount_all(mut b: Booting) -> std::pin::Pin<Box<dyn std::future::Future<Output
     })
 }
 
-/// Announce OURSELVES to the record's client sink (`sink`, `cli` when absent; the
-/// boot-event convention): the web host owns its port, so it tells its sink where to
-/// attach — the sink never reaches in for it. No such agent (non-tty) ⇒ nobody is told;
-/// the bound port is on this agent's reflect. The URL names the BOUND host — a host bound
-/// to a LAN address does not answer at 127.0.0.1. Then the boot settles.
-async fn announce_and_end(b: Booting, port: u16) {
-    let line = format!(
-        "listening on http://{}:{}/ · rest/ws are children (reflect kernel for ids)",
-        b.host, port
-    );
-    let _ack = b
-        .kernel
-        .send(vec![Item::new(
-            AgentId::from(sink_of(&read_rec(&b.agent_id, &b.kernel))),
-            json!({"type": "say", "source": "web", "text": line}),
-        )
-        .with_reply_to(fantastic_kernel::ReplyTo::Row)])
-        .await;
+/// The boot is over and the host serves on `port`: the boot settles with what it mounted. No
+/// client is told: a client reflects the host, or reads its record's `port`.
+async fn announce_and_end(b: Booting, _port: u16) {
     let surfaces = b.table.read().await.child_ids();
     b.end(Ok(json!({"running": true, "surfaces": surfaces})));
 }
 
 /// Schedule the serve loop for an already-built,
-/// already-route-mounted handle. Idempotent. A bind failure is LOGGED, never
-/// raised: an exit out of the serve task would otherwise take
-/// the whole kernel down with one bad webapp. Returns the port the listener bound (the OS
-/// picks it when `port` is `0`), and holds it on the handle for `reflect`.
+/// already-route-mounted handle. Idempotent: `Ok(None)` when it serves already. A bind
+/// failure is LOGGED and answered as the boot's refusal (`Err`), never raised: an exit out
+/// of the serve task would otherwise take the whole kernel down with one bad webapp; the
+/// handle goes, so `reflect` says it is not running. `Ok(Some(port))`: the port the
+/// listener bound (the OS picks it when `port` is `0`), held on the handle for `reflect`.
 async fn start_serving(
     agent_id: &AgentId,
     state: &AppState,
     table: &Arc<AsyncRwLock<RouteTable>>,
     host: &str,
     port: u16,
-) -> Option<u16> {
+) -> Result<Option<u16>, String> {
     let kernel = &state.kernel;
     if servers(kernel)
         .lock()
         .get(agent_id)
         .is_some_and(|h| h.task.is_some())
     {
-        return None;
+        return Ok(None);
     }
     let listener = match tokio::net::TcpListener::bind((host, port)).await {
         Ok(l) => l,
         Err(e) => {
-            // A bind failure goes to bare stderr.
+            // A bind failure goes to bare stderr, and is the boot's refusal.
             fantastic_kernel::elog!("webapp {agent_id} :{port} serve failed: {e}");
             servers(kernel).lock().remove(agent_id);
-            return None;
+            return Err(REFUSALS.render(
+                "bind_failed",
+                &[
+                    ("agent_id", &agent_id.to_string()),
+                    ("host", host),
+                    ("port", &port.to_string()),
+                    ("error", &e.to_string()),
+                ],
+            ));
         }
     };
     let port = listener.local_addr().map_or(port, |a| a.port());
@@ -596,7 +586,7 @@ async fn start_serving(
         h.task = Some(task);
         h.port = port;
     }
-    Some(port)
+    Ok(Some(port))
 }
 
 /// Stop the server — `{stopped:bool}`. Answers only once the serve task has ended: an
@@ -672,7 +662,7 @@ async fn mount_reply(agent_id: &AgentId, child_id: &str, kernel: &Arc<Kernel>) -
         .get(agent_id)
         .map(|h| Arc::clone(&h.table))
     else {
-        return json!({"error": "web.mount: not running"});
+        return json!({"error": REFUSALS.text("mount_not_running")});
     };
     let d = match kernel.defer() {
         Ok(d) => d,
@@ -703,7 +693,7 @@ async fn unmount_reply(agent_id: &AgentId, child_id: &str, kernel: &Kernel) -> V
         .get(agent_id)
         .map(|h| Arc::clone(&h.table))
     else {
-        return json!({"error": "web.unmount: not running"});
+        return json!({"error": REFUSALS.text("unmount_not_running")});
     };
     table.write().await.unmount(&child);
     json!({"unmounted": child.0})
@@ -832,3 +822,7 @@ mod tests;
 /// The descriptions of this crate's verb and record schemas, by key (#760).
 pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
     fantastic_kernel::texts::Texts::new(include_str!("res/schema.txt"));
+
+/// This crate's refusal and error texts, by key (#760).
+pub(crate) static REFUSALS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/refusals.txt"));

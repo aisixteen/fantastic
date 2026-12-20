@@ -1,6 +1,6 @@
-//! scenario/E17_setup_ai — the set-up page writes the configured AI agent, stores its key, and it answers. LIVE: the operator's vLLM (`VLLM_ENDPOINT`, the model, the sizing and the key from the environment); needs a real model run.
+//! scenario/E17_setup_ai — the configured AI agent, made from its records (chat, provider, env-backed key store), answers and recalls. LIVE: the operator's vLLM (`VLLM_ENDPOINT`, the model, the KV overflow and the key from the environment); needs a real model run.
 //!
-//! Why whole product: the set-up page writes the AI agent and its key, and the agent answers from the operator's real vLLM.
+//! Why whole product: the AI agent rehydrates from its records in the built shell and answers from the operator's real vLLM.
 //!
 //! Every call or key and every expected frame is in `scenario.yaml` beside this
 //! file; `fantastic_e2e::tui` plays it.

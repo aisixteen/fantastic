@@ -612,10 +612,18 @@ pub(crate) fn check_cap(self_id: &AgentId, row: &Map<String, Value>) -> Result<(
         .map(|(k, v)| k.len() + v.to_string().len())
         .sum();
     if size > ATTRIBUTES_CAP {
-        return Err(format!(
-            "save_history: the attributes of row {} in the store of {} are {size} bytes, over the cap of {ATTRIBUTES_CAP} (parts excluded)",
-            row.get("id").map_or_else(|| "?".to_string(), Value::to_string),
-            self_id.as_str()
+        return Err(crate::REFUSALS.render(
+            "row_attrs.over_cap",
+            &[
+                (
+                    "row",
+                    &row.get("id")
+                        .map_or_else(|| "?".to_string(), Value::to_string),
+                ),
+                ("store", self_id.as_str()),
+                ("size", &size.to_string()),
+                ("cap", &ATTRIBUTES_CAP.to_string()),
+            ],
         ));
     }
     Ok(())

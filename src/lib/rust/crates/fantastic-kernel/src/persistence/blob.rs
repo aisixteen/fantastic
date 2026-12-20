@@ -16,7 +16,10 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 /// Files the KERNEL manages. A sidecar may not overwrite them.
-const RESERVED_BLOB_NAMES: [&str; 1] = [crate::persistence::RECORD_FILE];
+const RESERVED_BLOB_NAMES: [&str; 2] = [
+    crate::persistence::RECORD_FILE,
+    crate::persistence::ORDER_FILE,
+];
 
 /// Is `name` a file the kernel manages? A sidecar may not overwrite it (a sidecar
 /// that could rewrite `agent.yaml` would let a consumer edit its own record, grants

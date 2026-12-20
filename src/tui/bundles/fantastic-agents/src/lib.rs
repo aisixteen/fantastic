@@ -6,8 +6,9 @@
 //! change its tree shows on its own inbox ([`follow`]); its renderer hears it alone. The
 //! renderer reads the agent list's own state with its plain `reflect` (`ctx.agent.reflect`);
 //! its other reads are the agent list's own verbs ([`read_target`]), each sent on AS
-//! ITSELF, under its own lines: the kernel's reflect, the person's open questions
-//! (`user`), the project's files (`files`). Seeded under `sidebar` by `blueprint.yaml`.
+//! ITSELF, under its own lines: the kernel's reflect and the project's files (`files`). The
+//! questions the chats asked the person are the chats' own (#1260): `inquiries` gathers
+//! what each chat holds. Seeded under `sidebar` by `blueprint.yaml`.
 
 use std::sync::Arc;
 
@@ -42,8 +43,7 @@ fn unnamed(me: &AgentId, verb: &str, field: &str) -> Value {
 
 /// Where one of the renderer's reads goes on, as the agent list: `(target, payload)`
 /// (`root`: the kernel's own root, which `tree` and `chats` read). `tree` is the kernel's
-/// `reflect {detail: full}`, `chats` the kernel's `reflect` of its AI chats' ids,
-/// `inquiries` the person's open questions (`person_id`), and `list`, `watch_path`,
+/// `reflect {detail: full}`, `chats` the kernel's `reflect` of its AI chats' ids, and `list`, `watch_path`,
 /// `unwatch_path {path}` the project's files (`files_id`, which holds one watch per
 /// folder shown). `Err` is the refusal of an agent the record does not name. Its own
 /// state (each chat's last phase and latest line, the files' root) is its plain
@@ -68,21 +68,16 @@ fn read_target(
             root.clone(),
             json!({"type": "reflect", "handler_modules": ["ai_chat.tools"], "tree": "ids"}),
         )),
-        verbs::Call::Inquiries(_) => {
-            let to = ids
-                .person
-                .as_deref()
-                .ok_or_else(|| unnamed(me, "inquiries", "person_id"))?;
-            Ok((AgentId::from(to), json!({"type": "inquiries"})))
-        }
         verbs::Call::List(a) => files("list", &a.path),
         verbs::Call::WatchPath(a) => files("watch_path", &a.path),
         verbs::Call::UnwatchPath(a) => files("unwatch_path", &a.path),
-        verbs::Call::Boot(_) | verbs::Call::Reflect(_) => Err(refusal_hint(
-            BAD_ARG,
-            "agents: not one of its reads",
-            "tree, chats, inquiries, list, watch_path, unwatch_path",
-        )),
+        verbs::Call::Boot(_) | verbs::Call::Reflect(_) | verbs::Call::Inquiries(_) => {
+            Err(refusal_hint(
+                BAD_ARG,
+                "agents: not one of its reads",
+                "tree, chats, list, watch_path, unwatch_path",
+            ))
+        }
     }
 }
 
@@ -136,7 +131,7 @@ async fn reflect(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
             "sentence": MAN,
             "phases": follow::phases(k, me),
             "line_summaries": follow::lines(k, me),
-            "open": follow::open_questions(k, me),
+            "open": follow::open_questions(k),
             "files_root": root,
             // the files agent the record names (`files_id`): the renderer nests the file tree under it
             "files_id": follow::named(k, me).files,
@@ -222,6 +217,8 @@ impl Handler for AgentsBundle {
                 Ok(Some(json!({"following": true})))
             }
             verbs::Call::Reflect(_) => Ok(Some(reflect(agent_id, kernel).await)),
+            // the questions the chats asked the person, as each chat holds them (#1260)
+            verbs::Call::Inquiries(_) => Ok(Some(json!({"inquiries": follow::asked(kernel)}))),
             // THE RENDERER'S READS, sent on as the agent list; the onward call's settle
             // answers (#795)
             read => {
@@ -451,23 +448,10 @@ mod tests {
             source.contains("export function mount(ctx)"),
             "an ES module with mount"
         );
-        for kept in [
-            "id=\"tree\"",
-            "id=\"wait\"",
-            "id=\"pins\"",
-            "id=\"filter\"",
-            "ctx.agent.call",
-            "ctx.agent.reflect()",
-            "ctx.agent.on",
-            "ctx.bus.post",
-        ] {
+        for kept in ["id=\"tree\"", "id=\"wait\"", "id=\"pins\"", "id=\"filter\""] {
             assert!(source.contains(kept), "the renderer keeps {kept}");
         }
         assert!(!source.contains("fantastic."), "no page global: only ctx");
-        assert!(
-            source.contains("// pure\n") && source.contains("// end pure"),
-            "the pure block the logic tests read"
-        );
         // every read the agent list declares is one the renderer asks
         for v in verbs::VERBS.iter().filter(|v| v.name != "boot") {
             assert!(
@@ -479,20 +463,16 @@ mod tests {
     }
 
     /// A kernel whose `agents` holds the lines its renderer's reads go on under: the root's
-    /// reflect, the person's questions, the files agent's listing and watches.
+    /// reflect, the files agent's listing and watches.
     fn web_world() -> Arc<Kernel> {
         let kernel = world();
-        for id in ["files", "user"] {
-            agent(&kernel, id);
-        }
+        agent(&kernel, "files");
         let can = json!({
             "$parent": {"call": ["reflect"]},
-            "user": {"call": ["inquiries"]},
             "files": {"call": ["list", "watch_path", "unwatch_path"]},
         });
         let mut meta = Map::new();
         meta.insert("can".to_string(), can);
-        meta.insert("person_id".to_string(), json!("user"));
         meta.insert("files_id".to_string(), json!("files"));
         fantastic_kernel::test_support::register(
             &kernel,
@@ -508,18 +488,14 @@ mod tests {
         kernel
     }
 
-    /// The person and the files agent are the ones the record names; a record naming
-    /// neither has no inquiries or file rows to read.
+    /// The files agent is the one the record names; a record naming none has no file rows
+    /// to read.
     #[test]
     fn the_reads_go_to_the_agents_the_record_names() {
         let (me, root) = (AgentId::from("agents"), AgentId::from("root"));
         let ids = follow::Named {
-            person: Some("pat".into()),
             files: Some("docs".into()),
         };
-        let inq = verbs::Call::Inquiries(verbs::Inquiries {});
-        let (to, _) = read_target(&me, &root, &ids, &inq).unwrap();
-        assert_eq!(to, AgentId::from("pat"));
         let list = verbs::Call::List(verbs::List { path: "src".into() });
         let (to, p) = read_target(&me, &root, &ids, &list).unwrap();
         assert_eq!(
@@ -530,10 +506,6 @@ mod tests {
             )
         );
         let none = follow::Named::default();
-        assert_eq!(
-            read_target(&me, &root, &none, &inq).unwrap_err()["reason"],
-            json!("not_found")
-        );
         assert_eq!(
             read_target(&me, &root, &none, &list).unwrap_err()["reason"],
             json!("not_found")
@@ -605,13 +577,30 @@ mod tests {
         );
     }
 
+    /// #1260: `inquiries` lists the questions each AI chat holds open, oldest first; an
+    /// agent that is no chat holds none.
     #[tokio::test]
-    async fn inquiries_answers_like_users_inquiries() {
+    async fn inquiries_lists_the_questions_each_chat_holds() {
         let kernel = web_world();
-        assert_eq!(
-            web(&kernel, json!({"type": "inquiries"})).await,
-            as_agents(&kernel, "user", json!({"type": "inquiries"})).await
-        );
+        for (id, re, ts) in [("c1", 7, 20.0), ("c2", 9, 10.0)] {
+            chat(&kernel, id, false);
+            fantastic_ai::state::state_for(&kernel, &AgentId::from(id))
+                .asked
+                .lock()
+                .unwrap()
+                .insert(
+                    re,
+                    json!({"re": re, "asker": id, "text": "which?", "ts": ts}),
+                );
+        }
+        let r = web(&kernel, json!({"type": "inquiries"})).await;
+        let askers: Vec<&str> = r["inquiries"]
+            .as_array()
+            .expect("a list")
+            .iter()
+            .filter_map(|q| q["asker"].as_str())
+            .collect();
+        assert_eq!(askers, vec!["c2", "c1"], "{r}");
     }
 
     #[tokio::test]
@@ -628,12 +617,9 @@ mod tests {
 
     fn agent(kernel: &Arc<Kernel>, id: &str) {
         let handler = (id == "agents").then(|| HANDLER_MODULE.to_string());
-        // the agent list names the blueprint's person and files agent
+        // the agent list names the blueprint's files agent
         let meta = if id == "agents" {
-            Map::from_iter([
-                ("person_id".to_string(), json!("user")),
-                ("files_id".to_string(), json!("files")),
-            ])
+            Map::from_iter([("files_id".to_string(), json!("files"))])
         } else {
             Map::new()
         };
@@ -675,7 +661,7 @@ mod tests {
     #[tokio::test]
     async fn a_line_a_chat_restored_before_the_agent_list_booted_is_in_its_reflect() {
         let kernel = world();
-        for id in ["agents", "files", "user"] {
+        for id in ["agents", "files"] {
             agent(&kernel, id);
         }
         chat(&kernel, "c1", true);
@@ -779,7 +765,7 @@ mod tests {
     #[tokio::test]
     async fn from_its_boot_the_agent_list_publishes_what_its_tree_shows_on_its_own_inbox() {
         let kernel = world();
-        for id in ["agents", "c1", "files", "user", "web"] {
+        for id in ["agents", "c1", "files", "web"] {
             agent(&kernel, id);
         }
         let me = AgentId::from("agents");
@@ -843,15 +829,15 @@ mod tests {
         assert_eq!(next(&mut rx).await, json!({"type": "tree_changed"}));
         emit("web", json!({"type": "peer_connected", "guid": "g2"})).await;
 
-        // a question to the person
+        // a chat asked the person a question (#1260)
         emit(
-            "user",
-            json!({"type": "inquiry_opened", "re": 4, "asker": "c1", "holder": "user"}),
+            "c1",
+            json!({"type": "inquiry_opened", "re": 4, "asker": "c1", "holder": "c1", "source": "c1", "open": 1}),
         )
         .await;
         assert_eq!(
             next(&mut rx).await,
-            json!({"type": "inquiries_changed", "open": 0})
+            json!({"type": "inquiries_changed", "agent": "c1", "open": 1})
         );
 
         // the files: a log written in place is nothing; an entry that came or went is

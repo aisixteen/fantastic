@@ -30,30 +30,30 @@ runs:
       # no docked title: the live shell gives every row to the work
       # the `mcp` leg is in the blueprint (under `web`, its cap), with its
       # .mcp.json bridge under it
-      live: {contains: [exec, files, user, store, memory, mcp], contains_block_title: false}
+      live: {contains: [exec, files, canvas_root, store, memory, mcp], contains_block_title: false}
     after_exit:
       exit_code: 0
       lock_released: true
       files_exist:
-        - .fantastic/agents/user/agents/exec/agent.yaml
-        - .fantastic/agents/user/agents/files/agent.yaml
-        - .fantastic/agents/user/agent.yaml
-        - .fantastic/agents/user/agents/store/agent.yaml
-        - .fantastic/agents/user/agents/memory/agent.yaml
+        - .fantastic/agents/exec/agent.yaml
+        - .fantastic/agents/files/agent.yaml
+        - .fantastic/agents/canvas_root/agent.yaml
+        - .fantastic/agents/store/agent.yaml
+        - .fantastic/agents/memory/agent.yaml
         - .fantastic/memory.db
-        - .fantastic/agents/user/agents/web/agents/mcp/agent.yaml
-        - .fantastic/agents/user/agents/web/agents/mcp/agents/mcp_config/agent.yaml
-        - .fantastic/agents/user/agents/store/agents/prompt_file/agent.yaml
+        - .fantastic/agents/web/agents/mcp/agent.yaml
+        - .fantastic/agents/web/agents/mcp/agents/mcp_config/agent.yaml
+        - .fantastic/agents/store/agents/prompt_file/agent.yaml
         # the system block is in the state folder (the `store` bridge's root)
         - .fantastic/prompt.md
-        - .fantastic/agents/user/agents/web/agents/mcp/agents/mcp_config/.mcp.json
+        - .fantastic/agents/web/agents/mcp/agents/mcp_config/.mcp.json
         - .fantastic/readme.md
       # nothing outside `.fantastic` (no pollution)
       # no roster file: every agent is a record under .fantastic/agents/
       files_absent: [.fantastic/messages.yaml, .fantastic/ledger.json, .fantastic/kernel.yaml, .mcp.json, .claude]
 
   # ── 2 · the same directory: no intro, straight to the tree, log grows ──────
-  #       (under `user`, sorted, every node open: canvas_root (canvas_garage),
+  #       (under the root, sorted, every node open: canvas_root (canvas_garage),
   #       credentials, exec, files
   #       (static_files), home, memory, store (prompt_file), web
   #       (canvas_page, canvas_ws, mcp))
@@ -103,6 +103,8 @@ runs:
       key down
       wait 200
       key down
+      wait 200
+      key down
       key down
       wait 300
       key enter
@@ -113,8 +115,8 @@ runs:
       key ctrl-c
       exit 8000
     frames:
-      # `kernel_memory` (the kernel's sqlite store), `sidebar` (with `kernels` and `agents`, #871) and `user` sit under the kernel's row; mcp is the last row of user's tree above `mcp_config`: twenty-one down (cli_credentials and page_credentials are two rows; pinned against the frame, 2026-12-07)
-      live: {contains: [exec, files, user], contains_block_title: false}
+      # every agent sits under the kernel's row, sorted by id (#1270: no `user` row); mcp sits above `mcp_config` in `web`'s tree: twenty-two down (pinned against the frame on 2026-12-19: the TUI's channel `tui` above `web`, #1260)
+      live: {contains: [exec, files, canvas_root], contains_block_title: false}
       # mcp has no specific view: who it is, the lines it holds, its verbs
       default_view:
         contains: ["  mcp  ", "LINES · may reach", "VERBS"]
@@ -122,38 +124,6 @@ runs:
       exit_code: 0
       lock_released: true
       no_kernel_rows: true
-
-  # ── 3 · the in-app terminal: `t` opens $SHELL below the page as an agent,
-  #       typed keys reach it, Esc hands the keyboard back, `t` closes it ─────
-  - name: terminal
-    # a line whose OUTPUT is the answer, not its echo — per shell (`oslayer.for_os`)
-    vars:
-      hi_42: {posix: "echo hi-$((6*7))", nt: "set /a x=6*7>nul & call echo hi-%x%"}
-    script: |
-      until 20000 ● mcp
-      key t
-      until 20000 Esc hands the keyboard back
-      type {hi_42}
-      key enter
-      until 20000 hi-42
-      shot open
-      key esc
-      until 20000 t close it
-      key t
-      wait 1200
-      shot closed
-      key ctrl-c
-      wait 150
-      key ctrl-c
-      exit 8000
-    frames:
-      # the arithmetic is the shell's, so `hi-42` on screen proves a live PTY
-      open: {contains: [" term ", "hi-42"]}
-      closed: {lacks: ["hi-42", "● term"]}
-    after_exit:
-      exit_code: 0
-      lock_released: true
-      files_absent: [.fantastic/agents/user/agents/term/agent.yaml]
 
   # ── 4 · the sidebar's three views: v flat, < rail, > back ─────────────────
   - name: sidebar
@@ -177,7 +147,7 @@ runs:
       exit 8000
     frames:
       # FLAT: one level of channels; the store folds into one line
-      flat: {contains: ["# exec", "# files", "# user", "+ 1 system", "v tree · < collapse"], lacks: ["# store"]}
+      flat: {contains: ["# exec", "# files", "# canvas_root", "+ 1 system", "v tree · < collapse"], lacks: ["# store"]}
       # RAIL: tiles, the selection's tall mark, the way back
       rail: {contains: ["▄▄▄▄▄", "▐   F", "» >"], lacks: ["# exec"]}
       back: {contains: ["# exec", "+ 1 system"]}
@@ -187,44 +157,16 @@ runs:
       exit_code: 0
       lock_released: true
 
-  # ── 5 · the set-up page: four fields, no defaults, nothing written unasked.
-  #       This build links no ai backend, so every provider is "not in this
-  #       build" and picking one is refused in place, naming it.
-  - name: setup
-    script: |
-      until 20000 ● mcp
-      type G
-      wait 200
-      key enter
-      until 20000 not in this build
-      shot page
-      key enter
-      until 20000 ✕ this build links no
-      shot refused
-      key ctrl-c
-      wait 150
-      key ctrl-c
-      exit 8000
-    frames:
-      # the wizard's page 1 (the canvas's wizard): nothing
-      # saved, the four providers — none linked into this build
-      page:
-        contains: ["+ add an ai agent", "NEW AI AGENT", "1 / 2", "Nothing saved yet — pick a provider below.",
-                   "responses", "anthropic", "ollama", "vllm", "not in this build"]
-      refused: {contains: ["✕ this build links no responses"]}
-    after_exit:
-      exit_code: 0
-      lock_released: true
-
   # ── 6 · the mouse: a click on a sidebar row selects and opens it ──────────
-  #       (the tree box's border is row 0: mcp, twenty-one rows below the kernel's,
-  #       is screen row 22; the agent list starts after the 9-column kernel list,
-  #       #871 — pinned against the frame, 2026-12-05)
+  #       (the tree box's border is row 0: mcp, twenty-two rows below the kernel's
+  #       with the TUI's channel `tui` above `web` (#1260), is screen row 23; the agent
+  #       list starts after the 9-column kernel list, #871 — pinned against the frame,
+  #       2026-12-05)
   - name: mouse
     script: |
       until 30000 ● mcp
       until 30000 mcp_config
-      click 17 22
+      click 17 23
       until 30000   mcp
       shot clicked
       key ctrl-c

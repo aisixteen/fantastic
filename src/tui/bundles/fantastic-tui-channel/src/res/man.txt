@@ -1,0 +1,1 @@
+The terminal UI's channel: what the person does in the TUI (a message to an agent, an answer with re, keys typed into a terminal) is handed in to it as inbound_call, and it sends each call onward as itself, gated by its own lines. A message it carries reaches a chat under its [from …] line, so an answer with re closes the chat's open question.

@@ -126,7 +126,10 @@ fn doc(verb: &str, bytes: Option<&str>, blob: Option<&[u8]>, what: &str) -> Resu
         Some(s) => Ok(s.as_bytes().to_vec()),
         None => {
             // the prose says what the body is; `arg` names the field, as a machine reads it
-            let mut r = rf::missing(verb, &format!("bytes ({what} — str is utf-8-encoded)"));
+            let mut r = rf::missing(
+                verb,
+                &crate::REFUSALS.render("bytes_missing", &[("what", what)]),
+            );
             rf::with(&mut r, "arg", json!("bytes"));
             Err(r)
         }
@@ -151,7 +154,7 @@ fn mismatch(path: &str, want: &str, have_bytes: Option<&[u8]>) -> Option<Value> 
         return None;
     }
     Some(json!({
-        "error": "version mismatch — the document changed since you read it",
+        "error": crate::REFUSALS.text("version_mismatch"),
         "reason": "version_mismatch",
         "path": path,
         "expected": want,
@@ -186,7 +189,10 @@ fn not_found(root: &std::path::Path, path: &str) -> Value {
     let hint = fantastic_fs::not_found_hint(root, path);
     let mut v = rf::refusal(
         rf::NOT_FOUND,
-        format!("file {} not found{hint}", quote_str(path)),
+        crate::REFUSALS.render(
+            "file_not_found",
+            &[("path", &quote_str(path)), ("hint", &hint)],
+        ),
     );
     rf::with(&mut v, "path", json!(path));
     v
@@ -233,10 +239,10 @@ fn read(
         Err(e) => return transport(e),
     };
     if data.contains(&0u8) {
-        return rf::bad("read", "path", "a text file (this one is binary)");
+        return rf::bad("read", "path", crate::REFUSALS.text("binary_file"));
     }
     let Ok(text) = std::str::from_utf8(&data) else {
-        return rf::bad("read", "path", "valid utf-8 (this file is not)");
+        return rf::bad("read", "path", crate::REFUSALS.text("not_utf8_file"));
     };
     let mut all_lines: Vec<&str> = text.split('\n').collect();
     // A trailing newline yields one phantom empty tail element — dropped so
@@ -254,11 +260,17 @@ fn read(
         .collect();
     let ver = version_of(&data);
     // HOW TO GET THIS BODY AGAIN — one line; a reader that keeps no body keeps this.
-    let origin = format!(
-        "{bridge} {path} lines {}-{} version {ver} — read {{path: {path}, offset: {off}, \
-         limit: {limit}}}; a different version means the file changed since",
-        off + 1,
-        off + page.len()
+    let origin = crate::REFUSALS.render(
+        "read_origin",
+        &[
+            ("bridge", &bridge.to_string()),
+            ("path", &path.to_string()),
+            ("from", &(off + 1).to_string()),
+            ("to", &(off + page.len()).to_string()),
+            ("ver", &ver.to_string()),
+            ("off", &off.to_string()),
+            ("limit", &limit.to_string()),
+        ],
     );
     json!({
         "path": path,
@@ -286,7 +298,12 @@ async fn write(
         Ok(r) => r,
         Err(e) => return e,
     };
-    let data = match doc("write", a.bytes.as_deref(), blob, "the whole document") {
+    let data = match doc(
+        "write",
+        a.bytes.as_deref(),
+        blob,
+        crate::REFUSALS.text("doc_whole"),
+    ) {
         Ok(d) => d,
         Err(e) => return e,
     };
@@ -322,7 +339,12 @@ async fn append(
         Ok(r) => r,
         Err(e) => return e,
     };
-    let data = match doc("append", a.bytes.as_deref(), blob, "one chunk") {
+    let data = match doc(
+        "append",
+        a.bytes.as_deref(),
+        blob,
+        crate::REFUSALS.text("doc_chunk"),
+    ) {
         Ok(d) => d,
         Err(e) => return e,
     };
@@ -369,21 +391,19 @@ fn parse_hunks(text: &str) -> Result<Vec<(Option<String>, String, String)>, Stri
             j += 1;
         }
         if j >= n {
-            return Err(format!("a SEARCH block has no `{divider}` divider"));
+            return Err(crate::REFUSALS.render("no_divider", &[("divider", &divider)]));
         }
         j += 1;
         let mut replace: Vec<&str> = Vec::new();
         while j < n && lines[j] != close.as_str() {
             if lines[j] == divider.as_str() {
-                return Err(format!(
-                    "a block has a second `{divider}` line; the text contains conflict markers: use the 8-character fence"
-                ));
+                return Err(crate::REFUSALS.render("second_divider", &[("divider", &divider)]));
             }
             replace.push(lines[j]);
             j += 1;
         }
         if j >= n {
-            return Err(format!("a block has no closing `{close}`"));
+            return Err(crate::REFUSALS.render("no_close", &[("close", &close)]));
         }
         hunks.push((file, search.join("\n"), replace.join("\n")));
         i = j + 1;
@@ -441,24 +461,26 @@ async fn edit(
         "edit",
         a.bytes.as_deref(),
         blob,
-        "the patch — all hunks, in edits order",
+        crate::REFUSALS.text("doc_patch"),
     ) {
         Ok(d) => d,
         Err(e) => return e,
     };
     let Ok(text) = std::str::from_utf8(&data) else {
-        return rf::bad("edit", "bytes", "valid utf-8 (the patch is text)");
+        return rf::bad("edit", "bytes", crate::REFUSALS.text("patch_not_utf8"));
     };
     let hunks = match parse_hunks(text) {
         Ok(h) => h,
-        Err(e) => return rf::bad("edit", "bytes", &format!("a well-formed patch — {e}")),
+        Err(e) => {
+            return rf::bad(
+                "edit",
+                "bytes",
+                &crate::REFUSALS.render("patch_malformed", &[("e", &e.to_string())]),
+            )
+        }
     };
     if hunks.is_empty() {
-        return rf::bad(
-            "edit",
-            "bytes",
-            "at least one `<<<<<<< SEARCH` / `=======` / `>>>>>>> REPLACE` block",
-        );
+        return rf::bad("edit", "bytes", crate::REFUSALS.text("needs_block"));
     }
     let allow = allow_list(meta);
     // #206 — a block may name its file on its opening line. Either every block
@@ -467,7 +489,7 @@ async fn edit(
     let named = hunks.iter().any(|(f, _, _)| f.is_some());
     if named {
         if hunks.iter().any(|(f, _, _)| f.is_none()) {
-            return rf::bad("edit", "bytes", "name the file on every block or on none");
+            return rf::bad("edit", "bytes", crate::REFUSALS.text("name_every_block"));
         }
         let known: Vec<Option<String>> = edits.iter().map(|e| norm(&e.path)).collect();
         for (file, _, _) in &hunks {
@@ -476,7 +498,7 @@ async fn edit(
                 return rf::bad(
                     "edit",
                     "bytes",
-                    &format!("a block names {file}, which is not in edits"),
+                    &crate::REFUSALS.render("block_not_in_edits", &[("file", &file.to_string())]),
                 );
             }
         }
@@ -486,11 +508,7 @@ async fn edit(
     for (i, e) in edits.iter().enumerate() {
         let path = e.path.as_str();
         if plan.iter().any(|p| norm(&p.path) == norm(path)) {
-            return rf::bad(
-                "edit",
-                "edits",
-                "each path at most once — put all of a file's hunks in one edit",
-            );
+            return rf::bad("edit", "edits", crate::REFUSALS.text("path_once"));
         }
         if let Some(gate) = gate_path("edit", root, &allow, path) {
             return gate;
@@ -506,7 +524,10 @@ async fn edit(
                 return rf::bad(
                     "edit",
                     "edits",
-                    &format!("edit {i} ({}): no block names it", quote_str(path)),
+                    &crate::REFUSALS.render(
+                        "no_block_names",
+                        &[("i", &i.to_string()), ("path", &quote_str(path))],
+                    ),
                 );
             }
             if let Some(stated) = e.hunks.map(std::num::NonZeroU64::get) {
@@ -514,11 +535,14 @@ async fn edit(
                     return rf::bad(
                         "edit",
                         "edits",
-                        &format!(
-                            "edit {i} ({}): hunks says {stated}, the blob has {} \
-                             block(s) naming it — leave hunks out",
-                            quote_str(path),
-                            mine.len()
+                        &crate::REFUSALS.render(
+                            "hunks_mismatch",
+                            &[
+                                ("i", &i.to_string()),
+                                ("path", &quote_str(path)),
+                                ("stated", &stated.to_string()),
+                                ("have", &mine.len().to_string()),
+                            ],
                         ),
                     );
                 }
@@ -565,17 +589,20 @@ async fn edit(
     }
     if cursor != hunks.len() {
         let hint = if edits.len() == 1 {
-            " — with one file, leave hunks out and every block applies"
+            crate::REFUSALS.text("one_file_hint")
         } else {
             ""
         };
         return rf::bad(
             "edit",
             "edits",
-            &format!(
-                "hunk counts that sum to the blob's blocks — edits claim {cursor}, \
-                 the patch holds {}{hint}",
-                hunks.len()
+            &crate::REFUSALS.render(
+                "hunk_sum",
+                &[
+                    ("cursor", &cursor.to_string()),
+                    ("have", &hunks.len().to_string()),
+                    ("hint", hint),
+                ],
             ),
         );
     }
@@ -613,19 +640,25 @@ fn edit_txn(
             return rf::bad(
                 "edit",
                 "edits",
-                &format!("{}: a utf-8 text file", quote_str(&e.path)),
+                &crate::REFUSALS.render("not_utf8_text", &[("path", &quote_str(&e.path))]),
             );
         };
         for (idx, (search, replace)) in e.hunks.iter().enumerate() {
             let hits = count_occurrences(&working, search);
             if hits != 1 {
                 let (reason, detail) = if hits == 0 {
-                    ("no_match", "search text not found".to_string())
+                    (
+                        "no_match",
+                        crate::REFUSALS.text("search_not_found").to_string(),
+                    )
                 } else {
-                    ("ambiguous", format!("search text matches {hits} places"))
+                    (
+                        "ambiguous",
+                        crate::REFUSALS.render("search_ambiguous", &[("hits", &hits.to_string())]),
+                    )
                 };
                 return json!({
-                    "error": "a hunk did not apply — nothing written",
+                    "error": crate::REFUSALS.text("hunk_failed"),
                     "reason": reason,
                     "failed": [{"path": e.path, "index": idx, "reason": detail}],
                 });
@@ -707,9 +740,8 @@ async fn undo(
     let Some(slot) = st.slots().get(&slot_key).cloned() else {
         let mut v = rf::refusal_hint(
             rf::NOT_FOUND,
-            format!("undo: nothing to undo for {}", quote_str(path)),
-            "the slot holds what the LAST write/edit/append on this path replaced; it \
-             lives in RAM, one per path, and is gone after a restart",
+            crate::REFUSALS.render("nothing_to_undo", &[("path", &quote_str(path))]),
+            crate::REFUSALS.text("nothing_to_undo_hint"),
         );
         rf::with(&mut v, "path", json!(path));
         return v;

@@ -302,14 +302,14 @@ async fn steps(hk: &HostKernel, mocks: &HashMap<&'static str, Mock>, work: &std:
                              "memory_store_id": "memory", "can": {"memory": all(), "creds": get()}}))
                 .await?
         } else {
-            hk.create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "id": prov, "endpoint": mocks[aid].url(),
+            hk.create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "max_tokens": 8192, "id": prov, "endpoint": mocks[aid].url(),
                              "model": MODEL, "context_window": 262144, "kv_slots": 4, "kv_overflow": "evict",
                              "memory_store_id": "memory", "can": {"memory": all()}}))
                 .await?
         };
         c.need(rec["id"] == prov.as_str(), format!("create {prov}: {}", cut(&rec.to_string(), 200)));
         let mut meta = json!({"parent_id": "rest", "handler_module": "ai_chat.tools", "id": aid, "provider_id": prov, "model": MODEL,
-                              "max_tokens": 8192, "context_window": 262144, "memory_store_id": "memory",
+                              "context_window": 262144, "memory_store_id": "memory",
                               "can": {"memory": all(), FILES: all(), EXEC: all(), prov.as_str(): provider()}});
         if let Some(cache) = caching {
             meta["caching"] = json!(cache);

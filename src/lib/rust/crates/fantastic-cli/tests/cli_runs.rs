@@ -1486,22 +1486,31 @@ fn the_catalog_carries_each_backend_kinds_record_schema() {
         fields["kv_overflow"]["type"],
         serde_json::json!("'evict'|'reject'")
     );
-    // the request knobs are the CHAT's (#632): declared there with no default (a backend
-    // fills its own for a knob a chat leaves out)
-    let chat: std::collections::HashMap<&str, &serde_json::Value> = by["ai_chat"]["schema"]
-        ["fields"]
+    // the request knobs are the PROVIDER's (#632): declared on it with no default (the
+    // backend fills its own for a knob the record leaves out), and none on the chat
+    for n in ["temperature", "effort", "max_tokens", "stop"] {
+        assert!(fields[n].get("default").is_none(), "{n}");
+    }
+    assert_eq!(
+        fields["effort"]["type"],
+        serde_json::json!("'low'|'medium'|'high'|'max'")
+    );
+    let chat: Vec<&str> = by["ai_chat"]["schema"]["fields"]
         .as_array()
         .expect("ai_chat declares a record")
         .iter()
-        .map(|f| (f["name"].as_str().unwrap(), f))
+        .filter_map(|f| f["name"].as_str())
         .collect();
-    for n in ["temperature", "effort", "max_tokens", "stop"] {
-        assert!(chat[n].get("default").is_none(), "{n}");
+    for n in [
+        "temperature",
+        "top_p",
+        "effort",
+        "max_tokens",
+        "stop",
+        "seed",
+    ] {
+        assert!(!chat.contains(&n), "{n} is the provider's, not the chat's");
     }
-    assert_eq!(
-        chat["effort"]["type"],
-        serde_json::json!("'low'|'medium'|'high'|'max'")
-    );
     // the key: optional where a server may be keyless, required where it never is
     assert_eq!(fields["credentials"]["type"], serde_json::json!("object"));
     assert_eq!(fields["credentials"]["required"], serde_json::json!(false));
@@ -1537,33 +1546,6 @@ fn the_catalog_carries_each_backend_kinds_record_schema() {
         by["file_bridge"]["schema"]["open"],
         serde_json::json!(false)
     );
-}
-
-/// The on-device backend is in the REAL catalog of this binary, in every tier,
-/// with its record schema: the provider's own fields, and `context_window` with
-/// no default (the model's own window, read from the SDK on macOS; Apple's
-/// documented 4096 where none can be asked). Reading it runs no prompt.
-#[test]
-fn the_catalog_carries_the_on_device_backend() {
-    let tmp = tempfile::TempDir::new().unwrap();
-    let r = one_shot_json(
-        tmp.path(),
-        &["kernel", "reflect", "bundles=all", "tree=none"],
-    );
-    let fm = r["bundles"]
-        .as_array()
-        .expect("bundles")
-        .iter()
-        .find(|b| b["name"] == serde_json::json!("foundation_models_backend"))
-        .unwrap_or_else(|| panic!("no foundation_models_backend in {r}"));
-    let fields = fm["schema"]["fields"].as_array().expect("a schema");
-    let names: Vec<&str> = fields.iter().map(|f| f["name"].as_str().unwrap()).collect();
-    assert_eq!(
-        names,
-        ["caching", "memory_store_id", "context_window", "prices"]
-    );
-    // the window is the model's own, read at use: the record declares no default
-    assert!(fields[2].get("default").is_none(), "{}", fields[2]);
 }
 
 /// ONE TRUTH. A create missing the schema's required fields is refused at the write,

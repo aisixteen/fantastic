@@ -50,24 +50,13 @@ const CLOSE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 /// reason when there is one.
 fn close_text(code: u16, reason: &str) -> String {
     let explanation = match code {
-        3000..=3999 => "registered",
-        4000..=4999 => "private use",
-        1000 => "OK",
-        1001 => "going away",
-        1002 => "protocol error",
-        1003 => "unsupported data",
-        1005 => "no status received [internal]",
-        1006 => "abnormal closure [internal]",
-        1007 => "invalid frame payload data",
-        1008 => "policy violation",
-        1009 => "message too big",
-        1010 => "mandatory extension",
-        1011 => "internal error",
-        1012 => "service restart",
-        1013 => "try again later",
-        1014 => "bad gateway",
-        1015 => "TLS handshake failure [internal]",
-        _ => "unknown",
+        3000..=3999 => crate::REFUSALS.text("close_registered"),
+        4000..=4999 => crate::REFUSALS.text("close_private"),
+        1000..=1015 => match crate::REFUSALS.get(&format!("close_{code}")) {
+            Some(t) => t,
+            None => crate::REFUSALS.text("close_unknown"),
+        },
+        _ => crate::REFUSALS.text("close_unknown"),
     };
     if reason.is_empty() {
         format!("{code} ({explanation})")
@@ -108,13 +97,15 @@ impl Closing {
     fn text(&self) -> String {
         let fmt = |c: &(u16, String)| close_text(c.0, &c.1);
         match (&self.rcvd, &self.sent) {
-            (None, None) => "no close frame received or sent".to_string(),
-            (None, Some(s)) => format!("sent {}; no close frame received", fmt(s)),
-            (Some(r), None) => format!("received {}; no close frame sent", fmt(r)),
+            (None, None) => crate::REFUSALS.text("close_none").to_string(),
+            (None, Some(s)) => crate::REFUSALS.render("close_sent_only", &[("s", &fmt(s))]),
+            (Some(r), None) => crate::REFUSALS.render("close_rcvd_only", &[("r", &fmt(r))]),
             (Some(r), Some(s)) if self.rcvd_then_sent => {
-                format!("received {}; then sent {}", fmt(r), fmt(s))
+                crate::REFUSALS.render("close_rcvd_sent", &[("r", &fmt(r)), ("s", &fmt(s))])
             }
-            (Some(r), Some(s)) => format!("sent {}; then received {}", fmt(s), fmt(r)),
+            (Some(r), Some(s)) => {
+                crate::REFUSALS.render("close_sent_rcvd", &[("r", &fmt(r)), ("s", &fmt(s))])
+            }
         }
     }
 }
@@ -204,11 +195,15 @@ impl WsTransport {
         let connect_fut = connect_offering_deflate(url);
         let stream = match tokio::time::timeout(timeout, connect_fut).await {
             Ok(Ok(s)) => s,
-            Ok(Err(e)) => return Err(TransportError::Other(format!("ws connect {url}: {e}"))),
+            Ok(Err(e)) => {
+                return Err(TransportError::Other(
+                    crate::REFUSALS.render("ws_connect", &[("url", url), ("e", &e.to_string())]),
+                ))
+            }
             Err(_) => {
-                return Err(TransportError::Other(format!(
-                    "ws connect {url}: timeout after {:?}",
-                    timeout
+                return Err(TransportError::Other(crate::REFUSALS.render(
+                    "ws_connect_timeout",
+                    &[("url", url), ("timeout", &format!("{timeout:?}"))],
                 )))
             }
         };
@@ -235,7 +230,9 @@ impl WsTransport {
                             continue;
                         }
                         Err(e) => {
-                            skip_malformed(&format!("bad text frame: {e}"));
+                            skip_malformed(
+                                &crate::REFUSALS.render("bad_text_frame", &[("e", &e.to_string())]),
+                            );
                             continue;
                         }
                     },
@@ -267,7 +264,7 @@ impl WsTransport {
                             .received(code, reason);
                         let _ = tx
                             .send(Err(TransportError::ConnectionClosed(
-                                "peer sent close frame".into(),
+                                crate::REFUSALS.text("peer_close").into(),
                             )))
                             .await;
                         // KEEP READING until the socket ends: tungstenite sends
@@ -277,7 +274,9 @@ impl WsTransport {
                         break;
                     }
                     Ok(_) => continue, // ping/pong/etc handled by tungstenite
-                    Err(e) => Err(TransportError::ConnectionClosed(format!("ws read: {e}"))),
+                    Err(e) => Err(TransportError::ConnectionClosed(
+                        crate::REFUSALS.render("ws_read", &[("e", &e.to_string())]),
+                    )),
                 };
                 let is_err = matches!(&frame_result, Err(TransportError::ConnectionClosed(_)));
                 if tx.send(frame_result).await.is_err() {
@@ -350,7 +349,7 @@ impl BridgeTransport for WsTransport {
         match rx.recv().await {
             Some(r) => r,
             None => Err(TransportError::ConnectionClosed(
-                "ws reader task ended".into(),
+                crate::REFUSALS.text("ws_reader_ended").into(),
             )),
         }
     }

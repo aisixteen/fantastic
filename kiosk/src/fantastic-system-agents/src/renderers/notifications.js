@@ -26,7 +26,6 @@ export function mount(ctx) {
   <div id="items"></div>
   <div id="err" class="err"></div>
   `;
-  const ID = "notifications";
   const $ = (id) => ctx.root.getElementById(id);
   const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
   const send = async (msg) => { const r = await ctx.agent.call(msg); $("err").textContent = r && r.error ? r.error : ""; };

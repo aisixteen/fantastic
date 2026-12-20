@@ -35,8 +35,7 @@ pub fn estimate_tokens(messages: &[Value]) -> i64 {
 /// ([`crate::agent_loop::BackendConfig::model_window`]):
 /// [`crate::constants::DEFAULT_CONTEXT_WINDOW`]
 /// for a server whose window the kernel cannot know, the model's real window
-/// where the backend can read it (foundation_models_backend: the SDK's
-/// `contextSize`). Named at every call — a backend's window is never assumed.
+/// where the backend can read it. Named at every call — a backend's window is never assumed.
 pub fn resolve_context_window(meta: &Map<String, Value>, model_window: i64) -> i64 {
     for key in ["context_window", "num_ctx"] {
         if let Some(v) = meta.get(key).and_then(Value::as_i64) {

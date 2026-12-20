@@ -818,3 +818,160 @@ async fn delete_agent_purges_rows_and_overwrites_bytes() {
     assert!(fantastic_sqlite_store::close_all(&k).is_empty());
     assert!(!on_disk(&dir), "the deleted text is back after close");
 }
+
+/// #1266: a deleted agent's pass is still running (the delete never waits for it),
+/// and a write it sent before the delete reaches the store after the purge: the
+/// store takes it as the deleted owner's. It is refused, and its text never
+/// reaches the file: not its rows, not its indexes, not the WAL.
+#[tokio::test]
+async fn a_write_after_the_purge_never_reaches_the_file() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let dir = tmp.path().to_path_buf();
+    let k = in_dir(&dir, &[]).await;
+    let first = k.mint_id();
+    let r = call_as(
+        &k,
+        "ai",
+        "memory",
+        json!({"type": "append", "rows": [{"id": first, "content": "before"}]}),
+    )
+    .await;
+    assert!(r.get("reason").is_none(), "{r}");
+    let pruned = Arc::new(tokio::sync::Notify::new());
+    let tap = Arc::clone(&pruned);
+    k.add_state_subscriber(Arc::new(move |ev: &Value, _body| {
+        if ev["kind"] == json!("emit") && ev["payload"]["type"] == json!("pruned") {
+            tap.notify_one();
+        }
+    }));
+    let r = call(&k, "kernel", json!({"type": "delete_agent", "id": "ai"})).await;
+    assert_eq!(r.result["deleted"], json!(true), "{}", r.result);
+    tokio::time::timeout(std::time::Duration::from_secs(20), pruned.notified())
+        .await
+        .expect("the deleted agent's rows were pruned");
+
+    // the pass's write lands at the store now, as the deleted agent (past the gate)
+    let marker = "late7k2m9wprt4hn8ycb3ujd5fsle6gq";
+    let late = k.mint_id();
+    let out = k
+        .bookkeeping_for(
+            &AgentId::from("memory"),
+            &AgentId::from("ai"),
+            json!({"type": "append", "rows": [
+                {"id": late, "role": "assistant", "content": format!("reply {marker}")}]}),
+        )
+        .await
+        .expect("the store is up");
+    assert_eq!(
+        out.result,
+        fantastic_kernel::unknown_agent("ai"),
+        "a write by a deleted owner is refused"
+    );
+
+    let owner = format!("{}|ai", guid(&k));
+    let db = open_db(&dir);
+    for table in ["rows", "text_ids"] {
+        let n: i64 = db
+            .query_row(
+                &format!("SELECT COUNT(*) FROM {table} WHERE owner = ?1"),
+                [&owner],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 0, "{table} holds a row of the deleted agent");
+    }
+    drop(db);
+    let on_disk = |dir: &Path| {
+        ["mem.db", "mem.db-wal"]
+            .iter()
+            .any(|f| std::fs::read(dir.join(f)).is_ok_and(|b| has_bytes(&b, marker.as_bytes())))
+    };
+    assert!(!on_disk(&dir), "the late text is in mem.db or its WAL");
+    k.shutdown().await;
+    assert!(fantastic_sqlite_store::close_all(&k).is_empty());
+    assert!(!on_disk(&dir), "the late text is in the file after close");
+}
+
+/// The operator deletes agent `id`.
+async fn delete(k: &Arc<Kernel>, id: &str) {
+    let r = call(k, "kernel", json!({"type": "delete_agent", "id": id})).await;
+    assert_eq!(r.result["deleted"], json!(true), "{}", r.result);
+}
+
+/// #1266: a copy whose target is a deleted owner is refused with the unknown answer for it,
+/// and no row lands under it in the file.
+#[tokio::test]
+async fn a_copy_to_a_deleted_owner_is_refused_and_nothing_lands() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let dir = tmp.path().to_path_buf();
+    let k = in_dir(&dir, &["alice"]).await;
+    // alice's own child: alice holds her own tree by position
+    let r = call(
+        &k,
+        "kernel",
+        json!({"type": "create_agent", "parent_id": "alice", "id": "alice_kid",
+               "handler_module": "sql_probe.tools", "can": {"memory": {"call": ["*"]}}}),
+    )
+    .await;
+    assert_eq!(r.result["id"], json!("alice_kid"), "{}", r.result);
+    let row = k.mint_id();
+    let r = call_as(
+        &k,
+        "alice",
+        "memory",
+        json!({"type": "append", "rows": [{"id": row, "content": "a"}]}),
+    )
+    .await;
+    assert!(r.get("reason").is_none(), "{r}");
+    delete(&k, "alice_kid").await;
+    let out = call_as(
+        &k,
+        "alice",
+        "memory",
+        json!({"type": "copy", "from": "alice", "to": "alice_kid"}),
+    )
+    .await;
+    assert_eq!(out, fantastic_kernel::unknown_agent("alice_kid"), "{out}");
+    let owner = format!("{}|alice_kid", guid(&k));
+    let n: i64 = open_db(&dir)
+        .query_row(
+            "SELECT COUNT(*) FROM rows WHERE owner = ?1",
+            [&owner],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(n, 0, "a row landed under the deleted owner");
+    k.shutdown().await;
+    assert!(fantastic_sqlite_store::close_all(&k).is_empty());
+}
+
+/// #1266: bytes a deleted owner's pass sent before the delete reach the store after it
+/// (past the gate, as the deleted owner): refused, and no blob reaches the file.
+#[tokio::test]
+async fn put_bytes_by_a_deleted_owner_is_refused_and_nothing_lands() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let dir = tmp.path().to_path_buf();
+    let k = in_dir(&dir, &["alice"]).await;
+    delete(&k, "alice").await;
+    let late = fantastic_kernel::test_support::bookkeeping_for_with_body(
+        &k,
+        &AgentId::from("memory"),
+        &AgentId::from("alice"),
+        json!({"type": "put_bytes", "ref": "img-9", "media_type": "image/png"}),
+        fantastic_kernel::Blob::key("data", vec![1u8, 2, 3]),
+    )
+    .await
+    .expect("the store is up");
+    assert_eq!(late.result, fantastic_kernel::unknown_agent("alice"));
+    let owner = format!("{}|alice", guid(&k));
+    let n: i64 = open_db(&dir)
+        .query_row(
+            "SELECT COUNT(*) FROM blobs WHERE owner = ?1",
+            [&owner],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(n, 0, "a blob landed under the deleted owner");
+    k.shutdown().await;
+    assert!(fantastic_sqlite_store::close_all(&k).is_empty());
+}

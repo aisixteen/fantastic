@@ -110,42 +110,6 @@ Composition rule: `fantastic` blocks only when the workdir has a
 `web` agent persisted (HTTP daemon) or `stdin` is a tty (REPL).
 Otherwise it exits silently.
 
-## The on-device backend (macOS build)
-
-`fantastic-foundation-models-backend` (`foundation_models_backend.tools`) is the
-Rust bundle over Apple's Foundation Models calls: the swift
-`FantasticFMCore` (`crates/bundles/fantastic-foundation-models-backend/swift/Sources/FantasticFMCore`) is linked as the static
-library `libFantasticFMBridge.a` through its C ABI
-(`crates/bundles/fantastic-foundation-models-backend/swift/Sources/FantasticFMBridge/fm_bridge.h`). The swift package lives in
-the crate; it is the only swift left in the repo (the swift kernel runtime is
-retired).
-
-- **macOS target:** the crate's `build.rs` runs `swift build -c release
-  --product FantasticFMBridge --arch <arm64|x86_64>` over the crate's `swift/` package into
-  `target/…/out/swift-build` (the swift package's own `.build` is untouched), and
-  links the archive, the Foundation and FoundationModels frameworks and the
-  Swift runtime (paths from `xcrun`). It needs Xcode with a macOS 26+ SDK. A
-  failing swift build fails the cargo build — no fallback. FoundationModels is
-  linked WEAK, so the binary still loads on a macOS without it (and the bundle
-  refuses there, naming the platform).
-- **Deployment target 14.0:** the swift objects are built for macOS 14, so
-  `.cargo/config.toml` sets `MACOSX_DEPLOYMENT_TARGET=14.0` (rustc defaults to
-  11.0, where the Swift runtime links through `@rpath` and the binary aborts in
-  dyld). `build.rs` refuses a target below 14.0, naming the variable — another
-  workspace linking this crate must set it too.
-- **Every other target:** nothing is built or linked; the agent's `send` fails
-  `the on-device model is unavailable: platform not macOS 26+ — this is <X>`.
-- **Both builds:** registered with or without `full` (no subprocess and no
-  dlopen at run time).
-- **Tests:** the default suite uses a fake engine plus the real bridge's
-  pre-model refusals (no prompt reaches the model); `FM_LIVE=1 cargo test -p
-  fantastic-foundation-models-backend live_on_device_model -- --nocapture` runs
-  tiny real prompts.
-- **The window is the model's** (4096 tokens, read from the SDK): ai-core's
-  `BackendConfig::model_window` makes it the `context_window` default. The
-  kernel's default system block does not fit it (~5,800 tokens); a `send`
-  carries a short `system_prompt`.
-
 ## Feature gates
 
 ```toml
@@ -185,7 +149,6 @@ Bundles linked in every build:
 | `fantastic-vllm-backend`       | a vLLM server, directly (OpenAI chat wire) — KV-cache session table per endpoint |
 | `fantastic-anthropic-backend`  | Anthropic's Messages API (`anthropic_backend.tools`) — streamed, no native tools; the key from a credential_store ref, sent as `x-api-key` |
 | `fantastic-mcp-client`         | ONE remote MCP server as an agent (`mcp_client.tools`) — each server tool is a verb of the agent, documented per instance; static key from a credential_store ref |
-| `fantastic-foundation-models-backend` | Apple's on-device Foundation Models system model — links the swift `FantasticFMCore` through its C ABI (`FantasticFMBridge`) on macOS; refuses naming the platform everywhere else (see below) |
 
 Bundles linked with `full` only (subprocess):
 
@@ -230,7 +193,6 @@ rust/
 │       ├── fantastic-vllm-backend/        vLLM, directly (thin binding over ai-core)
 │       ├── fantastic-anthropic-backend/   Anthropic Messages API (thin binding over ai-core)
 │       ├── fantastic-mcp-client/          a remote MCP server as an agent
-│       ├── fantastic-foundation-models-backend/  Apple on-device model (swift FMCore via C ABI)
 │       ├── fantastic-exec-bridge/         command runner + PTY jobs (full-tier only)
 │       ├── fantastic-py-agent/            folder-bundle program base (full-tier only)
 │       └── fantastic-scenario-probes/     e2e fixture agents (test-only feature)

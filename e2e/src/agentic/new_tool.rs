@@ -917,14 +917,14 @@ async fn twin_steps(env: &Env, rig: &Rig, m: &Mock) -> Result<Outcome> {
         format!("create {BUNDLES}: {}", sh(&made)),
     );
     let rec = k
-        .create(json!({"parent_id": HOME, "handler_module": "vllm_backend.tools", "id": PROV, "endpoint": m.url(), "model": MODEL,
+        .create(json!({"parent_id": HOME, "handler_module": "vllm_backend.tools", "max_tokens": 8192, "id": PROV, "endpoint": m.url(), "model": MODEL,
                        "context_window": 262_144, "kv_slots": 4, "kv_overflow": "evict", "memory_store_id": "memory",
                        "can": {"memory": lines::all()}}))
         .await?;
     c.need(rec["id"] == PROV, format!("create {PROV}: {}", sh(&rec)));
     let rec = k
         .create(json!({"parent_id": HOME, "handler_module": "ai_chat.tools", "id": AID, "provider_id": PROV, "model": MODEL,
-                       "max_tokens": 8192, "context_window": 262_144, "memory_store_id": "memory", "can": can.clone()}))
+                       "context_window": 262_144, "memory_store_id": "memory", "can": can.clone()}))
         .await?;
     c.need(rec["id"] == AID, format!("create {AID}: {}", sh(&rec)));
     let held_can = merged(&can, std::slice::from_ref(&own));

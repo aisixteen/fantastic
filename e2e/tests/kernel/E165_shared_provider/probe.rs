@@ -3,15 +3,17 @@
 //! Why whole product: two chats and one provider are created, granted and updated through the packaged host's REST under the creator's own lines, and each request lands on a live HTTP server.
 //!
 //! Scripted OpenAI-compatible servers (`mocks`) play the model behind one `vllm_backend`
-//! PROVIDER. The provider's record is its identity (endpoint, model, window, KV policy); the
-//! request knobs are each chat's and ride its every request. Rust lane, driven over
-//! `web_rest` on the packaged host.
+//! PROVIDER. The provider's record is its identity (endpoint, model, window, KV policy) and
+//! holds the request knobs, which ride every request of every chat on it. Rust lane, driven
+//! over `web_rest` on the packaged host.
 //!
 //!   1. lines: the creator names the provider for each chat and writes the chat's own line on
 //!      it (`can: {provider: call [complete, watch, capabilities]}`); the provider's record is
 //!      unchanged by either create; a writer holding `update: [can]` on a chat but no line on
 //!      the provider cannot hand the chat a line on it;
-//!   2. own knobs: each chat's request carries its own temperature / max_tokens / top_k;
+//!   2. the provider's knobs: each chat's request carries the provider's temperature /
+//!      max_tokens, a knob the provider leaves out is not sent, and a chat that names a knob
+//!      is refused;
 //!   3. KV accounting: the provider's reflect shows both conversations live;
 //!   4. lifecycle: a change to the provider's endpoint reaches a chat's next request; with
 //!      both chats deleted the provider stays.
@@ -41,12 +43,14 @@ fn line_of(rec: &Value) -> Value {
     or_empty(&rec["can"])[PROV].clone()
 }
 
-async fn chat(hk: &HostKernel, c: &mut Checks, cid: &str, knobs: Value) -> Result<()> {
-    let mut meta = json!({"parent_id": "rest", "handler_module": "ai_chat.tools", "id": cid, "provider_id": PROV,
-                          "model": MODEL, "context_window": 262144, "memory_store_id": "memory",
-                          "can": {"memory": all(), PROV: provider()}});
-    meta.as_object_mut().expect("a map").extend(knobs.as_object().cloned().unwrap_or_default());
-    let rec = hk.create(meta).await?;
+fn chat_meta(cid: &str) -> Value {
+    json!({"parent_id": "rest", "handler_module": "ai_chat.tools", "id": cid, "provider_id": PROV,
+           "model": MODEL, "context_window": 262144, "memory_store_id": "memory",
+           "can": {"memory": all(), PROV: provider()}})
+}
+
+async fn chat(hk: &HostKernel, c: &mut Checks, cid: &str) -> Result<()> {
+    let rec = hk.create(chat_meta(cid)).await?;
     c.need(rec["id"] == cid, format!("create chat {cid} on {PROV}: {}", cut(&rec.to_string(), 160)));
     Ok(())
 }
@@ -84,6 +88,7 @@ async fn steps(hk: &HostKernel, m: &Mock, m2: &Mock, c: &mut Checks) -> Result<(
     let rec = hk
         .create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "id": PROV, "endpoint": m.url(),
                        "model": MODEL, "context_window": 262144, "kv_slots": 4, "kv_overflow": "evict",
+                       "temperature": 0.3, "max_tokens": 8192,
                        "memory_store_id": "memory", "can": {"memory": all()}}))
         .await?;
     c.need(rec["id"] == PROV, format!("create provider {PROV}: {}", cut(&rec.to_string(), 160)));
@@ -91,8 +96,8 @@ async fn steps(hk: &HostKernel, m: &Mock, m2: &Mock, c: &mut Checks) -> Result<(
     // ── 1 · two chats named on it, each holding its own line ──
     println!("\n── 1 · lines ──");
     let prov_before = sorted_json(&record(hk, PROV).await?);
-    chat(hk, c, CA, json!({"temperature": 0.3, "max_tokens": 8192})).await?;
-    chat(hk, c, CB, json!({"temperature": 0.9, "max_tokens": 4096, "top_k": 7})).await?;
+    chat(hk, c, CA).await?;
+    chat(hk, c, CB).await?;
     let lines = [line_of(&record(hk, CA).await?), line_of(&record(hk, CB).await?)];
     c.need(lines.iter().all(|l| *l == provider()), format!("each chat holds its own line on the provider: {lines:?}"));
     c.need(sorted_json(&record(hk, PROV).await?) == prov_before,
@@ -116,16 +121,23 @@ async fn steps(hk: &HostKernel, m: &Mock, m2: &Mock, c: &mut Checks) -> Result<(
     let now = or_empty(&record(hk, CB).await?["can"]);
     c.need(now == cb_can, format!("{CB}'s can is unchanged by the refused write: {now}"));
 
-    // ── 2 · each request carries its own chat's knobs ──
-    println!("\n── 2 · own knobs ──");
+    // ── 2 · each request carries the provider's knobs ──
+    println!("\n── 2 · the provider's knobs ──");
     let a = pass_of(hk, c, m, CA, "Say the first thing.", "Answer A.", 1).await?;
     let b = pass_of(hk, c, m, CB, "Now something else entirely.", "Answer B.", 2).await?;
-    c.need(a["temperature"] == json!(0.3) && a["max_tokens"] == 8192,
-           format!("{CA}'s request carries its own knobs: temperature={} max_tokens={}", a["temperature"], a["max_tokens"]));
-    c.need(b["temperature"] == json!(0.9) && b["max_tokens"] == 4096 && b["top_k"] == 7,
-           format!("{CB}'s request carries its own knobs: temperature={} max_tokens={} top_k={}",
-                   b["temperature"], b["max_tokens"], b["top_k"]));
-    c.need(a.get("top_k").is_none(), format!("a knob {CA} leaves out is not sent (the server's own default applies): top_k={}", a["top_k"]));
+    for (cid, r) in [(CA, &a), (CB, &b)] {
+        c.need(r["temperature"] == json!(0.3) && r["max_tokens"] == 8192,
+               format!("{cid}'s request carries the provider's knobs: temperature={} max_tokens={}", r["temperature"], r["max_tokens"]));
+    }
+    c.need(a.get("top_k").is_none(), format!("a knob the provider leaves out is not sent (the server's own default applies): top_k={}", a["top_k"]));
+    let mut knobbed = chat_meta("chat_k");
+    knobbed["temperature"] = json!(0.9);
+    let refused = match hk.create(knobbed).await {
+        Ok(rec) => format!("made: {}", rec.data),
+        Err(e) => e.to_string(),
+    };
+    c.need(refused.starts_with("create_agent refused") && refused.contains("temperature"),
+           format!("a chat that names a knob is refused, naming it: {}", cut(&refused, 200)));
     c.need(a["model"] == MODEL && b["model"] == MODEL, "both requests name the provider's model");
 
     // ── 3 · the provider's KV table sees both conversations ──
@@ -140,7 +152,7 @@ async fn steps(hk: &HostKernel, m: &Mock, m2: &Mock, c: &mut Checks) -> Result<(
     c.need(r["updated"] == true, format!("the provider's endpoint changed: {}", cut(&r.to_string(), 160)));
     let cc = pass_of(hk, c, m2, CA, "Once more.", "Answer C.", 1).await?;
     c.need(cc["temperature"] == json!(0.3) && m.pass_count() == 2,
-           format!("{CA}'s next request reached the new endpoint with its own knobs: temperature={} first server={}",
+           format!("{CA}'s next request reached the new endpoint with the provider's knobs: temperature={} first server={}",
                    cc["temperature"], m.pass_count()));
     for cid in [CA, CB] {
         let r = hk.send(&hk.root_id, json!({"type": "delete_agent", "id": cid})).await?;

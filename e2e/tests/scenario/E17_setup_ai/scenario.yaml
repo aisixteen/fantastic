@@ -1,14 +1,13 @@
-# THE SET-UP PAGE, END TO END, LIVE — a scripted keyboard writes an AI agent
-# through the terminal's set-up wizard for the CONFIGURED backend (the AI
-# backend is configurable; vLLM here), stores its key there, and the agent answers. Every value the
-# record gets is the operator's, from the environment: the endpoint and model
-# (VLLM_ENDPOINT, FANTASTIC_AI_MODEL), the window and output (CTX, MAX_TOKENS;
-# a frame's `{ctx}` is the same CTX), the KV table (VLLM_KV_SLOTS, VLLM_KV_OVERFLOW), the key
-# (VLLM_API_KEY / VLLM_API_KEY_FILE — typed into the page, never printed).
+# AN AI AGENT FROM ITS RECORDS, LIVE — the configured backend's chat and provider are
+# yaml records (the AI backend is configurable; vLLM here), its key read by an env-backed
+# credential store, and a scripted keyboard asks it in the terminal UI. Every value the
+# records get is the operator's, from the environment: the endpoint and model
+# (VLLM_ENDPOINT, FANTASTIC_AI_MODEL), the KV overflow (VLLM_KV_OVERFLOW), the key
+# (VLLM_API_KEY / VLLM_API_KEY_FILE — never printed); the counts are read from the server.
 # Effort: max (#965; vLLM caps it at its top level, high, sent as reasoning_effort).
 
 id: setup_ai
-title: fantastic — the set-up page writes the configured AI agent, stores its key, it answers (live)
+title: fantastic — the configured AI agent, made from its records, answers and recalls (live)
 runtimes: [tui]
 costs: live
 live: vllm
@@ -30,214 +29,48 @@ runs:
       exit_code: 0
       lock_released: true
 
-  # ── the wizard (the canvas's two pages, in the terminal):
-  # page 1 → vllm (the 4th provider; nothing saved) → page 2, its lines: name
-  # (`vllm-1`), URL, model, key (← → paste a new key: its value, then where keys
-  # are kept — PLAIN in this throwaway home, never the real keychain), kv
-  # overflow, advanced (enter opens the provider's fields — context_window, kv_slots,
-  # metrics_url, server_dialect, … caching — then the chat's: its conversation's
-  # settings (… line_summaries, render_cache_bytes, output_reserve …), then the
-  # request knobs, temperature … effort (32nd; #965), … max_tokens (39th, the
-  # last); #632: the knobs are the chat's record, the
-  # set-up writes each on its own record). The form has no search: the walk is
-  # counted against that list, and the at_* frames name the field the cursor (▸)
-  # stands on, so a list that changes fails here by name, not by a wrong write)
-  # → advanced closed again, CREATE & OPEN CHAT ──
-  - name: write
-    timeout: 300
-    script: |
-      wait 2500
-      type G
-      wait 200
-      key enter
-      wait 800
-      shot page
-      key down
-      key down
-      key down
-      key enter
-      wait 400
-      key down
-      key enter
-      key backspace
-      key backspace
-      key backspace
-      key backspace
-      key backspace
-      key backspace
-      key backspace
-      key backspace
-      key backspace
-      key backspace
-      key backspace
-      key backspace
-      key backspace
-      key backspace
-      key backspace
-      key backspace
-      key backspace
-      key backspace
-      key backspace
-      key backspace
-      key backspace
-      key backspace
-      key backspace
-      key backspace
-      key backspace
-      key backspace
-      key backspace
-      key backspace
-      key backspace
-      key backspace
-      type {vllm_endpoint}
-      key enter
-      key down
-      key enter
-      type {vllm_model}
-      key enter
-      key down
-      key right
-      key down
-      key enter
-      type {vllm_key}
-      key enter
-      key down
-      key right
-      key down
-      {vllm_kv_overflow_keys}
-      key down
-      key enter
-      key down
-      key enter
-      type {ctx}
-      key enter
-      key down
-      key enter
-      type {vllm_kv_slots}
-      key enter
-      # kv_slots (6th row) → effort (38th): 32 down
-      key down
-      key down
-      key down
-      key down
-      key down
-      key down
-      key down
-      key down
-      key down
-      key down
-      key down
-      key down
-      key down
-      key down
-      key down
-      key down
-      key down
-      key down
-      key down
-      key down
-      key down
-      key down
-      key down
-      key down
-      key down
-      key down
-      key down
-      key down
-      key down
-      key down
-      key down
-      key down
-      shot at_effort
-      key left
-      # effort (38th) → max_tokens (45th, the last): 7 down
-      key down
-      key down
-      key down
-      key down
-      key down
-      key down
-      key down
-      shot at_max
-      key enter
-      type {max_tokens}
-      key enter
-      wait 200
-      shot filled
-      # max_tokens (39th) → the advanced line: 39 up
-      key up
-      key up
-      key up
-      key up
-      key up
-      key up
-      key up
-      key up
-      key up
-      key up
-      key up
-      key up
-      key up
-      key up
-      key up
-      key up
-      key up
-      key up
-      key up
-      key up
-      key up
-      key up
-      key up
-      key up
-      key up
-      key up
-      key up
-      key up
-      key up
-      key up
-      key up
-      key up
-      key up
-      key up
-      key up
-      key up
-      key up
-      key up
-      key up
-      shot at_advanced
-      key enter
-      key down
-      key enter
-      wait 4000
-      shot written
-      key ctrl-c
-      wait 150
-      key ctrl-c
-      exit 8000
-    frames:
-      page: {contains: ["NEW AI AGENT", "1 / 2"], lacks: ["vllm    not in this build"]}
-      # the counted walk lands on each field by name (the cursor ▸ before its label)
-      at_effort: {contains: ["▸ effort"]}
-      at_max: {contains: ["▸ max tokens"]}
-      at_advanced: {contains: ["▸ ▾ advanced"]}
-      # the key masked, PLAIN in the run's throwaway home — never the real keychain
-      filled: {contains: ["vllm-1", "{ctx}", "max", "‹ a 0600 text file (plain) ›", "‹ paste a new key ›"]}
-      # made, its chat open: the agent is the selected one
-      written: {contains: [" · vllm-1 · "], lacks: ["✕"]}
-    after_exit:
-      exit_code: 0
-      lock_released: true
-      files_exist:
-        - .fantastic/agents/user/agents/vllm-1/agent.yaml
-        - home/user/setups/ai_agent/vllm-1.yaml
-        # its chat share (knobs), judged by the chat: an AI set-up is saved as two records
-        - home/user/setups/ai_agent/vllm-1__chat.yaml
-      # the key the page stored IS the configured one (compared, never printed)
-      key_stored_is: VLLM_API_KEY
-
-  # ── a later run: the agent rehydrates, the human writes to it, it answers ──
+  # ── a later run: the agent's records rehydrate, the human writes to it, it answers.
+  #    THE LINES ARE THE HOLDERS' OWN (`can`): the chat its store, its provider and the
+  #    system block; the provider its store and the key ──
   - name: answer
     timeout: 600
+    seed:
+      - path: .fantastic/agents/creds/agent.yaml
+        record:
+          id: creds
+          handler_module: credential_store.tools
+          backend: env
+          refs:
+            vllm:
+              host: '{vllm_endpoint}'
+              env: {api_key: VLLM_API_KEY}
+      - path: .fantastic/agents/vllm-1_provider/agent.yaml
+        record:
+          id: vllm-1_provider
+          handler_module: vllm_backend.tools
+          endpoint: '{vllm_endpoint}'
+          model: '{vllm_model}'
+          kv_overflow: '{vllm_kv_overflow}'
+          effort: max
+          memory_store_id: memory
+          credentials: {store: creds, ref: vllm}
+          can:
+            memory: {call: [append, read]}
+            creds: {call: [get]}
+      - path: .fantastic/agents/vllm-1/agent.yaml
+        record:
+          id: vllm-1
+          handler_module: ai_chat.tools
+          provider_id: vllm-1_provider
+          model: '{vllm_model}'
+          memory_store_id: memory
+          # the system block: the project's `prompt.md`, read through the `prompt_file` view
+          file_bridge_id: prompt_file
+          system_prompt_file: prompt.md
+          can:
+            memory: {call: [append, read, copy, search]}
+            vllm-1_provider: {call: [complete, watch, capabilities]}
+            prompt_file: {call: [read, watch]}
     script: |
       wait 2500
       type /vllm-1

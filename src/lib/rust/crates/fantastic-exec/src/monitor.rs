@@ -178,7 +178,12 @@ fn header(cfg: &Cfg, id: i64, ended: bool) -> String {
     let who = if cfg.caller.as_deref() == Some(cfg.notify.as_str()) {
         "your".to_string()
     } else {
-        format!("{}'s", cfg.caller.as_deref().unwrap_or("the operator"))
+        format!(
+            "{}'s",
+            cfg.caller
+                .as_deref()
+                .unwrap_or_else(|| crate::REFUSALS.text("the_operator"))
+        )
     };
     let call = cfg
         .call
@@ -192,7 +197,7 @@ fn header(cfg: &Cfg, id: i64, ended: bool) -> String {
         parts.push(format!("\"{l}\""));
     }
     if ended {
-        parts.push("job ended".to_string());
+        parts.push(crate::REFUSALS.text("job_ended").to_string());
     }
     format!("[{}]", parts.join(" · "))
 }
@@ -273,7 +278,9 @@ fn deliver(cfg: &Cfg, key: &Key, lines: Vec<String>, ended: bool, kernel: &Arc<K
     let dropped = lines.len().saturating_sub(cfg.tail);
     let mut body = lines[dropped..].join("\n");
     if dropped > 0 {
-        body.push_str(&format!("\n(+{dropped} earlier lines dropped)"));
+        body.push_str(
+            &crate::REFUSALS.render("lines_dropped", &[("dropped", &dropped.to_string())]),
+        );
     }
     match monitors(kernel).lock().get_mut(key) {
         // dead: the target refused an earlier delivery
@@ -375,9 +382,15 @@ async fn refused(
     why: &str,
     kernel: &Arc<Kernel>,
 ) {
-    log_line(format!(
-        "exec_bridge {}: monitor {id} (job {job_id}) dead — {notify} refused the delivery: {why}",
-        owner.0
+    log_line(crate::REFUSALS.render(
+        "monitor_dead",
+        &[
+            ("owner", &owner.0.to_string()),
+            ("id", &id.to_string()),
+            ("job_id", &job_id.to_string()),
+            ("notify", notify),
+            ("why", why),
+        ],
     ));
     kernel
         .emit(
@@ -434,7 +447,7 @@ pub async fn monitor_reply(owner: &AgentId, a: &MonitorArgs, kernel: &Arc<Kernel
         match jid.find(&g, owner) {
             None => return crate::no_such_job(&jid),
             Some(j) if !crate::jobs::alive(j) => {
-                return bad("monitor", "job_id", "a RUNNING job — this one has exited")
+                return bad("monitor", "job_id", crate::REFUSALS.text("running_job"))
             }
             Some(_) => {}
         }
@@ -444,9 +457,9 @@ pub async fn monitor_reply(owner: &AgentId, a: &MonitorArgs, kernel: &Arc<Kernel
     if kernel.resolve_target(notify.as_str()).is_none() {
         let mut r = refusal(
             NOT_FOUND,
-            format!(
-                "monitor: no agent {} to notify",
-                py_repr_value(&json!(notify))
+            crate::REFUSALS.render(
+                "no_agent_to_notify",
+                &[("agent", &py_repr_value(&json!(notify)))],
             ),
         );
         with(&mut r, "arg", json!("notify"));
@@ -456,7 +469,13 @@ pub async fn monitor_reply(owner: &AgentId, a: &MonitorArgs, kernel: &Arc<Kernel
         None => (None, None),
         Some(s) => match Regex::new(s) {
             Ok(r) => (Some(s.clone()), Some(r)),
-            Err(e) => return bad("monitor", "match", &format!("a valid regex ({e})")),
+            Err(e) => {
+                return bad(
+                    "monitor",
+                    "match",
+                    &crate::REFUSALS.render("valid_regex", &[("e", &e.to_string())]),
+                )
+            }
         },
     };
     let every = a.every.as_ref().and_then(serde_json::Number::as_f64);
@@ -484,7 +503,7 @@ pub async fn monitor_reply(owner: &AgentId, a: &MonitorArgs, kernel: &Arc<Kernel
         let g = jobs.lock();
         match g.get(&(owner.clone(), job_id)) {
             Some(j) if crate::jobs::alive(j) && !j.monitors_closed => {}
-            _ => return bad("monitor", "job_id", "a RUNNING job — this one has exited"),
+            _ => return bad("monitor", "job_id", crate::REFUSALS.text("running_job")),
         }
     }
     let mid = kernel.spawn_task(owner, "monitor", run(cfg, id_rx, rx, Arc::clone(kernel)));
@@ -555,7 +574,10 @@ pub async fn unmonitor_reply(owner: &AgentId, mid: i64, kernel: &Arc<Kernel>) ->
         return json!({"unmonitored": true, "monitor_id": mid});
     }
     if dead.is_none() {
-        let mut r = refusal(NOT_FOUND, format!("exec_bridge: no monitor {mid}"));
+        let mut r = refusal(
+            NOT_FOUND,
+            crate::REFUSALS.render("no_monitor", &[("mid", &mid.to_string())]),
+        );
         with(&mut r, "monitor_id", json!(mid));
         return r;
     }

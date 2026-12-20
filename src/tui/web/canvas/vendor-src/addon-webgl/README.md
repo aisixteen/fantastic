@@ -1,10 +1,10 @@
 # addon-webgl — the shared-context terminal renderer
 
 `@xterm/addon-webgl@0.19.0` (the addon xterm.js tag 6.0.0 ships) + `fantastic.patch`,
-built into `../../src/vendor/addon-webgl.js` by `build.sh` (the library's vendored
-esbuild; no npm). A **pure xterm addon** — same API as upstream (`new WebglAddon()`,
+built into `../../src/vendor/addon-webgl.js` by `build.sh` (an esbuild the maintainer
+names in `ESBUILD`; no npm). A **pure xterm addon** — same API as upstream (`new WebglAddon()`,
 `onContextLoss`, `clearTextureAtlas`), no knowledge of the canvas. The canvas uses it
-through `src/bundles/terminal_view/renderer.ts`, for every terminal whose view's
+through `src/bundles/terminal_view/renderer.js`, for every terminal whose view's
 `terminal_renderer` resolves to `webgl` (`auto`: everywhere but WebKitGTK, where
 xterm's DOM renderer draws). Switching to `dom` disposes the addon; its dispose
 restores xterm's own DomRenderer — no change to the patch.

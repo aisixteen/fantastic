@@ -4,9 +4,9 @@
 //! Why whole product: layout (clipping, overlap, a blank pane) shows only on a real page.
 //!
 //! The probe builds `fantastic-tui` debug (the page hook `window.__fantastic` is in debug builds
-//! only, #922), opens the canvas once and walks [`capture::plan`]: the agents grow by calls
-//! (`create` on the canvas), never by a relaunch; each state is set through the hook and kept by
-//! [`capture::shoot`]. The webkit states are taken in one WebKitGTK window on the same page
+//! only, #922) and walks [`capture::plan`]: the agents are chats seeded as records, so where
+//! the plan's count grows the page is closed, the new chats seeded (the host restarted) and the
+//! canvas opened again; each state is set through the hook and kept by [`capture::shoot`]. The webkit states are taken in one WebKitGTK window on the same page
 //! (`crate::webdriver`, its WebDriver screenshot endpoint); where the machine cannot host one
 //! (no WebKitWebDriver, no display), they are NOT CAPTURED with that reason in `run.json`. The
 //! artifacts dir keeps `capture/`: every `<state>.png` and `<state>.json`, `run.json` and
@@ -15,7 +15,7 @@
 use fantastic_e2e::browser::builds;
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
 use fantastic_e2e::browser::page_hook;
-use fantastic_e2e::browser::rig::Rig;
+use fantastic_e2e::browser::rig::{chat_cells, idle_plug, Rig, RigPage};
 use fantastic_e2e::capture::{self, report, Extra, Fut, Step, Surface};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::oslayer;
@@ -43,22 +43,34 @@ async fn debug_binary(rig: &Rig) -> Result<PathBuf> {
     Ok(dst)
 }
 
-/// Chat `c<i>`, a cell of the canvas, made by the canvas's `create` (no relaunch).
-async fn chat(rig: &Rig, i: usize) -> Result<()> {
-    let x = 40 + 560 * (i64::try_from(i % 2)?);
-    let y = 40 + 400 * (i64::try_from(i / 2)?);
-    let made = rig
-        .page_call(
-            CANVAS,
-            CANVAS,
-            json!({"type": "create", "record": {"id": format!("c{i}"), "handler_module": "vllm_backend.tools", "endpoint": "http://127.0.0.1:9", "model": "none",
-                "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"}, "meta": {"x": x, "y": y, "w": 520, "h": 360}}),
-        )
-        .await?;
-    if made.get("error").is_some() {
-        return Err(format!("could not make c{i}: {made}").into());
+/// Chats `c<from>`..`c<to>`, cells of the canvas seeded as records (a provider that is never
+/// asked), with no page open: the host stopped, the records written, the host started.
+async fn chats(rig: &mut Rig, from: usize, to: usize) -> Result<()> {
+    let ids: Vec<String> = (from..to).map(|i| format!("c{i}")).collect();
+    let mut at = Vec::new();
+    for (i, id) in (from..to).zip(&ids) {
+        let x = 40 + 560 * (i64::try_from(i % 2)?);
+        let y = 40 + 400 * (i64::try_from(i / 2)?);
+        at.push((id.as_str(), [x, y, 520, 360]));
     }
-    Ok(())
+    let (cells, agents) = chat_cells(&idle_plug(), &at);
+    rig.stop().await;
+    rig.init(&cells, &agents, false).await
+}
+
+/// The canvas page, open on the main canvas.
+async fn open_canvas(rig: &mut Rig) -> Result<RigPage> {
+    let rp = rig.page(1400, 900, &[]).await?;
+    rp.open(&rig.url_of(CANVAS)).await?;
+    Ok(rp)
+}
+
+/// The debug page draws the canvas and the agents list, and has the page hook.
+async fn up(pg: &Page) -> Result<bool> {
+    let ui = Ui::new(pg);
+    Ok(ui.until(30.0, || async { ui.canvas().present().await }).await?
+        && ui.until(30.0, || async { ui.agents_list().present().await }).await?
+        && page_hook::ready(pg, 30.0).await?)
 }
 
 /// The popup state's step: a double-click on empty canvas (spatial, right of the chats).
@@ -100,26 +112,38 @@ async fn webkit_window(rig: &Rig) -> std::result::Result<WebKitGtk, String> {
     WebKitGtk::start(&rig.url_of(CANVAS), 1400, 900, &rig.art).await.map_err(|e| e.to_string())
 }
 
-async fn walk(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, sheet: &mut Option<PathBuf>) -> Result<()> {
-    let ui = Ui::new(pg);
-    let up = ui.until(30.0, || async { ui.canvas().present().await }).await?
-        && ui.until(30.0, || async { ui.agents_list().present().await }).await?
-        && page_hook::ready(pg, 30.0).await?;
-    r.set("1 the debug page draws the canvas and has the page hook", up);
-    if !up {
-        return Ok(());
+/// The walk; the page errors of every page it opened go to `errs`.
+async fn walk(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, sheet: &mut Option<PathBuf>, errs: &mut Vec<String>) -> Result<()> {
+    let mut rp = open_canvas(rig).await?;
+    let first = up(&rp).await?;
+    r.set("1 the debug page draws the canvas and has the page hook", first);
+    if !first {
+        errs.extend(page_errors(&rp.logs()));
+        return rig.close_page(rp).await;
     }
     let dir = rig.art.join("capture");
     std::fs::create_dir_all(&dir)?;
     let (mut have, mut records) = (0, Vec::new());
-    // opened at the first webkit state, when the page holds its agent; closed after the walk
+    // opened at the first webkit state, when the page holds its agent; closed when the page
+    // closes (its chats change) or after the walk
     let mut wk: Option<std::result::Result<WebKitGtk, String>> = None;
     for s in capture::plan() {
         let want = s.agents.count();
-        while have < want {
-            chat(rig, have).await?;
-            have += 1;
+        if have < want {
+            if let Some(Ok(mut w)) = wk.take() {
+                w.close().await;
+            }
+            errs.extend(page_errors(&rp.logs()));
+            rig.close_page(rp).await?;
+            chats(rig, have, want).await?;
+            have = want;
+            rp = open_canvas(rig).await?;
+            if !up(&rp).await? {
+                return Err(format!("the page did not come back with {want} chats").into());
+            }
         }
+        let pg: &Page = &rp;
+        let ui = Ui::new(pg);
         let list = ui.agents_list();
         ui.until(30.0, || async { Ok(list.chats().await?.len() >= want) }).await?;
         let open: Option<Step> = match s.extra {
@@ -143,6 +167,8 @@ async fn walk(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value
     if let Some(Ok(mut w)) = wk {
         w.close().await;
     }
+    errs.extend(page_errors(&rp.logs()));
+    rig.close_page(rp).await?;
     report::write(&dir, &records)?;
     let (ok, note) = report::verdict(&records);
     info.insert("capture".into(), json!(note.lines().collect::<Vec<_>>()));
@@ -158,14 +184,11 @@ async fn walk(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value
 async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, sheet: &mut Option<PathBuf>) -> Result<()> {
     rig.binary = debug_binary(rig).await?;
     std::fs::write(rig.proj.join(NOTE), "# notes\n\nA file for the preview state.\n")?;
-    rig.make_home(None, "plug")?;
+    rig.make_home()?;
     rig.init(&[], &[], false).await?;
-    let rp = rig.page(1400, 900, &[]).await?;
-    rp.open(&rig.url_of(CANVAS)).await?;
-    let res = walk(rig, &rp, r, info, sheet).await;
-    let errs = page_errors(&rp.logs());
+    let mut errs = Vec::new();
+    let res = walk(rig, r, info, sheet, &mut errs).await;
     info.insert("page_errors".into(), json!(errs));
-    rig.close_page(rp).await?;
     res?;
     r.set("4 no page error", errs.is_empty());
     Ok(())

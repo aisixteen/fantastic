@@ -3,7 +3,7 @@
 //! Why whole product: the real host mounts two web_ws legs, and a real websocket connects to each route and calls what its leg's lines give.
 //!
 //! After one `canvas` run (which records `web`, `canvas_ws` — the one catch-all leg,
-//! `/{host}/ws` — and `user`), a second `web_ws` leg `page_ws` with `route: /page_ws/ws`
+//! `/{host}/ws`), a second `web_ws` leg `page_ws` with `route: /page_ws/ws`
 //! is seeded under the same `web`. `fantastic --headless` mounts both on one host:
 //! the canvas's socket (`/canvas_root/ws`) still connects and calls (the canvas's own
 //! `state`, as the page's leg), and the literal route answers as its own leg.
@@ -25,7 +25,7 @@ fn answered(v: &Value) -> bool {
 }
 
 async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    // the first `canvas` records `web`, `canvas_ws` and `user`
+    // the first `canvas` records `web` and `canvas_ws`
     rig.start().await?;
     rig.stop().await;
     let base = rig.proj.join(".fantastic");
@@ -68,7 +68,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut rig = Rig::new(&ctx.dir, false)?;
     rig.build(&[], None).await?;
-    rig.make_home(None, "plug")?;
+    rig.make_home()?;
     let mut r = Checks::new();
     let mut info = Map::new();
     let res = run(&mut rig, &mut r, &mut info).await;

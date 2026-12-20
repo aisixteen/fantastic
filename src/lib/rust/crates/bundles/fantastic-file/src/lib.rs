@@ -29,7 +29,7 @@ pub mod record;
 mod text;
 pub mod verbs;
 mod views;
-pub use views::VIEW_VERBS;
+pub use views::{HEAD_JS, VIEW_VERBS};
 mod watch;
 
 use async_trait::async_trait;
@@ -65,8 +65,8 @@ pub struct FileBundle {
 pub(crate) fn readonly_refusal() -> Value {
     rf::refusal_hint(
         rf::UNAUTHORIZED,
-        "agent is readonly",
-        "this leg accepts reads only; an operator may clear `readonly`",
+        REFUSALS.text("readonly"),
+        REFUSALS.text("readonly_hint"),
     )
 }
 
@@ -212,7 +212,14 @@ impl Handler for FileBundle {
         // Snapshot meta so concurrent updates don't race.
         let agent = match kernel.resolve_target(agent_id.as_str()) {
             Some(e) => Arc::clone(&e),
-            None => return Ok((Some(json!({"error": format!("no agent {agent_id}")})), None)),
+            None => {
+                return Ok((
+                    Some(
+                        json!({"error": REFUSALS.render("no_agent", &[("agent_id", &agent_id.to_string())])}),
+                    ),
+                    None,
+                ))
+            }
         };
         let meta = agent.record().meta.clone();
         // A VIEW is answered by its own verbs.
@@ -357,17 +364,17 @@ fn view_scope(
     }
     let mut r = rf::refusal(
         rf::UNAUTHORIZED,
-        format!(
-            "{verb}: {} is outside this {kind} view's path {}",
-            quote_str(rel),
-            quote_str(&own)
+        REFUSALS.render(
+            "outside_view",
+            &[
+                ("verb", verb),
+                ("path", &quote_str(rel)),
+                ("kind", &kind.to_string()),
+                ("own", &quote_str(&own)),
+            ],
         ),
     );
-    rf::with(
-        &mut r,
-        "hint",
-        json!("a view reaches only its own path; open a view of that path (open_view)"),
-    );
+    rf::with(&mut r, "hint", json!(REFUSALS.text("view_hint")));
     rf::with(&mut r, "path", json!(rel));
     Some(r)
 }
@@ -432,10 +439,12 @@ fn read_stream_reply(
         Ok(false) => {
             let mut v = rf::refusal(
                 rf::NOT_FOUND,
-                format!(
-                    "file {} not found{}",
-                    quote_str(path_str),
-                    fantastic_fs::not_found_hint(root, path_str)
+                REFUSALS.render(
+                    "file_not_found",
+                    &[
+                        ("path", &quote_str(path_str)),
+                        ("hint", &fantastic_fs::not_found_hint(root, path_str)),
+                    ],
                 ),
             );
             rf::with(&mut v, "path", json!(path_str));
@@ -481,11 +490,7 @@ fn target_arg<'a>(
 ) -> Result<&'a str, Value> {
     let root = clamped(root)?;
     match fantastic_fs::resolve(root, p) {
-        Ok(target) if target == root => Err(rf::bad(
-            verb,
-            name,
-            "a path inside the root, not the root itself",
-        )),
+        Ok(target) if target == root => Err(rf::bad(verb, name, REFUSALS.text("not_the_root"))),
         Ok(_) => Ok(p),
         Err(e) => Err(rf::refusal(rf::TRANSPORT_ERROR, e)),
     }
@@ -505,7 +510,7 @@ fn write_stream_reply(
     }
     let path_str = a.path.as_str();
     let Some(blob) = blob else {
-        let mut r = rf::missing("write_stream", "bytes (one raw chunk)");
+        let mut r = rf::missing("write_stream", REFUSALS.text("one_raw_chunk"));
         rf::with(&mut r, "arg", json!("bytes"));
         return r;
     };
@@ -546,12 +551,7 @@ async fn pump_reply(agent_id: &AgentId, a: &verbs::Pump, kernel: &Arc<Kernel>) -
         // The first write's `truncate` empties the file the next read comes from:
         // everything past the first chunk would be lost under a success reply —
         // the bare `{source_path}` form, sink and sink_path defaulted.
-        return rf::bad(
-            "pump",
-            "sink_path",
-            "another file than source_path when the sink is the source — a pump \
-             onto its own source truncates it after the first chunk",
-        );
+        return rf::bad("pump", "sink_path", REFUSALS.text("pump_sink_is_source"));
     }
     let d = match kernel.defer() {
         Ok(d) => d,
@@ -668,7 +668,10 @@ fn pump_read(p: Pumping, read: fantastic_kernel::Outcome) -> PumpStep {
         else {
             return p.done(rf::refusal(
                 rf::TRANSPORT_ERROR,
-                format!("pump: read from {} failed: {}", quote_str(&p.src), rmeta),
+                REFUSALS.render(
+                    "pump_read_failed",
+                    &[("src", &quote_str(&p.src)), ("meta", &rmeta.to_string())],
+                ),
             ));
         };
         let kernel = Arc::clone(&p.kernel);
@@ -690,7 +693,10 @@ fn pump_wrote(mut p: Pumping, rmeta: Value, wmeta: Value) -> PumpStep {
         if !wmeta.is_object() || wmeta.get("error").is_some_and(|e| !e.is_null()) {
             return p.done(rf::refusal(
                 rf::TRANSPORT_ERROR,
-                format!("pump: write to {} failed: {}", quote_str(&p.sink), wmeta),
+                REFUSALS.render(
+                    "pump_write_failed",
+                    &[("sink", &quote_str(&p.sink)), ("meta", &wmeta.to_string())],
+                ),
             ));
         }
         p.first = false;
@@ -711,10 +717,12 @@ fn pump_wrote(mut p: Pumping, rmeta: Value, wmeta: Value) -> PumpStep {
             _ => {
                 let v = rf::refusal(
                     rf::TRANSPORT_ERROR,
-                    format!(
-                        "pump: source {} made no progress at offset {}",
-                        quote_str(&p.src),
-                        p.offset
+                    REFUSALS.render(
+                        "pump_no_progress",
+                        &[
+                            ("src", &quote_str(&p.src)),
+                            ("offset", &p.offset.to_string()),
+                        ],
                     ),
                 );
                 p.done(v);
@@ -821,8 +829,8 @@ fn lands_exposed(root: &Path, allow: &[String], path: &str) -> bool {
 fn unexposed(verb: &str, path: &str) -> Value {
     let mut v = rf::refusal_hint(
         rf::NOT_FOUND,
-        format!("{verb}: {} is not exposed by this bridge", quote_str(path)),
-        "expose it first — `allow {path}` (whoever holds that grant)",
+        REFUSALS.render("not_exposed", &[("verb", verb), ("path", &quote_str(path))]),
+        REFUSALS.text("expose_hint"),
     );
     rf::with(&mut v, "path", json!(path));
     v
@@ -921,23 +929,14 @@ fn keep_exposed(out: &mut Value, allow: &[String], root: &Result<PathBuf, String
 }
 
 /// How an edit is written.
-const EDIT_GRAMMAR: &str = "one or more blocks: `<<<<<<< SEARCH` / <old lines> / `=======` / \
-     <new lines> / `>>>>>>> REPLACE`; each SEARCH must match its document EXACTLY ONCE. \
-     `edit` is a TRANSACTION over `edits:[{path, hunks, if_match?}]` — even one file rides \
-     the array; the blob holds every edit's hunks concatenated in `edits` order, split by \
-     the per-edit `hunks` count — with ONE file, `hunks` may be left out and every block \
-     applies to it; with several files, a block may name its file on its first line \
-     (`<<<<<<< SEARCH path`), and then no hunks are needed; any failure anywhere writes \
-     nothing. Text that holds conflict markers takes the 8-character fence instead: \
-     `<<<<<<<< SEARCH` / `========` / `>>>>>>>> REPLACE` (N `<`, `=`, `>` with N ≥ 8).";
+fn edit_grammar() -> &'static str {
+    REFUSALS.text("edit_grammar")
+}
 
 /// How a document rides a call: `compose`.
-const COMPOSE: &str = "every content-carrying verb (`write`, `edit`, `append`) takes its \
-     document in `bytes`, one JSON string in the payload: the document exactly as it should \
-     land, with each newline written `\\n`, each quote `\\\"` and each backslash `\\\\` — the \
-     JSON escapes are undone before it is written, so nothing else is escaped and no fence \
-     is needed. An edit names its files as an array in the payload: \
-     `\"edits\": [{\"path\": \"a.py\", \"hunks\": 2}]`.";
+fn compose() -> &'static str {
+    REFUSALS.text("compose")
+}
 
 /// The reflect: identity + the resolved root + the readonly flag + the
 /// auth posture, in a fixed key order. It NEVER refuses — a root that escapes
@@ -958,8 +957,8 @@ fn reflect_reply(
     out.insert("root".to_string(), json!(root_display));
     out.insert("readonly".to_string(), json!(readonly_flag(meta)));
     out.insert("allow_count".to_string(), json!(allow_list(meta).len()));
-    out.insert("edit_grammar".to_string(), json!(EDIT_GRAMMAR));
-    out.insert("compose".to_string(), json!(COMPOSE));
+    out.insert("edit_grammar".to_string(), json!(edit_grammar()));
+    out.insert("compose".to_string(), json!(compose()));
     if let Some(e) = root_error {
         out.insert("root_error".to_string(), json!(e));
     }
@@ -979,7 +978,7 @@ fn list_reply(agent_id: &AgentId, root: &Result<PathBuf, String>, a: &verbs::Lis
         Ok(Listing::Absent) => {
             let mut v = rf::refusal(
                 rf::NOT_FOUND,
-                format!("path {} does not exist", quote_str(path_str)),
+                REFUSALS.render("path_missing", &[("path", &quote_str(path_str))]),
             );
             rf::with(&mut v, "path", json!(path_str));
             return v;
@@ -988,7 +987,7 @@ fn list_reply(agent_id: &AgentId, root: &Result<PathBuf, String>, a: &verbs::Lis
             return rf::bad(
                 "list",
                 "path",
-                &format!("a directory; {} is not one", quote_str(path_str)),
+                &REFUSALS.render("not_a_dir", &[("path", &quote_str(path_str))]),
             )
         }
         Err(e) => return rf::refusal(rf::TRANSPORT_ERROR, e),
@@ -1019,8 +1018,9 @@ fn list_reply(agent_id: &AgentId, root: &Result<PathBuf, String>, a: &verbs::Lis
     json!({
         "path": path_str,
         "files": files,
-        "origin": format!(
-            "{agent_id} list {path_str} — list {{path: {path_str}}}; changes as files change"
+        "origin": REFUSALS.render(
+            "list_origin",
+            &[("agent_id", &agent_id.to_string()), ("path", path_str)],
         ),
     })
 }
@@ -1067,7 +1067,7 @@ fn delete_reply(root: &Result<PathBuf, String>, a: &verbs::Delete, readonly: boo
         (Ok(false), Ok(false)) => {
             let mut v = rf::refusal(
                 rf::NOT_FOUND,
-                format!("path {} does not exist", quote_str(path_str)),
+                REFUSALS.render("path_missing", &[("path", &quote_str(path_str))]),
             );
             rf::with(&mut v, "path", json!(path_str));
             return v;
@@ -1102,7 +1102,7 @@ fn rename_reply(root: &Result<PathBuf, String>, a: &verbs::Rename, readonly: boo
         Ok(false) => {
             let mut v = rf::refusal(
                 rf::NOT_FOUND,
-                format!("path {} does not exist", quote_str(old)),
+                REFUSALS.render("path_missing", &[("path", &quote_str(old))]),
             );
             rf::with(&mut v, "path", json!(old));
             return v;
@@ -1163,3 +1163,7 @@ mod tests_watch_missing;
 /// The descriptions of this crate's verb and record schemas, by key (#760).
 pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
     fantastic_kernel::texts::Texts::new(include_str!("res/schema.txt"));
+
+/// This crate's refusal and error texts, by key (#760).
+pub(crate) static REFUSALS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/refusals.txt"));

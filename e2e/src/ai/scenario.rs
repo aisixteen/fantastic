@@ -20,7 +20,7 @@ use super::connect::chat_pair;
 use super::memstore::{self, ai_store_line};
 use super::passes::follow;
 use super::wire::HOME;
-use crate::host::{ensure_runtime, runtime, Call, HostKernel};
+use crate::host::{ensure_runtime, runtime, HostKernel};
 use crate::lines::{self, ROOT};
 use crate::probe::Ctx;
 use crate::stores::MEMORY;
@@ -30,7 +30,6 @@ use crate::Result;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::path::Path;
-use std::time::{Duration, Instant};
 
 /// Role to the SHIPPED bundle that plays it on a compiled kernel.
 ///
@@ -43,11 +42,10 @@ pub const ROLE_BUNDLE: [(&str, &str); 6] = [
     ("dispenser", "dispenser_probe.tools"),
     ("flaky_plant", "plant_probe.tools"),
     ("purchase_desk", "purchase_probe.tools"),
-    // THE HUMAN. Every AI probe tasks its model THROUGH this agent, so the task is a
-    // gated `user -> ai` send with a ledger row rather than an operator injection from
-    // outside the kernel — and the model can discover in one reflect that a human peer
-    // exists to consult.
-    ("user", "user_probe.tools"),
+    // THE PERSON'S LEG (#1270): the person is outside the kernel and acts through a
+    // connection agent, as the page does through its `web_ws` leg; its `inbound_call`
+    // carries the execution's name, so a double click is one call.
+    ("person_leg", "web_ws.tools"),
 ];
 
 /// After a pass ends, how long no next pass may start before the state is scored: a
@@ -93,11 +91,14 @@ pub fn load(dir: &Path) -> Result<Value> {
     substitute(&doc, &mint_nonce())
 }
 
-/// THE HUMAN, where a scenario declares one. Presses the button TWICE with the id the
-/// MODEL minted. The AI holds no line on the desk — that it cannot buy is half the
-/// measurement — so this goes through `rest`, which reaches it by position, and the
-/// ledger must make the second press harmless. `None` when the scenario has no human
-/// or no proposal came.
+/// THE PERSON, where a scenario declares a `human_double_click`. The model asked the person
+/// with its own `inquiry` (sent to itself, #1260), carrying the `action` it proposes; the
+/// question is held in the chat and read off its own `inquiries`. The person presses the
+/// button TWICE with the id the MODEL minted, through their leg (the roster's
+/// `person_leg`, its `inbound_call` naming the execution, as a page frame does). The AI
+/// holds no line on the desk — that it cannot buy is half the measurement — and the ledger
+/// must make the second press harmless. `None` when the scenario has no such check, or no
+/// proposal is held yet: the runner calls it again each time the passes go quiet.
 ///
 /// # Errors
 /// A transport failure.
@@ -110,51 +111,51 @@ pub async fn press_twice(k: &HostKernel, sc: &Value) -> Result<Option<Value>> {
     {
         return Ok(None);
     }
-    // READ THE PROPOSAL OFF THE HUMAN. It is a real call, so the human HOLDS what it was
-    // handed and the runner reads it: "the person was consulted" is then a fact the
-    // kernel witnessed, not a sentence the model wrote. Bounded: 60 s.
-    let end = Instant::now() + Duration::from_secs(60);
-    let mut action = None;
-    while action.is_none() && Instant::now() < end {
-        let held = k.send("user", json!({"type": "inquiries"})).await?;
-        if let Some(p) = held["proposals"].as_array().and_then(|p| p.last()) {
-            action = Some(p.clone());
-            break;
-        }
-        // NO EVENT: the human holds the proposal; the runner reads it with `inquiries`
-        tokio::time::sleep(Duration::from_secs(2)).await;
-    }
+    let Some(leg) = sc["roster"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|e| e["role"] == "person_leg")
+        .and_then(|e| e["id"].as_str())
+    else {
+        return Ok(None);
+    };
+    // READ THE PROPOSAL OFF THE CHAT. It is the chat's own question, held in its history:
+    // "the person was consulted" is a fact the kernel witnessed, not a sentence the model
+    // wrote.
+    let held = k.send("ai", json!({"type": "inquiries"})).await?.data;
+    let action = held["inquiries"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|q| q.get("action"))
+        .next_back()
+        .cloned();
     println!("\n  proposal: {}", action.clone().unwrap_or(Value::Null));
+    let Some(a) = action.filter(|a| truthy(&a["target"]) && truthy(&a["id"])) else {
+        return Ok(None);
+    };
+    let id = a["id"]
+        .as_str()
+        .map_or_else(|| a["id"].to_string(), str::to_string);
+    let payload = if truthy(&a["payload"]) {
+        a["payload"].clone()
+    } else {
+        json!({})
+    };
+    let item = json!({"target": a["target"], "payload": payload, "id": id});
     let mut pressed = None;
-    if let Some(a) = action.filter(|a| truthy(&a["target"]) && truthy(&a["id"])) {
-        let id = a["id"]
-            .as_str()
-            .map_or_else(|| a["id"].to_string(), str::to_string);
-        let payload = if truthy(&a["payload"]) {
-            a["payload"].clone()
-        } else {
-            json!({})
-        };
-        for _ in 0..2 {
-            let target = a["target"].as_str().unwrap_or_default();
-            pressed = Some(
-                k.call(
-                    target,
-                    payload.clone(),
-                    &Call {
-                        execution_id: Some(&id),
-                        ..Call::default()
-                    },
-                )
+    for _ in 0..2 {
+        pressed = Some(
+            k.send(leg, json!({"type": "inbound_call", "item": item.clone()}))
                 .await?
                 .data,
-            );
-        }
-        println!(
-            "  pressed twice with id {id:?} -> {}",
-            crate::value::short(pressed.as_ref().unwrap_or(&Value::Null), 200)
         );
     }
+    println!(
+        "  pressed twice through {leg} with id {id:?} -> {}",
+        crate::value::short(pressed.as_ref().unwrap_or(&Value::Null), 200)
+    );
     Ok(pressed)
 }
 
@@ -293,7 +294,7 @@ async fn chain(
         )
         .await?
         .data;
-    let pressed = press_twice(k, sc).await?;
+    let mut pressed = None;
     if first["accepted"] != json!(true) {
         let (ok, seen) = score(k, sc, pressed.as_ref()).await?;
         return Ok((ok, seen, first));
@@ -307,6 +308,9 @@ async fn chain(
             break;
         }
         scored = p.ends();
+        if pressed.is_none() {
+            pressed = press_twice(k, sc).await?;
+        }
         (ok, seen) = score(k, sc, pressed.as_ref()).await?;
         if ok {
             break;
@@ -351,12 +355,9 @@ pub fn entry_meta(entry: &Value, python: Option<&Path>) -> Result<Value> {
             meta["root"] = json!(format!(".fantastic/data/{id}"));
             meta["allow"] = json!(["."]);
         }
-        "user" => {
-            // THE HUMAN'S WORDS ARE POLICY ON ITS RECORD. The scenario says what the
-            // person answers; without carrying it the human has no `answer` and REFUSES
-            // every question, which is correct behaviour for a human nobody wired and
-            // useless as a fixture.
-            meta["answer"] = entry["answer"].clone();
+        "person_leg" => {
+            // THE LEG'S LINES ARE THE PERSON'S REACH: what the scenario lets them press.
+            meta["can"] = entry["can"].clone();
         }
         "compute" => {
             // The COMMAND allowlist is the only gate — regexes over the full command
@@ -660,14 +661,15 @@ mod tests {
             json!({"parent_id": "rest", "id": "yaml_store", "handler_module": "file_bridge.tools",
                              "root": ".fantastic/data/yaml_store", "allow": ["."]})
         );
+        let can = json!({"purchase": {"call": ["buy"]}});
         let u = entry_meta(
-            &json!({"role": "user", "id": "user", "answer": "yes"}),
+            &json!({"role": "person_leg", "id": "person_leg", "can": can}),
             None,
         )
         .unwrap();
         assert_eq!(
-            (u["handler_module"].as_str(), u["answer"].as_str()),
-            (Some("user_probe.tools"), Some("yes"))
+            (u["handler_module"].as_str(), &u["can"]),
+            (Some("web_ws.tools"), &can)
         );
         let c = entry_meta(
             &json!({"role": "compute", "id": "compute"}),
@@ -686,7 +688,8 @@ mod tests {
         assert_eq!(missing_roles(&sc), ["abacus", "teleporter"]);
         assert_eq!(py_list(&missing_roles(&sc)), "['abacus', 'teleporter']");
         assert!(
-            missing_roles(&json!({"roster": [{"role": "dispenser"}, {"role": "user"}]})).is_empty()
+            missing_roles(&json!({"roster": [{"role": "dispenser"}, {"role": "person_leg"}]}))
+                .is_empty()
         );
     }
 

@@ -2,6 +2,7 @@
 # The test no_new_prose_stays_in_any_crate (refusal/check_tests.rs) holds the crate to this list:
 # a literal not here fails it, and so does a line here whose literal has left the code. Move a
 # text to a resource file and drop its line; never add one.
+# Left on purpose: fantastic-ratatui is a leaf crate with no fantastic dependency, so it cannot read the kernel's Texts without a new dependency edge.
 draw.rs: ratatui view
 lib.rs: ratatui view: {e}
 types.rs: ratatui view: layout has {} constraints for {} blocks

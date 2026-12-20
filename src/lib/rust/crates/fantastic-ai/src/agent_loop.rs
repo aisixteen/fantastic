@@ -52,8 +52,7 @@ pub struct BackendConfig {
     /// ([`crate::context::resolve_context_window`]). A server backend cannot
     /// know its model's window and keeps [`crate::constants::DEFAULT_CONTEXT_WINDOW`]
     /// (the record's `context_window` is the lever); a backend that can READ the
-    /// real one says so here (foundation_models_backend: the SDK's
-    /// `contextSize`). Its schema's `context_window` default is the same number
+    /// real one says so here. Its schema's `context_window` default is the same number
     /// ([`crate::schema::schema_with_window`]).
     pub model_window: i64,
 }
@@ -97,7 +96,7 @@ impl From<crate::assembly::BlockFail> for GenFailure {
             crate::assembly::BlockFail::FoldAnchor(e) => Self::FoldAnchor(e),
             // the helper's steps answer every task request before they end
             crate::assembly::BlockFail::Pending => Self::Store(MemoryStoreError(
-                "a helper's task request was left unanswered".to_string(),
+                crate::REFUSALS.text("helper_unanswered").to_string(),
             )),
         }
     }
@@ -224,7 +223,7 @@ fn observed(run: &mut Run, how: Result<Generation, GenFailure>) {
 /// the notice is the request's last message, after them. No imperative: the model decides
 /// what to answer.
 fn arrived_notice(n: usize) -> String {
-    format!("[{n} message(s) arrived while you were working — they are above.]")
+    crate::REFUSALS.render("loop.arrived", &[("n", &n.to_string())])
 }
 
 /// A PASS'S FIRST STEP: take the tail, assemble, send the request; the step ends there.
@@ -844,7 +843,7 @@ fn projection_failure(f: crate::projection::ProjectFail) -> GenFailure {
         ProjectFail::FoldAnchor(e) => GenFailure::FoldAnchor(e),
         // the projection's steps answer every summary before they end
         ProjectFail::Pending => GenFailure::Store(MemoryStoreError(
-            "a helper's task request was left unanswered".to_string(),
+            crate::REFUSALS.text("helper_unanswered").to_string(),
         )),
     }
 }
@@ -999,8 +998,6 @@ fn ask(rec: Box<PassRec>) -> futures_util::future::BoxFuture<'static, ()> {
             &self_id,
             request,
             None,
-            // the chat's own effort, from its knobs
-            None,
             deadline,
             abort,
             live as Arc<dyn crate::provider::Live>,
@@ -1054,14 +1051,27 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     let bound = crate::model_format::read::at_bound(report.stop_reason.as_deref());
     // THE END OF THE ANSWER (#947): it ends at its first `done` or `stop`, or on a repeat
     let decl = rec.cur().decl;
-    let ((mut read, repeated, kept_len), refused) = crate::model_format::map::capture(|| {
-        let (kept, repeated) = crate::model_format::end::settle(&raw, decl);
-        (
-            crate::model_format::read::read_at(kept, decl, bound),
-            repeated,
-            kept.len(),
-        )
-    });
+    let ((mut read, repeated, kept_len, after), refused) =
+        crate::model_format::map::capture(|| {
+            let (kept, repeated) = crate::model_format::end::settle(&raw, decl);
+            // calls written after the answer's `done` are cut and told (#1159); a `stop`
+            // ends the chain (#947), so what follows it is cut and no note asks a pass
+            let after = crate::model_format::end::after_terminal(&raw, decl)
+                .filter(|(name, _)| name != "stop")
+                .map(|(name, n)| {
+                    crate::model_format::hint::note(
+                        decl.dialect,
+                        crate::model_format::hint::Fault::AfterDone,
+                        &[("name", &name), ("n", &n.to_string())],
+                    )
+                });
+            (
+                crate::model_format::read::read_at(kept, decl, bound),
+                repeated,
+                kept.len(),
+                after,
+            )
+        });
     if let Some(fault) = refused {
         let e = ProviderError::permanent(
             crate::model_format::texts::FAULT_RENDER_REFUSED.replace("{detail}", &fault),
@@ -1082,7 +1092,11 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     if thought_cut {
         reask_whole(
             &mut read,
-            thinking_note(crate::model_format::NOTICE_THINKING_CUT, &rec.meta),
+            thinking_note(
+                crate::model_format::hint::Fault::ThinkingCut.text(),
+                &rec.meta,
+                &rec.run.kernel,
+            ),
         );
     }
     // A REPEAT (#947): nothing of the answer runs, it is re-asked with a note naming the call
@@ -1091,7 +1105,7 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
         reask_whole(
             &mut read,
             crate::model_format::fill(
-                crate::model_format::NOTICE_REPEAT,
+                crate::model_format::hint::Fault::Repeat.text(),
                 &[("name", name), ("count", &n)],
             ),
         );
@@ -1140,9 +1154,10 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     if read.bad.is_none() && !read.open && !read.cut && !crate::route::acts(&read.text) {
         // the no-call reminder in the model's own form; a refusal fails the pass
         let (text, refused) = crate::model_format::map::capture(|| {
-            crate::model_format::map::in_dialect(
+            crate::model_format::hint::note(
                 rec.cur().decl.dialect,
-                crate::model_format::texts::texts(crate::model_format::Section::NoCall),
+                crate::model_format::hint::Fault::NoCall,
+                &[],
             )
         });
         if let Some(fault) = refused {
@@ -1180,6 +1195,14 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
             read.slips = None;
             read.bad = read.unran.take();
         }
+    }
+    // CALLS AFTER THE END (#1159): the accepted answer carries the note beside its replies;
+    // it is no slip, so it counts toward nothing
+    if let (None, Some(note)) = (&read.bad, after) {
+        read.slips = Some(match read.slips.take() {
+            Some(s) => format!("{s}\n\n{note}"),
+            None => note,
+        });
     }
     let Some(why) = read.bad.take() else {
         // THE ACCEPTED ATTEMPT: its view's chain is kept, its pins go
@@ -1246,6 +1269,7 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
         rec.reason = Some(thinking_note(
             crate::model_format::STOP_REASON_THINKING,
             &rec.meta,
+            &rec.run.kernel,
         ));
     }
     rec.cut_before |= thought_cut;
@@ -1839,8 +1863,13 @@ async fn retry(mut run: Run, message: String) {
         "role": "user",
         "parent": Value::Null,
         "kind": "notice",
-        "content": format!(
-            "[retry {attempt}/{retries}] the link dropped ({message}) — retrying the pass"
+        "content": crate::REFUSALS.render(
+            "loop.retry",
+            &[
+                ("attempt", &attempt.to_string()),
+                ("retries", &retries.to_string()),
+                ("message", &message.to_string()),
+            ],
         ),
     });
     // the visible notice row is a step; the retry goes on once the store took it
@@ -1889,10 +1918,7 @@ fn failed_row(run: &Run, reason: &str) -> Value {
     json!({
         "role": "user",
         "kind": "error",
-        "content": format!(
-            "[pass failed] {reason}. No answer was stored, and nothing this pass meant \
-             to send was dispatched."
-        ),
+        "content": crate::REFUSALS.render("loop.pass_failed", &[("reason", reason)]),
         "id": run.kernel.mint_id(),
         "parent": run.parent,
     })
@@ -2080,9 +2106,15 @@ fn first_line(report: &str) -> &str {
 
 /// `template` (the re-ask after a thinking cut, [`crate::think::THINKING_CUT`], or the
 /// stop after a second one) naming the cap of the chat's pass
-/// ([`crate::record::thinking_cap`]).
-fn thinking_note(template: &str, meta: &Map<String, Value>) -> String {
-    let budget = crate::record::thinking_cap(&crate::record::knobs_of(meta)).unwrap_or_default();
+/// ([`crate::record::thinking_cap`]): its provider's `max_tokens` (#632), read from the
+/// provider's record (`meta` is the chat's).
+fn thinking_note(template: &str, meta: &Map<String, Value>, kernel: &Kernel) -> String {
+    let provider = meta
+        .get(crate::remote_provider::PROVIDER_FIELD)
+        .and_then(Value::as_str)
+        .map(|p| crate::helpers::agent_meta(&AgentId::from(p), kernel))
+        .unwrap_or_default();
+    let budget = crate::record::thinking_cap(&provider).unwrap_or_default();
     crate::model_format::fill(template, &[("budget", &budget.to_string())])
 }
 

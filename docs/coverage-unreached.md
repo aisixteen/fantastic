@@ -248,22 +248,6 @@ Error paths (27), by file and line
 - `src/lib/rust/crates/bundles/fantastic-file/src/text.rs`: 233, 297, 333, 337, 341, 584, 611, 725
 - `src/lib/rust/crates/bundles/fantastic-file/src/views.rs`: 91, 273, 304, 407, 693, 786, 865
 
-## fantastic-foundation-models-backend
-
-Public functions (1)
-
-- `system` at `src/lib/rust/crates/bundles/fantastic-foundation-models-backend/src/lib.rs:73`
-
-Verb handlers (5)
-
-- `src/lib/rust/crates/bundles/fantastic-foundation-models-backend/src/system.rs:223` `"ios" => "iOS",`
-- `src/lib/rust/crates/bundles/fantastic-foundation-models-backend/src/system.rs:224` `"visionos" => "visionOS",`
-- `src/lib/rust/crates/bundles/fantastic-foundation-models-backend/src/system.rs:225` `"tvos" => "tvOS",`
-- `src/lib/rust/crates/bundles/fantastic-foundation-models-backend/src/system.rs:226` `"watchos" => "watchOS",`
-- `src/lib/rust/crates/bundles/fantastic-foundation-models-backend/src/system.rs:227` `"windows" => "Windows",`
-
-Error paths (0), by file and line
-
 ## fantastic-fs
 
 Public functions (12)
@@ -567,47 +551,6 @@ Verb handlers (0)
 Error paths (2), by file and line
 
 - `src/tui/crates/fantastic-home/src/menu.rs`: 241, 247
-
-## fantastic-setup
-
-Public functions (25)
-
-- `within` at `src/tui/crates/fantastic-setup/src/ai.rs:104`
-- `here` at `src/tui/crates/fantastic-setup/src/ai.rs:95`
-- `to_kernel` at `src/tui/crates/fantastic-setup/src/ai.rs:196`
-- `store_key` at `src/tui/crates/fantastic-setup/src/ai.rs:167`
-- `asker` at `src/tui/crates/fantastic-setup/src/ai.rs:151`
-- `chat_store` at `src/tui/crates/fantastic-setup/src/ai.rs:58`
-- `asker_may_create` at `src/tui/crates/fantastic-setup/src/ai.rs:188`
-- `own_item` at `src/tui/crates/fantastic-setup/src/ai.rs:126`
-- `asker_secret` at `src/tui/crates/fantastic-setup/src/ai.rs:139`
-- `set_mode` at `src/tui/crates/fantastic-setup/src/keys.rs:186`
-- `ensure_store` at `src/tui/crates/fantastic-setup/src/keys.rs:142`
-- `stored` at `src/tui/crates/fantastic-setup/src/keys.rs:300`
-- `mode` at `src/tui/crates/fantastic-setup/src/keys.rs:51`
-- `ensure_stores` at `src/tui/crates/fantastic-setup/src/keys.rs:114`
-- `store` at `src/tui/crates/fantastic-setup/src/keys.rs:245`
-- `shell_stored` at `src/tui/crates/fantastic-setup/src/keys.rs:305`
-- `model` at `src/tui/crates/fantastic-setup/src/saved.rs:50`
-- `endpoint` at `src/tui/crates/fantastic-setup/src/saved.rs:53`
-- `handler` at `src/tui/crates/fantastic-setup/src/saved.rs:47`
-- `prefer` at `src/tui/crates/fantastic-setup/src/saved.rs:201`
-- `text_of` at `src/tui/crates/fantastic-setup/src/setup.rs:176`
-- `check_backend` at `src/tui/crates/fantastic-setup/src/setup.rs:117`
-- `from_saved` at `src/tui/crates/fantastic-setup/src/wizard.rs:165`
-- `create` at `src/tui/crates/fantastic-setup/src/wizard.rs:143`
-- `free_id` at `src/tui/crates/fantastic-setup/src/wizard.rs:27`
-
-Verb handlers (0)
-
-Error paths (70), by file and line
-
-- `src/tui/crates/fantastic-setup/src/ai.rs`: 238, 256, 352, 353, 361, 364, 373, 374, 403
-- `src/tui/crates/fantastic-setup/src/keys.rs`: 85, 91, 130, 147, 148, 156, 177, 190, 195, 203, 206, 207, 229, 230, 249, 250, 254, 262, 263, 273, 274, 283, 284, 343
-- `src/tui/crates/fantastic-setup/src/root_ai.rs`: 120, 125, 149, 159, 221, 268
-- `src/tui/crates/fantastic-setup/src/saved.rs`: 77, 88, 148, 170, 175, 186, 191, 192, 204, 209
-- `src/tui/crates/fantastic-setup/src/setup.rs`: 120, 195, 196, 228, 232, 240, 256, 278
-- `src/tui/crates/fantastic-setup/src/wizard.rs`: 42, 51, 66, 76, 81, 84, 108, 116, 128, 157, 172, 175, 205
 
 ## fantastic-tui
 

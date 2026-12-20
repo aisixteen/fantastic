@@ -17,9 +17,9 @@
 //! 4. Each id is decoded with special tokens kept and streamed as a token; the chat's
 //!    `stop` strings end the text before the first one.
 //!
-//! `max_new` is the pass's `max_tokens`, else the chat's, else
-//! [`DEFAULT_PASS_TOKENS`]. The `k=v` pairs are the chat's sampling knobs among
-//! [`SAMPLING`], each only when the chat sets it. The effort (#965) has no control here:
+//! `max_new` is the pass's `max_tokens`, else the provider's, else
+//! [`DEFAULT_PASS_TOKENS`]. The `k=v` pairs are the provider's sampling knobs among
+//! [`SAMPLING`] (#632), each only when its record sets it. The effort (#965) has no control here:
 //! it is ignored, and `reflect` says so.
 
 #![deny(missing_docs)]
@@ -53,11 +53,13 @@ pub const HANDLER_MODULE: &str = "stdio_backend.tools";
 /// The name every refusal and error carries.
 pub(crate) const BACKEND: &str = "stdio_backend";
 
-/// The chat's knobs sent to the engine as `k=v` pairs, in this order, each only when set.
+/// The provider's knobs sent to the engine as `k=v` pairs, in this order, each only when set.
 pub const SAMPLING: [&str; 5] = ["temperature", "top_p", "top_k", "min_p", "seed"];
 
 /// What `reflect` says of a pass's effort (#965): this backend sends none.
-pub const EFFORT_IGNORED: &str = "ignored: the engine protocol has no reasoning control";
+pub fn effort_ignored() -> &'static str {
+    REFUSALS.text("effort_ignored")
+}
 
 /// What the bundle is for — its one short man text.
 const MAN: &str = include_str!("res/man.txt");
@@ -114,7 +116,7 @@ struct StdioProvider {
     /// The pass's `call_form` (the calling chat's, sent with its `complete`, #1149): which of our own forms a model with no native dialect is
     /// written in (such a model has no bundled template, and its pass is refused).
     call_form: Option<String>,
-    /// The `k=v` pairs of every request: the chat's knobs among [`SAMPLING`].
+    /// The `k=v` pairs of every request: the provider's knobs among [`SAMPLING`].
     params: Vec<(String, String)>,
     /// The chat's stop strings.
     stop: Vec<String>,
@@ -163,10 +165,16 @@ impl Provider for StdioProvider {
             })
             .await
             .map_err(|e| {
-                ProviderError::raised(format!("{BACKEND}: encoding the prompt failed: {e}"))
+                ProviderError::raised(REFUSALS.render(
+                    "encoding_failed",
+                    &[("backend", BACKEND), ("e", &e.to_string())],
+                ))
             })?
             .map_err(|e| {
-                ProviderError::raised(format!("{BACKEND}: encoding the prompt failed: {e}"))
+                ProviderError::raised(REFUSALS.render(
+                    "encoding_failed",
+                    &[("backend", BACKEND), ("e", &e.to_string())],
+                ))
             })?
         };
         let max_new = max_tokens
@@ -239,13 +247,20 @@ impl StdioProvider {
         let tok = tokio::task::spawn_blocking(move || tokenizers::Tokenizer::from_file(&path))
             .await
             .map_err(|e| {
-                ProviderError::raised(format!("{BACKEND}: reading the tokenizer failed: {e}"))
+                ProviderError::raised(REFUSALS.render(
+                    "tokenizer_read_failed",
+                    &[("backend", BACKEND), ("e", &e.to_string())],
+                ))
             })?
             .map_err(|e| {
                 ProviderError::permanent(
-                    format!(
-                        "{BACKEND}: the tokenizer `{}` cannot be read: {e}",
-                        self.tokenizer
+                    REFUSALS.render(
+                        "tokenizer_unreadable",
+                        &[
+                            ("backend", BACKEND),
+                            ("tokenizer", &self.tokenizer),
+                            ("e", &e.to_string()),
+                        ],
                     ),
                     fantastic_kernel::refusal::NOT_FOUND,
                 )
@@ -317,9 +332,12 @@ impl Reading {
                     self.out(rest);
                 }
             }
-            Err(e) => self.pending.push_back(Err(ProviderError::raised(format!(
-                "{BACKEND}: decoding failed: {e}"
-            )))),
+            Err(e) => self
+                .pending
+                .push_back(Err(ProviderError::raised(REFUSALS.render(
+                    "decoding_failed",
+                    &[("backend", BACKEND), ("e", &e.to_string())],
+                )))),
         }
         self.end(why);
     }
@@ -342,9 +360,9 @@ impl Reading {
     async fn next_event(&mut self) {
         while self.pending.is_empty() && !self.finished {
             let Some((_, session)) = self.slot.session.as_mut() else {
-                self.fail(ProviderError::transport(format!(
-                    "{BACKEND}: the engine is gone"
-                )));
+                self.fail(ProviderError::transport(
+                    REFUSALS.render("engine_gone", &[("backend", BACKEND)]),
+                ));
                 return;
             };
             let line = match session.next_line(&self.command, self.idle).await {
@@ -374,8 +392,9 @@ impl Reading {
                             }
                         }
                         Ok(None) => {}
-                        Err(e) => self.fail(ProviderError::raised(format!(
-                            "{BACKEND}: decoding failed: {e}"
+                        Err(e) => self.fail(ProviderError::raised(REFUSALS.render(
+                            "decoding_failed",
+                            &[("backend", BACKEND), ("e", &e.to_string())],
                         ))),
                     }
                 }
@@ -426,6 +445,9 @@ pub struct StdioRecord {
     /// The fields every provider takes.
     #[serde(flatten)]
     pub provider: ProviderRecord,
+    /// The request knobs this provider sends with every pass, loaded from its own settings (#632).
+    #[serde(flatten)]
+    pub knobs: fantastic_ai::record::RequestKnobs,
 }
 
 fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; StdioRecord);
@@ -519,10 +541,9 @@ fn build_provider_with(
         })
         .unwrap_or_default();
     if command.first().is_none_or(|p| p.trim().is_empty()) {
-        return Arc::new(Unconfigured(ProviderError::value_error(format!(
-            "{BACKEND}: `command` is required on the agent record — nothing is guessed \
-             (update_agent <id> command=[…])"
-        ))));
+        return Arc::new(Unconfigured(ProviderError::value_error(
+            REFUSALS.render("command_required", &[("backend", BACKEND)]),
+        )));
     }
     let (tokenizer, model) = match (
         helpers::required_meta(&meta, "tokenizer", BACKEND),
@@ -585,13 +606,17 @@ fn reflect_reply(agent_id: &AgentId, kernel: &Kernel) -> Value {
     for k in ["command", "tokenizer"] {
         out.insert(k.to_string(), meta.get(k).cloned().unwrap_or(Value::Null));
     }
-    out.insert("effort".to_string(), json!(EFFORT_IGNORED));
+    out.insert("effort".to_string(), json!(effort_ignored()));
     Value::Object(out)
 }
 
 /// The descriptions of this crate's record schema, by key (#760).
 pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
     fantastic_kernel::texts::Texts::new(include_str!("res/schema.txt"));
+
+/// This crate's refusal and error texts, by key (#760).
+pub(crate) static REFUSALS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/refusals.txt"));
 
 #[cfg(test)]
 mod tests;

@@ -44,7 +44,7 @@ pub struct Src<'a> {
     pub done: &'a std::collections::HashSet<AgentId>,
     /// Agents that ship a ratatui view.
     pub ratatui: &'a std::collections::HashSet<AgentId>,
-    /// The shell's terminal, the id the root names (`term_id`).
+    /// The terminal the pane shows (the cell `fantastic run` made).
     pub term: Option<&'a str>,
 }
 
@@ -204,9 +204,7 @@ pub fn render(
             (true, false) => theme::OPENED,
             _ => ' ',
         };
-        let node = if r.kind == PanelKind::Setup {
-            '+'
-        } else if view == SideView::Flat && r.depth > 0 {
+        let node = if view == SideView::Flat && r.depth > 0 {
             '#'
         } else if r.live {
             theme::NODE_LIVE

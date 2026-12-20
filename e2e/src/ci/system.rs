@@ -43,8 +43,10 @@ pub const KIOSK_USER: &str = "fantastic";
 pub const KIOSK_HOME: &str = "/home/fantastic";
 /// The system canvas's folder.
 pub const SYSTEM_DIR: &str = "/home/fantastic/system";
-/// The system canvas's run file.
-pub const SYSTEM_RUN: &str = "/home/fantastic/system/.fantastic/cli/canvas.yaml";
+/// The system canvas's lock: the pid of the kernel that holds its folder.
+pub const SYSTEM_LOCK: &str = "/home/fantastic/system/.fantastic/lock.yaml";
+/// The system canvas's web host record: the port it serves on.
+pub const SYSTEM_WEB: &str = "/home/fantastic/system/.fantastic/agents/web/agent.yaml";
 /// The user unit the system canvas runs in.
 pub const UNIT: &str = "fantastic-system.service";
 /// The six system agents.
@@ -65,7 +67,7 @@ pub const PSK: &str = "fantastic-ci-psk";
 /// The QEMU user network.
 pub const SUBNET: &str = "10.0.2.0/24";
 
-/// What the steps share: the system canvas's run file (its port, its pid), set by `system`.
+/// What the steps share: the system canvas's port and pid (its web record's and its lock's), set by `system`.
 #[derive(Debug, Clone, Copy)]
 pub struct Sys {
     /// The system canvas's kernel port in the guest.
@@ -94,6 +96,32 @@ pub fn parse_cgroup(text: &str) -> Result<String, String> {
         }
     }
     Err(format!("no cgroup v2 line in {text:?}"))
+}
+
+/// The system canvas's `(pid, port)` from its state folder's files: the pid its lock
+/// (`lock.yaml`) names and the port its web host's record holds. `None` while the record holds
+/// no port yet.
+///
+/// # Errors
+/// A lock with no pid, or a port that is not one.
+pub fn system_run(lock: &str, web: &str) -> Result<Option<(i64, u16)>, String> {
+    let lock: Value =
+        serde_yaml::from_str(lock).map_err(|e| format!("the lock {SYSTEM_LOCK}: {e}"))?;
+    let pid = lock
+        .get("pid")
+        .and_then(Value::as_i64)
+        .ok_or_else(|| format!("the lock {SYSTEM_LOCK} names no pid: {lock}"))?;
+    let web: Value =
+        serde_yaml::from_str(web).map_err(|e| format!("the web record {SYSTEM_WEB}: {e}"))?;
+    match web.get("port") {
+        None | Some(Value::Null) => Ok(None),
+        Some(p) => p
+            .as_u64()
+            .and_then(|p| u16::try_from(p).ok())
+            .filter(|p| *p > 0)
+            .map(|port| Some((pid, port)))
+            .ok_or_else(|| format!("the web record {SYSTEM_WEB}'s port is not one: {p}")),
+    }
 }
 
 /// The process runs in the user's `fantastic-system.service` under `app.slice`: never in a
@@ -461,26 +489,30 @@ where
 
 // ── the steps ────────────────────────────────────────────────────────────────
 
-async fn read_system_run<G: Guest>(vm: &G) -> Res<Option<RunFile>> {
-    let (code, out, _) = vm.ga_run(&["/bin/cat", SYSTEM_RUN], 60.0).await?;
-    if code == 0 {
-        Ok(Some(parse_run_file(&out).map_err(Fail)?))
-    } else {
-        Ok(None)
+async fn read_system_run<G: Guest>(vm: &G) -> Res<Option<(i64, u16)>> {
+    let (code, lock, _) = vm.ga_run(&["/bin/cat", SYSTEM_LOCK], 60.0).await?;
+    if code != 0 {
+        return Ok(None);
     }
+    let (code, web, _) = vm.ga_run(&["/bin/cat", SYSTEM_WEB], 60.0).await?;
+    if code != 0 {
+        return Ok(None);
+    }
+    system_run(&lock, &web).map_err(Fail)
 }
 
 async fn check_system<G: Guest>(vm: &G, home_port: u16, timeout: f64, step_s: f64) -> Res<Sys> {
-    let run = until(
+    let (pid, port) = until(
         Some(vm),
-        &format!("the system canvas's run file {SYSTEM_RUN}"),
+        &format!("the system canvas's lock {SYSTEM_LOCK} and its web record's port {SYSTEM_WEB}"),
         || read_system_run(vm),
         timeout,
         1.0,
     )
     .await?;
-    let (pid, port) = (run.pid, run.port);
-    log(&format!("system: run file {run:?}"));
+    log(&format!(
+        "system: the lock names pid {pid}, the web record port {port}"
+    ));
     let (code, comm, _) = vm
         .ga_run(&["/bin/cat", &format!("/proc/{pid}/comm")], 60.0)
         .await?;
@@ -1213,6 +1245,29 @@ mod tests {
 
     const USER_CG: &str =
         "0::/user.slice/user-1000.slice/user@1000.service/app.slice/fantastic-system.service\n";
+
+    #[test]
+    fn the_system_canvas_is_read_off_its_lock_and_web_record() {
+        assert_eq!(
+            system_run(
+                "pid: 4242\n",
+                "id: web\nhandler_module: web.tools\nport: 8123\n"
+            ),
+            Ok(Some((4242, 8123)))
+        );
+        // a record the first boot has not written its port to yet
+        assert_eq!(system_run("pid: 4242\n", "id: web\n"), Ok(None));
+        assert!(
+            system_run("{}\n", "port: 8123\n").is_err(),
+            "a lock with no pid"
+        );
+        for port in ["0", "x", "70000"] {
+            assert!(
+                system_run("pid: 1\n", &format!("port: {port}\n")).is_err(),
+                "{port}"
+            );
+        }
+    }
 
     #[test]
     fn the_cgroup_accepts_only_the_user_unit() {

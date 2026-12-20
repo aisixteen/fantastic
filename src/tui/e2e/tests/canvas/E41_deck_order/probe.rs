@@ -68,8 +68,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
         return Ok(rig.finish(false, &why));
     }
     rig.build(&[], None).await?;
-    let record = rig.plug_record();
-    rig.make_home(Some(&record), "plug")?;
+    rig.make_home()?;
 
     let ua = [(1, "Титр і Земля"), (2, "Болванка"), (3, "Коілган"), (4, "Постріл"), (6, "Енергія"), (7, "Удар"), (8, "Підсумок")];
     let en = [(1, "Title and Earth"), (2, "Penetrator"), (3, "Coilgun"), (4, "Fire"), (6, "Energy"), (7, "Impact"), (8, "Summary")];

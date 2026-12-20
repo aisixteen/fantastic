@@ -291,7 +291,7 @@ fn encode(img: &DynamicImage, format: ImageFormat) -> Result<Vec<u8>, String> {
         img
     };
     img.write_to(&mut Cursor::new(&mut out), format)
-        .map_err(|e| format!("cannot be re-encoded: {e}"))?;
+        .map_err(|e| crate::REFUSALS.render("images.reencode", &[("e", &e.to_string())]))?;
     Ok(out)
 }
 
@@ -301,14 +301,14 @@ fn encode(img: &DynamicImage, format: ImageFormat) -> Result<Vec<u8>, String> {
 /// or an image that does not fit after the last shrink.
 fn prepare(raw: &[u8], limits: Limits) -> Result<Prepared, String> {
     let format = image::guess_format(raw)
-        .map_err(|_| "is not an image this chat can read (png, jpeg, gif or webp)".to_string())?;
+        .map_err(|_| crate::REFUSALS.text("images.not_image").to_string())?;
     let Some(media_type) = media_of(format) else {
-        return Err(format!(
-            "is a {format:?} image: this chat reads png, jpeg, gif and webp"
-        ));
+        return Err(
+            crate::REFUSALS.render("images.bad_format", &[("format", &format!("{format:?}"))])
+        );
     };
     let img = image::load_from_memory_with_format(raw, format)
-        .map_err(|e| format!("cannot be decoded: {e}"))?;
+        .map_err(|e| crate::REFUSALS.render("images.decode", &[("e", &e.to_string())]))?;
     let (w, h) = (img.width(), img.height());
     let original = (w, h, raw.len());
     let pixels = i64::from(w) * i64::from(h);
@@ -354,11 +354,15 @@ fn prepare(raw: &[u8], limits: Limits) -> Result<Prepared, String> {
         out_format = ImageFormat::Jpeg;
         scale *= 0.8;
     }
-    Err(format!(
-        "is {w}\u{d7}{h} and {} bytes: still over {} pixels / {} bytes after scaling it down",
-        raw.len(),
-        limits.max_pixels,
-        limits.max_bytes
+    Err(crate::REFUSALS.render(
+        "images.too_big",
+        &[
+            ("w", &w.to_string()),
+            ("h", &h.to_string()),
+            ("len", &raw.len().to_string()),
+            ("pixels", &limits.max_pixels.to_string()),
+            ("bytes", &limits.max_bytes.to_string()),
+        ],
     ))
 }
 
@@ -394,10 +398,12 @@ pub(crate) async fn attach<R, F, Fut>(
     let meta = crate::helpers::agent_meta(agent_id, kernel);
     let limits = limits(&meta);
     if can(&meta, NEEDS) && limits.max_images.is_some_and(|n| list.len() as i64 > n) {
-        let why = format!(
-            "send: {} images, and this model takes {} per request",
-            list.len(),
-            limits.max_images.unwrap_or_default()
+        let why = crate::REFUSALS.render(
+            "images.too_many",
+            &[
+                ("count", &list.len().to_string()),
+                ("max", &limits.max_images.unwrap_or_default().to_string()),
+            ],
         );
         return next(rec, Err(why)).await;
     }
@@ -469,7 +475,8 @@ impl Attaching {
                         .filter(|s| !s.is_empty())
                         .map(str::to_string)
                     else {
-                        let why = format!("{at}: a `path` is read through the chat's file_bridge_id, and the record names none");
+                        let why =
+                            crate::REFUSALS.render("images.no_bridge", &[("at", &at.to_string())]);
                         return self.end(Err(why)).await;
                     };
                     let name = p.rsplit('/').next().unwrap_or(&p).to_string();
@@ -503,9 +510,9 @@ impl Attaching {
                         move |a, got| async move {
                             let raw = got.and_then(|(_, body)| {
                                 body.ok_or_else(|| {
-                                    crate::memory::MemoryStoreError(format!(
-                                        "{}: memory store returned no bytes for image `{r}`",
-                                        a.agent
+                                    crate::memory::MemoryStoreError(crate::REFUSALS.render(
+                                        "images.no_bytes",
+                                        &[("agent", &a.agent.to_string()), ("r", &r.to_string())],
                                     ))
                                 })
                             });
@@ -521,7 +528,7 @@ impl Attaching {
                     .await;
                 }
                 _ => {
-                    let why = format!("{at}: name exactly one of `path` and `ref`");
+                    let why = crate::REFUSALS.render("images.one_of", &[("at", &at.to_string())]);
                     self.end(Err(why)).await;
                 }
             }

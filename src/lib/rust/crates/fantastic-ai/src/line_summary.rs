@@ -170,10 +170,7 @@ async fn set(agent_id: &AgentId, kernel: &Arc<Kernel>, text: String, ts: f64) {
 /// line.
 pub async fn take(kernel: &Arc<Kernel>, agent_id: &AgentId, call: &ToolCall) -> Option<String> {
     let Some(text) = line_of(call) else {
-        return Some(
-            "line_summary: it takes `text`, one short line saying what you are doing now"
-                .to_string(),
-        );
+        return Some(crate::REFUSALS.text("line_summary.takes_text").to_string());
     };
     set(agent_id, kernel, text, crate::helpers::now_secs()).await;
     None
@@ -237,9 +234,9 @@ fn page<R: Send + 'static>(
                         .and_then(|a| a.get("ts"))
                         .and_then(Value::as_f64)
                     else {
-                        let e = crate::memory::MemoryStoreError(format!(
-                            "row {:?} holds a line_summary but no attributes.ts",
-                            crate::folds::row_id(r)
+                        let e = crate::memory::MemoryStoreError(crate::REFUSALS.render(
+                            "line_summary.no_ts",
+                            &[("row", &format!("{:?}", crate::folds::row_id(r)))],
                         ));
                         return done(rec, Err(e)).await;
                     };

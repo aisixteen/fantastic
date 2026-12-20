@@ -18,7 +18,7 @@ async fn first(rig: &mut Rig) -> Result<String> {
     let chat = Ui::new(&rp).chat(0);
     chat.say("Remember this: my build code is ZEBRA-42. Just say OK.").await?;
     chat.wait_quiet(rig.limits["total_seconds"].as_f64().unwrap_or(0.0), rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0)).await?;
-    // the dialog is KEPT (a seeded chat is not kept by a `spawn`): the canvas lists it for `reopen`
+    // the dialog is KEPT: the canvas lists it for `reopen`
     let kept = rig.page_call("canvas_root", "canvas_root", json!({"type": "keep", "id": AI})).await?;
     if kept.get("kept").is_none() {
         return Err(format!("the dialog was not kept: {kept}").into());
@@ -29,10 +29,8 @@ async fn first(rig: &mut Rig) -> Result<String> {
 
 async fn second(rig: &mut Rig, ai: &str) -> Result<String> {
     let rp = rig.page(DEFAULT_SIZE.0, DEFAULT_SIZE.1, &[]).await?;
-    // the dialog's agent lives on; the canvas reopens it (`reopen`, placed by its `meta`)
-    let placed = rig
-        .page_call("canvas_root", "canvas_root", json!({"type": "reopen", "id": ai, "meta": {"x": 900, "y": 150, "w": 440, "h": 520}}))
-        .await?;
+    // the dialog's agent lives on; the canvas reopens it (`reopen`: its live AI)
+    let placed = rig.page_call("canvas_root", "canvas_root", json!({"type": "reopen", "id": ai})).await?;
     if placed.get("id").is_none() {
         return Err(format!("the dialog was not reopened: {placed}").into());
     }
@@ -61,8 +59,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
         return Ok(rig.finish(false, &why));
     }
     rig.build(&[], None).await?;
-    let record = rig.plug_record();
-    rig.make_home(Some(&record), "plug")?;
+    rig.make_home()?;
     rig.init_with_chat((250, 300), &json!({}), &[], &[]).await?;
 
     let res = both(&mut rig).await;

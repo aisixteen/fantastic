@@ -1232,7 +1232,6 @@ dependencies = [
  "fantastic-credential-store",
  "fantastic-exec-bridge",
  "fantastic-file",
- "fantastic-foundation-models-backend",
  "fantastic-kernel",
  "fantastic-mail",
  "fantastic-mcp-client",
@@ -1349,25 +1348,6 @@ dependencies = [
  "tempfile",
  "tokio",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "fantastic-foundation-models-backend"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "fantastic-ai",
- "fantastic-ai-core",
- "fantastic-bundle",
- "fantastic-kernel",
- "fantastic-ram-store",
- "fantastic-ratatui",
- "futures-util",
- "schemars 0.8.22",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
 ]
 
 [[package]]
@@ -1679,7 +1659,6 @@ dependencies = [
  "schemars 0.8.22",
  "serde",
  "serde_json",
- "sha2",
  "tempfile",
  "tokio",
  "windows-sys 0.61.2",

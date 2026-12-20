@@ -44,7 +44,7 @@ with `src/tui/e2e/wipe.sh`.
 | E78 `fit` | scripted: a panel's renderer sizes its frame to what it draws (`ctx.fit`, open point O5) — a 640×360 box (two panels) and a paragraph wrapped at `max_width: 400` — the frame that size, nothing overflowing, the canvas state holding it; a fit of no agent refused | owner 2026-10-13: fit to content, a verb an AI can call | scripted |
 | E138 `headless_web` | scripted: after one `canvas` run, `fantastic --headless` in the same folder serves the recorded `web` on its port: the canvas page, the canvas's socket `/canvas_root/ws` (a call answers) and a second agent's route (`static_files`) on the one host | #560: the web host is the core listener | scripted |
 | E139 `ws_route` | scripted: the canvas's `canvas_ws` (the catch-all, `/canvas_root/ws`: any verb under `canvas_root`) and a second `web_ws` leg with `route: /page_ws/ws` on one host both connect and call; the second answers as itself | #559: a literal route per page | scripted |
-| E142 `bounded_stop` | scripted (a stub model that never answers): SIGTERM with the model call in flight exits 0 after the quiet period (≥ 9 s, < 15 s; the kernel's bound alone, no page flush), lock and run file removed; SIGTERM twice exits 1 at once, lock and run file removed | #562: a bounded stop | scripted |
+| E142 `bounded_stop` | scripted (a stub model that never answers): SIGTERM with the model call in flight exits 0 after the quiet period (≥ 9 s, < 15 s; the kernel's bound alone, no page flush), the lock released; SIGTERM twice exits 1 at once, the lock released | #562: a bounded stop | scripted |
 | E153 `launcher_seed` | scripted: each kernel mode (`--headless`, `canvas`, `mcp`) in a fresh folder gets the stock tree from the launcher (no `web_loader` / `canvas_garage_loader`); a one-shot (no argument, `send`, a refused line) writes nothing; the test-only embedder example (`examples/embedder.rs`: the launcher plus ONE YAML blueprint) with `--statedir` far from the cwd and `--workdir`: stock tree and its record on disk and in the live `list_agents`, no `.fantastic` in the cwd or the work folder | #555: the launcher seeds | scripted |
 | E154 `headless_port` | scripted: `--headless --port N --host 127.0.0.1` moves the recorded `web` onto N and serves its page, a restart with no flags reuses N; a `web` with no port picks a free one once, records it and reuses it | #580: embedders boot through the lib | scripted |
 | E155 `store_view` | scripted, browser: a seeded `ram_store.tools` under the canvas is placed, its renderer shows `no rows yet`, and the page has no error (the `dump` shape and verbs are unit tests in fantastic-ram-store) | #505: the store view | scripted |
@@ -74,9 +74,7 @@ kernel session) · a cell's `bytes` body arrives as raw bytes over the bridge
 (decoded now) · `to` is ai_core's routing tag (`wire` takes sender/receiver) ·
 the AI needs the canvas verbs on page cells (operand gating) · the background's
 contract stated + compiled before it is stored · the AI cell's button stayed
-on "stop" after an answer (so Send interrupted) · the set-up form forgot its
-fields after a write (so no saved set-up could be saved) · saved set-ups were checked
-as full agent records (demanding `memory_store_id`).
+on "stop" after an answer (so Send interrupted).
 Harness lessons: evidence from the host stream and the records, not the cell's
 tool lines; a "thinking" bubble or a busy phase pill is never "done"; untrusted
 panels render SANDBOXED — out-of-process frames, reached as CDP targets.

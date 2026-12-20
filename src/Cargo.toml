@@ -5,7 +5,7 @@
 # app under `app` (its own workspace and lockfile: Tauri never enters this one)
 # are excluded.
 [workspace]
-members = ["tui", "tui/bundles/fantastic-web-mcp", "tui/bundles/fantastic-canvas-page", "tui/bundles/fantastic-user", "tui/bundles/fantastic-agents", "tui/bundles/fantastic-kernels", "tui/bundles/fantastic-view-group", "tui/bundles/fantastic-sidebar", "tui/bundles/fantastic-canvas", "tui/crates/fantastic-home", "tui/crates/fantastic-host", "tui/crates/fantastic-setup"]
+members = ["tui", "tui/bundles/fantastic-web-mcp", "tui/bundles/fantastic-canvas-page", "tui/bundles/fantastic-agents", "tui/bundles/fantastic-kernels", "tui/bundles/fantastic-view-group", "tui/bundles/fantastic-sidebar", "tui/bundles/fantastic-canvas", "tui/bundles/fantastic-skin", "tui/bundles/fantastic-background", "tui/bundles/fantastic-tui-channel", "tui/crates/fantastic-home", "tui/crates/fantastic-host"]
 exclude = ["lib", "app"]
 resolver = "2"
 

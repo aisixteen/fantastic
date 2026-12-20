@@ -28,7 +28,6 @@ use super::common::{file_agent, make, Env, Rig};
 use crate::ai::backends::Backend;
 use crate::ai::connect::{
     add_lines, connect, make_chat, probe_agent, relay, split_record, ConnectOpts, CHAT_MODULE,
-    KNOBS,
 };
 use crate::ai::drive::{drive, DriveOpts};
 use crate::ai::memstore;
@@ -807,8 +806,8 @@ fn shell_can() -> Value {
     json!({CREATOR: lines::call(&["send"])})
 }
 
-/// The plug's record split as `brain` and `brain_prov` were made from it (#632): the
-/// provider's fields, and the chat's (its request knobs among them).
+/// The plug's record split as `brain` and `brain_prov` were made from it: the provider's
+/// fields (its request knobs among them, #632), and the chat's.
 fn record_split(bk: &Backend) -> (Map<String, Value>, Map<String, Value>) {
     split_record(&bk.record(None, &Map::new()), &Map::new())
 }
@@ -822,12 +821,6 @@ fn copy_fields(bk: &Backend) -> (Vec<String>, Vec<String>) {
         copy.push("model".into());
     }
     copy.extend(["provider_id", "memory_store_id", "context_window"].map(String::from));
-    copy.extend(
-        KNOBS
-            .iter()
-            .filter(|k| chat.contains_key(**k))
-            .map(|k| (*k).to_string()),
-    );
     let mut prov_copy: Vec<String> = prov.keys().cloned().collect();
     prov_copy.push("memory_store_id".into());
     (copy, prov_copy)

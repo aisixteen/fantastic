@@ -21,7 +21,7 @@
 //!       byte, its unfold call naming row B;
 //!   P3. after the next answer the recall reply is never refolded: the recalled body is still
 //!       whole in the request, and the store row B is still whole;
-//!   P4. a malformed answer after thinking (a call in a foreign form, an `<invoke>` tag, and 50 closers) is
+//!   P4. a malformed answer after thinking (a call in a foreign form, its call tag, and 50 closers) is
 //!       re-asked inside its pass (#766): request 2 is request 1's messages unchanged, then the
 //!       attempt as written, without its thought, and the report; the store keeps the attempt
 //!       and its report;
@@ -160,7 +160,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
 /// `Some(note)` is an early failed verdict (nothing to go on with).
 async fn steps(repo: &Path, hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result<Option<&'static str>> {
     let token = format!("E141-{}", fantastic_e2e::ws::token("t"));
-    let cut = format!("<think>CUT-{token}</think>Sending it.\n<invoke name=\"send\">\n{}", "</call>\n".repeat(50));
+    let cut = format!("<think>CUT-{token}</think>Sending it.\n{}\n{}", fantastic_e2e::ai::grammar::xml_open("send"), "</call>\n".repeat(50));
     let read = send_text(FILES, &json!({"type": "read", "path": "big.txt"}));
     let rec = hk
         .create(json!({"parent_id": "rest", "handler_module": "file_bridge.tools", "id": FILES, "root": "files", "allow": ["."]}))
@@ -169,14 +169,14 @@ async fn steps(repo: &Path, hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result
     // a provider (the vllm_backend) and the chat (ai_chat.tools) naming it:
     // a `send` to a provider is refused (#521)
     let rec = hk
-        .create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "id": PROV,
+        .create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "max_tokens": 8192, "id": PROV,
                        "endpoint": m.url(), "model": MODEL, "context_window": 262144, "kv_slots": 4,
                        "kv_overflow": "evict", "memory_store_id": "memory", "can": {"memory": all()}}))
         .await?;
     c.need(rec["id"] == PROV, format!("create {PROV}: {}", short(&rec, 200)));
     let rec = hk
         .create(json!({"parent_id": "rest", "handler_module": "ai_chat.tools", "id": AI,
-                       "provider_id": PROV, "model": MODEL, "max_tokens": 8192, "context_window": 262144,
+                       "provider_id": PROV, "model": MODEL, "context_window": 262144,
                        "memory_store_id": "memory", "can": {"memory": all(), FILES: all(), PROV: provider()}}))
         .await?;
     c.need(rec["id"] == AI, format!("create {AI}: {}", short(&rec, 200)));
@@ -260,7 +260,7 @@ async fn steps(repo: &Path, hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result
            "P4: request 2 is the re-ask: request 1's messages unchanged, then one pair");
     let att = if p1.len() >= 2 { pys(&p1[p1.len() - 2].1) } else { String::new() };
     let rpt = if p1.len() >= 2 { pys(&p1[p1.len() - 1].1) } else { String::new() };
-    c.need(p1.len() >= 2 && p1[p1.len() - 2].0 == "assistant" && att.starts_with("Sending it.\n<invoke name=\"send\">"),
+    c.need(p1.len() >= 2 && p1[p1.len() - 2].0 == "assistant" && att.starts_with(&format!("Sending it.\n{}", fantastic_e2e::ai::grammar::xml_open("send"))),
            format!("P4: the re-ask pair holds the attempt as written: {:?}", att.chars().take(120).collect::<String>()));
     c.need(p1.last().is_some_and(|p| p.0 == "user") && rpt.starts_with("[malformed call — nothing ran]"),
            format!("P4: the re-ask's last user message is the report: {:?}", rpt.chars().take(120).collect::<String>()));

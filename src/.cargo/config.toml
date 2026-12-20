@@ -2,9 +2,8 @@
 # here, the kernel workspace (`lib/rust`, whose own config adds to this one) and
 # the desktop app (`app`). Cargo reads this file from any directory below `src`.
 
-# The Apple Foundation Models backend links a Swift static library that needs
-# macOS 14 (libswift_Concurrency): below that the binary aborts in dyld, so the
-# build refuses loud.
+# macOS 14 is the oldest macOS the binaries support (the app's
+# `minimumSystemVersion`, the release notes).
 [env]
 MACOSX_DEPLOYMENT_TARGET = "14.0"
 

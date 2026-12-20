@@ -1,16 +1,17 @@
 //! E142 bounded_stop — #562: a signal stop is bounded.
 //!
-//! Why whole product: real SIGTERM signals are sent to the kernel process with a call in flight, and exit codes, the lock and the run file are read.
+//! Why whole product: real SIGTERM signals are sent to the kernel process with a call in flight, and exit codes, the lock and the web host's record are read.
 //!
 //! A stub model answers the first call after 10 s, and later ones never, so a call is in flight at the stop: a chat seeded under the canvas
 //! (its provider line declared in its own record) is sent a message through the page's route, and
 //! its pass puts a `complete` in flight at its provider.
 //! a) SIGTERM with a 10 s pass in flight: the stop waits for the pass, which finishes (it is not
 //!    cancelled: the stop ends before the 15 s quiesce limit), exits 0 inside the 120 s grace, the
-//!    lock and the run file gone.
+//!    lock released and naming the host no more.
 //! b) SIGTERM, then, once a call is refused (the stop has begun), SIGTERM again: the second
 //!    hurries the stop (#1153: the call in flight is no longer waited for, it is cancelled and
-//!    settled, and the rows are still flushed), which exits 0 soon, lock and run file gone.
+//!    settled, and the rows are still flushed), which exits 0 soon, the lock released and naming
+//!    the host no more.
 
 use fantastic_e2e::browser::canvas::tail_of;
 use fantastic_e2e::browser::ordered_checks::Checks;
@@ -34,13 +35,26 @@ const CHAT: &str = "c562";
 fn seed_chat(rig: &Rig, stub_url: &str) -> Result<()> {
     let provider = format!("{CHAT}_provider");
     let mem = json!({"call": ["append", "read", "copy", "search"]});
-    let chat = json!({"id": CHAT, "handler_module": "ai_chat.tools", "model": "stub", "context_window": 32768, "max_tokens": 4096,
+    let chat = json!({"id": CHAT, "handler_module": "ai_chat.tools", "model": "stub", "context_window": 32768,
         "memory_store_id": "memory", "file_bridge_id": "prompt_file", "system_prompt_file": "prompt.md", "provider_id": provider,
         "can": {"memory": mem, "prompt_file": {"call": ["read", "watch"]}, provider.as_str(): {"call": ["complete", "watch", "capabilities"]}}});
-    let backend = json!({"id": provider, "handler_module": "vllm_backend.tools", "endpoint": stub_url, "model": "stub", "context_window": 32768,
+    let backend = json!({"id": provider, "handler_module": "vllm_backend.tools", "endpoint": stub_url, "model": "stub", "context_window": 32768, "max_tokens": 4096,
         "kv_slots": 4, "kv_overflow": "evict", "memory_store_id": "memory", "can": {"memory": mem}});
     rig.seed_host_agent(FOLDER, &chat)?;
     rig.seed_host_agent(&format!("{FOLDER}/agents/{CHAT}"), &backend)
+}
+
+/// The root's AI as record files: a chat `ai` the root holds and its provider `ai_provider`
+/// beneath it (the model's endpoint, #615), every line declared in the records themselves.
+fn seed_root_ai(rig: &Rig, stub_url: &str) -> Result<()> {
+    let mem = json!({"call": ["append", "read", "copy", "search"]});
+    let chat = json!({"id": "ai", "handler_module": "ai_chat.tools", "model": "stub", "context_window": 32768,
+        "memory_store_id": "memory", "provider_id": "ai_provider",
+        "can": {"memory": mem, "ai_provider": {"call": ["complete", "watch", "capabilities"]}}});
+    let backend = json!({"id": "ai_provider", "handler_module": "vllm_backend.tools", "endpoint": stub_url, "model": "stub", "context_window": 32768,
+        "kv_slots": 4, "kv_overflow": "evict", "memory_store_id": "memory", "can": {"memory": mem}});
+    rig.seed_host_agent("", &chat)?;
+    rig.seed_host_agent("agents/ai", &backend)
 }
 
 /// A message to the chat through the page's route, then wait (60 s) until the stub has seen a POST past `n`.
@@ -58,6 +72,18 @@ async fn in_flight(rig: &Rig, stub: &Mock, n: usize) -> Result<Value> {
     }
     let state = rig.cell_call(CHAT, json!({"type": "reflect"})).await?;
     Ok(json!({"sent": sent, "no POST; the chat then": state}))
+}
+
+/// The pid the lock file `lock` names (`pid: N`), or `None` once it is released.
+fn lock_holder(lock: &std::path::Path) -> Option<u64> {
+    let v: Value = serde_yaml::from_str(&std::fs::read_to_string(lock).ok()?).ok()?;
+    v.get("pid").and_then(Value::as_u64)
+}
+
+/// The port the web host's record `web` holds, or `None` while it holds none.
+fn web_port(web: &std::path::Path) -> Option<u64> {
+    let v: Value = serde_yaml::from_str(&std::fs::read_to_string(web).ok()?).ok()?;
+    v.get("port").and_then(Value::as_u64)
 }
 
 /// A cheap call (the leg reflects itself).
@@ -83,22 +109,25 @@ async fn until_refused(rig: &Rig, guard: Duration) -> Result<(bool, String)> {
 
 async fn run(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
     let lock = rig.proj.join(".fantastic").join("lock.yaml");
-    let runf = rig.proj.join(".fantastic").join("cli").join("canvas.yaml");
-    // first boot creates the root AI: a chat `ai` and its provider `ai_provider` (the model's endpoint, #615)
-    let args: Vec<String> = ["canvas", "--port", &rig.port.to_string(), "ai", "vllm", "-p", &stub.port().to_string()].iter().map(|s| (*s).to_string()).collect();
-    let mut first = rig.launch(&args).await?;
+    let web = rig.proj.join(".fantastic").join("agents").join("web").join("agent.yaml");
+    // first boot: the store from the blueprint; its web host binds a port the OS picks and records it
+    let mut first = rig.launch(&["canvas".to_string()]).await?;
+    let port = u64::from(rig.port);
     first.stop().await;
-    rig.patch_host_agent("ai_provider", &json!({"model": "stub", "context_window": 32768, "kv_slots": 4, "kv_overflow": "evict"}))?;
+    // the root's AI as its records: a chat `ai` and its provider `ai_provider`
+    seed_root_ai(rig, &stub.url())?;
     // the chat that puts the call in flight is seeded whole, with its own lines
     seed_chat(rig, &stub.url())?;
 
     // a) a clean stop with a call in flight
     let mut host = rig.launch(&["canvas".to_string()]).await?;
-    // the run file is written on the web boot's settle (#920), after the launch returned:
-    // its arrival is the event, the guard only bounds it
-    let up = fantastic_e2e::fswatch::until(&rig.proj.join(".fantastic"), || lock.exists() && runf.exists(), 30.0).await;
-    info.insert("a0".into(), json!({"lock": lock.exists(), "run_file": runf.exists()}));
-    r.set("a0 the lock and the run file exist while it runs", up);
+    // the launch returned on the canvas said (the web boot's settle, #920): the lock and the
+    // web record's port are read from the state folder; a file's arrival is the event, the
+    // guard only bounds it
+    let up = fantastic_e2e::fswatch::until(&rig.proj.join(".fantastic"), || lock.exists() && web_port(&web) == Some(port), 30.0).await;
+    info.insert("a0".into(), json!({"lock": lock.exists(), "web port": web_port(&web)}));
+    r.set("a0 the lock and the web record's port exist while it runs", up);
+    let pid = u64::from(host.pid());
     let n = stub.posts();
     let a_send = in_flight(rig, stub, n).await?;
     info.insert("a send".into(), a_send);
@@ -115,7 +144,7 @@ async fn run(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, 
     r.set("a3b the pass was not cancelled (the stop ended before the quiesce limit)", dt < 14.5);
     r.set("a4 under the grace", dt < 120.0);
     r.set("a5 the lock is released", !lock.exists());
-    r.set("a6 the run file is removed", !runf.exists());
+    r.set("a6 the lock names the host no more", lock_holder(&lock) != Some(pid));
 
     // b) a second signal hurries the stop. The first run's pass was cut mid-call, so this boot may itself put a call
     // in flight (the chat's restart notice): the count is taken BEFORE the boot, and the message
@@ -127,6 +156,7 @@ async fn run(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, 
     info.insert("b send".into(), b_send);
     info.insert("b posts after send".into(), json!(stub.posts()));
     r.set("b0 the model call is in flight (a POST arrived)", stub.posts() > n);
+    let pid = u64::from(host.pid());
     host.term();
     // the second must land after the first was taken: the kernel's own answer is the mark
     // (once its clean stop runs it drains, and a call is no longer accepted, #842)
@@ -142,14 +172,14 @@ async fn run(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, 
     r.set("b1 a second signal hurries the stop, which exits 0", rc2 == 0);
     r.set("b2 soon (the call in flight is not waited for)", dt2 < 10.0);
     r.set("b3 the lock is released", !lock.exists());
-    r.set("b4 the run file is removed", !runf.exists());
+    r.set("b4 the lock names the host no more", lock_holder(&lock) != Some(pid));
     Ok(())
 }
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut rig = Rig::new(&ctx.dir, false)?;
     rig.build(&["vllm"], None).await?;
-    rig.make_home(None, "plug")?;
+    rig.make_home()?;
     // the stub holds its answers: a call is in flight at the stop
     let stub = Mock::vllm("stub").await?;
     // the first call is a 10 s pass; the ones after it never answer

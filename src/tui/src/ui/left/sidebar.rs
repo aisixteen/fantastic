@@ -1,11 +1,9 @@
 //! THE SIDEBAR's renderer (`sidebar.tools`, #871): the left pane draws the tree's sidebar agent
-//! as its children side by side, in the order its record's `parts` names them, each by the
-//! renderer its bundle name picks ([`Renderer::of`]) — the kernel list (`left/kernels.rs`) and
-//! the agent list (`left/agents/`). A child it does not name, or of another bundle, is not
+//! as its children side by side, in their tree order (#920: by position, no list of ids), each
+//! by the renderer its bundle name picks ([`Renderer::of`]) — the kernel list
+//! (`left/kernels.rs`) and the agent list (`left/agents/`). A child of another bundle is not
 //! drawn; with no sidebar agent there is no left pane. Each part draws, takes keys and takes
 //! clicks through its own renderer.
-
-use std::collections::BTreeMap;
 
 use crossterm::event::KeyEvent;
 use ratatui::layout::Rect;
@@ -13,7 +11,7 @@ use ratatui::Frame;
 
 use crate::app::{App, Focus};
 use crate::ui::left::{agents, kernels, Renderer};
-use fantastic_host::model::{AgentId, Record, TreeNode};
+use fantastic_host::model::{AgentId, TreeNode};
 
 /// One child the pane draws.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,23 +28,14 @@ fn sidebar(n: &TreeNode) -> Option<&TreeNode> {
     n.children.iter().find_map(sidebar)
 }
 
-/// The parts of the tree's sidebar, left to right: its children in the order its record's
-/// `parts` (in `records`) names them.
+/// The parts of the tree's sidebar, left to right: its children in their tree order.
 #[must_use]
-pub fn parts(tree: Option<&TreeNode>, records: &BTreeMap<AgentId, Record>) -> Vec<Part> {
+pub fn parts(tree: Option<&TreeNode>) -> Vec<Part> {
     let Some(s) = tree.and_then(sidebar) else {
         return Vec::new();
     };
-    let named = records
-        .get(&s.id)
-        .and_then(|r| r.meta.get("parts"))
-        .and_then(serde_json::Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    named
+    s.children
         .iter()
-        .filter_map(serde_json::Value::as_str)
-        .filter_map(|id| s.children.iter().find(|c| c.id == id))
         .filter_map(|c| match Renderer::of(c.handler_module.as_deref()) {
             Some(Renderer::Kernels) => Some(Part::Kernels(c.id.clone())),
             Some(Renderer::Agents) => Some(Part::Agents(c.id.clone())),
@@ -58,7 +47,7 @@ pub fn parts(tree: Option<&TreeNode>, records: &BTreeMap<AgentId, Record>) -> Ve
 /// The app's left pane: its tree's sidebar's parts, in order.
 #[must_use]
 pub fn parts_of(app: &App) -> Vec<Part> {
-    parts(app.tree.as_ref(), &app.records)
+    parts(app.tree.as_ref())
 }
 
 /// The left pane's width: its parts side by side (none: no pane).
@@ -147,14 +136,6 @@ impl Part {
     }
 }
 
-/// TEST ONLY: the records of one sidebar `id` whose `parts` are `ids`.
-#[cfg(test)]
-pub(crate) fn records_with(id: &str, ids: &[&str]) -> BTreeMap<AgentId, Record> {
-    let r: Record =
-        serde_json::from_value(serde_json::json!({"id": id, "parts": ids})).expect("a record");
-    BTreeMap::from([(id.into(), r)])
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -170,35 +151,38 @@ mod tests {
         }
     }
 
+    /// #920: the parts are the sidebar's children in their tree order (by position, no list
+    /// of ids on the sidebar); a child of another bundle is not drawn.
     #[test]
-    fn the_parts_are_the_sidebars_children_in_its_records_order() {
-        let t = node(
-            "root",
-            None,
-            vec![
-                node("user", Some("user.tools"), vec![]),
-                node(
-                    "sidebar",
-                    Some("sidebar.tools"),
-                    vec![
-                        node("agents", Some("agents.tools"), vec![]),
-                        node("x", Some("file_bridge.tools"), vec![]),
-                        node("kernels", Some("kernels.tools"), vec![]),
-                    ],
-                ),
-            ],
-        );
-        let r = records_with("sidebar", &["kernels", "agents"]);
+    fn the_parts_are_the_sidebars_children_in_their_tree_order() {
+        let side = |kids: Vec<TreeNode>| {
+            node(
+                "root",
+                None,
+                vec![
+                    node("files", Some("file_bridge.tools"), vec![]),
+                    node("sidebar", Some("sidebar.tools"), kids),
+                ],
+            )
+        };
+        let t = side(vec![
+            node("kernels", Some("kernels.tools"), vec![]),
+            node("x", Some("file_bridge.tools"), vec![]),
+            node("agents", Some("agents.tools"), vec![]),
+        ]);
         assert_eq!(
-            parts(Some(&t), &r),
+            parts(Some(&t)),
             vec![
                 Part::Kernels("kernels".into()),
                 Part::Agents("agents".into())
             ]
         );
-        let r = records_with("sidebar", &["agents", "kernels", "x"]);
+        let t = side(vec![
+            node("agents", Some("agents.tools"), vec![]),
+            node("kernels", Some("kernels.tools"), vec![]),
+        ]);
         assert_eq!(
-            parts(Some(&t), &r),
+            parts(Some(&t)),
             vec![
                 Part::Agents("agents".into()),
                 Part::Kernels("kernels".into())
@@ -208,7 +192,7 @@ mod tests {
     }
 
     #[test]
-    fn a_sidebar_named_inside_a_sidebar_is_not_drawn_as_a_part() {
+    fn a_sidebar_inside_a_sidebar_is_not_drawn_as_a_part() {
         let t = node(
             "root",
             None,
@@ -221,10 +205,7 @@ mod tests {
                 ],
             )],
         );
-        assert_eq!(
-            parts(Some(&t), &records_with("sidebar", &["inner", "agents"])),
-            vec![Part::Agents("agents".into())]
-        );
+        assert_eq!(parts(Some(&t)), vec![Part::Agents("agents".into())]);
     }
 
     #[test]
@@ -252,44 +233,21 @@ mod tests {
     }
 
     #[test]
-    fn an_unnamed_child_is_not_drawn_and_with_no_sidebar_nothing_is() {
-        let t = node(
-            "root",
-            None,
-            vec![node(
-                "sidebar",
-                Some("sidebar.tools"),
-                vec![
-                    node("agents", Some("agents.tools"), vec![]),
-                    node("kernels", Some("kernels.tools"), vec![]),
-                ],
-            )],
-        );
-        assert_eq!(
-            parts(Some(&t), &records_with("sidebar", &["agents", "user"])),
-            vec![Part::Agents("agents".into())]
-        );
-        assert!(
-            parts(Some(&t), &BTreeMap::new()).is_empty(),
-            "no parts named: none drawn"
-        );
+    fn a_list_with_no_sidebar_over_it_is_not_drawn_and_with_no_tree_nothing_is() {
         let t = node(
             "root",
             None,
             vec![node("agents", Some("agents.tools"), vec![])],
         );
         assert!(
-            parts(Some(&t), &records_with("sidebar", &["agents"])).is_empty(),
+            parts(Some(&t)).is_empty(),
             "a list with no sidebar over it: no pane"
         );
-        assert!(
-            parts(None, &BTreeMap::new()).is_empty(),
-            "the tree not read yet"
-        );
+        assert!(parts(None).is_empty(), "the tree not read yet");
     }
 
     #[test]
-    fn a_named_child_draws_while_present_and_once_removed_the_other_still_draws() {
+    fn a_child_draws_while_present_and_once_removed_the_other_still_draws() {
         let mut app = crate::ui::frame::tests::app();
         assert_eq!(
             parts_of(&app),
@@ -308,7 +266,7 @@ mod tests {
                 .expect("the sidebar");
             side.children.retain(|c| c.id != gone);
         };
-        // the sidebar still names both: the one removed is not drawn, the other is
+        // the one removed is not drawn, the other is
         without(&mut app, "kernels");
         assert_eq!(
             (parts_of(&app), width(&app)),

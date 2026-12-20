@@ -207,7 +207,7 @@ pub fn make_fold(
         &title,
     );
     let note = if degraded {
-        "  (summary unavailable — refs and titles only)"
+        crate::REFUSALS.text("folds.degraded_note")
     } else {
         ""
     };
@@ -319,21 +319,28 @@ pub fn member_anchor(rows: &[Value], idxs: &[usize]) -> Result<i64, FoldAnchorEr
         let r = &rows[i];
         let a = if is_fold(r) {
             own_anchor(r).ok_or_else(|| {
-                FoldAnchorError(format!(
-                    "fold: member fold {} has no anchor",
-                    r.get("id")
-                        .map_or_else(|| "None".to_string(), crate::helpers::shown)
-                ))
+                FoldAnchorError(
+                    crate::REFUSALS.render(
+                        "folds.no_anchor",
+                        &[(
+                            "id",
+                            &r.get("id")
+                                .map_or_else(|| "None".to_string(), crate::helpers::shown),
+                        )],
+                    ),
+                )
             })?
         } else {
             // `_int(r.get("id"))`: an integer, or a string of ASCII digits
             r.get("id").and_then(as_int).ok_or_else(|| {
-                FoldAnchorError(format!("fold: member row {} has no int id", quoted_id(r)))
+                FoldAnchorError(
+                    crate::REFUSALS.render("folds.no_int_id", &[("id", &quoted_id(r).to_string())]),
+                )
             })?
         };
         best = Some(best.map_or(a, |b| b.min(a)));
     }
-    best.ok_or_else(|| FoldAnchorError("fold: a fold needs at least one member".to_string()))
+    best.ok_or_else(|| FoldAnchorError(crate::REFUSALS.text("folds.no_member").to_string()))
 }
 
 /// A row's `id` as `{r.get('id')!r}` prints it.
@@ -477,7 +484,14 @@ pub fn chain_text(rows: &[Value], chain: &[usize]) -> String {
                 let tail_n = per.div_ceil(2);
                 let head: String = chars[..head_n].iter().collect();
                 let tail: String = chars[chars.len() - tail_n..].iter().collect();
-                format!("{head} …[{} chars elided]… {tail}", chars.len() - per)
+                crate::REFUSALS.render(
+                    "folds.elided",
+                    &[
+                        ("head", &head),
+                        ("count", &(chars.len() - per).to_string()),
+                        ("tail", &tail),
+                    ],
+                )
             } else {
                 c.to_string()
             };

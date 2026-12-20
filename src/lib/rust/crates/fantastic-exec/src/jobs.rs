@@ -24,9 +24,6 @@ const LINE_LIMIT: usize = 16 * 1024 * 1024;
 /// its monitors: `tail` and `grep` read them all.
 const PROGRESS_EVERY: std::time::Duration = std::time::Duration::from_millis(100);
 
-/// The text a read raises past [`LINE_LIMIT`], verbatim.
-const LINE_LIMIT_ERROR: &str = "Separator is not found, and chunk exceed the limit";
-
 /// One in-flight (or finished) program.
 ///
 /// Keyed in [`jobs`] by its id — which IS the kernel TASK id of its pump, minted
@@ -604,7 +601,7 @@ pub async fn pump(
     // pipe is the job's `error`.
     let fault = match (ro, re) {
         (Ok(()), Ok(())) => None,
-        _ => Some(format!("[pump error] {LINE_LIMIT_ERROR}")),
+        _ => Some(crate::REFUSALS.text("pump_error").to_string()),
     };
     // a signal death is `-signal`, not `None`.
     let code = child.wait().await.ok().and_then(exit_code);

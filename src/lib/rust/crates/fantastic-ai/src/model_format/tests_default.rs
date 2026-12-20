@@ -289,8 +289,15 @@ fn a_destructive_command_is_left_out_of_the_rewrite() {
         "{r}"
     );
     assert!(r.contains("LEFT OUT — write the command yourself"), "{r}");
+    // the rewrite, ready to run, holds no command; nor does the model's own block shown
+    // after it (#255)
     let rewrite = r.split("write it as:\n").nth(1).expect("a rewrite");
+    let rewrite = rewrite
+        .split("\n\nyour block:")
+        .next()
+        .expect("the rewrite");
     assert!(!rewrite.contains("origin/main"), "{r}");
+    assert!(!r.contains("origin/main"), "{r}");
 }
 
 // S15: reasoning markers inside a call's value are value bytes
@@ -769,7 +776,7 @@ fn parameters_with_no_opener_are_reported_with_the_call_written_out() {
         .bad
         .expect("re-asked");
     assert!(
-        bad.contains("this call has no opening line naming its tool"),
+        bad.contains("these are a call's arguments with no tool named around them"),
         "{bad}"
     );
     assert!(bad.contains(&opener(crate::dialect::XML_ID)), "{bad}");
@@ -793,7 +800,10 @@ fn parameters_in_code_are_not_a_headless_call() {
     );
     let r = read(&text, of(crate::dialect::XML_ID));
     assert!(
-        !r.bad.as_deref().unwrap_or("").contains("no opening line"),
+        !r.bad
+            .as_deref()
+            .unwrap_or("")
+            .contains("no tool named around them"),
         "{:?}",
         r.bad
     );

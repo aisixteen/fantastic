@@ -17,7 +17,6 @@ use fantastic_e2e::browser::canvas::tail_of;
 use fantastic_e2e::browser::host_proc::Proc;
 use fantastic_e2e::browser::ordered_checks::Checks;
 use fantastic_e2e::browser::rig::Rig;
-use fantastic_e2e::host::free_port;
 use fantastic_e2e::mcp::client::exit_code;
 use fantastic_e2e::oslayer::has_all;
 use fantastic_e2e::probe::{Ctx, Probe};
@@ -34,15 +33,15 @@ pub const PROBE: Probe = Probe { id: "launcher_seed", endpoints: &[], roster: &[
 
 /// The stock tree's records, under the state folder.
 const STOCK: [&str; 5] = [
-    "agents/user/agent.yaml",
-    "agents/user/agents/exec/agent.yaml",
-    "agents/user/agents/files/agent.yaml",
-    "agents/user/agents/store/agent.yaml",
-    "agents/user/agents/memory/agent.yaml",
+    "agents/canvas_root/agent.yaml",
+    "agents/exec/agent.yaml",
+    "agents/files/agent.yaml",
+    "agents/store/agent.yaml",
+    "agents/memory/agent.yaml",
 ];
-const EXTRA: &str = "agents/user/agents/embedder_store/agent.yaml";
+const EXTRA: &str = "agents/embedder_store/agent.yaml";
 /// The web host's record: the port it bound, once it serves.
-const WEB_RECORD: &str = "agents/user/agents/web/agent.yaml";
+const WEB_RECORD: &str = "agents/web/agent.yaml";
 /// The page-loader records the thin client dropped: the stock tree has none.
 const GONE: [&str; 2] = ["web_loader", "canvas_garage_loader"];
 
@@ -135,7 +134,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
     // a) each kernel-starting mode seeds a fresh folder
     let modes: Vec<(&str, Vec<String>)> = vec![
         ("headless", vec!["--headless".into()]),
-        ("canvas", vec!["canvas".into(), "--port".into(), free_port()?.to_string()]),
+        ("canvas", vec!["canvas".into()]),
         ("mcp", vec!["mcp".into()]),
     ];
     for (kind, argv) in modes {
@@ -221,7 +220,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut rig = Rig::new(&ctx.dir, false)?;
     rig.build(&[], Some("embedder")).await?;
-    rig.make_home(None, "plug")?;
+    rig.make_home()?;
     let (mut r, mut info) = (Checks::default(), Map::new());
     run(&mut rig, &mut r, &mut info).await?;
     rig.summary.insert("checks".into(), r.to_value());
@@ -235,8 +234,8 @@ mod tests {
 
     #[test]
     fn ids_in_finds_every_id_at_any_depth() {
-        let v = json!({"id": "kernel", "agents": [{"id": "files"}, {"id": "user", "agents": [{"id": "embedder_store"}]}], "ids": ["x"]});
-        assert_eq!(ids_in(&v), ["embedder_store", "files", "kernel", "user"]);
+        let v = json!({"id": "kernel", "agents": [{"id": "files"}, {"id": "web", "agents": [{"id": "embedder_store"}]}], "ids": ["x"]});
+        assert_eq!(ids_in(&v), ["embedder_store", "files", "kernel", "web"]);
         assert!(ids_in(&json!({"error": "no agent"})).is_empty());
     }
 
@@ -271,11 +270,11 @@ mod tests {
     #[test]
     fn a_loader_record_anywhere_in_the_tree_is_seen() {
         let d = fantastic_e2e::oslayer::mkdtemp("e153-loaders-").unwrap();
-        std::fs::create_dir_all(d.join("agents/user/agents/files")).unwrap();
-        std::fs::write(d.join("agents/user/agents/files/agent.yaml"), "id: files\n").unwrap();
+        std::fs::create_dir_all(d.join("agents/files")).unwrap();
+        std::fs::write(d.join("agents/files/agent.yaml"), "id: files\n").unwrap();
         assert!(no_loaders(&d));
-        std::fs::create_dir_all(d.join("agents/user/agents/canvas_root/agents/web_loader")).unwrap();
-        std::fs::write(d.join("agents/user/agents/canvas_root/agents/web_loader/agent.yaml"), "id: web_loader\n").unwrap();
+        std::fs::create_dir_all(d.join("agents/canvas_root/agents/web_loader")).unwrap();
+        std::fs::write(d.join("agents/canvas_root/agents/web_loader/agent.yaml"), "id: web_loader\n").unwrap();
         assert!(!no_loaders(&d));
         std::fs::remove_dir_all(&d).unwrap();
     }

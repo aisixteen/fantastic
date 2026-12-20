@@ -8,7 +8,7 @@
 //! b) after it, the answer is drawn, and no thinking box with text remains.
 
 use fantastic_e2e::browser::ordered_checks::Checks;
-use fantastic_e2e::browser::rig::Rig;
+use fantastic_e2e::browser::rig::{chat_cells, Rig};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::ui::Ui;
 use fantastic_e2e::mocks::{newest_message, Mock, Plan, DONE};
@@ -59,14 +59,10 @@ async fn until(pg: &Page, pred: impl Fn(&Value) -> bool, secs: f64) -> Result<Va
     Ok(got.into_inner().expect("lock"))
 }
 
-async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    let made = rig
-        .page_call("canvas_root", "canvas_root", json!({"type": "create", "record": {"id": "chat_e280", "handler_module": "anthropic_backend.tools", "endpoint": stub.url(), "model": "stub", "context_window": 32768}, "meta": {"x": 300, "y": 200, "w": 440, "h": 520}}))
-        .await?;
-    info.insert("made".into(), made.clone());
+async fn drive(stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
     let chat = Ui::new(pg).chat(0);
     if !chat.wait_drawn(30.0).await? {
-        return Err(format!("the chat view never drew: {made}").into());
+        return Err("the chat view never drew".into());
     }
     chat.say(ASK).await?;
     // the live box AND a working phase in ONE snapshot (an event wait, 3 s short of the hold).
@@ -90,9 +86,12 @@ async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map
 }
 
 async fn run(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    rig.init(&[], &[], false).await?;
+    // the chat and its provider, seeded as records
+    let plug = json!({"handler_module": "anthropic_backend.tools", "endpoint": stub.url(), "model": "stub", "context_window": 32768});
+    let (cells, agents) = chat_cells(&plug, &[("chat_e280", [300, 200, 440, 520])]);
+    rig.init(&cells, &agents, false).await?;
     let rp = rig.page(1600, 1000, &[]).await?;
-    let res = drive(rig, stub, &rp, r, info).await;
+    let res = drive(stub, &rp, r, info).await;
     rig.close_page(rp).await?;
     res
 }
@@ -102,7 +101,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     rig.build(&["anthropic"], None).await?;
     let stub = Mock::anthropic("stub").await?;
     stub.set_script(responder);
-    rig.make_home(Some(&json!({"handler_module": "anthropic_backend.tools", "endpoint": stub.url(), "model": "stub", "context_window": 32768})), "plug")?;
+    rig.make_home()?;
     let (mut r, mut info) = (Checks::default(), Map::new());
     let res = run(&mut rig, &stub, &mut r, &mut info).await;
     rig.stop().await;

@@ -1,0 +1,176 @@
+@@ body_too_large
+web_rest: the request body exceeds {max} bytes — the one frame cap every wire leg holds (io_bridge MAX_FRAME); send larger data in chunks (write_stream)
+
+@@ payload_not_json
+web_rest: X-Fantastic-Payload is not valid JSON
+
+@@ payload_not_object
+web_rest: X-Fantastic-Payload must be a JSON object
+
+@@ body_not_json
+web_rest: request body is not valid JSON
+
+@@ body_not_object
+web_rest: body must be a JSON object
+
+@@ port_required
+RuntimeError: webapp {agent_id}: rec.port is required (no default). Set port on create_agent or via update_agent.
+
+@@ bind_failed
+webapp {agent_id} cannot listen on {host}:{port}: {error}
+
+@@ mount_not_running
+web.mount: not running
+
+@@ unmount_not_running
+web.unmount: not running
+
+@@ foreign_host
+host {host} is not this server's own authority
+
+@@ foreign_host_hint
+address the host by its bound host:port (a loopback bind also answers localhost, 127.0.0.1 and [::1] on that port)
+
+@@ origin_not_allowed
+origin {origin} is not allowed on this host
+
+@@ origin_hint
+add it to the web record's allowed_origins
+
+@@ no_usable_key
+{store}/{ref} holds no usable {field}
+
+@@ host_not_allowed
+request: host {host} is not in request_allow ({why})
+
+@@ host_not_allowed_hint
+name the host in the web agent's request_allow as scheme://host[:port]
+
+@@ no_answer
+request: the host did not answer in time
+
+@@ no_answer_hint
+raise timeout (at most 120 seconds) or retry
+
+@@ cannot_connect
+could not connect to the host
+
+@@ too_many_redirects
+too many redirects
+
+@@ body_unreadable
+the reply body could not be read
+
+@@ failed_in_transit
+the call failed in transit
+
+@@ transport
+request: {what}
+
+@@ no_allow_host
+request: this web agent's record names no request_allow host
+
+@@ no_allow_host_hint
+update_agent the web agent with request_allow=["https://host"]
+
+@@ bad_method
+request: method {method} is not one of GET HEAD POST PUT PATCH DELETE OPTIONS
+
+@@ bad_method_hint
+use one of GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS
+
+@@ url_not_absolute
+request: url is not an absolute http(s) URL
+
+@@ url_hint
+give scheme://host[:port]/path
+
+@@ url_not_http
+request: url must be http(s) with a host and no user information
+
+@@ must_match
+scheme, host and port must match exactly
+
+@@ query_value
+request: query value of {key} must be text, a number or a boolean
+
+@@ query_value_hint
+pass scalar query values
+
+@@ header_agents
+request: header {key} is the agent's, not the caller's
+
+@@ header_agents_hint
+the host's credential supplies the Authorization header; drop it
+
+@@ header_illegal
+request: header {key} is not a legal header
+
+@@ header_illegal_hint
+use plain header names and text values
+
+@@ json_and_body
+request: give json or body, not both
+
+@@ json_and_body_hint
+drop one of them
+
+@@ timeout_range
+request: timeout must be between 0.001 and {max} seconds
+
+@@ timeout_hint
+give seconds
+
+@@ no_client
+request: no HTTP client could be built
+
+@@ request_redirects
+request: too many redirects
+
+@@ redirect_left
+a redirect left the allowlist
+
+@@ redirect_unusable
+request: a redirect named an unusable location
+
+@@ redirect_unusable_hint
+check the host
+
+@@ second_catch_all
+web: a second catch-all WS {path} declared by {child}; {other} already holds it — only one catch-all WS leg per host (give one leg a literal route)
+
+@@ route_taken
+web: route {kind} {path} declared by {child} is already declared by {other}
+
+@@ detail_not_found
+{"detail":"Not Found"}
+
+@@ detail_method_not_allowed
+{"detail":"Method Not Allowed"}
+
+@@ keepalive_timeout
+keepalive ping timeout
+
+@@ bad_envelope
+a well-formed call/emit/watch envelope
+
+@@ list_of_paths
+a list of paths
+
+@@ watch_no_agent
+watch: no agent {agent} (an id, or `kernel`)
+
+@@ peer_down
+bridge_down: the kernel {guid} (leg {leg}) disconnected before answering
+
+@@ hello_guid
+the dialing kernel's guid, a non-empty id without `|`
+
+@@ hello_leg
+the dialing kernel leg's id, a non-empty string
+
+@@ pinned
+{pinned} (pinned by this connection's first hello)
+
+@@ replaced
+replaced by a newer hello for {guid}

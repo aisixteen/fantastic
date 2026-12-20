@@ -4,14 +4,11 @@ version = "0.1.0"
 edition = "2021"
 license = "AGPL-3.0-or-later"
 publish = false
-description = "`canvas.tools` (#932, #845): the canvas node's agent: places, frame controls, AI cells, kept dialogs, the canvas tree. The page calls its verbs directly."
+description = "`canvas.tools` (#932, #845): the canvas node's agent: places, frame controls, its cells, kept dialogs, the canvas tree. The page calls its verbs directly."
 
 [dependencies]
 fantastic-kernel = { path = "../../../lib/rust/crates/fantastic-kernel" }
 fantastic-host = { path = "../../crates/fantastic-host" }
-fantastic-setup = { path = "../../crates/fantastic-setup" }
-fantastic-ai = { path = "../../../lib/rust/crates/fantastic-ai" }
-fantastic-ai-core = { path = "../../../lib/rust/crates/bundles/fantastic-ai-core" }
 fantastic-py-agent = { path = "../../../lib/rust/crates/bundles/fantastic-py-agent" }
 fantastic-mcp-client = { path = "../../../lib/rust/crates/bundles/fantastic-mcp-client" }
 async-trait = "0.1"
@@ -23,17 +20,18 @@ serde_yaml = "0.9"
 futures-util = "0.3"
 tracing = "0.1"
 tokio = { version = "1.40", features = ["sync", "time"] }
+# the test host's root (test support only)
+fantastic-core = { path = "../../../lib/rust/crates/bundles/fantastic-core", optional = true }
 
 [features]
 # `testing::host`: a test host with the canvas registered (the host crate's tests use it).
-test-support = ["fantastic-setup/test-support"]
+test-support = ["dep:fantastic-core", "fantastic-host/test-support", "fantastic-kernel/test-support"]
 
 [dev-dependencies]
 fantastic-core = { path = "../../../lib/rust/crates/bundles/fantastic-core" }
-fantastic-user = { path = "../fantastic-user" }
-fantastic-user-home-store = { path = "../../../lib/rust/crates/bundles/fantastic-user-home-store" }
+# a web host answering a canvas's `reflect` of it (`link`'s tests)
+fantastic-web = { path = "../../../lib/rust/crates/bundles/fantastic-web" }
 fantastic-sqlite-store = { path = "../../../lib/rust/crates/bundles/fantastic-sqlite-store" }
-fantastic-setup = { path = "../../crates/fantastic-setup", features = ["test-support"] }
 fantastic-host = { path = "../../crates/fantastic-host", features = ["test-support"] }
 fantastic-kernel = { path = "../../../lib/rust/crates/fantastic-kernel", features = ["test-support"] }
 tokio = { version = "1.40", features = ["macros", "rt-multi-thread", "sync", "time"] }

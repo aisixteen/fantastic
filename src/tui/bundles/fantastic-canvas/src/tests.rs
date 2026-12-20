@@ -112,7 +112,7 @@ impl Handler for Plain {
 const MAIN: &str = "canvas_root";
 const OTHER: &str = "canvas_b";
 
-/// root `kernel` (with a guid: the store keys by it) ─ user {memory (sqlite), canvas_root,
+/// root `kernel` (with a guid: the store keys by it) ─ {memory (sqlite), canvas_root,
 /// canvas_b}, as the blueprint has them, each canvas holding the lines a canvas holds
 /// in the blueprint ([`lines`]).
 fn lines(node: &str) -> Value {
@@ -141,19 +141,13 @@ async fn world(name: &str) -> (Host, PathBuf) {
         fantastic_sqlite_store::HANDLER_MODULE,
         fantastic_sqlite_store::SqliteStoreBundle,
     );
-    kernel
-        .bundles
-        .register(fantastic_user::HANDLER_MODULE, fantastic_user::UserBundle);
     kernel.bundles.register("painted.tools", Painted);
     kernel.bundles.register("late.tools", Late);
     kernel.bundles.register("plain.tools", Plain);
     // a stand-in under the view group's bundle name: the canvas reads only its `layout`
     kernel.bundles.register("view_group.tools", Plain);
-    kernel.bundles.register("keyer.tools", Keyer);
     let kernel = Arc::new(kernel);
-    // the ids the canvas reads off the root (#1125), as the blueprint seeds them
-    let mut meta = fantastic_setup::testing::root_ids();
-    meta.insert("guid".into(), json!("g0"));
+    let meta = Map::from_iter([("guid".to_string(), json!("g0"))]);
     let root = Agent::new(
         AgentId::from("kernel"),
         Some(fantastic_core::HANDLER_MODULE.to_string()),
@@ -170,12 +164,11 @@ async fn world(name: &str) -> (Host, PathBuf) {
         root: "kernel".to_string(),
     };
     for spec in [
-        json!({"parent_id": "kernel", "id": fantastic_setup::testing::PERSON, "handler_module": fantastic_user::HANDLER_MODULE}),
-        json!({"parent_id": fantastic_setup::testing::PERSON, "id": "memory", "handler_module": fantastic_sqlite_store::HANDLER_MODULE, "path": "@state/memory.db"}),
-        json!({"parent_id": fantastic_setup::testing::PERSON, "id": MAIN, "handler_module": HANDLER_MODULE, "main": true, "can": lines(MAIN),
-               "memory_store_id": "memory", "person_id": fantastic_setup::testing::PERSON}),
-        json!({"parent_id": fantastic_setup::testing::PERSON, "id": OTHER, "handler_module": HANDLER_MODULE, "can": lines(OTHER),
-               "memory_store_id": "memory", "person_id": fantastic_setup::testing::PERSON}),
+        json!({"parent_id": "kernel", "id": "memory", "handler_module": fantastic_sqlite_store::HANDLER_MODULE, "path": "@state/memory.db"}),
+        json!({"parent_id": "kernel", "id": MAIN, "handler_module": HANDLER_MODULE, "main": true, "can": lines(MAIN),
+               "memory_store_id": "memory"}),
+        json!({"parent_id": "kernel", "id": OTHER, "handler_module": HANDLER_MODULE, "can": lines(OTHER),
+               "memory_store_id": "memory"}),
     ] {
         let mut p = spec.as_object().unwrap().clone();
         p.insert("type".into(), json!("create_agent"));
@@ -601,7 +594,7 @@ async fn lock_sets_and_clears_delete_lock() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn hide_min_max_bg_persist_in_memory() {
+async fn hide_min_max_and_the_terminal_renderer_persist_in_memory() {
     let (h, dir) = world("web-flags").await;
     for id in ["f1", "f2"] {
         make(&h, MAIN, id, "plain.tools", json!({})).await;
@@ -622,10 +615,6 @@ async fn hide_min_max_bg_persist_in_memory() {
         (json!(false), json!(true)),
         "{r}"
     );
-    let r = web(&h, MAIN, json!({"type": "bg", "source": "void main() {}"})).await;
-    assert_eq!(r, json!({"bg": {"source": "void main() {}"}}));
-    let r = web(&h, MAIN, json!({"type": "skin", "name": "paper"})).await;
-    assert_eq!(r, json!({"skin": "paper"}));
     let r = web(
         &h,
         MAIN,
@@ -644,12 +633,10 @@ async fn hide_min_max_bg_persist_in_memory() {
     let d = stored_until(&h, MAIN, "the flags", |d| d.terminal_renderer == "dom").await;
     let f1 = &d.cells["f1"];
     assert!(f1.hidden && f1.max && !f1.min, "{f1:?}");
-    assert_eq!(d.bg.source.as_deref(), Some("void main() {}"));
-    assert_eq!(d.skin.as_deref(), Some("paper"));
     // a second canvas's state is its own: untouched
     let other = stored(&h, OTHER).await.unwrap_or_default();
     assert!(
-        other.cells.is_empty() && other.bg.source.is_none() && other.terminal_renderer == "auto",
+        other.cells.is_empty() && other.terminal_renderer == "auto",
         "{other:?}"
     );
     // the page reads it back
@@ -664,14 +651,7 @@ async fn hide_min_max_bg_persist_in_memory() {
         .collect();
     assert_eq!(ids, vec!["f1", "f2"], "{s}");
     assert_eq!(s["cells"][0]["place"]["hidden"], true, "{s}");
-    assert_eq!(
-        (
-            s["bg"]["source"].clone(),
-            s["skin"].clone(),
-            s["terminal_renderer"].clone()
-        ),
-        (json!("void main() {}"), json!("paper"), json!("dom"))
-    );
+    assert_eq!(s["terminal_renderer"], "dom", "{s}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -755,7 +735,7 @@ async fn renderer_as(h: &Host, asker: &str, id: &str) -> Value {
 async fn the_kernels_renderer_serves_an_agent_outside_the_canvas_the_asker_holds_a_line_on() {
     let (h, dir) = world("web-renderer-outside").await;
     for (id, hm) in [("side", "painted.tools"), ("hidden", "painted.tools")] {
-        let r = make(&h, fantastic_setup::testing::PERSON, id, hm, json!({})).await;
+        let r = make(&h, "kernel", id, hm, json!({})).await;
         assert!(r.get("error").is_none(), "{r:?}");
     }
     // MAIN holds `reflect` on `side`: its renderer is served
@@ -784,9 +764,14 @@ async fn the_state_survives_a_restart() {
     .await;
     until("s1 placed", || place(&h, MAIN, "s1")).await;
     web(&h, MAIN, json!({"type": "max", "id": "s1"})).await;
-    web(&h, MAIN, json!({"type": "bg", "source": "kept"})).await;
-    stored_until(&h, MAIN, "max and bg", |d| {
-        d.bg.source.as_deref() == Some("kept") && d.cells.get("s1").is_some_and(|p| p.max)
+    web(
+        &h,
+        MAIN,
+        json!({"type": "terminal_renderer", "value": "dom"}),
+    )
+    .await;
+    stored_until(&h, MAIN, "max and the terminal renderer", |d| {
+        d.terminal_renderer == "dom" && d.cells.get("s1").is_some_and(|p| p.max)
     })
     .await;
     // the canvas stops (its RAM is gone) and boots again: it reads its state back
@@ -798,7 +783,7 @@ async fn the_state_survives_a_restart() {
         json!({"following": true})
     );
     let s = web(&h, MAIN, json!({"type": "state"})).await;
-    assert_eq!(s["bg"]["source"], "kept", "{s}");
+    assert_eq!(s["terminal_renderer"], "dom", "{s}");
     let s1 = s["cells"]
         .as_array()
         .unwrap()
@@ -903,95 +888,6 @@ async fn another_create_holder_is_judged_as_itself() {
     .result;
     assert!(r.get("error").is_some(), "its own lines make no child: {r}");
     assert!(!h.kernel.exists("by_other"));
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// A test agent that stands in for a canvas flow: on `ping` it sends the key's call to
-/// `creds` through [`By::asker_secret`], for the asker of its own dispatch.
-struct Keyer;
-
-#[async_trait]
-impl Handler for Keyer {
-    type Call = cell_verbs::Call;
-    fn name(&self) -> &str {
-        "keyer.tools"
-    }
-    fn man(&self) -> &'static str {
-        "A test agent that stores a key as its asker."
-    }
-    fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
-        cell_verbs::VERBS
-    }
-    fn record(&self) -> &'static fantastic_kernel::RecordDecl {
-        fantastic_kernel::fixture_record!()
-    }
-    async fn handle(
-        &self,
-        _id: &AgentId,
-        _call: Self::Call,
-        k: &Arc<Kernel>,
-    ) -> Result<Reply, BundleError> {
-        let h = Host {
-            kernel: Arc::clone(k),
-            cfg: ClientCfg::here(),
-            root: "kernel".to_string(),
-        };
-        let by = By::here();
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        by.asker_secret(
-            &h,
-            "creds",
-            json!({"type": "ping"}),
-            &[],
-            move |out| async move {
-                let _ = tx.send(out.result);
-            },
-        )
-        .await;
-        Ok(Some(rx.await.unwrap_or_default()))
-    }
-}
-
-/// A key a page verb was given is written by a call checked as the asker (#917): the page
-/// leg's call on the store reaches the store only when the leg holds the line.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_page_key_is_set_only_when_the_leg_holds_the_store_line() {
-    let (h, dir) = world("web-leg-key").await;
-    let ws = "canvas_ws";
-    for (id, module) in [
-        (ws, "plain.tools"),
-        ("creds", "plain.tools"),
-        ("keyer", "keyer.tools"),
-    ] {
-        let r = op(&h, "kernel", json!({"type": "create_agent", "parent_id": "kernel", "id": id, "handler_module": module})).await;
-        assert!(r.get("error").is_none(), "{r}");
-    }
-    fantastic_kernel::test_support::grant(&h.kernel, ws, "keyer", json!({"call": ["ping"]}));
-    let ask = || {
-        let h = h.clone();
-        async move {
-            let item = Item::new(AgentId::from("keyer"), json!({"type": "ping"}));
-            fantastic_kernel::test_support::as_agent(
-                ws,
-                fantastic_kernel::test_support::settled(&h.kernel, vec![item]),
-            )
-            .await
-            .remove(0)
-            .result
-        }
-    };
-    let r = ask().await;
-    assert!(
-        r.get("error").is_some() && r.get("pong").is_none(),
-        "no line, no call: {r}"
-    );
-    fantastic_kernel::test_support::grant(&h.kernel, ws, "creds", json!({"call": ["ping"]}));
-    // the keyer holds no line of its own on `creds`: the call is the page leg's
-    let r = ask().await;
-    assert_eq!(
-        r["pong"], true,
-        "the line lets the call reach the store: {r}"
-    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

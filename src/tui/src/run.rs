@@ -53,7 +53,6 @@ pub async fn main_loop(opts: Opts) -> Result<()> {
             canvas: opts.canvas(),
             port: opts.port,
             bind: opts.bind.clone(),
-            ai: opts.ai.clone(),
             run: opts.run.clone(),
             tui: false,
             announce,
@@ -75,7 +74,6 @@ pub async fn main_loop(opts: Opts) -> Result<()> {
         canvas: opts.canvas(),
         port: opts.port,
         bind: opts.bind.clone(),
-        ai: opts.ai.clone(),
         run: opts.run.clone(),
         tui: true,
         announce: None,
@@ -180,7 +178,6 @@ mod tests {
     fn a_workdir_change_is_refused_while_a_kernel_runs() {
         assert!(changes_a_running_kernel(&opts("--workdir /w")));
         assert!(changes_a_running_kernel(&opts("--headless --statedir /s")));
-        assert!(changes_a_running_kernel(&opts("ai")));
     }
 
     #[test]

@@ -320,10 +320,7 @@ where
 fn too_large() -> Response {
     let mut r = fantastic_kernel::refusal::refusal(
         fantastic_kernel::refusal::TRANSPORT_ERROR,
-        format!(
-            "web_rest: the request body exceeds {MAX_BODY} bytes — the one frame cap every \
-             wire leg holds (io_bridge MAX_FRAME); send larger data in chunks (write_stream)"
-        ),
+        crate::REFUSALS.render("body_too_large", &[("max", &MAX_BODY.to_string())]),
     );
     fantastic_kernel::refusal::with(&mut r, "limit", json!(MAX_BODY));
     routes::respond(
@@ -374,7 +371,7 @@ async fn rest_post(
                 Err(_) => {
                     return json_error(
                         StatusCode::BAD_REQUEST,
-                        "web_rest: X-Fantastic-Payload is not valid JSON",
+                        crate::REFUSALS.text("payload_not_json"),
                     )
                 }
             },
@@ -383,7 +380,7 @@ async fn rest_post(
         let Some(mut obj) = payload.as_object().cloned() else {
             return json_error(
                 StatusCode::BAD_REQUEST,
-                "web_rest: X-Fantastic-Payload must be a JSON object",
+                crate::REFUSALS.text("payload_not_object"),
             );
         };
         // The body is bound under the NAMED field (the header, or
@@ -436,7 +433,7 @@ async fn rest_post(
         let Some(text) = decode_json_bytes(&body) else {
             return json_error(
                 StatusCode::BAD_REQUEST,
-                "web_rest: request body is not valid JSON",
+                crate::REFUSALS.text("body_not_json"),
             );
         };
         // STRICT.
@@ -447,7 +444,7 @@ async fn rest_post(
             Err(_) => {
                 return json_error(
                     StatusCode::BAD_REQUEST,
-                    "web_rest: request body is not valid JSON",
+                    crate::REFUSALS.text("body_not_json"),
                 )
             }
         }
@@ -455,7 +452,7 @@ async fn rest_post(
     if !payload.is_object() {
         return json_error(
             StatusCode::BAD_REQUEST,
-            "web_rest: body must be a JSON object",
+            crate::REFUSALS.text("body_not_object"),
         );
     }
     rest_call(

@@ -101,10 +101,7 @@ pub(crate) async fn save_late<R, F, Fut>(
         "role": "user",
         "parent": Value::Null,
         "kind": "late",
-        "content": format!(
-            "[late reply — answered a call of a chain that has ended; \
-             recorded, not acted on]\n{raw}"
-        ),
+        "content": crate::REFUSALS.render("verbs.late_reply", &[("raw", &raw.to_string())]),
     });
     crate::steps::append(agent_id, kernel, &[row], rec, move |rec, r| {
         next(rec, r.map(|_| ()))
@@ -549,7 +546,8 @@ fn history_page(
             let Some(f) = f else {
                 let mut r = refusal(
                     NOT_FOUND,
-                    format!("history: {fold_id} is not a fold in your conversation"),
+                    crate::REFUSALS
+                        .render("verbs.not_a_fold", &[("fold_id", &fold_id.to_string())]),
                 );
                 with(&mut r, "arg", json!("fold"));
                 return r;
@@ -724,7 +722,7 @@ fn recall_page(
         else {
             let mut r = refusal(
                 NOT_FOUND,
-                format!("recall: {id} is not a row in your conversation"),
+                crate::REFUSALS.render("verbs.not_a_row", &[("id", &id.to_string())]),
             );
             with(&mut r, "arg", json!("id"));
             return r;
@@ -796,10 +794,7 @@ fn recall_page(
     let serialized = |pg: &[&(usize, &Value)]| -> i64 {
         let probe = json!({
             "messages": render_page(pg), "total": total, "truncated": true,
-            "note": format!(
-                "page trimmed by 999 older message(s) to fit your window (cap {cap} tok); \
-                 pass before=999999 to page further back."
-            ),
+            "note": crate::REFUSALS.render("verbs.trimmed_probe", &[("cap", &cap.to_string())]),
         });
         crate::context::estimate_one(&json!({
             "role": "user",
@@ -816,10 +811,13 @@ fn recall_page(
         "truncated": truncated || trimmed > 0,
     });
     if trimmed > 0 {
-        reply["note"] = json!(format!(
-            "page trimmed by {trimmed} older message(s) to fit your window (cap {cap} tok); \
-             pass before={} to page further back.",
-            page[0].0
+        reply["note"] = json!(crate::REFUSALS.render(
+            "verbs.trimmed",
+            &[
+                ("trimmed", &trimmed.to_string()),
+                ("cap", &cap.to_string()),
+                ("before", &page[0].0.to_string()),
+            ],
         ));
     }
     if page.is_empty() {
@@ -833,18 +831,14 @@ fn recall_page(
             .and_then(|p| p.get("fired").and_then(Value::as_bool))
             .unwrap_or(false);
         let note = if let (Some(q), false) = (&q, full.is_empty()) {
-            format!(
-                "query {} matched none of the {} stored messages.",
-                quote_str(q),
-                full.len()
+            crate::REFUSALS.render(
+                "verbs.no_match",
+                &[("query", &quote_str(q)), ("count", &full.len().to_string())],
             )
         } else if !fired {
-            "nothing has been compacted away — recall pages back messages that \
-             compaction DROPPED, and none have been. If you can see this reply, \
-             your live context already holds the whole conversation."
-                .to_string()
+            crate::REFUSALS.text("verbs.nothing_compacted").to_string()
         } else {
-            "no stored messages in this page.".to_string()
+            crate::REFUSALS.text("verbs.empty_page").to_string()
         };
         reply["note"] = json!(note);
     }
@@ -982,14 +976,14 @@ pub async fn send(
         Ok(_) => {}
         Err(CallStackRefusal::Cycle(cycle)) => {
             return Ok(json!({
-                "error": format!("{}: cycle detected", cfg.name),
+                "error": crate::REFUSALS.render("verbs.cycle", &[("name", &cfg.name.to_string())]),
                 "cycle": cycle,
                 "client_id": client_id,
             }));
         }
         Err(CallStackRefusal::TooDeep) => {
             return Ok(json!({
-                "error": format!("{}: max call depth {MAX_CALL_DEPTH} reached", cfg.name),
+                "error": crate::REFUSALS.render("verbs.too_deep", &[("name", &cfg.name.to_string()), ("max", &MAX_CALL_DEPTH.to_string())]),
                 "client_id": client_id,
             }));
         }
@@ -1029,6 +1023,12 @@ pub async fn send(
     // itself (or the operator did), so no peer can hide a message from a person's view.
     let notice = args.notice == Some(true)
         && fantastic_kernel::current_origin().is_none_or(|s| s == *agent_id);
+    // THE PERSON'S ANSWER (#1260): a message from another sender whose `re` names a question
+    // this chat holds open closes it once its row is stored
+    let answers = args.re.filter(|re| {
+        fantastic_kernel::current_origin().is_some_and(|s| s != *agent_id)
+            && crate::asked::is_open(kernel, agent_id, *re)
+    });
     let a = Accepting {
         kernel: Arc::clone(kernel),
         me: agent_id.clone(),
@@ -1038,6 +1038,7 @@ pub async fn send(
         origin: origin_id,
         notice,
         force: args.force == Some(true),
+        answers,
     };
     let state = state_for(kernel, agent_id);
     let images = args.images.clone();
@@ -1063,6 +1064,8 @@ struct Accepting {
     origin: String,
     notice: bool,
     force: bool,
+    /// The question it answers ([`crate::asked`]).
+    answers: Option<i64>,
 }
 
 impl Accepting {
@@ -1084,11 +1087,12 @@ impl Accepting {
             notice: self.notice,
             attached,
         };
-        let (k, me, d, cid) = (
+        let (k, me, d, cid, answers) = (
             Arc::clone(&self.kernel),
             self.me.clone(),
             self.d,
             self.client_id,
+            self.answers,
         );
         let wake = if self.force {
             crate::life::Wake::Force
@@ -1102,6 +1106,9 @@ impl Accepting {
             wake,
             (),
             move |(), r| async move {
+                if let (Ok(_), Some(re)) = (&r, answers) {
+                    crate::asked::answered(&me, re, &k).await;
+                }
                 let reply = r.map(|row| {
                     // PAUSED (#219): stored, read by the pass the resume starts
                     if state_for(&k, &me)
@@ -1148,7 +1155,12 @@ pub fn inquiry_text(args: &Inquiry) -> String {
     let pid = fantastic_kernel::current_task().map_or_else(|| "-".to_string(), |t| t.0.to_string());
     let mut text = format!(
         "{}\n{}",
-        inquiry_head(asker.as_ref().map_or("the operator", |a| a.as_str()), &pid),
+        inquiry_head(
+            asker
+                .as_ref()
+                .map_or(crate::REFUSALS.text("verbs.the_operator"), |a| a.as_str()),
+            &pid
+        ),
         args.text
     );
     if let Some(opts) = args.options.as_ref().filter(|o| !o.is_empty()) {
@@ -1157,7 +1169,7 @@ pub fn inquiry_text(args: &Inquiry) -> String {
     }
     if let Some(act) = &args.action {
         // `json.dumps(act)` — `, `/`: ` separators and ensure_ascii.
-        text.push_str("\n\nProposed action: ");
+        text.push_str(crate::REFUSALS.text("verbs.proposed_action"));
         text.push_str(&py_json_dumps(&Value::Object(act.clone()), true, None));
     }
     text
@@ -1262,7 +1274,7 @@ pub async fn boot(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
         .expect("recall_due poisoned") = true;
     // THE BOOT'S STORE READS ARE STEPS (#795): the pause row, the messages stored and
     // not read (the process stopped first: nothing acked is lost), the chat's current
-    // line (#709). Until they ran the agent is BOOTING: what arrives meanwhile is
+    // line (#709), the questions it holds open (#1260). Until they ran the agent is BOOTING: what arrives meanwhile is
     // stored and starts no pass; the last step sets the pause the store says, goes on
     // with the restart's cut work and wakes the agent. A boot sent as a call settles
     // then; the kernel's own boot run returns now.
@@ -1285,13 +1297,21 @@ pub async fn boot(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
                 if let Err(e) = line {
                     return boot_refused(&k3, &me3, settle, e);
                 }
-                // WORK THE RESTART CUT (#726) goes on: what the previous process left
-                // in flight is a dead letter now, and this agent is told, once.
-                crate::route::resume_cut(&k3, &me3, &k3.take_cut(&me3), unread).await;
-                crate::life::set_paused(&k3, &me3, paused);
-                crate::life::set_booting(&k3, &me3, false);
-                crate::life::wake(&k3, &me3);
-                settle.reply(Value::Null);
+                // the questions it asked the person and holds open (#1260)
+                let (k4, me4) = (Arc::clone(&k3), me3.clone());
+                crate::asked::restore(&me3, &k3, settle, move |settle, asked| async move {
+                    if let Err(e) = asked {
+                        return boot_refused(&k4, &me4, settle, e);
+                    }
+                    // WORK THE RESTART CUT (#726) goes on: what the previous process left
+                    // in flight is a dead letter now, and this agent is told, once.
+                    crate::route::resume_cut(&k4, &me4, &k4.take_cut(&me4), unread).await;
+                    crate::life::set_paused(&k4, &me4, paused);
+                    crate::life::set_booting(&k4, &me4, false);
+                    crate::life::wake(&k4, &me4);
+                    settle.reply(Value::Null);
+                })
+                .await;
             })
             .await;
         })
@@ -1327,10 +1347,7 @@ pub async fn watch(agent_id: &AgentId, args: &Watch, kernel: &Arc<Kernel>) -> Me
         None => match args.watcher.as_deref() {
             Some(w) if !w.is_empty() => w.to_string(),
             _ => {
-                let mut r = refusal(
-                    MISSING_ARG,
-                    "watch: the operator must name a `watcher` inbox",
-                );
+                let mut r = refusal(MISSING_ARG, crate::REFUSALS.text("verbs.watcher_required"));
                 with(&mut r, "arg", json!("watcher"));
                 return Ok(r);
             }
@@ -1339,7 +1356,7 @@ pub async fn watch(agent_id: &AgentId, args: &Watch, kernel: &Arc<Kernel>) -> Me
             if args.watcher.as_deref().is_some_and(|w| w != c.as_str()) {
                 return Ok(refusal(
                     UNAUTHORIZED,
-                    "watch: an agent watches for ITSELF — `watcher` is the operator's",
+                    crate::REFUSALS.text("verbs.watcher_self"),
                 ));
             }
             c.0.clone()
@@ -1351,14 +1368,8 @@ pub async fn watch(agent_id: &AgentId, args: &Watch, kernel: &Arc<Kernel>) -> Me
     {
         return Ok(refusal_hint(
             NO_CONSUMER,
-            format!(
-                "watch: {} has no registered inbox, so nothing would read the row events",
-                quote_str(&watcher)
-            ),
-            format!(
-                "register the reader first — ctx.ensure_inbox({}) — then watch",
-                quote_str(&watcher)
-            ),
+            crate::REFUSALS.render("verbs.no_inbox", &[("watcher", &quote_str(&watcher))]),
+            crate::REFUSALS.render("verbs.no_inbox_hint", &[("watcher", &quote_str(&watcher))]),
         ));
     }
     let body = args.body == Some(true);
@@ -1406,8 +1417,8 @@ where
         cfg,
     });
     let reply = match call {
-        // this chat's own questions, asked of the person as the chat ([`crate::web`])
-        Call::Inquiries(_) => crate::web::inquiries(agent_id, kernel).await,
+        // this chat's own questions to the person, read from its history ([`crate::asked`])
+        Call::Inquiries(_) => crate::asked::inquiries(kernel, agent_id),
         Call::Reflect(_) => crate::line_summary::with_line(agent_id, kernel, reflect()),
         Call::Boot(_) => boot(agent_id, kernel).await,
         Call::Send(a) => send(agent_id, &a, kernel, cfg).await?,
@@ -1435,6 +1446,10 @@ where
         // ONE ASK VERB, WHOEVER IS ASKED: a person answers `inquiry` from a
         // record, this agent answers it by THINKING, and the asker writes the
         // same call either way.
+        // the chat's own `inquiry` asks the person: the question stays in its history
+        Call::Inquiry(a) if crate::asked::is_own(agent_id) => {
+            crate::asked::ask(agent_id, &a, kernel).await
+        }
         Call::Inquiry(a) => {
             let text = inquiry_text(&a);
             inquiry_accept(agent_id, &a, &text, kernel).await?

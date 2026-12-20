@@ -1,7 +1,7 @@
 //! What the record leaves out is READ FROM THE API.
 //!
-//! `context_window` may be left off the provider's record, and `max_tokens` off the
-//! calling chat's knobs (#632: a pass's output budget is the chat's). Before
+//! `context_window` and `max_tokens` may be left off the provider's record (#632: the
+//! request knobs, the output budget among them, are the provider's). Before
 //! `complete`, the verb that runs a pass, each one still absent is read from the
 //! API's model entry — `GET {models}/{model}`, `{models}` being the endpoint with its
 //! `/messages` replaced by `/models`: `context_window` from its `max_input_tokens`,
@@ -101,44 +101,45 @@ pub fn models_url(endpoint: &str) -> Option<String> {
 /// when it does not end in `/messages`.
 pub async fn list(endpoint: &str, key: &dyn KeySource) -> Result<Vec<Value>, String> {
     let Some(base) = models_url(endpoint) else {
-        return Err(format!(
-            "the endpoint {endpoint} does not end in /messages, so the model list is not known"
-        ));
+        return Err(crate::REFUSALS.render("no_models_url", &[("endpoint", endpoint)]));
     };
     let url = format!("{base}?limit=1000");
     let secret = key
         .key(endpoint)
         .await
-        .map_err(|e| format!("GET {url}: {e}"))?
+        .map_err(|e| crate::REFUSALS.render("get_failed", &[("url", &url), ("e", &e.to_string())]))?
         .filter(|k| !k.is_empty());
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs_f64(crate::CONNECT_TIMEOUT))
         .timeout(Duration::from_secs_f64(READ_TIMEOUT))
         .build()
-        .map_err(|e| format!("GET {url}: {e}"))?;
+        .map_err(|e| {
+            crate::REFUSALS.render("get_failed", &[("url", &url), ("e", &e.to_string())])
+        })?;
     let mut req = client
         .get(&url)
         .header("anthropic-version", crate::ANTHROPIC_VERSION);
     if let Some(k) = &secret {
         req = req.header("x-api-key", k);
     }
-    let unreachable = || format!("GET {url} failed — the API is not reachable there");
+    let unreachable = || crate::REFUSALS.render("unreachable", &[("url", &url)]);
     let resp = req.send().await.map_err(|_| unreachable())?;
     let code = resp.status().as_u16();
     if code != 200 {
         let why = if matches!(code, 401 | 403) {
-            " — the API wants a key: name it in `credentials` ({store, ref})"
+            crate::REFUSALS.text("wants_key")
         } else {
             ""
         };
-        return Err(format!("GET {url} answered HTTP {code}{why}"));
+        return Err(crate::REFUSALS.render(
+            "get_answered_http",
+            &[("url", &url), ("code", &code.to_string()), ("why", why)],
+        ));
     }
     let body = resp.text().await.map_err(|_| unreachable())?;
     let parsed = serde_json::from_str::<Value>(&body).unwrap_or(Value::Null);
     let Some(data) = parsed.get("data").and_then(Value::as_array).cloned() else {
-        return Err(format!(
-            "GET {url} answered HTTP 200 without a `data` list — not a model list"
-        ));
+        return Err(crate::REFUSALS.render("no_data_list", &[("url", &url)]));
     };
     Ok(data
         .into_iter()
@@ -185,9 +186,9 @@ async fn read_with(
     let Some(base) = models_url(&endpoint) else {
         return Err(fail(
             first,
-            format!(
-                "{first}: the endpoint {endpoint} does not end in /messages, so the model list \
-                 is not known — set {first} on the record"
+            crate::REFUSALS.render(
+                "field_no_models_url",
+                &[("first", first), ("endpoint", &endpoint)],
             ),
         ));
     };
@@ -212,14 +213,14 @@ async fn read_with(
     let unreachable = || {
         fail(
             first,
-            format!("{first}: GET {url} failed — the API is not reachable there; set {first} on the record"),
+            crate::REFUSALS.render("field_unreachable", &[("first", first), ("url", &url)]),
         )
     };
     let resp = req.send().await.map_err(|_| unreachable())?;
     let code = resp.status().as_u16();
     if code != 200 {
         let why = if matches!(code, 401 | 403) {
-            " — the API wants a key: name it in `credentials` ({store, ref})"
+            crate::REFUSALS.text("wants_key")
         } else {
             ""
         };
@@ -227,7 +228,15 @@ async fn read_with(
             status: Some(code),
             ..fail(
                 first,
-                format!("{first}: GET {url} answered HTTP {code}{why}; set {first} on the record"),
+                crate::REFUSALS.render(
+                    "field_answered_http",
+                    &[
+                        ("first", first),
+                        ("url", &url),
+                        ("code", &code.to_string()),
+                        ("why", why),
+                    ],
+                ),
             )
         });
     }
@@ -244,7 +253,7 @@ async fn read_with(
             _ => {
                 return Err(fail(
                     f,
-                    format!("{f}: {url} names no {src}; set {f} on the record"),
+                    crate::REFUSALS.render("names_no", &[("f", f), ("url", &url), ("src", src)]),
                 ));
             }
         }
@@ -254,13 +263,13 @@ async fn read_with(
 
 /// Read what a pass leaves to the API: the record's absent `context_window`, to be
 /// written back (the caller's step), and the pass's output budget: the model entry's own
-/// maximum when the chat names no `max_tokens` (`chat_max`); when it names one, that ask
+/// maximum when the record names no `max_tokens` (`chat_max`); when it names one, that ask
 /// capped by the entry's maximum (#940), the entry's `max_tokens` being optional then.
 /// `Ok` carries that budget (`None`: no chat max, and nothing to read it from) and the
 /// fields to write (empty: none); `Err` is the verb's refusal. A read that fails leaves
 /// the chat's max standing when nothing else is left to read.
 ///
-/// A chat's `max_tokens` is a positive int: its write refuses less than 1, so `capped`
+/// The record's `max_tokens` is a positive int: its write refuses less than 1, so `capped`
 /// never sees a non-positive ask.
 ///
 /// `key`: the key read for the record's endpoint (a step before, #795).
@@ -279,7 +288,7 @@ pub async fn resolve(
     if let Some(m) = model {
         rec.insert("model".into(), json!(m));
     }
-    // a pass's output budget is the chat's alone: never the provider's record
+    // the record's own `max_tokens` is the ask (`chat_max`, #632), read apart
     rec.remove("max_tokens");
     let kept_key = kept_key(agent_id, &rec);
     let kept = crate::shared(kernel)
@@ -340,7 +349,7 @@ pub async fn resolve(
         let first = values.keys().next().cloned().unwrap_or_default();
         let mut r = refusal(
             BAD_ARG,
-            format!("the API's values do not fit the record: {bad}"),
+            crate::REFUSALS.render("values_do_not_fit", &[("bad", &bad)]),
         );
         with(&mut r, "arg", json!(first));
         return Err(r);

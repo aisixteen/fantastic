@@ -15,11 +15,11 @@ pub mod plan;
 
 pub mod subai;
 
-pub mod inquiry;
 pub mod multisubai;
 pub mod pause;
 pub mod self_complete;
 
 pub mod groups;
+pub mod inquiry;
 pub mod new_tool;
 pub mod self_managed;

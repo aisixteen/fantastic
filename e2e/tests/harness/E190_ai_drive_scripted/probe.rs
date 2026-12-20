@@ -22,7 +22,7 @@
 //!      from the agents themselves — the scripted model that writes the document passes,
 //!      the one that only SAYS it did fails (its refusal, which echoes the run's random
 //!      temp dir, is not a document that could hold the answer); `user_actions` (the
-//!      human's proposal pressed twice, the desk sells once), `ledger` (one named
+//!      chat's proposal to the person pressed twice, the desk sells once), `ledger` (one named
 //!      dispense repeated is one coin) and `compose` (the compute role boots, no digest
 //!      no pass) ride the same scripted model.
 
@@ -249,12 +249,13 @@ async fn scenarios(spec: &KernelSpec, ctx: &Ctx, rt: &str, c: &mut Checks) -> Re
     let m = model(|_| format!("ANSWER STORED\n{DONE_CALL}")).await?;
     let out = scenario::play(&sc, rt, spec, &Backend::scripted(&m.url(), MODEL), 8.0).await?;
     c.need(out == Outcome::Fail(format!("{rt} kernel")), format!("5b: a model that says it stored the answer, without calling, fails: {out:?}"));
-    // 5c · the human's double click: the proposal is read off the human, pressed twice
-    // with the id the model minted, and the desk sells once
+    // 5c · the person's double click: the chat asks with its own inquiry carrying the
+    // proposal, which is read off the chat and pressed twice through the person's leg with
+    // the id the model minted, and the desk sells once
     println!("\n── 5c · user_actions: proposed, clicked twice, bought once ──");
     let ua = scenario::load(&ctx.repo.join("e2e/tests/scenario/E14_user_actions"))?;
     let inquiry = send_call(
-        "user",
+        "ai",
         json!({"type": "inquiry", "kind": "confirm", "text": "buy one rocket?",
                "action": {"target": "purchase", "payload": {"type": "buy", "item": "rocket"}, "id": "ROCKET-1"}}),
     );

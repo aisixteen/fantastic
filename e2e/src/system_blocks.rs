@@ -50,8 +50,8 @@ mod tests {
     fn each_chats_block_lands_under_the_trees_name_at_its_path() {
         let work = crate::oslayer::mkdtemp("e2e-unit-sysblock-work-").unwrap();
         let run = crate::oslayer::mkdtemp("e2e-unit-sysblock-run-").unwrap();
-        let a = work.join(".fantastic/agents/user/agents/ai");
-        let b = work.join(".fantastic/agents/user/agents/ai/agents/sub");
+        let a = work.join(".fantastic/agents/ai");
+        let b = work.join(".fantastic/agents/ai/agents/sub");
         std::fs::create_dir_all(&b).unwrap();
         std::fs::write(a.join(FILE), "block a").unwrap();
         std::fs::write(b.join(FILE), "block b").unwrap();
@@ -59,21 +59,15 @@ mod tests {
         assert_eq!(copy(&work, &run), 2);
         let base = run.join("system_blocks").join(work.file_name().unwrap());
         assert_eq!(
-            std::fs::read_to_string(base.join(".fantastic/agents/user/agents/ai").join(FILE))
-                .unwrap(),
+            std::fs::read_to_string(base.join(".fantastic/agents/ai").join(FILE)).unwrap(),
             "block a"
         );
         assert_eq!(
-            std::fs::read_to_string(
-                base.join(".fantastic/agents/user/agents/ai/agents/sub")
-                    .join(FILE)
-            )
-            .unwrap(),
+            std::fs::read_to_string(base.join(".fantastic/agents/ai/agents/sub").join(FILE))
+                .unwrap(),
             "block b"
         );
-        assert!(!base
-            .join(".fantastic/agents/user/agents/ai/agent.yaml")
-            .exists());
+        assert!(!base.join(".fantastic/agents/ai/agent.yaml").exists());
         std::fs::remove_dir_all(&work).unwrap();
         std::fs::remove_dir_all(&run).unwrap();
     }

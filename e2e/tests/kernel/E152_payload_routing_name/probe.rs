@@ -70,14 +70,14 @@ async fn steps(hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result<()> {
     let inline = grammar_call("send", &inline_args);
     let script = [routed, inline, format!("Saw both. {DONE}")];
     let rec = hk
-        .create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "id": PROV, "endpoint": m.url(),
+        .create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "max_tokens": 8192, "id": PROV, "endpoint": m.url(),
                        "model": MODEL, "context_window": 262144, "kv_slots": 4, "kv_overflow": "evict",
                        "memory_store_id": "memory", "can": {"memory": all()}}))
         .await?;
     c.need(rec["id"] == PROV, format!("create {PROV}: {}", short(&rec, 200)));
     let rec = hk
         .create(json!({"parent_id": "rest", "handler_module": "ai_chat.tools", "id": AI, "provider_id": PROV, "model": MODEL,
-                       "max_tokens": 8192, "context_window": 262144, "memory_store_id": "memory",
+                       "context_window": 262144, "memory_store_id": "memory",
                        // the AI may create exactly these two ids under `rest`, as ram stores;
                        // `rest` hands the line out from its own `create *` on itself
                        "can": {"rest": create(&[MADE, MADE2], json!({"ram_store.tools": {"*": "*"}})),

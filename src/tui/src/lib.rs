@@ -21,9 +21,10 @@
 //! kernel never seed. A folder that is not fresh is left alone (no-op), and the
 //! fantastic home folder is refused inside [`seed_dir_with`]. The blueprints are
 //! written after the stock one, ids as written, and every later run rehydrates
-//! from disk. A blueprint entry naming a stock agent (or the root, `@root`) is a
-//! parent entry: it places children under that agent and adds no line to its
-//! record (every line lives in its holder's own record).
+//! from disk. A blueprint reaches the agents an earlier one wrote by bundle, never by
+//! their ids: a top entry `bundle: <handler_module>` (a selector, not a record field)
+//! places its `agents:` under every such agent of that bundle and adds its `can:` lines
+//! to each one's record; `id: '@root'` places its `agents:` at the top.
 //!
 //! A HOST THAT BOOTS ITS OWN KERNEL (a window shell, its unit tests) seeds with
 //! [`seed_dir_with`], then calls [`boot_kernel`] and, at the end, [`stop_kernel`]: the one
@@ -63,12 +64,11 @@ use std::sync::OnceLock;
 
 use anyhow::Result;
 
-/// The stock blueprint's `root:` fields (the shell's agents by field, `fantastic_host::ids`),
-/// as the kernel's root takes them at boot: for a launcher that needs one before the boot (a
-/// product printing the page of the main canvas, `canvas_id`, on a folder never booted).
+/// The stock blueprint's `root:` fields (the kernel's stores), as the kernel's root takes them
+/// at boot: for a launcher that needs one before the boot.
 pub use boot::seed::root_fields;
 /// Seed a directory like the `fantastic` CLI's first run: writes the blueprint
-/// tree (the `user` record and its children) when `.fantastic` is absent and
+/// tree (the root's children and theirs) when `.fantastic` is absent and
 /// returns `Ok(true)`; a no-op returning `Ok(false)` once it exists.
 /// [`seed_dir_with`] also writes an embedder's own blueprints, ids as written.
 /// A launcher calls these before `main_with`, gated by [`starts_kernel`].
@@ -76,18 +76,18 @@ pub use boot::seed::root_fields;
 /// They take the STATE folder: a launcher derives it from the command line with
 /// [`state_dir_of`] (`--statedir DIR`, else `<--workdir DIR or the current dir>/.fantastic`).
 pub use boot::seed::{seed_dir, seed_dir_with};
+/// The web host's address helpers, for a host that serves the canvas page itself: whether a
+/// bind address is a wildcard, and the authority a browser dials for it.
+pub use fantastic_canvas::link::{canvas_authority, is_wildcard};
 /// A flow's answer, run once when it ends ([`boot_kernel`]'s `started` and `served`).
 pub use fantastic_host::cps::{done, Done};
-/// The root's id fields (#1125) and their reader: an embedder finds the shell's agents by them.
-pub use fantastic_host::{ids, root_id};
+/// Agents found by what they are (#920): an embedder finds a canvas, the web host or a chat by
+/// its bundle and place, never by an id.
+pub use fantastic_host::find;
 /// The kernel this shell is built on, re-exported so an embedder writes its
 /// bundles against the SAME crate (`fantastic_tui::fantastic_kernel::bundle::Bundle`).
 pub use fantastic_kernel;
 pub use fantastic_kernel::BundleRegistry;
-/// The web host's address helpers, for a host that serves the canvas page itself: a free
-/// loopback port for a first run that names none, whether a bind address is a wildcard, and the
-/// authority a browser dials for it.
-pub use kern::web::{canvas_authority, is_wildcard};
 /// The `--port` and `--host` value parsers of fantastic's command line, for a host that takes the
 /// same flags.
 pub use recipe::{bind_of, port_of};
@@ -311,7 +311,6 @@ mod tests {
             "mcp",
             "mcp --statedir s",
             "mcp --workdir w --statedir s",
-            "ai",
             "run htop",
         ] {
             assert!(kernel_mode(&a(s), true, &|| true), "{s:?}");

@@ -78,3 +78,54 @@ Every stored row, in order: no autofold, no cache marks.
 
 @@ record.VllmRecord.caching.anyOf0.oneOf1
 Every stored row, in order, autofolded, with the provider's cache marks where the backend places them.
+
+@@ record.VllmRecord.temperature
+Sampling temperature.
+
+@@ record.VllmRecord.top_p
+Nucleus sampling.
+
+@@ record.VllmRecord.top_k
+Top-k sampling.
+
+@@ record.VllmRecord.min_p
+Min-p sampling.
+
+@@ record.VllmRecord.effort
+How much the model thinks: low | medium | high | max; each backend maps it to its own control, absent sends none.
+
+@@ record.VllmRecord.effort.anyOf0
+THE EFFORT (#965): how much a model thinks, in our own four levels. A provider sets it on its record (#632) and every request it sends carries it; each backend maps it to its own server's control in its mapper, and one with no such control ignores it and says so in its `reflect`.
+
+@@ record.VllmRecord.effort.anyOf0.oneOf0
+Low.
+
+@@ record.VllmRecord.effort.anyOf0.oneOf1
+Medium.
+
+@@ record.VllmRecord.effort.anyOf0.oneOf2
+High.
+
+@@ record.VllmRecord.effort.anyOf0.oneOf3
+Maximum: a backend whose top level is lower sends its top.
+
+@@ record.VllmRecord.presence_penalty
+Presence penalty.
+
+@@ record.VllmRecord.frequency_penalty
+Frequency penalty.
+
+@@ record.VllmRecord.repetition_penalty
+Repetition penalty.
+
+@@ record.VllmRecord.no_repeat_ngram_size
+No n-gram of this size repeats.
+
+@@ record.VllmRecord.seed
+Sampling seed.
+
+@@ record.VllmRecord.stop
+Stop sequences.
+
+@@ record.VllmRecord.max_tokens
+A pass's output budget (tokens); unset, the backend's default for its server.

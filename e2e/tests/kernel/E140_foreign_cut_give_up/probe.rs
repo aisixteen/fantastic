@@ -9,7 +9,7 @@
 //! `web_rest`.
 //!
 //!   A. the BOSS asks the AI (`inquiry`); the model writes a foreign call tag
-//!      (an `<invoke name="send">` in a foreign form, followed by a loop of closers) on every attempt: each
+//!      (a call tag of our XML twin in a foreign form, followed by a loop of closers) on every attempt: each
 //!      attempt fails at the tag and is re-asked inside the same pass (request k+1 is
 //!      request 1's messages plus one `{attempt as written, report}` pair per failed
 //!      attempt, the report `[malformed call — nothing ran]`); after exactly
@@ -54,7 +54,7 @@ const ATTEMPT: &str = "Sending it.";
 
 /// A call in a foreign form, then a loop of closers: every attempt fails at the tag.
 fn foreign() -> String {
-    format!("{ATTEMPT}\n<invoke name=\"send\">{}", "</call>\n".repeat(400))
+    format!("{ATTEMPT}\n{}{}", fantastic_e2e::ai::grammar::xml_open("send"), "</call>\n".repeat(400))
 }
 
 fn stop_reason() -> String {
@@ -149,7 +149,7 @@ async fn steps(hk: &HostKernel, m: &Mock, mb: &Mock, c: &mut Checks) -> Result<(
         // a provider (the vllm_backend) and the chat (ai_chat.tools) naming it:
         // a `send` to a provider is refused (#521)
         let rec = hk
-            .create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "id": pv,
+            .create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "max_tokens": 8192, "id": pv,
                            "kv_slots": 4, "kv_overflow": "evict", "can": {"memory": all()},
                            "endpoint": mock.url(), "model": MODEL, "context_window": 262144,
                            "memory_store_id": "memory"}))
@@ -159,7 +159,7 @@ async fn steps(hk: &HostKernel, m: &Mock, mb: &Mock, c: &mut Checks) -> Result<(
         lines.insert(pv.into(), provider());
         let rec = hk
             .create(json!({"parent_id": "rest", "handler_module": "ai_chat.tools", "id": aid,
-                           "provider_id": pv, "model": MODEL, "max_tokens": 8192,
+                           "provider_id": pv, "model": MODEL, 
                            "context_window": 262144, "memory_store_id": "memory", "can": lines}))
             .await?;
         c.need(rec["id"] == aid, format!("create {aid}: {}", short(&rec, 200)));
@@ -237,7 +237,7 @@ async fn steps(hk: &HostKernel, m: &Mock, mb: &Mock, c: &mut Checks) -> Result<(
     m.clear();
     mb.clear();
     m.reply(&[
-        &format!("<think>PLAN-{token} then invoke</think>Sending it.\n<invoke name=\"send\">"),
+        &format!("<think>PLAN-{token} then invoke</think>Sending it.\n{}", fantastic_e2e::ai::grammar::xml_open("send")),
         &format!("<think>KEEP-{token}</think>Done here.\n{DONE}"),
     ]);
     let out = hk.send(AI, json!({"type": "send", "client_id": "cli", "text": "go C"})).await?;

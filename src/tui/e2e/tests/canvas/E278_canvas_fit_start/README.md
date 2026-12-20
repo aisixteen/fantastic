@@ -1,6 +1,6 @@
 # E278 · canvas_fit_start — fit on a canvas with no cell (#905)
 
-Free (`costs: free`, no model). A chat (`a`, on a provider that is never asked) is a cell of `canvas_root`;
+Free (`costs: free`, no model). A chat (`a`, on a provider that is never asked, seeded as records) is a cell of `canvas_root`;
 the page opened is a second, empty canvas, so fit has no cell to show and nothing is picked. The agents
 list is the kernel's, so it holds the chat.
 

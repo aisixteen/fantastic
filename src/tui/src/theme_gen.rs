@@ -7,17 +7,11 @@ use ratatui::style::Color;
 /// the canvas — Slack/Primer charcoal, biased toward the magenta
 pub const BG: Color = Color::Rgb(0x0f, 0x0e, 0x14);
 
-/// a selected row, a hovered row
-pub const BAND: Color = Color::Rgb(0x22, 0x1f, 0x2c);
-
 /// dividers and at-rest frames
 pub const RULE: Color = Color::Rgb(0x2d, 0x2a, 0x38);
 
 /// ordinary text
 pub const FG: Color = Color::Rgb(0xe7, 0xe4, 0xee);
-
-/// secondary text: times, tool calls, summaries
-pub const MUTED: Color = Color::Rgb(0xa0, 0x9b, 0xab);
 
 /// tertiary text: hints, the gutter's quiet marks
 pub const DIM: Color = Color::Rgb(0x67, 0x62, 0x7a);

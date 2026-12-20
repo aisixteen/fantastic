@@ -16,9 +16,9 @@ use std::path::PathBuf;
 use tauri::{AppHandle, Manager, Url};
 use tauri_plugin_dialog::DialogExt;
 
-use crate::kernel;
 use crate::open::{self, Target};
 use crate::shell::{self, WINDOW};
+use crate::{kernel, ports};
 
 /// Show `target`'s canvas in the window: a folder's, served by this process
 /// ([`serve`]), or a URL as it is; admitted by the navigation filter, then navigated to.
@@ -47,10 +47,16 @@ async fn serve(app: &AppHandle, folder: &std::path::Path) -> Result<String, Stri
     if let Some(s) = held.as_ref().filter(|s| s.folder == folder) {
         return Ok(s.url.clone());
     }
+    // each folder's port, kept in the app's own data folder (`ports.rs`)
+    let memory = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("the app's data folder: {e}"))?
+        .join(ports::FILE);
     if let Some(old) = held.take() {
         kernel::stop(old).await;
     }
-    let served = kernel::serve(&folder).await?;
+    let served = kernel::serve(&folder, &memory).await?;
     let url = served.url.clone();
     *held = Some(served);
     Ok(url)

@@ -402,7 +402,7 @@ pub fn cut_marker(text_so_far: &str, why: &str) -> String {
     let (prose, unsent) = prose_and_unsent(text_so_far);
     let (visible, in_think) = visible_of(&prose);
     let why = if in_think && visible.is_empty() {
-        format!("{why} while thinking")
+        crate::REFUSALS.render("stream.while_thinking", &[("why", why)])
     } else {
         why.to_string()
     };
@@ -423,11 +423,11 @@ pub fn cut_marker(text_so_far: &str, why: &str) -> String {
 pub fn stop_rows(text_so_far: &str, who: &str) -> (Option<String>, String) {
     let (prose, unsent) = prose_and_unsent(text_so_far);
     let (visible, in_think) = visible_of(&prose);
-    let mut head = format!("[your pass was stopped by {who}");
+    let mut head = crate::REFUSALS.render("stream.stopped_by", &[("who", &who.to_string())]);
     if in_think && visible.is_empty() {
-        head.push_str(" while thinking");
+        head.push_str(crate::REFUSALS.text("stream.thinking_suffix"));
     } else if visible.is_empty() {
-        head.push_str(" before you answered");
+        head.push_str(crate::REFUSALS.text("stream.before_answer_suffix"));
     }
     let mut lines = vec![head + "]"];
     lines.extend(unsent);

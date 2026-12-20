@@ -101,8 +101,8 @@ fn plan(rows: &[Value], at: i64, explicit_at: bool) -> Result<Vec<Value>, NoFork
     if !conv.iter().any(|r| row_id(r) == Some(at)) {
         return Err(NoFork {
             code: NOT_FOUND,
-            why: format!("no row {at} in this conversation"),
-            hint: "name a row of this conversation (see `history`)",
+            why: crate::REFUSALS.render("fork.no_row", &[("at", &at.to_string())]),
+            hint: crate::REFUSALS.text("fork.no_row_hint"),
         });
     }
     // Folds first: a fold whose members straddle `at` is cut, whatever else holds.
@@ -117,10 +117,11 @@ fn plan(rows: &[Value], at: i64, explicit_at: bool) -> Result<Vec<Value>, NoFork
         if above && (below || id <= at) {
             return Err(NoFork {
                 code: BAD_ARG,
-                why: format!(
-                    "row {at} cuts fold {id}: some of its members are before it, some after"
+                why: crate::REFUSALS.render(
+                    "fork.cuts_fold",
+                    &[("at", &at.to_string()), ("id", &id.to_string())],
                 ),
-                hint: "fork at a row before the fold or after all of it",
+                hint: crate::REFUSALS.text("fork.cuts_fold_hint"),
             });
         }
         if id > at && below {
@@ -152,8 +153,8 @@ fn plan(rows: &[Value], at: i64, explicit_at: bool) -> Result<Vec<Value>, NoFork
         if below && (above || is_open(&in_chain, &chain)) {
             return Err(NoFork {
                 code: BAD_ARG,
-                why: format!("row {at} is inside a pass that is not finished"),
-                hint: "fork at the end of a finished pass, or at a `mark`",
+                why: crate::REFUSALS.render("fork.open_pass", &[("at", &at.to_string())]),
+                hint: crate::REFUSALS.text("fork.open_pass_hint"),
             });
         }
     }
@@ -346,8 +347,8 @@ pub async fn subagent(
                 let refused = refuse(
                     verb,
                     "store_refused",
-                    &format!("the memory store refused the copy: {e}"),
-                    "this agent must hold `copy` on its memory store",
+                    &crate::REFUSALS.render("fork.copy_refused", &[("e", &e.to_string())]),
+                    crate::REFUSALS.text("fork.copy_refused_hint"),
                     at,
                 );
                 let undo = Item::new(AgentId::from("kernel"), json!({"type": "delete_agent", "id": new_id.0}));
@@ -376,13 +377,19 @@ fn card(
 ) -> Result<Value, Value> {
     let verb = "subagent";
     let Some(parent) = kernel.resolve_target(agent_id.as_str()) else {
-        return Err(refuse(verb, UNKNOWN_AGENT, "the agent is gone", "", None));
+        return Err(refuse(
+            verb,
+            UNKNOWN_AGENT,
+            crate::REFUSALS.text("fork.agent_gone"),
+            "",
+            None,
+        ));
     };
     let Some(mine) = parent.handler_module.clone() else {
         return Err(refuse(
             verb,
             UNKNOWN_AGENT,
-            "the agent runs no bundle",
+            crate::REFUSALS.text("fork.no_bundle"),
             "",
             None,
         ));
@@ -453,15 +460,15 @@ fn card(
 pub async fn mark(agent_id: &AgentId, args: &crate::declared::Mark, kernel: &Arc<Kernel>) -> Value {
     let verb = "mark";
     if args.label.trim().is_empty() {
-        return bad(verb, "label", "a non-empty string");
+        return bad(verb, "label", crate::REFUSALS.text("mark.label"));
     }
     let label = args.label.clone();
     let (note, version) = (args.note.clone(), args.version.clone());
     let busy = refuse(
         verb,
         LOCKED,
-        &format!("a pass is running for {agent_id}"),
-        "mark once the running pass has answered",
+        &crate::REFUSALS.render("mark.running", &[("agent_id", &agent_id.to_string())]),
+        crate::REFUSALS.text("mark.running_hint"),
         None,
     );
     if mid_pass(kernel, agent_id) {
@@ -488,8 +495,8 @@ pub async fn mark(agent_id: &AgentId, args: &crate::declared::Mark, kernel: &Arc
                 return settle.with(Ok::<_, MemoryStoreError>(refuse(
                     verb,
                     NOT_FOUND,
-                    "there is nothing in the conversation to mark",
-                    "mark after the first pass",
+                    crate::REFUSALS.text("mark.empty"),
+                    crate::REFUSALS.text("mark.empty_hint"),
                     None,
                 )));
             };
@@ -498,7 +505,7 @@ pub async fn mark(agent_id: &AgentId, args: &crate::declared::Mark, kernel: &Arc
                     verb,
                     BAD_ARG,
                     &no.why,
-                    "mark once the pass has ended",
+                    crate::REFUSALS.text("mark.ended_hint"),
                     Some(at),
                 )));
             }

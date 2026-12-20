@@ -24,7 +24,7 @@ use std::path::PathBuf;
 pub const PROBE: Probe = Probe { id: "release_hook", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
 const CANVAS: &str = "canvas_root";
-/// The keys of the hook's `state()` (page_hook.ts `PageState`).
+/// The keys of the hook's `state()` (page_hook.js `pageState`).
 const KEYS: [&str; 8] = ["canvas", "selected", "view_mode", "cells", "frames", "open_files", "skin", "viewport"];
 
 /// Build `fantastic-tui` in `profile` (`debug` | `release`) into the e2e target, and copy it into the test's dir.
@@ -63,10 +63,13 @@ async fn release(pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Re
 
 async fn debug(pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
     let up = mounted(pg).await?;
+    // the hook's module can run after the page settles (native modules load on their own, #1100):
+    // the negative control reads the guard once the hook is there
+    let hooked = page_hook::ready(pg, 10.0).await?;
     let guard = page_hook::release_guard(pg).await?;
     info.insert("debug_guard".into(), json!(format!("{guard:?}")));
-    r.set("3 the guard fails on the debug page, naming window.__fantastic", up && guard.as_ref().is_err_and(|e| e.contains("window.__fantastic")));
-    if !page_hook::ready(pg, 10.0).await? {
+    r.set("3 the guard fails on the debug page, naming window.__fantastic", up && hooked && guard.as_ref().is_err_and(|e| e.contains("window.__fantastic")));
+    if !hooked {
         return Ok(());
     }
     let s = page_hook::state(pg).await?;
@@ -106,7 +109,7 @@ async fn debug(pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Resu
 async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
     let release_bin = binary(rig, "release").await?;
     let debug_bin = binary(rig, "debug").await?;
-    rig.make_home(None, "plug")?;
+    rig.make_home()?;
     rig.binary = release_bin;
     rig.init(&[], &[], false).await?;
     let rp = rig.page(1400, 900, &[]).await?;

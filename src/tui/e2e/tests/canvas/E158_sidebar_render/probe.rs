@@ -14,7 +14,7 @@ use fantastic_e2e::browser::rig::{Rig, FOLDER};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::mocks::{newest_message, Mock, Plan, DONE};
 use fantastic_e2e::probe::{Ctx, Probe};
-use fantastic_e2e::ui::Ui;
+use fantastic_e2e::ui::{Ui, Q};
 use fantastic_e2e::value::truthy;
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
@@ -22,7 +22,8 @@ use serde_json::{json, Map, Value};
 
 pub const PROBE: Probe = Probe { id: "sidebar_render", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
-const ASK: &str = r#"{"name":"send","arguments":{"routing":{"target_id":"user"},"payload":{"type":"inquiry","text":"Which colour?","kind":"single","options":["red","blue"]}}}"#;
+/// A's question to the person: its own `inquiry`, sent to itself (#1260).
+const ASK: &str = r#"{"name":"send","arguments":{"routing":{"target_id":"c714a"},"payload":{"type":"inquiry","text":"Which colour?","kind":"single","options":["red","blue"]}}}"#;
 /// The two chats: A drives the states, B is the work A waits on.
 const A: &str = "c714a";
 const B: &str = "c714b";
@@ -277,7 +278,8 @@ async fn states(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String,
     info.insert("inquiries".into(), json!(inq));
     let mine: Vec<&Value> = inq.iter().filter(|q| q["asker"] == A).collect();
     if let Some(q) = mine.first() {
-        info.insert("answered".into(), rig.page_call("canvas_root", "user", json!({"type": "answer_inquiry", "re": q["re"], "answer": "red"})).await?);
+        // the person answers in the chat: a message with the question's `re` (#1260)
+        info.insert("answered".into(), rig.page_call("canvas_root", A, json!({"type": "send", "text": "red", "client_id": "e158", "re": q["re"]})).await?);
     }
     r.set("8j3 the answer takes the ? away", pg.until_fn(30.0, || async { Ok(list.badge_kind(A).await?.as_deref() != Some("ask")) }).await?);
     info.insert("ask".into(), joined(ask).await);
@@ -312,7 +314,11 @@ async fn drive(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, 
     let ui = Ui::new(pg);
     let list = ui.agents_list();
     let canvas = ui.canvas();
-    r.set("1a the agents list is drawn in its column on the fresh canvas", pg.until_fn(40.0, || async { list.shown().await }).await?);
+    // the page draws the canvas's cells before its column, and the canvas's own tree cell is an
+    // agents list too: the list read here is the one in the agents column, and the column (its
+    // width fixed once drawn) has pushed the canvas and its view switch to their place before a click
+    let in_column = ui.at(&[Q::of("agents", "slot"), Q::part("agents-list")]);
+    r.set("1a the agents list is drawn in its column on the fresh canvas", pg.until_fn(40.0, || async { in_column.shown().await }).await?);
     // the page opens in fit (#905): a row's view is a cell of the free canvas, which a person picks with the view switch
     canvas.set_view_mode("spatial").await?;
     r.set("1a2 beside the canvas: the column does not cover it", canvas.present().await? && !canvas.full_view().await?);
@@ -324,11 +330,11 @@ async fn drive(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, 
     // the list opens compact (each top-level agent heads a group with its subtree); Full shows the whole kernel tree
     r.set("1d the list opens compact (the Full switch off)", !list.full_on().await?);
     list.set_full(true).await?;
-    let ok = pg.until_fn(20.0, || async { Ok(list.row("files").present().await? && list.row("user").present().await?) }).await?;
-    r.set("1e the Full switch on: the user and files agents are rows", ok);
+    let ok = pg.until_fn(20.0, || async { Ok(list.row("files").present().await? && list.row("canvas_root").present().await?) }).await?;
+    r.set("1e the Full switch on: the canvas and files agents are rows", ok);
     let rows = list.rows().await?;
     info.insert("rows".into(), json!(rows));
-    r.set("2a agent rows are drawn: the root first, then user and files", rows.len() > 2 && rows.iter().any(|x| x == "user") && rows.iter().any(|x| x == "files"));
+    r.set("2a agent rows are drawn: the root first, then the canvas and files", rows.len() > 2 && rows.iter().any(|x| x == "canvas_root") && rows.iter().any(|x| x == "files"));
     r.set("2b no file row while the switch is off", ui.files().rows().await?.is_empty());
 
     list.set_files(true).await?;
@@ -349,11 +355,14 @@ async fn drive(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, 
         _ => false,
     };
     r.set("3c they sit one level under the files agent", below);
+    // a row below the fold is wheeled in first, as a person scrolls to it before a click
+    list.wheel_to(&files.row("docs")).await?;
     files.row("docs").part("row-main").click().await?;
     r.set("3d a folder opens in place", pg.until_fn(20.0, || async { files.row("docs/a.md").present().await }).await?);
 
     // a row click selects the agent; the view mode decides what that draws: fit shows it in the pane
     canvas.set_view_mode("fit").await?;
+    list.wheel_to(&list.row(B)).await?;
     list.click(B).await?;
     r.set(
         "4b a click on a chat row opens its view: the page selects the chat and draws its cell",
@@ -367,6 +376,7 @@ async fn drive(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, 
     r.set("4c and the row is selected", pg.until_fn(10.0, || async { Ok(list.selected().await?.as_deref() == Some(B)) }).await?);
     canvas.set_view_mode("spatial").await?;
 
+    list.wheel_to(&files.row("docs/a.md")).await?;
     files.open("docs/a.md").await?;
     r.set(
         "5e a file's open button opens it on the canvas: a previewer of the file is a cell, drawn",
@@ -379,13 +389,14 @@ async fn drive(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, 
 
     // the open state of the list (its switches, the folders) is the page's own and is not kept: after a reload the list draws again
     pg.open(&rig.url).await?;
-    r.set("5a after a reload the list draws again", pg.until_fn(40.0, || async { list.shown().await }).await?);
+    r.set("5a after a reload the list draws again", pg.until_fn(40.0, || async { in_column.shown().await }).await?);
     canvas.set_view_mode("spatial").await?;
     // the list draws its agents first; its switches are set on the drawn list, and the folders opened again
     pg.until_fn(30.0, || async { list.row("files").present().await }).await?;
     list.set_full(true).await?;
     list.set_files(true).await?;
     pg.until_fn(30.0, || async { files.row("docs").present().await }).await?;
+    list.wheel_to(&files.row("docs")).await?;
     files.row("docs").part("row-main").click().await?;
     let opened = pg.until_fn(30.0, || async { files.row("docs/a.md").present().await }).await?;
     info.insert("after_reload".into(), json!({"opened": opened, "files": files.rows().await?, "files_on": list.files_on().await?, "full_on": list.full_on().await?}));
@@ -406,20 +417,19 @@ async fn drive(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, 
 }
 
 /// The two chats, SEEDED as record files under the canvas, as products declare agents: each chat
-/// (`ai_chat.tools`), its provider beneath it, every line declared in the record itself (the person's
-/// `inquiry` and `inquiries`, the peer's `send`, the chat's memory, prompt file and provider). The
+/// (`ai_chat.tools`), its provider beneath it, every line declared in the record itself (the peer's
+/// `send`, the chat's memory, prompt file and provider; its question to the person is its own). The
 /// host is down while they are written and boots on them.
 async fn make_chats(rig: &mut Rig, stub_url: &str, info: &mut Map<String, Value>) -> Result<()> {
-    let asks = json!({"call": ["inquiry", "inquiries"]});
     let mem = json!({"call": ["append", "read", "copy", "search"]});
     rig.stop().await;
     for (id, peer) in [(B, A), (A, B)] {
         let provider = format!("{id}_provider");
-        let chat = json!({"id": id, "handler_module": "ai_chat.tools", "model": "stub", "context_window": 32768, "max_tokens": 4096,
+        let chat = json!({"id": id, "handler_module": "ai_chat.tools", "model": "stub", "context_window": 32768,
             "transport_retries": 1, "memory_store_id": "memory", "file_bridge_id": "prompt_file", "system_prompt_file": "prompt.md",
             "provider_id": provider,
-            "can": {"user": asks, "memory": mem, "prompt_file": {"call": ["read", "watch"]}, provider.as_str(): {"call": ["complete", "watch", "capabilities"]}, peer: {"call": ["send"]}, EXEC: {"call": ["start"]}}});
-        let backend = json!({"id": provider, "handler_module": "vllm_backend.tools", "endpoint": stub_url, "model": "stub", "context_window": 32768,
+            "can": {"memory": mem, "prompt_file": {"call": ["read", "watch"]}, provider.as_str(): {"call": ["complete", "watch", "capabilities"]}, peer: {"call": ["send"]}, EXEC: {"call": ["start"]}}});
+        let backend = json!({"id": provider, "handler_module": "vllm_backend.tools", "endpoint": stub_url, "model": "stub", "context_window": 32768, "max_tokens": 4096,
             "kv_slots": 4, "kv_overflow": "evict", "memory_store_id": "memory", "can": {"memory": mem}});
         rig.seed_host_agent(FOLDER, &chat)?;
         rig.seed_host_agent(&format!("{FOLDER}/agents/{id}"), &backend)?;
@@ -451,7 +461,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let stub = Mock::vllm("stub").await?;
     stub.set_script(responder);
     let stub_url = stub.url();
-    rig.make_home(None, "plug")?;
+    rig.make_home()?;
     let (mut r, mut info) = (Checks::default(), Map::new());
     let res = run(&mut rig, &stub_url, &mut r, &mut info).await;
     rig.stop().await;

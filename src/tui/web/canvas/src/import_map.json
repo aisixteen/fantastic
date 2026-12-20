@@ -1,0 +1,11 @@
+{
+  "imports": {
+    "three": "./vendor/three.module.js",
+    "@xterm/xterm": "./vendor/xterm.js",
+    "@xterm/addon-fit": "./vendor/addon-fit.js",
+    "@xterm/addon-webgl": "./vendor/addon-webgl.js",
+    "@preact/signals-core": "./vendor/signals-core.js",
+    "@fantastic/client/": "./client/",
+    "@fantastic/file_head.mjs": "./shared/file_head.mjs"
+  }
+}

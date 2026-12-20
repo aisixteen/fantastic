@@ -6,8 +6,8 @@
 //! route, fork, watch, embed: every ai_core verb) and completes each pass through
 //! the provider agent its record names (`provider_id`), by a `complete` call whose
 //! settle is the pass's next step ([`crate::remote_provider`]). It knows no provider's kind, endpoint or key:
-//! those live on the provider agent. The request knobs are the chat's own
-//! ([`crate::record::RequestKnobs`]), sent with each request (#632). A provider on a connected kernel
+//! those live on the provider agent, and so do the request knobs
+//! ([`crate::record::RequestKnobs`], #632). A provider on a connected kernel
 //! (`<guid>|<id>`) serves it the same way. Roles and other meta bundles extend
 //! THIS bundle, never a provider.
 
@@ -58,9 +58,6 @@ pub struct ChatRecord {
     /// The fields every ai_core agent takes.
     #[serde(flatten)]
     pub ai: AiRecord,
-    /// The knobs this chat sends with each request (#632).
-    #[serde(flatten)]
-    pub knobs: crate::record::RequestKnobs,
 }
 
 fn default_off() -> Option<bool> {
@@ -73,7 +70,7 @@ fn default_render_cache_bytes() -> Option<i64> {
 
 fantastic_kernel::record!(texts: crate::SCHEMA_TEXTS; ChatRecord);
 
-/// EVERY VERB OF A CHAT, its renderer's included ([`crate::web`]):
+/// EVERY VERB OF A CHAT, its renderer's included:
 /// answered by [`verbs::handle`] with the chat's provider and its own `reflect` extras.
 ///
 /// # Errors
