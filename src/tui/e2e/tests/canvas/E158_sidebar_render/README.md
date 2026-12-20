@@ -1,6 +1,27 @@
 # E158 `sidebar_render` — the sidebar view as drawn in the canvas's tree cell (#608, #698, #714)
 
-A fresh canvas places the agent list (`agents.tools`, a child of the canvas) at its left, a cell like
+**The Tree group (#925).** This folder hosts the group: `probe.rs` runs the cases its `test.yaml`
+lists under `cases:`, in order, on ONE host, each its own pass or fail under its own budget, each
+check named for its case (`E89: 1 …`); `--id E89` runs the whole group. Each case's body is its
+folder's `case.rs`:
+
+| case | folder | budget s |
+|---|---|---|
+| E158 | `E158_sidebar_render` (this one, below) | 300 |
+| E89 | `E89_file_tree` | 600 |
+| E90 | `E90_tree_drag` | 300 |
+
+- The launch: a debug CLI with the vLLM feature (the page hook), the parity OpenAI chat stub, and
+  what E158 needs at boot that no page call makes: its tree cell with its lines, `files` placed in
+  the canvas, the chats `c714a`, `c714b` with their lines on the stub, the exec agent `c1002_exec`.
+- Each case writes its own project files at its start (`docs/a.md` is `# a` for E158, the
+  Markdown for E89, `# Title` for E90) and makes its cells by the page's `create`.
+- The reset before E89 and E90: what the last case made by `create` and every other new child of
+  the canvas (a drop, a row's open button) deleted; the lists' watches let go (the agents column's
+  list and the tree cell, as their Files switch does: E89 reads every path the bridge holds);
+  E158's four seeds hidden. Each case's last page clears the page's storage as it closes.
+
+As the group's first case it runs on the launch as it is. A fresh canvas places the agent list (`agents.tools`, a child of the canvas) at its left, a cell like
 any other: its renderer draws in the frame body's shadow root, and the probe runs the view's
 own expressions there with `document` bound to that root. Seeded: the project's
 `notes.txt` and `docs/a.md`. No other cell; part 8 adds two chats on a scripted model.

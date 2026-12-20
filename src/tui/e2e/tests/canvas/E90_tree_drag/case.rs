@@ -1,4 +1,6 @@
 //! E90 tree_drag — drag from the file tree onto the canvas (#134, #135).
+//! It runs as a case of E158's group (#925, `E158_sidebar_render/probe.rs`): one host for the
+//! group, its tree and terminals made by the page's `create` in each run.
 //!
 //! Why whole product: real drags and modifier clicks in a real browser move rows from the file tree onto the canvas.
 //!
@@ -22,8 +24,8 @@
 //! the sidebar parts of this probe (zoomed-out place, drag from it, collapse kept across a
 //! reload) are gone.
 //!
-//! Thin client: each terminal is ONE exec agent (the frame's id), placed
-//! under the canvas with `meta` and started by the operator; the tree is a file_bridge
+//! Thin client: each terminal is ONE exec agent (the frame's id), made
+//! under the canvas by the page's `create` with `meta` and started through the page; the tree is a file_bridge
 //! folder view drawn by its renderer in its frame body's shadow root. Hide and delete are
 //! the canvas's own verbs, as the page sends them; a drop is the page's canvas
 //! `create` with `meta`. Whether a cell is hidden, drawn or gone is read as the page's semantic
@@ -31,7 +33,7 @@
 //! ticks and the previews stay screen checks.
 //!
 //! It runs once in each Chrome run its registry tag lists (#926), each run with its own tree and
-//! terminals (seeded for it, deleted at its g), and the check names carry the run. `wide`
+//! terminals (made for it, deleted at its g), and the check names carry the run. `wide`
 //! (1400 x 900) picks spatial with the view switch and draws each cell as a frame. `narrow`
 //! (390 x 844) forces col and offers no view switch (`canvas_state.js` `switchOf`): each cell is a
 //! column of one dock, so the tree, the terminals, the preview and the new tree are read in their
@@ -39,21 +41,21 @@
 //! canvas lands the rows as cells (two agents or a file are no single agent a column could take,
 //! `dock_vm.js` `dropped`), each a column.
 
-use fantastic_e2e::browser::ordered_checks::Checks;
+use super::{On, Pre};
 use fantastic_e2e::browser::page_hook::{self, PageState};
+use fantastic_e2e::browser::reset;
 use fantastic_e2e::browser::rig::{with, Rig};
 use fantastic_e2e::browser::term_probe::term_cell;
 use fantastic_e2e::cdp::Page;
-use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::ui::tree::Tree;
 use fantastic_e2e::ui::{Part, Ui, Q};
 use fantastic_e2e::ui_registry::{self, Driver, Run};
-use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use regex::Regex;
 use serde_json::{json, Map, Value};
 
-pub const PROBE: Probe = Probe { id: "tree_drag", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
+/// Its registry entry (#926): the runs it is in.
+const TEST: &str = "E90_tree_drag";
 
 const TICKER: &str = r#"import sys, time
 n = 0
@@ -83,13 +85,13 @@ fn tree_record(id: &str) -> Value {
 }
 
 /// Ticking terminals: each ONE exec agent, the frame's id (no grant fields: the canvas reaches
-/// its subtree), seeded with its place, its ticker started through the page (`start`).
-/// Both are seeded before either starts: a seed restarts the host, which ends a running job.
-async fn terminals(rig: &mut Rig, cells: &[(&str, i64, i64)]) -> Result<Vec<Value>> {
+/// its subtree), made by the page's `create` at its place (kept in `made` for the reset), its
+/// ticker started through the page (`start`) once both are made.
+async fn terminals(rig: &Rig, made: &mut Vec<(String, String, String)>, cells: &[(&str, i64, i64)]) -> Result<Vec<Value>> {
     let mut argvs = Vec::new();
     for (cid, x, y) in cells {
         let (rec, argv) = term_cell(cid, "ticker.py", [*x, *y, 420, 240]);
-        rig.seed(CANVAS, &rec).await?;
+        super::create(rig, made, &rec).await?;
         argvs.push((*cid, argv));
     }
     let mut started = Vec::new();
@@ -160,7 +162,7 @@ async fn column_with(ui: &Ui<'_>, part: &str, text: &str, except: &str) -> Resul
     Ok(None)
 }
 
-async fn wide(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, reveal_log: &mut Vec<Value>, ids: &[String; 3]) -> Result<()> {
+async fn wide(rig: &mut Rig, pg: &Page, r: &mut Pre<'_>, info: &mut Map<String, Value>, reveal_log: &mut Vec<Value>, ids: &[String; 3]) -> Result<()> {
     let tag = Run::Wide.name();
     let [tree_id, cell_a, cell_b] = ids;
     let (tree_id, cell_a, cell_b) = (tree_id.as_str(), cell_a.as_str(), cell_b.as_str());
@@ -250,7 +252,7 @@ async fn wide(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
     Ok(())
 }
 
-async fn narrow(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, reveal_log: &mut Vec<Value>, ids: &[String; 3]) -> Result<()> {
+async fn narrow(rig: &mut Rig, pg: &Page, r: &mut Pre<'_>, info: &mut Map<String, Value>, reveal_log: &mut Vec<Value>, ids: &[String; 3]) -> Result<()> {
     let tag = Run::Narrow.name();
     let [tree_id, cell_a, cell_b] = ids;
     let (tree_id, cell_a, cell_b) = (tree_id.as_str(), cell_a.as_str(), cell_b.as_str());
@@ -342,12 +344,11 @@ async fn narrow(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String,
     Ok(())
 }
 
-async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, reveal_log: &mut Vec<Value>, test: &str) -> Result<()> {
-    rig.init(&[], &[], false).await?;
-    // the page sees only the canvas: the project's `files` agent is placed inside it
-    rig.adopt(&["files"]).await?;
+async fn run(rig: &mut Rig, made: &mut Vec<(String, String, String)>, r: &mut Pre<'_>, info: &mut Map<String, Value>, reveal_log: &mut Vec<Value>) -> Result<()> {
     let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
-    for run in ui_registry::runs_of(&cfg, &all, test)? {
+    let runs = ui_registry::runs_of(&cfg, &all, TEST)?;
+    let last = runs.iter().rposition(|run| cfg.driver(*run) == Driver::Chrome);
+    for (i, run) in runs.into_iter().enumerate() {
         let tag = run.name();
         if cfg.driver(run) != Driver::Chrome {
             info.insert(format!("{tag} run"), json!("not here: WebKitGTK is driven by its own probe (E88)"));
@@ -356,9 +357,9 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, revea
         // each run starts from the project as made: the file a run changes is written back
         std::fs::write(rig.proj.join("src").join("one.txt"), "one")?;
         let ids = ids_of(run);
-        // a seeded record: the operator's leg holds no line on `files` to hand the view
-        rig.seed(CANVAS, &tree_record(&ids[0])).await?;
-        let started = terminals(rig, &[(ids[1].as_str(), 420, 60), (ids[2].as_str(), 420, 340)]).await?;
+        // made as the page makes a file view (its `create`): its line on `files` is the one that create gives
+        super::create(rig, made, &tree_record(&ids[0])).await?;
+        let started = terminals(rig, made, &[(ids[1].as_str(), 420, 60), (ids[2].as_str(), 420, 340)]).await?;
         info.insert(format!("{tag} start_a"), started[0].clone());
         info.insert(format!("{tag} start_b"), started[1].clone());
         let pg = rig.run_page(&cfg, run, &[]).await?;
@@ -374,33 +375,34 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, revea
             Ok(())
         }
         .await;
-        rig.close_page(pg).await?;
+        // the case's last page (a failed run's too) clears the page's storage as it closes: the next case opens a fresh page
+        if Some(i) == last || res.is_err() {
+            reset::clear_page(rig, pg).await?;
+        } else {
+            rig.close_page(pg).await?;
+        }
         res?;
     }
     Ok(())
 }
 
-async fn main(ctx: Ctx) -> Result<Outcome> {
-    let mut rig = Rig::new(&ctx.dir, false)?;
-    rig.page_hook = true;
-    rig.build(&[], None).await?;
-    rig.make_home()?;
-    std::fs::create_dir_all(&rig.proj)?;
+/// THE CASE (#925): its project files written (`docs/a.md` is this case's own), then each Chrome
+/// run with its own tree and terminals.
+///
+/// # Errors
+/// A create was refused, or a page or a call failed.
+pub async fn case(on: On<'_>) -> Result<()> {
+    let On { rig, mut r, info, made } = on;
     std::fs::write(rig.proj.join("ticker.py"), TICKER)?;
     let (src, docs) = (rig.proj.join("src"), rig.proj.join("docs"));
     std::fs::create_dir_all(&src)?;
     std::fs::create_dir_all(&docs)?;
     std::fs::write(src.join("one.txt"), "one")?;
     std::fs::write(docs.join("a.md"), "# Title\n")?;
-    let mut r = Checks::new();
-    let mut info = Map::new();
     let mut reveal_log: Vec<Value> = Vec::new();
-    let test = ctx.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let res = run(&mut rig, &mut r, &mut info, &mut reveal_log, &test).await;
-    rig.stop().await;
-    res?;
+    run(rig, made, &mut r, info, &mut reveal_log).await?;
     info.insert("reveal_log".into(), Value::Array(reveal_log));
-    Ok(r.finish(&mut rig, info, 3000))
+    Ok(())
 }
 
 #[cfg(test)]

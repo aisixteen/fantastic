@@ -1,8 +1,11 @@
 # E90 `tree_drag` — drag from the file tree onto the canvas
 
+Runs as a case of E158's group (#925): `case.rs` here, run by `E158_sidebar_render/probe.rs` on the
+group's one host, each check named `E90: <check>`.
+
 #134 and #135: the tree's rows drag onto the canvas, and a drop is the view's
-canvas's `create` (with `meta`, as the page calls it). Seeded under the canvas: a file_bridge
-folder view (`tree_e90`, the file tree) and two terminals (`cell_e90a`, `cell_e90b`), each
+canvas's `create` (with `meta`, as the page calls it). Made under the canvas by the same `create`
+in each run: a file_bridge folder view (`tree_e90`, the file tree) and two terminals (`cell_e90a`, `cell_e90b`), each
 an exec agent that ticks (the frame IS the agent), and the
 project's `src/one.txt` ("one") and `docs/a.md`. The drop is dispatched in the
 page with a `DataTransfer` (a CDP drag is not reliable), on the tree's rows and
