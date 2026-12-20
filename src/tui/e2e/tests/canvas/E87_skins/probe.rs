@@ -140,7 +140,7 @@ fn score(info: &Map<String, Value>, r: &mut Checks, fit: bool) {
     let stock: Vec<&str> = g(info, "3_get")["stock"].as_array().map(|a| a.iter().filter_map(|s| s["name"].as_str()).collect()).unwrap_or_default();
     r.set(
         "3 the skin agent answers its stock skins; skin, list, use and add are unknown verbs of the canvas, delete is its system verb (bad_arg); nothing changes",
-        stock == ["day", "dark", "glass"]
+        stock == ["day", "dark", "glass", "ember"]
             && refused.len() == 5
             && refused.iter().all(|(k, v)| if k == "delete" { v == "bad_arg" } else { v == "unhandled" })
             && g(info, "3_unchanged") == &json!(true),

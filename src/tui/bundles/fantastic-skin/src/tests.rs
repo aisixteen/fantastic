@@ -66,7 +66,7 @@ async fn reflect_carries_the_stock_skins_by_name_and_the_one_picked() {
         .iter()
         .filter_map(|s| s["name"].as_str())
         .collect();
-    assert_eq!(names, ["day", "dark", "glass"], "{r}");
+    assert_eq!(names, ["day", "dark", "glass", "ember"], "{r}");
     assert_eq!(
         r["stock"][1]["tokens"]["color"]["page"]["bg"]["$value"]["hex"], "#06060c",
         "each skin carries its tokens"
@@ -100,11 +100,11 @@ fn a_name_the_stock_list_lacks_is_refused_and_a_stock_name_or_none_is_not() {
     }
     assert_eq!(
         Handler::validate_meta(&SkinBundle, &meta(json!({"skin": "paper"})), &rec),
-        Some("skin: \"paper\" is no stock skin (day, dark, glass)".into())
+        Some("skin: \"paper\" is no stock skin (day, dark, glass, ember)".into())
     );
     assert_eq!(
         Handler::validate_meta(&SkinBundle, &meta(json!({"skin": 3})), &rec),
-        Some("skin: 3 is no stock skin (day, dark, glass)".into())
+        Some("skin: 3 is no stock skin (day, dark, glass, ember)".into())
     );
 }
 

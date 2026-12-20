@@ -272,8 +272,8 @@ fn the_plan_names_every_axis_and_groups_by_agents() {
     );
     assert_eq!(
         p.iter().filter(|s| s.run == "webkit").count(),
-        9,
-        "every webkit state is planned: three modes by three skins"
+        12,
+        "every webkit state is planned: three modes by four skins"
     );
     assert!(
         p.iter()
