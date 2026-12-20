@@ -14,7 +14,7 @@ use fantastic_e2e::browser::rig::{Rig, FOLDER};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::mocks::{newest_message, Mock, Plan, DONE};
 use fantastic_e2e::probe::{Ctx, Probe};
-use fantastic_e2e::ui::Ui;
+use fantastic_e2e::ui::{Ui, Q};
 use fantastic_e2e::value::truthy;
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
@@ -314,7 +314,11 @@ async fn drive(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, 
     let ui = Ui::new(pg);
     let list = ui.agents_list();
     let canvas = ui.canvas();
-    r.set("1a the agents list is drawn in its column on the fresh canvas", pg.until_fn(40.0, || async { list.shown().await }).await?);
+    // the page draws the canvas's cells before its column, and the canvas's own tree cell is an
+    // agents list too: the list read here is the one in the agents column, and the column (its
+    // width fixed once drawn) has pushed the canvas and its view switch to their place before a click
+    let in_column = ui.at(&[Q::of("agents", "slot"), Q::part("agents-list")]);
+    r.set("1a the agents list is drawn in its column on the fresh canvas", pg.until_fn(40.0, || async { in_column.shown().await }).await?);
     // the page opens in fit (#905): a row's view is a cell of the free canvas, which a person picks with the view switch
     canvas.set_view_mode("spatial").await?;
     r.set("1a2 beside the canvas: the column does not cover it", canvas.present().await? && !canvas.full_view().await?);
@@ -385,7 +389,7 @@ async fn drive(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, 
 
     // the open state of the list (its switches, the folders) is the page's own and is not kept: after a reload the list draws again
     pg.open(&rig.url).await?;
-    r.set("5a after a reload the list draws again", pg.until_fn(40.0, || async { list.shown().await }).await?);
+    r.set("5a after a reload the list draws again", pg.until_fn(40.0, || async { in_column.shown().await }).await?);
     canvas.set_view_mode("spatial").await?;
     // the list draws its agents first; its switches are set on the drawn list, and the folders opened again
     pg.until_fn(30.0, || async { list.row("files").present().await }).await?;
