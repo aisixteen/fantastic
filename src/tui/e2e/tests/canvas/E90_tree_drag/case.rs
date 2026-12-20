@@ -91,7 +91,7 @@ async fn terminals(rig: &Rig, made: &mut Vec<(String, String, String)>, cells: &
     let mut argvs = Vec::new();
     for (cid, x, y) in cells {
         let (rec, argv) = term_cell(cid, "ticker.py", [*x, *y, 420, 240]);
-        super::create(rig, made, &rec).await?;
+        made.push(reset::create(rig, CANVAS, &rec).await?);
         argvs.push((*cid, argv));
     }
     let mut started = Vec::new();
@@ -358,7 +358,7 @@ async fn run(rig: &mut Rig, made: &mut Vec<(String, String, String)>, r: &mut Pr
         std::fs::write(rig.proj.join("src").join("one.txt"), "one")?;
         let ids = ids_of(run);
         // made as the page makes a file view (its `create`): its line on `files` is the one that create gives
-        super::create(rig, made, &tree_record(&ids[0])).await?;
+        made.push(reset::create(rig, CANVAS, &tree_record(&ids[0])).await?);
         let started = terminals(rig, made, &[(ids[1].as_str(), 420, 60), (ids[2].as_str(), 420, 340)]).await?;
         info.insert(format!("{tag} start_a"), started[0].clone());
         info.insert(format!("{tag} start_b"), started[1].clone());

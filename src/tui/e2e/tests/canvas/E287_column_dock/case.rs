@@ -15,6 +15,7 @@
 //! terminals by the page's `create` (no host restart). Every check name starts `E287: `.
 
 use fantastic_e2e::browser::ordered_checks::Checks;
+use fantastic_e2e::browser::reset;
 use fantastic_e2e::browser::term_probe::term_cell;
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::ui::{Ui, Q};
@@ -97,7 +98,7 @@ pub(super) async fn case(w: &mut super::World) -> Result<()> {
         let mut argvs = Vec::new();
         for (i, c) in ids.iter().enumerate() {
             let (rec, argv) = term_cell(c, "ticker.py", [40 + 440 * i as i64, 60, 420, 300]);
-            super::create(rig, &rec).await?;
+            reset::create(rig, CANVAS, &rec).await?;
             argvs.push((c.as_str(), argv));
         }
         for (c, argv) in argvs {

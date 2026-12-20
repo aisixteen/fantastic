@@ -18,7 +18,6 @@
 //! page sends it), then holds the measured replies, the refusal, and that the layout keeps those
 //! rects; a frame's size and overflow are not there (no frame), its info says so.
 
-use fantastic_e2e::browser::grp_g12::create_panel;
 use fantastic_e2e::browser::ordered_checks::Checks;
 use fantastic_e2e::browser::reset;
 use fantastic_e2e::browser::rig::Rig;
@@ -238,7 +237,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
 pub async fn case(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, made: &mut Vec<(String, String, String)>) -> Result<()> {
     for (cid, name, rect) in PANELS {
         let html = if cid == "tx" { text() } else { BOX.to_string() };
-        let got = create_panel(rig, made, "canvas_root", cid, name, rect, &renderer(&html), VERBS, PROGRAM, &json!({})).await?;
+        let got = reset::create_panel(rig, made, "canvas_root", cid, name, rect, &renderer(&html), VERBS, PROGRAM, &json!({})).await?;
         if got.get("error").is_some() {
             return Err(format!("the page's create of panel {cid}: {got}").into());
         }

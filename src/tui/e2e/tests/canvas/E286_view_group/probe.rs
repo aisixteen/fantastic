@@ -20,7 +20,7 @@
 
 use fantastic_e2e::browser::ordered_checks::Checks;
 use fantastic_e2e::browser::reset;
-use fantastic_e2e::browser::rig::{split_place, Rig};
+use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::group::{self, Case, Fut};
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::verdict::Outcome;
@@ -85,21 +85,6 @@ fn unpark() -> Result<World> {
         .map_err(|_| "a poisoned lock")?
         .take()
         .ok_or_else(|| "the group's world is not parked".into())
-}
-
-/// Make `rec` a child of the main canvas on the running host, as the page makes a cell: the
-/// canvas's `create`, the record's geometry keys the cell's `meta`. A refusal is an error.
-async fn create(rig: &Rig, rec: &Value) -> Result<()> {
-    let (record, meta) = split_place(rec);
-    let mut p = json!({"type": "create", "record": record});
-    if let Some(m) = meta {
-        p["meta"] = m;
-    }
-    let got = rig.page_call(CANVAS, CANVAS, p).await?;
-    match got.get("error") {
-        Some(e) => Err(format!("create {}: {e}", rec["id"]).into()),
-        None => Ok(()),
-    }
 }
 
 fn launch(_: &str) -> Fut<'_, World> {

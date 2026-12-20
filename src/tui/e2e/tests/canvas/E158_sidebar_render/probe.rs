@@ -22,7 +22,7 @@
 
 use fantastic_e2e::browser::ordered_checks::Checks;
 use fantastic_e2e::browser::reset;
-use fantastic_e2e::browser::rig::{split_place, Rig, TREE_CELL};
+use fantastic_e2e::browser::rig::{Rig, TREE_CELL};
 use fantastic_e2e::group::{self, Case, Fut};
 use fantastic_e2e::mocks::Mock;
 use fantastic_e2e::probe::{Ctx, Probe};
@@ -119,30 +119,6 @@ impl World {
             made: &mut self.made,
         }
     }
-}
-
-/// A cell made as the page makes one: the canvas's `create` of `rec` (its place, when it names
-/// one, the create's `meta`), kept in `made` for the reset.
-///
-/// # Errors
-/// The create was refused: the case cannot play without its cell.
-async fn create(rig: &Rig, made: &mut Vec<(String, String, String)>, rec: &Value) -> Result<Value> {
-    let (fields, meta) = split_place(rec);
-    let id = fields
-        .get("id")
-        .and_then(Value::as_str)
-        .ok_or("a cell names its id")?
-        .to_string();
-    let mut p = json!({"type": "create", "record": fields});
-    if let Some(m) = meta {
-        p["meta"] = m;
-    }
-    let r = rig.page_call(CANVAS, CANVAS, p).await?;
-    if let Some(e) = r.get("error") {
-        return Err(format!("{CANVAS} create {id}: {e}").into());
-    }
-    made.push((CANVAS.to_string(), CANVAS.to_string(), id));
-    Ok(r)
 }
 
 /// The lists' watches let go. Each list (the agents column's, E158's tree cell) holds one watch per

@@ -9,9 +9,11 @@
 //! * [`clear_page`] — the case's page closed, its origin's localStorage cleared first (the view
 //!   chosen, the column tree, the dock tabs), so the next case opens a fresh page;
 //! * [`hide_except`] — a case's own cells shown and every other cell of the canvas hidden: cells
-//!   seeded at the same rect overlap, and a real click must hit the case's own.
+//!   seeded at the same rect overlap, and a real click must hit the case's own;
+//! * [`create`], [`create_panel`] — a cell made as the page makes one (the canvas's own `create`,
+//!   no restart), named for [`delete_made`].
 
-use super::rig::{Rig, RigPage};
+use super::rig::{split_place, Rig, RigPage};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
@@ -149,6 +151,69 @@ pub async fn hide_except(rig: &Rig, canvas: &str, keep: &[&str]) -> crate::Resul
         }
     }
     Ok(())
+}
+
+/// Make `rec` a child of `canvas` as the page makes a cell: the canvas's own `create`, the
+/// record's place keys (`x`, `y`, `w`, `h`, see [`split_place`]) the create's `meta`. The agent
+/// made, as (canvas, the agent that holds it, its id): a case's `made`, for [`delete_made`].
+///
+/// # Errors
+/// The record names no id, or the create was refused.
+pub async fn create(
+    rig: &Rig,
+    canvas: &str,
+    rec: &Value,
+) -> crate::Result<(String, String, String)> {
+    let (fields, meta) = split_place(rec);
+    let id = fields
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or("a made cell names its id")?
+        .to_string();
+    let mut p = json!({"type": "create", "record": fields});
+    if let Some(m) = meta {
+        p["meta"] = m;
+    }
+    let made = rig.page_call(canvas, canvas, p).await?;
+    if let Some(e) = made.get("error") {
+        return Err(format!("{canvas} create {id}: {e}").into());
+    }
+    Ok((canvas.to_string(), canvas.to_string(), id))
+}
+
+/// Make panel `id` live on `canvas` (the canvas's `create`, as the page makes a cell): the
+/// record [`Rig::panel_record`] writes (its program folder too), `rect` (`[x, y, w, h]`) its
+/// meta. The create's answer (a refusal is data). A made panel is named in `made` as
+/// (canvas, holder, id), for the group's reset to delete.
+///
+/// # Errors
+/// A program file cannot be written, or as [`Rig::page_call`].
+#[allow(clippy::too_many_arguments)]
+pub async fn create_panel(
+    rig: &Rig,
+    made: &mut Vec<(String, String, String)>,
+    canvas: &str,
+    id: &str,
+    name: &str,
+    rect: [i64; 4],
+    renderer_js: &str,
+    verbs_yaml: &str,
+    program_py: &str,
+    web: &Value,
+) -> crate::Result<Value> {
+    let rec = rig.panel_record(id, name, renderer_js, verbs_yaml, program_py, web)?;
+    let [x, y, w, h] = rect;
+    let reply = rig
+        .page_call(
+            canvas,
+            canvas,
+            json!({"type": "create", "record": rec, "meta": {"x": x, "y": y, "w": w, "h": h}}),
+        )
+        .await?;
+    if reply.get("error").is_none() {
+        made.push((canvas.to_string(), canvas.to_string(), id.to_string()));
+    }
+    Ok(reply)
 }
 
 #[cfg(test)]

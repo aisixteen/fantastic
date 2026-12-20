@@ -23,6 +23,7 @@
 //! Every check name starts `E286: `.
 
 use fantastic_e2e::browser::ordered_checks::Checks;
+use fantastic_e2e::browser::reset;
 use fantastic_e2e::browser::rig::{Rig, with};
 use fantastic_e2e::browser::term_probe::term_cell;
 use fantastic_e2e::cdp::Page;
@@ -201,7 +202,7 @@ pub(super) async fn case(w: &mut super::World) -> Result<()> {
         let mut argvs = Vec::new();
         for (i, c) in ids.iter().enumerate() {
             let (rec, argv) = term_cell(c, "ticker.py", [40 + 300 * i as i64, 60, 280, 300]);
-            super::create(rig, &with(rec, json!({}))).await?;
+            reset::create(rig, CANVAS, &with(rec, json!({}))).await?;
             argvs.push((c.as_str(), argv));
         }
         for (c, argv) in argvs {

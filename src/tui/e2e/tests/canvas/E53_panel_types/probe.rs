@@ -98,24 +98,23 @@ impl World {
         program_py: &str,
         web: &Value,
     ) -> Result<()> {
-        let rec = self
-            .rig
-            .panel_record(id, name, renderer_js, "", program_py, web)?;
-        let meta = json!({"x": rect[0], "y": rect[1], "w": rect[2], "h": rect[3]});
-        let r = self
-            .rig
-            .page_call(
-                CANVAS,
-                CANVAS,
-                json!({"type": "create", "record": rec, "meta": meta}),
-            )
-            .await?;
-        if let Some(e) = r.get("error") {
-            return Err(format!("create {id}: {e}").into());
+        let r = reset::create_panel(
+            &self.rig,
+            &mut self.made,
+            CANVAS,
+            id,
+            name,
+            rect,
+            renderer_js,
+            "",
+            program_py,
+            web,
+        )
+        .await?;
+        match r.get("error") {
+            Some(e) => Err(format!("create {id}: {e}").into()),
+            None => Ok(()),
         }
-        self.made
-            .push((CANVAS.to_string(), CANVAS.to_string(), id.to_string()));
-        Ok(())
     }
 }
 

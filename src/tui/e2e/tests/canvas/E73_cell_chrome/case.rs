@@ -463,7 +463,7 @@ pub async fn case(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, 
             std::fs::write(rig.proj.join("cells").join(format!("c{i}.txt")), format!("cell {i}\n"))?;
         }
         for i in 0..6 {
-            super::create(rig, &cell(i)).await?;
+            reset::create(rig, CANVAS, &cell(i)).await?;
         }
         run(rig, &mut named, &mut facts, TEST).await
     }

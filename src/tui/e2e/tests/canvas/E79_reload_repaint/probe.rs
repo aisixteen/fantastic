@@ -23,7 +23,7 @@
 use fantastic_e2e::browser::canvas::CANVAS;
 use fantastic_e2e::browser::ordered_checks::Checks;
 use fantastic_e2e::browser::reset;
-use fantastic_e2e::browser::rig::{split_place, Rig, DEFAULT_SIZE};
+use fantastic_e2e::browser::rig::{Rig, DEFAULT_SIZE};
 use fantastic_e2e::group::{self, Case, Fut};
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::verdict::Outcome;
@@ -84,21 +84,7 @@ impl World {
     /// # Errors
     /// The record names no id, or the create was refused.
     async fn terminal(&mut self, rec: &Value) -> Result<()> {
-        let (fields, meta) = split_place(rec);
-        let id = fields
-            .get("id")
-            .and_then(Value::as_str)
-            .ok_or("a terminal names its id")?
-            .to_string();
-        let mut p = json!({"type": "create", "record": Value::Object(fields)});
-        if let Some(m) = meta {
-            p["meta"] = m;
-        }
-        let made = self.rig.page_call(CANVAS, CANVAS, p).await?;
-        if let Some(e) = made.get("error") {
-            return Err(format!("create {id}: {e}").into());
-        }
-        self.made.push((CANVAS.to_string(), CANVAS.to_string(), id));
+        self.made.push(reset::create(&self.rig, CANVAS, rec).await?);
         Ok(())
     }
 

@@ -17,7 +17,7 @@ use fantastic_e2e::browser::ordered_checks::Checks;
 use fantastic_e2e::browser::page_hook;
 use fantastic_e2e::browser::reset;
 use fantastic_e2e::ui::Ui;
-use fantastic_e2e::browser::rig::{split_place, with, Rig};
+use fantastic_e2e::browser::rig::{with, Rig};
 use fantastic_e2e::group::{self, Case, Fut};
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::value::truthy;
@@ -183,22 +183,6 @@ fn score(info: &Map<String, Value>, r: &mut Checks, fit: bool, case: &str) {
     );
 }
 
-/// Make a cell live on the main canvas as the page makes one (the canvas's `create`, the page's
-/// own line): the record's place keys become the cell's meta. A refusal is an error.
-async fn create(rig: &Rig, rec: &Value) -> Result<()> {
-    let (fields, meta) = split_place(rec);
-    let id = fields.get("id").and_then(Value::as_str).unwrap_or("?").to_string();
-    let mut p = json!({"type": "create", "record": fields});
-    if let Some(m) = meta {
-        p["meta"] = m;
-    }
-    let reply = rig.page_call(CANVAS, CANVAS, p).await?;
-    if let Some(e) = reply.get("error") {
-        return Err(format!("create {id}: {e}").into());
-    }
-    Ok(())
-}
-
 /// Case E87 (`fit` false: the free canvas) or E87_fit (`fit`: the page's own default view, fit,
 /// #905): the panel, then the terminal, made by the page's `create`; its checks on `r` as
 /// `<case>: <name>`, its facts in `info` under the case id.
@@ -207,8 +191,8 @@ async fn case(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, id: 
     let res: Result<()> = async {
         // the panel first: fit draws the first agent alone
         let panel = rig.panel_record("a", "e87_a", PANEL, "", IDLE, &json!({}))?;
-        create(rig, &with(panel, json!({"x": 120, "y": 120, "w": 320, "h": 200}))).await?;
-        create(rig, &with(terminal(), json!({"x": 520, "y": 120, "w": 360, "h": 220}))).await?;
+        reset::create(rig, CANVAS, &with(panel, json!({"x": 120, "y": 120, "w": 320, "h": 200}))).await?;
+        reset::create(rig, CANVAS, &with(terminal(), json!({"x": 520, "y": 120, "w": 360, "h": 220}))).await?;
         let start = rig.cell_call(CELL, json!({"type": "start", "pty": {"cols": 80, "rows": 24}})).await?;
         facts.insert("start".into(), start);
         // the background is picked by name on the background agent: check 6 reads its record back

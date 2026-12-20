@@ -307,7 +307,7 @@ pub async fn case(on: On<'_>) -> Result<()> {
         cell_rec(SENTINEL, "folder", "e89_sentinel"),
     ];
     for c in &cells {
-        super::create(rig, made, c).await?;
+        made.push(reset::create(rig, CANVAS, c).await?);
     }
     rig.page_call(CANVAS, CANVAS, json!({"type": "hide", "id": SENTINEL})).await?;
     // the Markdown previewer waits hidden until the three cells close (check s)

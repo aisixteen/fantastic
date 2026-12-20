@@ -21,7 +21,7 @@ mod e70;
 
 use fantastic_e2e::browser::ordered_checks::Checks;
 use fantastic_e2e::browser::reset;
-use fantastic_e2e::browser::rig::{split_place, Rig, DEFAULT_SIZE};
+use fantastic_e2e::browser::rig::{Rig, DEFAULT_SIZE};
 use fantastic_e2e::group::{self, Case, Fut};
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::verdict::Outcome;
@@ -68,24 +68,14 @@ struct World {
 }
 
 impl World {
-    /// Make `rec` a cell of the canvas by the page's `create`, as the page makes one: its
-    /// geometry (`x`, `y`, `w`, `h`) the create's `meta`. The next reset deletes it.
+    /// Make `rec` a cell of the canvas by the page's `create` ([`reset::create`]). The next
+    /// reset deletes it.
     ///
     /// # Errors
-    /// The record names no id, or the create was refused.
-    async fn create(&mut self, rec: &Value) -> Result<Value> {
-        let (fields, meta) = split_place(rec);
-        let id = fields.get("id").and_then(Value::as_str).ok_or("a made cell names its id")?.to_string();
-        let mut p = json!({"type": "create", "record": fields});
-        if let Some(m) = meta {
-            p["meta"] = m;
-        }
-        let made = self.rig.page_call(CANVAS, CANVAS, p).await?;
-        if let Some(e) = made.get("error") {
-            return Err(format!("create {id}: {e}").into());
-        }
-        self.made.push((CANVAS.to_string(), CANVAS.to_string(), id));
-        Ok(made)
+    /// As [`reset::create`].
+    async fn create(&mut self, rec: &Value) -> Result<()> {
+        self.made.push(reset::create(&self.rig, CANVAS, rec).await?);
+        Ok(())
     }
 }
 

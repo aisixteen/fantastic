@@ -7,7 +7,6 @@
 //! `renderer`, made by the page's `create` in the case; the kernel serves it (`renderer {id}` on the root, as the page asks) and the page mounts it in
 //! the frame body's shadow root. `update_agent {renderer}` makes the canvas emit `redraw`.
 
-use fantastic_e2e::browser::grp_g12::create_panel;
 use fantastic_e2e::browser::ordered_checks::Checks;
 use fantastic_e2e::browser::reset;
 use fantastic_e2e::browser::rig::Rig;
@@ -43,7 +42,7 @@ async fn drawn(pg: &Page, text: &str, secs: f64) -> Result<bool> {
 /// The case: the panel made by the page's `create` (named in `made` for the group's reset), then the page,
 /// closed with its storage cleared ([`reset::clear_page`]).
 pub async fn case(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, made_by: &mut Vec<(String, String, String)>) -> Result<()> {
-    let made = create_panel(rig, made_by, CANVAS, ID, BUNDLE, [40, 40, 420, 240], &renderer("from reflect one"), "", IDLE, &json!({})).await?;
+    let made = reset::create_panel(rig, made_by, CANVAS, ID, BUNDLE, [40, 40, 420, 240], &renderer("from reflect one"), "", IDLE, &json!({})).await?;
     r.set("E93: 0 the agent is made", made.get("error").is_none());
     info.insert("made".into(), made);
     let reflected = rig.page_call(CANVAS, "kernel", json!({"type": "renderer", "id": ID})).await?;

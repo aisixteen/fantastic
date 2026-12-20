@@ -154,9 +154,9 @@ pub async fn case(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, 
     let mut named: Vec<(String, bool)> = Vec::new();
     let res: Result<()> = async {
         let a = rig.panel_record("a", "e71_a", &white("A"), "", STILL_PY, &json!({"display_name": "A"}))?;
-        super::create(rig, &with(a, json!({"x": 100, "y": 100, "w": 300, "h": 200}))).await?;
+        reset::create(rig, CANVAS, &with(a, json!({"x": 100, "y": 100, "w": 300, "h": 200}))).await?;
         let b = rig.panel_record("b", "e71_b", &white("B"), "", STILL_PY, &json!({"display_name": "B"}))?;
-        super::create(rig, &with(b, json!({"x": 500, "y": 300, "w": 300, "h": 200}))).await?;
+        reset::create(rig, CANVAS, &with(b, json!({"x": 500, "y": 300, "w": 300, "h": 200}))).await?;
         run(rig, &mut named, &mut facts, throttle, TEST).await
     }
     .await;
