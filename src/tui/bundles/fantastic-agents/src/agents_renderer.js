@@ -144,7 +144,9 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--fc-color-accent
 
 // THE PARTS this renderer draws (`data-part`, #921): what the e2e driver addresses. A row
 // stands for an agent (`data-agent`) or a file (`file:<path>`); a row is selected by `aria-selected`.
-var PARTS = ["title", "agents-scroll", "agents-list", "waiting", "filter", "files-switch", "full-switch", "tree", "pins", "agent-row:", "file:", "row-main", "row-open", "row-line", "row-badge", "row-word", "in-group"];
+// A row's fold twisty is `row.fold` (it says `aria-expanded`); a row of the Waiting for you box is
+// `waiting.row`, standing for the agent that asks (`data-agent`).
+var PARTS = ["title", "agents-scroll", "agents-list", "waiting", "filter", "files-switch", "full-switch", "tree", "pins", "agent-row:", "file:", "row-main", "row-open", "row-line", "row-badge", "row-word", "in-group", "row.fold", "waiting.row"];
 var MARKUP = `
 <header class="head"><h1 id="ttl" data-part="title">Agents</h1></header>
 <div class="split">
@@ -955,6 +957,7 @@ function foldButton(row, foldable, folded, onFold) {
   if (foldable) {
     tw.setAttribute("aria-label", (folded ? "Unfold " : "Fold ") + row.name);
     tw.setAttribute("aria-expanded", String(!folded));
+    tw.dataset.part = "row.fold";
     tw.addEventListener("click", function (e) { e.stopPropagation(); onFold(); });
   }
   return tw;
@@ -967,7 +970,7 @@ function waitRows(host, vm) {
   var h = el("h2", "", "Waiting for you"); h.appendChild(el("span", "pill", String(rows.length)));
   host.appendChild(h);
   rows.forEach(function (w) {
-    var b = el("button", "w hov"); b.type = "button";
+    var b = el("button", "w hov"); b.type = "button"; b.dataset.part = "waiting.row"; b.dataset.agent = w.asker;
     b.appendChild(glyph(chats[w.asker] ? ROBOT : TOOL, chats[w.asker] ? "ai" : ""));
     var who = el("span", "who"); who.appendChild(el("b", "", w.who)); who.appendChild(el("span", "", w.text));
     b.appendChild(who); b.appendChild(el("span", "age", w.age));

@@ -462,6 +462,37 @@ impl Drop for SettleFollower {
     }
 }
 
+/// A KERNEL DIALING IN, as a `ws_bridge` leg does (`fantastic-bridge`): its `hello {guid, leg}`
+/// on the host's ws face makes it a peer of the host kernel, listed by the host's kernels list,
+/// for as long as the socket is open. It serves nothing: what the host sends it is read and
+/// dropped.
+pub struct PeerKernel {
+    sink: SplitSink<Ws, Message>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl PeerKernel {
+    /// Say `hello {guid, leg}` on the ws face of the kernel at `port`.
+    ///
+    /// # Errors
+    /// A refused upgrade, or the hello could not be sent.
+    pub async fn hello(port: u16, guid: &str, leg: &str) -> crate::Result<Self> {
+        let (mut sink, mut stream) = open(port, "web").await?.split();
+        let task = tokio::spawn(async move { while let Some(Ok(_)) = stream.next().await {} });
+        sink.send(text(
+            &json!({"type": "hello", "guid": guid, "leg": leg, "id": token("hello")}),
+        ))
+        .await?;
+        Ok(Self { sink, task })
+    }
+
+    /// Close the socket: the host drops the peer.
+    pub async fn close(mut self) {
+        let _ = self.sink.close().await;
+        self.task.abort();
+    }
+}
+
 /// One frame read on a socket where the `call` `fid` is open: `Some(answer)` when
 /// this frame answers it. The `reply` carries the ACK and answers only when it is a
 /// refusal at launch (or an `error` frame); the answer is the `settle` that follows.

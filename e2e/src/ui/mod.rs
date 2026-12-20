@@ -17,6 +17,7 @@
 //! shadow roots), then clicks there with a real mouse event. A READ answers what the page
 //! shows now; what can be absent is an `Option` (`None`: not on the page).
 
+pub mod bus;
 pub mod chat;
 pub mod js;
 pub mod panel;
@@ -82,6 +83,8 @@ pub const PAGE_PARTS: &[(&str, &[&str])] = &[
             "files-switch",
             "full-switch",
             "in-group",
+            "row.fold",
+            "waiting.row",
         ],
     ),
     (
@@ -120,7 +123,7 @@ pub const PAGE_PARTS: &[(&str, &[&str])] = &[
     ),
     (
         "src/tui/web/canvas/src/bundles/preview/preview_view.js",
-        &["preview-code"],
+        &["preview-code", "preview.source"],
     ),
     (
         "src/lib/rust/crates/bundles/fantastic-ai-core/src/chat_renderer.js",
@@ -151,6 +154,9 @@ pub const PAGE_PARTS: &[(&str, &[&str])] = &[
 
 /// A read of an element: whether it holds the page's focus.
 const IS_FOCUSED: &str = "(e) => e === focused()";
+
+/// The Shift bit of a CDP mouse event's modifiers.
+const SHIFT: u32 = 8;
 
 /// The frame controls a cell's head carries (parts of `canvas.js`).
 pub const FRAME_CONTROLS: &[&str] = &["lock", "reload", "min", "max", "close"];
@@ -663,26 +669,41 @@ impl<'p> Part<'p> {
     /// # Errors
     /// As [`Part::click`].
     pub async fn click_shift(&self) -> crate::Result<()> {
+        self.press("click_shift", 1, SHIFT).await
+    }
+
+    /// Double-click it, as a person does: two presses at its centre, the second one counted
+    /// as the second click (the page gets two clicks, then a `dblclick`).
+    ///
+    /// # Errors
+    /// As [`Part::click`].
+    pub async fn double_click(&self) -> crate::Result<()> {
+        self.press("double_click", 2, 0).await
+    }
+
+    /// `clicks` presses of the left button at its centre with `modifiers` held, once `hit`
+    /// says a press there lands on it.
+    async fn press(&self, step: &str, clicks: u32, modifiers: u32) -> crate::Result<()> {
+        let step = format!("{step} {}", self.name);
         let at = self
             .ui
-            .run(
-                &format!("click_shift {}", self.name),
-                &format!("hit(one({}))", js_path(&self.path)),
-            )
+            .run(&step, &format!("hit(one({}))", js_path(&self.path)))
             .await?;
         let (x, y) = (
             at["x"].as_f64().unwrap_or(f64::NAN),
             at["y"].as_f64().unwrap_or(f64::NAN),
         );
         if !x.is_finite() || !y.is_finite() {
-            return Err(format!(
-                "ui step `click_shift {}` failed: no point to click ({at})",
-                self.name
-            )
-            .into());
+            return Err(format!("ui step `{step}` failed: no point to click ({at})").into());
         }
-        self.ui.pg.mouse("mousePressed", x, y, 1, 8).await?;
-        self.ui.pg.mouse("mouseReleased", x, y, 1, 8).await
+        for n in 1..=clicks {
+            self.ui.pg.mouse("mousePressed", x, y, n, modifiers).await?;
+            self.ui
+                .pg
+                .mouse("mouseReleased", x, y, n, modifiers)
+                .await?;
+        }
+        Ok(())
     }
 
     /// Right-click its centre (a context menu).
@@ -1479,6 +1500,34 @@ impl<'p> AgentsList<'p> {
     /// As [`Part::click`].
     pub async fn click(&self, id: &str) -> crate::Result<()> {
         self.row(id).part("row-main").click().await
+    }
+
+    /// The fold twisty of agent `id`'s row (a row with something under it has one).
+    #[must_use]
+    pub fn twisty(&self, id: &str) -> Part<'p> {
+        self.row(id).part("row.fold")
+    }
+
+    /// Whether agent `id`'s branch is folded (its twisty says so); `None` when the row has no twisty.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn folded(&self, id: &str) -> crate::Result<Option<bool>> {
+        Ok(self
+            .twisty(id)
+            .attr("aria-expanded")
+            .await?
+            .map(|v| v == "false"))
+    }
+
+    /// The row of the Waiting for you box that stands for the open question of `asker`.
+    #[must_use]
+    pub fn waiting_row(&self, asker: &str) -> Part<'p> {
+        self.ui.at(&[
+            Self::root(),
+            Q::part("waiting"),
+            Q::of(asker, "waiting.row"),
+        ])
     }
 
     /// Whether the list has its title.

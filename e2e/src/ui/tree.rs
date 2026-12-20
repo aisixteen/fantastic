@@ -33,6 +33,13 @@ impl<'p> Ui<'p> {
             .await
     }
 
+    /// The Source chip of the previewer in agent `cell`'s frame (a Markdown file shows one: its
+    /// source, or the file rendered).
+    #[must_use]
+    pub fn preview_source(&self, cell: &str) -> Part<'p> {
+        self.at(&[Q::of(cell, "frame"), Q::part("preview.source")])
+    }
+
     /// The agent whose frame shows a preview that holds `text`, if one does.
     ///
     /// # Errors

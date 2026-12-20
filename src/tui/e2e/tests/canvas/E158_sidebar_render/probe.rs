@@ -7,14 +7,19 @@
 //! click that opens its view on the canvas); part 8 (#714) drives two AI chats over a scripted
 //! model (the parity OpenAI chat stub, no GPU) through the design's agent states on their real
 //! paths, and checks each chat row's badge in the list.
+//! It runs once in each Chrome run its registry tag lists (#926): wide drives the list in its
+//! column; narrow (under the 768px breakpoint) draws no sidebar, and the list there is the
+//! canvas's tree cell, a column of the column view.
 
-use fantastic_e2e::browser::canvas::page_call;
+use fantastic_e2e::browser::canvas::{page_call, TREE_MODULE};
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
-use fantastic_e2e::browser::rig::{Rig, FOLDER};
+use fantastic_e2e::browser::rig::{Rig, FOLDER, TREE_CELL};
 use fantastic_e2e::cdp::Page;
+use fantastic_e2e::lines::{call, ROOT};
 use fantastic_e2e::mocks::{newest_message, Mock, Plan, DONE};
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::ui::{Ui, Q};
+use fantastic_e2e::ui_registry::{self, Driver, Run};
 use fantastic_e2e::value::truthy;
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
@@ -29,6 +34,8 @@ const A: &str = "c714a";
 const B: &str = "c714b";
 /// The exec agent A may start one job on (#1002): its row shows the live job, then drops it.
 const EXEC: &str = "c1002_exec";
+/// The canvas: the agent that heads the two chats' group in the compact list.
+const CANVAS: &str = "canvas_root";
 /// The one line it allows, and the seconds that job runs.
 const JOB_SECS: u32 = 8;
 /// A hands B a slow message and ends its answer (#795: `done`); B's answer to it is a message to A,
@@ -179,7 +186,7 @@ impl Part8<'_> {
 }
 
 /// Part 8 (#714): the design's agent states on two scripted chats, each drawn as its badge.
-async fn states(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
+async fn states(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, tag: &str) -> Result<()> {
     let port = rig.port;
     let ui = Ui::new(pg);
     let list = ui.agents_list();
@@ -188,21 +195,33 @@ async fn states(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String,
     list.set_files(false).await?;
     list.set_full(false).await?;
     r.set(
-        "8a the two chats are rows of the list, at rest: no badge, no word",
+        &format!("{tag}: 8a the two chats are rows of the list, at rest: no badge, no word"),
         pg.until_fn(30.0, || async {
             Ok(list.row(A).present().await? && list.row(B).present().await? && !list.badge_shown(A).await? && list.word_of(A).await?.is_none() && list.word_of(B).await?.is_none())
         })
         .await?,
     );
+    // 8a2 (#923): the group's fold twisty: the canvas heads the group of the two chats (compact)
+    let mut ok = pg.until_fn(10.0, || async { Ok(list.folded(CANVAS).await? == Some(false)) }).await?;
+    if ok {
+        list.twisty(CANVAS).click().await?;
+        ok = pg.until_fn(10.0, || async { Ok(list.folded(CANVAS).await? == Some(true) && !list.row(A).present().await? && !list.row(B).present().await?) }).await?;
+        info.insert("folded_rows".into(), json!(list.rows().await?));
+    }
+    if ok {
+        list.twisty(CANVAS).click().await?;
+        ok = pg.until_fn(10.0, || async { Ok(list.folded(CANVAS).await? == Some(false) && list.row(A).present().await? && list.row(B).present().await?) }).await?;
+    }
+    r.set(&format!("{tag}: 8a2 the group's fold twisty folds it (its chats leave the list) and unfolds it (they come back)"), ok);
     list.watch_states(&[A, B]).await?;
 
     // Working: thinking while the model has not answered; a second message meanwhile is stored
     // and read by the next pass
     let slow = spawn_send(port, "S_SLOW");
-    r.set("8b Working: the spinner, the word thinking", p8.state(A, "active", Some("thinking"), 20.0).await?);
+    r.set(&format!("{tag}: 8b Working: the spinner, the word thinking"), p8.state(A, "active", Some("thinking"), 20.0).await?);
     let x = p8.now("thinking", info).await?;
     r.set(
-        "8b2 the spinner is the accent ring that spins (no glyph)",
+        &format!("{tag}: 8b2 the spinner is the accent ring that spins (no glyph)"),
         truthy(&x)
             && x["glyph"] == ""
             && x["anim"] == "spin"
@@ -211,7 +230,7 @@ async fn states(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String,
     );
     let gl = words(&x["gl"]);
     r.set(
-        "8b3 Working's outline: a ray running round the tile (accent over the faint line)",
+        &format!("{tag}: 8b3 Working's outline: a ray running round the tile (accent over the faint line)"),
         truthy(&x)
             && gl.len() >= 2
             && gl[gl.len() - 2..] == ["ol", "ray"]
@@ -220,40 +239,40 @@ async fn states(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String,
             && x["ol_img"].as_str().zip(x["tok"]["accent"].as_str()).is_some_and(|(i, a)| i.contains(a)),
     );
     let second = spawn_send(port, "S_AGAIN");
-    r.set("8c Working: a message sent while a pass runs leaves the tile Working (read by the next pass)", p8.state(A, "active", None, 20.0).await?);
+    r.set(&format!("{tag}: 8c Working: a message sent while a pass runs leaves the tile Working (read by the next pass)"), p8.state(A, "active", None, 20.0).await?);
     info.insert("slow".into(), joined(slow).await);
     info.insert("again".into(), joined(second).await);
 
     // Done: a call that completed keeps the check until the next call
-    r.set("8d Done: a call that completed, the check on ok", p8.ends(0, &["active:thinking", "done:done"], 30.0).await?);
+    r.set(&format!("{tag}: 8d Done: a call that completed, the check on ok"), p8.ends(0, &["active:thinking", "done:done"], 30.0).await?);
     pg.frames(6).await?;
     let x = p8.now("done", info).await?;
-    r.set("8d2 kept after the call: the check on ok, the word done", look(&x, "done", "\u{2713}", "ok", "ok_on", "done"));
+    r.set(&format!("{tag}: 8d2 kept after the call: the check on ok, the word done"), look(&x, "done", "\u{2713}", "ok", "ok_on", "done"));
 
     // Working: writing while the answer streams
     let n = p8.seen().await?.len();
     let write = spawn_send(port, "S_WRITE");
-    r.set("8e Working: the spinner, the word writing (the answer streams)", p8.state(A, "active", Some("writing"), 20.0).await?);
+    r.set(&format!("{tag}: 8e Working: the spinner, the word writing (the answer streams)"), p8.state(A, "active", Some("writing"), 20.0).await?);
     info.insert("write".into(), joined(write).await);
     p8.ends(n, &["active:writing", "done:done"], 30.0).await?;
 
     // Working: retrying after a stream that died; then Failed when the retry dies too
     let n = p8.seen().await?.len();
     let retry = spawn_send(port, "S_RETRY");
-    r.set("8f Working: the spinner, the word retrying (a dropped stream)", p8.state(A, "active", Some("retrying"), 20.0).await?);
+    r.set(&format!("{tag}: 8f Working: the spinner, the word retrying (a dropped stream)"), p8.state(A, "active", Some("retrying"), 20.0).await?);
     // the link retry dies too: the call fails, and nothing re-runs it (#795)
-    r.set("8g Failed: the retry died too, the cross on error", p8.ends(n, &["active:retrying", "failed:failed"], 45.0).await?);
+    r.set(&format!("{tag}: 8g Failed: the retry died too, the cross on error"), p8.ends(n, &["active:retrying", "failed:failed"], 45.0).await?);
     info.insert("retry".into(), joined(retry).await);
     pg.frames(6).await?;
     let x = p8.now("failed", info).await?;
-    r.set("8g2 kept after the call: the cross on error, the word failed", look(&x, "failed", "\u{d7}", "error", "accent_on", "failed"));
+    r.set(&format!("{tag}: 8g2 kept after the call: the cross on error, the word failed"), look(&x, "failed", "\u{d7}", "error", "accent_on", "failed"));
 
     // An empty answer is no call: re-asked inside its pass (Working, retrying), then the
     // harness stops the pass (Failed, #795)
     let n = p8.seen().await?.len();
     let dead = spawn_send(port, "S_DEAD");
     r.set(
-        "8h an empty answer is re-asked (Working, retrying), then the pass is stopped (Failed)",
+        &format!("{tag}: 8h an empty answer is re-asked (Working, retrying), then the pass is stopped (Failed)"),
         p8.ends(n, &["active:thinking", "active:retrying", "failed:failed"], 30.0).await?,
     );
     info.insert("dead".into(), joined(dead).await);
@@ -262,18 +281,28 @@ async fn states(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String,
     // A's own call has ended (Done); B's answer wakes A: Working, then Done
     let n = p8.seen().await?.len();
     let wait = spawn_send(port, "S_HANDOFF");
-    r.set("8i the chat it handed work to is Working, thinking", p8.state(B, "active", Some("thinking"), 20.0).await?);
+    r.set(&format!("{tag}: 8i the chat it handed work to is Working, thinking"), p8.state(B, "active", Some("thinking"), 20.0).await?);
     info.insert("handoff".into(), joined(wait).await);
     let woke = p8.ends(n, &["done:done", "active:thinking", "done:done"], 30.0).await?;
-    r.set("8i2 A ended its answer (Done), then B's answer woke it: Working, then Done", woke);
+    r.set(&format!("{tag}: 8i2 A ended its answer (Done), then B's answer woke it: Working, then Done"), woke);
 
     // Asks you: the chat's question to the person; the answer takes the badge away
     let n = p8.seen().await?.len();
     let ask = spawn_send(port, "S_ASK");
-    r.set("8j Asks you: the ? on warn, the word asks you", p8.state(A, "ask", None, 30.0).await?);
+    r.set(&format!("{tag}: 8j Asks you: the ? on warn, the word asks you"), p8.state(A, "ask", None, 30.0).await?);
     pg.frames(6).await?;
     let x = p8.now("ask", info).await?;
-    r.set("8j2 drawn as the design: ? on warn", look(&x, "ask", "?", "warn", "warn_on", "asks you"));
+    r.set(&format!("{tag}: 8j2 drawn as the design: ? on warn"), look(&x, "ask", "?", "warn", "warn_on", "asks you"));
+    // 8j5 (#923): the Waiting for you box's row of A's question selects A, on the page and in the list
+    let wait_row = list.waiting_row(A);
+    let before = ui.state().await?.selected;
+    let shown = before.as_deref() != Some(A) && pg.until_fn(20.0, || async { wait_row.shown().await }).await?;
+    if shown {
+        wait_row.click().await?;
+    }
+    let picked = shown && pg.until_fn(20.0, || async { Ok(ui.state().await?.selected.as_deref() == Some(A) && list.selected().await?.as_deref() == Some(A)) }).await?;
+    info.insert("waiting_pick".into(), json!({"before": before, "after": ui.state().await?.selected}));
+    r.set(&format!("{tag}: 8j5 a click on the Waiting for you row of A's question selects A, on the page and in the list"), picked);
     let inq = rig.cell_call(A, json!({"type": "inquiries"})).await?["inquiries"].as_array().cloned().unwrap_or_default();
     info.insert("inquiries".into(), json!(inq));
     let mine: Vec<&Value> = inq.iter().filter(|q| q["asker"] == A).collect();
@@ -281,67 +310,68 @@ async fn states(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String,
         // the person answers in the chat: a message with the question's `re` (#1260)
         info.insert("answered".into(), rig.page_call("canvas_root", A, json!({"type": "send", "text": "red", "client_id": "e158", "re": q["re"]})).await?);
     }
-    r.set("8j3 the answer takes the ? away", pg.until_fn(30.0, || async { Ok(list.badge_kind(A).await?.as_deref() != Some("ask")) }).await?);
+    r.set(&format!("{tag}: 8j3 the answer takes the ? away"), pg.until_fn(30.0, || async { Ok(list.badge_kind(A).await?.as_deref() != Some("ask")) }).await?);
     info.insert("ask".into(), joined(ask).await);
-    r.set("8j4 the answer wakes it: Done", p8.ends(n, &["ask:asks you", "done:done"], 30.0).await?);
+    r.set(&format!("{tag}: 8j4 the answer wakes it: Done"), p8.ends(n, &["ask:asks you", "done:done"], 30.0).await?);
     info.insert("seen".into(), json!(p8.seen().await?));
     Ok(())
 }
 
 /// Part 9 (#1002): a scripted chat starts a job on an exec agent; the exec agent's row in the list
 /// shows the job while it runs and not once it has ended.
-async fn job_row(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
+async fn job_row(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, tag: &str) -> Result<()> {
     let list = Ui::new(pg).agents_list();
     let row = list.row(EXEC);
     // the compact list shows tool agents only under a chat; the exec agent sits under the canvas, so the whole tree
     list.set_full(true).await?;
-    r.set("9a the exec agent is a row of the list, showing no job at rest", pg.until_fn(30.0, || async { Ok(row.present().await? && !row.text().await?.unwrap_or_default().contains("job")) }).await?);
+    r.set(&format!("{tag}: 9a the exec agent is a row of the list, showing no job at rest"), pg.until_fn(30.0, || async { Ok(row.present().await? && !row.text().await?.unwrap_or_default().contains("job")) }).await?);
     let send = spawn_send(rig.port, "S_JOB");
     let shown = pg.until_fn(30.0, || async { Ok(row.text().await?.unwrap_or_default().contains("1 job")) }).await?;
     info.insert("job_row".into(), json!(row.text().await?));
-    r.set("9b the chat's job shows on the exec agent's row while it runs: 1 job", shown);
+    r.set(&format!("{tag}: 9b the chat's job shows on the exec agent's row while it runs: 1 job"), shown);
     info.insert("job_send".into(), joined(send).await);
     let gone = pg.until_fn(f64::from(JOB_SECS) + 30.0, || async { Ok(!row.text().await?.unwrap_or_default().contains("job")) }).await?;
     info.insert("job_row_after".into(), json!(row.text().await?));
     let status = rig.cell_call(EXEC, json!({"type": "status"})).await?;
     info.insert("job_status".into(), status.clone());
     let running = status["jobs"].as_array().map_or(0, |j| j.iter().filter(|x| x["status"] == "running").count());
-    r.set("9c the row drops the job once it ended (and the exec agent holds none running)", gone && running == 0);
+    r.set(&format!("{tag}: 9c the row drops the job once it ended (and the exec agent holds none running)"), gone && running == 0);
     Ok(())
 }
 
-async fn drive(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
+/// The wide run: the list in its column, its switches, filter and rows, the chats' states and the job row.
+async fn drive(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, tag: &str) -> Result<()> {
     let ui = Ui::new(pg);
     let list = ui.agents_list();
     let canvas = ui.canvas();
-    // the page draws the canvas's cells before its column, and the canvas's own tree cell is an
-    // agents list too: the list read here is the one in the agents column, and the column (its
-    // width fixed once drawn) has pushed the canvas and its view switch to their place before a click
+    // the list read here is the one in the agents column (the canvas's own tree cell, an agents
+    // list drawn before the column, is hidden in this run), and the column (its width fixed once
+    // drawn) has pushed the canvas and its view switch to their place before a click
     let in_column = ui.at(&[Q::of("agents", "slot"), Q::part("agents-list")]);
-    r.set("1a the agents list is drawn in its column on the fresh canvas", pg.until_fn(40.0, || async { in_column.shown().await }).await?);
+    r.set(&format!("{tag}: 1a the agents list is drawn in its column on the fresh canvas"), pg.until_fn(40.0, || async { in_column.shown().await }).await?);
     // the page opens in fit (#905): a row's view is a cell of the free canvas, which a person picks with the view switch
     canvas.set_view_mode("spatial").await?;
-    r.set("1a2 beside the canvas: the column does not cover it", canvas.present().await? && !canvas.full_view().await?);
+    r.set(&format!("{tag}: 1a2 beside the canvas: the column does not cover it"), canvas.present().await? && !canvas.full_view().await?);
     let parts = [list.has_title().await?, list.has_filter().await?, !list.files_on().await?];
     info.insert("parts".into(), json!(parts));
-    r.set("1b title, filter, the Files switch (off)", parts.iter().all(|p| *p));
-    r.set("1c the Waiting for you box is hidden while nothing asks", !list.waiting_shown().await?);
+    r.set(&format!("{tag}: 1b title, filter, the Files switch (off)"), parts.iter().all(|p| *p));
+    r.set(&format!("{tag}: 1c the Waiting for you box is hidden while nothing asks"), !list.waiting_shown().await?);
 
     // the list opens compact (each top-level agent heads a group with its subtree); Full shows the whole kernel tree
-    r.set("1d the list opens compact (the Full switch off)", !list.full_on().await?);
+    r.set(&format!("{tag}: 1d the list opens compact (the Full switch off)"), !list.full_on().await?);
     list.set_full(true).await?;
     let ok = pg.until_fn(20.0, || async { Ok(list.row("files").present().await? && list.row("canvas_root").present().await?) }).await?;
-    r.set("1e the Full switch on: the canvas and files agents are rows", ok);
+    r.set(&format!("{tag}: 1e the Full switch on: the canvas and files agents are rows"), ok);
     let rows = list.rows().await?;
     info.insert("rows".into(), json!(rows));
-    r.set("2a agent rows are drawn: the root first, then the canvas and files", rows.len() > 2 && rows.iter().any(|x| x == "canvas_root") && rows.iter().any(|x| x == "files"));
-    r.set("2b no file row while the switch is off", ui.files().rows().await?.is_empty());
+    r.set(&format!("{tag}: 2a agent rows are drawn: the root first, then the canvas and files"), rows.len() > 2 && rows.iter().any(|x| x == "canvas_root") && rows.iter().any(|x| x == "files"));
+    r.set(&format!("{tag}: 2b no file row while the switch is off"), ui.files().rows().await?.is_empty());
 
     list.set_files(true).await?;
     let files = ui.files();
-    r.set("3a the Files switch on", list.files_on().await?);
+    r.set(&format!("{tag}: 3a the Files switch on"), list.files_on().await?);
     r.set(
-        "3b the project's files are rows inside the list",
+        &format!("{tag}: 3b the project's files are rows inside the list"),
         pg.until_fn(30.0, || async { Ok(files.row("docs").present().await? && files.row("notes.txt").present().await?) }).await?,
     );
     let pad = |p: Value| p.as_f64();
@@ -354,42 +384,51 @@ async fn drive(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, 
         (Some(f), Some(d), Some(fr), Some(dr)) => d > f && dr.y > fr.y,
         _ => false,
     };
-    r.set("3c they sit one level under the files agent", below);
+    r.set(&format!("{tag}: 3c they sit one level under the files agent"), below);
     // a row below the fold is wheeled in first, as a person scrolls to it before a click
     list.wheel_to(&files.row("docs")).await?;
     files.row("docs").part("row-main").click().await?;
-    r.set("3d a folder opens in place", pg.until_fn(20.0, || async { files.row("docs/a.md").present().await }).await?);
+    r.set(&format!("{tag}: 3d a folder opens in place"), pg.until_fn(20.0, || async { files.row("docs/a.md").present().await }).await?);
 
     // a row click selects the agent; the view mode decides what that draws: fit shows it in the pane
     canvas.set_view_mode("fit").await?;
     list.wheel_to(&list.row(B)).await?;
     list.click(B).await?;
     r.set(
-        "4b a click on a chat row opens its view: the page selects the chat and draws its cell",
+        &format!("{tag}: 4b a click on a chat row opens its view: the page selects the chat and draws its cell"),
         pg.until_fn(20.0, || async {
             let st = ui.state().await?;
             Ok(st.selected.as_deref() == Some(B) && st.frames.iter().any(|f| f == B))
         })
         .await?,
     );
-    r.set("4b2 as a cell, not full screen", !canvas.full_view().await?);
-    r.set("4c and the row is selected", pg.until_fn(10.0, || async { Ok(list.selected().await?.as_deref() == Some(B)) }).await?);
+    r.set(&format!("{tag}: 4b2 as a cell, not full screen"), !canvas.full_view().await?);
+    r.set(&format!("{tag}: 4c and the row is selected"), pg.until_fn(10.0, || async { Ok(list.selected().await?.as_deref() == Some(B)) }).await?);
     canvas.set_view_mode("spatial").await?;
 
     list.wheel_to(&files.row("docs/a.md")).await?;
     files.open("docs/a.md").await?;
     r.set(
-        "5e a file's open button opens it on the canvas: a previewer of the file is a cell, drawn",
+        &format!("{tag}: 5e a file's open button opens it on the canvas: a previewer of the file is a cell, drawn"),
         pg.until_fn(20.0, || async {
             let st = ui.state().await?;
             Ok(st.open_files.iter().any(|f| f.path.as_deref().is_some_and(|p| p.ends_with("docs/a.md")) && st.frames.contains(&f.cell)))
         })
         .await?,
     );
+    // 5f (#923): a folder's open button: the canvas makes a folder view of it, a new cell
+    let had: Vec<String> = ui.state().await?.cells.into_iter().map(|c| c.id).collect();
+    list.wheel_to(&files.row("docs")).await?;
+    files.open("docs").await?;
+    r.set(
+        &format!("{tag}: 5f a folder's open button opens it on the canvas: a folder view of it is a new cell, drawn"),
+        pg.until_fn(20.0, || async { Ok(ui.state().await?.cells.iter().any(|c| !had.contains(&c.id) && c.display_name == "docs" && c.drawn)) }).await?,
+    );
+    info.insert("opened_folder".into(), json!(ui.state().await?.cells.iter().filter(|c| !had.contains(&c.id)).map(|c| json!({"id": c.id, "handler": c.handler_module, "name": c.display_name, "drawn": c.drawn})).collect::<Vec<_>>()));
 
     // the open state of the list (its switches, the folders) is the page's own and is not kept: after a reload the list draws again
     pg.open(&rig.url).await?;
-    r.set("5a after a reload the list draws again", pg.until_fn(40.0, || async { in_column.shown().await }).await?);
+    r.set(&format!("{tag}: 5a after a reload the list draws again"), pg.until_fn(40.0, || async { in_column.shown().await }).await?);
     canvas.set_view_mode("spatial").await?;
     // the list draws its agents first; its switches are set on the drawn list, and the folders opened again
     pg.until_fn(30.0, || async { list.row("files").present().await }).await?;
@@ -403,16 +442,54 @@ async fn drive(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, 
 
     list.set_filter("a.md").await?;
     r.set(
-        "6a the filter narrows the list to the match and the rows above it",
+        &format!("{tag}: 6a the filter narrows the list to the match and the rows above it"),
         pg.until_fn(10.0, || async { Ok(files.row("docs/a.md").present().await? && !files.row("notes.txt").present().await? && files.rows().await?.len() < 12) }).await?,
     );
 
-    states(rig, pg, r, info).await?;
-    job_row(rig, pg, r, info).await?;
+    states(rig, pg, r, info, tag).await?;
+    job_row(rig, pg, r, info, tag).await
+}
 
-    let errs = page_errors(&pg.logs());
-    r.set("7 no page error", errs.is_empty());
-    info.insert("page_errors".into(), json!(errs));
+/// The narrow run (#904): under 768px the page draws the column view and no sidebar
+/// (`sideHidden`, `canvas_state.js`); the agents list there is the canvas's tree cell, a column
+/// of the view, drawn by the same renderer.
+async fn narrow(pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, tag: &str) -> Result<()> {
+    let ui = Ui::new(pg);
+    ui.until(30.0, || async { ui.canvas().present().await }).await?;
+    ui.hooked(30.0).await?;
+    let col = ui.until(30.0, || async { Ok(ui.state().await?.view_mode.shown == "col") }).await?;
+    let in_column = ui.at(&[Q::of("agents", "slot"), Q::part("agents-list")]);
+    r.set(
+        &format!("{tag}: 1a the agents column is not drawn under 768px: the page draws col, no sidebar"),
+        col && !in_column.shown().await? && !ui.sidebar().toggle("agents").shown().await?,
+    );
+    let tree = TREE_CELL.0;
+    let tree_list = ui.at(&[Q::of(tree, "leaf"), Q::part("agents-list")]);
+    let row = |id: &str| ui.at(&[Q::of(tree, "leaf"), Q::part("agents-list"), Q::of(id, "agent-row:chat")]);
+    let listed = ui.until(30.0, || async { Ok(tree_list.shown().await? && row(A).shown().await? && row(B).shown().await?) }).await?;
+    let box_of = |r: Option<fantastic_e2e::cdp::Rect>| r.map(|b| json!([b.x.round(), b.y.round(), b.w.round(), b.h.round()]));
+    info.insert(
+        format!("{tag} tree_list"),
+        json!({"present": tree_list.present().await?, "shown": tree_list.shown().await?, "box": box_of(tree_list.rect().await?),
+               "rows": {A: [row(A).present().await?, row(A).shown().await?], B: [row(B).present().await?, row(B).shown().await?]},
+               "leaf_box": box_of(ui.leaf(tree).rect().await?), "text": tree_list.text().await?.map(|t| t.chars().take(600).collect::<String>())}),
+    );
+    r.set(&format!("{tag}: 1b the column view draws the tree cell's agents list, the two chats rows of it"), listed);
+    // a click on a chat row of that list selects the chat on the page (one it did not select)
+    let before = ui.state().await?.selected;
+    let pick = if before.as_deref() == Some(B) { A } else { B };
+    let main = row(pick).part("row-main");
+    let mut ok = main.shown().await?;
+    if ok {
+        main.click().await?;
+        ok = ui.until(20.0, || async { Ok(ui.state().await?.selected.as_deref() == Some(pick)) }).await?;
+    }
+    info.insert(format!("{tag} pick"), json!({"before": before, "picked": pick, "after": ui.state().await?.selected, "leaves": ui.leaves().await?}));
+    r.set(&format!("{tag}: 4b a click on a chat row of that list selects the chat on the page"), ok);
+    info.insert(
+        format!("{tag} not here"),
+        json!("checks 1b-6 of the column's list (its switches, filter and file rows), 8 and 9 are the wide run's: under 768px no sidebar is drawn (sideHidden, canvas_state.js); the list the column view draws is the same renderer, and the chats' states and the job row it draws do not depend on the page's width"),
+    );
     Ok(())
 }
 
@@ -440,18 +517,40 @@ async fn make_chats(rig: &mut Rig, stub_url: &str, info: &mut Map<String, Value>
     rig.start().await
 }
 
-async fn run(rig: &mut Rig, stub_url: &str, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
+async fn run(rig: &mut Rig, stub_url: &str, r: &mut Checks, info: &mut Map<String, Value>, test: &str) -> Result<()> {
     std::fs::create_dir(rig.proj.join("docs"))?;
     std::fs::write(rig.proj.join("docs").join("a.md"), "# a\n")?;
     std::fs::write(rig.proj.join("notes.txt"), "notes\n")?;
-    rig.init(&[], &[], true).await?;
+    // the tree cell, seeded as the blueprint grants the sidebar's agent list (`agents`): the files
+    // agent it shows, and its own lines on the kernel tree (its `tree` and `chats` reads) and on the
+    // files (the canvas it sits in holds both: the cap)
+    let (x, y, w, h) = TREE_CELL.1;
+    let tree = json!({"id": TREE_CELL.0, "handler_module": TREE_MODULE, "files_id": "files", "x": x, "y": y, "w": w, "h": h,
+                      "can": {ROOT: call(&["reflect"]), "files": call(&["list", "watch_path", "unwatch_path"])}});
+    rig.init(&[tree], &[], false).await?;
     // the list sees only the canvas: the project's `files` agent is placed inside it
     rig.adopt(&["files"]).await?;
     make_chats(rig, stub_url, info).await?;
-    let rp = rig.page(1600, 900, &[]).await?;
-    let res = drive(rig, &rp, r, info).await;
-    rig.close_page(rp).await?;
-    res
+    let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
+    for run in ui_registry::runs_of(&cfg, &all, test)? {
+        let tag = run.name();
+        if cfg.driver(run) != Driver::Chrome {
+            info.insert(format!("{tag} run"), json!("not here: WebKitGTK is driven by its own probe (E88)"));
+            continue;
+        }
+        // the tree cell is the narrow page's only agents list; on the wide page the list read is the
+        // column's, and the tree cell's (drawn first, with the same rows) stays hidden
+        let shown = if run == Run::Narrow { "show" } else { "hide" };
+        rig.page_call(CANVAS, CANVAS, json!({"type": shown, "id": TREE_CELL.0})).await?;
+        let rp = rig.run_page(&cfg, run, &[]).await?;
+        let res = if run == Run::Narrow { narrow(&rp, r, info, tag).await } else { drive(rig, &rp, r, info, tag).await };
+        let errs = page_errors(&rp.logs());
+        info.insert(format!("{tag} page_errors"), json!(errs));
+        rig.close_page(rp).await?;
+        res?;
+        r.set(&format!("{tag}: 7 no page error"), errs.is_empty());
+    }
+    Ok(())
 }
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
@@ -463,7 +562,8 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let stub_url = stub.url();
     rig.make_home()?;
     let (mut r, mut info) = (Checks::default(), Map::new());
-    let res = run(&mut rig, &stub_url, &mut r, &mut info).await;
+    let test = ctx.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let res = run(&mut rig, &stub_url, &mut r, &mut info, &test).await;
     rig.stop().await;
     stub.write_requests(&rig.art.join("stub").join("stub"))?;
     stub.stop();

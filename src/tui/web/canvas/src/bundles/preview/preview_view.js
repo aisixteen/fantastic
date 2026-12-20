@@ -44,8 +44,8 @@ function highlighted(src, name, into) {
 
 const gutterOf = (text) => Array.from({ length: text.split("\n").length }, (_, i) => String(i + 1)).join("\n");
 
-/** The parts the preview draws (`data-part`, #921): the text of the file it shows. */
-export const PARTS = ["preview-code"];
+/** The parts the preview draws (`data-part`, #921): the text of the file it shows, and the Source chip of a Markdown file. */
+export const PARTS = ["preview-code", "preview.source"];
 
 /** Draw `vm`'s bar, note and body into `h` (again on every change of a signal they read). */
 function render(h, vm) {
@@ -67,7 +67,7 @@ function render(h, vm) {
   for (const c of [...h.bar.querySelectorAll(".pv-chip")]) c.remove();
   if (bar.modeChip !== null) chip(h.bar, bar.modeChip.text, bar.modeChip.title, () => void vm.toggleMode());
   chip(h.bar, "Pin", bar.pinned ? "pinned: click to follow the tree again" : "pin this preview to what it shows", () => void vm.togglePin(), bar.pinned ? "active" : "");
-  if (bar.sourceChip !== null) chip(h.bar, "Source", "show the Markdown source", () => vm.setSource(!bar.sourceChip.active), bar.sourceChip.active ? "active" : "");
+  if (bar.sourceChip !== null) chip(h.bar, "Source", "show the Markdown source", () => vm.setSource(!bar.sourceChip.active), bar.sourceChip.active ? "active" : "").dataset["part"] = "preview.source";
   const n = vm.note.value;
   h.note.hidden = n === null || n === "";
   h.note.textContent = n ?? "";
