@@ -267,6 +267,26 @@ mod tests {
         out
     }
 
+    /// Every image background of the page's list (`bundles/backgrounds/list.js`, `images`) is a
+    /// served file: the page fetches it by that path, beside the list.
+    #[test]
+    fn every_image_background_is_a_served_file() {
+        let f = files();
+        let list = String::from_utf8(f["bundles/backgrounds/list.js"].clone()).unwrap();
+        let json = list
+            .trim_end()
+            .strip_prefix("export default ")
+            .and_then(|s| s.strip_suffix(';'))
+            .expect("the list module: `export default {…};`");
+        let list: Value = serde_json::from_str(json).unwrap();
+        let images = list["images"].as_array().expect("the list's images");
+        assert!(!images.is_empty(), "the list has an image background");
+        for image in images {
+            let path = format!("bundles/backgrounds/{}", image["file"].as_str().unwrap());
+            assert!(f.contains_key(&path), "{path} is served");
+        }
+    }
+
     /// Every import of every served module (the vendored libraries left out) loads in the
     /// browser: a relative one names a served file inside the page, a bare one a name of the
     /// import map. A path out of the page's folder is a 404, and it stops the whole page.

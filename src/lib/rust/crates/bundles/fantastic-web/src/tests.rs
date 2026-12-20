@@ -1582,6 +1582,7 @@ fn file_proxy_content_type_follows_the_mimetypes_table() {
     assert_eq!(mimetypes::content_type("data.json"), "application/json");
     assert_eq!(mimetypes::content_type("logo.png"), "image/png");
     assert_eq!(mimetypes::content_type("logo.svg"), "image/svg+xml");
+    assert_eq!(mimetypes::content_type("halftone.webp"), "image/webp");
     // an ENCODING suffix names the compression, not the type
     assert_eq!(mimetypes::content_type("dump.tar.gz"), "application/x-tar");
     // a compound suffix rewrites first

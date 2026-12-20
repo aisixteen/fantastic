@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 license = "AGPL-3.0-or-later"
 publish = false
-description = "`background.tools` (#845): the one background agent: the page's embedded list of backgrounds by name (stock scenes and plain shaders), the one drawn picked by name in its record."
+description = "`background.tools` (#845): the one background agent: the page's embedded list of backgrounds by name (stock scenes, plain shaders and images), the one drawn picked by name in its record."
 
 [dependencies]
 fantastic-kernel = { path = "../../../lib/rust/crates/fantastic-kernel" }

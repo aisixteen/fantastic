@@ -1,22 +1,25 @@
 import { ViewModel, computed, signal } from "../../client/vm.js";
 import { readAgain } from "../../client/ws.js";
-import { DEFAULT_BACKGROUND, sourceNamed } from "./stock.js";
+import { DEFAULT_BACKGROUND, named } from "./stock.js";
 
 // THE PAGE'S BACKGROUND (#1100, MVVM; its agent #845): one view-model the entrypoint owns, drawn
-// by `background_view.js` as a part of the ONE shared GL scene (`canvas:bg`). THE BACKGROUND AGENT
+// by `background_view.js`: a GL program as a part of the ONE shared GL scene (`canvas:bg`), an image
+// by css on the background canvas (no GL part). THE BACKGROUND AGENT
 // (`background.tools`, the one the opened canvas's record names as `background_id`, #920) holds the name picked; the source of each
 // name is the page's one embedded list (`stock.js`).
 //
 //   inputs     name (the agent's pick: "" until it answers), web (the skin's backdrop is the
 //              page's own: a native one shows the window's material, and no background is drawn)
-//   outputs    shown: {background: drawn | none, source}
+//   outputs    shown: {background: drawn | none, source, image}
 //   commands   read() (the agent's reflect again: on its `agent_updated` and on each reconnect; a
 //              read the socket cut off, or a draining kernel refused, keeps what is drawn),
 //              backdrop(web)
 //   services   kernel (reflect, watch), id (the background agent's; null: none, nothing drawn)
 
-/** What the background canvas draws: `drawn` (and its source) under a web backdrop once there is a source, else `none` (no source). */
-export const bgOf = (web, source) => (web && source !== "" ? { background: "drawn", source } : { background: "none", source: "" });
+/** What the background canvas draws: under a web backdrop, once there is a background (`b`, a list
+ *  entry), `drawn` with its GL source or its image URL; else `none`. */
+export const bgOf = (web, b) =>
+  web && b !== null ? { background: "drawn", source: b.source ?? "", image: b.image ?? "" } : { background: "none", source: "", image: "" };
 
 /** The name a background agent's reflect picks (none: the default); null when the reply is none. */
 export function pickedOf(reply) {
@@ -27,8 +30,8 @@ export function pickedOf(reply) {
 export class BackgroundVM extends ViewModel {
   name = signal("");
   web = signal(true);
-  source = computed(() => (this.name.value === "" ? "" : (sourceNamed(this.name.value) ?? "")));
-  shown = computed(() => bgOf(this.web.value, this.source.value));
+  picked = computed(() => (this.name.value === "" ? null : named(this.name.value)));
+  shown = computed(() => bgOf(this.web.value, this.picked.value));
 
   constructor({ kernel, id }) {
     super();
@@ -58,7 +61,7 @@ export class BackgroundVM extends ViewModel {
     }
     const name = pickedOf(reply);
     if (name === null) return `the background agent ${this.id} answered no pick: ${JSON.stringify(reply?.error ?? reply)}`;
-    if (sourceNamed(name) === null) return `no background ${name} in the page's list`;
+    if (named(name) === null) return `no background ${name} in the page's list`;
     this.name.value = name;
     return null;
   }

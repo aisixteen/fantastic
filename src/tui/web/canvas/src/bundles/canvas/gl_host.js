@@ -5,8 +5,8 @@ import { effect } from "../../client/vm.js";
 // canvas pan/zoom) hosting one THREE.Group per GL part. A part is a gl SOURCE
 // (text, run as new Function(THREE, scene, t, onFrame, cleanup)) or a function
 // taking the same five arguments; `scene` is the part's own group, so a part is
-// disposed and remade in place without touching the others. The canvas's
-// background is one part (the canvas state's `bg.source`); a GL CELL is a
+// disposed and remade in place without touching the others. A GL background is
+// one part (`canvas:bg`; an image background is none); a GL CELL is a
 // py_agent whose renderer runs its gl source here with `ctx.page.gl(ctx, source)`.
 // `t` is the part's agent: `t.agent_id`, `t.call(payload)` (its own verbs),
 // `t.on(fn)` (its events) and `t.bus` (the page bus). three is vendored and
@@ -40,23 +40,25 @@ export function viewportMiddleInWorld(
 }
 
 /** Keep `renderer`'s clear colour on the skin's page colour: set at once, set again whenever the
- *  skin's values change (a skin picked, the backdrop changed). Returns the stop. */
-export function clearFollowsSkin(renderer, skin) {
+ *  skin's values change (a skin picked, the backdrop changed), and see-through while the page's
+ *  background (`background`, its view-model; null: none) shows an image behind the GL canvas.
+ *  Returns the stop. */
+export function clearFollowsSkin(renderer, skin, background) {
   return effect(() => {
     const c = skin.values.value.get("color.page.bg");
-    renderer.setClearColor(c.hex, c.alpha);
+    renderer.setClearColor(c.hex, background !== null && background.shown.value.image !== "" ? 0 : c.alpha);
   });
 }
 
 /** The page's ONE GL host, owned by the entrypoint: `ensure(opts)` makes it on the first call
  *  (a canvas that draws no GL part never loads three) and is the same one after; `now()` is it
  *  once made, else null. `make` is the host factory (a seam for tests). */
-export function glOwner(skin, make = createGlHost) {
+export function glOwner(skin, background, make = createGlHost) {
   let host = null;
   let making = null;
   return {
     ensure(opts) {
-      making ??= make({ ...opts, skin }).then((h) => (host = h));
+      making ??= make({ ...opts, skin, background }).then((h) => (host = h));
       return making;
     },
     now: () => host,
@@ -65,9 +67,9 @@ export function glOwner(skin, make = createGlHost) {
 
 /** The page's ONE GL scene. `opts`: {bg (the canvas element it draws on), camera() (the page's
  *  camera now: {z, ox, oy}), box() (the canvas pane's box), skin (the page's skin view-model: the
- *  clear colour)}. */
+ *  clear colour), background (the page's background view-model: an image shown clears see-through)}. */
 export async function createGlHost(opts) {
-  const { bg, camera: cameraNow, box, skin } = opts;
+  const { bg, camera: cameraNow, box, skin, background } = opts;
   const THREE = await import("three");
 
   // ALPHA ON, for every skin (a context attribute, set once): under a native
@@ -78,8 +80,6 @@ export async function createGlHost(opts) {
   // it is not preserved: the background flickered there, never in Chrome.
   const renderer = new THREE.WebGLRenderer({ canvas: bg, antialias: false, alpha: true, preserveDrawingBuffer: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  // the clear colour follows the skin: set now, and again on each skin change
-  const stopClear = clearFollowsSkin(renderer, skin);
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 2000);
@@ -113,6 +113,20 @@ export async function createGlHost(opts) {
   function wake() {
     if (raf === 0) raf = requestAnimationFrame(frame);
   }
+  // THE CLEAR COLOUR follows the skin and the background: set now, and again on each change, and
+  // a frame is drawn with it: a clear not drawn is not seen (an image picked after a frame drawn
+  // with an opaque clear stayed hidden behind that frame until something drew the next one)
+  const stopClear = clearFollowsSkin(
+    {
+      setClearColor: (hex, alpha) => {
+        renderer.setClearColor(hex, alpha);
+        dirty = true;
+        wake();
+      },
+    },
+    skin,
+    background,
+  );
 
   function disposeObject3D(o) {
     o.traverse((n) => {
@@ -239,7 +253,7 @@ export async function createGlHost(opts) {
       dirty = false;
       for (const r of drawn.splice(0)) r();
     }
-    // NOTHING TO DRAW (no GL view — the background set to none): the last frame
+    // NOTHING TO DRAW (no GL view — the background none, or an image): the last frame
     // just cleared the scene, and the loop STOPS — no GPU work for an empty
     // canvas; a view installed again starts it (`wake`). A frame not drawn costs
     // nothing: no draw, so the browser keeps the last one on screen.

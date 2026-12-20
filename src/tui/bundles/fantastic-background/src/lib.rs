@@ -2,14 +2,14 @@
 //! with the id `background`, which the page addresses. ITS LIST IS THE PAGE'S ONE EMBEDDED LIST
 //! of backgrounds (`web/canvas/src/bundles/backgrounds/list.js`, read here at build time):
 //! each stock scene in each of its colour sets, named `<scene>-<colour set>` (`isoline-ember`),
-//! then each plain shader by its own name. Its record's one field, `background`, names the one
-//! drawn (absent: the first). A person or an AI picks one with
+//! then each plain shader and each image by its own name. Its record's one field, `background`,
+//! names the one drawn (absent: the first). A person or an AI picks one with
 //! `update_agent background background=<name>`; a name the list lacks is refused at the write.
 //!
 //! THE AGENT IS THE MODEL OF THE PICK: its `reflect` carries the list (`{name, note}`) and the name
 //! picked; from its `boot` it publishes `agent_updated {id}` on its own inbox when its
-//! `background` changes, and the page reads it again on it. The page draws the source of that
-//! name from the same list (`stock.js`), a part of its one GL scene.
+//! `background` changes, and the page reads it again on it. The page draws that name from the
+//! same list (`stock.js`): a shader or a scene as a part of its one GL scene, an image by css.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -36,11 +36,13 @@ pub mod verbs;
 /// What the bundle is for: its one short man text.
 const MAN: &str = include_str!("res/man.txt");
 
-/// The page's list: the stock scenes and the plain shaders (their sources are the page's).
+/// The page's list: the stock scenes, the plain shaders and the images (their sources and files
+/// are the page's).
 #[derive(Deserialize)]
 struct ListFile {
     stock: Vec<Scene>,
     shaders: Vec<Entry>,
+    images: Vec<Entry>,
 }
 
 /// One stock scene: its colour sets.
@@ -51,7 +53,7 @@ struct Scene {
     sets: Vec<Entry>,
 }
 
-/// A named entry: a colour set of a scene, or a plain shader.
+/// A named entry: a colour set of a scene, a plain shader or an image.
 #[derive(Deserialize)]
 struct Entry {
     name: String,
@@ -61,13 +63,14 @@ struct Entry {
 
 /// One background of the list: its name and its note.
 pub struct Background {
-    /// `<scene>-<colour set>`, or a plain shader's own name.
+    /// `<scene>-<colour set>`, or a plain shader's or an image's own name.
     pub name: String,
     /// What it shows.
     pub note: String,
 }
 
-/// THE BACKGROUNDS, in the page's order: each scene in each of its colour sets, then each shader.
+/// THE BACKGROUNDS, in the page's order: each scene in each of its colour sets, then each shader,
+/// then each image.
 ///
 /// # Panics
 /// A list file that does not parse (a build that ships a broken page).
@@ -89,11 +92,11 @@ pub fn list() -> &'static [Background] {
                 note: scene.note.clone(),
             })
         });
-        let shaders = file.shaders.iter().map(|s| Background {
+        let named = file.shaders.iter().chain(&file.images).map(|s| Background {
             name: s.name.clone(),
             note: s.note.clone(),
         });
-        scenes.chain(shaders).collect()
+        scenes.chain(named).collect()
     })
 }
 

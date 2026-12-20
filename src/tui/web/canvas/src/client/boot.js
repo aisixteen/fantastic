@@ -127,7 +127,7 @@ export async function boot() {
   void background.read();
   // the page's ONE GL host and ONE terminal atlas (the terminal's WebGL addon draws through the
   // shared context): owned here, handed to whichever page draws them
-  const gl = glOwner(skin);
+  const gl = glOwner(skin, background);
   const terminal = (ctx, env) => mountTerminal(ctx, { skin, ...env });
   // THE PAGE HOST'S OWN OPEN: an agent is opened at its URL (a path has no meaning here)
   const open = (target) => {

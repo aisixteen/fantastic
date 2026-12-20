@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { glPart, clearFollowsSkin, glOwner } from "../src/bundles/canvas/gl_host.js";
 import { skinShown } from "./skin_stock.js";
+import { signal } from "../src/client/vm.js";
 
 // A GL PART (the background, a GL cell's renderer): a function, or a gl source that
 // compiles to one taking (THREE, scene, t, onFrame, cleanup).
@@ -40,7 +41,7 @@ test("an_empty_or_broken_source_is_no_part", () => {
 test("the_clear_colour_is_set_now_and_again_when_the_skin_changes", () => {
   const skin = skinShown({ backdrop: "web" });
   const set = [];
-  const stop = clearFollowsSkin({ setClearColor: (hex, alpha) => set.push([hex, alpha]) }, skin);
+  const stop = clearFollowsSkin({ setClearColor: (hex, alpha) => set.push([hex, alpha]) }, skin, null);
   assert.equal(set.length, 1, "set at once");
   assert.equal(skin.pick("day"), null);
   assert.equal(set.length, 2, "again on the skin change");
@@ -50,10 +51,21 @@ test("the_clear_colour_is_set_now_and_again_when_the_skin_changes", () => {
   assert.equal(set.length, 2, "stopped: no more");
 });
 
+test("the_clear_is_see_through_while_the_background_shows_an_image", () => {
+  const skin = skinShown({ backdrop: "web" });
+  const shown = signal({ background: "drawn", source: "s", image: "" });
+  const set = [];
+  const stop = clearFollowsSkin({ setClearColor: (hex, alpha) => set.push(alpha) }, skin, { shown });
+  shown.value = { background: "drawn", source: "", image: "u" };
+  shown.value = { background: "drawn", source: "s", image: "" };
+  stop();
+  assert.deepEqual(set.map((a) => a === 0), [false, true, false]);
+});
+
 test("the_gl_owner_makes_one_host_on_the_first_ask_and_hands_it_the_skin", async () => {
   const skin = skinShown();
   const made = [];
-  const owner = glOwner(skin, async (o) => {
+  const owner = glOwner(skin, null, async (o) => {
     made.push(o);
     return { host: made.length };
   });

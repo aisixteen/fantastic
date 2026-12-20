@@ -1,28 +1,33 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { BackgroundVM, bgOf, pickedOf } from "../src/bundles/backgrounds/background_vm.js";
-import { BACKGROUNDS, DEFAULT_BACKGROUND, sourceNamed } from "../src/bundles/backgrounds/stock.js";
+import { BACKGROUNDS, DEFAULT_BACKGROUND, named } from "../src/bundles/backgrounds/stock.js";
 import { readOnOpen } from "../src/client/boot.js";
 import { fakeKernel, flush } from "./testkit.js";
 
 // THE PAGE'S BACKGROUND (#1100; its agent #845): the background agent's record picks a name; the
-// page draws that name's source from its one embedded list, under a web backdrop. No DOM.
+// page draws that name from its one embedded list (a GL source, or an image file by css), under a
+// web backdrop. No DOM.
 
-test("the list: each stock scene in each colour set, then the plain shaders; the first is the default", () => {
+test("the list: each stock scene in each colour set, then the plain shaders, then the images; the first is the default", () => {
   assert.equal(BACKGROUNDS.length, 20);
   assert.deepEqual(BACKGROUNDS.slice(0, 2).map((b) => b.name), ["isoline-ember", "isoline-lagoon"]);
   assert.deepEqual(BACKGROUNDS.slice(16).map((b) => b.name), ["raymarch-rings", "plasma-waves", "violet-pulse", "halftone"]);
   assert.equal(DEFAULT_BACKGROUND, "isoline-ember");
-  assert.ok(sourceNamed("isoline-ember").startsWith('const SET = ["#050506","#8a8884","#6b1d08","#ff6a1f"]; // ── shared prelude'));
-  assert.equal(sourceNamed("isoline-ember").length, 8324, "the source the page drew before");
-  assert.ok(sourceNamed("raymarch-rings").startsWith("const m = new THREE.ShaderMaterial("));
-  assert.equal(sourceNamed("blue-gradient"), null);
+  assert.ok(named("isoline-ember").source.startsWith('const SET = ["#050506","#8a8884","#6b1d08","#ff6a1f"]; // ── shared prelude'));
+  assert.equal(named("isoline-ember").source.length, 8324, "the source the page drew before");
+  assert.ok(named("raymarch-rings").source.startsWith("const m = new THREE.ShaderMaterial("));
+  // an image: a file of the page's, by URL, and no GL source
+  assert.ok(named("halftone").image.endsWith("/bundles/backgrounds/images/halftone.webp"), named("halftone").image);
+  assert.equal(named("halftone").source, undefined);
+  assert.equal(named("blue-gradient"), null);
 });
 
-test("the background: drawn once there is a source, none before it and none under a native backdrop", () => {
-  assert.deepEqual(bgOf(true, "s"), { background: "drawn", source: "s" });
-  assert.deepEqual(bgOf(true, ""), { background: "none", source: "" });
-  assert.deepEqual(bgOf(false, "s"), { background: "none", source: "" });
+test("the background: drawn once there is one (its source, or its image), none before it and none under a native backdrop", () => {
+  assert.deepEqual(bgOf(true, { source: "s" }), { background: "drawn", source: "s", image: "" });
+  assert.deepEqual(bgOf(true, { image: "u" }), { background: "drawn", source: "", image: "u" });
+  assert.deepEqual(bgOf(true, null), { background: "none", source: "", image: "" });
+  assert.deepEqual(bgOf(false, { source: "s" }), { background: "none", source: "", image: "" });
   assert.equal(pickedOf({ background: "plasma-waves" }), "plasma-waves");
   assert.equal(pickedOf({ background: null }), "isoline-ember", "none picked: the default");
   assert.equal(pickedOf({ error: "no such agent", reason: "not_found" }), null);
@@ -32,14 +37,21 @@ test("the background: drawn once there is a source, none before it and none unde
 test("the view-model draws the picked name's source once the agent answers, none under a native backdrop", async () => {
   const kernel = fakeKernel({ replies: { reflect: { background: "violet-pulse" } } });
   const vm = new BackgroundVM({ kernel, id: "background" });
-  assert.deepEqual(vm.shown.value, { background: "none", source: "" }, "nothing before the agent answers");
+  assert.deepEqual(vm.shown.value, { background: "none", source: "", image: "" }, "nothing before the agent answers");
   assert.equal(await vm.read(), null);
   assert.deepEqual(kernel.sent("background", "reflect"), [{ type: "reflect" }]);
-  assert.deepEqual(vm.shown.value, { background: "drawn", source: sourceNamed("violet-pulse") });
+  assert.deepEqual(vm.shown.value, { background: "drawn", source: named("violet-pulse").source, image: "" });
   vm.backdrop(false);
-  assert.deepEqual(vm.shown.value, { background: "none", source: "" });
+  assert.deepEqual(vm.shown.value, { background: "none", source: "", image: "" });
   vm.backdrop(true);
   assert.equal(vm.shown.value.background, "drawn");
+});
+
+test("an image picked is drawn by its URL, with no GL source", async () => {
+  const kernel = fakeKernel({ replies: { reflect: { background: "halftone" } } });
+  const vm = new BackgroundVM({ kernel, id: "background" });
+  assert.equal(await vm.read(), null);
+  assert.deepEqual(vm.shown.value, { background: "drawn", source: "", image: named("halftone").image });
 });
 
 test("the agent's record changed: read again; a name the list lacks, or no reply, is said and the one drawn stays", async () => {
@@ -75,7 +87,7 @@ test("the page's socket came back: the background agent is read again, and what 
   for (const fn of opened) fn();
   await flush();
   assert.equal(kernel.sent("background", "reflect").length, 2);
-  assert.deepEqual(vm.shown.value, { background: "drawn", source: sourceNamed("plasma-waves") });
+  assert.deepEqual(vm.shown.value, { background: "drawn", source: named("plasma-waves").source, image: "" });
 });
 
 test("a read the socket cut off, or a draining kernel refused, keeps what is drawn and says no refusal", async () => {
@@ -86,6 +98,6 @@ test("a read the socket cut off, or a draining kernel refused, keeps what is dra
   for (const r of [{ error: "cut", reason: "transport_error" }, { error: "send: the kernel is draining for shutdown", reason: "draining" }]) {
     reply = r;
     assert.equal(await vm.read(), null, r.reason);
-    assert.deepEqual(vm.shown.value, { background: "drawn", source: sourceNamed("plasma-waves") });
+    assert.deepEqual(vm.shown.value, { background: "drawn", source: named("plasma-waves").source, image: "" });
   }
 });
