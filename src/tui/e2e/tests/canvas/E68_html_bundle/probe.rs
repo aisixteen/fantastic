@@ -44,9 +44,10 @@ const ROOT: &str = "canvas_root";
 /// The group's one launch state: the debug CLI, the fake on PATH, a bare canvas.
 const POPUP: &str = "popup";
 
-/// Every case of the group, in its order, each with its member's own `limits.seconds` as its budget.
+/// Every case of the group, in its order, each with its budget: E68's own `limits.seconds`; E61's
+/// old 20 s guarded each wait (kept as its `SECS`), its whole run took about 3 min with its build.
 fn all_cases() -> Vec<Case> {
-    vec![Case::new("E68", POPUP, 150.0), Case::new("E61", POPUP, 20.0)]
+    vec![Case::new("E68", POPUP, 150.0), Case::new("E61", POPUP, 150.0)]
 }
 
 /// The group's world: the host, the checks and notes every case writes, and what the reset needs.

@@ -44,8 +44,9 @@ pub const PROBE: Probe = Probe {
 /// The group's one launch state: a debug build with the page hook, `media/` served, its clip made.
 const LAUNCH: &str = "hook+media";
 
-/// The group's cases in order, each with its budget: its member's old `limits.seconds`.
-const CASES: [(&str, f64); 3] = [("E53", 30.0), ("E53_fit", 30.0), ("E54", 25.0)];
+/// The group's cases in order, each with its budget. The members' old `limits.seconds` (30, 25)
+/// guarded each wait; a whole pass (a terminal, two reloads, a Chrome relaunch for narrow) needs more.
+const CASES: [(&str, f64); 3] = [("E53", 90.0), ("E53_fit", 90.0), ("E54", 60.0)];
 
 static DIR: OnceLock<PathBuf> = OnceLock::new();
 

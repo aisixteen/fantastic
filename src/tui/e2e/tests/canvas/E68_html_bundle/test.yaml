@@ -5,6 +5,6 @@ title: "the Popup group (#925), one launch: an html cell placed from the popup i
 runner: probe.rs
 costs: free
 limits:
-  seconds: 170
+  seconds: 300
 env: {}
 cases: [E68, E61]
