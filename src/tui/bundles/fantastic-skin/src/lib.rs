@@ -40,7 +40,7 @@ static NOTES: fantastic_kernel::texts::Texts =
     fantastic_kernel::texts::Texts::new(include_str!("res/stock.txt"));
 
 /// THE STOCK SKINS, in their order: (name, the page's tokens module).
-const STOCK: [(&str, &str); 3] = [
+const STOCK: [(&str, &str); 4] = [
     (
         "day",
         include_str!("../../../web/canvas/src/bundles/skin/stock/day.js"),
@@ -52,6 +52,10 @@ const STOCK: [(&str, &str); 3] = [
     (
         "glass",
         include_str!("../../../web/canvas/src/bundles/skin/stock/glass.js"),
+    ),
+    (
+        "ember",
+        include_str!("../../../web/canvas/src/bundles/skin/stock/ember.js"),
     ),
 ];
 

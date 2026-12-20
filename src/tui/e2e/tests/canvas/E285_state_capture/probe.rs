@@ -176,7 +176,7 @@ async fn walk(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, shee
     *sheet = Some(dir.clone());
     r.set("2 every reachable state is kept, its manifest true to its spec, no picture blank", ok);
     let webkit: Vec<&report::Record> = records.iter().filter(|x| x.state().starts_with("webkit-")).collect();
-    let webkit_reported = webkit.len() == 9 && webkit.iter().all(|x| !matches!(x, report::Record::NotCaptured { reason, .. } if reason.is_empty()));
+    let webkit_reported = webkit.len() == 12 && webkit.iter().all(|x| !matches!(x, report::Record::NotCaptured { reason, .. } if reason.is_empty()));
     r.set("3 every webkit state is in run.json, captured or NOT CAPTURED with its reason", webkit_reported);
     Ok(())
 }

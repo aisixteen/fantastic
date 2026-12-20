@@ -1,6 +1,7 @@
 import day from "./stock/day.js";
 import dark from "./stock/dark.js";
 import glass from "./stock/glass.js";
+import ember from "./stock/ember.js";
 
 // THE STOCK SKINS (#845): the ONE copy of each stock skin's tokens (W3C design tokens), embedded in
 // the page. Each `stock/<name>.js` is a module (`export default {…};`, the tokens written as
@@ -13,4 +14,5 @@ export const STOCK_SKINS = [
   { name: "day", tokens: day },
   { name: "dark", tokens: dark },
   { name: "glass", tokens: glass },
+  { name: "ember", tokens: ember },
 ];

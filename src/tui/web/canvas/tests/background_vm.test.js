@@ -9,9 +9,9 @@ import { fakeKernel, flush } from "./testkit.js";
 // page draws that name's source from its one embedded list, under a web backdrop. No DOM.
 
 test("the list: each stock scene in each colour set, then the plain shaders; the first is the default", () => {
-  assert.equal(BACKGROUNDS.length, 19);
+  assert.equal(BACKGROUNDS.length, 20);
   assert.deepEqual(BACKGROUNDS.slice(0, 2).map((b) => b.name), ["isoline-ember", "isoline-lagoon"]);
-  assert.deepEqual(BACKGROUNDS.slice(16).map((b) => b.name), ["raymarch-rings", "plasma-waves", "violet-pulse"]);
+  assert.deepEqual(BACKGROUNDS.slice(16).map((b) => b.name), ["raymarch-rings", "plasma-waves", "violet-pulse", "halftone"]);
   assert.equal(DEFAULT_BACKGROUND, "isoline-ember");
   assert.ok(sourceNamed("isoline-ember").startsWith('const SET = ["#050506","#8a8884","#6b1d08","#ff6a1f"]; // ── shared prelude'));
   assert.equal(sourceNamed("isoline-ember").length, 8324, "the source the page drew before");
