@@ -106,6 +106,60 @@ pub fn free_port() -> Result<u16> {
         .port())
 }
 
+/// The port a web host's record holds once its listener bound (`port` in the record at `file`;
+/// `0` or none is not bound yet).
+#[must_use]
+pub fn recorded_port(file: &Path) -> Option<u16> {
+    std::fs::read_to_string(file)
+        .ok()
+        .and_then(|t| serde_yaml::from_str::<Value>(&t).ok())
+        .and_then(|r| r["port"].as_u64())
+        .and_then(|p| u16::try_from(p).ok())
+        .filter(|p| *p != 0)
+}
+
+/// The port a process bound on `0` (the OS picked it), once it says it: `read` answers it (a web
+/// host writes it to its record, [`recorded_port`]) and each file event under `watch` wakes the
+/// read. `exited` resolves when the process ends, with how it ended: a process that dies first
+/// reports at once, with the tail of its `log`. 120 s is the failure guard.
+///
+/// # Errors
+/// The process exited first, or said no port in 120 s.
+pub async fn bound_port<S: std::fmt::Display>(
+    watch: &Path,
+    mut read: impl FnMut() -> Option<u16>,
+    exited: impl std::future::Future<Output = S>,
+    log: &Path,
+) -> Result<u16> {
+    let mut got = None;
+    tokio::select! {
+        _ = crate::fswatch::until(watch, || { got = read(); got.is_some() }, 120.0) => {}
+        how = exited => {
+            return Err(format!("exited ({how}) before it bound a port; its log:\n{}", crate::webdriver::tail(log, 40)).into());
+        }
+    }
+    got.ok_or_else(|| {
+        format!(
+            "no bound port in 120 s; its log:\n{}",
+            crate::webdriver::tail(log, 40)
+        )
+        .into()
+    })
+}
+
+/// Resolves when `child` has exited, with its status: the exit is the event (each SIGCHLD
+/// wakes the check, armed before it, so an exit between the check and the wait is not lost).
+async fn exit_of(child: &mut Child) -> String {
+    let mut exits = oslayer::ChildExits::arm();
+    loop {
+        match child.try_wait() {
+            Ok(Some(st)) => return st.to_string(),
+            Err(e) => return e.to_string(),
+            Ok(None) => exits.next(SEND_TIMEOUT).await,
+        }
+    }
+}
+
 /// Is a POST's body an ACK (`{pid, status: "accepted"}`) — a call launched whose
 /// result is its settle?
 #[must_use]
@@ -289,7 +343,13 @@ impl HostKernel {
         k.child = Some(child);
         k.port = match k.fixed_port {
             Some(p) => p,
-            None => k.bound_port().await?,
+            None => {
+                // the web host's record says the port once it serves; the kernel's exit ends the wait too
+                let web = k.workdir.join(".fantastic/agents/web");
+                let file = web.join("agent.yaml");
+                let child = k.child.as_mut().ok_or("no kernel process")?;
+                bound_port(&web, || recorded_port(&file), exit_of(child), &k.klog_path).await?
+            }
         };
         // WAIT ON THE PORT, never on a guessed sleep — long enough for a hydrated
         // host (a boot may recall context first): 120 s, bounded.
@@ -409,33 +469,6 @@ impl HostKernel {
             )?,
         )?;
         Ok(())
-    }
-
-    /// The port the kernel's web host bound for a record that asked for `0`: it writes the bound
-    /// port to its own record once it serves, and the record's file event is the wake-up.
-    ///
-    /// # Errors
-    /// The kernel exited, or its web host never recorded a port in 120 s.
-    async fn bound_port(&mut self) -> Result<u16> {
-        let dir = self.workdir.join(".fantastic/agents/web");
-        let file = dir.join("agent.yaml");
-        let read = || {
-            std::fs::read_to_string(&file)
-                .ok()
-                .and_then(|t| serde_yaml::from_str::<Value>(&t).ok())
-                .and_then(|r| r["port"].as_u64())
-                .and_then(|p| u16::try_from(p).ok())
-                .filter(|p| *p != 0)
-        };
-        if crate::fswatch::until(&dir, || read().is_some(), 120.0).await {
-            if let Some(p) = read() {
-                return Ok(p);
-            }
-        }
-        if let Some(Ok(Some(st))) = self.child.as_mut().map(Child::try_wait) {
-            return Err(format!("kernel exited before its web host bound a port ({st})").into());
-        }
-        Err("the kernel's web host recorded no bound port in 120 s".into())
     }
 
     /// The kernel's pid (its process group's id).
@@ -840,6 +873,68 @@ mod tests {
             .unwrap_err()
             .to_string()
             .starts_with("RUNTIME must be named: rust"));
+    }
+
+    #[test]
+    fn a_recorded_port_is_a_bound_one() {
+        let wd = oslayer::mkdtemp("e2e-unit-port-").unwrap();
+        let f = wd.join("agent.yaml");
+        assert_eq!(recorded_port(&f), None, "no record");
+        std::fs::write(&f, "id: web\nport: 0\n").unwrap();
+        assert_eq!(recorded_port(&f), None, "0 asks for one: not bound yet");
+        std::fs::write(&f, "id: web\nport: 4321\n").unwrap();
+        assert_eq!(recorded_port(&f), Some(4321));
+        std::fs::remove_dir_all(&wd).unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_bound_port_is_read_when_the_record_says_it() {
+        let wd = oslayer::mkdtemp("e2e-unit-bound-").unwrap();
+        let f = wd.join("agent.yaml");
+        std::fs::write(&f, "id: web\nport: 0\n").unwrap();
+        let w = f.clone();
+        let writer = tokio::spawn(async move {
+            tokio::task::yield_now().await;
+            std::fs::write(&w, "id: web\nport: 4321\n").unwrap();
+        });
+        let got = bound_port(
+            &wd,
+            || recorded_port(&f),
+            std::future::pending::<&str>(),
+            &wd.join("none"),
+        )
+        .await
+        .unwrap();
+        writer.await.unwrap();
+        assert_eq!(got, 4321);
+        std::fs::remove_dir_all(&wd).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_kernel_that_dies_at_boot_reports_at_once_with_its_log() {
+        let wd = oslayer::mkdtemp("e2e-unit-died-").unwrap();
+        let log = wd.join("kernel.out");
+        let out = std::fs::File::create(&log).unwrap();
+        let mut child = std::process::Command::new("sh")
+            .args(["-c", "echo boot refused: no such bundle >&2; exit 3"])
+            .stdout(out.try_clone().unwrap())
+            .stderr(out)
+            .spawn()
+            .unwrap();
+        let f = wd.join("agent.yaml");
+        let t0 = std::time::Instant::now();
+        let e = bound_port(&wd, || recorded_port(&f), exit_of(&mut child), &log)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            t0.elapsed() < Duration::from_secs(60),
+            "not the 120 s guard"
+        );
+        assert!(e.contains("exited (exit status: 3)"), "{e}");
+        assert!(e.contains("boot refused: no such bundle"), "{e}");
+        std::fs::remove_dir_all(&wd).unwrap();
     }
 
     #[test]
