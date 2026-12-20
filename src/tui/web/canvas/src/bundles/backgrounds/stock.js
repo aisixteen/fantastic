@@ -25,6 +25,3 @@ export const DEFAULT_BACKGROUND = BACKGROUNDS[0].name;
 
 /** The background `name` ({name, note, source} or {name, note, image}); null when there is none by that name. */
 export const named = (name) => BACKGROUNDS.find((b) => b.name === name) ?? null;
-
-/** The GL source of the background `name`; null when there is none by that name, or it is an image. */
-export const sourceNamed = (name) => named(name)?.source ?? null;

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { BackgroundVM, bgOf, pickedOf } from "../src/bundles/backgrounds/background_vm.js";
-import { BACKGROUNDS, DEFAULT_BACKGROUND, named, sourceNamed } from "../src/bundles/backgrounds/stock.js";
+import { BACKGROUNDS, DEFAULT_BACKGROUND, named } from "../src/bundles/backgrounds/stock.js";
 import { readOnOpen } from "../src/client/boot.js";
 import { fakeKernel, flush } from "./testkit.js";
 
@@ -14,13 +14,12 @@ test("the list: each stock scene in each colour set, then the plain shaders, the
   assert.deepEqual(BACKGROUNDS.slice(0, 2).map((b) => b.name), ["isoline-ember", "isoline-lagoon"]);
   assert.deepEqual(BACKGROUNDS.slice(16).map((b) => b.name), ["raymarch-rings", "plasma-waves", "violet-pulse", "halftone"]);
   assert.equal(DEFAULT_BACKGROUND, "isoline-ember");
-  assert.ok(sourceNamed("isoline-ember").startsWith('const SET = ["#050506","#8a8884","#6b1d08","#ff6a1f"]; // ── shared prelude'));
-  assert.equal(sourceNamed("isoline-ember").length, 8324, "the source the page drew before");
-  assert.ok(sourceNamed("raymarch-rings").startsWith("const m = new THREE.ShaderMaterial("));
-  assert.equal(sourceNamed("blue-gradient"), null);
+  assert.ok(named("isoline-ember").source.startsWith('const SET = ["#050506","#8a8884","#6b1d08","#ff6a1f"]; // ── shared prelude'));
+  assert.equal(named("isoline-ember").source.length, 8324, "the source the page drew before");
+  assert.ok(named("raymarch-rings").source.startsWith("const m = new THREE.ShaderMaterial("));
   // an image: a file of the page's, by URL, and no GL source
   assert.ok(named("halftone").image.endsWith("/bundles/backgrounds/images/halftone.webp"), named("halftone").image);
-  assert.equal(sourceNamed("halftone"), null);
+  assert.equal(named("halftone").source, undefined);
   assert.equal(named("blue-gradient"), null);
 });
 
@@ -41,7 +40,7 @@ test("the view-model draws the picked name's source once the agent answers, none
   assert.deepEqual(vm.shown.value, { background: "none", source: "", image: "" }, "nothing before the agent answers");
   assert.equal(await vm.read(), null);
   assert.deepEqual(kernel.sent("background", "reflect"), [{ type: "reflect" }]);
-  assert.deepEqual(vm.shown.value, { background: "drawn", source: sourceNamed("violet-pulse"), image: "" });
+  assert.deepEqual(vm.shown.value, { background: "drawn", source: named("violet-pulse").source, image: "" });
   vm.backdrop(false);
   assert.deepEqual(vm.shown.value, { background: "none", source: "", image: "" });
   vm.backdrop(true);
@@ -88,7 +87,7 @@ test("the page's socket came back: the background agent is read again, and what 
   for (const fn of opened) fn();
   await flush();
   assert.equal(kernel.sent("background", "reflect").length, 2);
-  assert.deepEqual(vm.shown.value, { background: "drawn", source: sourceNamed("plasma-waves"), image: "" });
+  assert.deepEqual(vm.shown.value, { background: "drawn", source: named("plasma-waves").source, image: "" });
 });
 
 test("a read the socket cut off, or a draining kernel refused, keeps what is drawn and says no refusal", async () => {
@@ -99,6 +98,6 @@ test("a read the socket cut off, or a draining kernel refused, keeps what is dra
   for (const r of [{ error: "cut", reason: "transport_error" }, { error: "send: the kernel is draining for shutdown", reason: "draining" }]) {
     reply = r;
     assert.equal(await vm.read(), null, r.reason);
-    assert.deepEqual(vm.shown.value, { background: "drawn", source: sourceNamed("plasma-waves"), image: "" });
+    assert.deepEqual(vm.shown.value, { background: "drawn", source: named("plasma-waves").source, image: "" });
   }
 });
