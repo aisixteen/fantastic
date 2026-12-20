@@ -17,6 +17,7 @@ pub mod canvas;
 pub mod canvas_user;
 pub mod dev_surface;
 pub mod export_probe;
+pub mod grp_g12;
 pub mod host_proc;
 pub mod host_view;
 pub mod kiosk;

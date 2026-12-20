@@ -1,5 +1,7 @@
 # E93 `reflect_view` — an agent's renderer draws its frame
 
+Runs as a case of E155's group (#925): `E155_store_view/probe.rs` runs `case.rs` here. Its checks are named `E93: <check>`; its panel is made by the page's `create` in the case.
+
 #483: `reflect` carries every agent's `view` in every kernel, and the canvas resolves
 renderers from it, not from the `list_agents` record.
 

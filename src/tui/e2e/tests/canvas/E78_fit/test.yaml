@@ -1,9 +1,0 @@
-# WHAT to measure and HOW LONG to allow — never a model or an endpoint. Scripted: no model.
-id: fit
-group: canvas
-title: "a panel sizes its frame to what it draws (ctx.fit, O5) — a fixed box (two panels) and a paragraph wrapped at a max width — with no overflow left; a fit of no agent is refused"
-runner: probe.rs
-costs: free
-limits:
-  seconds: 150
-env: {}

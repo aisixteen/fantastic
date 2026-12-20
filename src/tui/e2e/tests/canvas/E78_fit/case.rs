@@ -1,31 +1,35 @@
 //! E78 fit — a panel sizes its frame to what it draws (`ctx.fit()`, open point O5's default).
+//! A case of E155's Renderers group (#925).
 //!
 //! Why whole product: the page measures a panel's body in a real browser and sends the canvas `move` with the new size.
 //!
-//! The spec has no `fit` verb. Each panel here is a py_agent whose own verb `fit` emits
+//! The spec has no `fit` verb. Each panel here is a py_agent, made by the page's `create` in the
+//! case, whose own verb `fit` emits
 //! `{type: fit, max_width?}`; its renderer hears it (`ctx.agent.on`), calls the page's
 //! `ctx.fit({max_width?})` (the page measures the body and sends the canvas `move` with
 //! the new w/h) and reports what it got back through `ctx.agent.call({type: fitted, …})`,
 //! which the agent keeps for its `last` verb. The probe asks through the page: the
 //! program's verbs `fit` and `last`, as the page calls them.
 //!
-//! It runs once in each Chrome run its registry tag lists (#926), each check named by its run:
+//! It runs once in each Chrome run its registry entry's tag lists (#926), each check named by its run:
 //! wide fits frames on the free canvas. Narrow (under 768 px) forces col, which draws each panel as
 //! a leaf of the dock, mounted as an embed (`renderers.js`): its `ctx.fit` measures the same and
 //! moves no cell. The narrow run puts the seeded rects back first (the canvas's `move`, as the
 //! page sends it), then holds the measured replies, the refusal, and that the layout keeps those
 //! rects; a frame's size and overflow are not there (no frame), its info says so.
 
+use fantastic_e2e::browser::grp_g12::create_panel;
+use fantastic_e2e::browser::ordered_checks::Checks;
+use fantastic_e2e::browser::reset;
 use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::cdp::Page;
-use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::ui::Ui;
 use fantastic_e2e::ui_registry::{self, Driver, Run};
-use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
 
-pub const PROBE: Probe = Probe { id: "fit", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
+/// Its entry in the UI test registry: the runs its tag lists are the runs this case makes.
+const ENTRY: &str = "E78_fit";
 
 /// The three panels: id, name, seeded rect `[x, y, w, h]`.
 const PANELS: [(&str, &str, [i64; 4]); 3] = [("sb", "e78_sb", [100, 100, 200, 120]), ("tb", "e78_tb", [100, 600, 200, 120]), ("tx", "e78_tx", [900, 100, 200, 120])];
@@ -194,10 +198,13 @@ async fn narrow(rig: &Rig, pg: &Page, r: &mut Vec<(String, bool)>, info: &mut Ma
 }
 
 /// Each run its registry tag lists (#926): a Chrome run opens the page at the run's viewport; a
-/// run WebKitGTK drives is not a page of this probe, its note says so.
-async fn run(rig: &mut Rig, r: &mut Vec<(String, bool)>, info: &mut Map<String, Value>, test: &str) -> Result<()> {
+/// run WebKitGTK drives is not a page of this probe, its note says so. The last Chrome run's page
+/// closes with its storage cleared ([`reset::clear_page`]), for the next case.
+async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
     let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
-    for run in ui_registry::runs_of(&cfg, &all, test)? {
+    let runs = ui_registry::runs_of(&cfg, &all, ENTRY)?;
+    let last = runs.iter().rev().find(|x| cfg.driver(**x) == Driver::Chrome).copied();
+    for run in runs {
         let tag = run.name();
         if cfg.driver(run) != Driver::Chrome {
             info.insert(format!("{tag} run"), json!("not here: WebKitGTK is driven by its own probe (E88)"));
@@ -212,38 +219,31 @@ async fn run(rig: &mut Rig, r: &mut Vec<(String, bool)>, info: &mut Map<String, 
         let (mut rr, mut ri) = (Vec::new(), Map::new());
         let rp = rig.run_page(&cfg, run, &[]).await?;
         let res = if run == Run::Narrow { narrow(rig, &rp, &mut rr, &mut ri).await } else { wide(rig, &rp, &mut rr, &mut ri).await };
-        rig.close_page(rp).await?;
+        if Some(run) == last {
+            reset::clear_page(rig, rp).await?;
+        } else {
+            rig.close_page(rp).await?;
+        }
         res?;
-        r.extend(rr.into_iter().map(|(k, v)| (format!("{tag}: {k}"), v)));
+        for (k, v) in rr {
+            r.set(&format!("E78: {tag}: {k}"), v);
+        }
         info.insert(tag.into(), Value::Object(ri));
     }
     Ok(())
 }
 
-async fn main(ctx: Ctx) -> Result<Outcome> {
-    let mut rig = Rig::new(&ctx.dir, false)?;
-    rig.build(&[], None).await?;
-    rig.make_home()?;
-    let test = ctx.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let mut r: Vec<(String, bool)> = Vec::new();
-    let mut info: Map<String, Value> = Map::new();
-    let res: Result<()> = async {
-        rig.init(&[], &[], false).await?;
-        for (cid, name, rect) in PANELS {
-            let html = if cid == "tx" { text() } else { BOX.to_string() };
-            rig.panel(cid, name, rect, &renderer(&html), VERBS, PROGRAM, &json!({})).await?;
+/// The case: the three panels made by the page's `create` (each named in `made` for the group's
+/// reset; a refusal fails the case, as a panel that was not made did), then each run.
+pub async fn case(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, made: &mut Vec<(String, String, String)>) -> Result<()> {
+    for (cid, name, rect) in PANELS {
+        let html = if cid == "tx" { text() } else { BOX.to_string() };
+        let got = create_panel(rig, made, "canvas_root", cid, name, rect, &renderer(&html), VERBS, PROGRAM, &json!({})).await?;
+        if got.get("error").is_some() {
+            return Err(format!("the page's create of panel {cid}: {got}").into());
         }
-        run(&mut rig, &mut r, &mut info, &test).await
     }
-    .await;
-    rig.stop().await;
-    res?;
-    rig.summary.insert("checks".into(), Value::Object(r.iter().map(|(k, v)| (k.clone(), json!(v))).collect()));
-    rig.summary.insert("info".into(), Value::Object(info.clone()));
-    println!("{}", serde_json::to_string_pretty(&info)?.chars().take(2000).collect::<String>());
-    let failed: Vec<&str> = r.iter().filter(|(_, v)| !*v).map(|(k, _)| k.as_str()).collect();
-    let note = format!("{}/{} pass{}", r.len() - failed.len(), r.len(), if failed.is_empty() { String::new() } else { format!(" — failed: {}", failed.join("; ")) });
-    Ok(rig.finish(failed.is_empty(), &note))
+    run(rig, r, info).await
 }
 
 #[cfg(test)]
