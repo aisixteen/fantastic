@@ -72,13 +72,14 @@ async fn oopif_eval(pg: &Page, expr: &str, url_has: Option<&str>) -> crate::Resu
     Ok(vals)
 }
 
-/// JS: `expr` evaluated against every renderer's shadow root, in page order: `document` in
+/// JS: `expr` evaluated against every renderer's shadow root, in page order, a view nested in a
+/// renderer's own shadow root (a view group's leaf) included: `document` in
 /// `expr` is that root (its `body` the renderer's view — the first child that is not the
 /// root's `<style>` — else the frame body), so one
 /// expression reads a renderer and an embedded page alike. A throw is `null`.
 fn shadow_each(expr: &str) -> String {
     format!(
-        "(()=>{{const out=[]; for(const b of [...document.querySelectorAll('[data-part=\"frame-body\"]')]){{const r=b.shadowRoot; if(!r) continue; const doc=new Proxy(r,{{get(t,k){{if(k==='body') return [...t.children].find((e)=>e.localName!=='style'&&e.localName!=='link')||t.host; const v=Reflect.get(t,k,t); return typeof v==='function'?v.bind(t):v;}}}}); try{{out.push(((document)=>({expr}))(doc));}}catch(e){{out.push(null);}}}} return out;}})()"
+        "(()=>{{const out=[]; const roots=[]; const walk=(r)=>{{roots.push(r); for(const e of r.querySelectorAll('*')) if(e.shadowRoot) walk(e.shadowRoot);}}; for(const b of [...document.querySelectorAll('[data-part=\"frame-body\"]')]) if(b.shadowRoot) walk(b.shadowRoot); for(const r of roots){{const doc=new Proxy(r,{{get(t,k){{if(k==='body') return [...t.children].find((e)=>e.localName!=='style'&&e.localName!=='link')||t.host; const v=Reflect.get(t,k,t); return typeof v==='function'?v.bind(t):v;}}}}); try{{out.push(((document)=>({expr}))(doc));}}catch(e){{out.push(null);}}}} return out;}})()"
     )
 }
 
@@ -187,7 +188,7 @@ impl<'p> Ui<'p> {
     /// As [`Page::cdp`].
     pub async fn press_panel_button(&self, label: &str, secs: f64) -> crate::Result<bool> {
         let expr = format!(
-            "(()=>{{const b=[...document.querySelectorAll('button')].find(b=>b.textContent.replace(/^[^\\p{{L}}\\p{{N}}]+/u,'').toLowerCase().startsWith({}));if(b){{b.click();return true}}return false}})()",
+            "(()=>{{const b=[...document.querySelectorAll('button')].find(b=>!b.hidden&&b.getClientRects().length>0&&b.textContent.replace(/^[^\\p{{L}}\\p{{N}}]+/u,'').toLowerCase().startsWith({}));if(b){{b.click();return true}}return false}})()",
             serde_json::to_string(&label.to_lowercase())?
         );
         // the button appears in a panel frame: read again at each change of the page

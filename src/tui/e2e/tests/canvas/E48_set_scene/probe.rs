@@ -39,12 +39,16 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     rig.make_home()?;
     // the AI's line to pick the background (the canvas holds its cap)
     rig.init_with_chat((250, 300), &json!({BACKGROUND: {"update": [BACKGROUND]}}), &[], &[]).await?;
+    // the background agent is delete-locked: the AI's pick must leave the lock on
+    rig.stop().await;
+    rig.patch_host_agent(BACKGROUND, &json!({"delete_lock": true}))?;
+    rig.start().await?;
 
     let res = drive(&mut rig).await;
     rig.stop().await;
     let (said, logs, state) = res?;
-    // the lock is the canvas agent's own record
-    let bg = rig.host_record("canvas_root").unwrap_or_else(|| json!({}));
+    // the lock is the background agent's own record
+    let bg = rig.host_record(BACKGROUND).unwrap_or_else(|| json!({}));
     let picked = state[BACKGROUND].as_str().unwrap_or("").to_string();
     let syntax: Vec<&String> = logs.iter().filter(|e| e.contains("SyntaxError") || e.contains("ReferenceError")).collect();
     rig.summary.insert("answer".into(), json!(said));

@@ -14,6 +14,10 @@ use super::{js, strings, Part, Ui, Q};
 /// How long a chain must be over before [`Chat::wait_quiet`] takes it for ended.
 pub const ENDED_HOLD_S: f64 = 3.0;
 
+/// How often a waiting probe writes its progress line while a pass is live (the launcher
+/// stops a test whose log is silent for its `no_progress_seconds`, 120 s by default).
+const PROGRESS_EVERY: Duration = Duration::from_secs(60);
+
 /// Which chat of the page.
 #[derive(Clone)]
 enum Scope {
@@ -426,6 +430,10 @@ impl<'p> Chat<'p> {
         let (mut last_n, mut since) = (-1_i64, Instant::now());
         let mut seen_live = false;
         let mut ended: Option<Instant> = None;
+        // the log line a waiting probe writes: when the chat moves (a new row, a new phase)
+        // and once a minute while a pass is live, so the launcher's no-progress stop sees a
+        // working chat and still stops one that went silent
+        let (mut shown, mut shown_at) = ((-1_i64, String::new()), Instant::now());
         while Instant::now() < deadline {
             let got = self.read("wait_quiet", "({n: P('msg:user').length + P('msg:assistant').length, said: P('msg:assistant').some(m => m.textContent.trim()), phase: P('state')[0]?.dataset.phase || '', reason: P('state')[0]?.dataset.reason || ''})").await?;
             let n = got["n"].as_i64().unwrap_or(0);
@@ -435,6 +443,14 @@ impl<'p> Chat<'p> {
             let thinking = ["thinking", "streaming", "tool_calling"].contains(&phase);
             if thinking {
                 seen_live = true;
+            }
+            let now = (n, phase.to_string());
+            if now != shown || (thinking && shown_at.elapsed() >= PROGRESS_EVERY) {
+                println!(
+                    "  · chat: {n} messages · {}",
+                    if phase.is_empty() { "-" } else { phase }
+                );
+                (shown, shown_at) = (now, Instant::now());
             }
             if seen_live && said && !thinking && !reason.is_empty() {
                 let at = *ended.get_or_insert_with(Instant::now);

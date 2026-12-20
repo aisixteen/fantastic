@@ -29,14 +29,19 @@ use std::process::Stdio;
 use std::time::Duration;
 
 /// The backends the CLI links, and the cargo feature that links each.
-pub const FEATURES: [(&str, &str); 4] = [
+pub const FEATURES: [(&str, &str); 5] = [
     ("responses_backend.tools", "responses"),
+    ("openai_backend.tools", "openai"),
     ("vllm_backend.tools", "vllm"),
     ("ollama_backend.tools", "ollama"),
     ("anthropic_backend.tools", "anthropic"),
 ];
 /// Where a run's key comes from, per provider (the plug's own environment).
-pub const KEY_VARS: [(&str, &str); 2] = [("vllm", "VLLM_API_KEY"), ("responses", "OPENAI_API_KEY")];
+pub const KEY_VARS: [(&str, &str); 3] = [
+    ("vllm", "VLLM_API_KEY"),
+    ("responses", "OPENAI_API_KEY"),
+    ("openai", "OPENAI_API_KEY"),
+];
 /// The column view (a page under 768px, or col chosen) is up: its dock's host is drawn, and no cell has a frame of its own (#1099).
 const COLUMN_VIEW_UP: &str = "!!document.querySelector('[data-part=\"col-dock\"]:not([hidden])')";
 
@@ -197,7 +202,12 @@ pub fn canvas_hand() -> Map<String, Value> {
         CANVAS.to_string(),
         json!({"call": CANVAS_VERBS, "create": {"who": ["*"], "what": "*"}}),
     );
-    m.insert("files".to_string(), json!({"call": ["*"]}));
+    // the project's files as the main canvas holds them (its blueprint line): a child gets
+    // no more than its parent holds
+    m.insert(
+        "files".to_string(),
+        json!({"call": ["list", "read", "watch_path", "unwatch_path", "watch"]}),
+    );
     m
 }
 
@@ -253,6 +263,17 @@ pub fn chat_pair(
     }
     provider.insert("can".into(), Value::Object(pcan));
     (Value::Object(chat), Value::Object(provider))
+}
+
+/// Where a seeded AI's provider sits: under its chat; one that reads a key from the page's store
+/// sits in the garage, as the product makes it: the garage holds the line on `page_credentials`
+/// that caps the provider's key line, and the chat holds none.
+fn provider_home(provider: &Value) -> String {
+    if provider.get("credentials").is_some() {
+        format!("{FOLDER}/agents/{GARAGE}")
+    } else {
+        format!("{FOLDER}/agents/{AI}")
+    }
 }
 
 /// A provider that is never asked (nothing listens at its endpoint), every count named so
@@ -873,7 +894,7 @@ impl Rig {
         let (mut cells, mut agents) = (cells.to_vec(), host_agents.to_vec());
         let (chat, provider) = self.seeded_chat(at, lines);
         cells.push(chat);
-        agents.push((format!("{FOLDER}/agents/{AI}"), provider));
+        agents.push((provider_home(&provider), provider));
         if let Some(store) = key_store(&tuned(&self.plug_record())) {
             agents.push((String::new(), store));
         }
@@ -1189,8 +1210,12 @@ impl Rig {
         web: &Value,
     ) -> crate::Result<Value> {
         let rec = self.panel_record(id, name, renderer_js, verbs_yaml, program_py, web)?;
-        self.place(CANVAS, &rec, rect[0], rect[1], rect[2], rect[3])
-            .await
+        let r = self
+            .place(CANVAS, &rec, rect[0], rect[1], rect[2], rect[3])
+            .await;
+        // a probe that seeds many panels writes as it goes: the launcher's no-progress stop
+        println!("  · panel {id} placed");
+        r
     }
 
     /// The `py_agent` record of panel `id` (see [`Rig::panel`]), its program files written.
@@ -1889,7 +1914,11 @@ mod tests {
             chat["can"].get("exec").is_none(),
             "no line on an agent the probe did not hand it"
         );
-        assert_eq!(chat["can"]["files"], json!({"call": ["*"]}));
+        assert_eq!(
+            chat["can"]["files"],
+            json!({"call": ["list", "read", "watch_path", "unwatch_path", "watch"]}),
+            "the main canvas's own line on the files, no more"
+        );
         assert_eq!(prov["id"], "ai_x_provider");
         assert_eq!(
             (
@@ -1935,6 +1964,16 @@ mod tests {
         assert_eq!(agents[1].0, format!("{FOLDER}/agents/b"));
         assert_eq!(agents[1].1["id"], "b_provider");
         assert!(agents[1].1.get("credentials").is_none(), "no key");
+    }
+
+    #[test]
+    fn a_keyed_provider_sits_in_the_garage_and_a_keyless_one_under_its_chat() {
+        let keyed = json!({"id": "p", "credentials": {"store": KEY_STORE, "ref": "openai/h:1"}});
+        assert_eq!(provider_home(&keyed), format!("{FOLDER}/agents/{GARAGE}"));
+        assert_eq!(
+            provider_home(&json!({"id": "p"})),
+            format!("{FOLDER}/agents/{AI}")
+        );
     }
 
     #[test]
