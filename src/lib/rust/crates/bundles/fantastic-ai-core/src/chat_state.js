@@ -6,7 +6,7 @@
 // the renderer's `mount` hands them to the view-model (`ChatVM`'s `state`); a unit imports this file.
 
 // state
-var FOLLOW_PX = 48; // the reader is "at the last message" within this many px of the end
+var END_PX = 2; // the view shows the end within this many px of it (the browser rounds a scroll to a fraction of a px)
 var RUNNING = { thinking: 1, streaming: 1, tool_calling: 1 };
 var OVER = { done: 1, failed: 1, stalled: 1, paused: 1, idle: 1 };
 
@@ -136,10 +136,15 @@ export function cmStatus(m) {
   return "";
 }
 
-// FOLLOWING (#1242): at the last message the view follows new rows; scrolled up it does not
+// FOLLOWING (#1242, #1289): at the last message the view follows new rows; scrolled up it does not.
+// Any scroll up stops following, however small; reaching the end again (or the down control) resumes
+// it; a scroll that only moved down, short of the end, leaves it as it was. A shrink of the content
+// that pulls the view up keeps it at the end, so it never reads as the reader's scroll.
 export function cmScrolled(m, top, height, client) {
+  var up = top < m.scroll;
   m.scroll = top;
-  m.following = height - top - client < FOLLOW_PX;
+  if (height - top - client < END_PX) m.following = true;
+  else if (up) m.following = false;
 }
 export function cmFollow(m) { m.following = true; }
 // the "down" control is offered while the reader is not at the last message

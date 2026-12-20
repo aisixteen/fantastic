@@ -1148,6 +1148,7 @@ export class ChatVM extends ViewModel {
   /** The down control: back to the end, following again. */
   down() {
     this.st.cmFollow(this.model);
+    this.scrollTo.value = { end: true };
     this.#bump();
   }
 
@@ -1475,8 +1476,6 @@ export function render(root, vm) {
       statusEl.textContent = h.status;
       statusEl.hidden = h.status === "";
       down.hidden = !h.down;
-      // following: at the last message the view stays at the end
-      if (!h.down) dialog.scrollTop = dialog.scrollHeight;
     }),
     effect(() => {
       $("name").textContent = vm.name.value;
@@ -1518,10 +1517,10 @@ export function render(root, vm) {
       more.textContent = "Earlier: " + e.n + " message" + (e.n === 1 ? "" : "s");
       more.disabled = e.disabled;
     }),
-    // scrolled up when the view went: the same place again
+    // scrolled up when the view went: the same place again; the down control: the end
     effect(() => {
       const t = vm.scrollTo.value;
-      if (t) dialog.scrollTop = t.top;
+      if (t) dialog.scrollTop = t.end === true ? dialog.scrollHeight : t.top;
     }),
   ];
 
@@ -1553,10 +1552,15 @@ export function render(root, vm) {
     if (ev.key === "Escape" && vm.escape()) ev.preventDefault();
   };
   window.addEventListener("keydown", onKey);
+  // FOLLOWING (#1242, #1289): the view goes to the end only when what it holds grew below (a row,
+  // a streamed part, the live status row shown) while the reader follows; a head change alone moves nothing
+  let held = dialog.scrollHeight;
   const follower = new MutationObserver(() => {
-    if (vm.following()) dialog.scrollTop = dialog.scrollHeight;
+    const h = dialog.scrollHeight, grew = h > held;
+    held = h;
+    if (grew && vm.following()) dialog.scrollTop = h;
   });
-  follower.observe(dialog, { childList: true, subtree: true, characterData: true });
+  follower.observe(dialog, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["hidden"] });
 
   return () => {
     offs.forEach((off) => off());
