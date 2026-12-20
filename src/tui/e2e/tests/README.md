@@ -17,6 +17,27 @@ with `src/tui/e2e/wipe.sh`.
       cargo run --manifest-path e2e/Cargo.toml --locked -- --group canvas --lanes 2        # live (+ --free for all)
       cargo run --manifest-path e2e/Cargo.toml --locked -- --group canvas --no-model --lanes 2   # scripted only
 
+GROUPS (#925): one launch runs several cases in order; the reset between cases goes through calls
+(page-made agents deleted, storage cleared), and a case that restarts the host runs last. The host
+folder's `test.yaml` lists the cases; a member keeps its folder with a `case.rs` and its README.
+`--id <case>` runs the whole group.
+
+| host | cases |
+|---|---|
+| E53 `panel_types` | E53, E53_fit, E54 |
+| E68 `html_bundle` | E68, E61 |
+| E79 `reload_repaint` | E79, E80, E82, E81 |
+| E87 `skins` | E87, E87_fit, E73, E71 |
+| E88 `terminal_renderer` | E88, E70 |
+| E138 `headless_web` | E138, E139 |
+| E155 `store_view` | E155, E156, E275, E93, E78, E56 |
+| E157 `chat_view_renders` | E157, E297, E299, E302 |
+| E158 `sidebar_render` | E158, E89, E90 |
+| E276 `canvas_layout` | E276, E277, E278 |
+| E280 `chat_hidden_thinking` | E280, E281, E298, E304 |
+| E285 `state_capture` | E285 (its states are named runs) |
+| E286 `view_group` | E286, E287, E69 |
+
 | id | capability | inferred from | kind |
 |---|---|---|---|
 | E41 `deck_order` | read a two-language deck: order + the gap | bilingual slide decks | live |
