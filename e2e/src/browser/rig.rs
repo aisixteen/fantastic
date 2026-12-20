@@ -29,14 +29,19 @@ use std::process::Stdio;
 use std::time::Duration;
 
 /// The backends the CLI links, and the cargo feature that links each.
-pub const FEATURES: [(&str, &str); 4] = [
+pub const FEATURES: [(&str, &str); 5] = [
     ("responses_backend.tools", "responses"),
+    ("openai_backend.tools", "openai"),
     ("vllm_backend.tools", "vllm"),
     ("ollama_backend.tools", "ollama"),
     ("anthropic_backend.tools", "anthropic"),
 ];
 /// Where a run's key comes from, per provider (the plug's own environment).
-pub const KEY_VARS: [(&str, &str); 2] = [("vllm", "VLLM_API_KEY"), ("responses", "OPENAI_API_KEY")];
+pub const KEY_VARS: [(&str, &str); 3] = [
+    ("vllm", "VLLM_API_KEY"),
+    ("responses", "OPENAI_API_KEY"),
+    ("openai", "OPENAI_API_KEY"),
+];
 /// The column view (a page under 768px, or col chosen) is up: its dock's host is drawn, and no cell has a frame of its own (#1099).
 const COLUMN_VIEW_UP: &str = "!!document.querySelector('[data-part=\"col-dock\"]:not([hidden])')";
 
