@@ -1396,153 +1396,53 @@ async fn the_query_refusals_read_their_texts_from_the_resource_file() {
     );
 }
 
-/// One text pinned: its key, the parameters it is rendered with, the text the code built.
-type Pinned<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a str);
-
+/// Every refusal key with the parameters the code renders it with (#760): each key is named by
+/// the code and renders with exactly these parameters (a mismatch panics). The texts themselves
+/// live only in `res/refusals.txt`.
 #[test]
-fn the_refusal_texts_read_as_the_code_built_them() {
-    let cases: [Pinned<'_>; 33] = [
-        (
-            "no_guid",
-            &[],
-            "sqlite_store: this kernel has no guid yet — the store keys every row by it",
-        ),
-        ("no_guid_hint", &[], "boot the kernel root first (it mints the guid)"),
-        (
-            "no_origin",
-            &[],
-            "sqlite_store: a call with no origin is refused — work that lost its identity is never the operator",
-        ),
-        (
-            "no_origin_hint",
-            &[],
-            "spawn work with spawn_inherit or spawn_task so it keeps its identity",
-        ),
-        ("query_bad", &[("msg", "m")], "sqlite_store: query: m"),
-        (
-            "query_not_allowed",
-            &[("db", "\"a.db\"")],
-            "sqlite_store: query: \"a.db\" is not in this store's query_allow",
-        ),
-        (
-            "query_not_allowed_hint",
-            &[],
-            "name one entry of the record's `query_allow`, as written there",
-        ),
-        (
-            "query_no_file",
-            &[("db", "\"a.db\"")],
-            "sqlite_store: query: \"a.db\" does not exist",
-        ),
-        ("query_limit", &[], "`limit` is at least 1"),
-        (
-            "query_param_number",
-            &[("n", "1e400")],
-            "1e400 is not a number SQLite holds",
-        ),
-        (
-            "query_param_kind",
-            &[],
-            "each param is null, a boolean, a number or a string",
-        ),
-        (
-            "query_cannot_open",
-            &[("db", "\"a.db\""), ("e", "busy")],
-            "\"a.db\" cannot be opened read-only: busy",
-        ),
-        ("query_no_statement", &[], "`sql` holds no statement"),
-        ("query_read_only", &[], "only a read-only select is allowed"),
-        ("query_one_statement", &[], "one statement only"),
-        (
-            "query_one_statement_err",
-            &[("e", "near x")],
-            "one statement only (near x)",
-        ),
-        (
-            "query_placeholders",
-            &[("have", "2"), ("got", "1")],
-            "the statement has 2 placeholder(s), `params` has 1",
-        ),
-        (
-            "query_allow_unresolved",
-            &[],
-            "the `query_allow` entry does not resolve",
-        ),
-        (
-            "record_path",
-            &[("e", "missing field")],
-            "sqlite_store: the record's `path`: missing field",
-        ),
-        ("db_error", &[("e", "disk I/O error")], "sqlite_store: disk I/O error"),
-        ("path_root", &[("e", "no folder")], "sqlite_store: no folder"),
-        (
-            "path_io",
-            &[("path", "/w"), ("e", "denied")],
-            "sqlite_store: /w: denied",
-        ),
-        (
-            "no_disk",
-            &[],
-            "sqlite_store needs a disk-backed kernel: an in-memory kernel has no folder to hold the file",
-        ),
-        (
-            "path_escapes",
-            &[("path", "\"../x\"")],
-            "sqlite_store: `path` \"../x\" escapes its folder",
-        ),
-        (
-            "record_bad",
-            &[("e", "bad")],
-            "sqlite_store: the record: bad",
-        ),
-        (
-            "append_exists",
-            &[("rid", "3")],
-            "append: row 3 already exists for this owner",
-        ),
-        (
-            "append_missing_refs",
-            &[("rid", "3"), ("refs", "[1, 2]")],
-            "append: row 3 refs rows that do not exist for this owner: [1, 2]",
-        ),
-        (
-            "put_bytes_data",
-            &[],
-            "data (the raw bytes, as the request body)",
-        ),
-        (
-            "get_bytes_none",
-            &[("key", "k")],
-            "get_bytes: no bytes under ref `k`",
-        ),
-        (
-            "copy_exists",
-            &[("rid", "3"), ("to", "bob")],
-            "copy: row 3 already exists for bob",
-        ),
-        (
-            "copy_missing_refs",
-            &[("rid", "3"), ("refs", "[1]")],
-            "copy: row 3 refs rows that are not copied: [1]",
-        ),
-        (
-            "put_bytes_binary",
-            &[],
-            "sqlite_store: put_bytes carries its bytes as a binary body, at `data`",
-        ),
-        (
-            "get_bytes_binary",
-            &[],
-            "sqlite_store: get_bytes carries its bytes as a binary body, at `data`",
-        ),
+fn every_refusal_key_is_used_and_renders_with_its_parameters() {
+    let cases: [(&str, &[(&str, &str)]); 33] = [
+        ("no_guid", &[]),
+        ("no_guid_hint", &[]),
+        ("no_origin", &[]),
+        ("no_origin_hint", &[]),
+        ("query_bad", &[("msg", "m")]),
+        ("query_not_allowed", &[("db", "\"a.db\"")]),
+        ("query_not_allowed_hint", &[]),
+        ("query_no_file", &[("db", "\"a.db\"")]),
+        ("query_limit", &[]),
+        ("query_param_number", &[("n", "1e400")]),
+        ("query_param_kind", &[]),
+        ("query_cannot_open", &[("db", "\"a.db\""), ("e", "busy")]),
+        ("query_no_statement", &[]),
+        ("query_read_only", &[]),
+        ("query_one_statement", &[]),
+        ("query_one_statement_err", &[("e", "near x")]),
+        ("query_placeholders", &[("have", "2"), ("got", "1")]),
+        ("query_allow_unresolved", &[]),
+        ("record_path", &[("e", "missing field")]),
+        ("db_error", &[("e", "disk I/O error")]),
+        ("path_root", &[("e", "no folder")]),
+        ("path_io", &[("path", "/w"), ("e", "denied")]),
+        ("no_disk", &[]),
+        ("path_escapes", &[("path", "\"../x\"")]),
+        ("record_bad", &[("e", "bad")]),
+        ("append_exists", &[("rid", "3")]),
+        ("append_missing_refs", &[("rid", "3"), ("refs", "[1, 2]")]),
+        ("put_bytes_data", &[]),
+        ("get_bytes_none", &[("key", "k")]),
+        ("copy_exists", &[("rid", "3"), ("to", "bob")]),
+        ("copy_missing_refs", &[("rid", "3"), ("refs", "[1]")]),
+        ("put_bytes_binary", &[]),
+        ("get_bytes_binary", &[]),
     ];
-    for (key, params, want) in cases {
-        assert_eq!(REFUSALS.render(key, params), want, "{key}");
+    for (key, params) in cases {
+        let _ = REFUSALS.render(key, params);
     }
     assert_eq!(
         REFUSALS.keys().count(),
         cases.len(),
-        "every text is pinned here"
+        "every key is listed here"
     );
     let src = include_str!("lib.rs");
     for key in REFUSALS.keys() {
