@@ -23,6 +23,8 @@ use serde_json::{json, Value};
 
 /// A program with no verbs and no web handlers: the panel only draws.
 const STILL_PY: &str = "import fantastic_agent as fa\n\nfa.serve({})\n";
+/// The guard of each wait: E53's old `limits.seconds` (the case's budget covers the whole case).
+const WAIT_SECS: f64 = 30.0;
 
 /// The html panel: its renderer draws one marked paragraph.
 const HTML_JS: &str = "export function mount(ctx) {\n  ctx.body.innerHTML = \"<p id='x'>html-53</p>\";\n}\n";
@@ -67,7 +69,7 @@ async fn shows(ui: &Ui<'_>, col: bool, text: &str) -> Result<bool> {
     Ok(false)
 }
 
-/// One run's page, driven: `seconds` (the case's budget, the member's old `limits.seconds`) guards each wait.
+/// One run's page, driven: `seconds` ([`WAIT_SECS`], the member's old `limits.seconds`) guards each wait.
 async fn drive(rig: &Rig, rp: &Page, fit: bool, col: bool, seconds: f64) -> Result<(Value, Vec<Value>, Vec<String>, Value)> {
     let url = rig.url.clone();
     // the terminal is made by a double click on the free canvas and read in a frame of its own: spatial only
@@ -147,7 +149,7 @@ fn verdict(before: &Value, seen: &[Value], errors: &[String], fit: bool) -> bool
 /// under 768 px whatever is chosen, so the fit pass's narrow page is the spatial pass's narrow page.
 /// Each check and note is set on the group's world, named by case `c`; the number of checks made.
 async fn runs(w: &mut World, c: &Case, fit: bool, test: &str) -> Result<usize> {
-    let seconds = c.budget.as_secs_f64();
+    let seconds = WAIT_SECS;
     let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
     let mut made = 0;
     for run in ui_registry::runs_of(&cfg, &all, test)? {

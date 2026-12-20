@@ -25,8 +25,10 @@ fn video_js(base: &str) -> String {
 
 /// The audio panel's renderer (`audio.js`): a silent oscillator, its context's state shown; all stopped on unmount.
 const AUDIO_JS: &str = include_str!("audio.js");
+/// The guard of the clip's wait: E54's old `limits.seconds` (the case's budget covers the whole case).
+const WAIT_SECS: u64 = 25;
 
-/// The page, played before and after a reload: `secs` (the case's budget, the member's old `limits.seconds`) guards the clip's wait.
+/// The page, played before and after a reload: `secs` ([`WAIT_SECS`], the member's old `limits.seconds`) guards the clip's wait.
 async fn drive(rig: &mut Rig, secs: u64) -> Result<Vec<Value>> {
     let url = rig.url.clone();
     let rp = rig.page(1600, 900, &[]).await?;
@@ -87,7 +89,7 @@ pub async fn case(w: &mut World, c: &Case) -> Result<()> {
     let base = w.rig.url.split("/canvas_page/").next().unwrap_or("").to_string();
     w.panel("video", "video", [700, 60, 360, 240], &video_js(&base), STILL_PY, &json!({"display_name": "Video"})).await?;
     w.panel("audio", "audio", [1100, 60, 240, 160], AUDIO_JS, STILL_PY, &json!({"display_name": "Audio"})).await?;
-    let seen = drive(&mut w.rig, c.budget.as_secs()).await?;
+    let seen = drive(&mut w.rig, WAIT_SECS).await?;
     println!("before / after reload: {}", Value::Array(seen.clone()));
     let ok = seen.iter().all(|x| {
         truthy(&x["video"]) && x["video"]["t"].as_f64().unwrap_or(0.0) > 0.5 && x["video"]["w"].as_f64().unwrap_or(0.0) > 0.0 && x["audio"] == "running"
