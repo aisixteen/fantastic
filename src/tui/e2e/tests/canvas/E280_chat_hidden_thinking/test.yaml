@@ -1,9 +1,10 @@
-# WHAT to measure and HOW LONG to allow. Scripted: a stub Anthropic model (no key, no GPU).
+# WHAT to measure and HOW LONG to allow. Scripted: stub Anthropic and vLLM models (no key, no GPU).
 id: chat_hidden_thinking
 group: canvas
-title: "a model thinking with its display off (an empty thinking block, #973) shows as thinking in the chat view while the block is open, then answers in words with no thought text kept"
+title: "the chat view's cases on one host (#925): an empty thinking block shows as thinking, then words with no thought text (#973); a long unbroken string wraps and rows stay live after a remount (#1001, #994); embed cards of a terminal and a chat (#515); each pass's cost and the running total (#970)"
 runner: probe.rs
 costs: free
 limits:
-  seconds: 90
+  seconds: 231
 env: {}
+cases: [E280, E281, E298, E304]

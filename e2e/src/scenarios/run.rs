@@ -8,7 +8,7 @@ use crate::browser::page_hook;
 use crate::browser::rig::Rig;
 use crate::group::{self, Case, Fut};
 use crate::ui::Ui;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -225,19 +225,11 @@ fn launch(state: &str) -> Fut<'_, World> {
 }
 
 fn reset<'a>(w: &'a mut World, _: &'a Case) -> Fut<'a, ()> {
-    Box::pin(async move {
-        // last made first: an agent a scenario made on a new canvas goes before that canvas does
-        for (canvas, holder, id) in std::mem::take(&mut w.made).into_iter().rev() {
-            let gone = w
-                .rig
-                .page_call(&canvas, &holder, json!({"type": "delete", "id": id}))
-                .await?;
-            if let Some(e) = gone.get("error") {
-                return Err(format!("delete {id}: {e}").into());
-            }
-        }
-        Ok(())
-    })
+    // last made first: an agent a scenario made on a new canvas goes before that canvas does
+    Box::pin(crate::browser::reset::delete_made(
+        &w.rig,
+        std::mem::take(&mut w.made),
+    ))
 }
 
 fn play<'a>(w: &'a mut World, c: &'a Case) -> Fut<'a, ()> {
