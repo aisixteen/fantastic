@@ -11,10 +11,11 @@
 //! column; narrow (under the 768px breakpoint) draws no sidebar, and the list there is the
 //! canvas's tree cell, a column of the column view.
 
-use fantastic_e2e::browser::canvas::page_call;
+use fantastic_e2e::browser::canvas::{page_call, TREE_MODULE};
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
 use fantastic_e2e::browser::rig::{Rig, FOLDER, TREE_CELL};
 use fantastic_e2e::cdp::Page;
+use fantastic_e2e::lines::{call, ROOT};
 use fantastic_e2e::mocks::{newest_message, Mock, Plan, DONE};
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::ui::{Ui, Q};
@@ -343,9 +344,9 @@ async fn drive(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, 
     let ui = Ui::new(pg);
     let list = ui.agents_list();
     let canvas = ui.canvas();
-    // the page draws the canvas's cells before its column, and the canvas's own tree cell is an
-    // agents list too: the list read here is the one in the agents column, and the column (its
-    // width fixed once drawn) has pushed the canvas and its view switch to their place before a click
+    // the list read here is the one in the agents column (the canvas's own tree cell, an agents
+    // list drawn before the column, is hidden in this run), and the column (its width fixed once
+    // drawn) has pushed the canvas and its view switch to their place before a click
     let in_column = ui.at(&[Q::of("agents", "slot"), Q::part("agents-list")]);
     r.set(&format!("{tag}: 1a the agents list is drawn in its column on the fresh canvas"), pg.until_fn(40.0, || async { in_column.shown().await }).await?);
     // the page opens in fit (#905): a row's view is a cell of the free canvas, which a person picks with the view switch
@@ -520,7 +521,13 @@ async fn run(rig: &mut Rig, stub_url: &str, r: &mut Checks, info: &mut Map<Strin
     std::fs::create_dir(rig.proj.join("docs"))?;
     std::fs::write(rig.proj.join("docs").join("a.md"), "# a\n")?;
     std::fs::write(rig.proj.join("notes.txt"), "notes\n")?;
-    rig.init(&[], &[], true).await?;
+    // the tree cell, seeded as the blueprint grants the sidebar's agent list (`agents`): the files
+    // agent it shows, and its own lines on the kernel tree (its `tree` and `chats` reads) and on the
+    // files (the canvas it sits in holds both: the cap)
+    let (x, y, w, h) = TREE_CELL.1;
+    let tree = json!({"id": TREE_CELL.0, "handler_module": TREE_MODULE, "files_id": "files", "x": x, "y": y, "w": w, "h": h,
+                      "can": {ROOT: call(&["reflect"]), "files": call(&["list", "watch_path", "unwatch_path"])}});
+    rig.init(&[tree], &[], false).await?;
     // the list sees only the canvas: the project's `files` agent is placed inside it
     rig.adopt(&["files"]).await?;
     make_chats(rig, stub_url, info).await?;
@@ -531,6 +538,10 @@ async fn run(rig: &mut Rig, stub_url: &str, r: &mut Checks, info: &mut Map<Strin
             info.insert(format!("{tag} run"), json!("not here: WebKitGTK is driven by its own probe (E88)"));
             continue;
         }
+        // the tree cell is the narrow page's only agents list; on the wide page the list read is the
+        // column's, and the tree cell's (drawn first, with the same rows) stays hidden
+        let shown = if run == Run::Narrow { "show" } else { "hide" };
+        rig.page_call(CANVAS, CANVAS, json!({"type": shown, "id": TREE_CELL.0})).await?;
         let rp = rig.run_page(&cfg, run, &[]).await?;
         let res = if run == Run::Narrow { narrow(&rp, r, info, tag).await } else { drive(rig, &rp, r, info, tag).await };
         let errs = page_errors(&rp.logs());

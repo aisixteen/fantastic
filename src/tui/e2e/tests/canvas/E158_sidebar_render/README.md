@@ -4,6 +4,12 @@ A fresh canvas places the agent list (`agents.tools`, a child of the canvas) at 
 any other: its renderer draws in the frame body's shadow root, and the probe runs the view's
 own expressions there with `document` bound to that root. Seeded: the project's
 `notes.txt` and `docs/a.md`. No other cell; part 8 adds two chats on a scripted model.
+The tree cell is seeded as the blueprint grants the sidebar's agent list (`agents`): `files_id:
+files` and its own lines, `reflect` on the kernel root (its `tree` and `chats` reads) and `list`,
+`watch_path`, `unwatch_path` on `files`; the canvas holds both, the cap. Without the root line its
+reads are refused as `no agent 'kernel_state'` (an agent with no line on a target is told it does
+not exist). The tree cell is hidden in the wide run (its list, drawn before the column's, has the
+same rows; the wide run reads the column's) and shown in the narrow run, where it is the only list.
 
 It runs once in each Chrome run its registry tag (`layout`) lists (#926); each check name starts
 with its run (`wide: 4b …`). The WebKitGTK run is driven by its own probe (E88): an info note says
