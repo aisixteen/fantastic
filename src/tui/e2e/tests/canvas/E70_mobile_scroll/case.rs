@@ -4,28 +4,35 @@
 //! slowdown as the scrolling goes on (owner 2026-10-11: "typed 5 lines, scrolled —
 //! it began to slow down").
 //!
+//! It runs as a case of E88's group (#925): `E88_terminal_renderer/probe.rs` is the host, its
+//! `test.yaml` lists it under `cases:`. Its terminal and two panels are made by the page's
+//! `create` ([`World::create`]); the reset before it has deleted E88's four streaming terminals,
+//! so the host is quiet at rest.
+//!
 //! Why whole product: a phone-wide real browser scrolls a live terminal by wheel, and the frame rate and the host's call rate are measured.
 //!
 //! It runs once in each Chrome run its registry tag lists (#926), on one host and one shell, and
-//! the check names carry the run: `narrow` (390 x 844) is the phone, the column view; `wide`
-//! (1400 x 900) the desktop tab, the free canvas. The run gives the width. Each step that takes
+//! the check names carry the case and the run (`E70: narrow: host_quiet_at_rest`): `narrow`
+//! (390 x 844) is the phone, the column view; `wide` (1400 x 900) the desktop tab, the free canvas. The run gives the width. Each step that takes
 //! seconds (the typed lines, the samples, each wheel burst, the idle count) prints a progress
 //! line as it ends: the launcher stops a test whose log is quiet for 120 s, and a loaded full run
 //! takes that long between this probe's first and last line.
 
+use super::World;
 use fantastic_e2e::browser::ordered_checks::Checks;
 use fantastic_e2e::oslayer::read_lossy;
-use fantastic_e2e::browser::rig::Rig;
+use fantastic_e2e::browser::rig::{with, Rig};
 use fantastic_e2e::cdp::Page;
-use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::ui::{term as terms, Ui};
 use fantastic_e2e::ui_registry::{self, Driver};
-use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
 use std::time::Instant;
 
-pub const PROBE: Probe = Probe { id: "mobile_scroll", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
+/// The case's id: the first word of each of its check names.
+pub const ID: &str = "E70";
+/// Its entry in the UI registry: the runs its tag lists.
+const ENTRY: &str = "E70_mobile_scroll";
 
 /// An animated background (a full-screen fragment shader, every frame): a plain shader of the
 /// page's list, picked by name on the background agent (#845).
@@ -130,7 +137,7 @@ async fn drive(rig: &Rig, pg: &Page, info: &mut Map<String, Value>, tag: &str, w
     Ok(())
 }
 
-/// The checks of one run's `info`, named by the run.
+/// The checks of one run's `info`, named by the case and the run.
 fn score(r: &mut Checks, info: &Map<String, Value>, tag: &str) {
     let fp: Vec<f64> = info.get("fps").and_then(Value::as_array).map(|a| a.iter().map(f).collect()).filter(|v: &Vec<f64>| !v.is_empty()).unwrap_or_else(|| vec![0.0]);
     // the regression is a trend: the mean of the last 3 bursts against the baseline, not one order statistic
@@ -156,49 +163,43 @@ fn score(r: &mut Checks, info: &Map<String, Value>, tag: &str) {
         &bad[..bad.len().min(10)]
     );
     // only an explicit none on every rendered element, and at least one .frame-head actually read
-    r.set(&format!("{tag}: no_blur_cost"), bw["n"].as_i64().unwrap_or(0) >= 1 && bw["heads"].as_i64().unwrap_or(0) >= 1 && bad.is_empty());
-    r.set(&format!("{tag}: host_quiet_at_rest"), info.get("idle_host_lines_per_s").and_then(Value::as_i64).unwrap_or(999) < 5);
+    r.set(&format!("{ID}: {tag}: no_blur_cost"), bw["n"].as_i64().unwrap_or(0) >= 1 && bw["heads"].as_i64().unwrap_or(0) >= 1 && bad.is_empty());
+    r.set(&format!("{ID}: {tag}: host_quiet_at_rest"), info.get("idle_host_lines_per_s").and_then(Value::as_i64).unwrap_or(999) < 5);
 }
 
-async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, test: &str) -> Result<()> {
-    rig.init(&[term()], &[], false).await?;
+/// THE CASE: the terminal (its login shell started) and the two panels made by the page's
+/// `create`, then each Chrome run of the registry's tag; its checks on the group's one set
+/// ([`ID`] first in each name), its information in `info`.
+///
+/// # Errors
+/// A cell could not be made, the shell did not start, or a page or a call failed.
+pub async fn case(w: &mut World, info: &mut Map<String, Value>) -> Result<()> {
+    w.create(&term()).await?;
     // its login shell on a PTY (no command: the record's shell line); the page attaches
-    let st = rig.cell_call("term", json!({"type": "start", "pty": {"cols": 80, "rows": 24}})).await?;
+    let st = w.rig.cell_call("term", json!({"type": "start", "pty": {"cols": 80, "rows": 24}})).await?;
     if let Some(e) = st.get("error") {
         return Err(format!("term: no shell: {e}").into());
     }
-    for (id, bundle, name, rect, js) in panels() {
-        rig.panel(id, bundle, rect, &js, "", STILL_PY, &json!({"display_name": name})).await?;
+    for (id, bundle, name, [x, y, width, height], js) in panels() {
+        let rec = w.rig.panel_record(id, bundle, &js, "", STILL_PY, &json!({"display_name": name}))?;
+        w.create(&with(rec, json!({"x": x, "y": y, "w": width, "h": height}))).await?;
     }
     let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
-    for run in ui_registry::runs_of(&cfg, &all, test)? {
+    for run in ui_registry::runs_of(&cfg, &all, ENTRY)? {
         let tag = run.name();
         if cfg.driver(run) != Driver::Chrome {
             info.insert(format!("{tag} run"), json!("not here: WebKitGTK is driven by its own probe (E88)"));
             continue;
         }
-        let rp = rig.run_page(&cfg, run, &[]).await?;
+        let rp = w.rig.run_page(&cfg, run, &[]).await?;
         let mut m = Map::new();
-        let res = drive(rig, &rp, &mut m, tag, cfg.viewport(run).0).await;
-        rig.close_page(rp).await?;
+        let res = drive(&w.rig, &rp, &mut m, tag, cfg.viewport(run).0).await;
+        w.rig.close_page(rp).await?;
         res?;
-        score(r, &m, tag);
+        score(&mut w.r, &m, tag);
         info.insert(tag.into(), Value::Object(m));
     }
     Ok(())
-}
-
-async fn main(ctx: Ctx) -> Result<Outcome> {
-    let mut rig = Rig::new(&ctx.dir, false)?;
-    rig.build(&[], None).await?;
-    rig.make_home()?;
-    let (mut r, mut info) = (Checks::new(), Map::new());
-    let test = ctx.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let res = run(&mut rig, &mut r, &mut info, &test).await;
-    rig.stop().await;
-    res?;
-    r.record(&mut rig, info, 0);
-    Ok(rig.finish(r.all(), &r.note_all()))
 }
 
 #[cfg(test)]

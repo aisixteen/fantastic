@@ -1,10 +1,11 @@
 # WHAT to measure and HOW LONG to allow — never a model or an endpoint. Scripted: no model.
 id: terminal_renderer
 group: canvas
-title: "terminal renderer: auto is WebGL in Chrome and DOM in WebKitGTK (the shell's flag or the user agent); the view's terminal_renderer switches it live; keystroke → render latency per renderer, in Chrome and (Linux) WebKitGTK"
+title: "terminal renderer: auto is WebGL in Chrome and DOM in WebKitGTK (the shell's flag or the user agent); the view's terminal_renderer switches it live; keystroke → render latency per renderer, in Chrome and (Linux) WebKitGTK; then (E70, one launch, #925) a phone-wide tab with a live terminal: lines typed, then the column scrolled burst after burst — the frame rate and the host's call rate hold"
 runner: probe.rs
 costs: free
 limits:
-  seconds: 540
+  seconds: 720
 env:
   LATENCY_P95_MS: "250"
+cases: [E88, E70]
