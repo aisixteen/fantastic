@@ -20,7 +20,7 @@ import { tint, tok } from "../skin/css.js";
 // starts its program; any other with no live job waits STOPPED for the human's ▶.
 
 /** The parts the terminal draws (`data-part`, #921). */
-export const PARTS = ["terminal", "terminal-input", "terminal-stopped", "terminal-start"];
+export const PARTS = ["terminal", "terminal-input", "terminal-stopped", "terminal-start", "terminal.again", "terminal.auto", "terminal.last"];
 
 /** The terminal's own CSS, inside the frame's shadow root (the page's CSS stops at it). */
 export const TERM_CSS = `
@@ -34,7 +34,9 @@ export const TERM_CSS = `
   .term-last[hidden] { display: none; }
   .term-last .cmd { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .term-last .cmd::before { content: "↺ "; opacity: .6; }
-  .term-auto { position: absolute; bottom: 6px; right: 14px; z-index: 3; cursor: pointer; padding: 1px 6px; border-radius: ${tok("radius.control")};
+  /* left of xterm's scrollbar (14px, inside the terminal's 14px right padding): shown, it takes
+     the clicks over it */
+  .term-auto { position: absolute; bottom: 6px; right: 28px; z-index: 3; cursor: pointer; padding: 1px 6px; border-radius: ${tok("radius.control")};
     background: ${tok("color.surface.badge")}; color: ${tint("color.ink", 55)}; font: 12px ${tok("font.family.mono")}; }
   .term-auto.active { color: ${tok("color.text.bright")}; background: ${tint("color.accent.base", 22)}; }
   .term-stopped { position: absolute; inset: 0; z-index: 4; display: flex; align-items: center; justify-content: center;
@@ -163,7 +165,7 @@ async function startTerminal(ctx, env) {
   // THE LAST LAUNCHED COMMAND and the STOPPED overlay
   const bar = document.createElement("div");
   bar.className = "term-last";
-  bar.innerHTML = `<span class="cmd"></span>`;
+  bar.innerHTML = `<span class="cmd" data-part="terminal.last"></span>`;
   ctx.body.appendChild(bar);
   const over = document.createElement("div");
   over.className = "term-stopped";
@@ -172,12 +174,14 @@ async function startTerminal(ctx, env) {
   over.querySelector(".title").textContent = vm.words.title;
   over.querySelector(".note").textContent = vm.words.note;
   over.querySelector(".start").dataset["part"] = "terminal-start";
+  over.querySelector(".again").dataset["part"] = "terminal.again";
   ctx.body.appendChild(over);
   // autoscroll, a chip on the terminal itself (the frame's head stays the canvas's)
   const auto = document.createElement("span");
   auto.className = "term-auto";
   auto.textContent = "↧";
   auto.title = "autoscroll to bottom on output";
+  auto.dataset["part"] = "terminal.auto";
   auto.addEventListener("click", (e) => {
     e.stopPropagation();
     vm.toggleAuto();

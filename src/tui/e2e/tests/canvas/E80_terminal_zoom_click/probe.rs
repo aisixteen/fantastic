@@ -10,10 +10,16 @@
 //! b) at zoom 1, zoomed in and zoomed out (the wheel on the background), the probe
 //!    presses the centre of the grid cell (col 6, row 4) as the screen draws it;
 //! c) each press reached CLICKS as `6 4`.
+//!
+//! It runs once in each Chrome run its registry tag lists (#926), the checks named by the run:
+//! wide is the free canvas, zoomed by the wheel on its background; narrow (under the breakpoint)
+//! forces col, which draws the terminal as a column of the dock over the whole pane, at scale 1:
+//! the press at zoom 1 holds there, and the zoomed presses are noted as not applying.
 
 use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::browser::term_probe::{raw_tty_py, term_cell};
-use fantastic_e2e::ui::{term, Ui};
+use fantastic_e2e::ui::{term, Terminal, Ui};
+use fantastic_e2e::ui_registry::{self, Config, Driver, Run};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::oslayer::read_lossy;
 use fantastic_e2e::probe::{Ctx, Probe};
@@ -83,7 +89,7 @@ async fn grid(pg: &Page, cell: &str) -> Result<Value> {
     Ok(Ui::new(pg).terminal(cell).grid().await?.unwrap_or(Value::Null))
 }
 
-async fn press(pg: &Page, log: &std::path::Path, name: &'static str, gr: Option<Value>, r: &mut Vec<(&'static str, bool)>, info: &mut Map<String, Value>) -> Result<()> {
+async fn press(pg: &Page, log: &std::path::Path, name: String, gr: Option<Value>, r: &mut Vec<(String, bool)>, info: &mut Map<String, Value>) -> Result<()> {
     let Some(gr) = gr else {
         r.push((name, false));
         return Ok(());
@@ -96,30 +102,40 @@ async fn press(pg: &Page, log: &std::path::Path, name: &'static str, gr: Option<
     // the program writes the click to its file: the file system's own events end the wait
     fantastic_e2e::fswatch::until(log, || clicks(log).len() > before, 3.0).await;
     let got: Vec<String> = clicks(log).into_iter().skip(before).take(1).collect();
-    info.insert(name.into(), json!({"scale": (g(&gr, "scale") * 1000.0).round() / 1000.0, "at": [x.round_ties_even() as i64, y.round_ties_even() as i64], "got": got}));
+    info.insert(name.clone(), json!({"scale": (g(&gr, "scale") * 1000.0).round() / 1000.0, "at": [x.round_ties_even() as i64, y.round_ties_even() as i64], "got": got}));
     r.push((name, got == [format!("{} {}", COL as i64, ROW as i64)]));
     Ok(())
 }
 
-async fn drive(rig: &mut Rig, log: &std::path::Path, r: &mut Vec<(&'static str, bool)>, info: &mut Map<String, Value>) -> Result<()> {
-    let pg = rig.page(1400, 900, &[]).await?;
+async fn drive(rig: &mut Rig, log: &std::path::Path, cfg: &Config, run: Run, r: &mut Vec<(String, bool)>, info: &mut Map<String, Value>) -> Result<()> {
+    let tag = run.name();
+    let pg = rig.run_page(cfg, run, &[]).await?;
     let ui = Ui::new(&pg);
-    let term = ui.terminal(CELL);
+    // narrow forces col: the terminal is a column of the dock, not a frame
+    let narrow = run == Run::Narrow;
+    let term: Terminal<'_> = if narrow { ui.column_terminal(CELL) } else { ui.terminal(CELL) };
     let ready = ui.until(20.0, || async { Ok(term.text(None).await?.is_some_and(|t| t.contains("READY"))) }).await?;
-    r.push(("ready", ready));
+    r.push((format!("{tag}: ready"), ready));
     if !ready {
         // what the terminal shows instead (the guest's traceback, a prompt)
-        info.insert("screen".into(), json!(term.text(Some(12)).await?));
+        info.insert(format!("{tag} screen"), json!(term.text(Some(12)).await?));
     }
     // the first fit's resizes answered: the page has settled
     pg.settled().await?;
-    let g1 = grid(&pg, CELL).await?;
-    press(&pg, log, "zoom_1", (!g1.is_null()).then_some(g1), r, info).await?;
-    let zin = zoom_until(&pg, CELL, -100.0, |s| s > 1.5, info).await?;
-    press(&pg, log, "zoomed_in", zin, r, info).await?;
-    let zout = zoom_until(&pg, CELL, 100.0, |s| s < 0.7, info).await?;
-    press(&pg, log, "zoomed_out", zout, r, info).await?;
-    info.insert("page_errors".into(), json!(pg.logs().into_iter().filter(|e| e.contains("EXC")).take(3).collect::<Vec<_>>()));
+    let g1 = term.grid().await?;
+    press(&pg, log, format!("{tag}: zoom_1"), g1, r, info).await?;
+    if narrow {
+        // col draws the dock over the whole pane at scale 1: no background to turn the wheel on, no zoom
+        let why = json!("not here: col draws the terminal as a dock column over the whole pane, at scale 1; there is no canvas background to zoom on");
+        info.insert(format!("{tag}: zoomed_in"), why.clone());
+        info.insert(format!("{tag}: zoomed_out"), why);
+    } else {
+        let zin = zoom_until(&pg, CELL, -100.0, |s| s > 1.5, info).await?;
+        press(&pg, log, format!("{tag}: zoomed_in"), zin, r, info).await?;
+        let zout = zoom_until(&pg, CELL, 100.0, |s| s < 0.7, info).await?;
+        press(&pg, log, format!("{tag}: zoomed_out"), zout, r, info).await?;
+    }
+    info.insert(format!("{tag} page_errors"), json!(pg.logs().into_iter().filter(|e| e.contains("EXC")).take(3).collect::<Vec<_>>()));
     rig.close_page(pg).await
 }
 
@@ -131,26 +147,36 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     std::fs::create_dir_all(&rig.proj)?;
     std::fs::write(rig.proj.join("clicks.py"), format!("{}{CLICKS_BODY}", raw_tty_py()))?;
     let log = rig.proj.join("clicks.log");
-    let mut r: Vec<(&'static str, bool)> = Vec::new();
+    let mut r: Vec<(String, bool)> = Vec::new();
     let mut info: Map<String, Value> = Map::new();
+    let test = ctx.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let res: Result<()> = async {
         // the exec agent the frame shows, placed with `meta`; its program started by the operator (the page attaches)
         let (cell, argv) = term_cell(CELL, "clicks.py", [500, 300, 420, 300]);
         rig.init(&[cell], &[], false).await?;
         info.insert("start".into(), rig.start_term(CELL, &argv).await?);
-        drive(&mut rig, &log, &mut r, &mut info).await
+        let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
+        for run in ui_registry::runs_of(&cfg, &all, &test)? {
+            if cfg.driver(run) != Driver::Chrome {
+                info.insert(format!("{} run", run.name()), json!("not here: WebKitGTK is driven by its own probe (E88)"));
+                continue;
+            }
+            drive(&mut rig, &log, &cfg, run, &mut r, &mut info).await?;
+        }
+        Ok(())
     }
     .await;
     rig.stop().await;
     res?;
     let ok = !r.is_empty() && r.iter().all(|(_, v)| *v);
-    rig.summary.insert("checks".into(), Value::Object(r.iter().map(|(k, v)| ((*k).to_string(), json!(v))).collect()));
+    rig.summary.insert("checks".into(), Value::Object(r.iter().map(|(k, v)| (k.clone(), json!(v))).collect()));
     rig.summary.insert("info".into(), Value::Object(info.clone()));
     let note = if ok {
-        let scales: Vec<String> = ["zoom_1", "zoomed_in", "zoomed_out"].iter().map(|k| info[*k]["scale"].to_string()).collect();
-        format!("a press lands on ({}, {}) at scale {}", COL as i64, ROW as i64, scales.join(", "))
+        // the presses made, in order: their run and the scale each landed at
+        let scales: Vec<String> = r.iter().filter_map(|(k, _)| info.get(k).map(|v| format!("{k} {}", v["scale"]))).collect();
+        format!("a press lands on ({}, {}): {}", COL as i64, ROW as i64, scales.join(", "))
     } else {
-        format!("failed: {} · {}", r.iter().filter(|(_, v)| !*v).map(|(k, _)| *k).collect::<Vec<_>>().join(", "), Value::Object(info.clone()))
+        format!("failed: {} · {}", r.iter().filter(|(_, v)| !*v).map(|(k, _)| k.as_str()).collect::<Vec<_>>().join(", "), Value::Object(info.clone()))
     };
     Ok(rig.finish(ok, &note))
 }
