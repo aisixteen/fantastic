@@ -11,12 +11,17 @@
 //! c) PAINTER painted again (its counter rose) and its paint is on screen — two
 //!    resizes landing before the program reads the size would leave it unchanged
 //!    and nothing repainted.
+//!
+//! It runs once in each Chrome run its registry tag lists (#926), the checks named by the run:
+//! wide draws the terminal as a frame; narrow (under the breakpoint) forces col, which draws it as
+//! a column of the dock, and a reload re-attaches it the same way.
 
 use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::browser::term_probe::term_cell;
 use fantastic_e2e::oslayer::read_lossy;
 use fantastic_e2e::probe::{Ctx, Probe};
-use fantastic_e2e::ui::Ui;
+use fantastic_e2e::ui::{Terminal, Ui};
+use fantastic_e2e::ui_registry::{self, Config, Driver, Run};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use regex::Regex;
@@ -46,8 +51,8 @@ while True:
 "#;
 const CELL: &str = "cell_paint";
 /// The terminal's on-screen text, from xterm's own buffer ("" before it draws).
-async fn term_text(ui: &Ui<'_>) -> Result<String> {
-    Ok(ui.terminal(CELL).text(None).await?.unwrap_or_default())
+async fn term_text(term: &Terminal<'_>) -> Result<String> {
+    Ok(term.text(None).await?.unwrap_or_default())
 }
 
 fn paints(text: &str) -> i64 {
@@ -55,26 +60,29 @@ fn paints(text: &str) -> i64 {
     re.captures_iter(text).filter_map(|c| c[1].parse::<i64>().ok()).max().unwrap_or(0)
 }
 
-async fn drive(rig: &mut Rig, r: &mut Vec<(&'static str, bool)>, info: &mut Map<String, Value>) -> Result<()> {
-    let pg = rig.page(1400, 900, &[]).await?;
+async fn drive(rig: &mut Rig, cfg: &Config, run: Run, r: &mut Vec<(String, bool)>, info: &mut Map<String, Value>) -> Result<()> {
+    let tag = run.name();
+    let pg = rig.run_page(cfg, run, &[]).await?;
     let ui = Ui::new(&pg);
-    let painted = || async { Ok(paints(&term_text(&ui).await?) > 0) };
-    r.push(("painted", ui.until(20.0, painted).await?));
+    // narrow forces col: the terminal is a column of the dock, not a frame
+    let term = if run == Run::Narrow { ui.column_terminal(CELL) } else { ui.terminal(CELL) };
+    let painted = || async { Ok(paints(&term_text(&term).await?) > 0) };
+    r.push((format!("{tag}: painted"), ui.until(20.0, painted).await?));
     pg.settled().await?; // the first fit's resizes are answered once the page has drawn and its transitions ended
-    let before = paints(&term_text(&ui).await?);
-    info.insert("before".into(), json!(before));
+    let before = paints(&term_text(&term).await?);
+    info.insert(format!("{tag} before"), json!(before));
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
-    info.insert("reload_at".into(), json!(format!("{now:.3}")));
+    info.insert(format!("{tag} reload_at"), json!(format!("{now:.3}")));
     pg.open(&rig.url).await?;
-    r.push(("reattached", ui.until(20.0, painted).await?));
+    r.push((format!("{tag}: reattached"), ui.until(20.0, painted).await?));
     // the repaint is the painter's next PAINT line past the count read before the reload (the guard bounds a stall)
-    ui.until(20.0, || async { Ok(paints(&term_text(&ui).await?) > before) }).await?;
-    let text = term_text(&ui).await?;
+    ui.until(20.0, || async { Ok(paints(&term_text(&term).await?) > before) }).await?;
+    let text = term_text(&term).await?;
     let after = paints(&text);
-    info.insert("after".into(), json!(after));
-    info.insert("screen".into(), json!(text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect::<String>()));
-    r.push(("repainted", after > before));
-    info.insert("page_errors".into(), json!(pg.logs().into_iter().filter(|e| e.contains("EXC")).take(3).collect::<Vec<_>>()));
+    info.insert(format!("{tag} after"), json!(after));
+    info.insert(format!("{tag} screen"), json!(text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect::<String>()));
+    r.push((format!("{tag}: repainted"), after > before));
+    info.insert(format!("{tag} page_errors"), json!(pg.logs().into_iter().filter(|e| e.contains("EXC")).take(3).collect::<Vec<_>>()));
     rig.close_page(pg).await
 }
 
@@ -85,14 +93,25 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     rig.make_home()?;
     std::fs::create_dir_all(&rig.proj)?;
     std::fs::write(rig.proj.join("painter.py"), PAINTER)?;
-    let mut r: Vec<(&'static str, bool)> = Vec::new();
+    let mut r: Vec<(String, bool)> = Vec::new();
     let mut info: Map<String, Value> = Map::new();
+    let test = ctx.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut ran: Vec<&'static str> = Vec::new();
     let res: Result<()> = async {
         // the exec agent the frame shows, placed with `meta`; its program started by the operator (the page attaches)
         let (cell, argv) = term_cell(CELL, "painter.py", [40, 40, 520, 320]);
         rig.init(&[cell], &[], false).await?;
         info.insert("start".into(), rig.start_term(CELL, &argv).await?);
-        drive(&mut rig, &mut r, &mut info).await
+        let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
+        for run in ui_registry::runs_of(&cfg, &all, &test)? {
+            if cfg.driver(run) != Driver::Chrome {
+                info.insert(format!("{} run", run.name()), json!("not here: WebKitGTK is driven by its own probe (E88)"));
+                continue;
+            }
+            drive(&mut rig, &cfg, run, &mut r, &mut info).await?;
+            ran.push(run.name());
+        }
+        Ok(())
     }
     .await;
     rig.stop().await;
@@ -101,12 +120,13 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let lines: Vec<String> = if log.is_file() { read_lossy(&log).lines().map(str::to_string).collect() } else { Vec::new() };
     info.insert("paints".into(), json!(lines));
     let ok = !r.is_empty() && r.iter().all(|(_, v)| *v);
-    rig.summary.insert("checks".into(), Value::Object(r.iter().map(|(k, v)| ((*k).to_string(), json!(v))).collect()));
+    rig.summary.insert("checks".into(), Value::Object(r.iter().map(|(k, v)| (k.clone(), json!(v))).collect()));
     rig.summary.insert("info".into(), Value::Object(info.clone()));
     let note = if ok {
-        format!("paints {} → {} across the reload", info["before"], info["after"])
+        let each: Vec<String> = ran.iter().map(|t| format!("{t}: paints {} → {}", info[&format!("{t} before")], info[&format!("{t} after")])).collect();
+        format!("{} across the reload", each.join(", "))
     } else {
-        format!("failed: {} · {}", r.iter().filter(|(_, v)| !*v).map(|(k, _)| *k).collect::<Vec<_>>().join(", "), Value::Object(info.clone()))
+        format!("failed: {} · {}", r.iter().filter(|(_, v)| !*v).map(|(k, _)| k.as_str()).collect::<Vec<_>>().join(", "), Value::Object(info.clone()))
     };
     Ok(rig.finish(ok, &note))
 }

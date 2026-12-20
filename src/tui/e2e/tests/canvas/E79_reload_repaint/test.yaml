@@ -5,5 +5,5 @@ title: "a full-screen program that repaints only on a CHANGED size (as htop does
 runner: probe.rs
 costs: free
 limits:
-  seconds: 30
+  seconds: 60
 env: {}

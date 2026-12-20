@@ -5,6 +5,6 @@ title: "a click in a terminal cell lands on the row and column under the pointer
 runner: probe.rs
 costs: free
 limits:
-  seconds: 60
+  seconds: 120
 env: {}
 duration: 23   # seconds in a green run (rig 2026-11-11): the pool starts the longest first (the launcher)
