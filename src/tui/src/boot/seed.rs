@@ -552,12 +552,14 @@ pub fn seed_dir(state: &std::path::Path) -> Result<bool, String> {
 ///
 /// An embedder reaches the agents an earlier blueprint wrote BY BUNDLE, never by their ids:
 /// a top entry `bundle: <handler_module>` (a selector, not a record field) patches every
-/// such agent of that bundle with its `agents:` (written beneath each) and its `can:` (lines
-/// merged into each record, each held by the agent's ancestors). A top entry `id: '@root'`
-/// writes its `agents:` at the top. Refused, naming what is wrong: a top entry naming an
-/// earlier agent's id, an entry naming both `id` and `bundle`, a `bundle:` matching no
-/// agent, any other key on either, and any other reuse of an id, naming both writers
-/// ([`write_blueprint`]). On a refusal the tree written so far stays on disk.
+/// such agent of that bundle with its `agents:` (written beneath each), its `can:` (lines
+/// merged into each record, each held by the agent's ancestors) and its other keys, fields of
+/// that bundle's own record set on each ([`set_fields`]). A top entry `id: '@root'` writes its
+/// `agents:` at the top. Refused, naming what is wrong: a top entry naming an earlier agent's
+/// id, an entry naming both `id` and `bundle`, a `bundle:` matching no agent, a field its
+/// bundle's own record does not declare or its bundle refuses, any other key on `id: '@root'`,
+/// and any other reuse of an id, naming both writers ([`write_blueprint`]). On a refusal the
+/// tree written so far stays on disk.
 ///
 /// An embedder's blueprint may carry `root:`, fields of the kernel's root (never one the
 /// stock blueprint sets): they are kept in [`PRODUCT_ROOT_FIELDS`] and the first boot sets
