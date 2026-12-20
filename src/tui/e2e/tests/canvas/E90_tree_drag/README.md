@@ -20,3 +20,10 @@ on `#canvas`.
 
 The canvas's left column is the sidebar agent's own html view (#608): no rows to drag, no kept
 open state; the earlier sidebar steps of this probe are gone.
+
+**Runs (#926):** steps 1-7 run once in each Chrome run of the registry's `layout` tag, each run with its
+own tree and terminals (`_narrow` ids in narrow), the check names carrying the run (`wide: a1 ...`,
+`narrow: a1 ...`). `wide` (1400 x 900) picks spatial with the view switch; the cells are frames.
+`narrow` (390 x 844) forces col and offers no view switch: each cell is a column of one dock, so a
+hidden cell has no column, a shown one has its column again, and the tree, terminals, preview and new
+tree are read in their columns. The `webkit` run is not driven here (E88 drives WebKitGTK).

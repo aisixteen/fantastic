@@ -15,3 +15,12 @@ real coding agent (it prints a marker, then echoes what is typed).
 | canvases_cell | a `canvases` cell marks the open canvas |
 | peer_opened · peer_empty · peer_own_records | `new_canvas` makes `canvas_second`, opened at `?canvas=canvas_second`: empty; its own record and state |
 | bundle_runs | a py_agent bundle with a renderer runs the instance made on the peer |
+| headless_canvas_refused | `--headless canvas` is refused and leaves the directory untouched (no page: once, with no run in its name) |
+
+**Runs (#926):** every check but `headless_canvas_refused` runs once in each Chrome run of the registry's
+`layout` tag, its name carrying the run (`wide: bare`, `narrow: bare`, ...). `wide` (1400 x 900) draws
+each cell as a frame. `narrow` (390 x 844) forces col: no sidebar, each cell a column of one dock, so
+`bare` also wants no column, the terminal, the tree and the card are read in their columns, and the
+second double-click is on the strip above the columns. Each run makes its own peer
+(`canvas_second`, `canvas_second_narrow`) and card, and deletes the cells it made on the main canvas.
+The `webkit` run is not driven here (E88 drives WebKitGTK).
