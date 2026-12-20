@@ -3,10 +3,17 @@
 //!
 //! Why whole product: layout (clipping, overlap, a blank pane) shows only on a real page.
 //!
-//! The probe builds `fantastic-tui` debug (the page hook `window.__fantastic` is in debug builds
-//! only, #922) and walks [`capture::plan`]: the agents are chats seeded as records, so where
-//! the plan's count grows the pages are closed, the new chats seeded (the host restarted) and the
-//! canvas opened again; each state is set through the hook and kept by [`capture::shoot`].
+//! ONE LAUNCH (#925): the host of the Capture group (`cases: [E285]`), whose cases are its named
+//! page states ([`capture::plan`]), each a [`group::Case`] named by the state. The probe builds
+//! `fantastic-tui` debug (the page hook `window.__fantastic` is in debug builds only, #922) and
+//! starts the host once. The cases run in the walk's order: grouped by how many chats the page
+//! holds (empty, one, many: chats are only added); inside a group each run's plain states, then
+//! each run's extras (an extra leaves a cell or the focus behind, so the extras come last, as in
+//! the plan). A case's reset deletes what the page made during the last case (the canvas's
+//! children before and after it: the preview's cell), makes the chats `c<i>` its state needs by
+//! the page's `create`, and opens its run's page when its group needs another one (the last
+//! page closed, the origin's localStorage cleared); its play sets the state through the hook and
+//! keeps it by [`capture::shoot`].
 //! The runs are the registry's for this test (#926, `ui_registry::runs_of`): each run's states
 //! are taken on its own page, at the viewport and through the driver the registry gives the run
 //! (Chrome for wide and narrow; a WebKitGTK window for webkit, `crate::webdriver`, its WebDriver
@@ -14,14 +21,16 @@
 //! no display), the webkit states are NOT CAPTURED with that reason in `run.json`. Check names
 //! carry the run. The artifacts dir keeps `capture/`: every `<state>.png` and `<state>.json`,
 //! `run.json` and `sheet.html`, the contact sheet to look at; the test's line in the run's
-//! `SUMMARY.txt` links it.
+//! `SUMMARY.txt` links it. A case that fails is the test's failure: its note is in the line.
 
 use fantastic_e2e::browser::builds;
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
 use fantastic_e2e::browser::page_hook;
-use fantastic_e2e::browser::rig::{chat_cells, idle_plug, Rig, RigPage};
+use fantastic_e2e::browser::reset;
+use fantastic_e2e::browser::rig::{Rig, RigPage};
 use fantastic_e2e::capture::{self, report, Extra, Fut, State, Step, Surface};
 use fantastic_e2e::cdp::Page;
+use fantastic_e2e::group::{self, Case};
 use fantastic_e2e::oslayer;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::ui::Ui;
@@ -32,12 +41,24 @@ use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use std::sync::Mutex;
 
 pub const PROBE: Probe = Probe { id: "state_capture", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
 const CANVAS: &str = "canvas_root";
 /// The file the preview state opens.
 const NOTE: &str = "notes.md";
+/// The member id every check name starts with (#925).
+const ID: &str = "E285";
+/// The one launch state: the debug build, the page's own default view (fit).
+const LAUNCH: &str = "debug build, fit";
+/// Each case's budget: E285's limit before the group (#925).
+const CASE_SECS: f64 = 2400.0;
+
+/// The check `name` of this member.
+fn named(name: &str) -> String {
+    format!("{ID}: {name}")
+}
 
 /// Build `fantastic-tui` debug into the e2e target, and copy it into the test's dir.
 async fn debug_binary(rig: &Rig) -> Result<PathBuf> {
@@ -49,19 +70,21 @@ async fn debug_binary(rig: &Rig) -> Result<PathBuf> {
     Ok(dst)
 }
 
-/// Chats `c<from>`..`c<to>`, cells of the canvas seeded as records (a provider that is never
-/// asked), with no page open: the host stopped, the records written, the host started.
-async fn chats(rig: &mut Rig, from: usize, to: usize) -> Result<()> {
-    let ids: Vec<String> = (from..to).map(|i| format!("c{i}")).collect();
-    let mut at = Vec::new();
-    for (i, id) in (from..to).zip(&ids) {
+/// Chats `c<from>`..`c<to>`, cells of the canvas made by the page's `create` (no provider: a
+/// chat needed only as a cell, as S01 makes its chats), two to a row.
+async fn chats(rig: &Rig, from: usize, to: usize) -> Result<()> {
+    for i in from..to {
+        let id = format!("c{i}");
         let x = 40 + 560 * (i64::try_from(i % 2)?);
         let y = 40 + 400 * (i64::try_from(i / 2)?);
-        at.push((id.as_str(), [x, y, 520, 360]));
+        let made = rig
+            .page_call(CANVAS, CANVAS, json!({"type": "create", "record": {"id": id, "handler_module": "ai_chat.tools", "model": "none", "memory_store_id": "memory"}, "meta": {"x": x, "y": y, "w": 520, "h": 360}}))
+            .await?;
+        if let Some(e) = made.get("error") {
+            return Err(format!("create {id}: {e}").into());
+        }
     }
-    let (cells, agents) = chat_cells(&idle_plug(), &at);
-    rig.stop().await;
-    rig.init(&cells, &agents, false).await
+    Ok(())
 }
 
 /// The canvas page of a Chrome run, open on the main canvas at the viewport the registry gives
@@ -148,152 +171,361 @@ struct Walk {
     errs: BTreeMap<&'static str, Vec<String>>,
 }
 
-/// The walk (#926: each of the test's runs at its own viewport, through its own driver), grouped
-/// by how many chats the page holds (empty, one, many: chats are only added); inside a group,
-/// each run opens its page and takes its plain states, then each run with extras opens its page
-/// again for them (an extra leaves a cell or the focus behind, so the extras come last, as in
-/// the plan). `false`: a run's first page did not come up, and the walk stopped there.
-async fn walk(rig: &mut Rig, cfg: &Config, runs: &[Run], r: &mut Checks, info: &mut Map<String, Value>, w: &mut Walk) -> Result<bool> {
-    let dir = rig.art.join("capture");
-    std::fs::create_dir_all(&dir)?;
+/// The cases of `runs`: each plan state of a run of this test, in the walk's order (by how many
+/// chats the page holds; inside, the plain states, then the extras, each run in turn), named by
+/// the state.
+fn cases(runs: &[Run]) -> Vec<Case> {
     let plan = capture::plan();
-    w.records = vec![None; plan.len()];
-    for (i, s) in plan.iter().enumerate() {
-        if !runs.iter().any(|run| run.name() == s.run) {
-            w.records[i] = Some(report::Record::not_captured(&s.name(), &format!("the registry puts this test in no {} run", s.run)));
-        }
-    }
     let mut counts: Vec<usize> = plan.iter().map(|s| s.agents.count()).collect();
     counts.dedup();
-    let mut have = 0;
+    let mut out = Vec::new();
     for want in counts {
-        if have < want {
-            chats(rig, have, want).await?;
-            have = want;
-        }
         for extras in [false, true] {
-            for &run in runs {
-                let tag = run.name();
-                let idx: Vec<usize> = (0..plan.len()).filter(|&i| plan[i].agents.count() == want && plan[i].run == tag && (plan[i].extra != Extra::None) == extras).collect();
-                if idx.is_empty() {
-                    continue;
-                }
-                let first = w.checked.insert(tag);
-                match cfg.driver(run) {
-                    Driver::Chrome => {
-                        let rp = open_canvas(rig, cfg, run).await?;
-                        let ok = up(&rp).await?;
-                        if first {
-                            r.set(&format!("{tag}: 1 the debug page draws the canvas and has the page hook"), ok);
-                        }
-                        if !ok {
-                            w.errs.entry(tag).or_default().extend(page_errors(&rp.logs()));
-                            rig.close_page(rp).await?;
-                            if first {
-                                return Ok(false);
-                            }
-                            return Err(format!("the {tag} page did not come back with {want} chats").into());
-                        }
-                        w.opened.insert(tag);
-                        let pg: &Page = &rp;
-                        let ui = Ui::new(pg);
-                        let list = ui.agents_list();
-                        ui.until(30.0, || async { Ok(list.chats().await?.len() >= want) }).await?;
-                        for i in idx {
-                            w.records[i] = Some(capture::shoot(&Surface::Chrome(pg), &plan[i], step_of(&plan[i]), &dir).await);
-                        }
-                        w.errs.entry(tag).or_default().extend(page_errors(&rp.logs()));
-                        rig.close_page(rp).await?;
-                    }
-                    Driver::Webkitgtk => match webkit_window(rig, cfg, run).await {
-                        Ok(mut wk) => {
-                            w.opened.insert(tag);
-                            let ok = webkit_up(&mut wk, want).await;
-                            if first {
-                                r.set(&format!("{tag}: 1 the debug page draws the canvas and has the page hook"), matches!(ok, Ok(true)));
-                            }
-                            for i in idx {
-                                w.records[i] = Some(capture::shoot(&Surface::WebKit(&wk), &plan[i], step_of(&plan[i]), &dir).await);
-                            }
-                            wk.close().await;
-                            info.insert(format!("{tag} {want} webkitgtk_misses"), json!(wk.misses));
-                            ok?;
-                        }
-                        Err(why) => {
-                            for i in idx {
-                                w.records[i] = Some(report::Record::not_captured(&plan[i].name(), &why));
-                            }
-                            info.insert(format!("{tag} run"), json!(format!("no WebKitGTK window: {why}")));
-                        }
-                    },
+            for run in runs {
+                for s in plan.iter().filter(|s| s.agents.count() == want && s.run == run.name() && (s.extra != Extra::None) == extras) {
+                    out.push(Case::new(&s.name(), LAUNCH, CASE_SECS));
                 }
             }
         }
     }
-    let records: Vec<report::Record> = w.records.iter().flatten().cloned().collect();
-    report::write(&dir, &records)?;
-    let (_, note) = report::verdict(&records);
-    info.insert("capture".into(), json!(note.lines().collect::<Vec<_>>()));
-    info.insert("sheet".into(), json!(dir.join("sheet.html").display().to_string()));
-    for &run in runs {
-        let tag = run.name();
-        let check = format!("{tag}: 2 every reachable state is kept, its manifest true to its spec, no picture blank");
-        if w.opened.contains(tag) {
-            let mine: Vec<report::Record> = records.iter().filter(|x| x.state().starts_with(&format!("{tag}-"))).cloned().collect();
-            r.set(&check, report::verdict(&mine).0);
-        } else {
-            info.insert(check, json!("not judged: no page or window of this run opened (each state is NOT CAPTURED with why)"));
-        }
-    }
-    let webkit: Vec<&report::Record> = records.iter().filter(|x| x.state().starts_with("webkit-")).collect();
-    let webkit_reported = webkit.len() == 12 && webkit.iter().all(|x| !matches!(x, report::Record::NotCaptured { reason, .. } if reason.is_empty()));
-    r.set("webkit: 3 every webkit state is in run.json, captured or NOT CAPTURED with its reason", webkit_reported);
-    Ok(true)
+    out
 }
 
-async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, sheet: &mut Option<PathBuf>, test: &str) -> Result<()> {
+/// What [`main`] hands the launch: the test's dir, the registry's config and the test's runs.
+#[derive(Clone)]
+struct Host {
+    dir: PathBuf,
+    cfg: Config,
+    runs: Vec<Run>,
+}
+
+static HOST: Mutex<Option<Host>> = Mutex::new(None);
+/// The world once its cases are done (the host stopped), for [`main`] to judge.
+static DONE: Mutex<Option<World>> = Mutex::new(None);
+
+/// The page group a state is taken in: its run, the chats the page holds, extras or not.
+type Key = (&'static str, usize, bool);
+
+/// The window states are taken in now.
+enum Surf {
+    /// A Chrome page (`wide`, `narrow`).
+    Chrome(RigPage),
+    /// A WebKitGTK window (`webkit`).
+    WebKit(WebKitGtk),
+    /// The machine hosts no WebKitGTK window: why.
+    Missing(String),
+}
+
+/// The page group's window, open.
+struct Open {
+    key: Key,
+    surf: Surf,
+}
+
+/// THE GROUP'S WORLD (#925): one host for every state.
+struct World {
+    rig: Rig,
+    cfg: Config,
+    runs: Vec<Run>,
+    plan: Vec<State>,
+    /// `capture/` in the artifacts dir.
+    dir: PathBuf,
+    /// The chats made so far (`c0`..).
+    have: usize,
+    open: Option<Open>,
+    /// The canvas's children when the last case's play began.
+    before: Option<BTreeSet<String>>,
+    /// A page group whose page did not come back, and why: its other states fail at once.
+    lost: Option<(Key, String)>,
+    /// Why the walk stopped (a run's first page did not come up): every later case is not taken.
+    stopped: Option<String>,
+    /// What each reset deleted that the page had made, by case.
+    deleted: Map<String, Value>,
+    w: Walk,
+    r: Checks,
+    info: Map<String, Value>,
+}
+
+impl World {
+    /// The plan index of case `id`.
+    fn index(&self, id: &str) -> Result<usize> {
+        self.plan.iter().position(|s| s.name() == id).ok_or_else(|| format!("{id}: no such state in the plan").into())
+    }
+
+    /// Close the page group's window: a page's errors are kept for its run, a window's misses.
+    /// A page's origin's localStorage is cleared as it closes, so the next page starts fresh (no
+    /// view choice, files switch or dock left behind).
+    async fn close(&mut self) -> Result<()> {
+        let Some(open) = self.open.take() else {
+            return Ok(());
+        };
+        let (tag, want, _) = open.key;
+        match open.surf {
+            Surf::Chrome(rp) => {
+                self.w.errs.entry(tag).or_default().extend(page_errors(&rp.logs()));
+                reset::clear_page(&mut self.rig, rp).await?;
+            }
+            Surf::WebKit(mut wk) => {
+                wk.close().await;
+                self.info.insert(format!("{tag} {want} webkitgtk_misses"), json!(wk.misses));
+            }
+            Surf::Missing(_) => {}
+        }
+        Ok(())
+    }
+
+    /// Open the window of page group `key`: the run's page (or window) with the chats drawn.
+    /// The first page of each run is checked (check 1); a run's first page that does not come up
+    /// stops the walk.
+    async fn open_page(&mut self, key: Key) -> Result<()> {
+        let (tag, want, _) = key;
+        let run = self.runs.iter().copied().find(|r| r.name() == tag).ok_or_else(|| format!("{tag} is no run of this test"))?;
+        let first = self.w.checked.insert(tag);
+        match self.cfg.driver(run) {
+            Driver::Chrome => {
+                let rp = open_canvas(&mut self.rig, &self.cfg, run).await?;
+                let ok = up(&rp).await?;
+                if first {
+                    self.r.set(&named(&format!("{tag}: 1 the debug page draws the canvas and has the page hook")), ok);
+                }
+                if !ok {
+                    self.w.errs.entry(tag).or_default().extend(page_errors(&rp.logs()));
+                    self.rig.close_page(rp).await?;
+                    if first {
+                        let why = format!("the first {tag} page did not come up");
+                        self.stopped = Some(why.clone());
+                        return Err(why.into());
+                    }
+                    let why = format!("the {tag} page did not come back with {want} chats");
+                    self.lost = Some((key, why.clone()));
+                    return Err(why.into());
+                }
+                self.w.opened.insert(tag);
+                self.open = Some(Open { key, surf: Surf::Chrome(rp) });
+                if let Some(Open { surf: Surf::Chrome(rp), .. }) = &self.open {
+                    let pg: &Page = rp;
+                    let ui = Ui::new(pg);
+                    let list = ui.agents_list();
+                    ui.until(30.0, || async { Ok(list.chats().await?.len() >= want) }).await?;
+                }
+            }
+            Driver::Webkitgtk => match webkit_window(&self.rig, &self.cfg, run).await {
+                Ok(mut wk) => {
+                    self.w.opened.insert(tag);
+                    let ok = webkit_up(&mut wk, want).await;
+                    if first {
+                        self.r.set(&named(&format!("{tag}: 1 the debug page draws the canvas and has the page hook")), matches!(ok, Ok(true)));
+                    }
+                    self.open = Some(Open { key, surf: Surf::WebKit(wk) });
+                    ok?;
+                }
+                Err(why) => {
+                    self.info.insert(format!("{tag} run"), json!(format!("no WebKitGTK window: {why}")));
+                    self.open = Some(Open { key, surf: Surf::Missing(why) });
+                }
+            },
+        }
+        Ok(())
+    }
+}
+
+/// The host once, as the probe started it before the group: the debug build, [`NOTE`] in the
+/// project, the home, the canvas with no cell.
+async fn boot(rig: &mut Rig) -> Result<()> {
     rig.binary = debug_binary(rig).await?;
     std::fs::write(rig.proj.join(NOTE), "# notes\n\nA file for the preview state.\n")?;
     rig.make_home()?;
     rig.init(&[], &[], false).await?;
-    let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
-    let runs = ui_registry::runs_of(&cfg, &all, test)?;
-    let mut w = Walk::default();
-    let res = walk(rig, &cfg, &runs, r, info, &mut w).await;
-    info.insert("page_errors".into(), json!(w.errs));
-    if res? {
-        *sheet = Some(rig.art.join("capture"));
-    }
-    for &run in &runs {
-        let tag = run.name();
-        let check = format!("{tag}: 4 no page error");
-        match (cfg.driver(run), w.errs.get(tag)) {
-            (Driver::Chrome, Some(errs)) => r.set(&check, errs.is_empty()),
-            (Driver::Chrome, None) => {
-                info.insert(check, json!("not judged: no page of this run opened"));
-            }
-            (Driver::Webkitgtk, _) => {
-                info.insert(check, json!("not judged: WebDriver reads no page console"));
+    std::fs::create_dir_all(rig.art.join("capture"))?;
+    Ok(())
+}
+
+fn launch(_: &str) -> group::Fut<'_, World> {
+    Box::pin(async move {
+        let host = HOST.lock().map_err(|_| "a poisoned lock")?.clone().ok_or("the host's test dir is not set")?;
+        let mut rig = Rig::new(&host.dir, false)?;
+        // the page's own default (no remembered choice): fit
+        rig.view = None;
+        if let Err(e) = boot(&mut rig).await {
+            rig.stop().await;
+            return Err(e);
+        }
+        let plan = capture::plan();
+        let w = Walk {
+            records: plan
+                .iter()
+                .map(|s| (!host.runs.iter().any(|run| run.name() == s.run)).then(|| report::Record::not_captured(&s.name(), &format!("the registry puts this test in no {} run", s.run))))
+                .collect(),
+            ..Walk::default()
+        };
+        Ok(World {
+            dir: rig.art.join("capture"),
+            rig,
+            cfg: host.cfg,
+            runs: host.runs,
+            plan,
+            have: 0,
+            open: None,
+            before: None,
+            lost: None,
+            stopped: None,
+            deleted: Map::new(),
+            w,
+            r: Checks::default(),
+            info: Map::new(),
+        })
+    })
+}
+
+/// A state's reset: what the page made during the last case is deleted, the page group's chats
+/// are made, and its window is opened when the last case's was another group's.
+fn reset<'a>(w: &'a mut World, c: &'a Case) -> group::Fut<'a, ()> {
+    Box::pin(async move {
+        if let Some(why) = &w.stopped {
+            return Err(format!("not taken: the walk stopped ({why})").into());
+        }
+        let i = w.index(&c.id)?;
+        if let Some(before) = w.before.take() {
+            let gone = reset::delete_new(&w.rig, CANVAS, CANVAS, &before).await?;
+            if !gone.is_empty() {
+                w.deleted.insert(c.id.clone(), json!(gone));
             }
         }
+        let s = &w.plan[i];
+        let key: Key = (s.run, s.agents.count(), s.extra != Extra::None);
+        if w.open.as_ref().is_some_and(|o| o.key != key) {
+            w.close().await?;
+        }
+        if let Some((lost, why)) = &w.lost {
+            if *lost == key {
+                return Err(why.clone().into());
+            }
+        }
+        if w.have < key.1 {
+            chats(&w.rig, w.have, key.1).await?;
+            w.have = key.1;
+        }
+        if w.open.is_none() {
+            w.open_page(key).await?;
+        }
+        w.before = Some(reset::children(&w.rig, CANVAS).await?);
+        Ok(())
+    })
+}
+
+/// A state's play: set through the hook and kept (or NOT CAPTURED, with why).
+fn play<'a>(w: &'a mut World, c: &'a Case) -> group::Fut<'a, ()> {
+    Box::pin(async move {
+        let i = w.index(&c.id)?;
+        let s = &w.plan[i];
+        let rec = match w.open.as_ref().map(|o| &o.surf) {
+            Some(Surf::Chrome(rp)) => {
+                let pg: &Page = rp;
+                capture::shoot(&Surface::Chrome(pg), s, step_of(s), &w.dir).await
+            }
+            Some(Surf::WebKit(wk)) => capture::shoot(&Surface::WebKit(wk), s, step_of(s), &w.dir).await,
+            Some(Surf::Missing(why)) => report::Record::not_captured(&s.name(), why),
+            None => return Err(format!("{}: no page is open", c.id).into()),
+        };
+        w.w.records[i] = Some(rec);
+        Ok(())
+    })
+}
+
+fn end(mut w: World) -> group::Fut<'static, ()> {
+    Box::pin(async move {
+        let closed = w.close().await;
+        w.rig.stop().await;
+        *DONE.lock().map_err(|_| "a poisoned lock")? = Some(w);
+        closed
+    })
+}
+
+/// The walk's report (`run.json`, the sheet) and its checks 2 and 3. A state whose case failed
+/// before its shot is NOT CAPTURED with the case's note (the case's failure fails the test).
+fn judge(w: &mut World, outcomes: &[group::Outcome]) -> Result<()> {
+    for (i, s) in w.plan.iter().enumerate() {
+        if w.w.records[i].is_none() {
+            let name = s.name();
+            let why = outcomes.iter().find(|o| o.id == name).map_or_else(|| "its case did not run".to_string(), |o| o.note.clone());
+            w.w.records[i] = Some(report::Record::not_captured(&name, &why));
+        }
     }
+    let records: Vec<report::Record> = w.w.records.iter().flatten().cloned().collect();
+    report::write(&w.dir, &records)?;
+    let (_, note) = report::verdict(&records);
+    w.info.insert("capture".into(), json!(note.lines().collect::<Vec<_>>()));
+    w.info.insert("sheet".into(), json!(w.dir.join("sheet.html").display().to_string()));
+    for &run in &w.runs {
+        let tag = run.name();
+        let check = named(&format!("{tag}: 2 every reachable state is kept, its manifest true to its spec, no picture blank"));
+        if w.w.opened.contains(tag) {
+            let mine: Vec<report::Record> = records.iter().filter(|x| x.state().starts_with(&format!("{tag}-"))).cloned().collect();
+            w.r.set(&check, report::verdict(&mine).0);
+        } else {
+            w.info.insert(check, json!("not judged: no page or window of this run opened (each state is NOT CAPTURED with why)"));
+        }
+    }
+    let webkit: Vec<&report::Record> = records.iter().filter(|x| x.state().starts_with("webkit-")).collect();
+    let webkit_reported = webkit.len() == 12 && webkit.iter().all(|x| !matches!(x, report::Record::NotCaptured { reason, .. } if reason.is_empty()));
+    w.r.set(&named("webkit: 3 every webkit state is in run.json, captured or NOT CAPTURED with its reason"), webkit_reported);
     Ok(())
 }
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
-    let mut rig = Rig::new(&ctx.dir, false)?;
-    // the page's own default (no remembered choice): fit
-    rig.view = None;
-    let (mut r, mut info, mut sheet) = (Checks::default(), Map::new(), None);
     let test = ctx.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let res = run(&mut rig, &mut r, &mut info, &mut sheet, &test).await;
-    rig.stop().await;
-    res?;
-    r.record(&mut rig, info, 3000);
+    let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
+    let runs = ui_registry::runs_of(&cfg, &all, &test)?;
+    let cases = cases(&runs);
+    *HOST.lock().map_err(|_| "a poisoned lock")? = Some(Host { dir: ctx.dir.clone(), cfg, runs });
+    // one launch for every state: each reset by calls and the hook, each its own pass or fail
+    let outcomes = group::run(&cases, launch, reset, play, end).await;
+    let (cases_ok, cases_note) = group::verdict(&outcomes);
+    let done = DONE.lock().map_err(|_| "a poisoned lock")?.take();
+    // no world: the launch failed (the build, the host), as the probe failed before the group
+    let Some(mut w) = done else {
+        return Err(cases_note.into());
+    };
+    let mut sheet = None;
+    if w.stopped.is_none() {
+        judge(&mut w, &outcomes)?;
+        sheet = Some(w.dir.clone());
+    }
+    let errs = json!(w.w.errs);
+    w.info.insert("page_errors".into(), errs);
+    for &run in &w.runs {
+        let tag = run.name();
+        let check = named(&format!("{tag}: 4 no page error"));
+        match (w.cfg.driver(run), w.w.errs.get(tag)) {
+            (Driver::Chrome, Some(errs)) => w.r.set(&check, errs.is_empty()),
+            (Driver::Chrome, None) => {
+                w.info.insert(check, json!("not judged: no page of this run opened"));
+            }
+            (Driver::Webkitgtk, _) => {
+                w.info.insert(check, json!("not judged: WebDriver reads no page console"));
+            }
+        }
+    }
+    if !w.deleted.is_empty() {
+        let deleted = std::mem::take(&mut w.deleted);
+        w.info.insert("reset deleted".into(), Value::Object(deleted));
+    }
+    w.info.insert("cases".into(), json!(cases_note.lines().collect::<Vec<_>>()));
+    let info = std::mem::take(&mut w.info);
+    w.r.record(&mut w.rig, info, 3000);
+    // a failed case fails the test: the line names the count and the failed states (their
+    // notes are in the info's `cases`)
+    let counted = if cases_ok {
+        w.r.note_count()
+    } else {
+        let failed: Vec<&str> = outcomes.iter().filter(|o| !o.ok).map(|o| o.id.as_str()).collect();
+        format!("{} — {}: {}", w.r.note_count(), cases_note.lines().next().unwrap_or_default(), failed.join(", "))
+    };
     // the run report (SUMMARY.txt) carries the contact sheet's link
     let note = match &sheet {
-        Some(dir) => report::run_line(&r.note_count(), dir),
-        None => r.note_count(),
+        Some(dir) => report::run_line(&counted, dir),
+        None => counted,
     };
-    Ok(rig.finish(r.all(), &note))
+    let ok = w.r.all() && cases_ok;
+    Ok(w.rig.finish(ok, &note))
 }
