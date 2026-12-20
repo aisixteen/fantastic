@@ -7,20 +7,23 @@
 //! b) a tool call whose reply holds a 600-character unbroken token and a run of box-drawing characters keeps its group, its `.call pre` and the column inside the column's width;
 //! It runs once in each Chrome run its registry tag lists (wide, narrow; #926), the checks named by the run.
 //! c) the chat view is mounted again (the page reloads) right after a message that opens an inquiry: the new view draws the inquiry card and the state pill, draws a later message's answer live, and the console holds no badge error.
+//!
+//! Runs as a case of E280's group (#925): [`chats`] (one chat per Chrome run) is seeded at the group's launch, and [`case`]
+//! plays on that host with its own stub, each run showing its own chat alone; every check is named `E281: <its name>`.
 
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
+use fantastic_e2e::browser::reset;
 use fantastic_e2e::browser::rig::{chat_cells, Rig};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::mocks::{newest_message, Mock, Plan, DONE};
-use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::ui::Ui;
-use fantastic_e2e::ui_registry::{self, Driver};
+use fantastic_e2e::ui_registry::{self, Driver, Run};
 use fantastic_e2e::value::truthy;
-use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
 
-pub const PROBE: Probe = Probe { id: "chat_long_text_badge_gone", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
+/// Its entry in the UI registry: its tag's runs are the runs of this case.
+const TEST: &str = "E281_chat_long_text_badge_gone";
 
 /// The question to the person: the chat's own `inquiry`, sent to itself (#1260).
 const ASK: &str = r#"{"name":"send","arguments":{"routing":{"target_id":"chat_e281"},"payload":{"type":"inquiry","text":"Which colour?","kind":"single","options":["red","blue"]}}}"#;
@@ -79,8 +82,8 @@ async fn drive(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Valu
     // both bubbles drawn: the user's and the answer (the answer row can be read before its bubble is laid out)
     pg.until_fn(10.0, || async { Ok(chat.bubble_fit(LEN).await?["n"].as_i64().is_some_and(|n| n >= 2)) }).await?;
     let fit = chat.bubble_fit(LEN).await?;
-    info.insert(format!("{tag} fit"), fit.clone());
-    r.set(&format!("{tag}: a) 400 unbroken characters in both bubbles stay inside the bubble and the column"), fit["n"].as_i64().is_some_and(|n| n >= 2) && fit["column_fits"] == json!(true) && fit["bubbles_fit"] == json!(true));
+    info.insert(format!("E281: {tag} fit"), fit.clone());
+    r.set(&format!("E281: {tag}: a) 400 unbroken characters in both bubbles stay inside the bubble and the column"), fit["n"].as_i64().is_some_and(|n| n >= 2) && fit["column_fits"] == json!(true) && fit["bubbles_fit"] == json!(true));
 
     // a tool call: its group, its `.call pre` and the column stay inside the column's width
     chat.say("RUNTOOL").await?;
@@ -88,8 +91,8 @@ async fn drive(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Valu
     pg.until_fn(20.0, || async { Ok(chat.tools_fit().await?["pres"].as_i64().is_some_and(|n| n > 0)) }).await?;
     chat.open_tools().await?;
     let tool = chat.tools_fit().await?;
-    info.insert(format!("{tag} tool_fit"), tool.clone());
-    r.set(&format!("{tag}: b) the tool call's group, `.call pre` and the column stay inside the column"), tool["pres"].as_i64().is_some_and(|n| n > 0) && tool["column_fits"] == json!(true) && tool["inside"] == json!(true));
+    info.insert(format!("E281: {tag} tool_fit"), tool.clone());
+    r.set(&format!("E281: {tag}: b) the tool call's group, `.call pre` and the column stay inside the column"), tool["pres"].as_i64().is_some_and(|n| n > 0) && tool["column_fits"] == json!(true) && tool["inside"] == json!(true));
 
     // c) the view is mounted again while an inquiry was just opened
     chat.say("ask me").await?;
@@ -99,55 +102,54 @@ async fn drive(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Valu
         return Err("the chat view never drew again after the reload".into());
     }
     let asked = until(pg, |g| len_of(&g["inquiries"]) > 0, 30.0).await?;
-    info.insert(format!("{tag} asked"), json!({"inquiries": asked["inquiries"], "pill": asked["state"]["pill"]}));
-    r.set(&format!("{tag}: c1) the mounted-again view draws the inquiry card and the state pill says it asks"), len_of(&asked["inquiries"]) == 1 && asked["state"]["pill"].as_str().is_some_and(|p| p.contains("asks")));
+    info.insert(format!("E281: {tag} asked"), json!({"inquiries": asked["inquiries"], "pill": asked["state"]["pill"]}));
+    r.set(&format!("E281: {tag}: c1) the mounted-again view draws the inquiry card and the state pill says it asks"), len_of(&asked["inquiries"]) == 1 && asked["state"]["pill"].as_str().is_some_and(|p| p.contains("asks")));
     let before = len_of(&asked["agent"]);
     chat.say("ping").await?;
     let live = until(pg, |g| g["agent"].as_array().is_some_and(|a| a.iter().any(|m| m.as_str().is_some_and(|t| t.contains("pong live")))), 30.0).await?;
-    info.insert(format!("{tag} live"), json!({"agent": live["agent"], "before": before}));
-    r.set(&format!("{tag}: c2) the mounted-again view draws a later answer live"), len_of(&live["agent"]) > before);
+    info.insert(format!("E281: {tag} live"), json!({"agent": live["agent"], "before": before}));
+    r.set(&format!("E281: {tag}: c2) the mounted-again view draws a later answer live"), len_of(&live["agent"]) > before);
     let errs = page_errors(&pg.logs());
-    info.insert(format!("{tag} errors"), json!(errs));
-    r.set(&format!("{tag}: c3) the console holds no badge error"), !errs.iter().any(|e| e.contains("badge") || e.contains("dataset")));
+    info.insert(format!("E281: {tag} errors"), json!(errs));
+    r.set(&format!("E281: {tag}: c3) the console holds no badge error"), !errs.iter().any(|e| e.contains("badge") || e.contains("dataset")));
     Ok(())
 }
 
-/// The runs of this test (its registry tag's runs): each Chrome run opens the page at the viewport the registry gives it
-/// (#926), the chat seeded for it as records (the host restarted) and deleted after. A run WebKitGTK drives is not a page of this probe: its note says so.
-async fn run(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, Value>, test: &str) -> Result<()> {
+/// The runs of this case: the runs its registry tag lists (#926).
+fn runs() -> Result<(ui_registry::Config, Vec<Run>)> {
     let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
+    let runs = ui_registry::runs_of(&cfg, &all, TEST)?;
+    Ok((cfg, runs))
+}
+
+/// The chats as records the group's launch seeds, each with its provider at the stub: one per
+/// Chrome run (a run makes its own chat: a deleted chat's history would come back under the same id).
+pub fn chats(stub: &Mock) -> Result<(Vec<Value>, Vec<(String, Value)>)> {
     let plug = json!({"handler_module": "vllm_backend.tools", "endpoint": stub.url(), "model": "stub", "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"});
-    for run in ui_registry::runs_of(&cfg, &all, test)? {
+    let (cfg, runs) = runs()?;
+    let ids: Vec<String> = runs.iter().filter(|run| cfg.driver(**run) == Driver::Chrome).map(|run| format!("chat_e281_{}", run.name())).collect();
+    let at: Vec<(&str, [i64; 4])> = ids.iter().map(|id| (id.as_str(), [300, 200, 440, 520])).collect();
+    Ok(chat_cells(&plug, &at))
+}
+
+/// The runs of this case on the group's host: each Chrome run opens the page at the viewport the registry gives it
+/// (#926), the run's chat (seeded at launch) the only cell shown, and deleted after; each page closed with the origin's storage cleared. A run WebKitGTK drives is not a page of this probe: its note says so.
+pub async fn case(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
+    stub.set_script(responder);
+    let (cfg, runs) = runs()?;
+    for run in runs {
         if cfg.driver(run) != Driver::Chrome {
-            info.insert(format!("{} run", run.name()), json!("not here: WebKitGTK is driven by its own probe (E88)"));
+            info.insert(format!("E281: {} run", run.name()), json!("not here: WebKitGTK is driven by its own probe (E88)"));
             continue;
         }
         let id = format!("chat_e281_{}", run.name());
-        let (cells, agents) = chat_cells(&plug, &[(id.as_str(), [300, 200, 440, 520])]);
-        rig.stop().await;
-        rig.init(&cells, &agents, false).await?;
+        reset::hide_except(rig, "canvas_root", &[id.as_str()]).await?;
         let rp = rig.run_page(&cfg, run, &[]).await?;
         let res = drive(rig, &rp, r, info, run.name()).await;
-        rig.close_page(rp).await?;
+        reset::clear_page(rig, rp).await?;
         res?;
-        rig.page_call("canvas_root", "canvas_root", json!({"type": "delete", "id": format!("chat_e281_{}", run.name())})).await?;
+        rig.page_call("canvas_root", "canvas_root", json!({"type": "delete", "id": id})).await?;
     }
-    r.set("d) the stub answered the passes", stub.pass_count() >= 5);
+    r.set("E281: d) the stub answered the passes", stub.pass_count() >= 5);
     Ok(())
-}
-
-async fn main(ctx: Ctx) -> Result<Outcome> {
-    let mut rig = Rig::new(&ctx.dir, false)?;
-    rig.build(&["vllm"], None).await?;
-    let stub = Mock::vllm("stub").await?;
-    stub.set_script(responder);
-    rig.make_home()?;
-    let (mut r, mut info) = (Checks::default(), Map::new());
-    let test = ctx.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let res = run(&mut rig, &stub, &mut r, &mut info, &test).await;
-    rig.stop().await;
-    stub.write_requests(&rig.art.join("stub").join("stub"))?;
-    stub.stop();
-    res?;
-    Ok(r.finish(&mut rig, info, 4000))
 }

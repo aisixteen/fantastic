@@ -1,112 +1,248 @@
-//! E280 chat_hidden_thinking (#973): an Anthropic chat whose model starts an EMPTY thinking
-//! block (display off: `content_block_start` thinking "", no text) is THINKING to the view.
+//! E280 chat_hidden_thinking — the HOST of the Chat-B group (#925): the chat view's cases on ONE
+//! host, each its own pass or fail.
 //!
-//! Why whole product: the Anthropic stream stub, the canvas page and the chat renderer run in a real browser, and the thinking box is read from the drawn DOM.
+//! Why whole product: every case drives the canvas page in a real browser over the packaged host
+//! and a stub model, and reads what it checks from the drawn DOM (each `case.rs` says what).
 //!
-//! The stub answers the person with an empty thinking block held open `HOLD` s, then words.
-//! a) while the block is open the chat view shows a live thinking box and a working state;
-//! b) after it, the answer is drawn, and no thinking box with text remains.
+//! The launch: one host on a fresh project, one stub model per case (Anthropic for E280 and E304,
+//! vLLM for E281 and E298), and every case's chats with their providers seeded as records at once
+//! (distinct ids: a chat's provider at a stub is a record no call makes). The cases are the
+//! `cases:` of its `test.yaml`, in that order, each under its own budget (its old
+//! `limits.seconds`). Each case is reset through calls, never by a restart: what the last case
+//! made on the canvas goes (the canvas's children against the launch's) and every cell but the
+//! case's own chats is hidden (they share rects: a real click lands on the case's own); each case
+//! closes its page with the origin's storage cleared ([`reset::clear_page`]), so the next one
+//! opens a fresh page. Every check keeps its name, prefixed `<case id>: `.
+//!
+//! | case | what it checks | its chats |
+//! |---|---|---|
+//! | E280 | an empty thinking block shows as thinking, then words (#973) | chat_e280 |
+//! | E281 | long text wraps in bubble and column; live rows after a remount (#1001, #994), per Chrome run | chat_e281_wide, chat_e281_narrow |
+//! | E298 | a chat's embed cards for a terminal and a chat, live and after a socket drop (#515) | chat_e298, other_e298; term_e298 made by a page `create` |
+//! | E304 | each pass's cost and the head total; nothing for an unpriced chat (#970) | chat_e304, chat_e304u |
+
+#[path = "case.rs"]
+mod e280;
+#[path = "../E281_chat_long_text_badge_gone/case.rs"]
+mod e281;
+#[path = "../E298_embed_cards/case.rs"]
+mod e298;
+#[path = "../E304_chat_cost/case.rs"]
+mod e304;
 
 use fantastic_e2e::browser::ordered_checks::Checks;
-use fantastic_e2e::browser::rig::{chat_cells, Rig};
-use fantastic_e2e::cdp::Page;
-use fantastic_e2e::ui::Ui;
-use fantastic_e2e::mocks::{newest_message, Mock, Plan, DONE};
+use fantastic_e2e::browser::reset;
+use fantastic_e2e::browser::rig::Rig;
+use fantastic_e2e::group::{self, Case, Fut};
+use fantastic_e2e::mocks::Mock;
 use fantastic_e2e::probe::{Ctx, Probe};
-use fantastic_e2e::value::truthy;
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
-pub const PROBE: Probe = Probe { id: "chat_hidden_thinking", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
+pub const PROBE: Probe = Probe {
+    id: "chat_hidden_thinking",
+    endpoints: &[],
+    roster: &[],
+    run: |ctx| Box::pin(main(ctx)),
+};
 
-/// How long the stub holds its empty thinking block open.
-const HOLD: f64 = 10.0;
-/// The phases the view calls working.
-const WORKING: [&str; 2] = ["thinking", "streaming"];
-const ASK: &str = "think quietly";
-const WORDS: &str = "Thought it over.";
+const CANVAS: &str = "canvas_root";
+/// The group's one launch state: the host with every case's chats seeded, a stub per case.
+const LAUNCH: &str = "chats";
+/// The cases of this group, each with its budget: its old `limits.seconds`.
+const CASES: [(&str, f64); 4] = [
+    ("E280", 90.0),
+    ("E281", 90.0),
+    ("E298", 150.0),
+    ("E304", 120.0),
+];
 
-fn responder(req: &Value) -> (String, Plan) {
-    if newest_message(req).contains(ASK) {
-        return (format!("<think></think>{WORDS} {DONE}"), Plan::stalled_mid(HOLD));
+static DIR: OnceLock<PathBuf> = OnceLock::new();
+/// What the launch leaves once it ends (or fails): its rig, the host stopped, with the checks and
+/// the notes of every case; the verdict is written on it.
+static LEFT: Mutex<Option<(Rig, Checks, Map<String, Value>)>> = Mutex::new(None);
+
+/// One stub model per case: a script, the token counts and the pass count stay the case's own.
+struct Stubs {
+    e280: Mock,
+    e281: Mock,
+    e298: Mock,
+    e304: Mock,
+}
+
+impl Stubs {
+    fn all(&self) -> [(&'static str, &Mock); 4] {
+        [
+            ("E280", &self.e280),
+            ("E281", &self.e281),
+            ("E298", &self.e298),
+            ("E304", &self.e304),
+        ]
     }
-    (format!("ok {DONE}"), Plan::default())
 }
 
-/// The view now: a live thinking box, the state pill's phase, the thinking boxes' texts, the agent bubbles.
-async fn look(ui: &Ui<'_>) -> Result<Value> {
-    let chat = ui.chat(0);
-    let (phase, _) = chat.phase().await?;
-    let t = chat.thinking().await?;
-    let rows = chat.rows().await?;
-    if rows.as_object().is_none_or(|o| o.is_empty()) {
-        return Ok(Value::Null);
+/// ONE LAUNCH FOR THE GROUP: the host, the stubs, and what each case reads and writes.
+struct World {
+    rig: Rig,
+    stubs: Stubs,
+    /// Each case's own chats: the cells its page shows.
+    own: BTreeMap<&'static str, Vec<String>>,
+    /// The canvas's children right after the launch: anything else a case made.
+    launched: BTreeSet<String>,
+    r: Checks,
+    info: Map<String, Value>,
+}
+
+/// The build, the stubs, every case's chats seeded at once, and the canvas's children then.
+async fn up(
+    rig: &mut Rig,
+) -> Result<(Stubs, BTreeMap<&'static str, Vec<String>>, BTreeSet<String>)> {
+    rig.build(&["anthropic", "vllm"], None).await?;
+    let stubs = Stubs {
+        e280: Mock::anthropic("stub").await?,
+        e281: Mock::vllm("stub").await?,
+        e298: Mock::vllm("stub").await?,
+        e304: Mock::anthropic("stub").await?,
+    };
+    rig.make_home()?;
+    let seeds = [
+        ("E280", e280::chats(&stubs.e280)),
+        ("E281", e281::chats(&stubs.e281)?),
+        ("E298", e298::chats(&stubs.e298.url())),
+        ("E304", e304::chats(&stubs.e304)),
+    ];
+    let (mut cells, mut agents, mut own) = (Vec::new(), Vec::new(), BTreeMap::new());
+    for (id, (c, a)) in seeds {
+        let ids = c
+            .iter()
+            .filter_map(|v| v["id"].as_str().map(str::to_string))
+            .collect();
+        own.insert(id, ids);
+        cells.extend(c);
+        agents.extend(a);
     }
-    Ok(json!({"live": t["live"], "phase": phase, "thoughts": t["thoughts"], "agent": rows["agent"]}))
-}
-
-async fn until(pg: &Page, pred: impl Fn(&Value) -> bool, secs: f64) -> Result<Value> {
-    let got = std::sync::Mutex::new(json!({}));
-    let ui = Ui::new(pg);
-    pg.until_fn(secs, || async {
-        let now = look(&ui).await?;
-        let hit = truthy(&now) && pred(&now);
-        *got.lock().expect("lock") = now;
-        Ok(hit)
-    })
-    .await?;
-    Ok(got.into_inner().expect("lock"))
-}
-
-async fn drive(stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    let chat = Ui::new(pg).chat(0);
-    if !chat.wait_drawn(30.0).await? {
-        return Err("the chat view never drew".into());
-    }
-    chat.say(ASK).await?;
-    // the live box AND a working phase in ONE snapshot (an event wait, 3 s short of the hold).
-    // The phase is `streaming`, not `thinking`, while the empty block is open: the chat's first
-    // streamed piece is the `<think>` marker itself, and its first piece emits `streaming`
-    // (fantastic-ai agent_loop.rs `LiveView::send`); so either working phase is accepted.
-    let live = until(pg, |v| v["live"].as_i64().unwrap_or(0) > 0 && WORKING.contains(&v["phase"].as_str().unwrap_or("")), HOLD - 3.0).await?;
-    info.insert("while_open".into(), live.clone());
-    let working = WORKING.contains(&live["phase"].as_str().unwrap_or(""));
-    r.set("a) an empty thinking block shows a live thinking box and a working state", live["live"].as_i64().unwrap_or(0) > 0 && working);
-    let after = until(pg, |v| v["agent"].as_array().is_some_and(|a| a.iter().any(|m| m.as_str().is_some_and(|t| t.contains(WORDS)))) && v["live"].as_i64() == Some(0), 30.0).await?;
-    info.insert("after".into(), after.clone());
-    let answered = after["agent"].to_string().contains(WORDS);
-    // NO THOUGHT TEXT: while the block was open its box was drawn and held no text; once the block
-    // closed with none, the view removed the box (an empty thinking draft is dropped), so none is left.
-    let empty_while_open = live["thoughts"].as_array().is_some_and(|a| !a.is_empty() && a.iter().all(|t| t.as_str() == Some("")));
-    let no_text = empty_while_open && after["thoughts"].as_array().is_some_and(Vec::is_empty);
-    r.set("b) the answer is drawn after the block closes, no thought text kept", answered && no_text && after["live"].as_i64() == Some(0));
-    r.set("c) the stub answered the pass", stub.pass_count() >= 1);
-    Ok(())
-}
-
-async fn run(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    // the chat and its provider, seeded as records
-    let plug = json!({"handler_module": "anthropic_backend.tools", "endpoint": stub.url(), "model": "stub", "context_window": 32768});
-    let (cells, agents) = chat_cells(&plug, &[("chat_e280", [300, 200, 440, 520])]);
     rig.init(&cells, &agents, false).await?;
-    let rp = rig.page(1600, 1000, &[]).await?;
-    let res = drive(stub, &rp, r, info).await;
-    rig.close_page(rp).await?;
-    res
+    let launched = reset::children(rig, CANVAS).await?;
+    Ok((stubs, own, launched))
+}
+
+fn launch(_: &str) -> Fut<'_, World> {
+    Box::pin(async move {
+        let dir = DIR.get().ok_or("the group's test dir is not set")?;
+        let mut rig = Rig::new(dir, false)?;
+        match up(&mut rig).await {
+            Ok((stubs, own, launched)) => Ok(World {
+                rig,
+                stubs,
+                own,
+                launched,
+                r: Checks::default(),
+                info: Map::new(),
+            }),
+            Err(e) => {
+                rig.stop().await;
+                *LEFT.lock().map_err(|_| "a poisoned lock")? =
+                    Some((rig, Checks::default(), Map::new()));
+                Err(e)
+            }
+        }
+    })
+}
+
+fn reset<'a>(w: &'a mut World, c: &'a Case) -> Fut<'a, ()> {
+    Box::pin(async move {
+        // what the last case made and left on the canvas (E298's terminal, when its play
+        // stopped before deleting it), newest first
+        reset::delete_new(&w.rig, CANVAS, CANVAS, &w.launched).await?;
+        // the case's own chats alone are shown: the others share their rects
+        let keep: Vec<&str> = w
+            .own
+            .get(c.id.as_str())
+            .map(|v| v.iter().map(String::as_str).collect())
+            .unwrap_or_default();
+        reset::hide_except(&w.rig, CANVAS, &keep).await
+    })
+}
+
+fn play<'a>(w: &'a mut World, c: &'a Case) -> Fut<'a, ()> {
+    Box::pin(async move {
+        let World {
+            rig,
+            stubs,
+            r,
+            info,
+            ..
+        } = w;
+        match c.id.as_str() {
+            "E280" => e280::case(rig, &stubs.e280, r, info).await,
+            "E281" => e281::case(rig, &stubs.e281, r, info).await,
+            "E298" => e298::case(rig, &stubs.e298, r, info).await,
+            "E304" => e304::case(rig, &stubs.e304, r, info).await,
+            other => Err(format!("{other}: no such case in this group").into()),
+        }
+    })
+}
+
+fn end(mut w: World) -> Fut<'static, ()> {
+    Box::pin(async move {
+        w.rig.stop().await;
+        let mut wrote = Ok(());
+        for (id, stub) in w.stubs.all() {
+            if wrote.is_ok() {
+                wrote = stub.write_requests(&w.rig.art.join("stub").join(id));
+            }
+            stub.stop();
+        }
+        *LEFT.lock().map_err(|_| "a poisoned lock")? = Some((w.rig, w.r, w.info));
+        wrote
+    })
+}
+
+/// The cases the `cases:` of `dir`'s `test.yaml` lists, in that order, each with its budget; an
+/// id that is not a case of this group is that case's failure.
+fn cases(dir: &Path) -> Result<(Vec<Case>, Vec<group::Outcome>)> {
+    let spec: Value = serde_yaml::from_str(&std::fs::read_to_string(dir.join("test.yaml"))?)?;
+    let listed: Vec<&str> = spec
+        .get("cases")
+        .and_then(Value::as_array)
+        .map(|v| v.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let (mut run, mut out) = (Vec::new(), Vec::new());
+    for id in listed {
+        match CASES.iter().find(|(c, _)| *c == id) {
+            Some((_, secs)) => run.push(Case::new(id, LAUNCH, *secs)),
+            None => out.push(group::Outcome {
+                id: id.to_string(),
+                ok: false,
+                note: format!("{id}: `cases:` names no case of this group"),
+            }),
+        }
+    }
+    Ok((run, out))
 }
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
-    let mut rig = Rig::new(&ctx.dir, false)?;
-    rig.build(&["anthropic"], None).await?;
-    let stub = Mock::anthropic("stub").await?;
-    stub.set_script(responder);
-    rig.make_home()?;
-    let (mut r, mut info) = (Checks::default(), Map::new());
-    let res = run(&mut rig, &stub, &mut r, &mut info).await;
-    rig.stop().await;
-    stub.write_requests(&rig.art.join("stub").join("stub"))?;
-    stub.stop();
-    res?;
-    Ok(r.finish(&mut rig, info, 4000))
+    let _ = DIR.set(ctx.dir.clone());
+    let (run, mut outcomes) = cases(&ctx.dir)?;
+    outcomes.extend(group::run(&run, launch, reset, play, end).await);
+    if outcomes.is_empty() {
+        return Err("the group ran no case: its test.yaml lists none under `cases:`".into());
+    }
+    let left = LEFT.lock().map_err(|_| "a poisoned lock")?.take();
+    let (mut rig, mut r, mut info) = match left {
+        Some(l) => l,
+        None => (Rig::new(&ctx.dir, false)?, Checks::default(), Map::new()),
+    };
+    // a case that ended in an error or over its budget fails as itself, its note the check
+    for o in &outcomes {
+        info.insert(o.id.clone(), json!(o.note));
+        if !o.ok {
+            r.set(&o.note, false);
+        }
+    }
+    Ok(r.finish(&mut rig, info, 15000))
 }

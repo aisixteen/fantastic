@@ -17,19 +17,19 @@
 //! The embed-loop depth cap and the same refusal reason in a cell and in a card are JS units
 //! (`client_renderers.test.js`); a browser probe of a refused card needs an agent the page may
 //! place as a cell yet not render, which the page's leg never has.
+//!
+//! Runs as a case of E280's group (#925): [`chats`] is seeded at the group's launch, and [`case`]
+//! plays on that host with its own stub, its two chats the only cells shown; every check is named `E298: <its name>`.
 
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
+use fantastic_e2e::browser::reset;
 use fantastic_e2e::browser::rig::{chat_cells, Rig};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::fixtures::line_fold::DONE;
 use fantastic_e2e::mocks::Mock;
-use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::ui::Ui;
-use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
-
-pub const PROBE: Probe = Probe { id: "embed_cards", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
 const CANVAS: &str = "canvas_root";
 const CHAT: &str = "chat_e298";
@@ -42,8 +42,8 @@ fn call(name: &str, args: &Value) -> String {
     json!({"name": "send", "arguments": {"routing": {"target_id": CHAT}, "payload": payload}}).to_string()
 }
 
-/// The two chats as records, each with its provider at the stub, at their cells.
-fn chats(endpoint: &str) -> (Vec<Value>, Vec<(String, Value)>) {
+/// The two chats as records the group's launch seeds, each with its provider at the stub, at their cells.
+pub fn chats(endpoint: &str) -> (Vec<Value>, Vec<(String, Value)>) {
     let plug = json!({"handler_module": "vllm_backend.tools", "endpoint": endpoint, "model": "stub", "context_window": 32768, "max_tokens": 4096,
                       "kv_slots": 4, "kv_overflow": "evict"});
     chat_cells(&plug, &[(CHAT, [40, 40, 440, 520]), (OTHER, [520, 40, 440, 520])])
@@ -87,29 +87,29 @@ async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map
     ]);
     chat.say("show them").await?;
     let term_card = ui.until(30.0, || async { chat.card_part(TERM, "terminal").present().await }).await?;
-    r.set("a) the terminal's card draws the terminal renderer", term_card);
+    r.set("E298: a) the terminal's card draws the terminal renderer", term_card);
     let chat_card = ui.until(30.0, || async { chat.card_part(OTHER, "dialog").present().await }).await?;
-    r.set("b) the second chat's card draws the chat renderer", chat_card);
+    r.set("E298: b) the second chat's card draws the chat renderer", chat_card);
     chat.wait_quiet(60.0, 3.0).await?;
     let live = both_draw(rig, stub, &ui, "live-e298").await?;
-    info.insert("live".into(), json!([live.0, live.1]));
-    r.set("c) a live update draws in the card and in the cell alike", live.0 && live.1);
+    info.insert("E298: live".into(), json!([live.0, live.1]));
+    r.set("E298: c) a live update draws in the card and in the cell alike", live.0 && live.1);
     pg.js(CUT_JS).await?;
     let back = ui.until(60.0, || async { pg.js_true("window.__ws && window.__ws !== window.__old && window.__ws.readyState === 1").await }).await?;
-    r.set("d) the page's socket came back", back);
+    r.set("E298: d) the page's socket came back", back);
     let resumed = both_draw(rig, stub, &ui, "after-cut-e298").await?;
-    info.insert("resumed".into(), json!([resumed.0, resumed.1]));
-    r.set("d) after the drop the card (still there) and the cell draw the next answer", resumed.0 && resumed.1 && chat.card(OTHER).present().await?);
+    info.insert("E298: resumed".into(), json!([resumed.0, resumed.1]));
+    r.set("E298: d) after the drop the card (still there) and the cell draw the next answer", resumed.0 && resumed.1 && chat.card(OTHER).present().await?);
     stub.reply(&[&format!("{}\ntaken out.\n{DONE}", call("unembed", &json!({"id": TERM}))), &format!("done. {DONE}")]);
     chat.say("take the terminal out").await?;
     let gone = ui.until(30.0, || async { Ok(!chat.card(TERM).present().await?) }).await?;
-    r.set("e) unembed takes the terminal's card out, the chat's card stays", gone && chat.card(OTHER).present().await?);
+    r.set("E298: e) unembed takes the terminal's card out, the chat's card stays", gone && chat.card(OTHER).present().await?);
     rig.page_call(CANVAS, CANVAS, json!({"type": "delete", "id": TERM})).await?;
     let unwatched = ui
         .until(30.0, || async { pg.js_true(&format!("window.__sent.some(f => f && f.type === 'unwatch' && f.src === {})", json!(TERM))).await })
         .await?;
-    r.set("f) unembed and the cell's removal tear the terminal's watch down: the page unwatches it", unwatched);
-    info.insert("passes".into(), json!(stub.pass_count()));
+    r.set("E298: f) unembed and the cell's removal tear the terminal's watch down: the page unwatches it", unwatched);
+    info.insert("E298: passes".into(), json!(stub.pass_count()));
     Ok(())
 }
 
@@ -126,10 +126,9 @@ async fn place(rig: &Rig, mut rec: Value) -> Result<()> {
     Ok(())
 }
 
-async fn run(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    // the chats seeded as records; the terminal made live by the page
-    let (cells, agents) = chats(&stub.url());
-    rig.init(&cells, &agents, false).await?;
+/// The case on the group's host: its chats seeded at launch and the only cells shown; the terminal made live by the page;
+/// its page closed with the origin's storage cleared.
+pub async fn case(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
     let rp = rig.page(1900, 1000, &[]).await?;
     place(rig, json!({"id": TERM, "handler_module": "exec_bridge.tools", "cwd": ".", "inherit_env": ["*"], "shell": "login", "x": 1000, "y": 40, "w": 480, "h": 320})).await?;
     let st = rig.cell_call(TERM, json!({"type": "start", "pty": {"cols": 80, "rows": 24}})).await?;
@@ -138,21 +137,8 @@ async fn run(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, 
     }
     let res = drive(rig, stub, &rp, r, info).await;
     let errs = page_errors(&rp.logs());
-    rig.close_page(rp).await?;
+    reset::clear_page(rig, rp).await?;
     res?;
-    r.set("g) no page error", errs.is_empty());
+    r.set("E298: g) no page error", errs.is_empty());
     Ok(())
-}
-
-async fn main(ctx: Ctx) -> Result<Outcome> {
-    let mut rig = Rig::new(&ctx.dir, false)?;
-    rig.build(&["vllm"], None).await?;
-    let stub = Mock::vllm("stub").await?;
-    rig.make_home()?;
-    let (mut r, mut info) = (Checks::default(), Map::new());
-    let res = run(&mut rig, &stub, &mut r, &mut info).await;
-    rig.stop().await;
-    stub.stop();
-    res?;
-    Ok(r.finish(&mut rig, info, 3000))
 }
