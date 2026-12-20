@@ -278,7 +278,7 @@ async fn history_controls(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<S
     // #1277: the pages lose and repeat rows (an id bound over the sent order); fixed, they give every row once
     let every_row_once = said > 0 && ids.len() as i64 == said && distinct as i64 == said;
     let first_hidden = !strings(&chat.rows().await?["user"]).iter().any(|m| m.contains("hello there"));
-    let mut loaded = false;
+    let (mut drew_first, mut none_left) = (false, false);
     let mut after = json!(null);
     if offered {
         // the control heads the dialog: the wheel scrolls up to it first, as a person does
@@ -292,17 +292,21 @@ async fn history_controls(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<S
         })
         .await?;
         earlier.click().await?;
-        loaded = ui.until(30.0, || async { Ok(strings(&chat.rows().await?["user"]).iter().any(|m| m.contains("hello there")) && !earlier.shown().await?) }).await?;
+        drew_first = ui.until(30.0, || async { Ok(strings(&chat.rows().await?["user"]).iter().any(|m| m.contains("hello there"))) }).await?;
+        none_left = drew_first && ui.until(5.0, || async { Ok(!earlier.shown().await?) }).await?;
         after = drawn().await?;
     }
-    info.insert("earlier".into(), json!({"sent": sent, "offered": got.into_inner().expect("lock"), "drawn": at_offer, "first_hidden": first_hidden, "loaded": loaded, "after_press": after, "total_after": total(rig).await?}));
-    // a known bug (#1277): the history's pages skip rows, so Earlier never reaches 0; the bug is
-    // gone once the pages give every row once, the control offers exactly the rows past the
-    // newest 300 and a press draws the first message with no Earlier left
+    info.insert("earlier".into(), json!({"sent": sent, "offered": got.into_inner().expect("lock"), "drawn": at_offer, "first_hidden": first_hidden, "drew_first": drew_first, "none_left": none_left, "after_press": after, "total_after": total(rig).await?}));
+    r.set(
+        "12 Earlier offers the rows the history holds past the newest 300, and a press draws the first message again",
+        offered && first_hidden && drew_first,
+    );
+    // a known bug (#1277): the history's pages skip and repeat rows, so Earlier never reaches 0;
+    // the bug is gone once the pages give every row once and no Earlier is left after the press
     r.known_bug(
         1277,
-        every_row_once && offered && first_hidden && loaded,
-        "12 Earlier offers the rows the history holds past the newest 300, and a press draws the first message again (history paging, #1277)",
+        every_row_once && none_left,
+        "12b the history's pages give every row once, so no Earlier is left after the press (history paging, #1277)",
     );
     // h) scrolled up by the wheel, the view offers Down; a press brings the last message back
     let down = chat.part("down")?;
