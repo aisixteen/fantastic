@@ -146,6 +146,17 @@ test("the host's restore selects what it shows; a pick says select or select_fil
   assert.deepEqual([vm.selected.value, vm.selPath.value], ["", "a.txt"]);
 });
 
+test("a file's open on the canvas says open_file, a folder's open_dir (#1100)", async () => {
+  const { bus: b, vm } = make();
+  await flush();
+  vm.openOnCanvas("docs/a.md", false);
+  vm.openOnCanvas("docs", true);
+  assert.deepEqual(b.posts.slice(1).map(([, m]) => m), [
+    { from: "agents", type: "open_file", path: "docs/a.md" },
+    { from: "agents", type: "open_dir", path: "docs" },
+  ]);
+});
+
 test("a host showing nothing: the first chat row is selected, as a click would", async () => {
   const { bus: b, vm } = make();
   await flush();

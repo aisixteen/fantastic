@@ -731,8 +731,9 @@ export class AgentsVM extends ViewModel {
 
   setFilter(q) { this.filter.value = String(q == null ? "" : q); }
 
-  /** Open `path` on the canvas (its ↗, or a drag out of the panel). */
-  open(path, dir) { this.#post({ type: dir ? "open_dir" : "open_file", path: path }); }
+  /** Open `path` on the canvas (its ↗, or a drag out of the panel). Not `open`: that is the open
+   *  folders' signal, an own field that would hide a method of that name. */
+  openOnCanvas(path, dir) { this.#post({ type: dir ? "open_dir" : "open_file", path: path }); }
 
   /** An event of its agent: a phase or a line now, or what is due to be read. */
   heard(ev) {
@@ -1024,7 +1025,7 @@ function fileRow(vm, row, base, body) {
   b.addEventListener("click", function () { if (row.dir) vm.toggleDir(row.path); else vm.selectPath(row.path); });
   w.appendChild(b);
   var go = el("button", "go hov", "↗"); go.type = "button"; go.dataset.part = "row-open"; go.title = "Open " + row.name + " on the canvas"; go.setAttribute("aria-label", "Open " + row.name + " on the canvas");
-  go.addEventListener("click", function (e) { e.stopPropagation(); vm.open(row.path, row.dir); });
+  go.addEventListener("click", function (e) { e.stopPropagation(); vm.openOnCanvas(row.path, row.dir); });
   w.appendChild(go);
   // a drag out of the panel onto the canvas: the same "open on the canvas" message (the frame cannot
   // see the drop point; the host places it as its own open does); one that ended past the panel's
@@ -1033,7 +1034,7 @@ function fileRow(vm, row, base, body) {
   w.addEventListener("dragstart", function (e) { try { e.dataTransfer.setData("text/plain", row.path); } catch (x) {} });
   w.addEventListener("dragend", function (e) {
     var r = body ? body.getBoundingClientRect() : null;
-    if (r && (e.clientX < r.left || e.clientY < r.top || e.clientX > r.right || e.clientY > r.bottom)) vm.open(row.path, row.dir);
+    if (r && (e.clientX < r.left || e.clientY < r.top || e.clientX > r.right || e.clientY > r.bottom)) vm.openOnCanvas(row.path, row.dir);
   });
   return w;
 }
