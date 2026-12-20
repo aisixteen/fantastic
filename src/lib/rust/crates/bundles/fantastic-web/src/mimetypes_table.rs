@@ -122,6 +122,7 @@ pub const TYPES_MAP: &[(&str, &str)] = &[
     (".svg", "image/svg+xml"),
     (".tiff", "image/tiff"),
     (".tif", "image/tiff"),
+    (".webp", "image/webp"),
     (".ico", "image/vnd.microsoft.icon"),
     (".ras", "image/x-cmu-raster"),
     (".pnm", "image/x-portable-anymap"),

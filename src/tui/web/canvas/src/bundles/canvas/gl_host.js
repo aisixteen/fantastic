@@ -40,23 +40,25 @@ export function viewportMiddleInWorld(
 }
 
 /** Keep `renderer`'s clear colour on the skin's page colour: set at once, set again whenever the
- *  skin's values change (a skin picked, the backdrop changed). Returns the stop. */
-export function clearFollowsSkin(renderer, skin) {
+ *  skin's values change (a skin picked, the backdrop changed), and see-through while the page's
+ *  background (`background`, its view-model; null: none) shows an image behind the GL canvas.
+ *  Returns the stop. */
+export function clearFollowsSkin(renderer, skin, background = null) {
   return effect(() => {
     const c = skin.values.value.get("color.page.bg");
-    renderer.setClearColor(c.hex, c.alpha);
+    renderer.setClearColor(c.hex, background !== null && background.shown.value.image !== "" ? 0 : c.alpha);
   });
 }
 
 /** The page's ONE GL host, owned by the entrypoint: `ensure(opts)` makes it on the first call
  *  (a canvas that draws no GL part never loads three) and is the same one after; `now()` is it
  *  once made, else null. `make` is the host factory (a seam for tests). */
-export function glOwner(skin, make = createGlHost) {
+export function glOwner(skin, background, make = createGlHost) {
   let host = null;
   let making = null;
   return {
     ensure(opts) {
-      making ??= make({ ...opts, skin }).then((h) => (host = h));
+      making ??= make({ ...opts, skin, background }).then((h) => (host = h));
       return making;
     },
     now: () => host,
@@ -65,9 +67,9 @@ export function glOwner(skin, make = createGlHost) {
 
 /** The page's ONE GL scene. `opts`: {bg (the canvas element it draws on), camera() (the page's
  *  camera now: {z, ox, oy}), box() (the canvas pane's box), skin (the page's skin view-model: the
- *  clear colour)}. */
+ *  clear colour), background (the page's background view-model: an image shown clears see-through)}. */
 export async function createGlHost(opts) {
-  const { bg, camera: cameraNow, box, skin } = opts;
+  const { bg, camera: cameraNow, box, skin, background = null } = opts;
   const THREE = await import("three");
 
   // ALPHA ON, for every skin (a context attribute, set once): under a native
@@ -79,7 +81,7 @@ export async function createGlHost(opts) {
   const renderer = new THREE.WebGLRenderer({ canvas: bg, antialias: false, alpha: true, preserveDrawingBuffer: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   // the clear colour follows the skin: set now, and again on each skin change
-  const stopClear = clearFollowsSkin(renderer, skin);
+  const stopClear = clearFollowsSkin(renderer, skin, background);
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 2000);
