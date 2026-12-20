@@ -55,7 +55,7 @@ pub async fn attach_leg(
         u["updated"] == true,
         format!(":{} relay ref on creds: {}", k.port, short(&u, 240)),
     );
-    let create = json!({"type": "create_agent", "parent_id": "rest", "handler_module": "relay_connector.tools", "id": LEG,
+    let create = json!({"type": "create_agent", "parent_id": "rest", "handler_module": "relay_connector.tools", "id": LEG, "transport": "relay",
         "relay_url": format!("ws://127.0.0.1:{relay_port}"), "guid": me, "partner_guid": other,
         "credentials": {"store": "creds", "ref": "relay"}, "heartbeat": 0, "reconnect": 1,
         "can": lines(true)});
