@@ -15,22 +15,25 @@
 //! read through the page hook and the window's manifest (#927), the click is the window's own
 //! (hittable, then WebDriver's element click); WebDriver reads no console, so check 4 is noted
 //! there, not run.
+//! A CASE OF E276'S GROUP (#925), its last: E276's `probe.rs` runs it on the group's one launch,
+//! where `a` and `b` are seeded; the reset before it clears the browser's storage and puts the
+//! skin back; the peer canvas it makes is the next reset's to delete.
 
+use super::World;
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
 use fantastic_e2e::browser::page_hook::{self, PageState};
-use fantastic_e2e::browser::rig::{chat_cells, idle_plug, Rig};
+use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::capture::manifest::Manifest;
 use fantastic_e2e::capture::Surface;
 use fantastic_e2e::cdp::Page;
-use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::ui::{js, Ui, Q};
 use fantastic_e2e::ui_registry::{self, Config, Driver, Run};
 use fantastic_e2e::webdriver::{self, WebKitGtk};
-use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
 
-pub const PROBE: Probe = Probe { id: "canvas_fit_start", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
+/// The case id: the first word of each of its checks.
+pub const ID: &str = "E278";
 
 const PEER: &str = "canvas_second";
 /// The frames the page draws, sorted and joined (its semantic state).
@@ -41,7 +44,7 @@ async fn frames(ui: &Ui<'_>) -> Result<String> {
 const STATE: &str = "window.__fantastic.state()";
 
 async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, run: Run) -> Result<()> {
-    let tag = run.name();
+    let tag = &format!("{ID}: {}", run.name());
     let ui = Ui::new(pg);
     let canvas = ui.canvas();
     let list = ui.agents_list();
@@ -79,7 +82,7 @@ async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
 /// machine with no window (not Linux, no driver or display) notes why; E88 is the probe that
 /// requires one.
 async fn webkit(rig: &mut Rig, cfg: &Config, r: &mut Checks, info: &mut Map<String, Value>, run: Run) -> Result<()> {
-    let tag = run.name();
+    let tag = &format!("{ID}: {}", run.name());
     let why = if cfg!(target_os = "linux") { webdriver::missing() } else { Some(format!("WebKitGTK is Linux only (this is {})", std::env::consts::OS)) };
     if let Some(why) = why {
         info.insert(format!("{tag} run"), json!(format!("not run: {why}")));
@@ -98,7 +101,7 @@ async fn webkit(rig: &mut Rig, cfg: &Config, r: &mut Checks, info: &mut Map<Stri
 }
 
 async fn webkit_body(rig: &Rig, wk: &mut WebKitGtk, r: &mut Checks, info: &mut Map<String, Value>, run: Run) -> Result<()> {
-    let tag = run.name();
+    let tag = &format!("{ID}: {}", run.name());
     info.insert(format!("{tag} ua"), json!(wk.ua));
     // the page's viewport, as the window gave it (the window's own chrome takes some of its height)
     info.insert(format!("{tag} viewport"), wk.js("[innerWidth, innerHeight]").await?);
@@ -130,15 +133,18 @@ async fn webkit_body(rig: &Rig, wk: &mut WebKitGtk, r: &mut Checks, info: &mut M
     Ok(())
 }
 
-async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, test: &str) -> Result<()> {
-    // chat `a`, seeded as records (a provider that is never asked), and a second chat `b`: the
-    // click of check 4 needs another chat row (a non-chat row is no cell the canvas can load)
-    let (cells, agents) = chat_cells(&idle_plug(), &[("a", [40, 40, 520, 360]), ("b", [600, 40, 520, 360])]);
-    rig.init(&cells, &agents, false).await?;
+/// THE CASE (#925): each run its group's registry entry lists, on the group's host. Chat `a`
+/// (a provider that is never asked) and a second chat `b` were seeded as records at the group's
+/// launch (the host's `CHATS`): the click of check 4 needs another chat row (a non-chat row is no
+/// cell the canvas can load).
+pub async fn case(w: &mut World) -> Result<()> {
+    let World { rig, r, info, test, made, .. } = w;
     let peer = rig.page_call("canvas_root", "canvas_root", json!({"type": "new_canvas", "name": "second"})).await?;
     if peer["id"].as_str() != Some(PEER) {
         return Err(format!("no peer canvas: {peer}").into());
     }
+    // the canvas this case made: the next reset deletes it
+    made.push(("canvas_root".into(), "canvas_root".into(), PEER.into()));
     let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
     for run in ui_registry::runs_of(&cfg, &all, test)? {
         if cfg.driver(run) == Driver::Webkitgtk {
@@ -149,25 +155,10 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, test:
         rp.open(&rig.url_of(PEER)).await?;
         let res = body(rig, &rp, r, info, run).await;
         let errs = page_errors(&rp.logs());
-        info.insert(format!("{} page_errors", run.name()), json!(errs));
+        info.insert(format!("{ID}: {} page_errors", run.name()), json!(errs));
         rig.close_page(rp).await?;
         res?;
-        r.set(&format!("{}: 4 no page error", run.name()), errs.is_empty());
+        r.set(&format!("{ID}: {}: 4 no page error", run.name()), errs.is_empty());
     }
     Ok(())
-}
-
-async fn main(ctx: Ctx) -> Result<Outcome> {
-    let mut rig = Rig::new(&ctx.dir, false)?;
-    // the page's own default (no remembered choice): fit
-    rig.view = None;
-    rig.page_hook = true;
-    rig.build(&[], None).await?;
-    rig.make_home()?;
-    let (mut r, mut info) = (Checks::default(), Map::new());
-    let test = ctx.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let res = run(&mut rig, &mut r, &mut info, &test).await;
-    rig.stop().await;
-    res?;
-    Ok(r.finish(&mut rig, info, 3000))
 }

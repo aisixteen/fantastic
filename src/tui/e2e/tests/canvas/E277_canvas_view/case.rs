@@ -10,18 +10,21 @@
 //! the switch's pressed button, the boxes and the colours stay screen checks.
 //! It runs once in each Chrome run its registry tag lists (#926): wide drives the switch, the
 //! list and the columns; narrow (under the 768px breakpoint) is forced to col, with no switch.
+//! A CASE OF E276'S GROUP (#925): E276's `probe.rs` runs it on the group's one launch, where `a` and
+//! `b` are seeded; the reset before it deletes E276's chats, clears the browser's storage and puts
+//! the skin back.
 
+use super::World;
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
-use fantastic_e2e::browser::rig::{chat_cells, idle_plug, Rig};
+use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::cdp::Page;
-use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::ui::Ui;
 use fantastic_e2e::ui_registry::{self, Driver, Run};
-use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
 
-pub const PROBE: Probe = Probe { id: "canvas_view", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
+/// The case id: the first word of each of its checks.
+pub const ID: &str = "E277";
 
 const CANVAS: &str = "canvas_root";
 /// The strip the switch sits in, above a fit agent.
@@ -98,7 +101,7 @@ async fn skin_ok(ui: &Ui<'_>, rig: &Rig, name: &str, light: bool) -> Result<bool
 
 /// The wide run: the switch, a reload, the agents list, the columns and the skins.
 async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, run: Run) -> Result<()> {
-    let tag = run.name();
+    let tag = &format!("{ID}: {}", run.name());
     let ui = Ui::new(pg);
     let canvas = ui.canvas();
     let list = ui.agents_list();
@@ -173,7 +176,7 @@ async fn skin_ok_in_fit(ui: &Ui<'_>, rig: &Rig, name: &str, light: bool) -> Resu
 /// The narrow run: under the 768px breakpoint the canvas draws col whatever was chosen, and hides
 /// the switch; no sidebar is drawn (`sideHidden`, `canvas_state.js`).
 async fn narrow(pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, run: Run) -> Result<()> {
-    let tag = run.name();
+    let tag = &format!("{ID}: {}", run.name());
     let ui = Ui::new(pg);
     let canvas = ui.canvas();
     ui.until(30.0, || async { canvas.present().await }).await?;
@@ -190,40 +193,26 @@ async fn narrow(pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, run: R
     Ok(())
 }
 
-async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, test: &str) -> Result<()> {
-    // two chats (rows of the agents list), seeded as records: a provider that is never asked
-    let (cells, agents) = chat_cells(&idle_plug(), &[("a", [40, 40, 520, 360]), ("b", [640, 40, 520, 360])]);
-    rig.init(&cells, &agents, false).await?;
+/// THE CASE (#925): each run its group's registry entry lists, on the group's host. The two chats
+/// (rows of the agents list, on a provider that is never asked) were seeded as records at the
+/// group's launch (the host's `CHATS`).
+pub async fn case(w: &mut World) -> Result<()> {
+    let World { rig, r, info, test, .. } = w;
     let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
     for run in ui_registry::runs_of(&cfg, &all, test)? {
         if cfg.driver(run) != Driver::Chrome {
-            info.insert(format!("{} run", run.name()), json!("not here: WebKitGTK is driven by its own probe (E88)"));
+            info.insert(format!("{ID}: {} run", run.name()), json!("not here: WebKitGTK is driven by its own probe (E88)"));
             continue;
         }
         let rp = rig.run_page(&cfg, run, &[]).await?;
         let res = if run == Run::Narrow { narrow(&rp, r, info, run).await } else { body(rig, &rp, r, info, run).await };
         let errs = page_errors(&rp.logs());
-        info.insert(format!("{} page_errors", run.name()), json!(errs));
+        info.insert(format!("{ID}: {} page_errors", run.name()), json!(errs));
         rig.close_page(rp).await?;
         res?;
-        r.set(&format!("{}: 9 no page error", run.name()), errs.is_empty());
+        r.set(&format!("{ID}: {}: 9 no page error", run.name()), errs.is_empty());
     }
     Ok(())
-}
-
-async fn main(ctx: Ctx) -> Result<Outcome> {
-    let mut rig = Rig::new(&ctx.dir, false)?;
-    // the page's own default (no remembered choice): fit
-    rig.view = None;
-    rig.page_hook = true;
-    rig.build(&[], None).await?;
-    rig.make_home()?;
-    let (mut r, mut info) = (Checks::default(), Map::new());
-    let test = ctx.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let res = run(&mut rig, &mut r, &mut info, &test).await;
-    rig.stop().await;
-    res?;
-    Ok(r.finish(&mut rig, info, 3000))
 }
 
 #[cfg(test)]

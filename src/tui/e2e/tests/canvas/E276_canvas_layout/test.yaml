@@ -1,9 +1,10 @@
 # WHAT to measure and HOW LONG to allow — never a model or an endpoint. Scripted: no model.
 id: canvas_layout
 group: canvas
-title: "the canvas page is kernels | agents | canvas: the two lists draw by their own renderers, each column collapses and expands on its own, the canvas takes the width they free, in the light and the dark skin (#904)"
+title: "the layout group on one launch (#925): E276 the canvas page is kernels | agents | canvas, each column collapses and expands on its own, the canvas takes the width they free, in the light and the dark skin (#904); E277 the view switch fit | col | spatial (#905); E278 a canvas with no cell starts fit on the agents list's first agent (#905)"
 runner: probe.rs
 costs: free
 limits:
-  seconds: 180
+  seconds: 450
 env: {}
+cases: [E276, E277, E278]
