@@ -248,9 +248,7 @@ mod tests {
 
     #[test]
     fn the_yaml_lists_every_case_in_order() {
-        let dir = fantastic_e2e::repo_root().join("src/tui/e2e/tests/canvas/E53_panel_types");
-        let spec: Value =
-            serde_yaml::from_str(&std::fs::read_to_string(dir.join("test.yaml")).unwrap()).unwrap();
+        let spec: Value = serde_yaml::from_str(include_str!("test.yaml")).unwrap();
         let ids: Vec<&str> = CASES.iter().map(|(id, _)| *id).collect();
         assert_eq!(spec["cases"], json!(ids));
     }

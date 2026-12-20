@@ -265,9 +265,7 @@ mod tests {
 
     #[test]
     fn the_checked_in_yaml_lists_every_case_once_the_restart_last() {
-        let dir = fantastic_e2e::repo_root().join("src/tui/e2e/tests/canvas/E79_reload_repaint");
-        let spec: Value =
-            serde_yaml::from_str(&std::fs::read_to_string(dir.join("test.yaml")).unwrap()).unwrap();
+        let spec: Value = serde_yaml::from_str(include_str!("test.yaml")).unwrap();
         let (cases, unknown) = cases_of(&spec);
         assert!(unknown.is_empty(), "{unknown:?}");
         let ids: Vec<&str> = cases.iter().map(|c| c.id.as_str()).collect();
