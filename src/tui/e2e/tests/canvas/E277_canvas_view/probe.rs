@@ -127,6 +127,8 @@ async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
     if !found {
         return Ok(());
     }
+    // b sits below the fold of the whole tree: the wheel brings its row in, as a person scrolls to it
+    info.insert("wheeled_to_b".into(), json!(list.wheel_to(&list.row("b")).await?));
     list.click("b").await?;
     let ok = fit_fills(&ui, "b").await?;
     r.set("4 fit: a click on b in the agents list shows b", ok);

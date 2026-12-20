@@ -351,11 +351,14 @@ async fn drive(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, 
         _ => false,
     };
     r.set("3c they sit one level under the files agent", below);
+    // a row below the fold is wheeled in first, as a person scrolls to it before a click
+    list.wheel_to(&files.row("docs")).await?;
     files.row("docs").part("row-main").click().await?;
     r.set("3d a folder opens in place", pg.until_fn(20.0, || async { files.row("docs/a.md").present().await }).await?);
 
     // a row click selects the agent; the view mode decides what that draws: fit shows it in the pane
     canvas.set_view_mode("fit").await?;
+    list.wheel_to(&list.row(B)).await?;
     list.click(B).await?;
     r.set(
         "4b a click on a chat row opens its view: the page selects the chat and draws its cell",
@@ -369,6 +372,7 @@ async fn drive(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, 
     r.set("4c and the row is selected", pg.until_fn(10.0, || async { Ok(list.selected().await?.as_deref() == Some(B)) }).await?);
     canvas.set_view_mode("spatial").await?;
 
+    list.wheel_to(&files.row("docs/a.md")).await?;
     files.open("docs/a.md").await?;
     r.set(
         "5e a file's open button opens it on the canvas: a previewer of the file is a cell, drawn",
@@ -388,6 +392,7 @@ async fn drive(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, 
     list.set_full(true).await?;
     list.set_files(true).await?;
     pg.until_fn(30.0, || async { files.row("docs").present().await }).await?;
+    list.wheel_to(&files.row("docs")).await?;
     files.row("docs").part("row-main").click().await?;
     let opened = pg.until_fn(30.0, || async { files.row("docs/a.md").present().await }).await?;
     info.insert("after_reload".into(), json!({"opened": opened, "files": files.rows().await?, "files_on": list.files_on().await?, "full_on": list.full_on().await?}));
