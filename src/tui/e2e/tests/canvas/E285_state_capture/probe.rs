@@ -11,7 +11,8 @@
 //! each run's extras (an extra leaves a cell or the focus behind, so the extras come last, as in
 //! the plan). A case's reset deletes what the page made during the last case (the canvas's
 //! children before and after it: the preview's cell), makes the chats `c<i>` its state needs by
-//! the page's `create`, and opens its run's page when its group needs another one (the last
+//! the page's `create`, each with its idle vLLM provider beneath it by the kernel's
+//! `create_agent` (no restart), and opens its run's page when its group needs another one (the last
 //! page closed, the origin's localStorage cleared); its play sets the state through the hook and
 //! keeps it by [`capture::shoot`].
 //! The runs are the registry's for this test (#926, `ui_registry::runs_of`): each run's states
@@ -27,7 +28,7 @@ use fantastic_e2e::browser::builds;
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
 use fantastic_e2e::browser::page_hook;
 use fantastic_e2e::browser::reset;
-use fantastic_e2e::browser::rig::{Rig, RigPage};
+use fantastic_e2e::browser::rig::{idle_plug, Rig, RigPage};
 use fantastic_e2e::capture::{self, report, Extra, Fut, State, Step, Surface};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::group::{self, Case};
@@ -70,18 +71,29 @@ async fn debug_binary(rig: &Rig) -> Result<PathBuf> {
     Ok(dst)
 }
 
-/// Chats `c<from>`..`c<to>`, cells of the canvas made by the page's `create` (no provider: a
-/// chat needed only as a cell, as S01 makes its chats), two to a row.
+/// Chats `c<from>`..`c<to>`, cells of the canvas made by the page's `create`, two to a row, each
+/// naming its provider `c<i>_provider`, made beneath it at once by the kernel's `create_agent`
+/// as the page asks it: [`idle_plug`]'s fields (a provider that is never asked) and no lines
+/// (the page's leg holds none on the store to hand out).
 async fn chats(rig: &Rig, from: usize, to: usize) -> Result<()> {
     for i in from..to {
         let id = format!("c{i}");
+        let provider = format!("{id}_provider");
         let x = 40 + 560 * (i64::try_from(i % 2)?);
         let y = 40 + 400 * (i64::try_from(i / 2)?);
         let made = rig
-            .page_call(CANVAS, CANVAS, json!({"type": "create", "record": {"id": id, "handler_module": "ai_chat.tools", "model": "none", "memory_store_id": "memory"}, "meta": {"x": x, "y": y, "w": 520, "h": 360}}))
+            .page_call(CANVAS, CANVAS, json!({"type": "create", "record": {"id": id, "handler_module": "ai_chat.tools", "model": "none", "memory_store_id": "memory", "provider_id": provider}, "meta": {"x": x, "y": y, "w": 520, "h": 360}}))
             .await?;
         if let Some(e) = made.get("error") {
             return Err(format!("create {id}: {e}").into());
+        }
+        let mut p = idle_plug();
+        for (k, v) in [("type", json!("create_agent")), ("parent_id", json!(id)), ("id", json!(provider)), ("memory_store_id", json!("memory"))] {
+            p[k] = v;
+        }
+        let made = rig.page_call(CANVAS, "kernel", p).await?;
+        if let Some(e) = made.get("error") {
+            return Err(format!("create_agent {provider} under {id}: {e}").into());
         }
     }
     Ok(())

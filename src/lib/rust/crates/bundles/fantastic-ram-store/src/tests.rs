@@ -1207,76 +1207,32 @@ async fn the_append_refusals_read_their_texts_from_the_resource_file() {
     );
 }
 
-/// One text pinned: its key, the parameters it is rendered with, the text the code built.
-type Pinned<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a str);
-
+/// Every refusal key with the parameters the code renders it with (#760): each key is named by
+/// the code and renders with exactly these parameters (a mismatch panics). The texts themselves
+/// live only in `res/refusals.txt`.
 #[test]
-fn the_refusal_texts_read_as_the_code_built_them() {
-    let cases: [Pinned<'_>; 12] = [
-        (
-            "no_guid",
-            &[],
-            "ram_store: this kernel has no guid yet — the store keys every row by it",
-        ),
-        ("no_guid_hint", &[], "boot the kernel root first (it mints the guid)"),
-        (
-            "no_origin",
-            &[],
-            "ram_store: a call with no origin is refused — work that lost its identity is never the operator",
-        ),
-        (
-            "no_origin_hint",
-            &[],
-            "spawn work with spawn_inherit or spawn_task so it keeps its identity",
-        ),
-        (
-            "append_exists",
-            &[("rid", "3")],
-            "append: row 3 already exists for this owner",
-        ),
-        (
-            "append_missing_refs",
-            &[("rid", "3"), ("refs", "[1, 2]")],
-            "append: row 3 refs rows that do not exist for this owner: [1, 2]",
-        ),
-        (
-            "put_bytes_data",
-            &[],
-            "data (the raw bytes, as the request body)",
-        ),
-        (
-            "get_bytes_none",
-            &[("key", "k")],
-            "get_bytes: no bytes under ref `k`",
-        ),
-        (
-            "copy_exists",
-            &[("rid", "3"), ("to", "bob")],
-            "copy: row 3 already exists for bob",
-        ),
-        (
-            "copy_missing_refs",
-            &[("rid", "3"), ("refs", "[1]")],
-            "copy: row 3 refs rows that are not copied: [1]",
-        ),
-        (
-            "put_bytes_binary",
-            &[],
-            "ram_store: put_bytes carries its bytes as a binary body, at `data`",
-        ),
-        (
-            "get_bytes_binary",
-            &[],
-            "ram_store: get_bytes carries its bytes as a binary body, at `data`",
-        ),
+fn every_refusal_key_is_used_and_renders_with_its_parameters() {
+    let cases: [(&str, &[(&str, &str)]); 12] = [
+        ("no_guid", &[]),
+        ("no_guid_hint", &[]),
+        ("no_origin", &[]),
+        ("no_origin_hint", &[]),
+        ("append_exists", &[("rid", "3")]),
+        ("append_missing_refs", &[("rid", "3"), ("refs", "[1, 2]")]),
+        ("put_bytes_data", &[]),
+        ("get_bytes_none", &[("key", "k")]),
+        ("copy_exists", &[("rid", "3"), ("to", "bob")]),
+        ("copy_missing_refs", &[("rid", "3"), ("refs", "[1]")]),
+        ("put_bytes_binary", &[]),
+        ("get_bytes_binary", &[]),
     ];
-    for (key, params, want) in cases {
-        assert_eq!(REFUSALS.render(key, params), want, "{key}");
+    for (key, params) in cases {
+        let _ = REFUSALS.render(key, params);
     }
     assert_eq!(
         REFUSALS.keys().count(),
         cases.len(),
-        "every text is pinned here"
+        "every key is listed here"
     );
     let src = include_str!("lib.rs");
     for key in REFUSALS.keys() {
