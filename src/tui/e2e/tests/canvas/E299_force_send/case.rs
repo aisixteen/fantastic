@@ -13,20 +13,35 @@
 //! g) Shift+Enter in the composer makes a new line and sends nothing; Enter then sends it, stored once;
 //! h) Stop, pressed while a reply streams, stops it: the history gains a `stopped` row;
 //! i) Esc in the composer while a reply streams stops it the same way.
+//!
+//! Runs as a case of E157's group (#925): the group's host (`../E157_chat_view_renders/probe.rs`)
+//! seeds the chat at its one launch and calls [`case`]; each check is named `E299: <its name>`.
+//! The group's stub served the cases before: "the first request" is the first one of this case.
 
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
+use fantastic_e2e::browser::reset;
 use fantastic_e2e::browser::rig::{chat_cells, Rig};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::mocks::{newest_message, Mock, Plan, DONE};
-use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::ui::Ui;
-use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
 
-pub const PROBE: Probe = Probe { id: "force_send", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
-
 const CHAT: &str = "chat_e299";
+
+/// The chats of this case: shown while it runs, every other chat of the group hidden.
+pub const CHATS: &[&str] = &[CHAT];
+
+/// The chat and its provider (the stub) as records. Seeded at the group's launch.
+pub fn seeds(stub: &Mock) -> (Vec<Value>, Vec<(String, Value)>) {
+    let plug = json!({"handler_module": "vllm_backend.tools", "endpoint": stub.url(), "model": "stub", "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"});
+    chat_cells(&plug, &[(CHAT, [40, 40, 480, 600])])
+}
+
+/// This case's scripted model, set on the group's stub by the reset before the case.
+pub fn script(stub: &Mock) {
+    stub.set_script(responder);
+}
 /// How long the stub holds the first reply open after its first line.
 const HOLD: f64 = 60.0;
 const FIRST: &str = "first question";
@@ -67,29 +82,31 @@ async fn drive(stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map<String, Va
     let ui = Ui::new(pg);
     let chat = ui.chat_of(CHAT);
     ui.expect("the chat drew", 30.0, || async { chat.drawn().await }).await?;
+    // the passes the group's stub served before this case: the first request is the one after them
+    let base = stub.passes().len();
     chat.say(FIRST).await?;
     // the first reply is mid-generation: its first line is drawn and the rest is held
     let started = chat.rows_until(30.0, |g| g["agent"].as_array().is_some_and(|a| a.iter().any(|m| m.as_str().is_some_and(|t| t.contains(PARTIAL))))).await?;
     info.insert("mid".into(), started["agent"].clone());
     chat.say_now(SECOND).await?;
-    let got = stub.until(|s| s.passes().len() >= 2, std::time::Duration::from_secs(30)).await;
-    r.set("a) a second request reached the stub after Send now", got);
+    let got = stub.until(|s| s.passes().len() >= base + 2, std::time::Duration::from_secs(30)).await;
+    r.set("E299: a) a second request reached the stub after Send now", got);
     let passes = stub.passes();
     let msgs = |i: usize| -> Vec<Value> { passes.get(i).and_then(|p| p.body.as_ref()).and_then(|b| b["messages"].as_array().cloned()).unwrap_or_default() };
-    let (m1, m2) = (msgs(0), msgs(1));
+    let (m1, m2) = (msgs(base), msgs(base + 1));
     let n = m1.len();
     info.insert("lens".into(), json!([m1.len(), m2.len()]));
     let same = n > 0 && m2.len() > n && m1.iter().zip(m2.iter()).all(|(a, b)| serde_json::to_vec(a).ok() == serde_json::to_vec(b).ok());
-    r.set("b) the second request's messages begin with the first request's, byte for byte", same);
+    r.set("E299: b) the second request's messages begin with the first request's, byte for byte", same);
     let user2 = m2.iter().position(|m| text_of(m).contains(SECOND));
     let cut = m2.iter().rposition(|m| text_of(m).contains(CUT));
     info.insert("order".into(), json!({"user2": user2, "cut": cut, "n": n}));
-    r.set("c) the second message follows the first request's messages, the cut reply after it", user2 == Some(n) && cut.is_some_and(|c| user2.is_some_and(|u| c > u)));
+    r.set("E299: c) the second message follows the first request's messages, the cut reply after it", user2 == Some(n) && cut.is_some_and(|c| user2.is_some_and(|u| c > u)));
     let seen = chat.rows_until(30.0, |g| g["agent"].as_array().is_some_and(|a| a.iter().any(|m| m.as_str().is_some_and(|t| t.contains(CUT))))).await?;
     info.insert("rows".into(), seen["agent"].clone());
-    r.set("d) the view draws the cut reply's row", seen["agent"].as_array().is_some_and(|a| a.iter().any(|m| m.as_str().is_some_and(|t| t.contains(CUT)))));
+    r.set("E299: d) the view draws the cut reply's row", seen["agent"].as_array().is_some_and(|a| a.iter().any(|m| m.as_str().is_some_and(|t| t.contains(CUT)))));
     let done = chat.rows_until(30.0, |g| g["agent"].as_array().is_some_and(|a| a.iter().any(|m| m.as_str().is_some_and(|t| t.contains("second answer"))))).await?;
-    r.set("e) a new reply finishes", done["agent"].as_array().is_some_and(|a| a.iter().any(|m| m.as_str().is_some_and(|t| t.contains("second answer")))));
+    r.set("E299: e) a new reply finishes", done["agent"].as_array().is_some_and(|a| a.iter().any(|m| m.as_str().is_some_and(|t| t.contains("second answer")))));
     Ok(())
 }
 
@@ -141,45 +158,33 @@ async fn controls(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut 
     let once = stored(rig).await?.0.iter().filter(|t| t.contains(KEYED)).count() == 1;
     let emptied = input.value().await?.is_some_and(|v| v.is_empty());
     info.insert("keyed".into(), json!({"held": held, "sent": sent, "once": once, "emptied": emptied}));
-    r.set("g) Shift+Enter makes a new line and sends nothing; Enter sends it, stored once", newline && sent && once && emptied);
+    r.set("E299: g) Shift+Enter makes a new line and sends nothing; Enter sends it, stored once", newline && sent && once && emptied);
     // its answer has come before the next send: nothing of this pass is in flight
     chat.rows_until(30.0, |g| g["agent"].as_array().is_some_and(|a| a.iter().filter(|m| m.as_str().is_some_and(|t| t.contains("second answer"))).count() >= 2)).await?;
     let by_stop = stopped_by(rig, stub, pg, STOP_Q, false).await?;
-    r.set("h) Stop pressed while a reply streams stops it: the history stores a stopped row", by_stop);
+    r.set("E299: h) Stop pressed while a reply streams stops it: the history stores a stopped row", by_stop);
     let by_esc = stopped_by(rig, stub, pg, ESC_Q, true).await?;
-    r.set("i) Esc in the composer while a reply streams stops it: the history stores a stopped row", by_esc);
+    r.set("E299: i) Esc in the composer while a reply streams stops it: the history stores a stopped row", by_esc);
     info.insert("stopped_rows".into(), json!(stored(rig).await?.1));
     Ok(())
 }
 
-async fn run(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    // the chat and its provider (the stub) seeded as records
-    let plug = json!({"handler_module": "vllm_backend.tools", "endpoint": stub.url(), "model": "stub", "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"});
-    let (cells, agents) = chat_cells(&plug, &[(CHAT, [40, 40, 480, 600])]);
-    rig.init(&cells, &agents, false).await?;
-    let rp = rig.page(1400, 900, &[]).await?;
-    let res = match drive(stub, &rp, r, info).await {
-        Ok(()) => controls(rig, stub, &rp, r, info).await,
+/// THE CASE: its page, a) to i) on it, then the page closed with its storage cleared.
+///
+/// # Errors
+/// The page could not be opened or driven.
+pub async fn case(w: &mut super::World) -> Result<()> {
+    let super::World { rig, stub, page, r, info, .. } = w;
+    let rp = page.insert(rig.page(1400, 900, &[]).await?);
+    let res = match drive(stub, rp, r, info).await {
+        Ok(()) => controls(rig, stub, rp, r, info).await,
         e => e,
     };
     let errs = page_errors(&rp.logs());
-    rig.close_page(rp).await?;
+    if let Some(rp) = page.take() {
+        reset::clear_page(rig, rp).await?;
+    }
     res?;
-    r.set("f) no page error", errs.is_empty());
+    r.set("E299: f) no page error", errs.is_empty());
     Ok(())
-}
-
-async fn main(ctx: Ctx) -> Result<Outcome> {
-    let mut rig = Rig::new(&ctx.dir, false)?;
-    rig.build(&["vllm"], None).await?;
-    let stub = Mock::vllm("stub").await?;
-    stub.set_script(responder);
-    rig.make_home()?;
-    let (mut r, mut info) = (Checks::default(), Map::new());
-    let res = run(&mut rig, &stub, &mut r, &mut info).await;
-    rig.stop().await;
-    stub.write_requests(&rig.art.join("stub").join("stub"))?;
-    stub.stop();
-    res?;
-    Ok(r.finish(&mut rig, info, 3000))
 }
