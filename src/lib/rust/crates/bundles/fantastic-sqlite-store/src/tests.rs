@@ -1401,7 +1401,7 @@ type Pinned<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a str);
 
 #[test]
 fn the_refusal_texts_read_as_the_code_built_them() {
-    let cases: [Pinned<'_>; 30] = [
+    let cases: [Pinned<'_>; 33] = [
         (
             "no_guid",
             &[],
@@ -1472,6 +1472,13 @@ fn the_refusal_texts_read_as_the_code_built_them() {
             "record_path",
             &[("e", "missing field")],
             "sqlite_store: the record's `path`: missing field",
+        ),
+        ("db_error", &[("e", "disk I/O error")], "sqlite_store: disk I/O error"),
+        ("path_root", &[("e", "no folder")], "sqlite_store: no folder"),
+        (
+            "path_io",
+            &[("path", "/w"), ("e", "denied")],
+            "sqlite_store: /w: denied",
         ),
         (
             "no_disk",

@@ -55,6 +55,15 @@ the `query_allow` entry does not resolve
 @@ record_path
 sqlite_store: the record's `path`: {e}
 
+@@ db_error
+sqlite_store: {e}
+
+@@ path_root
+sqlite_store: {e}
+
+@@ path_io
+sqlite_store: {path}: {e}
+
 @@ no_disk
 sqlite_store needs a disk-backed kernel: an in-memory kernel has no folder to hold the file
 

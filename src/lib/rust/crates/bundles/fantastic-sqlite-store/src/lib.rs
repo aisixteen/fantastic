@@ -113,7 +113,18 @@ fn reindex(c: &Connection) -> rusqlite::Result<()> {
 }
 
 fn db_err(e: rusqlite::Error) -> Value {
-    refusal(UNHANDLED, format!("sqlite_store: {e}"))
+    refusal(
+        UNHANDLED,
+        REFUSALS.render("db_error", &[("e", &e.to_string())]),
+    )
+}
+
+/// A file-system failure `e` at the folder `path`, as the store says it.
+fn path_io(path: &Path, e: &std::io::Error) -> String {
+    REFUSALS.render(
+        "path_io",
+        &[("path", &path.display().to_string()), ("e", &e.to_string())],
+    )
 }
 
 fn doc(text: &str) -> Row {
@@ -794,7 +805,7 @@ pub fn resolve_path(
     }
     let (work, rel) = kernel
         .record_root(&raw, own)
-        .map_err(|e| format!("sqlite_store: {e}"))?;
+        .map_err(|e| REFUSALS.render("path_root", &[("e", &e)]))?;
     let path = Path::new(&rel);
     // Clamp the path: the deepest part of the path that exists is
     // followed through its symlinks and must still lie under the real base —
@@ -805,9 +816,7 @@ pub fn resolve_path(
             &[("path", &format!("{:?}", path.display().to_string()))],
         )
     };
-    let base = work
-        .canonicalize()
-        .map_err(|e| format!("sqlite_store: {}: {e}", work.display()))?;
+    let base = work.canonicalize().map_err(|e| path_io(&work, &e))?;
     let joined = base.join(path);
     let mut probe = joined.as_path();
     while probe.symlink_metadata().is_err() {
@@ -919,8 +928,7 @@ impl SqliteStoreBundle {
                 r
             })?;
         if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)
-                .map_err(|e| refusal(UNHANDLED, format!("sqlite_store: {}: {e}", dir.display())))?;
+            std::fs::create_dir_all(dir).map_err(|e| refusal(UNHANDLED, path_io(dir, &e)))?;
         }
         let c = Connection::open(&path).map_err(db_err)?;
         // first: switching to WAL takes a lock another opener may hold for a moment
