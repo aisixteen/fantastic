@@ -1,9 +1,10 @@
 # WHAT to measure and HOW LONG to allow — never a model or an endpoint. Scripted: no model.
 id: skins
 group: canvas
-title: "skins: the canvas is drawn from design tokens, the skin fixed by the backdrop; the skin agent answers its stock skins and its record picks none (skin, list, use, add are unknown verbs of the canvas, delete is its system verb); under an emulated native shell glass makes the page transparent and hides the background without touching the background agent's record"
+title: "skins: the canvas is drawn from design tokens, the skin fixed by the backdrop; the skin agent answers its stock skins and its record picks none (skin, list, use, add are unknown verbs of the canvas, delete is its system verb); under an emulated native shell glass makes the page transparent and hides the background without touching the background agent's record; one launch for its group (#925): E87, E87_fit (the page's default fit), E73 (cell chrome), E71 (full return)"
 runner: probe.rs
 costs: free
 limits:
-  seconds: 180
+  seconds: 450
 env: {}
+cases: [E87, E87_fit, E73, E71]

@@ -28,3 +28,19 @@ webview: "wkwebview", backdrop: "native"})`, then the page opens again.
    the bezel's alpha is below 0.6; `#bg[data-background]` is `none` while the
    background agent's record still names `plasma-waves`; the terminal's
    xterm theme foreground is `#ececec`.
+
+THE GROUP (#925): this folder hosts the backdrop group; `test.yaml` lists its cases under
+`cases:`, all on one launch (a debug CLI for the page hook, init, no seeded cell), each its own
+pass or fail, every check named `<case>: <its old name>`:
+
+| case | what | its body |
+|---|---|---|
+| E87 | the checks above on the free canvas | `probe.rs` |
+| E87_fit | the same in the page's own default view, fit (#905) | `probe.rs` |
+| E73 | a cell's chrome, corners, hover cost and head controls | `../E73_cell_chrome/case.rs` |
+| E71 | Esc from a full view: the background, then the cells | `../E71_full_return/case.rs` |
+
+E87 runs first: check 4 wants the skin agent's record to pick none, and no case sets it. Each case
+makes its cells by the page's `create`; between cases the reset deletes every cell the last one
+left, puts the skin's and the background's picks back, and each page closes with its
+localStorage cleared.
