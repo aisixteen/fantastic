@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { leaf, members } from "../src/bundles/canvas/dock.js";
-import { GROUP, bookWith, columnsOf, columnsRead, dockedOf, dropSteps, isGroup, marksOf, onlyAgent, outSteps, pickTarget, releaseSteps, shownAs, swept } from "../src/bundles/canvas/dock_state.js";
+import { GROUP, bookWith, columnLeaf, columnsOf, columnsRead, dockedOf, dropSteps, isGroup, marksOf, onlyAgent, outSteps, pickTarget, releaseSteps, shownAs, swept } from "../src/bundles/canvas/dock_state.js";
 
 // THE DOCK'S PAGE STATE (#1099): which cells a group hides, where a drop lands and what it does.
 
@@ -115,4 +115,21 @@ test("the dock's style names no colour of its own: every one is a skin token", (
   const css = readFileSync(new URL("../src/bundles/canvas/dock_styles.js", import.meta.url), "utf8").replace(/^\s*\/\/.*$/gm, "");
   assert.equal(/#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(/.test(css), false);
   assert.ok(css.includes('tint("color.accent.base"') && css.includes('tok("color.surface.bezel")'));
+});
+
+test("a_column_whose_cell_is_deleted_is_taken_down_gone_and_a_hidden_one_is_not", () => {
+  // the column view mounts each column with the page's `embed`, whose way out takes `gone`
+  const outs = [];
+  const embed = (id) => (gone = false) => outs.push([id, gone]);
+  let now = cells("a", "b", "c");
+  const mount = columnLeaf(embed, () => now);
+  const [a, b, c] = ["a", "b", "c"].map((id) => mount(id, {}));
+  // `a` deleted (no cell any more), `b` hidden (still a cell): both columns go
+  now = new Map([...now].filter(([id]) => id !== "a"));
+  now.get("b").place.hidden = true;
+  a();
+  b();
+  // the view leaves col: every column goes, its cell still there
+  c();
+  assert.deepEqual(outs, [["a", true], ["b", false], ["c", false]], "only the deleted cell's view is taken down gone");
 });

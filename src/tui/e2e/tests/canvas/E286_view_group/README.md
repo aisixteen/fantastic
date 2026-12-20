@@ -10,3 +10,12 @@ Three ticking terminals (`g_a`, `g_b`, `g_c`) on a spatial canvas. Real mouse dr
 6. the cells and the group are removed; no page error is logged.
 
 The scripted ticker is the one of E90. No model.
+
+**Runs (#926):** once in each Chrome run of the registry's `layout` tag, each run with its own three
+terminals (`_narrow` ids in narrow), the check names carrying the run. `wide` (1400 x 900) is the above,
+by the frames' heads. `narrow` (390 x 844) forces col: the cells are the columns of one dock, dragged by
+their heads, and a drop edits the column tree the browser keeps (no group agent): 1. tabs inside the
+column; 2. `g_c` dropped on the bottom edge goes under the tabs (the columns are one row already);
+3. as above; 4. does not apply (the column view has no free canvas to drag a cell out onto; an info note
+says so); 5. the reload keeps the column's tabs; 6. as above. The `webkit` run is not driven here (E88
+drives WebKitGTK).
