@@ -14,11 +14,20 @@
 //!    `files` agent has its row and badge, and a click on it makes the follower show the
 //!    live agent;
 //! i) the filter narrows the loaded tree, and ↓ from it goes into the tree;
+//! m) the marks and the double-click, pressed (#923): a Shift-click marks the range from the
+//!    anchor, a ⌘/Ctrl-click unmarks one row, neither moves the selection; a double-click on a
+//!    folder opens it (the bridge holds it) and a second one closes it (the bridge lets go);
 //! j) collapsing `src` drops its watch from the bridge;
 //! k) once the cells close, the file bridge holds no watch of theirs, except a file or
 //!    folder view's own relay (the views outlive the cells, #150);
+//! s) a Markdown file's previewer (a view kept hidden until the three cells close): its Source
+//!    chip shows the file's source, and pressed again the file rendered (#923);
 //! l) deleting the views the probe placed releases their relays (#157): check 10 exempts
 //!    their paths, so this one proves the exemption is not a leak; no page error.
+//!
+//! The previewer's pager (a file too large to read whole) is its unit test's
+//! (`preview_vm.test.js`): a file view cannot list its folder, so the page never learns a
+//! file's size and never pages.
 //!
 //! Thin client: the three cells are file_bridge VIEW agents (`view:
 //! folder|file`, `bridge: files`) placed under the canvas with `meta`; each draws with its
@@ -31,6 +40,7 @@ use fantastic_e2e::browser::page_hook;
 use fantastic_e2e::browser::rig::{with, Rig, FOLDER};
 use fantastic_e2e::oslayer;
 use fantastic_e2e::probe::{Ctx, Probe};
+use fantastic_e2e::ui::tree::Tree;
 use fantastic_e2e::ui::Ui;
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::cdp::Page;
@@ -49,6 +59,10 @@ const LEAKS: [&str; 6] = ["", ".", "src", "docs", "src/one.txt", "docs/a.md"];
 const CANVAS: &str = "canvas_root";
 /// A hidden folder view whose page route reads the bridge's held paths (the tree views go).
 const SENTINEL: &str = "view_e89_sentinel";
+/// A file view of a Markdown file, hidden until the three cells close (check s).
+const MD: &str = "prev_md";
+/// Its file: in none of the paths checks 10 and 12 watch.
+const MD_PATH: &str = "notes.md";
 
 /// A file_bridge VIEW agent (`view: file|folder` over `files`) for the canvas: its
 /// renderer is the tree or the previewer; its `can` line reaches the bridge.
@@ -145,6 +159,25 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
         r.set("i3 an arrow key moves the cursor row", pg.until_fn(10.0, || async { tree.has_cursor().await }).await?);
         tree.set_filter("").await?;
         r.set("i4 clearing the filter shows the tree again", pg.until_fn(10.0, || async { tree.lists("docs").await }).await?);
+        // m) the marks and the double-click, pressed as a person does (#923); `src` stays open
+        let flagged = |p: &'static str, f: &'static str| { let row = tree.row(p); async move { Tree::has_flag(&row, f).await } };
+        tree.row("docs").click().await?;
+        let anchored = pg.until_fn(10.0, || async { Ok(flagged("docs", "sel").await? && flagged("docs", "marked").await?) }).await?;
+        tree.row("src/one.txt").click_shift().await?;
+        let range = pg.until_fn(10.0, || async { Ok(flagged("docs", "marked").await? && flagged("src", "marked").await? && flagged("src/one.txt", "marked").await?) }).await?;
+        let kept = flagged("docs", "sel").await? && !flagged("src/one.txt", "sel").await?;
+        info.insert("m1_flags".into(), json!({"docs": Tree::flags(&tree.row("docs")).await?, "src": Tree::flags(&tree.row("src")).await?, "src/one.txt": Tree::flags(&tree.row("src/one.txt")).await?}));
+        r.set("m1 a Shift-click marks the rows from the anchor to it, and moves no selection", anchored && range && kept);
+        Tree::click_row(&tree.row("src"), true).await?;
+        let toggled = pg.until_fn(10.0, || async { Ok(!flagged("src", "marked").await? && flagged("docs", "marked").await? && flagged("src/one.txt", "marked").await?) }).await?;
+        r.set("m2 a ⌘/Ctrl-click unmarks a marked row alone, and moves no selection", toggled && flagged("docs", "sel").await? && !flagged("src", "sel").await?);
+        tree.row("docs").double_click().await?;
+        let opened = pg.until_fn(15.0, || async { Ok(tree.lists("docs/a.md").await? && held_paths(rig).await?.iter().any(|p| p == "docs")) }).await?;
+        r.set("m3 a double-click on a folder row opens it: it lists docs/a.md, the bridge holds docs", opened);
+        tree.row("docs").double_click().await?;
+        // the unwatch is asynchronous: the bridge's held paths are read again at each change of the page
+        let shut = pg.until_fn(10.0, || async { Ok(!tree.lists("docs/a.md").await? && !held_paths(rig).await?.iter().any(|p| p == "docs")) }).await?;
+        r.set("m4 a double-click again closes it: the bridge lets go of docs", shut);
         // j) collapsing src drops its watch
         r.set("j1 src is held while open", held_paths(rig).await?.iter().any(|p| p == "src"));
         tree.toggle("src").await?;
@@ -176,6 +209,27 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
         r.set("10 no watch of the cells' is left", !held.iter().any(|p| leaks.contains(p)));
         info.insert("10_paths".into(), json!(held));
         info.insert("10_views".into(), json!(views));
+        // s) the Markdown previewer, shown where the tree was: rendered, then its source, then rendered again
+        rig.page_call(CANVAS, CANVAS, json!({"type": "show", "id": MD})).await?;
+        let chip = ui.preview_source(MD);
+        let rendered = || async { Ok(chip.shown().await? && ui.preview_text(MD).await?.is_none() && ui.cell(MD).text().await?.is_some_and(|t| t.contains("Notes") && t.contains("some text"))) };
+        let drawn = pg.until_fn(20.0, rendered).await?;
+        r.set("s1 a Markdown file's previewer draws it rendered, with a Source chip", drawn);
+        let source = || async { Ok(ui.preview_text(MD).await?.is_some_and(|t| t.contains("# Notes") && t.contains("some *text*"))) };
+        let mut ok = drawn;
+        if ok {
+            chip.click().await?;
+            ok = pg.until_fn(10.0, source).await?;
+        }
+        info.insert("s_source".into(), json!(ui.preview_text(MD).await?));
+        r.set("s2 the Source chip shows the file's source", ok);
+        if ok {
+            chip.click().await?;
+            ok = pg.until_fn(10.0, rendered).await?;
+        }
+        r.set("s3 pressed again, the file rendered again", ok);
+        rig.page_call(CANVAS, CANVAS, json!({"type": "hide", "id": MD})).await?;
+        pg.until_fn(15.0, || closed(&pg, &[MD])).await?;
         // 12 deleting the three views this probe placed releases their relays (#157). Other views of
         // the same paths (the web host's `static_files` of `.`) keep their own relays: a path one of
         // them still shows is theirs, so only a held path no remaining view shows is a leak.
@@ -221,6 +275,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     std::fs::create_dir_all(&docs)?;
     std::fs::write(src.join("one.txt"), "one")?;
     std::fs::write(docs.join("a.md"), "# Title\n\nsome *text*\n")?;
+    std::fs::write(rig.proj.join(MD_PATH), "# Notes\n\nsome *text*\n")?;
     let mut r = Checks::new();
     let mut info = Map::new();
     let res: Result<()> = async {
@@ -230,6 +285,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
             at(cell_rec(TREE, "folder", "."), 40, 60, 320, 600),
             at(cell_rec(PIN, "file", "src/one.txt"), 600, 60, 520, 360),
             at(cell_rec(FOLLOW, "file", "src/one.txt"), 600, 460, 520, 420),
+            at(cell_rec(MD, "file", MD_PATH), 40, 60, 520, 400),
         ];
         rig.init(&cells, &[], false).await?;
         // the page sees only the canvas: the project's `files` agent is placed inside it
@@ -237,6 +293,8 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
         // the sentinel view stays hidden: it only carries the page route that reads the held paths
         rig.seed(CANVAS, &cell_rec(SENTINEL, "folder", "e89_sentinel")).await?;
         rig.page_call(CANVAS, CANVAS, json!({"type": "hide", "id": SENTINEL})).await?;
+        // the Markdown previewer waits hidden until the three cells close (check s)
+        rig.page_call(CANVAS, CANVAS, json!({"type": "hide", "id": MD})).await?;
         run(&mut rig, &mut r, &mut info).await
     }
     .await;

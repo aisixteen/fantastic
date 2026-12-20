@@ -109,6 +109,9 @@ export function mountTreePanel(vm, mount) {
     const part = ["del", "go", "tw"].find((p) => e.target.closest(`.${p}`) !== null) ?? "row";
     if (part !== "del" && part !== "go") list.focus();
     vm.click(r, part, { shift: e.shiftKey, focusClick: isFocusClick(e, vm.files.need("tree").mac) });
+    // a double-click is the second click (#923): a click redraws the rows (its select), so the
+    // `dblclick` after it would go to a row no longer in the list and never reach it
+    if (e.detail === 2) vm.dblClick(r);
   });
   // a drag takes the marked rows that can be dragged, or the row it starts on (#134, #135)
   list.addEventListener("dragstart", (e) => {
@@ -120,10 +123,6 @@ export function mountTreePanel(vm, mount) {
     e.dataTransfer.setData(DRAG_MIME, encodeDrag(items));
     e.dataTransfer.setData("text/plain", items.map((it) => (it.kind === "agent" ? it.id : it.path)).join("\n"));
     e.dataTransfer.effectAllowed = "copy";
-  });
-  list.addEventListener("dblclick", (e) => {
-    const r = rowOf(e);
-    if (r !== null) vm.dblClick(r);
   });
   list.addEventListener("keydown", (e) => {
     e.stopPropagation(); // the canvas's key guard: arrows are the tree's here

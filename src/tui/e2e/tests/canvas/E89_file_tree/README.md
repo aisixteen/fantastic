@@ -5,8 +5,9 @@ itself, `$parent`), and a read-only previewer that follows its selection or is p
 to a path. Seeded: three file_bridge VIEW agents under the canvas (`bridge: files`,
 placed with `meta`), each drawn by its renderer in its frame's shadow root: a folder
 view of `.` (`tree_e89`), a file view pinned to `src/one.txt` (`prev_pin`) and a file
-view the AI points elsewhere (`prev_follow`); `src/one.txt` ("one") and `docs/a.md` on
-disk. An AI-style select is the AI's `update_agent {id: prev_follow, path}`.
+view the AI points elsewhere (`prev_follow`); a fourth, hidden until check s1, a file view of
+`notes.md` (`prev_md`); `src/one.txt` ("one"), `docs/a.md` and `notes.md` on disk. An AI-style
+select is the AI's `update_agent {id: prev_follow, path}`.
 
 1. the tree lists `src` and `docs`, never `.fantastic`;
 2. a click on `src`'s triangle lists it;
@@ -20,12 +21,23 @@ disk. An AI-style select is the AI's `update_agent {id: prev_follow, path}`.
    the filter field ("one.txt") narrows the loaded tree and hides `docs`;
    ↓ from it focuses the tree, an arrow key sets the cursor row; clearing it
    restores the tree;
+   m1-m4 (#923, real presses on the rows): a click on `docs` then a Shift-click on
+   `src/one.txt` marks `docs`, `src` and `src/one.txt` and the selection stays on `docs`; a
+   ⌘-click (macOS) or Ctrl-click (elsewhere) on `src` unmarks it alone, the selection still on
+   `docs`; a double-click on `docs` opens it (it lists `docs/a.md`, the bridge holds `docs`), a
+   second one closes it (the bridge lets go of `docs`);
    collapsing `src` drops `src` from the bridge's holds (the same sentinel poll);
 10. the three cells closed (the canvas's `hide`: the view agents stay): the bridge's holds (the
     `paths` of `unwatch_path` on a sentinel, polled up to 10 s) name none of
     `.`, `src`, `docs`, `src/one.txt`, `docs/a.md` except the paths of the file
     and folder views still on the canvas: a view keeps
     its own relay until it is deleted (#150), so its path is not a cell's leftover.
+    s1-s3 (#923): a fourth view, a file view of `notes.md` kept hidden until now, is shown where
+    the tree was: it draws the Markdown rendered with a Source chip; a press on the chip shows the
+    file's source (`# Notes`), a second press the file rendered again; then it is hidden again.
+    The previewer's pager (a file too large to read whole) is covered by its unit test only
+    (`preview_vm.test.js`): a file view cannot list its folder, so the page never learns a
+    file's size and never reaches the pager.
 12. the three views the probe placed (tree, pinned preview, follower) deleted (their record
     removed, the host restarted): the bridge's holds name none of
     `.`, `src`, `docs`, `src/one.txt`, `docs/a.md` within 10 s except the path of a view still in

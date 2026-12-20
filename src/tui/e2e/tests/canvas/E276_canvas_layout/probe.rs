@@ -5,13 +5,18 @@
 //! The sidebar agent's renderer is mounted beside the canvas (a shadow root on `#side`); it mounts
 //! the `kernels` and `agents` renderers as two columns, each with its own show/hide control. A
 //! click on a control (a real mouse click at its box) hides or shows that column alone; the
-//! canvas's box takes the freed width. Both skins (`day`, `dark`) draw the lists.
+//! canvas's box takes the freed width. Both skins (`day`, `dark`) draw the lists. A kernel that
+//! dials in is a row of the kernels list; a click on it says `select_kernel` on the page bus.
+//! It runs once in each Chrome run its registry tag lists (#926): wide drives the columns; narrow
+//! (under the 768px breakpoint) draws no sidebar, so it holds the canvas edge to edge.
 
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
 use fantastic_e2e::browser::rig::{chat_cells, idle_plug, Rig};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::ui::Ui;
 use fantastic_e2e::probe::{Ctx, Probe};
+use fantastic_e2e::ui_registry::{self, Driver, Run};
+use fantastic_e2e::ws::PeerKernel;
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
@@ -19,7 +24,8 @@ use serde_json::{json, Map, Value};
 pub const PROBE: Probe = Probe { id: "canvas_layout", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
 const CANVAS: &str = "canvas_root";
-const WIDTH: f64 = 1400.0;
+/// The guid of the kernel that dials in (check 10): a kernel names its own.
+const PEER: &str = "e276peer";
 
 /// The 1px line the sidebar draws after each column (`border-right`, `sidebar_renderer.js`): the controls' boxes this probe reads do not include it.
 const LINE: f64 = 1.0;
@@ -71,20 +77,22 @@ async fn skin_ok(ui: &Ui<'_>, rig: &Rig, name: &str, light: bool) -> Result<bool
     ui.sidebar().readable("agents", light).await
 }
 
-async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
+/// The wide run: the columns, their controls, the skins, the list's scroll and the kernel row.
+async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, run: Run, width: f64) -> Result<()> {
+    let tag = run.name();
     let ui = &Ui::new(pg);
     ui.until(30.0, || async { ui.canvas().present().await }).await?;
     // 1: both lists draw, kernels then agents, left of the canvas
-    r.set("1 the page draws kernels and agents, both lists drawn", ui.until(30.0, || async { drawn(ui).await }).await?);
+    r.set(&format!("{tag}: 1 the page draws kernels and agents, both lists drawn"), ui.until(30.0, || async { drawn(ui).await }).await?);
     let (k0, a0, c0) = boxes(ui).await?;
-    info.insert("boxes_open".into(), json!({"kernels": k0, "agents": a0, "canvas": c0}));
+    info.insert(format!("{tag} boxes_open"), json!({"kernels": k0, "agents": a0, "canvas": c0}));
     // 2: side by side, filling the page
     r.set(
-        "2 kernels | agents | canvas side by side, no gap",
+        &format!("{tag}: 2 kernels | agents | canvas side by side, no gap"),
         n(&k0, "x") == 0.0
             && (n(&k0, "r") - n(&a0, "x")).abs() <= 1.0
             && (n(&a0, "r") - n(&c0, "x")).abs() <= 1.0
-            && (n(&c0, "r") - WIDTH).abs() <= 1.0
+            && (n(&c0, "r") - width).abs() <= 1.0
             && n(&k0, "w") > 28.0
             && n(&a0, "w") > 28.0,
     );
@@ -92,35 +100,62 @@ async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
     let mut ok = toggle(ui, "kernels", "false").await? && open_of(ui, "agents").await? == "true";
     let (k1, a1, c1) = boxes(ui).await?;
     ok &= n(&k1, "w") <= 30.0 && (n(&a1, "w") - n(&a0, "w")).abs() <= 1.0;
-    ok &= (n(&c1, "w") - (n(&c0, "w") + n(&k0, "w") - n(&k1, "w"))).abs() <= 1.0 && (n(&c1, "r") - WIDTH).abs() <= 1.0;
+    ok &= (n(&c1, "w") - (n(&c0, "w") + n(&k0, "w") - n(&k1, "w"))).abs() <= 1.0 && (n(&c1, "r") - width).abs() <= 1.0;
     ok &= toggle(ui, "kernels", "true").await?;
     let (k2, _, c2) = boxes(ui).await?;
     ok &= (n(&k2, "w") - n(&k0, "w")).abs() <= 1.0 && (n(&c2, "w") - n(&c0, "w")).abs() <= 1.0;
-    r.set("3 kernels hides and shows alone; the canvas takes its width", ok);
+    r.set(&format!("{tag}: 3 kernels hides and shows alone; the canvas takes its width"), ok);
     // 4: agents alone
     let mut ok = toggle(ui, "agents", "false").await? && open_of(ui, "kernels").await? == "true";
     let (_, a1, c1) = boxes(ui).await?;
-    ok &= n(&a1, "w") <= 30.0 && (n(&c1, "w") - (n(&c0, "w") + n(&a0, "w") - n(&a1, "w"))).abs() <= 1.0 && (n(&c1, "r") - WIDTH).abs() <= 1.0;
+    ok &= n(&a1, "w") <= 30.0 && (n(&c1, "w") - (n(&c0, "w") + n(&a0, "w") - n(&a1, "w"))).abs() <= 1.0 && (n(&c1, "r") - width).abs() <= 1.0;
     ok &= toggle(ui, "agents", "true").await?;
     let (_, a2, c2) = boxes(ui).await?;
     ok &= (n(&a2, "w") - n(&a0, "w")).abs() <= 1.0 && (n(&c2, "w") - n(&c0, "w")).abs() <= 1.0;
-    r.set("4 agents hides and shows alone; the canvas takes its width", ok);
+    r.set(&format!("{tag}: 4 agents hides and shows alone; the canvas takes its width"), ok);
     // 5: both hidden, then both shown
     let mut ok = toggle(ui, "kernels", "false").await? && toggle(ui, "agents", "false").await?;
     let (k1, a1, c1) = boxes(ui).await?;
-    info.insert("boxes_hidden".into(), json!({"kernels": k1, "agents": a1, "canvas": c1}));
-    ok &= (n(&c1, "w") - (WIDTH - n(&k1, "w") - n(&a1, "w") - 2.0 * LINE)).abs() <= 1.0;
+    info.insert(format!("{tag} boxes_hidden"), json!({"kernels": k1, "agents": a1, "canvas": c1}));
+    ok &= (n(&c1, "w") - (width - n(&k1, "w") - n(&a1, "w") - 2.0 * LINE)).abs() <= 1.0;
     ok &= toggle(ui, "kernels", "true").await? && toggle(ui, "agents", "true").await?;
     let (_, _, c2) = boxes(ui).await?;
     ok &= (n(&c2, "w") - n(&c0, "w")).abs() <= 1.0;
-    r.set("5 both hidden: the canvas is the page less two strips; shown again: as first", ok);
+    r.set(&format!("{tag}: 5 both hidden: the canvas is the page less two strips; shown again: as first"), ok);
     // 6: the light and the dark skin
     let light = skin_ok(ui, rig, "day", true).await?;
     let dark = skin_ok(ui, rig, "dark", false).await?;
-    info.insert("skins".into(), json!({"day": light, "dark": dark}));
-    r.set("6 both skins draw the lists with readable controls", light && dark);
-    scroll_kept(rig, ui, r, info).await?;
-    Ok(())
+    info.insert(format!("{tag} skins"), json!({"day": light, "dark": dark}));
+    r.set(&format!("{tag}: 6 both skins draw the lists with readable controls"), light && dark);
+    scroll_kept(rig, ui, r, info, tag).await?;
+    kernel_click(rig, ui, r, info, tag).await
+}
+
+/// 10 (#923): a kernel that dials in (as a `ws_bridge` leg does) is a row of the kernels list; a
+/// click on its row says `select_kernel` with its guid on the page bus, heard as the canvas's
+/// other tabs hear it. Nothing on the page acts on it yet (a switch waits for the peer lines, #763).
+async fn kernel_click(rig: &Rig, ui: &Ui<'_>, r: &mut Checks, info: &mut Map<String, Value>, tag: &str) -> Result<()> {
+    let list = ui.kernels_list();
+    let peer = PeerKernel::hello(rig.port, PEER, "e276_leg").await?;
+    let res: Result<()> = async {
+        let listed = ui.until(20.0, || async { Ok(list.rows().await?.iter().any(|k| k == PEER)) }).await?;
+        info.insert(format!("{tag} kernel_rows"), json!(list.rows().await?));
+        r.set(&format!("{tag}: 10a a kernel that dials in is a row of the kernels list"), listed);
+        ui.hear(CANVAS, "sidebar").await?;
+        if listed {
+            list.click(PEER).await?;
+        }
+        let said = listed
+            && ui
+                .until(10.0, || async { Ok(ui.heard("sidebar").await?.iter().any(|m| m["data"]["type"] == "select_kernel" && m["data"]["guid"] == PEER)) })
+                .await?;
+        info.insert(format!("{tag} bus_sidebar"), json!(ui.heard("sidebar").await?));
+        r.set(&format!("{tag}: 10b a click on its row says select_kernel with its guid on the page bus"), said);
+        Ok(())
+    }
+    .await;
+    peer.close().await;
+    res
 }
 
 /// How many chats the list holds before the page opens: enough that it scrolls.
@@ -141,76 +176,94 @@ fn chat_named(id: &str) -> Value {
 }
 
 /// 9: the agents list keeps its scroll position and the row in view when the tree changes.
-async fn scroll_kept(rig: &Rig, ui: &Ui<'_>, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
+async fn scroll_kept(rig: &Rig, ui: &Ui<'_>, r: &mut Checks, info: &mut Map<String, Value>, tag: &str) -> Result<()> {
     let list = ui.agents_list();
     let long = ui.until(30.0, || async { list.scrolls_over(120.0).await }).await?;
-    r.set("9a the agents list is longer than its box", long);
+    r.set(&format!("{tag}: 9a the agents list is longer than its box"), long);
     list.wheel(600.0).await?;
     let scrolled = ui.until(10.0, || async { Ok(list.scroll_top().await?.is_some_and(|t| t > 300.0)) }).await?;
     let before = list.view().await?;
-    r.set("9b a wheel over the list scrolls it down", scrolled && n(&before, "top") > 300.0 && before["id"].is_string());
+    r.set(&format!("{tag}: 9b a wheel over the list scrolls it down"), scrolled && n(&before, "top") > 300.0 && before["id"].is_string());
     // a new agent changes the tree: the list repaints
     // an agent above the first row in view is deleted (its rows leave the list above the reader's row); one is made below the list
     let above = rig.page_call(CANVAS, CANVAS, json!({"type": "delete", "id": "c01"})).await?;
     let below = rig.page_call(CANVAS, CANVAS, chat_named("c99")).await?;
-    r.set("9c an agent above the view is deleted and one is made below it", above.get("error").is_none() && below.get("error").is_none());
+    r.set(&format!("{tag}: 9c an agent above the view is deleted and one is made below it"), above.get("error").is_none() && below.get("error").is_none());
     let row = ui
         .until(20.0, || async {
             let rows = list.rows().await?;
             Ok(!rows.iter().any(|i| i == "c01") && rows.iter().any(|i| i == "c99"))
         })
         .await?;
-    r.set("9d the list repaints: the deleted row is gone, the new row is there", row);
+    r.set(&format!("{tag}: 9d the list repaints: the deleted row is gone, the new row is there"), row);
     let after = list.view().await?;
-    info.insert("scroll".into(), json!({"before": before, "after": after}));
+    info.insert(format!("{tag} scroll"), json!({"before": before, "after": after}));
     r.set(
-        "9e the scroll position and the row in view stay",
+        &format!("{tag}: 9e the scroll position and the row in view stay"),
         after["id"] == before["id"] && (n(&after, "off") - n(&before, "off")).abs() <= 1.0,
     );
     Ok(())
 }
 
-async fn narrow(rig: &mut Rig, r: &mut Checks, mut errs: Vec<String>) -> Result<()> {
-    let pg = rig.page(700, 800, &[]).await?;
-    let ui = Ui::new(&pg);
-    let res: Result<bool> = async {
-        ui.until(30.0, || async { ui.canvas().present().await }).await?;
-        // the phone-wide column draws the canvas edge to edge: the sidebar takes none of its width
-        ui.until(30.0, || async { Ok(!ui.sidebar().toggle("kernels").shown().await?) }).await?;
-        let c = ui.canvas().pane().rect().await?;
-        Ok(c.is_some_and(|c| c.x.round() == 0.0 && c.w.round() == 700.0))
-    }
-    .await;
-    let logs = pg.logs();
-    rig.close_page(pg).await?;
-    let ok = res?;
-    r.set("7 a tab narrower than 768px draws the canvas edge to edge, no sidebar", ok);
-    errs.extend(page_errors(&logs));
-    r.set("8 no page error", errs.is_empty());
+/// The narrow run: under the 768px breakpoint the page draws the column view edge to edge and no
+/// sidebar (`sideHidden`, `canvas_state.js`), so there is no column, control or kernel row to press.
+/// The edge is the tab's own width, as the page reads it (its state's viewport): the registry asks
+/// for `asked`, and a browser window may not go that narrow.
+async fn narrow(pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, run: Run, asked: f64) -> Result<()> {
+    let tag = run.name();
+    let ui = Ui::new(pg);
+    ui.until(30.0, || async { ui.canvas().present().await }).await?;
+    ui.hooked(30.0).await?;
+    // the phone-wide column draws the canvas edge to edge: the sidebar takes none of its width
+    let no_side = ui.until(30.0, || async { Ok(!ui.sidebar().toggle("kernels").shown().await?) }).await?;
+    let vp = ui.state().await?.viewport;
+    let c = ui.canvas().pane().rect().await?;
+    info.insert(format!("{tag} canvas"), json!(rounded(c)));
+    info.insert(format!("{tag} viewport"), json!({"asked": asked, "tab": vp.width, "class": vp.class}));
+    r.set(
+        &format!("{tag}: 7 a tab narrower than 768px draws the canvas edge to edge, no sidebar"),
+        no_side && vp.class == "column" && c.is_some_and(|c| c.x.round() == 0.0 && (c.w - vp.width).abs() <= 1.0),
+    );
+    info.insert(
+        format!("{tag} not here"),
+        json!("checks 1-6, 9 and 10 are the wide run's: under 768px the page draws no sidebar (sideHidden, canvas_state.js), so no kernels or agents column, no show/hide control and no kernel row"),
+    );
     Ok(())
 }
 
-async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
+async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, test: &str) -> Result<()> {
     // enough chats that the agents list scrolls, seeded as records
     let (cells, agents) = chats();
     rig.init(&cells, &agents, false).await?;
-    let rp = rig.page(WIDTH as u32, 900, &[]).await?;
-    let res = body(rig, &rp, r, info).await;
-    let errs = page_errors(&rp.logs());
-    info.insert("page_errors".into(), json!(errs));
-    rig.close_page(rp).await?;
-    res?;
-    narrow(rig, r, errs).await
+    let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
+    for run in ui_registry::runs_of(&cfg, &all, test)? {
+        if cfg.driver(run) != Driver::Chrome {
+            info.insert(format!("{} run", run.name()), json!("not here: WebKitGTK is driven by its own probe (E88)"));
+            continue;
+        }
+        let width = f64::from(cfg.viewport(run).0);
+        let rp = rig.run_page(&cfg, run, &[]).await?;
+        let res = if run == Run::Narrow { narrow(&rp, r, info, run, width).await } else { body(rig, &rp, r, info, run, width).await };
+        let errs = page_errors(&rp.logs());
+        info.insert(format!("{} page_errors", run.name()), json!(errs));
+        rig.close_page(rp).await?;
+        res?;
+        r.set(&format!("{}: 8 no page error", run.name()), errs.is_empty());
+    }
+    Ok(())
 }
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut rig = Rig::new(&ctx.dir, false)?;
     // the page's own default view (fit), as a person gets it
     rig.view = None;
+    // the narrow run reads the tab's width from the page's state (#922: the debug page hook)
+    rig.page_hook = true;
     rig.build(&[], None).await?;
     rig.make_home()?;
     let (mut r, mut info) = (Checks::default(), Map::new());
-    let res = run(&mut rig, &mut r, &mut info).await;
+    let test = ctx.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let res = run(&mut rig, &mut r, &mut info, &test).await;
     rig.stop().await;
     res?;
     Ok(r.finish(&mut rig, info, 3000))

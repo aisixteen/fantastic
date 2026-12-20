@@ -5,12 +5,29 @@ any other: its renderer draws in the frame body's shadow root, and the probe run
 own expressions there with `document` bound to that root. Seeded: the project's
 `notes.txt` and `docs/a.md`. No other cell; part 8 adds two chats on a scripted model.
 
+It runs once in each Chrome run its registry tag (`layout`) lists (#926); each check name starts
+with its run (`wide: 4b …`). The WebKitGTK run is driven by its own probe (E88): an info note says
+so. The wide run drives the list in the agents column (all the checks below); the narrow run
+(under the 768px breakpoint) draws no sidebar, and the list there is the canvas's tree
+cell, a column of the column view:
+
+- narrow 1a: the page draws col, and no agents column (no list in its slot, no show/hide control);
+- narrow 1b: the column view draws the tree cell's agents list, the two chats rows of it;
+- narrow 4b: a click on a chat row of that list selects the chat on the page;
+- narrow 7: no page error.
+
+The rest (the column's switches, filter and file rows, 8 and 9) is the wide run's: an info note
+says so; the list the column view draws is the same renderer, and the chats' states and the job row
+do not depend on the page's width.
+
 1. the tree cell is drawn at the canvas's left (not full screen) and the view's parts are drawn, in the mock's layout: the header, the Agents nav with the tree, the
    filter field and the Files switch (off); the "Waiting for you" box is hidden (nothing asks);
 2. agent rows are drawn: the root (depth 0), `canvas_root` and `files`; no file row yet;
 3. the Files switch on: the project's `docs`, `notes.txt` (and the other root entries) are rows
    INSIDE the tree, one level below the `files` agent; opening `docs` shows `docs/a.md`;
 4. a click on a chat's row opens its view on the canvas (a cell is drawn for it, not full screen);
+   5e a file's open button opens it on the canvas (a previewer of it is a cell, drawn); 5f (#923)
+   a folder's open button (`docs`) does the same with a folder view of it, a new cell;
 5. a reload: the switch is still on and `docs/a.md` is drawn again without a click (the open
    state is kept by the page and given back to the view);
 6. the filter narrows the tree to the match and the rows above it;
@@ -23,6 +40,8 @@ own expressions there with `document` bound to that root. Seeded: the project's
    skin tokens, the word under the name, the face's filter, the outline round the tile: a 1.5px
    ring 3px outside it in the state's colour, drawn by the tile's `::before`):
    - at rest: no badge, no word, no outline;
+   - the group's fold twisty (8a2, #923): the canvas heads the two chats' group in the compact
+     list; a press folds it (the chats' rows leave), a second press unfolds it (they come back);
    - Working: `thinking` (the stub holds its answer; a second message meanwhile keeps it
      Working and is read by the next pass), `writing` (the answer's first line, then a hold), `retrying` (a stream that dies); its
      outline is a ray running round the tile (the accent over the faint selected line);
@@ -33,7 +52,8 @@ own expressions there with `document` bound to that root. Seeded: the project's
      states (a MutationObserver);
    - a hand-off: A sends B a slow message and ends its answer with `done` (#795): B thinking,
      A's own call done; B's answer wakes A: Working, then Done, read from the drawn states;
-   - Asks you: A asks the person with its own inquiry: `?` on warn; answered in the chat (a message with its `re`), the badge goes;
+   - Asks you: A asks the person with its own inquiry: `?` on warn; a click on the Waiting for you
+     row of A's question selects A, on the page and in the list (8j5, #923); answered in the chat (a message with its `re`), the badge goes;
    - a job (#1002): A (its record holds a `start` line on the seeded exec agent `c1002_exec`, which allows `sleep 8`) starts it; the exec agent's row in the list shows `1 job` while it runs and no job once it ended (9a-9c);
 
    With `E158_SHOTS=<dir>` the probe saves the tree cell (`tree-<state>.png`) and A's and B's rows

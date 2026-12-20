@@ -8,12 +8,15 @@
 //! What is not visual (the mode chosen and drawn, the frames, the skin) is read as the page's
 //! semantic state through the debug page hook (#922: `Ui::state`, so the rig builds a debug CLI);
 //! the switch's pressed button, the boxes and the colours stay screen checks.
+//! It runs once in each Chrome run its registry tag lists (#926): wide drives the switch, the
+//! list and the columns; narrow (under the 768px breakpoint) is forced to col, with no switch.
 
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
 use fantastic_e2e::browser::rig::{chat_cells, idle_plug, Rig};
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::ui::Ui;
+use fantastic_e2e::ui_registry::{self, Driver, Run};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
@@ -21,7 +24,6 @@ use serde_json::{json, Map, Value};
 pub const PROBE: Probe = Probe { id: "canvas_view", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
 const CANVAS: &str = "canvas_root";
-const WIDTH: u32 = 1400;
 /// The strip the switch sits in, above a fit agent.
 const STRIP: f64 = 28.0;
 fn near(a: f64, b: f64) -> bool {
@@ -94,7 +96,9 @@ async fn skin_ok(ui: &Ui<'_>, rig: &Rig, name: &str, light: bool) -> Result<bool
     Ok(drawn && readable)
 }
 
-async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
+/// The wide run: the switch, a reload, the agents list, the columns and the skins.
+async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, run: Run) -> Result<()> {
+    let tag = run.name();
     let ui = Ui::new(pg);
     let canvas = ui.canvas();
     let list = ui.agents_list();
@@ -106,7 +110,7 @@ async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
     let names = canvas.view_modes().await?.join("|");
     ok &= names == "fit|col|spatial";
     ok &= choose(&ui, "col").await? && choose(&ui, "spatial").await? && choose(&ui, "fit").await?;
-    r.set("1 fit at the start; the switch moves fit, col, spatial", ok);
+    r.set(&format!("{tag}: 1 fit at the start; the switch moves fit, col, spatial"), ok);
     // 2: the browser keeps the choice
     let mut ok = choose(&ui, "spatial").await?;
     pg.open(&rig.url).await?;
@@ -119,7 +123,7 @@ async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
     pg.open(&rig.url).await?;
     ok &= ui.until(30.0, || async { Ok(list.shown().await? && !list.rows().await?.is_empty()) }).await?;
     ok &= ui.until(30.0, || ui.mode_is("col")).await?;
-    r.set("2 a reload keeps the choice", ok);
+    r.set(&format!("{tag}: 2 a reload keeps the choice"), ok);
     // the list shows the whole kernel (its Full switch): the agent fit shows, and the sidebar's own row, are rows then
     // the page was reloaded in step 2: the list is drawn again before its switch is pointed at
     choose(&ui, "fit").await?;
@@ -127,15 +131,15 @@ async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
     list.set_full(true).await?;
     // 4: the agents list selects
     let found = ui.until(30.0, || async { list.row("b").present().await }).await?;
-    info.insert("agent_rows".into(), json!(list.rows().await?));
+    info.insert(format!("{tag} agent_rows"), json!(list.rows().await?));
     if !found {
         return Ok(());
     }
     // b sits below the fold of the whole tree: the wheel brings its row in, as a person scrolls to it
-    info.insert("wheeled_to_b".into(), json!(list.wheel_to(&list.row("b")).await?));
+    info.insert(format!("{tag} wheeled_to_b"), json!(list.wheel_to(&list.row("b")).await?));
     list.click("b").await?;
     let ok = fit_fills(&ui, "b").await?;
-    r.set("4 fit: a click on b in the agents list shows b", ok);
+    r.set(&format!("{tag}: 4 fit: a click on b in the agents list shows b"), ok);
     // 5: a collapsed column refits the agent
     let pane0 = pane_w(&ui).await?;
     let mut ok = toggle(&ui, "kernels", false).await?;
@@ -147,14 +151,14 @@ async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
     ok &= pane2 > pane1 + 10.0;
     ok &= toggle(&ui, "kernels", true).await? && toggle(&ui, "agents", true).await? && fit_fills(&ui, "b").await?;
     ok &= near(pane_w(&ui).await?, pane0);
-    info.insert("pane_widths".into(), json!([pane0, pane1, pane2]));
-    r.set("5 fit: hiding a column refits the agent to the wider pane; showing it gives it back", ok);
+    info.insert(format!("{tag} pane_widths"), json!([pane0, pane1, pane2]));
+    r.set(&format!("{tag}: 5 fit: hiding a column refits the agent to the wider pane; showing it gives it back"), ok);
     choose(&ui, "spatial").await?;
     // 9 comes with the skins on this page
     let light = skin_ok_in_fit(&ui, rig, "day", true).await?;
     let dark = skin_ok_in_fit(&ui, rig, "dark", false).await?;
-    info.insert("skins".into(), json!({"day": light, "dark": dark}));
-    r.set("8 both skins draw the fit agent with a readable switch", light && dark);
+    info.insert(format!("{tag} skins"), json!({"day": light, "dark": dark}));
+    r.set(&format!("{tag}: 8 both skins draw the fit agent with a readable switch"), light && dark);
     Ok(())
 }
 
@@ -166,17 +170,44 @@ async fn skin_ok_in_fit(ui: &Ui<'_>, rig: &Rig, name: &str, light: bool) -> Resu
     Ok(fit && ok && back)
 }
 
-async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
+/// The narrow run: under the 768px breakpoint the canvas draws col whatever was chosen, and hides
+/// the switch; no sidebar is drawn (`sideHidden`, `canvas_state.js`).
+async fn narrow(pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, run: Run) -> Result<()> {
+    let tag = run.name();
+    let ui = Ui::new(pg);
+    let canvas = ui.canvas();
+    ui.until(30.0, || async { canvas.present().await }).await?;
+    ui.hooked(30.0).await?;
+    let col = ui.until(30.0, || async { Ok(ui.state().await?.view_mode.shown == "col") }).await?;
+    let v = ui.state().await?.view_mode;
+    let no_switch = !canvas.view_switch().shown().await?;
+    info.insert(format!("{tag} view_mode"), json!({"chosen": v.chosen, "shown": v.shown, "switch_shown": !no_switch}));
+    r.set(&format!("{tag}: 7 a tab narrower than 768px is forced to col, with no switch"), col && no_switch);
+    info.insert(
+        format!("{tag} not here"),
+        json!("checks 1, 2, 4, 5 and 8 are the wide run's: under 768px col is forced and the view switch hidden, and no sidebar is drawn (sideHidden, canvas_state.js), so there is no switch to press, no agents list row and no column to hide, and fit is never drawn"),
+    );
+    Ok(())
+}
+
+async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, test: &str) -> Result<()> {
     // two chats (rows of the agents list), seeded as records: a provider that is never asked
     let (cells, agents) = chat_cells(&idle_plug(), &[("a", [40, 40, 520, 360]), ("b", [640, 40, 520, 360])]);
     rig.init(&cells, &agents, false).await?;
-    let rp = rig.page(WIDTH, 900, &[]).await?;
-    let res = body(rig, &rp, r, info).await;
-    let errs = page_errors(&rp.logs());
-    info.insert("page_errors".into(), json!(errs));
-    rig.close_page(rp).await?;
-    res?;
-    r.set("9 no page error", errs.is_empty());
+    let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
+    for run in ui_registry::runs_of(&cfg, &all, test)? {
+        if cfg.driver(run) != Driver::Chrome {
+            info.insert(format!("{} run", run.name()), json!("not here: WebKitGTK is driven by its own probe (E88)"));
+            continue;
+        }
+        let rp = rig.run_page(&cfg, run, &[]).await?;
+        let res = if run == Run::Narrow { narrow(&rp, r, info, run).await } else { body(rig, &rp, r, info, run).await };
+        let errs = page_errors(&rp.logs());
+        info.insert(format!("{} page_errors", run.name()), json!(errs));
+        rig.close_page(rp).await?;
+        res?;
+        r.set(&format!("{}: 9 no page error", run.name()), errs.is_empty());
+    }
     Ok(())
 }
 
@@ -188,7 +219,8 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     rig.build(&[], None).await?;
     rig.make_home()?;
     let (mut r, mut info) = (Checks::default(), Map::new());
-    let res = run(&mut rig, &mut r, &mut info).await;
+    let test = ctx.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let res = run(&mut rig, &mut r, &mut info, &test).await;
     rig.stop().await;
     res?;
     Ok(r.finish(&mut rig, info, 3000))
