@@ -1,5 +1,7 @@
 # E61 · canvas_cells — nothing floats; cells, peers, coding agents, page bundles
 
+Runs as a case of E68's group (#925), last; its checks are named `E61: <check>` (`E61: wide: bare`).
+
 Scripted, no model (`costs: free`). A FAKE `claude` first on PATH stands in for a
 real coding agent (it prints a marker, then echoes what is typed).
 
