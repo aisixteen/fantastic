@@ -63,10 +63,13 @@ async fn release(pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Re
 
 async fn debug(pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
     let up = mounted(pg).await?;
+    // the hook's module can run after the page settles (native modules load on their own, #1100):
+    // the negative control reads the guard once the hook is there
+    let hooked = page_hook::ready(pg, 10.0).await?;
     let guard = page_hook::release_guard(pg).await?;
     info.insert("debug_guard".into(), json!(format!("{guard:?}")));
-    r.set("3 the guard fails on the debug page, naming window.__fantastic", up && guard.as_ref().is_err_and(|e| e.contains("window.__fantastic")));
-    if !page_hook::ready(pg, 10.0).await? {
+    r.set("3 the guard fails on the debug page, naming window.__fantastic", up && hooked && guard.as_ref().is_err_and(|e| e.contains("window.__fantastic")));
+    if !hooked {
         return Ok(());
     }
     let s = page_hook::state(pg).await?;
