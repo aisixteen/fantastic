@@ -13,19 +13,22 @@
 //! c) after each reload the exec agent's count (`ack chars:0`) is polled: the first read (the peak)
 //!    stays under BOUND, the job is never paused on any poll, and the count then settles under SETTLED;
 //! d) after the last reload the terminal still draws new lines.
+//!
+//! It runs as a case of E79's group (#925, `E79_reload_repaint/probe.rs`): its checks are named
+//! `E82: <check>`.
 
+use super::World;
 use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::browser::term_probe::term_cell;
 use fantastic_e2e::cdp::Page;
-use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::ui::Ui;
-use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use regex::Regex;
 use serde_json::{json, Map, Value};
 use std::time::{Duration, Instant};
 
-pub const PROBE: Probe = Probe { id: "reload_backlog", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
+/// The case id: the first word of its checks.
+pub const ID: &str = "E82";
 
 const TICKER: &str = r#"import sys, time
 n = 0
@@ -55,6 +58,13 @@ const BOUND: i64 = HIGH_WATERMARK - (REPAINT_WAIT_MS / 50) * TICK_CHARS;
 // once the attach finishes the count must fall to about one ack batch (5 000) plus frames in flight
 const SETTLED: i64 = 20_000;
 const SETTLE_S: f64 = 10.0; // drain deadline; a stuck backlog never meets it and FAILS "backlog_settles". Neither bound is widened.
+
+/// The program the group's launch writes into the project for this case.
+#[must_use]
+pub fn files() -> Vec<(&'static str, String)> {
+    vec![("ticker.py", TICKER.to_string())]
+}
+
 /// The terminal's text, from xterm's own buffer ("" before it draws).
 async fn screen(ui: &Ui<'_>) -> Result<String> {
     Ok(ui.terminal(CELL).text(None).await?.unwrap_or_default())
@@ -155,41 +165,39 @@ async fn drive(rig: &mut Rig, r: &mut Vec<(&'static str, bool)>, info: &mut Map<
 }
 
 
-async fn main(ctx: Ctx) -> Result<Outcome> {
-    let mut rig = Rig::new(&ctx.dir, false)?;
-    rig.build(&[], None).await?;
-    rig.make_home()?;
-    std::fs::create_dir_all(&rig.proj)?;
-    std::fs::write(rig.proj.join("ticker.py"), TICKER)?;
+/// THE CASE (#925): its terminal made by the page's create (the group's reset deletes it, its
+/// job and PTY counters with it), its program started, then the reloads.
+///
+/// # Errors
+/// The create, the start or the page failed.
+pub async fn case(w: &mut World) -> Result<()> {
     let mut r: Vec<(&'static str, bool)> = Vec::new();
     let mut info: Map<String, Value> = Map::new();
     let res: Result<()> = async {
         // the exec agent the frame shows, placed with `meta`; its program started by the operator (the page attaches)
         let (cell, argv) = term_cell(CELL, "ticker.py", [40, 40, 600, 300]);
-        rig.init(&[cell], &[], false).await?;
-        info.insert("start".into(), rig.start_term(CELL, &argv).await?);
-        drive(&mut rig, &mut r, &mut info).await
+        w.terminal(&cell).await?;
+        info.insert("start".into(), w.rig.start_term(CELL, &argv).await?);
+        drive(&mut w.rig, &mut r, &mut info).await
     }
     .await;
-    rig.stop().await;
-    res?;
-    let ok = !r.is_empty() && r.iter().all(|(_, v)| *v);
-    rig.summary.insert("checks".into(), Value::Object(r.iter().map(|(k, v)| ((*k).to_string(), json!(v))).collect()));
-    rig.summary.insert("info".into(), Value::Object(info.clone()));
     // the numbers print on every run: CI keeps them for the next bound decision
-    let nums = format!("peaks {} · settled {}", info["peaks"], info["settled"]);
-    let note = if ok {
-        format!("{RELOADS} reloads: peak at most {} (bound {BOUND}), never paused, backlog settles, still drawing · {nums}", info["max_peak"])
+    let nums = format!("peaks {} · settled {}", info.get("peaks").unwrap_or(&Value::Null), info.get("settled").unwrap_or(&Value::Null));
+    let note = if res.is_ok() && r.iter().all(|(_, v)| *v) {
+        format!("{RELOADS} reloads: peak at most {} (bound {BOUND}), never paused, backlog settles, still drawing · {nums}", info.get("max_peak").unwrap_or(&Value::Null))
     } else {
         format!(
             "failed: {} · max peak {} · {nums} · ticks {} · unsettled {}",
             r.iter().filter(|(_, v)| !*v).map(|(k, _)| *k).collect::<Vec<_>>().join(", "),
-            info["max_peak"],
-            info["ticks"],
-            info["unsettled"]
+            info.get("max_peak").unwrap_or(&Value::Null),
+            info.get("ticks").unwrap_or(&Value::Null),
+            info.get("unsettled").unwrap_or(&Value::Null)
         )
     };
-    Ok(rig.finish(ok, &note))
+    println!("{ID}: {note}");
+    info.insert("note".into(), json!(note));
+    w.fold(ID, r, info);
+    res
 }
 
 #[cfg(test)]

@@ -1,9 +1,10 @@
 # WHAT to measure and HOW LONG to allow — never a model or an endpoint. Scripted: no model.
 id: reload_repaint
 group: canvas
-title: "a full-screen program that repaints only on a CHANGED size (as htop does) repaints after a page reload re-attaches its terminal"
+title: "the Terminal-A group on one host (#925): a full-screen program repaints after a page reload re-attaches its terminal (E79); a click lands on the cell under the pointer at every zoom (E80); reloads leave no unacked output, the PTY never pauses (E82); typed text reaches the program once, Ctrl+K opens the popup, and start, autoscroll and run-again do their job (E81)"
 runner: probe.rs
 costs: free
 limits:
-  seconds: 60
+  seconds: 510
 env: {}
+cases: [E79, E80, E82, E81]
