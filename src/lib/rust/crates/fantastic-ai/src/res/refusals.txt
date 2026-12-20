@@ -594,3 +594,15 @@ watch: {watcher} has no registered inbox, so nothing would read the row events
 
 @@ verbs.no_inbox_hint
 register the reader first — ctx.ensure_inbox({watcher}) — then watch
+
+@@ memory.no_store
+{self_id}: no `memory_store_id` — an AI agent keeps its conversation in a memory store and runs without none. Create one (e.g. a ram_store), set memory_store_id on {self_id}, and give {self_id} a line on it (can: {{<store>: {{call: [append, read, search]}}}})
+
+@@ memory.store_failed
+{self_id}: memory store {store} {verb} failed: {err}{hint}
+
+@@ memory.store_failed_hint
+ (hint: {hint})
+
+@@ memory.keep_no_reply
+keep: there is no reply with id {of} in your conversation

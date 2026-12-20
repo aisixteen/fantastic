@@ -113,7 +113,18 @@ fn reindex(c: &Connection) -> rusqlite::Result<()> {
 }
 
 fn db_err(e: rusqlite::Error) -> Value {
-    refusal(UNHANDLED, format!("sqlite_store: {e}"))
+    refusal(
+        UNHANDLED,
+        REFUSALS.render("db_error", &[("e", &e.to_string())]),
+    )
+}
+
+/// A file-system failure `e` at the folder `path`, as the store says it.
+fn path_io(path: &Path, e: &std::io::Error) -> String {
+    REFUSALS.render(
+        "path_io",
+        &[("path", &path.display().to_string()), ("e", &e.to_string())],
+    )
 }
 
 fn doc(text: &str) -> Row {
@@ -552,8 +563,8 @@ fn caller(kernel: &Arc<Kernel>) -> Result<(String, String), Value> {
     let Some(g) = guid(kernel) else {
         return Err(refusal_hint(
             NOT_FOUND,
-            "sqlite_store: this kernel has no guid yet — the store keys every row by it",
-            "boot the kernel root first (it mints the guid)",
+            REFUSALS.text("no_guid"),
+            REFUSALS.text("no_guid_hint"),
         ));
     };
     // NO ORIGIN SCOPE (work spawned with a bare `tokio::spawn`) is nobody, never
@@ -561,8 +572,8 @@ fn caller(kernel: &Arc<Kernel>) -> Result<(String, String), Value> {
     match fantastic_kernel::send::origin_scope() {
         None => Err(refusal_hint(
             NOT_FOUND,
-            "sqlite_store: a call with no origin is refused — work that lost its identity is never the operator",
-            "spawn work with spawn_inherit or spawn_task so it keeps its identity",
+            REFUSALS.text("no_origin"),
+            REFUSALS.text("no_origin_hint"),
         )),
         Some(None) => Ok((format!("{g}|{OPERATOR}"), OPERATOR.to_string())),
         Some(Some(origin)) => Ok((format!("{g}|{}", origin.0), origin.0)),
@@ -594,18 +605,15 @@ fn finish_read(
 /// `query`, run: one read-only statement over a file of `allowed` (the record's `query_allow`, resolved).
 fn query_run(allowed: Vec<(String, Result<PathBuf, String>)>, a: &verbs::Query) -> Value {
     let bad = |arg: &str, msg: String| {
-        let mut r = refusal(BAD_ARG, format!("sqlite_store: query: {msg}"));
+        let mut r = refusal(BAD_ARG, REFUSALS.render("query_bad", &[("msg", &msg)]));
         with(&mut r, "arg", json!(arg));
         r
     };
     let Some((_, resolved)) = allowed.into_iter().find(|(f, _)| *f == a.db) else {
         let mut r = refusal_hint(
             NOT_ALLOWED,
-            format!(
-                "sqlite_store: query: {:?} is not in this store's query_allow",
-                a.db
-            ),
-            "name one entry of the record's `query_allow`, as written there",
+            REFUSALS.render("query_not_allowed", &[("db", &format!("{:?}", a.db))]),
+            REFUSALS.text("query_not_allowed_hint"),
         );
         with(&mut r, "arg", json!("db"));
         return r;
@@ -617,14 +625,14 @@ fn query_run(allowed: Vec<(String, Result<PathBuf, String>)>, a: &verbs::Query) 
     if !path.is_file() {
         let mut r = refusal(
             NOT_FOUND,
-            format!("sqlite_store: query: {:?} does not exist", a.db),
+            REFUSALS.render("query_no_file", &[("db", &format!("{:?}", a.db))]),
         );
         with(&mut r, "arg", json!("db"));
         return r;
     }
     let limit = a.limit.unwrap_or(QUERY_LIMIT_DEFAULT);
     if limit == 0 {
-        return bad("limit", "`limit` is at least 1".to_string());
+        return bad("limit", REFUSALS.text("query_limit").to_string());
     }
     let limit = limit.min(QUERY_LIMIT_MAX) as usize;
     let mut binds: Vec<rusqlite::types::Value> = Vec::new();
@@ -636,16 +644,16 @@ fn query_run(allowed: Vec<(String, Result<PathBuf, String>)>, a: &verbs::Query) 
                 Some(i) => rusqlite::types::Value::Integer(i),
                 None => match n.as_f64() {
                     Some(f) => rusqlite::types::Value::Real(f),
-                    None => return bad("params", format!("{n} is not a number SQLite holds")),
+                    None => {
+                        return bad(
+                            "params",
+                            REFUSALS.render("query_param_number", &[("n", &n.to_string())]),
+                        )
+                    }
                 },
             },
             Value::String(s) => rusqlite::types::Value::Text(s.clone()),
-            _ => {
-                return bad(
-                    "params",
-                    "each param is null, a boolean, a number or a string".to_string(),
-                )
-            }
+            _ => return bad("params", REFUSALS.text("query_param_kind").to_string()),
         });
     }
     let conn = match Connection::open_with_flags(
@@ -653,7 +661,15 @@ fn query_run(allowed: Vec<(String, Result<PathBuf, String>)>, a: &verbs::Query) 
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
     ) {
         Ok(c) => c,
-        Err(e) => return bad("db", format!("{:?} cannot be opened read-only: {e}", a.db)),
+        Err(e) => {
+            return bad(
+                "db",
+                REFUSALS.render(
+                    "query_cannot_open",
+                    &[("db", &format!("{:?}", a.db)), ("e", &e.to_string())],
+                ),
+            )
+        }
     };
     if let Err(e) = conn.pragma_update(None, "query_only", "ON") {
         return db_err(e);
@@ -683,28 +699,35 @@ fn query_run(allowed: Vec<(String, Result<PathBuf, String>)>, a: &verbs::Query) 
     };
     let mut stmt = match batch.next() {
         Ok(Some(s)) => s,
-        Ok(None) => return bad("sql", "`sql` holds no statement".to_string()),
-        Err(e) if denied(&e) => {
-            return bad("sql", "only a read-only select is allowed".to_string())
-        }
+        Ok(None) => return bad("sql", REFUSALS.text("query_no_statement").to_string()),
+        Err(e) if denied(&e) => return bad("sql", REFUSALS.text("query_read_only").to_string()),
         Err(e) => return bad("sql", e.to_string()),
     };
     match batch.next() {
         Ok(None) => {}
-        Ok(Some(_)) => return bad("sql", "one statement only".to_string()),
-        Err(e) if denied(&e) => return bad("sql", "one statement only".to_string()),
-        Err(e) => return bad("sql", format!("one statement only ({e})")),
+        Ok(Some(_)) => return bad("sql", REFUSALS.text("query_one_statement").to_string()),
+        Err(e) if denied(&e) => {
+            return bad("sql", REFUSALS.text("query_one_statement").to_string())
+        }
+        Err(e) => {
+            return bad(
+                "sql",
+                REFUSALS.render("query_one_statement_err", &[("e", &e.to_string())]),
+            )
+        }
     }
     if !stmt.readonly() {
-        return bad("sql", "only a read-only select is allowed".to_string());
+        return bad("sql", REFUSALS.text("query_read_only").to_string());
     }
     if stmt.parameter_count() != binds.len() {
         return bad(
             "params",
-            format!(
-                "the statement has {} placeholder(s), `params` has {}",
-                stmt.parameter_count(),
-                binds.len()
+            REFUSALS.render(
+                "query_placeholders",
+                &[
+                    ("have", &stmt.parameter_count().to_string()),
+                    ("got", &binds.len().to_string()),
+                ],
             ),
         );
     }
@@ -775,28 +798,25 @@ pub fn resolve_path(
 ) -> Result<PathBuf, String> {
     // the record was checked against its declaration (`record.rs`) when it was written
     let raw = serde_json::from_value::<record::Record>(Value::Object(rec.clone()))
-        .map_err(|e| format!("sqlite_store: the record's `path`: {e}"))?
+        .map_err(|e| REFUSALS.render("record_path", &[("e", &e.to_string())]))?
         .path;
-    let no_disk = "sqlite_store needs a disk-backed kernel: an in-memory kernel has no folder to hold the file";
     if kernel.storage.is_in_memory() {
-        return Err(no_disk.to_string());
+        return Err(REFUSALS.text("no_disk").to_string());
     }
     let (work, rel) = kernel
         .record_root(&raw, own)
-        .map_err(|e| format!("sqlite_store: {e}"))?;
+        .map_err(|e| REFUSALS.render("path_root", &[("e", &e)]))?;
     let path = Path::new(&rel);
     // Clamp the path: the deepest part of the path that exists is
     // followed through its symlinks and must still lie under the real base —
     // a `stores -> /elsewhere` link must not carry the file out of its folder.
     let escapes = || {
-        format!(
-            "sqlite_store: `path` {:?} escapes its folder",
-            path.display().to_string()
+        REFUSALS.render(
+            "path_escapes",
+            &[("path", &format!("{:?}", path.display().to_string()))],
         )
     };
-    let base = work
-        .canonicalize()
-        .map_err(|e| format!("sqlite_store: {}: {e}", work.display()))?;
+    let base = work.canonicalize().map_err(|e| path_io(&work, &e))?;
     let joined = base.join(path);
     let mut probe = joined.as_path();
     while probe.symlink_metadata().is_err() {
@@ -908,8 +928,7 @@ impl SqliteStoreBundle {
                 r
             })?;
         if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)
-                .map_err(|e| refusal(UNHANDLED, format!("sqlite_store: {}: {e}", dir.display())))?;
+            std::fs::create_dir_all(dir).map_err(|e| refusal(UNHANDLED, path_io(dir, &e)))?;
         }
         let c = Connection::open(&path).map_err(db_err)?;
         // first: switching to WAL takes a lock another opener may hold for a moment
@@ -920,7 +939,12 @@ impl SqliteStoreBundle {
         let sync = match serde_json::from_value::<record::Record>(Value::Object(record(kernel, id)))
         {
             Ok(r) => r.synchronous,
-            Err(e) => return Err(refusal(BAD_ARG, format!("sqlite_store: the record: {e}"))),
+            Err(e) => {
+                return Err(refusal(
+                    BAD_ARG,
+                    REFUSALS.render("record_bad", &[("e", &e.to_string())]),
+                ))
+            }
         };
         let sync = match sync.unwrap_or(record::Synchronous::Normal) {
             record::Synchronous::Normal => "NORMAL",
@@ -1037,7 +1061,7 @@ impl SqliteStoreBundle {
                     let host_path =
                         e.starts_with("sqlite_store: /") || e.contains(&own.display().to_string());
                     if host_path {
-                        "the `query_allow` entry does not resolve".to_string()
+                        REFUSALS.text("query_allow_unresolved").to_string()
                     } else {
                         e
                     }
@@ -1119,7 +1143,7 @@ impl SqliteStoreBundle {
                 if db.has(&owner, rid).map_err(db_err)? {
                     let mut e = refusal(
                         EXISTS,
-                        format!("append: row {rid} already exists for this owner"),
+                        REFUSALS.render("append_exists", &[("rid", &rid.to_string())]),
                     );
                     with(&mut e, "id", json!(rid));
                     return Err(e);
@@ -1143,9 +1167,12 @@ impl SqliteStoreBundle {
                 if !missing_refs.is_empty() {
                     let mut e = refusal(
                         NOT_FOUND,
-                        format!(
-                            "append: row {rid} refs rows that do not exist for this owner: {}",
-                            py_repr_value(&Value::Array(missing_refs))
+                        REFUSALS.render(
+                            "append_missing_refs",
+                            &[
+                                ("rid", &rid.to_string()),
+                                ("refs", &py_repr_value(&Value::Array(missing_refs))),
+                            ],
                         ),
                     );
                     with(&mut e, "arg", json!("rows"));
@@ -1402,7 +1429,7 @@ impl SqliteStoreBundle {
                 if db.has(&to, *rid).map_err(db_err)? {
                     let mut e = refusal(
                         EXISTS,
-                        format!("copy: row {rid} already exists for {}", a.to),
+                        REFUSALS.render("copy_exists", &[("rid", &rid.to_string()), ("to", &a.to)]),
                     );
                     with(&mut e, "id", json!(rid));
                     return Err(e);
@@ -1432,9 +1459,12 @@ impl SqliteStoreBundle {
                 if !missing_refs.is_empty() {
                     let mut e = refusal(
                         NOT_FOUND,
-                        format!(
-                            "copy: row {rid} refs rows that are not copied: {}",
-                            py_repr_value(&Value::Array(missing_refs))
+                        REFUSALS.render(
+                            "copy_missing_refs",
+                            &[
+                                ("rid", &rid.to_string()),
+                                ("refs", &py_repr_value(&Value::Array(missing_refs))),
+                            ],
                         ),
                     );
                     with(&mut e, "arg", json!("ids"));
@@ -1484,7 +1514,7 @@ impl SqliteStoreBundle {
         let key = a.ref_name.clone();
         let media = a.media_type.clone();
         let Some(bytes) = body_at(body, "data").map(<[u8]>::to_vec) else {
-            return missing("put_bytes", "data (the raw bytes, as the request body)");
+            return missing("put_bytes", REFUSALS.text("put_bytes_data"));
         };
         let k = Arc::clone(kernel);
         self.tx(id, kernel, move |db| {
@@ -1529,8 +1559,10 @@ impl SqliteStoreBundle {
                         Ok(head)
                     }
                     None => {
-                        let mut r =
-                            refusal(NOT_FOUND, format!("get_bytes: no bytes under ref `{key}`"));
+                        let mut r = refusal(
+                            NOT_FOUND,
+                            REFUSALS.render("get_bytes_none", &[("key", &key)]),
+                        );
                         with(&mut r, "ref", Value::from(key.clone()));
                         Err(r)
                     }
@@ -1673,14 +1705,8 @@ impl Handler for SqliteStoreBundle {
             Call::Dump(_) => self.dump(agent_id, kernel).await,
             Call::Query(a) => self.query(agent_id, a, kernel).await,
             // the bytes verbs ride the binary path only (`handle_binary`)
-            Call::PutBytes(_) => refusal(
-                BAD_ARG,
-                "sqlite_store: put_bytes carries its bytes as a binary body, at `data`",
-            ),
-            Call::GetBytes(_) => refusal(
-                BAD_ARG,
-                "sqlite_store: get_bytes carries its bytes as a binary body, at `data`",
-            ),
+            Call::PutBytes(_) => refusal(BAD_ARG, REFUSALS.text("put_bytes_binary")),
+            Call::GetBytes(_) => refusal(BAD_ARG, REFUSALS.text("get_bytes_binary")),
         };
         Ok(Some(out))
     }
@@ -1761,3 +1787,7 @@ pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
 /// The store's SQL and its few messages (`res/store.txt`), by key: code names the key, the file holds the text.
 static STORE_TEXTS: fantastic_kernel::texts::Texts =
     fantastic_kernel::texts::Texts::new(include_str!("res/store.txt"));
+
+/// This crate's refusal texts, by key (#760): code names the key, the file holds the text.
+pub(crate) static REFUSALS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/refusals.txt"));

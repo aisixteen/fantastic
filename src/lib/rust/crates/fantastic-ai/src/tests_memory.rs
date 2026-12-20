@@ -387,6 +387,45 @@ async fn an_agent_without_a_memory_store_fails_loud() {
         "{:?}",
         out.result
     );
+    // the text comes from `res/refusals.txt` (#760), word for word what the code built before
+    let want = format!(
+        "{ai}: no `memory_store_id` — an AI agent keeps its conversation in a memory store \
+         and runs without none. Create one (e.g. a ram_store), set memory_store_id on {ai}, \
+         and give {ai} a line on it (can: {{<store>: {{call: [append, read, search]}}}})"
+    );
+    assert!(
+        out.result["error"]
+            .as_str()
+            .is_some_and(|e| e.ends_with(&want)),
+        "{:?}",
+        out.result
+    );
+}
+
+/// The memory layer's other texts (#760): read from `res/refusals.txt`, word for word what
+/// the code built before.
+#[test]
+fn the_memory_texts_read_as_the_code_built_them() {
+    let hint = crate::REFUSALS.render("memory.store_failed_hint", &[("hint", "make one")]);
+    assert_eq!(hint, " (hint: make one)");
+    let failed = crate::REFUSALS.render(
+        "memory.store_failed",
+        &[
+            ("self_id", "ai"),
+            ("store", "'mem'"),
+            ("verb", "append"),
+            ("err", "boom"),
+            ("hint", &hint),
+        ],
+    );
+    assert_eq!(
+        failed,
+        "ai: memory store 'mem' append failed: boom (hint: make one)"
+    );
+    assert_eq!(
+        crate::REFUSALS.render("memory.keep_no_reply", &[("of", "7")]),
+        "keep: there is no reply with id 7 in your conversation"
+    );
 }
 
 /// THE SENT ORDER ([`crate::memory::sent_order`]): a row the pass's request held (id up to
