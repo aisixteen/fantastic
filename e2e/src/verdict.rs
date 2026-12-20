@@ -75,13 +75,45 @@ pub fn verdict_line(ok: bool, note: &str) -> String {
     }
 }
 
+/// The KNOWN BUGS of a probe that still stand (#928), by issue, in check order: both tallies
+/// ([`Checks`] and the canvas probes' `browser::ordered_checks::Checks`) keep theirs here.
+#[derive(Debug, Default)]
+pub struct KnownBugs(Vec<u32>);
+
+impl KnownBugs {
+    /// Weigh known bug `issue`: `fixed` is the check the fixed code passes. While it does not,
+    /// the line `  bug #<issue> …` is printed, the issue kept, and nothing fails (`None`).
+    /// Once it does, the name of the check that now FAILS: `known bug #<issue> is fixed …`.
+    pub fn weigh(&mut self, issue: u32, fixed: bool, what: &str) -> Option<String> {
+        if fixed {
+            return Some(format!(
+                "known bug #{issue} is fixed (make it a plain check): {what}"
+            ));
+        }
+        println!("  bug #{issue} {what}");
+        if !self.0.contains(&issue) {
+            self.0.push(issue);
+        }
+        None
+    }
+
+    /// ` · known bugs: #a, #b`, or nothing.
+    #[must_use]
+    pub fn note(&self) -> String {
+        if self.0.is_empty() {
+            return String::new();
+        }
+        let bugs: Vec<String> = self.0.iter().map(|i| format!("#{i}")).collect();
+        format!(" · known bugs: {}", bugs.join(", "))
+    }
+}
+
 /// A probe's running tally: every check printed as it is made (`  ok  …` /
 /// `  BAD …` / `  bug …`), the failures kept for the verdict.
 #[derive(Debug, Default)]
 pub struct Checks {
     bad: Vec<String>,
-    /// The issues of the known bugs that still stand, in check order.
-    bugs: Vec<u32>,
+    bugs: KnownBugs,
 }
 
 impl Checks {
@@ -107,16 +139,9 @@ impl Checks {
     /// `known bug #<issue> is fixed: …`, so the fix is seen and the check becomes a plain
     /// [`Checks::need`]. Returns `fixed`.
     pub fn known_bug(&mut self, issue: u32, fixed: bool, what: impl Into<String>) -> bool {
-        let what = what.into();
-        if fixed {
-            let why = format!("known bug #{issue} is fixed (make it a plain check): {what}");
+        if let Some(why) = self.bugs.weigh(issue, fixed, &what.into()) {
             println!("  BAD {why}");
             self.bad.push(why);
-        } else {
-            println!("  bug #{issue} {what}");
-            if !self.bugs.contains(&issue) {
-                self.bugs.push(issue);
-            }
         }
         fixed
     }
@@ -140,11 +165,7 @@ impl Checks {
             note.push_str(" — first: ");
             note.push_str(first);
         }
-        if !self.bugs.is_empty() {
-            let bugs: Vec<String> = self.bugs.iter().map(|i| format!("#{i}")).collect();
-            note.push_str(" · known bugs: ");
-            note.push_str(&bugs.join(", "));
-        }
+        note.push_str(&self.bugs.note());
         Outcome::of(self.bad.is_empty(), note)
     }
 }

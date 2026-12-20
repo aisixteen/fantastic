@@ -212,15 +212,6 @@ pub fn css_expr(css: &str) -> String {
 /// frame body, a dock leaf's body): the screen's box, its scale, the grid size; null when not drawn.
 const GRID_OF: &str = "(b) => { const t = b && b.xterm; const s = b && b.shadowRoot?.querySelector('.xterm-screen'); if (!t || !s || !s.offsetWidth) return null; const r = s.getBoundingClientRect(); return {x: r.x, y: r.y, w: r.width, h: r.height, scale: r.width / s.offsetWidth, cols: t.cols, rows: t.rows}; }";
 
-/// Terminal `id`'s grid as the screen draws it: the screen's box, its scale, the grid size; null when not drawn.
-#[must_use]
-pub fn grid_expr(id: &str) -> String {
-    x(&format!(
-        "(() => {{ const f = by({}); return f ? ({GRID_OF})(f.b) : null; }})()",
-        js::lit(id)
-    ))
-}
-
 /// A point on the canvas background (no cell, no chrome under it); null when there is none.
 #[must_use]
 pub fn background_point_expr() -> String {

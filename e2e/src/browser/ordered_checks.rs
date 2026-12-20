@@ -3,7 +3,7 @@
 //! (the `r` / `info` / `rig.finish(...)` tail, #779 wave 5b).
 
 use super::rig::Rig;
-use crate::verdict::Outcome;
+use crate::verdict::{KnownBugs, Outcome};
 use serde_json::{json, Map, Value};
 
 /// The checks of one run: name to verdict, in the order first set; a name set twice keeps
@@ -12,7 +12,7 @@ use serde_json::{json, Map, Value};
 #[derive(Default)]
 pub struct Checks {
     checks: Vec<(String, bool)>,
-    bugs: Vec<u32>,
+    bugs: KnownBugs,
 }
 
 impl Checks {
@@ -37,27 +37,10 @@ impl Checks {
     /// line reads `  bug #<issue> …`, nothing fails and the note names the issue; once it
     /// does, the check FAILS as `known bug #<issue> is fixed …`. Returns `fixed`.
     pub fn known_bug(&mut self, issue: u32, fixed: bool, name: &str) -> bool {
-        if fixed {
-            self.set(
-                &format!("known bug #{issue} is fixed (make it a plain check): {name}"),
-                false,
-            );
-        } else {
-            println!("  bug #{issue} {name}");
-            if !self.bugs.contains(&issue) {
-                self.bugs.push(issue);
-            }
+        if let Some(why) = self.bugs.weigh(issue, fixed, name) {
+            self.set(&why, false);
         }
         fixed
-    }
-
-    /// ` · known bugs: #a, #b`, or nothing.
-    fn bugs_note(&self) -> String {
-        if self.bugs.is_empty() {
-            return String::new();
-        }
-        let bugs: Vec<String> = self.bugs.iter().map(|i| format!("#{i}")).collect();
-        format!(" · known bugs: {}", bugs.join(", "))
     }
 
     /// The names that failed, in order.
@@ -84,7 +67,7 @@ impl Checks {
         } else {
             format!("failed: {}", self.failed().join(", "))
         };
-        format!("{base}{}", self.bugs_note())
+        format!("{base}{}", self.bugs.note())
     }
 
     /// `N/M pass`, then ` — failed: a; b`.
@@ -101,7 +84,7 @@ impl Checks {
         } else {
             format!("{base} — failed: {}", failed.join("; "))
         };
-        format!("{base}{}", self.bugs_note())
+        format!("{base}{}", self.bugs.note())
     }
 
     /// The summary object of the checks.
