@@ -41,7 +41,7 @@ test("an_empty_or_broken_source_is_no_part", () => {
 test("the_clear_colour_is_set_now_and_again_when_the_skin_changes", () => {
   const skin = skinShown({ backdrop: "web" });
   const set = [];
-  const stop = clearFollowsSkin({ setClearColor: (hex, alpha) => set.push([hex, alpha]) }, skin);
+  const stop = clearFollowsSkin({ setClearColor: (hex, alpha) => set.push([hex, alpha]) }, skin, null);
   assert.equal(set.length, 1, "set at once");
   assert.equal(skin.pick("day"), null);
   assert.equal(set.length, 2, "again on the skin change");

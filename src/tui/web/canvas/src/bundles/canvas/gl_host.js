@@ -43,7 +43,7 @@ export function viewportMiddleInWorld(
  *  skin's values change (a skin picked, the backdrop changed), and see-through while the page's
  *  background (`background`, its view-model; null: none) shows an image behind the GL canvas.
  *  Returns the stop. */
-export function clearFollowsSkin(renderer, skin, background = null) {
+export function clearFollowsSkin(renderer, skin, background) {
   return effect(() => {
     const c = skin.values.value.get("color.page.bg");
     renderer.setClearColor(c.hex, background !== null && background.shown.value.image !== "" ? 0 : c.alpha);
@@ -69,7 +69,7 @@ export function glOwner(skin, background, make = createGlHost) {
  *  camera now: {z, ox, oy}), box() (the canvas pane's box), skin (the page's skin view-model: the
  *  clear colour), background (the page's background view-model: an image shown clears see-through)}. */
 export async function createGlHost(opts) {
-  const { bg, camera: cameraNow, box, skin, background = null } = opts;
+  const { bg, camera: cameraNow, box, skin, background } = opts;
   const THREE = await import("three");
 
   // ALPHA ON, for every skin (a context attribute, set once): under a native
@@ -80,8 +80,6 @@ export async function createGlHost(opts) {
   // it is not preserved: the background flickered there, never in Chrome.
   const renderer = new THREE.WebGLRenderer({ canvas: bg, antialias: false, alpha: true, preserveDrawingBuffer: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  // the clear colour follows the skin: set now, and again on each skin change
-  const stopClear = clearFollowsSkin(renderer, skin, background);
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 2000);
@@ -115,6 +113,20 @@ export async function createGlHost(opts) {
   function wake() {
     if (raf === 0) raf = requestAnimationFrame(frame);
   }
+  // THE CLEAR COLOUR follows the skin and the background: set now, and again on each change, and
+  // a frame is drawn with it: a clear not drawn is not seen (an image picked after a frame drawn
+  // with an opaque clear stayed hidden behind that frame until something drew the next one)
+  const stopClear = clearFollowsSkin(
+    {
+      setClearColor: (hex, alpha) => {
+        renderer.setClearColor(hex, alpha);
+        dirty = true;
+        wake();
+      },
+    },
+    skin,
+    background,
+  );
 
   function disposeObject3D(o) {
     o.traverse((n) => {
