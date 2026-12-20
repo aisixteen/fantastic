@@ -162,6 +162,10 @@ fn play<'a>(w: &'a mut World, c: &'a Case) -> Fut<'a, ()> {
         w.info.insert(c.id.clone(), Value::Object(info));
         res?;
         let mine = format!("{}: ", c.id);
+        // a case that made no check proved nothing (on main: `!r.is_empty() && failed.is_empty()`)
+        if !w.r.to_value().as_object().is_some_and(|m| m.keys().any(|k| k.starts_with(&mine))) {
+            return Err("it made no check".into());
+        }
         let failed: Vec<&str> = w.r.failed().into_iter().filter(|n| n.starts_with(&mine)).collect();
         if failed.is_empty() {
             Ok(())
