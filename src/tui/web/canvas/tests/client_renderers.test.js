@@ -319,6 +319,21 @@ test("page_gl_takes_the_cells_gl_source", async () => {
   assert.deepEqual(parts[1], ["gone", ""], "the part leaves with the renderer");
 });
 
+test("an_embeds_way_out_takes_gone_as_unmount_does", async () => {
+  // a column of the column view is an embed: when its cell was deleted it is taken down gone, so
+  // its view asks nothing more of the agent (a file view sends no `unwatch_path`); else not gone
+  const seen = [];
+  const { r } = rig({ card: "D" }, { D: { mount: (c) => void seen.push(c) } });
+  const kept = r.embed("card", new El("div"));
+  const deleted = r.embed("card", new El("div"));
+  await flush();
+  await flush();
+  assert.equal(seen.length, 2, "both embeds mounted");
+  kept();
+  deleted(true);
+  assert.deepEqual(seen.map((c) => c.agent.gone()), [false, true], "the way out says whether the agent went");
+});
+
 test("embed_refusal_is_a_loop_or_past_the_depth_cap", () => {
   assert.equal(embedRefusal([], "a"), null, "the page's own embed");
   assert.equal(embedRefusal(["b", "a"], "c"), null);
