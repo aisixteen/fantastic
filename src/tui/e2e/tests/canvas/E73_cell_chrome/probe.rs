@@ -7,12 +7,26 @@
 //! head does), and its ⤢ button views it full (as a click on it in the tree does)
 //! and, viewed full, takes it back to its view.
 //!
+//! Every head control reaches the canvas (#923): each is pressed through the driver and read
+//! back from the canvas's own state (its `state` call) or the agent's record on disk — 🔒 locks
+//! and unlocks, ⟳ asks the kernel for the renderer again, × hides (the agent stays), Shift+×
+//! deletes it, a double click on the head minimizes and back, a drag of the head moves the cell,
+//! the head's menu hides and deletes.
+//!
 //! Why whole product: the chrome shows on the pointer outside a cell, corner handles resize it, and the frame rate and GPU process CPU are measured in a real browser.
+//!
+//! It runs once in each Chrome run its registry tag lists (#926), each check named by its run:
+//! wide is the free canvas above; narrow (under 768 px) forces col, which draws the cells as the
+//! dock's leaves with no frame, so no chrome, corner or head control: the narrow run holds that the
+//! leaves are every shown cell, and says why the rest is not there.
 
-use fantastic_e2e::browser::rig::Rig;
+use fantastic_e2e::browser::rig::{calls_to, Rig};
 use fantastic_e2e::cdp::Page;
+use fantastic_e2e::lines::ROOT;
+use fantastic_e2e::oslayer::read_lossy;
 use fantastic_e2e::probe::{Ctx, Probe};
-use fantastic_e2e::ui::Ui;
+use fantastic_e2e::ui::{Ui, ACT_S, Q};
+use fantastic_e2e::ui_registry::{self, Driver, Run};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
@@ -113,9 +127,9 @@ fn best(v: &[(i64, i64)]) -> (i64, i64) {
     b
 }
 
-async fn run(rig: &mut Rig, info: &mut Map<String, Value>) -> Result<()> {
-    let pg = rig.page(1400, 900, &[]).await?;
-    let ui = Ui::new(&pg);
+/// The wide run: the free canvas, every check of the chrome, then the head's controls.
+async fn wide(rig: &Rig, pg: &Page, info: &mut Map<String, Value>) -> Result<()> {
+    let ui = Ui::new(pg);
     ui.until(20.0, || async { Ok(ui.frames().await?.len() == 6) }).await?;
     // the sidebar comes after the frames (the presets name it; its box shows before its renderer
     // fills it) and moves the canvas over once drawn: measure after it is drawn
@@ -199,8 +213,188 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>) -> Result<()> {
     ui.until(5.0, || async { Ok(!ui.canvas().full_view().await?) }).await?;
     steps.insert("back".into(), state(&ui).await?);
     info.insert("buttons".into(), Value::Object(steps));
-    info.insert("console".into(), json!(pg.logs().into_iter().filter(|x| !x.contains("WebGL")).take(6).collect::<Vec<_>>()));
-    rig.close_page(pg).await
+    // 5. every head control, pressed and read back from the canvas or the record (#923)
+    let mut ctl = Map::new();
+    ctl.insert("lock".into(), outcome(lock(rig, pg, &ui).await));
+    ctl.insert("reload".into(), outcome(reload(rig, pg, &ui).await));
+    ctl.insert("close".into(), outcome(close(rig, pg, &ui).await));
+    ctl.insert("shift_close".into(), outcome(shift_close(rig, pg, &ui).await));
+    ctl.insert("head_double_click".into(), outcome(head_double_click(rig, &ui).await));
+    ctl.insert("head_drag".into(), outcome(head_drag(rig, &ui).await));
+    ctl.insert("menu_hide".into(), outcome(menu(rig, &ui, "c3", "hide").await));
+    ctl.insert("menu_delete".into(), outcome(menu(rig, &ui, "c4", "delete").await));
+    info.insert("controls".into(), Value::Object(ctl));
+    Ok(())
+}
+
+/// The narrow run: col is forced (under 768 px), every shown cell a leaf of the dock, no frame.
+async fn narrow(rig: &Rig, pg: &Page, info: &mut Map<String, Value>) -> Result<()> {
+    let ui = Ui::new(pg);
+    ui.hooked(30.0).await?;
+    // the cells the canvas shows (the wide run hid c0 and c3 and deleted c1 and c4): its own state says which
+    let st = rig.canvas_state(CANVAS).await?;
+    let mut shown: Vec<String> = st["cells"].as_array().into_iter().flatten().filter(|c| c["place"]["hidden"] != json!(true)).filter_map(|c| c["id"].as_str().map(str::to_string)).collect();
+    shown.sort();
+    let leaves_ok = ui.until(20.0, || async { let mut l = ui.leaves().await?; l.sort(); Ok(l == shown) }).await?;
+    let s = ui.state().await?;
+    info.insert("shown".into(), json!(shown));
+    info.insert("leaves".into(), json!(ui.leaves().await?));
+    info.insert("leaves_ok".into(), json!(leaves_ok));
+    info.insert("mode".into(), json!(s.view_mode.shown));
+    info.insert("frames".into(), json!(s.frames));
+    info.insert("chrome".into(), json!("not here: col (forced under 768 px, view_mode.js effectiveMode) draws the cells as the dock's leaves (canvas_state.js planOf), which carry no frame: no chrome to show, no corner to resize, no head control or head menu to press, and so no hover cost to measure"));
+    Ok(())
+}
+
+/// A control's facts, or its failure as facts (the error names the step): a control that cannot be pressed fails its own check, not the others.
+fn outcome(res: Result<Value>) -> Value {
+    res.unwrap_or_else(|e| json!({"ok": false, "error": e.to_string()}))
+}
+
+/// Cell `id` as the canvas's state holds it (its `state` call); `None` once the canvas holds no such cell.
+async fn held(rig: &Rig, id: &str) -> Result<Option<Value>> {
+    let st = rig.canvas_state(CANVAS).await?;
+    Ok(st["cells"].as_array().into_iter().flatten().find(|c| c["id"] == id).cloned())
+}
+
+/// Ask the canvas's state for cell `id` again at each change of the page until `want` holds of it
+/// ([`ACT_S`] the guard): whether it did, and the last answer (`null`: no such cell).
+async fn until_held(rig: &Rig, ui: &Ui<'_>, id: &str, want: impl Fn(Option<&Value>) -> bool) -> Result<(bool, Value)> {
+    let last = std::sync::Mutex::new(Value::Null);
+    let ok = ui
+        .until(ACT_S, || async {
+            let c = held(rig, id).await?;
+            let ok = want(c.as_ref());
+            *last.lock().expect("lock") = c.unwrap_or(Value::Null);
+            Ok(ok)
+        })
+        .await?;
+    Ok((ok, last.into_inner().expect("lock")))
+}
+
+/// Whether agent `id`'s record on disk is there (`want`) once the loader has had its say ([`ACT_S`] the guard).
+async fn recorded(rig: &Rig, id: &str, want: bool) -> bool {
+    fantastic_e2e::fswatch::until(&rig.state(), || rig.host_record(id).is_some() == want, ACT_S).await
+}
+
+/// How many times the page asked the kernel for a renderer: the kernel root's own `renderer` rows
+/// in the host's log (`kernel_state call renderer`; a frame that mounts its renderer asks once).
+fn renderer_asks(log: &str) -> usize {
+    calls_to(log, ROOT).iter().filter(|l| l.split_whitespace().nth(2) == Some("renderer")).count()
+}
+
+/// 🔒 on c0, then again: the canvas holds the agent's delete lock on, then off.
+async fn lock(rig: &Rig, pg: &Page, ui: &Ui<'_>) -> Result<Value> {
+    let c = ui.cell("c0");
+    press(pg, &c, "lock").await?;
+    let (on, a) = until_held(rig, ui, "c0", |x| x.is_some_and(|x| x["delete_lock"] == true)).await?;
+    // the page sends on or off from what it heard: it has drawn the lock shut before the second press
+    ui.expect("c0's lock drawn shut", ACT_S, || async { Ok(c.part("lock").text().await?.as_deref() == Some("🔒")) }).await?;
+    press(pg, &c, "lock").await?;
+    let (off, b) = until_held(rig, ui, "c0", |x| x.is_some_and(|x| x["delete_lock"] == false)).await?;
+    Ok(json!({"ok": on && off, "on": a["delete_lock"], "off": b["delete_lock"]}))
+}
+
+/// ⟳ on c0: the page asks the kernel for c0's renderer again (the kernel's own rows) and it draws again.
+async fn reload(rig: &Rig, pg: &Page, ui: &Ui<'_>) -> Result<Value> {
+    let c = ui.cell("c0");
+    let before = renderer_asks(&read_lossy(&rig.log));
+    press(pg, &c, "reload").await?;
+    let asked = ui.until(ACT_S, || async { Ok(renderer_asks(&read_lossy(&rig.log)) > before) }).await?;
+    let drawn = ui.until(ACT_S, || c.drawn()).await?;
+    let text: Option<String> = c.text().await?.map(|t| t.chars().take(120).collect());
+    Ok(json!({"ok": asked && drawn, "asks_before": before, "asks_after": renderer_asks(&read_lossy(&rig.log)), "drawn": drawn, "text": text}))
+}
+
+/// × on c0: the canvas holds it hidden, and its agent stays (in the canvas, its record on disk).
+async fn close(rig: &Rig, pg: &Page, ui: &Ui<'_>) -> Result<Value> {
+    press(pg, &ui.cell("c0"), "close").await?;
+    let (hidden, a) = until_held(rig, ui, "c0", |x| x.is_some_and(|x| x["place"]["hidden"] == true)).await?;
+    let kept = recorded(rig, "c0", true).await;
+    Ok(json!({"ok": hidden && kept, "place": a["place"], "record": kept}))
+}
+
+/// Shift+× on c1: the canvas no longer holds it, and its record is gone.
+async fn shift_close(rig: &Rig, pg: &Page, ui: &Ui<'_>) -> Result<Value> {
+    let x = ui.cell("c1").part("close");
+    let r = x.rect().await?.ok_or("no c1 close button")?;
+    // the pointer comes onto the button first: an unhovered head takes none
+    mv(pg, r.x + r.w / 2.0, r.y + r.h / 2.0).await?;
+    x.click_shift().await?;
+    let (left, _) = until_held(rig, ui, "c1", |x| x.is_none()).await?;
+    let gone = recorded(rig, "c1", false).await;
+    Ok(json!({"ok": left && gone, "canvas_let_go": left, "record_gone": gone}))
+}
+
+/// A double click on c3's head (its title), then again: the canvas holds it minimized, then not.
+async fn head_double_click(rig: &Rig, ui: &Ui<'_>) -> Result<Value> {
+    let c = ui.cell("c3");
+    let t = c.part("frame-title");
+    t.hover().await?;
+    t.double_click().await?;
+    let (min, _) = until_held(rig, ui, "c3", |x| x.is_some_and(|x| x["place"]["min"] == true)).await?;
+    // the bar is drawn before the second double click lands on its head
+    ui.expect("c3 drawn as its bar", ACT_S, || c.minimized()).await?;
+    t.hover().await?;
+    t.double_click().await?;
+    let (back, _) = until_held(rig, ui, "c3", |x| x.is_some_and(|x| x["place"]["min"] == false)).await?;
+    ui.expect("c3 drawn whole again", ACT_S, || async { Ok(!c.minimized().await?) }).await?;
+    Ok(json!({"ok": min && back, "minimized": min, "back": back}))
+}
+
+/// A drag of c3's head 30 px left and 24 px down: the canvas holds it moved that way, its size kept.
+async fn head_drag(rig: &Rig, ui: &Ui<'_>) -> Result<Value> {
+    let p0 = held(rig, "c3").await?.ok_or("the canvas holds no c3")?["place"].clone();
+    let t = ui.cell("c3").part("frame-title");
+    t.hover().await?;
+    t.drag_by(-30.0, 24.0).await?;
+    let (_, a) = until_held(rig, ui, "c3", |x| x.is_some_and(|x| x["place"]["x"] != p0["x"] || x["place"]["y"] != p0["y"])).await?;
+    let p1 = &a["place"];
+    let n = |p: &Value, k: &str| p[k].as_f64().unwrap_or(f64::NAN);
+    let ok = n(p1, "x") < n(&p0, "x") && n(p1, "y") > n(&p0, "y") && p1["w"] == p0["w"] && p1["h"] == p0["h"];
+    Ok(json!({"ok": ok, "before": p0, "after": p1}))
+}
+
+/// The head's menu on cell `id` (a right click on its title), then `intent`: `hide` leaves the
+/// agent in the canvas hidden, its record kept; `delete` takes it out, its record gone.
+async fn menu(rig: &Rig, ui: &Ui<'_>, id: &str, intent: &str) -> Result<Value> {
+    let t = ui.cell(id).part("frame-title");
+    t.hover().await?;
+    t.right_click().await?;
+    let item = ui.at(&[Q::part("cell-menu"), Q::part(&format!("menu:{intent}"))]);
+    ui.expect(&format!("{id}'s head menu"), ACT_S, || item.present()).await?;
+    item.click().await?;
+    if intent == "hide" {
+        let (hidden, a) = until_held(rig, ui, id, |x| x.is_some_and(|x| x["place"]["hidden"] == true)).await?;
+        let kept = recorded(rig, id, true).await;
+        return Ok(json!({"ok": hidden && kept, "place": a["place"], "record": kept}));
+    }
+    let (left, _) = until_held(rig, ui, id, |x| x.is_none()).await?;
+    let gone = recorded(rig, id, false).await;
+    Ok(json!({"ok": left && gone, "canvas_let_go": left, "record_gone": gone}))
+}
+
+/// Each run its registry tag lists (#926): a Chrome run opens the page at the run's viewport; a
+/// run WebKitGTK drives is not a page of this probe, its note says so.
+async fn run(rig: &mut Rig, r: &mut Vec<(String, bool)>, info: &mut Map<String, Value>, test: &str) -> Result<()> {
+    let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
+    for run in ui_registry::runs_of(&cfg, &all, test)? {
+        let tag = run.name();
+        if cfg.driver(run) != Driver::Chrome {
+            info.insert(format!("{tag} run"), json!("not here: WebKitGTK is driven by its own probe (E88)"));
+            continue;
+        }
+        let mut ri = Map::new();
+        let rp = rig.run_page(&cfg, run, &[]).await?;
+        let res = if run == Run::Narrow { narrow(rig, &rp, &mut ri).await } else { wide(rig, &rp, &mut ri).await };
+        ri.insert("console".into(), json!(rp.logs().into_iter().filter(|x| !x.contains("WebGL")).take(6).collect::<Vec<_>>()));
+        rig.close_page(rp).await?;
+        res?;
+        let named = if run == Run::Narrow { narrow_checks(&ri) } else { checks(&ri) };
+        r.extend(named.into_iter().map(|(k, v)| (format!("{tag}: {k}"), v)));
+        info.insert(tag.into(), Value::Object(ri));
+    }
+    Ok(())
 }
 
 /// One corner: it grew both ways, and the corner opposite the one dragged did not move.
@@ -225,6 +419,7 @@ fn checks(info: &Map<String, Value>) -> Vec<(&'static str, bool)> {
     let b = info.get("buttons").cloned().unwrap_or_else(|| json!({}));
     let flag = |step: &str, k: &str, default: bool| b[step][k].as_bool().unwrap_or(default);
     let corners = info.get("corners").cloned().unwrap_or_else(|| json!({}));
+    let ctl = |k: &str| info.get("controls").and_then(|c| c.get(k)).and_then(|c| c.get("ok")) == Some(&json!(true));
     vec![
         ("chrome_hidden_away", s("head_away").as_deref() == Some("0")),
         ("chrome_shows_above_the_cell", s("head_above").as_deref() == Some("1")),
@@ -233,7 +428,23 @@ fn checks(info: &Map<String, Value>) -> Vec<(&'static str, bool)> {
         ("min_button_minimizes", flag("min", "min", false) && !flag("unmin", "min", true)),
         ("max_button_views_full", flag("max", "full", false) && b["max"]["hash"].as_str().unwrap_or("").contains("c1") && b["max"]["glyph"].as_str() == Some("⤡")),
         ("max_button_goes_back", b["back"]["full"].as_bool() == Some(false) && b["back"]["glyph"].as_str() == Some("⤢")),
+        ("lock_button_locks_and_unlocks", ctl("lock")),
+        ("reload_button_asks_the_renderer_again", ctl("reload")),
+        ("close_hides_the_cell_and_the_agent_stays", ctl("close")),
+        ("shift_close_deletes_the_agent", ctl("shift_close")),
+        ("head_double_click_minimizes_and_back", ctl("head_double_click")),
+        ("head_drag_moves_the_cell", ctl("head_drag")),
+        ("head_menu_hide_hides_the_cell", ctl("menu_hide")),
+        ("head_menu_delete_deletes_the_agent", ctl("menu_delete")),
     ]
+}
+
+/// The narrow run's checks: col draws every shown cell as a leaf of the dock, and no frame.
+fn narrow_checks(info: &Map<String, Value>) -> Vec<(&'static str, bool)> {
+    let shown = info.get("shown").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
+    let frames = info.get("frames").and_then(Value::as_array).is_some_and(Vec::is_empty);
+    let col = info.get("mode").and_then(Value::as_str) == Some("col");
+    vec![("col_draws_every_shown_cell_as_a_leaf_and_no_frame", shown && frames && col && info.get("leaves_ok") == Some(&json!(true)))]
 }
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
@@ -241,7 +452,9 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     rig.page_hook = true;
     rig.build(&[], None).await?;
     rig.make_home()?;
+    let test = ctx.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let mut info: Map<String, Value> = Map::new();
+    let mut r: Vec<(String, bool)> = Vec::new();
     let res: Result<()> = async {
         std::fs::create_dir_all(rig.proj.join("cells"))?;
         for i in 0..6 {
@@ -249,19 +462,19 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
         }
         let cells: Vec<Value> = (0..6).map(cell).collect();
         rig.init(&cells, &[], false).await?;
-        run(&mut rig, &mut info).await
+        run(&mut rig, &mut r, &mut info, &test).await
     }
     .await;
     rig.stop().await;
     res?;
-    let r = checks(&info);
-    rig.summary.insert("checks".into(), Value::Object(r.iter().map(|(k, v)| ((*k).to_string(), json!(v))).collect()));
+    rig.summary.insert("checks".into(), Value::Object(r.iter().map(|(k, v)| (k.clone(), json!(v))).collect()));
     rig.summary.insert("info".into(), Value::Object(info.clone()));
     println!("{}", serde_json::to_string_pretty(&info)?.chars().take(2500).collect::<String>());
-    let failed: Vec<&str> = r.iter().filter(|(_, v)| !*v).map(|(k, _)| *k).collect();
+    let failed: Vec<&str> = r.iter().filter(|(_, v)| !*v).map(|(k, _)| k.as_str()).collect();
     let out = rig.finish(failed.is_empty(), &if failed.is_empty() { "all checks pass".to_string() } else { format!("failed: {}", failed.join(", ")) });
     // the frame-cost evidence on every run, last before the verdict so a CI log tail keeps it
-    let g = |k: &str| info.get(k).cloned().unwrap_or(Value::Null);
+    let wide = info.get(Run::Wide.name()).cloned().unwrap_or(Value::Null);
+    let g = |k: &str| wide.get(k).cloned().unwrap_or(Value::Null);
     let evidence = json!({"baseline_fps": g("baseline_fps"), "rest": g("samples")["rest"], "sweep": g("samples")["sweep"],
         "gpu_cpu": g("gpu_cpu"), "best_rest": g("rest"), "best_sweep": g("sweep")});
     println!("E73 evidence: {evidence}");
@@ -298,5 +511,36 @@ mod tests {
         info.insert("head_away".into(), json!("0"));
         let r = checks(&info);
         assert!(r[0].1 && !r[1].1);
+    }
+
+    #[test]
+    fn the_verdict_reads_each_head_control() {
+        let names = ["lock", "reload", "close", "shift_close", "head_double_click", "head_drag", "menu_hide", "menu_delete"];
+        let mut info = Map::new();
+        info.insert("controls".into(), Value::Object(names.iter().map(|n| ((*n).to_string(), json!({"ok": true}))).collect()));
+        let r = checks(&info);
+        assert_eq!(r.len(), 15);
+        assert!(r[7..].iter().all(|(_, ok)| *ok));
+        info["controls"]["head_drag"] = outcome(Err("ui step `drag_by` failed".into()));
+        assert!(!checks(&info).iter().find(|(k, _)| *k == "head_drag_moves_the_cell").unwrap().1);
+        assert_eq!(info["controls"]["head_drag"]["error"], json!("ui step `drag_by` failed"));
+    }
+
+    #[test]
+    fn the_renderer_asks_are_the_kernels_renderer_rows() {
+        let log = "[3] kernel_state call renderer\n[4] kernel_state call renderers\n[5] c0 call renderer\n[6] kernel_state settle \nnoise\n[9] kernel_state call renderer by page\n";
+        assert_eq!(renderer_asks(log), 2);
+    }
+
+    #[test]
+    fn the_narrow_verdict_wants_col_every_shown_cell_a_leaf_and_no_frame() {
+        let mut info = Map::new();
+        info.insert("shown".into(), json!(["c2", "c5"]));
+        info.insert("frames".into(), json!([]));
+        info.insert("leaves_ok".into(), json!(true));
+        info.insert("mode".into(), json!("col"));
+        assert!(narrow_checks(&info)[0].1);
+        info.insert("frames".into(), json!(["c2"]));
+        assert!(!narrow_checks(&info)[0].1);
     }
 }

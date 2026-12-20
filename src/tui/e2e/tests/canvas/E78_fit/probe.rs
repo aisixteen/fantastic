@@ -8,16 +8,27 @@
 //! the new w/h) and reports what it got back through `ctx.agent.call({type: fitted, …})`,
 //! which the agent keeps for its `last` verb. The probe asks through the page: the
 //! program's verbs `fit` and `last`, as the page calls them.
+//!
+//! It runs once in each Chrome run its registry tag lists (#926), each check named by its run:
+//! wide fits frames on the free canvas. Narrow (under 768 px) forces col, which draws each panel as
+//! a leaf of the dock, mounted as an embed (`renderers.js`): its `ctx.fit` measures the same and
+//! moves no cell. The narrow run puts the seeded rects back first (the canvas's `move`, as the
+//! page sends it), then holds the measured replies, the refusal, and that the layout keeps those
+//! rects; a frame's size and overflow are not there (no frame), its info says so.
 
 use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::ui::Ui;
+use fantastic_e2e::ui_registry::{self, Driver, Run};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
 
 pub const PROBE: Probe = Probe { id: "fit", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
+
+/// The three panels: id, name, seeded rect `[x, y, w, h]`.
+const PANELS: [(&str, &str, [i64; 4]); 3] = [("sb", "e78_sb", [100, 100, 200, 120]), ("tb", "e78_tb", [100, 600, 200, 120]), ("tx", "e78_tx", [900, 100, 200, 120])];
 
 const BOX: &str = "<div style='width:640px;height:360px;background:#246'>box</div>";
 const VERBS: &str = "fit: {doc: \"Asks the renderer to size the frame to its content. Returns {asked}.\", schema: {type: object, properties: {max_width: {type: integer}}, additionalProperties: false}}\n\
@@ -88,9 +99,9 @@ fn held(rs: &Map<String, Value>, info: &Map<String, Value>) -> bool {
     ["sb", "tb", "tx"].iter().all(|k| near(rs.get(*k).map_or(0.0, |r| num(r, "w", 0.0)), num(&info[&format!("{k}_reply")], "width", -99.0)))
 }
 
-async fn run(rig: &mut Rig, r: &mut Vec<(String, bool)>, info: &mut Map<String, Value>) -> Result<()> {
-    let pg = rig.page(1800, 1100, &[]).await?;
-    let ui = Ui::new(&pg);
+/// The wide run: each panel fits its frame on the free canvas.
+async fn wide(rig: &Rig, pg: &Page, r: &mut Vec<(String, bool)>, info: &mut Map<String, Value>) -> Result<()> {
+    let ui = Ui::new(pg);
     // each panel's renderer has drawn its content
     ui.until(20.0, || async {
         for cid in ["sb", "tb", "tx"] {
@@ -102,7 +113,7 @@ async fn run(rig: &mut Rig, r: &mut Vec<(String, bool)>, info: &mut Map<String, 
     })
     .await?;
     for cid in ["sb", "tb"] {
-        let rep = fit(rig, &pg, cid, json!({"type": "fit"})).await;
+        let rep = fit(rig, pg, cid, json!({"type": "fit"})).await;
         info.insert(format!("{cid}_reply"), rep.clone());
         pg.settled().await?;
         let fr = json!(ui.cell(cid).size().await?.unwrap_or([0.0, 0.0]));
@@ -115,7 +126,7 @@ async fn run(rig: &mut Rig, r: &mut Vec<(String, bool)>, info: &mut Map<String, 
     }
     info.insert("tb_overflow".into(), json!(ui.cell("tb").overflows().await?));
     r.push(("tb: its document no longer overflows".into(), info["tb_overflow"] == json!([false, false])));
-    let rep = fit(rig, &pg, "tx", json!({"type": "fit", "max_width": 400})).await;
+    let rep = fit(rig, pg, "tx", json!({"type": "fit", "max_width": 400})).await;
     info.insert("tx_reply".into(), rep.clone());
     pg.settled().await?;
     info.insert("tx_overflow".into(), json!(ui.cell("tx").overflows().await?));
@@ -140,21 +151,89 @@ async fn run(rig: &mut Rig, r: &mut Vec<(String, bool)>, info: &mut Map<String, 
     let rects = rects_now.into_inner().expect("lock");
     info.insert("rects".into(), Value::Object(["sb", "tb", "tx"].iter().map(|k| ((*k).to_string(), rects.get(*k).cloned().unwrap_or(Value::Null))).collect()));
     r.push(("the layout holds the fitted rects".into(), held(&rects, info)));
-    rig.close_page(pg).await
+    Ok(())
+}
+
+/// The narrow run: col draws each panel as a leaf of the dock (an embed): its fit measures as a
+/// frame's does and moves no cell, so the layout keeps the rects it held.
+async fn narrow(rig: &Rig, pg: &Page, r: &mut Vec<(String, bool)>, info: &mut Map<String, Value>) -> Result<()> {
+    let ui = Ui::new(pg);
+    // each panel's renderer has drawn its content in its leaf
+    ui.until(20.0, || async {
+        for (cid, _, _) in PANELS {
+            if ui.leaf(cid).part("leaf-body").text().await?.is_none_or(|t| t.trim().is_empty()) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    })
+    .await?;
+    let before = places(rig).await?;
+    for cid in ["sb", "tb"] {
+        let rep = fit(rig, pg, cid, json!({"type": "fit"})).await;
+        info.insert(format!("{cid}_reply"), rep.clone());
+        let (w, h) = (num(&rep, "width", 0.0), num(&rep, "height", 0.0));
+        r.push((format!("{cid}: fitted to the 640×360 box"), near(w, 656.0) && near(h, 376.0) && rep.get("overflowed") == Some(&json!(false))));
+    }
+    let rep = fit(rig, pg, "tx", json!({"type": "fit", "max_width": 400})).await;
+    info.insert("tx_reply".into(), rep.clone());
+    r.push((
+        "tx: the paragraph wraps at the max width, its height fitted".into(),
+        rep.get("width").and_then(Value::as_f64) == Some(400.0) && num(&rep, "height", 0.0) > 120.0 && rep.get("overflowed") == Some(&json!(false)),
+    ));
+    let nope = rig.page_call("canvas_root", "canvas_root", json!({"type": "move", "id": "nope", "x": 0, "y": 0, "w": 100, "h": 100})).await?;
+    info.insert("nope_reply".into(), nope.clone());
+    r.push(("fit refuses what is not its cell".into(), nope.get("reason") == Some(&json!("not_found"))));
+    // every reply came after its fit settled (a frame's fit answers once its move did): nothing is left to land
+    let after = places(rig).await?;
+    let kept = PANELS.iter().all(|(cid, _, _)| before.get(*cid).is_some_and(|p| after.get(*cid) == Some(p)));
+    info.insert("rects".into(), json!({"before": before, "after": after}));
+    r.push(("the layout keeps the rects it held (a leaf's fit moves no cell)".into(), kept && !before.is_empty()));
+    info.insert("frame".into(), json!("not here: col (forced under 768 px, view_mode.js effectiveMode) draws no frame (canvas_state.js planOf): a leaf is as wide as its column, so neither the frame's size nor its overflow is the fit's"));
+    Ok(())
+}
+
+/// Each run its registry tag lists (#926): a Chrome run opens the page at the run's viewport; a
+/// run WebKitGTK drives is not a page of this probe, its note says so.
+async fn run(rig: &mut Rig, r: &mut Vec<(String, bool)>, info: &mut Map<String, Value>, test: &str) -> Result<()> {
+    let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
+    for run in ui_registry::runs_of(&cfg, &all, test)? {
+        let tag = run.name();
+        if cfg.driver(run) != Driver::Chrome {
+            info.insert(format!("{tag} run"), json!("not here: WebKitGTK is driven by its own probe (E88)"));
+            continue;
+        }
+        if run == Run::Narrow {
+            // the seeded rects back (the wide run fitted them), so a move the narrow fits sent would show
+            for (cid, _, [x, y, w, h]) in PANELS {
+                rig.move_cell("canvas_root", cid, &json!({"x": x, "y": y, "w": w, "h": h})).await?;
+            }
+        }
+        let (mut rr, mut ri) = (Vec::new(), Map::new());
+        let rp = rig.run_page(&cfg, run, &[]).await?;
+        let res = if run == Run::Narrow { narrow(rig, &rp, &mut rr, &mut ri).await } else { wide(rig, &rp, &mut rr, &mut ri).await };
+        rig.close_page(rp).await?;
+        res?;
+        r.extend(rr.into_iter().map(|(k, v)| (format!("{tag}: {k}"), v)));
+        info.insert(tag.into(), Value::Object(ri));
+    }
+    Ok(())
 }
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut rig = Rig::new(&ctx.dir, false)?;
     rig.build(&[], None).await?;
     rig.make_home()?;
+    let test = ctx.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let mut r: Vec<(String, bool)> = Vec::new();
     let mut info: Map<String, Value> = Map::new();
     let res: Result<()> = async {
         rig.init(&[], &[], false).await?;
-        rig.panel("sb", "e78_sb", [100, 100, 200, 120], &renderer(BOX), VERBS, PROGRAM, &json!({})).await?;
-        rig.panel("tb", "e78_tb", [100, 600, 200, 120], &renderer(BOX), VERBS, PROGRAM, &json!({})).await?;
-        rig.panel("tx", "e78_tx", [900, 100, 200, 120], &renderer(&text()), VERBS, PROGRAM, &json!({})).await?;
-        run(&mut rig, &mut r, &mut info).await
+        for (cid, name, rect) in PANELS {
+            let html = if cid == "tx" { text() } else { BOX.to_string() };
+            rig.panel(cid, name, rect, &renderer(&html), VERBS, PROGRAM, &json!({})).await?;
+        }
+        run(&mut rig, &mut r, &mut info, &test).await
     }
     .await;
     rig.stop().await;
@@ -170,6 +249,12 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_panels_are_two_boxes_and_a_paragraph_seeded_small() {
+        assert_eq!(PANELS.map(|p| p.0), ["sb", "tb", "tx"]);
+        assert!(PANELS.iter().all(|p| p.2[2] == 200 && p.2[3] == 120));
+    }
 
     #[test]
     fn near_is_four_pixels() {

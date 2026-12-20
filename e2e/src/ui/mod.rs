@@ -720,6 +720,59 @@ impl<'p> Part<'p> {
         Ok(())
     }
 
+    /// Double-click its centre, as a person does: two clicks there, the second counted as the
+    /// double one (a cell's head minimizes on it).
+    ///
+    /// # Errors
+    /// As [`Part::click`].
+    pub async fn double_click(&self) -> crate::Result<()> {
+        let (x, y) = self.point("double_click").await?;
+        for n in [1, 2] {
+            self.ui.pg.mouse("mousePressed", x, y, n, 0).await?;
+            self.ui.pg.mouse("mouseReleased", x, y, n, 0).await?;
+        }
+        Ok(())
+    }
+
+    /// Drag it with the left button by (`dx`, `dy`) screen pixels: pressed at its centre, moved,
+    /// released there (a cell's head moves the cell; the page sends the move as the drag ends).
+    ///
+    /// # Errors
+    /// As [`Part::click`].
+    pub async fn drag_by(&self, dx: f64, dy: f64) -> crate::Result<()> {
+        let (x, y) = self.point("drag_by").await?;
+        self.ui.pg.mouse("mousePressed", x, y, 1, 0).await?;
+        self.ui
+            .pg
+            .cdp(
+                "Input.dispatchMouseEvent",
+                json!({"type": "mouseMoved", "x": x + dx, "y": y + dy, "button": "left", "buttons": 1}),
+            )
+            .await?;
+        self.ui
+            .pg
+            .mouse("mouseReleased", x + dx, y + dy, 1, 0)
+            .await
+    }
+
+    /// Where a pointer action `act` on it lands: its centre, once [`js::PRELUDE`]'s `hit` says
+    /// the action lands on it.
+    async fn point(&self, act: &str) -> crate::Result<(f64, f64)> {
+        let step = format!("{act} {}", self.name);
+        let at = self
+            .ui
+            .run(&step, &format!("hit(one({}))", js_path(&self.path)))
+            .await?;
+        let (x, y) = (
+            at["x"].as_f64().unwrap_or(f64::NAN),
+            at["y"].as_f64().unwrap_or(f64::NAN),
+        );
+        if !x.is_finite() || !y.is_finite() {
+            return Err(format!("ui step `{step}` failed: no point ({at})").into());
+        }
+        Ok((x, y))
+    }
+
     /// The pointer onto its centre, as a user's comes before a click (hover-only controls show).
     ///
     /// # Errors
