@@ -110,10 +110,14 @@ async fn body(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
     // 2: the browser keeps the choice
     let mut ok = choose(&ui, "spatial").await?;
     pg.open(&rig.url).await?;
+    // a reload lays the page out again: the sidebar column draws beside the canvas and moves its
+    // switch, so the next press waits for it, as at the start
+    ok &= ui.until(30.0, || async { Ok(list.shown().await? && !list.rows().await?.is_empty()) }).await?;
     ok &= ui.until(30.0, || ui.mode_is("spatial")).await?;
     ok &= modes(&ui).await?.0 == "spatial";
     ok &= choose(&ui, "col").await?;
     pg.open(&rig.url).await?;
+    ok &= ui.until(30.0, || async { Ok(list.shown().await? && !list.rows().await?.is_empty()) }).await?;
     ok &= ui.until(30.0, || ui.mode_is("col")).await?;
     r.set("2 a reload keeps the choice", ok);
     // the list shows the whole kernel (its Full switch): the agent fit shows, and the sidebar's own row, are rows then
