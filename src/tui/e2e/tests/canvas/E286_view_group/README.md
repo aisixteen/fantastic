@@ -1,6 +1,13 @@
 # E286 `view_group` — dock agents into tabs and splits (#1099)
 
-Three ticking terminals (`g_a`, `g_b`, `g_c`) on a spatial canvas. Real mouse drags by the cell heads.
+**Group host (#925):** this folder's `probe.rs` runs the docks group on ONE launch (a debug build with
+the page hook), the cases its `test.yaml` lists under `cases:`, in order, each its own pass or fail:
+`E286` (`case.rs` here, below), `E287` (`../E287_column_dock`, the column view as a dock), `E69`
+(`../E69_column`, the phone column against the desktop rects). Each case makes its cells by the page's
+`create`; before each case every child of the main canvas the launch did not hold is deleted and the
+browser's storage is cleared. Every check name starts with its case id (`E286: wide: a1 …`).
+
+Three ticking terminals (`g_a`, `g_b`, `g_c`, made by the page's `create`) on a spatial canvas. Real mouse drags by the cell heads.
 
 1. `g_b` dragged onto the centre of `g_a`: one dock with two tabs, both cells members, the group an agent on the canvas;
 2. `g_c` dragged onto the right edge of the group: the dock holds a split with three leaves in all;

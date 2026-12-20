@@ -4,24 +4,26 @@
 //!
 //! It runs once in each Chrome run its registry tag lists (#926), and the check names carry the
 //! run: `wide` (1400 x 900) draws col because it is chosen; `narrow` (390 x 844) because the width
-//! forces it. Each run seeds its own two terminals and deletes them after, so the column tree the
+//! forces it. Each run makes its own two terminals and deletes them after, so the column tree the
 //! browser keeps (its storage, per canvas) holds no column of another run. In narrow the row of
 //! columns is wider than the page and scrolls: the drag starts on the part of the second column's
 //! head that is on the page.
+//!
+//! A CASE of the docks group (#925) that E286's `probe.rs` hosts: the host made the launch (the
+//! debug page hook, init) and resets between cases (the browser's storage cleared, so no column
+//! tree of an earlier case is kept); this case writes its ticker, chooses col and makes each run's
+//! terminals by the page's `create` (no host restart). Every check name starts `E287: `.
 
 use fantastic_e2e::browser::ordered_checks::Checks;
-use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::browser::term_probe::term_cell;
 use fantastic_e2e::cdp::Page;
-use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::ui::{Ui, Q};
 use fantastic_e2e::ui_registry::{self, Driver, Run};
-use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
 
-pub const PROBE: Probe = Probe { id: "column_dock", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
-
+/// The case id: the first word of every check name.
+const ID: &str = "E287";
 const TICKER: &str = "import time\nn = 0\nwhile True:\n    n += 1\n    print(f\"TICK {n}\", flush=True)\n    time.sleep(0.2)\n";
 const CANVAS: &str = "canvas_root";
 
@@ -32,7 +34,7 @@ fn cells_of(run: Run) -> [String; 2] {
 }
 
 async fn body(pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, run: Run, page_w: f64) -> Result<()> {
-    let tag = run.name();
+    let tag = format!("{ID}: {}", run.name());
     let [ca, cb] = cells_of(run);
     let (ca, cb) = (ca.as_str(), cb.as_str());
     let ui = Ui::new(pg);
@@ -77,19 +79,23 @@ async fn body(pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, run: Run
     Ok(())
 }
 
-async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, test: &str) -> Result<()> {
-    rig.init(&[], &[], false).await?;
+/// THE CASE, on the group's launched host: once in each Chrome run of the group's registry entry,
+/// col chosen, each run with its own two terminals made by the page's `create` and deleted after.
+pub(super) async fn case(w: &mut super::World) -> Result<()> {
+    let super::World { rig, r, info, test, .. } = w;
+    rig.view = Some("col".to_string());
+    std::fs::write(rig.proj.join("ticker.py"), TICKER)?;
     let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
-    for run in ui_registry::runs_of(&cfg, &all, test)? {
+    for run in ui_registry::runs_of(&cfg, &all, test.as_str())? {
         if cfg.driver(run) != Driver::Chrome {
-            info.insert(format!("{} run", run.name()), json!("not here: WebKitGTK is driven by its own probe (E88)"));
+            info.insert(format!("{ID}: {} run", run.name()), json!("not here: WebKitGTK is driven by its own probe (E88)"));
             continue;
         }
         let ids = cells_of(run);
         let mut argvs = Vec::new();
         for (i, c) in ids.iter().enumerate() {
             let (rec, argv) = term_cell(c, "ticker.py", [40 + 440 * i as i64, 60, 420, 300]);
-            rig.seed(CANVAS, &rec).await?;
+            super::create(rig, &rec).await?;
             argvs.push((c.as_str(), argv));
         }
         for (c, argv) in argvs {
@@ -104,20 +110,4 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, test:
         }
     }
     Ok(())
-}
-
-async fn main(ctx: Ctx) -> Result<Outcome> {
-    let mut rig = Rig::new(&ctx.dir, false)?;
-    rig.page_hook = true;
-    rig.view = Some("col".to_string());
-    rig.build(&[], None).await?;
-    rig.make_home()?;
-    std::fs::create_dir_all(&rig.proj)?;
-    std::fs::write(rig.proj.join("ticker.py"), TICKER)?;
-    let (mut r, mut info) = (Checks::new(), Map::new());
-    let test = ctx.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let res = run(&mut rig, &mut r, &mut info, &test).await;
-    rig.stop().await;
-    res?;
-    Ok(r.finish(&mut rig, info, 3000))
 }

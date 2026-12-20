@@ -1,9 +1,0 @@
-# WHAT to measure and HOW LONG to allow — never a model or an endpoint. Scripted: no model.
-id: column_dock
-group: canvas
-title: "the column view is a dock (#1099): every cell is a column, a drop onto another's centre makes tabs inside the column"
-runner: probe.rs
-costs: free
-limits:
-  seconds: 240
-env: {}

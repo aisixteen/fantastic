@@ -1,9 +1,10 @@
 # WHAT to measure and HOW LONG to allow — never a model or an endpoint. Scripted: no model.
 id: view_group
 group: canvas
-title: "view groups (#1099): a cell dragged onto another's centre makes tabs, onto an edge a split; a click on a tab selects it; a drag out undocks; a reload keeps the group"
+title: "the docks group (#925), one launch: view groups (#1099): a cell dragged onto another's centre makes tabs, onto an edge a split; a click on a tab selects it; a drag out undocks; a reload keeps the group · the column view is a dock · the phone column against the desktop rects"
 runner: probe.rs
 costs: free
 limits:
-  seconds: 300
+  seconds: 660
 env: {}
+cases: [E286, E287, E69]
