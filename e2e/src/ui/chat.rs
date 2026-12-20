@@ -221,6 +221,78 @@ impl<'p> Chat<'p> {
         .into())
     }
 
+    /// The part `name` of this chat (a control: `stop`, `clear`, `earlier`, `down`, `send`; the
+    /// input `text`; the `dialog`), to read and to press.
+    ///
+    /// # Errors
+    /// A chat by order other than the first has no path to act on.
+    pub fn part(&self, name: &str) -> crate::Result<Part<'p>> {
+        Ok(self.ui.at(&self.parts_path(name)?))
+    }
+
+    /// Press `key` (`Enter`, `Escape`) in the chat's input, Shift held when `shift`, as a person
+    /// does: the input takes the focus first, then the key goes down and up.
+    ///
+    /// # Errors
+    /// The input is missing or does not take the focus, a key the driver does not know, or the page's.
+    pub async fn key(&self, key: &str, shift: bool) -> crate::Result<()> {
+        let (code, vk, text) = match key {
+            "Enter" => ("Enter", 13, "\r"),
+            "Escape" => ("Escape", 27, ""),
+            other => return Err(format!("ui step `chat key {other}` failed: no such key").into()),
+        };
+        self.part("text")?.focus().await?;
+        let modifiers = if shift { 8 } else { 0 };
+        let mut down = json!({"type": "keyDown", "key": key, "code": code, "windowsVirtualKeyCode": vk, "modifiers": modifiers});
+        if !text.is_empty() {
+            down["text"] = json!(text);
+        }
+        self.ui.pg.cdp("Input.dispatchKeyEvent", down).await?;
+        self.ui
+            .pg
+            .cdp(
+                "Input.dispatchKeyEvent",
+                json!({"type": "keyUp", "key": key, "code": code, "windowsVirtualKeyCode": vk, "modifiers": modifiers}),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Turn the mouse wheel by `dy` over the middle of the dialog (a negative `dy` scrolls up), as a person scrolls it.
+    ///
+    /// # Errors
+    /// The dialog is not drawn, or the page's.
+    pub async fn scroll(&self, dy: f64) -> crate::Result<()> {
+        let r = self
+            .part("dialog")?
+            .rect()
+            .await?
+            .ok_or("ui step `chat scroll` failed: the dialog is not drawn")?;
+        self.ui
+            .pg
+            .cdp(
+                "Input.dispatchMouseEvent",
+                json!({"type": "mouseWheel", "x": r.x + r.w / 2.0, "y": r.y + r.h / 2.0, "deltaX": 0, "deltaY": dy}),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Whether the dialog shows its end: scrolled to its last message.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn at_end(&self) -> crate::Result<bool> {
+        Ok(self
+            .read(
+                "at_end",
+                "(() => { const g = P('dialog')[0]; return !!g && g.scrollHeight - g.scrollTop - g.clientHeight < 2; })()",
+            )
+            .await?
+            .as_bool()
+            == Some(true))
+    }
+
     /// The path to a part of this chat (its frame, then the part), for an agent-scoped chat; a chat by order has none.
     fn parts_path(&self, part: &str) -> crate::Result<Vec<Q>> {
         match &self.scope {

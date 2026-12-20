@@ -17,6 +17,12 @@
 //!    answered in words and a raw call in our XML twin's form; once the pass settles the bubble shows
 //!    the words alone, with no reload (#951).
 //!
+//! Then the view's history controls (#923, one wiring check each), read back from the chat's history:
+//! g) Earlier: messages from outside fill the history past the rows the view keeps; the control
+//!    offers the rows past them, as many as the history holds, and a press draws the first message again;
+//! h) Down: the view scrolled up by the wheel offers it; a press brings the last message back;
+//! i) Clear: the history stores a clear row.
+//!
 //! The model is the parity chat stub: each request's newest message picks the pass.
 
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
@@ -100,8 +106,10 @@ async fn until(pg: &Page, pred: impl Fn(&Value) -> bool, secs: f64) -> Result<Va
     Ok(got)
 }
 
-/// The chat of a) to e).
+/// The chat of a) to e), and of g) to i).
 const MAIN: &str = "chat_e157";
+/// The newest history rows the view keeps (`chat_renderer.js`, `historyTail`): the rest is what Earlier loads.
+const KEEP: i64 = 300;
 /// The chat of f): its calls in the `xml` form.
 const XML: &str = "chat_e157x";
 
@@ -206,6 +214,111 @@ async fn settled_xml(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String
     Ok(())
 }
 
+/// How many rows the chat's history holds now (its `total`).
+async fn total(rig: &Rig) -> Result<i64> {
+    Ok(rig.cell_call(MAIN, json!({"type": "history"})).await?["total"].as_i64().unwrap_or(0))
+}
+
+/// Whether the chat runs no pass now (its `status` has no current call).
+async fn idle(rig: &Rig) -> Result<bool> {
+    let st = rig.cell_call(MAIN, json!({"type": "status"})).await?;
+    Ok(!st["current"].as_object().is_some_and(|c| !c.is_empty()))
+}
+
+/// g) to i): Earlier, Down and Clear, each pressed and read back.
+async fn history_controls(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
+    let ui = Ui::new(pg);
+    let chat = ui.chat_of(MAIN);
+    // g) more rows than the view keeps: messages from outside the page, until the history holds them
+    let mut sent = 0;
+    while total(rig).await? < KEEP + 20 {
+        for _ in 0..20 {
+            rig.cell_call(MAIN, json!({"type": "send", "text": format!("an older note {sent}"), "client_id": "outside"})).await?;
+            sent += 1;
+        }
+    }
+    // the passes they woke have ended, and the view, idle (no Stop), offers the rows past the ones it keeps
+    let (earlier, stop) = (chat.part("earlier")?, chat.part("stop")?);
+    let got = std::sync::Mutex::new(json!({}));
+    let offered = ui
+        .until(60.0, || async {
+            let (n, text) = (total(rig).await?, earlier.text().await?.unwrap_or_default());
+            let hit = idle(rig).await? && earlier.shown().await? && !stop.shown().await? && text == format!("Earlier: {} messages", n - KEEP);
+            *got.lock().expect("lock") = json!({"total": n, "control": text});
+            Ok(hit)
+        })
+        .await?;
+    // what the view draws: its person bubbles (how many, the first and the last)
+    let drawn = || async {
+        let rows = chat.rows().await?;
+        let u = strings(&rows["user"]);
+        Ok::<Value, fantastic_e2e::Error>(json!({"users": u.len(), "first": u.first(), "last": u.last(), "control": earlier.text().await?, "shown": earlier.shown().await?}))
+    };
+    let at_offer = drawn().await?;
+    // the history read page by page as the view reads it (newest first, then `before` the oldest
+    // id read): how many rows the pages give, how many distinct, against the total it says
+    let (mut ids, mut before, mut said) = (Vec::<i64>::new(), Value::Null, 0);
+    for _ in 0..50 {
+        let mut ask = json!({"type": "history"});
+        if before.is_i64() {
+            ask["before"] = before.clone();
+        }
+        let page = rig.cell_call(MAIN, ask).await?;
+        if !before.is_i64() {
+            said = page["total"].as_i64().unwrap_or(0);
+        }
+        ids.extend(page["rows"].as_array().into_iter().flatten().filter_map(|x| x["id"].as_i64()));
+        before = page["next"].clone();
+        if !before.is_i64() {
+            break;
+        }
+    }
+    let distinct = ids.iter().collect::<std::collections::HashSet<_>>().len();
+    info.insert("history_pages".into(), json!({"total": said, "rows": ids.len(), "distinct": distinct}));
+    let first_hidden = !strings(&chat.rows().await?["user"]).iter().any(|m| m.contains("hello there"));
+    let mut loaded = false;
+    let mut after = json!(null);
+    if offered {
+        // the control heads the dialog: the wheel scrolls up to it first, as a person does
+        let dialog = chat.part("dialog")?;
+        chat.scroll(-100_000.0).await?;
+        ui.until(10.0, || async {
+            Ok(match (dialog.rect().await?, earlier.rect().await?) {
+                (Some(d), Some(e)) => e.y >= d.y && e.y + e.h <= d.y + d.h,
+                _ => false,
+            })
+        })
+        .await?;
+        earlier.click().await?;
+        loaded = ui.until(30.0, || async { Ok(strings(&chat.rows().await?["user"]).iter().any(|m| m.contains("hello there")) && !earlier.shown().await?) }).await?;
+        after = drawn().await?;
+    }
+    info.insert("earlier".into(), json!({"sent": sent, "offered": got.into_inner().expect("lock"), "drawn": at_offer, "first_hidden": first_hidden, "loaded": loaded, "after_press": after, "total_after": total(rig).await?}));
+    r.set("12 Earlier offers the rows the history holds past the newest 300, and a press draws the first message again", offered && first_hidden && loaded);
+    // h) scrolled up by the wheel, the view offers Down; a press brings the last message back
+    let down = chat.part("down")?;
+    chat.scroll(-3000.0).await?;
+    let up = ui.until(10.0, || async { down.shown().await }).await?;
+    let left_end = !chat.at_end().await?;
+    let mut back = false;
+    if up {
+        down.click().await?;
+        back = ui.until(10.0, || async { Ok(chat.at_end().await? && !down.shown().await?) }).await?;
+    }
+    info.insert("down".into(), json!({"offered": up, "left_end": left_end, "back": back}));
+    r.set("13 Down, offered once the view is scrolled up, brings the last message back", up && left_end && back);
+    // i) Clear: a new thread, the history's clear row
+    chat.part("clear")?.click().await?;
+    let cleared = ui
+        .until(30.0, || async {
+            let h = rig.cell_call(MAIN, json!({"type": "history"})).await?;
+            Ok(h["rows"].as_array().is_some_and(|a| a.iter().any(|x| x["kind"] == "clear")))
+        })
+        .await?;
+    r.set("14 Clear starts a new thread: the history stores a clear row", cleared);
+    Ok(())
+}
+
 async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
     open_chat(pg).await?;
     let got = until(pg, |g| truthy(&g["name"]), 25.0).await?;
@@ -257,6 +370,7 @@ async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map
     info.insert("history".into(), json!(rows));
     outside(rig, stub, pg, r, info).await?;
     settled_xml(rig, pg, r, info).await?;
+    history_controls(rig, pg, r, info).await?;
     let errs = page_errors(&pg.logs());
     r.set("11 no page error", errs.is_empty());
     info.insert("page_errors".into(), json!(errs));

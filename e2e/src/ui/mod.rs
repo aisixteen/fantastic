@@ -65,6 +65,9 @@ pub const PAGE_PARTS: &[(&str, &[&str])] = &[
             "terminal-input",
             "terminal-stopped",
             "terminal-start",
+            "terminal.again",
+            "terminal.auto",
+            "terminal.last",
         ],
     ),
     (
@@ -145,6 +148,11 @@ pub const PAGE_PARTS: &[(&str, &[&str])] = &[
             "text",
             "send",
             "code",
+            "send-now",
+            "stop",
+            "earlier",
+            "clear",
+            "down",
         ],
     ),
 ];
@@ -1171,6 +1179,29 @@ impl<'p> Popup<'p> {
         let input = self.input();
         self.ui
             .expect(&format!("popup.open_at({x}, {y})"), ACT_S, || async {
+                Ok(input.eval(IS_FOCUSED).await?.as_bool() == Some(true))
+            })
+            .await
+    }
+
+    /// Open it with the keyboard, Ctrl+K (the page takes Ctrl or Cmd): it opens at the pointer,
+    /// its input then holds the focus.
+    ///
+    /// # Errors
+    /// It did not open with the focus in its input in [`ACT_S`].
+    pub async fn open_with_key(&self) -> crate::Result<()> {
+        for typ in ["keyDown", "keyUp"] {
+            self.ui
+                .pg
+                .cdp(
+                    "Input.dispatchKeyEvent",
+                    json!({"type": typ, "key": "k", "code": "KeyK", "windowsVirtualKeyCode": 75, "modifiers": 2}),
+                )
+                .await?;
+        }
+        let input = self.input();
+        self.ui
+            .expect("popup.open_with_key", ACT_S, || async {
                 Ok(input.eval(IS_FOCUSED).await?.as_bool() == Some(true))
             })
             .await
