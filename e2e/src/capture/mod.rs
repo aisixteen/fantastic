@@ -32,7 +32,7 @@ use std::pin::Pin;
 /// The view modes.
 pub const MODES: [&str; 3] = ["fit", "col", "spatial"];
 /// The stock skins (the skin agent's, the page's `skin/stock/*.js`).
-pub const SKINS: [&str; 3] = ["day", "dark", "glass"];
+pub const SKINS: [&str; 4] = ["day", "dark", "glass", "ember"];
 /// The runs (#926): Chrome wide, Chrome narrow (col drawn by the width), WebKitGTK.
 pub const RUNS: [&str; 3] = ["wide", "narrow", "webkit"];
 

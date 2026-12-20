@@ -18,7 +18,7 @@ const cell = (id, place = {}, handler_module = "chat.tools") => ({
 });
 
 /** The skin agent's stock skins, by name. */
-const SKINS = ["day", "dark", "glass"];
+const SKINS = ["day", "dark", "glass", "ember"];
 
 const handle = (cells, order, frames) => {
   const h = {
@@ -174,7 +174,7 @@ test("set: every key and value checked; a refusal names what is wrong", () => {
   refused([], /takes an object/);
   refused("fit", /takes an object/);
   refused({ zoom: 2 }, /unknown key "zoom"/);
-  refused({ skin: "neon" }, /skin "neon" is no stock skin \(day, dark, glass\)/);
+  refused({ skin: "neon" }, /skin "neon" is no stock skin \(day, dark, glass, ember\)/);
   refused({ skin: 1 }, /skin 1/);
   refused({ view_mode: "grid" }, /view_mode "grid" is none of fit, col, spatial/);
   refused({ viewport: "phone" }, /viewport "phone" is none of column, free, null/);

@@ -14,7 +14,8 @@
 # A PRODUCT'S BLUEPRINT (`seed_dir_with`) is written after this one and reaches these agents
 # BY BUNDLE, never by their ids: a top entry `bundle: <handler_module>` (a selector, not a
 # record field) adds its `can:` lines to, and writes its `agents:` under, every agent of that
-# bundle written before it. An entry with both `id` and `bundle`, and a `bundle:` that
+# bundle written before it; its other keys are fields of that bundle's own record, set on each
+# (`bundle: skin.tools` with `skin: ember`), judged as `update_agent` judges them. An entry with both `id` and `bundle`, and a `bundle:` that
 # matches no agent, are refused. `id: '@root'` writes its `agents:` at the top.
 #
 # THE SEEDED LINES ARE HERE: each line below is ONE line in the holder's own `can`,

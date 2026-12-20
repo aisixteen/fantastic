@@ -52,7 +52,7 @@ pub const LEDGER_CAP: usize = 100_000;
 /// agents is the user's to grow, and registering a bundle nobody declared only
 /// widens what a stray record could become. `extras` (an embedding binary's
 /// own bundles, #248; `main_with`'s for the `fantastic` binary) run AFTER the stock set.
-fn registry_with(state: &std::path::Path, extras: &[crate::Extra]) -> BundleRegistry {
+pub(crate) fn registry_with(state: &std::path::Path, extras: &[crate::Extra]) -> BundleRegistry {
     let mut reg = BundleRegistry::new();
     // THE ROOT. Its handler is the durable-state loader; see the module header.
     reg.register(

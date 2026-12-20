@@ -6,3 +6,6 @@ the canvas's own look: deep blue-black, a lilac accent (the web default)
 
 @@ glass
 translucent, over the window's native material (the app, macOS and Windows)
+
+@@ ember
+a warm black page lit like coals: an ember accent, damson for the deep accent, hot peach headings

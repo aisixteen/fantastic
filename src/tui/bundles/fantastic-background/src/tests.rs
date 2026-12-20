@@ -68,8 +68,8 @@ async fn reflect_lists_the_stock_scenes_then_the_plain_shaders_and_the_one_picke
         .collect();
     assert_eq!(
         names.len(),
-        19,
-        "four scenes in four colour sets, then three shaders: {names:?}"
+        20,
+        "four scenes in four colour sets, then four shaders: {names:?}"
     );
     assert_eq!(
         &names[..5],
@@ -83,7 +83,7 @@ async fn reflect_lists_the_stock_scenes_then_the_plain_shaders_and_the_one_picke
     );
     assert_eq!(
         &names[16..],
-        ["raymarch-rings", "plasma-waves", "violet-pulse"]
+        ["raymarch-rings", "plasma-waves", "violet-pulse", "halftone"]
     );
     assert_eq!(
         r["list"][0]["note"],
