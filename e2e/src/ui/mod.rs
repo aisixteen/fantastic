@@ -684,18 +684,7 @@ impl<'p> Part<'p> {
     /// `clicks` presses of the left button at its centre with `modifiers` held, once `hit`
     /// says a press there lands on it.
     async fn press(&self, step: &str, clicks: u32, modifiers: u32) -> crate::Result<()> {
-        let step = format!("{step} {}", self.name);
-        let at = self
-            .ui
-            .run(&step, &format!("hit(one({}))", js_path(&self.path)))
-            .await?;
-        let (x, y) = (
-            at["x"].as_f64().unwrap_or(f64::NAN),
-            at["y"].as_f64().unwrap_or(f64::NAN),
-        );
-        if !x.is_finite() || !y.is_finite() {
-            return Err(format!("ui step `{step}` failed: no point to click ({at})").into());
-        }
+        let (x, y) = self.point(step).await?;
         for n in 1..=clicks {
             self.ui.pg.mouse("mousePressed", x, y, n, modifiers).await?;
             self.ui
@@ -737,20 +726,6 @@ impl<'p> Part<'p> {
                     json!({"type": typ, "x": x, "y": y, "button": "right", "clickCount": 1}),
                 )
                 .await?;
-        }
-        Ok(())
-    }
-
-    /// Double-click its centre, as a person does: two clicks there, the second counted as the
-    /// double one (a cell's head minimizes on it).
-    ///
-    /// # Errors
-    /// As [`Part::click`].
-    pub async fn double_click(&self) -> crate::Result<()> {
-        let (x, y) = self.point("double_click").await?;
-        for n in [1, 2] {
-            self.ui.pg.mouse("mousePressed", x, y, n, 0).await?;
-            self.ui.pg.mouse("mouseReleased", x, y, n, 0).await?;
         }
         Ok(())
     }
