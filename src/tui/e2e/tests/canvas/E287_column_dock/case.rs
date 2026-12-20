@@ -24,6 +24,8 @@ use serde_json::{json, Map, Value};
 
 /// The case id: the first word of every check name.
 const ID: &str = "E287";
+/// Its own entry in `e2e/ui_registry.yaml`: the runs its tag lists.
+const TEST: &str = "E287_column_dock";
 const TICKER: &str = "import time\nn = 0\nwhile True:\n    n += 1\n    print(f\"TICK {n}\", flush=True)\n    time.sleep(0.2)\n";
 const CANVAS: &str = "canvas_root";
 
@@ -82,11 +84,11 @@ async fn body(pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, run: Run
 /// THE CASE, on the group's launched host: once in each Chrome run of the group's registry entry,
 /// col chosen, each run with its own two terminals made by the page's `create` and deleted after.
 pub(super) async fn case(w: &mut super::World) -> Result<()> {
-    let super::World { rig, r, info, test, .. } = w;
+    let super::World { rig, r, info, .. } = w;
     rig.view = Some("col".to_string());
     std::fs::write(rig.proj.join("ticker.py"), TICKER)?;
     let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
-    for run in ui_registry::runs_of(&cfg, &all, test.as_str())? {
+    for run in ui_registry::runs_of(&cfg, &all, TEST)? {
         if cfg.driver(run) != Driver::Chrome {
             info.insert(format!("{ID}: {} run", run.name()), json!("not here: WebKitGTK is driven by its own probe (E88)"));
             continue;

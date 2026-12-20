@@ -25,6 +25,8 @@ use serde_json::{json, Map, Value};
 
 /// The case id: the first word of every check name.
 const ID: &str = "E69";
+/// Its own entry in `e2e/ui_registry.yaml`: the runs its tag lists.
+const TEST: &str = "E69_column";
 /// The least width the column view gives a column (`dock_styles.js`).
 const COLUMN_MIN_W: f64 = 320.0;
 /// The canvas the cells are on.
@@ -105,14 +107,14 @@ fn no_geometry(rig: &Rig, r: &mut Checks, info: &mut Map<String, Value>, tag: &s
 /// THE CASE, on the group's launched host: panels `a` and `b` made by the page's `create`, then one
 /// page in each Chrome run of the group's registry entry.
 pub(super) async fn case(w: &mut super::World) -> Result<()> {
-    let super::World { rig, r, info, test, .. } = w;
+    let super::World { rig, r, info, .. } = w;
     rig.view = Some("spatial".to_string());
     let a = rig.panel_record("a", "e69_a", &html_renderer("<p>A</p>"), "", STILL_PY, &json!({"display_name": "A"}))?;
     super::create(rig, &with(a, json!({"x": 900, "y": 100, "w": 340, "h": 240}))).await?;
     let b = rig.panel_record("b", "e69_b", &html_renderer("<p>B</p>"), "", STILL_PY, &json!({"display_name": "B"}))?;
     super::create(rig, &with(b, json!({"x": 100, "y": 500, "w": 300, "h": 200}))).await?;
     let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
-    for run in ui_registry::runs_of(&cfg, &all, test.as_str())? {
+    for run in ui_registry::runs_of(&cfg, &all, TEST)? {
         let tag = format!("{ID}: {}", run.name());
         if cfg.driver(run) != Driver::Chrome {
             info.insert(format!("{tag} run"), json!("not here: WebKitGTK is driven by its own probe (E88)"));

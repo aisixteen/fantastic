@@ -34,6 +34,8 @@ use serde_json::{json, Map, Value};
 
 /// The case id: the first word of each of its checks.
 pub const ID: &str = "E278";
+/// Its own entry in `e2e/ui_registry.yaml`: the runs its tag lists.
+const TEST: &str = "E278_canvas_fit_start";
 
 const PEER: &str = "canvas_second";
 /// The frames the page draws, sorted and joined (its semantic state).
@@ -138,7 +140,7 @@ async fn webkit_body(rig: &Rig, wk: &mut WebKitGtk, r: &mut Checks, info: &mut M
 /// launch (the host's `CHATS`): the click of check 4 needs another chat row (a non-chat row is no
 /// cell the canvas can load).
 pub async fn case(w: &mut World) -> Result<()> {
-    let World { rig, r, info, test, made, .. } = w;
+    let World { rig, r, info, made, .. } = w;
     let peer = rig.page_call("canvas_root", "canvas_root", json!({"type": "new_canvas", "name": "second"})).await?;
     if peer["id"].as_str() != Some(PEER) {
         return Err(format!("no peer canvas: {peer}").into());
@@ -146,7 +148,7 @@ pub async fn case(w: &mut World) -> Result<()> {
     // the canvas this case made: the next reset deletes it
     made.push(("canvas_root".into(), "canvas_root".into(), PEER.into()));
     let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
-    for run in ui_registry::runs_of(&cfg, &all, test)? {
+    for run in ui_registry::runs_of(&cfg, &all, TEST)? {
         if cfg.driver(run) == Driver::Webkitgtk {
             webkit(rig, &cfg, r, info, run).await?;
             continue;

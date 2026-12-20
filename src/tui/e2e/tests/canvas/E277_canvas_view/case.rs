@@ -25,6 +25,8 @@ use serde_json::{json, Map, Value};
 
 /// The case id: the first word of each of its checks.
 pub const ID: &str = "E277";
+/// Its own entry in `e2e/ui_registry.yaml`: the runs its tag lists.
+const TEST: &str = "E277_canvas_view";
 
 const CANVAS: &str = "canvas_root";
 /// The strip the switch sits in, above a fit agent.
@@ -197,9 +199,9 @@ async fn narrow(pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, run: R
 /// (rows of the agents list, on a provider that is never asked) were seeded as records at the
 /// group's launch (the host's `CHATS`).
 pub async fn case(w: &mut World) -> Result<()> {
-    let World { rig, r, info, test, .. } = w;
+    let World { rig, r, info, .. } = w;
     let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
-    for run in ui_registry::runs_of(&cfg, &all, test)? {
+    for run in ui_registry::runs_of(&cfg, &all, TEST)? {
         if cfg.driver(run) != Driver::Chrome {
             info.insert(format!("{ID}: {} run", run.name()), json!("not here: WebKitGTK is driven by its own probe (E88)"));
             continue;
