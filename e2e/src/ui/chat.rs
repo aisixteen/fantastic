@@ -263,19 +263,7 @@ impl<'p> Chat<'p> {
     /// # Errors
     /// The dialog is not drawn, or the page's.
     pub async fn scroll(&self, dy: f64) -> crate::Result<()> {
-        let r = self
-            .part("dialog")?
-            .rect()
-            .await?
-            .ok_or("ui step `chat scroll` failed: the dialog is not drawn")?;
-        self.ui
-            .pg
-            .cdp(
-                "Input.dispatchMouseEvent",
-                json!({"type": "mouseWheel", "x": r.x + r.w / 2.0, "y": r.y + r.h / 2.0, "deltaX": 0, "deltaY": dy}),
-            )
-            .await?;
-        Ok(())
+        self.part("dialog")?.wheel(dy).await
     }
 
     /// Whether the dialog shows its end: scrolled to its last message.

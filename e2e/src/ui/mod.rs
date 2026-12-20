@@ -759,6 +759,25 @@ impl<'p> Part<'p> {
             .await
     }
 
+    /// The wheel turned `dy` px over its middle (a scrolling box: a list, a terminal, a dialog).
+    ///
+    /// # Errors
+    /// Absent, or the page's.
+    pub async fn wheel(&self, dy: f64) -> crate::Result<()> {
+        let r = self
+            .rect()
+            .await?
+            .ok_or_else(|| format!("ui step `wheel {}` failed: it is absent", self.name))?;
+        self.ui
+            .pg
+            .cdp(
+                "Input.dispatchMouseEvent",
+                json!({"type": "mouseWheel", "x": r.x + r.w / 2.0, "y": r.y + r.h / 2.0, "deltaX": 0, "deltaY": dy}),
+            )
+            .await?;
+        Ok(())
+    }
+
     /// Where a pointer action `act` on it lands: its centre, once [`js::PRELUDE`]'s `hit` says
     /// the action lands on it.
     async fn point(&self, act: &str) -> crate::Result<(f64, f64)> {

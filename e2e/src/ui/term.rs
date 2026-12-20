@@ -340,20 +340,7 @@ impl<'p> super::Terminal<'p> {
     /// # Errors
     /// The terminal is not drawn, or the page's.
     pub async fn scroll(&self, dy: f64) -> crate::Result<()> {
-        let r = self.part("terminal").rect().await?.ok_or_else(|| {
-            format!(
-                "ui step `terminal({}).scroll` failed: it is not drawn",
-                self.id
-            )
-        })?;
-        self.ui
-            .pg
-            .cdp(
-                "Input.dispatchMouseEvent",
-                serde_json::json!({"type": "mouseWheel", "x": r.x + r.w / 2.0, "y": r.y + r.h / 2.0, "deltaX": 0, "deltaY": dy}),
-            )
-            .await?;
-        Ok(())
+        self.part("terminal").wheel(dy).await
     }
 
     /// Whether it shows the bottom of its buffer (the newest lines); `None` when it holds no terminal.
