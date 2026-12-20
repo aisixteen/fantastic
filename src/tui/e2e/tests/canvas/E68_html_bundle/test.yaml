@@ -1,9 +1,10 @@
 # WHAT to measure and HOW LONG to allow — never a model or an endpoint. Scripted: no model.
 id: html_bundle
 group: canvas
-title: "an html cell placed from the popup is drawn and the canvas gives it back"
+title: "the Popup group (#925), one launch: an html cell placed from the popup is drawn (E68); a bare canvas, cells from the double-click, a peer canvas of its own, a page bundle on it (E61)"
 runner: probe.rs
 costs: free
 limits:
-  seconds: 150
+  seconds: 170
 env: {}
+cases: [E68, E61]
