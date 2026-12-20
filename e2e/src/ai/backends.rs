@@ -289,8 +289,12 @@ fn responses(env: Env<'_>) -> Result<Backend> {
         "responses_backend.tools",
         &model_or_die("responses", env)?,
     );
-    b.extra
-        .insert("max_tokens".into(), json!(max_tokens(env, THINK_BUDGET)?));
+    // a hosted server: no max_tokens unless the operator names one, the backend's own
+    // default applies (#870)
+    if nonempty(env, "MAX_TOKENS").is_some() {
+        b.extra
+            .insert("max_tokens".into(), json!(max_tokens(env, 0)?));
+    }
     if let Some(ep) = nonempty(env, "RESPONSES_ENDPOINT") {
         b.extra.insert("endpoint".into(), json!(ep));
     }
@@ -320,8 +324,12 @@ fn openai(env: Env<'_>, params: &Map<String, Value>) -> Result<Backend> {
         "openai_backend.tools",
         &model_or_die("openai", env)?,
     );
-    b.extra
-        .insert("max_tokens".into(), json!(max_tokens(env, THINK_BUDGET)?));
+    // a hosted server: no max_tokens unless the operator names one, the backend's own
+    // default applies (#870)
+    if nonempty(env, "MAX_TOKENS").is_some() {
+        b.extra
+            .insert("max_tokens".into(), json!(max_tokens(env, 0)?));
+    }
     if let Some(ep) = nonempty(env, "OPENAI_ENDPOINT") {
         b.extra.insert("endpoint".into(), json!(ep));
     }
@@ -762,6 +770,8 @@ mod tests {
         );
         assert!(rec.get("repetition_penalty").is_none(), "{rec:?}");
         assert_eq!(rec["handler_module"], json!("openai_backend.tools"));
+        // a hosted server: no max_tokens unless MAX_TOKENS names one (#870)
+        assert!(rec.get("max_tokens").is_none(), "{rec:?}");
         std::fs::remove_dir_all(&d).ok();
     }
 }

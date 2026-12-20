@@ -260,6 +260,17 @@ pub fn chat_pair(
     (Value::Object(chat), Value::Object(provider))
 }
 
+/// Where a seeded AI's provider sits: under its chat; one that reads a key from the page's store
+/// sits in the garage, as the product makes it: the garage holds the line on `page_credentials`
+/// that caps the provider's key line, and the chat holds none.
+fn provider_home(provider: &Value) -> String {
+    if provider.get("credentials").is_some() {
+        format!("{FOLDER}/agents/{GARAGE}")
+    } else {
+        format!("{FOLDER}/agents/{AI}")
+    }
+}
+
 /// A provider that is never asked (nothing listens at its endpoint), every count named so
 /// nothing is read from it: the plug of a chat a probe needs only as a cell.
 #[must_use]
@@ -878,7 +889,7 @@ impl Rig {
         let (mut cells, mut agents) = (cells.to_vec(), host_agents.to_vec());
         let (chat, provider) = self.seeded_chat(at, lines);
         cells.push(chat);
-        agents.push((format!("{FOLDER}/agents/{AI}"), provider));
+        agents.push((provider_home(&provider), provider));
         if let Some(store) = key_store(&tuned(&self.plug_record())) {
             agents.push((String::new(), store));
         }
@@ -1940,6 +1951,16 @@ mod tests {
         assert_eq!(agents[1].0, format!("{FOLDER}/agents/b"));
         assert_eq!(agents[1].1["id"], "b_provider");
         assert!(agents[1].1.get("credentials").is_none(), "no key");
+    }
+
+    #[test]
+    fn a_keyed_provider_sits_in_the_garage_and_a_keyless_one_under_its_chat() {
+        let keyed = json!({"id": "p", "credentials": {"store": KEY_STORE, "ref": "openai/h:1"}});
+        assert_eq!(provider_home(&keyed), format!("{FOLDER}/agents/{GARAGE}"));
+        assert_eq!(
+            provider_home(&json!({"id": "p"})),
+            format!("{FOLDER}/agents/{AI}")
+        );
     }
 
     #[test]
