@@ -1,21 +1,20 @@
 //! E93 reflect_view — an agent's renderer draws its frame, and a renderer change redraws it (#483).
+//! A case of E155's Renderers group (#925).
 //!
 //! Why whole product: the canvas serves an agent's renderer, the page mounts it in a shadow root of a real browser, and `update_agent {renderer}` redraws it.
 //!
 //! Thin client: the agent is a py_agent panel whose bundle names a
-//! `renderer`; the kernel serves it (`renderer {id}` on the root, as the page asks) and the page mounts it in
+//! `renderer`, made by the page's `create` in the case; the kernel serves it (`renderer {id}` on the root, as the page asks) and the page mounts it in
 //! the frame body's shadow root. `update_agent {renderer}` makes the canvas emit `redraw`.
 
+use fantastic_e2e::browser::grp_g12::create_panel;
 use fantastic_e2e::browser::ordered_checks::Checks;
+use fantastic_e2e::browser::reset;
 use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::cdp::Page;
-use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::ui::Ui;
-use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
-
-pub const PROBE: Probe = Probe { id: "reflect_view", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
 /// A panel program with no verbs of its own: the renderer is the point.
 const IDLE: &str = "import fantastic_agent as fa\n\nfa.serve({})\n";
@@ -41,42 +40,31 @@ async fn drawn(pg: &Page, text: &str, secs: f64) -> Result<bool> {
     ui.until(secs, || async { Ok(part.text().await?.as_deref() == Some(text)) }).await
 }
 
-async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    let made = rig.panel(ID, BUNDLE, [40, 40, 420, 240], &renderer("from reflect one"), "", IDLE, &json!({})).await?;
-    r.set("0 the agent is made", made.get("error").is_none());
+/// The case: the panel made by the page's `create` (named in `made` for the group's reset), then the page,
+/// closed with its storage cleared ([`reset::clear_page`]).
+pub async fn case(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, made_by: &mut Vec<(String, String, String)>) -> Result<()> {
+    let made = create_panel(rig, made_by, CANVAS, ID, BUNDLE, [40, 40, 420, 240], &renderer("from reflect one"), "", IDLE, &json!({})).await?;
+    r.set("E93: 0 the agent is made", made.get("error").is_none());
     info.insert("made".into(), made);
     let reflected = rig.page_call(CANVAS, "kernel", json!({"type": "renderer", "id": ID})).await?;
     info.insert("reflect_view".into(), reflected.get("source").cloned().unwrap_or(Value::Null));
-    r.set("1 its reflect carries the view", reflected["source"].as_str().is_some_and(|s| s.contains(&body("from reflect one"))));
+    r.set("E93: 1 its reflect carries the view", reflected["source"].as_str().is_some_and(|s| s.contains(&body("from reflect one"))));
     let pg = rig.page(1200, 800, &[]).await?;
     let res: Result<()> = async {
         let st = rig.canvas_state(CANVAS).await?;
         let placed = st["cells"].as_array().into_iter().flatten().find(|c| c["id"] == ID).map_or(Value::Null, |c| c["place"].clone());
-        r.set("2 it is placed", placed.get("w").is_some());
+        r.set("E93: 2 it is placed", placed.get("w").is_some());
         info.insert("placed".into(), placed);
-        r.set("3 the cell shows the body its reflect carries", drawn(&pg, "from reflect one", 30.0).await?);
+        r.set("E93: 3 the cell shows the body its reflect carries", drawn(&pg, "from reflect one", 30.0).await?);
         // a changed view redrawing the cell is a unit check: the canvas's `changed_renderer_emits_redraw`
         let errors: Vec<String> = pg.logs().into_iter().filter(|x| !x.contains("WebGL")).take(8).collect();
-        r.set("5 no page errors", errors.is_empty());
+        r.set("E93: 5 no page errors", errors.is_empty());
         info.insert("page_errors".into(), json!(errors));
         Ok(())
     }
     .await;
-    rig.close_page(pg).await?;
+    reset::clear_page(rig, pg).await?;
     res
-}
-
-async fn main(ctx: Ctx) -> Result<Outcome> {
-    let mut rig = Rig::new(&ctx.dir, false)?;
-    rig.build(&[], None).await?;
-    rig.make_home()?;
-    rig.init(&[], &[], false).await?;
-    let mut r = Checks::new();
-    let mut info = Map::new();
-    let res = run(&mut rig, &mut r, &mut info).await;
-    rig.stop().await;
-    res?;
-    Ok(r.finish(&mut rig, info, 3000))
 }
 
 #[cfg(test)]

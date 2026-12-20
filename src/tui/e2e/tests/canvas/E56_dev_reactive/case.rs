@@ -1,17 +1,16 @@
-//! E56 dev_reactive — the reactive check on a hand-wired reference surface (no model).
+//! E56 dev_reactive — the reactive check on a hand-wired reference surface (no model). A case
+//! of E155's Renderers group (#925): the exec `dev` ([`host_agents`]) and the five panels with
+//! their lines on it ([`seeds`]) are seeded at the group's launch, the port picked there.
 //!
 //! Why whole product: a hand-wired surface of panels drives an exec agent and reacts to its job events in a real browser, with no model.
 
 use fantastic_e2e::browser::dev_surface::{build_argv, exec_record, run_argv, write_project};
-use fantastic_e2e::browser::rig::{Rig, FOLDER};
-use fantastic_e2e::host::free_port;
-use fantastic_e2e::probe::{Ctx, Probe};
+use fantastic_e2e::browser::ordered_checks::Checks;
+use fantastic_e2e::browser::reset;
+use fantastic_e2e::browser::rig::{with, Rig, FOLDER};
 use fantastic_e2e::ui::Ui;
-use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
-
-pub const PROBE: Probe = Probe { id: "dev_reactive", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
 /// One string as a JSON literal (ASCII-escaped).
 fn dumps_str(s: &str) -> String {
@@ -160,40 +159,60 @@ fn surface(port: u16) -> Vec<Panel> {
 /// The ids of the five panels the surface places.
 const PANELS: [&str; 5] = ["controls", "buildlog", "runlog", "status", "app"];
 
-async fn drive(rig: &mut Rig, port: u16) -> Result<Map<String, Value>> {
-    let rp = rig.page(1900, 1100, &[]).await?;
-    let ui = Ui::new(&rp);
-    // which frames the canvas holds is page state (the debug hook); that each drew its view is read on the screen
-    ui.hooked(30.0).await?;
-    ui.expect("the five panels are frames of the canvas", 20.0, || async { Ok(ui.state().await.is_ok_and(|s| PANELS.iter().all(|p| s.frames.iter().any(|f| f == p)))) }).await?;
-    ui.expect("every panel drew its view", 20.0, || ui.headings_drawn(5)).await?;
-    let r = ui.reactive_check(&rig.proj, port).await?;
-    rig.close_page(rp).await?;
-    Ok(r)
+/// The cells the case shows: the five panels and the exec `dev` (every other cell is hidden).
+pub const SHOWN: [&str; 6] = ["controls", "buildlog", "runlog", "status", "app", "dev"];
+
+/// The exec `dev`, seeded at the launch under the canvas: exactly the build step and the server on `port`.
+pub fn host_agents(port: u16) -> Vec<(String, Value)> {
+    vec![(FOLDER.to_string(), exec_record(port))]
 }
 
-async fn main(ctx: Ctx) -> Result<Outcome> {
-    let mut rig = Rig::new(&ctx.dir, false)?;
-    rig.build(&[], None).await?;
-    rig.make_home()?;
-    let port = free_port()?;
-    write_project(&rig.proj, "Hello v1")?;
-    rig.init(&[], &[(FOLDER.to_string(), exec_record(port))], false).await?;
+/// The five panels, seeded at the launch (each holds a `can` line on `dev`, which the page's
+/// `create` cannot give): each one's record ([`Rig::panel_record`], its program folder written)
+/// placed at its rect.
+///
+/// # Errors
+/// A program file cannot be written.
+pub fn seeds(rig: &Rig, port: u16) -> Result<Vec<Value>> {
     let prog = program(port);
+    let mut out = Vec::new();
     for p in surface(port) {
         let mut extra = dev_line();
         extra["display_name"] = json!(p.name);
         let bundle = format!("e56_{}", p.id);
-        rig.panel(p.id, &bundle, p.rect, &p.js, VERBS, &prog, &extra).await?;
+        let rec = rig.panel_record(p.id, &bundle, &p.js, VERBS, &prog, &extra)?;
+        let [x, y, w, h] = p.rect;
+        out.push(with(rec, json!({"x": x, "y": y, "w": w, "h": h})));
     }
-    let res = drive(&mut rig, port).await;
-    rig.stop().await;
-    let checks = res?;
-    rig.summary.insert("checks".into(), Value::Object(checks.clone()));
+    Ok(out)
+}
+
+async fn drive(rig: &mut Rig, port: u16) -> Result<Map<String, Value>> {
+    let rp = rig.page(1900, 1100, &[]).await?;
+    let res = async {
+        let ui = Ui::new(&rp);
+        // which frames the canvas holds is page state (the debug hook); that each drew its view is read on the screen
+        ui.hooked(30.0).await?;
+        ui.expect("the five panels are frames of the canvas", 20.0, || async { Ok(ui.state().await.is_ok_and(|s| PANELS.iter().all(|p| s.frames.iter().any(|f| f == p)))) }).await?;
+        ui.expect("every panel drew its view", 20.0, || ui.headings_drawn(5)).await?;
+        ui.reactive_check(&rig.proj, port).await
+    }
+    .await;
+    // closed with its storage cleared, whatever the drive found
+    reset::clear_page(rig, rp).await?;
+    res
+}
+
+/// The case: the project at `Hello v1`, then the surface seeded at the launch (`dev` on `port`) driven.
+pub async fn case(rig: &mut Rig, port: u16, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
+    write_project(&rig.proj, "Hello v1")?;
+    let checks = drive(rig, port).await?;
     println!("reactive checks: {}", Value::Object(checks.clone()));
-    let ok = checks.values().all(fantastic_e2e::value::truthy);
-    let marks: Vec<String> = checks.iter().map(|(k, v)| format!("{k}={}", if fantastic_e2e::value::truthy(v) { "✓" } else { "✗" })).collect();
-    Ok(rig.finish(ok, &marks.join(" ")))
+    for (k, v) in &checks {
+        r.set(&format!("E56: {k}"), fantastic_e2e::value::truthy(v));
+    }
+    info.insert("checks".into(), Value::Object(checks));
+    Ok(())
 }
 
 #[cfg(test)]
