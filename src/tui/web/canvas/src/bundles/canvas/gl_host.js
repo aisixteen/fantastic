@@ -5,8 +5,8 @@ import { effect } from "../../client/vm.js";
 // canvas pan/zoom) hosting one THREE.Group per GL part. A part is a gl SOURCE
 // (text, run as new Function(THREE, scene, t, onFrame, cleanup)) or a function
 // taking the same five arguments; `scene` is the part's own group, so a part is
-// disposed and remade in place without touching the others. The canvas's
-// background is one part (the canvas state's `bg.source`); a GL CELL is a
+// disposed and remade in place without touching the others. A GL background is
+// one part (`canvas:bg`; an image background is none); a GL CELL is a
 // py_agent whose renderer runs its gl source here with `ctx.page.gl(ctx, source)`.
 // `t` is the part's agent: `t.agent_id`, `t.call(payload)` (its own verbs),
 // `t.on(fn)` (its events) and `t.bus` (the page bus). three is vendored and
@@ -253,7 +253,7 @@ export async function createGlHost(opts) {
       dirty = false;
       for (const r of drawn.splice(0)) r();
     }
-    // NOTHING TO DRAW (no GL view — the background set to none): the last frame
+    // NOTHING TO DRAW (no GL view — the background none, or an image): the last frame
     // just cleared the scene, and the loop STOPS — no GPU work for an empty
     // canvas; a view installed again starts it (`wake`). A frame not drawn costs
     // nothing: no draw, so the browser keeps the last one on screen.

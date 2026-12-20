@@ -69,7 +69,7 @@ async fn reflect_lists_the_stock_scenes_then_the_plain_shaders_and_the_one_picke
     assert_eq!(
         names.len(),
         20,
-        "four scenes in four colour sets, then four shaders: {names:?}"
+        "four scenes in four colour sets, then three shaders and one image: {names:?}"
     );
     assert_eq!(
         &names[..5],

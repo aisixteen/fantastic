@@ -5,8 +5,9 @@ import STOCK from "./list.js";
 // 4 hex, field, line, mid, accent), the plain shaders (a whole program each) and the images (a
 // file of the page's, fetched and drawn by css behind the page: no GL, nothing drawn after it
 // loads). A scene in a set is named `<scene>-<set>` (`isoline-ember`) and its source is
-// `const SET = <colours>; ` + prelude + body; a shader and an image are named by themselves. The background agent (`background.tools`) reads its
-// names from the same file and its record picks one; the page draws the source named here.
+// `const SET = <colours>; ` + prelude + body; a shader and an image are named by themselves. The
+// background agent (`background.tools`) reads its names from the same file and its record picks
+// one; the page draws the background named here.
 // `list.js` is a module (`export default {…};`, the object written as JSON), not a JSON import:
 // `import … with { type: "json" }` needs Safari 17.2, and the app runs from macOS 14.0.
 

@@ -2,14 +2,14 @@
 //! with the id `background`, which the page addresses. ITS LIST IS THE PAGE'S ONE EMBEDDED LIST
 //! of backgrounds (`web/canvas/src/bundles/backgrounds/list.js`, read here at build time):
 //! each stock scene in each of its colour sets, named `<scene>-<colour set>` (`isoline-ember`),
-//! then each plain shader and each image by its own name. Its record's one field, `background`, names the one
-//! drawn (absent: the first). A person or an AI picks one with
+//! then each plain shader and each image by its own name. Its record's one field, `background`,
+//! names the one drawn (absent: the first). A person or an AI picks one with
 //! `update_agent background background=<name>`; a name the list lacks is refused at the write.
 //!
 //! THE AGENT IS THE MODEL OF THE PICK: its `reflect` carries the list (`{name, note}`) and the name
 //! picked; from its `boot` it publishes `agent_updated {id}` on its own inbox when its
-//! `background` changes, and the page reads it again on it. The page draws the source of that
-//! name from the same list (`stock.js`), a part of its one GL scene.
+//! `background` changes, and the page reads it again on it. The page draws that name from the
+//! same list (`stock.js`): a shader or a scene as a part of its one GL scene, an image by css.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
