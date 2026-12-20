@@ -1,6 +1,8 @@
 //! E89 file_tree — a live file tree and a read-only previewer (#106). Three cells
 //! over the project's own folder: a `file tree`, a preview PINNED to `src/one.txt`,
 //! and a preview that FOLLOWS the tree.
+//! It runs as a case of E158's group (#925, `E158_sidebar_render/probe.rs`): one host for the
+//! group, its cells made by the page's `create` at its start.
 //!
 //! Why whole product: a real browser shows the file tree and previews change as files change on the real disk, without a reload.
 //!
@@ -22,34 +24,33 @@
 //!    folder view's own relay (the views outlive the cells, #150);
 //! s) a Markdown file's previewer (a view kept hidden until the three cells close): its Source
 //!    chip shows the file's source, and pressed again the file rendered (#923);
-//! l) deleting the views the probe placed releases their relays (#157): check 10 exempts
-//!    their paths, so this one proves the exemption is not a leak; no page error.
+//! l) deleting the views the probe placed (the canvas's `delete`, as the page deletes a cell)
+//!    releases their relays (#157): check 10 exempts their paths, so this one proves the
+//!    exemption is not a leak; no page error.
 //!
 //! The previewer's pager (a file too large to read whole) is its unit test's
 //! (`preview_vm.test.js`): a file view cannot list its folder, so the page never learns a
 //! file's size and never pages.
 //!
 //! Thin client: the three cells are file_bridge VIEW agents (`view:
-//! folder|file`, `bridge: files`) placed under the canvas with `meta`; each draws with its
+//! folder|file`, `bridge: files`) made under the canvas by the page's `create` with `meta` (the
+//! line that create gives a file view on `files` is theirs); each draws with its
 //! bundle's renderer in its frame body's shadow root. A cell closes with the canvas's
 //! `hide` (the view agent stays, as a view outlived its cell). The canvas holds
 //! `list`, `read` and the watch verbs on `files`, so the previewer here only reads.
 
-use fantastic_e2e::browser::ordered_checks::Checks;
+use super::{On, Pre};
 use fantastic_e2e::browser::page_hook;
+use fantastic_e2e::browser::reset;
 use fantastic_e2e::browser::rig::{with, Rig, FOLDER};
 use fantastic_e2e::oslayer;
-use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::ui::tree::Tree;
 use fantastic_e2e::ui::Ui;
-use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::cdp::Page;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-
-pub const PROBE: Probe = Probe { id: "file_tree", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
 const FILE_VERBS: [&str; 5] = ["list", "read", "watch_path", "unwatch_path", "watch"];
 const TREE: &str = "tree_e89";
@@ -124,7 +125,7 @@ async fn held_paths(rig: &Rig) -> Result<Vec<String>> {
     Ok(u["paths"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_string)).collect())
 }
 
-async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
+async fn run(rig: &mut Rig, r: &mut Pre<'_>, info: &mut Map<String, Value>) -> Result<()> {
     let src = rig.proj.join("src");
     let one = src.join("one.txt");
     let pg = rig.page(1400, 920, &[]).await?;
@@ -236,9 +237,25 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
         let on_disk: Vec<String> = view_records(&rig.proj).iter().filter_map(|f| f.parent().and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned())).collect();
         let placed: Vec<&str> = [TREE, PIN, FOLLOW].into_iter().filter(|c| on_disk.iter().any(|d| d == c)).collect();
         info.insert("12_placed".into(), json!(placed));
+        // each deleted as the page deletes a cell: the canvas's `delete` (no restart, which would drop every relay)
         for c in &placed {
-            rig.remove_cell(c).await?;
+            let gone = rig.page_call(CANVAS, CANVAS, json!({"type": "delete", "id": c})).await?;
+            if let Some(e) = gone.get("error") {
+                return Err(format!("{CANVAS} delete {c}: {e}").into());
+            }
         }
+        // the views still in the tree are read once the deleted ones' records are off the disk: a
+        // deleted view's path is no exemption
+        let removed = fantastic_e2e::fswatch::until(
+            &rig.proj,
+            || {
+                let left: Vec<String> = view_records(&rig.proj).iter().filter_map(|f| f.parent().and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned())).collect();
+                !placed.iter().any(|c| left.iter().any(|d| d == c))
+            },
+            10.0,
+        )
+        .await;
+        info.insert("12_removed".into(), json!(removed));
         let alive: BTreeSet<String> = view_paths(&rig.proj);
         let held12 = std::sync::Mutex::new(Vec::<String>::new());
         pg.until_fn(10.0, || async {
@@ -251,7 +268,7 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
         let held12 = held12.into_inner().expect("lock");
         r.set(
             "12 deleting the exempted views releases their relays",
-            placed.len() == 3 && !held12.iter().any(|p| LEAKS.contains(&p.as_str()) && !alive.contains(p)),
+            placed.len() == 3 && removed && !held12.iter().any(|p| LEAKS.contains(&p.as_str()) && !alive.contains(p)),
         );
         info.insert("12_alive".into(), json!(alive));
         info.insert("12_held".into(), json!(held12));
@@ -261,46 +278,41 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
         Ok(())
     }
     .await;
-    rig.close_page(pg).await?;
+    // the case's page clears the page's storage as it closes: the next case opens a fresh page
+    reset::clear_page(rig, pg).await?;
     res
 }
 
-async fn main(ctx: Ctx) -> Result<Outcome> {
-    let mut rig = Rig::new(&ctx.dir, false)?;
-    rig.page_hook = true;
-    rig.build(&[], None).await?;
-    rig.make_home()?;
+/// THE CASE (#925): its project files written (`docs/a.md` is this case's own), its four views and
+/// the sentinel made by the page's `create` (each kept in `made` for the reset), then its play.
+///
+/// # Errors
+/// A create was refused, or a page or a call failed.
+pub async fn case(on: On<'_>) -> Result<()> {
+    let On { rig, mut r, info, made } = on;
     let (src, docs) = (rig.proj.join("src"), rig.proj.join("docs"));
     std::fs::create_dir_all(&src)?;
     std::fs::create_dir_all(&docs)?;
     std::fs::write(src.join("one.txt"), "one")?;
     std::fs::write(docs.join("a.md"), "# Title\n\nsome *text*\n")?;
     std::fs::write(rig.proj.join(MD_PATH), "# Notes\n\nsome *text*\n")?;
-    let mut r = Checks::new();
-    let mut info = Map::new();
-    let res: Result<()> = async {
-        // seeded records: the operator's leg holds no line on `files` to hand the views
-        let at = |rec: Value, x: i64, y: i64, w: i64, h: i64| with(rec, json!({"x": x, "y": y, "w": w, "h": h}));
-        let cells = [
-            at(cell_rec(TREE, "folder", "."), 40, 60, 320, 600),
-            at(cell_rec(PIN, "file", "src/one.txt"), 600, 60, 520, 360),
-            at(cell_rec(FOLLOW, "file", "src/one.txt"), 600, 460, 520, 420),
-            at(cell_rec(MD, "file", MD_PATH), 40, 60, 520, 400),
-        ];
-        rig.init(&cells, &[], false).await?;
-        // the page sees only the canvas: the project's `files` agent is placed inside it
-        rig.adopt(&["files"]).await?;
+    // the cells as the page makes them (its `create`): their line on `files` is the one that create gives a file view
+    let at = |rec: Value, x: i64, y: i64, w: i64, h: i64| with(rec, json!({"x": x, "y": y, "w": w, "h": h}));
+    let cells = [
+        at(cell_rec(TREE, "folder", "."), 40, 60, 320, 600),
+        at(cell_rec(PIN, "file", "src/one.txt"), 600, 60, 520, 360),
+        at(cell_rec(FOLLOW, "file", "src/one.txt"), 600, 460, 520, 420),
+        at(cell_rec(MD, "file", MD_PATH), 40, 60, 520, 400),
         // the sentinel view stays hidden: it only carries the page route that reads the held paths
-        rig.seed(CANVAS, &cell_rec(SENTINEL, "folder", "e89_sentinel")).await?;
-        rig.page_call(CANVAS, CANVAS, json!({"type": "hide", "id": SENTINEL})).await?;
-        // the Markdown previewer waits hidden until the three cells close (check s)
-        rig.page_call(CANVAS, CANVAS, json!({"type": "hide", "id": MD})).await?;
-        run(&mut rig, &mut r, &mut info).await
+        cell_rec(SENTINEL, "folder", "e89_sentinel"),
+    ];
+    for c in &cells {
+        super::create(rig, made, c).await?;
     }
-    .await;
-    rig.stop().await;
-    res?;
-    Ok(r.finish(&mut rig, info, 3000))
+    rig.page_call(CANVAS, CANVAS, json!({"type": "hide", "id": SENTINEL})).await?;
+    // the Markdown previewer waits hidden until the three cells close (check s)
+    rig.page_call(CANVAS, CANVAS, json!({"type": "hide", "id": MD})).await?;
+    run(rig, &mut r, info).await
 }
 
 #[cfg(test)]

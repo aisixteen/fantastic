@@ -1,12 +1,17 @@
 # E89 `file_tree` — a live file tree and a read-only previewer
 
+Runs as a case of E158's group (#925): `case.rs` here, run by `E158_sidebar_render/probe.rs` on the
+group's one host, each check named `E89: <check>`.
+
 #106: the project's folder as a tree (its agent rows are what its canvas reflects of
 itself, `$parent`), and a read-only previewer that follows its selection or is pinned
-to a path. Seeded: three file_bridge VIEW agents under the canvas (`bridge: files`,
-placed with `meta`), each drawn by its renderer in its frame's shadow root: a folder
+to a path. Made at the case's start by the page's `create` (with `meta`; its line on `files`
+is the one that create gives a file view): three file_bridge VIEW agents under the canvas
+(`bridge: files`), each drawn by its renderer in its frame's shadow root: a folder
 view of `.` (`tree_e89`), a file view pinned to `src/one.txt` (`prev_pin`) and a file
 view the AI points elsewhere (`prev_follow`); a fourth, hidden until check s1, a file view of
-`notes.md` (`prev_md`); `src/one.txt` ("one"), `docs/a.md` and `notes.md` on disk. An AI-style
+`notes.md` (`prev_md`), and a hidden sentinel view; `src/one.txt` ("one"), `docs/a.md` and
+`notes.md` written on disk. An AI-style
 select is the AI's `update_agent {id: prev_follow, path}`.
 
 1. the tree lists `src` and `docs`, never `.fantastic`;
@@ -38,8 +43,9 @@ select is the AI's `update_agent {id: prev_follow, path}`.
     The previewer's pager (a file too large to read whole) is covered by its unit test only
     (`preview_vm.test.js`): a file view cannot list its folder, so the page never learns a
     file's size and never reaches the pager.
-12. the three views the probe placed (tree, pinned preview, follower) deleted (their record
-    removed, the host restarted): the bridge's holds name none of
+12. the three views the probe placed (tree, pinned preview, follower) deleted by the canvas's
+    `delete`, as the page deletes a cell (no restart), and their records gone from the disk: the
+    bridge's holds name none of
     `.`, `src`, `docs`, `src/one.txt`, `docs/a.md` within 10 s except the path of a view still in
     the tree (the web host's own `static_files` of `.` keeps its relay), so check 10's exemption
     hides no leaked relay (the #157 test-design note, from #162).
