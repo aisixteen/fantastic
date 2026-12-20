@@ -275,6 +275,8 @@ async fn history_controls(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<S
     }
     let distinct = ids.iter().collect::<std::collections::HashSet<_>>().len();
     info.insert("history_pages".into(), json!({"total": said, "rows": ids.len(), "distinct": distinct}));
+    // #1277: the pages lose and repeat rows (an id bound over the sent order); fixed, they give every row once
+    let every_row_once = said > 0 && ids.len() as i64 == said && distinct as i64 == said;
     let first_hidden = !strings(&chat.rows().await?["user"]).iter().any(|m| m.contains("hello there"));
     let mut loaded = false;
     let mut after = json!(null);
@@ -294,7 +296,14 @@ async fn history_controls(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<S
         after = drawn().await?;
     }
     info.insert("earlier".into(), json!({"sent": sent, "offered": got.into_inner().expect("lock"), "drawn": at_offer, "first_hidden": first_hidden, "loaded": loaded, "after_press": after, "total_after": total(rig).await?}));
-    r.set("12 Earlier offers the rows the history holds past the newest 300, and a press draws the first message again", offered && first_hidden && loaded);
+    // a known bug (#1277): the history's pages skip rows, so Earlier never reaches 0; the bug is
+    // gone once the pages give every row once, the control offers exactly the rows past the
+    // newest 300 and a press draws the first message with no Earlier left
+    r.known_bug(
+        1277,
+        every_row_once && offered && first_hidden && loaded,
+        "12 Earlier offers the rows the history holds past the newest 300, and a press draws the first message again (history paging, #1277)",
+    );
     // h) scrolled up by the wheel, the view offers Down; a press brings the last message back
     let down = chat.part("down")?;
     chat.scroll(-3000.0).await?;

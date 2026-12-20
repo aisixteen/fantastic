@@ -20,6 +20,6 @@ provider writes calls in the `xml` form.
 | 9 | once the answer came, that message shows once, above the answer |
 | 10 | a second chat on `call_form: xml` answers words and a raw `done` call in that form twice (the first pass of a fresh view is redrawn anyway): each raw call is seen streaming live, and once the second pass has ended both bubbles are the words alone, no raw call text, with no reload (#951) |
 | 11 | no page error |
-| 12 | Earlier (#923): messages from outside fill the history past the 300 rows the view keeps; the control says how many more the history holds, and a press draws the first message again |
+| 12 | Earlier (#923): messages from outside fill the history past the 300 rows the view keeps; the control says how many more the history holds, and a press draws the first message again. A known bug (#1277): the history's pages skip and repeat rows, so Earlier never reaches 0; the check fails once the pages give every row once |
 | 13 | Down (#923): the view scrolled up by the wheel offers it; a press brings the last message back |
 | 14 | Clear (#923): a press stores a clear row in the history |
