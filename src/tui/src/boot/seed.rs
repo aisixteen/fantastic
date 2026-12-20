@@ -229,8 +229,10 @@ fn write_level(
 /// - a BUNDLE entry, `bundle: <handler_module>`: a selector of this grammar, never written
 ///   into a record. It patches EVERY agent an earlier blueprint wrote whose `handler_module`
 ///   is that bundle: `agents:` written beneath each, and `can:` lines added to each record
-///   once the whole blueprint is written ([`add_lines`]). It carries only `bundle`, `agents`
-///   and `can`. One that also names an `id`, or that matches no agent, is refused.
+///   once the whole blueprint is written ([`add_lines`]). Its other keys are fields of that
+///   bundle's own record, set on each ([`set_fields`]): an embedder picks the stock skin by name
+///   with `bundle: skin.tools` and `skin: <name>`. One that also names an `id`, or that
+///   matches no agent, is refused.
 ///
 /// An agent an earlier blueprint wrote is never named by its id: such a top entry is refused.
 fn write_blueprint(
@@ -255,14 +257,12 @@ fn write_blueprint(
             let b = bundle.as_str().filter(|b| !b.is_empty()).ok_or_else(|| {
                 format!("blueprint: a `bundle:` entry in {who} must name a bundle")
             })?;
-            if let Some(extra) = obj
-                .keys()
-                .find(|k| !matches!(k.as_str(), "bundle" | "agents" | "can"))
-            {
-                return Err(format!(
-                    "blueprint: `bundle: {b}` in {who} may carry only `bundle`, `agents` and `can`, not `{extra}`"
-                ));
-            }
+            // every other key is a field of the bundle's own record, set on each agent
+            let fields: Map<String, Value> = obj
+                .iter()
+                .filter(|(k, _)| !matches!(k.as_str(), "bundle" | "agents" | "can"))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
             let can = match obj.get("can") {
                 None => None,
                 Some(Value::Object(can)) => Some(can),
@@ -292,6 +292,9 @@ fn write_blueprint(
                 ));
             }
             for id in ids {
+                if !fields.is_empty() {
+                    set_fields(agents_dir, id, b, &fields, seen, who)?;
+                }
                 if let Some(can) = can {
                     lines.push((id.clone(), can.clone()));
                 }
@@ -327,6 +330,59 @@ fn write_blueprint(
         write_level(agents_dir, std::slice::from_ref(entry), seen, who)?;
     }
     add_lines(agents_dir, &lines, seen, who)
+}
+
+/// A `bundle: <b>` entry's FIELDS, set on agent `id` (one `b` wrote earlier): each a field of
+/// `b`'s own record, judged by the bundle as `update_agent` judges it (`Bundle::check_write`:
+/// the field's type, then the bundle's own check, e.g. a skin name the stock list lacks),
+/// against the record as written. A field `b`'s record does not declare is refused, and so is a
+/// field on a bundle this shell does not register (no record to judge it by).
+fn set_fields(
+    agents_dir: &std::path::Path,
+    id: &str,
+    b: &str,
+    fields: &Map<String, Value>,
+    seen: &Written,
+    who: &str,
+) -> Result<(), String> {
+    let state = agents_dir.parent().unwrap_or(agents_dir);
+    let registry = crate::kern::host::registry_with(state, &[]);
+    let keys = || fields.keys().cloned().collect::<Vec<_>>().join("`, `");
+    let bundle = registry.get(b).ok_or_else(|| {
+        format!(
+            "blueprint: `bundle: {b}` in {who} sets `{}`, but {b} is no stock bundle, so no record judges it",
+            keys()
+        )
+    })?;
+    let own = bundle
+        .record()
+        .schema()
+        .get("properties")
+        .and_then(Value::as_object);
+    if let Some(k) = fields
+        .keys()
+        .find(|k| !own.is_some_and(|p| p.contains_key(*k)))
+    {
+        return Err(format!(
+            "blueprint: `bundle: {b}` in {who} sets `{k}`, which {b}'s own record does not declare; a `bundle:` entry carries `bundle`, `agents`, `can` and that record's own fields"
+        ));
+    }
+    let here = seen
+        .ids
+        .get(id)
+        .map(|(p, _)| p.clone())
+        .ok_or_else(|| format!("blueprint: `{id}` is not written"))?;
+    let mut rec = record_at(&here)?;
+    bundle
+        .check_write("update_agent", fields, &rec, Some(id))
+        .map_err(|r| {
+            format!(
+                "blueprint: `bundle: {b}` in {who} on `{id}`: {}",
+                fantastic_kernel::error_text(&r).unwrap_or_else(|| r.to_string())
+            )
+        })?;
+    rec.extend(fields.clone());
+    atomic::write_yaml(&here.join("agent.yaml"), &Value::Object(rec))
 }
 
 /// The ids from the top of the tree down to the agent at `at` (itself last): disk position
@@ -1099,6 +1155,57 @@ mod tests {
         );
         assert!(r.unwrap_err().contains("probe"));
         let _ = std::fs::remove_dir_all(&p.work);
+    }
+
+    /// An embedder picks the stock skin and background by name: a `bundle:` entry's own
+    /// fields land in the stock records, the rest of each record as the stock wrote it.
+    #[test]
+    fn a_bundle_entry_sets_its_bundles_own_record_fields() {
+        let plain = sandbox("emb_fields_plain");
+        write_all(&plain).unwrap();
+        let (p, r) = seed_with(
+            "emb_fields",
+            "agents:\n  - bundle: skin.tools\n    skin: day\n  - bundle: background.tools\n    background: plasma-waves\n",
+        );
+        assert_eq!(r, Ok(true));
+        let mut skin = rec(&plain, "skin/agent.yaml");
+        skin["skin"] = json!("day");
+        assert_eq!(rec(&p, "skin/agent.yaml"), skin);
+        assert_eq!(
+            rec(&p, "background/agent.yaml")["background"],
+            "plasma-waves"
+        );
+        let _ = std::fs::remove_dir_all(&p.work);
+        let _ = std::fs::remove_dir_all(&plain.work);
+    }
+
+    /// The bundle judges the fields as `update_agent` does: a name its list lacks, a field
+    /// every record has but its own record does not declare, and a field of no record are
+    /// each refused, with the bundle's own words.
+    #[test]
+    fn a_bundle_entry_field_the_bundle_refuses_is_refused() {
+        for (tag, bp, says) in [
+            (
+                "emb_fields_name",
+                "agents:\n  - bundle: skin.tools\n    skin: nope\n",
+                "nope",
+            ),
+            (
+                "emb_fields_common",
+                "agents:\n  - bundle: skin.tools\n    display_name: mine\n",
+                "skin.tools's own record does not declare",
+            ),
+            (
+                "emb_fields_none",
+                "agents:\n  - bundle: background.tools\n    colour: red\n",
+                "`colour`",
+            ),
+        ] {
+            let (p, r) = seed_with(tag, bp);
+            let e = r.expect_err(tag);
+            assert!(e.contains(says), "{tag}: {e}");
+            let _ = std::fs::remove_dir_all(&p.work);
+        }
     }
 
     /// The page leg of an embedder: its blueprint writes an agent under the stock sidebar
