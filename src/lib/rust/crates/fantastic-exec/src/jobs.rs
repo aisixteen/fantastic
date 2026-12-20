@@ -106,7 +106,9 @@ pub struct RunEnd {
     pub kernel: Arc<Kernel>,
 }
 
-/// `run`'s reply: the job's last `tail` lines, its status and its exit code.
+/// `run`'s reply: the job's last `tail` lines, its status and its exit code. Its
+/// `dropped` counts the printed lines the reply does not carry: those `tail` left
+/// out as well as those the ring lost ([`crate::tail::tail_reply`], #1291).
 pub fn run_reply_of(kernel: &Kernel, owner: &AgentId, job_id: TaskId, tail: u64) -> Value {
     let jid = crate::JobRef::of(job_id.get());
     let (status, exit_code) = {

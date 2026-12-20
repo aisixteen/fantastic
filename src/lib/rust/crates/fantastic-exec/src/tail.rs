@@ -62,6 +62,11 @@ fn hit(r: &(u64, String, String)) -> Value {
 }
 
 /// `tail {job_id, lines, stream}` — the last lines a job has printed so far.
+///
+/// The reply's `dropped` counts every printed line it does NOT carry (#1291): the
+/// lines the ring already lost AND the earlier lines its `lines` count left out. A
+/// job that printed 250 lines, read with the last 200, says `dropped` 50; a reader
+/// whose first line is not the job's first can tell its head was cut, and by how much.
 pub fn tail_reply(
     kernel: &Kernel,
     owner: &AgentId,
@@ -76,19 +81,20 @@ pub fn tail_reply(
     let Some(job) = jid.find(&g, owner) else {
         return crate::no_such_job(jid);
     };
-    let (rows, dropped) = job_lines(job, stream);
+    let (rows, ring_dropped) = job_lines(job, stream);
     let printed = if job.pty.is_some() {
         rows.len() as u64
     } else {
         job.lines
     };
+    let cut = rows.len().saturating_sub(n);
     let shown = jid.id.0;
     json!({
         "job_id": jid.id.0,
         "status": job.status,
-        "lines": rows[rows.len().saturating_sub(n)..].iter().map(row).collect::<Vec<_>>(),
+        "lines": rows[cut..].iter().map(row).collect::<Vec<_>>(),
         "printed": printed,
-        "dropped": dropped,
+        "dropped": ring_dropped + cut as u64,
         "origin": crate::REFUSALS.render(
             "tail_origin",
             &[("owner", &owner.to_string()), ("shown", &shown.to_string())],

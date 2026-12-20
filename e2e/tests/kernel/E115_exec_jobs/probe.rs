@@ -14,8 +14,9 @@
 //!   2. `job_done` is exactly {type, job_id, exit_code, ok, lines, last_line} — no
 //!      stdout/stderr — for a clean exit and a failing one;
 //!   3. `tail`/`grep` on a job that printed > 256 KiB: the ring keeps the newest
-//!      256 KiB of lines (bytes = len(line)+1), `dropped` counts the rest, `printed`
-//!      counts all; `stream` filters stdout/stderr;
+//!      256 KiB of lines (bytes = len(line)+1), grep's `dropped` counts the rest, a
+//!      tail's `dropped` counts every line it leaves out (the ring's and those before
+//!      its `lines`, #1291), `printed` counts all; `stream` filters stdout/stderr;
 //!   4. a PTY job: `write` reaches it, `tail` and `output` read it, `job_done` is
 //!      exactly {type, job_id, exit_code, ok}, `status` carries cols/rows;
 //!   5. kernel `cancel task_id=<job_id>` on a running job: `ps` listed it, the OS
@@ -305,8 +306,8 @@ async fn steps(
         format!("tail reads the newest lines: {}", t["lines"]),
     );
     c.need(
-        t["printed"] == BIG_N && t["dropped"] == BIG_N - KEPT,
-        format!("tail: printed={} dropped={} (want {BIG_N}, {})", t["printed"], t["dropped"], BIG_N - KEPT),
+        t["printed"] == BIG_N && t["dropped"] == BIG_N - 3,
+        format!("tail: printed={} dropped={} (want {BIG_N}, {})", t["printed"], t["dropped"], BIG_N - 3),
     );
     let tk = keys(&t);
     c.need(

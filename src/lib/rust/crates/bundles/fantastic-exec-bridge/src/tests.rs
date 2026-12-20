@@ -3141,6 +3141,8 @@ async fn tail_and_grep_read_a_running_job() {
     let t = ask(json!({"type": "tail", "job_id": jid, "lines": 2, "stream": "stdout"})).await;
     assert_eq!(t["status"], "running", "{t}");
     assert_eq!(t["printed"], 8, "{t}");
+    // 7 stdout lines, the last 2 shown: the 5 left out are `dropped` (#1291)
+    assert_eq!(t["dropped"], 5, "{t}");
     let lines: Vec<&str> = t["lines"]
         .as_array()
         .unwrap()
@@ -3289,6 +3291,37 @@ async fn run_returns_the_output_in_one_reply() {
         )],
     )
     .await;
+}
+
+/// A `run` reply cut to its default `tail` (200) says how much of the head it left
+/// out (#1291): a 250-line job comes back with lines 51 to 250, `printed` 250 and
+/// `dropped` 50 — a reader can tell its first line is not the job's first.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_run_cut_to_its_tail_counts_the_left_out_lines_as_dropped() {
+    let Some(py) = find_real_python() else {
+        return;
+    };
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a) = mk_kernel(&tmp).await;
+    let program = format!("{LF_STDIO}for i in range(1, 251): print(f\"line {{i}}\")");
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
+            a.clone(),
+            json!({"type": "run", "command": py.to_string_lossy(), "args": ["-u", "-c", program]}),
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
+    assert_eq!(r["exit_code"], 0, "{r}");
+    assert_eq!(r["printed"], 250, "{r}");
+    assert_eq!(r["dropped"], 50, "{r}");
+    let lines = r["lines"].as_array().expect("lines");
+    assert_eq!(lines.len(), 200, "{r}");
+    assert_eq!(lines[0]["n"], 51, "{r}");
+    assert_eq!(lines[0]["line"], "line 51", "{r}");
+    assert_eq!(lines[199]["n"], 250, "{r}");
 }
 
 /// THE ASYNC RUN (#795): the call is acked at once, and its settle comes when the
