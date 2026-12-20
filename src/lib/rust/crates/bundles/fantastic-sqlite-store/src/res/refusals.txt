@@ -1,0 +1,98 @@
+@@ no_guid
+sqlite_store: this kernel has no guid yet — the store keys every row by it
+
+@@ no_guid_hint
+boot the kernel root first (it mints the guid)
+
+@@ no_origin
+sqlite_store: a call with no origin is refused — work that lost its identity is never the operator
+
+@@ no_origin_hint
+spawn work with spawn_inherit or spawn_task so it keeps its identity
+
+@@ query_bad
+sqlite_store: query: {msg}
+
+@@ query_not_allowed
+sqlite_store: query: {db} is not in this store's query_allow
+
+@@ query_not_allowed_hint
+name one entry of the record's `query_allow`, as written there
+
+@@ query_no_file
+sqlite_store: query: {db} does not exist
+
+@@ query_limit
+`limit` is at least 1
+
+@@ query_param_number
+{n} is not a number SQLite holds
+
+@@ query_param_kind
+each param is null, a boolean, a number or a string
+
+@@ query_cannot_open
+{db} cannot be opened read-only: {e}
+
+@@ query_no_statement
+`sql` holds no statement
+
+@@ query_read_only
+only a read-only select is allowed
+
+@@ query_one_statement
+one statement only
+
+@@ query_one_statement_err
+one statement only ({e})
+
+@@ query_placeholders
+the statement has {have} placeholder(s), `params` has {got}
+
+@@ query_allow_unresolved
+the `query_allow` entry does not resolve
+
+@@ record_path
+sqlite_store: the record's `path`: {e}
+
+@@ db_error
+sqlite_store: {e}
+
+@@ path_root
+sqlite_store: {e}
+
+@@ path_io
+sqlite_store: {path}: {e}
+
+@@ no_disk
+sqlite_store needs a disk-backed kernel: an in-memory kernel has no folder to hold the file
+
+@@ path_escapes
+sqlite_store: `path` {path} escapes its folder
+
+@@ record_bad
+sqlite_store: the record: {e}
+
+@@ append_exists
+append: row {rid} already exists for this owner
+
+@@ append_missing_refs
+append: row {rid} refs rows that do not exist for this owner: {refs}
+
+@@ put_bytes_data
+data (the raw bytes, as the request body)
+
+@@ get_bytes_none
+get_bytes: no bytes under ref `{key}`
+
+@@ copy_exists
+copy: row {rid} already exists for {to}
+
+@@ copy_missing_refs
+copy: row {rid} refs rows that are not copied: {refs}
+
+@@ put_bytes_binary
+sqlite_store: put_bytes carries its bytes as a binary body, at `data`
+
+@@ get_bytes_binary
+sqlite_store: get_bytes carries its bytes as a binary body, at `data`

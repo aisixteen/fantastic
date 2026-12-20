@@ -88,12 +88,9 @@ pub fn store_of(self_id: &AgentId, kernel: &Kernel) -> MemResult<AgentId> {
     let meta = agent_meta(self_id, kernel);
     match meta.get("memory_store_id").and_then(Value::as_str) {
         Some(s) if !s.is_empty() => Ok(AgentId::from(s)),
-        _ => Err(MemoryStoreError(format!(
-            "{self_id}: no `memory_store_id` — an AI agent keeps its conversation in a \
-             memory store and runs without none. Create one (e.g. a ram_store), set \
-             memory_store_id on {self_id}, and give {self_id} a line on it \
-             (can: {{<store>: {{call: [append, read, search]}}}})"
-        ))),
+        _ => Err(MemoryStoreError(
+            crate::REFUSALS.render("memory.no_store", &[("self_id", self_id.as_str())]),
+        )),
     }
 }
 
@@ -168,11 +165,22 @@ pub(crate) fn checked(
         let hint = res
             .get("hint")
             .filter(|h| !h.is_null())
-            .map(|h| format!(" (hint: {})", crate::helpers::shown(h)))
+            .map(|h| {
+                crate::REFUSALS.render(
+                    "memory.store_failed_hint",
+                    &[("hint", &crate::helpers::shown(h))],
+                )
+            })
             .unwrap_or_default();
-        return Err(MemoryStoreError(format!(
-            "{self_id}: memory store {} {verb} failed: {err}{hint}",
-            quote_str(&sid.0)
+        return Err(MemoryStoreError(crate::REFUSALS.render(
+            "memory.store_failed",
+            &[
+                ("self_id", self_id.as_str()),
+                ("store", &quote_str(&sid.0)),
+                ("verb", verb),
+                ("err", &err),
+                ("hint", &hint),
+            ],
         )));
     }
     Ok((
@@ -532,9 +540,7 @@ pub(crate) fn keep_check(self_id: &AgentId, kernel: &Kernel, of: i64) -> Result<
     if is_reply {
         Ok(())
     } else {
-        Err(format!(
-            "keep: there is no reply with id {of} in your conversation"
-        ))
+        Err(crate::REFUSALS.render("memory.keep_no_reply", &[("of", &of.to_string())]))
     }
 }
 

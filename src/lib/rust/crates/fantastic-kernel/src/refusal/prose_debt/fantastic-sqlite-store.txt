@@ -2,7 +2,7 @@
 # The test no_new_prose_stays_in_any_crate (refusal/check_tests.rs) holds the crate to this list:
 # a literal not here fails it, and so does a line here whose literal has left the code. Move a
 # text to a resource file and drop its line; never add one.
-# Held back: another group is changing the store crates.
+# What is left is SQL, which no model reads.
 lib.rs: SELECT 1 FROM rows WHERE owner = ?1 AND id = ?2
 lib.rs: SELECT id FROM rows WHERE owner = ?1 ORDER BY id
 lib.rs: SELECT doc FROM rows WHERE owner = ?1 AND id = ?2
@@ -23,40 +23,9 @@ lib.rs: INSERT INTO rows (owner, id, doc) VALUES (?1, ?2, ?3)
 lib.rs: DELETE FROM rows WHERE owner = ?1 AND id = ?2
 lib.rs: SELECT owner, doc FROM rows ORDER BY owner, id
 lib.rs: SELECT owner, fold FROM ref_lists ORDER BY owner, fold
-lib.rs: sqlite_store: this kernel has no guid yet — the store keys every row by it
-lib.rs: boot the kernel root first (it mints the guid)
-lib.rs: sqlite_store: a call with no origin is refused — work that lost its identity is never the operator
-lib.rs: spawn work with spawn_inherit or spawn_task so it keeps its identity
-lib.rs: sqlite_store: the record's `path`: {e}
-lib.rs: sqlite_store needs a disk-backed kernel: an in-memory kernel has no folder to hold the file
-lib.rs: sqlite_store: `path` {:?} escapes its folder
 lib.rs: PRAGMA wal_checkpoint(TRUNCATE)
-lib.rs: sqlite_store: the record: {e}
-lib.rs: the `query_allow` entry does not resolve
-lib.rs: sqlite_store: query: {:?} is not in this store's query_allow
-lib.rs: name one entry of the record's `query_allow`, as written there
-lib.rs: sqlite_store: query: {:?} does not exist
-lib.rs: `limit` is at least 1
-lib.rs: {n} is not a number SQLite holds
-lib.rs: each param is null, a boolean, a number or a string
-lib.rs: {:?} cannot be opened read-only: {e}
-lib.rs: `sql` holds no statement
-lib.rs: only a read-only select is allowed
-lib.rs: one statement only
-lib.rs: one statement only
-lib.rs: one statement only ({e})
-lib.rs: only a read-only select is allowed
-lib.rs: the statement has {} placeholder(s), `params` has {}
 lib.rs: SELECT COUNT(DISTINCT owner) FROM rows
 lib.rs: SELECT COUNT(*) FROM rows
-lib.rs: append: row {rid} already exists for this owner
-lib.rs: append: row {rid} refs rows that do not exist for this owner: {}
 lib.rs: PRAGMA wal_checkpoint(TRUNCATE)
-lib.rs: copy: row {rid} already exists for {}
-lib.rs: copy: row {rid} refs rows that are not copied: {}
-lib.rs: data (the raw bytes, as the request body)
 lib.rs: INSERT OR REPLACE INTO blobs (owner, ref, media_type, data) VALUES (?1, ?2, ?3, ?4)
 lib.rs: SELECT media_type, data FROM blobs WHERE owner = ?1 AND ref = ?2
-lib.rs: get_bytes: no bytes under ref `{key}`
-lib.rs: sqlite_store: put_bytes carries its bytes as a binary body, at `data`
-lib.rs: sqlite_store: get_bytes carries its bytes as a binary body, at `data`

@@ -1,0 +1,35 @@
+@@ no_guid
+ram_store: this kernel has no guid yet — the store keys every row by it
+
+@@ no_guid_hint
+boot the kernel root first (it mints the guid)
+
+@@ no_origin
+ram_store: a call with no origin is refused — work that lost its identity is never the operator
+
+@@ no_origin_hint
+spawn work with spawn_inherit or spawn_task so it keeps its identity
+
+@@ append_exists
+append: row {rid} already exists for this owner
+
+@@ append_missing_refs
+append: row {rid} refs rows that do not exist for this owner: {refs}
+
+@@ put_bytes_data
+data (the raw bytes, as the request body)
+
+@@ get_bytes_none
+get_bytes: no bytes under ref `{key}`
+
+@@ copy_exists
+copy: row {rid} already exists for {to}
+
+@@ copy_missing_refs
+copy: row {rid} refs rows that are not copied: {refs}
+
+@@ put_bytes_binary
+ram_store: put_bytes carries its bytes as a binary body, at `data`
+
+@@ get_bytes_binary
+ram_store: get_bytes carries its bytes as a binary body, at `data`

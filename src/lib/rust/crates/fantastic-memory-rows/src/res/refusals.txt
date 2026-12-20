@@ -1,0 +1,17 @@
+@@ append_exists
+append: row {rid} already exists for this owner
+
+@@ inject_needs_owner_row
+inject: every row needs {{owner, row}}
+
+@@ inject_needs_id
+inject: every row needs an int id
+
+@@ inject_duplicate
+inject: duplicate row ({owner}, {id})
+
+@@ inject_fold_no_row
+inject: fold_refs names no row {fold}
+
+@@ inject_fold_missing_member
+inject: fold {fold} refs a missing row

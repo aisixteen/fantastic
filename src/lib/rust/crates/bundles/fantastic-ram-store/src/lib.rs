@@ -314,8 +314,8 @@ fn caller(kernel: &Arc<Kernel>) -> Result<(String, String), Value> {
     let Some(g) = guid(kernel) else {
         return Err(refusal_hint(
             NOT_FOUND,
-            "ram_store: this kernel has no guid yet — the store keys every row by it",
-            "boot the kernel root first (it mints the guid)",
+            REFUSALS.text("no_guid"),
+            REFUSALS.text("no_guid_hint"),
         ));
     };
     // NO ORIGIN SCOPE (work spawned with a bare `tokio::spawn`) is nobody, never
@@ -323,8 +323,8 @@ fn caller(kernel: &Arc<Kernel>) -> Result<(String, String), Value> {
     match fantastic_kernel::send::origin_scope() {
         None => Err(refusal_hint(
             NOT_FOUND,
-            "ram_store: a call with no origin is refused — work that lost its identity is never the operator",
-            "spawn work with spawn_inherit or spawn_task so it keeps its identity",
+            REFUSALS.text("no_origin"),
+            REFUSALS.text("no_origin_hint"),
         )),
         Some(None) => Ok((format!("{g}|{OPERATOR}"), OPERATOR.to_string())),
         Some(Some(origin)) => Ok((format!("{g}|{}", origin.0), origin.0)),
@@ -396,7 +396,7 @@ impl RamStoreBundle {
                 if t.has(&owner, rid) {
                     let mut e = refusal(
                         EXISTS,
-                        format!("append: row {rid} already exists for this owner"),
+                        REFUSALS.render("append_exists", &[("rid", &rid.to_string())]),
                     );
                     with(&mut e, "id", json!(rid));
                     return e;
@@ -415,9 +415,12 @@ impl RamStoreBundle {
                 if !missing_refs.is_empty() {
                     let mut e = refusal(
                         NOT_FOUND,
-                        format!(
-                            "append: row {rid} refs rows that do not exist for this owner: {}",
-                            py_repr_value(&Value::Array(missing_refs))
+                        REFUSALS.render(
+                            "append_missing_refs",
+                            &[
+                                ("rid", &rid.to_string()),
+                                ("refs", &py_repr_value(&Value::Array(missing_refs))),
+                            ],
                         ),
                     );
                     with(&mut e, "arg", json!("rows"));
@@ -599,7 +602,7 @@ impl RamStoreBundle {
             Err(r) => return r,
         };
         let Some(bytes) = body_at(body, "data") else {
-            return missing("put_bytes", "data (the raw bytes, as the request body)");
+            return missing("put_bytes", REFUSALS.text("put_bytes_data"));
         };
         let n = bytes.len();
         let key = a.ref_name.clone();
@@ -634,7 +637,10 @@ impl RamStoreBundle {
                 Some(Blob::key("data", bytes)),
             ),
             None => {
-                let mut r = refusal(NOT_FOUND, format!("get_bytes: no bytes under ref `{key}`"));
+                let mut r = refusal(
+                    NOT_FOUND,
+                    REFUSALS.render("get_bytes_none", &[("key", &key)]),
+                );
                 with(&mut r, "ref", Value::from(key));
                 (r, None)
             }
@@ -664,7 +670,7 @@ impl RamStoreBundle {
                 if t.has(&to, *rid) {
                     let mut e = refusal(
                         EXISTS,
-                        format!("copy: row {rid} already exists for {}", a.to),
+                        REFUSALS.render("copy_exists", &[("rid", &rid.to_string()), ("to", &a.to)]),
                     );
                     with(&mut e, "id", json!(rid));
                     return e;
@@ -684,9 +690,12 @@ impl RamStoreBundle {
                 if !missing_refs.is_empty() {
                     let mut e = refusal(
                         NOT_FOUND,
-                        format!(
-                            "copy: row {rid} refs rows that are not copied: {}",
-                            py_repr_value(&Value::Array(missing_refs))
+                        REFUSALS.render(
+                            "copy_missing_refs",
+                            &[
+                                ("rid", &rid.to_string()),
+                                ("refs", &py_repr_value(&Value::Array(missing_refs))),
+                            ],
                         ),
                     );
                     with(&mut e, "arg", json!("ids"));
@@ -826,14 +835,8 @@ impl Handler for RamStoreBundle {
             }
             Call::Dump(_) => self.dump(agent_id),
             // the bytes verbs ride the binary path only (`handle_binary`)
-            Call::PutBytes(_) => refusal(
-                BAD_ARG,
-                "ram_store: put_bytes carries its bytes as a binary body, at `data`",
-            ),
-            Call::GetBytes(_) => refusal(
-                BAD_ARG,
-                "ram_store: get_bytes carries its bytes as a binary body, at `data`",
-            ),
+            Call::PutBytes(_) => refusal(BAD_ARG, REFUSALS.text("put_bytes_binary")),
+            Call::GetBytes(_) => refusal(BAD_ARG, REFUSALS.text("get_bytes_binary")),
         };
         Ok(Some(out))
     }
@@ -880,3 +883,7 @@ mod tests;
 /// The descriptions of this crate's verb and record schemas, by key (#760).
 pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
     fantastic_kernel::texts::Texts::new(include_str!("res/schema.txt"));
+
+/// This crate's refusal texts, by key (#760): code names the key, the file holds the text.
+pub(crate) static REFUSALS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/refusals.txt"));
