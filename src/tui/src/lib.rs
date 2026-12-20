@@ -23,8 +23,10 @@
 //! written after the stock one, ids as written, and every later run rehydrates
 //! from disk. A blueprint reaches the agents an earlier one wrote by bundle, never by
 //! their ids: a top entry `bundle: <handler_module>` (a selector, not a record field)
-//! places its `agents:` under every such agent of that bundle and adds its `can:` lines
-//! to each one's record; `id: '@root'` places its `agents:` at the top.
+//! places its `agents:` under every such agent of that bundle, adds its `can:` lines
+//! to each one's record and sets its other keys, fields of that bundle's own record (a
+//! stock skin picked by name: `skin: <name>`), judged as `update_agent` judges them;
+//! `id: '@root'` places its `agents:` at the top.
 //!
 //! A HOST THAT BOOTS ITS OWN KERNEL (a window shell, its unit tests) seeds with
 //! [`seed_dir_with`], then calls [`boot_kernel`] and, at the end, [`stop_kernel`]: the one
