@@ -17,6 +17,7 @@
 //! shadow roots), then clicks there with a real mouse event. A READ answers what the page
 //! shows now; what can be absent is an `Option` (`None`: not on the page).
 
+pub mod bus;
 pub mod chat;
 pub mod js;
 pub mod panel;
@@ -65,6 +66,9 @@ pub const PAGE_PARTS: &[(&str, &[&str])] = &[
             "terminal-input",
             "terminal-stopped",
             "terminal-start",
+            "terminal.again",
+            "terminal.auto",
+            "terminal.last",
         ],
     ),
     (
@@ -82,6 +86,8 @@ pub const PAGE_PARTS: &[(&str, &[&str])] = &[
             "files-switch",
             "full-switch",
             "in-group",
+            "row.fold",
+            "waiting.row",
         ],
     ),
     (
@@ -120,7 +126,7 @@ pub const PAGE_PARTS: &[(&str, &[&str])] = &[
     ),
     (
         "src/tui/web/canvas/src/bundles/preview/preview_view.js",
-        &["preview-code"],
+        &["preview-code", "preview.source"],
     ),
     (
         "src/lib/rust/crates/bundles/fantastic-ai-core/src/chat_renderer.js",
@@ -145,12 +151,20 @@ pub const PAGE_PARTS: &[(&str, &[&str])] = &[
             "text",
             "send",
             "code",
+            "send-now",
+            "stop",
+            "earlier",
+            "clear",
+            "down",
         ],
     ),
 ];
 
 /// A read of an element: whether it holds the page's focus.
 const IS_FOCUSED: &str = "(e) => e === focused()";
+
+/// The Shift bit of a CDP mouse event's modifiers.
+const SHIFT: u32 = 8;
 
 /// The frame controls a cell's head carries (parts of `canvas.js`).
 pub const FRAME_CONTROLS: &[&str] = &["lock", "reload", "min", "max", "close"];
@@ -663,26 +677,30 @@ impl<'p> Part<'p> {
     /// # Errors
     /// As [`Part::click`].
     pub async fn click_shift(&self) -> crate::Result<()> {
-        let at = self
-            .ui
-            .run(
-                &format!("click_shift {}", self.name),
-                &format!("hit(one({}))", js_path(&self.path)),
-            )
-            .await?;
-        let (x, y) = (
-            at["x"].as_f64().unwrap_or(f64::NAN),
-            at["y"].as_f64().unwrap_or(f64::NAN),
-        );
-        if !x.is_finite() || !y.is_finite() {
-            return Err(format!(
-                "ui step `click_shift {}` failed: no point to click ({at})",
-                self.name
-            )
-            .into());
+        self.press("click_shift", 1, SHIFT).await
+    }
+
+    /// Double-click it, as a person does: two presses at its centre, the second one counted
+    /// as the second click (the page gets two clicks, then a `dblclick`).
+    ///
+    /// # Errors
+    /// As [`Part::click`].
+    pub async fn double_click(&self) -> crate::Result<()> {
+        self.press("double_click", 2, 0).await
+    }
+
+    /// `clicks` presses of the left button at its centre with `modifiers` held, once `hit`
+    /// says a press there lands on it.
+    async fn press(&self, step: &str, clicks: u32, modifiers: u32) -> crate::Result<()> {
+        let (x, y) = self.point(step).await?;
+        for n in 1..=clicks {
+            self.ui.pg.mouse("mousePressed", x, y, n, modifiers).await?;
+            self.ui
+                .pg
+                .mouse("mouseReleased", x, y, n, modifiers)
+                .await?;
         }
-        self.ui.pg.mouse("mousePressed", x, y, 1, 8).await?;
-        self.ui.pg.mouse("mouseReleased", x, y, 1, 8).await
+        Ok(())
     }
 
     /// Right-click its centre (a context menu).
@@ -718,6 +736,64 @@ impl<'p> Part<'p> {
                 .await?;
         }
         Ok(())
+    }
+
+    /// Drag it with the left button by (`dx`, `dy`) screen pixels: pressed at its centre, moved,
+    /// released there (a cell's head moves the cell; the page sends the move as the drag ends).
+    ///
+    /// # Errors
+    /// As [`Part::click`].
+    pub async fn drag_by(&self, dx: f64, dy: f64) -> crate::Result<()> {
+        let (x, y) = self.point("drag_by").await?;
+        self.ui.pg.mouse("mousePressed", x, y, 1, 0).await?;
+        self.ui
+            .pg
+            .cdp(
+                "Input.dispatchMouseEvent",
+                json!({"type": "mouseMoved", "x": x + dx, "y": y + dy, "button": "left", "buttons": 1}),
+            )
+            .await?;
+        self.ui
+            .pg
+            .mouse("mouseReleased", x + dx, y + dy, 1, 0)
+            .await
+    }
+
+    /// The wheel turned `dy` px over its middle (a scrolling box: a list, a terminal, a dialog).
+    ///
+    /// # Errors
+    /// Absent, or the page's.
+    pub async fn wheel(&self, dy: f64) -> crate::Result<()> {
+        let r = self
+            .rect()
+            .await?
+            .ok_or_else(|| format!("ui step `wheel {}` failed: it is absent", self.name))?;
+        self.ui
+            .pg
+            .cdp(
+                "Input.dispatchMouseEvent",
+                json!({"type": "mouseWheel", "x": r.x + r.w / 2.0, "y": r.y + r.h / 2.0, "deltaX": 0, "deltaY": dy}),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Where a pointer action `act` on it lands: its centre, once [`js::PRELUDE`]'s `hit` says
+    /// the action lands on it.
+    async fn point(&self, act: &str) -> crate::Result<(f64, f64)> {
+        let step = format!("{act} {}", self.name);
+        let at = self
+            .ui
+            .run(&step, &format!("hit(one({}))", js_path(&self.path)))
+            .await?;
+        let (x, y) = (
+            at["x"].as_f64().unwrap_or(f64::NAN),
+            at["y"].as_f64().unwrap_or(f64::NAN),
+        );
+        if !x.is_finite() || !y.is_finite() {
+            return Err(format!("ui step `{step}` failed: no point ({at})").into());
+        }
+        Ok((x, y))
     }
 
     /// The pointer onto its centre, as a user's comes before a click (hover-only controls show).
@@ -1176,6 +1252,29 @@ impl<'p> Popup<'p> {
             .await
     }
 
+    /// Open it with the keyboard, Ctrl+K (the page takes Ctrl or Cmd): it opens at the pointer,
+    /// its input then holds the focus.
+    ///
+    /// # Errors
+    /// It did not open with the focus in its input in [`ACT_S`].
+    pub async fn open_with_key(&self) -> crate::Result<()> {
+        for typ in ["keyDown", "keyUp"] {
+            self.ui
+                .pg
+                .cdp(
+                    "Input.dispatchKeyEvent",
+                    json!({"type": typ, "key": "k", "code": "KeyK", "windowsVirtualKeyCode": 75, "modifiers": 2}),
+                )
+                .await?;
+        }
+        let input = self.input();
+        self.ui
+            .expect("popup.open_with_key", ACT_S, || async {
+                Ok(input.eval(IS_FOCUSED).await?.as_bool() == Some(true))
+            })
+            .await
+    }
+
     /// The tile kinds it offers, in its order.
     ///
     /// # Errors
@@ -1426,6 +1525,34 @@ impl<'p> AgentsList<'p> {
     /// As [`Part::click`].
     pub async fn click(&self, id: &str) -> crate::Result<()> {
         self.row(id).part("row-main").click().await
+    }
+
+    /// The fold twisty of agent `id`'s row (a row with something under it has one).
+    #[must_use]
+    pub fn twisty(&self, id: &str) -> Part<'p> {
+        self.row(id).part("row.fold")
+    }
+
+    /// Whether agent `id`'s branch is folded (its twisty says so); `None` when the row has no twisty.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn folded(&self, id: &str) -> crate::Result<Option<bool>> {
+        Ok(self
+            .twisty(id)
+            .attr("aria-expanded")
+            .await?
+            .map(|v| v == "false"))
+    }
+
+    /// The row of the Waiting for you box that stands for the open question of `asker`.
+    #[must_use]
+    pub fn waiting_row(&self, asker: &str) -> Part<'p> {
+        self.ui.at(&[
+            Self::root(),
+            Q::part("waiting"),
+            Q::of(asker, "waiting.row"),
+        ])
     }
 
     /// Whether the list has its title.

@@ -15,3 +15,5 @@ verbs `fit` and `last` as the page calls them.
 2. `tx` with `max_width: 400`: 400 wide, taller than 120, no overflow;
 3. a `fit` to an agent that does not exist is refused `not_found`;
 4. the canvas state (`state`) holds the fitted widths.
+
+Runs (#926), each check named by its run: **wide** (1400 x 900) is all of the above. **Narrow** (390 x 844) forces col, which draws each panel as a leaf of the dock, mounted as an embed: its `ctx.fit` measures the same and moves no cell (`renderers.js`). The seeded rects are put back first (the canvas's `move`, as the page sends it); then the replies of 1. and 2., the refusal of 3., and the layout keeping the seeded rects. A frame's size and overflow are not checked there: col draws no frame. WebKitGTK is driven by E88.

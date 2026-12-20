@@ -208,14 +208,9 @@ pub fn css_expr(css: &str) -> String {
     format!("(() => {{ const s = document.createElement('style'); s.textContent = {}; document.head.appendChild(s); return true; }})()", js::lit(css))
 }
 
-/// Terminal `id`'s grid as the screen draws it: the screen's box, its scale, the grid size; null when not drawn.
-#[must_use]
-pub fn grid_expr(id: &str) -> String {
-    x(&format!(
-        "(() => {{ const f = by({}); const t = f && f.b.xterm; const s = f && sr(f)?.querySelector('.xterm-screen'); if (!t || !s || !s.offsetWidth) return null; const r = s.getBoundingClientRect(); return {{x: r.x, y: r.y, w: r.width, h: r.height, scale: r.width / s.offsetWidth, cols: t.cols, rows: t.rows}}; }})()",
-        js::lit(id)
-    ))
-}
+/// A terminal's grid as the screen draws it, a JS function of the element its xterm sits on (a
+/// frame body, a dock leaf's body): the screen's box, its scale, the grid size; null when not drawn.
+const GRID_OF: &str = "(b) => { const t = b && b.xterm; const s = b && b.shadowRoot?.querySelector('.xterm-screen'); if (!t || !s || !s.offsetWidth) return null; const r = s.getBoundingClientRect(); return {x: r.x, y: r.y, w: r.width, h: r.height, scale: r.width / s.offsetWidth, cols: t.cols, rows: t.rows}; }";
 
 /// A point on the canvas background (no cell, no chrome under it); null when there is none.
 #[must_use]
@@ -329,8 +324,35 @@ impl<'p> super::Terminal<'p> {
     /// # Errors
     /// The page's.
     pub async fn grid(&self) -> crate::Result<Option<Value>> {
-        let v = self.ui.pg.js(&grid_expr(&self.id)).await?;
+        let v = self.body().eval(GRID_OF).await?;
         Ok((!v.is_null()).then_some(v))
+    }
+
+    /// The part `name` the terminal draws on its frame or leaf (`terminal-start`, `terminal.again`,
+    /// `terminal.auto`, `terminal.last`), to read and to press.
+    #[must_use]
+    pub fn part(&self, name: &str) -> super::Part<'p> {
+        self.host().part(name)
+    }
+
+    /// Turn the mouse wheel by `dy` over the middle of the terminal (a negative `dy` scrolls up), as a person scrolls it.
+    ///
+    /// # Errors
+    /// The terminal is not drawn, or the page's.
+    pub async fn scroll(&self, dy: f64) -> crate::Result<()> {
+        self.part("terminal").wheel(dy).await
+    }
+
+    /// Whether it shows the bottom of its buffer (the newest lines); `None` when it holds no terminal.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn at_bottom(&self) -> crate::Result<Option<bool>> {
+        let v = self
+            .body()
+            .eval("(f) => { const b = f.xterm?.buffer.active; return b ? b.viewportY >= b.baseY : null; }")
+            .await?;
+        Ok(v.as_bool())
     }
 
     /// Focus the terminal's input and type `text` then Enter as the keys do (no wait for the echo).

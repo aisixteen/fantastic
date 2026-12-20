@@ -3,13 +3,17 @@
 //! (the `r` / `info` / `rig.finish(...)` tail, #779 wave 5b).
 
 use super::rig::Rig;
-use crate::verdict::Outcome;
+use crate::verdict::{KnownBugs, Outcome};
 use serde_json::{json, Map, Value};
 
 /// The checks of one run: name to verdict, in the order first set; a name set twice keeps
-/// its place and its last value (a dict's assignment).
+/// its place and its last value (a dict's assignment). The known bugs that still stand
+/// are kept apart, by issue.
 #[derive(Default)]
-pub struct Checks(Vec<(String, bool)>);
+pub struct Checks {
+    checks: Vec<(String, bool)>,
+    bugs: KnownBugs,
+}
 
 impl Checks {
     /// An empty set.
@@ -22,16 +26,27 @@ impl Checks {
     /// is writing (the launcher stops a test whose log goes quiet).
     pub fn set(&mut self, name: &str, ok: bool) {
         println!("  {} {name}", if ok { "ok " } else { "BAD" });
-        match self.0.iter_mut().find(|(n, _)| n == name) {
+        match self.checks.iter_mut().find(|(n, _)| n == name) {
             Some(slot) => slot.1 = ok,
-            None => self.0.push((name.to_string(), ok)),
+            None => self.checks.push((name.to_string(), ok)),
         }
+    }
+
+    /// A KNOWN BUG, kept as an expected failure, as [`crate::verdict::Checks::known_bug`]
+    /// keeps one (#928): `fixed` is the check the fixed code passes. While it does not, the
+    /// line reads `  bug #<issue> …`, nothing fails and the note names the issue; once it
+    /// does, the check FAILS as `known bug #<issue> is fixed …`. Returns `fixed`.
+    pub fn known_bug(&mut self, issue: u32, fixed: bool, name: &str) -> bool {
+        if let Some(why) = self.bugs.weigh(issue, fixed, name) {
+            self.set(&why, false);
+        }
+        fixed
     }
 
     /// The names that failed, in order.
     #[must_use]
     pub fn failed(&self) -> Vec<&str> {
-        self.0
+        self.checks
             .iter()
             .filter(|(_, ok)| !*ok)
             .map(|(n, _)| n.as_str())
@@ -41,35 +56,46 @@ impl Checks {
     /// Every check passed.
     #[must_use]
     pub fn all(&self) -> bool {
-        self.0.iter().all(|(_, ok)| *ok)
+        self.checks.iter().all(|(_, ok)| *ok)
     }
 
     /// `all checks pass`, or `failed: a, b`.
     #[must_use]
     pub fn note_all(&self) -> String {
-        if self.all() {
+        let base = if self.all() {
             "all checks pass".to_string()
         } else {
             format!("failed: {}", self.failed().join(", "))
-        }
+        };
+        format!("{base}{}", self.bugs.note())
     }
 
     /// `N/M pass`, then ` — failed: a; b`.
     #[must_use]
     pub fn note_count(&self) -> String {
         let failed = self.failed();
-        let base = format!("{}/{} pass", self.0.len() - failed.len(), self.0.len());
-        if failed.is_empty() {
+        let base = format!(
+            "{}/{} pass",
+            self.checks.len() - failed.len(),
+            self.checks.len()
+        );
+        let base = if failed.is_empty() {
             base
         } else {
             format!("{base} — failed: {}", failed.join("; "))
-        }
+        };
+        format!("{base}{}", self.bugs.note())
     }
 
     /// The summary object of the checks.
     #[must_use]
     pub fn to_value(&self) -> Value {
-        Value::Object(self.0.iter().map(|(k, v)| (k.clone(), json!(v))).collect())
+        Value::Object(
+            self.checks
+                .iter()
+                .map(|(k, v)| (k.clone(), json!(v)))
+                .collect(),
+        )
     }
 
     /// Write the checks and `info` to the rig's summary, and print `info` (its first
@@ -131,6 +157,20 @@ mod tests {
         c.set("c", true);
         assert_eq!(c.note_all(), "all checks pass");
         assert!(c.all());
+    }
+
+    #[test]
+    fn a_known_bug_passes_while_it_stands_and_fails_once_fixed() {
+        let mut c = Checks::new();
+        c.set("1 a", true);
+        assert!(!c.known_bug(1277, false, "2 b"));
+        assert!(c.all(), "a standing known bug fails nothing");
+        assert_eq!(c.note_count(), "1/1 pass · known bugs: #1277");
+        assert!(c.known_bug(1277, true, "2 b"));
+        assert_eq!(
+            c.failed(),
+            ["known bug #1277 is fixed (make it a plain check): 2 b"]
+        );
     }
 
     #[test]

@@ -1,9 +1,9 @@
 # WHAT to measure and HOW LONG to allow — never a model or an endpoint. Scripted: no model.
 id: terminal_input_box
 group: canvas
-title: "a terminal's hidden input box holds nothing typed and has the OS text services off, so a typed line reaches the program once"
+title: "a terminal's hidden input box holds nothing typed and has the OS text services off, so a typed line reaches the program once; Ctrl+K opens the popup, and a terminal's start, autoscroll and run-again controls do their job (#923)"
 runner: probe.rs
 costs: free
 limits:
-  seconds: 60
+  seconds: 210
 env: {}

@@ -11,9 +11,20 @@
 //! c) the box carries `writingsuggestions="false"` and `autocomplete="off"`;
 //! d) an input method's composition, then its commit, reaches REC once, and the
 //!    box is empty after it.
+//!
+//! The page's and the terminal's controls (#923, one wiring check each):
+//! e) Ctrl+K (Cmd+K) opens the action popup, its input focused (the page's own key);
+//! f) a second terminal, a login shell no one started, is STOPPED: its ▶ start starts it,
+//!    and its exec agent then runs a terminal job;
+//! g) the shell prints more lines than it shows; scrolled up by the wheel, a press on the
+//!    autoscroll chip brings its newest lines back;
+//! h) the shell runs `sh mark.sh` (a line into `marks.log`): the cell shows it as its last
+//!    command; the host restarts, the cell is STOPPED and offers ▶ run that command: a press runs
+//!    it again (a second line).
 
 use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::browser::term_probe::{raw_tty_py, term_cell};
+use fantastic_e2e::cdp::Page;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::ui::Ui;
 use fantastic_e2e::verdict::Outcome;
@@ -33,9 +44,82 @@ while True:
 const CELL: &str = "cell_rec";
 const TYPED: &str = "MACHINE AGAIN TWO";
 const COMMIT: &str = "SEVEN EIGHT";
+/// The login-shell terminal of f) to h): placed, its shell not started.
+const SHELL: &str = "cell_shell";
+/// The command h) runs: a line into `marks.log`, then long enough in the foreground for the shell's
+/// last command to be read (once a second).
+const MARK_SH: &str = "echo ran >> marks.log\nsleep 3\n";
+const MARK: &str = "sh mark.sh";
 
 fn got(log: &std::path::Path) -> String {
     std::fs::read(log).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
+}
+
+/// The login-shell terminal: an exec agent placed on the canvas, its shell the record's `login`.
+fn shell_cell() -> Value {
+    json!({"id": SHELL, "handler_module": "exec_bridge.tools", "cwd": ".", "inherit_env": ["*"], "shell": "login", "x": 40, "y": 380, "w": 600, "h": 300})
+}
+
+/// Whether the shell's exec agent runs a terminal job (its `status`).
+async fn shell_runs(rig: &Rig) -> Result<bool> {
+    let st = rig.cell_call(SHELL, json!({"type": "status"})).await?;
+    Ok(st["jobs"].as_array().is_some_and(|a| a.iter().any(|j| j["pty"] == true && j["status"] == "running")))
+}
+
+fn marks(log: &std::path::Path) -> usize {
+    got(log).lines().count()
+}
+
+/// f) to h): ▶ start, the autoscroll chip and ▶ run the last command, on the login shell.
+async fn shell_controls(rig: &mut Rig, pg: &Page, r: &mut Vec<(&'static str, bool)>, info: &mut Map<String, Value>) -> Result<()> {
+    let ui = Ui::new(pg);
+    let term = ui.terminal(SHELL);
+    let start = term.part("terminal-start");
+    let stopped = ui.until(30.0, || async { start.shown().await }).await?;
+    let before = shell_runs(rig).await?;
+    if stopped {
+        start.click().await?;
+    }
+    let started = stopped && !before && ui.until(30.0, || async { shell_runs(rig).await }).await?;
+    info.insert("start".into(), json!({"stopped": stopped, "ran_before": before, "started": started}));
+    r.push(("start_runs_the_shell", started));
+    if !started {
+        r.push(("autoscroll_brings_the_newest_back", false));
+        r.push(("again_runs_the_last_command", false));
+        return Ok(());
+    }
+    // g) more lines than the terminal shows; scrolled up, the chip brings the newest back
+    ui.until(30.0, || async { Ok(term.text(None).await?.is_some_and(|t| !t.trim().is_empty())) }).await?;
+    term.type_line("seq 1 200").await?;
+    ui.until(30.0, || async { Ok(term.text(None).await?.is_some_and(|t| t.lines().any(|l| l.trim() == "200"))) }).await?;
+    term.scroll(-2000.0).await?;
+    let up = ui.until(10.0, || async { Ok(term.at_bottom().await? == Some(false)) }).await?;
+    term.part("terminal.auto").click().await?;
+    let back = ui.until(10.0, || async { Ok(term.at_bottom().await? == Some(true)) }).await?;
+    info.insert("auto".into(), json!({"scrolled_up": up, "back": back}));
+    r.push(("autoscroll_brings_the_newest_back", up && back));
+    // h) the last command, then a restart: STOPPED, ▶ run it again
+    if cfg!(windows) {
+        info.insert("again".into(), json!("not here: Windows has no process table, so no shell's last command is read"));
+        return Ok(());
+    }
+    let log = rig.proj.join("marks.log");
+    term.type_line(MARK).await?;
+    let last = term.part("terminal.last");
+    let shown = ui.until(30.0, || async { Ok(last.text().await?.is_some_and(|t| t.contains(MARK))) }).await?;
+    fantastic_e2e::fswatch::until(&log, || marks(&log) >= 1, 10.0).await;
+    rig.stop().await;
+    rig.start().await?;
+    let again = term.part("terminal.again");
+    let offered = ui.until(60.0, || async { Ok(again.shown().await? && again.text().await?.is_some_and(|t| t.contains(MARK))) }).await?;
+    let n = marks(&log);
+    if offered {
+        again.click().await?;
+    }
+    let ran = offered && fantastic_e2e::fswatch::until(&log, || marks(&log) > n, 30.0).await;
+    info.insert("again".into(), json!({"last_shown": shown, "offered": offered, "marks_before": n, "marks": marks(&log)}));
+    r.push(("again_runs_the_last_command", shown && ran));
+    Ok(())
 }
 
 async fn drive(rig: &mut Rig, log: &std::path::Path, r: &mut Vec<(&'static str, bool)>, info: &mut Map<String, Value>) -> Result<()> {
@@ -47,6 +131,17 @@ async fn drive(rig: &mut Rig, log: &std::path::Path, r: &mut Vec<(&'static str, 
     if !up {
         // what the terminal shows instead (the guest's traceback, a prompt)
         info.insert("screen".into(), json!(term.text(Some(12)).await?));
+    }
+    // e) the page's own key opens the popup (its input focused); Escape closes it
+    let popup = ui.popup();
+    let keyed = popup.open_with_key().await;
+    if let Err(e) = &keyed {
+        info.insert("ctrl_k".into(), json!(e.to_string()));
+    }
+    let opened = keyed.is_ok() && popup.open().await?;
+    r.push(("ctrl_k_opens_the_popup", opened));
+    if opened {
+        popup.close().await?;
     }
     let bx = term.input();
     bx.focus().await?;
@@ -79,6 +174,7 @@ async fn drive(rig: &mut Rig, log: &std::path::Path, r: &mut Vec<(&'static str, 
     r.push(("commit_once", committed == COMMIT));
     info.insert("committed".into(), json!(committed));
     r.push(("box_empty_after_commit", info["box_after_commit"] == json!("")));
+    shell_controls(rig, &pg, r, info).await?;
     info.insert("page_errors".into(), json!(pg.logs().into_iter().filter(|e| e.contains("EXC")).take(3).collect::<Vec<_>>()));
     rig.close_page(pg).await
 }
@@ -90,13 +186,14 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     rig.make_home()?;
     std::fs::create_dir_all(&rig.proj)?;
     std::fs::write(rig.proj.join("rec.py"), format!("{}{REC_BODY}", raw_tty_py()))?;
+    std::fs::write(rig.proj.join("mark.sh"), MARK_SH)?;
     let log = rig.proj.join("keys.log");
     let mut r: Vec<(&'static str, bool)> = Vec::new();
     let mut info: Map<String, Value> = Map::new();
     let res: Result<()> = async {
         // the exec agent the frame shows, placed with `meta`; its program started by the operator (the page attaches)
         let (cell, argv) = term_cell(CELL, "rec.py", [40, 40, 600, 300]);
-        rig.init(&[cell], &[], false).await?;
+        rig.init(&[cell, shell_cell()], &[], false).await?;
         info.insert("start".into(), rig.start_term(CELL, &argv).await?);
         drive(&mut rig, &log, &mut r, &mut info).await
     }

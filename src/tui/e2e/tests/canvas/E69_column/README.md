@@ -1,3 +1,10 @@
 # E69 column
 
 Owner 2026-10-11: the layout moves cells, never agents. Two panels are placed on the free canvas (the canvas's state); a 390px-wide tab (under 768px) draws the column view (#1099): one dock, a split row with each cell a column, in the canvas's order, none of them a free frame; a 1500px tab still draws the canvas rects; neither agent record carries geometry.
+
+**Runs (#926):** one page per Chrome run of the registry's `layout` tag, the check names carrying the
+run. `narrow` (390 x 844) is the phone tab: `narrow: mobile_layout_made`, `narrow: one_row_of_columns`,
+`narrow: columns_in_the_canvas_order`, and `narrow: canvas_kept (the state, after the column view)` (the
+canvas state still holds `a` at x 900). `wide` (1400 x 900) is the desktop tab: `wide: canvas_kept` (the
+frame at the canvas rect). Each run ends with `<run>: cells_carry_no_geometry`. The `webkit` run is not
+driven here (E88 drives WebKitGTK).

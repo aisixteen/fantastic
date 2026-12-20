@@ -5,11 +5,21 @@
 //! it began to slow down").
 //!
 //! Why whole product: a phone-wide real browser scrolls a live terminal by wheel, and the frame rate and the host's call rate are measured.
+//!
+//! It runs once in each Chrome run its registry tag lists (#926), on one host and one shell, and
+//! the check names carry the run: `narrow` (390 x 844) is the phone, the column view; `wide`
+//! (1400 x 900) the desktop tab, the free canvas. The run gives the width. Each step that takes
+//! seconds (the typed lines, the samples, each wheel burst, the idle count) prints a progress
+//! line as it ends: the launcher stops a test whose log is quiet for 120 s, and a loaded full run
+//! takes that long between this probe's first and last line.
 
+use fantastic_e2e::browser::ordered_checks::Checks;
 use fantastic_e2e::oslayer::read_lossy;
 use fantastic_e2e::browser::rig::Rig;
+use fantastic_e2e::cdp::Page;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::ui::{term as terms, Ui};
+use fantastic_e2e::ui_registry::{self, Driver};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
@@ -43,20 +53,23 @@ fn f(v: &Value) -> f64 {
     v.as_f64().unwrap_or(0.0)
 }
 
-async fn run(rig: &mut Rig, info: &mut Map<String, Value>, width: u32) -> Result<()> {
-    let pg = rig.page(width, 800, &[]).await?;
-    let ui = Ui::new(&pg);
+/// One run's page, `width` px wide: the lines typed, the samples, the wheel bursts and the idle
+/// count, into `info`; a progress line as each step ends.
+async fn drive(rig: &Rig, pg: &Page, info: &mut Map<String, Value>, tag: &str, width: u32) -> Result<()> {
+    let ui = Ui::new(pg);
     // a phone-wide tab draws the column view: the terminal is a column of its dock, not a frame
     let term = if width < 768 { ui.column_terminal("term") } else { ui.terminal("term") };
     // a phone-wide tab draws the column view: the cells are the dock's columns, not frames
     ui.expect("three cells", 30.0, || async { Ok(if width < 768 { ui.leaves().await?.len() } else { ui.canvas().cells().await?.len() } == 3) }).await?;
     ui.expect("the shell's screen", 30.0, || async { Ok(term.text(None).await?.is_some_and(|t| !t.is_empty())) }).await?;
     pg.settled().await?;
+    println!("  {tag}: the three cells and the shell's screen are drawn");
     for i in 0..5 {
         term.type_raw(&format!("echo line {i}")).await?;
         pg.settled().await?; // the typed line is drawn before the next
     }
     pg.settled().await?;
+    println!("  {tag}: five lines typed");
     // the GPU process's CPU and the frame rate as shipped vs with every backdrop blur removed,
     // over an animated background
     rig.page_call(CANVAS, "kernel", json!({"type": "update_agent", "id": "background", "background": BG})).await?;
@@ -77,11 +90,13 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, width: u32) -> Result
     }
     info.insert("shipped_fps".into(), pg.js(&terms::fps_over_expr(3000)).await?);
     info.insert("shipped_gpu_cpu".into(), json!((cpu.iter().sum::<f64>() / cpu.len() as f64).round_ties_even() as i64));
+    println!("  {tag}: shipped sampled: {} fps, GPU process {}% CPU", info["shipped_fps"], info["shipped_gpu_cpu"]);
     // the chrome carries no backdrop blur (styles.js): every rendered element is read from computed style, not a timing control
     info.insert("blur_walk".into(), pg.js(&terms::blur_walk_expr()).await?);
     // two 3 s windows, averaged: one window is too noisy to gate on
     let base = [f(&pg.js(&terms::fps_over_expr(3000)).await?), f(&pg.js(&terms::fps_over_expr(3000)).await?)];
     let mut fps = vec![(base[0] + base[1]) / 2.0];
+    println!("  {tag}: baseline {:.1} fps", fps[0]);
     let mut calls: Vec<i64> = Vec::new();
     for burst in 0..8 {
         let (l0, t0) = (lines_of(rig), Instant::now());
@@ -92,6 +107,7 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, width: u32) -> Result
         }
         fps.push(f(&pg.js(&terms::fps_await_expr()).await?));
         calls.push(((lines_of(rig) - l0) as f64 / t0.elapsed().as_secs_f64()).round_ties_even() as i64);
+        println!("  {tag}: burst {}/8: {:.1} fps, {} host lines/s", burst + 1, fps[fps.len() - 1], calls[calls.len() - 1]);
     }
     info.insert("fps".into(), json!(fps));
     info.insert("host_lines_per_s".into(), json!(calls));
@@ -108,33 +124,14 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, width: u32) -> Result
         pg.frames(30).await?;
     }
     info.insert("idle_host_lines_per_s".into(), json!(((lines_of(rig) - l0) as f64 / w0.elapsed().as_secs_f64()).round_ties_even() as i64));
+    println!("  {tag}: idle counted over {:.0} s: {} host lines/s", w0.elapsed().as_secs_f64(), info["idle_host_lines_per_s"]);
     info.insert("fps_idle_after".into(), pg.js(&terms::fps_over_expr(3000)).await?);
     info.insert("console".into(), json!(pg.logs().into_iter().take(10).collect::<Vec<_>>()));
-    rig.close_page(pg).await
+    Ok(())
 }
 
-async fn main(ctx: Ctx) -> Result<Outcome> {
-    // 390: a phone (mobile); 1500: desktop (canvas)
-    let width: u32 = fantastic_e2e::probe::knob("E70_WIDTH").and_then(|v| v.parse().ok()).unwrap_or(390);
-    let mut rig = Rig::new(&ctx.dir, false)?;
-    rig.build(&[], None).await?;
-    rig.make_home()?;
-    let mut info: Map<String, Value> = Map::new();
-    let res: Result<()> = async {
-        rig.init(&[term()], &[], false).await?;
-        // its login shell on a PTY (no command: the record's shell line); the page attaches
-        let st = rig.cell_call("term", json!({"type": "start", "pty": {"cols": 80, "rows": 24}})).await?;
-        if let Some(e) = st.get("error") {
-            return Err(format!("term: no shell: {e}").into());
-        }
-        for (id, bundle, name, rect, js) in panels() {
-            rig.panel(id, bundle, rect, &js, "", STILL_PY, &json!({"display_name": name})).await?;
-        }
-        run(&mut rig, &mut info, width).await
-    }
-    .await;
-    rig.stop().await;
-    res?;
+/// The checks of one run's `info`, named by the run.
+fn score(r: &mut Checks, info: &Map<String, Value>, tag: &str) {
     let fp: Vec<f64> = info.get("fps").and_then(Value::as_array).map(|a| a.iter().map(f).collect()).filter(|v: &Vec<f64>| !v.is_empty()).unwrap_or_else(|| vec![0.0]);
     // the regression is a trend: the mean of the last 3 bursts against the baseline, not one order statistic
     let last3 = &fp[fp.len().saturating_sub(3)..];
@@ -142,7 +139,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let idle_after = info.get("fps_idle_after").map_or(0.0, f);
     let rounded: Vec<f64> = fp[1..].iter().map(|x| (x * 10.0).round() / 10.0).collect();
     println!(
-        "e70 fps: baseline={:.1} bursts={rounded:?} last3_mean={mean3:.1} threshold={:.1} fps_idle_after={idle_after:.1} host_lines_per_s={} idle_host_lines_per_s={}",
+        "e70 {tag} fps: baseline={:.1} bursts={rounded:?} last3_mean={mean3:.1} threshold={:.1} fps_idle_after={idle_after:.1} host_lines_per_s={} idle_host_lines_per_s={}",
         fp[0],
         0.8 * fp[0],
         info.get("host_lines_per_s").map_or("None".into(), Value::to_string),
@@ -152,21 +149,56 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let bw = info.get("blur_walk").cloned().unwrap_or_else(|| json!({}));
     let bad: Vec<Value> = bw["bad"].as_array().cloned().unwrap_or_default();
     println!(
-        "e70 blur walk: elements={} frame_heads={} exempt={} bad={:?}",
+        "e70 {tag} blur walk: elements={} frame_heads={} exempt={} bad={:?}",
         bw.get("n").map_or("None".into(), Value::to_string),
         bw.get("heads").map_or("None".into(), Value::to_string),
         bw.get("exempt").map_or("None".into(), Value::to_string),
         &bad[..bad.len().min(10)]
     );
     // only an explicit none on every rendered element, and at least one .frame-head actually read
-    let r: Vec<(&str, bool)> = vec![
-        ("no_blur_cost", bw["n"].as_i64().unwrap_or(0) >= 1 && bw["heads"].as_i64().unwrap_or(0) >= 1 && bad.is_empty()),
-        ("host_quiet_at_rest", info.get("idle_host_lines_per_s").and_then(Value::as_i64).unwrap_or(999) < 5),
-    ];
-    rig.summary.insert("checks".into(), Value::Object(r.iter().map(|(k, v)| ((*k).to_string(), json!(v))).collect()));
-    rig.summary.insert("info".into(), Value::Object(info));
-    let failed: Vec<&str> = r.iter().filter(|(_, v)| !*v).map(|(k, _)| *k).collect();
-    Ok(rig.finish(failed.is_empty(), &if failed.is_empty() { "all checks pass".to_string() } else { format!("failed: {}", failed.join(", ")) }))
+    r.set(&format!("{tag}: no_blur_cost"), bw["n"].as_i64().unwrap_or(0) >= 1 && bw["heads"].as_i64().unwrap_or(0) >= 1 && bad.is_empty());
+    r.set(&format!("{tag}: host_quiet_at_rest"), info.get("idle_host_lines_per_s").and_then(Value::as_i64).unwrap_or(999) < 5);
+}
+
+async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, test: &str) -> Result<()> {
+    rig.init(&[term()], &[], false).await?;
+    // its login shell on a PTY (no command: the record's shell line); the page attaches
+    let st = rig.cell_call("term", json!({"type": "start", "pty": {"cols": 80, "rows": 24}})).await?;
+    if let Some(e) = st.get("error") {
+        return Err(format!("term: no shell: {e}").into());
+    }
+    for (id, bundle, name, rect, js) in panels() {
+        rig.panel(id, bundle, rect, &js, "", STILL_PY, &json!({"display_name": name})).await?;
+    }
+    let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
+    for run in ui_registry::runs_of(&cfg, &all, test)? {
+        let tag = run.name();
+        if cfg.driver(run) != Driver::Chrome {
+            info.insert(format!("{tag} run"), json!("not here: WebKitGTK is driven by its own probe (E88)"));
+            continue;
+        }
+        let rp = rig.run_page(&cfg, run, &[]).await?;
+        let mut m = Map::new();
+        let res = drive(rig, &rp, &mut m, tag, cfg.viewport(run).0).await;
+        rig.close_page(rp).await?;
+        res?;
+        score(r, &m, tag);
+        info.insert(tag.into(), Value::Object(m));
+    }
+    Ok(())
+}
+
+async fn main(ctx: Ctx) -> Result<Outcome> {
+    let mut rig = Rig::new(&ctx.dir, false)?;
+    rig.build(&[], None).await?;
+    rig.make_home()?;
+    let (mut r, mut info) = (Checks::new(), Map::new());
+    let test = ctx.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let res = run(&mut rig, &mut r, &mut info, &test).await;
+    rig.stop().await;
+    res?;
+    r.record(&mut rig, info, 0);
+    Ok(rig.finish(r.all(), &r.note_all()))
 }
 
 #[cfg(test)]

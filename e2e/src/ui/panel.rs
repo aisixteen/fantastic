@@ -574,13 +574,7 @@ impl<'p> AgentsList<'p> {
     /// # Errors
     /// The list is absent.
     pub async fn wheel(&self, dy: f64) -> crate::Result<()> {
-        let b = self
-            .scroller()
-            .rect()
-            .await?
-            .ok_or("agents_list.wheel: the list is absent")?;
-        self.ui.page().cdp("Input.dispatchMouseEvent", json!({"type": "mouseWheel", "x": b.x + b.w / 2.0, "y": b.y + b.h / 2.0, "deltaX": 0, "deltaY": dy})).await?;
-        Ok(())
+        self.scroller().wheel(dy).await
     }
 
     /// The wheel turned over the list ([`Self::wheel`]) until `part` (a row of it, or a part of

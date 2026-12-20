@@ -124,6 +124,14 @@ export function columnsOf(saved, ids) {
   return normalize({ ...row, sizes: [...row.sizes, ...fresh.map(() => 1 / (row.items.length + fresh.length))], items: [...row.items, ...fresh] });
 }
 
+/** A column's view, mounted by `embed(id, el)` (whose way out takes `gone`): taken down as gone when
+ *  its cell is no longer one of the canvas's `cells()` (deleted), as a deleted cell's frame is, so its
+ *  view asks nothing of an agent that went; a hidden cell, or the view leaving col, is not gone. */
+export const columnLeaf = (embed, cells) => (id, el) => {
+  const off = embed(id, el);
+  return () => off(!cells().has(id));
+};
+
 /** The key a canvas's column tree is kept under in the browser. */
 export const columnsKey = (canvas) => `fantastic:canvas:${canvas}:columns`;
 

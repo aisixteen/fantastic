@@ -6,10 +6,17 @@
 //! visible — no frame may show a cell before the background's first draw.
 //!
 //! Why whole product: every animation frame of a real browser is read for the order of the background draw and the cells' visibility on Esc back to the canvas.
+//!
+//! It runs once in each Chrome run its registry tag lists (#926), each check named by its run:
+//! wide is the full view and its way back above; narrow (under 768 px) forces col, which draws
+//! the cells as the dock's leaves with no frame, no ⤢ and no view switch: there is no full view to
+//! leave, so the narrow run holds that both cells are leaves, and says why the rest is not there.
 
 use fantastic_e2e::browser::rig::Rig;
+use fantastic_e2e::cdp::Page;
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::ui::{term, Ui};
+use fantastic_e2e::ui_registry::{self, Driver, Run};
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
@@ -45,9 +52,9 @@ fn round_facts(full_draws: &Value, d0: i64, s: &[Value]) -> Value {
            "cells_at_end": at(&last, 1), "full_at_end": at(&last, 2)})
 }
 
-async fn run(rig: &mut Rig, info: &mut Map<String, Value>, throttle: f64) -> Result<()> {
-    let pg = rig.page(1000, 700, &[]).await?;
-    let ui = Ui::new(&pg);
+/// The wide run: the free canvas, a cell viewed full by its ⤢ and left by Esc, three rounds.
+async fn wide(rig: &Rig, pg: &Page, info: &mut Map<String, Value>, throttle: f64) -> Result<()> {
+    let ui = Ui::new(pg);
     pg.cdp("Page.addScriptToEvaluateOnNewDocument", json!({"source": term::COUNT_DRAWS})).await?;
     ui.expect("two cells", 20.0, || async { Ok(ui.canvas().cells().await?.len() == 2) }).await?;
     // the page opens in fit (#905); the full view and the cells' background are read on the free canvas
@@ -80,7 +87,58 @@ async fn run(rig: &mut Rig, info: &mut Map<String, Value>, throttle: f64) -> Res
         info.insert(format!("round{round}"), round_facts(&full_draws, d0, s.as_array().map_or(&[][..], Vec::as_slice)));
         pg.settled().await?;
     }
-    rig.close_page(pg).await
+    Ok(())
+}
+
+/// The narrow run: col is forced (under 768 px), both cells leaves of the dock, no frame.
+async fn narrow(pg: &Page, info: &mut Map<String, Value>) -> Result<()> {
+    let ui = Ui::new(pg);
+    let leaves_ok = ui.until(20.0, || async { let mut l = ui.leaves().await?; l.sort(); Ok(l == ["a", "b"]) }).await?;
+    info.insert("leaves".into(), json!(ui.leaves().await?));
+    info.insert("leaves_ok".into(), json!(leaves_ok));
+    info.insert("mode".into(), json!(ui.canvas().shown_mode().await?));
+    info.insert("frames".into(), json!(ui.canvas().cells().await?));
+    info.insert("full_return".into(), json!("not here: col (forced under 768 px, view_mode.js effectiveMode) draws the cells as the dock's leaves (canvas_state.js planOf): no frame, so no ⤢ to view a cell full, and no view switch (switchOf hides it under 768 px): there is no full view to leave"));
+    Ok(())
+}
+
+/// The checks of run `run`, from its facts.
+fn checks(run: Run, info: &Map<String, Value>) -> Vec<(&'static str, bool)> {
+    if run == Run::Narrow {
+        let frames = info.get("frames").and_then(Value::as_array).is_some_and(Vec::is_empty);
+        let col = info.get("mode").and_then(Value::as_str) == Some("col");
+        return vec![("col_draws_both_cells_as_leaves_and_no_frame", frames && col && info.get("leaves_ok") == Some(&json!(true)))];
+    }
+    let rounds: Vec<Value> = (0..3).map(|i| info.get(&format!("round{i}")).cloned().unwrap_or_else(|| json!({}))).collect();
+    vec![
+        ("bg_set", info.get("bg_set").and_then(Value::as_bool).unwrap_or(false)),
+        ("cells_back", rounds.iter().all(|x| x["cells_at_end"] == 2 && x["full_at_end"] == false)),
+        (
+            "no_cell_before_bg",
+            rounds.iter().all(|x| x.get("cells_before_bg_frames").map_or(1, |v| v.as_i64().unwrap_or(1)) == 0 && !x["first_bg_draw_frame"].is_null()),
+        ),
+    ]
+}
+
+/// Each run its registry tag lists (#926): a Chrome run opens the page at the run's viewport; a
+/// run WebKitGTK drives is not a page of this probe, its note says so.
+async fn run(rig: &mut Rig, r: &mut Vec<(String, bool)>, info: &mut Map<String, Value>, throttle: f64, test: &str) -> Result<()> {
+    let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
+    for run in ui_registry::runs_of(&cfg, &all, test)? {
+        let tag = run.name();
+        if cfg.driver(run) != Driver::Chrome {
+            info.insert(format!("{tag} run"), json!("not here: WebKitGTK is driven by its own probe (E88)"));
+            continue;
+        }
+        let mut ri = Map::new();
+        let rp = rig.run_page(&cfg, run, &[]).await?;
+        let res = if run == Run::Narrow { narrow(&rp, &mut ri).await } else { wide(rig, &rp, &mut ri, throttle).await };
+        rig.close_page(rp).await?;
+        res?;
+        r.extend(checks(run, &ri).into_iter().map(|(k, v)| (format!("{tag}: {k}"), v)));
+        info.insert(tag.into(), Value::Object(ri));
+    }
+    Ok(())
 }
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
@@ -88,28 +146,21 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let mut rig = Rig::new(&ctx.dir, false)?;
     rig.build(&[], None).await?;
     rig.make_home()?;
+    let test = ctx.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let mut info: Map<String, Value> = Map::new();
+    let mut r: Vec<(String, bool)> = Vec::new();
     let res: Result<()> = async {
         rig.init(&[], &[], false).await?;
         rig.panel("a", "e71_a", [100, 100, 300, 200], &white("A"), "", STILL_PY, &json!({"display_name": "A"})).await?;
         rig.panel("b", "e71_b", [500, 300, 300, 200], &white("B"), "", STILL_PY, &json!({"display_name": "B"})).await?;
-        run(&mut rig, &mut info, throttle).await
+        run(&mut rig, &mut r, &mut info, throttle, &test).await
     }
     .await;
     rig.stop().await;
     res?;
-    let rounds: Vec<Value> = (0..3).map(|i| info.get(&format!("round{i}")).cloned().unwrap_or_else(|| json!({}))).collect();
-    let r: Vec<(&str, bool)> = vec![
-        ("bg_set", info.get("bg_set").and_then(Value::as_bool).unwrap_or(false)),
-        ("cells_back", rounds.iter().all(|x| x["cells_at_end"] == 2 && x["full_at_end"] == false)),
-        (
-            "no_cell_before_bg",
-            rounds.iter().all(|x| x.get("cells_before_bg_frames").map_or(1, |v| v.as_i64().unwrap_or(1)) == 0 && !x["first_bg_draw_frame"].is_null()),
-        ),
-    ];
-    rig.summary.insert("checks".into(), Value::Object(r.iter().map(|(k, v)| ((*k).to_string(), json!(v))).collect()));
+    rig.summary.insert("checks".into(), Value::Object(r.iter().map(|(k, v)| (k.clone(), json!(v))).collect()));
     rig.summary.insert("info".into(), Value::Object(info));
-    let failed: Vec<&str> = r.iter().filter(|(_, v)| !*v).map(|(k, _)| *k).collect();
+    let failed: Vec<&str> = r.iter().filter(|(_, v)| !*v).map(|(k, _)| k.as_str()).collect();
     Ok(rig.finish(failed.is_empty(), &if failed.is_empty() { "all checks pass".to_string() } else { format!("failed: {}", failed.join(", ")) }))
 }
 
@@ -130,5 +181,22 @@ mod tests {
         assert_eq!(ok["cells_before_bg_frames"], 0);
         assert!(round_facts(&json!(0), 5, &[])["first_bg_draw_frame"].is_null());
         assert!(white("A").contains("<div style='background:#fff;height:100%'>A</div>"));
+    }
+
+    #[test]
+    fn each_run_has_its_checks() {
+        let mut wide = Map::new();
+        wide.insert("bg_set".into(), json!(true));
+        for i in 0..3 {
+            wide.insert(format!("round{i}"), round_facts(&json!(0), 5, &[json!([6, 2, false])]));
+        }
+        assert!(checks(Run::Wide, &wide).iter().all(|(_, ok)| *ok));
+        let mut narrow = Map::new();
+        narrow.insert("leaves_ok".into(), json!(true));
+        narrow.insert("mode".into(), json!("col"));
+        narrow.insert("frames".into(), json!([]));
+        assert_eq!(checks(Run::Narrow, &narrow), vec![("col_draws_both_cells_as_leaves_and_no_frame", true)]);
+        narrow.insert("mode".into(), json!("spatial"));
+        assert!(!checks(Run::Narrow, &narrow)[0].1);
     }
 }

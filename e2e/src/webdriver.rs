@@ -364,6 +364,16 @@ impl Session {
             .find(css)
             .await?
             .ok_or_else(|| format!("no element {css}"))?;
+        self.click_element(&el).await
+    }
+
+    /// Click the element reference `el` (the W3C element click: into view, then a click at its
+    /// centre). A reference a script answered reaches an element in a shadow root, which a
+    /// `css selector` find does not.
+    ///
+    /// # Errors
+    /// The command failed (the element is not interactable, or another element takes the click).
+    pub async fn click_element(&self, el: &str) -> crate::Result<()> {
         self.call(
             "POST",
             &format!("/element/{el}/click"),
@@ -537,6 +547,26 @@ impl WebKitGtk {
     /// The expression threw, or the driver failed.
     pub async fn js(&self, expr: &str) -> crate::Result<Value> {
         self.session.eval(expr).await
+    }
+
+    /// Click what `path` reaches (the UI driver's queries, searched through shadow roots as
+    /// `crate::ui` does), as a person does: it must be drawn, in the viewport and the top element
+    /// at its centre (the driver's `hit`), and then the driver's element click lands on it.
+    ///
+    /// # Errors
+    /// Absent, not drawn, outside the viewport or covered (the error names `step` and why), or the
+    /// click failed.
+    pub async fn click(&self, step: &str, path: &[crate::ui::Q]) -> crate::Result<()> {
+        let sels: Vec<String> = path.iter().map(crate::ui::Q::css).collect();
+        let p = crate::ui::js::path(&sels);
+        let body = format!("(hit(one({p})), one({p}))");
+        let v = crate::ui::js::answer(step, self.js(&crate::ui::js::wrap(&body)).await?)?;
+        let el = v
+            .get(ELEMENT)
+            .or_else(|| v.as_object().and_then(|o| o.values().next()))
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("ui step `{step}` failed: no element reference ({v})"))?;
+        self.session.click_element(el).await
     }
 
     /// The window's picture (PNG bytes), through the WebDriver screenshot endpoint.

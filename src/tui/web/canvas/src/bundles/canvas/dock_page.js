@@ -6,7 +6,7 @@
 import { effect, untracked } from "../../client/vm.js";
 import { DockVM, GroupVM } from "./dock_vm.js";
 import { createDnd } from "./dock_dnd.js";
-import { isGroup } from "./dock_state.js";
+import { columnLeaf, isGroup } from "./dock_state.js";
 import { mountDock } from "./dock_view.js";
 
 /** The strip at the canvas's top the view switch sits in. */
@@ -81,7 +81,8 @@ export function createDocking(o) {
     const box = document.createElement("div");
     box.style.cssText = "width: 100%; height: 100%;";
     shadow.appendChild(box);
-    const backend = backendOf(vm.colTree, (t) => vm.editColumns(t), (id, el) => o.embed(id, el), () => {});
+    // a column whose cell was deleted is taken down gone (`columnLeaf`), as a deleted cell's frame is
+    const backend = backendOf(vm.colTree, (t) => vm.editColumns(t), columnLeaf(o.embed, o.cells), () => {});
     const unmount = mountDock({ host: box, root: shadow, backend, dnd, cols: true });
     return () => {
       unmount();

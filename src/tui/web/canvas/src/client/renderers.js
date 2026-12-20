@@ -308,7 +308,8 @@ export class Renderers {
   }
 
   /** ANOTHER agent's renderer into `el` (an embed card): its own key, its own shadow root.
-   *  `from` is the mount that makes it, and the mounter's `open` if it takes the opens. */
+   *  `from` is the mount that makes it, and the mounter's `open` if it takes the opens. Its way
+   *  out takes `gone` (as `unmount`): true when the agent itself went, so its view asks it nothing more. */
   embed(id, el, from = null) {
     const key = `${id}#embed${++this.embeds}`;
     const above = [];
@@ -317,7 +318,7 @@ export class Renderers {
     const refused = embedRefusal(above, id);
     if (refused !== null) console.error(`[renderer] ${refused}`);
     void this.mountAs(key, id, el, refused === null ? { name: id } : { name: refused, hasRenderer: false }, from);
-    return () => this.unmount(key);
+    return (gone = false) => this.unmount(key, gone);
   }
 
   /** `ctx.page.open` of frame `m`: the mounter that mounted it takes it; a mount with no
