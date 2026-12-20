@@ -1,8 +1,9 @@
 # WHAT to measure and HOW LONG to allow — never a model or an endpoint. Scripted: no model.
 id: headless_web
 group: canvas
-title: "a recorded web host listens under --headless: declared routes of several agents served on one host"
+title: "a recorded web host listens under --headless: declared routes of several agents served on one host; the canvas's catch-all socket and a second page's literal web_ws route connect and call (#925: E138, E139 on one launch)"
 runner: probe.rs
 costs: free
-limits: {seconds: 120}
+limits: {seconds: 240}
 env: {}
+cases: [E138, E139]
