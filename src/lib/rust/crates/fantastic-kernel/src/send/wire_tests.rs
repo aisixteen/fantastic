@@ -598,7 +598,8 @@ mod marks {
 }
 
 /// #1292: an agent's unknown answer names the ids its own `can` lines reach, in
-/// record order, each once, a `$parent` line as its parent's id; the same text for
+/// record order, each once, a `$parent` line as its parent's id, a line that holds
+/// nothing left out; the same text for
 /// a missing id and a hidden one, on a send, a reflect and a kernel verb's operand.
 /// The operator's stays the plain one. Text only: the fields are the plain ones.
 #[tokio::test]
@@ -610,6 +611,7 @@ async fn the_unknown_answer_names_the_ids_the_caller_reaches() {
         "provider",
         "memory",
         "hidden",
+        "capped",
     ] {
         make(&k, "kernel_state", id, Value::Null).await;
     }
@@ -636,6 +638,10 @@ async fn the_unknown_answer_names_the_ids_the_caller_reaches() {
             "provider": call(&["complete"]),
             "memory": call(&["append"]),
             "$parent": call(&["send"]),
+            // lines that reach nothing are not offered: one the parent's cap cuts
+            // (the lead holds no line on `capped`), one on an id that is gone
+            "capped": call(&["ping"]),
+            "ghost": call(&["ping"]),
         }),
     )
     .await;

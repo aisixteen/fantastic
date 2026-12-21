@@ -63,6 +63,16 @@ pub fn is_unknown(reply: &Value, aid: &str) -> bool {
         && has_none_of(reply, &["side", "hint", "ids"])
 }
 
+/// The kernel's unknown answer for `aid` as an AGENT caller gets it (#1292): the plain
+/// text followed by the ids the caller's own lines reach (`; you reach: <ids>`), or
+/// `; your `can` names no agent`. A check on a call an agent made asks this, not
+/// [`is_unknown`], so a fall back to the plain text fails it.
+#[must_use]
+pub fn is_unknown_to_agent(reply: &Value, aid: &str) -> bool {
+    let head = format!("no agent '{aid}'; ");
+    is_unknown(reply, aid) && reply["error"].as_str().is_some_and(|e| e.starts_with(&head))
+}
+
 /// The refusal of an act on a target the caller sees: `not_allowed` naming `arg`,
 /// with a hint and no side or ids.
 #[must_use]
@@ -118,6 +128,15 @@ mod tests {
         ));
         assert!(!is_unknown(
             &json!({"reason": "unknown_agent", "error": "no agent 'bb'; you reach: a"}),
+            "b"
+        ));
+        // an agent's check: the plain text is not the answer an agent gets
+        assert!(is_unknown_to_agent(
+            &json!({"reason": "unknown_agent", "error": "no agent 'b'; you reach: a, c"}),
+            "b"
+        ));
+        assert!(!is_unknown_to_agent(
+            &json!({"reason": "unknown_agent", "error": "no agent 'b'"}),
             "b"
         ));
         assert!(is_not_allowed(

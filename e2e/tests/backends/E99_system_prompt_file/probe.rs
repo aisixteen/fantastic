@@ -36,7 +36,7 @@
 //! from `creds`, and its `reflect` of `pf` lists only the verbs its line names.
 
 use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel};
-use fantastic_e2e::lines::{all, call, is_unknown};
+use fantastic_e2e::lines::{all, call, is_unknown_to_agent};
 use fantastic_e2e::fixtures::passes::run_pass;
 use fantastic_e2e::mocks::{Mock, Provider};
 use fantastic_e2e::fixtures::{get, provider as provider_line, rec as record, text_of, token_hex};
@@ -179,7 +179,7 @@ async fn steps(e: &mut Env<'_>, key: &str, c: &mut Checks) -> Result<()> {
         .await?;
     c.need(rec["id"] == READER, format!("create {READER}: {}", short(&rec, 200)));
     let got = e.via(READER, "creds", json!({"type": "get", "ref": "stub"})).await?;
-    c.need(is_unknown(&got, "creds") && !got.to_string().contains(key),
+    c.need(is_unknown_to_agent(&got, "creds") && !got.to_string().contains(key),
            format!("{READER} holds no `creds` line: the store answers it unknown: {}", short(&got, 200)));
     // its reflect of pf lists only the verbs its line names (`watch` is a file view's own declared verb)
     let got = e.via(READER, "pf", json!({"type": "reflect", "part": "docs"})).await?;
