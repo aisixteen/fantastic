@@ -207,6 +207,17 @@ async fn solve_cases(env: &Env, c: &mut Checks) -> Result<()> {
     let m = model(swarm(code, "000".into())).await?;
     let out = multisubai::play_solve(env, &Backend::scripted(&m.url(), MODEL), &knobs()).await?;
     c.need(out == Outcome::Fail(String::new()), format!("3b: the wrong code fails `the code is right`: {out:?}"));
+    // each run's conversations outlive its kernel: every solver's own rows, a file each
+    let run_dir = std::path::PathBuf::from(std::env::var("E2E_RUN_DIR")?);
+    let kept = |sid: &str| {
+        fantastic_e2e::oslayer::walk(&run_dir.join("conversations"))
+            .into_iter()
+            .filter(|f| f.file_name().is_some_and(|n| n == format!("{sid}.jsonl").as_str()))
+            .filter(|f| std::fs::read_to_string(f).is_ok_and(|t| t.contains("\"role\":\"assistant\"")))
+            .count()
+    };
+    let n: Vec<usize> = SOLVERS.iter().map(|s| kept(s)).collect();
+    c.need(n == [2; SOLVERS.len()], format!("3: each solver's conversation is kept, one file per run: {n:?}"));
     Ok(())
 }
 

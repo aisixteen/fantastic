@@ -12,6 +12,8 @@ use crate::host::HostKernel;
 use crate::stores::MEMORY;
 use crate::Result;
 use serde_json::{json, Map, Value};
+use std::collections::BTreeSet;
+use std::path::Path;
 
 /// Rows in an agent's store that are not conversation.
 pub const BOOKKEEPING: [&str; 1] = ["view"];
@@ -106,6 +108,46 @@ pub async fn rows_of(k: &HostKernel, aid: &str, conversation_only: bool) -> Resu
     Ok(rows_in(&dump(k).await?, aid, conversation_only))
 }
 
+/// EVERY AGENT'S ROWS, KEPT WITH THE RUN: before a test's kernel stops (a `ram_store` dies with
+/// it), each agent's rows go whole to `conversations/<the tree's folder name>/<agent>.jsonl` in
+/// the run dir (`E2E_RUN_DIR`), one row a line; nothing when the run names none. Audit only:
+/// what cannot be read or written is said, never a verdict.
+pub async fn keep(k: &HostKernel, work: &Path) {
+    let Some(run_dir) = std::env::var_os("E2E_RUN_DIR").filter(|d| !d.is_empty()) else {
+        return;
+    };
+    let kept = match dump(k).await {
+        Ok(tables) => write_rows(&tables, work, Path::new(&run_dir)),
+        Err(e) => Err(e),
+    };
+    if let Err(e) = kept {
+        println!("  the conversations were not kept: {e}");
+    }
+}
+
+/// Write the rows of every agent in `tables` as [`keep`] lays them.
+fn write_rows(tables: &Value, work: &Path, run_dir: &Path) -> Result<()> {
+    let agents: BTreeSet<&str> = tables["rows"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|x| x["owner"].as_str())
+        .map(|o| o.split_once('|').map_or(o, |(_, a)| a))
+        .collect();
+    let to = run_dir
+        .join("conversations")
+        .join(work.file_name().unwrap_or_default());
+    std::fs::create_dir_all(&to)?;
+    for aid in agents {
+        let lines: String = rows_in(tables, aid, false)
+            .iter()
+            .map(|r| format!("{r}\n"))
+            .collect();
+        std::fs::write(to.join(format!("{aid}.jsonl")), lines)?;
+    }
+    Ok(())
+}
+
 /// The newest `view` row of `aid` that carries its `ids`.
 ///
 /// # Errors
@@ -172,6 +214,27 @@ mod tests {
                 && !owned_by(&json!(3), "ai")
         );
         assert!(rows_in(&json!({}), "ai", false).is_empty());
+    }
+
+    #[test]
+    fn each_agents_rows_are_kept_whole_in_a_file_of_its_own() {
+        let run = crate::oslayer::mkdtemp("e2e-unit-conversations-").unwrap();
+        let long = "x".repeat(5000);
+        let mut t = tables();
+        t["rows"][0]["row"]["content"] = json!(long);
+        write_rows(&t, Path::new("/tmp/tree_a"), &run).unwrap();
+        let at = run.join("conversations").join("tree_a");
+        let read = |aid: &str| -> Vec<Value> {
+            std::fs::read_to_string(at.join(format!("{aid}.jsonl")))
+                .unwrap()
+                .lines()
+                .map(|l| serde_json::from_str(l).unwrap())
+                .collect()
+        };
+        assert_eq!(read("ai"), rows_in(&t, "ai", false));
+        assert_eq!(read("ai")[1]["content"], json!(long));
+        assert_eq!(read("other").len(), 1);
+        std::fs::remove_dir_all(&run).unwrap();
     }
 
     #[test]
