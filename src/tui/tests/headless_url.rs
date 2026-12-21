@@ -105,6 +105,67 @@ fn the_url_headless_prints_answers_200() {
     assert!(body.to_lowercase().contains("<html"), "{url}: {body}");
 }
 
+/// A port another process holds: the web host cannot serve, so no URL is printed (its record
+/// still names the port asked for, and that port answers for the other process). The host
+/// says why in its log; the announce line never comes.
+#[test]
+fn a_taken_port_prints_no_url() {
+    let t = scratch("taken");
+    let (work, home) = (t.join("w"), t.join("home"));
+    for d in [&work, &home] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let holder = std::net::TcpListener::bind("127.0.0.1:0").expect("a port to hold");
+    let port = holder.local_addr().unwrap().port();
+    let mut host = Command::new(bin())
+        .args(["--headless", "--port", &port.to_string()])
+        .current_dir(&work)
+        .env("FANTASTIC_HOME", &home)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the host starts");
+    // every line of both streams, tagged: an announce line, or the host saying it serves nothing
+    let (tx, rx) = std::sync::mpsc::channel::<(bool, String)>();
+    for (out, is_out) in [
+        (Box::new(host.stdout.take().unwrap()) as Box<dyn Read + Send>, true),
+        (Box::new(host.stderr.take().unwrap()) as Box<dyn Read + Send>, false),
+    ] {
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            for line in BufReader::new(out).lines().map_while(Result::ok) {
+                let _ = tx.send((is_out, line));
+            }
+        });
+    }
+    let log = work.join(".fantastic").join("cli").join("kernel.log");
+    let said = |l: &str| l.contains("is not serving: no page to name");
+    let end = Instant::now() + Duration::from_secs(60);
+    let (mut url, mut told) = (None, false);
+    while Instant::now() < end && url.is_none() && !told {
+        match rx.recv_timeout(Duration::from_millis(200)) {
+            Ok((true, l)) if announced(&l).is_some() => url = announced(&l).map(str::to_string),
+            Ok((_, l)) => told = said(&l),
+            Err(_) => {}
+        }
+        told = told || std::fs::read_to_string(&log).is_ok_and(|s| s.lines().any(said));
+    }
+    let _ = Command::new("kill").arg(host.id().to_string()).status();
+    let stop = Instant::now() + Duration::from_secs(30);
+    while host.try_wait().unwrap().is_none() {
+        if Instant::now() > stop {
+            let _ = host.kill();
+            panic!("the host did not stop on SIGTERM");
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    drop(holder);
+    let _ = std::fs::remove_dir_all(&t);
+    assert_eq!(url, None, "a taken port {port} printed a URL");
+    assert!(told, "the host never said it serves no page (port {port} taken)");
+}
+
 #[test]
 fn an_announce_line_names_its_url_and_splits() {
     assert_eq!(

@@ -185,22 +185,44 @@ async fn served(
 /// `--headless` WITHOUT THE CANVAS RECIPE (#1296): the web host it boots still serves the
 /// main canvas's page, so its URL is said on the announce line as `canvas` says it
 /// ([`crate::kern::web::ensure`]: the canvas the tree holds, its page under the web host it
-/// names). No page there is no stop: why goes to the kernel log. Nothing waits for it.
+/// names). Said only once that web host answers that it is running: a web boot that failed
+/// (its port taken) settles the same way, and its record still names the port it asked for.
+/// No page there is no stop: why goes to the kernel log. Nothing waits for it.
 async fn say_the_page(h: &Arc<Host>, boot: &Boot) {
-    let b = boot.clone();
-    crate::kern::web::ensure(
-        h,
-        boot.port,
-        boot.bind.as_deref(),
-        fantastic_host::cps::done(
-            move |r: Result<crate::kern::web::Urls, String>| async move {
-                match r {
-                    Ok(urls) => b.say(&format!("fantastic: the canvas: {}", urls.canvas)),
-                    Err(e) => tracing::warn!("--headless: no page to name: {e}"),
-                }
-            },
-        ),
-    )
+    let web = fantastic_host::find::canvas(&h.kernel)
+        .and_then(|c| fantastic_canvas::link::web_of(&h.kernel, &c));
+    let web = match web {
+        Ok(w) => w,
+        Err(e) => {
+            tracing::warn!("--headless: no page to name: {e}");
+            return;
+        }
+    };
+    let (h2, b) = (Arc::clone(h), boot.clone());
+    let asked = web.clone();
+    h.operator_then(&asked, serde_json::json!({"type": "reflect"}), move |out| async move {
+        let running = Host::read(out)
+            .ok()
+            .and_then(|r| r.get("running").and_then(serde_json::Value::as_bool));
+        if running != Some(true) {
+            tracing::warn!("--headless: the web host `{web}` is not serving: no page to name");
+            return;
+        }
+        crate::kern::web::ensure(
+            &h2,
+            b.port,
+            b.bind.as_deref(),
+            fantastic_host::cps::done(
+                move |r: Result<crate::kern::web::Urls, String>| async move {
+                    match r {
+                        Ok(urls) => b.say(&format!("fantastic: the canvas: {}", urls.canvas)),
+                        Err(e) => tracing::warn!("--headless: no page to name: {e}"),
+                    }
+                },
+            ),
+        )
+        .await;
+    })
     .await;
 }
 

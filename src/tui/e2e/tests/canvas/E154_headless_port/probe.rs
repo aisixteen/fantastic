@@ -63,8 +63,10 @@ async fn headless(rig: &Rig, web: &std::path::Path, flags: &[String], want: Opti
                     // the announce line is written once the web settled: give it the same bound as the page
                     for _ in 0..50 {
                         if let Some(url) = printed(&fantastic_e2e::oslayer::read_lossy(&rig.log)) {
+                            // the URL names the port that served, not only some live page
+                            let on_port = url.contains(&format!(":{port}/"));
                             let (status, body) = http_get(&url, 5.0).await;
-                            return Ok((Some(port), true, status == 200 && body.to_lowercase().contains("<html")));
+                            return Ok((Some(port), true, on_port && status == 200 && body.to_lowercase().contains("<html")));
                         }
                         tokio::time::sleep(Duration::from_millis(100)).await;
                     }
