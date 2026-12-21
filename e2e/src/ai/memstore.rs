@@ -108,25 +108,31 @@ pub async fn rows_of(k: &HostKernel, aid: &str, conversation_only: bool) -> Resu
     Ok(rows_in(&dump(k).await?, aid, conversation_only))
 }
 
-/// EVERY AGENT'S ROWS, KEPT WITH THE RUN: before a test's kernel stops (a `ram_store` dies with
-/// it), each agent's rows go whole to `conversations/<the tree's folder name>/<agent>.jsonl` in
-/// the run dir (`E2E_RUN_DIR`), one row a line; nothing when the run names none. Audit only:
-/// what cannot be read or written is said, never a verdict.
+/// THE ROWS THE STORE HOLDS NOW, KEPT WITH THE RUN: each agent's go whole to
+/// `conversations/<the tree's folder name>/<agent>.jsonl` in the run dir (`E2E_RUN_DIR`), one row
+/// a line, over what an earlier call wrote; nothing when the run names none. Called before a
+/// test's kernel stops (a `ram_store` dies with it). A delete purges the agent's rows, so a test
+/// whose model deletes agents calls it while they live too: such a file ends at the last call
+/// before the delete, and the rows after it are lost. Audit only: what cannot be read or written
+/// is said, never a verdict.
 pub async fn keep(k: &HostKernel, work: &Path) {
     let Some(run_dir) = std::env::var_os("E2E_RUN_DIR").filter(|d| !d.is_empty()) else {
         return;
     };
-    let kept = match dump(k).await {
-        Ok(tables) => write_rows(&tables, work, Path::new(&run_dir)),
-        Err(e) => Err(e),
+    let kept = async {
+        // the rows first: an agent still there after them was not purged when they were read
+        let tables = dump(k).await?;
+        let live = crate::ai::wire::agent_ids(k).await?.into_iter().collect();
+        write_rows(&tables, &live, work, Path::new(&run_dir))
     };
-    if let Err(e) = kept {
+    if let Err(e) = kept.await {
         println!("  the conversations were not kept: {e}");
     }
 }
 
-/// Write the rows of every agent in `tables` as [`keep`] lays them.
-fn write_rows(tables: &Value, work: &Path, run_dir: &Path) -> Result<()> {
+/// Write the rows of every agent in `tables` as [`keep`] lays them. An agent no longer `live`
+/// keeps the file it has: a row landing after its purge must not replace the conversation.
+fn write_rows(tables: &Value, live: &BTreeSet<String>, work: &Path, run_dir: &Path) -> Result<()> {
     let agents: BTreeSet<&str> = tables["rows"]
         .as_array()
         .into_iter()
@@ -139,11 +145,15 @@ fn write_rows(tables: &Value, work: &Path, run_dir: &Path) -> Result<()> {
         .join(work.file_name().unwrap_or_default());
     std::fs::create_dir_all(&to)?;
     for aid in agents {
+        let file = to.join(format!("{aid}.jsonl"));
+        if !live.contains(aid) && file.exists() {
+            continue;
+        }
         let lines: String = rows_in(tables, aid, false)
             .iter()
             .map(|r| format!("{r}\n"))
             .collect();
-        std::fs::write(to.join(format!("{aid}.jsonl")), lines)?;
+        std::fs::write(file, lines)?;
     }
     Ok(())
 }
@@ -222,7 +232,9 @@ mod tests {
         let long = "x".repeat(5000);
         let mut t = tables();
         t["rows"][0]["row"]["content"] = json!(long);
-        write_rows(&t, Path::new("/tmp/tree_a"), &run).unwrap();
+        let live = BTreeSet::from(["ai".to_string()]);
+        let tree = Path::new("/tmp/tree_a");
+        write_rows(&t, &live, tree, &run).unwrap();
         let at = run.join("conversations").join("tree_a");
         let read = |aid: &str| -> Vec<Value> {
             std::fs::read_to_string(at.join(format!("{aid}.jsonl")))
@@ -233,7 +245,12 @@ mod tests {
         };
         assert_eq!(read("ai"), rows_in(&t, "ai", false));
         assert_eq!(read("ai")[1]["content"], json!(long));
+        // `other` is gone, and its rows were still there
         assert_eq!(read("other").len(), 1);
+        // purged, then a late row: the conversation kept before stays
+        let late = json!({"rows": [{"owner": "g|ai", "row": {"id": 99, "content": "late"}}]});
+        write_rows(&late, &BTreeSet::new(), tree, &run).unwrap();
+        assert_eq!(read("ai"), rows_in(&t, "ai", false));
         std::fs::remove_dir_all(&run).unwrap();
     }
 

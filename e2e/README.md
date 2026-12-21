@@ -129,8 +129,12 @@ cargo run --manifest-path e2e/Cargo.toml --locked -- --group agentic --lanes 1
 - Each AI chat's `last_system_block.txt` (the system block of its last request, #942) is copied
   into `system_blocks/<test tree>/<its path>` in the run dir before the test's tree is removed.
   Audit only.
-- Every agent's rows of an agentic or coding test are kept whole, one JSON row a line, in
-  `conversations/<test tree>/<agent>.jsonl` in the run dir before the test's kernel stops.
+- The rows an agentic or coding test's store still holds when its kernel is about to stop are
+  kept whole, one JSON row a line, in `conversations/<test tree>/<agent>.jsonl` in the run dir.
+  Deleting an agent purges its rows, so one deleted during the test has no file, except in
+  `self_managed_groups` and `multisubai_build`: their loops also write the files while the
+  agents live, and a deleted agent's file ends at the last such write (what it wrote between
+  that and the delete is lost). An id used again in one test keeps only its last agent's rows.
   Audit only.
 - The key is read by the `creds` store under the ref `anthropic`, bound to the host of
   `ANTHROPIC_ENDPOINT`; the record names `credentials: {store: creds, ref: anthropic}`

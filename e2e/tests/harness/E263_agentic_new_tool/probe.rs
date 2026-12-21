@@ -349,6 +349,13 @@ async fn cases(env: &Env, practice: &std::path::Path, c: &mut Checks) -> Result<
     c.need(p.results.len() == 1 && p.results[0].1, format!("D: the suite passes, tests untouched: {:?}", p.results));
     // a pass that waits for a run's exit message answers `done`, so the counts are floors
     c.need(m_served >= 7 && w_served >= 4, format!("D: every scripted answer was asked for: master {m_served}/7+, worker {w_served}/4+"));
+    // the master deleted the worker long before the kernel stopped: its rows are kept as last read
+    let at = std::path::PathBuf::from(std::env::var("E2E_RUN_DIR")?).join("conversations");
+    let kept = fantastic_e2e::oslayer::walk(&at)
+        .into_iter()
+        .filter(|f| f.file_name().is_some_and(|n| n == "g1_worker.jsonl"))
+        .any(|f| std::fs::read_to_string(f).is_ok_and(|t| t.contains("\"role\":\"assistant\"")));
+    c.need(kept, "D: the deleted worker's conversation is kept");
 
     // E · E124, a master that exceeds its bound and leaves its groups behind
     println!("\n── E · self_managed_groups: a master over its bound that cleans nothing ──");

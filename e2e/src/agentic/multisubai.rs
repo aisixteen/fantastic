@@ -1148,10 +1148,11 @@ fn keep_snapshot(snaps: &mut BTreeMap<String, Value>, id: &str, rec: Value) {
 /// line naming a missing id is refused, so it cannot be written in advance); then it
 /// snapshots each solver's record while it lives (the creator deletes the fleet last).
 async fn operator_loop(
-    k: &HostKernel,
+    rig: &Rig,
     seen: &std::sync::Mutex<BTreeMap<String, Value>>,
     mut phases: tokio::sync::watch::Receiver<u64>,
 ) -> Result<()> {
+    let k = &rig.k;
     let mut pending: Vec<&str> = SOLVERS.to_vec();
     loop {
         phases.borrow_and_update();
@@ -1174,6 +1175,8 @@ async fn operator_loop(
                 pending.retain(|p| *p != sid);
             }
         }
+        // the creator deletes the fleet, and its rows with it, as its last step
+        memstore::keep(k, &rig.work).await;
         // EVENT-DRIVEN: a create's answer wakes the creator's next pass, so the fleet is
         // re-read on each of its pass phases; 2 s guards a create no pass follows
         let _ = tokio::time::timeout(Duration::from_secs(2), phases.changed()).await;
@@ -1276,7 +1279,7 @@ async fn build_on(rig: &Rig, bk: &Backend, kn: &Knobs, limits: &Limits) -> Resul
         score(rig, bk, kn, limits, &puzzle, &mut b, &seen, &mut conn).await
     };
     let operator = async {
-        operator_loop(k, &seen, phases).await?;
+        operator_loop(rig, &seen, phases).await?;
         Ok::<_, crate::Error>(())
     };
     let out = tokio::select! {
