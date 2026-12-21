@@ -985,3 +985,76 @@ fn state_dir_for_with_nothing_given_is_cwd_dot_fantastic() {
         std::env::current_dir().unwrap().join(".fantastic")
     );
 }
+
+/// A disk kernel on `dir`, its record writer up and its store there (wired on the first boot,
+/// read back on every later one).
+async fn up(dir: &std::path::Path) -> KernelResult<Arc<Kernel>> {
+    let store_root = dir.join(".fantastic");
+    let mut reg = with_loader(BundleRegistry::new());
+    reg.register("noop.tools", Noop);
+    crate::test_support::register_fake_store(&mut reg, &store_root);
+    let kernel = bootstrap(reg, BootstrapOptions::daemon(&store_root, dir))?.kernel;
+    boot_root(&kernel).await;
+    if !kernel.exists("store") {
+        crate::test_support::wire_fake_store(&kernel, &store_root).await;
+    }
+    Ok(kernel)
+}
+
+/// Every payload sent to the kernel by the operator, each one answered with no error.
+async fn operator(kernel: &Arc<Kernel>, payloads: Vec<Value>) {
+    for p in payloads {
+        let out = crate::test_support::send_settled(kernel, vec![Item::new("kernel", p.clone())])
+            .await
+            .remove(0)
+            .result;
+        assert!(out.get("error").is_none(), "{p}: {out}");
+    }
+}
+
+fn create(parent: &str, id: &str, can: Value) -> Value {
+    json!({"type": "create_agent", "parent_id": parent, "handler_module": "noop.tools",
+           "id": id, "can": can})
+}
+
+fn meta_at(kernel: &Kernel, id: &str) -> Map<String, Value> {
+    kernel.resolve_target(id).expect("agent").record().meta
+}
+
+/// #1324: an agent whose LAST line goes (its target deleted, or its parent's line narrowed)
+/// holds none on disk either, so the next start neither refuses the tree nor gives it back.
+#[tokio::test]
+async fn the_last_line_taken_away_is_gone_after_a_restart() {
+    let tmp = TempDir::new().unwrap();
+    let line = |t: &str| json!({ t: { "call": ["reflect"] } });
+    let k = up(tmp.path()).await.expect("boot");
+    operator(
+        &k,
+        vec![
+            create("kernel", "keys", json!({})),
+            create("kernel", "files", json!({})),
+            create("kernel", "holder", line("keys")),
+            create("kernel", "parent", line("files")),
+            create("parent", "child", line("files")),
+        ],
+    )
+    .await;
+    k.flush_records().await;
+    operator(
+        &k,
+        vec![
+            json!({"type": "delete_agent", "id": "keys"}),
+            json!({"type": "update_agent", "id": "parent", "can": {}}),
+        ],
+    )
+    .await;
+    k.flush_records().await;
+    shutdown(&tmp.path().join(".fantastic")).unwrap();
+
+    let k = up(tmp.path()).await.expect("the next start loads the tree");
+    for id in ["holder", "parent", "child"] {
+        let can = meta_at(&k, id).get("can").cloned().unwrap_or(json!({}));
+        assert_eq!(can, json!({}), "{id} holds no line");
+    }
+    shutdown(&tmp.path().join(".fantastic")).unwrap();
+}
