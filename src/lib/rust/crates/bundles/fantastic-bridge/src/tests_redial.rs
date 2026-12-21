@@ -208,6 +208,59 @@ async fn a_leg_whose_first_dial_fails_is_redialled_until_the_far_end_is_up() {
     assert_eq!(r["connected"], true, "{r}");
 }
 
+/// A REFUSED `watch_remote` IS SAID (#1329): the far side's `error` frame naming the
+/// watched agent reaches the leg's inbox, and the leg forgets the watch, so a redial does
+/// not ask for it again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_remote_watch_is_told_and_forgotten() {
+    let tmp = TempDir::new().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (kernel, bid, mut rx) = ws_leg(&tmp, "rd_refused", port).await;
+    let (booted, mut far) = tokio::join!(
+        ask(&kernel, &bid, json!({"type": "boot"})),
+        accept(&listener)
+    );
+    assert_eq!(booted["booted"], true, "{booted}");
+    frame(&mut far).await; // hello
+    for target in ["nobody", "somebody"] {
+        ask(
+            &kernel,
+            &bid,
+            json!({"type": "watch_remote", "target": target}),
+        )
+        .await;
+        frame(&mut far).await;
+    }
+    far.send(Message::Text(
+        json!({"type": "error", "id": "", "error": "watch: no agent 'nobody'",
+               "reason": "unknown_agent", "src": "nobody"})
+        .to_string(),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(
+        until(&mut rx, "error", Some("nobody")).await,
+        json!({"type": "error", "error": "watch: no agent 'nobody'",
+               "reason": "unknown_agent", "src": "nobody"})
+    );
+    drop(far);
+    let mut far = accept(&listener).await;
+    assert_eq!(frame(&mut far).await["type"], "hello");
+    // the one watch still held is the only one asked for again
+    assert_eq!(
+        frame(&mut far).await,
+        json!({"type": "watch", "src": "somebody"})
+    );
+    until(&mut rx, "bridge_up", None).await;
+    let watching = bridges(&kernel).lock()[&AgentId::from(bid.as_str())]
+        .watching
+        .lock()
+        .unwrap()
+        .clone();
+    assert_eq!(watching, HashSet::from(["somebody".to_string()]));
+}
+
 /// The wait before each redial attempt: at once, then one second, doubling to
 /// thirty.
 #[test]

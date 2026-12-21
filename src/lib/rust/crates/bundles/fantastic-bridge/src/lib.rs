@@ -1281,25 +1281,29 @@ async fn watch_remote_reply(
             )
         }
     };
-    if kind == "unwatch" {
-        state
-            .watching
-            .lock()
-            .expect("watching poisoned")
-            .remove(target);
-    }
+    // Held before asking: the read loop may get the far side's refusal, or an event,
+    // before this verb resumes.
+    let added = {
+        let mut watching = state.watching.lock().expect("watching poisoned");
+        if kind == "watch" {
+            watching.insert(target.to_string())
+        } else {
+            watching.remove(target);
+            false
+        }
+    };
     let frame = json!({ "type": kind, "src": target });
     if let Err(e) = state.transport.send_frame(frame).await {
+        if added {
+            state
+                .watching
+                .lock()
+                .expect("watching poisoned")
+                .remove(target);
+        }
         return json!({
             "error": REFUSALS.render("remote_send_failed", &[("kind", &kind.to_string()), ("e", &transport_error_text(&e))])
         });
-    }
-    if kind == "watch" {
-        state
-            .watching
-            .lock()
-            .expect("watching poisoned")
-            .insert(target.to_string());
     }
     let key = if kind == "watch" {
         "watching"
@@ -1651,8 +1655,13 @@ enum Wire {
         data: Option<Value>,
         secret: Option<Value>,
     },
-    /// The far side's refusal of a call this leg forwarded.
-    Error { id: String, error: Option<Value> },
+    /// The far side's refusal of a call this leg forwarded, or — naming the agent
+    /// (`src`) — of a watch it asked for.
+    Error {
+        id: String,
+        src: Option<String>,
+        error: Option<Value>,
+    },
     /// The far side asks to watch one of this leg's agents.
     Watch,
     /// The far side gives a watch back.
@@ -1793,7 +1802,21 @@ async fn read_loop(
                     settle_forward(&kernel, d, data, body.and_then(|b| b.under("data")), marks);
                 }
             }
-            Wire::Error { id, error } => {
+            Wire::Error { id, src, error } => {
+                // A REFUSED `watch_remote`: forgotten, so no redial asks for it again,
+                // and told on the bridge's own inbox, where its events would have come.
+                let refused = src.is_some_and(|s| {
+                    let mut watching = state.watching.lock().expect("watching poisoned");
+                    watching.remove(&s)
+                });
+                if refused {
+                    let mut refusal = frame;
+                    if let Some(m) = refusal.as_object_mut() {
+                        m.remove("id");
+                    }
+                    kernel.emit(&agent_id, refusal).await;
+                    continue;
+                }
                 // The pending future RESOLVES with this value — the
                 // forward returns it verbatim, with no `bridge.forward:` prefix.
                 let err = fantastic_kernel::refusal::error_text(&json!({ "error": error }))

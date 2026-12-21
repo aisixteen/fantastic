@@ -968,7 +968,9 @@ impl Conn {
         .await;
         if ack.status != fantastic_kernel::Status::Accepted {
             self.kernel.remove_inbox(&reader);
-            self.send_text(&error_frame(&fid, &ack.result)).await;
+            let mut r = ack.result;
+            fantastic_kernel::refusal::with(&mut r, "src", json!(src));
+            self.send_text(&error_frame(&fid, &r)).await;
         }
     }
 
@@ -989,8 +991,10 @@ impl Conn {
         if fantastic_kernel::refusal::error_text(asked).is_some() {
             self.kernel.remove_inbox(&reader);
             // The denial's keys are
-            // FLATTENED onto the frame, not wrapped in `data`.
-            self.send_text(&error_frame(fid, asked)).await;
+            // FLATTENED onto the frame, not wrapped in `data`; `src` names the watch.
+            let mut r = asked.clone();
+            fantastic_kernel::refusal::with(&mut r, "src", json!(src));
+            self.send_text(&error_frame(fid, &r)).await;
             return;
         }
         let Some(out) = self.out() else {
