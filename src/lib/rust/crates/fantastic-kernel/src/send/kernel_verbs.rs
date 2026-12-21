@@ -454,7 +454,8 @@ async fn update_agent(kernel: &Arc<Kernel>, args: crate::declared::kernel::Updat
     // LIVE AT THE WRITE (#918): an agent's write that leaves a line dead (over
     // the parent's cap, or naming no agent) is refused. The operator stays
     // ungated: its write lands without its lines over the parent's cap (trimmed
-    // as a narrowed line trims), so nothing it writes fails the next load.
+    // as a narrowed line trims). A line on an agent not made yet stays; the record
+    // on disk goes without it until that agent is there (`persistence::persist`).
     if let Some(new) = patch.get("can").cloned() {
         if origin.is_some() {
             if let Err(why) = crate::authz::glue::check_live(
@@ -474,6 +475,7 @@ async fn update_agent(kernel: &Arc<Kernel>, args: crate::declared::kernel::Updat
                 id.as_str(),
                 target.parent_id.as_ref(),
                 &new,
+                None,
             );
             patch.insert("can".to_string(), live);
         }

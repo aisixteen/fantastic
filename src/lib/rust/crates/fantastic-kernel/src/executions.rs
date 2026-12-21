@@ -2820,6 +2820,9 @@ mod a_bound_not_written_tests {
         hold: Arc<AtomicBool>,
         gate: Arc<Semaphore>,
         entered: Arc<Notify>,
+        /// Every line on disk that names an agent not there, looked for each time a file
+        /// was renamed into place or a folder removed.
+        dead: Arc<std::sync::Mutex<Vec<String>>>,
     }
 
     #[async_trait::async_trait]
@@ -2853,6 +2856,11 @@ mod a_bound_not_written_tests {
             k: &Arc<Kernel>,
         ) -> Result<(Reply, Option<crate::Blob>), BundleError> {
             let header = call.payload();
+            let what = match &call {
+                Call::Rename(a) => Some(format!("{} written", a.new_path)),
+                Call::Delete(a) => Some(format!("{} removed", a.path)),
+                _ => None,
+            };
             let root_write = header.get("type").and_then(Value::as_str) == Some("write_stream")
                 && header
                     .get("path")
@@ -2874,8 +2882,32 @@ mod a_bound_not_written_tests {
                 // closed ⇒ `Err` at once: the gate is open
                 let _ = self.gate.acquire().await;
             }
-            self.inner.handle_binary(id, call, body, k).await
+            let out = self.inner.handle_binary(id, call, body, k).await;
+            if let Some(what) = what {
+                let dead = dead_lines(&self.inner.root);
+                let mut all = self.dead.lock().unwrap();
+                all.extend(dead.into_iter().map(|l| format!("{what}: {l}")));
+            }
+            out
         }
+    }
+
+    /// The lines of the records under `dir` that name an agent with no record there.
+    fn dead_lines(dir: &Path) -> Vec<String> {
+        let mut records = Vec::new();
+        let root = Value::from("kernel_state");
+        crate::persistence::walk_tree(dir, "agents", &root, &mut records, "agents", &mut vec![])
+            .expect("the tree");
+        let ids: Vec<&Value> = records.iter().map(|r| &r["id"]).collect();
+        records
+            .iter()
+            .flat_map(|r| {
+                let can = r.get("can").and_then(Value::as_object);
+                can.into_iter().flatten().map(move |(t, _)| (&r["id"], t))
+            })
+            .filter(|(_, t)| !ids.contains(&&Value::from(t.as_str())))
+            .map(|(id, t)| format!("{id} names {t}"))
+            .collect()
     }
 
     struct Disk {
@@ -2886,6 +2918,40 @@ mod a_bound_not_written_tests {
         hold: Arc<AtomicBool>,
         gate: Arc<Semaphore>,
         entered: Arc<Notify>,
+        dead: Arc<std::sync::Mutex<Vec<String>>>,
+    }
+
+    /// An agent whose delete hook has the pending records written, as any other agent's work
+    /// going on meanwhile would.
+    struct FlushOnDelete;
+
+    #[async_trait::async_trait]
+    impl Handler for FlushOnDelete {
+        type Call = crate::test_support::NoCall;
+        fn man(&self) -> &'static str {
+            "A test stand-in."
+        }
+        fn name(&self) -> &str {
+            "flush_on_delete"
+        }
+        fn verbs(&self) -> &'static [crate::Verb] {
+            crate::test_support::no_verbs()
+        }
+        fn record(&self) -> &'static crate::RecordDecl {
+            crate::fixture_record!()
+        }
+        async fn handle(
+            &self,
+            _id: &AgentId,
+            _call: Self::Call,
+            _k: &Arc<Kernel>,
+        ) -> Result<Reply, BundleError> {
+            Ok(None)
+        }
+        async fn on_delete(&self, _id: &AgentId, k: &Arc<Kernel>) -> Result<(), BundleError> {
+            k.flush_records().await;
+            Ok(())
+        }
     }
 
     /// A started kernel whose root record is written through [`RootStore`] under `dir`, its
@@ -2897,6 +2963,7 @@ mod a_bound_not_written_tests {
         );
         let fail_child = Arc::new(AtomicBool::new(false));
         let (gate, entered) = (Arc::new(Semaphore::new(0)), Arc::new(Notify::new()));
+        let dead = Arc::new(std::sync::Mutex::new(Vec::new()));
         let mut kernel = Kernel::with_storage(StorageMode::Disk {
             state_dir: dir.join(".fantastic"),
             work_dir: dir.to_path_buf(),
@@ -2904,6 +2971,7 @@ mod a_bound_not_written_tests {
         let mut reg = BundleRegistry::new();
         register_root_loader(&mut reg);
         reg.register("keep.store", Keep::default());
+        reg.register("flush_on_delete", FlushOnDelete);
         reg.register(
             "file_bridge.tools",
             RootStore {
@@ -2915,6 +2983,7 @@ mod a_bound_not_written_tests {
                 hold: Arc::clone(&hold),
                 gate: Arc::clone(&gate),
                 entered: Arc::clone(&entered),
+                dead: Arc::clone(&dead),
             },
         );
         kernel.bundles = reg;
@@ -2947,6 +3016,7 @@ mod a_bound_not_written_tests {
             hold,
             gate,
             entered,
+            dead,
         }
     }
 
@@ -3080,6 +3150,74 @@ mod a_bound_not_written_tests {
         );
         assert_eq!(d.k.exec.lock().durable_bound, bound);
         assert_eq!(next_id_on_disk(&d.dir), bound);
+        d.k.shutdown().await;
+    }
+
+    /// The operator's calls, each answered with no error.
+    async fn operator(k: &Arc<Kernel>, payloads: Vec<Value>) {
+        for p in payloads {
+            let out =
+                crate::test_support::send_settled(k, vec![crate::Item::new("kernel", p.clone())])
+                    .await
+                    .remove(0)
+                    .result;
+            assert!(out.get("error").is_none(), "{p}: {out}");
+        }
+    }
+
+    fn create(parent: &str, id: &str, bundle: &str) -> Value {
+        json!({"type": "create_agent", "parent_id": parent, "handler_module": bundle, "id": id})
+    }
+
+    /// #1324: whenever the process is killed, the records on disk name only agents that are
+    /// there: a line lands after the record of the agent it is on, and a deleted agent's
+    /// folder goes after the lines on it.
+    #[tokio::test]
+    async fn no_record_on_disk_names_an_agent_that_is_not_there() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let d = disk_kernel(tmp.path()).await;
+        let gives = |to: &str| json!({"type": "update_agent", "id": "holder", "can": {to: {"call": ["reflect"]}}});
+        let held = || std::fs::read_to_string(d.dir.join("agents/holder/agent.yaml")).unwrap();
+        let dead = || std::mem::take(&mut *d.dead.lock().unwrap());
+        operator(&d.k, vec![create("kernel", "holder", "keep.store")]).await;
+        d.k.flush_records().await;
+
+        // the holder is queued first, then the agents (one under another) its line names
+        operator(
+            &d.k,
+            vec![
+                json!({"type": "update_agent", "id": "holder", "note": "queued first"}),
+                create("kernel", "top", "keep.store"),
+                create("top", "leaf", "keep.store"),
+                create("top", "slow", "flush_on_delete"),
+                gives("leaf"),
+            ],
+        )
+        .await;
+        d.k.flush_records().await;
+        assert_eq!(dead(), Vec::<String>::new(), "made, then named");
+        assert!(held().contains("leaf"), "{}", held());
+
+        // the records are written in the middle of the delete of a tree
+        operator(&d.k, vec![json!({"type": "delete_agent", "id": "top"})]).await;
+        d.k.flush_records().await;
+        assert_eq!(dead(), Vec::<String>::new(), "a tree deleted");
+        assert!(!d.dir.join("agents/top").exists());
+
+        // the holder's write fails while the agent it named goes
+        operator(
+            &d.k,
+            vec![create("kernel", "kept", "keep.store"), gives("kept")],
+        )
+        .await;
+        d.k.flush_records().await;
+        d.fail_child.store(true, Ordering::SeqCst);
+        operator(&d.k, vec![json!({"type": "delete_agent", "id": "kept"})]).await;
+        d.k.flush_records().await;
+        d.fail_child.store(false, Ordering::SeqCst);
+        d.k.flush_records().await;
+        assert_eq!(dead(), Vec::<String>::new(), "a write that failed");
+        assert!(!d.dir.join("agents/kept").exists());
         d.k.shutdown().await;
     }
 

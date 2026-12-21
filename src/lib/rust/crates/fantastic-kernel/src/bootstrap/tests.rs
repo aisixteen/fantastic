@@ -1059,6 +1059,100 @@ async fn the_last_line_taken_away_is_gone_after_a_restart() {
     shutdown(&tmp.path().join(".fantastic")).unwrap();
 }
 
+/// #1324: the operator's line on an id that is not there works in RAM and is not on disk, so
+/// the next start is not refused; it is there once an agent of that id is. A line already on
+/// disk on an agent this runtime skips stays.
+#[tokio::test]
+async fn a_line_on_a_missing_id_does_not_refuse_the_next_start() {
+    let tmp = TempDir::new().unwrap();
+    let state = tmp.path().join(".fantastic");
+    let k = up(tmp.path()).await.expect("boot");
+    let lines = |ids: &[&str]| -> Value {
+        let can: Map<String, Value> = ids
+            .iter()
+            .map(|id| (id.to_string(), json!({"call": ["reflect"]})))
+            .collect();
+        Value::Object(can)
+    };
+    operator(
+        &k,
+        vec![
+            create("kernel", "typed", lines(&["mistyped", "later"])),
+            create("kernel", "skipped", json!({})),
+            create("kernel", "holder", lines(&["skipped"])),
+        ],
+    )
+    .await;
+    k.flush_records().await;
+    assert_eq!(meta_at(&k, "typed")["can"], lines(&["mistyped", "later"]));
+    operator(&k, vec![create("kernel", "later", json!({}))]).await;
+    k.flush_records().await;
+    shutdown(&state).unwrap();
+    let skipped = state.join("agents/skipped/agent.yaml");
+    std::fs::write(&skipped, "id: skipped\nhandler_module: gone.tools\n").unwrap();
+
+    for _ in 0..2 {
+        let k = up(tmp.path()).await.expect("the next start loads the tree");
+        assert_eq!(meta_at(&k, "typed")["can"], lines(&["later"]));
+        assert_eq!(meta_at(&k, "holder")["can"], lines(&["skipped"]));
+        operator(
+            &k,
+            vec![json!({"type": "update_agent", "id": "holder", "can": lines(&["skipped", "mistyped"])})],
+        )
+        .await;
+        k.flush_records().await;
+        shutdown(&state).unwrap();
+    }
+}
+
+/// #1324: an id deleted and made again before the writer removed the old folder starts from
+/// its own record: nothing of the old agent's is on disk, in the same place or in another.
+#[tokio::test]
+async fn an_id_made_again_at_once_keeps_nothing_of_the_old_agent() {
+    let tmp = TempDir::new().unwrap();
+    let k = up(tmp.path()).await.expect("boot");
+    let mut old = create("kernel", "same", json!({"files": {"call": ["reflect"]}}));
+    old["note"] = json!("old");
+    operator(
+        &k,
+        vec![
+            create("kernel", "files", json!({})),
+            old,
+            create("same", "under", json!({})),
+            create("kernel", "moved", json!({})),
+        ],
+    )
+    .await;
+    k.flush_records().await;
+    operator(
+        &k,
+        vec![
+            json!({"type": "delete_agent", "id": "same"}),
+            json!({"type": "delete_agent", "id": "moved"}),
+            json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "noop.tools", "id": "same"}),
+            json!({"type": "create_agent", "parent_id": "files", "handler_module": "noop.tools", "id": "moved"}),
+        ],
+    )
+    .await;
+    k.flush_records().await;
+    shutdown(&tmp.path().join(".fantastic")).unwrap();
+
+    let agents = tmp.path().join(".fantastic/agents");
+    let same = std::fs::read_to_string(agents.join("same/agent.yaml")).unwrap();
+    assert!(
+        !same.contains("note") && !same.contains("files"),
+        "the old agent's fields are on disk: {same}"
+    );
+    assert!(!agents.join("same/agents/under").exists());
+    let k = up(tmp.path()).await.expect("the next start loads the tree");
+    assert!(meta_at(&k, "same").get("can").is_none());
+    assert_eq!(
+        k.resolve_target("moved").unwrap().parent_id,
+        Some(AgentId::from("files"))
+    );
+    shutdown(&tmp.path().join(".fantastic")).unwrap();
+}
+
 /// #1324: a start refused because a line names an agent whose record file cannot be read
 /// names that file and why.
 #[test]
