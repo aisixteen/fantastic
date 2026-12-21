@@ -8,9 +8,9 @@
 //!   human, or a coding CLI reading the folder, sees and changes it.
 //! - A chat READS it, as itself, through the file view its own record names
 //!   (`file_bridge_id`, the `prompt_file` view of the `store` bridge, and
-//!   `system_prompt_file`), by its own line on that view (`read`, `watch`). The lib watches the view: a save is the
-//!   block from the next pass on, no restart — the KV cache rebuilds once, on
-//!   the human's own act. An AI's own `system_prompt` beats the file; nothing is
+//!   `system_prompt_file`), by its own line on that view (`read`, `watch`). The
+//!   block is fixed at the run's first request (#868): a save is the block after the
+//!   chat restarts. An AI's own `system_prompt` beats the file; nothing is
 //!   appended. A missing or EMPTY file FAILS the pass loud (the lib: no fallback
 //!   to the default block) — the file is re-seeded at the next boot.
 

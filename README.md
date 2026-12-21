@@ -327,7 +327,7 @@ content (`html`, `gl`).
   with every verb (god mode). You narrow it with
   `update_agent`.
 - **The system block**: `<state>/prompt.md` is every AI's system prompt. Edit
-  it, and every AI uses your text from its next pass.
+  it, and an AI uses your text once its chat restarts.
 
 ### Agents, bundles and keys
 

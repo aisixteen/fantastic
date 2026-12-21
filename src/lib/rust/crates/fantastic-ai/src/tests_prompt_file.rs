@@ -4,7 +4,7 @@
 //! pass in whichever prompt is in force; `{self}\n\n{howto}` IS the
 //! default block. `file_bridge_id` (a file view) + `system_prompt_file` (its path)
 //! make a file — read THROUGH that view with its own verbs (`read`, `watch`), as the
-//! agent — the block, re-read on the next pass after the view reports it changed. Not
+//! agent — the block of the whole run: an edit is the block after a restart (#868). Not
 //! set: nothing is looked up, the default block. Set and unusable: the pass FAILS,
 //! loud. Precedence: per-call > record > file > default.
 
@@ -37,6 +37,17 @@ async fn run_pass(
 ) -> String {
     // the system block is fixed for a run (#868): each pass starts a run, as a restart does
     crate::state::drop_state(kernel, backend);
+    same_run_pass(kernel, backend, s, n, extra).await
+}
+
+/// The next pass of the same run: what the last one fixed stands.
+async fn same_run_pass(
+    kernel: &Arc<Kernel>,
+    backend: &AgentId,
+    s: &Arc<MockScript>,
+    n: usize,
+    extra: Value,
+) -> String {
     let mut p = json!({"type": "send", "client_id": "cli", "text": "go"});
     for (k, v) in extra.as_object().cloned().unwrap_or_default() {
         p[k] = v;
@@ -173,7 +184,7 @@ async fn placeholders_fill_and_unknown_ones_stay() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_file_is_the_block_and_an_edit_is_live_next_pass() {
+async fn the_file_is_the_block_and_an_edit_is_the_next_runs() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "pf_file").await;
     std::fs::write(prompt_path(&tmp), "FILE-ROLE\n").unwrap();
@@ -192,8 +203,8 @@ async fn the_file_is_the_block_and_an_edit_is_live_next_pass() {
     let mut changes = watch_view(&kernel, &view, "pf_file").await;
     std::fs::write(prompt_path(&tmp), "EDITED {self}\n").unwrap();
     next_change(&mut changes, "prompt.md").await;
-    // the loader marks it stale on that same event; the next pass after that reads it
-    // again (a pass that beat the loader's own drain retries at once: each pass is the event)
+    // the loader marks it stale on that same event; the next run after that reads it
+    // again (one that beat the loader's own drain retries at once: each pass is the event)
     let mut got = String::new();
     for n in 2..=10 {
         got = run_pass(&kernel, &backend, &s, n, json!({})).await;
@@ -205,6 +216,30 @@ async fn the_file_is_the_block_and_an_edit_is_live_next_pass() {
         got.starts_with(&format!("EDITED You are `{}`.", backend.as_str())),
         "{got}"
     );
+}
+
+/// The block is fixed at the run's first request (#868): a later pass of the run neither reads
+/// the file nor watches it, and a file gone meanwhile is no fault of a chat that has its block.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_run_with_its_block_fixed_leaves_the_file_alone() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel(&tmp, "pf_fixed").await;
+    std::fs::write(prompt_path(&tmp), "FIRST\n").unwrap();
+    let view = name_file(&kernel, &backend).await;
+    let s = script(&backend, passes(2), Duration::ZERO);
+    assert_eq!(
+        run_pass(&kernel, &backend, &s, 1, json!({})).await,
+        "FIRST\n"
+    );
+    let mut changes = watch_view(&kernel, &view, "pf_fixed").await;
+    std::fs::remove_file(prompt_path(&tmp)).unwrap();
+    next_change(&mut changes, "prompt.md").await;
+    assert_eq!(
+        same_run_pass(&kernel, &backend, &s, 2, json!({})).await,
+        "FIRST\n"
+    );
+    assert!(!kernel.inboxes.contains_key(&watch_inbox(&backend)));
+    assert!(crate::prompt_file::error_of(&kernel, &backend).is_none());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
