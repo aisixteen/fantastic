@@ -474,14 +474,15 @@ export function bodyOf(m, texts) {
   var full = texts && typeof m.id === "number" ? texts.get(m.id) : undefined;
   return typeof m.bytes === "number" && m.bytes > CUT && typeof full === "string" ? full : head;
 }
-// history rows (+ the thoughts kept on their rows: id -> {text, cut}; + the whole texts: id -> text) -> what the transcript shows, in order;
+// history rows (+ the thoughts kept on their rows: id -> {text, cut}; + the whole texts: id -> text) -> what the transcript shows, in order,
+// each with the `id` of the row it is drawn from;
 // `costOf(row)`: the small cost an assistant row shows (chat_state.js `passCost`)
 export function shapeRows(rows, thoughts, texts, agent, costOf) {
   var out = [];
   var group = null, asked = [];
   var shown = cardRows(rows);
   function inGroup(c) {
-    if (!group) { group = { kind: "tools", calls: [] }; out.push(group); }
+    if (!group) { group = { id: c.row, kind: "tools", calls: [] }; out.push(group); }
     group.calls.push(c);
   }
   // the calls of row `id`, waiting for their replies (an answer asked again sent none of its own)
@@ -496,7 +497,7 @@ export function shapeRows(rows, thoughts, texts, agent, costOf) {
     var role = String(m.role || ""), head = bodyOf(m, texts), kind = m.kind || "";
     if (kind === "embed" || kind === "unembed") {
       group = null;
-      if (kind === "embed" && shown[head] === m.id) out.push({ kind: "card", agent: head });
+      if (kind === "embed" && shown[head] === m.id) out.push({ id: m.id, kind: "card", agent: head });
       return;
     }
     var t = thoughts && typeof m.id === "number" ? thoughts.get(m.id) : undefined;
@@ -520,22 +521,22 @@ export function shapeRows(rows, thoughts, texts, agent, costOf) {
       if (head.indexOf(RESTART) === 0) asked.forEach(function (c) { c.waits = false; });
     }
     group = null;
-    if (t) out.push({ kind: "think", text: t.text, cut: t.cut || 0 });
+    if (t) out.push({ id: m.id, kind: "think", text: t.text, cut: t.cut || 0 });
     var bad = role === "user" ? head.indexOf(MALFORMED) : -1;
-    if (bad >= 0) { out.push({ kind: "report", text: head.slice(bad) + (m.repeat ? " ×" + m.repeat : "") }); return; }
+    if (bad >= 0) { out.push({ id: m.id, kind: "report", text: head.slice(bad) + (m.repeat ? " ×" + m.repeat : "") }); return; }
     if (kind === "notice") return;
     // the harness's own re-ask of an answer with no call: for the model, not the person (#1307)
     if (kind === "attempt" && role === "user") return;
     var ex = role === "user" ? execEndText(head) : null;
-    if (ex !== null) { out.push({ kind: "msg", role: "user", sender: "", muted: true, text: ex }); return; }
+    if (ex !== null) { out.push({ id: m.id, kind: "msg", role: "user", sender: "", muted: true, text: ex }); return; }
     var mon = role === "user" ? monitorOf(head, writer, agent) : null;
-    if (mon) { out.push({ kind: "monitor", tag: mon.tag, text: mon.lines }); return; }
+    if (mon) { out.push({ id: m.id, kind: "monitor", tag: mon.tag, text: mon.lines }); return; }
     if (role === "user") {
       var p = personText(head, writer, agent);
-      out.push({ kind: "msg", role: "user", sender: p.sender, text: p.text });
+      out.push({ id: m.id, kind: "msg", role: "user", sender: p.sender, text: p.text });
     } else {
       var w = words(head);
-      if (w !== "") out.push({ kind: "msg", role: "assistant", sender: "", text: w, cost: costOf(m) });
+      if (w !== "") out.push({ id: m.id, kind: "msg", role: "assistant", sender: "", text: w, cost: costOf(m) });
       // the calls written in the same message are a run of their own, after its words
       var written = w !== "" ? callsOf(head, agent).filter(function (c) { return c.target !== "done"; }) : [];
       called(written, m.id, kind !== "attempt");
@@ -712,6 +713,8 @@ export class ChatVM extends ViewModel {
   // the entries this view's running call drew live (its parts): not stored yet, so a redraw keeps
   // them after the rows it draws; they become plain entries when the call ends
   #live = [];
+  // the entries drawn from the stored rows, by what each is drawn from: {entry, says}
+  #stored = new Map();
   // the parts streaming now: stream id -> {entry, kind, text}
   #drafts = {};
   // the open inquiry cards by `re`, kept over a redraw (a redraw never takes a card away under a click);
@@ -807,16 +810,34 @@ export class ChatVM extends ViewModel {
     return this.#push({ kind: "notice", text: text, cls: cls || "" });
   }
 
-  // the shaped rows as entries; a message from another agent carries its meta line
+  // the shaped rows as entries, the ones drawn already kept (#1327): the view keeps a node per
+  // entry, so what the person opened, selected or typed in it stays
   #entriesOf(items) {
+    const before = this.#stored;
+    this.#stored = new Map();
     return items.map((it) => {
-      if (it.kind === "tools") return { kind: "tools", calls: it.calls, rev: signal(0) };
-      if (it.kind === "think") return { kind: "think", text: it.text, cut: it.cut };
-      if (it.kind === "card") return { kind: "card", agent: it.agent };
-      if (it.kind === "report") return { kind: "notice", text: it.text, cls: "report warn" };
-      if (it.kind === "monitor") return { kind: "msg", role: "assistant", text: it.text, meta: it.tag, muted: false, cost: "" };
-      return { kind: "msg", role: it.role, text: it.text, meta: metaOf(it.sender, this.title), muted: it.muted === true, cost: it.cost || "" };
+      const key = it.kind === "card" ? "card " + it.agent : it.kind + " " + it.id;
+      const e = this.#entryOf(it), says = JSON.stringify(e), had = before.get(key);
+      const at = had !== undefined && (had.says === says || it.kind === "tools") ? had.entry : e;
+      if (it.kind === "tools") {
+        if (at === e) e.rev = signal(0);
+        else if (had.says !== says) {
+          at.calls = e.calls;
+          at.rev.value++;
+        }
+      }
+      if (it.id !== undefined) this.#stored.set(key, { entry: at, says: says });
+      return at;
     });
+  }
+  // a shaped row as its entry; a message from another agent carries its meta line
+  #entryOf(it) {
+    if (it.kind === "tools") return { kind: "tools", calls: it.calls };
+    if (it.kind === "think") return { kind: "think", text: it.text, cut: it.cut };
+    if (it.kind === "card") return { kind: "card", agent: it.agent };
+    if (it.kind === "report") return { kind: "notice", text: it.text, cls: "report warn" };
+    if (it.kind === "monitor") return { kind: "msg", role: "assistant", text: it.text, meta: it.tag, muted: false, cost: "" };
+    return { kind: "msg", role: it.role, text: it.text, meta: metaOf(it.sender, this.title), muted: it.muted === true, cost: it.cost || "" };
   }
 
   // this view's pass started: its messages are stored by now, and a queued send settles when its row is read, not here
@@ -1092,6 +1113,8 @@ export class ChatVM extends ViewModel {
     if (this.disposed) return;
     if (fresh.length === 0) fresh = rowsOf(await read({ limit: this.#keepRows })).filter((r) => typeof r.id === "number" && r.id > m.lastRow);
     if (this.disposed) return;
+    // scrolled up, the rows the person reads stay: none leaves the top for a new one
+    if (!m.following) this.#keepRows += fresh.length;
     // the running cost the head shows until the rows are drawn (a redraw below reads it again)
     const cost = { cost: m.cost, costRow: m.costRow };
     // the rows read settle the queued sends they hold; the person's messages are drawn from the history
@@ -1104,7 +1127,10 @@ export class ChatVM extends ViewModel {
         const have = this.entries.peek().find((e) => e.kind === "card" && e.agent === str(r, "head"));
         if (r.kind === "unembed") {
           if (have) this.#remove(have);
-        } else if (!have) this.#push({ kind: "card", agent: str(r, "head") });
+        } else if (!have) {
+          const e = this.#push(this.#entryOf({ kind: "card", agent: str(r, "head") }));
+          this.#stored.set("card " + e.agent, { entry: e, says: JSON.stringify(e) });
+        }
       } else if (str(r, "head").indexOf(MALFORMED) >= 0) this.#notice(str(r, "head").slice(str(r, "head").indexOf(MALFORMED)), "report warn");
     });
     // the answer row of a call that streamed is stored: its live text (a call form's raw text
@@ -1489,6 +1515,8 @@ export function render(root, vm) {
     const box = el("details", "tools"), sum = el("summary"), body = el("div");
     box.dataset.part = "tools";
     box.append(sum, body);
+    // a row per call, kept while its call says the same (its text may be opened)
+    let rows = [];
     const off = effect(() => {
       e.rev.value;
       const title = groupTitle(e);
@@ -1497,15 +1525,21 @@ export function render(root, vm) {
       tn.dataset.part = "tools-name";
       tv.dataset.part = "tools-verbs";
       sum.append(tn, tv);
-      body.textContent = "";
-      e.calls.forEach((c) => {
+      const had = rows;
+      rows = e.calls.map((c, i) => {
+        const says = JSON.stringify(c);
+        if (had[i] && had[i].says === says) return had[i];
         const row = el("div", "call");
         row.dataset.part = "tool-call";
         row.appendChild(el("div", "ct" + (c.reply === null && c.waits ? " run" : ""), (c.target ? c.target + " " : "") + c.verb));
         if (c.args) toolText(el, c.args).forEach((n) => row.appendChild(n));
         if (c.reply !== null) toolText(el, c.reply).forEach((n) => row.appendChild(n));
-        body.appendChild(row);
+        return { row: row, says: says };
       });
+      rows.forEach((r, i) => {
+        if (body.children[i] !== r.row) body.insertBefore(r.row, body.children[i] || null);
+      });
+      while (body.children.length > rows.length) body.children[rows.length].remove();
     });
     return { node: box, off: off };
   };

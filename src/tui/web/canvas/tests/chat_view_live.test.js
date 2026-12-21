@@ -264,7 +264,7 @@ function page() {
       page: {
         ...services,
         skin: "",
-        mount: () => () => {},
+        mount: services.mount ?? (() => () => {}),
         keep: (make) => {
           if (!kept.has("lead")) kept.set("lead", make());
           return kept.get("lead");
@@ -1131,5 +1131,71 @@ test("a refused send puts its text back in the composer", async () => {
   await drain();
   assert.equal(text.value, "an order");
   assert.equal(pg.root.getElementById("queue").textContent, "");
+  v.unmount();
+});
+
+// #1327: a redraw from the stored rows keeps the nodes of what did not change
+test("a redraw while the agent works keeps an opened call and thought, and an embedded view stays mounted", async () => {
+  const pg = page();
+  const st = store();
+  const call = (target, type) => JSON.stringify({ name: "send", arguments: { routing: { target_id: target }, payload: { type } } });
+  const long = Array.from({ length: 30 }, (_, i) => `line ${i}`).join(" ");
+  st.add("user", "go");
+  st.add("assistant", `${call("files", "read")}\n${call("shell", "run")}`);
+  st.add("user", `[reply to 9 · files read · ↑2 · 1 of 2 in batch 2 · 1 still running]\n${long.replace(/ line/g, "\nline")}`, "lead");
+  st.add("assistant", "looked");
+  st.rows[3].has_thinking = true;
+  let mounts = 0;
+  const v = pg.mount(
+    (p) => (p["type"] === "rows" ? { rows: [{ id: 4, thinking: "a thought" }], next: null } : st.answer(p)),
+    undefined,
+    { mount: () => (mounts++, () => void mounts--) },
+  );
+  await drain();
+  const pass = async () => {
+    pg.emit({ type: "status", source: "lead", client_id: "web_other", phase: "thinking", detail: { send_id: "a" } });
+    while (pg.t.fire() > 0) await drain();
+    await drain();
+  };
+  st.rows.push({ id: 5, role: null, kind: "embed", head: "panel" });
+  await pass();
+  assert.equal(mounts, 1);
+  const dialog = pg.root.getElementById("dialog");
+  const tools = dialog.querySelector("details.tools"), think = dialog.querySelector("details.think"), card = dialog.querySelector(".card");
+  const more = tools.querySelector(".more");
+  more.onclick();
+  tools.open = think.open = true;
+  // the slow call's reply is stored: its group shows it, in the same node
+  st.rows.push({ id: 6, role: "user", kind: "msg", head: "[reply to 10 · shell run · ↑2 · 2 of 2 in batch 2]\nbuilt", attributes: { source: "lead" } });
+  await pass();
+  assert.ok(dialog.querySelector("details.tools") === tools && tools.textContent.includes("built"), "the group is the same node, with the new reply");
+  assert.ok(tools.querySelector(".more") === more && more.textContent === "show less", "the opened text stays open");
+  assert.ok(dialog.querySelector("details.think") === think, "the thought's node stays");
+  assert.ok(dialog.querySelector(".card") === card && mounts === 1, "the embedded view was not mounted again");
+  v.unmount();
+});
+
+test("scrolled up, the oldest rows drawn stay when newer ones come", async () => {
+  const pg = page();
+  const st = store();
+  for (let i = 1; i <= 300; i++) st.add("user", `m${i}`);
+  const v = pg.mount((p) => {
+    const r = st.answer(p);
+    return p["type"] === "history" && typeof p["limit"] === "number" ? { ...r, rows: r.rows.slice(-p["limit"]), total: st.rows.length } : r;
+  });
+  await drain();
+  const dialog = pg.root.getElementById("dialog");
+  dialog.scrollHeight = 2000;
+  dialog.clientHeight = 400;
+  dialog.scrollTop = 1600;
+  dialog.fire("scroll");
+  dialog.scrollTop = 100;
+  dialog.fire("scroll");
+  st.add("user", "m301");
+  pg.emit({ type: "status", source: "lead", client_id: "web_other", phase: "thinking", detail: { send_id: "a" } });
+  while (pg.t.fire() > 0) await drain();
+  await drain();
+  const shown = bubbles(pg.root);
+  assert.deepEqual([shown[0], shown[shown.length - 1]], ["m1", "m301"]);
   v.unmount();
 });
