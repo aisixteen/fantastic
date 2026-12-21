@@ -226,6 +226,22 @@ function page() {
   const mutate = () => {
     for (const w of [...watchers]) w.fn([]);
   };
+  // the view's observers of its dialog's box: `resize` runs them, as the browser does after a layout
+  const sized = new Set();
+  globalThis.ResizeObserver = class {
+    constructor(fn) {
+      this.fn = fn;
+    }
+    observe() {
+      sized.add(this);
+    }
+    disconnect() {
+      sized.delete(this);
+    }
+  };
+  const resize = () => {
+    for (const w of [...sized]) w.fn([]);
+  };
   const clock = { ...t.api, now: () => Date.now() };
   const listeners = new Set();
   const root = new El("#shadow-root");
@@ -292,7 +308,7 @@ function page() {
   const reconnect = () => {
     for (const fn of [...back]) fn();
   };
-  return { t, root, mount, emit, calls, listeners, reconnect, back, kept, mutate };
+  return { t, root, mount, emit, calls, listeners, reconnect, back, kept, mutate, resize };
 }
 
 /** the agent's stored rows, read through `history` (one page) and `rows` */
@@ -778,6 +794,92 @@ test("a small scroll up during a pass holds: head changes move nothing, the view
   pg.mutate();
   assert.equal(dialog.scrollTop, 2200, "the new row's end");
   v.unmount();
+});
+
+test("a read the socket cut leaves the chat as drawn; the reconnect after it reads the rows again", async () => {
+  const pg = page();
+  const st = store();
+  st.add("user", "hello");
+  st.add("assistant", "hi there");
+  let cut = false;
+  const v = pg.mount((p) => (cut && (p.type === "history" || p.type === "rows") ? { error: "the page's socket closed before the answer came", reason: "transport_error" } : st.answer(p)));
+  await drain();
+  const dialog = pg.root.getElementById("dialog");
+  assert.ok(dialog.textContent.includes("hi there"));
+  // the socket comes back and closes again while the rows are read
+  cut = true;
+  pg.reconnect();
+  await drain();
+  assert.ok(dialog.textContent.includes("hi there"), "a failed read is no empty chat");
+  cut = false;
+  st.add("assistant", "and one more");
+  pg.reconnect();
+  await drain();
+  assert.ok(dialog.textContent.includes("hi there") && dialog.textContent.includes("and one more"));
+  v.unmount();
+});
+
+test("a box that changes size keeps the end while following; scrolled up it moves nothing", async () => {
+  const pg = page();
+  const st = store();
+  st.add("user", "hello");
+  const v = pg.mount(st.answer);
+  await drain();
+  const dialog = pg.root.getElementById("dialog");
+  const model = pg.kept.get("lead");
+  dialog.scrollHeight = 2000;
+  dialog.clientHeight = 400;
+  dialog.scrollTop = 1600;
+  dialog.fire("scroll");
+  assert.equal(model.following, true);
+  // a wider box: the text takes fewer lines, and the browser moves the view short of the new end
+  dialog.scrollHeight = 1500;
+  dialog.scrollTop = 1010;
+  pg.resize();
+  assert.equal(dialog.scrollTop, 1500, "the end again");
+  dialog.scrollTop = 1100;
+  dialog.fire("scroll");
+  assert.equal(model.following, true, "a resize is not the reader's scroll");
+  // scrolled up by the reader: a resize leaves the view where it is
+  dialog.scrollTop = 700;
+  dialog.fire("scroll");
+  dialog.scrollHeight = 1800;
+  pg.resize();
+  assert.deepEqual([dialog.scrollTop, model.following], [700, false]);
+  v.unmount();
+});
+
+test("scrolled up when the view went: the same place when it is mounted again", async () => {
+  const pg = page();
+  const st = store();
+  st.add("user", "hello");
+  const first = pg.mount(st.answer);
+  await drain();
+  const model = pg.kept.get("lead");
+  const was = pg.root.getElementById("dialog");
+  was.scrollHeight = 2000;
+  was.clientHeight = 400;
+  was.scrollTop = 1600;
+  was.fire("scroll");
+  was.scrollTop = 900;
+  was.fire("scroll");
+  assert.equal(model.following, false);
+  first.unmount();
+  // the new dialog is empty, its end is its top, until the rows are drawn
+  const again = pg.mount((p) => {
+    const dialog = pg.root.getElementById("dialog");
+    if (p.type === "history") {
+      dialog.scrollHeight = 400;
+      dialog.clientHeight = 400;
+      dialog.scrollTop = 0;
+      dialog.fire("scroll");
+    }
+    return st.answer(p);
+  });
+  await drain();
+  const dialog = pg.root.getElementById("dialog");
+  assert.deepEqual([dialog.scrollTop, model.following], [900, false]);
+  again.unmount();
 });
 
 test("a chat's own job and monitor show in its head, from its own calls' replies; a press lists them, read where they run; they leave when the job's end is read (#1290)", async () => {

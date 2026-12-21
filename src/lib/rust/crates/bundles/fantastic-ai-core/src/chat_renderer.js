@@ -496,11 +496,12 @@ export function shapeRows(rows, thoughts, texts, agent, costOf) {
 // the newest `keep` history rows, oldest first: the newest page, then back with `before` until `keep` are drawn
 export async function historyTail(call, keep) {
   keep = keep || 300;
-  var win = [], bytes = 0, lastId = 0, total = 0, args = { type: "history" };
+  var win = [], bytes = 0, lastId = 0, total = 0, failed = false, args = { type: "history" };
   for (var page = 0; page < 1000 && win.length < keep; page++) {
     var r = await call(args);
-    if (r === null || r === undefined) break;
-    var rows = Array.isArray(r.rows) ? r.rows : [];
+    // no rows in the answer: a read that failed (the socket closed under it), never an empty history
+    if (!r || !Array.isArray(r.rows)) { failed = true; break; }
+    var rows = r.rows;
     if (page === 0 && typeof r.total === "number") total = r.total;
     rows.forEach(function (m) {
       if (typeof m.bytes === "number") bytes += m.bytes;
@@ -511,7 +512,7 @@ export async function historyTail(call, keep) {
     args = { type: "history", before: r.next };
   }
   if (win.length > keep) win = win.slice(win.length - keep);
-  return { rows: win, bytes: bytes, lastId: lastId, earlier: Math.max(0, total - win.length) };
+  return { rows: win, bytes: bytes, lastId: lastId, earlier: Math.max(0, total - win.length), failed: failed };
 }
 // the loaded head (the `rows` verb), from the rows newer than `from` (absent: its first row), following `next`
 export async function readHead(call, pageSize, from) {
@@ -1287,6 +1288,14 @@ export class ChatVM extends ViewModel {
     m.stale = false;
     const tl = await historyTail((p) => this.#call(p), keep);
     if (this.disposed) return false;
+    // a read that failed keeps what is drawn; the next event or reconnect reads the rows again
+    if (tl.failed) {
+      m.stale = true;
+      if (this.entries.peek().length > 0) {
+        this.earlier.value = { n: this.earlier.peek().n, disabled: false };
+        return true;
+      }
+    }
     const long = tl.rows.some((r) => typeof r.bytes === "number" && r.bytes > CUT);
     const head =
       long || tl.rows.some((r) => r.has_thinking === true)
@@ -1327,6 +1336,8 @@ export class ChatVM extends ViewModel {
   // BOOT: the watch, head, history, live snapshot, then the questions
   async #boot() {
     const m = this.model;
+    // scrolled up when the view went: its place, held before the rows drawn into the empty dialog read as its end
+    const place = m.following ? null : m.scroll;
     this.own(this.agent.on((p) => this.heard(p)));
     // the page's reconnect (#1244); the draft and the queued sends come back drawn from the model
     this.own(this.page.onReconnect(() => this.resync()));
@@ -1343,8 +1354,12 @@ export class ChatVM extends ViewModel {
     // what the chat's own calls run, as the model kept it: read where it runs (unless the rows drawn
     // changed it, which read it already)
     if (this.#runsSeq === 0) this.#readRuns();
-    // scrolled up when the view went: the same place again
-    if (!m.following) this.scrollTo.value = { top: m.scroll };
+    if (place !== null) {
+      m.following = false;
+      m.scroll = place;
+      this.scrollTo.value = { top: place };
+      this.#bump();
+    }
     const snap = await this.#call({ type: "status", client_id: this.me });
     if (this.disposed) return;
     if (snap && typeof snap === "object") {
@@ -1718,10 +1733,20 @@ export function render(root, vm) {
     vm.scrolled(dialog.scrollTop, dialog.scrollHeight, dialog.clientHeight);
   });
   follower.observe(dialog, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["hidden"] });
+  // A box that changed size (the window, the frame, the composer) moves the end with no scroll of the
+  // reader's: following, the view is at the new end before the browser tells of the move.
+  const sized = new ResizeObserver(() => {
+    held = dialog.scrollHeight;
+    if (!vm.following()) return;
+    dialog.scrollTop = held;
+    vm.scrolled(dialog.scrollTop, held, dialog.clientHeight);
+  });
+  sized.observe(dialog);
 
   return () => {
     offs.forEach((off) => off());
     follower.disconnect();
+    sized.disconnect();
     window.removeEventListener("keydown", onKey);
     // the cards' renderers unmount with the frame
     nodes.forEach((n) => {
