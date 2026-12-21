@@ -459,10 +459,20 @@ pub(crate) fn has_unread(kernel: &Kernel, self_id: &AgentId) -> bool {
     any
 }
 
+/// What an earlier process left an agent with, as its store shows it.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Left {
+    /// The messages no pass read.
+    pub(crate) unread: usize,
+    /// The calls of its last answer, when nothing of its own is stored after that answer: no
+    /// reply, no refusal, no notice.
+    pub(crate) unheard: usize,
+}
+
 /// AT BOOT (#795), as a step: the messages the store holds after the last answer —
 /// stored, acked, never read by a pass because the process stopped first — go back on
 /// the unread list, so the next wake reads them. Read from the store's tail; the
-/// conversation is not loaded. The next step gets how many MESSAGES came back (a stored
+/// conversation is not loaded. The next step gets what was left ([`Left`]: a stored
 /// notice — the harness's own text, a restart notice among them — goes back on the list
 /// but is not counted), or the store's refusal of the read.
 pub(crate) async fn restore_unread<R, F, Fut>(
@@ -472,7 +482,7 @@ pub(crate) async fn restore_unread<R, F, Fut>(
     next: F,
 ) where
     R: Send + 'static,
-    F: FnOnce(R, MemResult<usize>) -> Fut + Send + 'static,
+    F: FnOnce(R, MemResult<Left>) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
     let ask = json!({"type": "read", "from_last_kind": "clear", "order": "desc", "limit": 64});
@@ -504,7 +514,7 @@ fn last_read(rows: &[Value], end: &Value) -> Option<i64> {
 /// (notices are not counted: a restart notice left unread is never told again as a
 /// message; nor is a message that arrived in this process while the agent booted, which
 /// did not wait through a stop, #1153).
-fn unread_back(kernel: &Kernel, self_id: &AgentId, rows: &[Value]) -> usize {
+fn unread_back(kernel: &Kernel, self_id: &AgentId, rows: &[Value]) -> Left {
     let mut back: Vec<Arrival> = Vec::new();
     // the arrivals an EARLIER process stored: by id under the bound this process loaded,
     // or written before this process loaded it (#1267: a process killed before its newest
@@ -514,10 +524,30 @@ fn unread_back(kernel: &Kernel, self_id: &AgentId, rows: &[Value]) -> usize {
     // the last row the newest ended pass read: what came in after it, while that pass
     // worked, no pass has read
     let mut read_to: Option<i64> = None;
+    // whether an earlier process stored `r`
+    let was_before = |r: &Value| {
+        let ts = r.pointer("/attributes/ts").and_then(Value::as_f64);
+        r.get("id")
+            .and_then(Value::as_i64)
+            .is_some_and(|id| id < earlier)
+            || ts.is_some_and(|t| t < loaded_at)
+    };
+    let mut unheard = 0;
+    // a row of the agent's own stands after its newest answer
+    let mut own_after = false;
     for r in rows {
         let kind = r.get("kind").and_then(Value::as_str);
         let role = r.get("role").and_then(Value::as_str);
         let ends = role == Some("assistant") || kind.is_some_and(|k| PASS_ENDS.contains(&k));
+        if read_to.is_none() {
+            if role == Some("assistant") && !own_after && was_before(r) {
+                let said = r.get("content").and_then(Value::as_str).unwrap_or_default();
+                unheard = crate::route::awaited(self_id.as_str(), said);
+            }
+            let source = r.pointer("/attributes/source").and_then(Value::as_str);
+            own_after |= role == Some("user")
+                && (kind.is_some() || source.is_none_or(|s| s == self_id.as_str()));
+        }
         match read_to {
             None if ends => match last_read(rows, r) {
                 Some(p) => {
@@ -552,8 +582,7 @@ fn unread_back(kernel: &Kernel, self_id: &AgentId, rows: &[Value]) -> usize {
         let Some(row_id) = r.get("id").and_then(Value::as_i64) else {
             continue;
         };
-        let ts = r.pointer("/attributes/ts").and_then(Value::as_f64);
-        if row_id < earlier || ts.is_some_and(|t| t < loaded_at) {
+        if was_before(r) {
             before.insert(row_id);
         }
         // the row keeps its sender, not its client: the sender stands as the client
@@ -584,7 +613,7 @@ fn unread_back(kernel: &Kernel, self_id: &AgentId, rows: &[Value]) -> usize {
         life.unread = merged;
     }
     state.changed();
-    n
+    Left { unread: n, unheard }
 }
 
 #[cfg(test)]
@@ -621,7 +650,7 @@ mod tests_owed {
             json!({"id": 2, "role": "user", "content": "a message", "attributes": {"source": "p"}}),
         ];
         assert_eq!(
-            unread_back(&kernel, &id, &rows),
+            unread_back(&kernel, &id, &rows).unread,
             1,
             "only the message counts"
         );
@@ -644,7 +673,7 @@ mod tests_owed {
             json!({"id": 50, "role": "user", "content": "unread at the stop", "attributes": {"source": "p"}}),
         ];
         assert_eq!(
-            unread_back(&kernel, &id, &rows),
+            unread_back(&kernel, &id, &rows).unread,
             1,
             "only the earlier process's message counts"
         );
@@ -667,7 +696,7 @@ mod tests_owed {
             json!({"id": 150, "role": "user", "content": "unread at the kill", "attributes": {"source": "p", "ts": at - 5.0}}),
         ];
         assert_eq!(
-            unread_back(&kernel, &id, &rows),
+            unread_back(&kernel, &id, &rows).unread,
             1,
             "the earlier process's message counts, this process's does not"
         );

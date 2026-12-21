@@ -407,3 +407,68 @@ fn an_agent_with_an_unread_message_at_the_kill_is_told_of_the_restart() {
         );
     });
 }
+
+/// #1318: killed after an answer was stored and before its calls went out: nothing in the
+/// store says they were made, so the agent is told and goes on. An answer whose call was
+/// answered, by an ack even, is not told, nor one whose calls bring no reply back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_answer_whose_calls_left_no_trace_is_told_after_the_restart() {
+    let payload = json!({"type": "send", "text": "work"});
+    let made = call_envelope("w1", payload.clone(), None);
+    let ack = "[reply to 7 \u{b7} w1 send]\n{\"accepted\":true}";
+    let world = |tag: &'static str, said: String, after: Option<&'static str>| async move {
+        let tmp = TempDir::new().unwrap();
+        // the rows below are an earlier process's: under the bound this one loads
+        let kernel = base_kernel(&tmp, |k| {
+            let mut meta = Map::new();
+            meta.insert("next_id".to_string(), json!(1000));
+            k.restore_counter(&meta);
+        })
+        .await;
+        let id = id_for(&tmp, tag);
+        let file = format!("ff_{id}");
+        add_file_bridge(&kernel, &file, &tmp.path().join(".fantastic")).await;
+        let a = add_backend(&kernel, &id, &file).await;
+        let s = script(&a, Vec::new(), Duration::ZERO);
+        *s.responder.lock().unwrap() = Some(Box::new(|msgs: &[Value]| {
+            let recall = last(msgs).trim_start().starts_with(RECALL);
+            let picked = r#"{"expand": [], "why": "fine"}"#;
+            Some(if recall { picked } else { DONE }.to_string())
+        }));
+        let at = |id: i64, mut row: Value| {
+            row["id"] = json!(id);
+            row
+        };
+        put_row(
+            &kernel,
+            &a,
+            at(10, json!({"role": "user", "content": "go"})),
+        )
+        .await;
+        let answer = json!({"role": "assistant", "parent": 10, "content": said});
+        put_row(&kernel, &a, at(11, answer)).await;
+        if let Some(text) = after {
+            put_row(
+                &kernel,
+                &a,
+                at(12, json!({"role": "user", "content": text})),
+            )
+            .await;
+        }
+        let boot = json!({"type": "boot"});
+        fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), boot)])
+            .await;
+        assert!(settle(&kernel).await, "the agent never went quiet");
+        let requests = s.requests.lock().unwrap();
+        requests.iter().map(|m| last(m)).collect::<Vec<_>>()
+    };
+    let asked = world("rt_unheard", made.clone(), None).await;
+    let told = asked
+        .iter()
+        .filter(|m| m.contains("Your last answer made 1 call(s)"));
+    assert_eq!(told.count(), 1, "one pass reads the notice: {asked:?}");
+    let asked = world("rt_heard", made, Some(ack)).await;
+    assert!(asked.is_empty(), "the call was answered: {asked:?}");
+    let asked = world("rt_quiet", call_envelope("w1", payload, Some("null")), None).await;
+    assert!(asked.is_empty(), "no reply was to come: {asked:?}");
+}

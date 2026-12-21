@@ -1643,15 +1643,29 @@ pub(crate) fn route_deadline(kernel: &Kernel) -> f64 {
 /// told by its own dead letter.
 /// Never silent. A call made inside a dispatch (a pass's own store or provider call)
 /// is the pass's plumbing, not the agent's work: the cut message that ran the pass
-/// says it. An agent with messages stored and unread at the stop is told too. Nothing cut
-/// and nothing unread, nothing told.
+/// says it. An agent with messages stored and unread at the stop is told too, and one whose
+/// last answer made calls of which nothing is stored (the kill came before they went out).
+/// Nothing cut and nothing unread, nothing told.
 pub(crate) async fn resume_cut(
     kernel: &Arc<Kernel>,
     self_id: &AgentId,
     cut: &[fantastic_kernel::executions::CutCall],
-    unread: usize,
+    crate::life::Left { unread, unheard }: crate::life::Left,
 ) {
     let me = self_id.as_str();
+    // a call of its own that was cut is told below: the answer's calls had gone out
+    let store = crate::memory::store_of(self_id, kernel).ok();
+    let went = cut.iter().any(|c| {
+        c.caller.as_deref() == Some(me)
+            && c.verb.as_deref() != Some("complete")
+            && store.as_ref().is_none_or(|s| s.as_str() != c.target)
+    });
+    let no_record = (unheard > 0 && !went).then(|| {
+        crate::model_format::fill(
+            crate::model_format::texts::RESTART_NO_RECORD,
+            &[("n", &unheard.to_string())],
+        )
+    });
     let lines: Vec<String> = cut
         .iter()
         .filter_map(|c| {
@@ -1702,16 +1716,21 @@ pub(crate) async fn resume_cut(
         .collect();
     if lines.is_empty() {
         // no call was cut, but messages were stored and unread at the stop: told too
-        if unread > 0 {
-            let text = crate::model_format::fill(
+        let waiting = (unread > 0).then(|| {
+            crate::model_format::fill(
                 crate::model_format::texts::RESTART_UNREAD,
                 &[("n", &unread.to_string())],
-            );
-            crate::life::notice(kernel, self_id, &text, self_id.as_str()).await;
+            )
+        });
+        let told: Vec<String> = no_record.into_iter().chain(waiting).collect();
+        if !told.is_empty() {
+            crate::life::notice(kernel, self_id, &told.join("\n"), self_id.as_str()).await;
         }
         return;
     }
     let text = crate::REFUSALS.render("route.restart", &[("lines", &lines.join("\n"))]);
+    let told: Vec<String> = std::iter::once(text).chain(no_record).collect();
+    let text = told.join("\n");
     // no arrival carries this notice: the agent's own id is its client
     crate::life::notice(kernel, self_id, &text, self_id.as_str()).await;
 }
@@ -1744,6 +1763,18 @@ pub(crate) fn acts(text: &str) -> bool {
     calls_of(crate::grammar::Grammar::shipped(), text)
         .iter()
         .any(acting)
+}
+
+/// How many calls of an answer bring their reply back to the agent that wrote it.
+pub(crate) fn awaited(me: &str, text: &str) -> usize {
+    calls_of(crate::grammar::Grammar::shipped(), text)
+        .iter()
+        .filter(|c| !control(&c.name))
+        .filter(|c| match c.arguments.get("reply_to") {
+            None => true,
+            Some(to) => to.as_str().is_some_and(|t| t == "self" || t == me),
+        })
+        .count()
 }
 
 /// Whether `name` is a control call, not a dispatch: every tool but `send` ends or answers

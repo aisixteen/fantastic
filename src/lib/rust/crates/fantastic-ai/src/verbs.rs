@@ -1337,7 +1337,7 @@ pub async fn boot(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
         };
         let (k2, me2) = (Arc::clone(&k), me.clone());
         crate::life::restore_unread(&k, &me, settle, move |settle, back| async move {
-            let unread = match back {
+            let left = match back {
                 Ok(n) => n,
                 Err(e) => return boot_refused(&k2, &me2, settle, e),
             };
@@ -1354,7 +1354,7 @@ pub async fn boot(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
                     }
                     // WORK THE RESTART CUT (#726) goes on: what the previous process left
                     // in flight is a dead letter now, and this agent is told, once.
-                    crate::route::resume_cut(&k4, &me4, &k4.take_cut(&me4), unread).await;
+                    crate::route::resume_cut(&k4, &me4, &k4.take_cut(&me4), left).await;
                     crate::life::set_paused(&k4, &me4, paused);
                     crate::life::set_booting(&k4, &me4, false);
                     crate::life::wake(&k4, &me4);

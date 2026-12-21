@@ -241,3 +241,6 @@ pub(crate) const RESTART_CUT_TO_YOU: &str = include_str!("res/texts/restart_cut_
 /// A restart notice for an agent that had no call cut but messages it had not read at the
 /// stop: `{n}` of them.
 pub(crate) const RESTART_UNREAD: &str = include_str!("res/texts/restart_unread.txt");
+/// A restart notice for an agent whose last answer made calls the store holds no trace of:
+/// `{n}` of them.
+pub(crate) const RESTART_NO_RECORD: &str = include_str!("res/texts/restart_no_record.txt");
