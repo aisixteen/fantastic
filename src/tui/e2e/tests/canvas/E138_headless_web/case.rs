@@ -51,7 +51,10 @@ pub async fn case(rig: &Rig, page: &(u16, String), nonce: &str, r: &mut Checks, 
     info.insert("note".into(), json!([got.0, got.1]));
     r.set("E138: b1 a second agent's route on the same host", got == (200, nonce.to_string()));
     let log = read_lossy(&rig.log);
-    r.set("E138: b2 the process is headless", !after_mark(&log).contains("fantastic: the canvas:"));
+    // #1296: a headless start names the page its recorded host serves, once, on that host's port
+    let said: Vec<&str> = after_mark(&log).lines().filter(|l| l.contains("fantastic: the canvas:")).collect();
+    info.insert("announced".into(), json!(said));
+    r.set("E138: b2 the headless start names the recorded host's page once", said.len() == 1 && said[0].contains(&format!(":{}/", rig.port)));
     Ok(())
 }
 
