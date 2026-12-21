@@ -3789,6 +3789,12 @@ async fn a_bare_stop_or_interrupt_reaches_only_the_callers_jobs() {
     };
     assert_ne!(of(&mine), "running", "{st}");
     assert_eq!(of(&other), "running", "{st}");
+    // the caller's own killed job is still signalled until it is reaped
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while jobs::alive(&jobs::jobs(&kernel).lock()[0]) {
+        assert!(tokio::time::Instant::now() < deadline, "never reaped");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     let r = send_as(&kernel, "holder", &a, json!({"type": "interrupt"})).await;
     assert_eq!(r, json!({"interrupted": 0}), "another agent's job");
     let r = send_as(
