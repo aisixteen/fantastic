@@ -86,22 +86,53 @@ pub fn resolve_root(root: &str, base: &Path) -> Result<PathBuf, String> {
 /// `fs: path '<path>' escapes root` — the `ValueError` text; the cwd's
 /// `OSError` text when a relative root cannot absolutize ([`realpath`]).
 pub fn resolve(root: &Path, path: &str) -> Result<PathBuf, String> {
-    let root_p = realpath(root)?;
-    if is_absolute(path) {
-        // An absolute path is a hard escape — refused, never silently re-rooted
-        // (a stripped slash would serve `/etc/passwd` as `root/etc/passwd`).
-        return Err(TEXTS.render(
+    clamp(root, path).map_err(Clamp::into_text)
+}
+
+/// Does the clamp refuse `path` ITSELF — absolute, or landing outside `root`
+/// through `..` or a symlink — as [`resolve`] would? That is the caller's
+/// argument at fault; an OS failure while resolving is not, and answers `false`.
+#[must_use]
+pub fn escapes(root: &Path, path: &str) -> bool {
+    matches!(clamp(root, path), Err(Clamp::Escapes(_)))
+}
+
+/// Why [`clamp`] refused: the path escapes the root (the caller's argument), or
+/// the OS failed while resolving it.
+enum Clamp {
+    Escapes(String),
+    Os(String),
+}
+
+impl Clamp {
+    fn into_text(self) -> String {
+        match self {
+            Self::Escapes(e) | Self::Os(e) => e,
+        }
+    }
+}
+
+/// [`resolve`], its refusal told apart: an escape or an OS failure.
+fn clamp(root: &Path, path: &str) -> Result<PathBuf, Clamp> {
+    let root_p = realpath(root).map_err(Clamp::Os)?;
+    let escapes = |root_p: &Path| {
+        Clamp::Escapes(TEXTS.render(
             "path_escapes",
             &[
                 ("path", &quote_str(path)),
-                ("hint", &not_found_hint(&root_p, path)),
+                ("hint", &not_found_hint(root_p, path)),
             ],
-        ));
+        ))
+    };
+    if is_absolute(path) {
+        // An absolute path is a hard escape — refused, never silently re-rooted
+        // (a stripped slash would serve `/etc/passwd` as `root/etc/passwd`).
+        return Err(escapes(&root_p));
     }
     let target = if path.is_empty() {
         root_p.clone()
     } else {
-        realpath(&root_p.join(path))?
+        realpath(&root_p.join(path)).map_err(Clamp::Os)?
     };
     if !target.starts_with(&root_p) {
         // the two paths said, LOUD: the error text names neither
@@ -111,13 +142,7 @@ pub fn resolve(root: &Path, path: &str) -> Result<PathBuf, String> {
             target.display(),
             root_p.display()
         );
-        return Err(TEXTS.render(
-            "path_escapes",
-            &[
-                ("path", &quote_str(path)),
-                ("hint", &not_found_hint(&root_p, path)),
-            ],
-        ));
+        return Err(escapes(&root_p));
     }
     Ok(target)
 }

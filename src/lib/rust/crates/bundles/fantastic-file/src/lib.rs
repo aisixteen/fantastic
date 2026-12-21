@@ -318,6 +318,11 @@ impl Handler for FileBundle {
                             Ok(r) => r.to_path_buf(),
                             Err(e) => return Ok((Some(e), None)),
                         };
+                        // a path no hold can be on (absolute, or leading out) is the
+                        // caller's argument: refused, never read as the root's hold
+                        if norm(p).is_none() {
+                            return Ok((Some(path_refusal("unwatch_path", "path", &r, p)), None));
+                        }
                         self.watch.unwatch_path(agent_id, &r, p, kernel)
                     }
                     // `watch` and `reveal` are a VIEW's verbs (answered above, by the
@@ -389,6 +394,40 @@ pub(crate) fn clamped(root: &Result<PathBuf, String>) -> Result<&Path, Value> {
     }
 }
 
+/// An `fs` refusal of the caller's path `arg`, answered by WHOSE fault it is
+/// (#1287, #1293): a path the clamp refuses ITSELF — absolute, or landing outside the
+/// root through `..` or a symlink — is the caller's argument, `bad_arg`, its text
+/// saying paths are relative to the root and naming it; anything else (the OS
+/// failed) is `transport_error`, a call that may be right.
+pub(crate) fn fs_refusal(verb: &str, arg: &str, root: &Path, path: &str, e: String) -> Value {
+    if fantastic_fs::escapes(root, path) {
+        path_refusal(verb, arg, root, path)
+    } else {
+        rf::refusal(rf::TRANSPORT_ERROR, e)
+    }
+}
+
+/// The caller's path `arg` refused as absolute or leading out of the clamped `root`:
+/// `bad_arg`, its text saying paths are relative to the root and naming it.
+pub(crate) fn path_refusal(verb: &str, arg: &str, root: &Path, path: &str) -> Value {
+    let key = if is_absolute(path) {
+        "path_absolute"
+    } else {
+        "path_out_of_root"
+    };
+    rf::bad(
+        verb,
+        arg,
+        &REFUSALS.render(
+            key,
+            &[
+                ("path", &quote_str(path)),
+                ("hint", &fantastic_fs::not_found_hint(root, path)),
+            ],
+        ),
+    )
+}
+
 /// The record's `readonly` flag (declared a boolean with its default).
 pub(crate) fn readonly_flag(meta: &Map<String, Value>) -> bool {
     record::RECORD
@@ -450,11 +489,11 @@ fn read_stream_reply(
             rf::with(&mut v, "path", json!(path_str));
             return (v, None);
         }
-        Err(e) => return (rf::refusal(rf::TRANSPORT_ERROR, e), None),
+        Err(e) => return (fs_refusal("read_stream", "path", root, path_str, e), None),
     }
     let (chunk, size) = match fantastic_fs::read_chunk(root, path_str, offset, length) {
         Ok(c) => c,
-        Err(e) => return (rf::refusal(rf::TRANSPORT_ERROR, e), None),
+        Err(e) => return (fs_refusal("read_stream", "path", root, path_str, e), None),
     };
     let next_offset = offset + chunk.len() as u64;
     let mut out = Map::new();
@@ -480,8 +519,9 @@ fn read_stream_reply(
 
 /// A path a MUTATING verb names must be INSIDE the root: one that resolves to the
 /// root itself (`.`) is `bad_arg`, so `delete {path:".", recursive:true}` can never
-/// remove the whole served store — the root is the boundary, not an operand. The
-/// shape of the argument (non-empty, root-relative) is the declaration's.
+/// remove the whole served store — the root is the boundary, not an operand. A path
+/// the clamp refuses (absolute, or leading out of the root) is `bad_arg` too
+/// ([`fs_refusal`]); non-empty is the declaration's.
 fn target_arg<'a>(
     verb: &str,
     root: &Result<PathBuf, String>,
@@ -492,7 +532,7 @@ fn target_arg<'a>(
     match fantastic_fs::resolve(root, p) {
         Ok(target) if target == root => Err(rf::bad(verb, name, REFUSALS.text("not_the_root"))),
         Ok(_) => Ok(p),
-        Err(e) => Err(rf::refusal(rf::TRANSPORT_ERROR, e)),
+        Err(e) => Err(fs_refusal(verb, name, root, p, e)),
     }
 }
 
@@ -527,7 +567,7 @@ fn write_stream_reply(
             "offset": offset,
             "size": size,
         }),
-        Err(e) => rf::refusal(rf::TRANSPORT_ERROR, e),
+        Err(e) => fs_refusal("write_stream", "path", root, path_str, e),
     }
 }
 
@@ -666,8 +706,9 @@ fn pump_read(p: Pumping, read: fantastic_kernel::Outcome) -> PumpStep {
             .filter(|_| rmeta.is_object())
             .and_then(|b| b.into_at("bytes"))
         else {
-            return p.done(rf::refusal(
-                rf::TRANSPORT_ERROR,
+            return p.done(pump_end_refusal(
+                &rmeta,
+                "source_path",
                 REFUSALS.render(
                     "pump_read_failed",
                     &[("src", &quote_str(&p.src)), ("meta", &rmeta.to_string())],
@@ -687,12 +728,27 @@ fn pump_read(p: Pumping, read: fantastic_kernel::Outcome) -> PumpStep {
     })
 }
 
+/// A pump END refused: an end that refused its `path` as the caller's argument
+/// (`bad_arg`: absolute, or leading out of its root) refuses the pump's `arg` the
+/// same way (#1287) — the pump's caller named that path; any other failure is the
+/// transport between the ends.
+fn pump_end_refusal(end: &Value, arg: &str, text: String) -> Value {
+    if end.get("reason") == Some(&json!(rf::BAD_ARG)) && end.get("arg") == Some(&json!("path")) {
+        let mut v = rf::refusal(rf::BAD_ARG, text);
+        rf::with(&mut v, "arg", json!(arg));
+        v
+    } else {
+        rf::refusal(rf::TRANSPORT_ERROR, text)
+    }
+}
+
 /// A write settled: the pump goes on, or ends.
 fn pump_wrote(mut p: Pumping, rmeta: Value, wmeta: Value) -> PumpStep {
     Box::pin(async move {
         if !wmeta.is_object() || wmeta.get("error").is_some_and(|e| !e.is_null()) {
-            return p.done(rf::refusal(
-                rf::TRANSPORT_ERROR,
+            return p.done(pump_end_refusal(
+                &wmeta,
+                "sink_path",
                 REFUSALS.render(
                     "pump_write_failed",
                     &[("sink", &quote_str(&p.sink)), ("meta", &wmeta.to_string())],
@@ -836,9 +892,11 @@ fn unexposed(verb: &str, path: &str) -> Value {
     v
 }
 
-/// THE CLAMP FIRST, then the list, on BOTH ends.
+/// THE CLAMP FIRST, then the list, on BOTH ends. `arg` names the argument that
+/// carried `path`, for the refusal of a path the clamp refuses ([`fs_refusal`]).
 pub(crate) fn gate_path(
     verb: &str,
+    arg: &str,
     root: &Result<PathBuf, String>,
     allow: &[String],
     path: &str,
@@ -848,7 +906,7 @@ pub(crate) fn gate_path(
         Err(e) => return Some(e),
     };
     if let Err(e) = fantastic_fs::resolve(r, path) {
-        return Some(rf::refusal(rf::TRANSPORT_ERROR, e));
+        return Some(fs_refusal(verb, arg, r, path, e));
     }
     // BOTH ends: the path as asked AND the file it lands on.
     (!(exposed(allow, path) && lands_exposed(r, allow, path))).then(|| unexposed(verb, path))
@@ -871,36 +929,36 @@ fn exposure(
             if leads_to(&allow, p) {
                 return None;
             }
-            gate_path("list", root, &allow, p)
+            gate_path("list", "path", root, &allow, p)
         }
         Call::ReadStream(a) => {
             let p = a.path.as_str();
-            gate_path("read_stream", root, &allow, p)
+            gate_path("read_stream", "path", root, &allow, p)
         }
         Call::WatchPath(a) => {
             let p = a.path.as_str();
-            gate_path("watch_path", root, &allow, p)
+            gate_path("watch_path", "path", root, &allow, p)
         }
         Call::WriteStream(a) => {
             if readonly {
                 return None;
             }
             let p = a.path.as_str();
-            gate_path("write_stream", root, &allow, p)
+            gate_path("write_stream", "path", root, &allow, p)
         }
         Call::Delete(a) => {
             if readonly {
                 return None;
             }
             let p = target_arg("delete", root, "path", &a.path).ok()?;
-            gate_path("delete", root, &allow, p)
+            gate_path("delete", "path", root, &allow, p)
         }
         Call::Mkdir(a) => {
             if readonly {
                 return None;
             }
             let p = target_arg("mkdir", root, "path", &a.path).ok()?;
-            gate_path("mkdir", root, &allow, p)
+            gate_path("mkdir", "path", root, &allow, p)
         }
         Call::Rename(a) => {
             if readonly {
@@ -908,8 +966,8 @@ fn exposure(
             }
             let old = target_arg("rename", root, "old_path", &a.old_path).ok()?;
             let new = target_arg("rename", root, "new_path", &a.new_path).ok()?;
-            gate_path("rename", root, &allow, old)
-                .or_else(|| gate_path("rename", root, &allow, new))
+            gate_path("rename", "old_path", root, &allow, old)
+                .or_else(|| gate_path("rename", "new_path", root, &allow, new))
         }
         _ => None,
     }
@@ -990,7 +1048,7 @@ fn list_reply(agent_id: &AgentId, root: &Result<PathBuf, String>, a: &verbs::Lis
                 &REFUSALS.render("not_a_dir", &[("path", &quote_str(path_str))]),
             )
         }
-        Err(e) => return rf::refusal(rf::TRANSPORT_ERROR, e),
+        Err(e) => return fs_refusal("list", "path", root, path_str, e),
     };
     let mut files: Vec<Value> = Vec::new();
     for entry in entries {

@@ -1206,3 +1206,20 @@ async fn a_subscribe_in_flight_when_its_view_is_deleted_takes_no_hold() {
         );
     }
 }
+
+/// #1287/#1293: an `unwatch_path` whose path no hold can be on (absolute, or leading out
+/// of the root) is the caller's `bad_arg`, and the caller's hold on the root stays.
+#[tokio::test]
+async fn an_unwatch_of_a_path_outside_the_root_is_refused_and_keeps_the_roots_hold() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = kernel(&tmp).await;
+    let held = call(&k, "fb", json!({"type": "watch_path", "path": "."})).await;
+    assert_eq!(held["paths"], json!(["."]), "{held}");
+    for p in ["/etc", "../up"] {
+        let r = call(&k, "fb", json!({"type": "unwatch_path", "path": p})).await;
+        assert_eq!(r["reason"], "bad_arg", "{p}: {r}");
+        assert_eq!(r["arg"], "path", "{p}: {r}");
+    }
+    let still = call(&k, "fb", json!({"type": "unwatch_path", "path": "nobody"})).await;
+    assert_eq!(still["paths"], json!(["."]), "the root's hold was dropped: {still}");
+}

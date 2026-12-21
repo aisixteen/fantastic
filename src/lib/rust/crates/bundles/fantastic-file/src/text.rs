@@ -175,7 +175,7 @@ fn text_gate<'a>(
     if mutate && readonly {
         return Err(readonly_refusal());
     }
-    if let Some(err) = gate_path(verb, root, &allow_list(meta), path) {
+    if let Some(err) = gate_path(verb, "path", root, &allow_list(meta), path) {
         return Err(err);
     }
     clamped(root)
@@ -510,7 +510,7 @@ async fn edit(
         if plan.iter().any(|p| norm(&p.path) == norm(path)) {
             return rf::bad("edit", "edits", crate::REFUSALS.text("path_once"));
         }
-        if let Some(gate) = gate_path("edit", root, &allow, path) {
+        if let Some(gate) = gate_path("edit", "edits", root, &allow, path) {
             return gate;
         }
         if named {
