@@ -110,7 +110,7 @@ Width in columns.
 Height in rows.
 
 @@ verb.ack
-Flow control from a streaming consumer (an xterm acks each `output` chunk after parsing it): the reader pauses past 100K unacked chars and resumes under 5K. After an `output` replay the reader does not pause for the backlog until this viewer's first ack or its stream ends. Returns {unacked, paused}.
+Flow control from a streaming consumer (an xterm acks each `output` chunk after parsing it): while anything watches this agent, the reader pauses past 100K unacked chars and resumes under 5K. After an `output` replay the reader does not pause for the backlog until this viewer's first ack or its stream ends. Returns {unacked, paused}.
 
 @@ verb.ack.job_id
 The PTY job.

@@ -971,6 +971,11 @@ impl PtyMaster {
         self.output.lock().await.read(buf).await
     }
 
+    /// Always: the console closes with the job's exit, so a read then ends.
+    pub fn held(&self) -> bool {
+        true
+    }
+
     /// Write `data` as typed input, all of it. The input pipe is synchronous, so
     /// the write runs on the blocking pool (the console reads its input
     /// continuously, so it does not stay there).

@@ -212,7 +212,7 @@ pub struct Resize {
     pub rows: u16,
 }
 
-/// Flow control from a streaming consumer (an xterm acks each `output` chunk after parsing it): the reader pauses past 100K unacked chars and resumes under 5K. After an `output` replay the reader does not pause for the backlog until this viewer's first ack or its stream ends. Returns {unacked, paused}.
+/// Flow control from a streaming consumer (an xterm acks each `output` chunk after parsing it): while anything watches this agent, the reader pauses past 100K unacked chars and resumes under 5K. After an `output` replay the reader does not pause for the backlog until this viewer's first ack or its stream ends. Returns {unacked, paused}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Ack {

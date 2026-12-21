@@ -348,6 +348,18 @@ impl PtyMaster {
         }
     }
 
+    /// Whether a read would answer now: something the job wrote is unread, or the
+    /// terminal has ended.
+    pub fn held(&self) -> bool {
+        let mut p = libc::pollfd {
+            fd: self.0.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: one valid pollfd on an fd we own; a zero timeout never blocks.
+        unsafe { libc::poll(&mut p, 1, 0) > 0 }
+    }
+
     /// One write of `data` as typed input; may write short (a full tty buffer).
     pub async fn write(&self, data: &[u8]) -> std::io::Result<usize> {
         loop {
