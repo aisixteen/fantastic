@@ -8207,6 +8207,9 @@ mod no_thinking_leak;
 /// A chain in flight across a kernel restart (#726).
 #[path = "tests_restart.rs"]
 mod restart;
+/// A stop, a pause or a message that lands between two store writes (#1318).
+#[path = "tests_stop_windows.rs"]
+mod stop_windows;
 /// The person's questions: asked by the chat of itself, held in its history (#1260).
 #[path = "tests_asked.rs"]
 mod tests_asked;

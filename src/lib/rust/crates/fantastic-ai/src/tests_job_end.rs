@@ -518,3 +518,40 @@ async fn a_stopped_pass_with_no_jobs_leaves_the_next_message_to_wake() {
         "a message was kept late"
     );
 }
+
+/// A PAUSE IS NO STOP (#1318): a job of a pass the pause ended is held when it ends, and the
+/// resume wakes one pass that reads its end.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_job_that_ends_while_its_agent_is_paused_is_read_after_the_resume() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend, _, started) = with_jobs(&tmp, "jobpause").await;
+    let s = script(
+        &backend,
+        vec![pass(start("self")), pass(DONE), pass(DONE)],
+        Duration::ZERO,
+    );
+    let first = s.hold_next();
+    let go = json!({"type": "send", "text": "build it", "client_id": "o"});
+    let _ = op(&kernel, &backend, go).await;
+    assert!(until_passes(&s, 1).await, "the first pass never started");
+    let _second = s.hold_next();
+    first.notify_one();
+    assert!(until_passes(&s, 2).await, "the start's reply woke no pass");
+    let r = op(&kernel, &backend, json!({"type": "pause"})).await;
+    assert_eq!(r["paused"], json!(true), "{r}");
+    let id = job(&started, 0);
+    let r = op(
+        &kernel,
+        &AgentId::from(JOBS),
+        json!({"type": "end", "job_id": id}),
+    )
+    .await;
+    assert_eq!(r["taken"]["paused"], json!(true), "{r}");
+    assert_eq!(s.passes_served(), 2, "a paused agent runs no pass");
+    let r = op(&kernel, &backend, json!({"type": "resume"})).await;
+    assert_eq!(r, json!({"resumed": true, "released": 1}));
+    assert!(settle(&kernel).await, "the agents never went quiet");
+    assert_eq!(s.passes_served(), 3, "one pass reads the end");
+    assert!(s.request(2).contains(&ended(id)));
+    assert!(late_rows(&kernel, &backend).await.is_empty());
+}

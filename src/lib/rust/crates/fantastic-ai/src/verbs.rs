@@ -205,6 +205,9 @@ pub(crate) async fn close_stopped<R, F, Fut>(
         p.publisher.push(evs, true).await;
         parts_guard = Some(p);
     }
+    // THE ANSWER IS WRITTEN ALREADY: that row stays the pass's one answer, the notice says
+    // which of its calls did not go out
+    let written = entry.answer;
     let who = entry
         .stopped_by
         .clone()
@@ -212,8 +215,8 @@ pub(crate) async fn close_stopped<R, F, Fut>(
         .unwrap_or_else(|| "cancel".to_string());
     let (shown, notice) = crate::stream_parts::stop_rows(&entry.text_so_far, &who);
     let mut rows = Vec::new();
-    let mut prev = entry.answers;
-    if let Some(text) = shown {
+    let mut prev = written.unwrap_or(entry.answers);
+    if let Some(text) = shown.filter(|_| written.is_none()) {
         let answer_id = kernel.mint_id();
         let mut row = json!({
             "role": "assistant",
@@ -282,6 +285,33 @@ pub async fn stop<R, F, Fut>(
     F: FnOnce(R, Value) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
+    stop_by(
+        agent_id,
+        stream_id,
+        who,
+        crate::life::abandon,
+        kernel,
+        rec,
+        next,
+    )
+    .await;
+}
+
+/// [`stop`], the pass ended by `ends`: a `stop` counts as one ([`crate::life::abandon`]), a
+/// pause does not ([`crate::life::supersede`]): what its calls bring is held for the resume.
+pub(crate) async fn stop_by<R, F, Fut>(
+    agent_id: &AgentId,
+    stream_id: Option<&str>,
+    who: String,
+    ends: fn(&Kernel, &AgentId) -> Option<CurrentEntry>,
+    kernel: &Arc<Kernel>,
+    rec: R,
+    next: F,
+) where
+    R: Send + 'static,
+    F: FnOnce(R, Value) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = ()> + Send + 'static,
+{
     let state = state_for(kernel, agent_id);
     let current = state
         .current_meta
@@ -308,10 +338,21 @@ pub async fn stop<R, F, Fut>(
         }
     }
     // THE PASS ENDS NOW: its request's settle acts on nothing from here
-    crate::life::abandon(kernel, agent_id);
-    let Some(mut entry) = crate::state::take_current(kernel, agent_id) else {
+    let Some(mut entry) = ends(kernel, agent_id) else {
         return next(rec, json!({"stopped": false})).await;
     };
+    // ITS MESSAGES ARE UNREAD AGAIN (a pause before its first request): nothing was said or
+    // asked, so no row closes them
+    let unread = state
+        .life
+        .lock()
+        .expect("life poisoned")
+        .unread
+        .first()
+        .map(|a| a.row_id);
+    if unread.is_some() && unread == entry.tail.first().map(|a| a.row_id) {
+        return next(rec, json!({"stopped": true})).await;
+    }
     entry.stopped_by = Some(who);
     // the request in flight: an in-process provider's read drops its stream on the
     // abort; the kernel's cancel reaches the provider's `complete` (#177)
@@ -1262,12 +1303,8 @@ pub async fn boot(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
     crate::state::bump_incarnation(kernel, agent_id);
     // A new incarnation starts with no pass: a request of the previous one that settles
     // now acts on nothing.
-    crate::life::abandon(kernel, agent_id);
+    let _ = crate::life::abandon(kernel, agent_id);
     crate::life::forget_unread(kernel, agent_id);
-    *state_for(kernel, agent_id)
-        .current_meta
-        .lock()
-        .expect("current poisoned") = None;
     if let Err(e) = crate::memory::store_of(agent_id, kernel) {
         let mut r = refusal(MISSING_ARG, e.0);
         with(&mut r, "arg", json!("memory_store_id"));

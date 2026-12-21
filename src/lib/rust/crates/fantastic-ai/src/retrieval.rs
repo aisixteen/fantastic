@@ -607,16 +607,18 @@ pub(crate) async fn context_clear(
         kernel,
         (why, settle),
         move |(why, settle), head| async move {
-            let members: Vec<i64> = match head {
-                Ok(h) => h
-                    .iter()
-                    .filter(|r| {
-                        !r.get("kind")
-                            .and_then(Value::as_str)
-                            .is_some_and(|k| crate::memory::BOOKKEEPING.contains(&k))
-                    })
-                    .filter_map(|r| r.get("id").and_then(Value::as_i64))
-                    .collect(),
+            let (members, paused): (Vec<i64>, _) = match head {
+                Ok(h) => (
+                    h.iter()
+                        .filter(|r| {
+                            !r.get("kind")
+                                .and_then(Value::as_str)
+                                .is_some_and(|k| crate::memory::BOOKKEEPING.contains(&k))
+                        })
+                        .filter_map(|r| r.get("id").and_then(Value::as_i64))
+                        .collect(),
+                    crate::pause::held(&k, &me).then(|| crate::pause::again(&h)),
+                ),
                 Err(e) => return settle.with(Err::<Value, _>(e)),
             };
             let why: String = py_split_whitespace(why.as_deref().unwrap_or(""))
@@ -645,7 +647,8 @@ pub(crate) async fn context_clear(
                 ),
             });
             let (me2, k2) = (me.clone(), Arc::clone(&k));
-            crate::steps::append(&me, &k, &[row], settle, move |settle, r| async move {
+            let rows: Vec<Value> = std::iter::once(row).chain(paused).collect();
+            crate::steps::append(&me, &k, &rows, settle, move |settle, r| async move {
                 if let Err(e) = r {
                     return settle.with(Err::<Value, _>(e));
                 }

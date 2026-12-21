@@ -1,0 +1,484 @@
+//! A stop, a pause, a forced message or the kernel's own stop that lands while a pass is
+//! reading or writing its rows (#1318). The store here holds the call a test names until the
+//! test lets it go, so each window is entered exactly.
+
+use super::*;
+use fantastic_kernel::test_support::send_settled;
+use fantastic_ram_store::verbs::Call as StoreCall;
+use fantastic_ram_store::RamStoreBundle;
+use std::sync::Mutex;
+
+const DONE: &str = r#"{"name":"done","arguments":{}}"#;
+
+type Wanted = fn(&StoreCall) -> bool;
+
+/// One call the store holds: `reached` once it is there, answered after `open`.
+struct Held {
+    wanted: Wanted,
+    refuse: bool,
+    reached: tokio::sync::Notify,
+    open: tokio::sync::Notify,
+}
+
+/// The calls the store will hold, each once.
+#[derive(Default)]
+struct Holds(Mutex<Vec<Arc<Held>>>);
+
+impl Holds {
+    fn add(&self, wanted: Wanted, refuse: bool) -> Arc<Held> {
+        let held = Arc::new(Held {
+            wanted,
+            refuse,
+            reached: tokio::sync::Notify::new(),
+            open: tokio::sync::Notify::new(),
+        });
+        self.0.lock().unwrap().push(Arc::clone(&held));
+        held
+    }
+
+    /// The next call `wanted` picks is held.
+    fn next(&self, wanted: Wanted) -> Arc<Held> {
+        self.add(wanted, false)
+    }
+
+    /// The next call `wanted` picks is refused.
+    fn refuse(&self, wanted: Wanted) {
+        self.add(wanted, true).open.notify_one();
+    }
+}
+
+impl Held {
+    async fn reached(&self) {
+        tokio::time::timeout(Duration::from_secs(10), self.reached.notified())
+            .await
+            .expect("the held store call was never made");
+    }
+}
+
+/// The RAM store behind [`Holds`].
+struct HeldStore(RamStoreBundle, Arc<Holds>);
+
+#[async_trait]
+impl Handler for HeldStore {
+    type Call = StoreCall;
+    fn name(&self) -> &str {
+        Handler::name(&self.0)
+    }
+    fn man(&self) -> &'static str {
+        Handler::man(&self.0)
+    }
+    fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
+        Handler::verbs(&self.0)
+    }
+    fn record(&self) -> &'static fantastic_kernel::RecordDecl {
+        Handler::record(&self.0)
+    }
+    async fn handle(
+        &self,
+        agent_id: &AgentId,
+        call: Self::Call,
+        kernel: &Arc<Kernel>,
+    ) -> Result<Reply, BundleError> {
+        let held = {
+            let mut holds = self.1 .0.lock().unwrap();
+            let at = holds.iter().position(|h| (h.wanted)(&call));
+            at.map(|i| holds.remove(i))
+        };
+        if let Some(h) = held {
+            h.reached.notify_one();
+            h.open.notified().await;
+            if h.refuse {
+                return Err("the store is full".into());
+            }
+        }
+        Handler::handle(&self.0, agent_id, call, kernel).await
+    }
+}
+
+/// Whether `call` writes a row whose field `key` is `value`.
+fn writes(call: &StoreCall, key: &str, value: &str) -> bool {
+    matches!(call, StoreCall::Append(a) if a.rows.iter().any(|r| r.rest.get(key) == Some(&json!(value))))
+}
+
+fn an_answer(call: &StoreCall) -> bool {
+    writes(call, "role", "assistant")
+}
+
+fn a_stopped_row(call: &StoreCall) -> bool {
+    writes(call, "kind", "stopped")
+}
+
+fn an_error_row(call: &StoreCall) -> bool {
+    writes(call, "kind", "error")
+}
+
+fn a_pause_row(call: &StoreCall) -> bool {
+    writes(call, "kind", "pause")
+}
+
+fn a_read(call: &StoreCall) -> bool {
+    matches!(call, StoreCall::Read(_))
+}
+
+async fn world(tmp: &TempDir, tag: &str) -> (Arc<Kernel>, AgentId, Arc<Holds>) {
+    let holds = Arc::new(Holds::default());
+    let store = HeldStore(RamStoreBundle::default(), Arc::clone(&holds));
+    let kernel = base_kernel(tmp, |k| {
+        k.bundles
+            .register(fantastic_ram_store::HANDLER_MODULE, store);
+    })
+    .await;
+    let id = id_for(tmp, tag);
+    let file = format!("ff_{id}");
+    add_file_bridge(&kernel, &file, &tmp.path().join(".fantastic")).await;
+    let agent = add_backend(&kernel, &id, &file).await;
+    (kernel, agent, holds)
+}
+
+async fn op(kernel: &Arc<Kernel>, agent: &AgentId, payload: Value) -> Value {
+    send_settled(kernel, vec![Item::new(agent.clone(), payload)])
+        .await
+        .remove(0)
+        .result
+}
+
+async fn say(kernel: &Arc<Kernel>, agent: &AgentId, text: &str) {
+    let r = op(
+        kernel,
+        agent,
+        json!({"type": "send", "text": text, "client_id": "t"}),
+    )
+    .await;
+    // a paused agent holds it, any other accepts it
+    let taken = r["accepted"] == json!(true) || r["paused"] == json!(true);
+    assert!(taken, "{r}");
+}
+
+/// No pass of `agent` runs (it may hold messages, so it is not quiet).
+async fn until_idle(kernel: &Arc<Kernel>, agent: &AgentId) {
+    until_life(kernel, "no pass", agent, |l| !l.running && l.open == 0).await;
+}
+
+/// The stored rows of `agent` with `key` = `value`.
+async fn rows_with(kernel: &Arc<Kernel>, agent: &AgentId, key: &str, value: &str) -> Vec<Value> {
+    let rows = history_of(kernel, agent).await.expect("the history reads");
+    rows.into_iter().filter(|r| r[key] == value).collect()
+}
+
+/// An answer that calls `peer`.
+fn calls(peer: &AgentId) -> String {
+    let payload = json!({"type": "send", "text": "work", "client_id": "t"});
+    call_envelope(peer.as_str(), payload, Some("self"))
+}
+
+/// A stop while the answer row is being written: the row stays, once, the notice names the
+/// call that did not go out, and it does not go out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_while_the_answer_is_stored_sends_none_of_its_calls() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a, holds) = world(&tmp, "sw_answer").await;
+    let b = add_peer(&kernel, &tmp, &a).await;
+    let _sa = script(
+        &a,
+        vec![pass(format!("on it {}", calls(&b)))],
+        Duration::ZERO,
+    );
+    let sb = script(&b, vec![pass(DONE)], Duration::ZERO);
+    let answer = holds.next(an_answer);
+    say(&kernel, &a, "go").await;
+    answer.reached().await;
+    let r = op(&kernel, &a, json!({"type": "stop"})).await;
+    assert_eq!(r["stopped"], json!(true), "{r}");
+    answer.open.notify_one();
+    assert!(settle(&kernel).await, "the agents never went quiet");
+    assert_eq!(sb.passes_served(), 0, "a call of the stopped answer ran");
+    let answers = rows_with(&kernel, &a, "role", "assistant").await;
+    assert_eq!(answers.len(), 1, "the answer is stored once: {answers:?}");
+    let stopped = rows_with(&kernel, &a, "kind", "stopped").await;
+    assert_eq!(stopped[0]["parent"], answers[0]["id"]);
+    let said = stopped[0]["content"].as_str().unwrap();
+    assert!(
+        said.contains(b.as_str()),
+        "the unsent call is named: {said}"
+    );
+}
+
+/// A forced message in the same window finds a finished answer: it is not marked as cut, its
+/// call goes out, and the message is read next.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_forced_send_while_the_answer_is_stored_cuts_nothing() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a, holds) = world(&tmp, "sw_force").await;
+    let b = add_peer(&kernel, &tmp, &a).await;
+    let first = pass(format!("on it {}", calls(&b)));
+    let sa = script(&a, vec![first, pass(DONE)], Duration::ZERO);
+    let sb = script(&b, vec![pass(DONE)], Duration::ZERO);
+    let answer = holds.next(an_answer);
+    say(&kernel, &a, "go").await;
+    answer.reached().await;
+    let forced = json!({"type": "send", "text": "and this", "client_id": "t", "force": true});
+    let r = op(&kernel, &a, forced).await;
+    assert_eq!(r["accepted"], json!(true), "{r}");
+    answer.open.notify_one();
+    assert!(settle(&kernel).await, "the agents never went quiet");
+    assert_eq!(sb.passes_served(), 1, "the finished answer's call went out");
+    assert!(sa.request(1).contains("and this"), "the message is read");
+    let rows = history_of(&kernel, &a).await.unwrap();
+    let cut = rows
+        .iter()
+        .filter_map(|r| r["content"].as_str())
+        .any(|c| c.contains("cut off by a new message"));
+    assert!(!cut, "a finished answer is not cut: {rows:?}");
+}
+
+/// A pass that gives up while the next one is starting does not take the next one's entry:
+/// that pass and the message after it are both read.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pass_that_gives_up_after_a_stop_leaves_the_next_pass_alone() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a, holds) = world(&tmp, "sw_giveup").await;
+    let s = script(
+        &a,
+        vec![vec![ScriptEvent::HttpFail(404)], pass(DONE), pass(DONE)],
+        Duration::ZERO,
+    );
+    let error = holds.next(an_error_row);
+    say(&kernel, &a, "one").await;
+    error.reached().await;
+    let r = op(&kernel, &a, json!({"type": "stop"})).await;
+    assert_eq!(r["stopped"], json!(true), "{r}");
+    // the next pass is at its second read, its entry set, while the first one gives up
+    holds.next(a_read).open.notify_one();
+    let gate = holds.next(a_read);
+    say(&kernel, &a, "two").await;
+    gate.reached().await;
+    error.open.notify_one();
+    let stored = |k: &Kernel| {
+        let head = crate::memory::cached_head(&a, k).unwrap_or_default();
+        head.iter().any(|r| r["kind"] == "error")
+    };
+    while !stored(&kernel) {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    // what the first pass does after its row; nothing tells when it is over
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    gate.open.notify_one();
+    assert!(
+        settle(&kernel).await,
+        "the agent counts as running for good"
+    );
+    say(&kernel, &a, "three").await;
+    assert!(settle(&kernel).await, "the agent never went quiet");
+    assert_eq!(s.passes_served(), 3);
+}
+
+/// A stop while a pass still reads its history ends that pass: the model is not asked.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_during_a_passes_first_read_ends_it() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a, holds) = world(&tmp, "sw_read").await;
+    let s = script(&a, vec![pass(DONE)], Duration::ZERO);
+    let read = holds.next(a_read);
+    say(&kernel, &a, "go").await;
+    read.reached().await;
+    let r = op(&kernel, &a, json!({"type": "stop"})).await;
+    assert_eq!(r["stopped"], json!(true), "{r}");
+    read.open.notify_one();
+    assert!(settle(&kernel).await, "the agent never went quiet");
+    assert_eq!(s.passes_served(), 0, "the stopped pass asked the model");
+}
+
+/// A pause in the same window: the model is not asked, the message no request carried is
+/// held, and the resume reads it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pause_during_a_passes_first_read_holds_its_message() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a, holds) = world(&tmp, "sw_pause").await;
+    let s = script(&a, vec![pass(DONE)], Duration::ZERO);
+    let read = holds.next(a_read);
+    say(&kernel, &a, "go").await;
+    read.reached().await;
+    // the pause reads the head too: its own read is let through
+    let r = op(&kernel, &a, json!({"type": "pause"})).await;
+    assert_eq!(r, json!({"paused": true, "held": 1}));
+    read.open.notify_one();
+    until_idle(&kernel, &a).await;
+    assert_eq!(s.passes_served(), 0, "the paused pass asked the model");
+    let r = op(&kernel, &a, json!({"type": "resume"})).await;
+    assert_eq!(r, json!({"resumed": true, "released": 1}));
+    assert!(settle(&kernel).await, "the agent never went quiet");
+    assert_eq!(s.passes_served(), 1, "one pass reads the held message");
+}
+
+/// A message that arrives while a pause writes the stopped pass's row starts no pass.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_during_a_pauses_writes_is_held() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a, holds) = world(&tmp, "sw_pausing").await;
+    let s = script(&a, vec![pass(DONE), pass(DONE)], Duration::ZERO);
+    let _held = s.hold_next();
+    say(&kernel, &a, "one").await;
+    assert!(until_passes(&s, 1).await, "the pass never asked");
+    let row = holds.next(a_stopped_row);
+    let (k, me) = (Arc::clone(&kernel), a.clone());
+    let pause = tokio::spawn(async move { op(&k, &me, json!({"type": "pause"})).await });
+    row.reached().await;
+    say(&kernel, &a, "two").await;
+    row.open.notify_one();
+    let r = pause.await.unwrap();
+    assert_eq!(r, json!({"paused": true, "held": 1}));
+    until_idle(&kernel, &a).await;
+    assert_eq!(s.passes_served(), 1, "a pass ran on a paused agent");
+}
+
+/// A pause whose row the store refused still holds the agent, and the resume releases it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pause_with_no_row_is_resumed() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a, holds) = world(&tmp, "sw_norow").await;
+    let s = script(&a, vec![pass(DONE)], Duration::ZERO);
+    holds.refuse(a_pause_row);
+    let r = op(&kernel, &a, json!({"type": "pause"})).await;
+    assert!(r.get("error").is_some(), "{r}");
+    say(&kernel, &a, "go").await;
+    let r = op(&kernel, &a, json!({"type": "resume"})).await;
+    assert_eq!(r, json!({"resumed": true, "released": 1}));
+    assert!(settle(&kernel).await, "the agent never went quiet");
+    assert_eq!(s.passes_served(), 1);
+}
+
+/// A clear of a paused chat keeps the pause in the new thread: a boot reads it there, and
+/// the resume releases the agent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_paused_agent_is_still_paused_after_a_clear() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a, _) = world(&tmp, "sw_clear").await;
+    let s = script(&a, vec![pass(DONE)], Duration::ZERO);
+    op(&kernel, &a, json!({"type": "pause", "reason": "lunch"})).await;
+    // a pause row has no role: the head holds it, the conversation does not
+    let paused = || {
+        let head = crate::memory::cached_head(&a, &kernel).expect("a head");
+        let row = head.into_iter().rev().find(|r| r["kind"] == "pause");
+        row.expect("a pause row")
+    };
+    let was = paused();
+    let r = op(&kernel, &a, json!({"type": "context_clear"})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    let now = paused();
+    op(&kernel, &a, json!({"type": "boot"})).await;
+    say(&kernel, &a, "go").await;
+    until_idle(&kernel, &a).await;
+    assert_eq!(s.passes_served(), 0, "the boot lost the pause");
+    for key in ["paused_since", "reason"] {
+        assert_eq!(now[key], was[key], "{key}");
+    }
+    let r = op(&kernel, &a, json!({"type": "resume"})).await;
+    assert_eq!(r["resumed"], json!(true), "{r}");
+    assert!(settle(&kernel).await, "the agent never went quiet");
+    assert!(s.passes_served() > 0, "the resume released nothing");
+}
+
+/// THE KERNEL STOPS with a call of the agent and another agent's pass in flight: the call's
+/// reply is stored in the chat that made it, and the cut pass leaves no row that would say
+/// its message was read.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_kernel_stop_keeps_a_calls_reply_and_leaves_a_cut_passes_message_unread() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = base_kernel(&tmp, |k| k.bundles.register("sleeper.tools", Sleeper)).await;
+    let id = id_for(&tmp, "sw_drain");
+    let file = format!("ff_{id}");
+    add_file_bridge(&kernel, &file, &tmp.path().join(".fantastic")).await;
+    let a = add_backend(&kernel, &id, &file).await;
+    let b = add_peer(&kernel, &tmp, &a).await;
+    let slow = json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "sleeper.tools", "id": "slow"});
+    op(&kernel, &AgentId::from("kernel_state"), slow).await;
+    let line = json!({"call": ["*"]});
+    let can =
+        json!({"$parent": line, file.as_str(): line, "cli": line, MEMORY: line, "slow": line});
+    let grant = json!({"type": "update_agent", "id": a.as_str(), "can": can});
+    op(&kernel, &AgentId::from("kernel_state"), grant).await;
+    let work = json!({"type": "send", "text": "work", "ms": 3_600_000});
+    let _sa = script(
+        &a,
+        vec![pass(call_envelope("slow", work, Some("self")))],
+        Duration::ZERO,
+    );
+    let sb = script(&b, vec![pass(DONE)], Duration::ZERO);
+    let _held = sb.hold_next();
+    say(&kernel, &a, "go").await;
+    until_life(&kernel, "the call to be out", &a, |l| {
+        l.open > 0 && !l.running
+    })
+    .await;
+    say(&kernel, &b, "a question").await;
+    assert!(until_passes(&sb, 1).await, "the peer's pass never asked");
+    kernel.shutdown_within(Duration::from_millis(50)).await;
+    // the head holds what the store took
+    let head = crate::memory::cached_head(&a, &kernel).expect("a head");
+    let told = head
+        .iter()
+        .filter_map(|r| r["content"].as_str())
+        .any(|c| c.starts_with("[reply to ") && c.contains("slow send"));
+    assert!(told, "the call's outcome is not in the chat: {head:?}");
+    let head = crate::memory::cached_head(&b, &kernel).expect("a head");
+    assert_eq!(
+        head.last().unwrap()["content"]
+            .as_str()
+            .map(|c| c.contains("a question")),
+        Some(true),
+        "a row closed the message no answer came to: {head:?}"
+    );
+}
+
+/// What `restore_unread` puts back over `rows`, as places in `rows`.
+async fn unread_after(tag: &str, rows: &[(Value, Option<usize>)]) -> Vec<usize> {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a) = mk_kernel(&tmp, tag).await;
+    let mut ids = Vec::new();
+    for (row, parent) in rows {
+        let mut row = row.clone();
+        row["parent"] = json!(parent.map(|p| ids[p]));
+        ids.push(put_row(&kernel, &a, row).await);
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let (k, me) = (Arc::clone(&kernel), a.clone());
+    fantastic_kernel::test_support::as_agent(a.clone(), async move {
+        crate::life::restore_unread(&k, &me, tx, |tx, r| async move {
+            let _ = tx.send(r.map(|_| ()));
+        })
+        .await;
+    })
+    .await;
+    rx.await.unwrap().expect("the store reads");
+    let state = crate::state::state_for(&kernel, &a);
+    let life = state.life.lock().unwrap();
+    life.unread
+        .iter()
+        .map(|u| ids.iter().position(|id| *id == u.row_id).unwrap())
+        .collect()
+}
+
+/// At a boot a message that came in while the last ended pass worked is unread: that pass's
+/// answer, error or stopped row was written after it and names what the pass read.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_boot_finds_the_messages_a_later_row_of_an_older_pass_hides() {
+    let user = |text: &str| json!({"role": "user", "content": text});
+    let of = |kind: &str| json!({"role": "user", "kind": kind, "content": kind});
+    let said = json!({"role": "assistant", "content": "so far"});
+    let ends = [
+        vec![(said.clone(), Some(0))],
+        vec![(of("error"), Some(0))],
+        vec![(of("stopped"), Some(0))],
+        // a stopped pass that had said something: the notice stands under that row
+        vec![(said, Some(0)), (of("stopped"), Some(3))],
+    ];
+    for (i, end) in ends.into_iter().enumerate() {
+        let mut rows = vec![
+            (user("read"), None),
+            (of("recall"), None),
+            (user("came in meanwhile"), None),
+        ];
+        rows.extend(end);
+        assert_eq!(unread_after(&format!("sw_boot{i}"), &rows).await, [2]);
+    }
+}

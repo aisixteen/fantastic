@@ -36,10 +36,11 @@ pub(crate) fn cut(
 }
 
 async fn cut_now(kernel: &Arc<Kernel>, agent_id: &AgentId, next: Next) {
-    let Some(entry) = crate::state::take_current(kernel, agent_id) else {
+    // nothing to cut: no pass runs, or its answer is finished and being stored, so the
+    // message is read by the next pass
+    let Some(entry) = crate::life::supersede_if(kernel, agent_id, |c| c.answer.is_none()) else {
         return next().await;
     };
-    crate::life::supersede(kernel, agent_id);
     // the request in flight: an in-process provider's read drops its stream on the abort;
     // the kernel's cancel reaches the provider's `complete`
     entry.abort.notify_one();
