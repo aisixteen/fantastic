@@ -1064,3 +1064,55 @@ async fn paused(kernel: &Arc<Kernel>, id: &str, jid: i64) -> Value {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
+
+/// `interrupt` is the Ctrl-C a person types: on a terminal it reaches the command an
+/// interactive shell runs in the foreground, and the shell lives on; a pipe job's
+/// reaches the command its shell waits for.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn interrupt_reaches_the_command_a_shell_runs() {
+    let tmp = TempDir::new().unwrap();
+    let env = json!({"env": {"PATH": "/usr/bin:/bin"}});
+    let k = kernel_with(&tmp, "sh_int", env).await;
+    for pty in [true, false] {
+        let mut p = json!({"type": "start", "command": "/bin/sh",
+                           "args": ["-c", "sleep 30; echo next"]});
+        if pty {
+            p["args"] = json!(["-i"]);
+            p["pty"] = json!({"cols": 80, "rows": 24});
+        }
+        let jid = start_call(&k, "sh_int", p).await["job_id"]
+            .as_i64()
+            .unwrap();
+        let pid = fantastic_exec::jobs::jobs(&k).lock()
+            [&(AgentId::from("sh_int"), fantastic_kernel::TaskId(jid))]
+            .pid;
+        let typed = |s: &str| json!({"type": "write", "job_id": jid, "bytes": s});
+        if pty {
+            call(&k, "sh_int", typed("sleep 30\n")).await;
+        }
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while in_session(pid).is_empty() {
+            assert!(tokio::time::Instant::now() < deadline, "no sleep");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        // the shell has handed the terminal to its command by the time it runs
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let r = call(&k, "sh_int", json!({"type": "interrupt", "job_id": jid})).await;
+        assert_eq!(r, json!({"interrupted": 1}));
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while in_session(pid).into_iter().any(exists) {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "pty {pty}: the command runs on"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        if pty {
+            call(&k, "sh_int", typed("exit 7\n")).await;
+            ended(&k, "sh_int", jid).await;
+            let st = call(&k, "sh_int", json!({"type": "status", "job_id": jid})).await;
+            assert_eq!(st["jobs"][0]["exit_code"], 7, "the shell died: {st}");
+        }
+    }
+}

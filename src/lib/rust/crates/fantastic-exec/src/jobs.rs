@@ -674,9 +674,8 @@ pub fn kill(j: &Job) -> bool {
     }
 }
 
-/// Interrupt one job — its Ctrl-C: SIGINT to
-/// its process on unix; on Windows a Ctrl-C typed at a PTY job's console, a
-/// CTRL_BREAK to a pipe job's process group. Returns whether it was delivered.
+/// Interrupt one job — its Ctrl-C: typed at a PTY job's terminal; to a pipe job's
+/// process group, a SIGINT (on Windows a CTRL_BREAK). Returns whether it was delivered.
 pub fn interrupt(j: &Job) -> bool {
     crate::sys::interrupt(j.pid, j.pty.as_deref().map(crate::pty::Pty::master))
 }

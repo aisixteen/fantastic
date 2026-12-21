@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use nix::sys::signal::Signal;
+use nix::unistd::Pid;
 use tokio::io::unix::AsyncFd;
 
 /// One end of the control socket pair, before it is handed to tokio (the
@@ -247,10 +248,17 @@ pub fn kill_rest(leader: i32) -> bool {
     any
 }
 
-/// Interrupt a job: SIGINT to its own process — a PTY job's too; its terminal is not involved.
-/// Returns whether it was delivered.
-pub fn interrupt(pid: u32, _pty: Option<&PtyMaster>) -> bool {
-    nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid as i32), Signal::SIGINT).is_ok()
+/// Interrupt a job — the Ctrl-C a user would type. Returns whether it was sent.
+///
+/// A PTY job: `\x03` typed at its terminal, whose line discipline sends SIGINT to the
+/// foreground group: the command an interactive shell runs, not the shell.
+///
+/// A pipe job: SIGINT to the process group it leads, a shell and what it waits for.
+pub fn interrupt(pid: u32, pty: Option<&PtyMaster>) -> bool {
+    match pty {
+        Some(m) => write_fd(m.0.get_ref(), b"\x03").is_ok_and(|n| n == 1),
+        None => nix::sys::signal::killpg(Pid::from_raw(pid as i32), Signal::SIGINT).is_ok(),
+    }
 }
 
 /// A pipe job's output pipe, asked how many bytes it holds unread. `None`: the OS
