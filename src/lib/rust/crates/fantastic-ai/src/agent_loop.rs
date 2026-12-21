@@ -696,10 +696,10 @@ impl Prep {
                     .map(|(id, of, s)| json!({"id": id, "kind": "keep", "of": of, "summary": s}))
                     .collect();
                 let (k, me) = (Arc::clone(&run.kernel), run.self_id.clone());
-                crate::steps::append(
+                crate::steps::append_kept(
                     &me,
                     &k,
-                    &rows,
+                    rows,
                     (run, caching, pass, store, keeps),
                     |(run, caching, pass, store, keeps), r| async move {
                         if let Err(e) = r {
@@ -1609,10 +1609,10 @@ async fn answered(
         slips,
     };
     rows.push(row);
-    crate::steps::append(
+    crate::steps::append_kept(
         &me,
         &k,
-        &rows,
+        rows,
         (rec, landing, next, done),
         move |(rec, landing, next, done), r| async move {
             if let Err(e) = r {

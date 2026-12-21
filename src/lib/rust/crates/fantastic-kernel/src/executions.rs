@@ -125,6 +125,8 @@ pub struct ExecState {
     inner: std::sync::Mutex<Inner>,
     /// A row was put.
     wake: tokio::sync::Notify,
+    /// A flush landed ([`Kernel::store_takes_rows`]).
+    landed: tokio::sync::Notify,
     lock: tokio::sync::Mutex<()>,
 }
 
@@ -133,6 +135,7 @@ impl Default for ExecState {
         Self {
             inner: std::sync::Mutex::new(Inner::default()),
             wake: tokio::sync::Notify::new(),
+            landed: tokio::sync::Notify::new(),
             lock: tokio::sync::Mutex::new(()),
         }
     }
@@ -537,6 +540,21 @@ impl Kernel {
         json!({"started": true, "store": store.id.0, "booted": booted})
     }
 
+    /// THE MEMORY STORE TAKES ROWS: `true` once the flusher's next write lands, whenever that
+    /// is, so a row the store refused may be written again. `false` at once when no flusher
+    /// runs (a kernel not started, or stopping).
+    pub async fn store_takes_rows(&self) -> bool {
+        if !self.started() || self.draining() {
+            return false;
+        }
+        let landed = self.exec.landed.notified();
+        tokio::pin!(landed);
+        landed.as_mut().enable();
+        self.exec.wake.notify_one();
+        landed.await;
+        true
+    }
+
     /// The flush loop: wake on a new row and write what is held, at once, in
     /// bounded batches. ONE write is in flight; rows put meanwhile (their wake is
     /// kept) go in the next batch, which starts the moment this one ends. No timer
@@ -557,6 +575,9 @@ impl Kernel {
                     tokio::time::sleep(RETRY_AFTER_REFUSAL).await;
                 }
                 let out = self.flush_held().await;
+                if out.get("error").is_none() {
+                    self.exec.landed.notify_waiters();
+                }
                 match (out.get("error"), stalled.as_mut()) {
                     (Some(e), None) => {
                         crate::elog!(

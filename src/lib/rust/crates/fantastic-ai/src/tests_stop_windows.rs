@@ -159,6 +159,18 @@ async fn until_idle(kernel: &Arc<Kernel>, agent: &AgentId) {
     until_life(kernel, "no pass", agent, |l| !l.running && l.open == 0).await;
 }
 
+/// `agent`'s memory holds a row with `key` = `value`: a write no pass waits for landed.
+async fn until_stored(kernel: &Arc<Kernel>, agent: &AgentId, key: &str, value: &str) {
+    for _ in 0..1000 {
+        let head = crate::memory::cached_head(agent, kernel).unwrap_or_default();
+        if head.iter().any(|r| r[key] == value) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("no row with {key} = {value}");
+}
+
 /// The stored rows of `agent` with `key` = `value`.
 async fn rows_with(kernel: &Arc<Kernel>, agent: &AgentId, key: &str, value: &str) -> Vec<Value> {
     let rows = history_of(kernel, agent).await.expect("the history reads");
@@ -190,6 +202,7 @@ async fn a_stop_while_the_answer_is_stored_sends_none_of_its_calls() {
     let r = op(&kernel, &a, json!({"type": "stop"})).await;
     assert_eq!(r["stopped"], json!(true), "{r}");
     answer.open.notify_one();
+    until_stored(&kernel, &a, "role", "assistant").await;
     assert!(settle(&kernel).await, "the agents never went quiet");
     assert_eq!(sb.passes_served(), 0, "a call of the stopped answer ran");
     let answers = rows_with(&kernel, &a, "role", "assistant").await;
@@ -253,13 +266,7 @@ async fn a_pass_that_gives_up_after_a_stop_leaves_the_next_pass_alone() {
     say(&kernel, &a, "two").await;
     gate.reached().await;
     error.open.notify_one();
-    let stored = |k: &Kernel| {
-        let head = crate::memory::cached_head(&a, k).unwrap_or_default();
-        head.iter().any(|r| r["kind"] == "error")
-    };
-    while !stored(&kernel) {
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    until_stored(&kernel, &a, "kind", "error").await;
     // what the first pass does after its row; nothing tells when it is over
     tokio::time::sleep(Duration::from_millis(50)).await;
     gate.open.notify_one();
@@ -428,6 +435,38 @@ async fn a_kernel_stop_keeps_a_calls_reply_and_leaves_a_cut_passes_message_unrea
         Some(true),
         "a row closed the message no answer came to: {head:?}"
     );
+}
+
+fn a_reply(call: &StoreCall) -> bool {
+    matches!(call, StoreCall::Append(a) if a.rows.iter().any(|r| {
+        r.rest.get("role") == Some(&json!("user"))
+            && r.rest["content"].as_str().is_some_and(|c| c.starts_with("[reply to "))
+    }))
+}
+
+/// The store refuses a finished answer once, then the reply to its call once: each is
+/// written when the store takes rows again, the call goes out once and the model reads what
+/// it brought.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_answer_and_a_reply_the_store_refused_are_stored_once_it_takes_rows() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a, holds) = world(&tmp, "sw_full").await;
+    let mut patch = Map::new();
+    patch.insert("memory_store_id".to_string(), json!(MEMORY));
+    fantastic_kernel::test_support::update(&kernel, &kernel.root().unwrap().id, patch);
+    assert_eq!(kernel.start(false).await["started"], json!(true));
+    let read = json!({"type": "read", "path": "alpha.txt"});
+    let call = call_envelope("no_such_agent", read, Some("self"));
+    let s = script(&a, vec![pass(call), pass(DONE)], Duration::ZERO);
+    holds.refuse(an_answer);
+    holds.refuse(a_reply);
+    say(&kernel, &a, "go").await;
+    assert!(settle(&kernel).await, "the agent never went quiet");
+    assert!(holds.0.lock().unwrap().is_empty(), "both were refused");
+    assert_eq!(s.passes_served(), 2, "the reply woke the next pass");
+    assert!(s.request(1).contains("[reply to "), "{}", s.request(1));
+    let answers = rows_with(&kernel, &a, "role", "assistant").await;
+    assert_eq!(answers.len(), 2, "{answers:?}");
 }
 
 /// What `restore_unread` puts back over `rows`, as places in `rows`.

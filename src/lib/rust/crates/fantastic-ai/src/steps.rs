@@ -175,6 +175,37 @@ pub(crate) async fn append<R, F, Fut>(
     .await;
 }
 
+/// [`append`] for rows that cost work to make again (a finished answer, a paid summary): a
+/// write the store refuses is made once more when the store takes rows again
+/// ([`Kernel::store_takes_rows`]), and only a second refusal goes to `next`.
+pub(crate) async fn append_kept<R, F, Fut>(
+    self_id: &AgentId,
+    kernel: &Arc<Kernel>,
+    rows: Vec<Value>,
+    rec: R,
+    next: F,
+) where
+    R: Send + 'static,
+    F: FnOnce(R, MemResult<Vec<i64>>) -> Fut + Send + 'static,
+    Fut: Future<Output = ()> + Send + 'static,
+{
+    let (me, k, again) = (self_id.clone(), Arc::clone(kernel), rows.clone());
+    append(self_id, kernel, &rows, rec, move |rec, r| async move {
+        let Err(e) = r else {
+            return next(rec, r).await;
+        };
+        // the step ends here; the wait is a task of its own
+        fantastic_kernel::spawn_inherit(async move {
+            if k.store_takes_rows().await {
+                append(&me, &k, &again, rec, next).await;
+            } else {
+                next(rec, Err(e)).await;
+            }
+        });
+    })
+    .await;
+}
+
 /// THE AGENT'S CONVERSATION FROM ITS HEAD, as a step ([`crate::memory::load_history`]
 /// with `behind = false`): the head read from the store the first time, else the rows
 /// after its newest merged in; the next step gets the rows.

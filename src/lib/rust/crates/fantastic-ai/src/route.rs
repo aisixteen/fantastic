@@ -108,31 +108,34 @@ pub(crate) async fn deliver_with(
     let target_agent = AgentId::from(dest);
     let late = crate::state::incarnation(kernel, &target_agent) != born.0;
     if dest == self_id.as_str() {
-        if late || born.1 != crate::life::stops(kernel, self_id) {
-            let (k, me) = (Arc::clone(kernel), self_id.clone());
-            // owed while its row is out
-            crate::life::owe(kernel, self_id, 1);
-            crate::verbs::save_late(self_id, kernel, text, (), move |(), r| async move {
-                if let Err(e) = r {
-                    fantastic_kernel::elog!("  [ai] {me}: a late reply could not be kept: {e}");
-                }
-                crate::life::owe(&k, &me, -1);
-            })
-            .await;
-            return;
-        }
-        let m = crate::life::Incoming {
+        let own = OwnReply {
             text: text.to_string(),
             client_id: client_id.to_string(),
-            origin: self_id.as_str().to_string(),
+            born,
             notice,
+            wakes,
             attached,
         };
-        let me = self_id.clone();
-        crate::life::arrive(kernel, self_id, m, wakes, (), move |(), r| async move {
-            if let Err(e) = r {
-                fantastic_kernel::elog!("  [ai] {me}: a reply could not be stored: {}", e.0);
-            }
+        let (k, me) = (Arc::clone(kernel), self_id.clone());
+        let again = own.clone();
+        // owed until its row landed or was given up
+        let owed = crate::life::Owed::new(kernel, self_id);
+        own.store(kernel, self_id, move |e| async move {
+            // THE REPLY IS KEPT WHILE THE STORE REFUSES IT: its call has acted, and nobody
+            // else tells the model. Written once more when the store takes rows again
+            fantastic_kernel::elog!("  [ai] {me}: a reply could not be stored yet: {}", e.0);
+            fantastic_kernel::spawn_inherit(async move {
+                let lost = me.clone();
+                let said = move |e: crate::memory::MemoryStoreError| async move {
+                    fantastic_kernel::elog!("  [ai] {lost}: a reply could not be stored: {}", e.0);
+                    owed.release();
+                };
+                if k.store_takes_rows().await {
+                    again.store(&k, &me, said).await;
+                } else {
+                    said(e).await;
+                }
+            });
         })
         .await;
         return;
@@ -169,9 +172,60 @@ pub(crate) async fn deliver_with(
     }
 }
 
+/// A reply (or this layer's own word) on its way into the agent's own memory.
+#[derive(Clone)]
+struct OwnReply {
+    text: String,
+    client_id: String,
+    born: Born,
+    notice: bool,
+    wakes: bool,
+    attached: Option<crate::images::Attached>,
+}
+
+impl OwnReply {
+    /// Its row written: an arrival, or a `late` row when the work it answers is over by now
+    /// ([`deliver`]); `refused` runs when the store does not take it.
+    async fn store<F, Fut>(self, kernel: &Arc<Kernel>, self_id: &AgentId, refused: F)
+    where
+        F: FnOnce(crate::memory::MemoryStoreError) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = ()> + Send + 'static,
+    {
+        if self.born != Born::of(kernel, self_id.as_str()) {
+            crate::verbs::save_late(self_id, kernel, &self.text, refused, |refused, r| async {
+                if let Err(e) = r {
+                    refused(e).await;
+                }
+            })
+            .await;
+            return;
+        }
+        let m = crate::life::Incoming {
+            text: self.text,
+            client_id: self.client_id,
+            origin: self_id.as_str().to_string(),
+            notice: self.notice,
+            attached: self.attached,
+        };
+        crate::life::arrive(
+            kernel,
+            self_id,
+            m,
+            self.wakes,
+            refused,
+            |refused, r| async {
+                if let Err(e) = r {
+                    refused(e).await;
+                }
+            },
+        )
+        .await;
+    }
+}
+
 /// A destination's incarnation and how often its work was stopped, read when the
 /// routing decided a delivery.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Born(u64, u64);
 
 impl Born {
