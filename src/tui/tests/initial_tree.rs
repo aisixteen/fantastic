@@ -81,11 +81,72 @@ async fn the_booted_tree_equals_the_initial_tree() {
         })
         .collect();
     assert_eq!(booted, initial_tree());
+    every_canvas_reaches_its_state(&k).await;
     stop_kernel(&k, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
 
     std::env::set_current_dir(std::env::temp_dir()).unwrap();
     for p in [&dir, &home] {
         let _ = std::fs::remove_dir_all(p);
+    }
+}
+
+/// The blueprint's canvases (`canvas.tools`) and the memory store each names.
+fn canvases(doc: &Value) -> Vec<(String, String)> {
+    fn walk(list: &Value, out: &mut Vec<(String, String)>) {
+        for e in list.as_array().into_iter().flatten() {
+            if e["handler_module"] == "canvas.tools" {
+                let id = e["id"].as_str().expect("an id").to_string();
+                let store = e["memory_store_id"]
+                    .as_str()
+                    .expect("a canvas names its memory store");
+                out.push((id, store.to_string()));
+            }
+            walk(&e["agents"], out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(&doc["agents"], &mut out);
+    out
+}
+
+/// EVERY CANVAS REACHES ITS STATE ON A FRESH HOME (#1294): a canvas keeps its state in its
+/// memory store (`put_bytes`/`get_bytes`, `fantastic_canvas::state`), each call its own. As
+/// each canvas, a write and the read back pass its line on the store; a canvas whose line
+/// lacks one logs `reading its state: '<canvas>' holds no call 'get_bytes' on 'memory'` on
+/// every boot.
+async fn every_canvas_reaches_its_state(k: &std::sync::Arc<fantastic_kernel::Kernel>) {
+    use fantastic_kernel::{AgentId, Item};
+    let doc: Value =
+        serde_yaml::from_str(include_str!("../blueprint.yaml")).expect("the blueprint parses");
+    let all = canvases(&doc);
+    assert!(
+        all.len() >= 2,
+        "the blueprint holds the main canvas and the garage: {all:?}"
+    );
+    for (canvas, store) in all {
+        let put = Item::new(
+            AgentId::from(store.as_str()),
+            serde_json::json!({"type": "put_bytes", "ref": fantastic_canvas::state::REF, "media_type": fantastic_canvas::state::MEDIA}),
+        )
+        .with_binary_key("data", br#"{"v":1}"#.to_vec());
+        let get = Item::new(
+            AgentId::from(store.as_str()),
+            serde_json::json!({"type": "get_bytes", "ref": fantastic_canvas::state::REF}),
+        );
+        for item in [put, get] {
+            let what = item.payload["type"].clone();
+            let out = fantastic_kernel::test_support::as_agent(
+                canvas.as_str(),
+                fantastic_kernel::test_support::settled(k, vec![item]),
+            )
+            .await
+            .remove(0);
+            assert!(
+                out.result.get("error").is_none(),
+                "{canvas}: {what} on its store `{store}` refused: {}",
+                out.result
+            );
+        }
     }
 }
 
