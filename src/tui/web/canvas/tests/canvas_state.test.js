@@ -178,17 +178,26 @@ test("delete: a locked cell is refused with its toast; a cell is sent and keeps 
   assert.deepEqual(deleted(m, "b", "fit"), { model: m, draw: false }, "a cell's drop event unpicks it, not the delete");
 });
 
-test("delete: a picked guest is picked no more, drawn again only in fit; an unpicked guest changes nothing", () => {
+test("delete: a picked guest is picked no more, drawn again in fit and col (where it was drawn); an unpicked guest changes nothing", () => {
   const m = model([cell("a")], { picked: "g" });
   for (const mode of VIEW_MODES) {
     const r = deleted(m, "g", mode);
     assert.ok(!("refuse" in r));
     assert.equal(r.model.picked, null);
-    assert.equal(r.draw, mode === "fit", mode);
+    assert.equal(r.draw, mode !== "spatial", mode);
   }
   assert.deepEqual(deleted(m, "other", "fit"), { model: m, draw: false });
   const unpicked = model([cell("a")]);
   assert.deepEqual(deleted(unpicked, "g", "fit"), { model: unpicked, draw: false }, "nothing picked: nothing to drop");
+});
+
+test("col (#1288): a guest picked is drawn again; a cell picked after a guest is too, a cell after a cell or none is not", () => {
+  const cells = [cell("a"), cell("b")];
+  assert.equal(fitPicked(model(cells), "g", "col").draw, true, "a guest opens as the column");
+  assert.equal(fitPicked(model(cells, { picked: "g" }), "a", "col").draw, true, "a cell after a guest: the dock comes back");
+  assert.equal(fitPicked(model(cells, { picked: "g" }), "h", "col").draw, true, "another guest");
+  assert.equal(fitPicked(model(cells, { picked: "a" }), "b", "col").draw, false);
+  assert.equal(fitPicked(model(cells), "g", "spatial").draw, false, "spatial draws no pick");
 });
 
 test("the cell viewed full is a maximized shown one; Esc returns from it except in fit, over the popup or while typing", () => {
@@ -307,6 +316,28 @@ test("col is one dock of every shown cell: no frames, the ids in the canvas's or
   const full = planOf(model([cell("a"), cell("b", { max: true })]), "col", PANE);
   assert.equal(full.dock, null, "viewed full: the one cell alone");
   assert.deepEqual(ids(full), ["b"]);
+});
+
+test("col (#1288): a picked guest opens as the column, drawn as fit draws it; a picked cell or none keeps the dock", () => {
+  const m = model([cell("a"), cell("b")], { order: ["b", "a"] });
+  const g = planOf({ ...m, picked: "g" }, "col", PANE);
+  assert.deepEqual(ids(g), ["g"]);
+  assert.equal(g.dock, null, "no dock while the guest is the column");
+  assert.equal(g.fitId, "g");
+  assert.equal(g.fit, true);
+  assert.equal(g.layout, "column");
+  assert.equal(g.frames[0].key, "guest:g");
+  assert.deepEqual(g.frames[0].rect, { x: 0, y: SWITCH_H, width: 1000, height: 600 - SWITCH_H });
+  assert.equal(g.fullView, false);
+  assert.equal(g.hash, "");
+  const picked = planOf({ ...m, picked: "a" }, "col", PANE);
+  assert.deepEqual(picked.dock, ["b", "a"], "a picked cell: the dock, as before");
+  assert.equal(picked.fitId, null);
+  assert.deepEqual(planOf(m, "col", PANE).dock, ["b", "a"], "nothing picked: the dock");
+  const docked = new Map([["a", "grp"], ["b", "grp"]]);
+  const withGroup = model([cell("a"), cell("b"), cell("grp")], { docked, picked: "a" });
+  assert.equal(planOf(withGroup, "col", PANE).fitId, null, "a docked member is a cell, never a guest");
+  assert.equal(planOf({ ...m, picked: "g" }, "spatial", PANE).fitId, null, "spatial draws no guest");
 });
 
 test("the head controls a frame shows pressed: minimized, full; each both ways", () => {

@@ -445,7 +445,12 @@ export async function mountCanvas(o) {
     const r = canvas.getBoundingClientRect();
     land(openedItems(msg, remote), r.left + r.width / 2, r.top + r.height / 2);
     const id = fitSelect(msg, from, remote, sidebar === null ? [CANVAS] : [CANVAS, sidebar]);
-    if (id !== null) vm.select(id);
+    if (id !== null) {
+      vm.select(id);
+      // a guest picked under 768px opens as the column (#1288): the lists opened over it close, so it shows
+      const plan = vm.plan.peek();
+      if (plan.mode === "col" && plan.fitId === id) sideOpen.value = false;
+    }
     // the list said `ready`: it is told the agent fit shows
     else if (!remote && from !== null && msg?.type === "ready") vm.listReady(from), dock.tell();
   });
