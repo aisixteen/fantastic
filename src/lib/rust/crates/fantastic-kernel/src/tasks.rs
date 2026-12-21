@@ -258,7 +258,8 @@ struct TaskEntry {
 #[derive(Default)]
 struct Inner {
     tasks: HashMap<TaskId, TaskEntry>,
-    /// The calls whose settle, or what follows from it, is not done yet ([`Finishing`]).
+    /// The calls whose settle, or what follows from it, is not done yet, and the forks
+    /// that carry it on ([`Finishing`]).
     finishing: HashSet<TaskId>,
     /// Registration order — what `ps` sorts by. Non-reuse is the kernel
     /// counter's job now, not this table's.
@@ -411,15 +412,22 @@ impl TaskTable {
             .collect()
     }
 
-    /// `true` iff `id` is a live ROOT task (no parent, or one that has ended: nothing
-    /// above it would take it along) — the only tasks `shutdown_agents` cancels, since a
-    /// subtree dies with its root.
+    /// `true` iff `id` is a live ROOT task (no parent) — what `shutdown_agents`
+    /// cancels, since a subtree dies with its root.
     pub fn is_root(&self, id: &TaskId) -> bool {
+        let inner = self.inner.lock().expect("task table poisoned");
+        inner.tasks.get(id).is_some_and(|e| e.parent.is_none())
+    }
+
+    /// `true` iff `id` is a live DISPATCH whose parent has ended: a continuation made it
+    /// after its execution settled, and nothing above takes it along. Forked work with such
+    /// a parent is left to the subtree it names.
+    pub(crate) fn is_orphan_dispatch(&self, id: &TaskId) -> bool {
         let inner = self.inner.lock().expect("task table poisoned");
         inner
             .tasks
             .get(id)
-            .is_some_and(|e| e.parent.is_none_or(|p| !inner.tasks.contains_key(&p)))
+            .is_some_and(|e| !e.forked && e.parent.is_some_and(|p| !inner.tasks.contains_key(&p)))
     }
 
     /// `true` iff `id` is a live DISPATCH, not forked work.
@@ -429,7 +437,8 @@ impl TaskTable {
     }
 
     /// Is the settle of any call but `except` still being handed on? What a stop waits
-    /// for before its last flush: a continuation's next call opens after its own ended.
+    /// for, before it cancels and before its last flush: a continuation's next call opens
+    /// after its own ended.
     pub(crate) fn finishing(&self, except: &[TaskId]) -> bool {
         let inner = self.inner.lock().expect("task table poisoned");
         inner.finishing.iter().any(|id| !except.contains(id))
@@ -445,17 +454,17 @@ impl TaskTable {
     }
 
     /// While draining, may a send made under task `id` start? Yes inside a live
-    /// DISPATCH and inside a keepalive fork (a persister that must outlive the
-    /// quiet phase); no inside any other fork — a ws call, a scheduler tick, a
+    /// DISPATCH, inside a keepalive fork (a persister that must outlive the
+    /// quiet phase) and inside a fork that finishes work already taken in
+    /// ([`Kernel::spawn_finishing_task`]); no inside any other fork — a ws call, a scheduler tick, a
     /// bridge read loop starts new work.
     #[must_use]
     pub fn drain_admits(&self, id: &TaskId) -> bool {
-        self.inner
-            .lock()
-            .expect("task table poisoned")
+        let inner = self.inner.lock().expect("task table poisoned");
+        inner
             .tasks
             .get(id)
-            .is_some_and(|e| !e.forked || e.keepalive)
+            .is_some_and(|e| !e.forked || e.keepalive || inner.finishing.contains(id))
     }
 
     /// `true` iff `id` names a live task.
@@ -592,7 +601,8 @@ fn remove_and_reparent(inner: &mut Inner, id: &TaskId) -> Option<TaskEntry> {
     Some(entry)
 }
 
-/// One started call until its settle was handed on, its continuation included.
+/// One started call until its settle was handed on, its continuation included; or one
+/// fork that carries it on, until it ends ([`Kernel::spawn_finishing_task`]).
 pub(crate) struct Finishing {
     kernel: Arc<Kernel>,
     id: TaskId,
@@ -648,7 +658,7 @@ impl Kernel {
     where
         F: std::future::Future<Output = ()> + Send + 'static,
     {
-        self.spawn_task_marked(agent_id, verb, work, false)
+        self.spawn_task_marked(agent_id, verb, work, false, false)
     }
 
     /// [`Self::spawn_task`] for a loop that must SURVIVE `shutdown_agents` — a
@@ -662,7 +672,22 @@ impl Kernel {
     where
         F: std::future::Future<Output = ()> + Send + 'static,
     {
-        self.spawn_task_marked(agent_id, verb, work, true)
+        self.spawn_task_marked(agent_id, verb, work, true, false)
+    }
+
+    /// [`Self::spawn_task`] for short work that FINISHES what the kernel already took in
+    /// (the calls of an answer whose row is stored): a stop takes its calls and waits for
+    /// it, as it does for a call. Never for a loop.
+    pub fn spawn_finishing_task<F>(
+        self: &Arc<Self>,
+        agent_id: &AgentId,
+        verb: &str,
+        work: F,
+    ) -> TaskId
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        self.spawn_task_marked(agent_id, verb, work, false, true)
     }
 
     fn spawn_task_marked<F>(
@@ -671,6 +696,7 @@ impl Kernel {
         verb: &str,
         work: F,
         keepalive: bool,
+        finishing: bool,
     ) -> TaskId
     where
         F: std::future::Future<Output = ()> + Send + 'static,
@@ -708,9 +734,11 @@ impl Kernel {
             kernel: Arc::clone(self),
             id: task_id,
         };
+        let finishing = finishing.then(|| Finishing::enter(self, task_id));
         let tid = task_id;
         tokio::spawn(async move {
             let _guard = guard;
+            let _finishing = finishing;
             let scoped = CURRENT_TASK.scope(
                 tid,
                 CURRENT_KILLED.scope(

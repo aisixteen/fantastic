@@ -1724,8 +1724,9 @@ fn route(rec: Box<PassRec>, last_text: String, message_id: i64, cut: bool, slips
         slips,
     };
     let (k, me) = (Arc::clone(&run.kernel), run.self_id.clone());
+    // its row is stored, so nobody asks for this answer again: a stop lets its calls go out
     run.kernel
-        .spawn_task(&run.self_id, "route_reply", async move {
+        .spawn_finishing_task(&run.self_id, "route_reply", async move {
             crate::route::route_reply(me.clone(), Arc::clone(&k), route).await;
             crate::life::owe(&k, &me, -1);
         });

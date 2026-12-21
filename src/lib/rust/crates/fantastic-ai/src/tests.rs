@@ -9654,12 +9654,19 @@ pub(crate) fn echo_entered(model: &str) -> Arc<tokio::sync::Notify> {
 #[async_trait]
 impl Provider for EchoWords {
     async fn chat(&self, m: &[Value], _x: Option<i64>) -> Result<ProviderStream, ProviderError> {
-        // `m-gated`: the pass waits on `echo_gate` before it answers `done`
+        // `m-gated`: the pass waits on `echo_gate` before it answers `done` (`m-gated-call`:
+        // a call to `slow` whose reply goes nowhere)
         if self.0.starts_with("m-gated") {
             echo_entered(&self.0).notify_one();
             echo_gate(&self.0).notified().await;
+            let text = if self.0 == "m-gated-call" {
+                let work = json!({"type": "send", "text": "work", "ms": 1});
+                call_envelope("slow", work, Some("null"))
+            } else {
+                "released {\"name\":\"done\",\"arguments\":{}}".to_string()
+            };
             return Ok(Box::pin(futures_util::stream::iter(vec![Ok(
-                ProviderEvent::Token("released {\"name\":\"done\",\"arguments\":{}}".to_string()),
+                ProviderEvent::Token(text),
             )])));
         }
         // `m-reask`: a malformed answer, then (re-asked) a good one

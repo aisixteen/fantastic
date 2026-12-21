@@ -829,19 +829,21 @@ impl Kernel {
         // pending work — nor is the chain carrying it (over a wire, the leg's
         // `inbound_call` is its root: cancelling it cancels this verb's own reply).
         let mine = self.tasks.carriers(crate::tasks::current_task());
-        // QUIET WAITS ON DISPATCHES ONLY — a forked service loop never settles. Nothing is
+        // QUIET WAITS ON DISPATCHES, AND ON WHAT THEIR SETTLES STILL DO (between two steps
+        // of a chain no dispatch is open) — a forked service loop never settles. Nothing is
         // cancelled while it waits: the limit runs from the start of the drain.
         while tokio::time::Instant::now() < deadline
             && !self.hurried.load(std::sync::atomic::Ordering::SeqCst)
-            && !self.tasks.pending_dispatches(&mine).is_empty()
+            && (!self.tasks.pending_dispatches(&mine).is_empty() || self.tasks.finishing(&mine))
         {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
         let mut cancelled: Vec<Value> = Vec::new();
         for tid in self.tasks.pending(&mine) {
             // ROOTS ONLY: the subtree dies with its root, so cancelling a child
-            // here would race the parent's own teardown.
-            if !self.tasks.is_root(&tid) {
+            // here would race the parent's own teardown. A call whose parent has
+            // ended has no root to die with.
+            if !self.tasks.is_root(&tid) && !self.tasks.is_orphan_dispatch(&tid) {
                 continue;
             }
             let out = self.cancel_task(&tid).await;

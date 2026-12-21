@@ -60,6 +60,7 @@ crate::stand_in_verbs!(rcv_verbs {
     AskForThenV "ask_for_then" { to: Option<String> },
     ChainV "chain" { to: Option<String> },
     HoldV "hold" { to: Option<String> },
+    SettleThenAskV "settle_then_ask" { to: Option<String> },
 });
 
 #[async_trait]
@@ -201,6 +202,28 @@ impl Handler for Rcv {
                     )
                     .await;
                 Value::Null
+            }
+            // answers from its continuation, which then calls `gate`
+            "settle_then_ask" => {
+                let to = AgentId::from(p["to"].as_str().unwrap_or(""));
+                let d = kernel.defer().map_err(|e| e.to_string())?;
+                let k = Arc::clone(kernel);
+                let gate = to.clone();
+                kernel
+                    .call_then(
+                        Item::new(to, json!({"type": "work"})),
+                        move |o| async move {
+                            let pid = d.pid();
+                            k.settle_deferred(pid, o);
+                            while k.tasks.contains(&pid) {
+                                tokio::time::sleep(Duration::from_millis(5)).await;
+                            }
+                            k.call_then(Item::new(gate, json!({"type": "gate"})), |_| async {})
+                                .await;
+                        },
+                    )
+                    .await;
+                return Ok(None);
             }
             // answers later: `work`, then `gate`, then `work` again, each a step of it
             "chain" => {
@@ -1115,4 +1138,30 @@ async fn a_settle_during_a_stop_is_still_handed_on() {
         thens[0].1.result
     );
     assert_eq!(seen.runs(), 1);
+}
+
+/// THE STOP ENDS A CALL WHOSE PARENT HAS ENDED (#1318): a continuation settles its
+/// execution and then calls; nothing above that call would take it along.
+#[tokio::test]
+async fn a_stop_cancels_a_call_made_after_its_execution_settled() {
+    let seen = Arc::new(Seen::default());
+    let k = mk(&seen);
+    agent(&k, "a", json!({"b": {"call": ["*"]}})).await;
+    agent(&k, "b", Value::Null).await;
+    send_settled(
+        &k,
+        vec![Item::new(
+            AgentId::from("a"),
+            json!({"type": "settle_then_ask", "to": "b"}),
+        )],
+    )
+    .await;
+    let gate = || k.tasks.rows().into_iter().find(|r| r["verb"] == "gate");
+    assert!(until(|| gate().is_some()).await);
+    let step = gate().unwrap();
+    let out = k.drain_within(Duration::from_millis(50)).await;
+    assert!(
+        out["cancelled"].as_array().unwrap().contains(&step["id"]),
+        "the call outlived the stop: {out}"
+    );
 }
