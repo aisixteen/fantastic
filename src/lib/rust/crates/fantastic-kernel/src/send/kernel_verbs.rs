@@ -15,6 +15,16 @@ pub(super) fn is_kernel_verb(verb: &str) -> bool {
         .any(|v| v.name == verb)
 }
 
+/// Is `verb` a kernel verb the root answers WITHOUT the call gate, because it checks
+/// itself: on the operand (create/update/delete), on the caller's own rows
+/// or lines (`ledger`, `cancel`, `ack_deadletter`, `renderer`), or the operator's alone
+/// (the process verbs). `ps` is not one (#1295): it takes the gate like every verb, so
+/// an agent with no line on the root is refused it exactly as on `reflect`, and one
+/// that holds a line there without `ps` is told so.
+pub(super) fn checks_itself(verb: &str) -> bool {
+    is_kernel_verb(verb) && verb != "ps"
+}
+
 /// `Err` is a RAISE the verb emulates (a store read that failed, an
 /// `int()` that threw) — settled `failed`, out of band; `Ok` is the reply.
 pub(super) async fn handle_kernel_verb(
@@ -86,9 +96,10 @@ pub(super) async fn handle_kernel_verb(
         }
         // The live TASK TABLE: one row per in-flight dispatch, `parent` chaining
         // them into the send tree. `ps` shows its own row too — it IS a dispatch.
-        // It needs no line. The operator sees every row; an agent sees the rows of
-        // the agents in its own tree, with a `parent` task of an agent outside it
-        // shown as `null`. Kernel service tasks are the operator's alone.
+        // An agent reaches it through the call gate (a line on the root that holds
+        // `ps`, #1295). The operator sees every row; an agent sees the rows of the
+        // agents in its own tree, with a `parent` task of an agent outside it shown
+        // as `null`. Kernel service tasks are the operator's alone.
         K::Ps(args) => {
             let viewer = crate::send::current_origin();
             let rows = visible_tasks(kernel, viewer.as_ref());

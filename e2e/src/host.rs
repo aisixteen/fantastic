@@ -446,11 +446,14 @@ impl HostKernel {
             Value::Object(m)
         };
         let root = self.root_id.as_str();
+        // `rest` reads the task table (`ps` on the root, [`HostKernel::quiet`]): a line
+        // on the root, held by its parent `web` too (the cap, #1295)
+        let web_root: Vec<&str> = watch.iter().copied().chain(["ps"]).collect();
         std::fs::write(
             w.join("agents/web/agent.yaml"),
             dump_yaml(
                 &json!({"id": "web", "handler_module": "web.tools", "parent_id": root, "port": port,
-                              "can": with(&reach, &[(root, verbs(&watch))])}),
+                              "can": with(&reach, &[(root, verbs(&web_root))])}),
             )?,
         )?;
         std::fs::create_dir_all(w.join("agents/web/agents/ws"))?;
@@ -465,7 +468,7 @@ impl HostKernel {
             rest_dir.join("agent.yaml"),
             dump_yaml(
                 &json!({"id": "rest", "handler_module": "web_rest.tools", "parent_id": "web",
-                              "can": with(&reach, &[(root, verbs(&[])), ("rest", lines::create_any())])}),
+                              "can": with(&reach, &[(root, verbs(&["ps"])), ("rest", lines::create_any())])}),
             )?,
         )?;
         Ok(())

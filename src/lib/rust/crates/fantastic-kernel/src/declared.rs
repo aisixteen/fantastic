@@ -207,7 +207,7 @@ pub mod kernel {
         pub meta: Option<Map<String, Value>>,
     }
 
-    /// The live kernel-wide TASK TABLE — {tasks:[{id, agent, parent, verb, started_at}]}, one row per in-flight dispatch. Paged.
+    /// The live kernel-wide TASK TABLE — {tasks:[{id, agent, parent, verb, started_at}]}, one row per in-flight dispatch. An agent sees its own tree's rows, and needs a line on the root that calls `ps`. Paged.
     #[derive(Debug, Deserialize, JsonSchema)]
     #[serde(deny_unknown_fields)]
     pub struct Ps {
@@ -246,7 +246,7 @@ pub mod kernel {
     #[derive(Debug, Deserialize, JsonSchema)]
     #[serde(deny_unknown_fields)]
     pub struct Cancel {
-        /// The task's id (`ps` lists them), or the name the caller gave its own execution.
+        /// The task's id (`ps` lists them, to a caller that holds `ps`), or the name the caller gave its own execution.
         pub task_id: IdOrName,
     }
 

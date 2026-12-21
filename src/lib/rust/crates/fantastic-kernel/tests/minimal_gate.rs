@@ -485,15 +485,47 @@ async fn only_the_originator_joins_an_execution() {
 }
 
 #[tokio::test]
-async fn ps_needs_no_line_and_answers_own_tasks_and_those_below() {
+async fn ps_takes_a_line_on_the_root_as_reflect_does() {
+    // #1295, strict: `ps` takes the call gate like every verb
     let (_t, k) = mk();
+    let ps = json!({"type": "ps"});
+    let reflect = json!({"type": "reflect"});
+    // no line on the root: refused exactly as its reflect is, the unknown answer
     create(&k, "kernel_state", "a", json!({})).await;
-    let out = as_agent(&k, "a", "kernel", json!({"type": "ps"})).await;
+    let refused = as_agent(&k, "a", "kernel", ps.clone()).await;
+    assert_eq!(refused.result, unknown("kernel"), "{}", refused.result);
+    assert_eq!(
+        as_agent(&k, "a", "kernel", reflect.clone()).await.result,
+        refused.result
+    );
+    // a line on the root without `ps`: its reflect passes, its `ps` is named back
+    create(
+        &k,
+        "kernel_state",
+        "b",
+        json!({"can": {"kernel_state": {"call": ["reflect"]}}}),
+    )
+    .await;
+    let r = as_agent(&k, "b", "kernel", reflect).await.result;
+    assert_eq!(r["id"], "kernel_state", "{r}");
+    let out = as_agent(&k, "b", "kernel", ps.clone()).await;
+    assert!(names(&out.result, "ps"), "{}", out.result);
+    // the line holds it: its own tree's rows
+    create(
+        &k,
+        "kernel_state",
+        "c",
+        json!({"can": {"kernel_state": {"call": ["ps"]}}}),
+    )
+    .await;
+    let out = as_agent(&k, "c", "kernel", ps.clone()).await;
     let rows = out.result["tasks"].as_array().cloned().unwrap_or_else(|| {
-        panic!("ps answers without a line: {}", out.result);
+        panic!("ps answers with its line: {}", out.result);
     });
     // its own ps dispatch runs on the root, outside its tree: not shown
-    assert!(rows.iter().all(|r| r["agent"] == "a"), "{rows:?}");
+    assert!(rows.iter().all(|r| r["agent"] == "c"), "{rows:?}");
+    // the operator is ungated
+    assert!(op(&k, "kernel", ps).await["tasks"].is_array());
 }
 
 #[tokio::test]

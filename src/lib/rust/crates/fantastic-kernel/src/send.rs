@@ -749,9 +749,10 @@ impl Kernel {
         // 10. ── CALL GATE — the caller's lines and the ancestor cap ──────
         // The operator (origin `None`) is ungated. Every AGENT send is judged on
         // the CALLER's side alone, by verb:
-        // - a kernel verb sent to the root is not gated here: each checks itself
-        //   (create/update/delete on the operand, `ps`/`cancel`/`ledger`/… own
-        //   only, the process verbs operator only);
+        // - a kernel verb sent to the root is not gated here when it checks itself
+        //   (create/update/delete on the operand, `cancel`/`ledger`/… own only,
+        //   the process verbs operator only); `ps` is not one of them and takes
+        //   the gate like any verb (#1295): no line on the root, no `ps`;
         // - a kernel verb sent to any other agent takes the gate like any verb;
         //   when it passes, dispatch answers `not_here`;
         // - `reflect` passes when the caller holds anything on the target;
@@ -761,7 +762,7 @@ impl Kernel {
         // told what its lines lack ([`Kernel::call_denial`]).
         if let Some(orig) = caller.as_ref() {
             let on_root = self.root().is_some_and(|r| r.id == target.id);
-            let denial = if is_kernel_verb(&verb) && on_root {
+            let denial = if checks_itself(&verb) && on_root {
                 None
             } else if verb == "reflect" {
                 (self.held(orig, &target.id) == gate::Held::Nothing)
@@ -2551,7 +2552,7 @@ pub(crate) use deliver::DeferTable;
 pub use deliver::{Asker, Deferred};
 pub(crate) mod gate;
 mod kernel_verbs;
-use kernel_verbs::{handle_kernel_verb, is_kernel_verb};
+use kernel_verbs::{checks_itself, handle_kernel_verb, is_kernel_verb};
 
 #[cfg(test)]
 mod tests;

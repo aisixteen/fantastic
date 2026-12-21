@@ -154,7 +154,7 @@ impl JsonSchema for Run {
     }
 }
 
-/// One job (with its `cwd`; read its output with `tail`/`grep`), or, with no job_id, every job of this agent, short: {job_id, status, exit_code, started_at, pty} (its command and output are asked by its job_id). A job's id is its kernel task id: `ps` lists it, `cancel task_id=` kills it. Returns {jobs:[…]}.
+/// One job (with its `cwd`; read its output with `tail`/`grep`), or, with no job_id, every job of this agent, short: {job_id, status, exit_code, started_at, pty} (its command and output are asked by its job_id). A job's id is its kernel task id: `cancel task_id=` kills it. Returns {jobs:[…]}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Status {

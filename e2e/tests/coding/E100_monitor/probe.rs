@@ -265,10 +265,10 @@ async fn steps(rig: &Rig, bk: &Backend) -> Result<Outcome> {
         k,
         bk,
         ConnectOpts {
-            // `ps` and `cancel` need no line, and each answers the caller's OWN tree: the
-            // runner is made UNDER the AI (below), reached by position; `docs` is `reflect`
-            // on the root
-            can: map(&[("user", lines::all()), (lines::ROOT, lines::call(&["reflect"]))]),
+            // `ps` takes a line on the root (#1295) and `cancel` none, and each answers the
+            // caller's OWN tree: the runner is made UNDER the AI (below), reached by
+            // position; `docs` is `reflect` on the root
+            can: map(&[("user", lines::all()), (lines::ROOT, lines::call(&["reflect", "ps"]))]),
             limits: Some(Limits::from_env()?),
             ..ConnectOpts::default()
         },
