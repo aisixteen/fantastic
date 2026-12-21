@@ -1283,3 +1283,30 @@ fn every_refusal_key_is_used_and_renders_with_its_parameters() {
         assert!(src.contains(&format!("\"{key}\"")), "{key} is never used");
     }
 }
+
+/// #1325: the prune of everything a caller has (a deleted agent's purge) takes its bytes
+/// too, and only its own; a prune of some rows takes none.
+#[tokio::test]
+async fn a_prune_of_everything_takes_the_callers_bytes() {
+    let k = store();
+    for who in ["alice", "bob"] {
+        call_bytes(
+            &k,
+            json!({"type": "put_bytes", "ref": "img-1", "media_type": "image/png"}),
+            Some(&[1, 0, 2]),
+            who,
+        )
+        .await;
+    }
+    let get = json!({"type": "get_bytes", "ref": "img-1"});
+    call(&k, json!({"type": "prune", "ids": [1]}), Some("alice")).await;
+    assert!(call_bytes(&k, get.clone(), None, "alice").await.1.is_some());
+    call(
+        &k,
+        json!({"type": "prune", "before_id": i64::MAX}),
+        Some("alice"),
+    )
+    .await;
+    assert!(call_bytes(&k, get.clone(), None, "alice").await.1.is_none());
+    assert!(call_bytes(&k, get, None, "bob").await.1.is_some());
+}

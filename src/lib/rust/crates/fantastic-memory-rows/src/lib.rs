@@ -40,6 +40,22 @@ pub fn row_refs(row: &Map<String, Value>) -> Option<&Vec<Value>> {
         .and_then(Value::as_array)
 }
 
+/// The refs of the images `row` names (`images: [{ref, …}]`): the bytes `put_bytes` keeps
+/// beside the rows.
+pub fn image_refs(row: &Map<String, Value>) -> impl Iterator<Item = &str> {
+    row.get("images")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|image| image.get("ref").and_then(Value::as_str))
+}
+
+/// Is this `prune` of every row its caller has (every id, nothing kept)? Then the
+/// caller's bytes go with its rows: a deleted agent leaves nothing behind.
+pub fn prunes_everything(a: &verbs::Prune) -> bool {
+    a.before_id == Some(i64::MAX) && a.keep.as_ref().is_none_or(Vec::is_empty)
+}
+
 /// The rows of an `append` as maps — shared by every store that answers the verb:
 /// each row gets the id it carries or one minted, no id twice in the batch. The
 /// engine already checked the types of `id` and `refs`; a store still checks

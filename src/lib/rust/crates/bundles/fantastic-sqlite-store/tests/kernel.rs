@@ -701,6 +701,20 @@ fn has_bytes(hay: &[u8], needle: &[u8]) -> bool {
     hay.windows(needle.len()).any(|w| w == needle)
 }
 
+/// Agent `who` keeps `bytes` under `image`.
+async fn put_image(k: &Arc<Kernel>, who: &str, image: &str, bytes: &[u8]) {
+    let out = fantastic_kernel::test_support::bookkeeping_for_with_body(
+        k,
+        &AgentId::from("memory"),
+        &AgentId::from(who),
+        json!({"type": "put_bytes", "ref": image, "media_type": "image/png"}),
+        fantastic_kernel::Blob::key("data", bytes.to_vec()),
+    )
+    .await
+    .expect("the store is up");
+    assert!(out.result.get("error").is_none(), "{}", out.result);
+}
+
 #[tokio::test]
 async fn delete_agent_purges_rows_and_overwrites_bytes() {
     let tmp = tempfile::TempDir::new().unwrap();
@@ -719,7 +733,9 @@ async fn delete_agent_purges_rows_and_overwrites_bytes() {
     )
     .await;
     assert!(r.get("reason").is_none(), "{r}");
-    // a bystander's row must survive
+    put_image(&k, "ai", "img-1", marker.as_bytes()).await;
+    // a bystander's row and image must survive
+    put_image(&k, "alice", "img-1", b"hers").await;
     let keep = k.mint_id();
     let r = call_as(
         &k,
@@ -744,6 +760,7 @@ async fn delete_agent_purges_rows_and_overwrites_bytes() {
     assert_eq!(n(&db, "ref_lists"), 1);
     assert_eq!(n(&db, "fold_refs"), 2);
     assert_eq!(n(&db, "text_ids"), 3);
+    assert_eq!(n(&db, "blobs"), 1);
     drop(db);
     k.shutdown().await;
     assert!(fantastic_sqlite_store::close_all(&k).is_empty());
@@ -793,7 +810,7 @@ async fn delete_agent_purges_rows_and_overwrites_bytes() {
         .expect("the deleted agent's rows were pruned");
 
     let db = open_db(&dir);
-    for table in ["rows", "ref_lists", "fold_refs", "text_ids"] {
+    for table in ["rows", "ref_lists", "fold_refs", "text_ids", "blobs"] {
         assert_eq!(
             n(&db, table),
             0,
@@ -808,6 +825,14 @@ async fn delete_agent_purges_rows_and_overwrites_bytes() {
         )
         .unwrap();
     assert_eq!(left, 1, "another agent's row is untouched");
+    let left: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM blobs WHERE owner = ?1",
+            [&alice],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(left, 1, "another agent's image is untouched");
     drop(db);
     // the bytes: neither the file nor its WAL still holds the text
     assert!(
@@ -980,6 +1005,46 @@ async fn put_bytes_by_a_deleted_owner_is_refused_and_nothing_lands() {
         )
         .unwrap();
     assert_eq!(n, 0, "a blob landed under the deleted owner");
+    k.shutdown().await;
+    assert!(fantastic_sqlite_store::close_all(&k).is_empty());
+}
+
+/// #1325: `copy` takes the bytes the copied rows name with them, and no others.
+#[tokio::test]
+async fn a_copy_takes_the_images_its_rows_name() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let dir = tmp.path().to_path_buf();
+    let k = in_dir(&dir, &["alice", "bob"]).await;
+    for image in ["img-1", "img-2"] {
+        put_image(&k, "alice", image, &[1, 0, 2]).await;
+    }
+    let row = k.mint_id();
+    let r = call_as(
+        &k,
+        "alice",
+        "memory",
+        json!({"type": "append", "rows": [{"id": row, "content": "look", "images": [{"ref": "img-1"}]}]}),
+    )
+    .await;
+    assert!(r.get("reason").is_none(), "{r}");
+    let r = call(
+        &k,
+        "memory",
+        json!({"type": "copy", "from": "alice", "to": "bob"}),
+    )
+    .await
+    .result;
+    assert_eq!(r["copied"], json!(1), "{r}");
+    let theirs: Vec<(String, Vec<u8>)> = open_db(&dir)
+        .prepare("SELECT ref, data FROM blobs WHERE owner = ?1")
+        .unwrap()
+        .query_map([format!("{}|bob", guid(&k))], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(theirs, vec![("img-1".to_string(), vec![1, 0, 2])]);
     k.shutdown().await;
     assert!(fantastic_sqlite_store::close_all(&k).is_empty());
 }

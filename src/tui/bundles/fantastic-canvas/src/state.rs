@@ -274,6 +274,31 @@ pub fn cached(kernel: &Kernel, me: &AgentId) -> Option<Doc> {
     }
 }
 
+/// `me` is being deleted: everything it keeps in its memory store goes (this document, the
+/// kept dialogs), unless the delete asked to `keep_memory`. A chat's purge is the same one:
+/// the kernel's bookkeeping for the deleted agent, its own task.
+pub fn purge(host: &Host, me: &AgentId) {
+    if fantastic_kernel::lifecycle::keep_memory(&host.kernel, me) {
+        return;
+    }
+    let Ok(store) = super::by::store_of(host, me) else {
+        return;
+    };
+    let (k, me) = (Arc::clone(&host.kernel), me.clone());
+    tokio::spawn(async move {
+        let all = json!({"type": "prune", "before_id": i64::MAX});
+        let Some(out) = k
+            .bookkeeping_for(&AgentId::from(store.as_str()), &me, all)
+            .await
+        else {
+            return;
+        };
+        if let Some(e) = out.result.get("error") {
+            tracing::warn!(canvas = %me, "canvas: purging its memory: {e}");
+        }
+    });
+}
+
 /// Drop `me`'s document from RAM (the canvas is gone or its kernel stops); the next
 /// change loads it again.
 pub fn forget(kernel: &Kernel, me: &AgentId) {
