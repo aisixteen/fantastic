@@ -1374,7 +1374,7 @@ impl Reply {
     async fn take(&self, kernel: &Arc<Kernel>, out: fantastic_kernel::Outcome) {
         // THE IMAGES OF A RECALLED ROW go on the reply row (#868): read from the row, never
         // carried in the answer the model or a caller sees
-        if let Some(id) = self.image_recall(&out) {
+        if let Some(id) = self.image_recall(kernel, &out) {
             let me = self.batch.self_id.clone();
             // the row is in the head the chat holds: read there, the store is not asked; a
             // row older than the head (before a clear) is read from the store whole
@@ -1437,14 +1437,18 @@ impl Reply {
         );
     }
 
-    /// The row id of a settled `recall` this agent made of its own rows (by id).
-    fn image_recall(&self, out: &fantastic_kernel::Outcome) -> Option<i64> {
+    /// The row id of a settled `recall` this agent made of its own rows (by id), read by
+    /// the verb's declaration as the verb read it: a call form may write it as text.
+    fn image_recall(&self, kernel: &Arc<Kernel>, out: &fantastic_kernel::Outcome) -> Option<i64> {
         let o = self.owed.as_ref()?;
-        (o.verb == "recall"
-            && o.target == self.batch.self_id.as_str()
-            && out.status == Status::Completed)
-            .then(|| self.sent.1.get("id").and_then(Value::as_i64))
-            .flatten()
+        let me = self.batch.self_id.as_str();
+        if o.verb != "recall" || o.target != me || out.status != Status::Completed {
+            return None;
+        }
+        let schema = fantastic_kernel::typing::verb_schema(kernel, me, "recall", &Map::new())?;
+        fantastic_kernel::typing::read_map(&schema, self.sent.1.as_object()?)
+            .get("id")
+            .and_then(Value::as_i64)
     }
 
     /// The reply is rendered and delivered, with the images of the row it recalled.

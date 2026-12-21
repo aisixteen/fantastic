@@ -724,8 +724,9 @@ fn png(w: u32, h: u32) -> Vec<u8> {
 }
 
 /// A chat whose model sees images, with `pic.png` in its folder; with `recall` it recalls
-/// the image row at its request 1, and answers the rest.
-async fn image_chat(tag: &str, recall: bool) -> Rig {
+/// the image row at its request 1, the row id written as `recall` gives it, and answers
+/// the rest.
+async fn image_chat(tag: &str, recall: Option<fn(usize) -> Value>) -> Rig {
     let own = Arc::new(std::sync::Mutex::new(None::<AgentId>));
     let o2 = Arc::clone(&own);
     let row = Arc::new(AtomicUsize::new(0));
@@ -734,9 +735,14 @@ async fn image_chat(tag: &str, recall: bool) -> Rig {
         tag,
         None,
         Box::new(move |n, _| match r2.load(Ordering::SeqCst) {
-            id if recall && n == 1 && id > 0 => {
-                recall_of(o2.lock().unwrap().as_ref().unwrap(), id as i64)
-            }
+            id if n == 1 && id > 0 => match recall {
+                Some(written) => call_envelope(
+                    o2.lock().unwrap().as_ref().unwrap().as_str(),
+                    json!({"type": "recall", "id": written(id)}),
+                    None,
+                ),
+                None => done(n),
+            },
             _ => done(n),
         }),
     )
@@ -770,14 +776,14 @@ async fn image_chat(tag: &str, recall: bool) -> Rig {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn s8_an_image_row_never_changes_once_the_request_that_sent_it_is_sent() {
-    let rig = image_chat("mc_img", false).await;
+    let rig = image_chat("mc_img", None).await;
     assert_append_only(&rig.s, 1);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn s8b_a_recall_of_an_image_arrives_as_a_new_row_and_moves_nothing() {
     // the recall's reply is a new row at the end, carrying the image
-    let rig = image_chat("mc_img_recall", true).await;
+    let rig = image_chat("mc_img_recall", Some(|id| json!(id))).await;
     let reqs = assert_append_only(&rig.s, 1);
     let last = reqs.last().unwrap();
     let carrying: Vec<&Value> = last.iter().filter(|m| m.get("images").is_some()).collect();
@@ -791,6 +797,17 @@ async fn s8b_a_recall_of_an_image_arrives_as_a_new_row_and_moves_nothing() {
         "{}",
         text_of(carrying[1])
     );
+}
+
+/// #1325: a call form that marks no types writes the row id as text. The recall reads it as
+/// the number it is, and so does the route that puts the image on the reply row.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_recall_of_an_image_by_an_id_written_as_text_carries_the_image() {
+    let rig = image_chat("mc_img_text_id", Some(|id| json!(id.to_string()))).await;
+    let reqs = rig.chats();
+    let last = reqs.last().unwrap();
+    let carrying = last.iter().filter(|m| m.get("images").is_some()).count();
+    assert_eq!(carrying, 2, "the image row and the recall's reply row");
 }
 
 /// A chat whose model takes `limit` images per request; `recall_at`: the request at which the
