@@ -506,7 +506,7 @@ export function shapeRows(rows, thoughts, texts, agent, costOf) {
 // the newest `keep` history rows, oldest first: the newest page, then back with `before` until `keep` are drawn
 export async function historyTail(call, keep) {
   keep = keep || 300;
-  var win = [], bytes = 0, lastId = 0, total = 0, failed = false, args = { type: "history" };
+  var win = [], bytes = 0, lastId = 0, total = 0, failed = false, args = { type: "history", limit: keep };
   for (var page = 0; page < 1000 && win.length < keep; page++) {
     var r = await call(args);
     // no rows in the answer: a read that failed (the socket closed under it), never an empty history
@@ -519,7 +519,7 @@ export async function historyTail(call, keep) {
     });
     win = rows.concat(win);
     if (typeof r.next !== "number") break;
-    args = { type: "history", before: r.next };
+    args = { type: "history", before: r.next, limit: keep - win.length };
   }
   if (win.length > keep) win = win.slice(win.length - keep);
   return { rows: win, bytes: bytes, lastId: lastId, earlier: Math.max(0, total - win.length), failed: failed };
@@ -1077,7 +1077,7 @@ export class ChatVM extends ViewModel {
     const rowsOf = (h) => (h && Array.isArray(h.rows) ? h.rows : []);
     let fresh = m.lastRow > 0 ? rowsOf(await read({ after: m.lastRow })) : [];
     if (this.disposed) return;
-    if (fresh.length === 0) fresh = rowsOf(await read({})).filter((r) => typeof r.id === "number" && r.id > m.lastRow);
+    if (fresh.length === 0) fresh = rowsOf(await read({ limit: this.#keepRows })).filter((r) => typeof r.id === "number" && r.id > m.lastRow);
     if (this.disposed) return;
     // the running cost the head shows until the rows are drawn (a redraw below reads it again)
     const cost = { cost: m.cost, costRow: m.costRow };

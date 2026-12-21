@@ -73,7 +73,7 @@ test("historyTail reads the newest page, then pages back only until keep rows ar
   assert.equal(t["lastId"], 600);
   assert.equal(t["bytes"], 800, "the bytes of the pages read");
   assert.equal(t["earlier"], 300, "the rows not drawn");
-  assert.deepEqual(plain(asked), [{ type: "history" }, { type: "history", before: 401 }], "never the oldest page");
+  assert.deepEqual(plain(asked), [{ type: "history", limit: 300 }, { type: "history", before: 401, limit: 100 }], "never the oldest page, never more rows than are drawn (#1327)");
 });
 
 test("historyTail stops on a null answer and keeps what it read", async () => {
