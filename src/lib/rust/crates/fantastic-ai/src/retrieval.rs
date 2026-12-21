@@ -535,6 +535,8 @@ async fn search(
                 &found.matches,
                 inline_cap(&agent_meta(&me, &k), model_window),
                 Some(found.limit as i64),
+                crate::model_format::dialect_of(&me, &k),
+                "grep",
             );
             let more = cut || found.total > kept.len();
             // KEY ORDER: matches, total, truncated, next.

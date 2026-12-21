@@ -55,6 +55,19 @@ mod tests_trace;
 /// The id of the dialect of a model no declaration names: our own form.
 pub(crate) const DEFAULT: &str = crate::dialect::DEFAULT_ID;
 
+/// The dialect the chat `me` reads and writes, by its record and the model last named to it.
+pub(crate) fn dialect_of(
+    me: &fantastic_kernel::AgentId,
+    kernel: &fantastic_kernel::Kernel,
+) -> &'static crate::dialect::Dialect {
+    let meta = crate::helpers::agent_meta(me, kernel);
+    let model = model_id::model_of(&meta, &crate::state::state_for(kernel, me), || None);
+    crate::dialect::for_model(
+        model.as_deref().unwrap_or_default(),
+        crate::remote_provider::call_form_of(&meta).as_deref(),
+    )
+}
+
 /// A section of the system block, or a text the harness writes: what
 /// [`texts::texts`] answers for. A section with no call form in it is one shared text
 /// (`res/shared/`); one that shows a call form is one text too (`res/texts/`, in OUR

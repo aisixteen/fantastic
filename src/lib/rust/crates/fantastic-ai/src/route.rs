@@ -1528,10 +1528,8 @@ impl Reply {
         // pid and replaced by its digest + its ORIGIN line. A body is never persisted.
         if let Some(p) = out.pid {
             // THE LIMIT IS THE MODEL'S: measured on the text it would read
-            let read = crate::model_format::stored::reply(self.batch.dialect, &o.verb, reply)
-                .unwrap_or_else(|_| body.clone());
-            let over = crate::context::estimate_one(&json!({"role": "user", "content": read}))
-                > self.batch.cap;
+            let over =
+                crate::context::reply_tokens(self.batch.dialect, &o.verb, reply) > self.batch.cap;
             if over && crate::memory::store_reply(me, kernel, p.0, &body) {
                 let size = body.chars().count();
                 body = crate::model_format::texts::BODY_HELD

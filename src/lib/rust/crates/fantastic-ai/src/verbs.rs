@@ -626,17 +626,20 @@ fn history_page(
     // THE CAP INVARIANT: a digest page must answer UNDER the inline cap.
     let meta = agent_meta(agent_id, kernel);
     let cap = crate::context::inline_cap(&meta, model_window);
+    let dialect = crate::model_format::dialect_of(agent_id, kernel);
     // FORWARD only from `after`; otherwise the NEWEST page, so a long chat is
     // opened with one call, never by walking every page from its first row.
     let (kept, next) = if args.after.is_some() {
-        let (kept, truncated) = crate::context::fit_reply(&digests, cap, args.limit);
+        let (kept, truncated) =
+            crate::context::fit_reply(&digests, cap, args.limit, dialect, "history");
         let next = truncated
             .then(|| kept.last().map(|d| d["id"].clone()))
             .flatten();
         (kept, next)
     } else {
         digests.reverse();
-        let (mut kept, truncated) = crate::context::fit_reply(&digests, cap, args.limit);
+        let (mut kept, truncated) =
+            crate::context::fit_reply(&digests, cap, args.limit, dialect, "history");
         kept.reverse();
         let next = truncated
             .then(|| kept.first().map(|d| d["id"].clone()))
@@ -797,6 +800,7 @@ fn recall_page(
     // caller loses a page, never the run. Measured on the WHOLE reply serialized
     // as one user message, which is the unit delivery measures.
     let cap = crate::context::inline_cap(&agent_meta(agent_id, kernel), model_window);
+    let dialect = crate::model_format::dialect_of(agent_id, kernel);
     let render_page = |pg: &[&(usize, &Value)]| -> Vec<Value> {
         pg.iter()
             .map(|(i, m)| json!({"index": i, "role": m.get("role"), "content": recall_render(m)}))
@@ -807,10 +811,7 @@ fn recall_page(
             "messages": render_page(pg), "total": total, "truncated": true,
             "note": crate::REFUSALS.render("verbs.trimmed_probe", &[("cap", &cap.to_string())]),
         });
-        crate::context::estimate_one(&json!({
-            "role": "user",
-            "content": crate::tool_parse::render_reply(&probe),
-        }))
+        crate::context::reply_tokens(dialect, "recall", &probe)
     };
     let mut trimmed = 0usize;
     while page.len() > 1 && serialized(&page) > (cap as f64 * 0.8) as i64 {

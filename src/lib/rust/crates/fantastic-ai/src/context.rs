@@ -5,6 +5,7 @@
 //! the agent record meta.
 
 use crate::constants::{BUDGET_FLOOR, CHARS_PER_TOKEN};
+use crate::dialect::Dialect;
 use fantastic_bundle::py_json_dumps;
 use serde_json::{json, Map, Value};
 
@@ -77,13 +78,22 @@ pub fn inline_cap(meta: &Map<String, Value>, model_window: i64) -> i64 {
     (budget(meta, model_window) / 8).max(BUDGET_FLOOR)
 }
 
+/// The tokens of a reply as the model of a chat in `dialect` reads it: what the inline cap is
+/// compared with, by the delivery and by each verb that trims its page to it.
+#[must_use]
+pub fn reply_tokens(dialect: &Dialect, verb: &str, reply: &Value) -> i64 {
+    let read = crate::model_format::stored::reply(dialect, verb, reply)
+        .unwrap_or_else(|_| crate::tool_parse::render_reply(reply));
+    estimate_one(&json!({"role": "user", "content": read}))
+}
+
 /// THE CAP INVARIANT. Every verb an agent calls on itself must answer UNDER the
 /// inline cap, or its answer is stored and digested and the model pulls its own
 /// reply (a large grep result comes back as a receipt and the run drowns in
 /// pulls). Keep items from the front while the
 /// rendered reply fits. Returns `(kept, truncated)`.
 ///
-/// MEASURED ON THE SERIALIZED FORM, with headroom for the envelope the verb
+/// MEASURED AS THE MODEL READS IT, in the chat's dialect ([`reply_tokens`]), with headroom for the envelope the verb
 /// wraps around these items (`total`, `next`, …). JSON escaping inflates raw
 /// text by up to ~30% on newline-heavy bodies; the margin is what keeps "fits"
 /// true at the seam.
@@ -95,7 +105,13 @@ pub fn inline_cap(meta: &Map<String, Value>, model_window: i64) -> i64 {
 /// is true only when items remain after it, so the cursor points past it. A limit
 /// already met (a negative one) is still the empty page.
 #[must_use]
-pub fn fit_reply(items: &[Value], cap_tokens: i64, limit: Option<i64>) -> (Vec<Value>, bool) {
+pub fn fit_reply(
+    items: &[Value],
+    cap_tokens: i64,
+    limit: Option<i64>,
+    dialect: &Dialect,
+    verb: &str,
+) -> (Vec<Value>, bool) {
     let cap = (cap_tokens as f64 * 0.8) as i64;
     let mut kept: Vec<Value> = Vec::new();
     for (i, it) in items.iter().enumerate() {
@@ -107,8 +123,7 @@ pub fn fit_reply(items: &[Value], cap_tokens: i64, limit: Option<i64>) -> (Vec<V
         }
         let mut trial = kept.clone();
         trial.push(it.clone());
-        let rendered = py_json_dumps(&Value::Array(trial.clone()), true, None);
-        if estimate_one(&json!({"role": "user", "content": rendered})) > cap {
+        if reply_tokens(dialect, verb, &Value::Array(trial.clone())) > cap {
             if kept.is_empty() {
                 return (trial, i + 1 < items.len());
             }
@@ -121,8 +136,16 @@ pub fn fit_reply(items: &[Value], cap_tokens: i64, limit: Option<i64>) -> (Vec<V
 
 #[cfg(test)]
 mod tests {
-    use super::fit_reply;
+    use crate::dialect::Dialect;
     use serde_json::{json, Value};
+
+    fn json_form() -> &'static Dialect {
+        crate::dialect::by_id("json")
+    }
+
+    fn fit_reply(items: &[Value], cap: i64, limit: Option<i64>) -> (Vec<Value>, bool) {
+        super::fit_reply(items, cap, limit, json_form(), "history")
+    }
 
     /// Ids of every item, paged through with `fit_reply` the way `history` pages:
     /// each page resumes past the last kept item while `truncated` says more remain.

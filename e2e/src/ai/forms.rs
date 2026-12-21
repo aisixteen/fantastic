@@ -291,7 +291,11 @@ mod tests {
     fn every_form_opens_a_call_with_its_opener() {
         for f in FORMS {
             assert!(f.done().starts_with(f.opener()), "{}: {}", f.id, f.done());
-            for other in FORMS.iter().filter(|o| o.id != f.id) {
+            // `minimax_m3` writes a plain tag behind its mark
+            for other in FORMS
+                .iter()
+                .filter(|o| o.id != f.id && (f.id, o.id) != ("minimax_m3", "xml"))
+            {
                 assert!(
                     !f.done().contains(other.opener()),
                     "{} holds {}",

@@ -5318,6 +5318,54 @@ async fn history_pages_through_a_row_whose_digest_is_over_the_cap() {
     }
 }
 
+/// #1313: a page an agent asks of its own rows fits its inline cap AS ITS MODEL READS IT, in the
+/// chat's call form: else the reply is held, and the agent has to ask for its own page again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_page_of_its_own_rows_fits_the_cap_in_the_chats_form() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel(&tmp, "hform").await;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
+            AgentId::from("kernel_state"),
+            json!({"type": "update_agent", "id": backend.as_str(), "context_window": 40_000, "call_form": "xml"}),
+        )],
+    )
+    .await;
+    let rows: Vec<Value> = (0..400)
+        .map(|i| json!({"role": if i % 2 == 0 { "user" } else { "assistant" }, "content": format!("row {i} needle{}", "\nof it".repeat(20))}))
+        .collect();
+    store_append(&kernel, &backend, json!(rows)).await;
+    let cap = crate::context::inline_cap(&crate::helpers::agent_meta(&backend, &kernel), 0);
+    let d = crate::dialect::by_id("xml");
+    let asked = [
+        json!({"type": "history"}),
+        json!({"type": "recall", "limit": 100}),
+        json!({"type": "grep", "query": "needle", "limit": 100}),
+    ];
+    let mut over = Vec::new();
+    for a in asked {
+        let verb = a["type"].as_str().unwrap().to_string();
+        let got = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(backend.clone(), a)],
+        )
+        .await
+        .remove(0)
+        .result;
+        let read = crate::model_format::stored::reply(d, &verb, &got).unwrap();
+        let size = crate::context::estimate_one(&json!({"role": "user", "content": read}));
+        assert!(
+            size > cap / 2,
+            "{verb}: too small to show it: {size} of {cap}: {got}"
+        );
+        if size > cap {
+            over.push(format!("{verb}: {size} tokens, the cap is {cap}"));
+        }
+    }
+    assert!(over.is_empty(), "{over:?}");
+}
+
 /// PER-CLIENT EVENTS LAND ON THE AGENT'S INBOX, tagged with `client_id` — never
 /// on an inbox named after the client.
 ///
