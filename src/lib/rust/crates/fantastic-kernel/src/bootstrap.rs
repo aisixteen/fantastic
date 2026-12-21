@@ -169,8 +169,9 @@ fn boot_disk(
     // missing or unparseable root `agent.yaml` does not hide the children under
     // `agents/` — they are parented to the root
     // id the seed below mints.
+    let mut unread = Vec::new();
     let mut records = if fantastic_dir.is_dir() {
-        read_tree(&fantastic_dir, &opts.root_id)?
+        read_tree(&fantastic_dir, &opts.root_id, &mut unread)?
     } else {
         Vec::new()
     };
@@ -210,7 +211,16 @@ fn boot_disk(
     if let Some(b) = kernel.bundles.get(&root_hm) {
         b.cold_boot(kernel, &fantastic_dir);
     }
-    kernel.load_records(records)?;
+    kernel.load_records(records).map_err(|e| match e {
+        // a refused tree may be missing just the record that could not be read
+        KernelError::InvalidSnapshot(why) if !unread.is_empty() => {
+            KernelError::InvalidSnapshot(crate::refusal::text(
+                "bootstrap.unread_records",
+                &[("why", &why), ("records", &unread.join("; "))],
+            ))
+        }
+        e => e,
+    })?;
     // The root weak-loads like any record: a runtime without its loader bundle
     // has no tree to run. Said, not papered over with a root it cannot serve.
     let Some(root) = kernel.root() else {
@@ -246,30 +256,43 @@ fn boot_disk(
 
 /// Read the bootstrap's own `.fantastic`: the root
 /// record (absent / unreadable / not a mapping ⇒ none) and every record under its
-/// children dir, flat, `parent_id` from DISK POSITION. Corrupt siblings skip.
+/// children dir, flat, `parent_id` from DISK POSITION. Corrupt siblings skip, each
+/// added to `unread` with why.
 ///
 /// Every path is clamped under `.fantastic` ([`persistence::clamp`]): a `children_dir` that resolves outside (`../x`), or
 /// a record (or its dir) linked outside, refuses the boot — with
 /// `ValueError: fs: path '<rel>' escapes root` — instead of hydrating
 /// records from another directory.
-fn read_tree(fantastic_dir: &Path, root_id: &str) -> KernelResult<Vec<Map<String, Value>>> {
+fn read_tree(
+    fantastic_dir: &Path,
+    root_id: &str,
+    unread: &mut Vec<String>,
+) -> KernelResult<Vec<Map<String, Value>>> {
     let refused = |text: String| KernelError::Persistence {
         path: fantastic_dir.to_path_buf(),
         source: std::io::Error::new(std::io::ErrorKind::InvalidInput, text),
     };
-    let root_rec = persistence::read_record_clamped(fantastic_dir, persistence::RECORD_FILE)
-        .map_err(refused)?;
+    let root_rec =
+        persistence::read_record_clamped(fantastic_dir, persistence::RECORD_FILE, unread)
+            .map_err(refused)?;
     let mut out: Vec<Value> = Vec::new();
     match root_rec {
         None => {
             let cd = crate::declared::record::children_dir(&Map::new());
-            persistence::walk_tree(fantastic_dir, &cd, &Value::from(root_id), &mut out, &cd)
+            persistence::walk_tree(
+                fantastic_dir,
+                &cd,
+                &Value::from(root_id),
+                &mut out,
+                &cd,
+                unread,
+            )
         }
         Some(rec) => {
             let cd = crate::declared::record::children_dir(&rec);
             let id = rec.get("id").cloned().unwrap_or(Value::Null);
             out.push(Value::Object(rec));
-            persistence::walk_tree(fantastic_dir, &cd, &id, &mut out, &cd)
+            persistence::walk_tree(fantastic_dir, &cd, &id, &mut out, &cd, unread)
         }
     }
     .map_err(refused)?;

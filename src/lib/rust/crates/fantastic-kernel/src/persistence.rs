@@ -792,24 +792,39 @@ pub(crate) fn clamp(root: &Path, rel: &str) -> Result<PathBuf, String> {
 }
 
 /// Read a record under the clamp: one `agent.yaml` (`rel` under `root`)
-/// → its mapping, `None` when absent, unreadable or not a mapping. The clamp is
-/// OUTSIDE the error handling, so a path that escapes refuses.
+/// → its mapping, `None` when absent, unreadable or not a mapping. A file that is
+/// THERE but gives no record is said in the log and added to `unread` (its path and
+/// why). The clamp is OUTSIDE the error handling, so a path that escapes refuses.
 ///
 /// # Errors
 /// [`clamp`]'s text.
 pub(crate) fn read_record_clamped(
     root: &Path,
     rel: &str,
+    unread: &mut Vec<String>,
 ) -> Result<Option<Map<String, Value>>, String> {
     let path = clamp(root, rel)?;
-    Ok(fs::read_to_string(path)
-        .ok()
-        .and_then(|raw| parse_record(&raw)))
+    let why = match fs::read_to_string(&path) {
+        Ok(raw) => match crate::yaml_io::load(&raw) {
+            Ok(Value::Object(m)) => return Ok(Some(m)),
+            Ok(_) => crate::refusal::text("persistence.not_a_mapping", &[]),
+            Err(e) => e,
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        // a plain file beside the agents' folders holds no record
+        Err(e) if e.kind() == std::io::ErrorKind::NotADirectory => return Ok(None),
+        Err(e) => e.to_string(),
+    };
+    let said = format!("{}: {why}", path.display());
+    crate::elog!("  [kernel] a record cannot be read: {said}");
+    unread.push(said);
+    Ok(None)
 }
 
 /// The records under `rel_dir`, depth-first in CREATION ORDER (the dir's
 /// [`ORDER_FILE`]; the names it does not hold follow, in name order), each
-/// `parent_id` set from its DISK POSITION; corrupt siblings skip. Every path is
+/// `parent_id` set from its DISK POSITION; corrupt siblings skip, each added to
+/// `unread` ([`read_record_clamped`]). Every path is
 /// [`clamp`]ed under `root_dir` exactly where `fs` clamps it.
 ///
 /// # Errors
@@ -820,6 +835,7 @@ pub(crate) fn walk_tree(
     parent_id: &Value,
     out: &mut Vec<Value>,
     cdir: &str,
+    unread: &mut Vec<String>,
 ) -> Result<(), String> {
     let abs = clamp(root_dir, rel_dir)?;
     if !abs.is_dir() {
@@ -841,13 +857,14 @@ pub(crate) fn walk_tree(
     };
     for name in in_order(names, &order) {
         let rel = format!("{rel_dir}/{name}");
-        let Some(mut rec) = read_record_clamped(root_dir, &format!("{rel}/{RECORD_FILE}"))? else {
+        let Some(mut rec) = read_record_clamped(root_dir, &format!("{rel}/{RECORD_FILE}"), unread)?
+        else {
             continue; // absent or corrupt sibling → skip
         };
         rec.insert("parent_id".to_string(), parent_id.clone());
         let id = rec.get("id").cloned().unwrap_or(Value::Null);
         out.push(Value::Object(rec));
-        walk_tree(root_dir, &format!("{rel}/{cdir}"), &id, out, cdir)?;
+        walk_tree(root_dir, &format!("{rel}/{cdir}"), &id, out, cdir, unread)?;
     }
     Ok(())
 }
@@ -873,6 +890,7 @@ pub fn disk_parents(
         &Value::from(loader_id),
         &mut out,
         children_dir,
+        &mut Vec::new(),
     )?;
     Ok(out
         .into_iter()

@@ -1058,3 +1058,30 @@ async fn the_last_line_taken_away_is_gone_after_a_restart() {
     }
     shutdown(&tmp.path().join(".fantastic")).unwrap();
 }
+
+/// #1324: a start refused because a line names an agent whose record file cannot be read
+/// names that file and why.
+#[test]
+fn a_refused_start_names_the_record_file_that_cannot_be_read() {
+    let tmp = TempDir::new().unwrap();
+    let state = tmp.path().join(".fantastic");
+    let put = |id: &str, text: &str| {
+        let dir = state.join("agents").join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("agent.yaml"), text).unwrap();
+    };
+    put("broken", "id: broken\nhandler_module: [noop.tools\n");
+    put(
+        "holder",
+        "id: holder\nhandler_module: noop.tools\ncan:\n  broken:\n    call:\n      - reflect\n",
+    );
+    let mut reg = with_loader(BundleRegistry::new());
+    reg.register("noop.tools", Noop);
+    let why = bootstrap(reg, BootstrapOptions::one_shot(&state, tmp.path()))
+        .err()
+        .expect("a line on an agent that is not there refuses the start")
+        .to_string();
+    assert!(why.contains("can['broken'] names no agent"), "{why}");
+    let file = std::path::Path::new("agents/broken/agent.yaml");
+    assert!(why.contains(&file.display().to_string()), "{why}");
+}
