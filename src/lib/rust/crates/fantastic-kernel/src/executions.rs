@@ -581,6 +581,10 @@ impl Kernel {
                     break;
                 }
             }
+            // the store takes writes: the records whose last write did not land go again
+            if stalled.is_none() {
+                self.retry_records();
+            }
         }
     }
 
@@ -3167,6 +3171,37 @@ mod a_bound_not_written_tests {
 
     fn create(parent: &str, id: &str, bundle: &str) -> Value {
         json!({"type": "create_agent", "parent_id": parent, "handler_module": bundle, "id": id})
+    }
+
+    /// #1324, #1274: a child record that did not land is written with the next rows the
+    /// flusher stores, no other record having changed.
+    #[tokio::test]
+    async fn a_record_that_did_not_land_is_written_after_the_next_stored_rows() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let d = disk_kernel(tmp.path()).await;
+        operator(&d.k, vec![create("kernel", "memory", "keep.store")]).await;
+        d.k.flush_records().await;
+        crate::test_support::use_memory_store(&d.k, &AgentId::from("memory"));
+        let flusher = tokio::spawn(Arc::clone(&d.k).flusher());
+        d.fail_child.store(true, Ordering::SeqCst);
+        operator(&d.k, vec![create("kernel", "late", "keep.store")]).await;
+        // the writer's own try, then nothing of its queue wakes it again
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        assert!(d.k.record_write_failed(&AgentId::from("late")));
+        d.fail_child.store(false, Ordering::SeqCst);
+        let mut row = Map::new();
+        row.insert("kind".to_string(), Value::from("probe"));
+        d.k.rows_put(&AgentId::from("memory"), row).expect("put");
+        let record = d.dir.join("agents/late/agent.yaml");
+        let written = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while !record.exists() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+        assert!(written.is_ok(), "the record was not tried again");
+        flusher.abort();
+        d.k.shutdown().await;
     }
 
     /// #1324: whenever the process is killed, the records on disk name only agents that are

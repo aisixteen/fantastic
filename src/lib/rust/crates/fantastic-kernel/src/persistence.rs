@@ -344,9 +344,13 @@ pub(crate) fn loader_reldir(kernel: &Kernel, loader: &Agent, abs: &Path) -> Stri
 // RAM-only kernel.
 
 /// The last refused/failed persist write PER LOADER — absent while its writes
-/// land. Kept ON the kernel ([`Kernel::extension`])
+/// land. Kept ON the kernel ([`Kernel::extension`]), with what the log already says of
+/// each (loader, path): a write tried again and refused the same way is not said again.
 #[derive(Default)]
-pub struct PersistHealth(std::sync::Mutex<std::collections::HashMap<AgentId, Value>>);
+pub struct PersistHealth(
+    std::sync::Mutex<std::collections::HashMap<AgentId, Value>>,
+    std::sync::Mutex<std::collections::HashMap<(AgentId, String), Value>>,
+);
 
 fn health(kernel: &Kernel) -> Arc<PersistHealth> {
     kernel.extension::<PersistHealth>("persistence.health")
@@ -373,10 +377,17 @@ fn persist_failed(kernel: &Kernel, loader: &AgentId, store: &AgentId, path: &str
         Value::Object(o) => o.get("error").cloned().unwrap_or_else(|| why.clone()),
         other => other.clone(),
     };
-    crate::elog!(
-        "  [{loader}] persist through {} failed: {path}: {msg}",
-        fantastic_bundle::quote_str(&store.0)
-    );
+    let said = health(kernel)
+        .1
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert((loader.clone(), path.to_string()), msg.clone());
+    if said.as_ref() != Some(&msg) {
+        crate::elog!(
+            "  [{loader}] persist through {} failed: {path}: {msg}",
+            fantastic_bundle::quote_str(&store.0)
+        );
+    }
     health(kernel)
         .0
         .lock()
@@ -387,7 +398,12 @@ fn persist_failed(kernel: &Kernel, loader: &AgentId, store: &AgentId, path: &str
         );
 }
 
-fn persist_landed(kernel: &Kernel, loader: &AgentId) {
+fn persist_landed(kernel: &Kernel, loader: &AgentId, path: &str) {
+    health(kernel)
+        .1
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove(&(loader.clone(), path.to_string()));
     health(kernel)
         .0
         .lock()
@@ -643,7 +659,7 @@ async fn persist_over(
     if !replace_via_store(kernel, &loader.id, &store_id, &af, body.into_bytes()).await {
         return None;
     }
-    persist_landed(kernel, &loader.id);
+    persist_landed(kernel, &loader.id, &af);
     Some(left)
 }
 
@@ -734,7 +750,7 @@ async fn place_last(kernel: &Arc<Kernel>, loader: &Agent, agent: &Agent) -> bool
     if !replace_via_store(kernel, &loader.id, &store_id, &path, body.into_bytes()).await {
         return false;
     }
-    persist_landed(kernel, &loader.id);
+    persist_landed(kernel, &loader.id, &path);
     true
 }
 
@@ -1162,6 +1178,13 @@ impl PersistWriter {
             .contains(id)
     }
 
+    /// Wake the writer when some record's last write did not land.
+    pub(crate) fn retry_failed(&self) {
+        if !self.dirty.lock().expect("dirty poisoned").failed.is_empty() {
+            self.wake.notify_one();
+        }
+    }
+
     /// The `next_id` the last landed write of `id`'s record carried, at least.
     pub(crate) fn landed_next_id(&self, id: &AgentId) -> Option<i64> {
         self.dirty
@@ -1293,7 +1316,8 @@ pub fn install_persist_writer(kernel: &Arc<Kernel>, loader_id: &AgentId) -> Pers
             w_run.notified().await;
             tokio::time::sleep(std::time::Duration::from_millis(150)).await;
             // a write that did not land is queued again and said by `persist`; the
-            // next wake (or the next flush) writes it
+            // next wake (a change, or the flusher once the store took its rows:
+            // `Kernel::retry_records`) or the next flush writes it
             let _ = flush_records(&k_run, &l_run, &d_run, &dr_run).await;
         }
     });

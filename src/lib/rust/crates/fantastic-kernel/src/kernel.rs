@@ -519,6 +519,15 @@ impl Kernel {
         w.and_then(|w| w.landed_next_id(id))
     }
 
+    /// Wake the record writer when a record's last write did not land: it is queued, and
+    /// nothing else wakes the writer before the next change.
+    pub(crate) fn retry_records(&self) {
+        let w = self.record_writer.lock().expect("writer poisoned").clone();
+        if let Some(w) = w {
+            w.retry_failed();
+        }
+    }
+
     /// Drain the record writer's dirty set NOW. A no-op
     /// when no loader has booted (nothing is queued and nothing would land). A
     /// write that did not land is said in the log and stays queued for the next drain.
