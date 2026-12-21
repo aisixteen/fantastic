@@ -218,7 +218,7 @@ fn a_leading_invoke_block_and_a_trailing_fence_together() {
 
 /// A native model's answer: its own text for `calls`, written by its dialect.
 fn native(id: &str, calls: &[Call]) -> String {
-    (of(id).dialect.render)(calls).expect("renders")
+    crate::dialect::written::calls_in(of(id).dialect, calls).expect("renders")
 }
 
 fn native_bad(id: &str, raw: &str) -> Option<String> {
@@ -372,7 +372,9 @@ fn a_cut_section_format_dispatches_its_whole_calls() {
             ),
         ];
         let full = native(id, &three);
-        let last = *(d.starts)(&full).last().expect("a block start");
+        let last = *crate::dialect::written::starts_in(d, &full)
+            .last()
+            .expect("a block start");
         let at = full[last..]
             .char_indices()
             .nth(40)
@@ -415,15 +417,12 @@ fn xml_send(target: &str) -> String {
     )
 }
 
-/// `xml_send(target)` with a stray `}` after its payload's JSON.
+/// `xml_send(target)` with a stray `}` after the last value of its payload.
 fn xml_send_stray(target: &str) -> String {
     let t = xml_send(target);
-    let p = "{\"type\":\"reflect\"}";
-    assert!(
-        t.contains(p),
-        "the dialect writes the payload as compact JSON: {t}"
-    );
-    t.replacen(p, &format!("{p}}}"), 1)
+    let p = format!("reflect{}", Grammar::shipped().argument_close());
+    assert!(t.contains(&p), "{t}");
+    t.replacen(&p, &format!("{p}}}"), 1)
 }
 
 /// The first closing tag the dialect writes in `t` (a parameter's end).
@@ -455,7 +454,7 @@ fn an_xml_call_with_a_stray_brace_is_told_alone_and_the_other_runs() {
     let slips = r.slips.expect("the bad block is told");
     assert_eq!(slips.matches("[malformed call").count(), 1, "{slips}");
     assert!(
-        slips.contains("\"payload\"") && slips.contains("`}`"),
+        slips.contains("`payload`") && slips.contains("`}`"),
         "{slips}"
     );
     assert!(slips.ends_with("The other call of this answer ran — its reply is in this batch; do not write it again."), "{slips}");
@@ -492,7 +491,7 @@ fn the_good_calls_run_in_their_written_order_around_a_bad_one() {
     let slips = r.slips.expect("the bad block is told");
     assert_eq!(slips.matches("[malformed call").count(), 1, "{slips}");
     assert!(
-        slips.contains("\"payload\"") && slips.contains("`}`"),
+        slips.contains("`payload`") && slips.contains("`}`"),
         "{slips}"
     );
     assert!(
@@ -515,7 +514,7 @@ fn every_form_runs_the_good_calls_around_a_bad_one() {
     };
     for id in crate::dialect::ids() {
         let d = crate::model_format::of(id);
-        let one = |c: Call| (d.dialect.render)(&[c]).expect("renders") + "\n";
+        let one = |c: Call| crate::dialect::written::calls_in(d.dialect, &[c]).expect("renders") + "\n";
         let t = format!(
             "{}{}{}",
             one(to("a")),
@@ -624,7 +623,7 @@ fn a_bad_block_beside_only_a_note_is_told_and_nothing_runs() {
     assert_eq!(r.slips, None, "{r:?}");
     let bad = r.bad.expect("re-asked whole");
     assert!(
-        bad.starts_with("[malformed call — nothing ran]") && bad.contains("\"payload\""),
+        bad.starts_with("[malformed call — nothing ran]") && bad.contains("`payload`"),
         "{bad}"
     );
 }
@@ -635,9 +634,9 @@ fn a_bad_block_beside_only_a_note_is_told_and_nothing_runs() {
 #[test]
 fn a_call_quoted_inside_a_value_never_runs() {
     let holder = native(XML_ID, &[call_of("stop", json!({"reason": "PLACE"}))]);
-    assert!(holder.contains("\"PLACE\""), "{holder}");
+    assert!(holder.contains("PLACE"), "{holder}");
     let holder = holder.replacen(
-        "\"PLACE\"",
+        "PLACE",
         &format!("an example: {}", xml_send("quoted")),
         1,
     );
@@ -654,53 +653,4 @@ fn a_call_quoted_inside_a_value_never_runs() {
     assert!(r
         .slips
         .is_some_and(|s| s.contains("The other call of this answer ran")));
-}
-
-/// Our XML twin whose parser refuses any answer of more than two blocks, though each block
-/// reads alone: a parser that breaks over the whole answer only.
-fn breaks_past_two() -> &'static crate::model_format::Decl {
-    let crate::dialect::Dialect {
-        id,
-        render,
-        parse,
-        marker,
-        starts,
-        grammar,
-    } = crate::dialect::xml_dialect(Grammar::shipped());
-    let count = crate::dialect::xml_dialect(Grammar::shipped()).starts;
-    let parse = Box::new(move |t: &str| {
-        if count(t).len() > 2 {
-            Err("the parser broke".to_string())
-        } else {
-            parse(t)
-        }
-    });
-    let dialect = Box::leak(Box::new(crate::dialect::Dialect {
-        id,
-        render,
-        parse,
-        marker,
-        starts,
-        grammar,
-    }));
-    Box::leak(Box::new(crate::model_format::Decl { dialect }))
-}
-
-/// Every block reads alone and the whole answer still breaks: the break is the last block,
-/// and only the calls before it run — the block told as the break never runs.
-#[test]
-fn the_block_told_as_the_break_does_not_run() {
-    let r = read(
-        &format!("{}{}{}", xml_send("a"), xml_send("b"), xml_send("c")),
-        breaks_past_two(),
-    );
-    let calls = calls_of(Grammar::shipped(), &r.text);
-    assert_eq!(calls.len(), 2, "{r:?}");
-    assert!(!format!("{calls:?}").contains("\"c\""), "{calls:?}");
-    let slips = r.slips.expect("the break is told");
-    assert!(
-        slips.contains("the parser broke")
-            && slips.contains("The other 2 calls of this answer ran"),
-        "{slips}"
-    );
 }

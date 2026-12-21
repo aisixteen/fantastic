@@ -1,0 +1,1 @@
+`{path}` holds JSON: each value is its own `{argument_open}KEY{name_close}`

@@ -487,14 +487,8 @@ how to call it: send {target} {{type: reflect, verb: '{verb}', tier: detailed}}
 @@ pass.native_block
 a native call block ({o}) in message {i}
 
-@@ dialect.xml_name_markup
-xml: the call name `{name}` holds markup
-
 @@ dialect.xml_args_not_object
 xml: a call's arguments are not an object
-
-@@ dialect.xml_arg_markup
-xml: the argument name `{k}` holds markup
 
 @@ dialect.args_not_object
 a call's arguments are not an object

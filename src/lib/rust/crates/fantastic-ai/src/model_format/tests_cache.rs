@@ -15,7 +15,7 @@ use serde_json::{json, Map, Value};
 use super::cache::{bound_of, epoch, why, Ctx, Hash, Hasher, RenderCache, Sha, View, Why};
 use super::map::Shown;
 use super::{of, trace, Decl};
-use crate::dialect::{Call, Dialect};
+use crate::dialect::Call;
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
@@ -107,20 +107,13 @@ fn dialect_of(
     name: &'static str,
     f: impl Fn(&str) -> String + Send + Sync + 'static,
 ) -> &'static Decl {
-    let d: &'static Dialect = Box::leak(Box::new(Dialect {
-        id: name,
-        render: Box::new(move |calls| {
-            Ok(calls
-                .iter()
-                .map(|c| f(c.arguments["text"].as_str().unwrap_or("")))
-                .collect::<Vec<_>>()
-                .join(""))
-        }),
-        parse: Box::new(|t| Ok((t.to_string(), vec![]))),
-        marker: Box::new(|_| false),
-        starts: Box::new(|_| vec![]),
-        grammar: Grammar::shipped(),
-    }));
+    let d = crate::dialect::written::writer(name, move |calls| {
+        Ok(calls
+            .iter()
+            .map(|c| f(c.arguments["text"].as_str().unwrap_or("")))
+            .collect::<Vec<_>>()
+            .join(""))
+    });
     Box::leak(Box::new(Decl { dialect: d }))
 }
 

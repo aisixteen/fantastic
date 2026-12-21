@@ -294,11 +294,16 @@ fn every_shape_round_trips_under_each_set_and_form() {
                 "the router reads the same call"
             );
             for d in [json_of(g), xml_of(g)] {
-                let text = (d.render)(std::slice::from_ref(&call))
+                let text = crate::dialect::written::calls_in(d, std::slice::from_ref(&call))
                     .unwrap_or_else(|e| panic!("{}: {e}", d.id));
-                let (prose, back) = (d.parse)(&text)
+                let (prose, back) = crate::dialect::written::read_in(d, &text)
                     .unwrap_or_else(|e| panic!("{} {}: {e}\n{text}", d.id, call.name));
-                assert_eq!(back, std::slice::from_ref(&call), "{}: {text}", d.id);
+                assert_eq!(
+                    back,
+                    crate::dialect::written::calls_said(d.id, std::slice::from_ref(&call)),
+                    "{}: {text}",
+                    d.id
+                );
                 assert!(prose.trim().is_empty(), "{}: {prose:?}", d.id);
                 let reports = check(&text, 1, d);
                 assert!(reports.is_empty(), "{}: {text}\n{reports:?}", d.id);
@@ -327,7 +332,7 @@ fn a_call_written_in_one_set_is_refused_by_the_other() {
     for (from, to) in [(sets()[0], sets()[1]), (sets()[1], sets()[0])] {
         let text = render_one(from, &call_in(from, &send));
         assert!(calls_of(to, &text).is_empty(), "{text}");
-        let (_, read) = (json_of(to).parse)(&text).expect("parses");
+        let (_, read) = crate::dialect::written::read_in(json_of(to), &text).expect("parses");
         assert!(read.is_empty(), "{text}: {read:?}");
         let reports = check(&text, 0, json_of(to));
         assert_eq!(reports.len(), 1, "{text}: {reports:?}");
@@ -349,8 +354,8 @@ fn an_xml_call_written_in_one_set_reads_no_call_in_the_other() {
         arguments: json!({}),
     };
     for (from, to) in [(sets()[0], sets()[1]), (sets()[1], sets()[0])] {
-        let text = (xml_of(from).render)(&[call_in(from, &done)]).expect("renders");
-        let (_, read) = (xml_of(to).parse)(&text).expect("parses");
+        let text = crate::dialect::written::calls_in(xml_of(from), &[call_in(from, &done)]).expect("renders");
+        let (_, read) = crate::dialect::written::read_in(xml_of(to), &text).expect("parses");
         assert!(read.is_empty(), "{text}: {read:?}");
         assert!(calls_of(to, &text).is_empty(), "{text}");
     }

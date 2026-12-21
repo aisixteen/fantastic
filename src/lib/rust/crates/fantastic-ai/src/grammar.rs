@@ -1,7 +1,7 @@
 //! THE CALL GRAMMAR (#760): every tag, delimiter and name of the call form a model reads
 //! and writes, as ONE object built from a resource file ([`SHIPPED`], `res/grammar.json`).
 //!
-//! The dialect layer ([`crate::dialect`]), the tag walk ([`crate::tool_parse::markup`]),
+//! The dialect layer ([`crate::dialect`]), the tag walk ([`crate::dialect::markup`]),
 //! the call reader ([`crate::tool_parse::from_call`]), the thinking reader
 //! ([`crate::think`]) and the checker ([`crate::call_check`]) take a `&Grammar` and build
 //! from it; none of them holds a tag or delimiter literal.
@@ -47,12 +47,16 @@ pub const KEYS: [&str; 4] = ["name", "arguments", "routing", "payload"];
 pub const THINK: [&str; 2] = ["open", "close"];
 
 /// The ids of the XML twin's markup, in the order a call is written.
-pub const XML: [&str; 5] = [
+pub const XML: [&str; 9] = [
     "call_open",
     "name_close",
     "call_close",
     "argument_open",
     "argument_close",
+    "name_empty",
+    "item_open",
+    "item_close",
+    "item_empty",
 ];
 
 /// The ids of the row header shapes ([`crate::route::header`]): the three openers, the
@@ -68,7 +72,15 @@ pub const FIELDS: [&str; 6] = ["reason", "answer", "text", "summary", "of", "typ
 
 /// The XML markup searched for inside an argument's value text: the first char of each
 /// is escaped in a value ([`Grammar::escape`]).
-const IN_VALUES: [&str; 4] = ["call_open", "call_close", "argument_open", "argument_close"];
+const IN_VALUES: [&str; 7] = [
+    "call_open",
+    "call_close",
+    "argument_open",
+    "argument_close",
+    "item_open",
+    "item_close",
+    "item_empty",
+];
 
 /// The chars compact JSON writes outside a string: markup a value is searched for must
 /// not start with one, or escaping could not reach it.
@@ -169,7 +181,7 @@ pub struct Grammar {
     /// The think markers, in [`THINK`] order.
     think: [String; 2],
     /// The XML twin's markup, in [`XML`] order.
-    xml: [String; 5],
+    xml: [String; 9],
     /// The call object's keys, in [`KEYS`] order.
     keys: [String; 4],
     /// The tool names, in [`TOOLS`] order.
@@ -361,7 +373,7 @@ impl Grammar {
                 return Err(GrammarError::Escaping(e.clone(), first));
             }
             // the end of a name: a char no name holds
-            if e == "xml.name_close" && (first.is_ascii_alphanumeric() || first == '_') {
+            if (e == "xml.name_close" || e == "xml.name_empty") && (first.is_ascii_alphanumeric() || first == '_') {
                 return Err(GrammarError::Escaping(e.clone(), first));
             }
         }
@@ -369,6 +381,7 @@ impl Grammar {
             ("think.open", "think.close"),
             ("xml.call_open", "xml.call_close"),
             ("xml.argument_open", "xml.argument_close"),
+            ("xml.item_open", "xml.item_close"),
         ] {
             let text = |id: &str| all.iter().find(|(e, _)| e == id).map_or("", |(_, t)| *t);
             let (o, c) = (text(open), text(close));
@@ -468,6 +481,36 @@ impl Grammar {
     #[must_use]
     pub fn argument_close(&self) -> &str {
         &self.xml[4]
+    }
+
+    /// What ends a name in the opener of an element that holds nothing.
+    #[must_use]
+    pub fn name_empty(&self) -> &str {
+        &self.xml[5]
+    }
+
+    /// What opens one member of a list.
+    #[must_use]
+    pub fn item_open(&self) -> &str {
+        &self.xml[6]
+    }
+
+    /// What closes one member of a list.
+    #[must_use]
+    pub fn item_close(&self) -> &str {
+        &self.xml[7]
+    }
+
+    /// A member of a list that holds nothing.
+    #[must_use]
+    pub fn item_empty(&self) -> &str {
+        &self.xml[8]
+    }
+
+    /// The tags a value's text may not hold as they are.
+    #[must_use]
+    pub fn reserved(&self) -> [&str; 7] {
+        [0, 2, 3, 4, 6, 7, 8].map(|i| self.xml[i].as_str())
     }
 
     /// The call object's key for `id`, one of [`KEYS`].

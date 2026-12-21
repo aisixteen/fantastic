@@ -8,7 +8,11 @@
     "name_close": "\">",
     "call_close": "</invoke>",
     "argument_open": "<parameter name=\"",
-    "argument_close": "</parameter>"
+    "argument_close": "</parameter>",
+    "name_empty": "\"/>",
+    "item_open": "<item>",
+    "item_close": "</item>",
+    "item_empty": "<item/>"
   },
   "headers": {
     "reply": "[reply to ",

@@ -7,7 +7,8 @@
 use regex::Regex;
 use std::sync::OnceLock;
 
-use crate::dialect::{self, Body, Found};
+use super::native::{native_blocks, wrapper_openers};
+use super::{next_call, Body, Found};
 use crate::grammar::Grammar;
 
 /// A tag the model opened and has not closed yet: its byte span and its name.
@@ -158,7 +159,7 @@ fn closer(text: &str, from: usize, len: usize) -> Option<usize> {
 /// Whether the tag `<name>` is one of the active form's own markers (its call blocks and
 /// reasoning tags). Any other tag is prose.
 fn is_marker(g: &Grammar, name: &str) -> bool {
-    dialect::wrapper_openers(g).into_iter().any(|o| {
+    wrapper_openers(g).into_iter().any(|o| {
         o.strip_prefix('<')
             .and_then(|r| r.strip_suffix('>'))
             .is_some_and(|n| n == name)
@@ -207,7 +208,7 @@ impl Scanned {
     }
 }
 
-/// Every call-shaped stretch of `text` in document order ([`dialect::scan`]), each with the
+/// Every call-shaped stretch of `text` in document order ([`super::scan`]), each with the
 /// tag it sits inside.
 ///
 /// A call inside a wrapper is NOT dispatched. A wrapper is a marker of the active form the model put around
@@ -215,7 +216,7 @@ impl Scanned {
 /// reported by [`crate::call_check`] until it is written at the top level. A tag closed
 /// before the call (`<b>x</b> {"name":…}`) wraps nothing.
 pub fn scan(g: &Grammar, text: &str) -> Vec<Scanned> {
-    let found = dialect::scan(g, text);
+    let found = super::scan(g, text);
     let masked = code_masked(g, &blank_found(text, &found));
     let mut out = Vec::new();
     let mut open: Vec<OpenTag> = Vec::new();
@@ -234,37 +235,9 @@ pub fn scan(g: &Grammar, text: &str) -> Vec<Scanned> {
     out
 }
 
-/// The first native call block of `text` outside code, thinking and our own calls (a
-/// call's argument may hold the markup as its text) (#971): its opener and its byte span,
-/// to its closer or, unclosed, to the end of the text. One test for both sides of the
-/// one-form rule: an answer of our form holding one is re-asked
-/// ([`crate::model_format::read`]), and a context of our form holding one is refused
-/// ([`crate::model_format::pass::mixed_forms`]).
-pub(crate) fn native_block<'g>(g: &'g Grammar, text: &str) -> Option<(&'g str, usize, usize)> {
-    let masked = code_masked(g, &blank_found(text, &dialect::scan(g, text)));
-    let (opener, closer, start) = dialect::native_blocks(g)
-        .into_iter()
-        .filter_map(|(o, c)| masked.find(o).map(|at| (o, c, at)))
-        .min_by_key(|(_, _, at)| *at)?;
-    let body = start + opener.len();
-    let end = masked[body..]
-        .find(closer)
-        .map_or(text.len(), |r| body + r + closer.len());
-    Some((opener, start, end))
-}
-
-/// The OUTERMOST wrapper marker still open at the end of `before` (its calls already
-/// blanked): a tag of the form's markers, or a native call marker.
-pub(crate) fn open_wrapper(g: &Grammar, before: &str) -> Option<OpenTag> {
-    let masked = code_masked(g, before);
-    let mut open = Vec::new();
-    track(g, &masked, 0, masked.len(), &mut open);
-    open.into_iter().next().or_else(|| native_open(g, &masked))
-}
-
 /// The earliest native call marker opened in `before` and not closed after it.
 fn native_open(g: &Grammar, before: &str) -> Option<OpenTag> {
-    dialect::native_blocks(g)
+    native_blocks(g)
         .into_iter()
         .filter_map(|(o, c)| {
             let at = before.rfind(o)?;
@@ -292,11 +265,131 @@ pub fn blank_found(text: &str, found: &[Found]) -> String {
     out
 }
 
-/// The tags still open at the end of `text`, outermost first, code excluded (see
-/// [`code_masked`]). Meant for a text with no call in it.
-pub fn open_tags(g: &Grammar, text: &str) -> Vec<OpenTag> {
-    let masked = code_masked(g, text);
-    let mut open = Vec::new();
-    track(g, &masked, 0, masked.len(), &mut open);
-    open
+/// Where the code fence that opens at `at` ends: a line of three or more backticks or
+/// tildes (white space before them only) to past the line that closes it, or the end of the
+/// text. `None` when none opens there.
+pub(super) fn fence_end(text: &str, at: usize) -> Option<usize> {
+    let line = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    if !text[line..at].chars().all(|c| c == ' ') {
+        return None;
+    }
+    let mark = text[at..].chars().next()?;
+    let run = text[at..].chars().take_while(|c| *c == mark).count();
+    if run < 3 {
+        return None;
+    }
+    let mut end = at + text[at..].find('\n').map_or(text.len() - at, |i| i + 1);
+    for line in text[end..].split_inclusive('\n') {
+        end += line.len();
+        let t = line.trim_start_matches(' ');
+        let n = t.chars().take_while(|c| *c == mark).count();
+        if n >= run && t[n..].trim().is_empty() {
+            return Some(end);
+        }
+    }
+    Some(text.len())
+}
+
+/// Where the code span whose backticks start at `at` ends: past the next run of as many, no
+/// blank line between. A call block in `marks` (where it opens, its opener, its closer) is
+/// stepped over whole, as a backtick in a call's value closes nothing; an opener written
+/// again before its closer, or never closed, is a mention.
+pub(super) fn span_end<'m>(
+    text: &str,
+    at: usize,
+    marks: impl Iterator<Item = (usize, &'m str, &'m str)>,
+) -> Option<usize> {
+    let run = backticks_at(text, at);
+    let mut marks = marks.peekable();
+    let mut i = at + run;
+    loop {
+        let p = i + text[i..].find('`')?;
+        while marks.next_if(|(m, _, _)| *m < i).is_some() {}
+        if let Some((m, open, close)) = marks.next_if(|(m, _, _)| *m < p) {
+            let body = m + open.len();
+            let block = text[body..].find(close).map(|c| body + c);
+            if let Some(c) = block.filter(|c| !text[body..*c].contains(open)) {
+                let end = c + close.len();
+                if text[i..end].contains("\n\n") {
+                    return None;
+                }
+                i = end;
+            }
+            continue;
+        }
+        if text[i..p].contains("\n\n") {
+            return None;
+        }
+        let n = backticks_at(text, p);
+        i = p + n;
+        if n == run {
+            return Some(i);
+        }
+    }
+}
+
+/// Where the call whose `{` is at `at` ends for a reader looking for think markers: past
+/// its JSON, or past the brace when it is no JSON; `None` when the text ends inside it.
+fn call_json_end(text: &str, at: usize) -> Option<usize> {
+    let mut de = serde_json::Deserializer::from_str(&text[at..]).into_iter::<serde_json::Value>();
+    match de.next() {
+        Some(Ok(_)) => Some(at + de.byte_offset()),
+        Some(Err(e)) if e.is_eof() => None,
+        _ => Some(at + 1),
+    }
+}
+
+/// Where the answer may start: just past the LAST stray `</think>` — a closer no
+/// `<think>` opened, which ends a deliberation the provider did not mark as one (a
+/// reasoning channel split early sends the rest of the thought, and its closer, as
+/// content) — or 0 when there is none.
+pub(crate) fn stray_end(g: &Grammar, text: &str) -> usize {
+    let (think_open, think_close) = (g.think_open(), g.think_close());
+    let (mut i, mut start) = (0usize, 0usize);
+    loop {
+        let open = text[i..].find(think_open).map(|r| i + r);
+        let close = text[i..].find(think_close).map(|r| i + r);
+        // a call's JSON may hold a `</think>` (a file's text): it is not a closer
+        let marker = open.into_iter().chain(close).min();
+        // a native call block (a dialect's own markup) is skipped whole the same way
+        let native = native_blocks(g)
+            .into_iter()
+            .filter_map(|(o, c)| text[i..].find(o).map(|r| (i + r, o.len(), c)))
+            .filter(|(k, _, _)| marker.is_none_or(|m| *k < m))
+            .min_by_key(|(k, _, _)| *k);
+        let ours = next_call(g, text, i).filter(|k| marker.is_none_or(|m| *k < m));
+        if let Some((k, olen, closer)) = native.filter(|(k, _, _)| ours.is_none_or(|o| *k < o)) {
+            match text[k + olen..].find(closer) {
+                Some(r) => {
+                    i = k + olen + r + closer.len();
+                    continue;
+                }
+                None => return start,
+            }
+        }
+        if let Some(k) = ours {
+            match call_json_end(text, k) {
+                Some(e) => {
+                    i = e;
+                    continue;
+                }
+                None => return start,
+            }
+        }
+        match (open, close) {
+            (Some(o), Some(c)) if o < c => {
+                // a span: on past its own closer
+                let a = o + think_open.len();
+                match text[a..].find(think_close) {
+                    Some(r) => i = a + r + think_close.len(),
+                    None => return start,
+                }
+            }
+            (_, Some(c)) => {
+                i = c + think_close.len();
+                start = i;
+            }
+            _ => return start,
+        }
+    }
 }

@@ -157,7 +157,12 @@ impl Watch {
         while !self.text.is_char_boundary(margin) {
             margin -= 1;
         }
-        let opened = (self.decl.dialect.marker)(&self.text[margin..lines.max(margin)]);
+        let opened = self
+            .decl
+            .dialect
+            .read(&self.text[margin..lines.max(margin)])
+            .iter()
+            .any(crate::dialect::Part::is_call);
         if !opened && lines - self.end_read < (self.end_read / 8).max(MIN_BLOCK) {
             return None;
         }

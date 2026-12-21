@@ -351,12 +351,21 @@ fn unsent(name: &str, to: Option<String>) -> String {
     )
 }
 
-/// The line naming the call a model's OWN dialect wrote and was cut off in (`held`: its
-/// text from the call's marker): its tool name and target, as far as they were written.
+/// The line naming the call a model's OWN dialect wrote and was cut off in: its tool and its
+/// target, of the call as far as it was read (`begun`), else as `held` (its text) names them.
 #[must_use]
-pub(crate) fn unsent_line(held: &str) -> String {
-    let name = field_of(held, "name").unwrap_or_else(|| "call".to_string());
-    unsent(&name, field_of(held, "target_id"))
+pub(crate) fn unsent_line(held: &str, begun: Option<&dialect::Call>) -> String {
+    let g = crate::grammar::Grammar::shipped();
+    let target = format!("/{}/{}", g.key("routing"), g.route("target_id"));
+    let name = begun
+        .map(|c| c.name.clone())
+        .or_else(|| field_of(held, g.key("name")))
+        .unwrap_or_else(|| "call".to_string());
+    let to = begun
+        .and_then(|c| c.arguments.pointer(&target)?.as_str())
+        .map(str::to_string)
+        .or_else(|| field_of(held, g.route("target_id")));
+    unsent(&name, to)
 }
 
 /// The text of the string `"key": "…"` in a call cut off before its end, when it was

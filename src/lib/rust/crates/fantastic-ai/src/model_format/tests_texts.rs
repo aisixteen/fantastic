@@ -96,8 +96,8 @@ fn a_call_in_thinking_is_thinking() {
         send("a", json!({"type": "status"}))
     );
     let r = read(&raw, of(DEFAULT));
-    assert!(calls_of(Grammar::shipped(), &answer_of(Grammar::shipped(), &raw)).is_empty());
-    assert_eq!(answer_of(Grammar::shipped(), &raw), "No call yet.");
+    assert!(calls_of(Grammar::shipped(), &answer_of(crate::dialect::by_id(crate::dialect::DEFAULT_ID), &raw)).is_empty());
+    assert_eq!(answer_of(crate::dialect::by_id(crate::dialect::DEFAULT_ID), &raw), "No call yet.");
     assert_eq!(r.text, raw);
 }
 
@@ -110,7 +110,7 @@ fn think_text_inside_a_call_is_kept() {
             json!({"type": "write", "path": "a.md", "bytes": "<think>keep me</think> and <think>unclosed"})
         )
     );
-    let answer = answer_of(Grammar::shipped(), &raw);
+    let answer = answer_of(crate::dialect::by_id(crate::dialect::DEFAULT_ID), &raw);
     let calls = calls_of(Grammar::shipped(), &answer);
     assert_eq!(calls.len(), 1, "{answer}");
     assert_eq!(
@@ -126,7 +126,7 @@ fn a_stray_think_close_inside_a_call_is_kept() {
         "files",
         json!({"type": "write", "path": "a.md", "bytes": "x </think> y"}),
     );
-    let calls = calls_of(Grammar::shipped(), &answer_of(Grammar::shipped(), &raw));
+    let calls = calls_of(Grammar::shipped(), &answer_of(crate::dialect::by_id(crate::dialect::DEFAULT_ID), &raw));
     assert_eq!(calls.len(), 1, "{raw}");
     assert_eq!(calls[0].arguments["payload"]["bytes"], "x </think> y");
 }
@@ -167,7 +167,7 @@ fn a_native_answer_is_stored_in_our_form() {
         name: "send".into(),
         arguments: json!({"routing": {"target_id": "files"}, "payload": {"type": "read", "path": "a \"q\".rs"}}),
     }];
-    let raw = format!("Looking.\n{}", (d.dialect.render)(&calls).expect("renders"));
+    let raw = format!("Looking.\n{}", crate::dialect::written::calls_in(d.dialect, &calls).expect("renders"));
     let r = read(&raw, d);
     assert_eq!(r.bad, None, "{raw}");
     assert!(!r.open);
@@ -218,7 +218,7 @@ fn a_how_to_shows_calls_in_the_chats_form_alone() {
     let g = Grammar::shipped();
     for s in Section::ALL {
         let shown = d.render_text(texts::texts(s)).expect("the section renders");
-        let (prose, _) = (d.parse)(&shown).expect("each call it shows reads back");
+        let (prose, _) = crate::dialect::written::read_in(d, &shown).expect("each call it shows reads back");
         for key in ["arguments", "routing", "payload"] {
             let piece = format!("\"{}\":", g.key(key));
             assert!(

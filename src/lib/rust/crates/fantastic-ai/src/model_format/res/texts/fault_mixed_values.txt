@@ -1,0 +1,1 @@
+`{path}` holds both named values and items: write one kind

@@ -175,10 +175,20 @@ pub(crate) const FAULT_NOT_JSON: &str = include_str!("res/texts/fault_not_json.t
 pub(crate) const FAULT_CUT: &str = include_str!("res/texts/fault_cut.txt");
 /// The head of native call arguments that do not parse as JSON (the parser's error follows).
 pub(crate) const FAULT_ARGS_NOT_JSON: &str = include_str!("res/texts/fault_args_not_json.txt");
-/// An xml parameter whose value opens as JSON (`{` or `[`) but does not parse: its key and the parser's error.
-pub(crate) const FAULT_PARAM_NOT_JSON: &str = include_str!("res/texts/fault_param_not_json.txt");
-/// An xml parameter holding one whole JSON value and then more text: its key and that text.
-pub(crate) const FAULT_PARAM_TAIL: &str = include_str!("res/texts/fault_param_tail.txt");
+/// A value with no closer: `{path}`, `{close}`.
+pub(crate) const FAULT_NOT_CLOSED: &str = include_str!("res/texts/fault_not_closed.txt");
+/// Text between two values: `{path}`, `{text}`.
+pub(crate) const FAULT_TEXT_BETWEEN: &str = include_str!("res/texts/fault_text_between.txt");
+/// A name given twice in one object: `{path}`.
+pub(crate) const FAULT_TWICE: &str = include_str!("res/texts/fault_twice.txt");
+/// Named values and items side by side: `{path}`.
+pub(crate) const FAULT_MIXED_VALUES: &str = include_str!("res/texts/fault_mixed_values.txt");
+/// An opener that cannot be read: `{tag}`.
+pub(crate) const FAULT_TAG: &str = include_str!("res/texts/fault_tag.txt");
+/// A closer with nothing open: `{tag}`.
+pub(crate) const FAULT_STRAY_CLOSER: &str = include_str!("res/texts/fault_stray_closer.txt");
+/// An object written as JSON text: `{path}`.
+pub(crate) const FAULT_JSON_VALUE: &str = include_str!("res/texts/fault_json_value.txt");
 /// The line before an error reply whose `reason` is the caller's own mistake: `{reason}`.
 pub(crate) const REPLY_FAULT_CALLER: &str = include_str!("res/texts/reply_fault_caller.txt");
 /// The line before an error reply whose `reason` says the call did not get through: `{reason}`.

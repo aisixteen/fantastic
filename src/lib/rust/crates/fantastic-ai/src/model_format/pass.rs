@@ -38,6 +38,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use fantastic_kernel::{AgentId, Kernel};
+use crate::dialect::{Foreign, Part, What};
 use serde_json::{json, Map, Value};
 
 use sha2::{Digest as _, Sha256};
@@ -672,7 +673,7 @@ pub(crate) fn mixed_forms(
     messages: &[Value],
     unread: &[bool],
 ) -> Option<String> {
-    let native = decl.dialect.id != crate::dialect::DEFAULT_ID;
+    let d = decl.dialect;
     for (i, m) in messages.iter().enumerate() {
         // a kept failed attempt is the model's own mistake, already answered by its re-ask;
         // another sender's text is plain text, never read as a call (#1243)
@@ -682,37 +683,37 @@ pub(crate) fn mixed_forms(
         let Some(text) = m.get("content").and_then(Value::as_str) else {
             continue;
         };
-        if native {
-            let ours = crate::tool_parse::markup::scan(decl.dialect.grammar, text)
-                .into_iter()
-                .find(|s| {
-                    s.wrapper.is_none() && matches!(s.found.body, crate::dialect::Body::Call(_))
-                });
-            if let Some(s) = ours {
-                let role = m.get("role").and_then(Value::as_str).unwrap_or("?");
-                let shown: String = text[s.found.start..s.found.end].chars().take(80).collect();
-                return Some(crate::REFUSALS.render(
-                    "pass.our_form",
-                    &[
-                        ("id", &decl.dialect.id.to_string()),
-                        ("i", &i.to_string()),
-                        ("role", role),
-                        ("shown", &shown),
-                    ],
-                ));
+        let role = m.get("role").and_then(Value::as_str).unwrap_or("?");
+        let parts = d.read(text);
+        let shown = |p: &Part| -> String { text[p.start..p.end].chars().take(80).collect() };
+        if d.rows_are_its_text {
+            if !matches!(role, "system" | "assistant") {
+                continue;
             }
-        } else if matches!(
-            m.get("role").and_then(Value::as_str),
-            Some("system" | "assistant")
-        ) {
-            if let Some((o, _, _)) =
-                crate::tool_parse::markup::native_block(decl.dialect.grammar, text)
-            {
-                return Some(crate::REFUSALS.render(
-                    "pass.native_block",
-                    &[("o", &o.to_string()), ("i", &i.to_string())],
-                ));
+            let foreign = parts.iter().find_map(|p| match p.what {
+                What::Foreign(Foreign::Form | Foreign::Wrapper, _) => Some(shown(p)),
+                _ => p.within.map(|(s, e)| text[s..e].to_string()),
+            });
+            if let Some(o) = foreign {
+                return Some(
+                    crate::REFUSALS.render("pass.native_block", &[("o", &o), ("i", &i.to_string())]),
+                );
             }
+            continue;
+        }
+        let ours = parts
+            .iter()
+            .find(|p| matches!(&p.what, What::Foreign(Foreign::Ours, calls) if !calls.is_empty()));
+        if let Some(p) = ours {
+            return Some(crate::REFUSALS.render(
+                "pass.our_form",
+                &[
+                    ("id", &d.id.to_string()),
+                    ("i", &i.to_string()),
+                    ("role", &role.to_string()),
+                    ("shown", &shown(p)),
+                ],
+            ));
         }
     }
     None

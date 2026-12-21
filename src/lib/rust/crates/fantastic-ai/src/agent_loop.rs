@@ -1283,7 +1283,7 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     // the re-ask pair holds the answer the model wrote, its thinking dropped, cut where its
     // stream would have been
     let answer =
-        crate::model_format::read::answer_of(crate::grammar::Grammar::shipped(), &raw[..kept_len]);
+        crate::model_format::read::answer_of(rec.cur().decl.dialect, &raw[..kept_len]);
     // a cut pass or a thinking-only answer is mostly thinking: an empty answer is no
     // message
     if !answer.trim().is_empty() {
@@ -1514,9 +1514,9 @@ async fn answered(
         "content": if cut {
             cut_marker(&last_text, crate::model_format::texts::CUT_WHY)
         } else if native_cut {
-            format!("{}\n{}", crate::stream_parts::cut_head(crate::model_format::texts::CUT_WHY), crate::model_format::read::answer_of(crate::grammar::Grammar::shipped(), &last_text))
+            format!("{}\n{}", crate::stream_parts::cut_head(crate::model_format::texts::CUT_WHY), crate::model_format::read::answer_of(crate::dialect::by_id(crate::dialect::DEFAULT_ID), &last_text))
         } else {
-            crate::model_format::read::answer_of(crate::grammar::Grammar::shipped(), &last_text)
+            crate::model_format::read::answer_of(crate::dialect::by_id(crate::dialect::DEFAULT_ID), &last_text)
         },
         "id": message_id,
         "parent": run.parent,

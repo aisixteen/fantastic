@@ -351,7 +351,7 @@ fn markers(id: i64) -> Vec<(&'static str, Piece)> {
 /// The unfold call a marker written by `decl` holds, read by the dialect's parser, as the
 /// stored call text (our form) it gives on.
 fn unfold_call(decl: &Decl, marker: &str) -> String {
-    let (_, calls) = (decl.dialect.parse)(marker).unwrap_or_else(|e| {
+    let (_, calls) = crate::dialect::written::read_in(decl.dialect, marker).unwrap_or_else(|e| {
         panic!(
             "{}: the unfold call is refused: {e} in {marker}",
             decl.name()
@@ -400,8 +400,8 @@ fn every_marker_names_its_id_and_the_recall_call() {
                 decl.name()
             );
             assert_eq!(
-                a["payload"]["id"].as_i64(),
-                Some(id),
+                a["payload"]["id"].to_string().trim_matches('"'),
+                id.to_string(),
                 "{} {kind}: {call}",
                 decl.name()
             );

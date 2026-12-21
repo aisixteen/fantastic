@@ -4,98 +4,36 @@
 use super::hint::{note, report, Fault};
 use super::read::read;
 use super::{of, DEFAULT};
-use crate::dialect::written::{closer, opener, NATIVE_ID};
+use crate::dialect::written::{self, closer, opener, NATIVE_ID};
 use crate::dialect::{by_id, DEFAULT_ID, XML_ID};
 use crate::grammar::Grammar;
 use crate::tool_parse::calls_of;
+use serde_json::json;
 
-/// One call block of the form `id`, its `routing` parameter holding `routing` as written.
-fn block(id: &str, routing: &str) -> String {
-    let g = Grammar::shipped();
+/// A send of the form `id` whose `routing` does not read.
+fn broken(id: &str) -> String {
     if id == DEFAULT_ID {
-        format!("{{\"name\":\"send\",\"arguments\":{{\"routing\":{routing}}}}}")
+        "{\"name\":\"send\",\"arguments\":{\"routing\":{target_id:\"f\"}}}".to_string()
     } else {
-        format!(
-            "{}send{}\n{}routing{}{routing}{}\n{}",
-            g.call_open(),
-            g.name_close(),
-            g.argument_open(),
-            g.name_close(),
-            g.argument_close(),
-            g.call_close()
-        )
-    }
-}
-
-/// One call of the form `id` named `name`; its only argument, `payload` (XML) or the whole
-/// arguments object (JSON), is `args`.
-fn call_of(name: &str, args: &str, id: &str) -> String {
-    let g = Grammar::shipped();
-    if id == DEFAULT_ID {
-        format!("{{\"name\":\"{name}\",\"arguments\":{args}}}")
-    } else if name == "send" {
-        format!(
-            "{}send{}\n{}payload{}{args}{}\n{}",
-            g.call_open(),
-            g.name_close(),
-            g.argument_open(),
-            g.name_close(),
-            g.argument_close(),
-            g.call_close()
-        )
-    } else {
-        format!(
-            "{}{name}{}\n{}",
-            g.call_open(),
-            g.name_close(),
-            g.call_close()
-        )
+        let g = Grammar::shipped();
+        let value = format!("f{}", g.argument_close());
+        send(id).replacen(&value, &format!("{value} target_id: f"), 1)
     }
 }
 
 /// A whole send of the form `id`.
 fn send(id: &str) -> String {
-    let g = Grammar::shipped();
-    let (routing, payload) = ("{\"target_id\":\"f\"}", "{\"type\":\"reflect\"}");
-    if id == DEFAULT_ID {
-        format!(
-            "{{\"name\":\"send\",\"arguments\":{{\"routing\":{routing},\"payload\":{payload}}}}}"
-        )
-    } else {
-        format!(
-            "{}send{}\n{}\n{}\n{}",
-            g.call_open(),
-            g.name_close(),
-            param("routing", routing),
-            param("payload", payload),
-            g.call_close()
-        )
-    }
-}
-
-/// One parameter of the XML form.
-fn param(key: &str, value: &str) -> String {
-    let g = Grammar::shipped();
-    format!(
-        "{}{key}{}{value}{}",
-        g.argument_open(),
-        g.name_close(),
-        g.argument_close()
-    )
+    written::send(id, "f", json!({"type": "reflect"}))
 }
 
 /// A send's arguments with no call around them, as the form `id` writes arguments.
 fn bare(id: &str) -> String {
-    let (routing, payload) = ("{\"target_id\":\"f\"}", "{\"type\":\"reflect\"}");
+    let whole = send(id);
     if id == DEFAULT_ID {
-        format!("{{\"routing\":{routing},\"payload\":{payload}}}")
+        let at = whole.find("{\"routing\"").expect("the arguments");
+        whole[at..whole.len() - 1].to_string()
     } else {
-        format!(
-            "{}\n{}\n{}",
-            param("routing", routing),
-            param("payload", payload),
-            Grammar::shipped().call_close()
-        )
+        whole.split_once('\n').expect("the opener's line").1.to_string()
     }
 }
 
@@ -127,15 +65,15 @@ fn cases() -> Vec<Case> {
         // a body that is not readable: the routing is not JSON
         Case {
             fault: Fault::BrokenBody,
-            json: block("json", "{target_id:\"f\"}"),
-            xml: block("xml", "{target_id:\"f\"}"),
+            json: broken(DEFAULT_ID),
+            xml: broken(XML_ID),
             says: lead(Fault::BrokenBody),
         },
         // a call of the other form: a JSON chat writes the XML block and the reverse
         Case {
             fault: Fault::OtherForm,
-            json: block("xml", "{\"target_id\":\"f\"}"),
-            xml: block("json", "{\"target_id\":\"f\"}"),
+            json: send(XML_ID),
+            xml: send(DEFAULT_ID),
             says: super::texts::REPORT_OTHER_FORM.into(),
         },
         // an XML call cut before its closer; a JSON call cut is the quiet cut path, not re-asked
@@ -155,8 +93,8 @@ fn cases() -> Vec<Case> {
         // a name that is no tool
         Case {
             fault: Fault::NotATool,
-            json: call_of("nope", "{}", DEFAULT_ID),
-            xml: call_of("nope", "{}", XML_ID),
+            json: written::call(DEFAULT_ID, "nope", json!({})),
+            xml: written::call(XML_ID, "nope", json!({})),
             says: lead(Fault::NotATool),
         },
         // a send with no routing: the arguments are refused
@@ -183,8 +121,8 @@ fn cases() -> Vec<Case> {
         },
         Case {
             fault: Fault::Arguments,
-            json: call_of("send", "{\"payload\":{\"type\":\"reflect\"}}", DEFAULT_ID),
-            xml: call_of("send", "{\"type\":\"reflect\"}", XML_ID),
+            json: written::call(DEFAULT_ID, "send", json!({"payload": {"type": "reflect"}})),
+            xml: written::call(XML_ID, "send", json!({"payload": {"type": "reflect"}})),
             says: lead(Fault::Arguments),
         },
     ]
@@ -254,7 +192,7 @@ fn every_fault_in_both_forms_gives_the_same_fields() {
 
 #[test]
 fn a_call_of_the_other_form_is_rewritten_whole_for_the_json_chat() {
-    let raw = block("xml", "{\"target_id\":\"f\"}");
+    let raw = send(XML_ID);
     let bad = read(&raw, of(DEFAULT)).bad.expect("reported");
     assert!(bad.contains("write it as:\n{\"name\":\"send\""), "{bad}");
 }
