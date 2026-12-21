@@ -1525,7 +1525,6 @@ export function render(root, vm) {
     }),
   ];
 
-  dialog.addEventListener("scroll", () => vm.scrolled(dialog.scrollTop, dialog.scrollHeight, dialog.clientHeight));
   down.onclick = () => vm.down();
   $("send").onclick = () => {
     vm.typed(text.value);
@@ -1556,6 +1555,12 @@ export function render(root, vm) {
   // FOLLOWING (#1242, #1289): the view goes to the end only when what it holds grew below (a row,
   // a streamed part, the live status row shown) while the reader follows; a head change alone moves nothing
   let held = dialog.scrollHeight;
+  // a reader's scroll is judged against the height it sees, and that height is the one held: a
+  // height that changed with no mutation (a late image, a font) is never read as growth later
+  dialog.addEventListener("scroll", () => {
+    held = dialog.scrollHeight;
+    vm.scrolled(dialog.scrollTop, held, dialog.clientHeight);
+  });
   // The view's own jump is recorded as where it is (`scrolled`), or a reader's small scroll up in the
   // same frame reads as no move against a stale place; a reader's move not yet heard is taken first,
   // against the height before the growth.
