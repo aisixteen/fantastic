@@ -269,6 +269,16 @@ export function personText(text, writer, own) {
   var t = (spot ? text.slice(0, spot.index) : text).replace(SETUP_BLOCK, "");
   return parseFrom(t, writer, own);
 }
+// the questions `rows` answer (#1260): the `re` of the kernel's line over a message another sender wrote
+var ANSWER_RE = /^\[from ([^\]\s·]+)[^\]]* · re (\d+)/;
+export function answersIn(rows, own) {
+  var out = [];
+  rows.forEach(function (r) {
+    var by = writerOf(r, own), m = r.role === "user" && by !== own ? ANSWER_RE.exec(str(r, "head")) : null;
+    if (m && m[1] === by) out.push(Number(m[2]));
+  });
+  return out;
+}
 // an exec job's end message ("[exec job <id> ended] {result}"): the head stays, the JSON result is pretty-printed; text that does not parse stays as it is
 var EXEC_END = /^\[exec job \d+ ended\]/;
 export function execEndText(text) {
@@ -1073,6 +1083,8 @@ export class ChatVM extends ViewModel {
     // the rows read settle the queued sends they hold; the person's messages are drawn from the history
     if (this.st.cmSeen(m, fresh, (r) => this.#rowPerson(r)).length > 0) m.stale = true;
     this.#ran(fresh, null);
+    // the answer of a card answered here is stored: it is drawn as a message, and the card goes
+    if (answersIn(fresh, this.id).some((re) => this.#answered.some((e) => e.q.re === re))) m.stale = true;
     fresh.forEach((r) => {
       if (r.kind === "embed" || r.kind === "unembed") {
         const have = this.entries.peek().find((e) => e.kind === "card" && e.agent === str(r, "head"));
@@ -1311,6 +1323,13 @@ export class ChatVM extends ViewModel {
     const list = this.entries.peek();
     const kept = this.#live.filter((e) => list.includes(e));
     const keptTail = this.#tail && kept[kept.length - 1] === this.#tail ? this.#tail : null;
+    // a card answered here goes once its answer is among the rows drawn (`#heldRe` keeps it from being asked again)
+    const answers = answersIn(tl.rows, this.id);
+    this.#answered = this.#answered.filter((e) => {
+      if (!answers.includes(e.q.re)) return true;
+      delete this.#shown[e.q.re];
+      return false;
+    });
     const open = Object.keys(this.#shown)
       .map((re) => this.#shown[re])
       .filter((e) => !this.#answered.includes(e));

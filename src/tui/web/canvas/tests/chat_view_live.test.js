@@ -819,6 +819,39 @@ test("a read the socket cut leaves the chat as drawn; the reconnect after it rea
   v.unmount();
 });
 
+test("an answered question's card goes once its answer is drawn as a message: it does not stay under the newer rows", async () => {
+  const pg = page();
+  const st = store();
+  st.add("user", "ask me");
+  let open = [{ re: 4, text: "which one?", kind: "text", ts: 1 }];
+  const v = pg.mount((p) => (p.type === "inquiries" ? { inquiries: open } : p.type === "send" ? { accepted: true, re: 9 } : st.answer(p)));
+  await drain();
+  const cards = () => pg.root.getElementById("dialog").querySelectorAll(".inq").length;
+  assert.equal(cards(), 1, "the open question");
+  const card = pg.root.getElementById("dialog").querySelectorAll(".inq")[0];
+  card.querySelectorAll("input")[0].value = "the red one";
+  open = [];
+  card.querySelectorAll("button").at(-1).onclick();
+  await drain();
+  assert.equal(card.dataset.state, "answered");
+  assert.equal(cards(), 1, "until its answer is stored");
+  const me = String(pg.calls.find((c) => c["type"] === "status")?.["client_id"]);
+  st.add("user", `[from ${me} · re 4]\nthe red one`, me);
+  st.add("assistant", "red it is");
+  pg.reconnect();
+  while (pg.t.fire() > 0) await drain();
+  await drain();
+  assert.deepEqual(bubbles(pg.root), ["ask me", "the red one", "red it is"]);
+  assert.equal(cards(), 0, "the answer is in the chat, the card is not under it");
+  // another question asked after it is its own card
+  open = [{ re: 12, text: "how many?", kind: "text", ts: 2 }];
+  pg.emit({ type: "inquiry_opened", re: 12, asker: "lead", holder: "lead", source: "lead", open: 1 });
+  while (pg.t.fire() > 0) await drain();
+  await drain();
+  assert.equal(cards(), 1);
+  v.unmount();
+});
+
 test("a box that changes size keeps the end while following; scrolled up it moves nothing", async () => {
   const pg = page();
   const st = store();
