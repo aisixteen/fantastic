@@ -239,12 +239,8 @@ fn layout(root: &Path, norms: &[String]) -> Layout {
 /// A watched folder that was deleted or moved away takes its watch with it, on every OS
 /// that watches the folder itself and not its path (FSEvents watches the path): each such
 /// folder of `batch` leaves `armed`, so [`settle`] arms the one now at that path. Returns
-/// the watched paths they report as.
-fn disarm(
-    batch: &[notify::Event],
-    dirs: &HashMap<PathBuf, String>,
-    armed: &mut BTreeSet<PathBuf>,
-) -> Vec<String> {
+/// the watched paths they report as, and the watched files directly in them.
+fn disarm(batch: &[notify::Event], lay: &Layout, armed: &mut BTreeSet<PathBuf>) -> Vec<String> {
     if cfg!(target_os = "macos") {
         return Vec::new();
     }
@@ -258,7 +254,14 @@ fn disarm(
         })
         .flat_map(|ev| &ev.paths)
         .filter(|p| armed.remove(*p))
-        .filter_map(|p| dirs.get(p).cloned())
+        .flat_map(|p| {
+            let files = lay.files.iter().filter(move |(f, _)| f.parent() == Some(p));
+            lay.dirs
+                .get(p)
+                .into_iter()
+                .chain(files.map(|(_, norm)| norm))
+        })
+        .cloned()
         .collect()
 }
 
@@ -504,9 +507,9 @@ fn rewatch(
                 }
             }
             first_pass = false;
-            // a held folder replaced within the batch is judged itself: no parent
-            // is watched to name it
-            let replaced = disarm(&batch, &lay.dirs, &mut armed);
+            // a held folder replaced within the batch is judged itself, and so is a held
+            // file in a replaced folder: no event names them
+            let replaced = disarm(&batch, &lay, &mut armed);
             // re-arm closer to any held path whose folders have appeared since; a
             // failed re-arm keeps the layout the watch already has
             if let Ok(l) = settle(&root, &norms, &weak, &mut armed) {

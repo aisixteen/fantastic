@@ -338,7 +338,7 @@ async fn any_changed(rx: &mut fantastic_kernel::inbox::InboxReceiver, path: &str
 }
 
 /// #1325: a watched folder that is deleted and made again is watched again, whether the
-/// two changes are seen apart or as one.
+/// two changes are seen apart or as one; so is a watched file whose folder is replaced.
 #[cfg(not(target_os = "macos"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_watched_folder_deleted_and_made_again_still_reports_its_entries() {
@@ -360,4 +360,19 @@ async fn a_watched_folder_deleted_and_made_again_still_reports_its_entries() {
     any_changed(&mut rx, "d").await;
     std::fs::write(d.join("two.txt"), "2").unwrap();
     assert_eq!(any_changed(&mut rx, "d/two.txt").await, "added");
+    // a watched file whose folder is swapped for another one: the new file is reported
+    // at once, and its later writes too
+    let served = tmp.path().join("served");
+    for (folder, text) in [("e", "old"), ("next", "new")] {
+        std::fs::create_dir(served.join(folder)).unwrap();
+        std::fs::write(served.join(folder).join("x"), text).unwrap();
+    }
+    call(&k, json!({"type": "watch_path", "path": "e/x"})).await;
+    std::fs::rename(served.join("e"), served.join("gone")).unwrap();
+    std::fs::rename(served.join("next"), served.join("e")).unwrap();
+    assert!(
+        next_changed(&mut rx, "e/x", "added", 10).await.is_some(),
+        "no event for a file whose folder was swapped"
+    );
+    assert!(write_until_modified(&mut rx, &served.join("e/x"), "e/x", 10).await);
 }
