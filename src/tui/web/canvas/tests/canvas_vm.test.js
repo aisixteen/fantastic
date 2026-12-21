@@ -156,3 +156,35 @@ test("the socket back: the state is asked again and taken", async () => {
   await flush();
   assert.equal(vm.title.value, "Again");
 });
+
+test("under 768px the lists open over the column; a guest picked closes them and opens as the column (#1288)", () => {
+  const { vm } = make({ width: 500 });
+  vm.took(STATE);
+  assert.equal(vm.narrow.value, true);
+  assert.equal(vm.shownMode.value, "col");
+  vm.toggleSide();
+  assert.equal(vm.sideOpen.value, true, "the button opens the lists");
+  vm.select("files");
+  assert.equal(vm.plan.value.fitId, "files", "a guest opens as the column");
+  assert.equal(vm.sideOpen.value, false, "and the lists close, so it shows");
+  // a cell picked: the dock again; the lists stay as the person left them
+  vm.toggleSide();
+  vm.select("a");
+  assert.equal(vm.plan.value.fitId, null, "a cell: the dock");
+  assert.equal(vm.sideOpen.value, true);
+  // a wider tab closes them, and there the button opens nothing
+  vm.resized(1280, { width: 1000, height: 600 });
+  assert.equal(vm.sideOpen.value, false);
+  vm.toggleSide();
+  assert.equal(vm.sideOpen.value, false, "wide: the lists are beside the canvas, no overlay");
+});
+
+test("wide, col keeps its dock when a guest is picked (#1288: the column is for under 768px)", () => {
+  const { vm } = make({ width: 1280 });
+  vm.setMode("col");
+  vm.took(STATE);
+  assert.equal(vm.shownMode.value, "col");
+  vm.select("files");
+  assert.equal(vm.plan.value.fitId, null, "no guest column on a wide tab");
+  assert.ok(Array.isArray(vm.plan.value.dock), "the dock stays");
+});

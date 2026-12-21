@@ -14,7 +14,7 @@ import { mountFiles } from "../files/files_view.js";
 import { mountPreview } from "../preview/preview_view.js";
 import { mountBackground } from "../backgrounds/background_view.js";
 import { KERNEL, Renderers } from "../../client/renderers.js";
-import { effect, signal, untracked } from "../../client/vm.js";
+import { effect, untracked } from "../../client/vm.js";
 
 // THE CANVAS PAGE: one canvas, opened by URL, everything else inside it. The
 // canvas AGENT (Rust, `canvas.tools`) holds the truth — its children are the
@@ -195,21 +195,19 @@ export async function mountCanvas(o) {
   // the sidebar is drawn once it is mounted; in the phone-wide column (a tab under 768px draws the canvas edge to
   // edge) only when its button opened it, over the column (#1288)
   let sideMounted = false;
-  const sideOpen = signal(false);
   const sideBtn = document.createElement("button");
   sideBtn.type = "button";
   sideBtn.className = "side-open";
   sideBtn.dataset["part"] = "side-open";
   sideBtn.textContent = "lists";
   sideBtn.setAttribute("aria-label", "kernels and agents");
-  sideBtn.addEventListener("click", () => {
-    sideOpen.value = !sideOpen.peek();
-  });
+  sideBtn.addEventListener("click", () => vm.toggleSide());
   canvas.appendChild(sideBtn);
   const showSide = () => {
     const width = vm.width.value;
-    const o = sideOverlayOf(sideMounted, width, sideOpen.value);
-    side.hidden = sideHidden(sideMounted, width, sideOpen.value);
+    const open = vm.sideOpen.value;
+    const o = sideOverlayOf(sideMounted, width, open);
+    side.hidden = sideHidden(sideMounted, width, open);
     side.classList.toggle("over", o.over);
     sideBtn.hidden = o.button.hidden;
     sideBtn.setAttribute("aria-expanded", String(o.button.pressed));
@@ -445,12 +443,7 @@ export async function mountCanvas(o) {
     const r = canvas.getBoundingClientRect();
     land(openedItems(msg, remote), r.left + r.width / 2, r.top + r.height / 2);
     const id = fitSelect(msg, from, remote, sidebar === null ? [CANVAS] : [CANVAS, sidebar]);
-    if (id !== null) {
-      vm.select(id);
-      // a guest picked under 768px opens as the column (#1288): the lists opened over it close, so it shows
-      const plan = vm.plan.peek();
-      if (plan.mode === "col" && plan.fitId === id) sideOpen.value = false;
-    }
+    if (id !== null) vm.select(id);
     // the list said `ready`: it is told the agent fit shows
     else if (!remote && from !== null && msg?.type === "ready") vm.listReady(from), dock.tell();
   });

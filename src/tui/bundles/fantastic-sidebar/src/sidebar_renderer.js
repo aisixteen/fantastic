@@ -10,7 +10,8 @@ import { ViewModel, computed, signal, view } from "@fantastic/client/vm.js";
 // THE STATE (#1251): which parts the person hid is the page's model for the sidebar
 // (`ctx.page.keep`, `{hidden}`), so a remount (the page drawn again) shows the parts as they were.
 // UNDER 768px (#1288) the page draws it over the column, as wide as the page allows, not beside the
-// canvas: the row is as wide as the sidebar, and the last part takes what the others leave.
+// canvas: the row is as wide as the sidebar, and the last part, when shown, takes what the others leave
+// (a hidden one keeps its narrow strip).
 
 var STYLE = `
 *{box-sizing:border-box}
@@ -29,7 +30,7 @@ var STYLE = `
 .part[data-open="false"] .tog .nm{display:none}
 @media (max-width:767px){
 .row{width:100%}
-.part:last-child{flex:1 1 0;width:auto}
+.part:last-child:not([data-open="false"]){flex:1 1 0;width:auto}
 }
 `;
 

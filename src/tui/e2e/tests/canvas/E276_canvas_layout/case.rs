@@ -250,6 +250,27 @@ async fn narrow(pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, run: R
         &format!("{tag}: 7b its lists button opens the kernels and agents lists over the column (the canvas still edge to edge) and closes them"),
         offered && opened && closed,
     );
+    // 7c (#1288): a guest (an agent that is no cell of this canvas, `files`) picked in the lists opened
+    // over the column (a real click) opens AS the column, under the switch's strip, and the lists close
+    let mut guest = false;
+    if offered {
+        button.click().await?;
+        let row = ui.agents_list().row("files");
+        if ui.until(10.0, || async { row.shown().await }).await? {
+            row.click().await?;
+            let frame = ui.cell("files").frame();
+            let drawn = ui
+                .until(10.0, || async { Ok(frame.shown().await? && !ui.sidebar().toggle("kernels").shown().await?) })
+                .await?;
+            let at = frame.rect().await?;
+            info.insert(format!("{tag} guest column"), json!(rounded(at)));
+            guest = drawn && at.is_some_and(|f| f.x.round() == 0.0 && (f.w - vp.width).abs() <= 1.0);
+        }
+    }
+    r.set(
+        &format!("{tag}: 7c a guest picked in the lists opened over the column opens as the column, and the lists close"),
+        offered && guest,
+    );
     info.insert(
         format!("{tag} not here"),
         json!("checks 1-6, 9 and 10 are the wide run's: under 768px the page draws no sidebar beside the canvas (sideHidden, canvas_state.js), so no kernels or agents column to collapse and no kernel row to press; 7b opens it over the column"),
