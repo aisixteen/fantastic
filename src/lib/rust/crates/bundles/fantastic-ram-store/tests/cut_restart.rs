@@ -268,3 +268,27 @@ async fn the_task_of_a_call_in_flight_outlives_the_window() {
     assert_eq!(cut[0].id, hung);
     assert_eq!(cut[0].task.as_deref(), Some("work"), "{cut:?}");
 }
+
+/// #1325: the window counts the calls the store already holds at the start, so a kernel that
+/// makes few calls of its own still prunes what the ones before it left.
+#[tokio::test]
+async fn a_restarted_kernel_prunes_the_calls_of_the_ones_before_it() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = first(tmp.path()).await;
+    for _ in 0..40 {
+        call(&k, "b", json!({"type": "ping"})).await;
+    }
+    let k2 = second(&k, tmp.path()).await;
+    k2.set_ledger_cap(Some(20));
+    assert_eq!(k2.start(false).await["started"], json!(true));
+    call(&k2, "b", json!({"type": "ping"})).await;
+    k2.flush_executions().await;
+    let tables = call(&k2, "memory", json!({"type": "dump"})).await.result["tables"].clone();
+    let calls = tables["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["row"]["kind"] == json!("call"))
+        .count();
+    assert!(calls <= 21, "{calls} calls stored against a window of 20");
+}

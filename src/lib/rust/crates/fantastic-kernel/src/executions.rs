@@ -50,8 +50,8 @@ struct Inner {
     store_id: Option<AgentId>,
     started: bool,
     flusher_task: Option<TaskId>,
-    /// How many `call` rows the store holds for the kernel (counted as flushed,
-    /// re-read at every prune) — what the retention window is measured against.
+    /// How many `call` rows the store holds for the kernel (read by `start`, counted
+    /// as flushed, re-read at every prune) — what the retention window is measured against.
     stored_calls: usize,
     /// The calls the previous process left in flight, settled as dead letters by
     /// `start` (`settle_cut`): each still to be told to its caller and
@@ -447,7 +447,11 @@ impl Kernel {
             booted.push(a.id.0.clone());
         }
         let probe = self
-            .bookkeeping(&store, json!({"type": "read", "limit": 1}), None)
+            .bookkeeping(
+                &store,
+                json!({"type": "read", "kinds": ["call"], "limit": 1}),
+                None,
+            )
             .await
             .result;
         if let Some(err) = crate::refusal::error_text(&probe) {
@@ -486,6 +490,12 @@ impl Kernel {
         {
             let mut st = self.exec.lock();
             st.store_id = Some(store.id.clone());
+            // the window counts the calls of the processes before this one too
+            st.stored_calls = probe
+                .get("total")
+                .and_then(Value::as_u64)
+                .and_then(|n| usize::try_from(n).ok())
+                .unwrap_or(0);
             st.started = true;
         }
         // a block reserved since the bound went to the root (a reservation before the start
@@ -931,7 +941,9 @@ impl Kernel {
     /// THE STORE-SIDE RETENTION WINDOW (`ledger_cap`). Over the cap, the OLDEST
     /// settled executions leave the kernel's store — unnamed first, then named (a
     /// named one carries a dedup contract, so it goes last) — each with its settle
-    /// and ack rows, and the task rows that only belonged to what was pruned. A
+    /// and ack rows, and the task rows that only belonged to what was pruned: older
+    /// than the newest call that goes, and named by no call that stays. The kernel's own
+    /// `internal` calls have no settle and go like settled ones. A
     /// DEAD LETTER that nobody acked stays: it is waiting for a person. In-flight
     /// work is never pruned, nor the task a call in flight was made in. Returns how
     /// many executions went.
@@ -946,13 +958,7 @@ impl Kernel {
                 return 0;
             }
         };
-        let calls: Vec<&Row> = rows
-            .iter()
-            .filter(|r| {
-                kind_of(r) == Some("call")
-                    && r.get("internal").and_then(Value::as_bool) != Some(true)
-            })
-            .collect();
+        let calls: Vec<&Row> = rows.iter().filter(|r| kind_of(r) == Some("call")).collect();
         let mut settles: HashMap<i64, &Row> = HashMap::new();
         let mut acked: HashSet<i64> = HashSet::new();
         for r in &rows {
@@ -980,6 +986,9 @@ impl Kernel {
             let Some(cid) = c.get("id").and_then(Value::as_i64) else {
                 return false;
             };
+            if c.get("internal").and_then(Value::as_bool) == Some(true) {
+                return true; // nothing settles it
+            }
             let Some(st) = settles.get(&cid) else {
                 return false; // in flight
             };
@@ -1022,17 +1031,13 @@ impl Kernel {
                 }
             }
         }
-        let floor = calls
-            .iter()
-            .filter_map(|c| c.get("id").and_then(Value::as_i64))
-            .filter(|id| !gone.contains(id))
-            .min();
-        let in_flight_in: HashSet<i64> = calls
+        let newest_gone = gone.iter().copied().max().unwrap_or(0);
+        let made_in: HashSet<i64> = calls
             .iter()
             .filter(|c| {
                 c.get("id")
                     .and_then(Value::as_i64)
-                    .is_some_and(|id| !settles.contains_key(&id))
+                    .is_some_and(|id| !gone.contains(&id))
             })
             .filter_map(|c| c.get("parent").and_then(Value::as_i64))
             .collect();
@@ -1041,9 +1046,9 @@ impl Kernel {
                 continue;
             };
             match kind_of(r) {
-                // the task a call still in flight was made in stays with it: a
+                // the task a call that stays was made in stays with it: a
                 // restart's `settle_cut` reads it to tell the call's caller
-                Some("task") if floor.is_some_and(|f| rid < f) && !in_flight_in.contains(&rid) => {
+                Some("task") if rid < newest_gone && !made_in.contains(&rid) => {
                     doomed.insert(rid);
                 }
                 _ => {}
