@@ -41,7 +41,7 @@ Width in columns.
 Height in rows.
 
 @@ verb.run
-Start a command; its reply comes when it EXITS: {job_id, status, exit_code, lines}, the last `tail` lines. The call's own deadline bounds it. For a long or interactive job use start. Read files with files.read, not run.
+Start a command; its reply comes when it EXITS: {job_id, status, exit_code, lines, printed, dropped}, the last `tail` lines; `dropped` counts the printed lines the reply leaves out, those before the last `tail` and those older than the 256 KiB ring. The call's own deadline bounds it. For a long or interactive job use start. Read files with files.read, not run.
 
 @@ verb.run.command
 The executable ALONE.
@@ -128,7 +128,7 @@ The PTY job.
 The newest this many bytes; absent, the whole 256 KiB ring.
 
 @@ verb.tail
-The last lines a job has printed SO FAR — running or ended, pipe or PTY. Returns {job_id, status, lines:[{n, stream, line}], printed, dropped}.
+The last lines a job has printed SO FAR — running or ended, pipe or PTY. Returns {job_id, status, lines:[{n, stream, line}], printed, dropped}; `dropped` counts the printed lines the reply leaves out, those before the last `lines` and those older than the 256 KiB ring.
 
 @@ verb.tail.job_id
 The job.

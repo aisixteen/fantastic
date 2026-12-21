@@ -108,7 +108,7 @@ impl JsonSchema for Start {
     }
 }
 
-/// Start a command; its reply comes when it EXITS: {job_id, status, exit_code, lines}, the last `tail` lines. The call's own deadline bounds it. For a long or interactive job use start. Read files with files.read, not run.
+/// Start a command; its reply comes when it EXITS: {job_id, status, exit_code, lines, printed, dropped}, the last `tail` lines; `dropped` counts the printed lines the reply leaves out, those before the last `tail` and those older than the 256 KiB ring. The call's own deadline bounds it. For a long or interactive job use start. Read files with files.read, not run.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Run {
@@ -232,7 +232,7 @@ pub struct Output {
     pub max_bytes: Option<u64>,
 }
 
-/// The last lines a job has printed SO FAR — running or ended, pipe or PTY. Returns {job_id, status, lines:[{n, stream, line}], printed, dropped}.
+/// The last lines a job has printed SO FAR — running or ended, pipe or PTY. Returns {job_id, status, lines:[{n, stream, line}], printed, dropped}; `dropped` counts the printed lines the reply leaves out, those before the last `lines` and those older than the 256 KiB ring.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Tail {
