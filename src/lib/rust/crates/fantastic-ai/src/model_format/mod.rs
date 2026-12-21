@@ -19,6 +19,7 @@ pub(crate) mod map;
 pub(crate) mod model_id;
 pub(crate) mod pass;
 pub(crate) mod read;
+pub(crate) mod stored;
 pub(crate) mod texts;
 pub(crate) mod trace;
 
@@ -42,6 +43,8 @@ mod tests_model_id;
 mod tests_restart;
 #[cfg(test)]
 mod tests_scale;
+#[cfg(test)]
+mod tests_stored;
 #[cfg(test)]
 mod tests_switch;
 #[cfg(test)]

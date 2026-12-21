@@ -15,6 +15,21 @@
   ],
   "per_call": {
     "deepseek": "<｜tool▁call▁begin｜>",
-    "kimi_k2": "<|tool_call_begin|>"
+    "kimi_k2": "<|tool_call_begin|>",
+    "minimax": "\n<invoke name=\"",
+    "minimax_m3": "]<]minimax[>[<invoke name=\""
+  },
+  "quote": {
+    "gemma4": "<|\"|>"
+  },
+  "elements": {
+    "minimax_m3": {
+      "mark": "]<]minimax[>[",
+      "call": ["]<]minimax[>[<invoke name=\"", "\">", "]<]minimax[>[</invoke>"],
+      "value": ["]<]minimax[>[<", ">", "/>", "]<]minimax[>[</>"],
+      "item": ["]<]minimax[>[<item>", "]<]minimax[>[<item/>", "]<]minimax[>[</item>"],
+      "item_name": "item",
+      "null": "null"
+    }
   }
 }

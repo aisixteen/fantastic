@@ -14,6 +14,28 @@ struct Table {
     native: Vec<(String, String)>,
     /// What opens each call inside a section of them, by dialect family.
     per_call: std::collections::BTreeMap<String, String>,
+    /// The quote mark of a family that writes values in a notation of its own.
+    quote: std::collections::BTreeMap<String, String>,
+    /// The tags of a family that writes values as elements.
+    elements: std::collections::BTreeMap<String, Elements>,
+}
+
+/// The tags of a form whose values are elements.
+#[derive(serde::Deserialize)]
+struct Elements {
+    /// What every one of its tags starts with: no text holds it unmarked.
+    mark: String,
+    /// What opens a call before its name, ends the name, and closes the call.
+    call: [String; 3],
+    /// What opens a named value before its name, ends the name, ends one with no content, and
+    /// closes the value (the name stands before its last char).
+    value: [String; 4],
+    /// What opens an item, is one with no content, and closes one.
+    item: [String; 3],
+    /// The name an item's tags carry.
+    item_name: String,
+    /// The word a null is written as.
+    null: String,
 }
 
 fn table() -> &'static Table {
@@ -40,6 +62,40 @@ pub(super) fn per_call_marker(family: &str) -> &'static str {
         .per_call
         .get(family)
         .unwrap_or_else(|| panic!("res/dialect.json has no per_call {family:?}"))
+}
+
+/// The quote mark of the dialect `id`'s notation.
+pub(super) fn quote(id: &str) -> &'static str {
+    table()
+        .quote
+        .get(id)
+        .unwrap_or_else(|| panic!("res/dialect.json has no quote {id:?}"))
+}
+
+/// The tags of the dialect `id`, whose values are elements; its grammar is `g`.
+pub(super) fn tags(id: &str, g: &'static Grammar) -> super::xml::Tags<'static> {
+    let e = table()
+        .elements
+        .get(id)
+        .unwrap_or_else(|| panic!("res/dialect.json has no elements {id:?}"));
+    super::xml::Tags {
+        reserved: vec![e.mark.as_str()],
+        call_open: &e.call[0],
+        call_name_close: &e.call[1],
+        call_close: &e.call[2],
+        objects: [g.key("routing"), g.key("payload")],
+        name_open: &e.value[0],
+        name_close: &e.value[1],
+        name_empty: &e.value[2],
+        close: &e.value[3],
+        named_close: true,
+        item_open: &e.item[0],
+        item_empty: &e.item[1],
+        item_close: &e.item[2],
+        item_name: &e.item_name,
+        null: &e.null,
+        lines: false,
+    }
 }
 
 /// The hermes form's call opener, the first of the native table.

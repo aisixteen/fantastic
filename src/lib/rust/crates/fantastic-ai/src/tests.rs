@@ -3366,6 +3366,7 @@ async fn every_model_call_carries_the_layer_default_timeout() {
             a.clone(),
             Arc::clone(&kernel),
             crate::route::Routed {
+                dialect: crate::dialect::by_id(crate::dialect::DEFAULT_ID),
                 text: call,
                 clients: vec!["probe".to_string()],
                 client_id: "probe".to_string(),
@@ -3431,6 +3432,7 @@ async fn a_malformed_timeout_arg_is_refused_by_name() {
             a.clone(),
             Arc::clone(&kernel),
             crate::route::Routed {
+                dialect: crate::dialect::by_id(crate::dialect::DEFAULT_ID),
                 text: call,
                 clients: vec!["probe".to_string()],
                 client_id: "probe".to_string(),
@@ -3484,6 +3486,7 @@ async fn a_reply_to_naming_no_agent_dispatches_nothing_and_says_so() {
             a.clone(),
             Arc::clone(&kernel),
             crate::route::Routed {
+                dialect: crate::dialect::by_id(crate::dialect::DEFAULT_ID),
                 text: call,
                 clients: vec!["probe".to_string()],
                 client_id: "probe".to_string(),
@@ -4104,6 +4107,7 @@ async fn a_batch_of_calls_without_reply_to_all_come_back() {
             a.clone(),
             Arc::clone(&kernel),
             crate::route::Routed {
+                dialect: crate::dialect::by_id(crate::dialect::DEFAULT_ID),
                 text,
                 clients: vec!["probe".to_string()],
                 client_id: "probe".to_string(),
@@ -10163,6 +10167,7 @@ async fn a_call_to_a_peer_agent_asks_the_peers_schema_as_a_step() {
             a.clone(),
             Arc::clone(&kernel),
             crate::route::Routed {
+                dialect: crate::dialect::by_id(crate::dialect::DEFAULT_ID),
                 text: call,
                 clients: vec!["probe".to_string()],
                 client_id: "probe".to_string(),

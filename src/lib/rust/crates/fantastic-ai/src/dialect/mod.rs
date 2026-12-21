@@ -25,6 +25,7 @@ pub(crate) mod json;
 pub(crate) mod markup;
 mod model;
 mod native;
+mod notation;
 pub mod parts;
 mod strays;
 pub(crate) mod xml;
@@ -45,6 +46,8 @@ pub struct Call {
 
 type CallsFn = dyn Fn(&[Call]) -> Result<String, String> + Send + Sync;
 type ReplyFn = dyn Fn(&Value) -> Result<String, String> + Send + Sync;
+type ValueFn = dyn Fn(&Value) -> String + Send + Sync;
+type ValueInFn = dyn Fn(&str) -> Option<serde_json::Map<String, Value>> + Send + Sync;
 
 /// THE ONE PARSER OF A CHAT, for its messages both ways: what the model wrote read into
 /// parts ([`read`](Dialect::read)), what the model is to read written in its form
@@ -59,9 +62,27 @@ pub struct Dialect {
     pub(crate) form: &'static str,
     /// Its text is what a row stores as it is written: a stored text needs no writing.
     pub(crate) rows_are_its_text: bool,
+    /// How its calls hold values.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) holds: Holds,
     reader: Reader,
     calls: Box<CallsFn>,
     reply: Box<ReplyFn>,
+    value: Box<ValueFn>,
+    value_in: Box<ValueInFn>,
+}
+
+/// How a form holds the values of a call, and so which types it marks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Holds {
+    /// The arguments are one JSON object: every type is marked.
+    Json,
+    /// Each argument is a text, an object among them its JSON: the types inside it are marked.
+    Texts,
+    /// A notation of the family's own: texts, lists, objects and null are marked.
+    Notation,
+    /// Elements in elements: null, lists and objects that hold something are marked.
+    Elements,
 }
 
 /// How a dialect's calls stand in a text.
@@ -76,6 +97,18 @@ enum Reader {
 const FORM_JSON: &str = include_str!("../model_format/res/texts/hint_form_json.txt");
 /// What a call written as a block is called in a report.
 const FORM_BLOCK: &str = include_str!("../model_format/res/texts/hint_form_block.txt");
+
+/// The first JSON object of `text`.
+fn object_in(text: &str) -> Option<serde_json::Map<String, Value>> {
+    let at = text.find('{')?;
+    match serde_json::Deserializer::from_str(&text[at..])
+        .into_iter::<Value>()
+        .next()
+    {
+        Some(Ok(Value::Object(m))) => Some(m),
+        _ => None,
+    }
+}
 
 /// Why a block no call came out of is not read.
 fn unread() -> String {
@@ -96,6 +129,7 @@ enum Source {
         parser: &'static str,
         template: &'static str,
         per_call: &'static str,
+        holds: Holds,
     },
     /// A hand-written pair.
     Custom(fn(&'static Grammar) -> Dialect),
@@ -122,32 +156,45 @@ const DIALECTS: &[(&str, &[&str], Source)] = &[
     (
         "qwen38",
         &["qwen3.8"],
-        crate_src("qwen_xml", include_str!("templates/qwen38.jinja")),
+        crate_src(
+            Holds::Texts,
+            "qwen_xml",
+            include_str!("templates/qwen38.jinja"),
+        ),
     ),
     (
         "qwen35",
         &["qwen3.5"],
-        crate_src("qwen_xml", include_str!("templates/qwen35.jinja")),
+        crate_src(
+            Holds::Texts,
+            "qwen_xml",
+            include_str!("templates/qwen35.jinja"),
+        ),
     ),
     (
         "qwen3coder",
         &["qwen3-coder"],
-        crate_src("qwen_xml", include_str!("templates/qwen3coder.jinja")),
+        crate_src(
+            Holds::Texts,
+            "qwen_xml",
+            include_str!("templates/qwen3coder.jinja"),
+        ),
     ),
     (
         "qwen3",
         &["qwen3-", "qwen3:"],
-        crate_src("qwen", include_str!("templates/qwen3.jinja")),
+        crate_src(Holds::Json, "qwen", include_str!("templates/qwen3.jinja")),
     ),
     (
         "qwen25",
         &["qwen2.5"],
-        crate_src("qwen", include_str!("templates/qwen25.jinja")),
+        crate_src(Holds::Json, "qwen", include_str!("templates/qwen25.jinja")),
     ),
     (
         "deepseek_v31",
         &["deepseek-v3.1"],
         crate_calls(
+            Holds::Json,
             "deepseek31",
             include_str!("templates/deepseek_v31.jinja"),
             "deepseek",
@@ -157,6 +204,7 @@ const DIALECTS: &[(&str, &[&str], Source)] = &[
         "deepseek_v3",
         &["deepseek-v3"],
         crate_calls(
+            Holds::Json,
             "deepseek",
             include_str!("templates/deepseek_v3.jinja"),
             "deepseek",
@@ -165,59 +213,91 @@ const DIALECTS: &[(&str, &[&str], Source)] = &[
     (
         "glm47",
         &["glm-4.7"],
-        crate_src("glm47_moe", include_str!("templates/glm47.jinja")),
+        crate_src(
+            Holds::Texts,
+            "glm47_moe",
+            include_str!("templates/glm47.jinja"),
+        ),
     ),
     (
         "glm46",
         &["glm-4.6"],
-        crate_src("glm45_moe", include_str!("templates/glm46.jinja")),
+        crate_src(
+            Holds::Texts,
+            "glm45_moe",
+            include_str!("templates/glm46.jinja"),
+        ),
     ),
     (
         "glm45",
         &["glm-4.5"],
-        crate_src("glm45_moe", include_str!("templates/glm45.jinja")),
+        crate_src(
+            Holds::Texts,
+            "glm45_moe",
+            include_str!("templates/glm45.jinja"),
+        ),
     ),
     (
         "kimi_k2",
         &["kimi-k2"],
-        crate_calls("kimik2", include_str!("templates/kimi_k2.jinja"), "kimi_k2"),
+        crate_calls(
+            Holds::Json,
+            "kimik2",
+            include_str!("templates/kimi_k2.jinja"),
+            "kimi_k2",
+        ),
     ),
     (
         "minimax_m3",
         &["minimax-m3"],
-        crate_src("minimax_m3", include_str!("templates/minimax_m3.jinja")),
+        crate_calls(
+            Holds::Elements,
+            "minimax_m3",
+            include_str!("templates/minimax_m3.jinja"),
+            "minimax_m3",
+        ),
     ),
     (
         "minimax_m2",
         &["minimax-m2"],
-        crate_src("minimax_m2", include_str!("templates/minimax_m2.jinja")),
+        crate_calls(
+            Holds::Texts,
+            "minimax_m2",
+            include_str!("templates/minimax_m2.jinja"),
+            "minimax",
+        ),
     ),
     (
         "gemma4",
         &["gemma-4", "gemma4"],
-        crate_src("gemma4", include_str!("templates/gemma4.jinja")),
+        crate_src(
+            Holds::Notation,
+            "gemma4",
+            include_str!("templates/gemma4.jinja"),
+        ),
     ),
     (
         "inkling",
         &["inkling"],
-        crate_src("inkling", include_str!("templates/inkling.jinja")),
+        crate_src(
+            Holds::Json,
+            "inkling",
+            include_str!("templates/inkling.jinja"),
+        ),
     ),
     (
         "granite",
         &["granite-3", "granite-4"],
-        crate_src("qwen", include_str!("templates/granite.jinja")),
+        crate_src(Holds::Json, "qwen", include_str!("templates/granite.jinja")),
     ),
 ];
 
-const fn crate_src(parser: &'static str, template: &'static str) -> Source {
-    Source::Crate {
-        parser,
-        template,
-        per_call: "",
-    }
+const fn crate_src(holds: Holds, parser: &'static str, template: &'static str) -> Source {
+    crate_calls(holds, parser, template, "")
 }
 
 const fn crate_calls(
+    holds: Holds,
     parser: &'static str,
     template: &'static str,
     per_call: &'static str,
@@ -226,6 +306,7 @@ const fn crate_calls(
         parser,
         template,
         per_call,
+        holds,
     }
 }
 
@@ -248,7 +329,15 @@ fn built_in(line_summary: bool) -> &'static Built {
                         parser,
                         template,
                         per_call,
-                    } => model::model_dialect(id, parser, template, per_call_marker(per_call), g),
+                        holds,
+                    } => model::model_dialect(
+                        id,
+                        *holds,
+                        parser,
+                        template,
+                        per_call_marker(per_call),
+                        g,
+                    ),
                     Source::Custom(make) => make(g),
                 };
                 (*id, *frags, Arc::new(d))
@@ -365,6 +454,19 @@ impl Dialect {
         }
     }
 
+    /// A bare value, as the model is shown one to answer with.
+    #[must_use]
+    pub fn value(&self, v: &Value) -> String {
+        (self.value)(v)
+    }
+
+    /// The object a text answers with: the named values it holds, as [`Self::value`] shows
+    /// them, whatever stands around them.
+    #[must_use]
+    pub fn value_in(&self, text: &str) -> Option<serde_json::Map<String, Value>> {
+        (self.value_in)(text)
+    }
+
     /// `text` (prose and OUR calls, as stored) written for this model: every call of ours
     /// is the model's own call text, the prose byte for byte. A run of calls with only
     /// white space between them is written as one turn. Identity for the form rows are
@@ -410,8 +512,10 @@ pub(crate) fn crate_dialect_for_test(id: &str) -> Dialect {
             parser,
             template,
             per_call,
+            holds,
         } => model::model_dialect(
             DIALECTS.iter().find(|(i, _, _)| *i == id).unwrap().0,
+            *holds,
             parser,
             template,
             per_call,

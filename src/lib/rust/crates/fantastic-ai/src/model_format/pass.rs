@@ -37,8 +37,8 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use fantastic_kernel::{AgentId, Kernel};
 use crate::dialect::{Foreign, Part, What};
+use fantastic_kernel::{AgentId, Kernel};
 use serde_json::{json, Map, Value};
 
 use sha2::{Digest as _, Sha256};
@@ -684,6 +684,11 @@ pub(crate) fn mixed_forms(
             continue;
         };
         let role = m.get("role").and_then(Value::as_str).unwrap_or("?");
+        let text = if role == "user" {
+            super::stored::before_replies(text)
+        } else {
+            text
+        };
         let parts = d.read(text);
         let shown = |p: &Part| -> String { text[p.start..p.end].chars().take(80).collect() };
         if d.rows_are_its_text {
@@ -696,7 +701,8 @@ pub(crate) fn mixed_forms(
             });
             if let Some(o) = foreign {
                 return Some(
-                    crate::REFUSALS.render("pass.native_block", &[("o", &o), ("i", &i.to_string())]),
+                    crate::REFUSALS
+                        .render("pass.native_block", &[("o", &o), ("i", &i.to_string())]),
                 );
             }
             continue;

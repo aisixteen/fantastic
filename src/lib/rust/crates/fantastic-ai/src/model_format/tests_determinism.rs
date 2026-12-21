@@ -1793,9 +1793,8 @@ per_dialect!(
 );
 
 /// A row the chat wrote as the map writes it for the dialect `id`: its calls of our form in
-/// the dialect's own form (#944), as every row's.
+/// the dialect's own form (#944), as every row's, and its replies.
 fn user_row(id: &str, text: &str) -> String {
-    crate::dialect::by_id(id)
-        .render_text(text)
+    super::stored::written(crate::dialect::by_id(id), text, super::stored::Whose::Chat)
         .expect("renders")
 }

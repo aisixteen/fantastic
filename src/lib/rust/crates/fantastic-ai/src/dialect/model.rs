@@ -2,37 +2,37 @@
 //! block of it; the family's own chat template (bundled under `templates/`, rendered with
 //! minijinja) writes calls.
 
-use super::native::{hermes_open, native_blocks, thought_tags};
+use super::native::{hermes_open, native_blocks, quote, tags, thought_tags};
+use super::notation::{nulls_only, Notation};
 use super::parts::{Blocks, What};
-use super::{Call, Dialect, Reader, FORM_BLOCK};
+use super::{xml, Call, Dialect, Holds, Reader, FORM_BLOCK};
 use crate::grammar::Grammar;
 use futures_util::FutureExt;
 use minijinja::{context, Environment, Error, ErrorKind};
 use serde_json::{json, Map, Value};
+use std::sync::{Arc, LazyLock};
 use tool_parser::ParserFactory;
 
-/// The argument keys that travel as JSON strings (typed values survive every format): a
-/// `send`'s `routing` and `payload`, as the grammar `g` writes them.
-fn as_string(g: &Grammar) -> [&str; 2] {
+/// The arguments of a `send` that are objects, as the grammar `g` writes them.
+pub(super) fn objects(g: &Grammar) -> [&str; 2] {
     [g.key("routing"), g.key("payload")]
 }
 
-/// Our arguments as a native template is given them: `routing`/`payload` as JSON text, and
-/// EVERY string argument as a JSON string literal — all with markup escaped, so no format
-/// that reads or unescapes markup in a value can change it (owner, 2026-12-03).
-/// `routing`/`payload` travel as JSON text, every string argument as a JSON string literal
-/// — all with markup escaped (owner, 2026-12-03). Numbers, booleans and null stay as they are.
-fn encode(g: &Grammar, args: &Value) -> Result<Value, String> {
-    let mut m = args
-        .as_object()
-        .cloned()
-        .ok_or_else(|| crate::REFUSALS.text("dialect.args_not_object").to_string())?;
-    for (k, v) in m.iter_mut() {
-        if as_string(g).contains(&k.as_str()) || v.is_string() {
-            *v = Value::String(g.escape(&v.to_string()));
-        }
-    }
-    Ok(Value::Object(m))
+/// `text` as a JSON string, its markup escaped.
+fn literal(g: &Grammar, text: &str) -> String {
+    g.escape(&Value::from(text).to_string())
+}
+
+/// Whether the family's parser gives `text`, written as it is, back as it is: it holds none
+/// of the form's `tags` and no entity, no white space at its ends, and does not read as a
+/// JSON string itself, nor where its type is not declared as an object or a list.
+fn plain(tags: &[String], declared: bool, text: &str) -> bool {
+    const ENTITIES: [&str; 5] = ["&lt;", "&gt;", "&amp;", "&quot;", "&apos;"];
+    text.trim() == text
+        && !text.starts_with('"')
+        && (declared || !text.starts_with(['{', '[']))
+        && !tags.iter().any(|t| text.contains(t.as_str()))
+        && !ENTITIES.iter().any(|e| text.contains(e))
 }
 
 /// A JSON value as a template value. Built by hand: serde's arbitrary-precision numbers
@@ -53,44 +53,141 @@ pub(super) fn mj(v: &Value) -> minijinja::Value {
     }
 }
 
-/// The inverse of [`encode`]: each argument's JSON text back to its value. A value a model
-/// wrote raw (no JSON text) stays as written.
-fn decode(g: &Grammar, mut args: Value) -> Value {
-    let as_str = as_string(g);
-    if let Some(m) = args.as_object_mut() {
-        for (k, v) in m.iter_mut() {
-            let Value::String(s) = &*v else { continue };
-            match serde_json::from_str::<Value>(s) {
-                Ok(o @ Value::Object(_)) if as_str.contains(&k.as_str()) => *v = o,
-                // a string literal back to its string (a format that decodes it itself already did)
-                Ok(t @ Value::String(_)) if !as_str.contains(&k.as_str()) => *v = t,
-                _ => {}
-            }
+/// The tools as the family's parser is told them: every tool of the grammar `g`, and those
+/// `read` names, with the arguments `props` gives for each.
+fn tools(
+    g: &Grammar,
+    read: &[Call],
+    props: impl Fn(&Map<String, Value>) -> Value,
+) -> Vec<openai_protocol::common::Tool> {
+    let none = Map::new();
+    let mut names: Vec<&str> = g.tools().into_iter().collect();
+    for c in read {
+        if !names.contains(&c.name.as_str()) {
+            names.push(&c.name);
         }
     }
-    args
-}
-
-/// The tool schema the crate is given, in the grammar `g`: every key a string (the
-/// [`as_string`] keys) or untyped.
-fn tools(g: &Grammar) -> Vec<openai_protocol::common::Tool> {
-    // the text arguments of the control tools are strings too (`reason`, `answer`, `text`,
-    // `summary`, and `of`, the row a `keep` names, which the router reads from a string): a
-    // native format must not read `42` or `{"a":1}` in them as a number or an object
-    let props: Map<String, Value> = as_string(g)
-        .iter()
-        .chain(&crate::grammar::FIELDS[..5])
-        .map(|k| (k.to_string(), json!({"type": "string"})))
-        .collect();
-    g.tools()
+    names
         .into_iter()
-        .map(|n| serde_json::from_value(json!({"type": "function", "function": {"name": n, "parameters": {"type": "object", "properties": props}}})).expect("a tool schema"))
+        .map(|n| {
+            // the arguments of every call of it in the block
+            let mut args = none.clone();
+            for c in read.iter().filter(|c| c.name == n) {
+                for (k, v) in c.arguments.as_object().unwrap_or(&none) {
+                    args.insert(k.clone(), v.clone());
+                }
+            }
+            serde_json::from_value(json!({"type": "function", "function": {"name": n, "parameters": {"type": "object", "properties": props(&args)}}})).expect("a tool schema")
+        })
         .collect()
 }
 
-/// The stand-in a typed dialect's call `i` carries through its template (see `render`).
-fn args_marker(i: usize) -> String {
-    format!("\u{2063}ARGS{i}\u{2063}")
+/// The declared texts of the control tools: `reason`, `answer`, `text`, `summary`, and `of`,
+/// the row a `keep` names. A `42` or a `{"a":1}` in one is that text.
+fn is_text(k: &str) -> bool {
+    crate::grammar::FIELDS[..5].contains(&k)
+}
+
+/// The types of a form whose arguments are texts, `args` being what a block holds: the
+/// objects of a `send`, an object or a list where one stands, else a text.
+fn text_types(g: &Grammar, args: &Map<String, Value>) -> Value {
+    let mut props = Map::new();
+    for (k, v) in args {
+        let ty = match v {
+            Value::Object(_) => "object",
+            Value::Array(_) => "array",
+            // a parser that guesses no object leaves its JSON
+            Value::String(s) => match serde_json::from_str(s) {
+                Ok(Value::Object(_)) => "object",
+                Ok(Value::Array(_)) => "array",
+                _ => "string",
+            },
+            _ => "string",
+        };
+        props.insert(k.clone(), json!({"type": ty}));
+    }
+    for k in objects(g) {
+        props.insert(k.to_string(), json!({"type": "object"}));
+    }
+    for k in &crate::grammar::FIELDS[..5] {
+        props.insert((*k).to_string(), json!({"type": "string"}));
+    }
+    Value::Object(props)
+}
+
+/// What starts and ends the stand-in of a value in a rendered text.
+const HOLE: char = '\u{2063}';
+
+/// The stand-in the argument `j` of the call `i` carries through the template.
+fn hole(i: usize, j: usize) -> String {
+    format!("{HOLE}ARGS{i}.{j}{HOLE}")
+}
+
+/// The ways a template writes a stand-in, the longest first, and the value that takes its place.
+struct Filling {
+    ways: Vec<String>,
+    value: String,
+}
+
+/// `text` with every stand-in replaced by its value; a value is never looked into.
+fn fill_holes(text: &str, fillings: &Fillings) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut from = 0usize;
+    let mut seek = 0usize;
+    while let Some(at) = text[seek..].find(HOLE).map(|o| seek + o) {
+        let body = at + HOLE.len_utf8();
+        let Some(end) = text[body..].find(HOLE).map(|o| body + o + HOLE.len_utf8()) else {
+            break;
+        };
+        let Some(f) = fillings.get(&text[at..end]) else {
+            seek = body;
+            continue;
+        };
+        let (start, stop) = f
+            .ways
+            .iter()
+            .find_map(|w| {
+                let start = at.checked_sub(w.find(HOLE)?)?;
+                (start >= from && text.get(start..)?.starts_with(w.as_str()))
+                    .then(|| (start, start + w.len()))
+            })
+            .unwrap_or((at, end));
+        out.push_str(&text[from..start]);
+        out.push_str(&f.value);
+        from = stop;
+        seek = stop;
+    }
+    out.push_str(&text[from..]);
+    out
+}
+
+/// The tags of a form in what its template wrote around `text`'s values.
+fn tags_in(text: &str) -> Vec<String> {
+    static TAG: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r#"<[^<>\s="]+(?:[>=]|\s+name=")"#).expect("a pattern"));
+    let mut out: Vec<String> = Vec::new();
+    for t in TAG.find_iter(text).map(|m| m.as_str().to_string()) {
+        if !out.contains(&t) {
+            out.push(t);
+        }
+    }
+    out
+}
+
+/// `json` with the first char of each of `tags` in it as a JSON escape: a tag starts with no
+/// char compact JSON writes outside a string.
+fn escape_tags(json: &str, tags: &[String]) -> String {
+    let mut out = String::with_capacity(json.len());
+    let mut from = 0usize;
+    for (i, c) in json.char_indices() {
+        if c == '<' && tags.iter().any(|t| json[i..].starts_with(t.as_str())) {
+            out.push_str(&json[from..i]);
+            out.push_str("\\u003c");
+            from = i + 1;
+        }
+    }
+    out.push_str(&json[from..]);
+    out
 }
 
 pub(super) fn env_for(template: &'static str) -> Environment<'static> {
@@ -134,75 +231,264 @@ fn strip_hf_tags(t: &str) -> String {
     out
 }
 
-pub(super) fn model_dialect(
+/// The text a template is given where its place in a turn is looked for.
+const MARK: &str = "\u{2063}MARK\u{2063}";
+
+/// A turn of a template: what stands before the calls and after them. A template only
+/// appends, so `[user]` written alone is a prefix of `[user, assistant]`; a plain answer
+/// written after it gives the assistant turn's header and end. Any template that breaks this
+/// is a fault of the dialect, never a stand-in.
+struct Turn {
+    /// The user turn before it.
+    lead: String,
+    /// What the assistant turn opens and ends with.
+    head: String,
+    end: String,
+    /// What the generation prompt adds after the user turn: the part of a turn the model does
+    /// not write itself (`<|message_model|>`), when the prompt extends the user turn.
+    gen_head: Option<String>,
+}
+
+/// What a template writes around the value a call was answered with.
+#[derive(Clone)]
+struct Frame {
+    open: String,
+    close: String,
+}
+
+/// The calls rendered so far, bounded by bytes (a call set may hold a whole file).
+#[derive(Default)]
+struct Cache {
+    texts: std::collections::HashMap<String, String>,
+    bytes: usize,
+}
+
+const CACHE_BYTES: usize = 32 << 20;
+
+/// HOW A FAMILY'S TEMPLATE WRITES: it is given stand-ins, never the values. It writes its
+/// form around them, and each is replaced by its value as the form holds it, so no template
+/// can change a value.
+struct Form {
     id: &'static str,
-    parser: &'static str,
-    template: &'static str,
-    per_call: &'static str,
+    holds: Holds,
     g: &'static Grammar,
-) -> Dialect {
-    // A JSON-BODIED FORMAT (the `qwen` parser: `<tool_call>{json}</tool_call>`, granite, qwen3,
-    // qwen25) keeps every value's type itself: its arguments go to the template as the
-    // objects they are, as its own `tojson` writes them, never as JSON text in a string
-    let typed = parser == "qwen";
-    let env = env_for(template);
-    // FIXED PER DIALECT, computed once, exactly (no guess): a template only appends, so
-    // `[user]` written alone is a prefix of `[user, assistant]`; a plain answer written after
-    // it gives the assistant turn's HEADER (before its text) and END (after it). Any template
-    // that breaks this is a fault of the dialect, never a stand-in.
-    let tl = json!(tools(g));
-    let user = json!({"role": "user", "content": "go"});
-    let go = move |env: &Environment<'static>, msgs: Value, gen: bool| -> Result<String, Error> {
-        env.get_template("chat")?.render(
-            context! { messages => mj(&msgs), tools => mj(&tl), add_generation_prompt => gen },
+    env: Environment<'static>,
+    tools: Value,
+    notation: Option<Notation>,
+    elements: Option<xml::Tags<'static>>,
+    turn: Result<Turn, String>,
+    /// The tags of its calls, and those of its replies with them.
+    call_tags: Vec<String>,
+    reply_tags: Vec<String>,
+    /// Around an object, and around any other value.
+    frames: [Result<Frame, String>; 2],
+    cache: std::sync::Mutex<Cache>,
+}
+
+impl Form {
+    fn new(
+        id: &'static str,
+        holds: Holds,
+        template: &'static str,
+        marks: &[(&'static str, &'static str)],
+        g: &'static Grammar,
+    ) -> Self {
+        let own: Vec<String> = marks
+            .iter()
+            .flat_map(|(o, c)| [(*o).to_string(), (*c).to_string()])
+            .collect();
+        let mut form = Self {
+            id,
+            holds,
+            g,
+            env: env_for(template),
+            tools: json!(tools(g, &[], |a| text_types(g, a))),
+            notation: (holds == Holds::Notation).then(|| {
+                let quote = quote(id);
+                Notation {
+                    quote,
+                    tags: own.iter().cloned().chain([quote.to_string()]).collect(),
+                }
+            }),
+            elements: (holds == Holds::Elements).then(|| tags(id, g)),
+            turn: Err(String::new()),
+            call_tags: Vec::new(),
+            reply_tags: Vec::new(),
+            frames: [Err(String::new()), Err(String::new())],
+            cache: std::sync::Mutex::default(),
+        };
+        form.turn = form.find_turn();
+        // the tags are read off a call it writes
+        let sample = Call {
+            name: g.tool("send").to_string(),
+            arguments: json!({g.key("routing"): {}, g.key("payload"): {}}),
+        };
+        let written = form
+            .write(std::slice::from_ref(&sample))
+            .unwrap_or_default();
+        form.call_tags = tags_in(&written);
+        form.call_tags
+            .extend(own.into_iter().filter(|t| !written.contains(t.as_str())));
+        form.frames = [form.find_frame(true), form.find_frame(false)];
+        form.reply_tags = form.call_tags.clone();
+        for f in form.frames.iter().flatten() {
+            form.reply_tags.extend(tags_in(&f.open));
+            form.reply_tags.extend(tags_in(&f.close));
+        }
+        if let Some(t) = &form.elements {
+            form.reply_tags
+                .extend(t.reserved.iter().map(|t| (*t).to_string()));
+        }
+        form.cache = std::sync::Mutex::default();
+        form
+    }
+
+    fn go(&self, msgs: Value, gen: bool) -> Result<String, Error> {
+        self.env.get_template("chat")?.render(
+            context! { messages => mj(&msgs), tools => mj(&self.tools), add_generation_prompt => gen },
         )
-    };
-    const MARK: &str = "\u{2063}MARK\u{2063}";
-    let fixed: Result<(String, String, String, Option<String>), String> = (|| {
-        let lead = go(&env, json!([user.clone()]), false).map_err(|e| {
-            crate::REFUSALS.render(
-                "dialect.user_turn",
-                &[("id", &id.to_string()), ("e", &e.to_string())],
+    }
+
+    fn refusal(&self, id: &str) -> String {
+        crate::REFUSALS.render(id, &[("id", &self.id.to_string())])
+    }
+
+    fn user() -> Value {
+        json!({"role": "user", "content": "go"})
+    }
+
+    fn find_turn(&self) -> Result<Turn, String> {
+        let refused = |what: &str, e: Error| {
+            crate::REFUSALS.render(what, &[("id", &self.id.to_string()), ("e", &e.to_string())])
+        };
+        let lead = self
+            .go(json!([Self::user()]), false)
+            .map_err(|e| refused("dialect.user_turn", e))?;
+        let gen = self
+            .go(json!([Self::user()]), true)
+            .map_err(|e| refused("dialect.gen_prompt", e))?;
+        // empty: the model writes the whole turn itself (Inkling)
+        let gen_head = gen.strip_prefix(lead.as_str()).map(str::to_string);
+        let plain = self
+            .go(
+                json!([Self::user(), {"role": "assistant", "content": MARK}]),
+                false,
             )
-        })?;
-        // what the generation prompt adds after the user turn: the part of a turn the model
-        // does not write itself (`<|message_model|>`), when the prompt extends the user turn
-        let gen = go(&env, json!([user.clone()]), true).map_err(|e| {
-            crate::REFUSALS.render(
-                "dialect.gen_prompt",
-                &[("id", &id.to_string()), ("e", &e.to_string())],
-            )
-        })?;
-        let gen_head = gen.strip_prefix(lead.as_str()).map(str::to_string); // empty: the model writes the whole turn itself (Inkling)
-        let plain = go(
-            &env,
-            json!([user.clone(), {"role": "assistant", "content": MARK}]),
-            false,
-        )
-        .map_err(|e| {
-            crate::REFUSALS.render(
-                "dialect.plain_answer",
-                &[("id", &id.to_string()), ("e", &e.to_string())],
-            )
-        })?;
-        let turn = plain.strip_prefix(lead.as_str()).ok_or_else(|| {
-            crate::REFUSALS.render("dialect.not_prefix_conv", &[("id", &id.to_string())])
-        })?;
-        let (head, end) = turn.split_once(MARK).ok_or_else(|| {
-            crate::REFUSALS.render("dialect.plain_loses", &[("id", &id.to_string())])
-        })?;
-        Ok((lead, head.to_string(), end.to_string(), gen_head))
-    })();
-    // the shapes of an assistant turn, tried in this fixed order (templates differ): the
-    // first one a template takes is the render — a pure function of the calls
-    const SHAPES: [(bool, &str); 4] = [(false, ""), (true, ""), (false, " "), (true, " ")];
-    // A CALL SET'S NATIVE TEXT NEVER CHANGES: each one is rendered once per process, the
-    // cache bounded by bytes (a call set may hold a whole file)
-    let cache: std::sync::Mutex<(std::collections::HashMap<String, String>, usize)> =
-        std::sync::Mutex::new((std::collections::HashMap::new(), 0));
-    const CACHE_BYTES: usize = 32 << 20;
-    let write = move |calls: &[Call]| -> Result<String, String> {
-        let (lead, head, end, gen_head) = fixed.as_ref().map_err(Clone::clone)?;
+            .map_err(|e| refused("dialect.plain_answer", e))?;
+        let turn = plain
+            .strip_prefix(lead.as_str())
+            .ok_or_else(|| self.refusal("dialect.not_prefix_conv"))?;
+        let (head, end) = turn
+            .split_once(MARK)
+            .ok_or_else(|| self.refusal("dialect.plain_loses"))?;
+        let (head, end) = (head.to_string(), end.to_string());
+        Ok(Turn {
+            lead,
+            head,
+            end,
+            gen_head,
+        })
+    }
+
+    /// The assistant turn holding `calls` (a name and the arguments the template is given),
+    /// and `after` it, in the first of the shapes the template takes: templates differ in
+    /// whether they want the arguments as text and an empty answer beside the calls.
+    fn render(&self, calls: &[(String, Value)], after: &[Value], holds: &str) -> Option<String> {
+        const SHAPES: [(bool, &str); 4] = [(false, ""), (true, ""), (false, " "), (true, " ")];
+        SHAPES.iter().find_map(|(as_str, content)| {
+            let calls: Vec<Value> = calls
+                .iter()
+                .enumerate()
+                .map(|(i, (name, a))| {
+                    let a = if *as_str {
+                        json!(a.to_string())
+                    } else {
+                        a.clone()
+                    };
+                    json!({"id": format!("functions.{name}:{i}"), "type": "function", "function": {"name": name, "arguments": a}})
+                })
+                .collect();
+            let mut msgs = vec![
+                Self::user(),
+                json!({"role": "assistant", "content": content, "tool_calls": calls}),
+            ];
+            msgs.extend(after.iter().cloned());
+            self.go(Value::Array(msgs), false)
+                .ok()
+                .filter(|s| s.contains(holds))
+        })
+    }
+
+    /// The argument `k` as the form holds it.
+    fn argument(&self, k: &str, v: &Value) -> String {
+        if let Some(n) = &self.notation {
+            return n.write(v);
+        }
+        if let Some(t) = &self.elements {
+            return xml::inner(t, v);
+        }
+        match v {
+            Value::String(s)
+                if !objects(self.g).contains(&k) && plain(&self.call_tags, is_text(k), s) =>
+            {
+                s.clone()
+            }
+            Value::String(s) => literal(self.g, s),
+            other => self.g.escape(&other.to_string()),
+        }
+    }
+
+    /// The arguments of the call `i` as the template is given them: a stand-in for all of
+    /// them (`whole`: as an object, for a template that takes no text) or for each.
+    fn stand_ins(
+        &self,
+        i: usize,
+        args: &Map<String, Value>,
+        whole: bool,
+        fill: &mut Fillings,
+    ) -> Value {
+        if self.holds == Holds::Json {
+            let h = hole(i, 0);
+            let value = self.g.escape(&Value::Object(args.clone()).to_string());
+            let quoted = Value::from(h.as_str()).to_string();
+            let (given, ways) = if whole {
+                (
+                    json!({h.as_str(): h}),
+                    vec![
+                        format!("{{{quoted}:{quoted}}}"),
+                        format!("{{{quoted}: {quoted}}}"),
+                    ],
+                )
+            } else {
+                (json!(h), vec![quoted, h.clone()])
+            };
+            fill.insert(h, Filling { ways, value });
+            return given;
+        }
+        let mut given = Map::new();
+        for (j, (k, v)) in args.iter().enumerate() {
+            let h = hole(i, j);
+            let ways = match &self.notation {
+                Some(n) => vec![format!("{0}{h}{0}", n.quote)],
+                None => vec![h.clone()],
+            };
+            let value = self.argument(k, v);
+            fill.insert(h.clone(), Filling { ways, value });
+            let name = match self.holds {
+                Holds::Notation => Notation::name(k),
+                _ => match &self.elements {
+                    Some(t) => xml::key_out(t, k),
+                    None => xml::name_out(k),
+                },
+            };
+            given.insert(name, json!(h));
+        }
+        Value::Object(given)
+    }
+
+    /// The text of `calls`: one turn.
+    fn write(&self, calls: &[Call]) -> Result<String, String> {
+        let turn = self.turn.as_ref().map_err(Clone::clone)?;
         let key = serde_json::to_string(
             &calls
                 .iter()
@@ -210,62 +496,49 @@ pub(super) fn model_dialect(
                 .collect::<Vec<_>>(),
         )
         .expect("calls serialize");
-        if let Some(hit) = cache.lock().expect("render cache").0.get(&key) {
+        if let Some(hit) = self.cache.lock().expect("render cache").texts.get(&key) {
             return Ok(hit.clone());
         }
-        let encoded: Vec<Value> = calls
-            .iter()
-            // typed: a marker per call, replaced below by the arguments object's own JSON text
-            // (key order kept, markup escaped) — whether the template writes a string argument
-            // as given (granite) or through `tojson` (qwen)
-            .enumerate()
-            .map(|(i, c)| {
-                if typed {
-                    c.arguments
-                        .as_object()
-                        .map(|_| Value::String(args_marker(i)))
-                        .ok_or_else(|| crate::REFUSALS.text("dialect.args_not_object").to_string())
-                } else {
-                    encode(g, &c.arguments)
-                }
-            })
-            .collect::<Result<_, _>>()?;
-        let tc = |as_str: bool| -> Value {
-            Value::Array(calls.iter().zip(&encoded).enumerate().map(|(i, (c, a))| {
-                let a = a.clone();
-                json!({"id": format!("functions.{}:{i}", c.name), "type": "function", "function": {"name": c.name, "arguments": if as_str { json!(a.to_string()) } else { a }}})
-            }).collect())
-        };
-        // the assistant turn holding the calls: the shape this template took last first
-        let mut full = Err(String::new());
-        for (as_str, content) in SHAPES {
-            if let Ok(s) = go(
-                &env,
-                json!([user.clone(), {"role": "assistant", "content": content, "tool_calls": tc(as_str)}]),
-                false,
-            ) {
-                full = Ok(s);
+        let mut fill = Fillings::new();
+        let mut full = None;
+        for whole in [false, true] {
+            fill.clear();
+            let given = calls
+                .iter()
+                .enumerate()
+                .map(|(i, c)| {
+                    let args = c.arguments.as_object().ok_or_else(|| {
+                        crate::REFUSALS.text("dialect.args_not_object").to_string()
+                    })?;
+                    let name = match self.holds {
+                        Holds::Json => c.name.clone(),
+                        _ => xml::name_out(&c.name),
+                    };
+                    Ok((name, self.stand_ins(i, args, whole, &mut fill)))
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            full = self.render(&given, &[], "");
+            if full.is_some() || self.holds != Holds::Json {
                 break;
             }
         }
-        let full = full.map_err(|_| {
-            crate::REFUSALS.render("dialect.template_refuses", &[("id", &id.to_string())])
-        })?;
+        let full = full.ok_or_else(|| self.refusal("dialect.template_refuses"))?;
         // the calls' text: the turn past the user turn and the assistant header, before its end
-        let turn = full.strip_prefix(lead.as_str()).ok_or_else(|| {
-            crate::REFUSALS.render("dialect.not_prefix_call", &[("id", &id.to_string())])
-        })?;
+        let text = full
+            .strip_prefix(turn.lead.as_str())
+            .ok_or_else(|| self.refusal("dialect.not_prefix_call"))?;
         // two exact rules: the plain turn's header, or (a template that writes the role token
         // on every part, Inkling) the part the generation prompt writes for the model
-        let body = turn
-            .strip_prefix(head.as_str())
-            .or_else(|| gen_head.as_deref().and_then(|g| turn.strip_prefix(g)))
-            .ok_or_else(|| {
-                crate::REFUSALS.render("dialect.call_opens", &[("id", &id.to_string())])
-            })?;
-        let body = body.strip_suffix(end.as_str()).ok_or_else(|| {
-            crate::REFUSALS.render("dialect.call_ends", &[("id", &id.to_string())])
-        })?;
+        let body = text
+            .strip_prefix(turn.head.as_str())
+            .or_else(|| {
+                let gen = turn.gen_head.as_deref()?;
+                text.strip_prefix(gen)
+            })
+            .ok_or_else(|| self.refusal("dialect.call_opens"))?;
+        let body = body
+            .strip_suffix(turn.end.as_str())
+            .ok_or_else(|| self.refusal("dialect.call_ends"))?;
         // an empty thought the template writes before the calls (`<think></think>`) is no part of them
         let mut out = body.trim();
         for (open, close) in thought_tags() {
@@ -274,50 +547,150 @@ pub(super) fn model_dialect(
                 .and_then(|r| r.trim_start().strip_prefix(close))
                 .map_or(out, str::trim_start);
         }
-        let mut out = out.to_string();
-        if typed {
-            for (i, c) in calls.iter().enumerate() {
-                let (m, text) = (args_marker(i), g.escape(&c.arguments.to_string()));
-                let quoted = Value::String(m.clone()).to_string();
-                out = if out.contains(&quoted) {
-                    out.replacen(&quoted, &text, 1)
-                } else {
-                    out.replacen(&m, &text, 1)
-                };
+        let out = fill_holes(out, &fill);
+        let size = key.len() + out.len();
+        if size <= CACHE_BYTES / 4 {
+            let mut c = self.cache.lock().expect("render cache");
+            if c.bytes + size > CACHE_BYTES {
+                *c = Cache::default();
+            }
+            c.bytes += size;
+            c.texts.insert(key, out.clone());
+        }
+        Ok(out)
+    }
+
+    /// What the template writes around the answer to a call, read off two answers in a row:
+    /// what stands between them that the end of the turn does not repeat opens one.
+    fn find_frame(&self, object: bool) -> Result<Frame, String> {
+        let refused = || self.refusal("dialect.reply_frame");
+        let tool = self.g.tool("send").to_string();
+        let (a, b) = (hole(0, 0), hole(0, 1));
+        // how the template is given an answer, and writes it
+        let given = |h: &str| {
+            if object && self.notation.is_some() {
+                json!({h: h})
+            } else {
+                json!(h)
+            }
+        };
+        let way = |h: &str| match &self.notation {
+            Some(n) if object => format!("{{{h}:{0}{h}{0}}}", n.quote),
+            Some(n) => format!("{0}{h}{0}", n.quote),
+            None => h.to_string(),
+        };
+        let id = format!("functions.{tool}:0");
+        let listed = json!({"role": "tool", "content": "", "tool_responses": [
+            {"name": tool, "response": given(&a)}, {"name": tool, "response": given(&b)}]});
+        let turn =
+            |h: &str| json!({"role": "tool", "name": tool, "tool_call_id": id, "content": h});
+        let call = [(tool.clone(), json!({}))];
+        let full = self
+            .render(&call, &[listed], &b)
+            .or_else(|| self.render(&call, &[turn(&a), turn(&b)], &b))
+            .ok_or_else(refused)?;
+        let (a, b) = (way(&a), way(&b));
+        let (a_end, b_start) = (
+            full.find(&a).ok_or_else(refused)? + a.len(),
+            full.find(&b).ok_or_else(refused)?,
+        );
+        let between = full.get(a_end..b_start).ok_or_else(refused)?;
+        let after = &full[b_start + b.len()..];
+        let same: usize = between
+            .chars()
+            .zip(after.chars())
+            .take_while(|(x, y)| x == y)
+            .map(|(x, _)| x.len_utf8())
+            .sum();
+        // never inside a tag
+        let shut = match (between[..same].rfind('<'), between[..same].rfind('>')) {
+            (Some(o), c) if c.is_none_or(|c| c < o) => o,
+            _ => same,
+        };
+        let (mut close, mut open) = (&between[..shut], &between[shut..]);
+        // a turn's own header and end are no part of it, unless the turn is all it has
+        let asked = self
+            .go(json!([{"role": "user", "content": MARK}]), false)
+            .map_err(|_| refused())?;
+        let (head, end) = asked.split_once(MARK).ok_or_else(refused)?;
+        let last = head
+            .rfind('<')
+            .map(|i| &head[i..])
+            .filter(|t| t.ends_with('>'));
+        if let Some(rest) = last.and_then(|t| open.rsplit_once(t)).map(|(_, r)| r) {
+            if !rest.trim().is_empty() {
+                open = rest;
+                close = close.trim_end().strip_suffix(end.trim()).unwrap_or(close);
             }
         }
-        let size = key.len() + out.len();
-        if size > CACHE_BYTES / 4 {
-            return Ok(out);
+        Ok(Frame {
+            open: open.trim_start().to_string(),
+            close: close.trim_end().to_string(),
+        })
+    }
+
+    /// The answer `v` to a call.
+    fn reply(&self, v: &Value) -> Result<String, String> {
+        let frame = self.frames[usize::from(!v.is_object())]
+            .as_ref()
+            .map_err(Clone::clone)?;
+        let text = match (&self.notation, v) {
+            (Some(n), v) => n.write(v),
+            (None, Value::String(s)) if !self.reply_tags.iter().any(|t| s.contains(t.as_str())) => {
+                s.clone()
+            }
+            (None, v) => escape_tags(&v.to_string(), &self.reply_tags),
+        };
+        Ok(format!("{}{text}{}", frame.open, frame.close))
+    }
+
+    /// A bare value.
+    fn value(&self, v: &Value) -> String {
+        match (&self.notation, &self.elements) {
+            (Some(n), _) => n.write(v),
+            (_, Some(t)) => xml::reply(t, v),
+            _ => v.to_string(),
         }
-        let mut c = cache.lock().expect("render cache");
-        if c.1 + size > CACHE_BYTES {
-            c.0.clear();
-            c.1 = 0;
-        }
-        c.1 += size;
-        c.0.insert(key, out.clone());
-        Ok(out)
-    };
-    // what opens a block of this family: the marks its parser takes, a mark that only holds
-    // another one left out
+    }
+}
+
+type Fillings = std::collections::HashMap<String, Filling>;
+
+/// What opens and closes a block of the family the crate's `parser` reads: the marks it
+/// takes, a mark that only holds another one left out.
+fn marks_of(parser: &str, g: &'static Grammar) -> Vec<(&'static str, &'static str)> {
     let probe = ParserFactory::new().registry().create_parser(parser);
     let takes = |open: &str| probe.as_ref().is_some_and(|p| p.has_tool_markers(open));
-    let mut marks: Vec<(&'static str, &'static str)> = native_blocks(g)
+    let all: Vec<(&'static str, &'static str)> = native_blocks(g)
         .into_iter()
         .filter(|(open, _)| takes(open))
         .collect();
-    let all = marks.clone();
-    marks.retain(|(open, _)| !all.iter().any(|(o, _)| o != open && open.contains(o)));
+    all.iter()
+        .filter(|(open, _)| !all.iter().any(|(o, _)| o != open && open.contains(o)))
+        .copied()
+        .collect()
+}
+
+pub(super) fn model_dialect(
+    id: &'static str,
+    holds: Holds,
+    parser: &'static str,
+    template: &'static str,
+    per_call: &'static str,
+    g: &'static Grammar,
+) -> Dialect {
+    let marks = marks_of(parser, g);
     let openers: Vec<&'static str> = marks.iter().map(|(open, _)| *open).collect();
+    let form = Arc::new(Form::new(id, holds, template, &marks, g));
     // what the template writes ahead of a call's opener, up to the tool's name: read off one
     // call it wrote
     let tool = g.tool("done");
-    let one = write(&[Call {
-        name: tool.to_string(),
-        arguments: json!({}),
-    }])
-    .unwrap_or_default();
+    let one = form
+        .write(&[Call {
+            name: tool.to_string(),
+            arguments: json!({}),
+        }])
+        .unwrap_or_default();
     let ahead = openers
         .iter()
         .filter_map(|o| one.find(o))
@@ -325,26 +698,31 @@ pub(super) fn model_dialect(
         .and_then(|at| one[..at].strip_suffix(tool))
         .unwrap_or_default()
         .to_string();
-    let family = Family {
+    let family = Arc::new(Family {
         g,
         parser,
-        typed,
+        form: Arc::clone(&form),
         marks,
         per_call,
         factory: ParserFactory::new(),
-    };
+    });
+    let (calls, reply, value) = (Arc::clone(&form), Arc::clone(&form), form);
+    let block = Arc::clone(&family);
     Dialect {
         id,
         grammar: g,
         form: FORM_BLOCK,
         rows_are_its_text: false,
+        holds,
         reader: Reader::Blocks(Blocks {
             openers,
             ahead,
-            block: Box::new(move |text| family.block(text)),
+            block: Box::new(move |text| block.block(text)),
         }),
-        calls: Box::new(write),
-        reply: Box::new(|v| Ok(crate::tool_parse::render_reply(v))),
+        calls: Box::new(move |c| calls.write(c)),
+        reply: Box::new(move |v| reply.reply(v)),
+        value: Box::new(move |v| value.value(v)),
+        value_in: Box::new(move |text| family.value_in(text)),
     }
 }
 
@@ -352,8 +730,7 @@ pub(super) fn model_dialect(
 struct Family {
     g: &'static Grammar,
     parser: &'static str,
-    /// Its body is JSON: every value keeps its own type.
-    typed: bool,
+    form: Arc<Form>,
     /// What opens a block of it, and closes it.
     marks: Vec<(&'static str, &'static str)>,
     /// What opens each call of a block that holds several (empty: the block is read whole).
@@ -411,6 +788,9 @@ impl Family {
             .map(|(i, (start, stop))| {
                 let last_one = i + 1 == pieces;
                 let at = if last_one { end } else { stop };
+                if let Some(t) = &self.form.elements {
+                    return (at, element_call(t, &text[start..stop], last_one && !over));
+                }
                 let what = match self.calls(&format!("{open}{}{close}", &text[start..stop])) {
                     Ok(calls) => What::Calls(calls),
                     Err(why) if last_one && !over => What::Open(why, Vec::new()),
@@ -434,12 +814,19 @@ impl Family {
 
     /// The calls of one block, or why it holds none that reads: a parser leaves a block it
     /// cannot read as text, and that is a call written wrong, never a silent loss.
+    ///
+    /// NOTHING IS GUESSED: a parser that is not told an argument's type guesses one, so a
+    /// block whose form marks no types is read twice, the second time with every argument the
+    /// first one found declared as what its form says it is.
     fn calls(&self, block: &str) -> Result<Vec<Call>, String> {
+        let g = self.g;
         // a JSON body naming a tool with no `arguments` is malformed, as in our own form (the
         // crate would read it as `{}`; owner, 2026-12-03)
-        if self.typed {
-            let body = block[hermes_open().len()..].trim_start();
-            let v = serde_json::Deserializer::from_str(body)
+        if let Some(body) = block
+            .strip_prefix(hermes_open())
+            .filter(|_| self.form.holds == Holds::Json)
+        {
+            let v = serde_json::Deserializer::from_str(body.trim_start())
                 .into_iter::<Value>()
                 .next();
             if let Some(Ok(v)) = v {
@@ -448,42 +835,123 @@ impl Family {
                 }
             }
         }
+        let calls = match self.form.holds {
+            Holds::Json | Holds::Elements => self.parse(block, &tools(g, &[], |_| json!({})))?,
+            Holds::Texts => {
+                let first = self.parse(block, &tools(g, &[], |a| text_types(g, a)))?;
+                let calls = self.parse(block, &tools(g, &first, |a| text_types(g, a)))?;
+                // an object of a `send` that is no JSON the parser leaves as its text
+                for (c, k) in calls.iter().flat_map(|c| objects(g).map(|k| (c, k))) {
+                    let text = c.arguments.get(k).and_then(Value::as_str);
+                    if let Some(e) = text
+                        .filter(|t| t.trim_start().starts_with('{'))
+                        .and_then(|t| serde_json::from_str::<Value>(t).err())
+                    {
+                        let why = crate::model_format::texts::FAULT_ARGS_NOT_JSON;
+                        return Err(format!("{k}: {why}{e}"));
+                    }
+                }
+                calls
+                    .into_iter()
+                    .map(|c| Call {
+                        name: xml::name_in(&c.name),
+                        arguments: match c.arguments {
+                            Value::Object(m) => {
+                                m.into_iter().map(|(k, v)| (xml::name_in(&k), v)).collect()
+                            }
+                            other => other,
+                        },
+                    })
+                    .collect()
+            }
+            Holds::Notation => {
+                let nulls = |a: &Map<String, Value>| {
+                    Value::Object(a.iter().map(|(k, v)| (k.clone(), nulls_only(v))).collect())
+                };
+                let first = self.parse(block, &tools(g, &[], |_| json!({})))?;
+                let n = self.form.notation.as_ref().expect("a notation");
+                self.parse(block, &tools(g, &first, nulls))?
+                    .into_iter()
+                    .map(|c| Call {
+                        name: xml::name_in(&c.name),
+                        arguments: n.read(c.arguments),
+                    })
+                    .collect()
+            }
+        };
+        if calls.is_empty() {
+            return Err(super::unread());
+        }
+        Ok(calls)
+    }
+
+    /// What the crate's parser reads in `block`, told the tools `known`.
+    fn parse(
+        &self,
+        block: &str,
+        known: &[openai_protocol::common::Tool],
+    ) -> Result<Vec<Call>, String> {
         let p = self
             .factory
             .registry()
             .create_parser(self.parser)
             .ok_or_else(|| {
-                crate::REFUSALS
-                    .render("dialect.no_parser", &[("parser", &self.parser.to_string())])
+                crate::REFUSALS.render("dialect.no_parser", &[("parser", &self.parser.to_string())])
             })?;
         // tool-parser is pinned `=1.11.0`; its `parse_complete_with_tools` awaits nothing (every
         // dialect round trip in `tests.rs` finishes at once). A bump re-checks that: a parser that
         // awaits would read as "did not finish" here, and the round trips fail.
         let out = p
-            .parse_complete_with_tools(block, &tools(self.g))
+            .parse_complete_with_tools(block, known)
             .now_or_never()
             .ok_or(crate::REFUSALS.text("dialect.parser_unfinished"))?;
         let (_, items) = out.map_err(|e| e.to_string())?;
-        let calls = items
+        items
             .into_iter()
             .map(|c| {
-                let args: Value = serde_json::from_str(&c.function.arguments).map_err(|e| {
-                    format!("{}{e}", crate::model_format::texts::FAULT_ARGS_NOT_JSON)
-                })?;
                 Ok(Call {
                     name: c.function.name,
-                    arguments: if self.typed {
-                        args
-                    } else {
-                        decode(self.g, args)
-                    },
+                    arguments: serde_json::from_str(&c.function.arguments).map_err(|e| {
+                        format!("{}{e}", crate::model_format::texts::FAULT_ARGS_NOT_JSON)
+                    })?,
                 })
             })
-            .collect::<Result<Vec<_>, String>>()?;
-        if calls.is_empty() {
-            return Err(super::unread());
+            .collect()
+    }
+
+    /// The object a text answers with, as [`Form::value`] writes it.
+    fn value_in(&self, text: &str) -> Option<Map<String, Value>> {
+        if let Some(t) = &self.form.elements {
+            let at = text.find(t.name_open)?;
+            return Some(xml::bare(t, &text[at..]).0);
         }
-        Ok(calls)
+        if self.form.notation.is_none() {
+            return super::object_in(text);
+        }
+        // the object, put where the arguments of a call stand
+        let call = self
+            .form
+            .write(&[Call {
+                name: self.g.tool("done").to_string(),
+                arguments: json!({}),
+            }])
+            .ok()?;
+        let block = call.replacen("{}", &text[text.find('{')?..=text.rfind('}')?], 1);
+        match self.calls(&block).ok()?.pop()?.arguments {
+            Value::Object(m) => Some(m),
+            _ => None,
+        }
+    }
+}
+
+/// The call a piece of a block holds whose values are elements; `cut`: the text ends in it.
+fn element_call(t: &xml::Tags, piece: &str, cut: bool) -> What {
+    let Some(at) = piece.find(t.call_open) else {
+        return What::Fault(super::unread(), Vec::new());
+    };
+    match xml::block(t, &piece[at..]).1 {
+        What::Open(why, calls) if !cut => What::Fault(why, calls),
+        what => what,
     }
 }
 

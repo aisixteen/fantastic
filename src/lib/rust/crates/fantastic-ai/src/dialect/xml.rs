@@ -17,6 +17,91 @@ const DEPTH: usize = 120;
 /// How much of a text a fault shows.
 const SHOWN: usize = 40;
 
+// ─── the tags ─────────────────────────────────────────────────────────────────────
+
+/// The tags of a form whose values are elements: ours, and a model family's own.
+#[derive(Clone)]
+pub(super) struct Tags<'g> {
+    /// What no text may hold unmarked.
+    pub reserved: Vec<&'g str>,
+    pub call_open: &'g str,
+    pub call_close: &'g str,
+    /// What ends a call's name.
+    pub call_name_close: &'g str,
+    /// The arguments that are objects, never JSON text.
+    pub objects: [&'g str; 2],
+    /// What opens a named value, before its name.
+    pub name_open: &'g str,
+    pub name_close: &'g str,
+    pub name_empty: &'g str,
+    /// What closes a named value; the name stands before the last char where `named_close`.
+    pub close: &'g str,
+    pub named_close: bool,
+    pub item_open: &'g str,
+    pub item_close: &'g str,
+    pub item_empty: &'g str,
+    /// The name a list's items carry where they open as a named value does (else empty).
+    pub item_name: &'g str,
+    /// The word a null is written as (empty: an element with no content).
+    pub null: &'g str,
+    /// One element to a line, and the new line a text may be framed with is not the text's.
+    pub lines: bool,
+}
+
+impl<'g> Tags<'g> {
+    /// Our own form's, in the grammar `g`.
+    pub(super) fn of(g: &'g Grammar) -> Self {
+        Self {
+            reserved: g.reserved().to_vec(),
+            call_open: g.call_open(),
+            call_close: g.call_close(),
+            call_name_close: g.name_close(),
+            objects: [g.key("routing"), g.key("payload")],
+            name_open: g.argument_open(),
+            name_close: g.name_close(),
+            name_empty: g.name_empty(),
+            close: g.argument_close(),
+            named_close: false,
+            item_open: g.item_open(),
+            item_close: g.item_close(),
+            item_empty: g.item_empty(),
+            item_name: "",
+            null: "",
+            lines: true,
+        }
+    }
+
+    /// What closes the value named `raw`, the name as written.
+    fn closer(&self, raw: &str) -> String {
+        match self.close.char_indices().next_back() {
+            Some((at, _)) if self.named_close => {
+                format!("{}{raw}{}", &self.close[..at], &self.close[at..])
+            }
+            _ => self.close.to_string(),
+        }
+    }
+
+    /// What every closer of a named value starts with.
+    fn close_stem(&self) -> &'g str {
+        match self.close.char_indices().next_back() {
+            Some((at, _)) if self.named_close => &self.close[..at],
+            _ => self.close,
+        }
+    }
+
+    fn at_item(&self, rest: &str) -> bool {
+        rest.starts_with(self.item_open) || rest.starts_with(self.item_empty)
+    }
+
+    fn at_name(&self, rest: &str) -> bool {
+        rest.starts_with(self.name_open)
+            && !self.at_item(rest)
+            && !rest.starts_with(self.close_stem())
+            && !rest.starts_with(self.call_open)
+            && !rest.starts_with(self.call_close)
+    }
+}
+
 // ─── texts and names ─────────────────────────────────────────────────────────────────────
 
 /// A char as an entity.
@@ -29,14 +114,14 @@ fn entity(c: char) -> String {
 
 /// The levels of `&amp;` an entity at the start of `text` is written under, its char and what
 /// follows it, when the rest of a reserved tag does.
-fn marked<'g>(g: &'g Grammar, text: &str) -> Option<(usize, &'g str)> {
+fn marked<'g>(tags: &[&'g str], text: &str) -> Option<(usize, &'g str)> {
     let mut rest = text.strip_prefix('&')?;
     let mut levels = 0usize;
     while let Some(r) = rest.strip_prefix("amp;") {
         rest = r;
         levels += 1;
     }
-    g.reserved().into_iter().find_map(|tag| {
+    tags.iter().copied().find_map(|tag| {
         let mut cs = tag.chars();
         let first = entity(cs.next()?);
         rest.strip_prefix(&first[1..])?
@@ -45,13 +130,9 @@ fn marked<'g>(g: &'g Grammar, text: &str) -> Option<(usize, &'g str)> {
     })
 }
 
-/// `text` as a value holds it: every tag of the form in it marked.
-fn mark(g: &Grammar, text: &str) -> String {
-    let tags = g.reserved();
+/// `text` with every one of `tags` in it marked.
+pub(super) fn mark(tags: &[&str], text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    if text.starts_with('\n') || text.starts_with("\r\n") {
-        out.push('\n');
-    }
     let mut at = 0usize;
     for (i, c) in text.char_indices() {
         if i < at {
@@ -64,7 +145,7 @@ fn mark(g: &Grammar, text: &str) -> String {
             // the rest of the tag holds no tag
             out.push_str(&text[at..i + tag.len()]);
             at = i + tag.len();
-        } else if c == '&' && marked(g, &text[i..]).is_some() {
+        } else if c == '&' && marked(tags, &text[i..]).is_some() {
             out.push_str(&text[at..i]);
             out.push_str("&amp;");
             at = i + 1;
@@ -74,23 +155,13 @@ fn mark(g: &Grammar, text: &str) -> String {
     out
 }
 
-/// The text a value was written as: the inverse of [`mark`]. A new line after the opening
-/// tag is not the text's, nor the one that ends a single line framed so.
-fn unmark(g: &Grammar, raw: &str) -> String {
-    let framed = raw.strip_prefix("\r\n").or_else(|| raw.strip_prefix('\n'));
-    let text = match framed {
-        None => raw,
-        Some(rest) => rest
-            .strip_suffix("\r\n")
-            .or_else(|| rest.strip_suffix('\n'))
-            .filter(|line| !line.is_empty() && !line.contains('\n'))
-            .unwrap_or(rest),
-    };
+/// The inverse of [`mark`].
+pub(super) fn unmark(tags: &[&str], text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut at = 0usize;
     while let Some(i) = text[at..].find('&').map(|o| at + o) {
         out.push_str(&text[at..i]);
-        match marked(g, &text[i..]) {
+        match marked(tags, &text[i..]) {
             Some((0, tag)) => {
                 let first = tag.chars().next().expect("a tag is not empty");
                 out.push(first);
@@ -110,6 +181,57 @@ fn unmark(g: &Grammar, raw: &str) -> String {
     out
 }
 
+/// Whether `text` is the null word of `t`, or that word marked.
+fn is_null_word(t: &Tags, text: &str) -> bool {
+    !t.null.is_empty()
+        && (text == t.null
+            || (text.ends_with(&t.null[1..])
+                && marked(&[t.null], text).is_some_and(|(levels, tag)| {
+                    text.len()
+                        == "&".len() + levels * "amp;".len() + entity_of(tag).len() - 1 + tag.len()
+                            - 1
+                })))
+}
+
+/// The first char of `tag` as an entity.
+fn entity_of(tag: &str) -> String {
+    entity(tag.chars().next().expect("a tag is not empty"))
+}
+
+/// `text` as an element holds it.
+fn text_out(t: &Tags, text: &str) -> String {
+    if is_null_word(t, text) {
+        return mark(&[t.null], text);
+    }
+    let marked = mark(&t.reserved, text);
+    if t.lines && (text.starts_with('\n') || text.starts_with("\r\n")) {
+        return format!("\n{marked}");
+    }
+    marked
+}
+
+/// The text a value was written as: the inverse of [`text_out`]. Where the form frames its
+/// texts, a new line after the opening tag is not the text's, nor the one that ends a single
+/// line framed so.
+fn text_in(t: &Tags, raw: &str) -> String {
+    if is_null_word(t, raw) {
+        return unmark(&[t.null], raw);
+    }
+    let framed = raw
+        .strip_prefix("\r\n")
+        .or_else(|| raw.strip_prefix('\n'))
+        .filter(|_| t.lines);
+    let text = match framed {
+        None => raw,
+        Some(rest) => rest
+            .strip_suffix("\r\n")
+            .or_else(|| rest.strip_suffix('\n'))
+            .filter(|line| !line.is_empty() && !line.contains('\n'))
+            .unwrap_or(rest),
+    };
+    unmark(&t.reserved, text)
+}
+
 /// The chars a name is written with entities for.
 const IN_NAMES: [(char, &str); 5] = [
     ('&', "&amp;"),
@@ -119,7 +241,7 @@ const IN_NAMES: [(char, &str); 5] = [
     ('\n', "&#10;"),
 ];
 
-fn name_out(name: &str) -> String {
+pub(super) fn name_out(name: &str) -> String {
     name.chars().fold(String::new(), |mut out, c| {
         match IN_NAMES.iter().find(|(k, _)| *k == c) {
             Some((_, e)) => out.push_str(e),
@@ -129,69 +251,105 @@ fn name_out(name: &str) -> String {
     })
 }
 
-fn name_in(raw: &str) -> String {
+pub(super) fn name_in(raw: &str) -> String {
     // `&amp;` last: what it stands before is no entity
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(i) = rest.find("&#") {
+        let digits = &rest[i + 2..];
+        let c = digits
+            .find(';')
+            .and_then(|e| Some((e, char::from_u32(digits[..e].parse().ok()?)?)));
+        out.push_str(&rest[..i]);
+        match c {
+            Some((e, c)) => {
+                out.push(c);
+                rest = &digits[e + 1..];
+            }
+            None => {
+                out.push_str("&#");
+                rest = digits;
+            }
+        }
+    }
+    out.push_str(rest);
     IN_NAMES
         .iter()
         .rev()
-        .fold(raw.to_string(), |s, (c, e)| s.replace(e, &c.to_string()))
+        .fold(out, |s, (c, e)| s.replace(e, &c.to_string()))
 }
 
 // ─── writing ─────────────────────────────────────────────────────────────────────────────
 
-/// `v` between the tags `open` and `close`; null is the element `empty`.
-fn element(g: &Grammar, out: &mut String, open: &str, close: &str, empty: &str, v: &Value) {
+/// `v` between the tags `open` and `close`; null is the element `empty`, or its word.
+fn element(t: &Tags, out: &mut String, open: &str, close: &str, empty: &str, v: &Value) {
+    if v.is_null() && t.null.is_empty() {
+        out.push_str(empty);
+        return;
+    }
+    out.push_str(open);
+    out.push_str(&inner(t, v));
+    out.push_str(close);
+}
+
+/// What stands between the tags of the value `v`.
+pub(super) fn inner(t: &Tags, v: &Value) -> String {
     let holds = match v {
-        Value::Null => {
-            out.push_str(empty);
-            return;
-        }
         Value::Object(m) => !m.is_empty(),
         Value::Array(a) => !a.is_empty(),
         _ => false,
     };
-    out.push_str(open);
+    let mut out = String::new();
     if holds {
-        out.push('\n');
-        members(g, out, v);
-        out.push('\n');
+        let line = if t.lines { "\n" } else { "" };
+        out.push_str(line);
+        members(t, &mut out, v);
+        out.push_str(line);
     } else {
-        out.push_str(&scalar(g, v));
+        out.push_str(&match v {
+            Value::String(s) => text_out(t, s),
+            Value::Null => t.null.to_string(),
+            Value::Object(_) | Value::Array(_) => String::new(),
+            other => other.to_string(),
+        });
     }
-    out.push_str(close);
+    out
 }
 
-/// A value with no members: its text.
-fn scalar(g: &Grammar, v: &Value) -> String {
-    match v {
-        Value::String(s) => mark(g, s),
-        Value::Object(_) | Value::Array(_) | Value::Null => String::new(),
-        other => other.to_string(),
+/// The name of a value as its tags hold it.
+pub(super) fn key_out(t: &Tags, k: &str) -> String {
+    if !t.item_name.is_empty() && k == t.item_name {
+        // no item of a list
+        let first = k.chars().next().expect("a name is not empty");
+        return format!("&#{};{}", u32::from(first), &k[first.len_utf8()..]);
     }
+    name_out(k)
 }
 
-/// The members of an object or a list, one element to a line.
-fn members(g: &Grammar, out: &mut String, v: &Value) {
+/// The members of an object or a list, where the form says so one element to a line.
+fn members(t: &Tags, out: &mut String, v: &Value) {
+    let line = if t.lines { "\n" } else { "" };
     match v {
         Value::Object(m) => {
             for (i, (k, v)) in m.iter().enumerate() {
                 if i > 0 {
-                    out.push('\n');
+                    out.push_str(line);
                 }
-                let head = format!("{}{}", g.argument_open(), name_out(k));
+                let raw = key_out(t, k);
+                let head = format!("{}{raw}", t.name_open);
                 let (open, empty) = (
-                    format!("{head}{}", g.name_close()),
-                    format!("{head}{}", g.name_empty()),
+                    format!("{head}{}", t.name_close),
+                    format!("{head}{}", t.name_empty),
                 );
-                element(g, out, &open, g.argument_close(), &empty, v);
+                element(t, out, &open, &t.closer(&raw), &empty, v);
             }
         }
         Value::Array(a) => {
             for (i, v) in a.iter().enumerate() {
                 if i > 0 {
-                    out.push('\n');
+                    out.push_str(line);
                 }
-                element(g, out, g.item_open(), g.item_close(), g.item_empty(), v);
+                element(t, out, t.item_open, t.item_close, t.item_empty, v);
             }
         }
         _ => {}
@@ -207,7 +365,7 @@ fn one(g: &Grammar, c: &Call) -> Result<String, String> {
     }
     let mut out = format!("{}{}{}\n", g.call_open(), name_out(&c.name), g.name_close());
     if c.arguments.as_object().is_some_and(|m| !m.is_empty()) {
-        members(g, &mut out, &c.arguments);
+        members(&Tags::of(g), &mut out, &c.arguments);
         out.push('\n');
     }
     out.push_str(g.call_close());
@@ -215,11 +373,11 @@ fn one(g: &Grammar, c: &Call) -> Result<String, String> {
 }
 
 /// A reply as elements: an object its named values, a list its items, one text that text.
-fn reply(g: &Grammar, v: &Value) -> String {
+pub(super) fn reply(t: &Tags, v: &Value) -> String {
     match v {
         Value::Object(_) | Value::Array(_) => {
             let mut out = String::new();
-            members(g, &mut out, v);
+            members(t, &mut out, v);
             out
         }
         other => crate::tool_parse::render_reply(other),
@@ -238,7 +396,7 @@ enum Stop {
 
 /// One walk over a call's elements.
 struct Walk<'t> {
-    g: &'t Grammar,
+    g: &'t Tags<'t>,
     text: &'t str,
     at: usize,
     faults: Vec<String>,
@@ -252,7 +410,7 @@ enum Kind {
 }
 
 impl<'t> Walk<'t> {
-    fn new(g: &'t Grammar, text: &'t str, at: usize) -> Self {
+    fn new(g: &'t Tags<'t>, text: &'t str, at: usize) -> Self {
         Self {
             g,
             text,
@@ -280,8 +438,8 @@ impl<'t> Walk<'t> {
     /// The first tag of the form at or after the place read.
     fn next_tag(&self) -> usize {
         self.g
-            .reserved()
-            .into_iter()
+            .reserved
+            .iter()
             .filter_map(|t| self.rest().find(t))
             .min()
             .map_or(self.text.len(), |o| self.at + o)
@@ -289,21 +447,27 @@ impl<'t> Walk<'t> {
 
     fn fault(&mut self, text: &'static str, values: &[(&str, &str)]) {
         let g = self.g;
-        let marked_close = mark(g, g.argument_close());
+        let marked_close = mark(&g.reserved, g.close);
         let mut all: Vec<(&str, &str)> = values.to_vec();
         all.extend([
-            ("argument_open", g.argument_open()),
-            ("name_close", g.name_close()),
-            ("argument_close", g.argument_close()),
+            ("argument_open", g.name_open),
+            ("name_close", g.name_close),
+            ("argument_close", g.close),
             ("argument_close_marked", marked_close.as_str()),
         ]);
         self.faults.push(fill(text, &all));
     }
 
-    /// The name of the opener just begun, and whether it closes itself.
-    fn name(&mut self, tag: &str) -> Result<(String, bool), Stop> {
+    /// The name of the opener just begun, as written, and whether it closes itself.
+    fn name(&mut self, tag: &str) -> Result<(&'t str, bool), Stop> {
         let rest = self.rest();
-        let ends = [(self.g.name_close(), false), (self.g.name_empty(), true)];
+        let call = tag == self.g.call_open;
+        let close = if call {
+            self.g.call_name_close
+        } else {
+            self.g.name_close
+        };
+        let ends = [(close, false), (self.g.name_empty, true)];
         let first = ends
             .iter()
             .filter_map(|(end, empty)| rest.find(end).map(|o| (o, end.len(), *empty)))
@@ -316,12 +480,12 @@ impl<'t> Walk<'t> {
             return Err(Stop::End);
         };
         let raw = &rest[..o];
-        if (raw.is_empty() && tag == self.g.call_open()) || raw.contains(['"', '<', '>', '\n']) {
+        if (raw.is_empty() && call) || raw.contains(['"', '<', '>', '\n']) {
             self.opener_fault(tag);
             return Err(Stop::Lost);
         }
         self.at += o + len;
-        Ok((name_in(raw), empty))
+        Ok((raw, empty))
     }
 
     /// An opener that cannot be read, shown to its end.
@@ -342,21 +506,23 @@ impl<'t> Walk<'t> {
         let from = self.at;
         self.space();
         let g = self.g;
-        if self.rest().starts_with(g.argument_open()) {
+        if g.at_name(self.rest()) {
             return self.members(path, close, Kind::Named, depth);
         }
-        if self.rest().starts_with(g.item_open()) || self.rest().starts_with(g.item_empty()) {
+        if g.at_item(self.rest()) {
             return self.members(path, close, Kind::Items, depth);
         }
         self.at = from;
         let rest = self.rest();
         let end = rest.find(close);
         // a call or a named value begun, or the call's end, before the closer: it is missing
-        let broken = [g.call_open(), g.call_close(), g.argument_open()]
+        let broken = [g.call_open, g.call_close, g.name_open]
             .into_iter()
             .filter_map(|t| rest[..end.unwrap_or(rest.len())].find(t))
             .min();
         match (broken, end) {
+            // the closer itself, still coming
+            (Some(o), None) if close.starts_with(&rest[o..]) => Err(Stop::End),
             (Some(o), _) => {
                 self.at += o;
                 self.fault(texts::FAULT_NOT_CLOSED, &[("path", path), ("close", close)]);
@@ -364,7 +530,10 @@ impl<'t> Walk<'t> {
             }
             (None, Some(e)) => {
                 self.at += e + close.len();
-                Ok(Value::String(unmark(g, &rest[..e])))
+                if !g.null.is_empty() && &rest[..e] == g.null {
+                    return Ok(Value::Null);
+                }
+                Ok(Value::String(text_in(g, &rest[..e])))
             }
             (None, None) => Err(Stop::End),
         }
@@ -407,9 +576,10 @@ impl<'t> Walk<'t> {
                 return Ok(());
             }
             let rest = self.rest();
-            let got = if rest.starts_with(g.argument_open()) {
-                self.at += g.argument_open().len();
-                let (key, empty) = self.name(g.argument_open())?;
+            let got = if g.at_name(rest) {
+                self.at += g.name_open.len();
+                let (raw, empty) = self.name(g.name_open)?;
+                let key = name_in(raw);
                 let at = if path.is_empty() {
                     key.clone()
                 } else {
@@ -418,18 +588,18 @@ impl<'t> Walk<'t> {
                 let v = if empty {
                     Value::Null
                 } else {
-                    self.value(&at, g.argument_close(), depth + 1)?
+                    self.value(&at, &g.closer(raw), depth + 1)?
                 };
                 if kind == Kind::Named && named.insert(key, v).is_some() {
                     self.fault(texts::FAULT_TWICE, &[("path", &at)]);
                 }
                 Kind::Named
-            } else if self.eat(g.item_empty()) {
+            } else if self.eat(g.item_empty) {
                 items.push(Value::Null);
                 Kind::Items
-            } else if self.eat(g.item_open()) {
+            } else if self.eat(g.item_open) {
                 let at = format!("{path}[{}]", items.len());
-                let v = self.value(&at, g.item_close(), depth + 1)?;
+                let v = self.value(&at, g.item_close, depth + 1)?;
                 items.push(v);
                 Kind::Items
             } else {
@@ -452,53 +622,61 @@ impl<'t> Walk<'t> {
         }
         let holder = if path.is_empty() { "arguments" } else { path };
         // a tag still coming
-        if g.reserved().into_iter().any(|t| t.starts_with(rest)) {
+        if [g.item_open, g.item_close, g.call_open, g.call_close, close]
+            .iter()
+            .chain(&g.reserved)
+            .any(|t| t.starts_with(rest))
+        {
             return Stop::End;
         }
-        if rest.starts_with(g.call_close()) || rest.starts_with(g.call_open()) {
+        if rest.starts_with(g.call_close) || rest.starts_with(g.call_open) {
             self.fault(
                 texts::FAULT_NOT_CLOSED,
                 &[("path", holder), ("close", close)],
             );
             return Stop::Lost;
         }
-        if let Some(tag) = [g.argument_close(), g.item_close()]
+        if let Some(tag) = [g.close_stem(), g.item_close]
             .into_iter()
             .find(|t| rest.starts_with(*t))
         {
             self.fault(texts::FAULT_STRAY_CLOSER, &[("tag", tag)]);
             return Stop::Lost;
         }
-        let stem = g.argument_open().split(' ').next().unwrap_or_default();
+        let stem = g.name_open.split(' ').next().unwrap_or_default();
         if rest.starts_with(stem) {
             self.opener_fault("");
             return Stop::Lost;
         }
         let text = rest[..self.next_tag() - self.at].trim();
         let text: String = text.chars().take(SHOWN).collect();
-        self.fault(texts::FAULT_TEXT_BETWEEN, &[("path", holder), ("text", &text)]);
+        self.fault(
+            texts::FAULT_TEXT_BETWEEN,
+            &[("path", holder), ("text", &text)],
+        );
         Stop::Lost
     }
 }
 
 /// The named values `text` starts with and no call opener stands before, the closer of a
 /// call after them taken too: what they hold and where they end.
-pub(super) fn bare(g: &Grammar, text: &str) -> (Map<String, Value>, usize) {
+pub(super) fn bare(g: &Tags, text: &str) -> (Map<String, Value>, usize) {
     let mut args = Map::new();
     let mut w = Walk::new(g, text, 0);
     let mut end = 0usize;
     loop {
         w.space();
-        if !w.eat(g.argument_open()) {
+        if !g.at_name(w.rest()) || !w.eat(g.name_open) {
             break;
         }
-        let Ok((key, empty)) = w.name(g.argument_open()) else {
+        let Ok((raw, empty)) = w.name(g.name_open) else {
             break;
         };
+        let key = name_in(raw);
         let v = if empty {
             Value::Null
         } else {
-            match w.value(&key, g.argument_close(), 1) {
+            match w.value(&key, &g.closer(raw), 1) {
                 Ok(v) => v,
                 Err(_) => break,
             }
@@ -506,7 +684,7 @@ pub(super) fn bare(g: &Grammar, text: &str) -> (Map<String, Value>, usize) {
         args.insert(key, v);
         end = w.at;
     }
-    if let Some(after) = text[end..].trim_start().strip_prefix(g.call_close()) {
+    if let Some(after) = text[end..].trim_start().strip_prefix(g.call_close) {
         end = text.len() - after.len();
     }
     (args, end)
@@ -514,12 +692,12 @@ pub(super) fn bare(g: &Grammar, text: &str) -> (Map<String, Value>, usize) {
 
 /// `routing` and `payload` of `call` when one is written as JSON text: the fault that says
 /// so, and the call with what the text holds.
-fn json_inside(g: &Grammar, call: &Call) -> Option<(String, Vec<Call>)> {
+fn json_inside(g: &Tags, call: &Call) -> Option<(String, Vec<Call>)> {
     let args = call.arguments.as_object()?;
     let mut fixed = args.clone();
     let mut why = Vec::new();
     let mut whole = true;
-    for key in [g.key("routing"), g.key("payload")] {
+    for key in g.objects {
         let Some(Value::String(s)) = args.get(key) else {
             continue;
         };
@@ -530,8 +708,8 @@ fn json_inside(g: &Grammar, call: &Call) -> Option<(String, Vec<Call>)> {
             texts::FAULT_JSON_VALUE,
             &[
                 ("path", key),
-                ("argument_open", g.argument_open()),
-                ("name_close", g.name_close()),
+                ("argument_open", g.name_open),
+                ("name_close", g.name_close),
             ],
         ));
         match serde_json::from_str::<Value>(s) {
@@ -550,13 +728,13 @@ fn json_inside(g: &Grammar, call: &Call) -> Option<(String, Vec<Call>)> {
 
 /// Where a call that cannot be followed past `from` ends: at its own closer. A call quoted
 /// in a value of it closes itself first, so it is never read as one that stands alone.
-fn own_end(g: &Grammar, text: &str, from: usize) -> Option<usize> {
+fn own_end(g: &Tags, text: &str, from: usize) -> Option<usize> {
     let (mut at, mut open) = (from, 1usize);
     loop {
-        let shut = at + text[at..].find(g.call_close())?;
-        open += text[at..shut].matches(g.call_open()).count();
+        let shut = at + text[at..].find(g.call_close)?;
+        open += text[at..shut].matches(g.call_open).count();
         open -= 1;
-        at = shut + g.call_close().len();
+        at = shut + g.call_close.len();
         if open == 0 {
             return Some(at);
         }
@@ -564,18 +742,18 @@ fn own_end(g: &Grammar, text: &str, from: usize) -> Option<usize> {
 }
 
 /// The call block `text` opens with: where it ends, and what it holds.
-pub(super) fn block(g: &Grammar, text: &str) -> (usize, What) {
-    let mut w = Walk::new(g, text, g.call_open().len());
+pub(super) fn block(g: &Tags, text: &str) -> (usize, What) {
+    let mut w = Walk::new(g, text, g.call_open.len());
     let (mut named, mut items) = (Map::new(), Vec::new());
     let mut tool = String::new();
-    let read = match w.name(g.call_open()) {
+    let read = match w.name(g.call_open) {
         Ok((name, true)) => {
-            tool = name;
+            tool = name_in(name);
             Ok(())
         }
         Ok((name, false)) => {
-            tool = name;
-            w.each("", g.call_close(), Kind::Named, 0, &mut named, &mut items)
+            tool = name_in(name);
+            w.each("", g.call_close, Kind::Named, 0, &mut named, &mut items)
         }
         Err(stop) => Err(stop),
     };
@@ -605,12 +783,10 @@ pub(super) fn block(g: &Grammar, text: &str) -> (usize, What) {
             let why = if faults.is_empty() { cut } else { faults };
             (text.len(), What::Open(why, begun()))
         }
-        Err(Stop::Lost) => {
-            match own_end(g, text, w.at) {
-                Some(end) => (end, What::Fault(faults, Vec::new())),
-                None => (text.len(), What::Open(faults, begun())),
-            }
-        }
+        Err(Stop::Lost) => match own_end(g, text, w.at) {
+            Some(end) => (end, What::Fault(faults, Vec::new())),
+            None => (text.len(), What::Open(faults, begun())),
+        },
     }
 }
 
@@ -621,10 +797,11 @@ pub fn xml_dialect(g: &'static Grammar) -> Dialect {
         grammar: g,
         form: super::FORM_BLOCK,
         rows_are_its_text: false,
+        holds: super::Holds::Elements,
         reader: Reader::Blocks(Blocks {
             openers: vec![g.call_open()],
             ahead: String::new(),
-            block: Box::new(move |text| vec![block(g, text)]),
+            block: Box::new(move |text| vec![block(&Tags::of(g), text)]),
         }),
         calls: Box::new(move |calls| {
             calls
@@ -633,6 +810,11 @@ pub fn xml_dialect(g: &'static Grammar) -> Dialect {
                 .collect::<Result<Vec<_>, _>>()
                 .map(|v| v.join("\n"))
         }),
-        reply: Box::new(move |v| Ok(reply(g, v))),
+        reply: Box::new(move |v| Ok(reply(&Tags::of(g), v))),
+        value: Box::new(move |v| reply(&Tags::of(g), v)),
+        value_in: Box::new(move |text| {
+            let at = text.find(g.argument_open())?;
+            Some(bare(&Tags::of(g), &text[at..]).0)
+        }),
     }
 }

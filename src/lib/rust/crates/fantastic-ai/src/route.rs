@@ -355,7 +355,7 @@ pub(crate) fn fan_out(
 /// otherwise the call that produced it — re-sending it may not give the same
 /// bytes, and the line says so.
 #[must_use]
-pub fn origin_line(result: &Value, target: &str, verb: &str, payload: &Value) -> String {
+pub fn origin_line(result: &Value, target: &str, payload: &Value) -> String {
     if let Some(o) = result.get("origin").and_then(Value::as_str) {
         if !py_strip(o).is_empty() {
             return fantastic_bundle::py_split_whitespace(o)
@@ -365,22 +365,7 @@ pub fn origin_line(result: &Value, target: &str, verb: &str, payload: &Value) ->
                 .collect();
         }
     }
-    let mut args = Map::new();
-    if let Some(p) = payload.as_object() {
-        for (k, v) in p {
-            if !matches!(k.as_str(), "type" | "client_id" | "_call_stack") {
-                args.insert(k.clone(), v.clone());
-            }
-        }
-    }
-    let shown: String = fantastic_bundle::py_json_dumps(&Value::Object(args), false, None)
-        .chars()
-        .take(200)
-        .collect();
-    crate::REFUSALS.render(
-        "route.resend",
-        &[("target", target), ("verb", verb), ("shown", &shown)],
-    )
+    crate::model_format::stored::resend(target, payload)
 }
 
 fn you_sent(args: &Map<String, Value>) -> Value {
@@ -698,6 +683,8 @@ pub(crate) struct Routed {
     /// The backend's window ([`crate::agent_loop::BackendConfig::model_window`]): the
     /// inline cap a reply body is measured against.
     pub(crate) model_window: i64,
+    /// The dialect of the pass: what the chat reads its replies in.
+    pub(crate) dialect: &'static crate::dialect::Dialect,
     /// The answer's row: every reply's `↑` and batch token.
     pub(crate) message_id: Option<i64>,
     /// The model stopped with a block open: the pass sends nothing, its closed calls
@@ -807,6 +794,7 @@ async fn route_typed(
         clients,
         send_timeout,
         model_window,
+        dialect,
         message_id,
         cut,
         slips,
@@ -1189,6 +1177,7 @@ async fn route_typed(
         // it has one, so every `↑` and every `batch` names a row the model can see.
         token: message_id.map_or_else(mint_batch_token, |t| t.to_string()),
         cap: crate::context::inline_cap(&meta, model_window),
+        dialect,
         // this agent's own chain, read now: a job a call of it starts is this chain's,
         // even when a clear lands before the `start` replies
         own: (
@@ -1316,6 +1305,8 @@ struct Batch {
     message_id: Option<i64>,
     token: String,
     cap: i64,
+    /// The dialect the chat reads its replies in.
+    dialect: &'static crate::dialect::Dialect,
     /// This agent's own incarnation, stops and clears when the routing decided: the
     /// chain a job its calls start belongs to.
     own: (Born, u64),
@@ -1531,11 +1522,15 @@ impl Reply {
             }
         }
         let pointed = point_to_docs(&o.target, &o.verb, &shown);
-        let mut body = crate::tool_parse::render_reply(pointed.as_ref().unwrap_or(&shown));
+        let reply = pointed.as_ref().unwrap_or(&shown);
+        let mut body = crate::tool_parse::render_reply(reply);
         // FULL ASYNC. A reply is DATA: over the inline cap it is held in RAM under its
         // pid and replaced by its digest + its ORIGIN line. A body is never persisted.
         if let Some(p) = out.pid {
-            let over = crate::context::estimate_one(&json!({"role": "user", "content": body}))
+            // THE LIMIT IS THE MODEL'S: measured on the text it would read
+            let read = crate::model_format::stored::reply(self.batch.dialect, &o.verb, reply)
+                .unwrap_or_else(|_| body.clone());
+            let over = crate::context::estimate_one(&json!({"role": "user", "content": read}))
                 > self.batch.cap;
             if over && crate::memory::store_reply(me, kernel, p.0, &body) {
                 let size = body.chars().count();
@@ -1548,7 +1543,7 @@ impl Reply {
                     .replace("{pid}", &p.0.to_string())
                     .replace(
                         "{origin}",
-                        &origin_line(&out.result, &o.target, &o.verb, &self.sent.1),
+                        &origin_line(&out.result, &o.target, &self.sent.1),
                     );
             }
         }
@@ -1556,7 +1551,9 @@ impl Reply {
             body = format!("{line}\n{body}");
         }
         if o.verb == "send" && out.pid.is_some() && !dead_letter {
-            body = format!("(deadline {}s)\n{body}", self.deadline);
+            let line =
+                crate::REFUSALS.render("route.deadline_line", &[("deadline", &self.deadline)]);
+            body = format!("{line}\n{body}");
         }
         body
     }

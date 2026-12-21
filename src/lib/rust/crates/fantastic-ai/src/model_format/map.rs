@@ -23,6 +23,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use super::stored::Whose;
 use super::{fill, texts, Decl, Section};
 
 /// What a folded reply block was.
@@ -197,11 +198,13 @@ pub(crate) fn render_fault_pending() -> bool {
 /// 2026-12-03): the fault is recorded, the pass takes it before anything is sent, and
 /// the text returned here never reaches the model.
 fn shown_as(decl: &Decl, text: &str) -> String {
-    decl.dialect.render_text(text).unwrap_or_else(|e| {
-        RENDER_FAULT.with(|f| {
-            f.borrow_mut()
-                .get_or_insert_with(|| format!("{}: {e}", decl.name()));
-        });
+    written(decl, text, Whose::Calls)
+}
+
+/// `text`, `whose` it is, in `decl`'s dialect; a refusal as in [`shown_as`].
+fn written(decl: &Decl, text: &str, whose: Whose) -> String {
+    super::stored::written(decl.dialect, text, whose).unwrap_or_else(|e| {
+        record_fault(format!("{}: {e}", decl.name()));
         text.to_string()
     })
 }
@@ -429,6 +432,21 @@ impl Shown {
         self.role.as_str() == Some("user") && !self.harness && self.source.as_deref() != Some(own)
     }
 
+    /// Whether its text can hold a reply of the kernel's making: it opens with the header
+    /// the kernel wrote of the agent that sent it, or it is an inquiry. A person's text is
+    /// neither.
+    fn passed_on(&self, pieces: &[Piece]) -> bool {
+        let Some(Piece::Text { text }) = pieces.first() else {
+            return false;
+        };
+        let g = crate::grammar::Grammar::shipped();
+        crate::route::header::vouched(g, text)
+            .is_some_and(|v| self.source.as_deref() == Some(v.from.as_str()))
+            || texts::INQUIRY_HEAD
+                .split_once('{')
+                .is_some_and(|(head, _)| text.starts_with(head))
+    }
+
     /// What a message in flight shows.
     #[must_use]
     pub(crate) fn of(m: &Value) -> Self {
@@ -499,6 +517,16 @@ fn marker(decl: &Decl, template: &str, own: &str, vals: &[(&str, String)]) -> St
     )
 }
 
+/// A folded body's first line as `decl` shows it: the one of a JSON body in words, where JSON
+/// is not what the model reads.
+fn head_as(decl: &Decl, head: &str) -> String {
+    if decl.dialect.rows_are_its_text {
+        head.to_string()
+    } else {
+        super::stored::outline(head)
+    }
+}
+
 /// An optional id as a template writes it: the number, or `null`.
 fn id_text(id: Option<i64>) -> String {
     id.map_or_else(|| "null".to_string(), |i| i.to_string())
@@ -536,7 +564,7 @@ fn marker_of(decl: &Decl, own: &str, p: &Piece) -> String {
                     ("agent", agent.clone()),
                     ("verb", verb.clone()),
                     ("tokens", tokens.to_string()),
-                    ("head", head.clone()),
+                    ("head", head_as(decl, head)),
                     ("what", what.clone()),
                     ("kept", kept.clone().unwrap_or_default()),
                 ],
@@ -626,21 +654,15 @@ fn marker_of(decl: &Decl, own: &str, p: &Piece) -> String {
 /// image line.
 #[must_use]
 pub(crate) fn row(decl: &Decl, own: &str, pieces: &[Piece]) -> String {
-    row_as(decl, own, pieces, true)
+    row_as(decl, own, pieces, Some(Whose::Chat))
 }
 
-/// [`row`] for a row of any role: with `render`, its stored text goes through the call
-/// renderer (every role, #944); without, it stays byte for byte (a kept attempt); markers
-/// are filled either way.
+/// [`row`] for a text that is `whose`: what in it is the kernel's is written for the model
+/// ([`super::stored`]); of no one, it stays byte for byte (a kept attempt); markers are
+/// filled either way.
 #[must_use]
-pub(crate) fn row_as(decl: &Decl, own: &str, pieces: &[Piece], render: bool) -> String {
-    let text_of = |t: &str| {
-        if render {
-            shown_as(decl, t)
-        } else {
-            t.to_string()
-        }
-    };
+pub(crate) fn row_as(decl: &Decl, own: &str, pieces: &[Piece], whose: Option<Whose>) -> String {
+    let text_of = |t: &str| whose.map_or_else(|| t.to_string(), |w| written(decl, t, w));
     let mut out = String::new();
     let mut run: Vec<&str> = Vec::new();
     let mut first = true;
@@ -675,17 +697,20 @@ pub(crate) fn content(decl: &Decl, own: &str, shown: &Shown) -> Value {
         // every row the chat wrote goes through the call renderer: a whole call of our form
         // in a reply row is shown in the model's own form too (#944); any other role is a fault
         // a kept attempt goes out exactly as it went the first time (the cache holds it)
-        Body::Pieces(p) if shown.attempt => Value::String(row_as(decl, own, p, false)),
+        Body::Pieces(p) if shown.attempt => Value::String(row_as(decl, own, p, None)),
         // a person's row, and any other sender's, is plain text (owner, 2026-12-18, #1243):
-        // only the chat's own text is rewritten into the model's form
+        // only the chat's own text is rewritten into the model's form, and a reply another
+        // agent passed on
         Body::Pieces(p) if shown.is_other_senders(own) => {
-            Value::String(row_as(decl, own, p, false))
+            let whose = shown.passed_on(p).then_some(Whose::Other);
+            Value::String(row_as(decl, own, p, whose))
         }
         Body::Pieces(p) => match shown.role.as_str() {
-            Some("assistant" | "system" | "user") => Value::String(row_as(decl, own, p, true)),
+            Some("user") => Value::String(row_as(decl, own, p, Some(Whose::Chat))),
+            Some("assistant" | "system") => Value::String(row_as(decl, own, p, Some(Whose::Calls))),
             other => {
                 record_fault(texts::FAULT_UNKNOWN_ROLE.replace("{role}", &format!("{other:?}")));
-                Value::String(row_as(decl, own, p, false))
+                Value::String(row_as(decl, own, p, None))
             }
         },
         Body::System(p) => Value::String(system(decl, p)),

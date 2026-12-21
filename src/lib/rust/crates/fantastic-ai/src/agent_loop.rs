@@ -1282,8 +1282,7 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     discard(&rec.run, &rec.parts, Some((attempt, &error))).await;
     // the re-ask pair holds the answer the model wrote, its thinking dropped, cut where its
     // stream would have been
-    let answer =
-        crate::model_format::read::answer_of(rec.cur().decl.dialect, &raw[..kept_len]);
+    let answer = crate::model_format::read::answer_of(rec.cur().decl.dialect, &raw[..kept_len]);
     // a cut pass or a thinking-only answer is mostly thinking: an empty answer is no
     // message
     if !answer.trim().is_empty() {
@@ -1651,6 +1650,7 @@ async fn traced(rec: Box<PassRec>, done: Answered) {
 /// THE PASS ENDS with its row written, and its calls go out: the route is owed work
 /// until they are.
 fn route(rec: Box<PassRec>, last_text: String, message_id: i64, cut: bool, slips: Option<String>) {
+    let dialect = rec.cur().decl.dialect;
     let run = &rec.run;
     let mut clients: Vec<String> = run.tail.iter().map(|a| a.client_id.clone()).collect();
     clients.dedup();
@@ -1662,6 +1662,7 @@ fn route(rec: Box<PassRec>, last_text: String, message_id: i64, cut: bool, slips
         clients,
         send_timeout: crate::route::route_deadline(&run.kernel),
         model_window: run.cfg.model_window,
+        dialect,
         message_id: Some(message_id),
         cut,
         slips,

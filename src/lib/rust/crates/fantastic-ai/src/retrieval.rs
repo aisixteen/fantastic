@@ -164,6 +164,33 @@ fn body_lines(text: &str) -> Vec<String> {
     })
 }
 
+/// The lines an answer is searched by when it holds a call: its prose, and each value of a
+/// call as the lines it is, never the JSON the row stores. `None`: it holds no call.
+fn call_row_lines(row: &Value) -> Option<Vec<String>> {
+    use crate::dialect::Seg;
+    if row.get("role").and_then(Value::as_str) != Some("assistant") {
+        return None;
+    }
+    let text = searched_text(row)?;
+    let segs = crate::dialect::split(Grammar::shipped(), &text);
+    if !segs.iter().any(|s| matches!(s, Seg::Calls(..))) {
+        return None;
+    }
+    let mut out = Vec::new();
+    for seg in segs {
+        match seg {
+            Seg::Text(t) => out.extend(py_splitlines(t).into_iter().map(str::to_string)),
+            Seg::Calls(calls, _) => out.extend(
+                calls
+                    .iter()
+                    .filter_map(|c| decoded_lines(&c.arguments.to_string()))
+                    .flatten(),
+            ),
+        }
+    }
+    Some(out)
+}
+
 /// The lines a row is searched by when it holds a reply with a JSON body: its title and
 /// content lines, each reply body decoded ([`decoded_lines`]). `None`: no such reply, the
 /// store's own line hits stand.
@@ -478,7 +505,7 @@ async fn search(
                 }
                 // a reply row with a JSON body is searched by its decoded lines, not the store's
                 // (its escaped text is one line there)
-                if let Some(lines) = reply_row_lines(row, &me) {
+                if let Some(lines) = reply_row_lines(row, &me).or_else(|| call_row_lines(row)) {
                     by_row.remove(&i);
                     for (n, line) in lines.iter().enumerate() {
                         if line.to_lowercase().contains(&q) {
@@ -546,23 +573,6 @@ fn shown_id(id: i64) -> String {
     } else {
         new_fold_mark().to_string()
     }
-}
-
-/// The first balanced `{…}` object in `text`, parsed.
-#[must_use]
-pub fn first_json(text: &str) -> Option<Map<String, Value>> {
-    let i = text.find('{')?;
-    let mut depth = 0i32;
-    for (off, ch) in text[i..].char_indices() {
-        depth += i32::from(ch == '{') - i32::from(ch == '}');
-        if depth == 0 {
-            return match serde_json::from_str(&text[i..i + off + ch.len_utf8()]) {
-                Ok(Value::Object(m)) => Some(m),
-                _ => None,
-            };
-        }
-    }
-    None
 }
 
 /// One plain completion, reasoning stripped. A TASK PASS (#766): the
@@ -1496,10 +1506,21 @@ fn reckon_recall(
             .replace("{budget}", &body_budget.to_string())
             .replace("{used}", &used.to_string())
             .replace("{done}", &done_text)
-            .replace("{lines}", &lines.join("\n"));
+            .replace("{lines}", &lines.join("\n"))
+            .replace(
+                "{answer}",
+                &pass
+                    .decl
+                    .dialect
+                    .value(&json!({"expand": ["<id>", "<id>"], "why": "<one sentence>"})),
+            );
         // `if ans:` — an EMPTY object is no answer at all, so `degraded`
         // stays true and `why` stays `mechanical fit`.
-        let answered = first_json(&compose(pass, &prompt)?).filter(|a| !a.is_empty());
+        let answered = pass
+            .decl
+            .dialect
+            .value_in(&compose(pass, &prompt)?)
+            .filter(|a| !a.is_empty());
         if let Some(ans) = answered {
             let head_ids: HashSet<i64> = head.iter().filter_map(|&i| row_id(&view[i])).collect();
             // `_as_list(ans.get("expand"))`: a list as is, a scalar
@@ -1512,7 +1533,8 @@ fn reckon_recall(
             };
             let want: Vec<i64> = items
                 .iter()
-                .filter_map(as_id)
+                // a form that marks no types gives the id as its text
+                .filter_map(|x| as_id(x).or_else(|| x.as_str().and_then(|s| s.trim().parse().ok())))
                 .filter(|x| head_ids.contains(x))
                 .collect();
             // the model's own words, at most 300 characters; none is `chosen`

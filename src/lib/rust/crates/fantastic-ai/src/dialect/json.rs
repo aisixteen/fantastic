@@ -71,6 +71,9 @@ pub fn json_dialect(g: &'static Grammar) -> Dialect {
         grammar: g,
         form: FORM_JSON,
         rows_are_its_text: true,
+        holds: super::Holds::Json,
+        value: Box::new(Value::to_string),
+        value_in: Box::new(super::object_in),
         reader: Reader::Json,
         reply: Box::new(|v| Ok(crate::tool_parse::render_reply(v))),
         calls: Box::new(move |calls| {

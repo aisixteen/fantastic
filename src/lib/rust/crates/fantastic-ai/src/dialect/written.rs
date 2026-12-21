@@ -35,27 +35,43 @@ pub(crate) fn starts_in(d: &Dialect, text: &str) -> Vec<usize> {
         .collect()
 }
 
-/// The arguments `v` as the dialect `id` says them: the `xml` form writes no types, so a
-/// number and a boolean come back as their text, an empty object or list as no text.
+/// The arguments `v` as the dialect `id` says them: each as text where its form does not
+/// mark its type ([`super::Holds`]).
 pub(crate) fn said(id: &str, v: &Value) -> Value {
-    fn texts(v: &Value) -> Value {
+    use super::Holds;
+    let d = by_id(id);
+    // a value inside a form that marks no scalar; elements do not mark what is empty either
+    fn texts(v: &Value, empties: bool) -> Value {
         match v {
-            Value::Object(m) if !m.is_empty() => {
-                Value::Object(m.iter().map(|(k, v)| (k.clone(), texts(v))).collect())
+            Value::Object(m) if empties || !m.is_empty() => m
+                .iter()
+                .map(|(k, v)| (k.clone(), texts(v, empties)))
+                .collect(),
+            Value::Array(a) if empties || !a.is_empty() => {
+                a.iter().map(|v| texts(v, empties)).collect()
             }
-            Value::Array(a) if !a.is_empty() => Value::Array(a.iter().map(texts).collect()),
             Value::Object(_) | Value::Array(_) => Value::String(String::new()),
             Value::Null | Value::String(_) => v.clone(),
             other => Value::String(other.to_string()),
         }
     }
-    match v {
-        // the arguments themselves are always an object
-        Value::Object(m) if id == super::XML_ID => {
-            Value::Object(m.iter().map(|(k, v)| (k.clone(), texts(v))).collect())
-        }
-        v => v.clone(),
-    }
+    let Value::Object(m) = v else {
+        return v.clone();
+    };
+    m.iter()
+        .map(|(k, v)| {
+            let said = match (d.holds, v) {
+                (Holds::Json, _) => v.clone(),
+                (Holds::Texts, Value::Object(_) | Value::Array(_) | Value::String(_)) => v.clone(),
+                (Holds::Texts, _) if super::model::objects(d.grammar).contains(&k.as_str()) => {
+                    v.clone()
+                }
+                (Holds::Texts, v) => Value::String(v.to_string()),
+                (holds, v) => texts(v, holds == Holds::Notation),
+            };
+            (k.clone(), said)
+        })
+        .collect()
 }
 
 /// `calls` as the dialect `id` says them ([`said`]).

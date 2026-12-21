@@ -97,10 +97,7 @@ fn shaped(g: &Grammar, left: &str, taken: &dyn Fn(usize) -> bool) -> Vec<Part> {
             arguments,
         };
         let how = if bare { Foreign::Bare } else { Foreign::Shape };
-        out.push(Part::new(
-            (m.start(), end),
-            What::Foreign(how, vec![call]),
-        ));
+        out.push(Part::new((m.start(), end), What::Foreign(how, vec![call])));
     }
     out
 }
@@ -253,7 +250,7 @@ fn headless(g: &Grammar, text: &str, left: &str, taken: &dyn Fn(usize) -> bool) 
     let mut out = Vec::new();
     let mut at = 0usize;
     while let Some(i) = left[at..].find(g.argument_open()).map(|i| i + at) {
-        let (args, end) = super::xml::bare(g, &text[i..]);
+        let (args, end) = super::xml::bare(&super::xml::Tags::of(g), &text[i..]);
         let span: Span = (i, i + end.max(g.argument_open().len()));
         at = span.1;
         if taken(i) {
