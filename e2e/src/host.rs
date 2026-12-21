@@ -979,7 +979,7 @@ mod tests {
         assert_eq!(web["port"], json!(port));
         assert_eq!(
             web["can"]["kernel_state"],
-            json!({"call": ["reflect", "watch"]})
+            json!({"call": ["reflect", "watch", "ps"]})
         );
         assert_eq!(web["can"]["outside"], lines::all());
         assert!(
@@ -994,7 +994,10 @@ mod tests {
         assert_eq!(ws["can"]["rest"], lines::all());
         let rest = read(".fantastic/agents/web/agents/rest/agent.yaml");
         assert_eq!(rest["can"]["rest"], lines::create_any());
-        assert_eq!(rest["can"]["kernel_state"], json!({"call": ["reflect"]}));
+        assert_eq!(
+            rest["can"]["kernel_state"],
+            json!({"call": ["reflect", "ps"]})
+        );
         assert_eq!(
             read(".fantastic/agents/records/agent.yaml")["root"],
             ".fantastic"
