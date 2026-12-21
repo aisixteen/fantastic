@@ -8,7 +8,8 @@
 //! canvas's box takes the freed width. Both skins (`day`, `dark`) draw the lists. A kernel that
 //! dials in is a row of the kernels list; a click on it says `select_kernel` on the page bus.
 //! It runs once in each Chrome run its registry tag lists (#926): wide drives the columns; narrow
-//! (under the 768px breakpoint) draws no sidebar, so it holds the canvas edge to edge.
+//! (under the 768px breakpoint) draws no sidebar beside the canvas, so it holds the canvas edge to
+//! edge, and its `lists` button opens the sidebar over the column and closes it (#1288).
 //! THE FIRST CASE OF ITS GROUP (#925): this folder's `probe.rs` runs E276, E277 and E278 on one
 //! launch; this case's chats are seeded at that launch, and the reset after it deletes them.
 
@@ -16,7 +17,7 @@ use super::World;
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
 use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::cdp::Page;
-use fantastic_e2e::ui::Ui;
+use fantastic_e2e::ui::{Ui, Q};
 use fantastic_e2e::ui_registry::{self, Driver, Run};
 use fantastic_e2e::ws::PeerKernel;
 use fantastic_e2e::Result;
@@ -224,9 +225,55 @@ async fn narrow(pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, run: R
         &format!("{tag}: 7 a tab narrower than 768px draws the canvas edge to edge, no sidebar"),
         no_side && vp.class == "column" && c.is_some_and(|c| c.x.round() == 0.0 && (c.w - vp.width).abs() <= 1.0),
     );
+    // 7b (#1288): its lists stay reachable: the `lists` button (a real click) opens the sidebar OVER the
+    // column, its kernels and agents lists drawn, the canvas still edge to edge; a second click closes it
+    let button = ui.at(&[Q::part("side-open")]);
+    let offered = ui.until(30.0, || async { button.shown().await }).await?;
+    let mut opened = false;
+    let mut closed = false;
+    if offered {
+        button.click().await?;
+        opened = ui
+            .until(10.0, || async {
+                Ok(ui.sidebar().toggle("kernels").shown().await?
+                    && ui.sidebar().toggle("agents").shown().await?
+                    && !ui.agents_list().rows().await?.is_empty())
+            })
+            .await?;
+        let over = ui.canvas().pane().rect().await?;
+        info.insert(format!("{tag} canvas with the lists open"), json!(rounded(over)));
+        opened = opened && over.is_some_and(|c| c.x.round() == 0.0 && (c.w - vp.width).abs() <= 1.0);
+        button.click().await?;
+        closed = ui.until(10.0, || async { Ok(!ui.sidebar().toggle("kernels").shown().await?) }).await?;
+    }
+    r.set(
+        &format!("{tag}: 7b its lists button opens the kernels and agents lists over the column (the canvas still edge to edge) and closes them"),
+        offered && opened && closed,
+    );
+    // 7c (#1288): a guest (an agent that is no cell of this canvas, `files`) picked in the lists opened
+    // over the column (a real click) opens AS the column, under the switch's strip, and the lists close
+    let mut guest = false;
+    if offered {
+        button.click().await?;
+        let row = ui.agents_list().row("files");
+        if ui.until(10.0, || async { row.shown().await }).await? {
+            row.click().await?;
+            let frame = ui.cell("files").frame();
+            let drawn = ui
+                .until(10.0, || async { Ok(frame.shown().await? && !ui.sidebar().toggle("kernels").shown().await?) })
+                .await?;
+            let at = frame.rect().await?;
+            info.insert(format!("{tag} guest column"), json!(rounded(at)));
+            guest = drawn && at.is_some_and(|f| f.x.round() == 0.0 && (f.w - vp.width).abs() <= 1.0);
+        }
+    }
+    r.set(
+        &format!("{tag}: 7c a guest picked in the lists opened over the column opens as the column, and the lists close"),
+        offered && guest,
+    );
     info.insert(
         format!("{tag} not here"),
-        json!("checks 1-6, 9 and 10 are the wide run's: under 768px the page draws no sidebar (sideHidden, canvas_state.js), so no kernels or agents column, no show/hide control and no kernel row"),
+        json!("checks 1-6, 9 and 10 are the wide run's: under 768px the page draws no sidebar beside the canvas (sideHidden, canvas_state.js), so no kernels or agents column to collapse and no kernel row to press; 7b opens it over the column"),
     );
     Ok(())
 }

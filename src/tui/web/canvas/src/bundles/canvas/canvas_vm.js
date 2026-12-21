@@ -1,6 +1,7 @@
 import { ViewModel, batch, computed, signal, untracked } from "../../client/vm.js";
 import { frameControls } from "./frame_controls.js";
 import { SIDEBAR_TOPIC, effectiveMode, isMode, readMode, writeMode } from "./view_mode.js";
+import { layoutFor } from "./layout.js";
 import {
   EMPTY,
   centreOn,
@@ -29,10 +30,10 @@ import { zoomAbout } from "../files/drag.js";
 //   inputs     model (the canvas as its reply and events say, and fit's pick), docked (the
 //              members the view groups draw), mode (the view switch's choice, kept in storage),
 //              width and pane (the tab's width, the canvas pane's box), camera and zoomTarget,
-//              title, toasts
-//   outputs    shownMode, plan (what is drawn: `planOf`), switchState, terminal,
+//              title, toasts, sideOpen (the lists opened over the column under 768px, #1288)
+//   outputs    shownMode, narrow (under 768px), plan (what is drawn: `planOf`), switchState, terminal,
 //              viewed (the agent the page shows)
-//   commands   took(state), heard(event), select(id), remove(id), setMode(mode), resized(...),
+//   commands   took(state), heard(event), select(id), remove(id), setMode(mode), resized(...), toggleSide(),
 //              wheel(deltaY), zoomTick(centre), panTo(ox, oy), reveal(r), moveTo(id),
 //              view(id, focus), escape(popupOpen, typing), listReady(from), toast(text), and the
 //              frame controls (`controls`: move, lock, hide, show, min, max, delete)
@@ -55,9 +56,11 @@ export class CanvasVM extends ViewModel {
   title = signal("");
   toasts = signal([]);
   remount = signal(null);
+  sideOpen = signal(false);
 
   shownMode = computed(() => effectiveMode(this.mode.value, this.width.value));
-  plan = computed(() => planOf({ ...this.model.value, docked: this.docked.value }, this.shownMode.value, this.pane.value));
+  narrow = computed(() => layoutFor(this.width.value) === "column");
+  plan = computed(() => planOf({ ...this.model.value, docked: this.docked.value }, this.shownMode.value, this.pane.value, this.narrow.value));
   switchState = computed(() => switchOf(this.mode.value, this.width.value));
   terminal = computed(() => this.model.value.terminal);
   viewed = computed(() => viewedOf(this.model.value, this.plan.value.fitId, this.canvas));
@@ -143,12 +146,19 @@ export class CanvasVM extends ViewModel {
 
   /** The agents list picked `id`: fit shows it. */
   select(id) {
-    this.model.value = fitPicked(this.model.value, id, this.shownMode.value).model;
+    this.model.value = fitPicked(this.model.value, id, this.shownMode.value, this.narrow.value).model;
+    // a guest picked under 768px opens as the column (#1288): the lists opened over it close, so it shows
+    if (this.sideOpen.value && this.plan.value.fitId === id) this.sideOpen.value = false;
+  }
+
+  /** The lists' button under 768px (#1288): the lists open over the column, or close. */
+  toggleSide() {
+    this.sideOpen.value = this.narrow.value && !this.sideOpen.value;
   }
 
   /** Delete `id`'s agent (Shift+✕, the head's menu): a locked one is said, not sent. */
   remove(id) {
-    const r = deleted(this.model.value, id, this.shownMode.value);
+    const r = deleted(this.model.value, id, this.shownMode.value, this.narrow.value);
     if ("refuse" in r) return this.toast(r.refuse);
     this.controls.delete(id);
     // a deleted guest: fit falls back to the first cell
@@ -166,6 +176,8 @@ export class CanvasVM extends ViewModel {
   resized(width, pane) {
     batch(() => {
       if (width !== this.width.value) this.width.value = width;
+      // the lists open over the column only under 768px: a wider tab closes them
+      if (!this.narrow.value && this.sideOpen.value) this.sideOpen.value = false;
       const p = this.pane.value;
       if (p.width !== pane.width || p.height !== pane.height) this.pane.value = pane;
     });
