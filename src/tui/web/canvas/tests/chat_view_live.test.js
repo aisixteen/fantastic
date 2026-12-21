@@ -712,6 +712,33 @@ test("the live status row: thinking, calling a target's verb while its reply is 
   assert.equal(row().hidden, true, "gone after the reply");
   assert.ok(bubbles(pg.root).includes("the answer"));
   assert.equal(row().last, true, "the status row stays last after the history redraw");
+  // how a pass ended is told whoever woke it: this page's own is stopped, a worker's then ends well
+  // with a call out, and the next one of the worker's is stopped
+  const theirs = (p) => ev({ client_id: "worker", ...p });
+  ev({ type: "status", phase: "thinking", detail: { send_id: "e" } });
+  ev({ type: "status", phase: "done", detail: { send_id: "e", reason: "cancelled" } });
+  await fire();
+  assert.equal(state(), "failed");
+  theirs({ type: "status", phase: "thinking", detail: { send_id: "f" } });
+  await fire();
+  theirs({ type: "status", phase: "done", detail: { send_id: "f", reason: "ok" } });
+  st.rows.push({ id: 9, role: "assistant", kind: "msg", head: call("shell", "run") });
+  await fire();
+  assert.deepEqual([row().text, state()], ["calling shell run…", "working"]);
+  // another agent's reply to this chat was refused: no pass of its own
+  theirs({ type: "status", phase: "failed", detail: { reason: "error", error: "no" } });
+  await fire();
+  assert.equal(state(), "working");
+  theirs({ type: "status", phase: "thinking", detail: { send_id: "g" } });
+  await fire();
+  theirs({ type: "status", phase: "done", detail: { send_id: "g", reason: "cancelled" } });
+  await fire();
+  assert.deepEqual([row().hidden, state()], [true, "failed"], "a stopped chain waits for no reply");
+  // paused and resumed: no pass ended, so the last end stands
+  theirs({ client_id: "lead", type: "status", phase: "paused", detail: {} });
+  theirs({ client_id: "lead", type: "status", phase: "idle", detail: {} });
+  await fire();
+  assert.deepEqual([row().hidden, state()], [true, "failed"]);
   v.unmount();
 });
 

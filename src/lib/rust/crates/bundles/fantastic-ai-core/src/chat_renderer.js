@@ -938,6 +938,10 @@ export class ChatVM extends ViewModel {
           // another client's call: Stop shows while it runs, its rows are drawn when it ends
           if (endsCall(ph)) {
             if (!this.#over()) m.stale = true;
+            // how it ended is the chat's state, whoever woke it (#1327); `paused` and `idle` end no
+            // pass, nor does an `error` of no pass: another agent's reply that did not reach the chat
+            const why = str(det, "reason");
+            if (why && (sid || why !== "error")) this.#phase(m.phase, why);
           } else {
             m.running = true;
             if (!m.inflight && ph !== "retrying") this.#phase(ph);
