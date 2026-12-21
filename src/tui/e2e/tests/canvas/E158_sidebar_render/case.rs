@@ -333,7 +333,9 @@ async fn job_row(rig: &Rig, pg: &Page, r: &mut Pre<'_>, info: &mut Map<String, V
     let shown = pg.until_fn(30.0, || async { Ok(row.text().await?.unwrap_or_default().contains("1 job")) }).await?;
     info.insert("job_row".into(), json!(row.text().await?));
     r.set(&format!("{tag}: 9b the chat's job shows on the exec agent's row while it runs: 1 job"), shown);
-    // #1290: the chat whose own call started it shows it in its head, whose list names it
+    // #1290: the chat whose own call started it shows it in its head, whose list names it; the
+    // compact list holds A's row in the viewport (the whole tree puts it below the fold)
+    list.set_full(false).await?;
     list.click(A).await?;
     let chat = Ui::new(pg).chat_of(A);
     let head = chat.part("jobs")?;
@@ -350,6 +352,7 @@ async fn job_row(rig: &Rig, pg: &Page, r: &mut Pre<'_>, info: &mut Map<String, V
     info.insert("chat_jobs".into(), json!({"head": head.text().await?, "line": listed}));
     r.set(&format!("{tag}: 9d the chat whose call started it shows 1 job in its head, whose list names the job"), head_shown && !listed.is_null());
     info.insert("job_send".into(), joined(send).await);
+    list.set_full(true).await?;
     let gone = pg.until_fn(f64::from(JOB_SECS) + 30.0, || async { Ok(!row.text().await?.unwrap_or_default().contains("job")) }).await?;
     let a_gone = pg.until_fn(30.0, || async { Ok(!head.shown().await?) }).await?;
     r.set(&format!("{tag}: 9e once it ended, the chat's head shows no job"), gone && a_gone);
