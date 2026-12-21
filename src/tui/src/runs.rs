@@ -391,7 +391,7 @@ mod tests {
     }
 
     fn rows(list: &[Value]) -> Value {
-        json!({"rows": list, "loaded": true})
+        json!({"rows": list})
     }
 
     const START_7: &str =
