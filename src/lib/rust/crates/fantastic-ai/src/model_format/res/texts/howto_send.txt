@@ -11,7 +11,7 @@ reply goes: you by default (your next message), another id hands it to them, `nu
 
 ## Lines — every call is DENY-ALL
 You reach every agent below you by position. Anything else you reach only by a line in your
-`can` (in your self block): it names a target, an agent id or `$parent`, and under it what you
+`can` (`reflect` sent to your own id shows it): it names a target, an agent id or `$parent`, and under it what you
 may do there: `call` with a list of verbs, `update` with a list of record fields, `create`. Plan inside your lines — any other call is refused
 and costs a pass; never retry a call your lines refuse. Any other error is fixed and sent again (see Working).
 
