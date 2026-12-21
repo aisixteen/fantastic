@@ -328,26 +328,35 @@ export function monitorOf(text, writer, own) {
   if (!m) return null;
   return { tag: "monitor " + m[1] + " · job " + m[2] + (m[5] ? ' "' + m[5] + '"' : "") + (m[6] ? " · ended" : ""), lines: f.text.slice(m[0].length).replace(/\s+$/, "") };
 }
+// the agents a `send`'s `to` names (one, or a list): the kernel sends each its own call, and
+// `target_id` is not read then
+function recipients(to) {
+  return (Array.isArray(to) ? to : typeof to === "string" ? [to] : [])
+    .map(function (t) { return String(t).trim(); })
+    .filter(function (t) { return t !== ""; });
+}
 // the calls a text makes: one entry each (a cut-off call head still counts one); `waits`: its reply
 // comes to the chat (`own`), so a `send` that hands it to nobody else, never `done`, `keep` and the like
 export function callsOf(text, own) {
   var calls = [];
   callSpans(text).forEach(function (sp) {
-    var target = "", verb = "", name = "", waits = false;
+    var targets = [""], verb = "", name = "", waits = false;
     if (sp.whole) {
       try {
-        var o = JSON.parse(sp.json), a = o.arguments || {};
+        var o = JSON.parse(sp.json), a = o.arguments || {}, g = a.routing || {};
         name = typeof o.name === "string" ? o.name : "";
-        target = a.routing && typeof a.routing.target_id === "string" ? a.routing.target_id : "";
+        targets = recipients(g.to);
+        if (targets.length === 0) targets = [typeof g.target_id === "string" ? g.target_id : ""];
         verb = a.payload && typeof a.payload.type === "string" ? a.payload.type : "";
-        var to = a.routing ? a.routing.reply_to : undefined;
-        waits = name === "send" && (to === undefined || to === "self" || to === own);
+        waits = name === "send" && (g.reply_to === undefined || g.reply_to === "self" || g.reply_to === own);
       } catch (e) { /* not JSON: counts as no call */ }
     } else {
       var n = /"name"\s*:\s*"([^"]*)"/.exec(sp.json), t = /"target_id"\s*:\s*"([^"]*)"/.exec(sp.json), v = /"type"\s*:\s*"([^"]*)"/.exec(sp.json);
-      name = n ? n[1] : ""; target = t ? t[1] : ""; verb = v ? v[1] : "";
+      name = n ? n[1] : ""; targets = [t ? t[1] : ""]; verb = v ? v[1] : "";
     }
-    if (name) calls.push({ target: target || name, verb: verb, args: text.slice(sp.start, sp.end), waits: waits });
+    if (name) targets.forEach(function (target) {
+      calls.push({ target: target || name, verb: verb, args: text.slice(sp.start, sp.end), waits: waits });
+    });
   });
   return calls;
 }

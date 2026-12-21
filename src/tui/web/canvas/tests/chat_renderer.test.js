@@ -447,4 +447,16 @@ test("a reply stands under the call its header names, whatever the order it came
     ],
   );
   assert.deepEqual(out[2].calls.map((c) => [c.target, c.waits]), [["done", false]], "a finished run waits for nothing");
+  // a `send` to a list is one call per recipient, as the kernel sends it: `to` goes over `target_id`
+  const listed = plain(api.shapeRows([
+    row(20, "assistant", [sendText("w9", "send", { to: ["w1", " w2 "] }), sendText(undefined, "send", { to: "w3" }), sendText("files", "read", { to: [] })].join("\n")),
+    row(21, "user", "[reply to 31 \u00b7 w2 send \u00b7 \u219120 \u00b7 2 of 4 in batch 20 \u00b7 3 still running]\nack 2", "lead"),
+    row(22, "user", "[reply to 30 \u00b7 w1 send \u00b7 \u219120 \u00b7 1 of 4 in batch 20 \u00b7 2 still running]\nack 1", "lead"),
+    row(23, "user", "[reply to 33 \u00b7 files read \u00b7 \u219120 \u00b7 4 of 4 in batch 20 \u00b7 1 still running]\na file", "lead"),
+  ], undefined, undefined, "lead"));
+  assert.deepEqual(
+    listed.flatMap((e) => e.calls.map((c) => [c.target, c.verb, c.reply === null ? null : c.reply.split("\n")[1]])),
+    [["w1", "send", "ack 1"], ["w2", "send", "ack 2"], ["w3", "send", null], ["files", "read", "a file"]],
+  );
+  assert.deepEqual(plain(api.callsOut(listed)), [{ target: "w3", verb: "send" }]);
 });
