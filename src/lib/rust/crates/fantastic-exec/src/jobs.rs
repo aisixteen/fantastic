@@ -325,7 +325,7 @@ async fn read_stream<R: tokio::io::AsyncRead + crate::sys::Held + Unpin>(
                 }
                 left = None;
                 pace.flush(&kernel, &owner).await;
-                drained = None;
+                drop(drained.take());
             }
             // a held line goes out when its window closes, even while the program
             // prints nothing more (`fill_buf` is cancel safe: a lost race reads nothing)
