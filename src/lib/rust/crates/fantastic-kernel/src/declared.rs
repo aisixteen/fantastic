@@ -246,7 +246,7 @@ pub mod kernel {
     #[derive(Debug, Deserialize, JsonSchema)]
     #[serde(deny_unknown_fields)]
     pub struct Cancel {
-        /// The task's id (`ps` lists them), or the name the caller gave its own execution.
+        /// The task's id (`ps` lists them, to a caller that holds `ps`), or the name the caller gave its own execution.
         pub task_id: IdOrName,
     }
 

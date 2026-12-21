@@ -675,14 +675,20 @@ async fn the_ledger_view_is_caller_scoped() {
 async fn a_joiner_other_than_the_originator_gets_the_unknown_answer() {
     let sh = Arc::new(Shared::default());
     let kernel = mk_kernel(Arc::clone(&sh));
-    // alice creates under herself; bob holds nothing (`ps` needs no line).
+    // alice creates under herself; bob holds `ps` on the root (#1295: `ps` takes
+    // the call gate), so his call passes the gate and reaches the join check.
     crate::tasks::tests::mk_agent_grant(
         &kernel,
         "alice",
         json!({"alice": {"create": {"who": ["*"], "what": {"slow.tools": {}}}}}),
     )
     .await;
-    crate::tasks::tests::mk_agent(&kernel, "bob").await;
+    crate::tasks::tests::mk_agent_grant(
+        &kernel,
+        "bob",
+        json!({"kernel_state": {"call": ["ps"]}}),
+    )
+    .await;
     let payload = json!({
         "type": "create_agent", "parent_id": "alice",
         "handler_module": "slow.tools", "id": "planted",
