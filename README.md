@@ -281,7 +281,7 @@ it prints its readme and the command list, and starts and writes nothing.
 ```sh
 fantastic                         # the terminal UI; a fresh folder is seeded on launch
 fantastic canvas [--port N] [--host ADDR]  # the browser canvas, headless; the kernel's message stream on stdout
-fantastic --headless [--port N] [--host ADDR]  # no UI: the message stream; a recorded `web` host still serves its routes (the flags set it)
+fantastic --headless [--port N] [--host ADDR]  # no UI: the message stream; a recorded `web` host still serves its routes (the flags set it), and the canvas page's URL is printed at start
 fantastic [canvas] run CMD [ARGS] # your own program from $PATH in a terminal (with canvas: a terminal cell)
 fantastic mcp                     # MCP over stdio (tools `reflect`, `send`); attaches to a running kernel, or runs it
 fantastic send '<item json>'      # one call into the running kernel; `$env:NAME` values come from this shell, marked secret

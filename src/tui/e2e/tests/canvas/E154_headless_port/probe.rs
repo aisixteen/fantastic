@@ -8,6 +8,7 @@
 //! b) `--headless` again, no flags: it serves on N again (the record is reused).
 //! c) the recorded `web` loses its `port` (stopped): `--headless` picks a free port, records it and serves on it;
 //!    the next `--headless` serves on the same one.
+//! d) #1296: each `--headless` start prints `fantastic: the canvas: <url>`, and that URL answers 200 with the page.
 
 use fantastic_e2e::browser::host_proc::Proc;
 use fantastic_e2e::browser::ordered_checks::Checks;
@@ -33,9 +34,14 @@ fn recorded(web: &std::path::Path) -> Option<u16> {
     rec.get("port").and_then(Value::as_u64).and_then(|p| u16::try_from(p).ok())
 }
 
+/// The URL the last `--headless` start printed (`fantastic: the canvas: <url>`), from the log since its marker.
+fn printed(log: &str) -> Option<String> {
+    log.rsplit("\n=== headless").next()?.lines().find_map(|l| l.strip_prefix("fantastic: the canvas: ").map(|u| u.trim().to_string()))
+}
+
 /// Run `--headless` and wait for the page: on `want`, or on whatever the record then names.
-/// Returns (the port that served, whether it served).
-async fn headless(rig: &Rig, web: &std::path::Path, flags: &[String], want: Option<u16>) -> Result<(Option<u16>, bool)> {
+/// Returns (the port that served, whether it served, whether the URL it printed answered 200 with the page).
+async fn headless(rig: &Rig, web: &std::path::Path, flags: &[String], want: Option<u16>) -> Result<(Option<u16>, bool, bool)> {
     {
         let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&rig.log)?;
         writeln!(f, "\n=== headless {}", flags.join(" "))?;
@@ -54,13 +60,23 @@ async fn headless(rig: &Rig, web: &std::path::Path, flags: &[String], want: Opti
             if let Some(port) = want.or_else(|| recorded(web)) {
                 let (status, body) = http_get(&format!("http://127.0.0.1:{port}{PAGE}"), 5.0).await;
                 if status == 200 && body.to_lowercase().contains("<html") {
-                    return Ok((Some(port), true));
+                    // the announce line is written once the web settled: give it the same bound as the page
+                    for _ in 0..50 {
+                        if let Some(url) = printed(&fantastic_e2e::oslayer::read_lossy(&rig.log)) {
+                            // the URL names the port that served, not only some live page
+                            let on_port = url.contains(&format!(":{port}/"));
+                            let (status, body) = http_get(&url, 5.0).await;
+                            return Ok((Some(port), true, on_port && status == 200 && body.to_lowercase().contains("<html")));
+                        }
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    }
+                    return Ok((Some(port), true, false));
                 }
             }
             // the host's record lands in its folder: the file system's events wake the next read (200 ms bounds a silent start)
             let _ = tokio::time::timeout(Duration::from_millis(200), watch.event()).await;
         }
-        Ok((want.or_else(|| recorded(web)), false))
+        Ok((want.or_else(|| recorded(web)), false, false))
     }
     .await;
     host.stop().await;
@@ -77,11 +93,11 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
     info.insert("canvas_port".into(), json!(first));
     info.insert("N".into(), json!(n));
     // a) the flags move the recorded web onto N
-    let (got, served) = headless(rig, &web, &["--port".into(), n.to_string(), "--host".into(), "127.0.0.1".into()], Some(n)).await?;
+    let (got, served, url_a) = headless(rig, &web, &["--port".into(), n.to_string(), "--host".into(), "127.0.0.1".into()], Some(n)).await?;
     r.set("a1 --headless --port N --host 127.0.0.1 serves the recorded web's page on N", served && got == Some(n));
     r.set("a2 the record names N", recorded(&web) == Some(n));
     // b) a restart without flags reuses N
-    let (got, served) = headless(rig, &web, &[], None).await?;
+    let (got, served, url_b) = headless(rig, &web, &[], None).await?;
     r.set("b1 a restart with no flags serves on N again", served && got == Some(n));
     r.set("b2 the record still names N", recorded(&web) == Some(n));
     // c) a web with no port picks a free one, once
@@ -90,12 +106,14 @@ async fn run(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>) -> Re
         o.remove("port");
     }
     std::fs::write(&web, serde_yaml::to_string(&rec)?)?;
-    let (got, served) = headless(rig, &web, &[], None).await?;
+    let (got, served, url_c1) = headless(rig, &web, &[], None).await?;
     let picked = recorded(&web);
     info.insert("picked".into(), json!(picked));
     r.set("c1 a port-less web picks a port, records it and serves on it", served && picked.is_some() && got == picked);
-    let (got2, served2) = headless(rig, &web, &[], None).await?;
+    let (got2, served2, url_c2) = headless(rig, &web, &[], None).await?;
     r.set("c2 the next start reuses the picked port", served2 && got2 == picked && recorded(&web) == picked);
+    // d) every start above printed its page's URL, and it answered 200
+    r.set("d1 each --headless start prints the canvas page's URL, and it answers 200", url_a && url_b && url_c1 && url_c2);
     Ok(())
 }
 
@@ -126,5 +144,13 @@ mod tests {
         assert_eq!(recorded(&f), None);
         assert_eq!(recorded(&d.join("none.yaml")), None);
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn the_printed_url_is_the_last_headless_starts() {
+        let log = "=== start\nfantastic: the canvas: http://127.0.0.1:1/a\n\n=== headless --port 2\n[1] web call boot\nfantastic: the canvas: http://127.0.0.1:2/b \n\n=== headless \nnoise\n";
+        assert_eq!(printed(log), None, "the last start printed none");
+        let log = format!("{log}fantastic: the canvas: http://127.0.0.1:3/c\n");
+        assert_eq!(printed(&log).as_deref(), Some("http://127.0.0.1:3/c"));
     }
 }

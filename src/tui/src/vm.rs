@@ -145,7 +145,15 @@ async fn served(
 ) -> bool {
     let Ev::Served(r) = ev else { return false };
     match r {
-        Ok(None) => true,
+        // the web host is up and no canvas recipe ran (it names its own URL below). In a
+        // `--headless` run the page is still served, so its URL is said too (#1296); in the
+        // terminal UI nothing is said, as before. `/` is not touched: it stays 404 (owner, 2026-12-20).
+        Ok(None) => {
+            if let Some(h) = host.filter(|_| boot.headless()) {
+                say_the_page(h, boot).await;
+            }
+            true
+        }
         Ok(Some(urls)) => {
             boot.say(&format!("fantastic: the canvas: {}", urls.canvas));
             app.note(format!("the canvas: {}", urls.canvas));
@@ -174,11 +182,61 @@ async fn served(
     }
 }
 
+/// `--headless` WITHOUT THE CANVAS RECIPE (#1296): the web host it boots still serves the
+/// main canvas's page, so its URL is said on the announce line as `canvas` says it
+/// ([`crate::kern::web::ensure`]: the canvas the tree holds, its page under the web host it
+/// names). Said only once that web host answers that it is running: a web boot that failed
+/// (its port taken) settles the same way, and its record still names the port it asked for.
+/// No page there is no stop: why goes to the kernel log. Nothing waits for it.
+async fn say_the_page(h: &Arc<Host>, boot: &Boot) {
+    let web = fantastic_host::find::canvas(&h.kernel)
+        .and_then(|c| fantastic_canvas::link::web_of(&h.kernel, &c));
+    let web = match web {
+        Ok(w) => w,
+        Err(e) => {
+            tracing::warn!("--headless: no page to name: {e}");
+            return;
+        }
+    };
+    let (h2, b) = (Arc::clone(h), boot.clone());
+    let asked = web.clone();
+    h.operator_then(&asked, serde_json::json!({"type": "reflect"}), move |out| async move {
+        let running = Host::read(out)
+            .ok()
+            .and_then(|r| r.get("running").and_then(serde_json::Value::as_bool));
+        if running != Some(true) {
+            tracing::warn!("--headless: the web host `{web}` is not serving: no page to name");
+            return;
+        }
+        crate::kern::web::ensure(
+            &h2,
+            b.port,
+            b.bind.as_deref(),
+            fantastic_host::cps::done(
+                move |r: Result<crate::kern::web::Urls, String>| async move {
+                    match r {
+                        Ok(urls) => b.say(&format!("fantastic: the canvas: {}", urls.canvas)),
+                        Err(e) => tracing::warn!("--headless: no page to name: {e}"),
+                    }
+                },
+            ),
+        )
+        .await;
+    })
+    .await;
+}
+
 /// Set when the stop was cut (a hang past `STOP_GRACE`; a second stop signal hurries
 /// the stop, it does not cut it): the process then exits 1 (#562).
 pub static CUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 impl Boot {
+    /// `--headless` (the canvas recipe included): no terminal View, the process's own stdout
+    /// is the announce line and the message stream.
+    fn headless(&self) -> bool {
+        self.announce.is_some() && !self.tui
+    }
+
     /// One line, written whole: the stream task and the boot share this file, and
     /// `writeln!` would write the text and its newline apart, so one line could land
     /// inside another (the announce glued to a stream line).
@@ -361,7 +419,7 @@ async fn run(
                         }
                     }
                     // HEADLESS: the kernel's message stream is the whole output.
-                    if boot.announce.is_some() && !boot.tui {
+                    if boot.headless() {
                         spawn_stream(Arc::clone(&h), boot.clone());
                     }
                     // THE TUI CHANNEL: a second `fantastic` here is a thin client
