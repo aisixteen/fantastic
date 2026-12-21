@@ -70,7 +70,10 @@ pub fn is_unknown(reply: &Value, aid: &str) -> bool {
 #[must_use]
 pub fn is_unknown_to_agent(reply: &Value, aid: &str) -> bool {
     let head = format!("no agent '{aid}'; ");
-    is_unknown(reply, aid) && reply["error"].as_str().is_some_and(|e| e.starts_with(&head))
+    is_unknown(reply, aid)
+        && reply["error"]
+            .as_str()
+            .is_some_and(|e| e.starts_with(&head))
 }
 
 /// The refusal of an act on a target the caller sees: `not_allowed` naming `arg`,

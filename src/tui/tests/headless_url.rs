@@ -129,8 +129,14 @@ fn a_taken_port_prints_no_url() {
     // every line of both streams, tagged: an announce line, or the host saying it serves nothing
     let (tx, rx) = std::sync::mpsc::channel::<(bool, String)>();
     for (out, is_out) in [
-        (Box::new(host.stdout.take().unwrap()) as Box<dyn Read + Send>, true),
-        (Box::new(host.stderr.take().unwrap()) as Box<dyn Read + Send>, false),
+        (
+            Box::new(host.stdout.take().unwrap()) as Box<dyn Read + Send>,
+            true,
+        ),
+        (
+            Box::new(host.stderr.take().unwrap()) as Box<dyn Read + Send>,
+            false,
+        ),
     ] {
         let tx = tx.clone();
         std::thread::spawn(move || {
@@ -163,7 +169,10 @@ fn a_taken_port_prints_no_url() {
     drop(holder);
     let _ = std::fs::remove_dir_all(&t);
     assert_eq!(url, None, "a taken port {port} printed a URL");
-    assert!(told, "the host never said it serves no page (port {port} taken)");
+    assert!(
+        told,
+        "the host never said it serves no page (port {port} taken)"
+    );
 }
 
 #[test]

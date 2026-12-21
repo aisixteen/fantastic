@@ -493,7 +493,12 @@ async fn ps_takes_a_line_on_the_root_as_reflect_does() {
     // no line on the root: refused exactly as its reflect is, the unknown answer
     create(&k, "kernel_state", "a", json!({})).await;
     let refused = as_agent(&k, "a", "kernel", ps.clone()).await;
-    assert_eq!(refused.result, unknown(&k, "a", "kernel"), "{}", refused.result);
+    assert_eq!(
+        refused.result,
+        unknown(&k, "a", "kernel"),
+        "{}",
+        refused.result
+    );
     assert_eq!(
         as_agent(&k, "a", "kernel", reflect.clone()).await.result,
         refused.result

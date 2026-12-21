@@ -1221,5 +1221,9 @@ async fn an_unwatch_of_a_path_outside_the_root_is_refused_and_keeps_the_roots_ho
         assert_eq!(r["arg"], "path", "{p}: {r}");
     }
     let still = call(&k, "fb", json!({"type": "unwatch_path", "path": "nobody"})).await;
-    assert_eq!(still["paths"], json!(["."]), "the root's hold was dropped: {still}");
+    assert_eq!(
+        still["paths"],
+        json!(["."]),
+        "the root's hold was dropped: {still}"
+    );
 }

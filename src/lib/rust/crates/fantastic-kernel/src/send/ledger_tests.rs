@@ -683,12 +683,8 @@ async fn a_joiner_other_than_the_originator_gets_the_unknown_answer() {
         json!({"alice": {"create": {"who": ["*"], "what": {"slow.tools": {}}}}}),
     )
     .await;
-    crate::tasks::tests::mk_agent_grant(
-        &kernel,
-        "bob",
-        json!({"kernel_state": {"call": ["ps"]}}),
-    )
-    .await;
+    crate::tasks::tests::mk_agent_grant(&kernel, "bob", json!({"kernel_state": {"call": ["ps"]}}))
+        .await;
     let payload = json!({
         "type": "create_agent", "parent_id": "alice",
         "handler_module": "slow.tools", "id": "planted",

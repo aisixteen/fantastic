@@ -200,29 +200,33 @@ async fn say_the_page(h: &Arc<Host>, boot: &Boot) {
     };
     let (h2, b) = (Arc::clone(h), boot.clone());
     let asked = web.clone();
-    h.operator_then(&asked, serde_json::json!({"type": "reflect"}), move |out| async move {
-        let running = Host::read(out)
-            .ok()
-            .and_then(|r| r.get("running").and_then(serde_json::Value::as_bool));
-        if running != Some(true) {
-            tracing::warn!("--headless: the web host `{web}` is not serving: no page to name");
-            return;
-        }
-        crate::kern::web::ensure(
-            &h2,
-            b.port,
-            b.bind.as_deref(),
-            fantastic_host::cps::done(
-                move |r: Result<crate::kern::web::Urls, String>| async move {
-                    match r {
-                        Ok(urls) => b.say(&format!("fantastic: the canvas: {}", urls.canvas)),
-                        Err(e) => tracing::warn!("--headless: no page to name: {e}"),
-                    }
-                },
-            ),
-        )
-        .await;
-    })
+    h.operator_then(
+        &asked,
+        serde_json::json!({"type": "reflect"}),
+        move |out| async move {
+            let running = Host::read(out)
+                .ok()
+                .and_then(|r| r.get("running").and_then(serde_json::Value::as_bool));
+            if running != Some(true) {
+                tracing::warn!("--headless: the web host `{web}` is not serving: no page to name");
+                return;
+            }
+            crate::kern::web::ensure(
+                &h2,
+                b.port,
+                b.bind.as_deref(),
+                fantastic_host::cps::done(
+                    move |r: Result<crate::kern::web::Urls, String>| async move {
+                        match r {
+                            Ok(urls) => b.say(&format!("fantastic: the canvas: {}", urls.canvas)),
+                            Err(e) => tracing::warn!("--headless: no page to name: {e}"),
+                        }
+                    },
+                ),
+            )
+            .await;
+        },
+    )
     .await;
 }
 

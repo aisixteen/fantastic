@@ -933,7 +933,13 @@ async fn a_copy_to_a_deleted_owner_is_refused_and_nothing_lands() {
     .await;
     // an agent asker is told the ids it reaches (#1292): the unknown answer for "alice_kid"
     assert_eq!(out["reason"], "unknown_agent", "{out}");
-    assert!(out["error"].as_str().unwrap().starts_with("no agent 'alice_kid'; "), "{out}");
+    assert!(
+        out["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("no agent 'alice_kid'; "),
+        "{out}"
+    );
     let owner = format!("{}|alice_kid", guid(&k));
     let n: i64 = open_db(&dir)
         .query_row(
