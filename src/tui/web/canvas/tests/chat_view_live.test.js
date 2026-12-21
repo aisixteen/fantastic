@@ -436,7 +436,7 @@ test("a chain of calls this view started keeps drawing the stored rows while its
   // the call's row (a send to the planner) and its reply are stored; the reply wakes the
   // next call AT ONCE, before this view reads the rows
   st.add("assistant", '{"name":"send","arguments":{"routing":{"target_id":"planner"},"payload":{"type":"send","text":"plan"}}}');
-  st.add("user", "[reply to 2 · send] ok", "lead");
+  st.add("user", "[reply to 2 · planner send] ok", "lead");
   st.add("user", "[from planner · msg 4] the plan is ready", "planner");
   ev({ type: "status", phase: "thinking", detail: { send_id: "b" } });
   ev({ type: "part_start", kind: "thinking", stream_id: "b1" });
@@ -559,7 +559,7 @@ test("the view registers for the page's reconnect and drops it at unmount; a rec
   // rows stored while the socket was down: no event reached the view
   st.add("user", "hello");
   st.add("assistant", '{"name":"send","arguments":{"routing":{"target_id":"files"},"payload":{"type":"read"}}}');
-  st.add("user", "[reply to 2 · read] contents", "lead");
+  st.add("user", "[reply to 2 · files read] contents", "lead");
   st.add("assistant", "all done");
   assert.deepEqual(bubbles(pg.root), [], "nothing drawn without an event");
   const before = pg.calls.length;

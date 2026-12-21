@@ -177,6 +177,8 @@ var SPOT = /\n?\[at (-?\d+),(-?\d+)\]$/;
 var SETUP_BLOCK = /\n\[canvas setup\][\s\S]*$/;
 var THINK = /<think>[\s\S]*?(?:<\/think>|$)/g;
 var REPLY_HEAD = /^\[reply to \d+ · ([^\]·]+?)(?: · [^\]]*)?\]/;
+// the answer whose call a reply's header names (its row id), and the reply's place among its replies
+var REPLY_AT = / · ↑(\d+)(?: · (\d+) of (\d+) in batch [^\]·]*)?(?: · \d+ still running)?\]$/;
 var MONITOR_HEAD = /^\[monitor (\d+) · job (\d+) · from (.+?) call (\S+?)(?: · "([^"]*)")?( · job ended)?\]\s*/;
 var MALFORMED = "[malformed call — nothing ran]";
 
@@ -326,52 +328,61 @@ export function monitorOf(text, writer, own) {
   if (!m) return null;
   return { tag: "monitor " + m[1] + " · job " + m[2] + (m[5] ? ' "' + m[5] + '"' : "") + (m[6] ? " · ended" : ""), lines: f.text.slice(m[0].length).replace(/\s+$/, "") };
 }
-// the calls a text makes: one entry each (a cut-off call head still counts one)
-export function callsOf(text) {
+// the calls a text makes: one entry each (a cut-off call head still counts one); `waits`: its reply
+// comes to the chat (`own`), so a `send` that hands it to nobody else, never `done`, `keep` and the like
+export function callsOf(text, own) {
   var calls = [];
   callSpans(text).forEach(function (sp) {
-    var target = "", verb = "", name = "";
+    var target = "", verb = "", name = "", waits = false;
     if (sp.whole) {
       try {
         var o = JSON.parse(sp.json), a = o.arguments || {};
         name = typeof o.name === "string" ? o.name : "";
         target = a.routing && typeof a.routing.target_id === "string" ? a.routing.target_id : "";
         verb = a.payload && typeof a.payload.type === "string" ? a.payload.type : "";
+        var to = a.routing ? a.routing.reply_to : undefined;
+        waits = name === "send" && (to === undefined || to === "self" || to === own);
       } catch (e) { /* not JSON: counts as no call */ }
     } else {
       var n = /"name"\s*:\s*"([^"]*)"/.exec(sp.json), t = /"target_id"\s*:\s*"([^"]*)"/.exec(sp.json), v = /"type"\s*:\s*"([^"]*)"/.exec(sp.json);
       name = n ? n[1] : ""; target = t ? t[1] : ""; verb = v ? v[1] : "";
     }
-    if (name) calls.push({ target: target || name, verb: verb, args: text.slice(sp.start, sp.end) });
+    if (name) calls.push({ target: target || name, verb: verb, args: text.slice(sp.start, sp.end), waits: waits });
   });
   return calls;
 }
 // a row that is a tool call (assistant, calls only) or its replies (the next user message the chat
-// wrote: one or several `[reply to …]`; `own`: the chat wrote it, a person's typed one is plain text)
-export function toolOf(role, text, own) {
+// wrote: one or several `[reply to …]`; `own`: the chat wrote it, a person's typed one is plain text;
+// `me`: the chat's id)
+export function toolOf(role, text, own, me) {
   if (role === "assistant" && words(text) === "") {
-    var calls = callsOf(text);
+    var calls = callsOf(text, me);
     if (calls.length > 0) return { calls: calls };
   }
   if (role === "user" && own && REPLY_HEAD.test(text)) {
     var replies = [];
     text.split(/(?=\[reply to \d+ · )/).forEach(function (part) {
       var r = REPLY_HEAD.exec(part);
-      if (r) replies.push({ label: r[1], text: part.replace(/\s+$/, "") });
+      if (!r) return;
+      var at = REPLY_AT.exec(r[0]) || [];
+      replies.push({ label: r[1], text: part.replace(/\s+$/, ""), up: Number(at[1] || 0), k: Number(at[2] || 0), m: Number(at[3] || 0) });
     });
     return { replies: replies };
   }
   return null;
 }
-export function newGroup() { return { kind: "tools", calls: [] }; }
-export function addTool(g, t) {
-  if (t.calls) { t.calls.forEach(function (c) { g.calls.push({ id: "", target: c.target, verb: c.verb, args: c.args, reply: null }); }); return; }
-  t.replies.forEach(function (rp) {
-    var open = null;
-    for (var i = 0; i < g.calls.length; i++) if (g.calls[i].reply === null) { open = g.calls[i]; break; }
-    if (open) open.reply = rp.text;
-    else g.calls.push({ id: "", target: "", verb: rp.label, args: "", reply: rp.text });
+// the call among `calls` (those a reply comes to, in order) that reply `rp` answers, by its header:
+// a call of the answer it names, with its target and verb, at its place in the batch (counted from
+// the last: the kernel's own texts come before the calls' replies); null: none waits for it
+function askedOf(calls, rp) {
+  var of = calls.filter(function (c) { return !rp.up || c.row === rp.up; });
+  var same = of.filter(function (c) {
+    // "-": refused before it ran, with no verb read, or no target
+    var target = rp.label.replace(/ \S+$/, ""), verb = rp.label.slice(target.length + 1);
+    return c.reply === null && (target === "-" ? c.target === "send" : c.target === target && (verb === "-" || verb === (c.verb || "?")));
   });
+  var at = of[of.length - 1 - (rp.m - rp.k)];
+  return same.indexOf(at) >= 0 ? at : same[0] || null;
 }
 export function groupTitle(g) {
   var verbs = [];
@@ -462,8 +473,20 @@ export function bodyOf(m, texts) {
 // `costOf(row)`: the small cost an assistant row shows (chat_state.js `passCost`)
 export function shapeRows(rows, thoughts, texts, agent, costOf) {
   var out = [];
-  var group = null;
+  var group = null, asked = [];
   var shown = cardRows(rows);
+  function inGroup(c) {
+    if (!group) { group = { kind: "tools", calls: [] }; out.push(group); }
+    group.calls.push(c);
+  }
+  // the calls of row `id`, waiting for their replies (an answer asked again sent none of its own)
+  function called(calls, id, sent) {
+    calls.forEach(function (c) {
+      var x = { target: c.target, verb: c.verb, args: c.args, reply: null, waits: c.waits && sent, row: id };
+      inGroup(x);
+      if (x.waits) asked.push(x);
+    });
+  }
   collapseReports(rows).forEach(function (m) {
     var role = String(m.role || ""), head = bodyOf(m, texts), kind = m.kind || "";
     if (kind === "embed" || kind === "unembed") {
@@ -473,10 +496,14 @@ export function shapeRows(rows, thoughts, texts, agent, costOf) {
     }
     var t = thoughts && typeof m.id === "number" ? thoughts.get(m.id) : undefined;
     var writer = writerOf(m, agent);
-    var tool = kind === "notice" ? null : toolOf(role, head, writer === agent);
+    var tool = kind === "notice" ? null : toolOf(role, head, writer === agent, agent);
+    if (tool && tool.calls) { called(tool.calls, m.id, kind !== "attempt"); return; }
     if (tool) {
-      if (!group) { group = newGroup(); out.push(group); }
-      addTool(group, tool);
+      tool.replies.forEach(function (rp) {
+        var c = askedOf(asked, rp);
+        if (c) c.reply = rp.text;
+        else inGroup({ target: "", verb: rp.label, args: "", reply: rp.text, waits: false, row: m.id });
+      });
       return;
     }
     group = null;
@@ -497,8 +524,8 @@ export function shapeRows(rows, thoughts, texts, agent, costOf) {
       var w = words(head);
       if (w !== "") out.push({ kind: "msg", role: "assistant", sender: "", text: w, cost: costOf(m) });
       // the calls written in the same message are a run of their own, after its words
-      var written = w !== "" ? callsOf(head).filter(function (c) { return c.target !== "done"; }) : [];
-      if (written.length > 0) { group = newGroup(); out.push(group); addTool(group, { calls: written }); }
+      var written = w !== "" ? callsOf(head, agent).filter(function (c) { return c.target !== "done"; }) : [];
+      called(written, m.id, kind !== "attempt");
     }
   });
   return out;
@@ -841,7 +868,7 @@ export class ChatVM extends ViewModel {
     const id = str(t, "call_id");
     let c = id ? g.calls.find((x) => x.id === id) : undefined;
     if (!c) {
-      c = { id: id, target: str(t, "target"), verb: str(t, "verb"), args: JSON.stringify(obj(t, "args"), null, 2), reply: null };
+      c = { id: id, target: str(t, "target"), verb: str(t, "verb"), args: JSON.stringify(obj(t, "args"), null, 2), reply: null, waits: true };
       g.calls.push(c);
     }
     if ("reply_preview" in t) {
@@ -1490,7 +1517,7 @@ export function render(root, vm) {
       e.calls.forEach((c) => {
         const row = el("div", "call");
         row.dataset.part = "tool-call";
-        row.appendChild(el("div", "ct" + (c.reply === null ? " run" : ""), (c.target ? c.target + " " : "") + c.verb));
+        row.appendChild(el("div", "ct" + (c.reply === null && c.waits ? " run" : ""), (c.target ? c.target + " " : "") + c.verb));
         if (c.args) toolText(el, c.args).forEach((n) => row.appendChild(n));
         if (c.reply !== null) toolText(el, c.reply).forEach((n) => row.appendChild(n));
         body.appendChild(row);

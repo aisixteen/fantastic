@@ -421,3 +421,30 @@ test("the re-ask of an answer with no call is not shown; the answer is", () => {
   ]));
   assert.deepEqual(out.filter((e) => e.kind === "msg").map((e) => [e.role, e.text]), [["user", "is it done?"], ["assistant", "Yes, all three are done."]]);
 });
+
+// #1327: which call a reply answers, and which calls none comes to
+const callText = (name, args) => JSON.stringify({ name, arguments: args });
+const sendText = (target_id, type, more = {}) => callText("send", { routing: { target_id, ...more }, payload: { type } });
+
+test("a reply stands under the call its header names, whatever the order it came in; a call no reply comes to does not wait", () => {
+  const rows = [
+    row(10, "assistant", [callText("line_summary", { text: "builds" }), sendText("shell", "run"), sendText("files", "read"), sendText("files", "read"), sendText("log", "note", { reply_to: "none" })].join("\n")),
+    row(11, "user", "[reply to 22 \u00b7 files read \u00b7 \u219110 \u00b7 3 of 3 in batch 10 \u00b7 2 still running]\nsecond file", "lead"),
+    row(12, "user", "hello", "user"),
+    row(13, "user", "[reply to 21 \u00b7 files read \u00b7 \u219110 \u00b7 2 of 3 in batch 10 \u00b7 1 still running]\nfirst file", "lead"),
+    row(14, "assistant", callText("done", {})),
+  ];
+  const out = plain(api.shapeRows(rows, undefined, undefined, "lead"));
+  assert.deepEqual(out.map((e) => e.kind), ["tools", "msg", "tools"]);
+  assert.deepEqual(
+    out[0].calls.map((c) => [c.target, c.verb, c.waits, c.reply === null ? null : c.reply.split("\n")[1]]),
+    [
+      ["line_summary", "", false, null],
+      ["shell", "run", true, null],
+      ["files", "read", true, "first file"],
+      ["files", "read", true, "second file"],
+      ["log", "note", false, null],
+    ],
+  );
+  assert.deepEqual(out[2].calls.map((c) => [c.target, c.waits]), [["done", false]], "a finished run waits for nothing");
+});
