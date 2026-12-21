@@ -6,6 +6,13 @@
 //! binary channel); a text document may also ride `bytes` as text on the text
 //! channel, so `bytes` is declared optional and the verb refuses a call that
 //! carries neither.
+//!
+//! A root-relative path field declares NO pattern (#1293): an absolute or escaping
+//! path must reach the agent, whose refusal (`fs_refusal` / `path_refusal` in
+//! `lib.rs`) is `bad_arg` with a text naming the root; a schema pattern would answer
+//! first with a bare regex the model cannot act on. The clamp (`fantastic_fs`) still
+//! refuses every such path, so nothing outside the root becomes reachable. A folder
+//! view's `reveal` path is relative to its folder, not the root, and keeps its pattern.
 
 use schemars::JsonSchema;
 use serde::Deserialize;
