@@ -1867,13 +1867,13 @@ mod tests {
         assert_eq!(
             no_target_error(),
             "no target_id, so nothing was dispatched — a send must name the AGENT \
-             it goes to: \"routing\": {\"target_id\": \"agent\"}, \"payload\": {\"type\": \"verb\"}. \
+             it goes to, as `target_id` in `routing`, and its verb, as `type` in `payload`. \
              Send `kernel` the verb `reflect` for the list of agent ids."
         );
         assert_eq!(
             no_payload_error("totals"),
             "send to 'totals' carried no payload, so nothing was dispatched. A call \
-             names its verb in `type`, e.g. \"type\": \"reflect\"."
+             names its verb as `type` in `payload`, `reflect` for one."
         );
         // The third is composed by the reader, which OWNS the wording (the resource text
         // `fault_no_target.txt`); what this asserts is that the router delivers THAT,

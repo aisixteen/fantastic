@@ -1,0 +1,4 @@
+A text stands between the quote marks the example shows, exactly as it is, with its new lines and
+nothing escaped: a path, a whole file. `true` and `12` stand bare. A map's keys may be any text,
+`$` included. A list, an object and a null:
+{example}

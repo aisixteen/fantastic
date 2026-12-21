@@ -74,7 +74,7 @@ needs a key
 mcp {url}: HTTP {status} — the server {why}
 
 @@ key_hint
-the key is a credential-store ref: credentials={store, ref}, field api_key
+the key is a credential-store ref: `credentials` with `store` and `ref`, field api_key
 
 @@ answer_not_json
 mcp {url}: the answer is not JSON: {e}

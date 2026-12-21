@@ -1512,7 +1512,7 @@ fn reckon_recall(
                 &pass
                     .decl
                     .dialect
-                    .value(&json!({"expand": ["<id>", "<id>"], "why": "<one sentence>"})),
+                    .value(&json!({"expand": ["<id>", "<id>"], "why": crate::REFUSALS.text("recall.why_place")})),
             );
         // `if ans:` — an EMPTY object is no answer at all, so `degraded`
         // stays true and `why` stays `mechanical fit`.

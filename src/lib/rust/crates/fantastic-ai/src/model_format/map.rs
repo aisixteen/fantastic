@@ -333,7 +333,7 @@ fn reflect_detail() -> String {
 }
 
 /// One section in the type's words.
-fn section(s: Section, h: &Howto) -> String {
+fn section(decl: &Decl, s: Section, h: &Howto) -> String {
     let text = texts::texts(s);
     match s {
         Section::Env => {
@@ -343,6 +343,7 @@ fn section(s: Section, h: &Howto) -> String {
                 .unwrap_or_default();
             fill(text, &[("date", &date), ("offset", &offset)])
         }
+        Section::Send => fill(text, &[("values", &texts::values(decl.dialect))]),
         Section::Memory => fill(text, &[("store", &h.store)]),
         Section::Reflect => fill(text, &[("detail", &reflect_detail())]),
         _ => text.to_string(),
@@ -351,11 +352,11 @@ fn section(s: Section, h: &Howto) -> String {
 
 /// The how-to as `decl` writes it: its sections, a blank line between. An environment
 /// section with no row to read is left out.
-fn howto_text(h: &Howto) -> String {
+fn howto_text(decl: &Decl, h: &Howto) -> String {
     h.sections
         .iter()
         .filter(|s| **s != Section::Env || h.env.is_some())
-        .map(|s| section(*s, h))
+        .map(|s| section(decl, *s, h))
         .collect::<Vec<_>>()
         .join("\n\n")
 }
@@ -368,7 +369,7 @@ pub(crate) fn system_parts(decl: &Decl, pieces: &[SysPiece]) -> Vec<(String, Str
         .map(|p| {
             let text = match &p.body {
                 SysBody::Text(t) => shown_as(decl, t),
-                SysBody::Howto(h) => shown_as(decl, &howto_text(h)),
+                SysBody::Howto(h) => shown_as(decl, &howto_text(decl, h)),
             };
             (p.part.clone(), text)
         })

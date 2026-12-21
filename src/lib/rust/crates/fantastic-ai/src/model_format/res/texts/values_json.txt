@@ -1,0 +1,4 @@
+Each value is of the JSON type it has: `true`, `12`, a path as a string, a list, an object, a map
+whose keys may be any text, `$` included. A body (a file, a patch) goes in `bytes` as one JSON
+string, escaped as JSON escapes it: `\n` a new line, `\"` a quote, `\\` a backslash; the
+call is written as the example is.

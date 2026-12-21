@@ -94,6 +94,21 @@ pub(crate) const FAULT_NO_TARGET: &str = include_str!("res/texts/fault_no_target
 /// A `stop` with no non-empty `reason` (S25).
 pub(crate) const FAULT_STOP_REASON: &str = include_str!("res/texts/fault_stop_reason.txt");
 
+/// How a value is written in a call of `d`: the forms that hold values alike share a text;
+/// the example is `d`'s own.
+pub(crate) fn values(d: &crate::dialect::Dialect) -> String {
+    use crate::dialect::Holds;
+    let text = match d.holds {
+        Holds::Json | Holds::Texts => return include_str!("res/texts/values_json.txt").to_string(),
+        Holds::Notation => include_str!("res/texts/values_notation.txt"),
+        Holds::Elements => include_str!("res/texts/values_elements.txt"),
+    };
+    let example = d.value(&serde_json::json!({
+        "LIST": ["ONE", "TWO"], "OBJECT": {"KEY": "VALUE"}, "NULL": null
+    }));
+    super::fill(text, &[("example", &example)])
+}
+
 /// A section's text.
 pub(crate) fn texts(s: Section) -> &'static str {
     match s {

@@ -391,7 +391,7 @@ async fn an_agent_without_a_memory_store_fails_loud() {
     let want = format!(
         "{ai}: no `memory_store_id` — an AI agent keeps its conversation in a memory store \
          and runs without none. Create one (e.g. a ram_store), set memory_store_id on {ai}, \
-         and give {ai} a line on it (can: {{<store>: {{call: [append, read, search]}}}})"
+         and give {ai} a line on it (in its `can`, the store with `call` of `append`, `read` and `search`)"
     );
     assert!(
         out.result["error"]

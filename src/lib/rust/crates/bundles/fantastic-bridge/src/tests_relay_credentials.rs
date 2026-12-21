@@ -159,8 +159,8 @@ async fn a_leg_with_no_credentials_fails_boot_loud() {
         out,
         json!({"error": format!(
             "bridge: relay boot failed: relay_connector: no `credentials` on {leg} — name \
-             the relay password's credential store and ref (update_agent {leg} \
-             credentials={{store: <id>, ref: <ref>}}; the ref's field `password`, bound to \
+             the relay password's credential store and ref (the verb `update_agent` \
+             sets it: `credentials` holds `store` and `ref`; the ref's field `password`, bound to \
              the relay's host)"
         )})
     );

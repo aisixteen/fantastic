@@ -63,7 +63,6 @@ pub struct Dialect {
     /// Its text is what a row stores as it is written: a stored text needs no writing.
     pub(crate) rows_are_its_text: bool,
     /// How its calls hold values.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) holds: Holds,
     reader: Reader,
     calls: Box<CallsFn>,

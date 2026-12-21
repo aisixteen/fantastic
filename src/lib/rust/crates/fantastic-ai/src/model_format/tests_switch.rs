@@ -290,9 +290,16 @@ fn the_system_block_maps_again_under_the_new_type() {
     let d1 = run(&c, &Tags, &m, &model(PLAIN));
     let h = run(&c, &QWEN_TYPE, &m, &model(QWEN));
     let d2 = run(&c, &Tags, &m, &model(PLAIN));
-    assert!(text(&d1).contains(default::HOWTO_SEND));
+    let send = |r: &dyn Renderer| {
+        let values = default::values(r.decl().dialect);
+        r.render(&crate::model_format::fill(
+            default::HOWTO_SEND,
+            &[("values", &values)],
+        ))
+    };
+    assert!(text(&d1).contains(&send(&Tags)));
     // a crate-read type's block teaches the same grammar
-    assert!(text(&h).contains(&QWEN_TYPE.render(default::HOWTO_SEND)));
+    assert!(text(&h).contains(&send(&QWEN_TYPE)));
     assert!(text(&h).contains(&QWEN_TYPE.render(default::HOWTO_WORKING)));
     // the shared sections are the same text under both
     for t in [text(&d1), text(&h)] {

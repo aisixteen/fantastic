@@ -143,7 +143,7 @@ async fn no_credentials_is_no_key_or_a_loud_refusal() {
     assert_eq!(
         e.0,
         "responses_backend: no `credentials` on bare — name the key's credential store and ref \
-         (update_agent bare credentials={store: <id>, ref: <ref>})"
+         (the verb `update_agent` sets it: `credentials` holds `store` and `ref`)"
     );
     // a raise renders under the `CredentialError` class name
     let pe: ProviderError = e.into();

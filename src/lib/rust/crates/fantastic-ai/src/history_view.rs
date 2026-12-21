@@ -674,7 +674,7 @@ mod tests {
         let pointed = point_to_docs("files", "write", &path).expect("pointed");
         assert_eq!(
             pointed["hint"],
-            json!("how to call it: send files {type: reflect, verb: 'write', tier: detailed}")
+            json!("how to call it: send files the verb `reflect` with `write` as `verb` and the `tier` `detailed`")
         );
         let own = json!({"error": "x", "reason": "missing_arg", "arg": "path", "hint": "h"});
         assert!(point_to_docs("files", "write", &own).is_none());

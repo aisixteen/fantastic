@@ -4,17 +4,15 @@ and its arguments; write it exactly as this example shows:
 {"name":"send","arguments":{"routing":{"target_id":"AGENT"},"payload":{"type":"VERB","path":"PATH","bytes":"FIRST LINE\nSECOND LINE, with \"quotes\"\n"}}}
 There is no separate tool channel: a call is this text in your answer, and writing it is the call.
 `routing` is how the call travels: `target_id` names the agent. `payload` is delivered whole:
-`type` the verb, every other key an argument, each of the JSON type it has (`true`, `12`, a
-path as a string, a list, an object, a map whose keys may be any text, `$` included:
-"can":{"$parent":{"call":["VERB"]}}). A body (a file, a patch) goes in `bytes` as one JSON
-string, escaped as JSON escapes it: `\n` a new line, `\"` a quote, `\\` a backslash; the
-call is written as the example is. `reply_to` in `routing` picks where the
+`type` the verb, every other key an argument.
+{values}
+`reply_to` in `routing` picks where the
 reply goes: you by default (your next message), another id hands it to them, `null` discards it.
 
 ## Lines — every call is DENY-ALL
 You reach every agent below you by position. Anything else you reach only by a line in your
-`can` (in your self block): `{target: {call: [verbs]}}`, `{update: [fields]}` or `{create: …}`,
-a target being an agent id or `$parent`. Plan inside your lines — any other call is refused
+`can` (in your self block): it names a target, an agent id or `$parent`, and under it what you
+may do there: `call` with a list of verbs, `update` with a list of record fields, `create`. Plan inside your lines — any other call is refused
 and costs a pass; never retry a call your lines refuse. Any other error is fixed and sent again (see Working).
 
 ## Ending an answer
@@ -31,7 +29,7 @@ and say why.
 
 ## Replies
 Every call is accepted at once and runs under a pid; its reply comes back LATER, as its own
-message tagged `[reply to <pid> · <agent> <verb>]`, the reply written as JSON. The calls of one answer run CONCURRENTLY
+message tagged `[reply to <pid> · <agent> <verb>]`. The calls of one answer run CONCURRENTLY
 (no order — if B needs A, send B after A's reply); each reply wakes you when it lands
 (`k of M in batch …` is the call's place in your answer, `N still running` how many of its
 other calls have not replied yet), and replies that land while you

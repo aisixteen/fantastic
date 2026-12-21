@@ -77,7 +77,7 @@ the key was read for {read_for}, not for {asked}
 {backend}: credential {ref} in {store}: {field} is not a legal HTTP header value (a control or non-ASCII character, or whitespace at an edge) — store it again without
 
 @@ credentials.none_named
-{backend}: no `credentials` on {id} — name the key's credential store and ref (update_agent {id} credentials={{store: <id>, ref: <ref>}})
+{backend}: no `credentials` on {id} — name the key's credential store and ref (the verb `update_agent` sets it: `credentials` holds `store` and `ref`)
 
 @@ credentials.no_field
 {backend}: credential {ref} in {store} has no {field} field
@@ -169,6 +169,9 @@ ai_chat: complete on `{provider}` ended {status}: {result}
 @@ remote.is_agent
 ai_chat: provider `{provider}` is an agent: its requests are `complete` calls
 
+@@ recall.why_place
+<one sentence>
+
 @@ recall.prompt
 You are rebuilding your own working context. Below is the HEAD of your
 conversation as one line per row: id · kind · title · size · ↑parent. Fold rows stand for
@@ -252,10 +255,10 @@ mechanical fit
 [recall {rid} · kept {kept} rows, {expanded} in full] {why}{live_txt}
 
 @@ route.no_target
-no target_id, so nothing was dispatched — a send must name the AGENT it goes to: "routing": {"target_id": "agent"}, "payload": {"type": "verb"}. Send `kernel` the verb `reflect` for the list of agent ids.
+no target_id, so nothing was dispatched — a send must name the AGENT it goes to, as `target_id` in `routing`, and its verb, as `type` in `payload`. Send `kernel` the verb `reflect` for the list of agent ids.
 
 @@ route.no_payload
-send to {target} carried no payload, so nothing was dispatched. A call names its verb in `type`, e.g. "type": "reflect".
+send to {target} carried no payload, so nothing was dispatched. A call names its verb as `type` in `payload`, `reflect` for one.
 
 @@ route.resend
 {call} — send it again; the output may differ
@@ -479,10 +482,10 @@ git push --force
  before you answered
 
 @@ history.verbs_hint
-the verbs {target} answers: send {target} {{type: reflect, tier: oneliners}}
+the verbs {target} answers: send {target} the verb `reflect` with the `tier` `oneliners`
 
 @@ history.call_hint
-how to call it: send {target} {{type: reflect, verb: '{verb}', tier: detailed}}
+how to call it: send {target} the verb `reflect` with `{verb}` as `verb` and the `tier` `detailed`
 
 @@ pass.our_form
 {id}: our call form in message {i} ({role}): {shown}
@@ -590,7 +593,7 @@ watch: {watcher} has no registered inbox, so nothing would read the row events
 register the reader first — ctx.ensure_inbox({watcher}) — then watch
 
 @@ memory.no_store
-{self_id}: no `memory_store_id` — an AI agent keeps its conversation in a memory store and runs without none. Create one (e.g. a ram_store), set memory_store_id on {self_id}, and give {self_id} a line on it (can: {{<store>: {{call: [append, read, search]}}}})
+{self_id}: no `memory_store_id` — an AI agent keeps its conversation in a memory store and runs without none. Create one (e.g. a ram_store), set memory_store_id on {self_id}, and give {self_id} a line on it (in its `can`, the store with `call` of `append`, `read` and `search`)
 
 @@ memory.store_failed
 {self_id}: memory store {store} {verb} failed: {err}{hint}

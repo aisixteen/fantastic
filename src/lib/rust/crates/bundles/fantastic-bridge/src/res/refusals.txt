@@ -38,7 +38,7 @@ relay_connector: guid not written: {written}
 relay_connector requires relay_url, partner_guid
 
 @@ no_credentials
-relay_connector: no `credentials` on {agent_id} — name the relay password's credential store and ref (update_agent {agent_id} credentials={{store: <id>, ref: <ref>}}; the ref's field `password`, bound to the relay's host)
+relay_connector: no `credentials` on {agent_id} — name the relay password's credential store and ref (the verb `update_agent` sets it: `credentials` holds `store` and `ref`; the ref's field `password`, bound to the relay's host)
 
 @@ not_running
 not running

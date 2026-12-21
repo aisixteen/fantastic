@@ -525,6 +525,43 @@ fn no_tag_or_delimiter_literal_is_left_in_the_readers_code() {
     );
 }
 
+/// NO PIECE OF A CALL in a text a model reads (#1313): a text shows a whole call, which the
+/// chat's dialect writes, or says it in words. How JSON holds a value is said to those who
+/// write JSON alone.
+#[test]
+fn no_text_holds_a_piece_of_a_call() {
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = vec![src.join("res/refusals.txt")];
+    for dir in ["model_format/res/texts", "model_format/res/shared"] {
+        files.extend(
+            std::fs::read_dir(src.join(dir))
+                .expect("a folder")
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|e| e == "txt")),
+        );
+    }
+    assert!(files.len() > 60, "{} texts", files.len());
+    let place = regex::Regex::new(r"\{[a-z_]+\}").expect("a place to fill");
+    let piece =
+        regex::Regex::new(r#""[a-z_]+"\s*:|\{[a-z_]+(, [a-z_]+)+\}|\{[a-z_]+: "#).expect("a piece");
+    let mut found = Vec::new();
+    for f in files {
+        let text = std::fs::read_to_string(&f).expect("a text");
+        // a name in braces is filled; a call holds it as a number would stand
+        let text = place.replace_all(&text, "1");
+        for seg in crate::dialect::split(Grammar::shipped(), &text) {
+            let crate::dialect::Seg::Text(t) = seg else {
+                continue;
+            };
+            for line in t.lines().filter(|l| piece.is_match(l)) {
+                found.push(format!("{}: {line}", f.display()));
+            }
+        }
+    }
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
 /// OUTSIDE THE DIALECT LAYER (#1313) no source of the crate writes the markup of any dialect,
 /// or asks which one is active: it works on parts.
 #[test]
