@@ -74,7 +74,7 @@ pub(super) async fn handle_kernel_verb(
             let caller = crate::send::current_origin();
             let id = AgentId::from(args.id.as_str());
             if !kernel.holds(caller.as_ref(), crate::Held::Call, &id) {
-                return Ok(crate::refusal::unknown_agent(&args.id));
+                return Ok(kernel.unknown_to(caller.as_ref(), &args.id));
             }
             let k = Arc::clone(kernel);
             let name = args.id.clone();
@@ -345,10 +345,10 @@ async fn update_agent(kernel: &Arc<Kernel>, args: crate::declared::kernel::Updat
     let patch: Map<String, Value> = args.fields;
     let carried = args.meta;
     let changed: Vec<String> = patch.keys().cloned().collect();
-    let Some(target) = kernel.agents.get(&id).map(|e| Arc::clone(&e)) else {
-        return crate::refusal::unknown_agent(id.as_str());
-    };
     let origin = crate::send::current_origin();
+    let Some(target) = kernel.agents.get(&id).map(|e| Arc::clone(&e)) else {
+        return kernel.unknown_to(origin.as_ref(), id.as_str());
+    };
     if let Some(caller) = &origin {
         // A caller that does not cover the target (`Kernel::covers`) gets the
         // unknown answer before any key is looked at: an empty patch included, so
@@ -377,7 +377,7 @@ async fn update_agent(kernel: &Arc<Kernel>, args: crate::declared::kernel::Updat
             let held = kernel.held(caller, &target.id);
             let mine = *caller == target.id || target.parent_id.as_ref() == Some(caller);
             if !mine && held == crate::send::gate::Held::Nothing {
-                return crate::refusal::unknown_agent(id.as_str());
+                return kernel.unknown_to(Some(caller), id.as_str());
             }
             if !mine && held < crate::send::gate::Held::Update {
                 return crate::refusal::not_allowed(

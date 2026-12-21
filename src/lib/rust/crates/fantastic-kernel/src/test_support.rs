@@ -665,6 +665,13 @@ pub fn revoke(kernel: &Arc<Kernel>, holder: &str, target: &str) -> bool {
         .unwrap_or_else(|e| panic!("revoke: {holder} -> {target}: {e}"))
 }
 
+/// The unknown answer the kernel gives `caller` for the address `shown`
+/// ([`Kernel::unknown_to`]): a test compares a refusal with it to pin that a hidden
+/// target answers the same bytes as a missing id.
+pub fn unknown_to(kernel: &Kernel, caller: &str, shown: &str) -> Value {
+    kernel.unknown_to(Some(&AgentId::from(caller)), shown)
+}
+
 /// The test standing in for `agent`'s HANDLER: the sends `work` makes are that
 /// agent's, exactly as when the kernel runs the agent's own code (the dispatch
 /// identity — the only identity there is). A send made outside it is the

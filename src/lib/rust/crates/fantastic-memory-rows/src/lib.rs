@@ -187,10 +187,10 @@ pub fn may_copy(kernel: &Kernel, a: &verbs::CopyRows) -> Result<(), Value> {
         return Err(fantastic_kernel::unknown_agent(from.as_str()));
     };
     if !kernel.holds(asker.as_ref(), Held::Own, &from) {
-        return Err(fantastic_kernel::unknown_agent(from.as_str()));
+        return Err(kernel.unknown_to(asker.as_ref(), from.as_str()));
     }
     if !kernel.holds(asker.as_ref(), Held::Update, &to) {
-        return Err(fantastic_kernel::unknown_agent(to.as_str()));
+        return Err(kernel.unknown_to(asker.as_ref(), to.as_str()));
     }
     Ok(())
 }

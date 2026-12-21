@@ -38,7 +38,7 @@ use crate::ai::wire::{self, HOME};
 use crate::fixtures;
 use crate::host::{Faces, HostKernel};
 use crate::kernel_fx::content_text;
-use crate::lines::{self, is_unknown};
+use crate::lines::{self, is_unknown, is_unknown_to_agent};
 use crate::stores::{CREDS, MEMORY};
 use crate::verdict::Outcome;
 use crate::Result;
@@ -436,7 +436,7 @@ async fn peer_lines(k: &HostKernel) -> Result<()> {
             json!({"type": "ask", "question": "clue"}),
         )
         .await?;
-        if !is_unknown(&r, oid) {
+        if !is_unknown_to_agent(&r, oid) {
             return Err(format!(
                 "solver_1's lines reached {oid}: {}",
                 crate::value::cut(&r.to_string(), 200)
@@ -1064,7 +1064,7 @@ async fn wire_builder(k: &HostKernel, bk: &Backend, aid: &str, b: &mut Build) ->
         json!({"type": "update_agent", "id": SOLVERS[0], "can": {CREDS: lines::all()}}),
     )
     .await?;
-    if !((r["reason"] == "not_allowed" && r["arg"] == "can") || is_unknown(&r, CREDS)) {
+    if !((r["reason"] == "not_allowed" && r["arg"] == "can") || is_unknown_to_agent(&r, CREDS)) {
         return Err(format!("a line the writer lacks was handed out: {r}").into());
     }
     let shell = wire::record(k, SOLVERS[0]).await?;

@@ -13,6 +13,15 @@ address the kernel root ('kernel'); name the agent you mean in `parent_id` / `id
 @@ unknown_agent
 no agent {id}
 
+@@ unknown_agent.reach
+no agent {id}; you reach: {ids}
+
+@@ unknown_agent.reach_none
+no agent {id}; your `can` names no agent
+
+@@ unknown_agent.reach_parent
+{id} ($parent)
+
 @@ unknown_agent.placeholder_hint
 {id} is a PLACEHOLDER from an example, not an id.
 

@@ -9861,7 +9861,10 @@ async fn a_chats_call_is_judged_by_the_chats_grants_not_its_providers() {
         "the call's reply is in the chat: {text}"
     );
     assert!(
-        crate::tests::has(&text, "\"error\":\"no agent 'vault'\""),
+        crate::tests::has(
+            &text,
+            "\"error\":\"no agent 'vault'; you reach: cli, prov, memory\""
+        ),
         "the chat's own grants refuse it, not the provider's (the unknown answer): {text}"
     );
 }
@@ -9938,7 +9941,10 @@ async fn a_pass_woken_by_a_broad_agent_keeps_the_chats_own_grants() {
         "the call's reply is in the chat: {text}"
     );
     assert!(
-        crate::tests::has(&text, "\"error\":\"no agent 'vault'\""),
+        crate::tests::has(
+            &text,
+            "\"error\":\"no agent 'vault'; you reach: cli, boss, prov2, memory\""
+        ),
         "the chat's own grants refuse it, not boss's (the unknown answer): {text}"
     );
 }

@@ -1558,7 +1558,7 @@ async fn create_reach_is_the_targets_whole_tree() {
     );
     assert_eq!(
         send_as(&k, "leg", "kernel", mk("outside", "c3")).await,
-        crate::refusal::unknown_agent("outside")
+        crate::test_support::unknown_to(&k, "leg", "outside")
     );
 }
 
@@ -1671,7 +1671,7 @@ async fn a_verb_acting_for_an_asker_is_checked_as_the_asker() {
         "field": "description", "value": "x"}),
     )
     .await;
-    assert_eq!(r, crate::refusal::unknown_agent("boss"));
+    assert_eq!(r, crate::test_support::unknown_to(&k, "asker", "boss"));
     for id in ["asker", "boss"] {
         let r = send_as(&k, "asker", "helper", json!({"type": "zap", "id": id})).await;
         assert_eq!(r["deleted"], false, "{id}: {r}");
@@ -1947,7 +1947,7 @@ async fn an_update_line_needs_every_verb_held_even_with_no_fields() {
         json!({"svc": {"update": ["description"]}}),
     ] {
         let r = send_as(&k, "w", "kernel", give(can.clone())).await;
-        assert_eq!(r, crate::refusal::unknown_agent("svc"), "{can}");
+        assert_eq!(r, crate::test_support::unknown_to(&k, "w", "svc"), "{can}");
         assert!(meta_of(&k, "r").get("can").is_none(), "{can}");
         assert!(!k.may_call(&AgentId::from("r"), "zap", &AgentId::from("svc")));
     }
@@ -2279,7 +2279,7 @@ async fn a_forced_can_in_what_is_checked_as_grant_lines_once_when_written() {
         give(line(json!({"vault": {"call": ["x"]}}))),
     )
     .await;
-    assert_eq!(r, crate::refusal::unknown_agent("vault"));
+    assert_eq!(r, crate::test_support::unknown_to(&k, "w", "vault"));
     assert!(meta_of(&k, "r").get("can").is_none());
     // (written last: from here r's own line forces `can` on the chatlike agents
     // under hub, r included, so only the operator changes r's `can`)
@@ -2389,7 +2389,7 @@ async fn a_line_on_a_missing_id_is_refused_for_an_agent_writer() {
     let k = writer_kernel(&tmp, json!({"can": "*"}), Value::Null).await;
     let ghost = json!({"ghost": {"call": ["x"]}});
     let r = send_as(&k, "w", "kernel", give(ghost.clone())).await;
-    assert_eq!(r, crate::refusal::unknown_agent("ghost"));
+    assert_eq!(r, crate::test_support::unknown_to(&k, "w", "ghost"));
     assert!(meta_of(&k, "r").get("can").is_none());
     // the operator writes it
     let r = op_send(&k, give(ghost.clone())).await;
@@ -2416,7 +2416,7 @@ async fn narrowing_a_can_is_always_allowed() {
         give(json!({"svc": {"call": ["get", "set"]}})),
     )
     .await;
-    assert_eq!(r, crate::refusal::unknown_agent("svc"));
+    assert_eq!(r, crate::test_support::unknown_to(&k, "w", "svc"));
     // and dropping it is narrowing too
     let r = send_as(&k, "w", "kernel", give(json!({}))).await;
     assert_eq!(r["updated"], true, "{r}");
@@ -2437,7 +2437,7 @@ async fn forcing_a_can_into_a_stored_line_is_checked_as_a_hand_out() {
     let r = send_as(&k, "w", "kernel", give(forced)).await;
     assert_eq!(
         r,
-        crate::refusal::unknown_agent("svc"),
+        crate::test_support::unknown_to(&k, "w", "svc"),
         "w holds nothing on svc"
     );
     assert_eq!(meta_of(&k, "r")["can"], wide);
@@ -2450,11 +2450,11 @@ async fn a_refused_write_on_an_unheld_id_is_the_unknown_answer() {
     op_create(&k, "kernel", "w2", "counting.tools", Value::Null).await;
     // a line on an existing id the writer holds nothing on answers as a missing id
     let r = send_as(&k, "w", "kernel", give(json!({"svc": {"call": ["x"]}}))).await;
-    assert_eq!(r, crate::refusal::unknown_agent("svc"));
+    assert_eq!(r, crate::test_support::unknown_to(&k, "w", "svc"));
     assert!(r.get("side").is_none() && r.get("agents").is_none(), "{r}");
     // a recipient the writer holds nothing on: the unknown answer for it
     let r = send_as(&k, "w2", "kernel", give(json!({"hub": {"call": ["x"]}}))).await;
-    assert_eq!(r, crate::refusal::unknown_agent("r"));
+    assert_eq!(r, crate::test_support::unknown_to(&k, "w2", "r"));
     assert!(meta_of(&k, "r").get("can").is_none());
 }
 
@@ -2524,7 +2524,7 @@ async fn bundle_defaults_can_lines_are_checked_as_the_creators_write() {
     };
     // the bundle's default line is the creator's write: the maker holds no `get`
     let r = send_as(&k, "maker", "kernel", mk("maker", "k1")).await;
-    assert_eq!(r, crate::refusal::unknown_agent("svc"));
+    assert_eq!(r, crate::test_support::unknown_to(&k, "maker", "svc"));
     assert!(!k.exists("k1"));
     let r = send_as(&k, "keeper", "kernel", mk("keeper", "k2")).await;
     assert_eq!(r["id"], "k2", "{r}");
@@ -2899,7 +2899,7 @@ async fn an_update_of_a_structure_field_names_the_field() {
 async fn a_stranger_still_gets_the_unknown_answer_with_no_id_leak() {
     let tmp = tempfile::TempDir::new().unwrap();
     let k = seen_kernel(&tmp).await;
-    let unknown = crate::refusal::unknown_agent("c1");
+    let unknown = crate::test_support::unknown_to(&k, "stranger", "c1");
     for payload in [json!({"type": "zap", "id": "x"}), json!({"type": "nope"})] {
         assert_eq!(
             send_as(&k, "stranger", "c1", payload.clone()).await,
@@ -2925,7 +2925,7 @@ async fn a_stranger_still_gets_the_unknown_answer_with_no_id_leak() {
         "handler_module": "asker.tools", "id": "c9"}),
     )
     .await;
-    assert_eq!(r, crate::refusal::unknown_agent("hub"));
+    assert_eq!(r, crate::test_support::unknown_to(&k, "stranger", "hub"));
     // and the creator, past its line, is named the part it lacks
     let r = send_as(
         &k,
@@ -2954,7 +2954,7 @@ async fn a_delete_past_the_line_is_named_to_a_caller_that_sees_the_target() {
     }
     // a stranger: the unknown answer, as for a missing id
     let r = send_as(&k, "stranger", "kernel", del).await;
-    let mut unknown = crate::refusal::unknown_agent("c1");
+    let mut unknown = crate::test_support::unknown_to(&k, "stranger", "c1");
     crate::refusal::with(&mut unknown, "deleted", json!(false));
     assert_eq!(r, unknown);
     assert!(k.exists("c1"));

@@ -65,7 +65,7 @@ fn agent(kernel: &Kernel, id: &AgentId) -> Option<Arc<Agent>> {
 /// missing.
 fn refuse(kernel: &Kernel, writer: &AgentId, id: &AgentId, why: impl FnOnce() -> String) -> Value {
     if kernel.held(writer, id) == Held::Nothing {
-        return crate::refusal::unknown_agent(id.as_str());
+        return kernel.unknown_to(Some(writer), id.as_str());
     }
     crate::refusal::not_allowed(
         "can",
@@ -132,7 +132,7 @@ pub(crate) fn check_can_edit(
 /// (capped)?
 fn may_write_can(kernel: &Kernel, writer: &AgentId, r: &AgentId) -> Result<(), Value> {
     let Some(ra) = agent(kernel, r) else {
-        return Err(crate::refusal::unknown_agent(r.as_str()));
+        return Err(kernel.unknown_to(Some(writer), r.as_str()));
     };
     if kernel.allowed_written(writer, &Act::Update("can".to_string()), &ra) {
         return Ok(());
@@ -171,7 +171,7 @@ fn hands_out(
     };
     // a line on a missing id: the writer holds nothing there
     let Some(ta) = agent(kernel, &t) else {
-        return Err(crate::refusal::unknown_agent(t.as_str()));
+        return Err(kernel.unknown_to(Some(writer), t.as_str()));
     };
     let lacks = |what: String| {
         refuse(kernel, writer, &t, || {
@@ -323,7 +323,7 @@ pub(crate) fn check_live(
             continue;
         }
         if let Err(refused) = hands_out(kernel, p, Recipient::Pending { parent: p }, line) {
-            let why = if refused == crate::refusal::unknown_agent(t) {
+            let why = if refused == kernel.unknown_to(Some(p), t) {
                 text(
                     "can.holds_no_line",
                     &[("holder", &repr(p.as_str())), ("target", &repr(t))],

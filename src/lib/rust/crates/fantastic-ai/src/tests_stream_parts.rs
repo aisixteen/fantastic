@@ -1006,7 +1006,7 @@ async fn rows_is_a_view_of_what_the_agent_holds() {
     .remove(0);
     assert_eq!(
         out.result,
-        fantastic_kernel::refusal::unknown_agent(ai.as_str()),
+        fantastic_kernel::test_support::unknown_to(&kernel, "stranger", ai.as_str()),
         "{:?}",
         out.result
     );

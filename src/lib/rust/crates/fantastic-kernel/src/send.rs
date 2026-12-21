@@ -735,9 +735,9 @@ impl Kernel {
             .resolve_target(item.target.as_str())
             .or_else(|| self.qualified_target(item.target.as_str()))
         else {
-            return Launched::Settled(Outcome::refused(crate::refusal::unknown_agent(
-                item.target.as_str(),
-            )));
+            return Launched::Settled(Outcome::refused(
+                self.unknown_to(caller.as_ref(), item.target.as_str()),
+            ));
         };
 
         // 9b. THE TARGET'S OWN SECRETS — its bundle names paths of this payload
@@ -1988,7 +1988,7 @@ impl Kernel {
         }
         current_sender()?;
         let Some(n) = self.agents.get(node).map(|e| Arc::clone(&e)) else {
-            return Some(crate::refusal::unknown_agent(node.as_str()));
+            return Some(self.unknown_to(Some(watcher), node.as_str()));
         };
         self.gate(watcher, "watch", &n)
     }

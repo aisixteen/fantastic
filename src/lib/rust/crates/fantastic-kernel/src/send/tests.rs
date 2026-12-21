@@ -604,7 +604,7 @@ async fn an_ungranted_agent_cannot_watch_another() {
     .await;
     assert_eq!(
         denial.expect("an ungranted watch was allowed"),
-        crate::refusal::unknown_agent("secret"),
+        crate::test_support::unknown_to(&kernel, "nosy", "secret"),
         "the unknown answer"
     );
     // ...and nothing was registered, so no payload can ever reach it.
@@ -671,13 +671,27 @@ async fn watch_on_a_node_needs_a_watch_line() {
         kernel.authorize_state_watch(&stranger, &node)
     })
     .await;
-    assert_eq!(hidden, Some(crate::refusal::unknown_agent("canvas_root")));
+    assert_eq!(
+        hidden,
+        Some(crate::test_support::unknown_to(
+            &kernel,
+            "stranger",
+            "canvas_root"
+        ))
+    );
     let missing = AgentId::from("nowhere");
     let gone = crate::test_support::as_agent(leaf_id.clone(), async {
         kernel.authorize_state_watch(&leaf_id, &missing)
     })
     .await;
-    assert_eq!(gone, Some(crate::refusal::unknown_agent("nowhere")));
+    assert_eq!(
+        gone,
+        Some(crate::test_support::unknown_to(
+            &kernel,
+            leaf_id.as_str(),
+            "nowhere"
+        ))
+    );
 
     // An OPERATOR tap (the in-process shell's scope) is ungated.
     let operator_tap = crate::send::as_operator(async {
@@ -883,16 +897,22 @@ async fn a_denial_with_nothing_held_is_the_unknown_agent_answer() {
     let d = kernel
         .gate(&AgentId::from("totals"), "write_stream", &store)
         .expect("deny-all gate let an ungranted call through");
-    // byte-identical to a send naming a missing id, with no `side`
-    let missing = crate::test_support::send_settled(
-        &kernel,
-        vec![Item::new("ghost", json!({"type": "ping"}))],
-    )
+    // byte-identical to the same sender's send naming a missing id, with no `side`
+    let missing = crate::send::as_operator(crate::test_support::as_agent(
+        AgentId::from("totals"),
+        crate::test_support::settled(&kernel, vec![Item::new("ghost", json!({"type": "ping"}))]),
+    ))
     .await
     .remove(0)
     .result;
-    assert_eq!(d, crate::refusal::unknown_agent("kernel_store"));
-    assert_eq!(missing, crate::refusal::unknown_agent("ghost"));
+    assert_eq!(
+        d,
+        crate::test_support::unknown_to(&kernel, "totals", "kernel_store")
+    );
+    assert_eq!(
+        missing,
+        crate::test_support::unknown_to(&kernel, "totals", "ghost")
+    );
     assert!(d.get("side").is_none());
     // a line naming another verb on the same target: the same answer
     let rest = granted(
@@ -904,7 +924,10 @@ async fn a_denial_with_nothing_held_is_the_unknown_agent_answer() {
     let d = kernel
         .gate(&AgentId::from("rest"), "write_stream", &store)
         .expect("an unheld verb was admitted");
-    assert_eq!(d, crate::refusal::unknown_agent("kernel_store"));
+    assert_eq!(
+        d,
+        crate::test_support::unknown_to(&kernel, "rest", "kernel_store")
+    );
 }
 
 // The verbs these tests send to the stand-in bundles below, as the stand-ins declare
@@ -2579,7 +2602,7 @@ async fn a_handler_cannot_send_as_anyone_but_itself() {
     assert_eq!(out.result["status"], "Failed", "{}", out.result);
     assert_eq!(
         out.result["got"],
-        crate::refusal::unknown_agent("h_d"),
+        crate::test_support::unknown_to(&kernel, "h_a", "h_d"),
         "{}",
         out.result
     );
@@ -2616,7 +2639,7 @@ async fn kernel_bookkeeping_runs_the_handler_as_the_agent_with_no_origin() {
         .await;
     assert_eq!(
         out.result["got"],
-        crate::refusal::unknown_agent("h_a"),
+        crate::test_support::unknown_to(&kernel, "h_d", "h_a"),
         "{}",
         out.result
     );

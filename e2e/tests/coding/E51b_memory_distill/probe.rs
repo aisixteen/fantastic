@@ -15,7 +15,7 @@ use fantastic_e2e::ai::proxy::Limits;
 use fantastic_e2e::agentic::common::{map, Rig};
 use fantastic_e2e::coding::{check, verdict_of, DONE};
 use fantastic_e2e::fixtures::token_hex;
-use fantastic_e2e::lines::{self, is_unknown};
+use fantastic_e2e::lines::{self, is_unknown_to_agent};
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::value::truthy;
 use fantastic_e2e::verdict::Outcome;
@@ -69,7 +69,7 @@ editor `notes` and write the deploy token it records to \
     // `can` (below) open it; nothing is written on the leg or the editor.
     probe_agent(k, "ai_cold_probe", None, None).await?;
     let r = relay(k, "ai_cold_probe", FB, json!({"type": "read", "path": "memory.md"})).await?;
-    if !is_unknown(&r, FB) {
+    if !is_unknown_to_agent(&r, FB) {
         return Err(format!("an agent with no line reached {FB}: {r}").into());
     }
     let gone = rig.call(&k.root_id, json!({"type": "delete_agent", "id": "ai_cold_probe"})).await?;

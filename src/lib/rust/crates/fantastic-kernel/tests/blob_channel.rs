@@ -276,7 +276,7 @@ async fn an_agent_cannot_write_another_agents_namespace() {
 
     assert_eq!(
         forged,
-        fantastic_kernel::unknown_agent("kernel"),
+        fantastic_kernel::test_support::unknown_to(&kernel, "attacker", "kernel"),
         "{forged}"
     );
     assert!(

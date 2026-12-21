@@ -132,7 +132,9 @@ async fn copy_moves_rows_between_owners_only_as_the_kernel_allows() {
         Some("alice"),
     )
     .await;
-    assert_eq!(out, fantastic_kernel::unknown_agent("bob"), "{out}");
+    // an agent asker is told the ids it reaches (#1292): the unknown answer for "bob"
+    assert_eq!(out["reason"], "unknown_agent", "{out}");
+    assert!(out["error"].as_str().unwrap().starts_with("no agent 'bob'; "), "{out}");
     // from an agent bob holds nothing on: the same, for it
     let out = call(
         &k,
@@ -140,7 +142,9 @@ async fn copy_moves_rows_between_owners_only_as_the_kernel_allows() {
         Some("bob"),
     )
     .await;
-    assert_eq!(out, fantastic_kernel::unknown_agent("alice"), "{out}");
+    // an agent asker is told the ids it reaches (#1292): the unknown answer for "alice"
+    assert_eq!(out["reason"], "unknown_agent", "{out}");
+    assert!(out["error"].as_str().unwrap().starts_with("no agent 'alice'; "), "{out}");
     assert!(ids(&call(&k, json!({"type": "read"}), Some("bob")).await).is_empty());
     // a fold without its members is refused whole
     let out = call(
@@ -204,7 +208,9 @@ async fn a_call_line_on_from_is_not_enough_to_copy_its_rows() {
         Some("dave"),
     )
     .await;
-    assert_eq!(out, fantastic_kernel::unknown_agent("alice"), "{out}");
+    // an agent asker is told the ids it reaches (#1292): the unknown answer for "alice"
+    assert_eq!(out["reason"], "unknown_agent", "{out}");
+    assert!(out["error"].as_str().unwrap().starts_with("no agent 'alice'; "), "{out}");
     assert!(ids(&call(&k, json!({"type": "read"}), Some("dave")).await).is_empty());
     // dave copies his own rows into his own child: from is his own
     append(&k, "dave", json!([{"id": 7, "content": "mine"}])).await;
@@ -1143,7 +1149,9 @@ async fn a_copy_to_a_deleted_owner_is_refused_and_nothing_lands() {
         Some("alice"),
     )
     .await;
-    assert_eq!(out, fantastic_kernel::unknown_agent("alice_kid"), "{out}");
+    // an agent asker is told the ids it reaches (#1292): the unknown answer for "alice_kid"
+    assert_eq!(out["reason"], "unknown_agent", "{out}");
+    assert!(out["error"].as_str().unwrap().starts_with("no agent 'alice_kid'; "), "{out}");
     let dump = call(&k, json!({"type": "dump"}), None).await;
     assert!(
         !dump["tables"]["rows"]
