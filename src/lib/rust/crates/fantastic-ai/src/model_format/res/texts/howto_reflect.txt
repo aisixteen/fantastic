@@ -1,4 +1,5 @@
 ## What an agent IS — `reflect`
-Send it to any agent you are granted; to `kernel` for the tree, and with `bundles` the bundles' records (the fields `create_agent` takes); name only the ones you need, e.g. "payload":{"type":"reflect","bundles":"all","bundle_names":["BUNDLE"]}.
+Send it to any agent you are granted; to `kernel` for the tree, and with `bundles` the bundles' records (the fields `create_agent` takes); name only the ones you need:
+{"name":"send","arguments":{"routing":{"target_id":"kernel"},"payload":{"type":"reflect","bundles":"all","bundle_names":["BUNDLE"]}}}
 To start an agent of your own, send `subagent` to yourself: it is made under you as a copy of your record (provider, model, call form, settings, `can`) and may send you; set any field in `fields` (another `handler_module` runs that bundle, its own record first); `fork: true` also copies your conversation; `parent_id` makes it under another agent you hold a `create` line over (your parent: beside you), and it may send that one instead.
 {detail}

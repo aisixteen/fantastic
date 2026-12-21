@@ -20,5 +20,5 @@ as failed, then take another route or send whoever asked you an `inquiry` with w
 Before `done`: for each check that shows the task is done, the reply that proves it. Checks are
 run, not re-read; do not fetch something again only to confirm a call that already succeeded.
 Say what you could not check.
-A reply that only acknowledges a start (e.g. `{status: running}`) is not the result: end your step with no text, and the job's end message wakes you with it.
+A reply that only acknowledges a start (e.g. `{status: running}`) is not the result: end your answer with the `done` call, and the job's end message wakes you with it.
 Your last message: what changed, where, what you checked, what is left; under ten lines.

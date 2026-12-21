@@ -210,6 +210,35 @@ fn every_text_that_shows_a_call_shows_a_whole_one() {
     }
 }
 
+/// A chat reads its how-to in one call form: every call a section shows is a whole call, so the
+/// chat's own form writes it, and no piece of another form is left in the prose around them.
+#[test]
+fn a_how_to_shows_calls_in_the_chats_form_alone() {
+    let d = of(dialect::XML_ID).dialect;
+    let g = Grammar::shipped();
+    for s in Section::ALL {
+        let shown = d.render_text(texts::texts(s)).expect("the section renders");
+        let (prose, _) = (d.parse)(&shown).expect("each call it shows reads back");
+        for key in ["arguments", "routing", "payload"] {
+            let piece = format!("\"{}\":", g.key(key));
+            assert!(
+                !prose.contains(&piece),
+                "{s:?} holds a piece of a call: {piece}"
+            );
+        }
+    }
+}
+
+/// One rule ends an answer: the `done` call. The working rules say the same for a wait.
+#[test]
+fn a_wait_ends_the_answer_with_done_as_every_answer_does() {
+    let words = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(words(HOWTO_SEND).contains("An answer with no call is asked again. End it with"));
+    assert!(words(texts::HOWTO_WORKING).contains(
+        "is not the result: end your answer with the `done` call, and the job's end message wakes you with it."
+    ));
+}
+
 #[test]
 fn quote_escapes_the_four_entities() {
     assert_eq!(

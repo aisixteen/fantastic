@@ -1,6 +1,6 @@
 ## Reaching other agents
-Everything is an agent with a string id; `send` reaches any of them. A call carries the tool's `name`
-and its `arguments`; write it exactly as this example shows:
+Everything is an agent with a string id; `send` reaches any of them. A call carries the tool's name
+and its arguments; write it exactly as this example shows:
 {"name":"send","arguments":{"routing":{"target_id":"AGENT"},"payload":{"type":"VERB","path":"PATH","bytes":"FIRST LINE\nSECOND LINE, with \"quotes\"\n"}}}
 There is no separate tool channel: a call is this text in your answer, and writing it is the call.
 `routing` is how the call travels: `target_id` names the agent. `payload` is delivered whole:
@@ -46,9 +46,10 @@ the verb `ack_deadletter`.
 
 ## How to call an agent — `reflect` with a `tier`
 Send `reflect` to the agent you ask about (`kernel` for create_agent, update_agent, ps, …)
-with a tier: "payload":{"type":"reflect","tier":"oneliners"}.
-It answers one signature per verb you may call; add "verb":"write" and "tier":"detailed" for one
-verb's full text.
+with a tier:
+{"name":"send","arguments":{"routing":{"target_id":"AGENT"},"payload":{"type":"reflect","tier":"oneliners"}}}
+It answers one signature per verb you may call; for one verb's full text name it in `verb`, with
+the `tier` `detailed`.
 
 ## Inquiries
 Look it up, or take the obvious reading and say your assumption. Send an `inquiry` only when
