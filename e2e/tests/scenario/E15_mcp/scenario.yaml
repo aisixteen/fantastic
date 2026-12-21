@@ -104,12 +104,13 @@ runs:
           is_error: false
           item0.status: completed
           text_contains: "hello from E15 $NONCE"
-      # `ps` needs no line: the leg's own tree
+      # `ps` takes the call gate like `reflect` (#1295): the leg holds no line on the
+      # root, so it gets the kernel's unknown answer for it
       - tool: send
         args: {items: [{target: kernel, payload: {type: ps}}]}
         expect:
-          is_error: false
-          item0.status: completed
+          is_error: true
+          item0_unknown: kernel
       # the leg may not delete a system agent it does not see: the unknown answer
       - tool: send
         args: {items: [{target: kernel, payload: {type: delete_agent, id: files}}]}

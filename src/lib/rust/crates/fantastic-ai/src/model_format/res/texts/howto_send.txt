@@ -34,9 +34,9 @@ Every call is accepted at once and runs under a pid; its reply comes back LATER,
 message tagged `[reply to <pid> · <agent> <verb>]`, the reply written as JSON. The calls of one answer run CONCURRENTLY
 (no order — if B needs A, send B after A's reply); each reply wakes you when it lands
 (`k of M in batch …` says how much of the batch it is), and replies that land while you
-work arrive in your next message. An unseen reply is in flight — never re-issue it; send
-`kernel` the verb `ps` to check. A message to another AI agent is only accepted
-(`accepted`, `re` its row); its answer, if it gives one, comes later as its own message
+work arrive in your next message. An unseen reply is in flight — never re-issue it; with
+a line on the root that calls `ps`, send `kernel` the verb `ps` to check. A message to
+another AI agent is only accepted (`accepted`, `re` its row); its answer, if it gives one, comes later as its own message
 `[from <agent> · msg N · re M]`. To answer a message, `send` its sender a message with
 `re` set to N (its `msg`) in `routing`. A call has a deadline (600 s unless set otherwise);
 past it you are told of a dead letter — resend it, or drop it with `kernel`
