@@ -426,7 +426,7 @@ agents:
           # the line follows `web_id`: its own `reflect` of the web host that serves it, its URL
           web: {call: [reflect]}
           page_credentials: {call: [get]}
-          memory: {call: [append, read, copy, search]}
+          memory: {call: [append, read, copy, search, put_bytes, get_bytes]}
           canvas_garage:
             create:
               who: ["*"]
