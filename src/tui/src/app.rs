@@ -137,7 +137,8 @@ pub struct App {
     pub stale: bool,
     pub quit: bool,
     /// The event being applied came from a THIN CLIENT's View (`share`): a quit
-    /// gesture then detaches that client instead of ending the kernel.
+    /// gesture then detaches that client instead of ending the kernel. Set while that
+    /// View is drawn too: its help says so.
     pub remote: bool,
     /// Set by `leave` under `remote`; the ViewModel detaches the client.
     pub detach: bool,

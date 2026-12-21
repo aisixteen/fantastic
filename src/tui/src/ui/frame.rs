@@ -246,7 +246,7 @@ pub fn draw(f: &mut Frame, app: &App) {
     // every row to the work (design decision, `title_h = 0`).
 
     if app.help {
-        help(f, area);
+        help(f, area, app.remote);
         return;
     }
 
@@ -443,7 +443,7 @@ fn status(f: &mut Frame, area: Rect, app: &App) {
     }
     if app.prefix {
         spans.push(Span::styled(
-            "· Ctrl-A: m mouse · d detach · b boot ",
+            format!("· {} ", keys::ctrl_a_hint(app.remote)),
             Style::default()
                 .fg(theme::ACCENT_HI)
                 .add_modifier(Modifier::BOLD),
@@ -530,7 +530,7 @@ fn palette(f: &mut Frame, area: Rect, app: &App) {
 
 /// The help overlay renders the KEY TABLE ITSELF, so it cannot describe a binding
 /// that does not exist or miss one that does.
-fn help(f: &mut Frame, area: Rect) {
+fn help(f: &mut Frame, area: Rect, remote: bool) {
     chrome::fill_black(f.buffer_mut(), area);
     let mut lines = vec![
         Line::from(Span::styled(
@@ -542,7 +542,8 @@ fn help(f: &mut Frame, area: Rect) {
         Line::from(""),
     ];
     let mut scope = "";
-    for b in keys::TABLE {
+    let quit = if remote { keys::DETACH } else { keys::QUIT };
+    for b in quit.iter().chain(keys::TABLE) {
         if b.scope != scope {
             scope = b.scope;
             lines.push(Line::from(""));

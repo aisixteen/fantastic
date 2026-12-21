@@ -23,22 +23,44 @@ pub struct Binding {
     pub does: &'static str,
 }
 
-/// THE TABLE. `ui::help` renders it verbatim.
+/// The keys of a quit in the terminal that RUNS the kernel, and in one attached to it.
+pub const QUIT: &[Binding] = &[
+    Binding {
+        scope: "any",
+        keys: "Ctrl-C ×2",
+        does: "quit: the kernel and every agent stop (two quick presses)",
+    },
+    Binding {
+        scope: "any",
+        keys: "q held",
+        does: "the same (not while typing)",
+    },
+];
+/// See [`QUIT`].
+pub const DETACH: &[Binding] = &[
+    Binding {
+        scope: "any",
+        keys: "Ctrl-C ×2",
+        does: "detach; the kernel keeps running (two quick presses)",
+    },
+    Binding {
+        scope: "any",
+        keys: "q held",
+        does: "the same (not while typing)",
+    },
+    Binding {
+        scope: "any",
+        keys: "Ctrl-A d",
+        does: "detach; the kernel keeps running",
+    },
+];
+
+/// THE TABLE. `ui::help` renders it verbatim, after [`QUIT`] or [`DETACH`].
 pub const TABLE: &[Binding] = &[
     Binding {
         scope: "any",
         keys: "Tab / Shift-Tab",
         does: "cycle focus: kernels, tree, panel, composer",
-    },
-    Binding {
-        scope: "any",
-        keys: "Ctrl-C ×2",
-        does: "quit (two presses within a second)",
-    },
-    Binding {
-        scope: "any",
-        keys: "q held",
-        does: "quit (not while typing)",
     },
     Binding {
         scope: "any",
@@ -64,11 +86,6 @@ pub const TABLE: &[Binding] = &[
         scope: "any",
         keys: "mouse wheel",
         does: "scroll what is under the pointer (tree rows, AI messages); focus stays",
-    },
-    Binding {
-        scope: "any",
-        keys: "Ctrl-A d",
-        does: "detach and quit; the kernel keeps running",
     },
     Binding {
         scope: "tree",
@@ -278,11 +295,15 @@ fn key(app: &mut App, k: KeyEvent) {
                 });
             }
             KeyCode::Char('d') => {
-                // DETACH, not shutdown: the kernel is a server and outlives this
-                // client by design.
-                app.quit_or_detach();
+                // DETACH, never shutdown: only a terminal attached to the kernel can
+                // leave it running
+                if app.remote {
+                    app.quit_or_detach();
+                } else {
+                    app.note("nothing to detach from: the kernel runs in this terminal, and a quit (Ctrl-C twice) stops it and every agent.");
+                }
             }
-            _ => app.note("Ctrl-A: m mouse · d detach"),
+            _ => app.note(ctrl_a_hint(app.remote)),
         }
         return;
     }
@@ -455,14 +476,27 @@ pub fn q_hold_streak(prev: u8, last: Option<std::time::Instant>, now: std::time:
     }
 }
 
-/// Two presses of `Ctrl-C` inside a second, or `q` held. Returns true if the key
+/// What `Ctrl-A` arms, in a terminal attached to the kernel (`remote`) or in its own.
+pub fn ctrl_a_hint(remote: bool) -> &'static str {
+    if remote {
+        "Ctrl-A: m mouse · d detach"
+    } else {
+        "Ctrl-A: m mouse"
+    }
+}
+
+/// Two quick presses of `Ctrl-C` ([`DOUBLE_PRESS_MS`]), or `q` held. Returns true if the key
 /// was consumed.
 fn quit_gesture(app: &mut App, k: KeyEvent, now: std::time::Instant) -> bool {
     if k.code == KeyCode::Char('c') && k.modifiers.contains(KeyModifiers::CONTROL) {
         if ctrl_c_exits(app.last_ctrl_c, now) {
             app.quit_or_detach();
         } else {
-            app.note("press Ctrl-C again to quit — the kernel keeps running.");
+            app.note(if app.remote {
+                "press Ctrl-C again to detach — the kernel keeps running."
+            } else {
+                "press Ctrl-C again to quit — the kernel and every agent stop."
+            });
         }
         app.last_ctrl_c = Some(now);
         app.dirty = true;
@@ -1125,10 +1159,36 @@ mod tests {
         assert!(!app.help && !app.stale, "no shortcut fired");
     }
 
+    /// #1318: the terminal that runs the kernel never says it outlives a quit, and its
+    /// `Ctrl-A d` ends nothing; an attached one detaches.
+    #[test]
+    fn what_a_quit_does_is_said_for_the_terminal_it_is_pressed_in() {
+        use crossterm::event::{KeyEvent, KeyModifiers};
+        let press = |app: &mut App, c: char, m: KeyModifiers| {
+            handle(app, Event::Key(KeyEvent::new(KeyCode::Char(c), m)));
+        };
+        for remote in [false, true] {
+            let mut app = App::new();
+            app.remote = remote;
+            press(&mut app, 'c', KeyModifiers::CONTROL);
+            let said = app.notes.last().unwrap().clone();
+            assert_eq!(said.contains("the kernel keeps running"), remote, "{said}");
+            press(&mut app, 'a', KeyModifiers::CONTROL);
+            press(&mut app, 'd', KeyModifiers::NONE);
+            assert!(!app.quit, "a detach key stopped the kernel");
+            assert_eq!(app.detach, remote);
+            assert_eq!(ctrl_a_hint(remote).contains("detach"), remote);
+        }
+        let owner = QUIT.iter().chain(TABLE);
+        assert!(owner.clone().all(|b| !b.does.contains("keeps running")));
+        assert!(owner.clone().all(|b| !b.does.contains("detach")));
+    }
+
     #[test]
     fn the_table_documents_the_gestures_that_can_lose_work() {
-        let all: String = TABLE
+        let all: String = [QUIT, DETACH, TABLE]
             .iter()
+            .flat_map(|t| t.iter())
             .map(|b| format!("{} {}", b.keys, b.does))
             .collect();
         assert!(all.contains("Ctrl-C"), "quitting must be documented");

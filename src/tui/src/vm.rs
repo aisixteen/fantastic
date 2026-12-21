@@ -514,12 +514,15 @@ async fn run(
                             let _ = t.clear();
                         }
                         app.enter(slots.remove(&view).unwrap_or_default());
+                        // the keys' help says what a quit does in THIS terminal
+                        app.remote = view != LOCAL;
                         crate::ui::layout(&mut app, ratatui::layout::Rect::new(0, 0, w, h), latest == Some(view));
                         let buf = t
                             .draw(|f| crate::ui::draw(f, &app))
                             .expect("the off-screen backend cannot fail")
                             .buffer
                             .clone();
+                        app.remote = false;
                         slots.insert(view, app.leave());
                         let b = t.backend();
                         let cursor = b.cursor_visible().then(|| {
