@@ -39,7 +39,7 @@
 use crate::agent::AgentId;
 use crate::kernel::Kernel;
 use serde_json::{json, Map, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -258,6 +258,8 @@ struct TaskEntry {
 #[derive(Default)]
 struct Inner {
     tasks: HashMap<TaskId, TaskEntry>,
+    /// The calls whose settle, or what follows from it, is not done yet ([`Finishing`]).
+    finishing: HashSet<TaskId>,
     /// Registration order — what `ps` sorts by. Non-reuse is the kernel
     /// counter's job now, not this table's.
     order: u64,
@@ -409,11 +411,28 @@ impl TaskTable {
             .collect()
     }
 
-    /// `true` iff `id` is a live ROOT task (no parent) — the only tasks
-    /// `shutdown_agents` cancels, since a subtree dies with its root.
+    /// `true` iff `id` is a live ROOT task (no parent, or one that has ended: nothing
+    /// above it would take it along) — the only tasks `shutdown_agents` cancels, since a
+    /// subtree dies with its root.
     pub fn is_root(&self, id: &TaskId) -> bool {
         let inner = self.inner.lock().expect("task table poisoned");
-        inner.tasks.get(id).is_some_and(|e| e.parent.is_none())
+        inner
+            .tasks
+            .get(id)
+            .is_some_and(|e| e.parent.is_none_or(|p| !inner.tasks.contains_key(&p)))
+    }
+
+    /// `true` iff `id` is a live DISPATCH, not forked work.
+    pub(crate) fn is_dispatch(&self, id: &TaskId) -> bool {
+        let inner = self.inner.lock().expect("task table poisoned");
+        inner.tasks.get(id).is_some_and(|e| !e.forked)
+    }
+
+    /// Is the settle of any call but `except` still being handed on? What a stop waits
+    /// for before its last flush: a continuation's next call opens after its own ended.
+    pub(crate) fn finishing(&self, except: &[TaskId]) -> bool {
+        let inner = self.inner.lock().expect("task table poisoned");
+        inner.finishing.iter().any(|id| !except.contains(id))
     }
 
     /// Drop one row. Surviving children are RE-PARENTED to the dead task's
@@ -571,6 +590,31 @@ fn remove_and_reparent(inner: &mut Inner, id: &TaskId) -> Option<TaskEntry> {
         }
     }
     Some(entry)
+}
+
+/// One started call until its settle was handed on, its continuation included.
+pub(crate) struct Finishing {
+    kernel: Arc<Kernel>,
+    id: TaskId,
+}
+
+impl Finishing {
+    pub(crate) fn enter(kernel: &Arc<Kernel>, id: TaskId) -> Self {
+        let mut inner = kernel.tasks.inner.lock().expect("task table poisoned");
+        inner.finishing.insert(id);
+        drop(inner);
+        Self {
+            kernel: Arc::clone(kernel),
+            id,
+        }
+    }
+}
+
+impl Drop for Finishing {
+    fn drop(&mut self) {
+        let mut inner = self.kernel.tasks.inner.lock().expect("task table poisoned");
+        inner.finishing.remove(&self.id);
+    }
 }
 
 /// Drops one row when the task it belongs to ends — completed OR stopped.

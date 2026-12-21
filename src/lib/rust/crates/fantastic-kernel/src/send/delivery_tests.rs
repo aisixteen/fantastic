@@ -58,6 +58,8 @@ crate::stand_in_verbs!(rcv_verbs {
     CallThenV "call_then" { to: Option<String> },
     AskForV "ask_for" { to: Option<String> },
     AskForThenV "ask_for_then" { to: Option<String> },
+    ChainV "chain" { to: Option<String> },
+    HoldV "hold" { to: Option<String> },
 });
 
 #[async_trait]
@@ -177,6 +179,57 @@ impl Handler for Rcv {
                     )
                     .await;
                 json!({"asker": asker.id().map(|a| a.0.clone())})
+            }
+            // a held call whose settle this agent keeps with a call of its own
+            "hold" => {
+                let to = AgentId::from(p["to"].as_str().unwrap_or(""));
+                let (k, seen) = (Arc::clone(kernel), Arc::clone(&self.seen));
+                let kept = to.clone();
+                kernel
+                    .call_then(
+                        Item::new(to, json!({"type": "gate"})),
+                        move |_| async move {
+                            k.call_then(
+                                Item::new(kept, json!({"type": "work"})),
+                                move |o| async move {
+                                    let me = crate::send::current_sender().map(|s| s.0);
+                                    seen.thens.lock().unwrap().push((me, o));
+                                },
+                            )
+                            .await;
+                        },
+                    )
+                    .await;
+                Value::Null
+            }
+            // answers later: `work`, then `gate`, then `work` again, each a step of it
+            "chain" => {
+                let to = AgentId::from(p["to"].as_str().unwrap_or(""));
+                let d = kernel.defer().map_err(|e| e.to_string())?;
+                let (k1, k2) = (Arc::clone(kernel), Arc::clone(kernel));
+                let (gate, end) = (to.clone(), to.clone());
+                kernel
+                    .call_then(
+                        Item::new(to, json!({"type": "work"})),
+                        move |_| async move {
+                            k1.call_then(
+                                Item::new(gate, json!({"type": "gate"})),
+                                move |_| async move {
+                                    let k3 = Arc::clone(&k2);
+                                    k2.call_then(
+                                        Item::new(end, json!({"type": "work"})),
+                                        move |o| async move {
+                                            k3.settle_deferred(d.pid(), o);
+                                        },
+                                    )
+                                    .await;
+                                },
+                            )
+                            .await;
+                        },
+                    )
+                    .await;
+                return Ok(None);
             }
             other => json!({"error": format!("unknown verb {other}")}),
         };
@@ -994,6 +1047,72 @@ async fn a_joiner_timeout_bounds_only_its_own_delivery() {
     assert_eq!(
         owner.lock().unwrap().clone().unwrap().status,
         Status::Completed
+    );
+    assert_eq!(seen.runs(), 1);
+}
+
+/// EVERY STEP OF A DEFERRED VERB IS ITS CHILD (#1318): a call its continuation makes hangs
+/// under it in `ps`, a cancel of the verb kills the step that runs, and the chain ends there.
+#[tokio::test]
+async fn a_cancel_reaches_the_later_steps_of_a_deferred_verb() {
+    let seen = Arc::new(Seen::default());
+    let k = mk(&seen);
+    agent(&k, "a", json!({"b": {"call": ["*"]}})).await;
+    agent(&k, "b", Value::Null).await;
+    let ack = crate::send::as_operator(k.call(
+        Item::new(AgentId::from("a"), json!({"type": "chain", "to": "b"})),
+        |_| async {},
+    ))
+    .await;
+    let pid = ack.pid.unwrap();
+    let gate = || k.tasks.rows().into_iter().find(|r| r["verb"] == "gate");
+    assert!(until(|| gate().is_some()).await);
+    let step = gate().unwrap();
+    assert_eq!(
+        step["parent"],
+        json!(pid.0),
+        "the second step is the verb's child: {step}"
+    );
+    let out = k.cancel_task(&pid).await;
+    assert!(
+        out["killed"].as_array().unwrap().contains(&step["id"]),
+        "the running step dies with the verb: {out}"
+    );
+    // were the step alive it would go on from here
+    seen.gate.notify_one();
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    assert_eq!(seen.runs(), 1, "no further step of a cancelled verb runs");
+}
+
+/// A STOP LETS THE SETTLE OF RUNNING WORK BE KEPT (#1318): the continuation of a call the
+/// kernel took in before the stop makes its call while the kernel drains, the call finished
+/// or cancelled, and the stop returns after it.
+#[tokio::test]
+async fn a_settle_during_a_stop_is_still_handed_on() {
+    let seen = Arc::new(Seen::default());
+    let k = mk(&seen);
+    agent(&k, "a", json!({"b": {"call": ["*"]}})).await;
+    agent(&k, "b", Value::Null).await;
+    send_settled(
+        &k,
+        vec![Item::new(
+            AgentId::from("a"),
+            json!({"type": "hold", "to": "b"}),
+        )],
+    )
+    .await;
+    k.drain_within(Duration::from_millis(100)).await;
+    let thens = seen.thens();
+    assert_eq!(
+        thens.len(),
+        1,
+        "the kept settle landed before the stop returned"
+    );
+    assert_eq!(
+        thens[0].1.status,
+        Status::Completed,
+        "{}",
+        thens[0].1.result
     );
     assert_eq!(seen.runs(), 1);
 }

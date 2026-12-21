@@ -853,14 +853,16 @@ impl Kernel {
         // its `cancelled` outcome (and its settle row) a few turns after the abort;
         // the stop that follows flushes the last rows, so it must not start before
         // those endings exist. Bounded: a batch that never settles is not waited
-        // on forever.
+        // on forever. AND EVERY SETTLE IS HANDED ON: its continuation (a chat storing the
+        // reply its call got) runs before the last flush too.
         let deadline = tokio::time::Instant::now() + SETTLE_TIMEOUT;
         while tokio::time::Instant::now() < deadline
-            && self
-                .ledger
-                .unsettled()
-                .iter()
-                .any(|eid| !self.tasks.contains(&crate::tasks::TaskId(*eid)))
+            && (self.tasks.finishing(&mine)
+                || self
+                    .ledger
+                    .unsettled()
+                    .iter()
+                    .any(|eid| !self.tasks.contains(&crate::tasks::TaskId(*eid))))
         {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
