@@ -3673,3 +3673,63 @@ async fn an_overlong_line_keeps_its_end_and_the_lines_beside_it() {
     assert!(first.starts_with('[') && first.ends_with("xxx"));
     assert_eq!(r["lines"][1]["line"], "y".repeat(100_000));
 }
+
+/// `sh -c <line>` as `a`'s `verb`, by the operator, its settle within 6 s.
+#[cfg(unix)]
+async fn sh(
+    kernel: &Arc<Kernel>,
+    a: &AgentId,
+    verb: &str,
+    line: &str,
+) -> fantastic_kernel::Outcome {
+    fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(
+            a.clone(),
+            json!({"type": verb, "command": "/bin/sh", "args": ["-c", line]}),
+        )
+        .with_timeout(6.0)],
+    )
+    .await
+    .remove(0)
+}
+
+/// A command ends when IT exits, not when what it left running lets go of its pipes:
+/// `run` answers then, with every line the command printed (its last, unterminated
+/// one too), the background process lives on, and what that prints later is read.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_command_ends_at_its_exit_whatever_it_left_running() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a) = mk_kernel(&tmp).await;
+    let o = sh(
+        &kernel,
+        &a,
+        "run",
+        "(sleep 1; echo later; sleep 30) & echo started; printf end",
+    )
+    .await;
+    let r = &o.result;
+    assert_eq!(o.status, fantastic_kernel::Status::Completed, "{r}");
+    assert_eq!((&r["status"], &r["exit_code"]), (&json!("done"), &json!(0)));
+    let lines: Vec<&str> = r["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|l| l["line"].as_str())
+        .collect();
+    assert_eq!(lines, ["started", "end"], "{r}");
+    let tail = json!({"type": "tail", "job_id": r["job_id"]});
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let t = send_as_root(&kernel, &a, tail.clone()).await;
+        if t["lines"][2]["line"] == "later" {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "{t}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let pid = jobs::jobs(&kernel).lock()[0].pid;
+    assert!(!sys::job_members(pid).is_empty(), "the server was killed");
+    jobs::teardown(&mut jobs::jobs(&kernel).lock()[0]);
+}

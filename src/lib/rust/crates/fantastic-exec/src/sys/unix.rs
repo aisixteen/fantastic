@@ -236,6 +236,33 @@ pub fn interrupt(pid: u32, _pty: Option<&PtyMaster>) -> bool {
     nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid as i32), Signal::SIGINT).is_ok()
 }
 
+/// A pipe job's output pipe, asked how many bytes it holds unread. `None`: the OS
+/// cannot say, and only the pipe's end tells that all is read.
+pub trait Held {
+    /// The bytes written to the pipe and not read yet.
+    fn held(&self) -> Option<usize>;
+}
+
+impl Held for tokio::process::ChildStdout {
+    fn held(&self) -> Option<usize> {
+        unread(self.as_raw_fd())
+    }
+}
+
+impl Held for tokio::process::ChildStderr {
+    fn held(&self) -> Option<usize> {
+        unread(self.as_raw_fd())
+    }
+}
+
+/// `FIONREAD` on a pipe's read end.
+fn unread(fd: i32) -> Option<usize> {
+    let mut n: libc::c_int = 0;
+    // SAFETY: an open fd and a valid out-pointer.
+    let ok = unsafe { libc::ioctl(fd, libc::FIONREAD as _, &mut n) } == 0;
+    ok.then(|| usize::try_from(n).unwrap_or(0))
+}
+
 /// The exit status, or `-N` when a signal killed it.
 pub fn exit_code(s: std::process::ExitStatus) -> Option<i32> {
     use std::os::unix::process::ExitStatusExt;

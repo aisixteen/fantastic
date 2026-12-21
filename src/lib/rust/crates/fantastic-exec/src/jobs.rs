@@ -283,14 +283,27 @@ struct Counter {
 /// with no newline added. Invalid UTF-8 is REPLACED, not dropped, and the pipe keeps
 /// draining past it. A line too long to keep is cut to its end
 /// ([`crate::tail::cut_line`]): the monitors match it before that.
-async fn read_stream<R: tokio::io::AsyncRead + Unpin>(
+///
+/// THE COMMAND'S EXIT IS NOT THE PIPE'S END: what it left running holds the pipe open.
+/// Told of the exit (`exited`), it reads what the pipe holds then, all the command
+/// printed, says so by dropping `drained`, and reads on until the pipe closes: a server
+/// left running can go on printing, and its lines are read too.
+async fn read_stream<R: tokio::io::AsyncRead + crate::sys::Held + Unpin>(
     reader: R,
     owner: AgentId,
     job_id: TaskId,
     stream: &'static str,
     kernel: Arc<Kernel>,
     counter: Arc<Mutex<Counter>>,
+    (mut exited, drained): (
+        tokio::sync::oneshot::Receiver<()>,
+        tokio::sync::oneshot::Sender<()>,
+    ),
 ) {
+    let mut drained = Some(drained);
+    let mut told = false;
+    // once told: the bytes still to read of what the pipe held at the exit
+    let mut left: Option<usize> = None;
     let mut rd = BufReader::with_capacity(LINE_LIMIT, reader);
     let mut pace = Pace::default();
     loop {
@@ -302,17 +315,39 @@ async fn read_stream<R: tokio::io::AsyncRead + Unpin>(
         let mut lost = 0;
         let mut eof = false;
         loop {
+            if left == Some(0) {
+                // the command's last line, unterminated, goes out as a line first
+                if !raw.is_empty() {
+                    break;
+                }
+                left = None;
+                pace.flush(&kernel, &owner).await;
+                drained = None;
+            }
             // a held line goes out when its window closes, even while the program
             // prints nothing more (`fill_buf` is cancel safe: a lost race reads nothing)
-            let read = match pace.due() {
-                Some(at) => tokio::select! {
-                    r = rd.fill_buf() => Some(r),
-                    () = tokio::time::sleep_until(at) => None,
-                },
-                None => Some(rd.fill_buf().await),
+            let due = pace.due();
+            let window = async {
+                match due {
+                    Some(at) => tokio::time::sleep_until(at).await,
+                    None => std::future::pending().await,
+                }
+            };
+            let known = told;
+            let read = tokio::select! {
+                r = rd.fill_buf() => Some(r),
+                () = window => None,
+                _ = &mut exited, if !told => {
+                    told = true;
+                    None
+                }
             };
             let Some(read) = read else {
-                pace.flush(&kernel, &owner).await;
+                if told && !known {
+                    left = rd.get_ref().held().map(|n| n + rd.buffer().len());
+                } else {
+                    pace.flush(&kernel, &owner).await;
+                }
                 continue;
             };
             let chunk = match read {
@@ -327,6 +362,7 @@ async fn read_stream<R: tokio::io::AsyncRead + Unpin>(
             let take = sep.map_or(chunk.len(), |i| i + 1);
             raw.extend_from_slice(&chunk[..take]);
             rd.consume(take);
+            left = left.map(|n| n.saturating_sub(take));
             if raw.len() > LINE_LIMIT {
                 let over = raw.len() - crate::tail::LINE_RING;
                 raw.drain(..over);
@@ -532,7 +568,8 @@ impl Drop for Ready {
     }
 }
 
-/// The job's task-table body: drain both pipes, await exit, emit `job_done`.
+/// The job's task-table body: read both pipes, and at the command's exit settle the job
+/// and emit `job_done`. It reads on while a process the command left holds a pipe.
 pub async fn pump(
     owner: AgentId,
     mut ready: Ready,
@@ -547,65 +584,72 @@ pub async fn pump(
     // ONE counter across both pipes, held by the PUMP: `n` is a single monotonic
     // sequence over stdout and stderr.
     let counter = Arc::new(Mutex::new(Counter::default()));
-    tokio::join!(
-        async {
-            match stdout {
-                Some(s) => {
-                    read_stream(
-                        s,
-                        owner.clone(),
-                        job_id,
-                        "stdout",
-                        Arc::clone(&kernel),
-                        Arc::clone(&counter),
-                    )
-                    .await
+    let (out_exited, out_told) = tokio::sync::oneshot::channel();
+    let (err_exited, err_told) = tokio::sync::oneshot::channel();
+    let (out_drained, out_read) = tokio::sync::oneshot::channel();
+    let (err_drained, err_read) = tokio::sync::oneshot::channel();
+    let end = async {
+        // the end guard goes with the job's end, not with the pipes'
+        let mut ready = ready;
+        // a signal death is `-signal`, not `None`.
+        let code = child.wait().await.ok().and_then(exit_code);
+        let _ = (out_exited.send(()), err_exited.send(()));
+        let _ = (out_read.await, err_read.await);
+        ready.disarm();
+        let (lines, last_line) = {
+            let table = jobs(&kernel);
+            let mut g = table.lock();
+            match g.get_mut(&(owner.clone(), job_id)) {
+                None => (0, String::new()),
+                Some(j) => {
+                    j.exit_code = code;
+                    j.status = if j.status == "stopping" {
+                        "stopped".to_string()
+                    } else if code == Some(0) {
+                        "done".to_string()
+                    } else {
+                        "failed".to_string()
+                    };
+                    (j.lines, j.last_line.clone())
                 }
-                None => (),
+            }
+        };
+        settle_run(&kernel, &owner, job_id);
+        let done = json!({"type": "job_done", "job_id": job_id.get(), "exit_code": code,
+                          "ok": code == Some(0), "lines": lines, "last_line": last_line});
+        kernel.emit(&owner, done).await;
+    };
+    tokio::join!(
+        end,
+        async {
+            if let Some(s) = stdout {
+                read_stream(
+                    s,
+                    owner.clone(),
+                    job_id,
+                    "stdout",
+                    Arc::clone(&kernel),
+                    Arc::clone(&counter),
+                    (out_told, out_drained),
+                )
+                .await;
             }
         },
         async {
-            match stderr {
-                Some(s) => {
-                    read_stream(
-                        s,
-                        owner.clone(),
-                        job_id,
-                        "stderr",
-                        Arc::clone(&kernel),
-                        Arc::clone(&counter),
-                    )
-                    .await
-                }
-                None => (),
+            if let Some(s) = stderr {
+                read_stream(
+                    s,
+                    owner.clone(),
+                    job_id,
+                    "stderr",
+                    Arc::clone(&kernel),
+                    Arc::clone(&counter),
+                    (err_told, err_drained),
+                )
+                .await;
             }
         }
     );
-    // a signal death is `-signal`, not `None`.
-    let code = child.wait().await.ok().and_then(exit_code);
-    ready.disarm();
-    let (lines, last_line) = {
-        let table = jobs(&kernel);
-        let mut g = table.lock();
-        match g.get_mut(&(owner.clone(), job_id)) {
-            None => (0, String::new()),
-            Some(j) => {
-                j.exit_code = code;
-                j.status = if j.status == "stopping" {
-                    "stopped".to_string()
-                } else if code == Some(0) {
-                    "done".to_string()
-                } else {
-                    "failed".to_string()
-                };
-                (j.lines, j.last_line.clone())
-            }
-        }
-    };
-    settle_run(&kernel, &owner, job_id);
-    let done = json!({"type": "job_done", "job_id": job_id.get(), "exit_code": code,
-                          "ok": code == Some(0), "lines": lines, "last_line": last_line});
-    kernel.emit(&owner, done).await;
 }
 
 /// The exit status, or `-N` when a signal killed it.

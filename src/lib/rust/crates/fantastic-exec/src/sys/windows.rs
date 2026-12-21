@@ -778,6 +778,20 @@ fn drain(read_end: &OwnedHandle, tx: &mpsc::Sender<io::Result<Vec<u8>>>) {
     }
 }
 
+/// A pipe job's output pipe, asked how many bytes it holds unread. `None`: the OS
+/// cannot say, and only the pipe's end tells that all is read.
+pub trait Held {
+    /// The bytes written to the pipe and not read yet.
+    fn held(&self) -> Option<usize>;
+}
+
+impl Held for PipeReader {
+    /// Unknown: a peek at the pipe would wait behind its thread's blocking read.
+    fn held(&self) -> Option<usize> {
+        None
+    }
+}
+
 impl AsyncRead for PipeReader {
     fn poll_read(
         self: Pin<&mut Self>,
