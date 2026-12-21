@@ -3515,6 +3515,36 @@ async fn a_reply_to_naming_no_agent_dispatches_nothing_and_says_so() {
     assert_eq!(sb.passes_served(), 0, "the call must not have run");
 }
 
+/// #1318: a `reply_to` naming an agent the model may not `send` to is told as one that
+/// names nobody, and the call does not run: its reply could not be handed over.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reply_to_an_agent_the_model_may_not_message_dispatches_nothing() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a) = mk_kernel(&tmp, "rt_noline").await;
+    let b = add_peer(&kernel, &tmp, &a).await;
+    // live, and `a` holds no line on it
+    let hidden = add_peer(&kernel, &tmp, &b).await;
+    add_peer(&kernel, &tmp, &a).await;
+    let done = r#"{"name":"done","arguments":{}}"#;
+    let call = call_envelope(
+        b.as_str(),
+        json!({"type": "send", "text": "hi", "client_id": "probe"}),
+        Some(hidden.as_str()),
+    );
+    let sa = script(&a, vec![pass(call), pass(done)], Duration::ZERO);
+    let sb = script(&b, vec![pass(done)], Duration::ZERO);
+    let go = json!({"type": "send", "text": "go", "client_id": "probe"});
+    fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), go)]).await;
+    assert!(settle(&kernel).await, "the agents never went quiet");
+    assert_eq!(sb.passes_served(), 0, "the call must not have run");
+    assert_eq!(sa.passes_served(), 2, "the model is told");
+    let told = sa.request(1);
+    assert!(
+        told.contains(&format!("reply_to='{hidden}' names no agent")),
+        "{told}"
+    );
+}
+
 /// A pass whose calls all carried `reply_to:null` DISPATCHED REAL WORK. It is
 /// owed no reply, and it is not a silent pass: the gate is `not calls
 /// and not units`, never the blocks, so the model is never told "your pass

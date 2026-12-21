@@ -971,9 +971,15 @@ async fn route_typed(
         // answer goes, never an argument the target sees; one naming no agent would
         // fail the delivery on that missing agent's inbox, so nobody sees it and the
         // model never learns what its call did. Nothing is dispatched; the model is
-        // told. A peer address (`<guid>|<agent>`) is the peer's to resolve.
+        // told. An agent this one may not `send` to is nobody to it: the same answer. A peer
+        // address (`<guid>|<agent>`) is the peer's to resolve.
         if let Some(rt) = reply_to.as_deref() {
-            if rt != self_id.as_str() && !rt.contains('|') && kernel.resolve_target(rt).is_none() {
+            let reached = || {
+                kernel
+                    .resolve_target(rt)
+                    .is_some_and(|a| kernel.may_call(&self_id, "send", &a.id))
+            };
+            if rt != self_id.as_str() && !rt.contains('|') && !reached() {
                 let verb = match args.get("payload") {
                     Some(Value::Object(p)) => {
                         p.get("type").map_or("?".to_string(), crate::helpers::shown)
