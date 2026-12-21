@@ -181,6 +181,33 @@ async fn a_link_the_far_side_replaced_is_not_redialled() {
     assert_eq!(booted["booted"], true, "{booted}");
 }
 
+/// A LEG WHOSE FIRST DIAL FAILS KEEPS DIALLING (#1329), as one whose link dropped: the
+/// boot answers the failure, and the far end coming up later finds the leg dialling in.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_leg_whose_first_dial_fails_is_redialled_until_the_far_end_is_up() {
+    let tmp = TempDir::new().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    drop(listener);
+    let (kernel, bid, mut rx) = ws_leg(&tmp, "rd_first", addr.port()).await;
+    let failed = ask(&kernel, &bid, json!({"type": "boot"})).await;
+    assert!(
+        failed["error"]
+            .as_str()
+            .is_some_and(|e| e.starts_with("bridge: ws boot failed: ")),
+        "{failed}"
+    );
+    let r = ask(&kernel, &bid, json!({"type": "reflect"})).await;
+    assert_eq!(r["connected"], false, "{r}");
+
+    let listener = TcpListener::bind(addr).await.unwrap();
+    let mut far = accept(&listener).await;
+    assert_eq!(frame(&mut far).await["type"], "hello");
+    until(&mut rx, "bridge_up", None).await;
+    let r = ask(&kernel, &bid, json!({"type": "reflect"})).await;
+    assert_eq!(r["connected"], true, "{r}");
+}
+
 /// The wait before each redial attempt: at once, then one second, doubling to
 /// thirty.
 #[test]

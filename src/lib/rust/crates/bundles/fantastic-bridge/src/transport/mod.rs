@@ -187,3 +187,29 @@ pub trait BridgeTransport: Send + Sync {
         serde_json::json!({"error": crate::REFUSALS.text("no_directory")})
     }
 }
+
+/// The link of a leg whose first dial failed: none, until the redial brings one up.
+pub(crate) struct NoLink;
+
+impl NoLink {
+    fn closed_error() -> TransportError {
+        TransportError::ConnectionClosed(crate::REFUSALS.text("transport_closed").into())
+    }
+}
+
+#[async_trait]
+impl BridgeTransport for NoLink {
+    async fn send_frame(&self, _frame: Value) -> Result<(), TransportError> {
+        Err(Self::closed_error())
+    }
+
+    async fn recv_frame(&self) -> Result<Frame, TransportError> {
+        Err(Self::closed_error())
+    }
+
+    async fn close(&self) {}
+
+    fn closed(&self) -> bool {
+        true
+    }
+}

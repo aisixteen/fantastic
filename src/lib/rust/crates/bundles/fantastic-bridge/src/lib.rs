@@ -230,6 +230,26 @@ pub(crate) struct Served {
 }
 
 impl BridgeState {
+    fn new(
+        agent_id: &AgentId,
+        transport: Arc<dyn BridgeTransport>,
+        transport_kind: String,
+        watching: HashSet<String>,
+    ) -> Self {
+        Self {
+            transport,
+            transport_kind,
+            read_task: AsyncMutex::new(None),
+            pending: Mutex::new(HashMap::new()),
+            // this boot's correlator nonce; the count restarts under it
+            corr_prefix: new_corr_prefix(agent_id),
+            corr_counter: AtomicU64::new(0),
+            down_emitted: std::sync::atomic::AtomicBool::new(false),
+            watching: Mutex::new(watching),
+            served: Mutex::new(HashMap::new()),
+        }
+    }
+
     fn pending_count(&self) -> usize {
         self.pending.lock().expect("pending poisoned").len()
     }
@@ -757,7 +777,17 @@ async fn boot_call(
         let _ = shutdown_reply(agent_id, kernel).await;
     }
     match family {
-        Family::Ws => Some(boot_ws(agent_id, kernel, HashSet::new()).await),
+        Family::Ws => {
+            let v = boot_ws(agent_id, kernel, HashSet::new()).await;
+            // a record that names an address: the dial failed, not the leg
+            if v.get("error").is_some()
+                && meta_string(agent_id, kernel, "transport").as_deref() == Some("ws")
+                && ws_url(agent_id, kernel).is_ok()
+            {
+                redial_first(agent_id, kernel).await;
+            }
+            Some(v)
+        }
         Family::Relay => {
             let settle = fantastic_ai::steps::deferred(kernel);
             boot_relay(
@@ -894,18 +924,12 @@ fn booted<'a>(
     carried: HashSet<String>,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Value> + Send + 'a>> {
     Box::pin(async move {
-        let state = Arc::new(BridgeState {
-            transport: Arc::clone(&transport),
-            transport_kind: kind.clone(),
-            read_task: AsyncMutex::new(None),
-            pending: Mutex::new(HashMap::new()),
-            // this boot's correlator nonce; the count restarts under it
-            corr_prefix: new_corr_prefix(agent_id),
-            corr_counter: AtomicU64::new(0),
-            down_emitted: std::sync::atomic::AtomicBool::new(false),
-            watching: Mutex::new(carried.clone()),
-            served: Mutex::new(HashMap::new()),
-        });
+        let state = Arc::new(BridgeState::new(
+            agent_id,
+            Arc::clone(&transport),
+            kind.clone(),
+            carried.clone(),
+        ));
 
         // HELLO FIRST: the far `web_ws` registers this connection as this kernel's
         // leg, so its agents reach ours as `<guid>|<agent>` — at every boot, so a
@@ -955,11 +979,8 @@ fn booted<'a>(
     })
 }
 
-/// Build the ws transport — `host` explicit, nothing guessed.
-async fn build_ws_transport(
-    agent_id: &AgentId,
-    kernel: &Arc<Kernel>,
-) -> Result<Arc<dyn BridgeTransport>, String> {
+/// The address a ws leg's record names — `host` explicit, nothing guessed.
+fn ws_url(agent_id: &AgentId, kernel: &Kernel) -> Result<String, String> {
     let peer_id = meta_string(agent_id, kernel, "peer_id")
         .ok_or_else(|| REFUSALS.text("peer_id_required").to_string())?;
     let port = meta_value(agent_id, kernel, "port")
@@ -967,7 +988,15 @@ async fn build_ws_transport(
         .ok_or_else(|| REFUSALS.text("port_required").to_string())?;
     let host = meta_string(agent_id, kernel, "host")
         .ok_or_else(|| REFUSALS.text("host_required").to_string())?;
-    let url = format!("ws://{host}:{port}/{peer_id}/ws");
+    Ok(format!("ws://{host}:{port}/{peer_id}/ws"))
+}
+
+/// Build the ws transport: dial the record's address.
+async fn build_ws_transport(
+    agent_id: &AgentId,
+    kernel: &Arc<Kernel>,
+) -> Result<Arc<dyn BridgeTransport>, String> {
+    let url = ws_url(agent_id, kernel)?;
     WsTransport::connect(&url)
         .await
         .map(|t| t as Arc<dyn BridgeTransport>)
@@ -1875,6 +1904,32 @@ async fn redial(agent_id: &AgentId, dropped: &Arc<BridgeState>, kernel: &Arc<Ker
         }
         attempt = attempt.saturating_add(1);
     }
+}
+
+/// A leg whose first dial failed redials as one whose link dropped ([`redial`]): its
+/// state holds no link yet, and a leg already redialling keeps its own.
+async fn redial_first(agent_id: &AgentId, kernel: &Arc<Kernel>) {
+    let state = Arc::new(BridgeState::new(
+        agent_id,
+        Arc::new(transport::NoLink),
+        "ws".to_string(),
+        HashSet::new(),
+    ));
+    // it was never up: no `bridge_down`
+    state.down_emitted.store(true, Ordering::SeqCst);
+    {
+        let on_kernel = bridges(kernel);
+        let mut live = on_kernel.lock();
+        if live.contains_key(agent_id) {
+            return;
+        }
+        live.insert(agent_id.clone(), Arc::clone(&state));
+    }
+    let (me, k, waiting) = (agent_id.clone(), Arc::clone(kernel), Arc::clone(&state));
+    let task = kernel.spawn_task(agent_id, "read_loop", async move {
+        redial(&me, &waiting, &k).await;
+    });
+    *state.read_task.lock().await = Some(task);
 }
 
 // ── memory transport test seam ──────────────────────────────────────
