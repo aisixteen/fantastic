@@ -188,7 +188,8 @@ function replied(m, target, verb, text) {
   if (typeof v.monitor_id !== "number") return false;
   var k = String(v.monitor_id), have = m.monitors[k];
   if (verb === "unmonitor") return have !== undefined && have.target === target && over(m, k);
-  if (verb !== "monitor" || have !== undefined || m.ended[k]) return false;
+  // a monitor on a job already ended is not counted
+  if (verb !== "monitor" || have !== undefined || m.ended[k] || (typeof v.job_id === "number" && m.ended[String(v.job_id)])) return false;
   m.monitors[k] = { target: target, job: typeof v.job_id === "number" ? v.job_id : null, row: v };
   return true;
 }
@@ -201,9 +202,14 @@ export function cmRan(m, facts) {
   });
   return moved;
 }
-// a job's own row, read from its agent (`status {job_id}`): one no longer running has ended. The row,
-// or null when the read holds none of it (a refusal)
+// a job's own row, read from its agent (`status {job_id}`): one no longer running has ended, as has
+// one the agent holds no more (`not_found` naming that job: a restart emptied its table). The row,
+// or null when the read holds none of it (a refusal: it ends nothing)
 export function cmJobRow(m, id, reply) {
+  if (reply && reply.reason === "not_found" && reply.job_id === id) {
+    over(m, String(id));
+    return null;
+  }
   var r = reply && Array.isArray(reply.jobs) ? reply.jobs[0] : null;
   if (!r || typeof r !== "object" || r.job_id !== id) return null;
   if (LIVE_JOB[r.status] !== 1) over(m, String(id));

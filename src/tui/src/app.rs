@@ -825,11 +825,12 @@ impl App {
                 chat,
                 on,
                 job,
+                seq,
                 reply,
             } => {
                 let moved = match job {
-                    Some(id) => self.runs.job_read(&chat, id, &reply),
-                    None => self.runs.monitors_read(&chat, &on, &reply),
+                    Some(id) => self.runs.job_read(&chat, seq, id, &reply),
+                    None => self.runs.monitors_read(&chat, seq, &on, &reply),
                 };
                 if moved {
                     self.reflow();
@@ -1049,9 +1050,10 @@ impl App {
         let sel = self.selected().cloned();
         if std::mem::take(&mut self.runs_due) || sel != self.runs_of {
             if let Some(chat) = sel.as_ref().filter(|c| self.panels.contains_key(*c)) {
-                for (on, job) in self.runs.reads(chat) {
+                let (seq, reads) = self.runs.reads(chat);
+                for (on, job) in reads {
                     let chat = chat.clone();
-                    cmds.push(Cmd::Runs { chat, on, job });
+                    cmds.push(Cmd::Runs { chat, on, job, seq });
                 }
             }
             self.runs_of = sel;
@@ -1449,7 +1451,7 @@ mod tests {
             app.due()
                 .into_iter()
                 .filter_map(|c| match c {
-                    Cmd::Runs { chat, on, job } => Some((chat, on, job)),
+                    Cmd::Runs { chat, on, job, seq } => Some((chat, on, job, seq)),
                     _ => None,
                 })
                 .collect::<Vec<_>>()
@@ -1482,19 +1484,33 @@ mod tests {
                 .map(|r| r.runs.clone())
         };
         assert_eq!(row_count(&app).as_deref(), Some("1 job"), "on its row");
+        let read = runs(&mut app);
         assert_eq!(
-            runs(&mut app),
-            vec![("lead".to_string(), "shell".to_string(), Some(7))]
+            read.iter()
+                .map(|(c, on, job, _)| (c.as_str(), on.as_str(), *job))
+                .collect::<Vec<_>>(),
+            vec![("lead", "shell", Some(7))]
         );
         assert!(
             runs(&mut app).is_empty(),
             "read once until its rows change it"
         );
+        let seq = read[0].3;
+        // an answer to an older read is stale: nothing changes
+        app.on_got(Got::Runs {
+            chat: "lead".into(),
+            on: "shell".into(),
+            job: Some(7),
+            seq: seq - 1,
+            reply: serde_json::json!({"jobs": [{"job_id": 7, "status": "done"}]}),
+        });
+        assert_eq!(app.runs.count("lead"), "1 job", "a stale answer");
         // the job's row read where it runs says it ended (its end message never came)
         app.on_got(Got::Runs {
             chat: "lead".into(),
             on: "shell".into(),
             job: Some(7),
+            seq,
             reply: serde_json::json!({"jobs": [{"job_id": 7, "status": "done"}]}),
         });
         assert_eq!(app.runs.count("lead"), "");

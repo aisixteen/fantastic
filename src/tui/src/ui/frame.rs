@@ -773,10 +773,23 @@ pub(crate) mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_secs_f64();
+        // the selected chat's list is read where its job runs: the job's own row answers
+        app.pump();
+        let seq = app
+            .drain_cmds()
+            .into_iter()
+            .find_map(|c| match c {
+                crate::ev::Cmd::Runs {
+                    job: Some(7), seq, ..
+                } => Some(seq),
+                _ => None,
+            })
+            .expect("the job's read");
         app.apply(Ev::Got(Got::Runs {
             chat: "lead".into(),
             on: "shell".into(),
             job: Some(7),
+            seq,
             reply: json!({"jobs": [{"job_id": 7, "status": "running", "started_at": now - 65.0,
                                      "command": "sleep", "args": ["30"], "last_line": "tick 3"}]}),
         }));

@@ -394,3 +394,19 @@ test("the chat's own calls in its rows: each reply with the agent and verb, a jo
   assert.equal(chatState.cmRan(m, facts), true);
   assert.deepEqual([{ ...m.jobs }, { ...m.monitors }, chatState.runsText(m)], [{}, {}, ""], "job 7 started and ended, its monitor with it");
 });
+
+// #1290: a job's end on a later line of a row that is no reply (a late row: the chat's chain had
+// ended); a reply's own lines are never read as an end
+test("the job's end on any line of a row that is no reply; a reply's body is never an end", () => {
+  const late = "[late reply — answered a call of a chain that has ended; recorded, not acted on]\n[exec job 7 ended] {\"job_id\":7,\"status\":\"done\",\"exit_code\":0}";
+  const read = '[reply to 4 · notes read]\nlog:\n[exec job 5 ended] {"job_id":5}';
+  const rows = [
+    { ...row(1, "user", late.replace(/\n/g, " ").slice(0, 120)), kind: "late", bytes: late.length },
+    { ...row(2, "user", read.replace(/\n/g, " ").slice(0, 120)), bytes: read.length + 200 },
+  ];
+  const texts = new Map([[1, late], [2, read]]);
+  assert.deepEqual(renderer.runsOf(rows, texts, "lead"), [{ ended: 7 }, { reply: { target: "notes", verb: "read", text: 'log:\n[exec job 5 ended] {"job_id":5}' } }]);
+  assert.deepEqual(renderer.runsOf([rows[0]], undefined, "lead"), [], "its head alone (one line) holds no end at a line's start");
+  assert.equal(renderer.ownCut(rows[0], "lead"), true);
+  assert.equal(renderer.ownCut({ ...rows[0], attributes: { source: "web_x" } }, "lead"), false, "a person's row");
+});

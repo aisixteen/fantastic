@@ -248,3 +248,21 @@ test("the head's count, and the opened list's lines: the rows read, else what th
   assert.equal(api.runText(3900), "1h 5m");
   assert.equal(api.runText(200000), "2d");
 });
+
+test("the agent holds no such job (a restart emptied its table): that job ended; another job's or a refusal ends nothing", () => {
+  const m = api.cmNew("web_a");
+  api.cmRan(m, [reply("shell", "start", { job_id: 7, status: "running" }), reply("shell", "monitor", { monitor_id: 9, job_id: 7 })]);
+  assert.equal(api.cmJobRow(m, 7, { error: "no line", reason: "unauthorized" }), null);
+  assert.equal(api.cmJobRow(m, 7, { error: "no job 8", reason: "not_found", job_id: 8 }), null);
+  assert.equal(api.runsText(m), "1 job \u00b7 1 monitor", "nothing ended yet");
+  assert.equal(api.cmJobRow(m, 7, { error: "no job 7", reason: "not_found", job_id: 7 }), null);
+  assert.equal(api.runsText(m), "", "job 7 ended, and its monitor with it");
+  assert.equal(api.cmRan(m, [reply("shell", "start", { job_id: 7, status: "running" })]), false, "never counted again");
+});
+
+test("a monitor filed on a job that already ended is not counted", () => {
+  const m = api.cmNew("web_a");
+  api.cmRan(m, [reply("shell", "start", { job_id: 7, status: "running" }), { ended: 7 }]);
+  assert.equal(api.cmRan(m, [reply("shell", "monitor", { monitor_id: 9, job_id: 7 })]), false);
+  assert.equal(api.runsText(m), "");
+});

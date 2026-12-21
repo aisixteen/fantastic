@@ -840,7 +840,7 @@ test("a chat's own job and monitor show in its head, from its own calls' replies
   v.unmount();
 });
 
-test("what ended where it runs leaves: a job whose own row says so (its end message never came), a monitor its agent holds dead; a remount keeps it ended (#1290)", async () => {
+test("what ended where it runs leaves: a job whose own row says so (its end message never came), a job its agent holds no more (a restart), a monitor its agent holds dead; a remount keeps it ended (#1290)", async () => {
   const pg = page();
   const st = store();
   const shell = {
@@ -848,20 +848,48 @@ test("what ended where it runs leaves: a job whose own row says so (its end mess
     monitors: [{ monitor_id: 9, job_id: 8, notify: "lead", match: null, label: null, status: "dead", error: "refused" }],
   };
   const services = {
-    jobs: (id, jobId) => Promise.resolve({ jobs: [shell.jobs[jobId]] }),
+    // job 6 is not in the agent's table any more (the kernel restarted): `not_found`, naming it
+    jobs: (id, jobId) => Promise.resolve(shell.jobs[jobId] ? { jobs: [shell.jobs[jobId]] } : { error: `no job ${jobId}`, reason: "not_found", job_id: jobId }),
     monitors: () => Promise.resolve({ monitors: shell.monitors }),
   };
+  st.add("user", '[reply to 2 · shell start]\n{"job_id":6,"status":"running","pty":false}');
   st.add("user", '[reply to 3 · shell start]\n{"job_id":7,"status":"running","pty":false}');
   st.add("user", '[reply to 4 · shell start]\n{"job_id":8,"status":"running","pty":false}');
   st.add("user", '[reply to 5 · shell monitor]\n{"monitor_id":9,"job_id":8,"notify":"lead","match":null}');
   const v = pg.mount(st.answer, undefined, services);
   await drain();
-  assert.equal(pg.root.getElementById("runs").textContent, "1 job", "job 7 ended, monitor 9 is dead");
+  assert.equal(pg.root.getElementById("runs").textContent, "1 job", "job 6 is gone, job 7 ended, monitor 9 is dead");
   v.unmount();
   const w = pg.mount(st.answer, undefined, services);
   await drain();
   assert.equal(pg.root.getElementById("runs").textContent, "1 job", "the rows drawn again count what ended no more");
   w.unmount();
+});
+
+test("a job whose chat's chain had ended ends by its late row: the row's whole text is read, its second line names the job (#1290)", async () => {
+  const pg = page();
+  const st = store();
+  st.add("user", '[reply to 3 · shell start]\n{"job_id":7,"status":"running","pty":false}');
+  // the whole texts the chat's `rows` holds, by id (a row cut short in its head)
+  const whole = new Map();
+  const answer = (p) =>
+    p["type"] === "rows"
+      ? { rows: st.rows.filter((r) => r.id > (p["after"] || 0) && whole.has(r.id)).map((r) => ({ id: r.id, role: r.role, content: whole.get(r.id) })), next: null }
+      : st.answer(p);
+  const services = { jobs: (id, jobId) => Promise.resolve({ jobs: [{ job_id: jobId, status: "running" }] }), monitors: () => Promise.resolve({ monitors: [] }) };
+  const v = pg.mount(answer, undefined, services);
+  await drain();
+  const head = pg.root.getElementById("runs");
+  assert.equal(head.textContent, "1 job");
+  // the chat was stopped after its `start`: the job's end message is kept as a late row, under its own first line
+  const text = "[late reply — answered a call of a chain that has ended; recorded, not acted on]\n[exec job 7 ended] " + JSON.stringify({ job_id: 7, status: "done", exit_code: 0, lines: 3 });
+  const id = st.rows.length + 1;
+  st.rows.push({ id, role: "user", kind: "late", head: text.replace(/\n/g, " ").slice(0, 120), bytes: text.length });
+  whole.set(id, text);
+  pg.emit({ type: "done", source: "lead" });
+  while (pg.t.fire() > 0) await drain();
+  assert.equal(head.hidden, true, "the late row ended the job");
+  v.unmount();
 });
 
 test("the head shows the running total of the newest priced row, and an assistant bubble its pass cost (#970)", async () => {

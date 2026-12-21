@@ -283,22 +283,31 @@ export function execEndText(text) {
 // WHAT THE CHAT'S OWN CALLS RUN (#1290), as its rows say it, in order (chat_state's `cmRan` takes
 // them): each reply to a call of its own, in a row it wrote (`[reply to N · <target> <verb>]` over
 // the reply), is {reply: {target, verb, text}}; its exec job's end message (`[exec job N ended]`,
-// sent as its own call) is {ended: N}. A row's whole text where `texts` holds it (`textsOf`), else its head.
-var EXEC_ENDED = /^\[exec job (\d+) ended\]/;
+// sent as its own call) is {ended: N}, on any line of a row that is no reply (a `late` row holds it
+// under its own first line: the job's chain had ended). A row's whole text where `texts` holds it
+// (`textsOf`), else its head.
+var EXEC_ENDED = /^\[exec job (\d+) ended\]/m;
 var TARGET_VERB = /^(\S+) (\S+)$/;
 export function runsOf(rows, texts, own) {
   var out = [];
   rows.forEach(function (r) {
     if (r.role !== "user" || r.kind === "notice" || writerOf(r, own) !== own) return;
-    var text = bodyOf(r, texts), end = EXEC_ENDED.exec(text);
-    if (end) { out.push({ ended: Number(end[1]) }); return; }
-    var t = toolOf("user", text, true);
-    (t && t.replies ? t.replies : []).forEach(function (rp) {
-      var tv = TARGET_VERB.exec(rp.label);
-      if (tv) out.push({ reply: { target: tv[1], verb: tv[2], text: rp.text.replace(REPLY_HEAD, "").trim() } });
-    });
+    var text = bodyOf(r, texts), t = toolOf("user", text, true);
+    if (t && t.replies) {
+      t.replies.forEach(function (rp) {
+        var tv = TARGET_VERB.exec(rp.label);
+        if (tv) out.push({ reply: { target: tv[1], verb: tv[2], text: rp.text.replace(REPLY_HEAD, "").trim() } });
+      });
+      return;
+    }
+    var end = EXEC_ENDED.exec(text);
+    if (end) out.push({ ended: Number(end[1]) });
   });
   return out;
+}
+// a row the chat wrote whose head is cut short: what it runs may be past the head (`runsOf`)
+export function ownCut(r, own) {
+  return r.role === "user" && r.kind !== "notice" && writerOf(r, own) === own && typeof r.bytes === "number" && r.bytes > CUT;
 }
 export function monitorOf(text, writer, own) {
   var f = parseFrom(text, writer, own);
@@ -612,8 +621,15 @@ export class ChatVM extends ViewModel {
   entries = signal([]);
   earlier = signal({ n: 0, disabled: false });
   scrollTo = signal(null);
-  // the list of the jobs and monitors the chat's own calls run (#1290): whether it is open, its lines
-  runs = signal({ open: false, lines: [] });
+  // the list of the jobs and monitors the chat's own calls run (#1290): opened by a press; its lines
+  // from the rows last read where they run, their run times by the clock
+  runsOpen = signal(false);
+  runs = computed(() => {
+    this.rev.value;
+    const now = this.now.value, rows = this.#runRows.value;
+    const open = this.runsOpen.value && this.st.runsText(this.model) !== "";
+    return { open: open, lines: open ? this.st.runsLines(this.model, rows.jobs, rows.monitors, now / 1000) : [] };
+  });
   runsCount = computed(() => {
     this.rev.value;
     return this.st.runsText(this.model);
@@ -653,7 +669,7 @@ export class ChatVM extends ViewModel {
   #rowTimer = null;
   #keepRows = 300;
   // the rows last read of the chat's jobs and monitors (#1290), by id; the newest read
-  #runRows = { jobs: {}, monitors: {} };
+  #runRows = signal({ jobs: {}, monitors: {} });
   #runsSeq = 0;
 
   constructor({ agent, id, page, state, clock }) {
@@ -1074,7 +1090,16 @@ export class ChatVM extends ViewModel {
     if (m.stale || fresh.some((r) => r.kind !== "notice" && toolOf(String(r.role || ""), typeof r.head === "string" ? r.head : "", writerOf(r, this.id) === this.id) !== null)) {
       Object.assign(m, cost);
       await this.#drawHistory(this.#keepRows);
-    } else this.#bump();
+      return;
+    }
+    this.#bump();
+    // while a job of the chat's runs, a row it wrote that is cut short may hold the job's end past
+    // its head (a `late` row holds it on its second line): the rows' whole texts are read (#1290)
+    if (Object.keys(m.jobs).length > 0 && fresh.some((r) => ownCut(r, this.id))) {
+      const head = await readHead((p) => this.#call(p).catch(() => null), 200, firstId(fresh));
+      if (this.disposed) return;
+      this.#ran(fresh, textsOf(head));
+    }
   }
   #soon() {
     if (this.#timer) return;
@@ -1201,7 +1226,12 @@ export class ChatVM extends ViewModel {
   }
   #runsMoved() {
     this.#bump();
+    this.#runsLeft();
     this.#readRuns();
+  }
+  // the list closes when the chat runs nothing
+  #runsLeft() {
+    if (this.st.runsText(this.model) === "") this.runsOpen.value = false;
   }
   // each job's own row (`status {job_id}`) and the `monitors` of each agent a monitor was filed on,
   // read as the page's leg from the agent the call went to: a row that says one ended takes it off,
@@ -1214,8 +1244,8 @@ export class ChatVM extends ViewModel {
       on[m.monitors[k].target] = true;
     });
     if (typeof pg.jobs !== "function" || typeof pg.monitors !== "function" || jobs.length + Object.keys(on).length === 0) {
-      this.#runRows = { jobs: {}, monitors: {} };
-      this.#drawRuns();
+      this.#runRows.value = { jobs: {}, monitors: {} };
+      this.#runsLeft();
       return;
     }
     const read = (p, k) => Promise.resolve(p).then((r) => [k, r], () => [k, null]);
@@ -1227,23 +1257,19 @@ export class ChatVM extends ViewModel {
         if (row !== null && m.jobs[k] !== undefined) rows.jobs[k] = row;
       });
       ms.forEach(([t, r]) => Object.assign(rows.monitors, st.cmMonitorRows(m, t, r)));
-      this.#runRows = rows;
-      this.#bump();
-      this.#drawRuns();
+      batch(() => {
+        this.#runRows.value = rows;
+        this.#bump();
+        this.#runsLeft();
+      });
     });
-  }
-  // the open list's lines, from the rows last read; it closes when the chat runs nothing
-  #drawRuns() {
-    const st = this.st, open = this.runs.peek().open && st.runsText(this.model) !== "";
-    this.runs.value = { open: open, lines: open ? st.runsLines(this.model, this.#runRows.jobs, this.#runRows.monitors, this.clock.now() / 1000) : [] };
   }
   /** The head's count: a press opens the list of the jobs and monitors the chat's own calls run (each
    *  read again where it runs), a second closes it. */
   toggleRuns() {
     if (this.st.runsText(this.model) === "") return;
-    const open = !this.runs.peek().open;
-    this.runs.value = { open: open, lines: [] };
-    this.#drawRuns();
+    const open = !this.runsOpen.peek();
+    this.runsOpen.value = open;
     if (open) this.#readRuns();
   }
 

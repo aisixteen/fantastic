@@ -7,6 +7,12 @@
 //! own rows of them there (`status {job_id}`, `monitors`), and a row that says one ended takes it
 //! off.
 //!
+//! The end message may stand on any line of a row that is no reply: a `late` row holds it under
+//! its own first line (the job's chain had ended). A job the agent holds no more (`not_found`
+//! naming it: a restart emptied its table) has ended too. A read answers only while nothing
+//! changed what the chat runs since it was asked (`seq`): an older list lacks what was filed
+//! after it.
+//!
 //! The rows are the ones the chat's view reads already (its `rows` block): a job older than them,
 //! or a chat whose view never read them, is not known.
 
@@ -15,6 +21,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use fantastic_ai::grammar::Grammar;
 use fantastic_ai::route::header::{blocks, reply};
 use fantastic_host::model::AgentId;
+use fantastic_kernel::refusal::NOT_FOUND;
 use serde_json::Value;
 
 /// What each chat's own calls run, by chat.
@@ -32,6 +39,9 @@ pub type Read = (AgentId, Option<i64>);
 struct Ran {
     /// The rows reply walked last: its row count and its newest row's id.
     walked: Option<(usize, Option<i64>)>,
+    /// Moved when what it runs changed and when its list is read: a read asked before answers
+    /// nothing.
+    asked: u64,
     /// Each running job, with the agent the call that started it went to.
     jobs: BTreeMap<i64, AgentId>,
     monitors: BTreeMap<i64, Mon>,
@@ -184,7 +194,13 @@ impl Ran {
                 let Some(id) = v["monitor_id"].as_i64() else {
                     return false;
                 };
-                if self.ended.contains(&id) || self.monitors.contains_key(&id) {
+                // a monitor on a job already ended is not counted
+                if self.ended.contains(&id)
+                    || self.monitors.contains_key(&id)
+                    || v["job_id"]
+                        .as_i64()
+                        .is_some_and(|j| self.ended.contains(&j))
+                {
                     return false;
                 }
                 let mon = Mon {
@@ -208,8 +224,9 @@ impl Ran {
 
 impl Runs {
     /// Chat `chat`'s view read its rows (`rows`: the `rows` verb's reply): its replies to its own
-    /// calls and its jobs' end messages, oldest first, in the rows it wrote (a person's typed
-    /// `[reply to …]` is plain text). True when what it runs changed.
+    /// calls and its jobs' end messages (on any line of a row that is no reply), oldest first, in
+    /// the rows it wrote (a person's typed `[reply to …]` is plain text). True when what it runs
+    /// changed.
     pub fn seen(&mut self, chat: &str, rows: &Value) -> bool {
         let list = rows["rows"].as_array().map_or(&[][..], Vec::as_slice);
         let key = (list.len(), list.last().and_then(|r| r["id"].as_i64()));
@@ -230,30 +247,44 @@ impl Runs {
             let Some(text) = r["content"].as_str() else {
                 continue;
             };
-            if let Some(job) = fantastic_ai::route::ended_job_id(text) {
-                moved |= ran.over(job);
+            let replies: Vec<_> = blocks(g, text)
+                .into_iter()
+                .filter_map(|b| Some((reply(g, b)?, b)))
+                .collect();
+            if replies.is_empty() {
+                if let Some(job) = text.lines().find_map(fantastic_ai::route::ended_job_id) {
+                    moved |= ran.over(job);
+                }
                 continue;
             }
-            for b in blocks(g, text) {
-                let Some(tag) = reply(g, b) else {
-                    continue;
-                };
+            for (tag, b) in replies {
                 if let Ok(v) = serde_json::from_str::<Value>(b[tag.end..].trim()) {
                     moved |= ran.replied(&tag.target, &tag.verb, &v);
                 }
             }
         }
+        if moved {
+            ran.asked += 1;
+        }
         moved
     }
 
-    /// Job `id`'s own row, read where it runs (`status {job_id}`): one no longer running has
-    /// ended. A refusal holds no row and ends nothing. True when what the chat runs changed.
-    pub fn job_read(&mut self, chat: &str, id: i64, reply: &Value) -> bool {
-        let Some(ran) = self.of.get_mut(chat) else {
+    /// Job `id`'s own row, read where it runs (`status {job_id}`) by the reads of `seq`: one no
+    /// longer running has ended, as has one the agent holds no more (`not_found` naming it). A
+    /// refusal holds no row and ends nothing. True when what the chat runs changed.
+    pub fn job_read(&mut self, chat: &str, seq: u64, id: i64, reply: &Value) -> bool {
+        let Some(ran) = self
+            .of
+            .get_mut(chat)
+            .filter(|r| r.asked == seq && r.jobs.contains_key(&id))
+        else {
             return false;
         };
+        if reply["reason"].as_str() == Some(NOT_FOUND) && reply["job_id"].as_i64() == Some(id) {
+            return ran.over(id);
+        }
         let row = &reply["jobs"][0];
-        if row["job_id"].as_i64() != Some(id) || !ran.jobs.contains_key(&id) {
+        if row["job_id"].as_i64() != Some(id) {
             return false;
         }
         if !live(&row["status"]) {
@@ -263,11 +294,14 @@ impl Runs {
         false
     }
 
-    /// Agent `on`'s monitors read: a monitor the chat filed there that the list lacks, or holds
-    /// no longer running, has ended. A refusal (no list) ends nothing. True when what the chat
-    /// runs changed.
-    pub fn monitors_read(&mut self, chat: &str, on: &str, reply: &Value) -> bool {
-        let (Some(ran), Some(all)) = (self.of.get_mut(chat), reply["monitors"].as_array()) else {
+    /// Agent `on`'s monitors read by the reads of `seq`: a monitor the chat filed there that the
+    /// list lacks, or holds no longer running, has ended. A refusal (no list) ends nothing. True
+    /// when what the chat runs changed.
+    pub fn monitors_read(&mut self, chat: &str, seq: u64, on: &str, reply: &Value) -> bool {
+        let (Some(ran), Some(all)) = (
+            self.of.get_mut(chat).filter(|r| r.asked == seq),
+            reply["monitors"].as_array(),
+        ) else {
             return false;
         };
         let mine: Vec<i64> = ran
@@ -291,11 +325,13 @@ impl Runs {
     }
 
     /// What chat `chat`'s list reads where its jobs and monitors run: each job's own row, and
-    /// the monitors of each agent it filed one on.
-    pub fn reads(&self, chat: &str) -> Vec<Read> {
-        let Some(ran) = self.of.get(chat) else {
-            return Vec::new();
+    /// the monitors of each agent it filed one on; with their `seq`, which answers only while it
+    /// is the newest.
+    pub fn reads(&mut self, chat: &str) -> (u64, Vec<Read>) {
+        let Some(ran) = self.of.get_mut(chat) else {
+            return (0, Vec::new());
         };
+        ran.asked += 1;
         let mut out: Vec<Read> = ran
             .jobs
             .iter()
@@ -305,7 +341,7 @@ impl Runs {
         ons.sort();
         ons.dedup();
         out.extend(ons.into_iter().map(|on| (on.clone(), None)));
-        out
+        (ran.asked, out)
     }
 
     /// How many lines chat `chat`'s list has: one per job and per monitor.
@@ -390,7 +426,7 @@ mod tests {
         assert!(!r.seen("lead", &rows(&list)), "the same rows: nothing new");
         assert_eq!(r.count("lead"), "1 job · 1 monitor");
         assert_eq!(
-            r.reads("lead"),
+            r.reads("lead").1,
             vec![("shell".to_string(), Some(7)), ("shell".to_string(), None)]
         );
         assert_eq!(r.count("other"), "");
@@ -402,7 +438,7 @@ mod tests {
         ));
         assert!(r.seen("lead", &rows(&list)));
         assert_eq!(r.count("lead"), "");
-        assert!(r.reads("lead").is_empty());
+        assert!(r.reads("lead").1.is_empty());
         // read again with the end message no longer in the rows: what ended is never counted again
         list.pop();
         list.push(row(9, "ok", "lead"));
@@ -443,6 +479,7 @@ mod tests {
             row(3, MONITOR_9, "lead"),
         ];
         r.seen("lead", &rows(&list));
+        let (seq, _) = r.reads("lead");
         assert_eq!(
             r.lines("lead", 280.0),
             vec![
@@ -453,9 +490,9 @@ mod tests {
         );
         let j7 = json!({"job_id": 7, "status": "running", "started_at": 100.0, "command": "cargo",
                         "args": ["build"], "last_line": "  Compiling\tfoo "});
-        assert!(!r.job_read("lead", 7, &json!({"jobs": [j7]})));
+        assert!(!r.job_read("lead", seq, 7, &json!({"jobs": [j7]})));
         assert!(
-            !r.job_read("lead", 8, &json!({"error": "refused"})),
+            !r.job_read("lead", seq, 8, &json!({"error": "refused"})),
             "a refusal"
         );
         assert_eq!(
@@ -464,13 +501,15 @@ mod tests {
         );
         assert!(r.job_read(
             "lead",
+            seq,
             8,
             &json!({"jobs": [{"job_id": 8, "status": "done"}]})
         ));
         assert_eq!(r.count("lead"), "1 job · 1 monitor");
-        assert!(!r.monitors_read("lead", "shell", &json!({"error": "refused"})));
+        assert!(!r.monitors_read("lead", seq, "shell", &json!({"error": "refused"})));
         assert!(r.monitors_read(
             "lead",
+            seq,
             "shell",
             &json!({"monitors": [{"monitor_id": 9, "job_id": 7, "status": "dead"}]})
         ));
@@ -482,5 +521,80 @@ mod tests {
         assert_eq!(count_text(0, 3), "3 monitors");
         r.retain(|_| false);
         assert_eq!(r.count("lead"), "", "a chat gone is forgotten");
+    }
+
+    /// A late row (the chat's chain had ended) holds the job's end under its own first line: it
+    /// ends the job. A reply's own lines are never read as an end.
+    #[test]
+    fn a_jobs_end_on_any_line_of_a_row_that_is_no_reply_ends_it() {
+        let mut r = Runs::default();
+        let mut list = vec![
+            row(1, START_7, "lead"),
+            row(
+                2,
+                "[reply to 6 · shell start]\n{\"job_id\":8,\"status\":\"running\"}",
+                "lead",
+            ),
+            row(
+                3,
+                "[reply to 7 · notes read]\nlog:\n[exec job 8 ended] {\"job_id\":8}",
+                "lead",
+            ),
+        ];
+        r.seen("lead", &rows(&list));
+        assert_eq!(r.count("lead"), "2 jobs", "a reply's body ends nothing");
+        list.push(json!({"id": 4, "role": "user", "kind": "late", "attributes": {"source": "lead"},
+            "content": "[late reply — answered a call of a chain that has ended; recorded, not acted on]\n[exec job 7 ended] {\"job_id\":7,\"status\":\"done\"}"}));
+        assert!(r.seen("lead", &rows(&list)));
+        assert_eq!(r.count("lead"), "1 job", "the late row ended job 7");
+    }
+
+    /// The agent holds no such job (`not_found` naming it: a restart emptied its table): the job
+    /// ended. Another job's `not_found`, a refusal, or a stale read ends nothing.
+    #[test]
+    fn a_job_its_agent_holds_no_more_ended_and_a_stale_read_answers_nothing() {
+        let mut r = Runs::default();
+        r.seen("lead", &rows(&[row(1, START_7, "lead")]));
+        let (old, _) = r.reads("lead");
+        let (seq, _) = r.reads("lead");
+        let gone = |id: i64| json!({"error": "no job", "reason": NOT_FOUND, "job_id": id});
+        assert!(!r.job_read("lead", old, 7, &gone(7)), "an older read");
+        assert!(!r.job_read(
+            "lead",
+            seq,
+            7,
+            &json!({"error": "no line", "reason": "unauthorized"})
+        ));
+        assert!(!r.job_read("lead", seq, 7, &gone(8)), "another job");
+        assert_eq!(r.count("lead"), "1 job");
+        assert!(r.job_read("lead", seq, 7, &gone(7)));
+        assert_eq!(r.count("lead"), "");
+    }
+
+    /// A monitor filed on a job that already ended is not counted; a monitors list asked before
+    /// a monitor was filed ends nothing.
+    #[test]
+    fn a_monitor_on_an_ended_job_is_not_counted_and_an_older_list_ends_nothing() {
+        let mut r = Runs::default();
+        let mut list = vec![row(1, START_7, "lead")];
+        r.seen("lead", &rows(&list));
+        let (before, _) = r.reads("lead");
+        list.push(row(2, MONITOR_9, "lead"));
+        assert!(r.seen("lead", &rows(&list)));
+        assert!(
+            !r.monitors_read("lead", before, "shell", &json!({"monitors": []})),
+            "the list read before monitor 9 was filed"
+        );
+        assert_eq!(r.count("lead"), "1 job · 1 monitor");
+        let mut r = Runs::default();
+        r.seen(
+            "lead",
+            &rows(&[
+                row(1, START_7, "lead"),
+                row(2, "[exec job 7 ended] {\"job_id\":7}", "lead"),
+                row(3, MONITOR_9, "lead"),
+            ]),
+        );
+        assert_eq!(r.count("lead"), "", "monitor 9 is on job 7, which ended");
     }
 }
