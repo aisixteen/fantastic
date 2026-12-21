@@ -17,8 +17,8 @@
 //! children were created in; a child the file does not name follows, in name order.
 //!
 //! **Weak loading**: if a persisted child's `handler_module` isn't in
-//! the active runtime's [`crate::bundle::BundleRegistry`], the kernel logs one line
-//! to stderr and skips the agent + its subtree. The record stays on
+//! the active runtime's [`crate::bundle::BundleRegistry`], the kernel skips the agent + its
+//! subtree and logs one line to stderr for each of them. The records stay on
 //! disk untouched. Boot a build whose `register_default_bundles()`
 //! covers that handler_module and the agent rehydrates on next boot.
 //!

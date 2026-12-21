@@ -1330,9 +1330,12 @@ impl Kernel {
                 let parent_id = rec.parent_id.clone();
                 if let Some(pid) = parent_id.as_ref() {
                     if skip_ids.contains(pid) {
-                        // Cascade skip — parent was dropped (weak-load).
-                        // SILENT: no line is printed
-                        // for the skipped subtree.
+                        // Cascade skip — parent was dropped (weak-load). SAID for each
+                        // one: an agent missing from a run is never missing from its log.
+                        crate::elog!(
+                            "[kernel] skipping agent {}: the agent it is under, {pid}, was skipped",
+                            rec.id,
+                        );
                         skip_ids.insert(rec.id.clone());
                         made_progress = true;
                         continue;

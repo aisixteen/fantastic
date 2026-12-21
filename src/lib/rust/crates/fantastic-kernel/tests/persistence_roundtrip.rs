@@ -429,6 +429,51 @@ fn boot_weak_load_skips_unknown_handler_module_and_subtree() {
     assert!(ghost_child.join("agent.yaml").exists());
 }
 
+/// #1323: a start that skips an agent names in the log every agent that goes with it.
+/// (The log is stderr, so the start runs in a process of its own.)
+#[test]
+fn the_log_names_every_agent_skipped_under_an_unknown_bundle() {
+    const STAGED: &str = "STAGED_WORKDIR";
+    if let Some(dir) = std::env::var_os(STAGED) {
+        boot_staged(Path::new(&dir));
+        return;
+    }
+    let tmp = fresh_workdir();
+    let root = tmp.path().join(".fantastic");
+    for (dir, text) in [
+        ("agents/old", "id: old\nhandler_module: unknown.tools\n"),
+        (
+            "agents/old/agents/lead",
+            "id: lead\nhandler_module: noop.tools\n",
+        ),
+        (
+            "agents/old/agents/lead/agents/helper",
+            "id: helper\nhandler_module: noop.tools\n",
+        ),
+    ] {
+        std::fs::create_dir_all(root.join(dir)).unwrap();
+        std::fs::write(root.join(dir).join("agent.yaml"), text).unwrap();
+    }
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "the_log_names_every_agent_skipped_under_an_unknown_bundle",
+            "--nocapture",
+        ])
+        .env(STAGED, tmp.path())
+        .output()
+        .unwrap();
+    let log = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{log}");
+    assert!(
+        log.contains("skipping agent old: bundle unknown.tools not installed"),
+        "{log}"
+    );
+    for id in ["lead", "helper"] {
+        assert!(log.contains(&format!("skipping agent {id}:")), "{log}");
+    }
+}
+
 #[test]
 fn boot_tolerates_a_corrupt_child_record() {
     let tmp = fresh_workdir();
