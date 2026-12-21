@@ -36,6 +36,12 @@ pub(crate) fn create_new_nofollow(path: &Path, mode: Option<u32>) -> io::Result<
     Ok(f)
 }
 
+/// The permission bits a file written in place of `path` takes over: `path`'s own
+/// (`None`: nothing is there).
+pub(crate) fn bits_to_keep(path: &Path) -> Option<u32> {
+    Some(std::fs::metadata(path).ok()?.mode() & 0o777)
+}
+
 /// `open(path, O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC)`, judged by `fstat`
 /// on that descriptor: a regular file, owned by `getuid()`, no group/other
 /// bits. A symlink in the leaf's place fails the open with `ELOOP` and is

@@ -296,7 +296,8 @@ pub fn write_chunk(
 /// `mode` (atomic only) creates the file with exactly those permission bits — a
 /// 0600 secret file is never readable by others, not even between create and
 /// chmod: the `.tmp` is created `O_EXCL` with the mode, then `fchmod`ed to it
-/// (the umask may have narrowed it; never widened).
+/// (the umask may have narrowed it; never widened). Without one, a file that is
+/// replaced keeps its own bits: a script stays executable, a private file private.
 ///
 /// # Errors
 /// The `OSError` text, the clamp's `ValueError` text, or
@@ -321,6 +322,7 @@ pub fn write_bytes(
             fantastic_kernel::lifecycle::token_hex(4)
         ));
         let tmp = target.with_file_name(name);
+        let mode = mode.or_else(|| sys::bits_to_keep(&target));
         if let Err(e) = write_new_with_mode(&tmp, data, mode) {
             let _ = sys::unlink(&tmp);
             return Err(e);
@@ -512,13 +514,29 @@ fn mkdir_parents(target: &Path) -> Result<(), String> {
     }
 }
 
-/// Both ends clamped, new parents created.
+/// The path a name itself is at: a symlink's own ([`lexical_leaf`]), never what it
+/// points to; anything else resolved.
+fn own_path(root: &Path, path: &str) -> Result<PathBuf, String> {
+    if is_symlink(root, path)? {
+        lexical_leaf(root, path)
+    } else {
+        resolve(root, path)
+    }
+}
+
+/// Both ends clamped, new parents created. A symlink at either end is the link
+/// itself, as in [`remove`]: it moves, or is replaced, and its target stays.
 ///
 /// # Errors
 /// The `OSError` text, in its two-filename form.
 pub fn rename(root: &Path, old: &str, new: &str) -> Result<(), String> {
-    let o = resolve(root, old)?;
-    let n = resolve(root, new)?;
+    let o = own_path(root, old)?;
+    let n = own_path(root, new)?;
+    // a link renamed onto its own target would replace the file with a link to
+    // itself: they are one file, and a file renamed to itself stays
+    if o != n && resolve(root, old)? == n {
+        return Ok(());
+    }
     mkdir_parents(&n)?;
     let fail = |e: std::io::Error| match fantastic_bundle::errno_of(&e) {
         Some(errno) => os_error_str2(errno, &o.to_string_lossy(), &n.to_string_lossy()),

@@ -295,3 +295,42 @@ fn an_atomic_write_replaces_the_target_and_leaves_no_tmp() {
         .collect();
     assert_eq!(names.len(), 1, "{names:?}");
 }
+
+/// #1325: a rewrite replaces the file under its name, and the new file keeps the
+/// permission bits of the one it replaces.
+#[cfg(unix)]
+#[test]
+fn an_atomic_rewrite_keeps_the_permissions_of_the_file() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let root = tmp.path();
+    for (name, mode) in [("run.sh", 0o755), ("private", 0o600)] {
+        write_bytes(root, name, b"old", true, None).unwrap();
+        set_mode(root.join(name), mode).unwrap();
+        write_bytes(root, name, b"new", true, None).unwrap();
+        assert_eq!(std::fs::read(root.join(name)).unwrap(), b"new");
+        assert_eq!(mode_of(root.join(name)).unwrap(), mode, "{name}");
+    }
+}
+
+/// #1325: `rename` acts on a link itself at both ends, as `remove` does: the file behind it
+/// stays where it is.
+#[test]
+fn rename_moves_and_replaces_a_link_never_the_file_behind_it() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let root = tmp.path();
+    std::fs::write(root.join("release-1"), b"one").unwrap();
+    symlink("release-1", root.join("current")).unwrap();
+    rename(root, "current", "previous").unwrap();
+    assert_eq!(std::fs::read(root.join("release-1")).unwrap(), b"one");
+    assert!(is_symlink(root, "previous").unwrap());
+    assert!(!is_symlink(root, "current").unwrap());
+    // onto its own target: one file, and it keeps its bytes
+    rename(root, "previous", "release-1").unwrap();
+    assert_eq!(std::fs::read(root.join("release-1")).unwrap(), b"one");
+    // onto a link: the link is replaced, its target is not
+    std::fs::write(root.join("new"), b"two").unwrap();
+    rename(root, "new", "previous").unwrap();
+    assert_eq!(std::fs::read(root.join("release-1")).unwrap(), b"one");
+    assert!(!is_symlink(root, "previous").unwrap());
+    assert_eq!(std::fs::read(root.join("previous")).unwrap(), b"two");
+}
