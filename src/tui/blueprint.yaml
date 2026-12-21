@@ -426,6 +426,10 @@ agents:
           # the line follows `web_id`: its own `reflect` of the web host that serves it, its URL
           web: {call: [reflect]}
           page_credentials: {call: [get]}
+          # the canvas keeps its own state row in this store (`fantastic_canvas::state`): it writes it
+          # with `put_bytes` and reads it back with `get_bytes`, as canvas_root's line does. Without
+          # them every boot logged "holds no call 'get_bytes' on 'memory'" and no save landed (#1294);
+          # `the_booted_tree_equals_the_initial_tree` checks every canvas of this file for both
           memory: {call: [append, read, copy, search, put_bytes, get_bytes]}
           canvas_garage:
             create:
