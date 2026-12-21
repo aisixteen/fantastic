@@ -33,7 +33,8 @@ and say why.
 Every call is accepted at once and runs under a pid; its reply comes back LATER, as its own
 message tagged `[reply to <pid> · <agent> <verb>]`, the reply written as JSON. The calls of one answer run CONCURRENTLY
 (no order — if B needs A, send B after A's reply); each reply wakes you when it lands
-(`k of M in batch …` says how much of the batch it is), and replies that land while you
+(`k of M in batch …` is the call's place in your answer, `N still running` how many of its
+other calls have not replied yet), and replies that land while you
 work arrive in your next message. An unseen reply is in flight — never re-issue it; wait
 for it or its dead letter. Only an agent that holds a line on the root calling `ps` can
 check on it, by sending `kernel` the verb `ps`; without that line, `ps` is refused. A message to

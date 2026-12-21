@@ -326,9 +326,12 @@ pub async fn stop<R, F, Fut>(
             );
         }
     }
+    let (k, me) = (Arc::clone(kernel), agent_id.clone());
     close_stopped(agent_id, entry, kernel, rec, move |rec, r| async move {
         let reply = match r {
             Ok(()) => json!({"stopped": true}),
+            // DELETED MEANWHILE (#1311): the pass is stopped and no transcript is left to write to
+            Err(_) if !k.exists(me.as_str()) => json!({"stopped": true}),
             Err(e) => json!({"stopped": true, "error": e.to_string()}),
         };
         next(rec, reply).await;
@@ -423,6 +426,14 @@ pub fn rows(agent_id: &AgentId, args: &Rows, kernel: &Kernel) -> Value {
     json!({"rows": page, "next": next, "total": total, "loaded": true})
 }
 
+/// The head of a text: its first 120 code points, newlines flattened.
+pub(crate) fn head_of(text: &str) -> String {
+    text.chars()
+        .take(120)
+        .collect::<String>()
+        .replace('\n', " ")
+}
+
 /// One row at DIGEST resolution: `{id, parent, kind, role,
 /// head, bytes}` (+ the row's `attributes`, whole), the head capped at 120 code points
 /// with newlines flattened.
@@ -440,7 +451,7 @@ fn digest(r: &Value, own: bool) -> Value {
             _ => r.get("role").cloned().unwrap_or(Value::Null),
         },
         "role": r.get("role"),
-        "head": text.chars().take(120).collect::<String>().replace('\n', " "),
+        "head": head_of(&text),
         "bytes": text.chars().count(),
     });
     // what the row knows about itself, whole and for the caller only

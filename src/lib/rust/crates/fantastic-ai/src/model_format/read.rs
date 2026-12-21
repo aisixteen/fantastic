@@ -21,8 +21,9 @@
 //!   reminder.
 //! - `unran`, beside `slips`: the same bad blocks as a whole re-ask tells them (nothing of
 //!   the answer ran), for a later check that re-asks the answer after all.
-//! - `open`, the answer of our own form ended inside a call: the cut path, never re-asked;
-//!   nothing of the pass is dispatched.
+//! - `open`, the answer of our own form the provider stopped at its output bound inside a
+//!   call: the cut path, never re-asked; nothing of the pass is dispatched. Below the bound a
+//!   call that never closes is a malformed one (#1306): the answer is `bad`.
 //! - `cut`, a native answer the provider stopped at its output bound with a tool marker of
 //!   the dialect after its last whole call: the whole calls are dispatched, the cut one is
 //!   named as not sent in the stored text.
@@ -51,7 +52,7 @@ pub(crate) struct Read {
     /// ran. A later check that re-asks the answer whole (the thinking cut, a loop, the slip
     /// limit) tells these beside its own note.
     pub(crate) unran: Option<String>,
-    /// The answer of our own form ended inside a call.
+    /// The answer of our own form was stopped at the output bound inside a call.
     pub(crate) open: bool,
     /// A native answer cut at the output bound inside a call: its whole calls go out.
     pub(crate) cut: bool,
@@ -115,11 +116,11 @@ pub(crate) fn at_bound(stop_reason: Option<&str>) -> bool {
 }
 
 /// [`read`], knowing whether the provider stopped the answer at its output bound
-/// (`bound`, [`at_bound`]): only then can a native call left half written be a CUT.
+/// (`bound`, [`at_bound`]): only then is a call left half written a CUT.
 pub(crate) fn read_at(raw: &str, decl: &Decl, bound: bool) -> Read {
     let d = decl.dialect;
     if d.id == DEFAULT_ID {
-        ours(raw, d)
+        ours(raw, d, bound)
     } else {
         theirs(raw, d, bound)
     }
@@ -127,13 +128,14 @@ pub(crate) fn read_at(raw: &str, decl: &Decl, bound: bool) -> Read {
 
 /// An answer of our own form: stored as it is, its calls checked where they stand; a
 /// native call block outside code fails it whole (#971).
-fn ours(raw: &str, d: &Dialect) -> Read {
+fn ours(raw: &str, d: &Dialect, bound: bool) -> Read {
     let g = d.grammar;
     let scanned = markup::scan(g, raw);
-    if scanned
+    let open = scanned
         .last()
-        .is_some_and(|s| matches!(s.found.body, Body::Open))
-    {
+        .filter(|s| matches!(s.found.body, Body::Open))
+        .map(|s| (s.found.start, s.found.end));
+    if bound && open.is_some() {
         return Read {
             text: raw.to_string(),
             open: true,
@@ -163,6 +165,12 @@ fn ours(raw: &str, d: &Dialect) -> Read {
         }
     }
     blocks.extend(crate::call_check::check(&answer_of(g, raw), 0, d));
+    // A CALL THAT NEVER CLOSES (#1306), the provider not at its bound: the model stopped inside
+    // it. Told like any malformed call, and the answer is asked again whole
+    if let Some((start, end)) = open {
+        let fault = super::texts::FAULT_CUT;
+        blocks.push(malformed(d, fault, raw, start, end, None));
+    }
     // A NATIVE CALL BLOCK (#971): not our form, whatever else the answer holds — none of
     // its calls run, it is re-asked and kept as an attempt, never stored as a plain row (the
     // stored text would hold the foreign block, and every later pass would be refused)
@@ -171,7 +179,7 @@ fn ours(raw: &str, d: &Dialect) -> Read {
         blocks.push(crate::call_check::foreign_report(d, raw, (start, end)));
     }
     // THE GOOD ONES RUN: the calls that read cleanly are dispatched, the re-ask names the bad
-    let ran = if native.is_some() {
+    let ran = if native.is_some() || open.is_some() {
         0
     } else {
         crate::tool_parse::calls_of(g, raw)

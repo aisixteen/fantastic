@@ -3,4 +3,4 @@
  "keys":{"name":"tool_name","arguments":"args","routing":"route","payload":"body"},
  "tools":{"send":"send","done":"finish","inquiry_answer":"reply_inquiry","keep":"pin","line_summary":"status_line","stop":"halt"},
  "routing":{"target_id":"dest","to":"dests","re":"about","reply_to":"answer_to","title":"subject","timeout":"wait_s","retries":"attempts","id":"ref"},
- "headers":{"reply":"[reply to ","from":"[from ","fold":"[fold ","dot":"\u00b7","close":"]","up":"\u2191","to":"to ","msg":"msg ","re":"re ","of":"of","batch":"in batch","refs":"refs","level":"L"}}
+ "headers":{"reply":"[reply to ","from":"[from ","fold":"[fold ","dot":"\u00b7","close":"]","up":"\u2191","to":"to ","msg":"msg ","re":"re ","of":"of","batch":"in batch","left":"still running","refs":"refs","level":"L"}}

@@ -5,7 +5,7 @@
 use crate::grammar::Grammar;
 use serde_json::{json, Value};
 
-use super::read::{answer_of, read};
+use super::read::{answer_of, read, read_at};
 use super::texts::{self, FAULT_NOT_A_TOOL, HOWTO_SEND, REPORT_NO_CALL, STOP_REASON};
 use super::{fill, of, Section, DEFAULT};
 use crate::dialect::{self, Body, Call};
@@ -77,9 +77,9 @@ fn a_call_that_is_not_json_is_reported_with_its_whole_block() {
 }
 
 #[test]
-fn a_call_cut_before_its_end_is_open_and_not_reported() {
+fn a_call_cut_at_the_bound_is_open_and_not_reported() {
     let raw = "Writing.\n{\"name\": \"send\", \"arguments\": {\"routing\": {\"target_id\": \"f";
-    let r = read(raw, of(DEFAULT));
+    let r = read_at(raw, of(DEFAULT), true);
     assert!(r.open);
     assert_eq!(r.bad, None);
     assert_eq!(r.text, raw);

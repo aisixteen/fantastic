@@ -474,6 +474,8 @@ export function shapeRows(rows, thoughts, texts, agent, costOf) {
     var bad = role === "user" ? head.indexOf(MALFORMED) : -1;
     if (bad >= 0) { out.push({ kind: "report", text: head.slice(bad) + (m.repeat ? " ×" + m.repeat : "") }); return; }
     if (kind === "notice") return;
+    // the harness's own re-ask of an answer with no call: for the model, not the person (#1307)
+    if (kind === "attempt" && role === "user") return;
     var ex = role === "user" ? execEndText(head) : null;
     if (ex !== null) { out.push({ kind: "msg", role: "user", sender: "", muted: true, text: ex }); return; }
     var mon = role === "user" ? monitorOf(head, writer, agent) : null;
@@ -1350,7 +1352,7 @@ export class ChatVM extends ViewModel {
       m.running = Object.keys(cur).length > 0;
       if (m.running && cur.is_mine !== true && str(cur, "phase")) this.#phase(str(cur, "phase"));
       if (cur.is_mine === true) {
-        this.#push({ kind: "msg", role: "user", text: str(cur, "text"), meta: "", muted: false, cost: "" });
+        // the message it answers is a stored row, drawn above (#1310)
         if (str(cur, "text_so_far")) this.#live.push(this.#push({ kind: "msg", role: "assistant", text: str(cur, "text_so_far"), meta: "", muted: false, cost: "" }));
         m.inflight = { sendId: str(cur, "send_id") };
         const lt = obj(cur, "last_tool");

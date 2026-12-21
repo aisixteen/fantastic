@@ -160,6 +160,8 @@ struct SlowScript {
     progress: tokio::sync::Notify,
     /// How many chunks the provider has streamed, all passes.
     chunks: std::sync::atomic::AtomicUsize,
+    /// The endpoint reports that it stopped at its output bound.
+    bound: std::sync::atomic::AtomicBool,
 }
 
 impl SlowScript {
@@ -170,6 +172,7 @@ impl SlowScript {
             requests: std::sync::Mutex::new(Vec::new()),
             progress: tokio::sync::Notify::new(),
             chunks: std::sync::atomic::AtomicUsize::new(0),
+            bound: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -242,6 +245,13 @@ impl Provider for SlowProvider {
     }
     fn model(&self) -> String {
         "stub".into()
+    }
+    fn report(&self) -> crate::provider::ProviderReport {
+        let bound = self.0.bound.load(std::sync::atomic::Ordering::SeqCst);
+        crate::provider::ProviderReport {
+            stop_reason: bound.then(|| "max_tokens".to_string()),
+            ..Default::default()
+        }
     }
 }
 
@@ -434,11 +444,11 @@ fn last_assistant(s: &Arc<SlowScript>, n: usize) -> String {
         .to_string()
 }
 
-/// The model stops generating mid-call: the call is NOT dispatched, and the
+/// The model is stopped at its output bound mid-call: the call is NOT dispatched, and the
 /// conversation's newest assistant row is the cut marker, which the next message's
 /// pass sees.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_model_that_stops_with_a_block_open_leaves_the_marker_on_top() {
+async fn a_model_stopped_at_its_bound_in_a_block_leaves_the_marker_on_top() {
     let tmp = TempDir::new().unwrap();
     let kernel = slow_kernel(&tmp).await;
     let ai = make_ai(&kernel, &id_for(&tmp, "sp_cut")).await;
@@ -448,6 +458,7 @@ async fn a_model_that_stops_with_a_block_open_leaves_the_marker_on_top() {
     let open_call =
         "going\n{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{\"type\":\"refl";
     let fp = slow(&ai, &[open_call, DONE], Duration::ZERO);
+    fp.bound.store(true, std::sync::atomic::Ordering::SeqCst);
     call(
         &kernel,
         ai.as_str(),
@@ -1054,7 +1065,7 @@ async fn status_during_a_stream_is_json() {
 }
 
 /// Only a successful generation dispatches: a pass that wrote
-/// a complete call and then stopped with another block open sends NEITHER, and the
+/// a complete call and was then stopped at its bound with another open sends NEITHER, and the
 /// marker names both as not sent.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cut_pass_sends_nothing_not_even_its_closed_calls() {
@@ -1068,6 +1079,7 @@ async fn a_cut_pass_sends_nothing_not_even_its_closed_calls() {
         "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{\"type\":\"refl";
     let pass = format!("{done_one} then {open_two}");
     let fp = slow(&ai, &[&pass, DONE], Duration::ZERO);
+    fp.bound.store(true, std::sync::atomic::Ordering::SeqCst);
     call(
         &kernel,
         ai.as_str(),

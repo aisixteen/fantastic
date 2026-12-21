@@ -7,7 +7,7 @@
 use crate::grammar::Grammar;
 use serde_json::{json, Value};
 
-use super::read::{answer_of, read};
+use super::read::{answer_of, read, read_at};
 use super::{of, DEFAULT};
 use crate::dialect::written::{closer, opener, xml_block, xml_param, NATIVE_ID};
 use crate::dialect::{self, Call};
@@ -401,7 +401,8 @@ fn verbatim_texts() {
     );
 }
 
-// S7 (our form's half): a call cut at the stream's end is open, and names what was whole
+// S7 (our form's half): a call cut at the output bound is open, and names what was whole;
+// below the bound it is a malformed call (#1306)
 #[test]
 fn open_call_names_its_head() {
     for (text, want) in [
@@ -422,7 +423,9 @@ fn open_call_names_its_head() {
             "[a done call to the caller was not sent]",
         ),
     ] {
-        let r = read(text, of(DEFAULT));
+        let below = read(text, of(DEFAULT));
+        assert!(!below.open && below.bad.is_some(), "{text}");
+        let r = read_at(text, of(DEFAULT), true);
         assert!(r.open, "{text}");
         assert_eq!(r.bad, None, "{text}");
         assert!(calls_of(Grammar::shipped(), &r.text).is_empty(), "{text}");
@@ -431,7 +434,7 @@ fn open_call_names_its_head() {
     }
     // a call inside reasoning that never closed is reasoning, not a cut call
     let r = "<think>maybe {\"name\":\"done\"";
-    assert!(!read(r, of(DEFAULT)).open);
+    assert!(!read_at(r, of(DEFAULT), true).open);
 }
 
 // R9: the goldens, as JSON-form recordings: each text is one answer, with what the layer
@@ -480,7 +483,8 @@ fn golden_corpus() {
             vec!["done"],
             false,
         ),
-        ("{\"name\":\"done\"".into(), vec![], false),
+        // a call that never closes, the provider not at its bound (#1306)
+        ("{\"name\":\"done\"".into(), vec![], true),
         // a call without arguments is malformed (no default of {}, owner 2026-12-03)
         ("{\"name\":\"done\"}".into(), vec![], true),
         (

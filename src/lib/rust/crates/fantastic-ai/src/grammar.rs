@@ -57,9 +57,9 @@ pub const XML: [&str; 5] = [
 
 /// The ids of the row header shapes ([`crate::route::header`]): the three openers, the
 /// separator and closing chars, and the words between a header's segments.
-pub const HEADERS: [&str; 13] = [
-    "reply", "from", "fold", "dot", "close", "up", "to", "msg", "re", "of", "batch", "refs",
-    "level",
+pub const HEADERS: [&str; 14] = [
+    "reply", "from", "fold", "dot", "close", "up", "to", "msg", "re", "of", "batch", "left",
+    "refs", "level",
 ];
 
 /// The fields a call carries beside the grammar's names: the control tools' argument
@@ -180,7 +180,7 @@ pub struct Grammar {
     /// The routing names, in [`ROUTING`] order.
     routing: [String; 8],
     /// The row header shapes, in [`HEADERS`] order.
-    headers: [String; 13],
+    headers: [String; 14],
     /// The readers of the `[from …]` and `[reply to …]` headers, built from `headers`.
     shapes: crate::route::header::Shapes,
     /// `{"<name>": "…"` at the start of a text: the name a call gives first.

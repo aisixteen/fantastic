@@ -410,3 +410,14 @@ test("the job's end on any line of a row that is no reply; a reply's body is nev
   assert.equal(renderer.ownCut(rows[0], "lead"), true);
   assert.equal(renderer.ownCut({ ...rows[0], attributes: { source: "web_x" } }, "lead"), false, "a person's row");
 });
+
+// #1307: an answer with no call is asked again. The words of the model stay, the harness's note does not show.
+test("the re-ask of an answer with no call is not shown; the answer is", () => {
+  const out = plain(api.shapeRows([
+    row(1, "user", "is it done?"),
+    { ...row(2, "assistant", "Yes, all three are done."), kind: "attempt" },
+    { ...row(3, "user", "[no call was dispatched] Your text was received and is kept."), kind: "attempt" },
+    row(4, "assistant", '{"name":"done","arguments":{}}'),
+  ]));
+  assert.deepEqual(out.filter((e) => e.kind === "msg").map((e) => [e.role, e.text]), [["user", "is it done?"], ["assistant", "Yes, all three are done."]]);
+});

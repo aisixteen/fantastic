@@ -427,7 +427,8 @@ fn current_out(c: &CurrentEntry, requesting: Option<&str>) -> Value {
     });
     if is_mine {
         let obj = out.as_object_mut().expect("object literal");
-        obj.insert("text".to_string(), json!(c.text));
+        // its head, as `history` shows a row's: the message itself is a stored row (#1310)
+        obj.insert("text".to_string(), json!(crate::verbs::head_of(&c.text)));
         obj.insert("text_so_far".to_string(), json!(c.text_so_far));
         if let Some(t) = &c.last_tool {
             obj.insert("last_tool".to_string(), t.clone());

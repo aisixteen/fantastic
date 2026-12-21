@@ -1172,7 +1172,7 @@ async fn open_call_is_cut() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "tr_s7").await;
     let open = r#"{"name":"send","arguments":{"routing":{"target_id":"kernel"},"payload":"#;
-    let steps = Steps::new(vec![Step::says(open, PLAIN)]);
+    let steps = Steps::new(vec![Step::cut(open, PLAIN)]);
     let (_, cut) = answered(generate(&kernel, &backend, &steps).await);
     assert!(cut);
     assert_eq!(steps.asked().len(), 1, "no retry for a cut");
@@ -1186,6 +1186,41 @@ async fn open_call_is_cut() {
         "{rows:?}"
     );
     assert!(!rows[0].contains("<call"), "{rows:?}");
+}
+
+/// A call the model left open BELOW the token limit is malformed (#1306): it is told so and
+/// asked again, and the second answer is the pass's; a whole call beside the open one does
+/// not run from the first answer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_call_left_open_below_the_limit_is_asked_again() {
+    let whole = r#"{"name":"send","arguments":{"routing":{"target_id":"notes"},"payload":{"type":"read"}}}"#;
+    let open = r#"{"name":"send","arguments":{"routing":{"target_id":"kernel"},"payload":"#;
+    for (i, first) in [open.to_string(), format!("{whole}\n{open}")]
+        .iter()
+        .enumerate()
+    {
+        for stop in [None, Some("stop"), Some("end_turn")] {
+            let tmp = TempDir::new().unwrap();
+            let (kernel, backend) = mk_kernel(&tmp, "tr_1306").await;
+            let steps = Steps::new(vec![
+                Step {
+                    stop,
+                    ..Step::says(first, PLAIN)
+                },
+                Step::says(DONE, PLAIN),
+            ]);
+            let (text, cut) = answered(generate(&kernel, &backend, &steps).await);
+            assert!(!cut, "{i} {stop:?}: no cut below the limit");
+            assert_eq!(steps.asked().len(), 2, "{i} {stop:?}: asked again");
+            assert_eq!(text, DONE, "{i} {stop:?}");
+            let told = attempt_rows(&kernel, &backend).await;
+            let said = told.last().expect("the re-ask is kept")["content"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            assert!(said.contains("a call is cut off"), "{i} {stop:?}: {said}");
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

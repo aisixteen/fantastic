@@ -1250,6 +1250,45 @@ impl Provider for SummaryProvider {
 /// EMPTY `client_id` is falsy — it takes the redacted branch and is echoed back
 /// as `''`, where rust turned it into `'cli'`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_status_gives_the_head_of_a_long_message() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel(&tmp, "rt_status_head").await;
+    let s = script(&backend, vec![pass("ack")], Duration::ZERO);
+    let release = s.hold_next();
+    let (k, b, brief) = (Arc::clone(&kernel), backend.clone(), "long\n".repeat(4000));
+    let join = tokio::spawn(async move {
+        let send = json!({"type": "send", "text": brief, "client_id": "probe"});
+        fantastic_kernel::test_support::send_settled(&k, vec![Item::new(b, send)]).await
+    });
+    assert!(until_passes(&s, 1).await, "the pass never started");
+    let ask = |v: Value| {
+        let (k, b) = (Arc::clone(&kernel), backend.clone());
+        async move {
+            fantastic_kernel::test_support::send_settled(&k, vec![Item::new(b, v)])
+                .await
+                .remove(0)
+                .result
+        }
+    };
+    let st = ask(json!({"type": "status", "client_id": "probe"})).await;
+    let text = st["current"]["text"].as_str().expect("its own message");
+    assert_eq!(text.chars().count(), 120, "a head, not the message (#1310)");
+    assert!(text.starts_with("long long "), "{text}");
+    // the message is a stored row while its pass runs: a view draws it from there
+    let rows = ask(json!({"type": "history"})).await;
+    assert!(
+        rows["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["bytes"] == json!(20_000)),
+        "{rows}"
+    );
+    drop(release);
+    let _ = join.await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn status_current_shape_is_stable() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "rt_status").await;
@@ -3660,6 +3699,15 @@ async fn the_batch_stamp_lives_inside_the_reply_tag() {
         !pass2.contains("[1 of 2 in batch"),
         "no trailing stamp line may survive: {pass2}"
     );
+    // the first reply back says one call still runs, the last says nothing of it (#1308)
+    let rows = reply_rows(&kernel, &backend).await;
+    let blocks: Vec<bool> = rows
+        .iter()
+        .flat_map(|r| r.lines())
+        .filter(|l| l.contains(" of 2 in batch "))
+        .map(|l| l.ends_with(" · 1 still running]"))
+        .collect();
+    assert_eq!(blocks, [true, false], "{pass2}");
 }
 
 /// Read the newest batch token out of a request. Anchored on the STAMP (`1 of 2 in

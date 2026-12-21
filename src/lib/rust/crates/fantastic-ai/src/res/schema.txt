@@ -350,13 +350,13 @@ Resume this agent: write one resumed row, then ONE pass reads every message held
 Text added to the resumed row.
 
 @@ verb.rows
-A view of this agent's conversation exactly as it HOLDS it in memory — its loaded head, no store read. Returns {rows, next, total, loaded}.
+A view of this agent's conversation exactly as it HOLDS it in memory — its loaded head, no store read. OLDEST FIRST: a page starts at the oldest row, and `next` is the cursor for `after` (newer rows). For the newest rows ask `history`. Returns {rows, next, total, loaded}.
 
 @@ verb.rows.after
 A row id: the page starts with the rows newer than it.
 
 @@ verb.rows.limit
-At most this many rows.
+At most this many rows, from the oldest (or from `after`).
 
 @@ verb.inquiry
 Ask this agent an inquiry: accepted at once ({accepted, re, request_id}); the answer it later gives with `inquiry_answer` reaches the asker as a message under the inquiry's pid. Sent by the chat to itself, it asks the person: accepted with the question ({accepted, re, request_id, text, kind}), shown in this chat until a message with that `re` answers it.

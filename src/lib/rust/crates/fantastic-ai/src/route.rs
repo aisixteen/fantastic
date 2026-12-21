@@ -845,7 +845,7 @@ async fn route_typed(
     // EVERY CALL GOES OUT AT ONCE, each through `Kernel::call` (concurrent,
     // side-effect order across calls undefined), and each reply is ONE message when
     // it comes (#795, Q3): never held until the batch is whole, because that would be
-    // a wait. The tag's `k of M` says how much of the batch a message is.
+    // a wait. The tag's `k of M` is the call's place, `N still running` what is to come.
     let mut items: Vec<Item> = Vec::new();
     // The deadline each item runs under, as the model is told it (parallel to
     // `items`): the call's own `timeout` as given, else the route default.
@@ -1240,6 +1240,13 @@ async fn route_typed(
                 .expect("life poisoned")
                 .clears,
         ),
+        left: tokio::sync::Mutex::new(units.iter().filter(|u| u.idx.is_some()).fold(
+            HashMap::new(),
+            |mut m, u| {
+                *m.entry(u.dest.clone()).or_insert(0) += 1;
+                m
+            },
+        )),
     };
     let owed: HashMap<String, usize> = units.iter().fold(HashMap::new(), |mut m, u| {
         *m.entry(u.dest.clone()).or_insert(0) += 1;
@@ -1265,13 +1272,13 @@ async fn route_typed(
             // THIS LAYER'S OWN TEXT (a refusal before dispatch): one message per
             // destination, now
             None => {
+                let left = batch.left.lock().await.get(&u.dest).copied().unwrap_or(0);
                 let block = batch.block(
                     "-",
                     &u.target,
                     &u.verb,
                     u.title.as_deref(),
-                    k,
-                    m,
+                    (k, m, left),
                     &u.body.unwrap_or_default(),
                 );
                 match said.iter_mut().find(|(d, _)| *d == u.dest) {
@@ -1353,12 +1360,16 @@ struct Batch {
     /// This agent's own incarnation, stops and clears when the routing decided: the
     /// chain a job its calls start belongs to.
     own: (Born, u64),
+    /// The dispatched calls whose reply has not landed yet, by where the reply goes.
+    /// Held from the count to the hand-over of the reply that says it, so the last reply
+    /// handed over never says that one still runs.
+    left: tokio::sync::Mutex<HashMap<String, usize>>,
 }
 
 impl Batch {
     /// ONE reply block, tagged — the ONE line a reply is known by, forever (in the
     /// store, in `recall` pages, and as the stub a stripped body leaves):
-    /// `[reply to <pid> · <target> <verb> · "<title>" · ↑<answer> · k of M in batch <b>]`.
+    /// `[reply to <pid> · <target> <verb> · "<title>" · ↑<answer> · k of M in batch <b> · N still running]`.
     #[allow(clippy::too_many_arguments)]
     fn block(
         &self,
@@ -1366,11 +1377,10 @@ impl Batch {
         target: &str,
         verb: &str,
         title: Option<&str>,
-        k: usize,
-        m: usize,
+        (k, m, left): (usize, usize, usize),
         body: &str,
     ) -> String {
-        let batch = (m > 1).then_some((k, m, self.token.as_str()));
+        let batch = (m > 1).then_some((k, m, self.token.as_str(), left));
         let tag = header::reply_head(
             Grammar::shipped(),
             pid,
@@ -1499,13 +1509,17 @@ impl Reply {
         if let Some(o) = &self.owed {
             let body = self.render(kernel, &out, o);
             let pid = out.pid.map_or_else(|| "-".to_string(), |t| t.0.to_string());
+            let mut left = self.batch.left.lock().await;
+            let running = left.get_mut(&o.dest).map_or(0, |n| {
+                *n = n.saturating_sub(1);
+                *n
+            });
             let text = self.batch.block(
                 &pid,
                 &o.target,
                 &o.verb,
                 o.title.as_deref(),
-                o.k,
-                o.m,
+                (o.k, o.m, running),
                 &body,
             );
             let ack = o.verb == "send" && out.status == Status::Completed && is_ack_text(&text);

@@ -916,3 +916,14 @@ test("the head shows the running total of the newest priced row, and an assistan
   assert.equal(cost.textContent, "$0.512");
   m.unmount();
 });
+
+// #1310: the message a running call answers is a stored row: a view opened meanwhile draws it once, whole.
+test("a view opened while its call runs draws the message once, from its row", async () => {
+  const pg = page();
+  const st = store();
+  st.add("user", "hello");
+  const current = { phase: "streaming", send_id: "s1", is_mine: true, text: "hello", text_so_far: "hi th" };
+  pg.mount((p) => (p["type"] === "status" ? { current } : st.answer(p)));
+  await drain();
+  assert.deepEqual(bubbles(pg.root), ["hello", "hi th"]);
+});
