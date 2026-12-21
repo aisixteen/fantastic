@@ -240,8 +240,17 @@ export function switchOf(chosen, width) {
   return { pressed, hidden: layoutFor(width) === "column", view: effectiveMode(chosen, width) };
 }
 
-/** The sidebar is hidden until mounted, and under 768px (the canvas edge to edge). */
-export const sideHidden = (mounted, width) => !mounted || layoutFor(width) === "column";
+/** The sidebar is hidden until mounted, and under 768px (the canvas edge to edge) unless the person
+ *  opened it there (`open`, #1288): then it is drawn over the column, never beside it. */
+export const sideHidden = (mounted, width, open = false) => !mounted || (layoutFor(width) === "column" && !open);
+
+/** THE SIDEBAR UNDER 768PX (#1288): the page draws it over the column (`over`), opened and closed by its own
+ *  button (shown only there, once the sidebar is mounted, `pressed` while it is open), so its lists stay
+ *  reachable at any width, on any pointer, while the canvas stays edge to edge. */
+export function sideOverlayOf(mounted, width, open) {
+  const over = layoutFor(width) === "column";
+  return { over, button: { hidden: !mounted || !over, pressed: over && open } };
+}
 
 // ─── the camera ───────────────────────────────────────────────────
 

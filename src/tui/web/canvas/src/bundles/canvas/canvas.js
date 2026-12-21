@@ -5,7 +5,7 @@ import { onMac } from "./viewer.js";
 import { CELL_MENU, closeIntent } from "./cell_menu.js";
 import { trackDrag } from "./frame_controls.js";
 import { SIDEBAR_TOPIC, VIEW_MODES, effectiveMode, fitSelect } from "./view_mode.js";
-import { DROP_SLOT, headOf, landSteps, makeOf, mcpMake, menuAt, presetsOf, groupPresetOf, pressedOf, remade, sideHidden, titleOf } from "./canvas_state.js";
+import { DROP_SLOT, headOf, landSteps, makeOf, mcpMake, menuAt, presetsOf, groupPresetOf, pressedOf, remade, sideHidden, sideOverlayOf, titleOf } from "./canvas_state.js";
 import { CanvasVM } from "./canvas_vm.js";
 import { createDocking } from "./dock_page.js";
 import { DRAG_MIME, boxCentre, decodeDrag, dropPlan, openedItems, worldAt } from "../files/drag.js";
@@ -14,7 +14,7 @@ import { mountFiles } from "../files/files_view.js";
 import { mountPreview } from "../preview/preview_view.js";
 import { mountBackground } from "../backgrounds/background_view.js";
 import { KERNEL, Renderers } from "../../client/renderers.js";
-import { effect, untracked } from "../../client/vm.js";
+import { effect, signal, untracked } from "../../client/vm.js";
 
 // THE CANVAS PAGE: one canvas, opened by URL, everything else inside it. The
 // canvas AGENT (Rust, `canvas.tools`) holds the truth — its children are the
@@ -38,6 +38,7 @@ export const PARTS = [
   "world",
   "view-switch",
   "view:",
+  "side-open",
   "full-hint",
   "frame",
   "frame-head",
@@ -191,10 +192,27 @@ export async function mountCanvas(o) {
       box: () => canvas.getBoundingClientRect(),
     });
   };
-  // the sidebar is drawn once it is mounted, and not in the phone-wide column (a tab under 768px draws the canvas edge to edge)
+  // the sidebar is drawn once it is mounted; in the phone-wide column (a tab under 768px draws the canvas edge to
+  // edge) only when its button opened it, over the column (#1288)
   let sideMounted = false;
+  const sideOpen = signal(false);
+  const sideBtn = document.createElement("button");
+  sideBtn.type = "button";
+  sideBtn.className = "side-open";
+  sideBtn.dataset["part"] = "side-open";
+  sideBtn.textContent = "lists";
+  sideBtn.setAttribute("aria-label", "kernels and agents");
+  sideBtn.addEventListener("click", () => {
+    sideOpen.value = !sideOpen.peek();
+  });
+  canvas.appendChild(sideBtn);
   const showSide = () => {
-    side.hidden = sideHidden(sideMounted, vm.width.value);
+    const width = vm.width.value;
+    const o = sideOverlayOf(sideMounted, width, sideOpen.value);
+    side.hidden = sideHidden(sideMounted, width, sideOpen.value);
+    side.classList.toggle("over", o.over);
+    sideBtn.hidden = o.button.hidden;
+    sideBtn.setAttribute("aria-expanded", String(o.button.pressed));
   };
   effect(showSide);
   const refit = () => {

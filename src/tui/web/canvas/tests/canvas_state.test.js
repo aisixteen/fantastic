@@ -31,6 +31,7 @@ import {
   groupPresetOf,
   remade,
   sideHidden,
+  sideOverlayOf,
   stateOf,
   switchOf,
   titleOf,
@@ -386,6 +387,19 @@ test("the sidebar shows once mounted, and never under 768px", () => {
   assert.equal(sideHidden(true, 1200), false);
   assert.equal(sideHidden(true, 500), true);
   assert.equal(sideHidden(false, 500), true);
+});
+
+test("under 768px the sidebar opens over the column by its button (#1288), on any pointer", () => {
+  // opened under 768px: drawn; not mounted yet: never
+  assert.equal(sideHidden(true, 500, true), false);
+  assert.equal(sideHidden(false, 500, true), true);
+  // wide, it is beside the canvas whatever the button says
+  assert.equal(sideHidden(true, 1200, false), false);
+  // the button: only under 768px, once mounted; pressed while open
+  assert.deepEqual(sideOverlayOf(true, 390, false), { over: true, button: { hidden: false, pressed: false } });
+  assert.deepEqual(sideOverlayOf(true, 767, true), { over: true, button: { hidden: false, pressed: true } });
+  assert.deepEqual(sideOverlayOf(false, 390, true), { over: true, button: { hidden: true, pressed: true } });
+  assert.deepEqual(sideOverlayOf(true, 768, true), { over: false, button: { hidden: true, pressed: false } });
 });
 
 // ─── the camera ───────────────────────────────────────────────────
