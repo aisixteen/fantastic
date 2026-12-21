@@ -37,7 +37,7 @@ first in the file; skip files defining no class). Build the map with the \
 searcher `searcher` (`grep`/`find` — reflect it: its description names what it may run; start a job with \
 {type:'start', command, args}, poll {type:'status', job_id}) and write \
 the finished map as `map.md` through the editor `notes`, one line per \
-file, nothing else. Then end your run by calling done — emit {\"name\":\"done\",\"arguments\":{}}.";
+file, nothing else. Then end your run by calling done.";
 
 /// Copy the REAL package into `repo/` + mint one synthetic module, then compute the ground
 /// truth the probe scores against (first class per file).

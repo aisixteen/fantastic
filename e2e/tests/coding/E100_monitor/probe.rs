@@ -105,7 +105,7 @@ every worker still running, and confirm with a short summary.\n\
 How you build this is your call: `{RUNNER}`'s readme (reflect it) \
 shows the pieces. Nothing needs \
 you between events — end with done; a message to you wakes you. \
-When everything is stopped, end your run by calling done — emit {{\"name\":\"done\",\"arguments\":{{}}}}.",
+When everything is stopped, end your run by calling done.",
         starts.join(", "),
         cadences.join(", ")
     )
