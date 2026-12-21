@@ -440,7 +440,7 @@ fn row(o: &Outcome) -> Value {
 /// The one short generic text of what this bundle is for: told to a client in
 /// `initialize`. Everything else a client
 /// learns is rendered from the agents' own declarations (`reflect`).
-pub const INSTRUCTIONS: &str = "A live Aisixteen Fantastic kernel: a tree of agents that all answer one verb, send. Start with `reflect` and no arguments for the agent tree and the bundles; reflect an agent before you send to it. A refusal is an ordinary result.";
+pub const INSTRUCTIONS: &str = "A live Aisixteen Fantastic kernel: a tree of agents that all answer one verb, send. Start with `reflect` and no arguments for the agent tree and the bundles; reflect an agent before you send to it. A tool call answers only an acknowledgement with a pid; its result arrives later as the server notification `notifications/settle` whose `re` is that pid. A refusal is an ordinary result.";
 
 /// What `fantastic mcp` prints to stderr on start, for a coding CLI that ran it
 /// in a shell to learn what it is: what the server is, and how to register it
@@ -694,6 +694,24 @@ mod tests {
             .map(|t| t["name"].as_str().unwrap().to_string())
             .collect();
         assert_eq!(names, vec!["reflect", "send"]);
+    }
+
+    /// A client reads that a call answers only an acknowledgement, and where its result comes.
+    #[test]
+    fn the_tools_and_the_instructions_name_the_settle_notification() {
+        let texts = tools()
+            .iter()
+            .map(|t| t["description"].as_str().unwrap_or("").to_string())
+            .chain([INSTRUCTIONS.to_string()])
+            .collect::<Vec<_>>();
+        for t in &texts {
+            assert!(
+                t.contains(SETTLE_METHOD) && t.contains("acknowledgement"),
+                "{texts:?}"
+            );
+        }
+        let items = &tools()[1]["inputSchema"]["properties"]["items"];
+        assert!(items["description"].is_string(), "{items}");
     }
 
     #[test]
