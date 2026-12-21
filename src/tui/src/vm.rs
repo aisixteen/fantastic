@@ -145,6 +145,9 @@ async fn served(
 ) -> bool {
     let Ev::Served(r) = ev else { return false };
     match r {
+        // the web host is up and no canvas recipe ran (it names its own URL below). In a
+        // `--headless` run the page is still served, so its URL is said too (#1296); in the
+        // terminal UI nothing is said, as before. `/` is not touched: it stays 404 (owner, 2026-12-20).
         Ok(None) => {
             if let Some(h) = host.filter(|_| boot.headless()) {
                 say_the_page(h, boot).await;
