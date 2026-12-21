@@ -2,15 +2,16 @@
 //! can open, named by its state folder and its name.
 //!
 //! - **Unix:** a Unix socket `fantastic-<hash>-<name>`, mode `0o600`, in this user's
-//!   own folder `fantastic-<uid>` (mode `0o700`, its owner checked) under
-//!   `$XDG_RUNTIME_DIR`, else `$TMPDIR`, else `/tmp`. A short folder keeps every state
-//!   path within a socket address's length. Only this user can connect; no token, no
-//!   port.
+//!   own folder `/tmp/fantastic-<uid>` (mode `0o700`, its owner checked). A short folder
+//!   keeps every state path within a socket address's length. Only this user can
+//!   connect; no token, no port.
 //! - **Windows:** a named pipe `\\.\pipe\fantastic-<hash>-<name>` whose security
 //!   descriptor grants its owner alone, refusing remote clients.
 //!
 //! `<hash>` is FNV-1a of the state folder's canonical path, lowercased: the kernel
-//! and every client of the same state folder name the same channel.
+//! and every client of the same state folder name the same channel. No environment
+//! variable is read: a kernel started by a service or cron and a client in a login
+//! shell have different ones, and a login's runtime folder goes away with it.
 //!
 //! A socket file whose listener is gone is STALE: `bind` replaces it, and
 //! `connect` says so. Closing removes the socket file.
@@ -114,18 +115,11 @@ mod sys {
     use std::path::{Path, PathBuf};
     use tokio::net::{UnixListener, UnixStream};
 
-    /// This user's own folder for channels: `fantastic-<uid>` under
-    /// `$XDG_RUNTIME_DIR`, else `$TMPDIR`, else `/tmp`.
+    /// This user's own folder for channels, the same in every environment.
     fn folder() -> PathBuf {
-        let base = ["XDG_RUNTIME_DIR", "TMPDIR"]
-            .iter()
-            .filter_map(std::env::var_os)
-            .map(PathBuf::from)
-            .find(|p| p.is_absolute() && p.is_dir())
-            .unwrap_or_else(|| PathBuf::from("/tmp"));
         // SAFETY: getuid has no preconditions and cannot fail
         let uid = unsafe { libc::getuid() };
-        base.join(format!("fantastic-{uid}"))
+        PathBuf::from(format!("/tmp/fantastic-{uid}"))
     }
 
     /// Make this user's folder (mode `0o700`), refusing one another user owns or
@@ -188,7 +182,9 @@ mod sys {
     }
 
     pub(crate) async fn connect(cli: &Path, name: &str) -> io::Result<Stream> {
-        let path = address(cli, name);
+        // the folder's owner is checked here too: `/tmp` is everyone's, and what a client
+        // sends (a key) must reach this user's kernel alone
+        let path = own_folder()?.join(channel_name(cli, name));
         match UnixStream::connect(&path).await {
             Ok(s) => Ok(Stream(Box::new(s) as Box<dyn Duplex>)),
             Err(e) if e.kind() == io::ErrorKind::ConnectionRefused => Err(io::Error::new(
@@ -408,6 +404,27 @@ mod tests {
             assert!(c.is_ok());
             let _s = l.accept().await.unwrap();
         });
+    }
+
+    /// The kernel and a client of one state folder may run in different environments (a
+    /// service, cron, another login): the address is the same in each.
+    #[test]
+    fn a_client_of_another_environment_reaches_the_channel() {
+        let d = scratch("env");
+        let cli = d.join("cli");
+        let had = std::env::var_os("XDG_RUNTIME_DIR");
+        rt().block_on(async {
+            std::env::remove_var("XDG_RUNTIME_DIR");
+            let _l = bind(&cli, "x.sock").unwrap();
+            std::env::set_var("XDG_RUNTIME_DIR", &d);
+            let c = connect(&cli, "x.sock").await;
+            match had {
+                Some(v) => std::env::set_var("XDG_RUNTIME_DIR", v),
+                None => std::env::remove_var("XDG_RUNTIME_DIR"),
+            }
+            assert!(c.is_ok(), "{:?}", c.err());
+        });
+        close(&cli, "x.sock");
     }
 
     #[test]
