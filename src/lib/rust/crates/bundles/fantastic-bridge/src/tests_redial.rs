@@ -134,6 +134,53 @@ async fn a_dropped_link_is_redialled_by_the_leg_with_its_watches_and_answers_aga
     assert_eq!(fwd.await.unwrap(), json!({"ok": true}));
 }
 
+/// A `ws` leg `<tag>` on `near-g`, its address set to `port`, and its own inbox.
+async fn ws_leg(
+    tmp: &TempDir,
+    tag: &str,
+    port: u16,
+) -> (Arc<Kernel>, String, fantastic_kernel::inbox::InboxReceiver) {
+    let kernel = mk_kernel_guid(tmp, "near-g").await;
+    let bid = id_for(tag, tmp);
+    create_bridge(&kernel, &bid, "far", "ws").await;
+    patch(&kernel, &bid, "host", json!("127.0.0.1"));
+    patch(&kernel, &bid, "port", json!(port));
+    let rx = kernel.ensure_inbox(&AgentId::from(bid.as_str()));
+    (kernel, bid, rx)
+}
+
+/// A LINK THE FAR SIDE REPLACED IS NOT DIALLED AGAIN (#1329): the far kernel keeps one
+/// connection per calling kernel and closes the older one when a newer says hello. A redial of the closed one would close the newer in turn, without end. `boot`
+/// still dials it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_link_the_far_side_replaced_is_not_redialled() {
+    use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+    use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+    let tmp = TempDir::new().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (kernel, bid, mut rx) = ws_leg(&tmp, "rd_replaced", port).await;
+    let boot = json!({"type": "boot"});
+    let (booted, mut far) = tokio::join!(ask(&kernel, &bid, boot.clone()), accept(&listener));
+    assert_eq!(booted["booted"], true, "{booted}");
+    far.close(Some(CloseFrame {
+        code: CloseCode::Policy,
+        reason: "replaced by a newer hello for near-g".into(),
+    }))
+    .await
+    .unwrap();
+    while let Some(Ok(_)) = far.next().await {}
+    drop(far);
+    until(&mut rx, "bridge_down", None).await;
+    let again =
+        tokio::time::timeout(std::time::Duration::from_millis(500), listener.accept()).await;
+    assert!(again.is_err(), "the replaced link was dialled again");
+    let r = ask(&kernel, &bid, json!({"type": "reflect"})).await;
+    assert_eq!(r["connected"], false, "{r}");
+    let (booted, _far) = tokio::join!(ask(&kernel, &bid, boot), accept(&listener));
+    assert_eq!(booted["booted"], true, "{booted}");
+}
+
 /// The wait before each redial attempt: at once, then one second, doubling to
 /// thirty.
 #[test]

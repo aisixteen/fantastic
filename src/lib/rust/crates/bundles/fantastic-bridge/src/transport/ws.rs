@@ -344,6 +344,12 @@ impl BridgeTransport for WsTransport {
         self.closing.lock().expect("closing poisoned").is_closed()
     }
 
+    /// The peer closed first, with 1008: `web_ws` keeps one connection per kernel.
+    fn retired(&self) -> bool {
+        let c = self.closing.lock().expect("closing poisoned");
+        c.rcvd_then_sent && c.rcvd.as_ref().is_some_and(|(code, _)| *code == 1008)
+    }
+
     async fn recv_frame(&self) -> Result<Frame, TransportError> {
         let mut rx = self.rx.lock().await;
         match rx.recv().await {

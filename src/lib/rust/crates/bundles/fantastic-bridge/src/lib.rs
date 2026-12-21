@@ -1818,6 +1818,17 @@ async fn read_loop(
     // loop is not a drop to heal: the memory transport is a test pair, and the
     // relay transport heals its own socket.
     if family == Family::Ws && state.transport_kind == "ws" {
+        // A link the far side ENDED (a newer connection of this kernel replaced it) is
+        // no drop: dialled again it would replace that one, and that one this, without
+        // end. The leg is as before its boot.
+        if state.transport.retired() {
+            let on_kernel = bridges(&kernel);
+            let mut live = on_kernel.lock();
+            if live.get(&agent_id).is_some_and(|c| Arc::ptr_eq(c, &state)) {
+                live.remove(&agent_id);
+            }
+            return;
+        }
         redial(&agent_id, &state, &kernel).await;
     }
 }

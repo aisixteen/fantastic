@@ -909,9 +909,6 @@ async fn a_dropped_link_fails_calls_fast_and_a_redial_resumes_the_watch() {
 async fn a_second_hello_for_the_guid_replaces_the_first_connection() {
     for wire in WIRES {
         let p = pair(wire, true).await;
-        if let Link::Ws(t) = &p.link {
-            t.set_up(false); // the leg's own redial would replace `newer` in pass
-        }
         let mut newer = raw_ws(p.port, &p.b_web).await;
         newer
             .send(TMessage::Text(

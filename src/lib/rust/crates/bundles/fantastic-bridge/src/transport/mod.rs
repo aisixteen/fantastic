@@ -154,6 +154,12 @@ pub trait BridgeTransport: Send + Sync {
     /// answers it itself.
     fn closed(&self) -> bool;
 
+    /// Whether the FAR side ended the link because a newer connection of this kernel
+    /// replaced it: not a drop, so not dialled again.
+    fn retired(&self) -> bool {
+        false
+    }
+
     /// The relay leg's `is_live` — a usable socket exists RIGHT NOW (not closed,
     /// not mid-reconnect). Only `relay_connector`'s reflect reads it.
     fn is_live(&self) -> bool {

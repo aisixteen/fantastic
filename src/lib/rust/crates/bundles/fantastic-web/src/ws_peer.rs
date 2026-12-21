@@ -294,7 +294,8 @@ impl PeerLink {
             settle_gone(&old.calls, guid);
             if let Some(tx) = old.out.upgrade() {
                 let _ = tx.send(Out::Close(Some(CloseFrame {
-                    code: CloseCode::Normal,
+                    // not a drop: the replaced leg does not dial again
+                    code: CloseCode::Policy,
                     reason: crate::REFUSALS
                         .render("replaced", &[("guid", &guid.to_string())])
                         .into(),
