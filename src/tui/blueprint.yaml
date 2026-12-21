@@ -269,7 +269,7 @@ agents:
                   bridge: "*"
                   display_name: "*"
                   delete_lock: "*"
-                  can: {files: {call: [list, read, watch_path, unwatch_path, watch]}}
+                  can: {files: {call: [list, read, watch_path, unwatch_path, watch, read_stream]}}
                 ai_chat.tools: *ai_chat
                 anthropic_backend.tools: *anthropic_backend
                 vllm_backend.tools: *vllm_backend
@@ -401,8 +401,8 @@ agents:
       # the one line that finds the coding agents on the person's login PATH
       programs: {call: [run]}
       # the project's files: the line its file views (a file tree, a previewer) get from
-      # it: read, list and watch
-      files: {call: [list, read, watch_path, unwatch_path, watch]}
+      # it: read (`read_stream`: a picture's and a PDF's bytes), list and watch
+      files: {call: [list, read, watch_path, unwatch_path, watch, read_stream]}
       # the kernel tree, read only: held to hand it down to a team instantiated in this
       # canvas (non-elevating: it grants only what it holds). The file lines above are the
       # read-only set a team gets too.

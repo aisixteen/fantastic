@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { norm, parentOf } from "../src/bundles/files/paths.js";
 
 // AN IN-MEMORY FILE BRIDGE for the tree and previewer tests: the verbs the page
-// calls (list, read, watch_path,
+// calls (list, read, read_stream, watch_path,
 // unwatch_path), answering as the real bridge does — refusals included. Holds
 // are ONE set, as the real bridge's are for the one caller (`user`): an
 // `unwatch_path` ends the hold whoever else wanted it, which is why the page
@@ -14,6 +14,9 @@ export class FakeBridge {
   files = new Map();
   dirs = new Set([""]);
   binary = new Set();
+  /** the most bytes of one `read_stream` reply, and a file's size said other than it is */
+  chunk = 1 << 20;
+  sizes = new Map();
   /** the paths held, as the bridge names them (`.` for the root) */
   watched = new Set();
   calls = [];
@@ -95,6 +98,14 @@ export class FakeBridge {
         const limit = Number(p["limit"] ?? 200);
         const page = all.slice(off, off + limit);
         return { path, lines: page.map((t, i) => ({ n: off + i + 1, text: t })), total: all.length, eof: off + limit >= all.length, version: versionOf(text), newline: text.endsWith("\n") };
+      }
+      case "read_stream": {
+        const text = this.files.get(path);
+        if (text === undefined) return refuse(`file '${path}' not found`, "not_found", { path });
+        const all = new TextEncoder().encode(text);
+        const off = Number(p["offset"] ?? 0);
+        const chunk = all.slice(off, off + Math.min(Number(p["length"]), this.chunk));
+        return { path, offset: off, next_offset: off + chunk.length, eof: off + chunk.length >= all.length, size: this.sizes.get(path) ?? all.length, bytes: chunk };
       }
       case "watch_path": {
         if (!this.dirs.has(path) && !this.dirs.has(parentOf(path))) return refuse(`watch_path: no directory '${parentOf(path)}' to watch '${path}' in`, "not_found", { path });

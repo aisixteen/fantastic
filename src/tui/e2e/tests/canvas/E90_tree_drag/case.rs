@@ -69,7 +69,7 @@ const CELL_A: &str = "cell_e90a";
 const CELL_B: &str = "cell_e90b";
 const CANVAS: &str = "canvas_root";
 /// The line a file view of the canvas holds on `files` (the canvas's own: read, list and watch).
-const FILE_VERBS: [&str; 5] = ["list", "read", "watch_path", "unwatch_path", "watch"];
+const FILE_VERBS: [&str; 6] = ["list", "read", "watch_path", "unwatch_path", "watch", "read_stream"];
 
 /// A run's tree and two terminals: [`TREE`], [`CELL_A`], [`CELL_B`] in wide, suffixed by the run's name in the others.
 fn ids_of(run: Run) -> [String; 3] {

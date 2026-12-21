@@ -329,6 +329,18 @@ impl<'p> Ui<'p> {
         Ok(v.as_array().cloned().unwrap_or_default())
     }
 
+    /// The pictures panel `id` has painted, each as its `alt` (one the browser could not decode is not one).
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn painted_pictures(&self, id: &str) -> crate::Result<Vec<String>> {
+        let id = serde_json::to_string(id)?;
+        let v = self
+            .run("painted_pictures", &format!("(opt(() => all(['[data-part=\"frame\"]'])) ?? []).filter(f => f.dataset.agent === {id}).flatMap(f => [...(deep(f, '[data-part=\"frame-body\"]')[0]?.shadowRoot?.querySelectorAll('img') || [])].filter(i => i.complete && i.naturalWidth > 0).map(i => i.alt))"))
+            .await?;
+        Ok(strings(&v))
+    }
+
     /// Whether any panel has drawn `text`: its markup (the frame's own and its renderer's) holds it.
     ///
     /// # Errors

@@ -973,10 +973,17 @@ mod blueprint_grant_tests {
     #[test]
     fn the_main_canvas_reaches_the_project_files_for_its_file_views() {
         let k = blueprint_kernel();
-        for verb in ["list", "read", "watch_path", "unwatch_path", "watch"] {
+        for verb in [
+            "list",
+            "read",
+            "watch_path",
+            "unwatch_path",
+            "watch",
+            "read_stream",
+        ] {
             assert!(may(&k, "canvas_root", verb, "files"), "{verb}");
         }
-        for verb in ["read_stream", "write", "edit", "undo", "delete"] {
+        for verb in ["write", "edit", "undo", "delete"] {
             assert!(!may(&k, "canvas_root", verb, "files"), "no {verb}");
         }
     }

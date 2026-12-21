@@ -188,7 +188,7 @@ const PROMPT_BRIDGE: &str = "prompt_file";
 const KEY_STORE: &str = "page_credentials";
 /// The canvas verbs a probe's AI calls: reading the canvas, placing its cells,
 /// making and deleting them.
-const CANVAS_VERBS: [&str; 10] = [
+pub const CANVAS_VERBS: [&str; 10] = [
     "reflect", "state", "move", "lock", "hide", "show", "min", "max", "create", "delete",
 ];
 
@@ -206,7 +206,7 @@ pub fn canvas_hand() -> Map<String, Value> {
     // no more than its parent holds
     m.insert(
         "files".to_string(),
-        json!({"call": ["list", "read", "watch_path", "unwatch_path", "watch"]}),
+        json!({"call": ["list", "read", "watch_path", "unwatch_path", "watch", "read_stream"]}),
     );
     m
 }
@@ -1916,7 +1916,7 @@ mod tests {
         );
         assert_eq!(
             chat["can"]["files"],
-            json!({"call": ["list", "read", "watch_path", "unwatch_path", "watch"]}),
+            json!({"call": ["list", "read", "watch_path", "unwatch_path", "watch", "read_stream"]}),
             "the main canvas's own line on the files, no more"
         );
         assert_eq!(prov["id"], "ai_x_provider");

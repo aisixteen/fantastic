@@ -2,7 +2,7 @@ import { norm, parentOf, wire } from "./paths.js";
 import { WatchLedger } from "./watch_ledger.js";
 
 // THE FILE TREE'S AND THE PREVIEWER'S CLIENT of a file agent (`file_bridge.tools`):
-// list, read and the live `watch_path`, in the bridge's
+// list, read, read_stream (a picture's and a PDF's bytes) and the live `watch_path`, in the bridge's
 // own protocol. On the canvas page it is the renderer's own agent: every call is
 // its own verb (`ctx.agent.call`), every `changed` its event (`ctx.agent.on`).
 
@@ -31,6 +31,8 @@ export const said = (r) => `${r.error}${typeof r["hint"] === "string" ? ` — ${
 
 const PAGE_LINES = 2000;
 const TRIES = 3;
+/** The bytes of one `read_stream` call. */
+const CHUNK = 1 << 20;
 
 /** The whole text file, paged. The `version` must be one on every page: a file that
  *  changes mid-read is read again, up to `TRIES` times, then said so. */
@@ -59,6 +61,32 @@ export async function readAll(b, path) {
     return { ok: true, text: lines.join("\n") + (newline && lines.length > 0 ? "\n" : ""), version: version ?? "" };
   }
   return { ok: false, refusal: { error: `${path} kept changing while it was read`, reason: "changing", hint: "read it again once the writer is done" } };
+}
+
+/** The whole file's bytes (`read_stream`, a chunk at a time). A file over `max` bytes is
+ *  refused with its `size` before a second chunk is asked for. */
+export async function readBytes(b, path, max) {
+  const chunks = [];
+  let total = 0;
+  for (let offset = 0; ; ) {
+    const r = await b.call({ type: "read_stream", path: wire(path), offset, length: CHUNK });
+    if (isRefusal(r)) return { ok: false, refusal: r };
+    const size = Number(r["size"]);
+    if (size > max) return { ok: false, refusal: { error: `${path} is ${size} bytes; the previewer reads at most ${max}`, reason: "too_large", size } };
+    const chunk = r["bytes"];
+    if (!(chunk instanceof Uint8Array)) return { ok: false, refusal: { error: `read_stream ${path}: the chunk is not bytes`, reason: "bad_reply" } };
+    chunks.push(chunk);
+    total += chunk.length;
+    if (r["eof"] === true || chunk.length === 0) break;
+    offset = Number(r["next_offset"]);
+  }
+  const bytes = new Uint8Array(total);
+  let at = 0;
+  for (const c of chunks) {
+    bytes.set(c, at);
+    at += c.length;
+  }
+  return { ok: true, bytes };
 }
 
 // ─── WATCHES, ref-counted for the whole page ────────────────────────────────

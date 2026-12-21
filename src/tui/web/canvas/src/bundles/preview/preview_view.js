@@ -4,14 +4,15 @@ import { WatchHub, agentBridge, agentChanges } from "../files/file_bridge.js";
 import { filesVM } from "../files/files_deps.js";
 import { langOf, tokens } from "./highlight.js";
 import { renderMarkdown } from "./markdown.js";
+import { human } from "./preview_model.js";
 import { PreviewVM } from "./preview_vm.js";
 import { ensurePreviewStyle } from "./styles.js";
 
 // THE PREVIEWER as a page service (`ctx.page.preview(ctx, o)`, waves §7): a file
 // agent's renderer (`file_bridge.tools`, `view: file`) gets a file or the live agent
 // drawn in its shadow root. It follows the file tree's selection or is pinned to
-// one path, shows text highlighted (and live from disk) and Markdown rendered. It is
-// READ ONLY: images and PDFs are shown as their card, a large file a page of lines
+// one path, shows text highlighted (and live from disk), Markdown rendered, a picture
+// and a PDF drawn from their bytes. It is READ ONLY; a large file is shown a page of lines
 // at a time. Every read and watch is a verb of the renderer's own agent. `preview_vm.js` holds the
 // state (the ONE shared preview: the file renderer and the tree's selection reach it through
 // `ctx.page.preview`); this draws it and calls its commands.
@@ -150,6 +151,30 @@ function largeBody(body, vm, b) {
   body.replaceChildren(pager, scroll);
 }
 
+/** A picture, drawn by `<img>` (an svg's scripts do not run there). */
+function imageBody(h, b) {
+  const wrap = document.createElement("div");
+  wrap.className = "pv-img";
+  const img = document.createElement("img");
+  img.alt = b.name;
+  img.src = h.blobUrl(b.bytes, b.mime);
+  wrap.appendChild(img);
+  h.body.replaceChildren(wrap);
+}
+
+/** A PDF, drawn by the browser's own viewer. */
+function pdfBody(h, b) {
+  const o = document.createElement("object");
+  o.className = "pv-pdf";
+  o.type = b.mime;
+  o.data = h.blobUrl(b.bytes, b.mime);
+  const none = document.createElement("div");
+  none.className = "pv-card";
+  none.textContent = `This browser cannot show the PDF inline (${human(b.bytes.length)}).`;
+  o.appendChild(none);
+  h.body.replaceChildren(o);
+}
+
 function dirBody(body, b) {
   const wrap = document.createElement("div");
   wrap.className = "pv-dir";
@@ -208,18 +233,22 @@ function drawBody(h, vm, b) {
       return dirBody(h.body, b);
     case "text":
       return textBody(h.body, b);
+    case "image":
+      return imageBody(h, b);
+    case "pdf":
+      return pdfBody(h, b);
     case "large":
       return largeBody(h.body, vm, b);
     case "agent":
       return agentBody(h, vm, b, h.mountAgentView, h.id);
     case "markdown":
-      // the canvas reads text only: an image is not fetched, its alt says so
+      // a file view reads its own file only: a picture beside it is not fetched, its alt says so
       return h.body.replaceChildren(
         renderMarkdown(b.ast, document, {
           dir: b.dir,
           open: (p) => void vm.pin(p),
           image: (img) => {
-            img.alt = `${img.alt} (not shown: the canvas reads files as text)`;
+            img.alt = `${img.alt} (not shown: this view reads its own file only)`;
           },
         }),
       );
@@ -247,6 +276,7 @@ export function mountPreview(ctx, o = {}) {
   el.innerHTML = `<div class="pv-bar"><span class="pv-title"></span><span class="pv-kind"></span></div><div class="pv-head"><span class="pv-glyph" aria-hidden="true"></span><h1 class="pv-name"></h1><span class="pv-meta"></span></div><div class="pv-note" role="status" hidden></div><div class="pv-body"></div>`;
   ctx.body.appendChild(el);
   let agentHandle = null;
+  let blobUrls = [];
   const h = {
     bar: el.querySelector(".pv-bar"),
     title: el.querySelector(".pv-title"),
@@ -263,9 +293,16 @@ export function mountPreview(ctx, o = {}) {
     keep: (m) => {
       agentHandle = m;
     },
+    blobUrl: (bytes, type) => {
+      const u = URL.createObjectURL(new Blob([bytes], { type }));
+      blobUrls.push(u);
+      return u;
+    },
     free: () => {
       agentHandle?.unmount();
       agentHandle = null;
+      for (const u of blobUrls) URL.revokeObjectURL(u);
+      blobUrls = [];
     },
   };
   const offView = view(h, vm, render);

@@ -1807,7 +1807,7 @@ pub(crate) mod create_tests {
         assert_eq!(p["records"]["file"]["bridge"], json!("project"));
         assert_eq!(
             p["records"]["file"]["can"]["project"]["call"],
-            json!(["list", "read", "watch_path", "unwatch_path", "watch"])
+            json!(["list", "read", "watch_path", "unwatch_path", "watch", "read_stream"])
         );
         assert_eq!(p["sidebar"], json!("left"));
         assert_eq!(
