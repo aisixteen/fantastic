@@ -1228,3 +1228,34 @@ test("another client's pass streams its words and thoughts live, then comes from
   assert.deepEqual(bubbles(pg.root), ["go on", "on my way"], "drawn once");
   v.unmount();
 });
+
+// #1327: the end of the pass was in the gap: its stored answer takes the live copy's place
+test("a reconnect after the answer ended drops the half-written live copy; one while it still runs keeps it", async () => {
+  const pg = page();
+  const st = store();
+  let current = null;
+  const v = pg.mount((p) => (p["type"] === "status" ? { current } : st.answer(p)));
+  await drain();
+  const me = String(pg.calls.find((c) => c["type"] === "status")?.["client_id"]);
+  const ev = (p) => pg.emit({ source: "lead", client_id: me, ...p });
+  const back = async () => {
+    pg.reconnect();
+    await drain();
+    while (pg.t.fire() > 0) await drain();
+    await drain();
+  };
+  st.add("user", "hi");
+  ev({ type: "status", phase: "thinking", detail: { send_id: "a" } });
+  ev({ type: "status", phase: "streaming", detail: { send_id: "a" } });
+  ev({ type: "part_start", kind: "text", stream_id: "s1" });
+  ev({ type: "part_delta", stream_id: "s1", text: "the ans" });
+  current = { phase: "streaming", send_id: "a", is_mine: true };
+  await back();
+  assert.deepEqual(bubbles(pg.root), ["hi", "the ans"], "it still runs");
+  // the answer is stored and the next pass runs already
+  st.add("assistant", "the answer");
+  current = { phase: "thinking", send_id: "b", is_mine: true };
+  await back();
+  assert.deepEqual(bubbles(pg.root), ["hi", "the answer"]);
+  v.unmount();
+});

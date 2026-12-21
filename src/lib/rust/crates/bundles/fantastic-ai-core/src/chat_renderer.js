@@ -710,6 +710,8 @@ export class ChatVM extends ViewModel {
   });
   placeholder = computed(() => (this.name.value ? "Message " + this.name.value : "Message"));
 
+  // the running call's send id, as its events or a status read named it
+  #pass = "";
   // the entries the running call drew live (its parts): not stored yet, so a redraw keeps
   // them after the rows it draws; they become plain entries when the call ends
   #live = [];
@@ -849,7 +851,8 @@ export class ChatVM extends ViewModel {
   }
 
   // THE AGENT'S STATE, read again on its events: whether a call runs (any client's), and its
-  // phase while none of this view's own runs
+  // phase while none of this view's own runs. Resolves to the running call's send id ("": none
+  // runs), undefined when the read said nothing
   #followStatus() {
     if (this.disposed) return Promise.resolve();
     return this.#call({ type: "status", client_id: this.me }).then(
@@ -864,6 +867,7 @@ export class ChatVM extends ViewModel {
           else if (!cur && m.phase !== "idle") this.#phase("idle");
         }
         this.#bump();
+        return str(cur, "send_id");
       },
       () => {},
     );
@@ -929,6 +933,7 @@ export class ChatVM extends ViewModel {
         // the agent's status event carries a phase
         if (!ph) break;
         if (endsCall(ph)) this.#soon();
+        else if (ph !== "retrying") this.#pass = sid;
         if (!this.#mine(p)) {
           // another client's call: Stop shows while it runs, its rows are drawn when it ends
           if (endsCall(ph)) {
@@ -1188,8 +1193,14 @@ export class ChatVM extends ViewModel {
     this.st.cmLost(this.model);
     this.#bump();
     this.#readRuns();
-    this.#followStatus().then(() => {
+    this.#followStatus().then((runs) => {
       if (this.disposed) return;
+      // the call that drew live here ended meanwhile (another may run by now): its answer is a stored row
+      if (runs !== undefined && runs !== this.#pass) {
+        this.#live = [];
+        this.#drafts = {};
+        this.#streamed = false;
+      }
       this.#inquiries();
       this.#newRows();
     });
@@ -1430,6 +1441,7 @@ export class ChatVM extends ViewModel {
     if (snap && typeof snap === "object") {
       const cur = obj(snap, "current");
       m.running = Object.keys(cur).length > 0;
+      this.#pass = str(cur, "send_id");
       if (m.running && cur.is_mine !== true && str(cur, "phase")) this.#phase(str(cur, "phase"));
       if (cur.is_mine === true) {
         // the message it answers is a stored row, drawn above (#1310)
