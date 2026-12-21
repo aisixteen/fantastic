@@ -968,24 +968,34 @@ async fn status_without_a_job_id_lists_a_pty_job_short() {
     assert_ne!(after["jobs"][0]["status"], json!("running"), "{after}");
 }
 
-/// A terminal nobody watches never freezes its program: past HIGH the reader reads on
-/// (what is printed is owed to no viewer), so the job reaches its end — with no viewer
-/// from the start, and after one replayed and left.
+/// A terminal whose output no viewer takes never freezes its program: past HIGH the
+/// reader reads on, so the job reaches its end — with nothing watching the agent, after
+/// a viewer replayed or acked and left, and with a watcher that never took this job's
+/// output (a list of agents watches every one).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn with_no_viewer_a_flood_does_not_pause_the_reader() {
     let Some(py) = python() else { return };
     let program = "import sys\nsys.stdin.readline()\n\
                    sys.stdout.write('x' * 500000 + '\\nLAST\\n')";
-    for left in [false, true] {
+    for (took, stays) in [
+        (None, false),
+        (Some(json!({"type": "output"})), false),
+        (Some(json!({"type": "ack", "chars": 0})), false),
+        (None, true),
+    ] {
         let tmp = TempDir::new().unwrap();
         let k = kernel_with(&tmp, "term_g3", json!({})).await;
         let viewer = AgentId::from("viewer_g3");
-        let _rx = watch_as_viewer(&k, "term_g3", viewer.as_str()).await;
+        let mut rx = watch_as_viewer(&k, "term_g3", viewer.as_str()).await;
+        tokio::spawn(async move { while rx.recv().await.is_some() {} });
         let jid = start_program(&k, "term_g3", &py, program).await;
-        if left {
-            call(&k, "term_g3", json!({"type": "output", "job_id": jid})).await;
+        if let Some(mut took) = took {
+            took["job_id"] = json!(jid);
+            call(&k, "term_g3", took).await;
         }
-        k.unwatch(&AgentId::from("term_g3"), &viewer).await;
+        if !stays {
+            k.unwatch(&AgentId::from("term_g3"), &viewer).await;
+        }
         let go = json!({"type": "write", "job_id": jid, "data": ENTER});
         call(&k, "term_g3", go).await;
         ended(&k, "term_g3", jid).await;

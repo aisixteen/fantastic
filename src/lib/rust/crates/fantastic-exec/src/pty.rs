@@ -7,8 +7,8 @@
 //! table: incremental UTF-8 decode (a multi-byte char split across reads is not
 //! `<?>` litter), writes in FULL and serialized per job (a bracketed paste is never
 //! truncated or interleaved), a bounded scrollback RING for re-attach, and VSCode's
-//! flow control (while something mirrors the job, the reader pauses past
-//! [`HIGH_WATERMARK`] unacked chars; a streamer's `ack` resumes it under
+//! flow control (once a viewer acks the job's output, the reader pauses past
+//! [`HIGH_WATERMARK`] unacked chars; its `ack` resumes it under
 //! [`LOW_WATERMARK`]).
 
 use std::collections::VecDeque;
@@ -48,10 +48,10 @@ struct PtyInner {
     ring_bytes: usize,
     unacked: usize,
     paused: bool,
-    /// A viewer's replay opened a re-attach grace: until its first ack or its stream's
-    /// end, the backlog does not pause the reader (the replay's own counts are not its
-    /// to ack yet).
-    reattach: bool,
+    /// No viewer has acked since the job started or was last replayed: until one does,
+    /// the backlog does not pause the reader. A watcher of the agent need not take this
+    /// job's output, and a replay's own counts are not its viewer's to ack yet.
+    grace: bool,
     eof: bool,
     decoder: encoding_rs::Decoder,
     paste_dir: Option<PathBuf>,
@@ -69,7 +69,7 @@ impl Pty {
                 ring_bytes: 0,
                 unacked: 0,
                 paused: false,
-                reattach: false,
+                grace: true,
                 eof: false,
                 decoder: encoding_rs::UTF_8.new_decoder_without_bom_handling(),
                 paste_dir: None,
@@ -161,18 +161,18 @@ pub async fn pump(
             }
             ring_add(&mut g, &out);
             g.unacked += out.chars().count();
-            (out, g.unacked > HIGH_WATERMARK)
+            (out, g.unacked > HIGH_WATERMARK && !g.grace)
         };
-        // The backlog is a viewer's, and so is the grace: with nothing mirroring the job
-        // nobody is there to ack, and what is printed is owed to no one.
+        // The viewer that acked has left: with nothing mirroring the job nobody is there
+        // to ack, and what is printed is owed to no one until another does.
         if past_high && !kernel.has_watchers(&owner).await {
             let mut g = pty.lock();
             g.unacked = 0;
-            g.reattach = false;
+            g.grace = true;
         }
         {
             let mut g = pty.lock();
-            if g.unacked > HIGH_WATERMARK && !g.reattach {
+            if g.unacked > HIGH_WATERMARK && !g.grace {
                 g.paused = true;
             }
         }
@@ -337,8 +337,8 @@ pub fn ack_reply(kernel: &Kernel, owner: &AgentId, job_id: i64, chars: u64) -> V
     };
     let (unacked, paused) = {
         let mut g = pty.lock();
-        // the re-attach grace ends at the viewer's first ack after its replay
-        g.reattach = false;
+        // the grace ends at a viewer's first ack
+        g.grace = false;
         g.unacked = g
             .unacked
             .saturating_sub(usize::try_from(chars).unwrap_or(usize::MAX));
@@ -375,7 +375,7 @@ pub fn output_reply(
         // streamed but never acked is owed to no one, so the backlog clears and
         // the reader resumes.
         g.unacked = 0;
-        g.reattach = true;
+        g.grace = true;
         if g.paused {
             g.paused = false;
             // the pump re-reads in the job's own context
