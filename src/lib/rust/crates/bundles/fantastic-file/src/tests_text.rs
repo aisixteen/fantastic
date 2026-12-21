@@ -796,11 +796,19 @@ async fn non_int_args_are_bad_arg_refusals() {
         assert_eq!(r["reason"], "bad_arg", "{bad}: {r}");
         assert_eq!(r["arg"], "offset");
     }
-    for bad in [json!("200"), json!(2.0), json!(true), json!(0), json!(-1)] {
+    for bad in [
+        json!("0200"),
+        json!(2.0),
+        json!(true),
+        json!("0"),
+        json!(-1),
+    ] {
         let r = call(&k, json!({"type": "read", "path": "n.txt", "limit": bad})).await;
         assert_eq!(r["reason"], "bad_arg", "{bad}: {r}");
         assert_eq!(r["arg"], "limit");
     }
+    let r = call(&k, json!({"type": "read", "path": "n.txt", "limit": "2"})).await;
+    assert_eq!(r["lines"].as_array().unwrap().len(), 2, "{r}");
     let r = call(&k, json!({"type": "read", "path": "n.txt"})).await;
     assert_eq!(r["lines"].as_array().unwrap().len(), 10);
     assert_eq!(r["lines"][0]["n"], 1);
@@ -813,18 +821,14 @@ async fn edit_hunk_count_must_be_an_int() {
     let k = mk(&tmp, json!({})).await;
     seed(&k, "m.py", "a = 1\n").await;
     let blob = block("a = 1", "a = 2");
-    for bad in [json!("1"), json!(1.5), json!(true), json!(0), json!(-1)] {
+    for bad in [json!("one"), json!(1.5), json!(true), json!(0), json!(-1)] {
         let r = call(
             &k,
             json!({"type": "edit", "edits": [{"path": "m.py", "hunks": bad}], "bytes": blob}),
         )
         .await;
-        // the entry judges the list; the call's own typed decode names the item field
         assert_eq!(r["reason"], "bad_arg", "{bad}: {r}");
-        assert!(
-            r["error"].as_str().unwrap().starts_with("edit: "),
-            "{bad}: {r}"
-        );
+        assert_eq!(r["arg"], "edits[0].hunks", "{bad}: {r}");
     }
     assert_eq!(text_of(&tmp, "m.py"), "a = 1\n");
 }

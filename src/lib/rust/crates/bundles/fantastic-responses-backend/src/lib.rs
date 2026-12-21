@@ -736,6 +736,17 @@ fn consume_sse(
 /// What the bundle is for — its one short man text.
 const MAN: &str = include_str!("res/man.txt");
 
+/// `sampling`: the numbers the Responses API names, each a number; any other key is the
+/// runner's own and goes as it is written.
+#[derive(JsonSchema)]
+#[allow(dead_code)]
+struct Sampling {
+    temperature: Option<f64>,
+    top_p: Option<f64>,
+    top_logprobs: Option<i64>,
+    max_tool_calls: Option<i64>,
+}
+
 /// The fields a responses_backend record carries.
 #[derive(Debug, JsonSchema)]
 pub struct ResponsesRecord {
@@ -750,6 +761,7 @@ pub struct ResponsesRecord {
     /// How the conversation is kept in the model's view.
     pub caching: Option<fantastic_ai::record::CachingMode>,
     /// Runner params merged verbatim into the request body.
+    #[schemars(with = "Option<Sampling>")]
     pub sampling: Option<Map<String, Value>>,
     /// The credential store and ref holding the key, read at each request.
     pub credentials: Credentials,

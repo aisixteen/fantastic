@@ -175,11 +175,33 @@ impl Doc {
     }
 }
 
+/// What a cell's `meta` says of its place: `x`, `y`, `w`, `h`, each a number. The canvas's
+/// own verbs declare it; the kernel's `create_agent` and `update_agent` leave a `meta` free,
+/// so it is read here by the same declaration ([`rect_of`]).
+#[must_use]
+pub fn place_schema() -> &'static Value {
+    static SCHEMA: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    SCHEMA.get_or_init(|| {
+        serde_json::to_value(schemars::schema_for!(CellRect)).expect("a place schema")
+    })
+}
+
+/// Where a cell sits, as a `meta` says it; its other keys are the caller's own.
+#[derive(schemars::JsonSchema)]
+#[allow(dead_code)]
+pub struct CellRect {
+    x: Option<f64>,
+    y: Option<f64>,
+    w: Option<f64>,
+    h: Option<f64>,
+}
+
 /// The `x`, `y`, `w`, `h` a `meta` names (only those that are finite numbers),
 /// within the bounds ([`MAX_COORD`]).
 #[must_use]
 pub fn rect_of(meta: Option<&serde_json::Map<String, Value>>) -> [Option<f64>; 4] {
-    let n = |k: &str| meta.and_then(|m| m.get(k)).and_then(Value::as_f64);
+    let meta = meta.map(|m| fantastic_kernel::typing::read_map(place_schema(), m));
+    let n = |k: &str| meta.as_ref().and_then(|m| m.get(k)).and_then(Value::as_f64);
     [
         n("x").and_then(coord),
         n("y").and_then(coord),

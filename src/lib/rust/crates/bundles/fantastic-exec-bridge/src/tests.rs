@@ -345,8 +345,8 @@ async fn an_unknown_job_id_is_not_found_on_every_verb() {
 }
 
 /// One id space: the job's id IS its kernel task id — `ps` lists it, `cancel`
-/// takes it. A string (even a stringified int) is a bad argument, never looked up:
-/// the old random 8-hex ids came back from a model as ints or infinite floats
+/// takes it, as a number or as the text of one. Any other text is a bad argument, never
+/// looked up: the old random 8-hex ids came back from a model as ints or infinite floats
 /// (`04203581`, `458e5912`) and 3.7% of jobs could not be addressed again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_job_id_is_the_jobs_task_id_and_nothing_else_names_it() {
@@ -380,22 +380,32 @@ async fn a_job_id_is_the_jobs_task_id_and_nothing_else_names_it() {
         "the job's id must be a row of `ps`: {ps}"
     );
     for verb in ["status", "stop", "interrupt", "clear", "write", "output"] {
-        let bad_arg = fantastic_kernel::test_support::send_settled(
-            &kernel,
-            vec![Item::new(
-                a.clone(),
-                json!({"type": verb, "job_id": jid.to_string()}),
-            )],
-        )
-        .await
-        .remove(0)
-        .result;
-        assert_eq!(
-            (&bad_arg["reason"], &bad_arg["arg"]),
-            (&json!("bad_arg"), &json!("job_id")),
-            "{verb}: {bad_arg}"
-        );
+        for text in ["458e5912", "04203581"] {
+            let bad_arg = fantastic_kernel::test_support::send_settled(
+                &kernel,
+                vec![Item::new(a.clone(), json!({"type": verb, "job_id": text}))],
+            )
+            .await
+            .remove(0)
+            .result;
+            assert_eq!(
+                (&bad_arg["reason"], &bad_arg["arg"]),
+                (&json!("bad_arg"), &json!("job_id")),
+                "{verb} {text}: {bad_arg}"
+            );
+        }
     }
+    let by_text = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
+            a.clone(),
+            json!({"type": "status", "job_id": jid.to_string()}),
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
+    assert_eq!(by_text["jobs"][0]["job_id"], json!(jid), "{by_text}");
     let snap = fantastic_kernel::test_support::send_settled(
         &kernel,
         vec![Item::new(
@@ -2269,8 +2279,8 @@ fn allowed_accepts_named_groups_backreferences_and_lookaround() {
     assert!(command_permitted(&backref, "go stop").is_some());
 }
 
-/// `job_id` is an INT or absent: an absent key or `null` means
-/// ALL of this agent's jobs; any other non-int — `""`, `[]`, a string, a float — is
+/// `job_id` is an INT (or the text of one) or absent: an absent key, `null` or the empty
+/// text means ALL of this agent's jobs; anything else — `[]`, a word, a float — is
 /// a bad argument, never a silent "all"; an int that names nothing is not found,
 /// echoed raw.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2288,7 +2298,7 @@ async fn job_id_is_an_int_or_absent() {
     .remove(0)
     .result;
     assert_eq!(r["jobs"], json!([]), "null job_id means ALL: {r}");
-    for not_int in [json!(""), json!([]), json!("7"), json!(7.5), json!(true)] {
+    for not_int in [json!([]), json!("seven"), json!(7.5), json!(true)] {
         let r = fantastic_kernel::test_support::send_settled(
             &kernel,
             vec![Item::new(

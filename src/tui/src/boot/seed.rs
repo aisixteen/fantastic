@@ -373,7 +373,7 @@ fn set_fields(
         .map(|(p, _)| p.clone())
         .ok_or_else(|| format!("blueprint: `{id}` is not written"))?;
     let mut rec = record_at(&here)?;
-    bundle
+    let fields = bundle
         .check_write("update_agent", fields, &rec, Some(id))
         .map_err(|r| {
             format!(
@@ -381,7 +381,7 @@ fn set_fields(
                 fantastic_kernel::error_text(&r).unwrap_or_else(|| r.to_string())
             )
         })?;
-    rec.extend(fields.clone());
+    rec.extend(fields);
     atomic::write_yaml(&here.join("agent.yaml"), &Value::Object(rec))
 }
 

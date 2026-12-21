@@ -23,7 +23,7 @@ use serde_json::{json, Map, Value};
 
 use crate::memory::MemResult;
 use crate::state::state_for;
-use crate::tool_parse::{calls_of, ToolCall};
+use crate::tool_parse::{calls_of, tools, ToolCall};
 
 /// The record option that offers the call (off by default).
 pub const FIELD: &str = "line_summaries";
@@ -169,6 +169,9 @@ async fn set(agent_id: &AgentId, kernel: &Arc<Kernel>, text: String, ts: f64) {
 /// it): kept and published. `Some` is what the model is told instead: the call holds no
 /// line.
 pub async fn take(kernel: &Arc<Kernel>, agent_id: &AgentId, call: &ToolCall) -> Option<String> {
+    if let Err(refused) = tools::read::<tools::LineSummary>(&call.arguments) {
+        return Some(crate::tool_parse::render_reply(&refused));
+    }
     let Some(text) = line_of(call) else {
         return Some(crate::REFUSALS.text("line_summary.takes_text").to_string());
     };

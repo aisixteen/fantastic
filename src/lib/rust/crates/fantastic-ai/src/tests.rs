@@ -3405,7 +3405,7 @@ async fn every_model_call_carries_the_layer_default_timeout() {
 
 /// A `timeout` that is not a number is REFUSED by name where the call is read —
 /// never dropped (defaulting the call to the layer's `send_timeout` as if the
-/// model had never written the arg), never coerced.
+/// model had never written the arg).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_malformed_timeout_arg_is_refused_by_name() {
     let tmp = TempDir::new().unwrap();
@@ -3449,7 +3449,8 @@ async fn a_malformed_timeout_arg_is_refused_by_name() {
     );
     let pass_req = sa.request(0);
     assert!(
-        pass_req.contains("timeout must be number"),
+        pass_req.contains("argument 'timeout' must be number or null, got text")
+            && pass_req.contains("soon"),
         "must carry the refusal naming the argument: {pass_req}"
     );
     assert!(
@@ -7974,7 +7975,8 @@ async fn history_by_fold_takes_an_integer_id_and_refuses_the_rest() {
             .result
         }
     };
-    for fold in [json!(f)] {
+    // the id as a number, or as the text of one
+    for fold in [json!(f), json!(f.to_string()), json!(format!(" {f} "))] {
         let h = hist(fold.clone()).await;
         assert_eq!(
             serde_json::to_string(&h["fold"]).unwrap(),
@@ -7989,14 +7991,13 @@ async fn history_by_fold_takes_an_integer_id_and_refuses_the_rest() {
             .collect();
         assert_eq!(ids, vec![r1, r2], "{fold}");
     }
-    // a `fold` that is not an integer is refused by name, never read as one
+    // a `fold` that is not an integer, nor the text of one, is refused by name
     for fold in [
         json!("abc"),
         json!(f as f64 + 0.0),
         json!(true),
         json!("+1"),
-        json!(format!(" {f} ")),
-        json!(f.to_string()),
+        json!(format!("0{f}")),
     ] {
         let h = hist(fold.clone()).await;
         assert_eq!(h["reason"], json!("bad_arg"), "{fold}: {h}");

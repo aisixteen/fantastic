@@ -147,7 +147,12 @@ const PROSE_IN_CODE: &str = include_str!("prose_in_code.txt");
 
 /// The kernel files whose prose no model reads: the checks themselves, the test
 /// support, and the resource file reader (its errors are panics of a bad file).
-const NO_MODEL_READS: [&str; 3] = ["refusal/check.rs", "test_support.rs", "texts.rs"];
+const NO_MODEL_READS: [&str; 4] = [
+    "refusal/check.rs",
+    "test_support.rs",
+    "test_support/arguments.rs",
+    "texts.rs",
+];
 
 /// THE GENERIC CHECK on the kernel (#760): no prose a model may read is built from a
 /// literal in the kernel's code beyond the listed debt. New prose goes in

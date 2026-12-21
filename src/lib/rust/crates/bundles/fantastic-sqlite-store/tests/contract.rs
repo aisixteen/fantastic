@@ -105,12 +105,12 @@ async fn replay(handler: &str, scenario: &Value) -> Vec<Value> {
 
 /// The shared file also holds steps that coerce text into numbers and accept the
 /// old `keep` string/dict forms; these stores do
-/// not (alpha: a wrongly typed argument is refused, never coerced). So the steps
-/// that rely on coercion are left out here, and every refusal the declared
+/// not: a text is read as a number only when it is one as the entry reads it (no
+/// superscript digit, no zero limit). So the steps that rely on more are left out here, and every refusal the declared
 /// verbs now give is asserted in its refusal form instead.
 fn alpha(cases: &mut Value) {
     let scenarios = cases["scenarios"].as_array_mut().unwrap();
-    // scenarios that only test coercion
+    // scenarios that only test the wider reading
     scenarios.retain(|s| {
         !matches!(
             s["name"].as_str().unwrap(),

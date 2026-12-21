@@ -161,7 +161,7 @@ An execution id, or its name.
 The numeric id.
 
 @@ verb.ack_deadletter.id.anyOf1
-The name the caller gave its own execution (text is never read as a number).
+The name the caller gave its own execution; digits that name none are the numeric id.
 
 @@ verb.kernel_start
 THE START SEQUENCE — the root must name `memory_store_id` (fail loud otherwise): boots the root, then that store, starts flushing the kernel's execution rows into it, then boots every other agent in registration order. Idempotent. Returns {started, store, booted:[ids]}.
@@ -176,7 +176,7 @@ The task's id (`ps` lists them, to a caller that holds `ps`), or the name the ca
 The numeric id.
 
 @@ verb.cancel.task_id.anyOf1
-The name the caller gave its own execution (text is never read as a number).
+The name the caller gave its own execution; digits that name none are the numeric id.
 
 @@ verb.shutdown_agents
 Stops the AGENTS, not the process: drains (new roots refused), sends `shutdown` to every agent advertising it, waits for in-flight work, cancels the rest. Returns {drained, shut:[ids], cancelled:[ids]}.

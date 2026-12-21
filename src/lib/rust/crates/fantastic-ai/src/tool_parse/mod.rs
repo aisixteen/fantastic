@@ -22,7 +22,7 @@ pub mod from_call;
 pub mod markup;
 pub mod render;
 pub mod shape;
-pub mod typed;
+pub mod tools;
 
 #[cfg(test)]
 mod tests_calls;

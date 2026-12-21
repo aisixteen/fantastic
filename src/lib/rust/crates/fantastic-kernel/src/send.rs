@@ -550,7 +550,12 @@ impl Kernel {
             }
             IdOrName::Name(s) if !s.is_empty() => {
                 let joined = self.ledger.resolve_name(s);
-                Ok((joined, Some(s.clone()), raw))
+                // digits no execution has as its name: the id of one, when there is one
+                let by_id = crate::declared::id_of(s).filter(|n| self.ledger.has(*n));
+                match (joined, by_id) {
+                    (None, Some(n)) => Ok((Some(n), None, raw)),
+                    _ => Ok((joined, Some(s.clone()), raw)),
+                }
             }
             IdOrName::Name(_) => Err(crate::refusal::bad(
                 "send",

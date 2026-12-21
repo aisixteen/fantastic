@@ -23,7 +23,7 @@ use crate::grammar::Grammar;
 use crate::helpers::mint_batch_token;
 use crate::history_view::point_to_docs;
 use crate::state::state_for;
-use crate::tool_parse::calls_of;
+use crate::tool_parse::{calls_of, tools};
 use fantastic_bundle::{py_repr_value, py_strip, quote_str};
 use fantastic_kernel::outcome::Status;
 use fantastic_kernel::{AgentId, Item, Kernel};
@@ -249,8 +249,8 @@ fn reply_as_text(out: &fantastic_kernel::Outcome) -> std::borrow::Cow<'_, Value>
 /// A title lives INSIDE the reply tag, so it may not carry the character that closes the
 /// tag, the quote that closes the title, nor a newline that would end the tag line. Capped at 140
 /// characters: it is a sentence, not a body.
-fn clean_title(raw: Option<&Value>) -> Option<String> {
-    let text = raw?.as_str()?;
+fn clean_title(raw: Option<&str>) -> Option<String> {
+    let text = raw?;
     let mut out = String::new();
     let mut gap = false;
     for c in text.chars() {
@@ -565,19 +565,20 @@ pub(crate) async fn answer_inquiry(
     let Some(client_id) = open else {
         return Some(crate::REFUSALS.text("route.nothing_asked").to_string());
     };
-    let answer = call.arguments.get("answer").cloned().unwrap_or(Value::Null);
+    let tools::InquiryAnswer { answer } = match tools::read(&call.arguments) {
+        Ok(given) => given,
+        Err(refused) => return Some(crate::tool_parse::render_reply(&refused)),
+    };
     // THE PLACEHOLDER IS NOT AN ANSWER — a model copies the shown example back
     // verbatim (e.g. "..." written as the verdict).
-    let real = answer
-        .as_str()
-        .filter(|s| !py_strip(s).trim_matches('.').is_empty());
-    let Some(real) = real else {
-        return Some(
-            crate::REFUSALS.render("route.placeholder", &[("answer", &py_repr_value(&answer))]),
-        );
-    };
+    if py_strip(&answer).trim_matches('.').is_empty() {
+        return Some(crate::REFUSALS.render(
+            "route.placeholder",
+            &[("answer", &py_repr_value(&json!(answer)))],
+        ));
+    }
     let mut body = Map::new();
-    body.insert("answer".to_string(), json!(real));
+    body.insert("answer".to_string(), json!(answer));
     close_inquiry(kernel, self_id, &client_id, body).await;
     None
 }
@@ -590,13 +591,9 @@ async fn keep_note(
     client_id: &str,
     call: &crate::tool_parse::ToolCall,
 ) -> Option<String> {
-    let of = call
-        .arguments
-        .get("of")
-        .and_then(|v| crate::tool_parse::typed::integer("of", v).ok());
-    let summary = call.arguments.get("summary").and_then(Value::as_str);
-    let (Some(of), Some(summary)) = (of, summary) else {
-        return Some(crate::REFUSALS.text("route.keep_takes").to_string());
+    let tools::Keep { of, summary } = match tools::read(&call.arguments) {
+        Ok(keep) => keep,
+        Err(refused) => return Some(crate::tool_parse::render_reply(&refused)),
     };
     if let Err(why) = crate::memory::keep_check(self_id, kernel, of) {
         return Some(why);
@@ -1042,7 +1039,8 @@ async fn route_typed(
         };
 
         let mut payload = payload.clone();
-        // the schema the target's verb is read by: its own, or its connected kernel's
+        // what the target's verb declares, its own or its connected kernel's: does it take
+        // a client
         let remote = payload
             .get("type")
             .and_then(Value::as_str)
@@ -1078,35 +1076,16 @@ async fn route_typed(
         {
             payload.insert("client_id".to_string(), json!(client_id));
         }
-        // THE PARSER READ TEXT: each value takes the type the target verb's schema
-        // states (a `limit` of `7` is the integer 7, a `path` of `007` stays text).
-        if let Err(refused) =
-            crate::tool_parse::typed::payload(&kernel, target, &mut payload, remote)
-        {
-            if let Some(rt) = reply_to {
-                units.push(Unit {
-                    dest: rt,
-                    target: target.to_string(),
-                    verb: "-".to_string(),
-                    idx: None,
-                    body: Some(crate::tool_parse::render_reply(&refused)),
-                    title: None,
-                });
-            }
-            continue;
-        }
-        // The call's own bounds are read as the numbers they are, or the call is refused.
-        let (timeout_read, retries_read) = match (
-            args.get("timeout")
-                .map(|t| crate::tool_parse::typed::routing("timeout", t))
-                .transpose(),
-            args.get("retries")
-                .map(|r| crate::tool_parse::typed::routing("retries", r))
-                .transpose(),
-        ) {
-            (Ok(t), Ok(r)) => (t, r),
-            (Err(refused), _) | (_, Err(refused)) => {
-                if let Some(rt) = reply_to {
+        // The call's own bounds, read by its declaration ([`tools::Send`]). The payload is
+        // read by the agent it goes to.
+        let bounds: tools::Send = match tools::read(args) {
+            Ok(bounds) => bounds,
+            Err(refused) => {
+                // a `reply_to` that is no id names nobody to tell
+                let told = (refused["arg"] == "reply_to")
+                    .then(|| self_id.as_str().to_string())
+                    .or(reply_to);
+                if let Some(rt) = told {
                     units.push(Unit {
                         dest: rt,
                         target: target.to_string(),
@@ -1163,34 +1142,14 @@ async fn route_typed(
         // The model may NAME the execution (dedup/join across retries) and may
         // bound its own call; each is carried in its declared type. A verb's own `id`
         // (`delete_agent`, ...) is in `payload` and reaches the target.
-        if let Some(id) = args.get("id") {
-            match serde_json::from_value::<fantastic_kernel::declared::IdOrName>(id.clone()) {
-                Ok(id) => item = item.with_id(id),
-                Err(_) => {
-                    let refused = fantastic_kernel::refusal::bad(
-                        "send",
-                        "id",
-                        crate::REFUSALS.text("route.text_or_int"),
-                    );
-                    if let Some(rt) = reply_to {
-                        units.push(Unit {
-                            dest: rt,
-                            target: target.to_string(),
-                            verb: "-".to_string(),
-                            idx: None,
-                            body: Some(crate::tool_parse::render_reply(&refused)),
-                            title: None,
-                        });
-                    }
-                    continue;
-                }
-            }
+        if let Some(id) = bounds.id {
+            item = item.with_id(id);
         }
-        if let Some(t) = timeout_read.as_ref().and_then(Value::as_f64) {
+        if let Some(t) = bounds.timeout {
             item = item.with_timeout(t);
         }
-        if let Some(r) = retries_read.as_ref().and_then(Value::as_u64) {
-            item = item.with_retries(u32::try_from(r).unwrap_or(u32::MAX));
+        if let Some(r) = bounds.retries {
+            item = item.with_retries(r);
         }
         item = item.with_reply_to(match &reply_to {
             Some(rt) => fantastic_kernel::ReplyTo::Agent(AgentId::from(rt.as_str())),
@@ -1198,8 +1157,8 @@ async fn route_typed(
         });
         items.push(item);
         deadlines.push(
-            timeout_read
-                .as_ref()
+            args.get("timeout")
+                .filter(|t| !t.is_null())
                 .map(crate::helpers::shown)
                 .unwrap_or_else(|| fantastic_bundle::py_float_repr(send_timeout)),
         );
@@ -1213,7 +1172,7 @@ async fn route_typed(
                 verb,
                 idx: Some(items.len() - 1),
                 body: None,
-                title: clean_title(args.get("title")),
+                title: clean_title(bounds.title.as_deref()),
             });
         }
     }
@@ -1872,7 +1831,7 @@ mod tests {
     #[test]
     fn a_quoted_title_round_trips_through_the_tag() {
         for g in crate::grammar::sets::sets() {
-            let title = clean_title(Some(&json!("say \"hi\" ] now"))).unwrap();
+            let title = clean_title(Some("say \"hi\" ] now")).unwrap();
             let head = header::reply_head(g, "5", ("notes", "read"), Some(&title), None, None);
             let t = header::reply(g, &head).expect("the tag reads back");
             assert_eq!(
@@ -1886,26 +1845,19 @@ mod tests {
     fn clean_title_is_stable() {
         // Runs of `]`/`\r`/`\n` collapse to ONE space, then the strip
         // (White_Space + `\x1c`–`\x1f`), then 140 CODE POINTS.
+        assert_eq!(clean_title(Some("a]]\r\nb")), Some("a b".to_string()));
+        assert_eq!(clean_title(Some("say \"hi\"")), Some("say  hi".to_string()));
         assert_eq!(
-            clean_title(Some(&json!("a]]\r\nb"))),
-            Some("a b".to_string())
-        );
-        assert_eq!(
-            clean_title(Some(&json!("say \"hi\""))),
-            Some("say  hi".to_string())
-        );
-        assert_eq!(
-            clean_title(Some(&json!("  a \u{1c}"))),
+            clean_title(Some("  a \u{1c}")),
             Some("a".to_string()),
             "the information separators are stripped; a plain `trim()` leaves them"
         );
         // 150 family emoji cut to 140 CODE POINTS (not graphemes, not bytes).
         let long = "\u{1f468}".repeat(150);
-        let cut = clean_title(Some(&json!(long))).unwrap();
+        let cut = clean_title(Some(long.as_str())).unwrap();
         assert_eq!(cut.chars().count(), 140);
-        // Non-string / strip-empty is no title at all.
-        assert_eq!(clean_title(Some(&json!(7))), None);
-        assert_eq!(clean_title(Some(&json!("\u{1d}\n"))), None);
+        // Strip-empty is no title at all.
+        assert_eq!(clean_title(Some("\u{1d}\n")), None);
         assert_eq!(clean_title(None), None);
     }
 

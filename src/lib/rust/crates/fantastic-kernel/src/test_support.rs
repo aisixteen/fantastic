@@ -18,6 +18,8 @@ use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+pub mod arguments;
+
 /// A JSON number written bare that an `f64` cannot hold: `NaN`,
 /// `Infinity` or `-Infinity`, as the exact token (see [`crate::jsonsafe`]).
 #[must_use]

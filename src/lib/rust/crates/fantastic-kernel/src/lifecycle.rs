@@ -443,6 +443,27 @@ impl Kernel {
     }
 }
 
+/// The values the create lines of a record's `can` hold (`create.what.{bundle}.{field}`)
+/// read by that bundle's record: they are set on, and compared with, the records it makes.
+pub(crate) fn read_create_lines(kernel: &Kernel, meta: &mut Map<String, Value>) {
+    let Some(Value::Object(can)) = meta.get_mut("can") else {
+        return;
+    };
+    let whats = can
+        .values_mut()
+        .filter_map(|line| line.get_mut("create")?.get_mut("what")?.as_object_mut());
+    for (name, fields) in whats.flat_map(Map::iter_mut) {
+        let (Some(bundle), Value::Object(set)) = (kernel.bundles.get(name), &*fields) else {
+            continue;
+        };
+        if let Some(read) =
+            crate::verbs::read_record(set, &crate::declared::record::RECORD, bundle.record())
+        {
+            *fields = Value::Object(read);
+        }
+    }
+}
+
 /// The refusal of a create of `bundle` as `id` under `parent` that `caller`'s
 /// lines (capped) do not allow (`shown` is the address used for the parent).
 /// Hidden parent: the unknown answer. Seen: `not_allowed` with `arg`
@@ -576,6 +597,15 @@ fn stage(
         }
     }
 
+    // THE FIELDS AS THE RECORD TYPES THEM, before a line's value is set beside them; what
+    // does not read is refused with the rest below.
+    if let Some(read) =
+        crate::verbs::read_record(&meta, &crate::declared::record::RECORD, bundle.record())
+    {
+        meta = read;
+    }
+    read_create_lines(kernel, &mut meta);
+
     // NO FIELD, NO SET (rule 8): the lines' forced values over the bundle's and the
     // creator's, and every key named by the caller's lines and the cap's.
     let mut can_forced = false;
@@ -590,7 +620,7 @@ fn stage(
     // bundle's own check first: the target's bundle judges them through its
     // shared entry (the declared shape of `can` included); the kernel only routes
     // the refusal. Then the `can` lines against the legal shape.
-    bundle.check_write("create_agent", &meta, &Map::new(), None)?;
+    let mut meta = bundle.check_write("create_agent", &meta, &Map::new(), None)?;
     if let Some(why) = bad_can(&meta) {
         return Err(crate::refusal::refusal(crate::refusal::INVALID_META, &why));
     }

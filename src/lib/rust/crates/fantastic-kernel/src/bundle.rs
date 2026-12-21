@@ -83,8 +83,13 @@ pub trait Bundle: sealed::Sealed + Send + Sync {
     /// THE RECORD'S SHARED ENTRY: check the fields a `create_agent` / `update_agent`
     /// would set on an agent of this bundle against the bundle's own record declaration
     /// and the fields every record has ([`crate::declared::record`]). The kernel asks
-    /// the target's bundle; it judges no field itself. `Err` is the refusal.
-    fn check_record(&self, verb: &str, fields: &Map<String, Value>) -> Result<(), Value> {
+    /// the target's bundle; it judges no field itself. `Ok` carries the fields as the
+    /// declarations type them, `Err` is the refusal.
+    fn check_record(
+        &self,
+        verb: &str,
+        fields: &Map<String, Value>,
+    ) -> Result<Map<String, Value>, Value> {
         crate::verbs::check_record(
             verb,
             self.name(),
@@ -97,17 +102,17 @@ pub trait Bundle: sealed::Sealed + Send + Sync {
     /// THE WRITE'S SHARED ENTRY: the record's fields ([`Bundle::check_record`]), then
     /// the bundle's own [`Bundle::validate_meta`] over what changes against `current`
     /// (empty at create). `id` names the agent in a `validate_meta` refusal (update).
-    /// `Err` is the refusal; the kernel only routes it.
+    /// `Ok` carries the fields to write, `Err` is the refusal; the kernel only routes it.
     fn check_write(
         &self,
         verb: &str,
         fields: &Map<String, Value>,
         current: &Map<String, Value>,
         id: Option<&str>,
-    ) -> Result<(), Value> {
-        self.check_record(verb, fields)?;
-        match self.validate_meta(fields, current) {
-            None => Ok(()),
+    ) -> Result<Map<String, Value>, Value> {
+        let fields = self.check_record(verb, fields)?;
+        match self.validate_meta(&fields, current) {
+            None => Ok(fields),
             Some(why) => {
                 let mut r = crate::refusal::refusal(crate::refusal::INVALID_META, why);
                 if let Some(id) = id {

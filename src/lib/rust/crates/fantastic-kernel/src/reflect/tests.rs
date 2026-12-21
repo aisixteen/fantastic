@@ -663,9 +663,10 @@ async fn tree_none_omits_the_tree_and_a_value_the_declaration_lacks_is_refused()
         let r = kernel_reflect(&kernel, json!({"type": "reflect", "tree": flag.clone()}))
             .await
             .result;
-        if flag.is_null() {
-            // an explicit null is an absent argument
-            assert!(r["tree"].is_object(), "tree=null: {r}");
+        if flag.is_null() || flag == "" {
+            // an explicit null is an absent argument, and so is an empty text: no word
+            // is empty
+            assert!(r["tree"].is_object(), "tree={flag}: {r}");
             continue;
         }
         assert_eq!(r["reason"], "bad_arg", "tree={flag}: {r}");

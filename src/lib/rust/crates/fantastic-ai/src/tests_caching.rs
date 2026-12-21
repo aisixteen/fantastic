@@ -228,9 +228,10 @@ fn caching_is_an_enum_of_two_modes_and_refuses_anything_else() {
             "{gone}: an unknown mode is refused by name"
         );
     }
-    // the primer is a row id: a number, never text
+    // the primer is a row id: a number, or the text of one
     assert_eq!(check(json!({"cache_primer_until": 12})), None);
-    assert!(check(json!({"cache_primer_until": "12"})).is_some());
+    assert_eq!(check(json!({"cache_primer_until": "12"})), None);
+    assert!(check(json!({"cache_primer_until": "twelve"})).is_some());
 }
 
 // ─── the two modes over one history ───────────────────────────────────────

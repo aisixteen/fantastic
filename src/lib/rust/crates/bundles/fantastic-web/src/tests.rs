@@ -2206,13 +2206,13 @@ async fn reflect_sentence_and_verbs_are_exact() {
 }
 
 /// The record's `host`, `bind` and `port` are judged by the record declaration at
-/// the write: an empty text or a port that is not a number never reaches a read.
+/// the write: an empty text or a port that is no number never reaches a read.
 #[test]
 fn the_record_declaration_refuses_an_empty_host_or_bind_and_a_text_port() {
     for (field, bad) in [
         ("host", json!("")),
         ("bind", json!("")),
-        ("port", json!("8080")),
+        ("port", json!("http")),
     ] {
         let mut meta = Map::new();
         meta.insert(field.into(), bad.clone());
@@ -3757,7 +3757,7 @@ async fn the_hosts_record_is_checked_by_its_declaration() {
     let kernel = mk_kernel(&tmp, false, false);
     for (field, value) in [
         ("colour", json!("red")),
-        ("port", json!("8080")),
+        ("port", json!("http")),
         ("allowed_origins", json!("https://ui.example")),
         ("host", json!("")),
     ] {
@@ -3807,7 +3807,7 @@ async fn fetch_file_is_checked_by_its_declaration() {
             "fetch_file: missing argument 'offset'",
         ),
         (
-            json!({"agent_id": "x", "path": "a", "offset": "0", "length": 1}),
+            json!({"agent_id": "x", "path": "a", "offset": "start", "length": 1}),
             "fetch_file: argument 'offset' must be int",
         ),
         (

@@ -779,3 +779,16 @@ async fn the_login_read_is_a_step_and_its_settle_signs_in() {
         out.result
     );
 }
+
+/// Every argument, given as text, is read as the type it is declared; a wrong one is
+/// refused by its path.
+#[test]
+fn every_declared_argument_reads_from_text_and_refuses_by_its_path() {
+    use fantastic_kernel::test_support::arguments::{unread, unrefused};
+    let wrong = [
+        unread(&crate::MailBundle::default()),
+        unrefused(&crate::MailBundle::default()),
+    ]
+    .concat();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

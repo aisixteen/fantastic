@@ -1612,9 +1612,13 @@ async fn verb_docs_of_an_agent_render_its_dynamic_verbs_beside_the_bundles_own()
         send("a1", json!({"type": "own_a1", "x": 3})).await,
         json!({"ok": true})
     );
-    let r = send("a1", json!({"type": "own_a1", "x": "3"})).await;
     assert_eq!(
-        r["error"], "own_a1: argument 'x' must be int, got str",
+        send("a1", json!({"type": "own_a1", "x": "3"})).await,
+        json!({"ok": true})
+    );
+    let r = send("a1", json!({"type": "own_a1", "x": "three"})).await;
+    assert_eq!(
+        r["error"], "own_a1: argument 'x' must be int, got text \"three\"",
         "{r}"
     );
     let r = send("a1", json!({"type": "own_a2", "x": 3})).await;

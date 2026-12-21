@@ -76,6 +76,12 @@ argument {arg} must match exactly one shape, got {got}
 @@ check.type
 argument {arg} must be {want}, got {got}
 
+@@ got.text
+text "{text}"
+
+@@ got.text_cut
+text "{text}…"
+
 @@ check.unknown
 unknown argument {arg}
 
@@ -89,16 +95,16 @@ only one of {names} may be given
 absent — handler_module is fixed at create_agent, parent_id is the tree's, and root_path/ctx/parent name substrate wiring: no record field carries them
 
 @@ record.unknown
-{verb}: {bundle} has no record field {field}
+{bundle} has no record field {field}
 
 @@ record.takes
 a {bundle} record takes — {fields}
 
 @@ record.type
-{verb}: record field {field} must be {want}, got {got}
+record field {field} must be {want}, got {got}
 
 @@ record.missing
-{verb}: a {bundle} record needs field {field}
+a {bundle} record needs field {field}
 
 @@ either
 {a} or {b}

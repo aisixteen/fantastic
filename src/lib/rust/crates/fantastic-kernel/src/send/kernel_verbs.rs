@@ -116,8 +116,8 @@ pub(super) async fn handle_kernel_verb(
         // resources (OS subprocesses, PTYs, sockets) die with it. An unknown or
         // already-finished id returns {cancelled:false} — it does not pretend.
         // `task_id` is the declared `IdOrName`: a number is the task's id, text is the
-        // NAME a caller gave its own execution — the ledger resolves it. Text is never
-        // read as a number. Either resolving to nothing is an honest
+        // NAME a caller gave its own execution — the ledger resolves it — and a text of
+        // digits no such execution has is the id. Either resolving to nothing is an honest
         // `{cancelled:false}`, not a refusal: the kernel does not pretend to know whether
         // a stranger's id ever existed.
         //
@@ -128,7 +128,10 @@ pub(super) async fn handle_kernel_verb(
             let viewer = crate::send::current_origin();
             let resolved = match args.task_id {
                 IdOrName::Id(n) => Some(n),
-                IdOrName::Name(name) => kernel.ledger.resolve_own_name(&name, viewer.as_ref()),
+                IdOrName::Name(name) => kernel
+                    .ledger
+                    .resolve_own_name(&name, viewer.as_ref())
+                    .or_else(|| crate::declared::id_of(&name)),
             };
             let reachable = |n: i64| match &viewer {
                 None => true,
@@ -353,7 +356,7 @@ async fn update_agent(kernel: &Arc<Kernel>, args: crate::declared::kernel::Updat
     // The patch is the declared arguments' remainder: every field of the record to
     // change. Capture changed-field names so the lifecycle event carries the
     // changed field names.
-    let patch: Map<String, Value> = args.fields;
+    let mut patch: Map<String, Value> = args.fields;
     let carried = args.meta;
     let changed: Vec<String> = patch.keys().cloned().collect();
     let origin = crate::send::current_origin();
@@ -417,9 +420,11 @@ async fn update_agent(kernel: &Arc<Kernel>, args: crate::declared::kernel::Updat
         Some(bundle) => bundle.check_write("update_agent", &patch, &current, Some(&id.0)),
         None => crate::declared::bare_record::check("update_agent", &patch),
     };
-    if let Err(refused) = judged {
-        return refused;
+    match judged {
+        Ok(read) => patch = read,
+        Err(refused) => return refused,
     }
+    crate::lifecycle::read_create_lines(kernel, &mut patch);
     // `can` LINES, judged at write time against the legal shape (their declared
     // shape was the entry's, above).
     if let Some(why) = crate::lifecycle::bad_can(&patch) {
@@ -450,7 +455,6 @@ async fn update_agent(kernel: &Arc<Kernel>, args: crate::declared::kernel::Updat
     // the parent's cap, or naming no agent) is refused. The operator stays
     // ungated: its write lands without its lines over the parent's cap (trimmed
     // as a narrowed line trims), so nothing it writes fails the next load.
-    let mut patch = patch;
     if let Some(new) = patch.get("can").cloned() {
         if origin.is_some() {
             if let Err(why) = crate::authz::glue::check_live(
@@ -592,7 +596,8 @@ fn updated_reply(
 /// operator: any). The ack is a row in the kernel's store (`kind: ack`); an acked
 /// dead letter may be pruned.
 async fn ack_deadletter(kernel: &Arc<Kernel>, id: &IdOrName) -> Result<Value, Value> {
-    // the declared type decides: a number is an execution's id, text its name
+    // a number is an execution's id; a text its name, or its id when no execution has
+    // that name
     let raw = match id {
         IdOrName::Id(n) => json!(n),
         IdOrName::Name(s) => json!(s),
@@ -602,10 +607,18 @@ async fn ack_deadletter(kernel: &Arc<Kernel>, id: &IdOrName) -> Result<Value, Va
         .ledger_entries()
         .await
         .map_err(|e| crate::executions::raised("RuntimeError", &e))?;
-    let hit = entries.into_iter().find(|e| match id {
-        IdOrName::Id(n) => e.get("id").and_then(Value::as_i64) == Some(*n),
-        IdOrName::Name(_) => e.get("name") == Some(&raw),
-    });
+    let of_id = |n: i64| {
+        entries
+            .iter()
+            .find(|e| e.get("id").and_then(Value::as_i64) == Some(n))
+    };
+    let hit = match id {
+        IdOrName::Id(n) => of_id(*n),
+        IdOrName::Name(name) => entries
+            .iter()
+            .find(|e| e.get("name") == Some(&raw))
+            .or_else(|| crate::declared::id_of(name).and_then(of_id)),
+    };
     let mine = hit.filter(|e| match &viewer {
         None => true,
         Some(v) => e.get("_caller").and_then(Value::as_str) == Some(v.0.as_str()),

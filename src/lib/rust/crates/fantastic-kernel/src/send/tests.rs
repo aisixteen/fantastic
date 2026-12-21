@@ -2764,7 +2764,7 @@ async fn ack_deadletter_refusals_and_acks_are_byte_exact() {
 
     let missing = r#"{"error":"ack_deadletter: argument 'id' must be int|string, got NoneType","reason":"bad_arg","hint":"ack_deadletter takes — args: id:int|string (req). id: An execution id, or its name.","arg":"id","verb":"ack_deadletter"}"#;
     assert_eq!(ack(Value::Null).await, missing);
-    // text is a NAME, never a number: an empty one names no execution
+    // an empty text names no execution
     assert_eq!(
         ack(json!("")).await,
         r#"{"error":"ack_deadletter: no execution '' of yours in the ledger","reason":"not_found","arg":"id"}"#
@@ -2783,8 +2783,8 @@ async fn ack_deadletter_refusals_and_acks_are_byte_exact() {
             r#"{{"error":"ack_deadletter: execution {did} is 'completed', not a dead letter — only failed / timed_out / cancelled work is acknowledged","reason":"bad_arg","arg":"id"}}"#
         )
     );
-    // by NAME, then again by its id: acked, then already acked; the id's decimal
-    // TEXT is a name, not the id
+    // by NAME, then again by its id, a number or its digits as text: acked, then
+    // already acked
     assert_eq!(
         ack(json!("dl_job")).await,
         format!(r#"{{"acked":true,"id":{fid}}}"#)
@@ -2795,9 +2795,19 @@ async fn ack_deadletter_refusals_and_acks_are_byte_exact() {
     );
     assert_eq!(
         ack(json!(fid.to_string())).await,
-        format!(
-            r#"{{"error":"ack_deadletter: no execution '{fid}' of yours in the ledger","reason":"not_found","arg":"id"}}"#
-        )
+        format!(r#"{{"acked":true,"id":{fid},"already":true}}"#)
+    );
+    // digits an execution has as its NAME are that one
+    let named = crate::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from("nr"), json!({"type": "raise"})).with_id("7000001")],
+    )
+    .await
+    .remove(0);
+    let nid = named.pid.expect("an id").0;
+    assert_eq!(
+        ack(json!("7000001")).await,
+        format!(r#"{{"acked":true,"id":{nid}}}"#)
     );
 }
 

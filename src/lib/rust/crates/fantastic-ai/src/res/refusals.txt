@@ -272,17 +272,11 @@ inquiry_answer: nothing asked you in this run — an answer goes to an inquiry y
 @@ route.placeholder
 that is the PLACEHOLDER, not an answer — `answer` came back as {answer}. Say what you actually concluded.
 
-@@ route.keep_takes
-keep: it takes `of` the id of the reply and `summary` what to keep of it
-
 @@ route.exec_job_open
 [exec job 
 
 @@ route.reply_to_unknown
 reply_to={reply_to} names no agent, so nothing was dispatched to {target}. `reply_to` is where this call's reply goes (left out: back to you) and never reaches the target — an argument of the target's verb needs the name its docs give.
-
-@@ route.text_or_int
-text or an integer
 
 @@ route.deadline
 your message to {target} hit its {deadline}s deadline → dead letter {pid}; resend or drop

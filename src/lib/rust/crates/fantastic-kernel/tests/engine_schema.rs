@@ -62,6 +62,12 @@ fn a_map_of_declared_objects_is_checked_entry_by_entry() {
     .unwrap();
     assert_eq!(ok["routes"]["b"]["wait"], 5);
 
+    // a number given as text, in an entry of the map
+    let ok = call(json!({"type":"wire","store":"abc",
+        "routes":{"a":{"target":"7","wait":"3"}}}))
+    .unwrap();
+    assert_eq!(ok["routes"]["a"], json!({"target":"7","wait":3}));
+
     let r = refusal(json!({"type":"wire","store":"abc","routes":{"a":{"wait":1}}}));
     assert_eq!(r["reason"], "missing_arg");
     assert_eq!(r["arg"], "routes.a.target");
@@ -70,7 +76,8 @@ fn a_map_of_declared_objects_is_checked_entry_by_entry() {
     assert_eq!(r["reason"], "bad_arg");
     assert_eq!(r["arg"], "routes.a.extra");
 
-    let r = refusal(json!({"type":"wire","store":"abc","routes":{"a":{"target":"x","wait":"3"}}}));
+    let r =
+        refusal(json!({"type":"wire","store":"abc","routes":{"a":{"target":"x","wait":"long"}}}));
     assert_eq!(r["arg"], "routes.a.wait");
     assert!(r["error"].as_str().unwrap().contains("must be int"));
 
@@ -397,4 +404,123 @@ fn null_is_refused_where_the_type_does_not_include_null() {
     );
     let r = validate("v", &versions(), &json!({"versions": null})).unwrap_err();
     assert_eq!(r["arg"], "versions");
+}
+
+// ─── a call given as text (#1313) ────────────────────────────────────────────
+
+/// A verb with one argument of every shape a declaration has.
+fn every_shape() -> Value {
+    json!({"type": "object", "additionalProperties": false, "required": ["path"],
+    "properties": {
+        "path": {"type": "string"},
+        "limit": {"type": ["integer", "null"], "minimum": 1, "maximum": 500},
+        "style": {"type": "string", "enum": ["calm", "loud"]},
+        "edits": {"type": "array", "items": {"type": "object", "additionalProperties": false,
+            "required": ["file"],
+            "properties": {"file": {"type": "string"}, "hunks": {"type": ["integer", "null"]}}}},
+        "prices": {"type": "object", "additionalProperties": {"type": "object",
+            "properties": {"input": {"type": "number"}}}},
+        "line": {"oneOf": [
+            {"type": "object", "required": ["call"], "additionalProperties": false,
+             "properties": {"call": {"type": "array", "items": {"type": "string"}}}},
+            {"type": "object", "required": ["call", "times"], "additionalProperties": false,
+             "properties": {"call": {"type": "array", "items": {"type": "string"}},
+                            "times": {"type": "integer"}}}
+        ]},
+        "key": {"type": "string", "minLength": 9, "writeOnly": true},
+        "dry_run": {"type": "boolean", "default": false}
+    }})
+}
+
+#[test]
+fn a_call_given_as_text_is_the_typed_call() {
+    let text = json!({"type": "v", "path": "007", "limit": "20", "style": " calm\n",
+        "edits": [{"file": "a", "hunks": "1"}, {"file": "b"}],
+        "prices": {"m.1": {"input": "1.5"}},
+        "line": {"call": ["send"], "times": "3"}});
+    let typed = json!({"path": "007", "limit": 20, "style": "calm",
+        "edits": [{"file": "a", "hunks": 1}, {"file": "b"}],
+        "prices": {"m.1": {"input": 1.5}},
+        "line": {"call": ["send"], "times": 3}, "dry_run": false});
+    assert_eq!(validate("v", &every_shape(), &text).unwrap(), typed);
+}
+
+#[test]
+fn every_fault_is_told_in_one_reply_by_its_full_path() {
+    let r = validate(
+        "v",
+        &every_shape(),
+        &json!({"limit": "many", "style": "soft",
+                "edits": [{"file": "a", "hunks": "two"}, {"hunks": "2", "x": "1"}],
+                "prices": {"m.1": {"input": "1,5"}},
+                "line": {"call": "send", "times": "3"},
+                "dryrun": "true"}),
+    )
+    .unwrap_err();
+    assert_eq!(
+        r["error"].as_str().unwrap().lines().collect::<Vec<_>>(),
+        [
+            "v: argument 'limit' must be int >= 1 <= 500 or null, got text \"many\"",
+            "v: argument 'style' must be 'calm'|'loud', got text \"soft\"",
+            "v: argument 'edits[0].hunks' must be int or null, got text \"two\"",
+            "v: unknown argument 'edits[1].x'",
+            "v: missing argument 'edits[1].file'",
+            "v: argument 'prices.m.1.input' must be number, got text \"1,5\"",
+            "v: argument 'line.call' must be list[string], got text \"send\"",
+            "v: unknown argument 'dryrun'",
+            "v: missing argument 'path'",
+        ]
+    );
+    assert_eq!(r["arg"], "limit", "the first one");
+    assert_eq!(r["reason"], "bad_arg");
+    assert_eq!(r["verb"], "v");
+    assert!(
+        r["hint"]
+            .as_str()
+            .unwrap()
+            .starts_with("v takes — args: path:string (req), "),
+        "{r}"
+    );
+}
+
+#[test]
+fn a_limit_is_judged_on_the_value_read() {
+    for (text, fits) in [("0", false), ("1", true), ("500", true), ("9999", false)] {
+        let r = validate("v", &every_shape(), &json!({"path": "a", "limit": text}));
+        assert_eq!(r.is_ok(), fits, "{text}: {r:?}");
+    }
+    let r = validate("v", &every_shape(), &json!({"path": "a", "limit": "0"})).unwrap_err();
+    assert_eq!(
+        r["error"],
+        "v: argument 'limit' must be int >= 1 <= 500 or null, got int"
+    );
+}
+
+#[test]
+fn what_was_given_is_repeated_short_on_one_line_and_never_a_secret() {
+    let long = format!("a\nb{}", "é".repeat(80));
+    let r = validate("v", &every_shape(), &json!({"path": "a", "limit": long})).unwrap_err();
+    let shown = format!("got text \"a\\nb{}…\"", "é".repeat(57));
+    assert!(r["error"].as_str().unwrap().ends_with(&shown), "{r}");
+    let r = validate("v", &every_shape(), &json!({"path": "a", "key": "s3cr3t"})).unwrap_err();
+    assert_eq!(
+        r["error"],
+        "v: argument 'key' must be string of at least 9 character(s), got str"
+    );
+}
+
+#[test]
+fn a_call_with_nothing_to_read_is_not_copied() {
+    let schema = json!({"type": "object", "properties": {
+        "limit": {"type": "integer"}, "ids": {"type": "array", "items": {"type": "string"}}}});
+    let typed = json!({"type": "v", "limit": 5, "ids": ["1"]});
+    assert!(matches!(
+        verbs::check("v", &schema, &typed).unwrap(),
+        verbs::Args::Borrowed(_)
+    ));
+    let text = json!({"type": "v", "limit": "5", "ids": ["1"]});
+    assert!(matches!(
+        verbs::check("v", &schema, &text).unwrap(),
+        verbs::Args::Owned(_)
+    ));
 }

@@ -557,19 +557,25 @@ async fn a_row_holding_a_non_json_number_is_refused_and_the_store_survives() {
 }
 
 #[tokio::test]
-async fn digit_string_refs_are_refused_as_not_row_ids() {
+async fn refs_are_row_ids_written_as_numbers_or_digits() {
     let k = store();
     let first = append(&k, "alice", json!([{"kind": "msg", "content": "a"}])).await;
     let rid = first["ids"][0].as_i64().unwrap();
     let r = append(
         &k,
         "alice",
-        json!([{"kind": "fold", "content": "f", "refs": [rid.to_string()]}]),
+        json!([{"kind": "fold", "content": "f", "refs": ["the first"]}]),
     )
     .await;
     assert_eq!(r["reason"], "bad_arg", "{r}");
     assert_eq!(r["arg"], "rows[0].refs[0]", "{r}");
-    // The int ref is found.
+    let r = append(
+        &k,
+        "alice",
+        json!([{"kind": "fold", "content": "f", "refs": [rid.to_string()]}]),
+    )
+    .await;
+    assert_eq!(r["appended"], 1, "digits are read as the row id: {r}");
     let r = append(
         &k,
         "alice",
@@ -687,7 +693,7 @@ async fn arg_refusals_carry_error_reason_arg_in_that_order() {
     // a row id that is not a kernel int and refs that are not row ids are the engine's refusals
     for (payload, at) in [
         (
-            json!({"type": "append", "rows": [{"id": "5"}]}),
+            json!({"type": "append", "rows": [{"id": "five"}]}),
             "rows[0].id",
         ),
         (json!({"type": "append", "rows": [{"id": 0}]}), "rows[0].id"),
@@ -720,15 +726,15 @@ async fn arg_refusals_carry_error_reason_arg_in_that_order() {
 
 #[tokio::test]
 async fn limits_and_ids_are_typed_integers() {
-    // `limit`/`width` are integers: 0 falls back to the default; text, a float, a
-    // bool and a negative number are refused by name.
+    // `limit`/`width` are integers, a text of digits is read as one; any other text, a
+    // float, a bool and a negative number are refused by name.
     let k = store();
     let rows: Vec<Value> = (1..=5)
         .map(|i| json!({"id": i, "content": format!("needle {i}")}))
         .collect();
     append(&k, "alice", Value::Array(rows)).await;
     let hits = |r: &Value| r["matches"].as_array().unwrap().len();
-    for (limit, want) in [(json!(2), 2), (json!(3), 3)] {
+    for (limit, want) in [(json!(2), 2), (json!(3), 3), (json!("3"), 3)] {
         let r = call(
             &k,
             json!({"type": "search", "query": "needle", "limit": limit.clone()}),
@@ -739,7 +745,13 @@ async fn limits_and_ids_are_typed_integers() {
         assert_eq!(r["total"], json!(5), "limit={limit}");
         assert_eq!(r["truncated"], json!(want < 5), "limit={limit}");
     }
-    for limit in [json!("3"), json!(" 2 "), json!(-1), json!(2.0), json!(true)] {
+    for limit in [
+        json!("three"),
+        json!("2.0"),
+        json!(-1),
+        json!(2.0),
+        json!(true),
+    ] {
         let r = call(
             &k,
             json!({"type": "search", "query": "needle", "limit": limit.clone()}),
@@ -757,7 +769,7 @@ async fn limits_and_ids_are_typed_integers() {
     .await;
     assert_eq!(r["matches"][0]["text"], json!("nee"));
     // a row-id list takes integers only
-    let r = call(&k, json!({"type": "read", "ids": ["1"]}), Some("alice")).await;
+    let r = call(&k, json!({"type": "read", "ids": ["one"]}), Some("alice")).await;
     assert_eq!(r["reason"], json!("bad_arg"), "{r}");
     assert_eq!(r["arg"], json!("ids[0]"), "{r}");
 }

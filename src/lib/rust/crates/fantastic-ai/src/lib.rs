@@ -140,6 +140,10 @@ pub use verbs::SEND_TIMEOUT_SECS;
 pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
     fantastic_kernel::texts::Texts::new(include_str!("res/schema.txt"));
 
+/// The descriptions of the calls a model writes ([`tool_parse::tools`]), by key.
+pub(crate) static TOOL_TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/tools.txt"));
+
 /// This crate's refusal texts, by key (#760); the older ones still owe their move here.
 pub(crate) static REFUSALS: fantastic_kernel::texts::Texts =
     fantastic_kernel::texts::Texts::new(include_str!("res/refusals.txt"));

@@ -851,6 +851,25 @@ mod tests {
         }
     }
 
+    /// Every argument of every registered agent, given as text, is read as the type it is
+    /// declared.
+    #[test]
+    fn every_declared_argument_reads_from_text() {
+        use fantastic_kernel::test_support::arguments;
+        let reg = registry_with(std::path::Path::new("."), &[]);
+        let wrong = arguments::of_each(&reg, arguments::unread);
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// A wrong text for any argument of any registered agent is refused by its full path.
+    #[test]
+    fn every_declared_argument_refuses_by_its_path() {
+        use fantastic_kernel::test_support::arguments;
+        let reg = registry_with(std::path::Path::new("."), &[]);
+        let wrong = arguments::of_each(&reg, arguments::unrefused);
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
     /// An embedder's bundle (#248): answers every call with a fixed reply.
     struct ExtraProbe;
 

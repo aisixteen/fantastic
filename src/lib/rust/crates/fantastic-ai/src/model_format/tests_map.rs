@@ -400,7 +400,7 @@ fn every_marker_names_its_id_and_the_recall_call() {
                 decl.name()
             );
             assert_eq!(
-                crate::tool_parse::typed::integer("id", &a["payload"]["id"]).ok(),
+                a["payload"]["id"].as_i64(),
                 Some(id),
                 "{} {kind}: {call}",
                 decl.name()

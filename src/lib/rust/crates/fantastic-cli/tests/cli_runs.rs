@@ -951,7 +951,7 @@ fn a_non_finite_kv_argument_round_trips_instead_of_panicking() {
     );
     assert!(!stderr.contains("panicked"), "{stderr}");
     // a field the record does not type is the text as written: the wide integer's
-    // exact digits and the non-finite words come back unchanged, never coerced.
+    // exact digits and the non-finite words come back unchanged.
     for want in [
         "\"big2\": \"123456789012345678901234567890\"",
         "\"inf\": \"inf\"",

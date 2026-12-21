@@ -355,6 +355,7 @@ pub struct Declared {
     pub description: Option<String>,
     /// The JSON schema of its arguments (`type: object`, `properties`, `required`).
     #[serde(rename = "inputSchema")]
+    #[schemars(with = "Option<fantastic_kernel::verbs::SchemaWords>")]
     pub input_schema: Option<Map<String, Value>>,
 }
 

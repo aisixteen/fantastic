@@ -446,7 +446,7 @@ async fn shell_is_refused_at_write_unless_true_false_or_login() {
     let r = mk(&k, &tmp, "bad_text", json!({"shell": "bash"})).await;
     assert_eq!(
         r["error"],
-        json!("create_agent: record field 'shell' must be bool|'login', got str"),
+        json!("create_agent: record field 'shell' must be bool|'login', got text \"bash\""),
         "{r}"
     );
 }

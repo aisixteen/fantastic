@@ -805,7 +805,7 @@ pub(crate) fn at_the_write(
         &RECORD,
     ) {
         Err(r) => Some(fantastic_kernel::refusal::error_text(&r).unwrap_or_default()),
-        Ok(()) => validate(meta, record),
+        Ok(read) => validate(&read, record),
     }
 }
 

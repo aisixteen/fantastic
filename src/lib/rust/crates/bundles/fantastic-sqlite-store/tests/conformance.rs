@@ -518,7 +518,7 @@ async fn s_a_zero_limit_is_refused(t: &mut T) {
 }
 conform!(a_zero_limit_is_refused, s_a_zero_limit_is_refused);
 
-async fn s_digit_string_refs_are_refused_as_not_row_ids(t: &mut T) {
+async fn s_refs_are_row_ids_written_as_numbers_or_digits(t: &mut T) {
     let first = t
         .append("alice", json!([{"id": 4, "kind": "msg", "content": "a"}]))
         .await;
@@ -526,7 +526,7 @@ async fn s_digit_string_refs_are_refused_as_not_row_ids(t: &mut T) {
     let r = t
         .append(
             "alice",
-            json!([{"id": 9, "kind": "fold", "content": "f", "refs": [rid.to_string()]}]),
+            json!([{"id": 9, "kind": "fold", "content": "f", "refs": ["the first"]}]),
         )
         .await;
     assert_eq!(r["reason"], "bad_arg", "{r}");
@@ -534,14 +534,14 @@ async fn s_digit_string_refs_are_refused_as_not_row_ids(t: &mut T) {
     let r = t
         .append(
             "alice",
-            json!([{"id": 9, "kind": "fold", "content": "f", "refs": [rid]}]),
+            json!([{"id": 9, "kind": "fold", "content": "f", "refs": [rid.to_string()]}]),
         )
         .await;
-    assert_eq!(r["appended"], 1, "{r}");
+    assert_eq!(r["appended"], 1, "digits are read as the row id: {r}");
 }
 conform!(
-    digit_string_refs_are_refused_as_not_row_ids,
-    s_digit_string_refs_are_refused_as_not_row_ids
+    refs_are_row_ids_written_as_numbers_or_digits,
+    s_refs_are_row_ids_written_as_numbers_or_digits
 );
 
 async fn s_limits_and_ids_are_typed_integers(t: &mut T) {
@@ -549,7 +549,7 @@ async fn s_limits_and_ids_are_typed_integers(t: &mut T) {
         .map(|i| json!({"id": i, "content": format!("needle {i}")}))
         .collect();
     t.append("alice", Value::Array(rows)).await;
-    for (limit, want) in [(json!(2), 2), (json!(3), 3)] {
+    for (limit, want) in [(json!(2), 2), (json!(3), 3), (json!("3"), 3)] {
         let r = t
             .call(
                 json!({"type": "search", "query": "needle", "limit": limit.clone()}),
@@ -564,7 +564,13 @@ async fn s_limits_and_ids_are_typed_integers(t: &mut T) {
         assert_eq!(r["total"], json!(5), "limit={limit}");
         assert_eq!(r["truncated"], json!(want < 5), "limit={limit}");
     }
-    for limit in [json!("3"), json!(" 2 "), json!(-1), json!(2.0), json!(true)] {
+    for limit in [
+        json!("three"),
+        json!("2.0"),
+        json!(-1),
+        json!(2.0),
+        json!(true),
+    ] {
         let r = t
             .call(
                 json!({"type": "search", "query": "needle", "limit": limit.clone()}),
@@ -582,7 +588,7 @@ async fn s_limits_and_ids_are_typed_integers(t: &mut T) {
         .await;
     assert_eq!(r["matches"][0]["text"], json!("nee"));
     let r = t
-        .call(json!({"type": "read", "ids": ["1"]}), Some("alice"))
+        .call(json!({"type": "read", "ids": ["one"]}), Some("alice"))
         .await;
     assert_eq!(r["reason"], json!("bad_arg"), "{r}");
     assert_eq!(r["arg"], json!("ids[0]"), "{r}");
@@ -623,7 +629,7 @@ async fn s_arg_refusals_carry_error_reason_arg_in_that_order(t: &mut T) {
     t.append("alice", json!([{"id": 1, "content": "a"}])).await;
     for (payload, at) in [
         (
-            json!({"type": "append", "rows": [{"id": "5"}]}),
+            json!({"type": "append", "rows": [{"id": "five"}]}),
             "rows[0].id",
         ),
         (json!({"type": "append", "rows": [{"id": 0}]}), "rows[0].id"),

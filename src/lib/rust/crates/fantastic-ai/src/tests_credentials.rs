@@ -166,7 +166,7 @@ async fn a_malformed_record_or_a_missing_field_is_named() {
             .read_now(EP)).await
             .unwrap_err(),
         CredentialError(
-            "responses_backend: credentials creds/: get: argument 'ref' must be string of at least 1 character(s), got str"
+            "responses_backend: credentials creds/: get: argument 'ref' must be string of at least 1 character(s), got text \"\""
                 .to_string()
         )
     );

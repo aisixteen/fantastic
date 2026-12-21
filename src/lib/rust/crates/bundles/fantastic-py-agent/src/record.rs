@@ -11,6 +11,17 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
+/// One verb of the program, as the record states it.
+#[derive(JsonSchema)]
+#[allow(dead_code)]
+struct Declared {
+    /// What the verb does.
+    doc: Option<String>,
+    /// The JSON schema of its arguments.
+    #[schemars(with = "Option<fantastic_kernel::verbs::SchemaWords>")]
+    schema: Option<Map<String, Value>>,
+}
+
 /// The program's settings, and what its environment is made of (the record is open).
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct Record {
@@ -20,6 +31,7 @@ pub struct Record {
     /// The program's arguments.
     pub args: Option<Vec<String>>,
     /// The program's verbs: verb → `{doc, schema}` (`{}` only with a `renderer`).
+    #[schemars(with = "Option<std::collections::BTreeMap<String, Declared>>")]
     pub verbs: Option<Map<String, Value>>,
     /// The ES module the page mounts, relative to `folder`.
     pub renderer: Option<String>,

@@ -1202,6 +1202,61 @@ async fn forced_values_in_what_overwrite_the_creators_and_bundles() {
     );
 }
 
+/// #1313: a record given as text is stored as its declarations type it — at a create,
+/// in the agents made with it, in the values its create lines force, and at an update.
+#[tokio::test]
+async fn a_record_given_as_text_is_stored_typed() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = mk_v9_kernel(&tmp);
+    let r = op_send(
+        &k,
+        json!({"type": "create_agent", "parent_id": "kernel",
+            "handler_module": "counting.tools", "id": "maker", "delete_lock": "true",
+            "can": {"maker": {"create": {"who": ["*"],
+                "what": {"chatlike": {"delete_lock": "true", "model": "7"}}}}},
+            "agents": [{"id": "kid", "handler_module": "counting.tools",
+                        "delete_lock": "false"}]}),
+    )
+    .await;
+    assert_eq!(r["id"], "maker", "{r}");
+    assert_eq!(meta_of(&k, "maker")["delete_lock"], json!(true));
+    assert_eq!(meta_of(&k, "kid")["delete_lock"], json!(false));
+    let forced = &meta_of(&k, "maker")["can"]["maker"]["create"]["what"]["chatlike"];
+    assert_eq!(*forced, json!({"delete_lock": true, "model": "7"}));
+    // the value the creator writes is read before the line's is set over it
+    let r = send_as(
+        &k,
+        "maker",
+        "kernel",
+        json!({"type": "create_agent", "parent_id": "maker",
+               "handler_module": "chatlike", "id": "c1", "delete_lock": "false"}),
+    )
+    .await;
+    assert_eq!(r["id"], "c1", "{r}");
+    assert_eq!(meta_of(&k, "c1")["delete_lock"], json!(true));
+    let r = op_send(
+        &k,
+        json!({"type": "update_agent", "id": "kid", "delete_lock": "true"}),
+    )
+    .await;
+    assert_eq!(r["updated"], json!(true), "{r}");
+    assert_eq!(meta_of(&k, "kid")["delete_lock"], json!(true));
+    let r = op_send(
+        &k,
+        json!({"type": "update_agent", "id": "kid", "delete_lock": "yes",
+               "can": {"$parent": {"call": "send"}}}),
+    )
+    .await;
+    assert_eq!(
+        r["error"],
+        "update_agent: record field 'delete_lock' must be bool or null, got text \"yes\"\n\
+         update_agent: record field 'can.$parent.call' must be list[string], got text \"send\"",
+        "{r}"
+    );
+    assert_eq!(r["arg"], "delete_lock");
+    assert_eq!(meta_of(&k, "kid")["delete_lock"], json!(true), "unchanged");
+}
+
 #[tokio::test]
 async fn an_ancestors_forced_value_beats_the_callers_free_one() {
     let tmp = tempfile::TempDir::new().unwrap();

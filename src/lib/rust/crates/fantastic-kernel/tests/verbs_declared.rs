@@ -412,13 +412,13 @@ async fn a_wrongly_typed_argument_is_refused_by_name() {
         (
             json!({"type": "greet", "name": "Ann", "times": "many"}),
             "times",
-            "greet: argument 'times' must be int, got str",
+            "greet: argument 'times' must be int, got text \"many\"",
         ),
-        // NO coercion: text that reads as a number is still text
+        // text is read as the declared type, never guessed at
         (
-            json!({"type": "greet", "name": "Ann", "times": "3"}),
+            json!({"type": "greet", "name": "Ann", "times": "3.0"}),
             "times",
-            "greet: argument 'times' must be int, got str",
+            "greet: argument 'times' must be int, got text \"3.0\"",
         ),
         (
             json!({"type": "greet", "name": "Ann", "times": true}),
@@ -433,7 +433,7 @@ async fn a_wrongly_typed_argument_is_refused_by_name() {
         (
             json!({"type": "greet", "name": "Ann", "style": "whisper"}),
             "style",
-            "greet: argument 'style' must be 'calm'|'loud', got str",
+            "greet: argument 'style' must be 'calm'|'loud' or null, got text \"whisper\"",
         ),
     ] {
         let r = call(&k, "p", payload.clone()).await;
@@ -630,11 +630,13 @@ async fn a_dynamic_verb_is_checked_by_the_same_engine() {
         r["hint"].as_str().unwrap().contains("q: What to find."),
         "{r}"
     );
-    // no coercion for a dynamic verb either
-    let r = call(&k, "t", json!({"type": "search", "q": "x", "limit": "3"})).await;
+    // text is read for a dynamic verb too
+    let ok = call(&k, "t", json!({"type": "search", "q": "7", "limit": "3"})).await;
+    assert_eq!(ok, json!({"ran": "search", "args": {"q": "7", "limit": 3}}));
+    let r = call(&k, "t", json!({"type": "search", "q": "x", "limit": "all"})).await;
     assert_eq!(r["reason"], "bad_arg", "{r}");
     assert_eq!(
-        r["error"], "search: argument 'limit' must be int, got str",
+        r["error"], "search: argument 'limit' must be int, got text \"all\"",
         "{r}"
     );
     let r = call(&k, "t", json!({"type": "ping"})).await;
@@ -685,16 +687,16 @@ async fn a_nested_object_is_checked_by_its_own_declared_fields() {
     let r = call(
         &k,
         "n",
-        json!({"type": "put", "item": {"id": "a", "qty": "2"}}),
+        json!({"type": "put", "item": {"id": "a", "qty": "two"}}),
     )
     .await;
     assert_eq!(
-        r["error"], "put: argument 'item.qty' must be int, got str",
+        r["error"], "put: argument 'item.qty' must be int, got text \"two\"",
         "{r}"
     );
     let r = call(&k, "n", json!({"type": "put", "item": "a"})).await;
     assert_eq!(
-        r["error"], "put: argument 'item' must be object, got str",
+        r["error"], "put: argument 'item' must be object, got text \"a\"",
         "{r}"
     );
 }
@@ -826,14 +828,16 @@ async fn a_page_size_and_cursor_are_the_declared_types() {
         assert_eq!(r["arg"], "limit", "{verb}: {r}");
         assert_eq!(
             r["error"],
-            format!("{verb}: argument 'limit' must be int >= 1, got int"),
+            format!("{verb}: argument 'limit' must be int >= 1 or null, got int"),
             "{r}"
         );
-        // a number is no cursor, text is no page size
+        // a number is no cursor, a word is no page size, and a text of digits is one
         let r = call(&k, "kernel", json!({"type": verb, "after": 2})).await;
         assert_eq!(r["arg"], "after", "{verb}: {r}");
-        let r = call(&k, "kernel", json!({"type": verb, "limit": "2"})).await;
+        let r = call(&k, "kernel", json!({"type": verb, "limit": "two"})).await;
         assert_eq!(r["arg"], "limit", "{verb}: {r}");
+        let r = call(&k, "kernel", json!({"type": verb, "limit": "2"})).await;
+        assert!(r.get("error").is_none(), "{verb}: {r}");
     }
     let page = call(
         &k,
@@ -846,9 +850,9 @@ async fn a_page_size_and_cursor_are_the_declared_types() {
 }
 
 #[tokio::test]
-async fn text_is_a_name_never_a_task_id() {
+async fn a_task_id_is_a_number_or_text() {
     let (_t, k) = with_probe().await;
-    // an id is a number; the text of one names no execution, and says so honestly
+    // no execution has this name or this number, and the reply says so honestly
     let r = call(&k, "kernel", json!({"type": "cancel", "task_id": "123456"})).await;
     assert_eq!(r, json!({"cancelled": false, "killed": []}), "{r}");
     let r = call(&k, "kernel", json!({"type": "cancel", "task_id": 123_456})).await;
@@ -922,5 +926,19 @@ async fn a_reflect_flag_is_the_declared_type() {
         let r = call(&k, "kernel", json!({"type": "reflect", arg: bad.clone()})).await;
         assert_eq!(r["reason"], "bad_arg", "{arg}={bad}: {r}");
         assert_eq!(r["arg"], arg, "{arg}={bad}: {r}");
+    }
+}
+
+/// Every argument of the verbs the kernel itself answers, given as text, is read as the
+/// type it is declared; a wrong one is refused by its path.
+#[test]
+fn the_kernels_own_arguments_read_from_text_and_refuse_by_path() {
+    use fantastic_kernel::test_support::arguments::{unread_verbs, unrefused_verbs};
+    for (who, verbs) in [
+        ("kernel", fantastic_kernel::declared::kernel::VERBS),
+        ("every agent", fantastic_kernel::declared::common::VERBS),
+    ] {
+        let wrong = [unread_verbs(who, verbs), unrefused_verbs(who, verbs)].concat();
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 }

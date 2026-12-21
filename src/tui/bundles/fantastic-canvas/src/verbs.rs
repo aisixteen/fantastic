@@ -19,6 +19,7 @@ pub struct Create {
     #[schemars(schema_with = "child_record")]
     pub record: ChildRecord,
     /// Where the new cell sits on the canvas (`x`, `y`, `w`, `h`).
+    #[schemars(with = "Option<crate::state::CellRect>")]
     pub meta: Option<Map<String, Value>>,
 }
 
@@ -96,7 +97,6 @@ fn stamp(_gen: &mut schemars::gen::SchemaGenerator) -> schemars::schema::Schema 
     )
     .expect("a stamp schema")
 }
-
 /// Delete an agent under this one, and its subtree.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -123,6 +123,7 @@ pub struct Spawn {
     #[schemars(schema_with = "stamp")]
     pub stamp: Map<String, Value>,
     /// Where the new cell sits on the canvas (`x`, `y`, `w`, `h`).
+    #[schemars(with = "Option<crate::state::CellRect>")]
     pub meta: Option<Map<String, Value>>,
 }
 

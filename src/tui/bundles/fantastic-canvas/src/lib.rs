@@ -1634,7 +1634,7 @@ pub(crate) mod create_tests {
                 );
             }
         }
-        // wrongly typed, never coerced
+        // of another type than declared
         for (p, arg) in [
             (json!({"type": "create", "record": "x"}), "record"),
             (json!({"type": "delete", "id": 3}), "id"),
@@ -1807,7 +1807,14 @@ pub(crate) mod create_tests {
         assert_eq!(p["records"]["file"]["bridge"], json!("project"));
         assert_eq!(
             p["records"]["file"]["can"]["project"]["call"],
-            json!(["list", "read", "watch_path", "unwatch_path", "watch", "read_stream"])
+            json!([
+                "list",
+                "read",
+                "watch_path",
+                "unwatch_path",
+                "watch",
+                "read_stream"
+            ])
         );
         assert_eq!(p["sidebar"], json!("left"));
         assert_eq!(

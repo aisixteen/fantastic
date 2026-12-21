@@ -441,7 +441,7 @@ mod tests {
         let r = ask(
             &kernel,
             "canvas_page",
-            json!({"type": "read_stream", "path": "index.html", "offset": "0"}),
+            json!({"type": "read_stream", "path": "index.html", "offset": "start"}),
         )
         .await
         .0;
