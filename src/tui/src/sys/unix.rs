@@ -64,6 +64,37 @@ pub(crate) fn interrupt() -> io::Result<Interrupt> {
     tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())
 }
 
+/// The hangup (SIGHUP): the terminal this process runs in is gone.
+pub(crate) struct Hangup(Option<tokio::signal::unix::Signal>);
+
+impl Hangup {
+    /// The next hangup; never, when hangups were ignored as the process started.
+    pub(crate) async fn recv(&mut self) {
+        match &mut self.0 {
+            Some(s) => {
+                s.recv().await;
+            }
+            None => std::future::pending().await,
+        }
+    }
+}
+
+/// The hangup. One that is IGNORED already (`nohup`) stays ignored: whoever started this
+/// process asked that it outlive its terminal.
+pub(crate) fn hangup() -> io::Result<Hangup> {
+    // SAFETY: a null new action only reads the current one into `now`, a plain C struct.
+    let ignored = unsafe {
+        let mut now: libc::sigaction = std::mem::zeroed();
+        libc::sigaction(libc::SIGHUP, std::ptr::null(), &mut now) == 0
+            && now.sa_sigaction == libc::SIG_IGN
+    };
+    if ignored {
+        return Ok(Hangup(None));
+    }
+    let kind = tokio::signal::unix::SignalKind::hangup();
+    tokio::signal::unix::signal(kind).map(|s| Hangup(Some(s)))
+}
+
 /// `fantastic __ctrl_break <pid>`: the stop helper exists on Windows only.
 pub(crate) fn ctrl_break_main(_argv: &[String]) -> ! {
     eprintln!("fantastic: ctrl-break: Windows only");

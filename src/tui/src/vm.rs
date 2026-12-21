@@ -327,6 +327,9 @@ async fn run(
     // headless `fantastic canvas` left the lock file behind (measured).
     let mut term_sig = crate::sys::terminate().expect("SIGTERM handler");
     let mut int_sig = crate::sys::interrupt().expect("SIGINT handler");
+    let mut hup_sig = crate::sys::hangup().expect("SIGHUP handler");
+    // the boot's answer (`Ev::Started`) is still to come
+    let mut starting = true;
 
     loop {
         // BOOT, once, as soon as the directory is seeded — BEFORE the wait: with
@@ -475,12 +478,17 @@ async fn run(
             }
             dispatch(&mut app, &cmds);
         }
+        // A REFUSED START ENDS HERE: with no View and no kernel nothing below would wake
+        if app.quit {
+            break;
+        }
 
         tokio::select! {
             biased;
 
             _ = term_sig.recv() => app.quit = true,
             _ = int_sig.recv() => app.quit = true,
+            _ = hup_sig.recv() => app.quit = true,
 
             // NO IDLE WAKEUPS (owner 2026-10-08): a frame only while a View is
             // attached and something is dirty or animating; the tick (the caret,
@@ -579,7 +587,10 @@ async fn run(
                 for ev in evs {
                     match ev {
                         // the start is taken at the top of the loop
-                        Ev::Started(r) => up = Some(r.map(|s| s.0)),
+                        Ev::Started(r) => {
+                            starting = false;
+                            up = Some(r.map(|s| s.0));
+                        }
                         // the web served before the start: held until the host is known
                         Ev::Served(_) if host.is_none() => held.push(ev),
                         ev => {
@@ -619,10 +630,41 @@ async fn run(
     if let Some(c) = &cmds {
         let _ = c.try_send(Cmd::Quit);
     }
+    // A second signal. A hangup is not one: a closing terminal may send several
+    let mut second = std::pin::pin!(async {
+        tokio::select! { _ = term_sig.recv() => {}, _ = int_sig.recv() => {} }
+    });
+    // A QUIT DURING THE BOOT: what it started is stopped like any kernel, so its answer is
+    // taken first; a second signal, or the stop's own budget, ends the wait
+    let mut budget = std::pin::pin!(tokio::time::sleep(crate::kern::host::STOP_GRACE));
+    while starting {
+        tokio::select! {
+            ev = rx.recv() => match ev {
+                Some(Ev::Started(r)) => {
+                    starting = false;
+                    up = Some(r.map(|s| s.0));
+                }
+                Some(_) => {}
+                None => starting = false,
+            },
+            () = async { tokio::select! { () = &mut second => {}, () = &mut budget => {} } } => {
+                app.note("the stop was cut (the kernel was still starting)");
+                CUT.store(true, std::sync::atomic::Ordering::SeqCst);
+                drop(frames);
+                return app;
+            }
+        }
+    }
+    match up.take() {
+        Some(Ok(h)) => host = Some(h),
+        Some(Err(e)) => {
+            boot.say(&format!("fantastic: {e}"));
+            app.note(e);
+            failed();
+        }
+        None => {}
+    }
     if let Some(h) = &host {
-        let second = async {
-            tokio::select! { _ = term_sig.recv() => {}, _ = int_sig.recv() => {} }
-        };
         // a person at the TUI waits a short while for running calls, then the stop hurries;
         // a headless stop keeps the full quiet of the 120 s budget (#1153)
         let quiet = if boot.tui {
