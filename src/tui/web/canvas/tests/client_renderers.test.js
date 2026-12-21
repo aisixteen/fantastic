@@ -390,3 +390,22 @@ test("page_keep_holds_one_value_per_agent_over_unmount_and_reconnect_ends_with_t
   const off = seen[2].page.onReconnect(() => void back++);
   assert.equal(typeof off, "function");
 });
+
+// #1327: an agent shown as a guest (no cell of this canvas) keeps its value too; a card does not
+test("page_keep_holds_a_guests_value_over_a_switch_away_and_back", async () => {
+  const seen = [];
+  const { r } = rig({ chat_1: "C" }, { C: { mount: (c) => void seen.push(c) } });
+  const host = new El("div");
+  const make = () => ({ draft: "" });
+  await r.mount("chat_1", host, { name: "c" }, "guest:chat_1");
+  const kept = seen[0].page.keep(make);
+  r.unmount("guest:chat_1");
+  await r.mount("chat_1", host, { name: "c" }, "guest:chat_1");
+  assert.equal(seen[1].page.keep(make), kept);
+  r.embed("chat_1", new El("div"));
+  await flush();
+  assert.notEqual(seen[2].page.keep(make), kept, "a card's own");
+  r.unmount("guest:chat_1", true);
+  await r.mount("chat_1", host, { name: "c" }, "guest:chat_1");
+  assert.notEqual(seen[3].page.keep(make), kept, "its agent went");
+});

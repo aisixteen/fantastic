@@ -152,7 +152,7 @@ export class Renderers {
     const m = this.mounted.get(key);
     if (m === undefined) return;
     m.gone = gone;
-    if (gone && key === m.agent) this.kept.delete(m.agent);
+    if (gone && m.o.card !== true) this.kept.delete(m.agent);
     this.mounted.delete(key);
     m.seq++;
     this.release(m);
@@ -266,7 +266,7 @@ export class Renderers {
         return ear;
       },
       keep: (make) => {
-        if (m.key !== m.agent) return make();
+        if (m.o.card === true) return make();
         if (!this.kept.has(m.agent)) this.kept.set(m.agent, make());
         return this.kept.get(m.agent);
       },
@@ -320,7 +320,7 @@ export class Renderers {
     // a loop or past the cap: the card shows why, and its renderer is never asked for
     const refused = embedRefusal(above, id);
     if (refused !== null) console.error(`[renderer] ${refused}`);
-    void this.mountAs(key, id, el, refused === null ? { name: id } : { name: refused, hasRenderer: false }, from);
+    void this.mountAs(key, id, el, refused === null ? { name: id, card: true } : { name: refused, hasRenderer: false, card: true }, from);
     return (gone = false) => this.unmount(key, gone);
   }
 

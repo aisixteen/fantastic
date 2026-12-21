@@ -175,6 +175,10 @@ export const guestOf = (id) => ({ id, display_name: "", handler_module: "", has_
 /** The key `id`'s renderer is mounted under: its own id for a cell, `guest:<id>` for a guest. */
 export const keyOf = (m, id) => (m.cells.has(id) ? id : guestKey(id));
 
+/** The frame of `id`, mounted under `key`, leaves the drawing because its agent went: its cell is no
+ *  longer the canvas's. A cell fit does not show, a hidden one or a guest only leaves the page (#1327). */
+export const wentWith = (m, id, key) => key === id && !m.cells.has(id);
+
 /** A drawn frame is made again: its key changed, its renderer came or went, or the name a name-only frame shows changed. */
 export const remade = (was, wasKey, now, key) =>
   wasKey !== key || was.has_renderer !== now.has_renderer || (!now.has_renderer && titleOf(was) !== titleOf(now));
