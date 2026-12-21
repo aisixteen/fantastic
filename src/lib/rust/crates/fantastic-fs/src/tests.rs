@@ -35,6 +35,23 @@ fn resolve_refuses_absolute_path() {
     );
 }
 
+/// `escapes` says the clamp refused the PATH itself (#1287): absolute, `..` out of
+/// the root, a symlink pointing out — never a path inside it.
+#[test]
+fn escapes_names_the_paths_the_clamp_refuses() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let root = tmp.path().join("root");
+    std::fs::create_dir_all(&root).unwrap();
+    symlink(tmp.path(), root.join("out")).unwrap();
+    assert!(escapes(&root, "/etc/passwd"));
+    assert!(escapes(&root, "../escape"));
+    assert!(escapes(&root, "a/../../escape"));
+    assert!(escapes(&root, "out/x"));
+    assert!(!escapes(&root, "sub/inner.txt"));
+    assert!(!escapes(&root, "sub/../inner.txt"));
+    assert!(!escapes(&root, ""));
+}
+
 #[test]
 fn an_atomic_write_with_a_mode_creates_exactly_those_bits() {
     let tmp = tempfile::TempDir::new().unwrap();

@@ -19,6 +19,12 @@ file {path} not found{hint}
 @@ not_the_root
 a path inside the root, not the root itself
 
+@@ path_absolute
+relative to the root, not absolute: {path}{hint}
+
+@@ path_out_of_root
+inside the root: {path} leads out of it{hint}
+
 @@ one_raw_chunk
 bytes (one raw chunk)
 

@@ -15,7 +15,6 @@ use serde::Deserialize;
 #[serde(deny_unknown_fields)]
 pub struct List {
     /// A directory, relative to the root, no leading `/`; absent, the root.
-    #[schemars(regex(pattern = r"^(?:[^/][\s\S]*)?$"))]
     pub path: Option<String>,
 }
 
@@ -24,7 +23,7 @@ pub struct List {
 #[serde(deny_unknown_fields)]
 pub struct Read {
     /// The file, relative to the root (a bridge needs it; a file view reads its own file).
-    #[schemars(length(min = 1), regex(pattern = r"^[^/][\s\S]*$"))]
+    #[schemars(length(min = 1))]
     pub path: Option<String>,
     /// The first line of the page, counted from 0.
     #[serde(default)]
@@ -40,7 +39,7 @@ pub struct Read {
 #[serde(deny_unknown_fields)]
 pub struct Write {
     /// The file, relative to the root (a bridge needs it; a file view writes its own file).
-    #[schemars(length(min = 1), regex(pattern = r"^[^/][\s\S]*$"))]
+    #[schemars(length(min = 1))]
     pub path: Option<String>,
     /// The whole document (text; a binary channel carries it as the request body at `bytes`).
     pub bytes: Option<String>,
@@ -53,7 +52,7 @@ pub struct Write {
 #[serde(deny_unknown_fields)]
 pub struct EditFile {
     /// The file, relative to the root.
-    #[schemars(length(min = 1), regex(pattern = r"^[^/][\s\S]*$"))]
+    #[schemars(length(min = 1))]
     pub path: String,
     /// How many hunks of the patch belong to this file; left out, with one file every block applies to it, and with named blocks no count is needed.
     pub hunks: Option<std::num::NonZeroU64>,
@@ -81,7 +80,7 @@ pub struct Edit {
 #[serde(deny_unknown_fields)]
 pub struct Append {
     /// The file, relative to the root.
-    #[schemars(length(min = 1), regex(pattern = r"^[^/][\s\S]*$"))]
+    #[schemars(length(min = 1))]
     pub path: String,
     /// The chunk (text; a binary channel carries it as the request body at `bytes`).
     pub bytes: Option<String>,
@@ -92,7 +91,7 @@ pub struct Append {
 #[serde(deny_unknown_fields)]
 pub struct Undo {
     /// The file, relative to the root.
-    #[schemars(length(min = 1), regex(pattern = r"^[^/][\s\S]*$"))]
+    #[schemars(length(min = 1))]
     pub path: String,
 }
 
@@ -101,7 +100,7 @@ pub struct Undo {
 #[serde(deny_unknown_fields)]
 pub struct ReadStream {
     /// The file, relative to the root.
-    #[schemars(length(min = 1), regex(pattern = r"^[^/][\s\S]*$"))]
+    #[schemars(length(min = 1))]
     pub path: String,
     /// Where the chunk starts, in bytes.
     #[serde(default)]
@@ -117,7 +116,7 @@ pub struct ReadStream {
 #[serde(deny_unknown_fields)]
 pub struct WriteStream {
     /// The file, relative to the root.
-    #[schemars(length(min = 1), regex(pattern = r"^[^/][\s\S]*$"))]
+    #[schemars(length(min = 1))]
     pub path: String,
     /// Where the chunk lands, in bytes; absent, at the end of the file.
     pub offset: Option<u64>,
@@ -134,13 +133,13 @@ pub struct Pump {
     #[schemars(length(min = 1))]
     pub source: Option<String>,
     /// The file to read from the source.
-    #[schemars(length(min = 1), regex(pattern = r"^[^/][\s\S]*$"))]
+    #[schemars(length(min = 1))]
     pub source_path: String,
     /// The agent that answers `write_stream`; absent, this bridge.
     #[schemars(length(min = 1))]
     pub sink: Option<String>,
     /// The file to write on the sink; absent, `source_path`.
-    #[schemars(length(min = 1), regex(pattern = r"^[^/][\s\S]*$"))]
+    #[schemars(length(min = 1))]
     pub sink_path: Option<String>,
     /// The chunk size in bytes.
     #[serde(default = "chunk_bytes")]
@@ -153,7 +152,7 @@ pub struct Pump {
 #[serde(deny_unknown_fields)]
 pub struct Delete {
     /// What goes, relative to the root (never the root itself).
-    #[schemars(length(min = 1), regex(pattern = r"^[^/][\s\S]*$"))]
+    #[schemars(length(min = 1))]
     pub path: String,
     /// Remove a directory with what is in it.
     #[serde(default)]
@@ -165,10 +164,10 @@ pub struct Delete {
 #[serde(deny_unknown_fields)]
 pub struct Rename {
     /// What moves, relative to the root.
-    #[schemars(length(min = 1), regex(pattern = r"^[^/][\s\S]*$"))]
+    #[schemars(length(min = 1))]
     pub old_path: String,
     /// Where it goes, relative to the root.
-    #[schemars(length(min = 1), regex(pattern = r"^[^/][\s\S]*$"))]
+    #[schemars(length(min = 1))]
     pub new_path: String,
 }
 
@@ -177,7 +176,7 @@ pub struct Rename {
 #[serde(deny_unknown_fields)]
 pub struct Mkdir {
     /// The directory, relative to the root.
-    #[schemars(length(min = 1), regex(pattern = r"^[^/][\s\S]*$"))]
+    #[schemars(length(min = 1))]
     pub path: String,
 }
 
@@ -186,7 +185,7 @@ pub struct Mkdir {
 #[serde(deny_unknown_fields)]
 pub struct WatchPath {
     /// An exposed file or directory, relative to the root.
-    #[schemars(length(min = 1), regex(pattern = r"^[^/][\s\S]*$"))]
+    #[schemars(length(min = 1))]
     pub path: String,
 }
 
@@ -195,7 +194,7 @@ pub struct WatchPath {
 #[serde(deny_unknown_fields)]
 pub struct UnwatchPath {
     /// The path you watched.
-    #[schemars(length(min = 1), regex(pattern = r"^[^/][\s\S]*$"))]
+    #[schemars(length(min = 1))]
     pub path: String,
 }
 
@@ -224,7 +223,7 @@ pub struct OpenView {
     /// `file` or `folder`.
     pub kind: ViewKind,
     /// Root-relative, exposed by `allow`; `.` is the whole root, folders only.
-    #[schemars(length(min = 1), regex(pattern = r"^[^/][\s\S]*$"))]
+    #[schemars(length(min = 1))]
     pub path: String,
     /// The new view's agent id (one safe path segment: no separator, no `|`, not hidden, no `..`, not all digits), taken only when it is free.
     #[schemars(regex(pattern = r"^[0-9]*[^/\\|.0-9](?:[^/\\|.]|\.[^/\\|.])*\.?$"))]
