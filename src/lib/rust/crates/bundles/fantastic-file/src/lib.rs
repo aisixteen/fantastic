@@ -318,6 +318,11 @@ impl Handler for FileBundle {
                             Ok(r) => r.to_path_buf(),
                             Err(e) => return Ok((Some(e), None)),
                         };
+                        // a path no hold can be on (absolute, or leading out) is the
+                        // caller's argument: refused, never read as the root's hold
+                        if norm(p).is_none() {
+                            return Ok((Some(path_refusal("unwatch_path", "path", &r, p)), None));
+                        }
                         self.watch.unwatch_path(agent_id, &r, p, kernel)
                     }
                     // `watch` and `reveal` are a VIEW's verbs (answered above, by the
