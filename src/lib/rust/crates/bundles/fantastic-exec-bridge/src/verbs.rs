@@ -162,19 +162,19 @@ pub struct Status {
     pub job_id: Option<i64>,
 }
 
-/// SIGKILL one job (its whole session: the command and everything it launched) or ALL running jobs on this agent. Returns {killed}.
+/// SIGKILL one job (its whole session: the command and everything it launched, what an ended command left running too) or, with no job_id, every job YOU started on this agent. Returns {killed}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Stop {
-    /// The job; absent, every running job.
+    /// The job; absent, every job you started.
     pub job_id: Option<i64>,
 }
 
-/// SIGINT one job or ALL running jobs on this agent. Returns {interrupted}.
+/// Ctrl-C one running job or, with no job_id, every running job YOU started on this agent. Returns {interrupted}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Interrupt {
-    /// The job; absent, every running job.
+    /// The job; absent, every running job you started.
     pub job_id: Option<i64>,
 }
 

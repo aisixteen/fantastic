@@ -28,7 +28,9 @@ expect:
       expect: {contains: {jobs.*.status: running, jobs.*.pty: true}}
       because: EXS-1
     - name: (cleanup) the shell stops
-      operator: {to: shell_term, send: {type: stop}}
+      reach: {from: static_loader, to: shell_term, send: {type: stop}}
+      expect: {allow: true, contains: {killed: 1}}
+      because: EXS-1
 
     # ── EXS-2 · no SHELL in the child's env → refused, naming it ──────────
     - name: a child environment without SHELL is refused — no fallback shell

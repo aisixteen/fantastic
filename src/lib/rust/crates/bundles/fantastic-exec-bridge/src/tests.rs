@@ -3763,3 +3763,40 @@ async fn stop_and_delete_kill_what_a_finished_command_left_running() {
         }
     }
 }
+
+/// A shared exec agent: `interrupt` and `stop` with no `job_id` reach the jobs their
+/// caller started, never another agent's; a `job_id` still names any job.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_bare_stop_or_interrupt_reaches_only_the_callers_jobs() {
+    let Some(py) = find_real_python() else {
+        return;
+    };
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a) = mk_kernel(&tmp).await;
+    callers(&kernel, &a);
+    fantastic_kernel::test_support::grant(&kernel, "stranger", a.as_str(), json!({"call": ["*"]}));
+    let sleep = py_start(&py, "import time; time.sleep(30)", false);
+    let mine = send_as(&kernel, "holder", &a, sleep.clone()).await;
+    let other = send_as(&kernel, "stranger", &a, sleep).await;
+    let (mine, other) = (mine["job_id"].clone(), other["job_id"].clone());
+    let stop = json!({"type": "stop"});
+    let r = send_as(&kernel, "holder", &a, stop.clone()).await;
+    assert_eq!(r, json!({"killed": 1}));
+    let st = send_as_root(&kernel, &a, json!({"type": "status"})).await;
+    let of = |id: &Value| {
+        let rows = st["jobs"].as_array().unwrap();
+        rows.iter().find(|j| j["job_id"] == *id).unwrap()["status"].clone()
+    };
+    assert_ne!(of(&mine), "running", "{st}");
+    assert_eq!(of(&other), "running", "{st}");
+    let r = send_as(&kernel, "holder", &a, json!({"type": "interrupt"})).await;
+    assert_eq!(r, json!({"interrupted": 0}), "another agent's job");
+    let r = send_as(
+        &kernel,
+        "holder",
+        &a,
+        json!({"type": "stop", "job_id": other}),
+    )
+    .await;
+    assert_eq!(r, json!({"killed": 1}));
+}

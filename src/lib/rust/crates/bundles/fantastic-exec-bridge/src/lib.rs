@@ -521,16 +521,17 @@ enum Signal {
     Kill,
 }
 
-/// `interrupt` / `stop` — signal this agent's jobs, or one named job.
+/// `interrupt` / `stop` — signal one named job, or every job the caller started.
 ///
 /// Both now address the JOB TABLE. There is exactly one registry: a private pid set
 /// alongside it would be a second truth, and `start`'s jobs would be invisible to it.
 fn signal_jobs(agent_id: &AgentId, want: Option<&JobRef>, sig: Signal, kernel: &Kernel) -> u64 {
+    let caller = fantastic_kernel::current_origin();
     let table = jobs::jobs(kernel);
     let mut g = table.lock();
     let mut n = 0u64;
     for ((_, id), j) in g.iter_mut() {
-        if &j.owner != agent_id || want.is_some_and(|w| w.id != *id) {
+        if &j.owner != agent_id || want.map_or(j.starter != caller, |w| w.id != *id) {
             continue;
         }
         let live = jobs::alive(j);
@@ -833,6 +834,7 @@ async fn start_job(
         (agent_id.clone(), job_id),
         jobs::Job {
             owner: agent_id.clone(),
+            starter: fantastic_kernel::current_origin(),
             pid,
             ctrl: ctrl_task,
             stop,

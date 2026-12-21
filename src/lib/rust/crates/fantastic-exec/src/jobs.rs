@@ -34,6 +34,9 @@ pub struct Job {
     /// The agent that owns it. Every verb filters on this, so a known job_id from
     /// another agent is still "no job".
     pub owner: AgentId,
+    /// The agent that started it; `None`: the operator. Several agents may run their
+    /// commands here: a `stop` or `interrupt` that names no job is for its caller's own.
+    pub starter: Option<AgentId>,
     /// OS pid — what `stop` kills the job's session (Job Object) by and
     /// `interrupt` addresses.
     pub pid: u32,
