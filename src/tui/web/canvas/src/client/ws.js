@@ -16,8 +16,9 @@ import { decodeFrame, encodeFrame } from "./frame.js";
 //                                            own emits arrive this way (auto-watch)
 //
 // Everything is async: `call` resolves with the settle's data, or with the refusal
-// the launch answered. A socket that drops cuts its open calls off (they resolve
-// with a `transport_error` refusal), reconnects, and sends every watch again.
+// the launch answered. A socket that drops cuts off the calls it carried (they resolve
+// with a `transport_error` refusal), reconnects, and sends every watch again; a call made
+// while there is no socket waits for the next one.
 
 /** `ws://<host>/<canvas>/ws` for this page's location. */
 export function socketUrl(loc, canvas) {
@@ -42,9 +43,10 @@ export class Ws {
   o;
   sock = null;
   n = 0;
+  /** the calls a socket carries: id -> their resolve */
   pending = new Map();
+  /** the calls no socket carried yet, in order: {id, data, done} */
   queued = [];
-  queuedBin = [];
   listeners = new Map();
   counts = new Map();
   opened = new Set();
@@ -72,8 +74,7 @@ export class Ws {
       this.retry = this.o.retryMs;
       // every watch again (a fresh socket holds none), then what waited for the socket
       for (const [src, c] of this.counts) if (c > 0) s.send(JSON.stringify({ type: "watch", src }));
-      for (const f of this.queued.splice(0)) s.send(f);
-      for (const f of this.queuedBin.splice(0)) s.send(f);
+      for (const c of this.queued.splice(0)) this.carry(s, c);
       this.reread();
     };
     s.onmessage = (e) => this.onFrame(e.data);
@@ -81,7 +82,7 @@ export class Ws {
     s.onclose = () => {
       if (this.sock !== s) return;
       this.sock = null;
-      // the calls in flight are cut off: they resolve as a refusal, never hang
+      // the calls it carried are cut off: they resolve as a refusal, never hang
       for (const [, done] of this.pending) done({ ...CUT });
       this.pending.clear();
       if (this.closed) return;
@@ -104,11 +105,10 @@ export class Ws {
     }
   }
 
-  send(env) {
-    const f = encodeFrame(env);
-    if (this.sock !== null && this.sock.readyState === OPEN) this.sock.send(f.data);
-    else if (f.binary) this.queuedBin.push(f.data);
-    else this.queued.push(f.data);
+  /** Socket `s` takes call `c`: from now a drop cuts it off. */
+  carry(s, c) {
+    this.pending.set(c.id, c.done);
+    s.send(c.data);
   }
 
   onFrame(raw) {
@@ -198,9 +198,10 @@ export class Ws {
   sendCall(target, payload) {
     const id = `c${++this.n}`;
     return new Promise((resolve) => {
-      this.pending.set(id, resolve);
       try {
-        this.send({ type: "call", target, payload, id });
+        const c = { id, data: encodeFrame({ type: "call", target, payload, id }).data, done: resolve };
+        if (this.sock !== null && this.sock.readyState === OPEN) this.carry(this.sock, c);
+        else this.queued.push(c);
       } catch (e) {
         this.pending.delete(id);
         resolve({ error: e.message, reason: "transport_error" });
@@ -254,5 +255,7 @@ export class Ws {
     this.closed = true;
     if (this.timer !== null) clearTimeout(this.timer);
     this.sock?.close();
+    // no socket comes any more for what waited for one
+    for (const c of this.queued.splice(0)) c.done({ ...CUT });
   }
 }

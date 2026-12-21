@@ -1063,9 +1063,10 @@ export class ChatVM extends ViewModel {
     if (values.length) this.answer(e, values.join(", "));
   }
 
-  // the person's text of a stored row (a queued send settles by it while its ack is not here yet)
-  #rowPerson(r) {
-    return r.role === "user" ? personText(str(r, "head"), writerOf(r, this.id), this.id).text : null;
+  // the person's text of a stored row, whole where `texts` holds it (a queued send settles by it
+  // while its ack is not here yet)
+  #rowPerson(r, texts) {
+    return r.role === "user" ? personText(bodyOf(r, texts), writerOf(r, this.id), this.id).text : null;
   }
 
   // rows after the last seen: embed cards and the checker's reports arrive as rows, not events
@@ -1173,17 +1174,13 @@ export class ChatVM extends ViewModel {
     this.scrollTo.value = { end: true };
     const q = st.cmQueue(m, typed);
     this.#bump();
-    const drop = () => {
-      st.cmUnqueue(m, q);
-      this.#bump();
-    };
     this.#call(sendArgs(typed, this.me, force === true))
       .then((r) => {
         if (r && typeof r.error === "string") {
-          st.cmUnqueue(m, q);
-          if (this.disposed) return;
-          this.#notice("✕ " + r.error + (typeof r.hint === "string" && r.hint ? " — " + r.hint : ""), "error");
-          drop();
+          const why = "✕ " + r.error + (typeof r.hint === "string" && r.hint ? " — " + r.hint : "");
+          // the socket closed before the ack: it may have come; the rows read next say (`#drawHistory`)
+          if (r.reason === "transport_error") q.cut = why;
+          else this.#returned(q, why);
           return;
         }
         const settled = st.cmAcked(m, q, r ? r.re : undefined);
@@ -1195,13 +1192,14 @@ export class ChatVM extends ViewModel {
         }
         this.#rowsSoon();
       })
-      .catch((e) => {
-        st.cmUnqueue(m, q);
-        if (!this.disposed) {
-          this.#notice("✕ " + e.message, "error");
-          drop();
-        }
-      });
+      .catch((e) => this.#returned(q, "✕ " + e.message));
+  }
+  // send `q` never came: its text is back in the composer (the model's, a gone view's too), with the reason
+  #returned(q, why) {
+    this.st.cmReturned(this.model, q);
+    if (this.disposed) return;
+    this.#notice(why, "error");
+    this.#bump();
   }
   stop() {
     this.#call({ type: "stop" });
@@ -1298,6 +1296,8 @@ export class ChatVM extends ViewModel {
     const m = this.model, st = this.st;
     this.#keepRows = keep;
     m.stale = false;
+    // the sends the socket cut before this read: its rows say whether they came
+    const cut = m.queued.filter((q) => q.cut !== undefined);
     const tl = await historyTail((p) => this.#call(p), keep);
     if (this.disposed) return false;
     // a read that failed keeps what is drawn; the next event or reconnect reads the rows again
@@ -1317,7 +1317,7 @@ export class ChatVM extends ViewModel {
     const texts = textsOf(head);
     // the rows read settle the queued sends they hold (their stored rows are drawn below), and say
     // what the chat's own calls run, from their whole texts where read
-    st.cmSeen(m, tl.rows, (r) => this.#rowPerson(r));
+    st.cmSeen(m, tl.rows, (r) => this.#rowPerson(r, texts));
     this.#ran(tl.rows, texts);
     // this view's running call keeps what it drew live: its rows are not stored yet
     const list = this.entries.peek();
@@ -1341,6 +1341,7 @@ export class ChatVM extends ViewModel {
       this.#bump();
     });
     this.#tail = keptTail;
+    if (!tl.failed) cut.filter((q) => m.queued.includes(q)).forEach((q) => this.#returned(q, q.cut));
     return true;
   }
   /** The earlier control: 300 rows more (not while a call of this view runs). */
@@ -1803,7 +1804,7 @@ var CLOCK = {
 export function mount(ctx) {
   // chat_state.js is in front of this text (`chat_bundle.rs`): its steps are the VM's rules
   return attach(ctx, {
-    state: { cmNew, cmQueue, cmUnqueue, cmAcked, cmSeen, cmDrawn, cmPhase, cmTool, cmLost, cmStatus, cmScrolled, cmFollow, cmDownShown, cmSendAction, passCost, runningCost, cmRan, cmJobRow, cmMonitorRows, runsText, runsLines },
+    state: { cmNew, cmQueue, cmReturned, cmAcked, cmSeen, cmDrawn, cmPhase, cmTool, cmLost, cmStatus, cmScrolled, cmFollow, cmDownShown, cmSendAction, passCost, runningCost, cmRan, cmJobRow, cmMonitorRows, runsText, runsLines },
     clock: CLOCK,
   });
 }

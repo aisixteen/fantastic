@@ -15,7 +15,8 @@ export function cmNew(me) {
   return {
     me: me,
     n: 0,
-    // my queued sends, oldest first: {n, text, re, since} (`re`: the stored row id from the send ack, once it came; `since`: the last row read when it was sent)
+    // my queued sends, oldest first: {n, text, re, since} (`re`: the stored row id from the send ack, once it came; `since`: the last row read when it was sent;
+    // `cut`: why it is not known to have come, when the socket closed before its ack)
     queued: [],
     // the phase of the agent's call, how its last call ended, the questions it asked, its own line
     phase: "idle", reason: "", asks: 0, askTs: 0, line: null,
@@ -56,6 +57,12 @@ export function cmAcked(m, q, re) {
   if (re <= m.lastRow) return cmUnqueue(m, q);
   return false;
 }
+// a stored row's text, or its head (a digest flattens its newlines), is the sent one's
+function sameText(row, sent) { return row !== null && row.replace(/\n/g, " ") === sent.replace(/\n/g, " "); }
+// a send that never came: it leaves the queue, and its text is the draft again, before what was typed since
+export function cmReturned(m, q) {
+  if (cmUnqueue(m, q)) m.draft = m.draft === "" ? q.text : q.text + "\n" + m.draft;
+}
 // rows read from the store (their ids, roles and person texts, in order): the cursors move, and every
 // queued send whose stored row is among them settles, a send not acked yet by its text. Returns the
 // sends that settled. `textOf(row)`: the person's text of a user row, or null.
@@ -68,7 +75,7 @@ export function cmSeen(m, rows, textOf) {
     var at = -1;
     for (var i = 0; i < m.queued.length; i++) {
       var q = m.queued[i];
-      if (q.re === r.id || (q.re === null && r.id > q.since && r.role === "user" && textOf(r) === q.text)) { at = i; break; }
+      if (q.re === r.id || (q.re === null && r.id > q.since && r.role === "user" && sameText(textOf(r), q.text))) { at = i; break; }
     }
     if (at >= 0) settled.push(m.queued.splice(at, 1)[0]);
     // the running cost the row carries (`attributes.cost.running`), the newest row's

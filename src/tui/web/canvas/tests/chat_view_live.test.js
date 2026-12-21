@@ -1062,3 +1062,50 @@ test("a view opened while its call runs draws the message once, from its row", a
   await drain();
   assert.deepEqual(bubbles(pg.root), ["hello", "hi th"]);
 });
+
+// #1327: the socket closed before a send's ack: the rows say whether the message came
+test("a send the socket cut settles by its stored row; one that never came is back in the composer with the reason", async () => {
+  const pg = page();
+  const st = store();
+  const cut = { error: "the page's socket closed before the answer came", reason: "transport_error", hint: "the page reconnects on its own; send it again" };
+  const v = pg.mount((p) => (p["type"] === "send" ? cut : st.answer(p)));
+  await drain();
+  const text = pg.root.getElementById("text");
+  const queue = () => pg.root.getElementById("queue").textContent;
+  const settle = async () => {
+    pg.reconnect();
+    while (pg.t.fire() > 0) await drain();
+    await drain();
+  };
+  const say = async (t) => {
+    text.value = t;
+    pg.root.getElementById("send").onclick();
+    await drain();
+  };
+  // a history row holds the head of the text, its newlines flattened
+  await say("it\ncame");
+  assert.equal(queue(), "it\ncame", "not known yet: it waits for the reconnect");
+  st.add("user", "it came");
+  await settle();
+  assert.deepEqual([queue(), text.value, bubbles(pg.root)], ["", "", ["it came"]]);
+  assert.ok(!dialogText(pg.root).includes("closed before"), "it came: no error is said");
+  await say("lost");
+  await settle();
+  assert.deepEqual([queue(), text.value], ["", "lost"]);
+  assert.ok(dialogText(pg.root).includes("send it again"), "the reason stands after the rows are drawn again");
+  v.unmount();
+});
+
+test("a refused send puts its text back in the composer", async () => {
+  const pg = page();
+  const st = store();
+  const v = pg.mount((p) => (p["type"] === "send" ? { error: "no line", reason: "not_allowed" } : st.answer(p)));
+  await drain();
+  const text = pg.root.getElementById("text");
+  text.value = "an order";
+  pg.root.getElementById("send").onclick();
+  await drain();
+  assert.equal(text.value, "an order");
+  assert.equal(pg.root.getElementById("queue").textContent, "");
+  v.unmount();
+});
