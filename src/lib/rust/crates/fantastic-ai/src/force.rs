@@ -60,7 +60,6 @@ async fn cut_now(kernel: &Arc<Kernel>, agent_id: &AgentId, next: Next) {
         p.publisher.push(evs, true).await;
         parts_guard = Some(p);
     }
-    let (shown, _) = crate::stream_parts::stop_rows(&entry.text_so_far, "");
     let mut detail = serde_json::Map::new();
     detail.insert("reason".to_string(), json!("cancelled"));
     detail.insert("send_id".to_string(), json!(entry.send_id));
@@ -68,7 +67,8 @@ async fn cut_now(kernel: &Arc<Kernel>, agent_id: &AgentId, next: Next) {
     let client_id = entry.client_id.clone();
     let mut rows = Vec::new();
     let mut partial_id = None;
-    if shown.is_some() {
+    // whatever it had written: a thought or a call alone is work cut off too
+    if !entry.text_so_far.trim().is_empty() {
         let id = kernel.mint_id();
         partial_id = Some(id);
         let mut row = json!({
