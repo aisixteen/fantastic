@@ -1087,6 +1087,7 @@ fn relay_args(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<RelayArgs, Str
 fn transport_error_text(e: &TransportError) -> String {
     match e {
         TransportError::ConnectionClosed(m) | TransportError::Other(m) => m.clone(),
+        TransportError::Dropped => REFUSALS.text("transport_closed").to_string(),
     }
 }
 
@@ -1384,7 +1385,9 @@ async fn serve_inbound_call(
         let data = fantastic_io_bridge::inbound::ack_value(&ack);
         let _ = state
             .transport
-            .send_frame(json!({"type": "reply", "id": corr_id, "data": data}))
+            .send_held(transport::Frame::Text(
+                json!({"type": "reply", "id": corr_id, "data": data}),
+            ))
             .await;
         if ack.status != fantastic_kernel::Status::Accepted {
             // refused at launch: the refusal is the whole answer
@@ -1417,7 +1420,7 @@ async fn ship_settle(state: &Arc<BridgeState>, corr_id: &str, out: fantastic_ker
     let mut env = json!({"type": "event", "payload": payload});
     match out.body {
         None => {
-            let _ = state.transport.send_frame(env).await;
+            let _ = state.transport.send_held(transport::Frame::Text(env)).await;
         }
         Some(reply_body) => {
             // Binary settle frame — the body rides raw at `["payload", "data", …its
@@ -1429,7 +1432,10 @@ async fn ship_settle(state: &Arc<BridgeState>, corr_id: &str, out: fantastic_ker
                 reply_body.bytes,
             );
             let _ = fantastic_bundle::path::place(&mut env, &at.path, Value::Null);
-            let _ = state.transport.send_binary(env, at).await;
+            let _ = state
+                .transport
+                .send_held(transport::Frame::Binary(env, at))
+                .await;
         }
     }
 }
@@ -1470,11 +1476,11 @@ async fn send_event(
 ) -> Result<(), TransportError> {
     let mut env = json!({"type": "event", "src": src, "payload": item.payload});
     match item.body {
-        None => transport.send_frame(env).await,
+        None => transport.send_held(transport::Frame::Text(env)).await,
         Some(b) => {
             let at = Blob::new(b.nested_in("payload"), b.bytes);
             let _ = fantastic_bundle::path::place(&mut env, &at.path, Value::Null);
-            transport.send_binary(env, at).await
+            transport.send_held(transport::Frame::Binary(env, at)).await
         }
     }
 }
@@ -1639,6 +1645,12 @@ async fn read_loop(
     loop {
         let frame = match state.transport.recv_frame().await {
             Ok(f) => f,
+            // The socket dropped under a transport that dials again by itself: the loop
+            // goes on, but the answers to the forwards in flight may be lost.
+            Err(TransportError::Dropped) => {
+                fail_pending(&kernel, &state, REFUSALS.text("transport_closed"));
+                continue;
+            }
             Err(TransportError::ConnectionClosed(_)) => break,
             Err(_) => break,
         };

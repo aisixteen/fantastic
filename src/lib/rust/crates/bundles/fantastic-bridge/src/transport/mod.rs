@@ -52,6 +52,9 @@ pub enum TransportError {
     /// treats this as a terminal signal — emits `bridge_down`,
     /// fails every pending forward.
     ConnectionClosed(String),
+    /// The socket dropped and the transport dials again by itself (a relay leg): the
+    /// link is not over, but the answers to what went out on that socket may be lost.
+    Dropped,
     /// Serialization / network error that isn't a clean close.
     /// Treated equivalently — the bridge can't distinguish, and
     /// the caller's reply is already lost either way.
@@ -62,6 +65,7 @@ impl fmt::Display for TransportError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::ConnectionClosed(m) => write!(f, "ConnectionClosed: {m}"),
+            Self::Dropped => write!(f, "{}", crate::REFUSALS.text("transport_closed")),
             Self::Other(m) => write!(
                 f,
                 "{}",
@@ -124,9 +128,21 @@ pub trait BridgeTransport: Send + Sync {
         ))
     }
 
+    /// Push a frame nothing would send again: a served call's answer, a watched
+    /// agent's event. A transport that dials again by itself keeps it over a dropped
+    /// socket and sends it on the next one; an `Err` is then the link's end. Default:
+    /// one send.
+    async fn send_held(&self, frame: Frame) -> Result<(), TransportError> {
+        match frame {
+            Frame::Text(v) => self.send_frame(v).await,
+            Frame::Binary(h, b) => self.send_binary(h, b).await,
+        }
+    }
+
     /// Pull the next inbound frame (text or binary). Blocks until one arrives.
     /// Returns [`TransportError::ConnectionClosed`] on peer hang-up — the
-    /// bridge's read-loop watches for this as the signal to wind down.
+    /// bridge's read-loop watches for this as the signal to wind down — and
+    /// [`TransportError::Dropped`] when the transport is dialling again by itself.
     async fn recv_frame(&self) -> Result<Frame, TransportError>;
 
     /// Idempotent close. Subsequent `recv_frame` resolves with

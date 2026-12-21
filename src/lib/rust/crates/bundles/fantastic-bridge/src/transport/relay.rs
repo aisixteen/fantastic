@@ -37,7 +37,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::TcpStream;
-use tokio::sync::{mpsc, oneshot, Mutex};
+use tokio::sync::{mpsc, oneshot, watch, Mutex};
 use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
@@ -51,6 +51,9 @@ type WsSink = SplitSink<WsStream, Message>;
 /// case, which must not hold this lock forever.
 type SharedSinkOf<S> = Arc<Mutex<Option<S>>>;
 type SharedSink = SharedSinkOf<WsSink>;
+/// Whether a socket is up, told to whoever waits on it: the supervisor's pump (a failed
+/// write ends the socket) and a held frame (the next socket is there).
+type Up = watch::Sender<bool>;
 /// The directory attributes we advertise to the relay (an opaque blob — the relay
 /// stores + reflects it, never interprets it). Shared + mutable so `set_identity`
 /// updates it and every reconnect re-announces the LATEST value. `Null`/`{}` ⇒ a
@@ -86,12 +89,12 @@ const SEND_TIMEOUT: Duration = Duration::from_millis(300);
 
 /// Write one message to the live sink under [`SEND_TIMEOUT`].
 ///
-/// On expiry the sink is DROPPED (the lock is released for good, nothing else
-/// parks behind the dead write) and the leg is marked disconnected, so the
-/// supervisor re-dials instead of the whole transport wedging.
+/// A write that fails or expires DROPS the sink (the lock is released for good, nothing
+/// else parks behind the dead write) and marks the leg disconnected, which ends the
+/// supervisor's pump: it re-dials instead of the whole transport wedging.
 async fn send_bounded<S>(
     sink: &SharedSinkOf<S>,
-    connected: &AtomicBool,
+    connected: &Up,
     msg: Message,
 ) -> Result<(), SendFail>
 where
@@ -102,19 +105,17 @@ where
     let Some(s) = guard.as_mut() else {
         return Err(SendFail::NotConnected);
     };
-    match tokio::time::timeout(SEND_TIMEOUT, s.send(msg)).await {
-        Ok(Ok(())) => Ok(()),
+    let failed = match tokio::time::timeout(SEND_TIMEOUT, s.send(msg)).await {
+        Ok(Ok(())) => return Ok(()),
         // The library's text, with no prefix of ours.
-        Ok(Err(e)) => Err(SendFail::Failed(e.to_string())),
+        Ok(Err(e)) => e.to_string(),
         Err(_elapsed) => {
-            guard.take();
-            connected.store(false, Ordering::SeqCst);
-            Err(SendFail::Failed(crate::REFUSALS.render(
-                "send_timeout",
-                &[("timeout", &format!("{SEND_TIMEOUT:?}"))],
-            )))
+            crate::REFUSALS.render("send_timeout", &[("timeout", &format!("{SEND_TIMEOUT:?}"))])
         }
-    }
+    };
+    guard.take();
+    connected.send_replace(false);
+    Err(SendFail::Failed(failed))
 }
 
 /// Why a bounded write did not land. The directory surface answers
@@ -173,7 +174,9 @@ pub struct RelayTransport {
     sink: SharedSink,
     rx: Mutex<mpsc::Receiver<Result<Frame, TransportError>>>,
     closed: Arc<AtomicBool>,
-    connected: Arc<AtomicBool>,
+    connected: Arc<Up>,
+    /// Whether a drop is dialled again (`reconnect` > 0), not the end.
+    heals: bool,
     /// The supervisor's current step (it pumps the socket, then re-dials as a step).
     supervisor: Running,
     /// Fired by `close` so the registered heartbeat task ends at once.
@@ -287,7 +290,7 @@ impl RelayTransport {
             sink: Arc::new(Mutex::new(None)),
             tx,
             closed: Arc::new(AtomicBool::new(false)),
-            connected: Arc::new(AtomicBool::new(false)),
+            connected: Arc::new(watch::channel(false).0),
             relay_pending: Arc::new(std::sync::Mutex::new(HashMap::new())),
             identity: Arc::new(std::sync::Mutex::new(identity)),
             reconnect_secs,
@@ -302,6 +305,7 @@ impl RelayTransport {
             rx: Mutex::new(rx),
             closed: Arc::clone(&sup.closed),
             connected: Arc::clone(&sup.connected),
+            heals: reconnect_secs > 0.0,
             supervisor: sup.running.clone(),
             stop_heartbeat: Arc::clone(&sup.stop),
             relay_pending: Arc::clone(&sup.relay_pending),
@@ -318,8 +322,7 @@ impl RelayTransport {
                     let initial = match dialed {
                         Ok(stream) => {
                             let (s, source) = stream.split();
-                            *sup.sink.lock().await = Some(s);
-                            sup.connected.store(true, Ordering::SeqCst);
+                            sup.up(s).await;
                             Some(source)
                         }
                         Err(e) => {
@@ -403,11 +406,28 @@ impl RelayTransport {
 
     /// A usable socket exists right now.
     pub fn is_live(&self) -> bool {
-        !self.closed.load(Ordering::SeqCst) && self.connected.load(Ordering::SeqCst)
+        !self.closed.load(Ordering::SeqCst) && *self.connected.borrow()
+    }
+
+    /// One bridge frame as it goes to `partner`: the relay envelope `{type:"send",
+    /// target:<partner>, payload:<frame>}`, TEXT, or BINARY with the body's slot one
+    /// step down under `payload`.
+    fn tunnel(&self, frame: Frame) -> Message {
+        let env = |payload: Value| json!({"type":"send","target":self.partner,"payload":payload});
+        match frame {
+            // The text half of `encode_frame`.
+            Frame::Text(v) => Message::Text(fantastic_io_bridge::codec::encode_frame(&env(v))),
+            Frame::Binary(h, body) => Message::Binary(encode_binary_frame(
+                &env(h),
+                &body.nested_in("payload"),
+                &body.bytes,
+            )),
+        }
     }
 }
 
-/// Pump one WS source until it ends. Classifies each frame: a relay-level
+/// Pump one WS source until it ends, or until a failed write ended the socket
+/// (`connected` false). Classifies each frame: a relay-level
 /// `reply` resolves a pending directory request; a `source:"relay"` event is
 /// surfaced as a bridge `event` (the engine re-emits it on the connector inbox);
 /// a `source:partner` delivery is unwrapped to the inner bridge frame.
@@ -416,8 +436,15 @@ async fn pump(
     partner: &str,
     relay_pending: &RelayPending,
     tx: &mpsc::Sender<Result<Frame, TransportError>>,
+    connected: &Up,
 ) {
-    while let Some(msg) = source.next().await {
+    let mut up = connected.subscribe();
+    loop {
+        let msg = tokio::select! {
+            msg = source.next() => msg,
+            () = async { let _ = up.wait_for(|up| !*up).await; } => break,
+        };
+        let Some(msg) = msg else { break };
         let frame = match msg {
             // STRICT: `decode_frame` → `io_bridge.loads`.
             Ok(Message::Text(t)) => match fantastic_io_bridge::codec::loads(&t) {
@@ -438,22 +465,6 @@ async fn pump(
             }
         }
     }
-}
-
-/// Tunnel one bridge frame to `partner`: the relay envelope `{type:"send",
-/// target:<partner>, payload:<frame>}` as a TEXT frame.
-async fn send_to_partner(
-    sink: &SharedSink,
-    connected: &AtomicBool,
-    partner: &str,
-    frame: Value,
-) -> Result<(), TransportError> {
-    let env = json!({"type":"send","target":partner,"payload":frame});
-    // The text half of `encode_frame`.
-    let text = fantastic_io_bridge::codec::encode_frame(&env);
-    send_bounded(sink, connected, Message::Text(text))
-        .await
-        .map_err(TransportError::from)
 }
 
 /// A relay envelope, typed once: the two kinds the connector reads.
@@ -540,7 +551,7 @@ struct Sup {
     sink: SharedSink,
     tx: mpsc::Sender<Result<Frame, TransportError>>,
     closed: Arc<AtomicBool>,
-    connected: Arc<AtomicBool>,
+    connected: Arc<Up>,
     relay_pending: RelayPending,
     identity: SharedIdentity,
     reconnect_secs: f64,
@@ -551,6 +562,14 @@ struct Sup {
 }
 
 impl Sup {
+    /// A socket came up: its writer in place and said so under the one lock, so a write
+    /// that fails on it is never overwritten by an older "up".
+    async fn up(&self, s: WsSink) {
+        let mut sink = self.sink.lock().await;
+        *sink = Some(s);
+        self.connected.send_replace(true);
+    }
+
     /// The beat of a socket that came up.
     fn beat(&self) {
         start_heartbeat(
@@ -565,7 +584,7 @@ impl Sup {
 
     /// Terminal: the engine's read loop is told the connection closed.
     async fn finish(&self) {
-        self.connected.store(false, Ordering::SeqCst);
+        self.connected.send_replace(false);
         *self.sink.lock().await = None;
         let _ = self
             .tx
@@ -590,12 +609,21 @@ fn supervise(sup: Arc<Sup>, source: Option<SplitStream<WsStream>>, dial_now: boo
     let h = fantastic_kernel::spawn_inherit(async move {
         let _ = gate.await;
         if let Some(source) = source {
-            pump(source, &sup.partner, &sup.relay_pending, &sup.tx).await;
-            sup.connected.store(false, Ordering::SeqCst);
+            pump(
+                source,
+                &sup.partner,
+                &sup.relay_pending,
+                &sup.tx,
+                &sup.connected,
+            )
+            .await;
+            sup.connected.send_replace(false);
             *sup.sink.lock().await = None;
             if sup.reconnect_secs <= 0.0 {
                 return sup.finish().await; // one-shot: a drop is terminal.
             }
+            // the engine settles what it sent on this socket: the answers may be lost
+            let _ = sup.tx.send(Err(TransportError::Dropped)).await;
         }
         if sup.closed.load(Ordering::SeqCst) {
             return sup.finish().await;
@@ -618,8 +646,7 @@ fn supervise(sup: Arc<Sup>, source: Option<SplitStream<WsStream>>, dial_now: boo
                     match dialed {
                         Ok(stream) => {
                             let (s, source) = stream.split();
-                            *sup.sink.lock().await = Some(s);
-                            sup.connected.store(true, Ordering::SeqCst);
+                            sup.up(s).await;
                             // On socket open again: re-beat, then re-advertise
                             // (the relay drops our state on disconnect).
                             sup.beat();
@@ -641,7 +668,7 @@ fn supervise(sup: Arc<Sup>, source: Option<SplitStream<WsStream>>, dial_now: boo
 /// Advertise our directory attributes to the relay (`{type:"announce", attrs,
 /// target:"relay"}`, fire-and-forget). No-op when the blob is empty (a plain peer)
 /// or when no socket is live (the next reconnect re-announces).
-async fn send_announce(sink: &SharedSink, connected: &AtomicBool, identity: &SharedIdentity) {
+async fn send_announce(sink: &SharedSink, connected: &Up, identity: &SharedIdentity) {
     let attrs = identity.lock().expect("identity poisoned").clone();
     let empty = match &attrs {
         Value::Object(m) => m.is_empty(),
@@ -666,7 +693,7 @@ fn start_heartbeat(
     spawn: &RelaySpawn,
     sink: &SharedSink,
     closed: &Arc<AtomicBool>,
-    connected: &Arc<AtomicBool>,
+    connected: &Arc<Up>,
     stop: &Arc<tokio::sync::Notify>,
     every_secs: f64,
 ) {
@@ -690,7 +717,7 @@ fn start_heartbeat(
 async fn heartbeat_loop(
     sink: SharedSink,
     closed: Arc<AtomicBool>,
-    connected: Arc<AtomicBool>,
+    connected: Arc<Up>,
     stop: Arc<tokio::sync::Notify>,
     every_secs: f64,
 ) {
@@ -705,7 +732,7 @@ async fn heartbeat_loop(
         if closed.load(Ordering::SeqCst) {
             return;
         }
-        if !connected.load(Ordering::SeqCst) {
+        if !*connected.borrow() {
             continue;
         }
         let _ = send_bounded(&sink, &connected, Message::Text(beat.clone())).await;
@@ -739,17 +766,33 @@ fn unwrap_binary(f: BinaryFrame, partner: &str) -> Option<Frame> {
 #[async_trait]
 impl BridgeTransport for RelayTransport {
     async fn send_frame(&self, frame: Value) -> Result<(), TransportError> {
-        send_to_partner(&self.sink, &self.connected, &self.partner, frame).await
+        let msg = self.tunnel(Frame::Text(frame));
+        send_bounded(&self.sink, &self.connected, msg)
+            .await
+            .map_err(TransportError::from)
     }
 
     async fn send_binary(&self, header: Value, body: Blob) -> Result<(), TransportError> {
-        // the relay `send` nests the frame under its `payload`, the body's slot
-        // one step down with it
-        let env = json!({"type":"send","target":self.partner,"payload":header});
-        let wire = encode_binary_frame(&env, &body.nested_in("payload"), &body.bytes);
-        send_bounded(&self.sink, &self.connected, Message::Binary(wire))
+        let msg = self.tunnel(Frame::Binary(header, body));
+        send_bounded(&self.sink, &self.connected, msg)
             .await
             .map_err(TransportError::from)
+    }
+
+    /// A failed write ended its socket, so each round waits for the next one; `close`
+    /// ends the wait.
+    async fn send_held(&self, frame: Frame) -> Result<(), TransportError> {
+        let msg = self.tunnel(frame);
+        let mut up = self.connected.subscribe();
+        loop {
+            let Err(e) = send_bounded(&self.sink, &self.connected, msg.clone()).await else {
+                return Ok(());
+            };
+            let closed = || self.closed.load(Ordering::SeqCst);
+            if !self.heals || closed() || up.wait_for(|up| *up || closed()).await.is_err() {
+                return Err(e.into());
+            }
+        }
     }
 
     async fn recv_frame(&self) -> Result<Frame, TransportError> {
@@ -792,6 +835,8 @@ impl BridgeTransport for RelayTransport {
                 let _ = tokio::time::timeout(SEND_TIMEOUT, s.close()).await;
             }
         }
+        // a frame held for the next socket: there is none
+        self.connected.send_replace(false);
         for (_id, tx) in self.relay_pending.lock().unwrap().drain() {
             let _ = tx.send(json!({"error":"relay_connector: closed","reason":"transport_closed"}));
         }
@@ -972,7 +1017,7 @@ mod tests {
     #[tokio::test]
     async fn send_failure_texts_are_exact() {
         let sink: SharedSinkOf<StalledSink> = Arc::new(Mutex::new(None));
-        let connected = AtomicBool::new(false);
+        let connected = watch::channel(false).0;
         let err = send_bounded(&sink, &connected, Message::Text("x".into()))
             .await
             .expect_err("no socket");
@@ -1101,7 +1146,7 @@ mod tests {
     #[tokio::test]
     async fn a_stalled_sink_times_out_drops_the_sink_and_marks_disconnected() {
         let sink: SharedSinkOf<StalledSink> = Arc::new(Mutex::new(Some(StalledSink)));
-        let connected = AtomicBool::new(true);
+        let connected = watch::channel(true).0;
         let started = std::time::Instant::now();
         let err = send_bounded(&sink, &connected, Message::Text("x".into()))
             .await
@@ -1119,15 +1164,75 @@ mod tests {
         // The sink is DROPPED, so the lock is free for good and the supervisor
         // re-dials instead of the whole transport wedging behind one write.
         assert!(sink.lock().await.is_none(), "the dead sink was kept");
-        assert!(
-            !connected.load(Ordering::SeqCst),
-            "the leg still claims connected"
-        );
+        assert!(!*connected.borrow(), "the leg still claims connected");
         // And the lock really is free: the next writer gets it immediately.
         assert!(matches!(
             send_bounded(&sink, &connected, Message::Text("y".into())).await,
             Err(SendFail::NotConnected)
         ));
+    }
+
+    /// A STALLED WRITE IS A DROP (#1329): the relay stops reading but keeps the socket
+    /// open, so nothing ever ends the reading half. The write's deadline ends the
+    /// connection and the supervisor dials again.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_stalled_write_is_redialled_while_the_old_socket_stays_open() {
+        use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+        async fn accept(l: &tokio::net::TcpListener) -> WebSocketStream<TcpStream> {
+            let (stream, _) = tokio::time::timeout(Duration::from_secs(5), l.accept())
+                .await
+                .expect("the leg dialled in time")
+                .unwrap();
+            #[allow(clippy::result_large_err)]
+            let cb = |_: &Request, mut resp: Response| {
+                resp.headers_mut().insert(
+                    "Sec-WebSocket-Protocol",
+                    HeaderValue::from_static(SUBPROTOCOL),
+                );
+                Ok(resp)
+            };
+            tokio_tungstenite::accept_hdr_async(stream, cb)
+                .await
+                .unwrap()
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let kernel = Arc::new(Kernel::new());
+        let (t, stalled) = tokio::join!(
+            connected(
+                &url,
+                "A",
+                no_password(),
+                "B",
+                0.05,
+                0.0,
+                json!({}),
+                RelaySpawn::new(&kernel, &AgentId::from("relay")),
+            ),
+            accept(&listener)
+        );
+        let t = t.expect("the eager dial");
+        // `stalled` is never read: the socket's buffers fill and the write outruns its
+        // deadline
+        let pad = "x".repeat(8 * 1024 * 1024);
+        let mut failed = false;
+        for _ in 0..8 {
+            if t.send_frame(json!({"pad": pad})).await.is_err() {
+                failed = true;
+                break;
+            }
+        }
+        assert!(failed, "the writes never stalled");
+        let mut next = accept(&listener).await;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while !t.is_live() && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        t.send_frame(json!({"n": 1})).await.expect("it sends again");
+        let got = next.next().await.unwrap().unwrap();
+        assert!(got.to_text().unwrap().contains("\"n\""), "{got:?}");
+        drop(stalled);
+        t.close().await;
     }
 
     #[tokio::test]
@@ -1152,7 +1257,8 @@ mod tests {
             sink: Arc::new(Mutex::new(None)),
             rx: Mutex::new(rx),
             closed: Arc::new(AtomicBool::new(false)),
-            connected: Arc::new(AtomicBool::new(true)),
+            connected: Arc::new(watch::channel(true).0),
+            heals: true,
             supervisor: {
                 let r = Running::default();
                 r.set(supervisor);

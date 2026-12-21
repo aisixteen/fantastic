@@ -2234,6 +2234,10 @@ mod redial;
 #[path = "tests_two_way.rs"]
 mod two_way;
 
+/// A relay leg across a short outage (#1329).
+#[path = "tests_relay_blip.rs"]
+mod relay_blip;
+
 /// Every bridge verb is checked by its declaration before it runs: an unknown
 /// argument, a missing one, a wrongly typed one is refused by name, on both families.
 #[tokio::test]
