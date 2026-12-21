@@ -174,3 +174,29 @@ fn value_to_env(v: &Value) -> String {
 fn advertised_fd(s: &sys::CtrlEnd) -> u64 {
     sys::ctrl_number(s)
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::fd::AsRawFd;
+
+    /// A pipe job reads an EMPTY standard input, never the kernel's own (a person's
+    /// keyboard, the MCP stream): `cat` ends at once. The test's own stdin is a socket
+    /// that says nothing and stays open meanwhile.
+    #[tokio::test]
+    async fn a_pipe_job_does_not_read_the_kernels_stdin() {
+        let (quiet, _open) = std::os::unix::net::UnixStream::pair().expect("a pair");
+        let argv = ["/bin/cat".to_string()];
+        // SAFETY: plain fds of this process; 0 is put back once the child has its own.
+        let own = unsafe { libc::dup(0) };
+        unsafe { libc::dup2(quiet.as_raw_fd(), 0) };
+        let spawned = spawn_job(&argv, "a", &Map::new(), "/");
+        unsafe { libc::dup2(own, 0) };
+        unsafe { libc::close(own) };
+        let mut child = spawned.expect("spawned").child;
+        let pid = child.id().expect("a pid") as i32;
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(5), child.wait()).await;
+        kill_session(pid);
+        assert!(ended.is_ok(), "cat waits on the kernel's stdin");
+    }
+}

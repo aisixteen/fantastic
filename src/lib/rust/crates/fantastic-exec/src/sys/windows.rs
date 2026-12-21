@@ -31,9 +31,8 @@ use tokio::io::{AsyncRead, AsyncReadExt, ReadBuf};
 use tokio::sync::{mpsc, oneshot};
 use windows_sys::core::PWSTR;
 use windows_sys::Win32::Foundation::{
-    DuplicateHandle, LocalFree, SetHandleInformation, DUPLICATE_SAME_ACCESS, ERROR_ALREADY_EXISTS,
-    ERROR_BROKEN_PIPE, ERROR_DIRECTORY, ERROR_FILE_NOT_FOUND, HANDLE, HANDLE_FLAG_INHERIT,
-    INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    LocalFree, SetHandleInformation, ERROR_ALREADY_EXISTS, ERROR_BROKEN_PIPE, ERROR_DIRECTORY,
+    ERROR_FILE_NOT_FOUND, HANDLE, HANDLE_FLAG_INHERIT, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
@@ -44,8 +43,8 @@ use windows_sys::Win32::Security::{
 };
 use windows_sys::Win32::Storage::FileSystem::{CreateDirectoryW, ReadFile, WriteFile};
 use windows_sys::Win32::System::Console::{
-    ClosePseudoConsole, CreatePseudoConsole, GenerateConsoleCtrlEvent, GetStdHandle,
-    ResizePseudoConsole, COORD, CTRL_BREAK_EVENT, HPCON, STD_INPUT_HANDLE,
+    ClosePseudoConsole, CreatePseudoConsole, GenerateConsoleCtrlEvent, ResizePseudoConsole, COORD,
+    CTRL_BREAK_EVENT, HPCON,
 };
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, TerminateJobObject,
@@ -269,7 +268,7 @@ fn job_table() -> MutexGuard<'static, HashMap<u32, OwnedHandle>> {
 /// Start `program` (argv[0] `arg0`, then `args`) in `cwd` with EXACTLY `env`
 /// (later pairs win), letting it inherit the control socket end `ctrl` — and
 /// nothing else of this process — inside its own Job Object. A pipe job's
-/// stdout/stderr are pipes (stdin is the kernel's) and it leads its own process group; a PTY
+/// stdout/stderr are pipes (stdin is empty, `NUL`) and it leads its own process group; a PTY
 /// job runs on the slave's pseudoconsole.
 pub fn spawn(
     program: &Path,
@@ -309,10 +308,9 @@ pub fn spawn(
             flags |= CREATE_NEW_PROCESS_GROUP;
             let (out_r, out_w) = pipe()?;
             let (err_r, err_w) = pipe()?;
-            if let Some(stdin) = inherited_stdin()? {
-                si.StartupInfo.hStdInput = stdin.as_raw_handle();
-                child_ends.push(stdin);
-            }
+            let stdin = OwnedHandle::from(std::fs::File::open("NUL")?);
+            si.StartupInfo.hStdInput = stdin.as_raw_handle();
+            child_ends.push(stdin);
             si.StartupInfo.hStdOutput = out_w.as_raw_handle();
             si.StartupInfo.hStdError = err_w.as_raw_handle();
             child_ends.extend([out_w, err_w]);
@@ -463,34 +461,6 @@ fn new_job() -> io::Result<OwnedHandle> {
     }
     // SAFETY: a fresh handle we now own.
     Ok(unsafe { OwnedHandle::from_raw_handle(h) })
-}
-
-/// The kernel's stdin, duplicated inheritable for a pipe job — what std's
-/// `Stdio::inherit` does on Windows. `None` when the kernel has none.
-fn inherited_stdin() -> io::Result<Option<OwnedHandle>> {
-    // SAFETY: reads this process's std handle; no ownership taken.
-    let h = unsafe { GetStdHandle(STD_INPUT_HANDLE) };
-    if h.is_null() || h == INVALID_HANDLE_VALUE {
-        return Ok(None);
-    }
-    let mut dup: HANDLE = null_mut();
-    // SAFETY: duplicates a live handle within this process into `dup`.
-    let ok = unsafe {
-        DuplicateHandle(
-            GetCurrentProcess(),
-            h,
-            GetCurrentProcess(),
-            &mut dup,
-            0,
-            1,
-            DUPLICATE_SAME_ACCESS,
-        )
-    };
-    if ok == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: a fresh handle we now own.
-    Ok(Some(unsafe { OwnedHandle::from_raw_handle(dup) }))
 }
 
 /// Set or clear `HANDLE_FLAG_INHERIT` (a SOCKET is a handle here too).

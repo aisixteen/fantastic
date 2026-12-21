@@ -122,9 +122,9 @@ pub fn is_executable(full: &Path) -> bool {
 
 /// Start `program` (argv[0] `arg0`, then `args`) in `cwd` with EXACTLY `env`
 /// (later pairs win), keeping the control socket end `ctrl` open at its own
-/// number, leading a new session. A pipe job's stdout/stderr are piped (stdin is
-/// the kernel's); a PTY job's
-/// three are the slave, its controlling terminal.
+/// number, leading a new session. A pipe job's stdout/stderr are piped and its stdin is
+/// empty (`/dev/null`): the kernel's own is a person's keyboard or a protocol stream. A
+/// PTY job's three are the slave, its controlling terminal.
 pub fn spawn(
     program: &Path,
     arg0: &str,
@@ -141,7 +141,9 @@ pub fn spawn(
     let is_pty = pty.is_some();
     match pty {
         None => {
-            cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+            cmd.stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
         }
         Some(PtySlave(slave)) => {
             cmd.stdin(Stdio::from(slave.try_clone()?))
