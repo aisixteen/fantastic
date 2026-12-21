@@ -255,6 +255,19 @@ pub fn attach_kept(rows: &mut [Value], keeps: &[(i64, i64, Value)], own: &str) {
     }
 }
 
+/// A started job's end message whose result is over [`AUTOFOLD_AT`] tokens, as its head
+/// line and a marker: the size rule of a reply, of which it is the `start`'s late one. No
+/// call's pid is on it, so it carries no summary.
+pub(crate) fn large_job_end(content: &str, id: i64) -> Option<Piece> {
+    crate::route::ended_job_id(content)?;
+    let (head, result) = content.split_once("] ")?;
+    (body_tokens(result) > AUTOFOLD_AT).then(|| Piece::Stub {
+        tag_line: format!("{head}]"),
+        bytes: result.chars().count(),
+        id,
+    })
+}
+
 /// What [`autofold`] made of a row: the message as the view shows it, the form it took,
 /// and the thought marker the next user-side message carries (rule: an assistant
 /// message holds only the model's own text).
@@ -303,7 +316,17 @@ pub(crate) fn autofold(store: &[Value], idx: usize, msg: &Value, own: &str) -> A
             // reply is folded from its first send (the model recalls it when it needs the body);
             // a recall reply is never folded: it is sent whole and stays whole.
             // read only on a row the chat wrote: a person's typed `[reply to …]` is plain text (#1243)
-            if !chat_wrote(row, own) || reply(Grammar::shipped(), content).is_none() {
+            if !chat_wrote(row, own) {
+                return unchanged();
+            }
+            if let Some(stub) = large_job_end(content, id) {
+                return Autofolded {
+                    msg: with_pieces(msg.clone(), &[stub]),
+                    form: "anchor",
+                    thought: None,
+                };
+            }
+            if reply(Grammar::shipped(), content).is_none() {
                 return unchanged();
             }
             let mut changed = false;
@@ -483,6 +506,37 @@ mod tests {
                 ..
             }]
         ));
+    }
+
+    /// A started job's end message folds by the size rule of a reply: over
+    /// [`AUTOFOLD_AT`] only its head line is sent, with the row's id to `recall` it by;
+    /// a smaller one, and one a person typed, stay whole.
+    #[test]
+    fn a_large_exec_end_message_is_folded_from_its_first_send() {
+        let head = "[exec job 7 ended]";
+        let over = format!("{head} {}", "x".repeat(AUTOFOLD_AT * 4 + 4));
+        let mut end = row(8, "user", &over);
+        end["attributes"] = json!({"source": "ai"});
+        assert_eq!(
+            folded(&[end.clone()], 0),
+            vec![Piece::Stub {
+                tag_line: head.into(),
+                bytes: AUTOFOLD_AT * 4 + 4,
+                id: 8
+            }]
+        );
+        // a view array that lists the row at `stub` shows it the same
+        assert_eq!(
+            pieces_of(&crate::view::apply_res(&end, "stub")),
+            folded(&[end.clone()], 0)
+        );
+        end["attributes"] = json!({"source": "client-1"});
+        assert_eq!(folded(&[end], 0), vec![Piece::text(over.as_str())]);
+        let at = format!("{head} {}", "x".repeat(AUTOFOLD_AT * 4));
+        assert_eq!(
+            folded(&[row(8, "user", &at)], 0),
+            vec![Piece::text(at.as_str())]
+        );
     }
 
     #[test]
