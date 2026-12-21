@@ -21,6 +21,7 @@
 //! g) Earlier: messages from outside fill the history past the rows the view keeps; the control
 //!    offers the rows past them, as many as the history holds, and a press draws the first message again;
 //! h) Down: the view scrolled up by the wheel offers it; a press brings the last message back;
+//!    a small scroll up while a pass streams holds through the pass's head changes and new text (#1289);
 //! i) Clear: the history stores a clear row.
 //!
 //! The model is the parity chat stub: each request's newest message picks the pass.
@@ -44,6 +45,11 @@ const ASK: &str = r#"{"name":"send","arguments":{"routing":{"target_id":"chat_e1
 /// The message sent to the chat from outside the page, and how long the stub holds its answer.
 const OUTSIDE: &str = "a note from outside the page";
 const HOLD: f64 = 6.0;
+/// The pass read while scrolled up a little (#1289): its first line streams, the rest comes `READ_HOLD` s later.
+const READ_ON: &str = "keep writing while I read";
+const READ_FIRST: &str = "Writing the first line.";
+const READ_REST: &str = "And the rest of it.";
+const READ_HOLD: f64 = 6.0;
 /// The xml chat's answer: words, then a raw `done` call in the `xml` form.
 fn xml_words(words: &str) -> String {
     use fantastic_e2e::ai::grammar::{xml_close, xml_open};
@@ -74,6 +80,9 @@ fn responder(req: &Value) -> (String, Plan) {
     }
     if last.contains(OUTSIDE) {
         return (format!("Outside answered. {DONE}"), Plan::stalled(HOLD));
+    }
+    if last.contains(READ_ON) {
+        return (format!("{READ_FIRST}\n{READ_REST} {DONE}"), Plan::stalled_mid(READ_HOLD));
     }
     if last.contains("first settle xml") {
         return (xml_first(), Plan::default());
@@ -323,6 +332,27 @@ async fn history_controls(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<S
     }
     info.insert("down".into(), json!({"offered": up, "left_end": left_end, "back": back}));
     r.set("E157: 13 Down, offered once the view is scrolled up, brings the last message back", up && left_end && back);
+    // #1289: a small scroll up while a pass streams holds: neither the pass's head changes nor the
+    // text it adds below pull the view back to the end; Down then returns
+    chat.say(READ_ON).await?;
+    let streaming = chat.rows_until(30.0, |g| strings(&g["agent"]).iter().any(|m| m.contains(READ_FIRST))).await?;
+    let mid = strings(&streaming["agent"]).iter().any(|m| m.contains(READ_FIRST)) && ui.until(10.0, || async { chat.at_end().await }).await?;
+    chat.scroll(-30.0).await?;
+    let left = ui.until(5.0, || async { Ok(!chat.at_end().await? && down.shown().await?) }).await?;
+    let ended = chat.rows_until(30.0, |g| strings(&g["agent"]).iter().any(|m| m.contains(READ_REST))).await?;
+    let rest = strings(&ended["agent"]).iter().any(|m| m.contains(READ_REST));
+    let settled = rest && ui.until(30.0, || async { idle(rig).await }).await? && chat.wait_quiet(10.0, 1.5).await?;
+    let stayed = settled && !chat.at_end().await? && down.shown().await?;
+    let mut returned = false;
+    if stayed {
+        down.click().await?;
+        returned = ui.until(10.0, || async { Ok(chat.at_end().await? && !down.shown().await?) }).await?;
+    }
+    info.insert("small_scroll".into(), json!({"mid": mid, "left": left, "rest": rest, "settled": settled, "stayed": stayed, "returned": returned}));
+    r.set(
+        "E157: 13b a small scroll up while a pass streams holds through its head changes and new text; Down returns (#1289)",
+        mid && left && stayed && returned,
+    );
     // i) Clear: a new thread, the history's clear row
     chat.part("clear")?.click().await?;
     let cleared = ui
@@ -431,6 +461,7 @@ mod tests {
         assert_eq!(pick(&format!("[from x]\n{OUTSIDE}")), format!("Outside answered. {DONE}"));
         assert_eq!(pick("please settle xml"), xml_answer());
         assert_eq!(pick("first settle xml"), xml_first());
+        assert_eq!(pick(READ_ON), format!("{READ_FIRST}\n{READ_REST} {DONE}"));
     }
 
     #[test]

@@ -101,12 +101,43 @@ test("a finished job's reply starts no wait", () => {
 test("following only at the last message: scrolled up it stops and the down control shows; down resumes (#1242)", () => {
   const m = api.cmNew("web_a");
   assert.equal(api.cmDownShown(m), false, "at the end");
-  api.cmScrolled(m, 1590, 2000, 400);
-  assert.equal(m.following, true, "within 48 px of the end");
+  api.cmScrolled(m, 1600, 2000, 400);
+  assert.equal(m.following, true, "at the end");
   api.cmScrolled(m, 100, 2000, 400);
   assert.deepEqual([m.following, api.cmDownShown(m), m.scroll], [false, true, 100]);
   api.cmFollow(m);
   assert.deepEqual([m.following, api.cmDownShown(m)], [true, false]);
+});
+
+test("a small scroll up while following stops following; only the end resumes it (#1289)", () => {
+  const m = api.cmNew("web_a");
+  api.cmScrolled(m, 1600, 2000, 400);
+  assert.equal(m.following, true, "at the end");
+  // a few px up, well inside the old 48 px zone: the reader left the end
+  api.cmScrolled(m, 1590, 2000, 400);
+  assert.deepEqual([m.following, api.cmDownShown(m), m.scroll], [false, true, 1590]);
+  // a scroll down short of the end leaves it scrolled up
+  api.cmScrolled(m, 1595, 2000, 400);
+  assert.equal(m.following, false, "short of the end");
+  // reaching the end resumes (a fraction of a px is the browser's rounding)
+  api.cmScrolled(m, 1599.5, 2000, 400);
+  assert.deepEqual([m.following, api.cmDownShown(m)], [true, false]);
+  // the view's own jump to the end after content grew keeps following
+  api.cmScrolled(m, 1700, 2100, 400);
+  assert.equal(m.following, true);
+});
+
+test("content that shrinks pulls the view to the new end: still following; scrolled up, a shrink resumes nothing (#1289)", () => {
+  const m = api.cmNew("web_a");
+  api.cmScrolled(m, 1600, 2000, 400);
+  // a redraw with fewer rows: the browser clamps the view to the new end
+  api.cmScrolled(m, 1200, 1600, 400);
+  assert.equal(m.following, true, "clamped to the end, not the reader's scroll");
+  // scrolled up, a shrink is still no reason to follow
+  api.cmScrolled(m, 300, 1600, 400);
+  assert.equal(m.following, false);
+  api.cmScrolled(m, 300, 1500, 400);
+  assert.equal(m.following, false);
 });
 
 test("the send button sends while the composer holds text; with none it stops a running call (#1245)", () => {

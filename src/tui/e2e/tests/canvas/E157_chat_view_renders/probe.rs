@@ -78,7 +78,7 @@ struct Member {
 static MEMBERS: [Member; 4] = [
     Member {
         id: "E157",
-        secs: 180.0,
+        secs: 210.0,
         chats: e157::CHATS,
         seeds: e157::seeds,
         script: e157::script,

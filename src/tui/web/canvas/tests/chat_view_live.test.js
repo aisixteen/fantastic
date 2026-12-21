@@ -210,9 +210,21 @@ function page() {
   // the page's globals the view reads (no DOM in node)
   globalThis.document = { createElement: (tag) => new El(tag), createTextNode: (s) => new Text_(s) };
   globalThis.window = { addEventListener() {}, removeEventListener() {} };
+  // the view's observers of its dialog: `mutate` runs them, as the browser does after a change
+  const watchers = new Set();
   globalThis.MutationObserver = class {
-    observe() {}
-    disconnect() {}
+    constructor(fn) {
+      this.fn = fn;
+    }
+    observe() {
+      watchers.add(this);
+    }
+    disconnect() {
+      watchers.delete(this);
+    }
+  };
+  const mutate = () => {
+    for (const w of [...watchers]) w.fn([]);
   };
   const clock = { ...t.api, now: () => Date.now() };
   const listeners = new Set();
@@ -279,7 +291,7 @@ function page() {
   const reconnect = () => {
     for (const fn of [...back]) fn();
   };
-  return { t, root, mount, emit, calls, listeners, reconnect, back, kept };
+  return { t, root, mount, emit, calls, listeners, reconnect, back, kept, mutate };
 }
 
 /** the agent's stored rows, read through `history` (one page) and `rows` */
@@ -701,9 +713,12 @@ test("follow only at the last message: scrolled up the view stays and a down con
   const model = pg.kept.get("lead");
   assert.equal(down.hidden, true, "at the end: no control");
   assert.equal(model.following, true);
-  // the reader scrolls up
+  // the reader scrolls up from the end (#1289: a scroll up is what stops following)
   dialog.scrollHeight = 2000;
   dialog.clientHeight = 400;
+  dialog.scrollTop = 1600;
+  dialog.fire("scroll");
+  assert.equal(model.following, true);
   dialog.scrollTop = 100;
   dialog.fire("scroll");
   assert.equal(model.following, false);
@@ -712,6 +727,55 @@ test("follow only at the last message: scrolled up the view stays and a down con
   assert.equal(model.following, true);
   assert.equal(dialog.scrollTop, 2000, "jumped to the end");
   assert.equal(down.hidden, true);
+  v.unmount();
+});
+
+test("a small scroll up during a pass holds: head changes move nothing, the view goes to the end only when content below grows while following (#1289)", async () => {
+  const pg = page();
+  const st = store();
+  st.add("user", "hello");
+  const v = pg.mount(st.answer);
+  await drain();
+  const dialog = pg.root.getElementById("dialog");
+  const down = pg.root.getElementById("down");
+  const model = pg.kept.get("lead");
+  const me = String(pg.calls.find((c) => c["type"] === "status")?.["client_id"]);
+  const ev = (p) => pg.emit({ source: "lead", client_id: me, ...p });
+  // at the end of a long dialog, following
+  dialog.scrollHeight = 2000;
+  dialog.clientHeight = 400;
+  dialog.scrollTop = 1600;
+  dialog.fire("scroll");
+  assert.equal(model.following, true);
+  // the reader scrolls up 10 px, inside the old 48 px zone
+  dialog.scrollTop = 1590;
+  dialog.fire("scroll");
+  assert.equal(model.following, false, "any scroll up stops following");
+  assert.equal(down.hidden, false);
+  // the pass's head changes (phase, the live status row) move nothing
+  ev({ type: "status", phase: "thinking", detail: { send_id: "a" } });
+  ev({ type: "status", phase: "tool_calling", detail: { send_id: "a", tool: { call_id: "j", target: "shell", verb: "run", args: {}, reply_preview: '{"job_id":7,"status":"running"}' } } });
+  await drain();
+  pg.mutate();
+  assert.equal(dialog.scrollTop, 1590, "the view stays where the reader put it");
+  // content grows below while scrolled up: still there
+  dialog.scrollHeight = 2100;
+  pg.mutate();
+  assert.equal(dialog.scrollTop, 1590);
+  // the down control: the end, following again
+  (down.onclick)();
+  assert.equal(dialog.scrollTop, 2100, "jumped to the end");
+  dialog.scrollTop = 1700;
+  dialog.fire("scroll");
+  assert.equal(model.following, true);
+  // following: a head change alone moves nothing, content that grew below brings the end
+  ev({ type: "status", phase: "streaming", detail: { send_id: "a" } });
+  await drain();
+  pg.mutate();
+  assert.equal(dialog.scrollTop, 1700, "no growth, no jump");
+  dialog.scrollHeight = 2200;
+  pg.mutate();
+  assert.equal(dialog.scrollTop, 2200, "the new row's end");
   v.unmount();
 });
 
