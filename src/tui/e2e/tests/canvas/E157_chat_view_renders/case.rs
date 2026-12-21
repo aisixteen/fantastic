@@ -13,9 +13,10 @@
 //! d) a page reload: the cell draws the same history again;
 //! e) a message to the chat from outside the page (its own `send`, another client) while
 //!    the stub holds the answer: the view shows it before any answer, then once, above it (#963);
-//! f) a second chat whose provider writes calls in the `xml` form: the person's message is
-//!    answered in words and a raw call in our XML twin's form; once the pass settles the bubble shows
-//!    the words alone, with no reload (#951).
+//! f) two more chats, one in our `xml` form, one of a model family with a form of its own
+//!    (#1313): the person's message is answered in words and a raw call in the chat's form; once
+//!    the pass settles the bubble shows the words alone, with no reload (#951); two calls in that
+//!    form are ONE row `2 tool calls`, as in a).
 //!
 //! Then the view's history controls (#923, one wiring check each), read back from the chat's history:
 //! g) Earlier: messages from outside fill the history past the rows the view keeps; the control
@@ -29,10 +30,13 @@
 //! Runs as a case of E157's group (#925): the group's host (`probe.rs` beside this file)
 //! seeds both chats at its one launch and calls [`case`]; each check is named `E157: <its name>`.
 
+use fantastic_e2e::ai::forms::Form;
+use fantastic_e2e::browser::canvas::CANVAS;
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
 use fantastic_e2e::browser::reset;
 use fantastic_e2e::browser::rig::{chat_cells, Rig};
 use fantastic_e2e::cdp::Page;
+use fantastic_e2e::lines::{create_any, ROOT};
 use fantastic_e2e::mocks::{newest_message, Mock, Plan, DONE};
 use fantastic_e2e::ui::Ui;
 use fantastic_e2e::value::truthy;
@@ -50,16 +54,23 @@ const READ_ON: &str = "keep writing while I read";
 const READ_FIRST: &str = "Writing the first line.";
 const READ_REST: &str = "And the rest of it.";
 const READ_HOLD: f64 = 6.0;
-/// The xml chat's answer: words, then a raw `done` call in the `xml` form.
-fn xml_words(words: &str) -> String {
-    use fantastic_e2e::ai::grammar::{xml_close, xml_open};
-    format!("{words}\n{}\n{}", xml_open("done"), xml_close())
+/// The chats of f): each with its form and the model its provider names.
+const FORMED: [(&str, &str, &str); 2] = [
+    ("chat_e157x", "xml", "stub-xml"),
+    ("chat_e157n", "qwen35", "qwen3.5-mock"),
+];
+/// Where on the canvas the chats of f) place the agent each makes: below the chats, over none.
+const PLACE: [(&str, i64); 4] = [("x", 310), ("y", 760), ("w", 333), ("h", 122)];
+/// The form the asked model writes.
+fn form_of(req: &Value) -> Form {
+    FORMED
+        .iter()
+        .find(|(_, _, model)| req["model"] == *model)
+        .map_or(Form::of("json"), |(_, form, _)| Form::of(form))
 }
-fn xml_answer() -> String {
-    xml_words("All set.")
-}
-fn xml_first() -> String {
-    xml_words("Warmed up.")
+/// An answer of `words`, then a raw `done` in `form`.
+fn settled(form: Form, words: &str) -> String {
+    format!("{words}\n{}", form.done())
 }
 
 /// What the model says to the answer of its question.
@@ -68,12 +79,16 @@ const ANSWERED: &str = "Red it is.";
 /// The scripted model: the newest message picks the pass.
 fn responder(req: &Value) -> (String, Plan) {
     let last = newest_message(req);
+    let form = form_of(req);
     let first_line = last.split('\n').next().unwrap_or("");
     if last.starts_with("[reply to") && first_line.contains("inquiry") {
         return (format!("Thanks, noted. {DONE}"), Plan::default());
     }
     if last.starts_with("[reply to") {
-        return (format!("Both calls are back. {DONE}"), Plan::default());
+        return (
+            format!("Both calls are back. {}", form.done()),
+            Plan::default(),
+        );
     }
     // the person's answer to the card: a message with the question's `re`
     if first_line.starts_with("[from") && first_line.contains("· re ") {
@@ -97,11 +112,19 @@ fn responder(req: &Value) -> (String, Plan) {
             Plan::stalled_mid(READ_HOLD),
         );
     }
-    if last.contains("first settle xml") {
-        return (xml_first(), Plan::default());
+    if last.contains("settle first") {
+        return (settled(form, "Warmed up."), Plan::default());
     }
-    if last.contains("settle xml") {
-        return (xml_answer(), Plan::default());
+    if last.contains("settle now") {
+        return (settled(form, "All set."), Plan::default());
+    }
+    if last.contains("place one") {
+        let make = json!({"type": "create_agent", "handler_module": "file_bridge.tools", "parent_id": CANVAS, "id": format!("made_{}", form.id), "meta": PLACE.map(|(k, n)| (k.to_string(), json!(n))).into_iter().collect::<Map<_, _>>()});
+        return (form.send(ROOT, &make), Plan::default());
+    }
+    if last.contains("list twice") {
+        let list = form.send(MAIN, &json!({"type": "inquiries"}));
+        return (format!("Listing now.\n{list}\n{list}"), Plan::default());
     }
     (format!("ok {DONE}"), Plan::default())
 }
@@ -136,22 +159,31 @@ async fn until(pg: &Page, pred: impl Fn(&Value) -> bool, secs: f64) -> Result<Va
 const MAIN: &str = "chat_e157";
 /// The newest history rows the view keeps (`chat_renderer.js`, `historyTail`): the rest is what Earlier loads.
 const KEEP: i64 = 300;
-/// The chat of f): its calls in the `xml` form.
-const XML: &str = "chat_e157x";
-
 /// The chats of this case: shown while it runs, every other chat of the group hidden.
-pub const CHATS: &[&str] = &[MAIN, XML];
+pub const CHATS: &[&str] = &[MAIN, FORMED[0].0, FORMED[1].0];
 
-/// The two chats as records, each with its provider (the stub) beneath it, placed at their
+/// The chats as records, each with its provider (the stub) beneath it, placed at their
 /// cells; each frame draws the chat bundle's renderer. Seeded at the group's launch.
 pub fn seeds(stub: &Mock) -> (Vec<Value>, Vec<(String, Value)>) {
     let plug = json!({"handler_module": "vllm_backend.tools", "endpoint": stub.url(), "model": "stub",
         "context_window": 32768, "max_tokens": 4096, "kv_slots": 4, "kv_overflow": "evict"});
-    let (mut cells, agents) = chat_cells(
+    let (mut cells, mut agents) = chat_cells(
         &plug,
-        &[(MAIN, [300, 200, 440, 520]), (XML, [800, 200, 440, 520])],
+        &[
+            (MAIN, [300, 200, 440, 520]),
+            (FORMED[0].0, [760, 200, 400, 520]),
+            (FORMED[1].0, [1180, 200, 400, 520]),
+        ],
     );
-    cells[1]["call_form"] = json!("xml");
+    for (i, (_, form, model)) in FORMED.iter().enumerate() {
+        agents[i + 1].1["model"] = json!(model);
+        cells[i + 1]["model"] = json!(model);
+        if let Some(form) = Form::of(form).call_form() {
+            cells[i + 1]["call_form"] = json!(form);
+        }
+        // it makes an agent on the canvas
+        cells[i + 1]["can"][CANVAS] = create_any();
+    }
     (cells, agents)
 }
 
@@ -251,47 +283,40 @@ async fn streamed_and_ended(pg: &Page, id: &str, raw: &str, secs: f64) -> Result
     .await
 }
 
-/// f) a chat writing calls in the `xml` form: once a pass settles, its bubble is the
+/// f) a chat writing calls in a form of its own: once a pass settles, its bubble is the
 /// answer's words, the raw call gone, with no reload. Two passes: the first of a fresh
 /// view is drawn again anyway (its view still owes a redraw from its boot); the second
-/// is the case.
-async fn settled_xml(
+/// is the case. Then two calls of one answer are one row.
+async fn in_its_form(
     rig: &Rig,
     pg: &Page,
     r: &mut Checks,
     info: &mut Map<String, Value>,
+    (id, form, _): (&str, &str, &str),
 ) -> Result<()> {
-    let xml = Ui::new(pg).chat_of(XML);
-    let drawn = xml.wait_drawn(30.0).await?;
-    if !drawn {
-        return Err("the xml chat view never drew".into());
+    let chat = Ui::new(pg).chat_of(id);
+    if !chat.wait_drawn(30.0).await? {
+        return Err(format!("the {form} chat view never drew").into());
     }
+    let f = Form::of(form);
+    let done = f.done();
+    let closer = done.lines().last().unwrap_or(&done).to_string();
     // what the bubbles show live, kept as they change: the raw call is seen streaming
-    xml.record_agent_text(fantastic_e2e::ai::grammar::xml_close())
-        .await?;
-    xml.say("first settle xml").await?;
-    let first = streamed_and_ended(pg, XML, &xml_first(), 25.0).await?;
-    xml.say("please settle xml").await?;
-    let ended = streamed_and_ended(pg, XML, &xml_answer(), 25.0).await?;
+    chat.record_agent_text(&closer).await?;
+    chat.say("please settle first").await?;
+    let first = streamed_and_ended(pg, id, &settled(f, "Warmed up."), 25.0).await?;
+    chat.say("please settle now").await?;
+    let ended = streamed_and_ended(pg, id, &settled(f, "All set."), 25.0).await?;
+    let raw = |g: &Value| strings(&g["agent"]).iter().any(|m| m.contains(&closer));
     let words = |g: &Value| {
         let agent = strings(&g["agent"]);
         agent.iter().any(|m| m.trim() == "Warmed up.")
             && agent.iter().any(|m| m.trim() == "All set.")
-            && !agent
-                .iter()
-                .any(|m| m.contains(fantastic_e2e::ai::grammar::xml_close()))
+            && !raw(g)
     };
-    let got = std::sync::Mutex::new(json!({}));
-    pg.until_fn(10.0, || async {
-        let now = xml.rows().await?;
-        let hit = words(&now);
-        *got.lock().expect("lock") = now;
-        Ok(hit)
-    })
-    .await?;
-    let got = got.into_inner().expect("lock");
-    let live = json!(xml.recorded().await?);
-    let hist = rig.cell_call(XML, json!({"type": "history"})).await?;
+    let got = chat.rows_until(10.0, words).await?;
+    let live = json!(chat.recorded().await?);
+    let hist = rig.cell_call(id, json!({"type": "history"})).await?;
     let rows: Vec<Value> = hist["rows"]
         .as_array()
         .cloned()
@@ -299,19 +324,58 @@ async fn settled_xml(
         .iter()
         .map(|x| json!([x["id"], x["role"], x["kind"], x["head"]]))
         .collect();
-    info.insert("history_xml".into(), json!(rows));
-    info.insert(
-        "xml_settled".into(),
-        json!({"first": first, "ended": ended, "view": got, "live_raw": live}),
-    );
     r.set(
-        "E157: 10 a settled xml answer shows its words, no raw call, with no reload",
+        &format!(
+            "E157: 10 a settled {form} answer shows its words, no raw call, with no reload"
+        ),
         first
             && ended
             && strings(&got["user"])
                 .iter()
-                .any(|m| m.contains("please settle xml"))
+                .any(|m| m.contains("please settle now"))
             && words(&got),
+    );
+    chat.say("please list twice").await?;
+    let listed = |g: &Value| {
+        let agent = strings(&g["agent"]);
+        g["tools"][0]["n"] == "2 tool calls"
+            && g["tools"][0]["calls"] == 2
+            && len_of(&g["tools"]) == 1
+            && agent.iter().any(|m| m.trim() == "Listing now.")
+            && agent.iter().any(|m| m.trim() == "Both calls are back.")
+            && !raw(g)
+    };
+    let calls = chat.rows_until(25.0, listed).await?;
+    r.set(
+        &format!("E157: 10b two calls in {form} are ONE row, 2 tool calls"),
+        listed(&calls),
+    );
+    // a call whose place is numbers
+    chat.say("please place one").await?;
+    let made = format!("made_{form}");
+    let at = std::sync::Mutex::new(Value::Null);
+    let placed = pg
+        .until_fn(20.0, || async {
+            let state = rig.canvas_state(CANVAS).await?;
+            let place = state["cells"]
+                .as_array()
+                .and_then(|a| a.iter().find(|c| c["id"] == made.as_str()))
+                .map_or(Value::Null, |c| c["place"].clone());
+            let there = PLACE
+                .iter()
+                .all(|(k, n)| place[*k].as_f64() == Some(*n as f64));
+            *at.lock().expect("lock") = place;
+            Ok(there)
+        })
+        .await?;
+    r.set(
+        &format!("E157: 10c an agent made in {form} stands where the call asked"),
+        placed,
+    );
+    info.insert(
+        format!("in_{form}"),
+        json!({"first": first, "ended": ended, "view": got, "live_raw": live, "history": rows, "calls": calls,
+               "place": at.into_inner().expect("lock")}),
     );
     Ok(())
 }
@@ -651,7 +715,9 @@ async fn drive(
         .collect();
     info.insert("history".into(), json!(rows));
     outside(rig, stub, pg, r, info).await?;
-    settled_xml(rig, pg, r, info).await?;
+    for chat in FORMED {
+        in_its_form(rig, pg, r, info, chat).await?;
+    }
     history_controls(rig, pg, r, info).await?;
     let errs = page_errors(&pg.logs());
     r.set("E157: 11 no page error", errs.is_empty());
@@ -715,8 +781,16 @@ mod tests {
             pick(&format!("[from x]\n{OUTSIDE}")),
             format!("Outside answered. {DONE}")
         );
-        assert_eq!(pick("please settle xml"), xml_answer());
-        assert_eq!(pick("first settle xml"), xml_first());
+        for (_, form, model) in FORMED {
+            let form = Form::of(form);
+            let ask = |text: &str| {
+                responder(&json!({"model": model, "messages": [{"content": text}]})).0
+            };
+            assert_eq!(ask("please settle now"), settled(form, "All set."));
+            assert_eq!(ask("please settle first"), settled(form, "Warmed up."));
+            assert_eq!(ask("list twice").matches(form.opener()).count(), 2);
+            assert!(ask("[reply to 3]\nx").ends_with(&form.done()));
+        }
         assert_eq!(pick(READ_ON), format!("{READ_FIRST}\n{READ_REST} {DONE}"));
     }
 

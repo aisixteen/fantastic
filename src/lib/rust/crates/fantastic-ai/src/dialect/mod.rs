@@ -32,7 +32,7 @@ pub(crate) mod xml;
 
 pub(crate) use json::next_call;
 pub use json::{render_one, scan, split, Body, Found, Seg};
-use native::{native_blocks, per_call_marker};
+use native::per_call_marker;
 pub use parts::{Foreign, Part, Say, What};
 
 /// One call, pure JSON, AS WRITTEN: its names are the grammar's ([`Grammar`]).
@@ -496,7 +496,7 @@ impl Dialect {
 /// What opens and closes a call block of every dialect, for tests.
 #[cfg(test)]
 pub(crate) fn markup_of(g: &Grammar) -> Vec<(&str, &str)> {
-    native_blocks(g)
+    native::native_blocks(g)
 }
 
 /// A fresh build of the declared dialect `id` (an empty render cache), for tests.

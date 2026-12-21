@@ -85,7 +85,7 @@ pub fn hdr<'a>(h: &'a Value, k: &str) -> Option<&'a str> {
     h[k].as_str()
 }
 
-fn answer(key: &str, h: &Value, body: &Value) -> Answer {
+fn answer(key: &str, all: &[Value], h: &Value, body: &Value) -> Answer {
     if hdr(h, "authorization") != Some(&format!("Bearer {key}")) {
         return (401, None, Vec::new());
     }
@@ -114,7 +114,6 @@ fn answer(key: &str, h: &Value, body: &Value) -> Answer {
                    "instructions": "Weather and friends."}),
         ),
         "tools/list" => {
-            let all = tools();
             let start: usize = match &body["params"]["cursor"] {
                 Value::String(s) => s.parse().unwrap_or(0),
                 _ => 0,
@@ -183,6 +182,12 @@ fn tool(name: &str, args: &Value, body: &Value, h: &Value) -> Answer {
                        "requestState": "st-1"}),
             );
         }
+        "typed" => {
+            return ok(
+                body,
+                json!({"content": [{"type": "text", "text": "taken"}], "isError": false}),
+            );
+        }
         "weird" => return ok(body, json!({"resultType": "telepathy"})),
         _ => {}
     }
@@ -209,12 +214,18 @@ fn tool(name: &str, args: &Value, body: &Value, h: &Value) -> Answer {
 
 impl Fake {
     pub async fn start(key: &str) -> Result<Self> {
+        Self::serving(key, tools()).await
+    }
+
+    /// [`Fake::start`] with `tools` for its list.
+    pub async fn serving(key: &str, tools: Vec<Value>) -> Result<Self> {
+        let tools = Arc::new(tools);
         let seen: Arc<Mutex<Vec<(Value, Value)>>> = Arc::default();
         let (s2, key2) = (seen.clone(), key.to_string());
         let arrived = Arc::new(tokio::sync::Notify::new());
         let a2 = arrived.clone();
         let server = Server::start(None, move |req: Request, mut conn| -> Handled {
-            let (seen, key, arrived) = (s2.clone(), key2.clone(), a2.clone());
+            let (seen, key, arrived, tools) = (s2.clone(), key2.clone(), a2.clone(), tools.clone());
             Box::pin(async move {
                 if req.method == "GET" {
                     // the 2026-07-28 transport has no GET stream
@@ -229,7 +240,7 @@ impl Fake {
                 let h = req.headers_json();
                 seen.lock().expect("seen").push((h.clone(), body.clone()));
                 arrived.notify_waiters();
-                let (status, ctype, payload) = answer(&key, &h, &body);
+                let (status, ctype, payload) = answer(&key, &tools, &h, &body);
                 let _ = conn.bytes(status, ctype, &payload, &[]).await;
             })
         })

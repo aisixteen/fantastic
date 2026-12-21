@@ -83,7 +83,7 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use tokio::sync::Mutex as AsyncMutex;
 
 pub mod record;
@@ -1861,7 +1861,8 @@ async fn redial(agent_id: &AgentId, dropped: &Arc<BridgeState>, kernel: &Arc<Ker
 /// no record-level config (a Queue can't be serialized), so tests
 /// stash a paired half here and the bridge's `boot` consumes it.
 #[cfg(any(test, feature = "test-support"))]
-static INJECTED: OnceLock<Mutex<HashMap<AgentId, Arc<dyn BridgeTransport>>>> = OnceLock::new();
+static INJECTED: std::sync::OnceLock<Mutex<HashMap<AgentId, Arc<dyn BridgeTransport>>>> =
+    std::sync::OnceLock::new();
 
 #[cfg(any(test, feature = "test-support"))]
 fn injected_map() -> std::sync::MutexGuard<'static, HashMap<AgentId, Arc<dyn BridgeTransport>>> {

@@ -382,6 +382,7 @@ Every name in the table was checked against an inventory of the `#[test]` / `#[t
 | #970 | per-pass cost and running total in the view | wave 3 (ci/batch-7) | n/a | `src/tui/e2e/tests/canvas/E304_chat_cost` | e2e only |
 | #131 | flaky canvas.mcp_server (E62 waits on record_flushed) | wave 3 (ci/batch-7) | n/a | `src/tui/e2e/tests/canvas/E62_mcp_server` | e2e only |
 | #97 | Chrome debug port | wave 3 (ci/batch-7) | `the_port_is_the_one_chrome_writes_after_launch_never_a_stale_one` in `e2e/src/cdp/chrome.rs`<br>`the_port_file_names_its_port_on_the_first_line` in `e2e/src/cdp/chrome.rs` | deferred to the e2e phase | units only |
+| #1313 | every call form reads and writes everything a chat holds: calls, replies, reports, history; the called agent reads the types | batch 9 | `every_dialect_carries_every_call_to_its_entry` in `src/tui/src/kern/host.rs`<br>`every_declared_argument_reads_from_text` in `src/tui/src/kern/host.rs`<br>`a_call_in_another_dialect_is_told_in_the_chats` in `src/lib/rust/crates/fantastic-ai/src/dialect/tests_answers.rs`<br>`no_text_holds_a_piece_of_a_call` in `src/lib/rust/crates/fantastic-ai/src/tests_grammar.rs` | `e2e/tests/kernel/E341_dialect_calls_typed`<br>`e2e/tests/kernel/E342_dialect_calls_carried`<br>`e2e/tests/kernel/E343_dialect_calls_refused`<br>`e2e/tests/kernel/E344_dialect_replies`<br>`e2e/tests/kernel/E345_dialect_peer`<br>`e2e/tests/kernel/E346_dialect_switch` | covered |
 
 ## Reopened by the coverage check
 

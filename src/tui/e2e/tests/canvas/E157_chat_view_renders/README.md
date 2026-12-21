@@ -14,12 +14,12 @@ runs the whole group. Each check keeps its old name, prefixed `<case id>: `.
 | E302 | 300 s | `../E302_chat_reconnect/case.rs`: the view re-reads after a socket cut or dropped events (#1244) |
 
 The launch seeds every case's chats with their providers at one vLLM stub: `chat_e157`,
-`chat_e157x` (E157), `chat_e297` (E297), `chat_e299` (E299), `chat_cut`, `chat_dropped` (E302).
+`chat_e157x`, `chat_e157n` (E157), `chat_e297` (E297), `chat_e299` (E299), `chat_cut`, `chat_dropped` (E302).
 
 Scripted (`costs: free`): the model is the parity chat stub; its responder plays
 three passes (a reply and a run of two calls, an inquiry, a closing reply), then
-a message from outside the page whose answer it holds 6 s, and a second chat whose
-provider writes calls in the `xml` form.
+a message from outside the page whose answer it holds 6 s, and two chats
+whose models write calls in the `xml` form and in a model family's own.
 
 **PASS** when every check holds:
 
@@ -34,7 +34,9 @@ provider writes calls in the `xml` form.
 | 7 | after a page reload the cell draws the same history (bubbles, the `2 tool calls` row first, the inquiry's rows after it, no raw `[reply to` text in a bubble) |
 | 8 | a message sent to the chat from outside the page (its `send`, another client) shows as a person bubble while the stub still holds its answer (#963) |
 | 9 | once the answer came, that message shows once, above the answer |
-| 10 | a second chat on `call_form: xml` answers words and a raw `done` call in that form twice (the first pass of a fresh view is redrawn anyway): each raw call is seen streaming live, and once the second pass has ended both bubbles are the words alone, no raw call text, with no reload (#951) |
+| 10 | for each of the two chats: it answers words and a raw `done` call in its form twice (the first pass of a fresh view is redrawn anyway): each raw call is seen streaming live, and once the second pass has ended both bubbles are the words alone, no raw call text, with no reload (#951, #1313) |
+| 10b | two calls of one answer in that form are ONE row, `2 tool calls`, the words before and after them as written (#1313) |
+| 10c | an agent the chat makes on the canvas stands at the `x`, `y`, `w`, `h` its call gave (#1313) |
 | 11 | no page error |
 | 12 | Earlier (#923): messages from outside fill the history past the 300 rows the view keeps; the control says how many more the history holds, and a press draws the first message again |
 | 12b | A known bug (#1277): the history's pages skip and repeat rows, so Earlier never reaches 0 after the press; the check fails once the pages give every row once and no Earlier is left |

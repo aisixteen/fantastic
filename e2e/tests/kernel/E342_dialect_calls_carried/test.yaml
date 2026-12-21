@@ -1,0 +1,10 @@
+# WHAT to measure and HOW LONG to allow. NO MODEL: scripted OpenAI-compatible servers play the
+# models of the kernel's own ai_chat.tools chats over vllm_backend providers, driven over web_rest.
+id: dialect_calls_carried
+group: kernel
+title: "arguments a call only carries keep their types in six call forms (#1313): a scheduled call, a program agent's verb, a remote MCP tool"
+runner: probe.rs
+runtimes: [rust]
+costs: free
+limits:
+  idle_seconds: 120
