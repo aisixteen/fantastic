@@ -94,6 +94,11 @@ pub trait Panel {
     fn on_reply(&mut self, _reply: &Value, _out: &mut Vec<Cmd>) -> bool {
         false
     }
+    /// The reply this panel holds to its read of `verb` (an agent view's block that reads it),
+    /// if it holds one: what the shell reads of the same rows (#1290).
+    fn reply_to(&self, _verb: &str) -> Option<&Value> {
+        None
+    }
     /// Tab (`forward`) or Shift-Tab pressed while this panel has the focus: move the
     /// focus INSIDE the panel and say so, or say no at its edge (the shell's own ring
     /// goes on from there). Default: no inner focus.

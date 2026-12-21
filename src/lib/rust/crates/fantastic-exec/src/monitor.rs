@@ -56,9 +56,6 @@ const REFUSED: [&str; 4] = [
 
 struct Mon {
     owner: AgentId,
-    /// The agent whose call filed it; `None` for the operator. Reported by `monitors`, so a
-    /// view tells which chat runs which monitor (#1290).
-    starter: Option<String>,
     job_id: TaskId,
     notify: String,
     pattern: Option<String>,
@@ -509,13 +506,11 @@ pub async fn monitor_reply(owner: &AgentId, a: &MonitorArgs, kernel: &Arc<Kernel
             _ => return bad("monitor", "job_id", crate::REFUSALS.text("running_job")),
         }
     }
-    let cfg_caller = cfg.caller.clone();
     let mid = kernel.spawn_task(owner, "monitor", run(cfg, id_rx, rx, Arc::clone(kernel)));
     table.insert(
         (owner.0.clone(), mid.get()),
         Mon {
             owner: owner.clone(),
-            starter: cfg_caller,
             job_id,
             notify: notify.clone(),
             pattern: pattern.clone(),
@@ -554,7 +549,6 @@ pub fn monitors_reply(kernel: &Kernel, owner: &AgentId) -> Value {
             json!({
                 "monitor_id": id,
                 "job_id": m.job_id.get(),
-                "starter": m.starter,
                 "notify": m.notify,
                 "match": m.pattern,
                 "every": m.every.clone(),

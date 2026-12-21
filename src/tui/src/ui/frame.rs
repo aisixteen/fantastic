@@ -46,6 +46,9 @@ pub struct Areas {
     pub page_box: Rect,
     /// The selected agent's own UI.
     pub page: Rect,
+    /// The list of the jobs and monitors the selected chat's own calls run (#1290), a line
+    /// each, on top of its open view (the page starts under it); none while it runs none.
+    pub runs: Option<Rect>,
     /// The in-app terminal, BELOW the page (its box, its screen), while one is
     /// open and it is not itself the selection.
     pub term: Option<(Rect, Rect)>,
@@ -117,10 +120,23 @@ pub fn areas(app: &App, area: Rect) -> Areas {
         page_box.height -= h;
         term = Some((tbox, inner(tbox)));
     }
+    let mut page = inner(page_box);
+    let n = app
+        .selected()
+        .filter(|s| app.panels.contains_key(*s))
+        .map_or(0, |s| app.runs.len(s));
+    let runs = (n > 0 && page.height >= 6).then(|| {
+        let h = u16::try_from(n).unwrap_or(u16::MAX).min(page.height / 3);
+        let list = Rect { height: h, ..page };
+        page.y += h;
+        page.height -= h;
+        list
+    });
     Areas {
         left,
         page_box,
-        page: inner(page_box),
+        page,
+        runs,
         term,
         composer_box: right[1],
         composer: inner(right[1]),
@@ -237,14 +253,21 @@ pub fn draw(f: &mut Frame, app: &App) {
     let a = areas(app, area);
     let page_is_term = app.selected().is_some_and(|s| app.named.is_term(s));
     crate::ui::left::sidebar::draw(f, app, &a.left);
-    // the selected agent's own jobs and monitors (#1290), in its box's title
-    let (held, held_lines) = app.held_of_selected();
+    // the jobs and monitors the selected chat's own calls run (#1290): the count in its box's
+    // title, the list on top of its open view
+    let count = app
+        .selected()
+        .map(|s| app.runs.count(s))
+        .unwrap_or_default();
     frame_box(
         f,
         a.page_box,
         app.focus == Focus::Panel || (app.focus == Focus::Term && page_is_term),
-        held_title(&held, app.held_open),
+        runs_title(&count),
     );
+    if let (Some(list), Some(chat)) = (a.runs, app.selected()) {
+        runs_list(f, list, &app.runs.lines(chat, epoch_now()));
+    }
     frame_box(f, a.composer_box, app.focus == Focus::Composer, None);
 
     // The right pane IS the selected agent's UI. Taken out of the map so the
@@ -281,10 +304,6 @@ pub fn draw(f: &mut Frame, app: &App) {
         }
     }
 
-    if !held_lines.is_empty() {
-        held_list(f, a.page, &held_lines);
-    }
-
     composer(f, a.composer, app);
     status(f, a.status, app);
 
@@ -293,65 +312,36 @@ pub fn draw(f: &mut Frame, app: &App) {
     }
 }
 
-/// The title of the selected agent's box: the jobs and monitors it runs and the key that lists
-/// them (#1290); none when it runs none.
-pub(crate) fn held_title(count: &str, open: bool) -> Option<Line<'static>> {
-    if count.is_empty() {
-        return None;
-    }
-    Some(Line::from(vec![
-        Span::styled(format!(" {count} "), Style::default().fg(theme::ACCENT)),
-        Span::styled(
-            if open {
-                "J closes the list "
-            } else {
-                "J lists them "
-            },
-            Style::default().fg(theme::DIM),
-        ),
-    ]))
+/// The title of the selected chat's box: the count of the jobs and monitors its own calls run
+/// (#1290); none when it runs none.
+pub(crate) fn runs_title(count: &str) -> Option<Line<'static>> {
+    (!count.is_empty()).then(|| {
+        Line::from(Span::styled(
+            format!(" {count} "),
+            Style::default().fg(theme::ACCENT),
+        ))
+    })
 }
 
-/// The selected agent's list of its jobs and monitors (#1290), over the top of its pane.
-fn held_list(f: &mut Frame, area: Rect, lines: &[String]) {
-    let h = (lines.len() as u16 + 2).min(area.height).max(3);
-    let rect = Rect {
-        x: area.x,
-        y: area.y,
-        width: area.width,
-        height: h,
-    };
-    chrome::fill_black(f.buffer_mut(), rect);
-    chrome::draw_box(
-        f.buffer_mut(),
-        area,
-        rect.x as i32,
-        rect.y as i32,
-        rect.width as i32,
-        rect.height as i32,
-        Style::default().fg(theme::ACCENT),
-    );
+/// The selected chat's list of the jobs and monitors its own calls run (#1290), a line each.
+fn runs_list(f: &mut Frame, area: Rect, lines: &[String]) {
     let text: Vec<Line> = lines
         .iter()
         .map(|l| {
             Line::from(Span::styled(
-                crate::ui::chrome::clip_str(
-                    &format!(" {l}"),
-                    rect.width.saturating_sub(2) as usize,
-                ),
-                Style::default().fg(theme::FG),
+                chrome::clip_str(l, area.width as usize),
+                Style::default().fg(theme::DIM),
             ))
         })
         .collect();
-    f.render_widget(
-        Paragraph::new(text),
-        Rect {
-            x: rect.x + 1,
-            y: rect.y + 1,
-            width: rect.width.saturating_sub(2),
-            height: rect.height.saturating_sub(2),
-        },
-    );
+    f.render_widget(Paragraph::new(text), area);
+}
+
+/// Now, in epoch seconds: what a job's run time is counted to.
+fn epoch_now() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64())
 }
 
 /// The terminal's box: its name, what runs in it, and who has the keyboard,
@@ -725,13 +715,15 @@ pub(crate) mod tests {
         );
     }
 
-    /// #1290: a chat with one running job and one monitor: its row and its box's title show the
-    /// count, `J` lists them over its pane (the job's full row: command, run time, state, last
-    /// line; the monitor: what it watches), and they leave when the job ends.
+    /// #1290: a chat whose own call started a job and filed a monitor: its row and its box's title
+    /// show the count, and its open view lists them on top (the job's own row read where it runs:
+    /// command, run time, state, last line; the monitor: what it watches); they leave when its
+    /// job's end message is in its rows.
     #[test]
-    fn a_chats_own_job_and_monitor_show_on_its_row_and_in_its_header_and_j_lists_them() {
-        use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    fn a_chats_own_job_and_monitor_show_on_its_row_in_its_header_and_in_its_open_view() {
+        use crate::ev::{Ev, Got};
         use serde_json::json;
+        let chat = fantastic_ai_core::chat_bundle::HANDLER_MODULE;
         let mut app = App::new();
         app.screen = Rect::new(0, 0, 120, 30);
         app.tree = Some(node(
@@ -747,49 +739,55 @@ pub(crate) mod tests {
                         vec![],
                     )],
                 ),
-                node("lead", Some("ai_chat.tools"), vec![]),
-                node("shell", Some(crate::held::HOLDER), vec![]),
+                node("lead", Some(chat), vec![]),
+                node("shell", Some("exec_bridge.tools"), vec![]),
             ],
         ));
         app.link = crate::app::Link::Up;
         let rec = |id: &str, hm: &str| {
             serde_json::from_value(json!({"id": id, "handler_module": hm})).unwrap()
         };
-        app.apply(crate::ev::Ev::Got(crate::ev::Got::Agents {
-            records: vec![
-                rec("lead", "ai_chat.tools"),
-                rec("shell", crate::held::HOLDER),
-            ],
+        app.apply(Ev::Got(Got::Agents {
+            records: vec![rec("lead", chat), rec("shell", "exec_bridge.tools")],
         }));
-        app.pump();
+        app.reflow();
+        app.sel = app.trows.iter().position(|r| r.id == "lead").unwrap();
+        // the chat's view: a block that reads its `rows`, as its own does
+        let view = r#"{"layout": {"direction": "Vertical", "constraints": [{"Fill": 1}]},
+            "blocks": [{"id": "rows", "widget": "list", "read": {"verb": "rows"}, "items": "rows", "item": [{"path": "role"}]}]}"#;
+        app.apply(Ev::Got(Got::Renderer {
+            agent: "lead".into(),
+            ratatui: Some(view.into()),
+        }));
+        app.select("lead".into(), crate::panel::PanelKind::Ratatui);
+        let row = |id: i64, content: &str| json!({"id": id, "role": "user", "content": content, "attributes": {"source": "lead"}});
+        let mut rows = vec![
+            row(1, "[reply to 5 · shell start]\n{\"job_id\":7,\"status\":\"running\",\"pty\":false}"),
+            row(2, "[reply to 6 · shell monitor]\n{\"monitor_id\":9,\"job_id\":7,\"match\":\"ERROR\",\"label\":null}"),
+        ];
+        app.apply(Ev::Got(Got::Sent {
+            target: "lead".into(),
+            reply: json!({"rows": rows, "loaded": true}),
+        }));
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_secs_f64();
-        let job = |status: &str| json!({"job_id": 7, "status": status, "started_at": now - 65.0, "starter": "lead", "pty": false});
-        app.apply(crate::ev::Ev::Got(crate::ev::Got::Held {
-            holder: "shell".into(),
-            status: json!({"jobs": [job("running"), {"job_id": 8, "status": "running", "starter": "other", "pty": false}]}),
-            monitors: json!({"monitors": [{"monitor_id": 9, "job_id": 7, "starter": "lead", "match": "ERROR", "status": "running"}]}),
+        app.apply(Ev::Got(Got::Runs {
+            chat: "lead".into(),
+            on: "shell".into(),
+            job: Some(7),
+            reply: json!({"jobs": [{"job_id": 7, "status": "running", "started_at": now - 65.0,
+                                     "command": "sleep", "args": ["30"], "last_line": "tick 3"}]}),
         }));
-        app.apply(crate::ev::Ev::Got(crate::ev::Got::HeldRow {
-            holder: "shell".into(),
-            job_id: 7,
-            row: json!({"job_id": 7, "command": "sleep", "args": ["30"], "last_line": "tick 3"}),
-        }));
-        let row = |app: &App, id: &str| {
+        let count = |app: &App, id: &str| {
             app.trows
                 .iter()
                 .find(|r| r.id == id)
-                .map(|r| r.held.clone())
+                .map(|r| r.runs.clone())
         };
-        assert_eq!(
-            row(&app, "lead").as_deref(),
-            Some("1 job · 1 monitor"),
-            "its own, not another's"
-        );
-        assert_eq!(row(&app, "shell").as_deref(), Some(""));
-        app.sel = app.trows.iter().position(|r| r.id == "lead").unwrap();
+        assert_eq!(count(&app, "lead").as_deref(), Some("1 job · 1 monitor"));
+        assert_eq!(count(&app, "shell").as_deref(), Some(""));
         let area = Rect::new(0, 0, 120, 30);
         let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 30)).unwrap();
         let screen = |app: &mut App, t: &mut ratatui::Terminal<ratatui::backend::TestBackend>| {
@@ -809,17 +807,7 @@ pub(crate) mod tests {
             s.contains("lead  1 job · 1 mon"),
             "the row (clipped to the column): {s}"
         );
-        assert!(
-            s.contains(" 1 job · 1 monitor J lists them"),
-            "the header: {s}"
-        );
-        assert!(!s.contains("job 7 on shell"), "the list is closed: {s}");
-        app.focus = Focus::Tree;
-        app.apply(crate::ev::Ev::Term(Event::Key(KeyEvent::new(
-            KeyCode::Char('J'),
-            KeyModifiers::SHIFT,
-        ))));
-        let s = screen(&mut app, &mut t);
+        assert!(s.contains(" 1 job · 1 monitor "), "the header: {s}");
         assert!(
             s.contains("job 7 on shell · sleep 30 · 1m · running · tick 3"),
             "the job's line: {s}"
@@ -828,18 +816,31 @@ pub(crate) mod tests {
             s.contains("monitor 9 on shell · job 7 · match 'ERROR'"),
             "the monitor's line: {s}"
         );
-        // the job ends, and its monitor with it
-        app.apply(crate::ev::Ev::Got(crate::ev::Got::Held {
-            holder: "shell".into(),
-            status: json!({"jobs": [job("done")]}),
-            monitors: json!({"monitors": []}),
+        let a = areas(&app, area);
+        let list = a.runs.expect("the list");
+        assert_eq!(
+            (list.y, list.height, a.page.y),
+            (inner(a.page_box).y, 2, list.y + 2),
+            "on top of its open view, which starts under it"
+        );
+        // the job's end message: the job ends, and its monitor with it
+        rows.push(row(
+            3,
+            "[exec job 7 ended] {\"job_id\":7,\"status\":\"done\",\"exit_code\":0}",
+        ));
+        // its view reads its rows again (as a row event makes it)
+        app.select("lead".into(), crate::panel::PanelKind::Ratatui);
+        app.apply(Ev::Got(Got::Sent {
+            target: "lead".into(),
+            reply: json!({"rows": rows, "loaded": true}),
         }));
-        assert_eq!(row(&app, "lead").as_deref(), Some(""));
+        assert_eq!(count(&app, "lead").as_deref(), Some(""));
         let s = screen(&mut app, &mut t);
         assert!(
-            !s.contains("J lists them") && !s.contains("job 7 on shell"),
+            !s.contains("1 job") && !s.contains("job 7 on shell"),
             "nothing left: {s}"
         );
+        assert_eq!(areas(&app, area).runs, None);
     }
 
     #[test]

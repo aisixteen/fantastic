@@ -62,7 +62,7 @@ Width in columns.
 Height in rows.
 
 @@ verb.status
-One job (with its `cwd`; read its output with `tail`/`grep`), or, with no job_id, every job of this agent, short: {job_id, status, exit_code, started_at, starter, pty} (`starter`: the agent whose call started it, null for the operator; its command and output are asked by its job_id). A job's id is its kernel task id: `ps` lists it, `cancel task_id=` kills it. Returns {jobs:[…]}.
+One job (with its `cwd`; read its output with `tail`/`grep`), or, with no job_id, every job of this agent, short: {job_id, status, exit_code, started_at, pty} (its command and output are asked by its job_id). A job's id is its kernel task id: `ps` lists it, `cancel task_id=` kills it. Returns {jobs:[…]}.
 
 @@ verb.status.job_id
 The job; absent, every job of this agent, short.
@@ -221,7 +221,7 @@ The newest lines per delivery.
 A label for the deliveries.
 
 @@ verb.monitors
-This agent's monitors: {monitors:[{monitor_id, job_id, starter, notify, match, every, tail, label, delivered, pending, status, error}]} (`starter`: the agent whose call filed it, null for the operator). `status` is running, or dead once `notify` REFUSED a delivery (`error` says why; nothing more is sent) — `unmonitor` clears it.
+This agent's monitors: {monitors:[{monitor_id, job_id, notify, match, every, tail, label, delivered, pending, status, error}]}. `status` is running, or dead once `notify` REFUSED a delivery (`error` says why; nothing more is sent) — `unmonitor` clears it.
 
 @@ verb.unmonitor
 End one of this agent's monitors (kernel `cancel` on its id does the same). Returns {unmonitored, monitor_id}.

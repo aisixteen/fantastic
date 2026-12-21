@@ -238,7 +238,7 @@ agents:
       # the cap of canvas_ws's one line on the coding agents' finder
       programs: {call: [run, status, watch]}
       # the job counts and the exec head read these exec agents' `status` and follow their events (#1002);
-      # a chat's own jobs and monitors read their `monitors` too (#1290)
+      # a chat's view reads the jobs and monitors its own calls run there: `status`, `monitors` (#1290)
       exec: {call: [status, monitors, watch]}
       # the cap of canvas_ws's lines on the page's skin and background
       skin: {update: [skin]}

@@ -103,10 +103,9 @@ pub struct App {
     // ── the live picture ─────────────────────────────────────────────────
     pub store: Store,
     pub tasks: Vec<Task>,
-    /// What each agent runs (#1290): the exec agents' jobs and monitors, by their starter.
-    pub held: crate::held::Held,
-    /// The selected agent's list of its jobs and monitors is open (`J`).
-    pub held_open: bool,
+    /// What each chat's own calls run (#1290): its exec jobs and monitors, from the rows its
+    /// view reads.
+    pub runs: crate::runs::Runs,
     /// Agents whose work finished since the last look, so the tree can show a
     /// settled agent differently from an idle one.
     pub done: HashSet<AgentId>,
@@ -163,8 +162,10 @@ pub struct App {
     /// on every tick — measured 3× a 9 MB read while a canvas loaded).
     rows_inflight: HashSet<AgentId>,
     last_ps: Option<Instant>,
-    /// When the exec agents' holdings were last asked for (#1290); `None`: read them again.
-    last_held: Option<Instant>,
+    /// The chat whose jobs and monitors were last read where they run (#1290), and whether
+    /// its rows changed what it runs since: its list is read again.
+    runs_of: Option<AgentId>,
+    runs_due: bool,
     last_tree: Option<Instant>,
     reflect_asked: HashSet<AgentId>,
     watched: HashSet<AgentId>,
@@ -202,8 +203,7 @@ impl App {
             filtering: false,
             store: Store::default(),
             tasks: Vec::new(),
-            held: crate::held::Held::default(),
-            held_open: false,
+            runs: crate::runs::Runs::default(),
             done: HashSet::new(),
             ratatui: HashSet::new(),
             views: HashMap::new(),
@@ -239,7 +239,8 @@ impl App {
             row_cursor: HashMap::new(),
             rows_inflight: HashSet::new(),
             last_ps: None,
-            last_held: None,
+            runs_of: None,
+            runs_due: false,
             last_tree: None,
             reflect_asked: HashSet::new(),
             watched: HashSet::new(),
@@ -690,16 +691,7 @@ impl App {
                 if e.sender.is_none() && e.verb.as_deref().is_some_and(|v| OWN_READS.contains(&v)) {
                     return;
                 }
-                // nor its reads of what an exec agent holds (#1290)
-                if e.sender.is_none()
-                    && matches!(e.verb.as_deref(), Some("status" | "monitors"))
-                    && e.target.as_ref().is_some_and(|t| self.is_holder(t))
-                {
-                    return;
-                }
                 self.last_ps = None;
-                // a dispatch may start or end a job or a monitor: what the holders hold is read again
-                self.last_held = None;
                 // The kernel publishes one event per dispatch. Both ends moved, so
                 // both ends' rows are stale — and a create/delete verb means the
                 // tree itself changed.
@@ -823,27 +815,25 @@ impl App {
             }
             Got::Agents { records } => {
                 self.records = records.into_iter().map(|r| (r.id.clone(), r)).collect();
-                // the holders that left are forgotten; the ones there are read again (#1290)
-                let holders = self.holders();
-                self.held.keep(&holders);
-                self.last_held = None;
+                // a chat gone takes what its calls ran with it (#1290)
+                let records = &self.records;
+                self.runs.retain(|c| records.contains_key(c));
                 self.ask_renderers();
                 self.dirty = true;
             }
-            Got::Held {
-                holder,
-                status,
-                monitors,
+            Got::Runs {
+                chat,
+                on,
+                job,
+                reply,
             } => {
-                self.held.set(&holder, status, monitors);
-                self.reflow();
-            }
-            Got::HeldRow {
-                holder,
-                job_id,
-                row,
-            } => {
-                self.held.set_row(&holder, job_id, row);
+                let moved = match job {
+                    Some(id) => self.runs.job_read(&chat, id, &reply),
+                    None => self.runs.monitors_read(&chat, &on, &reply),
+                };
+                if moved {
+                    self.reflow();
+                }
                 self.dirty = true;
             }
             Got::Renderer { agent, ratatui } => self.on_renderer(agent, ratatui),
@@ -920,7 +910,29 @@ impl App {
         }
         self.out.extend(out);
         self.last_rows.remove(target);
+        self.ran(target);
         self.dirty = true;
+    }
+
+    /// WHAT A CHAT'S OWN CALLS RUN (#1290), from the rows its view read (its `rows` block): a
+    /// change is drawn on its row, and the selected chat's list is read again where it runs.
+    fn ran(&mut self, chat: &AgentId) {
+        let is_chat = self.records.get(chat).is_some_and(|r| {
+            r.handler_module.as_deref() == Some(fantastic_ai_core::chat_bundle::HANDLER_MODULE)
+        });
+        let Some(rows) = self
+            .panels
+            .get(chat)
+            .filter(|_| is_chat)
+            .and_then(|p| p.reply_to("rows"))
+        else {
+            return;
+        };
+        if self.runs.seen(chat, rows) {
+            let shown = self.selected() == Some(chat);
+            self.runs_due |= shown;
+            self.reflow();
+        }
     }
 
     fn on_refusal(&mut self, _what: What, err: KernelErr) {
@@ -967,7 +979,7 @@ impl App {
         if full {
             self.last_rows.clear();
             self.last_ps = None;
-            self.last_held = None;
+            self.runs_due = true;
             self.last_tree = None;
         }
 
@@ -1032,12 +1044,17 @@ impl App {
             self.last_ps = Some(now);
             cmds.push(Cmd::Ps);
         }
-        // what each exec agent holds (#1290), likewise
-        if self.last_held.is_none() {
-            self.last_held = Some(now);
-            for agent in self.holders() {
-                cmds.push(Cmd::Held { agent });
+        // what the selected chat's own calls run (#1290): read where it runs when it is selected,
+        // and again when its rows changed what it runs; only while its open view shows the list
+        let sel = self.selected().cloned();
+        if std::mem::take(&mut self.runs_due) || sel != self.runs_of {
+            if let Some(chat) = sel.as_ref().filter(|c| self.panels.contains_key(*c)) {
+                for (on, job) in self.runs.reads(chat) {
+                    let chat = chat.clone();
+                    cmds.push(Cmd::Runs { chat, on, job });
+                }
             }
+            self.runs_of = sel;
         }
         if self.last_tree.is_none() {
             self.last_tree = Some(now);
@@ -1059,37 +1076,6 @@ impl App {
         }
 
         cmds
-    }
-
-    /// The exec agents of the kernel: the holders of jobs and monitors (#1290).
-    pub fn holders(&self) -> Vec<AgentId> {
-        self.records
-            .values()
-            .filter(|r| r.handler_module.as_deref() == Some(crate::held::HOLDER))
-            .map(|r| r.id.clone())
-            .collect()
-    }
-
-    fn is_holder(&self, id: &str) -> bool {
-        self.records
-            .get(id)
-            .is_some_and(|r| r.handler_module.as_deref() == Some(crate::held::HOLDER))
-    }
-
-    /// The selected agent's jobs and monitors (#1290): its count ("" for none) and, while its
-    /// list is open, one line each.
-    pub fn held_of_selected(&self) -> (String, Vec<String>) {
-        let Some(a) = self.selected() else {
-            return (String::new(), Vec::new());
-        };
-        let count = self.held.count(a);
-        if !self.held_open || count.is_empty() {
-            return (count, Vec::new());
-        }
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0.0, |d| d.as_secs_f64());
-        (count, self.held.lines(a, now))
     }
 
     /// Queue what the last events made due (`due`).
@@ -1440,55 +1426,89 @@ mod tests {
         );
     }
 
-    /// #1290: what the exec agents hold is read when the records name them, and again after a
-    /// dispatch; the shell's own reads of them re-arm nothing.
+    /// #1290: a chat's jobs and monitors come from the rows its view reads (its own calls'
+    /// replies); the selected chat's are read where they run, once, and again only when its
+    /// rows change what it runs; a row read there that says the job ended takes it off.
     #[test]
-    fn the_holders_are_read_after_a_dispatch_and_not_after_the_shells_own_reads_of_them() {
+    fn a_chats_own_calls_run_what_its_rows_say_and_the_selected_chats_are_read_where_they_run() {
+        let chat = fantastic_ai_core::chat_bundle::HANDLER_MODULE;
         let mut app = app_on("lead");
         app.link = Link::Up;
-        let rec = |id: &str, hm: &str| {
-            serde_json::from_value(serde_json::json!({"id": id, "handler_module": hm})).unwrap()
-        };
         app.on_got(Got::Agents {
-            records: vec![
-                rec("lead", "ai_chat.tools"),
-                rec("shell", crate::held::HOLDER),
-            ],
+            records: vec![serde_json::from_value(
+                serde_json::json!({"id": "lead", "handler_module": chat}),
+            )
+            .unwrap()],
         });
-        let held = |app: &mut App| {
+        // a view whose block reads the chat's `rows`, as the chat's own does
+        let view = r#"{"layout": {"direction": "Vertical", "constraints": [{"Fill": 1}]},
+            "blocks": [{"id": "rows", "widget": "list", "read": {"verb": "rows"}, "items": "rows", "item": [{"path": "content"}]}]}"#;
+        renderer(&mut app, "lead", Some(view));
+        app.select("lead".into(), PanelKind::Ratatui);
+        let runs = |app: &mut App| {
             app.due()
                 .into_iter()
                 .filter_map(|c| match c {
-                    Cmd::Held { agent } => Some(agent),
+                    Cmd::Runs { chat, on, job } => Some((chat, on, job)),
                     _ => None,
                 })
                 .collect::<Vec<_>>()
         };
-        assert_eq!(
-            held(&mut app),
-            vec!["shell".to_string()],
-            "the exec agent, and only it"
-        );
-        assert!(held(&mut app).is_empty(), "read once until something moves");
-        let ev = |sender: Option<&str>, verb: &str| {
-            LinkEv::State(fantastic_host::model::StateEvent {
-                kind: "send".into(),
-                sender: sender.map(str::to_string),
-                target: Some("shell".into()),
-                verb: Some(verb.into()),
-                summary: None,
-            })
+        assert!(runs(&mut app).is_empty(), "it runs nothing yet");
+        // the view's `rows` read answers first (its first block): the chat's own start, and a
+        // person's typed reply that is plain text
+        let row = |id: i64, content: &str, source: &str| serde_json::json!({"id": id, "role": "user", "content": content, "attributes": {"source": source}});
+        let mut rows = vec![
+            row(
+                1,
+                "[reply to 5 · shell start]\n{\"job_id\":7,\"status\":\"running\",\"pty\":false}",
+                "lead",
+            ),
+            row(
+                2,
+                "[reply to 1 · shell start]\n{\"job_id\":8,\"status\":\"running\"}",
+                "client-1",
+            ),
+        ];
+        app.on_got(Got::Sent {
+            target: "lead".into(),
+            reply: serde_json::json!({"rows": rows, "loaded": true}),
+        });
+        assert_eq!(app.runs.count("lead"), "1 job");
+        let row_count = |app: &App| {
+            app.trows
+                .iter()
+                .find(|r| r.id == "lead")
+                .map(|r| r.runs.clone())
         };
-        for verb in ["status", "monitors"] {
-            app.on_link(ev(None, verb));
-            assert!(held(&mut app).is_empty(), "the shell's own {verb} read");
-        }
-        app.on_link(ev(Some("lead"), "start"));
+        assert_eq!(row_count(&app).as_deref(), Some("1 job"), "on its row");
         assert_eq!(
-            held(&mut app),
-            vec!["shell".to_string()],
-            "a chat started a job"
+            runs(&mut app),
+            vec![("lead".to_string(), "shell".to_string(), Some(7))]
         );
+        assert!(
+            runs(&mut app).is_empty(),
+            "read once until its rows change it"
+        );
+        // the job's row read where it runs says it ended (its end message never came)
+        app.on_got(Got::Runs {
+            chat: "lead".into(),
+            on: "shell".into(),
+            job: Some(7),
+            reply: serde_json::json!({"jobs": [{"job_id": 7, "status": "done"}]}),
+        });
+        assert_eq!(app.runs.count("lead"), "");
+        assert_eq!(row_count(&app).as_deref(), Some(""));
+        // the rows read again: an id that ended is never counted again
+        rows.push(row(3, "ok", "lead"));
+        // its view reads its rows again (as a row event makes it)
+        app.select("lead".into(), PanelKind::Ratatui);
+        app.on_got(Got::Sent {
+            target: "lead".into(),
+            reply: serde_json::json!({"rows": rows, "loaded": true}),
+        });
+        assert_eq!(app.runs.count("lead"), "");
+        assert!(runs(&mut app).is_empty());
     }
 
     /// The execution rows moved are read from the newest id any read returned.

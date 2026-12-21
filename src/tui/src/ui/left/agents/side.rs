@@ -178,7 +178,7 @@ mod tests {
             has_children: false,
             collapsed: false,
             presence: Presence::Idle,
-            held: String::new(),
+            runs: String::new(),
         }
     }
 

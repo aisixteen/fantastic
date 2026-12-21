@@ -83,9 +83,13 @@ function rig(sources, modules, o = {}) {
       if (payload["type"] === "move") return o.moved ?? { ok: true };
       return { ok: true };
     },
-    status: async (target) => {
-      sent.push([target, { type: "status" }]);
+    status: async (target, jobId) => {
+      sent.push([target, typeof jobId === "number" ? { type: "status", job_id: jobId } : { type: "status" }]);
       return { jobs: [] };
+    },
+    monitors: async (target) => {
+      sent.push([target, { type: "monitors" }]);
+      return { monitors: [] };
     },
     schedules: async (target) => {
       sent.push([target, { type: "list" }]);
@@ -227,6 +231,11 @@ test("page_jobs_and_schedules_are_the_legs_own_reads_of_the_holder", async () =>
   assert.deepEqual(sent[sent.length - 1], ["worker_exec", { type: "status" }]);
   assert.deepEqual(await page.schedules("cadencer"), { schedules: [] });
   assert.deepEqual(sent[sent.length - 1], ["cadencer", { type: "list" }]);
+  // #1290: one job's full row, and the agent's monitors, the same way
+  await page.jobs("worker_exec", 7);
+  assert.deepEqual(sent[sent.length - 1], ["worker_exec", { type: "status", job_id: 7 }]);
+  assert.deepEqual(await page.monitors("worker_exec"), { monitors: [] });
+  assert.deepEqual(sent[sent.length - 1], ["worker_exec", { type: "monitors" }]);
 });
 
 // #1002: a watch of another agent ends with the frame that made it, as its own events' ear does

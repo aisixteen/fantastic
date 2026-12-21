@@ -38,8 +38,8 @@ pub const B: &str = "c714b";
 pub const EXEC: &str = "c1002_exec";
 /// The canvas: the agent that heads the two chats' group in the compact list.
 const CANVAS: &str = "canvas_root";
-/// The one line it allows, and the seconds that job runs (long enough for the chat's own row and
-/// head to be read while it runs, #1290).
+/// The one line it allows, and the seconds that job runs (long enough for the chat's head to be
+/// read while it runs, #1290).
 const JOB_SECS: u32 = 15;
 /// A hands B a slow message and ends its answer (#795: `done`); B's answer to it is a message to A,
 /// which wakes A (an ack of a message to another AI wakes nothing, so B hands its answer back).
@@ -321,8 +321,8 @@ async fn states(rig: &mut Rig, pg: &Page, r: &mut Pre<'_>, info: &mut Map<String
 }
 
 /// Part 9 (#1002): a scripted chat starts a job on an exec agent; the exec agent's row in the list
-/// shows the job while it runs and not once it has ended. #1290: the chat that started it shows it
-/// too, on its own row and in its head, whose list names it; both drop it once it ended.
+/// shows the job while it runs and not once it has ended. #1290: the chat whose own call started it
+/// shows it in its head, whose list names it, and drops it once its end message is in its rows.
 async fn job_row(rig: &Rig, pg: &Page, r: &mut Pre<'_>, info: &mut Map<String, Value>, tag: &str) -> Result<()> {
     let list = Ui::new(pg).agents_list();
     let row = list.row(EXEC);
@@ -333,9 +333,7 @@ async fn job_row(rig: &Rig, pg: &Page, r: &mut Pre<'_>, info: &mut Map<String, V
     let shown = pg.until_fn(30.0, || async { Ok(row.text().await?.unwrap_or_default().contains("1 job")) }).await?;
     info.insert("job_row".into(), json!(row.text().await?));
     r.set(&format!("{tag}: 9b the chat's job shows on the exec agent's row while it runs: 1 job"), shown);
-    // #1290: the chat that started it shows it on its own row, and in its head, whose list names it
-    let a_count = list.row(A).part("row-count");
-    let a_row = pg.until_fn(30.0, || async { Ok(a_count.text().await?.as_deref() == Some("1 job")) }).await?;
+    // #1290: the chat whose own call started it shows it in its head, whose list names it
     list.click(A).await?;
     let chat = Ui::new(pg).chat_of(A);
     let head = chat.part("jobs")?;
@@ -349,12 +347,12 @@ async fn job_row(rig: &Rig, pg: &Page, r: &mut Pre<'_>, info: &mut Map<String, V
             listed = json!(line.text().await?);
         }
     }
-    info.insert("chat_jobs".into(), json!({"row": a_count.text().await?, "head": head.text().await?, "line": listed}));
-    r.set(&format!("{tag}: 9d the chat that started it shows 1 job on its row and in its head, whose list names the job"), a_row && head_shown && !listed.is_null());
+    info.insert("chat_jobs".into(), json!({"head": head.text().await?, "line": listed}));
+    r.set(&format!("{tag}: 9d the chat whose call started it shows 1 job in its head, whose list names the job"), head_shown && !listed.is_null());
     info.insert("job_send".into(), joined(send).await);
     let gone = pg.until_fn(f64::from(JOB_SECS) + 30.0, || async { Ok(!row.text().await?.unwrap_or_default().contains("job")) }).await?;
-    let a_gone = pg.until_fn(30.0, || async { Ok(!a_count.present().await? && !head.shown().await?) }).await?;
-    r.set(&format!("{tag}: 9e once it ended, the chat's row and head show no job"), gone && a_gone);
+    let a_gone = pg.until_fn(30.0, || async { Ok(!head.shown().await?) }).await?;
+    r.set(&format!("{tag}: 9e once it ended, the chat's head shows no job"), gone && a_gone);
     info.insert("job_row_after".into(), json!(row.text().await?));
     let status = rig.cell_call(EXEC, json!({"type": "status"})).await?;
     info.insert("job_status".into(), status.clone());

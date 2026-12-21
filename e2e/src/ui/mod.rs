@@ -82,7 +82,6 @@ pub const PAGE_PARTS: &[(&str, &[&str])] = &[
             "row-line",
             "row-badge",
             "row-word",
-            "row-count",
             "file:",
             "files-switch",
             "full-switch",

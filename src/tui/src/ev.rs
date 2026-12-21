@@ -97,18 +97,14 @@ pub enum Got {
         records: Vec<Record>,
     },
     Ps(Vec<fantastic_host::model::Task>),
-    /// What exec agent `holder` holds (#1290): its `status` and `monitors` replies (a refusal
-    /// is `null`: it holds nothing the shell can read).
-    Held {
-        holder: AgentId,
-        status: Value,
-        monitors: Value,
-    },
-    /// The full row (`status {job_id}`) of a live job of `holder` an agent started (#1290).
-    HeldRow {
-        holder: AgentId,
-        job_id: i64,
-        row: Value,
+    /// A read where chat `chat`'s own calls run a job or a monitor (#1290): on `on`, job
+    /// `job`'s own row (`status {job_id}`) or, with no job, its `monitors` (a refusal is the
+    /// reply, or `null`).
+    Runs {
+        chat: AgentId,
+        on: AgentId,
+        job: Option<i64>,
+        reply: Value,
     },
     /// `full` tells the store to rebuild its order rather than append.
     Rows {
@@ -206,10 +202,12 @@ pub enum Cmd {
         data: String,
     },
     Watch(AgentId),
-    /// Read what exec agent `agent` holds (#1290): its `status` and `monitors` as the
-    /// operator, then the full row of each live job an agent started.
-    Held {
-        agent: AgentId,
+    /// Read where chat `chat`'s own calls run a job or a monitor (#1290), as the operator: on
+    /// `on`, job `job`'s own row (`status {job_id}`) or, with no job, its `monitors`.
+    Runs {
+        chat: AgentId,
+        on: AgentId,
+        job: Option<i64>,
     },
     /// A stream consumer's own housekeeping — a flow-control `ack`, a
     /// `resize` — sent as OPERATOR. It is what a reader does to keep reading,
@@ -240,7 +238,7 @@ impl Cmd {
             Cmd::Rows { .. } => What::Rows,
             Cmd::Reflect { .. } | Cmd::Renderer { .. } => What::Reflect,
             Cmd::Send { .. } | Cmd::Typed { .. } => What::Send,
-            Cmd::Watch(_) | Cmd::Subscribe { .. } | Cmd::Held { .. } | Cmd::Quit => What::Ps,
+            Cmd::Watch(_) | Cmd::Subscribe { .. } | Cmd::Runs { .. } | Cmd::Quit => What::Ps,
             Cmd::Stream { .. } => What::Send,
             Cmd::OpenTerminal { .. } => What::Act,
         }

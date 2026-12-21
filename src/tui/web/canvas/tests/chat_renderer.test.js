@@ -365,3 +365,32 @@ test("dispose ends the watch, the reconnect hook and the clock; a reply after it
   assert.equal(vm.name.value, "");
   assert.deepEqual(kernel.sent("lead").map((p) => p.type), ["reflect"]);
 });
+
+// #1290: what the chat's own calls run, as its rows say it, in order: the replies to its own calls
+// (each with the agent the call went to), its jobs' end messages; a person's typed one is plain text.
+test("the chat's own calls in its rows: each reply with the agent and verb, a job's end; a person's typed reply is none", () => {
+  const start = '[reply to 5 · shell start]\n{"job_id":7,"status":"running","pty":false}';
+  const batch = '[reply to 6 · shell monitor · 1 of 2 in batch ab]\n{"monitor_id":9,"job_id":7}\n\n[reply to 7 · notes read · "t" · 2 of 2 in batch ab]\nhello';
+  const rows = [
+    row(1, "user", start),
+    row(2, "user", batch.replace(/\n/g, " ").slice(0, 60), "lead"),
+    row(3, "user", '[reply to 1 · shell start]\n{"job_id":8,"status":"running"}', "web_x"),
+    row(4, "assistant", '{"name":"send","arguments":{"routing":{"target_id":"shell"},"payload":{"type":"start"}}}'),
+    row(5, "user", '[exec job 7 ended] {"job_id":7,"status":"done","exit_code":0}'),
+    { ...row(6, "user", "[reply to 8 · shell start] {}"), kind: "notice" },
+  ];
+  rows[1].bytes = batch.length;
+  const facts = renderer.runsOf(rows, new Map([[2, batch]]), "lead");
+  assert.deepEqual(facts, [
+    { reply: { target: "shell", verb: "start", text: '{"job_id":7,"status":"running","pty":false}' } },
+    { reply: { target: "shell", verb: "monitor", text: '{"monitor_id":9,"job_id":7}' } },
+    { reply: { target: "notes", verb: "read", text: "hello" } },
+    { ended: 7 },
+  ]);
+  // only the head read (no whole text): a head cut short is no JSON, so the step takes nothing from it
+  const cut = renderer.runsOf([rows[1]], undefined, "lead");
+  const m = chatState.cmNew("web_a");
+  assert.equal(chatState.cmRan(m, cut), false);
+  assert.equal(chatState.cmRan(m, facts), true);
+  assert.deepEqual([{ ...m.jobs }, { ...m.monitors }, chatState.runsText(m)], [{}, {}, ""], "job 7 started and ended, its monitor with it");
+});

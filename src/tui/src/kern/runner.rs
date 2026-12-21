@@ -156,11 +156,27 @@ impl Runner {
 
             Cmd::Watch(agent) => self.watch(agent).await,
 
-            // WHAT AN EXEC AGENT HOLDS (#1290), read as the operator like every read this pane
-            // does: its `status`, then its `monitors`, then each live job's full row an agent
-            // started (its command and last output line). A refusal holds nothing.
-            Cmd::Held { agent } => {
-                held(Arc::clone(&self.host), self.tx.clone(), agent.clone()).await
+            // WHERE A CHAT'S OWN CALLS RUN A JOB OR A MONITOR (#1290), read as the operator
+            // like every read this pane does: the job's own row, or the agent's monitors. A
+            // refusal is the reply.
+            Cmd::Runs { chat, on, job } => {
+                let (tx, chat, on2, job) = (self.tx.clone(), chat.clone(), on.clone(), *job);
+                let payload = match job {
+                    Some(id) => json!({"type": "status", "job_id": id}),
+                    None => json!({"type": "monitors"}),
+                };
+                self.host
+                    .operator_then(on, payload, move |out| async move {
+                        let _ = tx
+                            .send(Ev::Got(Got::Runs {
+                                chat,
+                                on: on2,
+                                job,
+                                reply: out.result,
+                            }))
+                            .await;
+                    })
+                    .await;
             }
 
             Cmd::Stream { agent, payload } => {
@@ -404,57 +420,6 @@ const SAY: &str = "send";
 /// shell's call TO the channel; nothing sends as it. `then` runs exactly once: with the
 /// onward settle, or at once with the refusal (no channel in the tree, or the channel's
 /// lines do not reach the target).
-/// [`Cmd::Held`]: `holder`'s `status`, then its `monitors`, as one answer; then the full row of
-/// each live job of it an agent started, one answer each.
-async fn held(host: Arc<Host>, tx: mpsc::Sender<Ev>, holder: String) {
-    let h2 = Arc::clone(&host);
-    host.operator_then(
-        &holder.clone(),
-        json!({"type": "status"}),
-        move |out| async move {
-            let status = Host::read(out).unwrap_or(Value::Null);
-            let h3 = Arc::clone(&h2);
-            h2.operator_then(
-                &holder.clone(),
-                json!({"type": "monitors"}),
-                move |out| async move {
-                    let monitors = Host::read(out).unwrap_or(Value::Null);
-                    let started = crate::held::Held::started(&status);
-                    let _ = tx
-                        .send(Ev::Got(Got::Held {
-                            holder: holder.clone(),
-                            status,
-                            monitors,
-                        }))
-                        .await;
-                    for (job_id, _) in started {
-                        let (tx, who) = (tx.clone(), holder.clone());
-                        h3.operator_then(
-                            &holder,
-                            json!({"type": "status", "job_id": job_id}),
-                            move |out| async move {
-                                if let Ok(reply) = Host::read(out) {
-                                    let row = reply["jobs"][0].clone();
-                                    let _ = tx
-                                        .send(Ev::Got(Got::HeldRow {
-                                            holder: who,
-                                            job_id,
-                                            row,
-                                        }))
-                                        .await;
-                                }
-                            },
-                        )
-                        .await;
-                    }
-                },
-            )
-            .await;
-        },
-    )
-    .await;
-}
-
 async fn by_channel<F, Fut>(host: &Host, target: &str, payload: Value, then: F)
 where
     F: FnOnce(fantastic_kernel::Outcome) -> Fut + Send + 'static,

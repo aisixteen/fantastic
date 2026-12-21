@@ -34,9 +34,6 @@ pub struct Job {
     /// The agent that owns it. Every verb filters on this, so a known job_id from
     /// another agent is still "no job".
     pub owner: AgentId,
-    /// The agent whose call started it (`start` or `run`); `None` for the operator. Reported
-    /// by `status` and `job_started`, so a view tells which chat runs which job (#1290).
-    pub starter: Option<AgentId>,
     /// OS pid — what `stop` kills the job's session (Job Object) by and
     /// `interrupt` addresses.
     pub pid: u32,
@@ -249,7 +246,6 @@ pub fn snap(job_id: TaskId, j: &Job, full: bool) -> Value {
         "status": j.status,
         "exit_code": j.exit_code,
         "started_at": j.started_at,
-        "starter": j.starter.as_ref().map(AgentId::as_str),
         "lines": j.lines,
         "last_line": j.last_line,
         // WHAT ran — so a caller can re-issue this job verbatim.

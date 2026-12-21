@@ -827,13 +827,10 @@ async fn start_job(
             mail::is_mail,
         ),
     );
-    // the caller that started it (#1290): `status` and `job_started` name it
-    let starter = fantastic_kernel::send::current_origin();
     jobs::jobs(kernel).lock().insert(
         (agent_id.clone(), job_id),
         jobs::Job {
             owner: agent_id.clone(),
-            starter: starter.clone(),
             pid,
             ctrl: ctrl_task,
             stop,
@@ -865,7 +862,7 @@ async fn start_job(
     kernel
         .emit(
             agent_id,
-            json!({"type": "job_started", "job_id": job_id.get(), "command": command, "args": args, "starter": starter.as_ref().map(AgentId::as_str)}),
+            json!({"type": "job_started", "job_id": job_id.get(), "command": command, "args": args}),
         )
         .await;
     filed.go();
@@ -958,7 +955,6 @@ fn status_reply(agent_id: &AgentId, a: &verbs::Status, kernel: &Kernel) -> Value
                     "status": j.status,
                     "exit_code": j.exit_code,
                     "started_at": j.started_at,
-                    "starter": j.starter.as_ref().map(AgentId::as_str),
                     "pty": j.pty.is_some(),
                 }))
                 .collect::<Vec<_>>(),

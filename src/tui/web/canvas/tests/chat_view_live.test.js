@@ -780,93 +780,88 @@ test("a small scroll up during a pass holds: head changes move nothing, the view
   v.unmount();
 });
 
-test("a chat's own running job and monitor show in its head; a press lists them; they leave when the job ends (#1290)", async () => {
+test("a chat's own job and monitor show in its head, from its own calls' replies; a press lists them, read where they run; they leave when the job's end is read (#1290)", async () => {
   const pg = page();
   const st = store();
   const started = Date.now() / 1000 - 65;
-  const holder = {
-    jobs: [
-      { job_id: 7, status: "running", exit_code: null, started_at: started, starter: "lead", pty: false },
-      { job_id: 8, status: "running", exit_code: null, started_at: started, starter: "other", pty: false },
-    ],
+  // the agent the calls went to: its own rows of what runs there (job 8 and monitor 10 are another chat's)
+  const shell = {
+    jobs: {
+      7: { job_id: 7, status: "running", exit_code: null, started_at: started, command: "sleep", args: ["30"], last_line: "tick 3", pty: false },
+      8: { job_id: 8, status: "running", exit_code: null, started_at: started, command: "make", args: [], last_line: "", pty: false },
+    },
     monitors: [
-      { monitor_id: 9, job_id: 7, starter: "lead", notify: "lead", match: "ERROR", label: null, status: "running" },
-      { monitor_id: 10, job_id: 8, starter: "other", notify: "other", match: null, label: null, status: "running" },
+      { monitor_id: 9, job_id: 7, notify: "lead", match: "ERROR", label: null, status: "running" },
+      { monitor_id: 10, job_id: 8, notify: "other", match: null, label: null, status: "running" },
     ],
   };
-  const ears = {};
   const reads = [];
   const services = {
     jobs: (id, jobId) => {
-      reads.push(typeof jobId === "number" ? `status ${id} ${jobId}` : `status ${id}`);
-      if (id !== "shell") return Promise.resolve({ error: "no line", reason: "unauthorized" });
-      if (typeof jobId !== "number") return Promise.resolve({ jobs: holder.jobs });
-      return Promise.resolve({ jobs: holder.jobs.filter((j) => j.job_id === jobId).map((j) => ({ ...j, command: "sleep", args: ["30"], last_line: "tick 3" })) });
+      reads.push(`status ${id} ${jobId}`);
+      return Promise.resolve(id === "shell" && shell.jobs[jobId] ? { jobs: [shell.jobs[jobId]] } : { error: "no line", reason: "unauthorized" });
     },
-    monitors: (id) => (reads.push(`monitors ${id}`), Promise.resolve(id === "shell" ? { monitors: holder.monitors } : { error: "no line", reason: "unauthorized" })),
-    watch: (id, fn) => {
-      (ears[id] ||= []).push(fn);
-      return () => {
-        ears[id] = (ears[id] || []).filter((f) => f !== fn);
-      };
-    },
+    monitors: (id) => (reads.push(`monitors ${id}`), Promise.resolve(id === "shell" ? { monitors: shell.monitors } : { error: "no line", reason: "unauthorized" })),
   };
-  const reflect = () => ({ id: "lead", display_name: "Lead", provider_id: "p", can: { shell: { call: ["start", "monitor", "status"] }, memory: { call: ["read"] } } });
-  const v = pg.mount(st.answer, reflect, services);
+  st.add("user", "run the build");
+  st.add("assistant", '{"name":"send","arguments":{"routing":{"target_id":"shell"},"payload":{"type":"start","command":"sleep","args":["30"]}}}');
+  st.add("user", '[reply to 3 · shell start]\n{"job_id":7,"status":"running","pty":false}');
+  st.add("user", '[reply to 4 · shell monitor]\n{"monitor_id":9,"job_id":7,"notify":"lead","match":"ERROR","every":null,"tail":null,"label":null}');
+  // a person's typed reply is plain text, never a call of the chat's own
+  st.add("user", '[reply to 1 · shell start]\n{"job_id":8,"status":"running"}', "web_x");
+  const v = pg.mount(st.answer, undefined, services);
   await drain();
-  const head = pg.root.getElementById("held");
-  const list = pg.root.getElementById("heldlist");
-  const watching = () => Object.keys(ears).filter((k) => ears[k].length > 0);
-  assert.deepEqual(watching(), ["shell"], "the agents its lines may start jobs on, and only those");
-  assert.equal(head.textContent, "1 job \u00b7 1 monitor", "its own job and monitor, not another chat's");
+  const head = pg.root.getElementById("runs");
+  const list = pg.root.getElementById("runslist");
+  assert.equal(head.textContent, "1 job · 1 monitor", "its own job and monitor, not another chat's, not a person's typed reply");
   assert.equal(head.hidden, false);
   assert.equal(list.hidden, true, "the list is closed until pressed");
-  // a press opens the list: the job's full row (command, run time, state, last line), what the monitor watches
+  assert.deepEqual([...reads].sort(), ["monitors shell", "status shell 7"], "read where they run, once");
+  // a press opens the list: the job's own row (command, run time, state, last line), what the monitor watches
   head.onclick();
   await drain();
   assert.equal(list.hidden, false);
   assert.equal(head.attrs["aria-expanded"], "true");
-  assert.deepEqual(list.children.map((n) => n.textContent), ["job 7 on shell \u00b7 sleep 30 \u00b7 1m \u00b7 running \u00b7 tick 3", "monitor 9 on shell \u00b7 job 7 \u00b7 match 'ERROR'"]);
-  assert.ok(reads.includes("status shell 7"), "the job's own row is read for its line");
-  // an output line reads nothing again
+  assert.deepEqual(list.children.map((n) => n.textContent), ["job 7 on shell · sleep 30 · 1m · running · tick 3", "monitor 9 on shell · job 7 · match 'ERROR'"]);
+  // a pass that changes nothing it runs reads nothing where it runs
   const before = reads.length;
-  ears["shell"].forEach((fn) => fn({ type: "progress", job_id: 7, line: "tick 4" }));
-  await drain();
+  st.add("assistant", "still building");
+  pg.emit({ type: "done", source: "lead" });
+  while (pg.t.fire() > 0) await drain();
   assert.equal(reads.length, before);
-  // the job ends: its monitor ends with it, and the head shows nothing
-  holder.jobs = [{ ...holder.jobs[0], status: "done", exit_code: 0 }, holder.jobs[1]];
-  holder.monitors = [holder.monitors[1]];
-  ears["shell"].forEach((fn) => fn({ type: "job_done", job_id: 7, exit_code: 0, ok: true }));
-  await drain();
+  // the job's end message is read: the job ends, its monitor with it, and the head shows nothing
+  st.add("user", '[exec job 7 ended] {"job_id":7,"status":"done","exit_code":0}');
+  pg.emit({ type: "done", source: "lead" });
+  while (pg.t.fire() > 0) await drain();
   assert.equal(head.hidden, true, "nothing left: no count");
   assert.equal(list.hidden, true, "and no list");
+  assert.equal(reads.length, before, "nothing it runs is left to read");
+  assert.equal(pg.t.intervals, 1, "no timer of its own: the clock's tick only");
   v.unmount();
-  assert.deepEqual(watching(), [], "the watch goes with the view");
 });
 
-test("a monitor filed by a call is read once more just after the call's copy (#1290)", async () => {
+test("what ended where it runs leaves: a job whose own row says so (its end message never came), a monitor its agent holds dead; a remount keeps it ended (#1290)", async () => {
   const pg = page();
   const st = store();
-  const holder = { jobs: [{ job_id: 7, status: "running", started_at: 1, starter: "lead", pty: false }], monitors: [] };
-  const ears = {};
-  const services = {
-    jobs: () => Promise.resolve({ jobs: holder.jobs }),
-    monitors: () => Promise.resolve({ monitors: holder.monitors }),
-    watch: (id, fn) => ((ears[id] ||= []).push(fn), () => {}),
+  const shell = {
+    jobs: { 7: { job_id: 7, status: "done", exit_code: 0, started_at: 1 }, 8: { job_id: 8, status: "running", exit_code: null, started_at: 1 } },
+    monitors: [{ monitor_id: 9, job_id: 8, notify: "lead", match: null, label: null, status: "dead", error: "refused" }],
   };
-  const v = pg.mount(st.answer, () => ({ id: "lead", display_name: "Lead", can: { shell: { call: "*" } } }), services);
+  const services = {
+    jobs: (id, jobId) => Promise.resolve({ jobs: [shell.jobs[jobId]] }),
+    monitors: () => Promise.resolve({ monitors: shell.monitors }),
+  };
+  st.add("user", '[reply to 3 · shell start]\n{"job_id":7,"status":"running","pty":false}');
+  st.add("user", '[reply to 4 · shell start]\n{"job_id":8,"status":"running","pty":false}');
+  st.add("user", '[reply to 5 · shell monitor]\n{"monitor_id":9,"job_id":8,"notify":"lead","match":null}');
+  const v = pg.mount(st.answer, undefined, services);
   await drain();
-  const head = pg.root.getElementById("held");
-  assert.equal(head.textContent, "1 job");
-  // the copy of the call comes first; the monitor is filed a moment later
-  ears["shell"].forEach((fn) => fn({ type: "monitor", job_id: 7, notify: "lead" }));
-  await drain();
-  assert.equal(head.textContent, "1 job");
-  holder.monitors = [{ monitor_id: 3, job_id: 7, starter: "lead", status: "running" }];
-  while (pg.t.fire() > 0) await drain();
-  await drain();
-  assert.equal(head.textContent, "1 job \u00b7 1 monitor");
+  assert.equal(pg.root.getElementById("runs").textContent, "1 job", "job 7 ended, monitor 9 is dead");
   v.unmount();
+  const w = pg.mount(st.answer, undefined, services);
+  await drain();
+  assert.equal(pg.root.getElementById("runs").textContent, "1 job", "the rows drawn again count what ended no more");
+  w.unmount();
 });
 
 test("the head shows the running total of the newest priced row, and an assistant bubble its pass cost (#970)", async () => {

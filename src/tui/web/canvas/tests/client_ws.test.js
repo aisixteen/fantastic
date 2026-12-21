@@ -47,6 +47,11 @@ test("status_and_schedules_are_plain_verbs_on_the_holder", async () => {
   s.push({ type: "reply", id: calls[1]["id"], data: refusal });
   assert.deepEqual(await a, { jobs: [] });
   assert.deepEqual(await b, refusal, "a leg with no line on the scheduler: the refusal is the answer");
+  // #1290: one job's full row, and the agent's monitors
+  ws.status("worker_exec", 7);
+  ws.monitors("worker_exec");
+  const more = s.frames("call").slice(2);
+  assert.deepEqual(more.map((c) => [c.target, c.payload]), [["worker_exec", { type: "status", job_id: 7 }], ["worker_exec", { type: "monitors" }]]);
   ws.close();
 });
 

@@ -47,8 +47,8 @@ test("the row's words: a job count, a schedule count with the next unpaused run"
   assert.equal(api.untilText(now + 7200, now), "2h");
 });
 
-test("what re-reads a holder: its job, monitor and schedule events, never a progress line or another call's copy", () => {
-  for (const t of ["job_started", "job_done", "monitor", "unmonitor", "monitor_dead"]) assert.equal(api.holderHeard("jobs", { type: t }), true, t);
+test("what re-reads a holder: its job and schedule events, never a progress line or a call's copy", () => {
+  for (const t of ["job_started", "job_done"]) assert.equal(api.holderHeard("jobs", { type: t }), true, t);
   for (const t of ["progress", "status", "start", "last_cmd"]) assert.equal(api.holderHeard("jobs", { type: t }), false, t);
   for (const t of ["scheduled", "unscheduled", "paused", "resumed", "schedule_fired"]) assert.equal(api.holderHeard("schedules", { type: t }), true, t);
   for (const t of ["list", "schedule", "history"]) assert.equal(api.holderHeard("schedules", { type: t }), false, t);
@@ -113,7 +113,6 @@ function start(first, chats, holders, withPage = true) {
     ? {
         skin: "",
         jobs: (id) => (reads.push(`status ${id}`), Promise.resolve(holders.jobs?.[id] ?? { error: "no line", reason: "unauthorized" })),
-        ...(holders.monitors ? { monitors: (id) => (reads.push(`monitors ${id}`), Promise.resolve(holders.monitors[id] ?? { error: "no line", reason: "unauthorized" })) } : {}),
         schedules: (id) => (reads.push(`list ${id}`), Promise.resolve(holders.schedules?.[id] ?? { error: "no line", reason: "unauthorized" })),
         watch: (id, fn) => {
           (ears[id] ||= []).push(fn);
@@ -243,38 +242,6 @@ test("a page with no holder reads (an older host) draws the list with no counts"
   try {
     assert.deepEqual(list.reads, []);
     assert.deepEqual(list.shown(), {});
-  } finally {
-    list.unmount();
-  }
-});
-
-// #1290: a chat's row shows the jobs and monitors it runs, read from the holders' rows that name it
-test("what each agent runs: the holders' live jobs and running monitors counted by their starter", () => {
-  const status = { jobs: [running(1), { ...running(2), starter: "lead" }, { ...running(3), starter: "lead" }, { ...running(4), starter: "lead", status: "done" }, { ...running(5), starter: "lead", pty: true }] };
-  const mons = { monitors: [{ monitor_id: 9, starter: "lead", status: "running" }, { monitor_id: 10, starter: "lead", status: "dead" }, { monitor_id: 11, starter: null, status: "running" }] };
-  const by = api.startedBy(status, mons);
-  assert.deepEqual({ ...by.jobs }, { lead: 2 });
-  assert.deepEqual({ ...by.monitors }, { lead: 1 });
-  assert.equal(api.startedText(2, 1), "2 jobs \u00b7 1 monitor");
-  assert.equal(api.startedText(0, 1), "1 monitor");
-  assert.equal(api.startedText(0, 0), "");
-  const sums = { a: { kind: "jobs", sum: 2, by }, b: { kind: "jobs", sum: 1, by: { jobs: { lead: 1, w: 1 }, monitors: {} } }, s: { kind: "schedules", sum: { n: 1, next: null } } };
-  assert.deepEqual({ ...api.startedCounts(sums) }, { lead: "3 jobs \u00b7 1 monitor", w: "1 job" });
-});
-
-test("a chat with one running job and one monitor shows both on its row; they leave when the job ends", async () => {
-  const jobs = { worker_exec: { jobs: [{ ...running(7), starter: "lead" }] } };
-  const monitors = { worker_exec: { monitors: [{ monitor_id: 9, job_id: 7, starter: "lead", status: "running" }] } };
-  const tree = node("root", "core.tools", [node("lead", "ai_chat.tools", [node("worker_exec", "exec_bridge.tools")])]);
-  const list = start(tree, ["lead"], { jobs, monitors });
-  await flush();
-  try {
-    assert.deepEqual(list.shown(), { lead: "1 job \u00b7 1 monitor", worker_exec: "1 job" });
-    assert.ok(list.reads.includes("monitors worker_exec"), "the exec agent's monitors are read");
-    jobs["worker_exec"] = { jobs: [{ ...running(7), starter: "lead", status: "done", exit_code: 0 }] };
-    monitors["worker_exec"] = { monitors: [] };
-    await list.emit("worker_exec", { type: "job_done", job_id: 7, exit_code: 0, ok: true });
-    assert.deepEqual(list.shown(), {}, "the job ended and its monitor with it");
   } finally {
     list.unmount();
   }

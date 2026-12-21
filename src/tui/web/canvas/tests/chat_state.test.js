@@ -87,7 +87,7 @@ test("the status row: thinking, writing, a call's target and verb, asks you, wai
   m["asks"] = 0;
   api.cmTool(m, { target: "shell", verb: "run", reply: '{"job_id":12,"status":"running"}' });
   assert.equal(api.cmStatus(m), "waiting on job 12");
-  api.cmSeen(m, [row(30, "user", '[exec job 12 ended] {"job_id":12}')], texts);
+  api.cmRan(m, [{ ended: 12 }]);
   assert.equal(api.cmStatus(m), "", "its end message is stored: the wait is over");
 });
 
@@ -172,65 +172,79 @@ test("the head total follows the newest row that carries it and shows nothing wh
   assert.equal(api.runningCost(m), "$0.050");
 });
 
-// THE CHAT'S JOBS AND MONITORS (#1290): read from the exec agents its lines may start jobs on; each
-// row names its `starter`, and only this chat's own count.
-test("the holders of a chat's jobs: the agents its call lines may start, run or monitor on", () => {
-  const can = {
-    shell: { call: ["start", "status"] },
-    runner: { call: ["run"] },
-    watcher: { call: ["monitor"] },
-    anything: { call: "*" },
-    memory: { call: ["append", "read"] },
-    $parent: { call: ["start"] },
-    "@root": { call: ["send"] },
-  };
-  assert.deepEqual(api.holdTargets(can), ["shell", "runner", "watcher", "anything"]);
-  assert.deepEqual(api.holdTargets(null), []);
-  assert.deepEqual(api.holdTargets(["shell"]), []);
+// WHAT THE CHAT'S OWN CALLS RUN (#1290): its jobs and monitors come from its own calls' replies,
+// each kept with the agent the call went to; its job's end message, an `unmonitor`'s reply and the
+// agent's own rows of them end them.
+const reply = (target, verb, v) => ({ reply: { target, verb, text: typeof v === "string" ? v : JSON.stringify(v) } });
+
+test("a start's reply runs a job on the agent it went to, a monitor's a monitor; an unmonitor's ends it, a job's end ends it and its monitors", () => {
+  const m = api.cmNew("web_a");
+  assert.equal(api.cmRan(m, [reply("shell", "start", { job_id: 7, status: "running", pty: false })]), true);
+  assert.equal(api.cmRan(m, [reply("shell", "start", { job_id: 7, status: "running", pty: false })]), false, "read again: nothing new");
+  api.cmRan(m, [reply("box", "start", { job_id: 8, status: "running", pty: true }), reply("shell", "monitor", { monitor_id: 9, job_id: 7, notify: "lead", match: "ERROR", label: null })]);
+  assert.deepEqual({ ...m.jobs }, { 7: "shell", 8: "box" });
+  assert.deepEqual(m.monitors[9], { target: "shell", job: 7, row: { monitor_id: 9, job_id: 7, notify: "lead", match: "ERROR", label: null } });
+  assert.equal(api.runsText(m), "2 jobs \u00b7 1 monitor");
+  assert.equal(api.cmRan(m, [reply("box", "unmonitor", { unmonitored: true, monitor_id: 9 })]), false, "another agent's unmonitor ends no monitor of shell's");
+  api.cmRan(m, [reply("shell", "monitor", { monitor_id: 10, job_id: 8 }), reply("shell", "unmonitor", { unmonitored: true, monitor_id: 10 })]);
+  assert.deepEqual(Object.keys(m.monitors), ["9"], "monitor 10 ended by its unmonitor");
+  assert.equal(api.cmRan(m, [{ ended: 7 }]), true);
+  assert.deepEqual([{ ...m.jobs }, { ...m.monitors }], [{ 8: "box" }, {}], "job 7 ended, and its monitor with it");
+  assert.equal(api.cmRan(m, [reply("shell", "start", { job_id: 7, status: "running" })]), false, "an id known ended is never counted again");
+  assert.equal(api.runsText(m), "1 job");
 });
 
-test("a holder's rows: this chat's live pipe jobs and running monitors only; no job table holds none", () => {
-  const status = {
-    jobs: [
-      { job_id: 1, status: "running", starter: "lead", pty: false },
-      { job_id: 2, status: "stopping", starter: "lead", pty: false },
-      { job_id: 3, status: "done", starter: "lead", pty: false },
-      { job_id: 4, status: "running", starter: "other", pty: false },
-      { job_id: 5, status: "running", starter: null, pty: false },
-      { job_id: 6, status: "running", starter: "lead", pty: true },
-    ],
-  };
-  assert.deepEqual(api.heldJobs("lead", status).map((j) => j.job_id), [1, 2]);
-  assert.equal(api.heldJobs("lead", { error: "no line" }), null, "a refusal is no job table");
-  assert.equal(api.heldJobs("lead", { current: null }), null, "another bundle's status");
-  const mons = { monitors: [
-    { monitor_id: 9, job_id: 1, starter: "lead", status: "running" },
-    { monitor_id: 10, job_id: 1, starter: "lead", status: "dead" },
-    { monitor_id: 11, job_id: 4, starter: "other", status: "running" },
-  ] };
-  assert.deepEqual(api.heldMonitors("lead", mons).map((x) => x.monitor_id), [9]);
-  assert.deepEqual(api.heldMonitors("lead", { error: "no line" }), []);
+test("no job from a reply that names none running, another verb's reply, a reply with no agent or not JSON", () => {
+  const m = api.cmNew("web_a");
+  const facts = [
+    reply("shell", "run", { job_id: 3, status: "done", exit_code: 0, lines: [] }),
+    reply("shell", "start", { job_id: 4, status: "ended", pty: false }),
+    reply("shell", "start", { error: "not allowed" }),
+    reply("shell", "status", { jobs: [{ job_id: 5, status: "running" }] }),
+    reply("shell", "tail", { job_id: 6, status: "running" }),
+    reply("", "start", { job_id: 7, status: "running" }),
+    reply("shell", "start", "{cut"),
+    reply("shell", "monitor", { error: "no running job" }),
+  ];
+  assert.equal(api.cmRan(m, facts), false);
+  assert.equal(api.runsText(m), "");
+  assert.equal(api.cmTool(m, { target: "shell", verb: "start", reply: '{"job_id":12,"status":"running"}' }), true, "a tool event's reply is one of the chat's own");
+  assert.equal(m.jobs[12], "shell");
 });
 
-test("the head's count, and the opened list's lines", () => {
-  assert.equal(api.heldText(0, 0), "");
-  assert.equal(api.heldText(1, 0), "1 job");
-  assert.equal(api.heldText(2, 1), "2 jobs \u00b7 1 monitor");
-  assert.equal(api.heldText(0, 3), "3 monitors");
+test("the agent's own rows: a job whose row says it ended ends, a monitor its list lacks or holds dead ends; a refusal ends nothing", () => {
+  const m = api.cmNew("web_a");
+  api.cmRan(m, [reply("shell", "start", { job_id: 7, status: "running" }), reply("shell", "start", { job_id: 8, status: "running" }), reply("shell", "monitor", { monitor_id: 9, job_id: 8 }), reply("shell", "monitor", { monitor_id: 10, job_id: 8 }), reply("box", "monitor", { monitor_id: 11, job_id: 1 })]);
+  const row7 = { job_id: 7, status: "running", command: "sleep", args: ["30"] };
+  assert.deepEqual(api.cmJobRow(m, 7, { jobs: [row7] }), row7);
+  assert.equal(api.cmJobRow(m, 7, { error: "no line", reason: "unauthorized" }), null);
+  assert.equal(api.cmJobRow(m, 7, { jobs: [{ job_id: 6, status: "done" }] }), null, "another job's row");
+  assert.deepEqual(Object.keys(m.jobs), ["7", "8"], "nothing ended yet");
+  api.cmJobRow(m, 7, { jobs: [{ job_id: 7, status: "done", exit_code: 0 }] });
+  assert.deepEqual(Object.keys(m.jobs), ["8"], "job 7's row says it ended (its end message never came)");
+  assert.deepEqual(api.cmMonitorRows(m, "shell", { error: "no line" }), {}, "a refusal");
+  assert.equal(Object.keys(m.monitors).length, 3);
+  const rows = api.cmMonitorRows(m, "shell", { monitors: [{ monitor_id: 9, job_id: 8, status: "running", match: "x" }, { monitor_id: 10, job_id: 8, status: "dead", error: "refused" }, { monitor_id: 11, job_id: 1, status: "running" }] });
+  assert.deepEqual(Object.keys(rows), ["9"], "only the chat's own, filed on this agent");
+  assert.deepEqual(Object.keys(m.monitors), ["9", "11"], "10 is dead; 11 is box's, not read here");
+  api.cmMonitorRows(m, "box", { monitors: [] });
+  assert.deepEqual(Object.keys(m.monitors), ["9"], "box's list lacks 11: it ended");
+});
+
+test("the head's count, and the opened list's lines: the rows read, else what the reply said", () => {
+  const m = api.cmNew("web_a");
+  assert.equal(api.runsText(m), "");
+  api.cmRan(m, [reply("shell", "start", { job_id: 7, status: "running" }), reply("shell", "start", { job_id: 8, status: "running" }), reply("shell", "monitor", { monitor_id: 9, job_id: 7, match: "ERROR", label: "build" })]);
+  assert.equal(api.runsText(m), "2 jobs \u00b7 1 monitor");
+  const j7 = { job_id: 7, status: "running", started_at: 100, command: "cargo", args: ["build", "-q"], last_line: "  Compiling\tfoo " };
+  assert.deepEqual(api.runsLines(m, { 7: j7 }, {}, 280), [
+    "job 7 on shell \u00b7 cargo build -q \u00b7 3m \u00b7 running \u00b7 Compiling foo",
+    "job 8 on shell \u00b7 running",
+    "monitor 9 on shell \u00b7 job 7 \u00b7 match 'ERROR' \u00b7 build",
+  ]);
+  assert.equal(api.monitorLine("shell", { monitor_id: 4, job_id: 7, match: null }), "monitor 4 on shell \u00b7 job 7 \u00b7 every line");
   assert.equal(api.runText(42), "42s");
   assert.equal(api.runText(185), "3m");
   assert.equal(api.runText(3900), "1h 5m");
   assert.equal(api.runText(200000), "2d");
-  const j = { job_id: 7, status: "running", started_at: 100, command: "cargo", args: ["build", "-q"], last_line: "  Compiling\tfoo " };
-  assert.equal(api.jobLine("shell", j, 280), "job 7 on shell \u00b7 cargo build -q \u00b7 3m \u00b7 running \u00b7 Compiling foo");
-  assert.equal(api.jobLine("shell", { job_id: 8, status: "running" }, 0), "job 8 on shell \u00b7 running", "a short row: what it has");
-  assert.equal(api.monitorLine("shell", { monitor_id: 3, job_id: 7, match: "ERROR", label: "build" }), "monitor 3 on shell \u00b7 job 7 \u00b7 match 'ERROR' \u00b7 build");
-  assert.equal(api.monitorLine("shell", { monitor_id: 4, job_id: 7, match: null }), "monitor 4 on shell \u00b7 job 7 \u00b7 every line");
-});
-
-test("what reads a holder again: a job started or ended, a monitor filed, ended or dead; never an output line, a call's copy or a refusal", () => {
-  for (const t of ["job_started", "job_done", "monitor", "unmonitor", "monitor_dead"]) assert.equal(api.holdHeard({ type: t }), true, t);
-  for (const t of ["progress", "status", "monitors", "start", "output"]) assert.equal(api.holdHeard({ type: t }), false, t);
-  assert.equal(api.holdHeard({ type: "job_done", error: "refused" }), false);
-  assert.equal(api.holdHeard(null), false);
 });
