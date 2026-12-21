@@ -136,6 +136,7 @@ impl RatatuiPanel {
             out.push(Cmd::Send {
                 target: self.agent.clone(),
                 payload: req.payload.clone(),
+                panel: true,
             });
             self.inflight = Some(req);
         }
