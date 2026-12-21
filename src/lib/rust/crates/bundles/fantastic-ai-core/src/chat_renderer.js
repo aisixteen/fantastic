@@ -39,6 +39,11 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 .state[hidden]{display:none}
 .cost{font-size:11px;line-height:18px;color:var(--fc-color-text-subtle);font-variant-numeric:tabular-nums}
 .cost[hidden]{display:none}
+.runs{height:18px;padding:0 8px;border:0;border-radius:var(--fc-radius-pill);background:var(--fc-color-surface-well);color:var(--fc-color-text-muted);font-size:11px;font-weight:600;line-height:18px;box-shadow:inset 0 0 0 1px var(--fc-color-line-button)}
+.runs[hidden]{display:none}
+.runs-list{flex:none;max-height:30%;overflow-y:auto;padding:6px var(--pad);border-bottom:1px solid var(--fc-color-line-button);font:12px/1.6 var(--fc-font-family-mono);color:var(--fc-color-text-muted)}
+.runs-list[hidden]{display:none}
+.runs-line{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .who .pass-cost{font-size:10px;color:var(--fc-color-text-subtle);font-variant-numeric:tabular-nums}
 .state[data-state=asks]{color:var(--fc-color-status-warn);background:var(--fc-color-status-warn-surface);box-shadow:inset 0 0 0 1px var(--fc-color-status-warn-line)}
 .state[data-state=failed]{color:var(--fc-color-status-error);background:var(--fc-color-status-error-surface);box-shadow:inset 0 0 0 1px var(--fc-color-status-error-line)}
@@ -149,14 +154,16 @@ details.tools>summary,details.think>summary{min-height:40px}
 // `msg:user` or `msg:assistant`; a run of tool calls is `tools` (its title `tools-name`, its verbs
 // `tools-verbs`, each call `tool-call`, each text it shows `tool-text`, the button for its lines past the first 20 `tool-more`); a thinking box is `think`
 // (`aria-busy` while open) with `think-body`; an inquiry card is `inquiry` (`data-state` open or
-// answered) with `inquiry-question`, `inquiry-option` and `inquiry-status`.
-var PARTS = ["card", "dialog", "msg:", "tools", "tools-name", "tools-verbs", "tool-call", "tool-text", "tool-more", "think", "think-body", "inquiry", "inquiry-question", "inquiry-option", "inquiry-answer", "inquiry-status", "code", "state", "cost", "pass-cost", "badge", "name", "stop", "earlier", "text", "send", "send-now", "clear", "live-status", "down"];
+// answered) with `inquiry-question`, `inquiry-option` and `inquiry-status`. The head's count of the
+// jobs and monitors the chat's own calls run is `jobs`, the list it opens `jobs-list`, one `jobs-line` each (#1290).
+var PARTS = ["card", "dialog", "msg:", "tools", "tools-name", "tools-verbs", "tool-call", "tool-text", "tool-more", "think", "think-body", "inquiry", "inquiry-question", "inquiry-option", "inquiry-answer", "inquiry-status", "code", "state", "cost", "pass-cost", "badge", "name", "stop", "earlier", "text", "send", "send-now", "clear", "live-status", "down", "jobs", "jobs-list", "jobs-line"];
 var MARKUP = `
 <div class="head">
 <div class="avatar" aria-hidden="true"><img class="face" alt="" src="data:image/png;base64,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"><span class="badge" id="badge" data-part="badge" data-state="idle" hidden></span></div>
-<div class="titles"><div class="line"><h1 class="name" id="name" data-part="name"></h1><span class="state" id="state" data-part="state" data-state="idle" hidden></span><span class="cost" id="cost" data-part="cost" hidden></span></div></div>
+<div class="titles"><div class="line"><h1 class="name" id="name" data-part="name"></h1><span class="state" id="state" data-part="state" data-state="idle" hidden></span><span class="cost" id="cost" data-part="cost" hidden></span><button class="runs" id="runs" data-part="jobs" type="button" aria-expanded="false" title="the jobs and monitors this chat's own calls run" hidden></button></div></div>
 <button class="stop" id="stop" data-part="stop" type="button" hidden>Stop</button>
 </div>
+<div class="runs-list" id="runslist" data-part="jobs-list" hidden></div>
 <div class="dialog" id="dialog" data-part="dialog"><button class="earlier" id="earlier" data-part="earlier" type="button" hidden></button><div class="live-status" id="livestatus" data-part="live-status" role="status" hidden></div></div>
 <button class="down" id="down" data-part="down" type="button" hidden>↓ down</button>
 <div class="queue" id="queue"></div>
@@ -272,6 +279,35 @@ export function execEndText(text) {
     if (v !== null && typeof v === "object") return m[0] + "\n" + JSON.stringify(v, null, 2);
   } catch (e) { /* not JSON: shown as it is */ }
   return text;
+}
+// WHAT THE CHAT'S OWN CALLS RUN (#1290), as its rows say it, in order (chat_state's `cmRan` takes
+// them): each reply to a call of its own, in a row it wrote (`[reply to N · <target> <verb>]` over
+// the reply), is {reply: {target, verb, text}}; its exec job's end message (`[exec job N ended]`,
+// sent as its own call) is {ended: N}, on any line of a row that is no reply (a `late` row holds it
+// under its own first line: the job's chain had ended). A row's whole text where `texts` holds it
+// (`textsOf`), else its head.
+var EXEC_ENDED = /^\[exec job (\d+) ended\]/m;
+var TARGET_VERB = /^(\S+) (\S+)$/;
+export function runsOf(rows, texts, own) {
+  var out = [];
+  rows.forEach(function (r) {
+    if (r.role !== "user" || r.kind === "notice" || writerOf(r, own) !== own) return;
+    var text = bodyOf(r, texts), t = toolOf("user", text, true);
+    if (t && t.replies) {
+      t.replies.forEach(function (rp) {
+        var tv = TARGET_VERB.exec(rp.label);
+        if (tv) out.push({ reply: { target: tv[1], verb: tv[2], text: rp.text.replace(REPLY_HEAD, "").trim() } });
+      });
+      return;
+    }
+    var end = EXEC_ENDED.exec(text);
+    if (end) out.push({ ended: Number(end[1]) });
+  });
+  return out;
+}
+// a row the chat wrote whose head is cut short: what it runs may be past the head (`runsOf`)
+export function ownCut(r, own) {
+  return r.role === "user" && r.kind !== "notice" && writerOf(r, own) === own && typeof r.bytes === "number" && r.bytes > CUT;
 }
 export function monitorOf(text, writer, own) {
   var f = parseFrom(text, writer, own);
@@ -571,10 +607,12 @@ export function headOf(m, nowMs, st) {
 //
 //   inputs     the kept model (chat_state.js), stepped by the commands and by the replies and events
 //              they take; `rev` moves on each step. now (the clock), name, entries, earlier, scrollTo
-//   outputs    head (`headOf`), draft, queue, placeholder
+//   outputs    head (`headOf`), draft, queue, placeholder; what its own calls run (#1290): its count
+//              (`runsCount`) and the list it opens (`runs`)
 //   commands   typed, press, submit, stop, escape, clear, more, scrolled, down, answer, answerTyped,
-//              answerPicked, mountCard; heard (an event), resync (the page's reconnect)
-//   services   agent (ctx.agent: call, reflect, on), id, page (keep, mount, onReconnect),
+//              answerPicked, mountCard, toggleRuns; heard (an event), resync (the page's reconnect)
+//   services   agent (ctx.agent: call, reflect, on), id, page (keep, mount, onReconnect; jobs and
+//              monitors: an agent's rows of the jobs and monitors the chat's calls run there),
 //              state (chat_state's steps), clock (now, setTimeout, setInterval and their clears)
 export class ChatVM extends ViewModel {
   rev = signal(0);
@@ -583,6 +621,19 @@ export class ChatVM extends ViewModel {
   entries = signal([]);
   earlier = signal({ n: 0, disabled: false });
   scrollTo = signal(null);
+  // the list of the jobs and monitors the chat's own calls run (#1290): opened by a press; its lines
+  // from the rows last read where they run, their run times by the clock
+  runsOpen = signal(false);
+  runs = computed(() => {
+    this.rev.value;
+    const now = this.now.value, rows = this.#runRows.value;
+    const open = this.runsOpen.value && this.st.runsText(this.model) !== "";
+    return { open: open, lines: open ? this.st.runsLines(this.model, rows.jobs, rows.monitors, now / 1000) : [] };
+  });
+  runsCount = computed(() => {
+    this.rev.value;
+    return this.st.runsText(this.model);
+  });
   head = computed(() => {
     this.rev.value;
     return headOf(this.model, this.now.value, this.st);
@@ -617,6 +668,9 @@ export class ChatVM extends ViewModel {
   #timer = null;
   #rowTimer = null;
   #keepRows = 300;
+  // the rows last read of the chat's jobs and monitors (#1290), by id; the newest read
+  #runRows = signal({ jobs: {}, monitors: {} });
+  #runsSeq = 0;
 
   constructor({ agent, id, page, state, clock }) {
     super();
@@ -770,7 +824,7 @@ export class ChatVM extends ViewModel {
   // the agent's call starts or ends a tool call: the open run shows it
   #tool(t) {
     const g = this.#openGroup();
-    this.st.cmTool(this.model, { target: str(t, "target"), verb: str(t, "verb"), reply: "reply_preview" in t ? str(t, "reply_preview") : undefined });
+    if (this.st.cmTool(this.model, { target: str(t, "target"), verb: str(t, "verb"), reply: "reply_preview" in t ? str(t, "reply_preview") : undefined })) this.#runsMoved();
     const id = str(t, "call_id");
     let c = id ? g.calls.find((x) => x.id === id) : undefined;
     if (!c) {
@@ -1015,6 +1069,7 @@ export class ChatVM extends ViewModel {
     const cost = { cost: m.cost, costRow: m.costRow };
     // the rows read settle the queued sends they hold; the person's messages are drawn from the history
     if (this.st.cmSeen(m, fresh, (r) => this.#rowPerson(r)).length > 0) m.stale = true;
+    this.#ran(fresh, null);
     fresh.forEach((r) => {
       if (r.kind === "embed" || r.kind === "unembed") {
         const have = this.entries.peek().find((e) => e.kind === "card" && e.agent === str(r, "head"));
@@ -1035,7 +1090,16 @@ export class ChatVM extends ViewModel {
     if (m.stale || fresh.some((r) => r.kind !== "notice" && toolOf(String(r.role || ""), typeof r.head === "string" ? r.head : "", writerOf(r, this.id) === this.id) !== null)) {
       Object.assign(m, cost);
       await this.#drawHistory(this.#keepRows);
-    } else this.#bump();
+      return;
+    }
+    this.#bump();
+    // while a job of the chat's runs, a row it wrote that is cut short may hold the job's end past
+    // its head (a `late` row holds it on its second line): the rows' whole texts are read (#1290)
+    if (Object.keys(m.jobs).length > 0 && fresh.some((r) => ownCut(r, this.id))) {
+      const head = await readHead((p) => this.#call(p).catch(() => null), 200, firstId(fresh));
+      if (this.disposed) return;
+      this.#ran(fresh, textsOf(head));
+    }
   }
   #soon() {
     if (this.#timer) return;
@@ -1062,6 +1126,7 @@ export class ChatVM extends ViewModel {
     if (this.disposed) return;
     this.st.cmLost(this.model);
     this.#bump();
+    this.#readRuns();
     this.#followStatus().then(() => {
       if (this.disposed) return;
       this.#inquiries();
@@ -1153,6 +1218,61 @@ export class ChatVM extends ViewModel {
     this.#bump();
   }
 
+  // WHAT THE CHAT'S OWN CALLS RUN (#1290): its jobs and monitors come from its own calls (their
+  // replies and its jobs' end messages, in the rows read: `runsOf`, `cmRan`), each with the agent
+  // the call went to; rows that change it read that agent's rows of them again
+  #ran(rows, texts) {
+    if (this.st.cmRan(this.model, runsOf(rows, texts, this.id))) this.#runsMoved();
+  }
+  #runsMoved() {
+    this.#bump();
+    this.#runsLeft();
+    this.#readRuns();
+  }
+  // the list closes when the chat runs nothing
+  #runsLeft() {
+    if (this.st.runsText(this.model) === "") this.runsOpen.value = false;
+  }
+  // each job's own row (`status {job_id}`) and the `monitors` of each agent a monitor was filed on,
+  // read as the page's leg from the agent the call went to: a row that says one ended takes it off,
+  // and the open list draws them. Read when what the chat runs changed, when the view mounts, when
+  // the list opens and on a reconnect, never on a timer; none while the page offers no reads of them.
+  #readRuns() {
+    const pg = this.page, m = this.model, st = this.st, my = ++this.#runsSeq;
+    const jobs = Object.keys(m.jobs), on = {};
+    Object.keys(m.monitors).forEach((k) => {
+      on[m.monitors[k].target] = true;
+    });
+    if (typeof pg.jobs !== "function" || typeof pg.monitors !== "function" || jobs.length + Object.keys(on).length === 0) {
+      this.#runRows.value = { jobs: {}, monitors: {} };
+      this.#runsLeft();
+      return;
+    }
+    const read = (p, k) => Promise.resolve(p).then((r) => [k, r], () => [k, null]);
+    Promise.all([Promise.all(jobs.map((k) => read(pg.jobs(m.jobs[k], Number(k)), k))), Promise.all(Object.keys(on).map((t) => read(pg.monitors(t), t)))]).then(([js, ms]) => {
+      if (this.disposed || my !== this.#runsSeq) return;
+      const rows = { jobs: {}, monitors: {} };
+      js.forEach(([k, r]) => {
+        const row = st.cmJobRow(m, Number(k), r);
+        if (row !== null && m.jobs[k] !== undefined) rows.jobs[k] = row;
+      });
+      ms.forEach(([t, r]) => Object.assign(rows.monitors, st.cmMonitorRows(m, t, r)));
+      batch(() => {
+        this.#runRows.value = rows;
+        this.#bump();
+        this.#runsLeft();
+      });
+    });
+  }
+  /** The head's count: a press opens the list of the jobs and monitors the chat's own calls run (each
+   *  read again where it runs), a second closes it. */
+  toggleRuns() {
+    if (this.st.runsText(this.model) === "") return;
+    const open = !this.runsOpen.peek();
+    this.runsOpen.value = open;
+    if (open) this.#readRuns();
+  }
+
   /** Mount embedded agent `agent`'s own renderer in `el` (the page's); returns its unmount. */
   mountCard(agent, el) {
     return this.page.mount(agent, el);
@@ -1171,8 +1291,11 @@ export class ChatVM extends ViewModel {
         ? await readHead((p) => this.#call(p).catch(() => null), 200, firstId(tl.rows))
         : [];
     if (this.disposed) return false;
-    // the rows read settle the queued sends they hold (their stored rows are drawn below)
+    const texts = textsOf(head);
+    // the rows read settle the queued sends they hold (their stored rows are drawn below), and say
+    // what the chat's own calls run, from their whole texts where read
     st.cmSeen(m, tl.rows, (r) => this.#rowPerson(r));
+    this.#ran(tl.rows, texts);
     // this view's running call keeps what it drew live: its rows are not stored yet
     const list = this.entries.peek();
     const kept = this.#live.filter((e) => list.includes(e));
@@ -1183,7 +1306,7 @@ export class ChatVM extends ViewModel {
     const first = firstId(tl.rows);
     st.cmDrawn(m, first === undefined ? undefined : first + 1, tl.lastId);
     batch(() => {
-      this.entries.value = this.#entriesOf(shapeRows(tl.rows, thoughtsOf(head), textsOf(head), this.id, st.passCost)).concat(this.#answered, open, kept);
+      this.entries.value = this.#entriesOf(shapeRows(tl.rows, thoughtsOf(head), texts, this.id, st.passCost)).concat(this.#answered, open, kept);
       this.earlier.value = { n: tl.earlier, disabled: false };
       this.#bump();
     });
@@ -1215,6 +1338,9 @@ export class ChatVM extends ViewModel {
     }
     if (!str(rf, "provider_id")) this.#notice("No model set", "warn");
     if (!(await this.#drawHistory(300))) return;
+    // what the chat's own calls run, as the model kept it: read where it runs (unless the rows drawn
+    // changed it, which read it already)
+    if (this.#runsSeq === 0) this.#readRuns();
     // scrolled up when the view went: the same place again
     if (!m.following) this.scrollTo.value = { top: m.scroll };
     const snap = await this.#call({ type: "status", client_id: this.me });
@@ -1482,6 +1608,21 @@ export function render(root, vm) {
       $("name").textContent = vm.name.value;
       text.placeholder = vm.placeholder.value;
     }),
+    // WHAT THE CHAT'S OWN CALLS RUN (#1290): the head's count, and the list it opens
+    effect(() => {
+      const count = vm.runsCount.value, r = vm.runs.value, b = $("runs"), list = $("runslist");
+      b.textContent = count;
+      b.hidden = count === "";
+      b.setAttribute("aria-expanded", String(r.open));
+      list.hidden = !r.open || count === "";
+      list.replaceChildren(
+        ...r.lines.map((t) => {
+          const n = el("div", "runs-line", t);
+          n.dataset.part = "jobs-line";
+          return n;
+        }),
+      );
+    }),
     // THE COMPOSER: the model's draft (a sent one empties it)
     effect(() => {
       const d = vm.draft.value;
@@ -1535,6 +1676,7 @@ export function render(root, vm) {
     vm.submit(true);
   };
   $("stop").onclick = () => vm.stop();
+  $("runs").onclick = () => vm.toggleRuns();
   $("clear").onclick = () => vm.clear();
   $("earlier").onclick = () => vm.more();
   text.addEventListener("keydown", (ev) => {
@@ -1615,7 +1757,7 @@ var CLOCK = {
 export function mount(ctx) {
   // chat_state.js is in front of this text (`chat_bundle.rs`): its steps are the VM's rules
   return attach(ctx, {
-    state: { cmNew, cmQueue, cmUnqueue, cmAcked, cmSeen, cmDrawn, cmPhase, cmTool, cmLost, cmStatus, cmScrolled, cmFollow, cmDownShown, cmSendAction, passCost, runningCost },
+    state: { cmNew, cmQueue, cmUnqueue, cmAcked, cmSeen, cmDrawn, cmPhase, cmTool, cmLost, cmStatus, cmScrolled, cmFollow, cmDownShown, cmSendAction, passCost, runningCost, cmRan, cmJobRow, cmMonitorRows, runsText, runsLines },
     clock: CLOCK,
   });
 }

@@ -405,6 +405,15 @@ impl Panel for RatatuiPanel {
         true
     }
 
+    fn reply_to(&self, verb: &str) -> Option<&Value> {
+        let b = self
+            .parsed()?
+            .blocks
+            .iter()
+            .find(|b| b.read.as_ref().is_some_and(|r| r.verb == verb))?;
+        self.replies.get(&b.id)
+    }
+
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }

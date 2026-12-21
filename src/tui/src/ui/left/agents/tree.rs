@@ -32,6 +32,8 @@ pub struct TreeRow {
     pub has_children: bool,
     pub collapsed: bool,
     pub presence: Presence,
+    /// The jobs and monitors a chat's own calls run (#1290): "1 job · 1 monitor"; "" for none.
+    pub runs: String,
 }
 
 /// What the tree needs in order to be flattened. Everything is borrowed; the pane
@@ -46,6 +48,8 @@ pub struct Src<'a> {
     pub ratatui: &'a std::collections::HashSet<AgentId>,
     /// The terminal the pane shows (the cell `fantastic run` made).
     pub term: Option<&'a str>,
+    /// What each chat's own calls run (#1290).
+    pub runs: &'a crate::runs::Runs,
 }
 
 /// Flatten the tree into the lines to draw.
@@ -113,6 +117,7 @@ pub fn flatten(src: &Src<'_>) -> Vec<TreeRow> {
             has_children: !node.children.is_empty(),
             collapsed,
             presence: crate::presence::of(&node.id, src.tasks, src.done.contains(&node.id)),
+            runs: src.runs.count(&node.id),
         });
     }
     out
@@ -216,13 +221,19 @@ pub fn render(
             badge.push(theme::RUNNING);
         }
         let text = format!(
-            "{}{arrow} {node} {}{}",
+            "{}{arrow} {node} {}{}{}",
             "  ".repeat(r.depth as usize),
             r.label,
             if badge.is_empty() {
                 String::new()
             } else {
                 format!("  {badge}")
+            },
+            // the jobs and monitors its own calls run (#1290)
+            if r.runs.is_empty() {
+                String::new()
+            } else {
+                format!("  {}", r.runs)
             }
         );
         lines.push(Line::from(Span::styled(
@@ -324,6 +335,7 @@ mod tests {
         collapsed: HashSet<AgentId>,
         done: HashSet<AgentId>,
         ratatui: HashSet<AgentId>,
+        runs: crate::runs::Runs,
     }
     impl Bag {
         fn new() -> Self {
@@ -331,6 +343,7 @@ mod tests {
                 collapsed: HashSet::new(),
                 done: HashSet::new(),
                 ratatui: HashSet::new(),
+                runs: crate::runs::Runs::default(),
             }
         }
     }
@@ -349,6 +362,7 @@ mod tests {
             done: &b.done,
             ratatui: &b.ratatui,
             term: Some("term"),
+            runs: &b.runs,
         })
     }
 
@@ -499,6 +513,7 @@ mod tests {
             done: &b.done,
             ratatui: &b.ratatui,
             term: Some("term"),
+            runs: &b.runs,
         });
         assert!(rows.is_empty());
     }

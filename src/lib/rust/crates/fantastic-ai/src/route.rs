@@ -641,8 +641,10 @@ fn jobs(kernel: &Kernel) -> Arc<JobChains> {
 }
 
 /// The job id an exec job's end message names: its text opens with
-/// `[exec job <id> ended]` (`fantastic-exec/src/res/exit_message.txt`).
-fn ended_job_id(text: &str) -> Option<i64> {
+/// `[exec job <id> ended]` (`fantastic-exec/src/res/exit_message.txt`). A view reads it too:
+/// a chat's own job ended (#1290).
+#[must_use]
+pub fn ended_job_id(text: &str) -> Option<i64> {
     text.strip_prefix(crate::REFUSALS.text("route.exec_job_open"))?
         .split_once(" ended]")?
         .0

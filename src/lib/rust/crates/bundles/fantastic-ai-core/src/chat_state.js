@@ -21,8 +21,11 @@ export function cmNew(me) {
     phase: "idle", reason: "", asks: 0, askTs: 0, line: null,
     // a call of the agent runs (whoever made it); the send id of this page's own running call
     running: false, inflight: null,
-    // the call in flight ({target, verb}) and the exec jobs started and not ended yet (id -> true)
-    call: null, jobs: {},
+    // the call in flight ({target, verb}); what the chat's own calls run (#1290): the exec jobs
+    // started and not ended yet (job id -> the agent the call went to), the monitors filed
+    // (monitor id -> {target, job, row}: its agent, its job, the reply that filed it) and the ids
+    // known ended, never counted again
+    call: null, jobs: {}, monitors: {}, ended: {},
     // the cursors: the first and the last stored row drawn
     firstRow: 0, lastRow: 0,
     // rows may have been missed (a reconnect, dropped events): the next read draws the stored rows again
@@ -71,9 +74,6 @@ export function cmSeen(m, rows, textOf) {
     // the running cost the row carries (`attributes.cost.running`), the newest row's
     var run = r.attributes && r.attributes.cost && r.attributes.cost.running;
     if (run && typeof run.usd === "number" && r.id >= m.costRow) { m.costRow = r.id; m.cost = run.usd; }
-    // an exec job's end message: the job is not waited on any more
-    var j = /^\[exec job (\d+) ended\]/.exec(typeof r.head === "string" ? r.head : "");
-    if (j && r.role === "user") delete m.jobs[j[1]];
   });
   return settled;
 }
@@ -103,16 +103,12 @@ export function cmPhase(m, phase, reason) {
   if (reason !== undefined) m.reason = reason;
   if (OVER[phase] === 1) m.call = null;
 }
-// the agent's call starts or ends a tool call: {target, verb, reply}
+// the agent's call starts or ends a tool call: {target, verb, reply}. A reply is one of the chat's
+// own (`cmRan`): true when what it runs changed
 export function cmTool(m, t) {
   var done = typeof t.reply === "string";
   m.call = done ? null : { target: t.target || "", verb: t.verb || "" };
-  if (done) {
-    // an exec job that started and is still running: waited on until its end message is stored
-    var j = null;
-    try { j = JSON.parse(t.reply); } catch (e) { /* not JSON: no job */ }
-    if (j && typeof j === "object" && typeof j.job_id === "number" && !("exit_code" in j) && j.status !== "done" && j.status !== "failed") m.jobs[String(j.job_id)] = true;
-  }
+  return done && cmRan(m, [{ reply: { target: t.target || "", verb: t.verb || "", text: t.reply } }]);
 }
 // rows may be missing: the next read draws the stored rows again
 export function cmStale(m) { m.stale = true; }
@@ -151,4 +147,129 @@ export function cmFollow(m) { m.following = true; }
 export function cmDownShown(m) { return !m.following; }
 // the composer: Enter or the button sends the text; with none, the button stops a running call
 export function cmSendAction(typed, inflight) { return typed.trim() !== "" ? "send" : inflight ? "stop" : "send"; }
+
+// THE CHAT'S OWN JOBS AND MONITORS (#1290), from its own calls only: the reply to a `start` or `run`
+// it made names the job that runs (`job_id`, while its `status` is running), the reply to a `monitor`
+// the monitor it filed (`monitor_id`, on its `job_id`), the reply to an `unmonitor` the monitor that
+// ended; the job's end message ends the job and the monitors on it. Each id keeps the agent its call
+// went to: that agent's own rows of it are read there (`status {job_id}`, `monitors`). A fact (the
+// renderer's `runsOf`, a tool event's reply) is {reply: {target, verb, text}} or {ended: job id}.
+var JOB_VERBS = { start: 1, run: 1 };
+var LIVE_JOB = { running: 1, stopping: 1 };
+function replyOf(text) {
+  try {
+    var v = JSON.parse(text);
+    return v !== null && typeof v === "object" && !Array.isArray(v) ? v : null;
+  } catch (e) { return null; }
+}
+// id `k` (a job's or a monitor's) ended: it is never counted again, nor is a monitor on a job that ended
+function over(m, k) {
+  var moved = m.jobs[k] !== undefined || m.monitors[k] !== undefined;
+  delete m.jobs[k];
+  delete m.monitors[k];
+  m.ended[k] = true;
+  Object.keys(m.monitors).forEach(function (id) {
+    if (String(m.monitors[id].job) !== k) return;
+    delete m.monitors[id];
+    m.ended[id] = true;
+    moved = true;
+  });
+  return moved;
+}
+function replied(m, target, verb, text) {
+  var v = target ? replyOf(text) : null;
+  if (v === null) return false;
+  if (JOB_VERBS[verb] === 1) {
+    var j = String(v.job_id);
+    if (typeof v.job_id !== "number" || v.status !== "running" || m.ended[j] || m.jobs[j] === target) return false;
+    m.jobs[j] = target;
+    return true;
+  }
+  if (typeof v.monitor_id !== "number") return false;
+  var k = String(v.monitor_id), have = m.monitors[k];
+  if (verb === "unmonitor") return have !== undefined && have.target === target && over(m, k);
+  // a monitor on a job already ended is not counted
+  if (verb !== "monitor" || have !== undefined || m.ended[k] || (typeof v.job_id === "number" && m.ended[String(v.job_id)])) return false;
+  m.monitors[k] = { target: target, job: typeof v.job_id === "number" ? v.job_id : null, row: v };
+  return true;
+}
+// the facts, in the order they happened: true when what the chat runs changed
+export function cmRan(m, facts) {
+  var moved = false;
+  facts.forEach(function (f) {
+    if (f.reply) moved = replied(m, f.reply.target, f.reply.verb, f.reply.text) || moved;
+    else if (typeof f.ended === "number") moved = over(m, String(f.ended)) || moved;
+  });
+  return moved;
+}
+// a job's own row, read from its agent (`status {job_id}`): one no longer running has ended, as has
+// one the agent holds no more (`not_found` naming that job: a restart emptied its table). The row,
+// or null when the read holds none of it (a refusal: it ends nothing)
+export function cmJobRow(m, id, reply) {
+  if (reply && reply.reason === "not_found" && reply.job_id === id) {
+    over(m, String(id));
+    return null;
+  }
+  var r = reply && Array.isArray(reply.jobs) ? reply.jobs[0] : null;
+  if (!r || typeof r !== "object" || r.job_id !== id) return null;
+  if (LIVE_JOB[r.status] !== 1) over(m, String(id));
+  return r;
+}
+// agent `target`'s `monitors` read: a monitor the chat filed there that the list lacks, or that is no
+// longer running (dead), has ended. The chat's own rows there, by id ({} when the read is no list: a refusal)
+export function cmMonitorRows(m, target, reply) {
+  var all = reply && Array.isArray(reply.monitors) ? reply.monitors : null, out = {};
+  if (all === null) return out;
+  Object.keys(m.monitors).forEach(function (k) {
+    if (m.monitors[k].target !== target) return;
+    var r = null;
+    all.forEach(function (x) { if (x && String(x.monitor_id) === k) r = x; });
+    if (r === null || r.status !== "running") over(m, k);
+    else out[k] = r;
+  });
+  return out;
+}
+// the count the head shows: "1 job", "2 jobs · 1 monitor"; "" for none
+export function runsText(m) {
+  var jobs = Object.keys(m.jobs).length, mons = Object.keys(m.monitors).length, out = [];
+  if (jobs > 0) out.push(jobs + (jobs === 1 ? " job" : " jobs"));
+  if (mons > 0) out.push(mons + (mons === 1 ? " monitor" : " monitors"));
+  return out.join(" · ");
+}
+// how long a job has run, `secs` seconds: "42s", "3m", "1h 5m", "2d"
+export function runText(secs) {
+  var s = Math.max(0, Math.floor(secs));
+  if (s < 60) return s + "s";
+  if (s < 3600) return Math.floor(s / 60) + "m";
+  if (s < 86400) { var m = Math.floor((s % 3600) / 60); return Math.floor(s / 3600) + "h" + (m ? " " + m + "m" : ""); }
+  return Math.floor(s / 86400) + "d";
+}
+function oneLine(t) { return String(t == null ? "" : t).replace(/\s+/g, " ").trim(); }
+// one line of the opened list for a job on `target`, from its row (its own `status {job_id}` row
+// where read) at `now` (epoch seconds): "job 7 on shell · cargo build · 3m · running · Compiling foo"
+export function jobLine(target, j, now) {
+  var cmd = [j.command].concat(Array.isArray(j.args) ? j.args : []).filter(function (x) { return typeof x === "string" && x !== ""; }).join(" ");
+  var parts = ["job " + j.job_id + " on " + target];
+  if (cmd) parts.push(cmd);
+  if (typeof j.started_at === "number") parts.push(runText(now - j.started_at));
+  parts.push(String(j.status || ""));
+  var last = oneLine(j.last_line);
+  if (last) parts.push(last);
+  return parts.join(" · ");
+}
+// one line for a monitor on `target`: what it watches, "monitor 3 on shell · job 7 · match 'ERROR' · build"
+export function monitorLine(target, x) {
+  var parts = ["monitor " + x.monitor_id + " on " + target, "job " + x.job_id];
+  parts.push(typeof x.match === "string" && x.match !== "" ? "match '" + x.match + "'" : "every line");
+  if (typeof x.label === "string" && x.label !== "") parts.push(x.label);
+  return parts.join(" · ");
+}
+// the opened list: a line per job and per monitor the chat runs, from their rows read (`jobs`,
+// `monitors`: by id), else from what the call's reply said
+export function runsLines(m, jobs, monitors, now) {
+  var out = [];
+  Object.keys(m.jobs).forEach(function (k) { out.push(jobLine(m.jobs[k], jobs[k] || { job_id: Number(k), status: "running" }, now)); });
+  Object.keys(m.monitors).forEach(function (k) { out.push(monitorLine(m.monitors[k].target, monitors[k] || m.monitors[k].row)); });
+  return out;
+}
 // end state

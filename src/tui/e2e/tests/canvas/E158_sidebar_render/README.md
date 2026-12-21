@@ -81,7 +81,8 @@ do not depend on the page's width.
      A's own call done; B's answer wakes A: Working, then Done, read from the drawn states;
    - Asks you: A asks the person with its own inquiry: `?` on warn; a click on the Waiting for you
      row of A's question selects A, on the page and in the list (8j5, #923); answered in the chat (a message with its `re`), the badge goes;
-   - a job (#1002): A (its record holds a `start` line on the seeded exec agent `c1002_exec`, which allows `sleep 8`) starts it; the exec agent's row in the list shows `1 job` while it runs and no job once it ended (9a-9c);
+   - a job (#1002): A (its record holds a `start` line on the seeded exec agent `c1002_exec`, which allows `sleep 15`) starts it; the exec agent's row in the list shows `1 job` while it runs and no job once it ended (9a-9c);
+     A's head shows `1 job` too (#1290: from the reply to A's own `start`), and a press on it lists the job (`on c1002_exec · sleep 15`, its own row read on `c1002_exec`); once its end message is in A's rows, the head shows none (9d, 9e);
 
    With `E158_SHOTS=<dir>` the probe saves the tree cell (`tree-<state>.png`) and A's and B's rows
    at 3x (`rows-<state>.png`; some also in the light view skin, `-light`) per state, and the

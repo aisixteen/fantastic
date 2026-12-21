@@ -171,9 +171,16 @@ export class Ws {
   }
 
   /** The exec agent `target`'s job table now: `status` on it, sent as the
-   *  page's leg under its own line (#1002). Never rejects. */
-  status(target) {
-    return this.sendCall(target, { type: "status" });
+   *  page's leg under its own line (#1002); with `jobId`, that one job's full row (#1290).
+   *  Never rejects. */
+  status(target, jobId) {
+    return this.sendCall(target, typeof jobId === "number" ? { type: "status", job_id: jobId } : { type: "status" });
+  }
+
+  /** The exec agent `target`'s monitors now: `monitors` on it, sent as the page's leg
+   *  under its own line (#1290). Never rejects. */
+  monitors(target) {
+    return this.sendCall(target, { type: "monitors" });
   }
 
   /** The scheduler `target`'s schedules now: `list` on it, sent as the

@@ -157,6 +157,8 @@ pub const PAGE_PARTS: &[(&str, &[&str])] = &[
             "earlier",
             "clear",
             "down",
+            "jobs",
+            "jobs-line",
         ],
     ),
 ];

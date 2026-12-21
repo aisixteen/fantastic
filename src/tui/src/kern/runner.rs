@@ -156,6 +156,31 @@ impl Runner {
 
             Cmd::Watch(agent) => self.watch(agent).await,
 
+            // WHERE A CHAT'S OWN CALLS RUN A JOB OR A MONITOR (#1290), read as the operator
+            // like every read this pane does: the job's own row, or the agent's monitors. A
+            // refusal is the reply.
+            Cmd::Runs { chat, on, job, seq } => {
+                let (tx, chat, on2, job, seq) =
+                    (self.tx.clone(), chat.clone(), on.clone(), *job, *seq);
+                let payload = match job {
+                    Some(id) => json!({"type": "status", "job_id": id}),
+                    None => json!({"type": "monitors"}),
+                };
+                self.host
+                    .operator_then(on, payload, move |out| async move {
+                        let _ = tx
+                            .send(Ev::Got(Got::Runs {
+                                chat,
+                                on: on2,
+                                job,
+                                seq,
+                                reply: out.result,
+                            }))
+                            .await;
+                    })
+                    .await;
+            }
+
             Cmd::Stream { agent, payload } => {
                 let (tx, what) = (self.tx.clone(), cmd.what());
                 self.host

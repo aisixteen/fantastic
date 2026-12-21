@@ -97,6 +97,16 @@ pub enum Got {
         records: Vec<Record>,
     },
     Ps(Vec<fantastic_host::model::Task>),
+    /// A read where chat `chat`'s own calls run a job or a monitor (#1290): on `on`, job
+    /// `job`'s own row (`status {job_id}`) or, with no job, its `monitors` (a refusal is the
+    /// reply, or `null`); `seq`: the reads it was one of.
+    Runs {
+        chat: AgentId,
+        on: AgentId,
+        job: Option<i64>,
+        seq: u64,
+        reply: Value,
+    },
     /// `full` tells the store to rebuild its order rather than append.
     Rows {
         agent: AgentId,
@@ -193,6 +203,15 @@ pub enum Cmd {
         data: String,
     },
     Watch(AgentId),
+    /// Read where chat `chat`'s own calls run a job or a monitor (#1290), as the operator: on
+    /// `on`, job `job`'s own row (`status {job_id}`) or, with no job, its `monitors`; one of the
+    /// reads of `seq` (a later one makes its answer stale).
+    Runs {
+        chat: AgentId,
+        on: AgentId,
+        job: Option<i64>,
+        seq: u64,
+    },
     /// A stream consumer's own housekeeping — a flow-control `ack`, a
     /// `resize` — sent as OPERATOR. It is what a reader does to keep reading,
     /// like drawing a reflect, not something the human did, so it earns no
@@ -222,7 +241,7 @@ impl Cmd {
             Cmd::Rows { .. } => What::Rows,
             Cmd::Reflect { .. } | Cmd::Renderer { .. } => What::Reflect,
             Cmd::Send { .. } | Cmd::Typed { .. } => What::Send,
-            Cmd::Watch(_) | Cmd::Subscribe { .. } | Cmd::Quit => What::Ps,
+            Cmd::Watch(_) | Cmd::Subscribe { .. } | Cmd::Runs { .. } | Cmd::Quit => What::Ps,
             Cmd::Stream { .. } => What::Send,
             Cmd::OpenTerminal { .. } => What::Act,
         }
