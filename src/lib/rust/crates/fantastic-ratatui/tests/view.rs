@@ -267,7 +267,7 @@ fn an_input_into_names_a_block_that_exists() {
 }
 
 #[test]
-fn a_value_with_line_breaks_and_tabs_draws_on_one_line() {
+fn a_line_break_is_a_new_line_in_a_list_and_a_space_in_a_table_cell() {
     let view = parse(r#"{"layout": {"direction": "Vertical", "constraints": [{"Length": 3}, {"Length": 4}]}, "blocks": [
         {"id": "l", "widget": "list", "items": "xs", "item": [{"path": "t"}]},
         {"id": "t", "widget": "table", "rows": "xs", "columns": [{"label": "t", "path": "t", "width": {"Fill": 1}}]}]}"#).unwrap();
@@ -277,11 +277,9 @@ fn a_value_with_line_breaks_and_tabs_draws_on_one_line() {
     let area = Rect::new(0, 0, 30, 7);
     let mut buf = Buffer::empty(area);
     draw(&view, &r, &mut ViewState::default(), area, &mut buf);
-    let text = rows(&buf).join("\n");
-    assert!(
-        text.contains("one two    x") && text.contains("up down"),
-        "{text}"
-    );
+    let rows = rows(&buf);
+    assert!(rows[1].starts_with("│two    x"), "the list's end: {rows:?}");
+    assert!(rows.join("\n").contains("up down"), "{rows:?}");
 }
 
 fn names_view() -> fantastic_ratatui::RatatuiView {
@@ -350,6 +348,50 @@ fn a_list_starts_at_its_end_and_follows_new_rows_until_scrolled_up() {
     state.move_selection("names", -3, 15);
     drawn_names(&view, &names(5), &mut state);
     assert_eq!(state.selected("names"), Some(4));
+}
+
+/// An item's text is drawn whole, wrapped at the list's width; one taller than the list is
+/// read by moving the selection line by line.
+#[test]
+fn a_long_list_item_is_wrapped_and_scrolled_by_line() {
+    let view = names_view();
+    let mut r = Replies::new();
+    let long = json!({"n": "first line\nabcdefghijKLM\nsecond\nlast"});
+    r.insert("names".into(), json!({"names": [{"n": "row0"}, long]}));
+    let mut state = ViewState::default();
+    // inside the border ten cells by three lines: the end is on screen
+    let text = drawn_names(&view, &r, &mut state);
+    assert!(
+        text.contains("KLM") && text.contains("second") && text.contains("last"),
+        "{text}"
+    );
+    assert!(!state.is_scrolled("names"), "at the end");
+    // up through the same item: its start is on screen, and it is still the one selected
+    state.move_selection("names", -4, 2);
+    let text = drawn_names(&view, &r, &mut state);
+    assert!(
+        text.contains("first line") && text.contains("abcdefghij"),
+        "{text}"
+    );
+    assert_eq!(state.selected("names"), Some(1));
+    // a new row leaves it there
+    r.get_mut("names").unwrap()["names"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"n": "new"}));
+    let text = drawn_names(&view, &r, &mut state);
+    assert!(
+        text.contains("first line") && text.contains("↓ new") && !text.contains("│new"),
+        "{text}"
+    );
+    state.move_selection("names", -1, 3);
+    assert_eq!(state.selected("names"), Some(0));
+    state.move_selection("names", isize::MAX, 3);
+    let text = drawn_names(&view, &r, &mut state);
+    assert!(
+        text.contains("│new") && !state.is_scrolled("names"),
+        "{text}"
+    );
 }
 
 const APPEND_VIEW: &str = r#"{"layout": {"direction": "Vertical", "constraints": [{"Length": 6}]},

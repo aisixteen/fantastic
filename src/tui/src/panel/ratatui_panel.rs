@@ -320,10 +320,10 @@ impl Panel for RatatuiPanel {
             K::PageDown if moves => self.state.borrow_mut().move_selection(&b.id, 10, rows),
             K::PageUp if moves => self.state.borrow_mut().move_selection(&b.id, -10, rows),
             // back to the end, following new rows again (#1242)
-            K::End if moves => {
-                let last = isize::try_from(rows).unwrap_or(isize::MAX);
-                self.state.borrow_mut().move_selection(&b.id, last, rows)
-            }
+            K::End if moves => self
+                .state
+                .borrow_mut()
+                .move_selection(&b.id, isize::MAX, rows),
             K::Enter => self.enter(out),
             _ => return Handled::No,
         }
