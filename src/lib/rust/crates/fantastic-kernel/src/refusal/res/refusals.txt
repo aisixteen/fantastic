@@ -432,6 +432,9 @@ the root's bundle {bundle} is not installed in this runtime
 @@ declared.bare_agent
 bare agent
 
+@@ executions.no_record_store
+the root's `store_id` names no live store that holds its record, so the id counter cannot be written
+
 @@ executions.store_names_no_agent
 the root's `memory_store_id` names no agent in this tree
 

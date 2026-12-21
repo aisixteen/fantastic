@@ -223,6 +223,10 @@ impl Kernel {
     /// and nothing queued. The record writer keeps the `next_id` each landed write carried
     /// (read before the write), and that is what is marked; a later value is written by the
     /// next flush.
+    ///
+    /// THE ROOT'S STORE NOT THERE, NO BOUND: when the store its `store_id` names is not live
+    /// (it was skipped at the load, say) nothing writes the bound, so no row past it is
+    /// stored. A root that names none keeps its record in RAM, and its bound with it.
     async fn secure_bound(self: &Arc<Self>) -> Result<i64, Value> {
         let reserved = self.rows.id_reserved();
         let Some(root) = self.root() else {
@@ -237,6 +241,18 @@ impl Kernel {
         let bound = on_root.map_or(reserved, |b| b.min(reserved));
         if bound <= self.exec.lock().durable_bound {
             return Ok(bound);
+        }
+        let named = root
+            .meta
+            .read()
+            .expect("meta poisoned")
+            .get("store_id")
+            .is_some_and(Value::is_string);
+        if named && !self.storage.is_in_memory() && crate::persistence::find_store(self).is_none() {
+            return Err(Value::from(crate::refusal::text(
+                "executions.no_record_store",
+                &[],
+            )));
         }
         if let Some(bundle) = root
             .handler_module
@@ -3254,6 +3270,45 @@ mod a_bound_not_written_tests {
         assert_eq!(dead(), Vec::<String>::new(), "a write that failed");
         assert!(!d.dir.join("agents/kept").exists());
         d.k.shutdown().await;
+    }
+
+    /// #1323: a start whose record store is not there (its record sits under an agent this
+    /// runtime has no bundle for) stores no execution row: the root's counter cannot be
+    /// written, so the next start would hand the same ids out again.
+    #[tokio::test]
+    async fn no_row_is_stored_when_the_record_store_did_not_load() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let state = tmp.path().join(".fantastic");
+        for (dir, text) in [
+            ("", "id: kernel_state\nhandler_module: kernel_state.tools\nstore_id: store\nmemory_store_id: memory\nguid: g\nnext_id: 100\n"),
+            ("agents/memory", "id: memory\nhandler_module: keep.store\n"),
+            ("agents/old", "id: old\nhandler_module: gone.tools\n"),
+            ("agents/old/agents/store", "id: store\nhandler_module: file_bridge.tools\nroot: '@state'\nallow:\n  - .\n"),
+        ] {
+            std::fs::create_dir_all(state.join(dir)).unwrap();
+            std::fs::write(state.join(dir).join("agent.yaml"), text).unwrap();
+        }
+        let ids: Arc<std::sync::Mutex<Vec<i64>>> = Arc::default();
+        let mut reg = BundleRegistry::new();
+        register_root_loader(&mut reg);
+        reg.register(
+            "keep.store",
+            Keep {
+                ids: Arc::clone(&ids),
+            },
+        );
+        crate::test_support::register_fake_store(&mut reg, &state);
+        let opts = crate::bootstrap::BootstrapOptions::one_shot(&state, tmp.path());
+        let k = crate::bootstrap::bootstrap(reg, opts).expect("boot").kernel;
+        assert!(!k.exists("store"));
+        let started = k.start(true).await;
+        assert_eq!(started["started"], true, "{started}");
+        operator(&k, vec![json!({"type": "reflect"})]).await;
+        let out = k.flush_executions().await;
+        k.shutdown().await;
+        assert_eq!(*ids.lock().unwrap(), Vec::<i64>::new(), "no row is stored");
+        assert_eq!(next_id_on_disk(&state), 100);
+        assert!(out.get("error").is_some(), "the flush says why: {out}");
     }
 
     /// #1153: a child record the store will not write (a folder its `allow` list does not
