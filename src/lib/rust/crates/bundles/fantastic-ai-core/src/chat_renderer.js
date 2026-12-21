@@ -903,9 +903,10 @@ export class ChatVM extends ViewModel {
     return !str(p, "source") || str(p, "source") === this.id;
   }
   // the pass ended: what it drew live are plain entries now, and its text is drawn again from its
-  // stored row, once that row is read; true when it streamed text
-  #over() {
-    const text = this.#streamed;
+  // stored row, once that row is read; true when it streamed text and its rows are still to come (a
+  // cancelled pass stored its rows before its end is told)
+  #over(why) {
+    const text = this.#streamed && why !== "cancelled";
     this.#live = [];
     this.#streamed = false;
     if (text) this.#settling = true;
@@ -946,10 +947,10 @@ export class ChatVM extends ViewModel {
         if (!this.#mine(p)) {
           // another client's call: Stop shows while it runs, its rows are drawn when it ends
           if (endsCall(ph)) {
-            if (!this.#over()) m.stale = true;
+            const why = str(det, "reason");
+            if (!this.#over(why)) m.stale = true;
             // how it ended is the chat's state, whoever woke it (#1327); `paused` and `idle` end no
             // pass, nor does an `error` of no pass: another agent's reply that did not reach the chat
-            const why = str(det, "reason");
             if (why && (sid || why !== "error")) this.#phase(m.phase, why);
           } else {
             m.running = true;
@@ -969,8 +970,10 @@ export class ChatVM extends ViewModel {
           this.#phase(ph);
         } else if (endsCall(ph)) {
           if (m.inflight && (!sid || m.inflight.sendId === sid)) m.inflight = null;
-          this.#over();
-          this.#phase("idle", str(det, "reason"));
+          const why = str(det, "reason");
+          this.#over(why);
+          if (why === "cancelled") m.stale = true;
+          this.#phase("idle", why);
         }
         break;
       }
@@ -1158,8 +1161,9 @@ export class ChatVM extends ViewModel {
       } else if (str(r, "head").indexOf(MALFORMED) >= 0) this.#notice(str(r, "head").slice(str(r, "head").indexOf(MALFORMED)), "report warn");
     });
     // the answer row of a call that streamed is stored: its live text (a call form's raw text
-    // among it) gives way to the row as drawn
-    if (this.#settling && fresh.some((r) => r.role === "assistant")) {
+    // among it) gives way to the row as drawn. A pass that broke or was stopped ends in a row of its
+    // own kind, and no event comes after it (#1327)
+    if (fresh.some((r) => r.kind === "error" || r.kind === "stopped" || (this.#settling && r.role === "assistant"))) {
       this.#settling = false;
       m.stale = true;
     }

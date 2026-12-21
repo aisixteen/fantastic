@@ -1256,6 +1256,54 @@ test("another client's pass streams its words and thoughts live, then comes from
   v.unmount();
 });
 
+// #1327: a pass that broke or was stopped after its first words says so from its stored row, whoever
+// woke it: no event comes after its end
+test("a pass that ends badly after its first words shows its stored error or stop row, another client's and this page's own", async () => {
+  const pg = page();
+  const st = store();
+  const v = pg.mount(st.answer);
+  await drain();
+  const me = String(pg.calls.find((c) => c["type"] === "status")?.["client_id"]);
+  const fire = async () => {
+    while (pg.t.fire() > 0) await drain();
+    await drain();
+  };
+  const seen = [];
+  const add = (role, head, kind) => {
+    st.add(role, head, "lead");
+    if (kind) st.rows[st.rows.length - 1].kind = kind;
+    if (role === "assistant" || kind) seen.push(head);
+  };
+  for (const [n, client_id] of [["1", "cadencer"], ["2", me]]) {
+    const ev = (p) => pg.emit({ source: "lead", client_id, ...p });
+    const half = async (id) => {
+      ev({ type: "status", phase: "thinking", detail: { send_id: id } });
+      await fire();
+      ev({ type: "status", phase: "streaming", detail: { send_id: id } });
+      ev({ type: "part_start", kind: "text", stream_id: id });
+      ev({ type: "part_delta", stream_id: id, text: "half " + id });
+      assert.ok(bubbles(pg.root).some((t) => t.includes("half " + id)));
+      ev({ type: "part_abort", stream_id: id, reason: "aborted" });
+    };
+    // a failure is told, then its row is stored
+    await half("f" + n);
+    ev({ type: "status", phase: "failed", detail: { send_id: "f" + n, reason: "error" } });
+    add("user", "the pass failed: boom " + n, "error");
+    await fire();
+    assert.deepEqual(bubbles(pg.root), seen, "the failed pass of " + client_id);
+    // a stop stores its rows, then is told; a read between the two has them already
+    await half("s" + n);
+    add("assistant", "cut words " + n);
+    add("user", "stopped by ann " + n, "stopped");
+    ev({ type: "done" });
+    await fire();
+    ev({ type: "status", phase: "done", detail: { send_id: "s" + n, reason: "cancelled" } });
+    await fire();
+    assert.deepEqual(bubbles(pg.root), seen, "the stopped pass of " + client_id);
+  }
+  v.unmount();
+});
+
 // #1327: the end of the pass was in the gap: its stored answer takes the live copy's place
 test("a reconnect after the answer ended drops the half-written live copy; one while it still runs keeps it", async () => {
   const pg = page();
