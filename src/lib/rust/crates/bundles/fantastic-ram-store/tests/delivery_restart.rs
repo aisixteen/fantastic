@@ -275,3 +275,63 @@ async fn a_cut_call_delivers_its_dead_letter_to_its_receiver() {
     assert_eq!(k3.start(false).await["started"], json!(true));
     assert!(seen3.replies.lock().unwrap().is_empty());
 }
+
+/// #1325: a start reads a window of the ledger. Two calls older than it have a settle row
+/// inside it: the one whose outcome was delivered before is not delivered again (its
+/// `delivered` row is as old as the call), the one never delivered is, once.
+#[tokio::test]
+async fn a_late_settle_of_a_call_older_than_the_window_is_delivered_only_if_it_never_was() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = first(tmp.path(), &Arc::new(Seen::default())).await;
+    let seen = Arc::new(Seen::default());
+    let k2 = next(&k, tmp.path(), &seen).await;
+    let mut tables = call(&k2, "memory", json!({"type": "dump"})).await.result["tables"].clone();
+    let rows = tables["rows"].as_array_mut().expect("the stored rows");
+    let like = rows
+        .iter()
+        .find(|e| e["row"]["kind"] == json!("call"))
+        .expect("the kernel's calls are stored")
+        .clone();
+    let mut put = |row: Value| {
+        let mut e = like.clone();
+        e["row"] = row;
+        rows.push(e);
+    };
+    // far above every id this kernel mints
+    let base = 1_000_000;
+    let (told, untold) = (base, base + 1);
+    for id in [told, untold] {
+        put(
+            json!({"id": id, "kind": "call", "agent": "b", "verb": "work", "attempts": 1, "retries": 0, "caller": "a", "reply_to": "a"}),
+        );
+    }
+    put(json!({"id": base + 2, "kind": "delivered", "parent": told, "settle": base + 3}));
+    // more settled calls than the window holds (10,000)
+    let settled = 10_050;
+    for i in 0..settled {
+        let id = base + 10 + i * 2;
+        put(
+            json!({"id": id, "kind": "call", "agent": "b", "verb": "work", "attempts": 1, "retries": 0}),
+        );
+        put(
+            json!({"id": id + 1, "kind": "settle", "parent": id, "attempts": 1, "outcome": {"status": "completed"}}),
+        );
+    }
+    for (i, parent) in [told, untold].into_iter().enumerate() {
+        let id = base + 10 + settled * 2 + i64::try_from(i).unwrap();
+        put(
+            json!({"id": id, "kind": "settle", "parent": parent, "attempts": 1, "outcome": {"status": "failed", "error": "outcome unknown"}}),
+        );
+    }
+    let r = call(&k2, "memory", json!({"type": "inject", "tables": tables})).await;
+    assert!(r.result.get("error").is_none(), "{}", r.result);
+    assert_eq!(k2.start(false).await["started"], json!(true));
+    let got: Vec<Value> = seen
+        .replies
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|r| r["re"].clone())
+        .collect();
+    assert_eq!(got, vec![json!(untold)]);
+}

@@ -443,7 +443,8 @@ impl Kernel {
     /// settle a recall wrote for a call that had delivered, is a record, not a second reply.
     ///
     /// The store is read over the window `settle_cut` reads, not whole: the rows a start
-    /// reads do not grow with it.
+    /// reads do not grow with it. A settle inside the window may close a call older than it,
+    /// whose `delivered` row may be as old: that call's own rows are read by its id.
     pub(crate) async fn redeliver(self: &Arc<Self>) {
         let mut rows: Vec<Row> = Vec::new();
         if self.store_id().is_some() {
@@ -507,8 +508,21 @@ impl Kernel {
             q.insert("ids".to_string(), json!(missing));
             if let Ok(found) = self.store_read(q).await {
                 for c in found {
-                    if let Some(id) = c.get("id").and_then(Value::as_i64) {
-                        calls.insert(id, c);
+                    let Some(id) = c.get("id").and_then(Value::as_i64) else {
+                        continue;
+                    };
+                    let mut q = Map::new();
+                    q.insert("kinds".to_string(), json!(["delivered"]));
+                    q.insert("match".to_string(), json!({"parent": id}));
+                    match self.store_read(q).await {
+                        Ok(d) if d.is_empty() => {
+                            calls.insert(id, c);
+                        }
+                        // delivered before the window: done
+                        Ok(_) => {}
+                        Err(e) => crate::elog!(
+                            "  [kernel] whether {id} was delivered could not be read: {e}"
+                        ),
                     }
                 }
             }
