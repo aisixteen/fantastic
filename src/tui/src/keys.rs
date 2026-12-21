@@ -57,6 +57,11 @@ pub const TABLE: &[Binding] = &[
     },
     Binding {
         scope: "any",
+        keys: "J",
+        does: "list the jobs and monitors the selected agent runs (again: close)",
+    },
+    Binding {
+        scope: "any",
         keys: "Ctrl-A m",
         does: "mouse capture (stops native copy)",
     },
@@ -338,6 +343,12 @@ fn key(app: &mut App, k: KeyEvent) {
         KeyCode::Char('R') if app.focus != Focus::Composer => {
             app.stale = true;
             app.note("re-reading every agent from the kernel.");
+            return;
+        }
+        // the selected agent's jobs and monitors (#1290): the list opens over its pane, and closes
+        KeyCode::Char('J') if app.focus != Focus::Composer => {
+            app.held_open = !app.held_open;
+            app.dirty = true;
             return;
         }
         KeyCode::Tab | KeyCode::BackTab => {

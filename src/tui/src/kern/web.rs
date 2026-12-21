@@ -775,7 +775,7 @@ mod blueprint_grant_tests {
     }
 
     /// The page's leg reads the exec agents the agent list shows (`status`, `watch`: the job
-    /// counts and the exec head, #1002), the schedulers (`list`) and the cells of the main
+    /// counts and the exec head, #1002; `monitors`: a chat's own monitors, #1290), the schedulers (`list`) and the cells of the main
     /// canvas (`status`, `list`) and no other verb on `exec`; the coding CLI's leg gets none of it.
     #[test]
     fn the_page_reads_exec_status_and_scheduler_lists_and_follows_their_events() {
@@ -795,6 +795,15 @@ mod blueprint_grant_tests {
             }
         }
         assert!(!may(&k, "canvas_ws", "run", "exec"), "no run on exec");
+        // a chat's own jobs and monitors read the exec agent's monitors too (#1290); it files none
+        assert!(
+            may(&k, "canvas_ws", "monitors", "exec"),
+            "canvas_ws: monitors on exec"
+        );
+        assert!(
+            !may(&k, "canvas_ws", "monitor", "exec"),
+            "canvas_ws: no monitor on exec"
+        );
         // a scheduler or an exec agent the canvas holds, by the canvas's line
         stand_up(
             &k,

@@ -39,6 +39,11 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 .state[hidden]{display:none}
 .cost{font-size:11px;line-height:18px;color:var(--fc-color-text-subtle);font-variant-numeric:tabular-nums}
 .cost[hidden]{display:none}
+.held{height:18px;padding:0 8px;border:0;border-radius:var(--fc-radius-pill);background:var(--fc-color-surface-well);color:var(--fc-color-text-muted);font-size:11px;font-weight:600;line-height:18px;box-shadow:inset 0 0 0 1px var(--fc-color-line-button)}
+.held[hidden]{display:none}
+.held-list{flex:none;max-height:30%;overflow-y:auto;padding:6px var(--pad);border-bottom:1px solid var(--fc-color-line-button);font:12px/1.6 var(--fc-font-family-mono);color:var(--fc-color-text-muted)}
+.held-list[hidden]{display:none}
+.held-line{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .who .pass-cost{font-size:10px;color:var(--fc-color-text-subtle);font-variant-numeric:tabular-nums}
 .state[data-state=asks]{color:var(--fc-color-status-warn);background:var(--fc-color-status-warn-surface);box-shadow:inset 0 0 0 1px var(--fc-color-status-warn-line)}
 .state[data-state=failed]{color:var(--fc-color-status-error);background:var(--fc-color-status-error-surface);box-shadow:inset 0 0 0 1px var(--fc-color-status-error-line)}
@@ -149,14 +154,16 @@ details.tools>summary,details.think>summary{min-height:40px}
 // `msg:user` or `msg:assistant`; a run of tool calls is `tools` (its title `tools-name`, its verbs
 // `tools-verbs`, each call `tool-call`, each text it shows `tool-text`, the button for its lines past the first 20 `tool-more`); a thinking box is `think`
 // (`aria-busy` while open) with `think-body`; an inquiry card is `inquiry` (`data-state` open or
-// answered) with `inquiry-question`, `inquiry-option` and `inquiry-status`.
-var PARTS = ["card", "dialog", "msg:", "tools", "tools-name", "tools-verbs", "tool-call", "tool-text", "tool-more", "think", "think-body", "inquiry", "inquiry-question", "inquiry-option", "inquiry-answer", "inquiry-status", "code", "state", "cost", "pass-cost", "badge", "name", "stop", "earlier", "text", "send", "send-now", "clear", "live-status", "down"];
+// answered) with `inquiry-question`, `inquiry-option` and `inquiry-status`. The head's count of the
+// chat's own jobs and monitors is `jobs`, the list it opens `jobs-list`, one `jobs-line` each (#1290).
+var PARTS = ["card", "dialog", "msg:", "tools", "tools-name", "tools-verbs", "tool-call", "tool-text", "tool-more", "think", "think-body", "inquiry", "inquiry-question", "inquiry-option", "inquiry-answer", "inquiry-status", "code", "state", "cost", "pass-cost", "badge", "name", "stop", "earlier", "text", "send", "send-now", "clear", "live-status", "down", "jobs", "jobs-list", "jobs-line"];
 var MARKUP = `
 <div class="head">
 <div class="avatar" aria-hidden="true"><img class="face" alt="" src="data:image/png;base64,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"><span class="badge" id="badge" data-part="badge" data-state="idle" hidden></span></div>
-<div class="titles"><div class="line"><h1 class="name" id="name" data-part="name"></h1><span class="state" id="state" data-part="state" data-state="idle" hidden></span><span class="cost" id="cost" data-part="cost" hidden></span></div></div>
+<div class="titles"><div class="line"><h1 class="name" id="name" data-part="name"></h1><span class="state" id="state" data-part="state" data-state="idle" hidden></span><span class="cost" id="cost" data-part="cost" hidden></span><button class="held" id="held" data-part="jobs" type="button" aria-expanded="false" title="the jobs and monitors this chat runs" hidden></button></div></div>
 <button class="stop" id="stop" data-part="stop" type="button" hidden>Stop</button>
 </div>
+<div class="held-list" id="heldlist" data-part="jobs-list" hidden></div>
 <div class="dialog" id="dialog" data-part="dialog"><button class="earlier" id="earlier" data-part="earlier" type="button" hidden></button><div class="live-status" id="livestatus" data-part="live-status" role="status" hidden></div></div>
 <button class="down" id="down" data-part="down" type="button" hidden>↓ down</button>
 <div class="queue" id="queue"></div>
@@ -512,6 +519,9 @@ export function textsOf(rows) {
 // the text a tool call or reply shows: its first TOOL_LINES lines and, when there are more, a button that shows the rest.
 // `mk` makes an element, as `el` does (tag, class, text); the result is the nodes to put in the call's row.
 var TOOL_LINES = 20;
+// a copy of a `monitor` / `unmonitor` call reaches the holder's watchers as the call lands: the head
+// reads the holder once more this long after it (#1290)
+var HOLD_AGAIN_MS = 400;
 export function toolText(mk, text) {
   var lines = text.replace(/\n+$/, "").split("\n"), pre = mk("pre", "", text);
   pre.dataset.part = "tool-text";
@@ -583,6 +593,8 @@ export class ChatVM extends ViewModel {
   entries = signal([]);
   earlier = signal({ n: 0, disabled: false });
   scrollTo = signal(null);
+  // the jobs and monitors this chat runs (#1290): the head's count, whether the list is open, its lines
+  held = signal({ text: "", open: false, lines: [] });
   head = computed(() => {
     this.rev.value;
     return headOf(this.model, this.now.value, this.st);
@@ -617,6 +629,9 @@ export class ChatVM extends ViewModel {
   #timer = null;
   #rowTimer = null;
   #keepRows = 300;
+  // the holders of this chat's jobs (#1290): id -> {jobs, monitors, seq, again}; the list's read
+  #holders = {};
+  #linesSeq = 0;
 
   constructor({ agent, id, page, state, clock }) {
     super();
@@ -640,6 +655,9 @@ export class ChatVM extends ViewModel {
     this.own(() => {
       if (this.#timer) clock.clearTimeout(this.#timer);
       if (this.#rowTimer) clock.clearTimeout(this.#rowTimer);
+      Object.keys(this.#holders).forEach((id) => {
+        if (this.#holders[id].again) clock.clearTimeout(this.#holders[id].again);
+      });
     });
     this.#boot().catch((e) => {
       if (!this.disposed) this.#notice("✕ " + (e && e.message ? e.message : e), "error");
@@ -1062,6 +1080,7 @@ export class ChatVM extends ViewModel {
     if (this.disposed) return;
     this.st.cmLost(this.model);
     this.#bump();
+    Object.keys(this.#holders).forEach((id) => this.#readHolder(id));
     this.#followStatus().then(() => {
       if (this.disposed) return;
       this.#inquiries();
@@ -1153,6 +1172,89 @@ export class ChatVM extends ViewModel {
     this.#bump();
   }
 
+  // THE CHAT'S JOBS AND MONITORS (#1290): each holder's rows that name this chat as their starter,
+  // read from the holder (its `status` and `monitors`) and again on its events; none while the page
+  // offers no reads of them
+  #watchHolders(ids) {
+    const pg = this.page;
+    if (typeof pg.jobs !== "function" || typeof pg.monitors !== "function" || typeof pg.watch !== "function") return;
+    ids.forEach((id) => {
+      if (this.#holders[id]) return;
+      const h = { jobs: [], monitors: [], seq: 0, again: null };
+      this.#holders[id] = h;
+      const off = pg.watch(id, (ev) => {
+        if (this.disposed || !this.st.holdHeard(ev)) return;
+        this.#readHolder(id);
+        // a copy of a `monitor` or `unmonitor` call comes as the call lands: what it files or ends
+        // is there a moment later, read once more then
+        if (ev.type !== "monitor" && ev.type !== "unmonitor") return;
+        if (h.again) this.clock.clearTimeout(h.again);
+        h.again = this.clock.setTimeout(() => {
+          h.again = null;
+          this.#readHolder(id);
+        }, HOLD_AGAIN_MS);
+      });
+      if (typeof off === "function") this.own(off);
+      this.#readHolder(id);
+    });
+  }
+  // holder `id` read now; a read a later one overtook draws nothing, nor does one that is no job table
+  #readHolder(id) {
+    const h = this.#holders[id];
+    if (!h) return;
+    const my = ++h.seq;
+    Promise.all([this.page.jobs(id), this.page.monitors(id)]).then(
+      ([status, mons]) => {
+        if (this.disposed || h.seq !== my) return;
+        const jobs = this.st.heldJobs(this.id, status);
+        h.jobs = jobs === null ? [] : jobs;
+        h.monitors = jobs === null ? [] : this.st.heldMonitors(this.id, mons);
+        this.#heldChanged();
+      },
+      () => {},
+    );
+  }
+  #heldChanged() {
+    let jobs = 0, mons = 0;
+    Object.keys(this.#holders).forEach((id) => {
+      jobs += this.#holders[id].jobs.length;
+      mons += this.#holders[id].monitors.length;
+    });
+    const cur = this.held.peek(), open = cur.open && jobs + mons > 0;
+    this.held.value = { text: this.st.heldText(jobs, mons), open: open, lines: open ? cur.lines : [] };
+    if (open) this.#readLines();
+  }
+  // the opened list: one line per job (its full `status {job_id}` row: command, run time, state, last
+  // output line) and per monitor (what it watches)
+  #readLines() {
+    const my = ++this.#linesSeq, now = this.clock.now() / 1000, st = this.st;
+    const reads = [];
+    Object.keys(this.#holders).forEach((id) => {
+      const h = this.#holders[id];
+      h.jobs.forEach((j) => {
+        reads.push(
+          Promise.resolve(this.page.jobs(id, j.job_id)).then(
+            (r) => st.jobLine(id, r && Array.isArray(r.jobs) && r.jobs[0] && r.jobs[0].job_id === j.job_id ? r.jobs[0] : j, now),
+            () => st.jobLine(id, j, now),
+          ),
+        );
+      });
+      h.monitors.forEach((x) => reads.push(Promise.resolve(st.monitorLine(id, x))));
+    });
+    Promise.all(reads).then((lines) => {
+      if (this.disposed || my !== this.#linesSeq) return;
+      const cur = this.held.peek();
+      if (cur.open) this.held.value = { text: cur.text, open: true, lines: lines };
+    });
+  }
+  /** The head's count: a press opens the list of this chat's jobs and monitors, a second closes it. */
+  toggleHeld() {
+    const cur = this.held.peek();
+    if (cur.text === "") return;
+    this.held.value = { text: cur.text, open: !cur.open, lines: [] };
+    if (!cur.open) this.#readLines();
+  }
+
   /** Mount embedded agent `agent`'s own renderer in `el` (the page's); returns its unmount. */
   mountCard(agent, el) {
     return this.page.mount(agent, el);
@@ -1208,6 +1310,7 @@ export class ChatVM extends ViewModel {
     const rf = await this.agent.reflect();
     if (this.disposed) return;
     this.name.value = str(rf, "display_name") || str(rf, "id") || this.id;
+    this.#watchHolders(this.st.holdTargets(obj(rf, "can")));
     const ln = obj(rf, "line_summary");
     if (typeof ln.text === "string" && typeof ln.ts === "number") {
       m.line = { text: ln.text, ts: ln.ts };
@@ -1482,6 +1585,21 @@ export function render(root, vm) {
       $("name").textContent = vm.name.value;
       text.placeholder = vm.placeholder.value;
     }),
+    // THE CHAT'S JOBS AND MONITORS (#1290): the head's count, and the list it opens
+    effect(() => {
+      const h = vm.held.value, b = $("held"), list = $("heldlist");
+      b.textContent = h.text;
+      b.hidden = h.text === "";
+      b.setAttribute("aria-expanded", String(h.open));
+      list.hidden = !h.open || h.text === "";
+      list.replaceChildren(
+        ...h.lines.map((t) => {
+          const n = el("div", "held-line", t);
+          n.dataset.part = "jobs-line";
+          return n;
+        }),
+      );
+    }),
     // THE COMPOSER: the model's draft (a sent one empties it)
     effect(() => {
       const d = vm.draft.value;
@@ -1535,6 +1653,7 @@ export function render(root, vm) {
     vm.submit(true);
   };
   $("stop").onclick = () => vm.stop();
+  $("held").onclick = () => vm.toggleHeld();
   $("clear").onclick = () => vm.clear();
   $("earlier").onclick = () => vm.more();
   text.addEventListener("keydown", (ev) => {
@@ -1615,7 +1734,7 @@ var CLOCK = {
 export function mount(ctx) {
   // chat_state.js is in front of this text (`chat_bundle.rs`): its steps are the VM's rules
   return attach(ctx, {
-    state: { cmNew, cmQueue, cmUnqueue, cmAcked, cmSeen, cmDrawn, cmPhase, cmTool, cmLost, cmStatus, cmScrolled, cmFollow, cmDownShown, cmSendAction, passCost, runningCost },
+    state: { cmNew, cmQueue, cmUnqueue, cmAcked, cmSeen, cmDrawn, cmPhase, cmTool, cmLost, cmStatus, cmScrolled, cmFollow, cmDownShown, cmSendAction, passCost, runningCost, holdTargets, heldJobs, heldMonitors, heldText, jobLine, monitorLine, holdHeard },
     clock: CLOCK,
   });
 }

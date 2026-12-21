@@ -995,7 +995,7 @@ async fn a_flood_after_the_viewer_stream_ends_pauses_the_reader() {
 }
 
 /// A PTY job is listed by `status` with no job_id as `{job_id, status, exit_code,
-/// started_at, pty: true}`: running, then ended.
+/// started_at, starter, pty: true}`: running, then ended.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn status_without_a_job_id_lists_a_pty_job_short() {
     let Some(py) = python() else { return };
@@ -1012,7 +1012,7 @@ async fn status_without_a_job_id_lists_a_pty_job_short() {
     keys.sort_unstable();
     assert_eq!(
         keys,
-        ["exit_code", "job_id", "pty", "started_at", "status"],
+        ["exit_code", "job_id", "pty", "started_at", "starter", "status"],
         "{st}"
     );
     assert_eq!(

@@ -151,4 +151,71 @@ export function cmFollow(m) { m.following = true; }
 export function cmDownShown(m) { return !m.following; }
 // the composer: Enter or the button sends the text; with none, the button stops a running call
 export function cmSendAction(typed, inflight) { return typed.trim() !== "" ? "send" : inflight ? "stop" : "send"; }
+
+// THE CHAT'S JOBS AND MONITORS (#1290), read from the holders: the exec agents the chat may start
+// jobs on (its own lines, `can`: a call line naming `start`, `run`, `monitor` or `*`), each one's
+// `status` and `monitors`, whose rows name the `starter`. A PTY job is a terminal, not counted.
+var HOLD_VERBS = { start: 1, run: 1, monitor: 1, "*": 1 };
+var LIVE_JOB = { running: 1, stopping: 1 };
+// the agents of `can` that may hold this chat's jobs, in the order the lines name them
+export function holdTargets(can) {
+  if (!can || typeof can !== "object" || Array.isArray(can)) return [];
+  return Object.keys(can).filter(function (id) {
+    if (/^[$@#]/.test(id)) return false;
+    var call = can[id] && typeof can[id] === "object" ? can[id].call : null;
+    var verbs = Array.isArray(call) ? call : typeof call === "string" ? [call] : [];
+    return verbs.some(function (v) { return HOLD_VERBS[v] === 1; });
+  });
+}
+// a holder's `status` reply: the live pipe jobs `me` started, or null when it is no job table (a refusal, another bundle)
+export function heldJobs(me, reply) {
+  if (!reply || typeof reply !== "object" || typeof reply.error === "string" || !Array.isArray(reply.jobs)) return null;
+  return reply.jobs.filter(function (j) { return j && j.starter === me && j.pty !== true && LIVE_JOB[j.status] === 1 && typeof j.job_id === "number"; });
+}
+// a holder's `monitors` reply: the running monitors `me` filed ([] when none or no list)
+export function heldMonitors(me, reply) {
+  var all = reply && Array.isArray(reply.monitors) ? reply.monitors : [];
+  return all.filter(function (x) { return x && x.starter === me && x.status === "running" && typeof x.monitor_id === "number"; });
+}
+// the head's count: "1 job", "2 jobs · 1 monitor"; "" for none
+export function heldText(jobs, monitors) {
+  var out = [];
+  if (jobs > 0) out.push(jobs + (jobs === 1 ? " job" : " jobs"));
+  if (monitors > 0) out.push(monitors + (monitors === 1 ? " monitor" : " monitors"));
+  return out.join(" \u00b7 ");
+}
+// how long a job has run, `secs` seconds: "42s", "3m", "1h 5m", "2d"
+export function runText(secs) {
+  var s = Math.max(0, Math.floor(secs));
+  if (s < 60) return s + "s";
+  if (s < 3600) return Math.floor(s / 60) + "m";
+  if (s < 86400) { var m = Math.floor((s % 3600) / 60); return Math.floor(s / 3600) + "h" + (m ? " " + m + "m" : ""); }
+  return Math.floor(s / 86400) + "d";
+}
+function oneLine(t) { return String(t == null ? "" : t).replace(/\s+/g, " ").trim(); }
+// one line of the opened list for a job, from its row (a full `status {job_id}` snap where read)
+// at `now` (epoch seconds): "job 7 on shell · cargo build · 3m · running · Compiling foo"
+export function jobLine(holder, j, now) {
+  var cmd = [j.command].concat(Array.isArray(j.args) ? j.args : []).filter(function (x) { return typeof x === "string" && x !== ""; }).join(" ");
+  var parts = ["job " + j.job_id + " on " + holder];
+  if (cmd) parts.push(cmd);
+  if (typeof j.started_at === "number") parts.push(runText(now - j.started_at));
+  parts.push(String(j.status || ""));
+  var last = oneLine(j.last_line);
+  if (last) parts.push(last);
+  return parts.join(" \u00b7 ");
+}
+// one line of the opened list for a monitor: what it watches, "monitor 3 on shell · job 7 · match 'ERROR' · build"
+export function monitorLine(holder, x) {
+  var parts = ["monitor " + x.monitor_id + " on " + holder, "job " + x.job_id];
+  parts.push(typeof x.match === "string" && x.match !== "" ? "match '" + x.match + "'" : "every line");
+  if (typeof x.label === "string" && x.label !== "") parts.push(x.label);
+  return parts.join(" \u00b7 ");
+}
+// a holder's event that changes what it holds: a job started or ended, a monitor filed, ended or
+// dead (a copy of a `monitor` / `unmonitor` call is one); a refusal or an output line is not
+var HOLD_EVENTS = { job_started: 1, job_done: 1, monitor: 1, unmonitor: 1, monitor_dead: 1 };
+export function holdHeard(ev) {
+  return !!ev && typeof ev === "object" && typeof ev.error !== "string" && HOLD_EVENTS[ev.type] === 1;
+}
 // end state

@@ -39,6 +39,7 @@ mod atomic;
 mod boot;
 mod env;
 mod ev;
+mod held;
 mod kern;
 mod keys;
 pub mod local;

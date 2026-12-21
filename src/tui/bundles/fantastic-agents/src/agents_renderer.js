@@ -145,8 +145,9 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--fc-color-accent
 // THE PARTS this renderer draws (`data-part`, #921): what the e2e driver addresses. A row
 // stands for an agent (`data-agent`) or a file (`file:<path>`); a row is selected by `aria-selected`.
 // A row's fold twisty is `row.fold` (it says `aria-expanded`); a row of the Waiting for you box is
-// `waiting.row`, standing for the agent that asks (`data-agent`).
-var PARTS = ["title", "agents-scroll", "agents-list", "waiting", "filter", "files-switch", "full-switch", "tree", "pins", "agent-row:", "file:", "row-main", "row-open", "row-line", "row-badge", "row-word", "in-group", "row.fold", "waiting.row"];
+// `waiting.row`, standing for the agent that asks (`data-agent`). A row's count is `row-count`: a
+// holder's jobs or schedules (#1002), a chat's own jobs and monitors (#1290).
+var PARTS = ["title", "agents-scroll", "agents-list", "waiting", "filter", "files-switch", "full-switch", "tree", "pins", "agent-row:", "file:", "row-main", "row-open", "row-line", "row-badge", "row-word", "row-count", "in-group", "row.fold", "waiting.row"];
 var MARKUP = `
 <header class="head"><h1 id="ttl" data-part="title">Agents</h1></header>
 <div class="split">
@@ -510,6 +511,8 @@ export function isDue(due) { return due.tree || due.inquiries || Object.keys(due
 // THE HOLDERS (#1002): the agents of the tree whose row shows a count, by what they hold:
 // {id: "jobs"} for an exec agent, {id: "schedules"} for a scheduler
 var HOLDS = { "exec_bridge.tools": "jobs", "scheduler.tools": "schedules" };
+// how long after the copy of a `monitor` / `unmonitor` call the holder is read once more (#1290)
+var HOLD_AGAIN_MS = 400;
 export function holdersOf(n, out) {
   if (!n || typeof n.id !== "string") return out;
   if (typeof n.handler_module === "string" && Object.prototype.hasOwnProperty.call(HOLDS, n.handler_module)) out[n.id] = HOLDS[n.handler_module];
@@ -540,6 +543,36 @@ export function untilText(ts, now) {
   if (s <= 0) return "now";
   return s < 3600 ? Math.max(1, Math.ceil(s / 60)) + "m" : s < 86400 ? Math.round(s / 3600) + "h" : Math.round(s / 86400) + "d";
 }
+// WHAT EACH AGENT RUNS (#1290): an exec agent's live pipe jobs and running monitors, counted by the
+// agent whose call started each (`starter`, null for the operator): {jobs: {id: n}, monitors: {id: n}}
+export function startedBy(status, monitors) {
+  var out = { jobs: {}, monitors: {} };
+  liveJobs(status).forEach(function (j) { if (typeof j.starter === "string") out.jobs[j.starter] = (out.jobs[j.starter] || 0) + 1; });
+  (monitors && Array.isArray(monitors.monitors) ? monitors.monitors : []).forEach(function (x) {
+    if (x && x.status === "running" && typeof x.starter === "string") out.monitors[x.starter] = (out.monitors[x.starter] || 0) + 1;
+  });
+  return out;
+}
+// the count on the row of an agent that runs jobs or monitors: "1 job", "2 jobs · 1 monitor"; "" for none
+export function startedText(jobs, monitors) {
+  var out = [];
+  if (jobs > 0) out.push(jobs + (jobs === 1 ? " job" : " jobs"));
+  if (monitors > 0) out.push(monitors + (monitors === 1 ? " monitor" : " monitors"));
+  return out.join(" \u00b7 ");
+}
+// every holder's starters summed: {id: "1 job · 1 monitor"}
+export function startedCounts(sums) {
+  var jobs = {}, mons = {};
+  Object.keys(sums).forEach(function (h) {
+    var by = sums[h] && sums[h].by;
+    if (!by) return;
+    Object.keys(by.jobs).forEach(function (id) { jobs[id] = (jobs[id] || 0) + by.jobs[id]; });
+    Object.keys(by.monitors).forEach(function (id) { mons[id] = (mons[id] || 0) + by.monitors[id]; });
+  });
+  var out = {};
+  Object.keys(jobs).concat(Object.keys(mons)).forEach(function (id) { var t = startedText(jobs[id] || 0, mons[id] || 0); if (t) out[id] = t; });
+  return out;
+}
 // a holder's count on its row, "" for none: "1 job", "2 jobs"; "3 schedules · next 5m"
 export function countText(kind, sum, now) {
   if (kind === "jobs") {
@@ -549,10 +582,11 @@ export function countText(kind, sum, now) {
   if (kind !== "schedules" || !sum || !sum.n) return "";
   return sum.n + (sum.n === 1 ? " schedule" : " schedules") + (sum.next === null ? "" : " \u00b7 next " + untilText(sum.next, now));
 }
-// an event of a holder that changes its count: an exec job started or ended; a schedule came, went,
-// paused, resumed or fired. A job's output line (`progress`) and a COPY of a call made to the holder
-// (this page's own `status` / `list` among them) change nothing.
-var HOLDER_EVENTS = { jobs: ["job_started", "job_done"], schedules: ["scheduled", "unscheduled", "paused", "resumed", "schedule_fired"] };
+// an event of a holder that changes its count: an exec job started or ended, a monitor filed, ended
+// or dead (#1290: the copy of a `monitor` / `unmonitor` call is how a watcher hears one); a schedule
+// came, went, paused, resumed or fired. A job's output line (`progress`) and a COPY of any other call
+// made to the holder (this page's own `status` / `list` among them) change nothing.
+var HOLDER_EVENTS = { jobs: ["job_started", "job_done", "monitor", "unmonitor", "monitor_dead"], schedules: ["scheduled", "unscheduled", "paused", "resumed", "schedule_fired"] };
 export function holderHeard(kind, ev) {
   if (!ev || typeof ev !== "object" || typeof ev.type !== "string" || typeof ev.error === "string") return false;
   return (HOLDER_EVENTS[kind] || []).indexOf(ev.type) >= 0;
@@ -616,6 +650,9 @@ export class AgentsVM extends ViewModel {
     this.tick.value;
     var now = this.#secs(), sums = this.sums.value, out = {};
     Object.keys(sums).forEach(function (id) { var t = countText(sums[id].kind, sums[id].sum, now); if (t) out[id] = t; });
+    // the agents that run them (#1290): a chat's row shows its own jobs and monitors
+    var by = startedCounts(sums);
+    Object.keys(by).forEach(function (id) { out[id] = out[id] ? out[id] + " \u00b7 " + by[id] : by[id]; });
     return out;
   });
   waiting = computed(() => {
@@ -657,7 +694,7 @@ export class AgentsVM extends ViewModel {
     this.bus = bus;
     this.id = id;
     this.page = page || {};
-    this.clock = clock || { now: function () { return Date.now(); }, setInterval: function (f, ms) { return setInterval(f, ms); }, clearInterval: function (t) { clearInterval(t); } };
+    this.clock = clock || { now: function () { return Date.now(); }, setInterval: function (f, ms) { return setInterval(f, ms); }, clearInterval: function (t) { clearInterval(t); }, setTimeout: function (f, ms) { return setTimeout(f, ms); }, clearTimeout: function (t) { clearTimeout(t); } };
     this.#reads = typeof this.page.jobs === "function" && typeof this.page.schedules === "function" && typeof this.page.watch === "function";
     this.own(() => {
       var hs = this.#holders;
@@ -885,10 +922,20 @@ export class AgentsVM extends ViewModel {
     if (left) this.sums.value = sums;
     Object.keys(want).forEach((id) => {
       if (hs[id]) return;
-      var h = { kind: want[id], seq: 0, off: function () {} };
+      var h = { kind: want[id], seq: 0, off: function () {}, again: null };
       hs[id] = h;
-      var off = this.page.watch(id, (ev) => { if (this.#holders[id] === h && holderHeard(h.kind, ev)) this.#readHolder(id); });
-      if (typeof off === "function") h.off = off;
+      var off = this.page.watch(id, (ev) => {
+        if (this.#holders[id] !== h || !holderHeard(h.kind, ev)) return;
+        this.#readHolder(id);
+        // the copy of a `monitor` / `unmonitor` call comes as the call lands: what it files or ends is
+        // there a moment later, read once more then (#1290)
+        if ((ev.type === "monitor" || ev.type === "unmonitor") && typeof this.clock.setTimeout === "function") {
+          if (h.again !== null) this.clock.clearTimeout(h.again);
+          h.again = this.clock.setTimeout(() => { h.again = null; if (this.#holders[id] === h) this.#readHolder(id); }, HOLD_AGAIN_MS);
+        }
+      });
+      var clock = this.clock;
+      h.off = function () { if (typeof off === "function") off(); if (h.again !== null) clock.clearTimeout(h.again); };
       this.#readHolder(id);
     });
   }
@@ -899,10 +946,13 @@ export class AgentsVM extends ViewModel {
     var h = this.#holders[id];
     if (!h) return;
     var my = ++h.seq;
-    Promise.resolve(h.kind === "jobs" ? this.page.jobs(id) : this.page.schedules(id)).then((r) => {
+    // an exec agent's monitors too (#1290), where the page offers their read
+    var mons = h.kind === "jobs" && typeof this.page.monitors === "function" ? this.page.monitors(id) : null;
+    Promise.all([h.kind === "jobs" ? this.page.jobs(id) : this.page.schedules(id), mons]).then(([r, m]) => {
       if (this.#holders[id] !== h || h.seq !== my) return;
       var sums = Object.assign({}, this.sums.peek());
       sums[id] = { kind: h.kind, sum: failed(r) ? null : h.kind === "jobs" ? liveJobs(r).length : scheduleSum(r) };
+      if (h.kind === "jobs" && !failed(r)) sums[id].by = startedBy(r, failed(m) ? null : m);
       this.sums.value = sums;
     }, function () {});
   }
@@ -995,14 +1045,20 @@ function agentRow(vm, row) {
   var two = el("span", "two");
   var active = row.state && row.state.kind !== "idle";
   if (row.chat) {
-    two.appendChild(el("span", "name" + (row.depth === 0 ? " top" : ""), row.name));
+    // a chat's own jobs and monitors (#1290) beside its name
+    var nm = el("span", "name" + (row.depth === 0 ? " top" : ""), row.name);
+    if (row.count) {
+      var nl = el("span", "line");
+      var cn = el("span", "cnt", row.count); cn.dataset.part = "row-count";
+      nl.appendChild(nm); nl.appendChild(cn); two.appendChild(nl);
+    } else two.appendChild(nm);
     if (row.line) { var sub = el("span", "sub", row.line); sub.title = row.line; sub.dataset.part = "row-line"; two.appendChild(sub); }
     else if (active) { var wd = el("span", "sub " + row.state.kind, row.state.label); wd.dataset.part = "row-word"; two.appendChild(wd); }
   } else {
     var line = el("span", "line");
     line.appendChild(el("span", "name tool", row.name));
     if (row.tag) line.appendChild(el("span", "tag", row.tag));
-    if (row.count) line.appendChild(el("span", "cnt", row.count));
+    if (row.count) { var cnt = el("span", "cnt", row.count); cnt.dataset.part = "row-count"; line.appendChild(cnt); }
     two.appendChild(line);
   }
   // THE VIEW GROUPS' MARKS (#1099): a docked member's row carries the mark "in group"

@@ -871,3 +871,86 @@ async fn stop_on_a_running_job_ends_it_and_the_starter_hears_it() {
     .await;
     assert_ne!(exit_message(&ear, jid).unwrap()["status"], "running");
 }
+
+// ---- #1290: status, job_started and monitors name the agent whose call started each ----
+
+/// A job started and a monitor filed by an agent's call name it as their `starter` (the
+/// short and the full `status` rows, the `job_started` event, the `monitors` rows); the
+/// operator's are `null`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn status_job_started_and_monitors_name_the_starter() {
+    let tmp = TempDir::new().unwrap();
+    let (k, _ear) = setup(&tmp).await;
+    let (rn, en) = ids(&tmp);
+    let mut inbox = k.ensure_inbox(&AgentId::from(rn.as_str()));
+    fantastic_kernel::test_support::grant(
+        &k,
+        &en,
+        &rn,
+        json!({"call": ["start", "monitor", "status", "monitors"]}),
+    );
+    let as_ear = |payload: Value| {
+        let (k, en, rn) = (Arc::clone(&k), en.clone(), rn.clone());
+        async move {
+            fantastic_kernel::test_support::as_agent(
+                en.as_str(),
+                fantastic_kernel::test_support::settled(
+                    &k,
+                    vec![Item::new(AgentId::from(rn.as_str()), payload)],
+                ),
+            )
+            .await
+            .remove(0)
+            .result
+        }
+    };
+    let sleep = |s: &str| json!({"type": "start", "command": python().to_string_lossy(), "args": ["-u", "-c", format!("import time; time.sleep({s})")]});
+    let ack = as_ear(sleep("30")).await;
+    let jid = ack["job_id"].as_i64().unwrap_or_else(|| panic!("{ack}"));
+    let mine = call(&k, &rn, sleep("30")).await;
+    let op = mine["job_id"].as_i64().unwrap_or_else(|| panic!("{mine}"));
+    // the announcement names who started it
+    let mut started = Map::new();
+    while started.len() < 2 {
+        let it = tokio::time::timeout(Duration::from_secs(5), inbox.recv())
+            .await
+            .expect("a job_started within 5s")
+            .expect("inbox closed");
+        if it.payload["type"] == json!("job_started") {
+            let id = it.payload["job_id"].to_string();
+            started.insert(id, it.payload["starter"].clone());
+        }
+    }
+    assert_eq!(started[&jid.to_string()], json!(en), "{started:?}");
+    assert_eq!(started[&op.to_string()], Value::Null, "{started:?}");
+    // the short rows and the full row
+    let rows = call(&k, &rn, json!({"type": "status"})).await["jobs"].clone();
+    let starter_of = |id: i64| {
+        rows.as_array()
+            .and_then(|a| a.iter().find(|j| j["job_id"] == json!(id)))
+            .map(|j| j["starter"].clone())
+    };
+    assert_eq!(starter_of(jid), Some(json!(en)), "{rows}");
+    assert_eq!(starter_of(op), Some(Value::Null), "{rows}");
+    let full = call(&k, &rn, json!({"type": "status", "job_id": jid})).await;
+    assert_eq!(full["jobs"][0]["starter"], json!(en), "{full}");
+    // a monitor filed by the agent's call, and one by the operator
+    let m = as_ear(json!({"type": "monitor", "job_id": jid, "notify": en, "match": "x"})).await;
+    let mid = m["monitor_id"].as_i64().unwrap_or_else(|| panic!("{m}"));
+    let o = call(
+        &k,
+        &rn,
+        json!({"type": "monitor", "job_id": op, "notify": en, "match": "x"}),
+    )
+    .await;
+    let oid = o["monitor_id"].as_i64().unwrap_or_else(|| panic!("{o}"));
+    let mons = call(&k, &rn, json!({"type": "monitors"})).await["monitors"].clone();
+    let mon_starter = |id: i64| {
+        mons.as_array()
+            .and_then(|a| a.iter().find(|x| x["monitor_id"] == json!(id)))
+            .map(|x| x["starter"].clone())
+    };
+    assert_eq!(mon_starter(mid), Some(json!(en)), "{mons}");
+    assert_eq!(mon_starter(oid), Some(Value::Null), "{mons}");
+    stop_all(&k, &rn).await;
+}

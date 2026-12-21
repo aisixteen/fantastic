@@ -237,11 +237,13 @@ pub fn draw(f: &mut Frame, app: &App) {
     let a = areas(app, area);
     let page_is_term = app.selected().is_some_and(|s| app.named.is_term(s));
     crate::ui::left::sidebar::draw(f, app, &a.left);
+    // the selected agent's own jobs and monitors (#1290), in its box's title
+    let (held, held_lines) = app.held_of_selected();
     frame_box(
         f,
         a.page_box,
         app.focus == Focus::Panel || (app.focus == Focus::Term && page_is_term),
-        None,
+        held_title(&held, app.held_open),
     );
     frame_box(f, a.composer_box, app.focus == Focus::Composer, None);
 
@@ -279,12 +281,77 @@ pub fn draw(f: &mut Frame, app: &App) {
         }
     }
 
+    if !held_lines.is_empty() {
+        held_list(f, a.page, &held_lines);
+    }
+
     composer(f, a.composer, app);
     status(f, a.status, app);
 
     if app.composer.palette != Palette::None && app.focus == Focus::Composer {
         palette(f, a.page, app);
     }
+}
+
+/// The title of the selected agent's box: the jobs and monitors it runs and the key that lists
+/// them (#1290); none when it runs none.
+pub(crate) fn held_title(count: &str, open: bool) -> Option<Line<'static>> {
+    if count.is_empty() {
+        return None;
+    }
+    Some(Line::from(vec![
+        Span::styled(format!(" {count} "), Style::default().fg(theme::ACCENT)),
+        Span::styled(
+            if open {
+                "J closes the list "
+            } else {
+                "J lists them "
+            },
+            Style::default().fg(theme::DIM),
+        ),
+    ]))
+}
+
+/// The selected agent's list of its jobs and monitors (#1290), over the top of its pane.
+fn held_list(f: &mut Frame, area: Rect, lines: &[String]) {
+    let h = (lines.len() as u16 + 2).min(area.height).max(3);
+    let rect = Rect {
+        x: area.x,
+        y: area.y,
+        width: area.width,
+        height: h,
+    };
+    chrome::fill_black(f.buffer_mut(), rect);
+    chrome::draw_box(
+        f.buffer_mut(),
+        area,
+        rect.x as i32,
+        rect.y as i32,
+        rect.width as i32,
+        rect.height as i32,
+        Style::default().fg(theme::ACCENT),
+    );
+    let text: Vec<Line> = lines
+        .iter()
+        .map(|l| {
+            Line::from(Span::styled(
+                crate::ui::chrome::clip_str(
+                    &format!(" {l}"),
+                    rect.width.saturating_sub(2) as usize,
+                ),
+                Style::default().fg(theme::FG),
+            ))
+        })
+        .collect();
+    f.render_widget(
+        Paragraph::new(text),
+        Rect {
+            x: rect.x + 1,
+            y: rect.y + 1,
+            width: rect.width.saturating_sub(2),
+            height: rect.height.saturating_sub(2),
+        },
+    );
 }
 
 /// The terminal's box: its name, what runs in it, and who has the keyboard,
@@ -655,6 +722,123 @@ pub(crate) mod tests {
         assert!(
             column.contains("DE") && column.contains('◆'),
             "this kernel's tile: {column:?}"
+        );
+    }
+
+    /// #1290: a chat with one running job and one monitor: its row and its box's title show the
+    /// count, `J` lists them over its pane (the job's full row: command, run time, state, last
+    /// line; the monitor: what it watches), and they leave when the job ends.
+    #[test]
+    fn a_chats_own_job_and_monitor_show_on_its_row_and_in_its_header_and_j_lists_them() {
+        use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+        use serde_json::json;
+        let mut app = App::new();
+        app.screen = Rect::new(0, 0, 120, 30);
+        app.tree = Some(node(
+            "kernel",
+            None,
+            vec![
+                node(
+                    "sidebar",
+                    Some(fantastic_sidebar::HANDLER_MODULE),
+                    vec![node(
+                        "agents",
+                        Some(fantastic_agents::HANDLER_MODULE),
+                        vec![],
+                    )],
+                ),
+                node("lead", Some("ai_chat.tools"), vec![]),
+                node("shell", Some(crate::held::HOLDER), vec![]),
+            ],
+        ));
+        app.link = crate::app::Link::Up;
+        let rec = |id: &str, hm: &str| {
+            serde_json::from_value(json!({"id": id, "handler_module": hm})).unwrap()
+        };
+        app.apply(crate::ev::Ev::Got(crate::ev::Got::Agents {
+            records: vec![
+                rec("lead", "ai_chat.tools"),
+                rec("shell", crate::held::HOLDER),
+            ],
+        }));
+        app.pump();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs_f64();
+        let job = |status: &str| json!({"job_id": 7, "status": status, "started_at": now - 65.0, "starter": "lead", "pty": false});
+        app.apply(crate::ev::Ev::Got(crate::ev::Got::Held {
+            holder: "shell".into(),
+            status: json!({"jobs": [job("running"), {"job_id": 8, "status": "running", "starter": "other", "pty": false}]}),
+            monitors: json!({"monitors": [{"monitor_id": 9, "job_id": 7, "starter": "lead", "match": "ERROR", "status": "running"}]}),
+        }));
+        app.apply(crate::ev::Ev::Got(crate::ev::Got::HeldRow {
+            holder: "shell".into(),
+            job_id: 7,
+            row: json!({"job_id": 7, "command": "sleep", "args": ["30"], "last_line": "tick 3"}),
+        }));
+        let row = |app: &App, id: &str| {
+            app.trows
+                .iter()
+                .find(|r| r.id == id)
+                .map(|r| r.held.clone())
+        };
+        assert_eq!(
+            row(&app, "lead").as_deref(),
+            Some("1 job · 1 monitor"),
+            "its own, not another's"
+        );
+        assert_eq!(row(&app, "shell").as_deref(), Some(""));
+        app.sel = app.trows.iter().position(|r| r.id == "lead").unwrap();
+        let area = Rect::new(0, 0, 120, 30);
+        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 30)).unwrap();
+        let screen = |app: &mut App, t: &mut ratatui::Terminal<ratatui::backend::TestBackend>| {
+            layout(app, area, true);
+            let buf = t.draw(|f| draw(f, app)).unwrap().buffer.clone();
+            (0..area.height)
+                .map(|y| {
+                    (0..area.width)
+                        .map(|x| buf[(x, y)].symbol().to_string())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let s = screen(&mut app, &mut t);
+        assert!(
+            s.contains("lead  1 job · 1 mon"),
+            "the row (clipped to the column): {s}"
+        );
+        assert!(
+            s.contains(" 1 job · 1 monitor J lists them"),
+            "the header: {s}"
+        );
+        assert!(!s.contains("job 7 on shell"), "the list is closed: {s}");
+        app.focus = Focus::Tree;
+        app.apply(crate::ev::Ev::Term(Event::Key(KeyEvent::new(
+            KeyCode::Char('J'),
+            KeyModifiers::SHIFT,
+        ))));
+        let s = screen(&mut app, &mut t);
+        assert!(
+            s.contains("job 7 on shell · sleep 30 · 1m · running · tick 3"),
+            "the job's line: {s}"
+        );
+        assert!(
+            s.contains("monitor 9 on shell · job 7 · match 'ERROR'"),
+            "the monitor's line: {s}"
+        );
+        // the job ends, and its monitor with it
+        app.apply(crate::ev::Ev::Got(crate::ev::Got::Held {
+            holder: "shell".into(),
+            status: json!({"jobs": [job("done")]}),
+            monitors: json!({"monitors": []}),
+        }));
+        assert_eq!(row(&app, "lead").as_deref(), Some(""));
+        let s = screen(&mut app, &mut t);
+        assert!(
+            !s.contains("J lists them") && !s.contains("job 7 on shell"),
+            "nothing left: {s}"
         );
     }
 

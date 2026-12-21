@@ -37,7 +37,9 @@
 //   ctx.page.files(ctx, o?)     the file tree, its I/O through ctx.agent
 //   ctx.page.preview(ctx, o?)   the previewer, its I/O through ctx.agent
 //   ctx.page.skin               the current skin token block (CSS text)
-//   ctx.page.jobs(id)           exec agent `id`'s job table: the page's leg's `status` on it
+//   ctx.page.jobs(id, jobId?)   exec agent `id`'s job table: the page's leg's `status` on it
+//                               (its own line), with `jobId` that job's full row → Promise<data>
+//   ctx.page.monitors(id)       exec agent `id`'s monitors: the page's leg's `monitors` on it
 //                               (its own line) → Promise<data>
 //   ctx.page.schedules(id)      scheduler `id`'s schedules: the page's leg's `list` on it
 //                               (its own line) → Promise<data>
@@ -272,7 +274,8 @@ export class Renderers {
         return services.skin;
       },
       open: (target) => this.open(m, target),
-      jobs: (id) => calls.status(id),
+      jobs: (id, jobId) => calls.status(id, jobId),
+      monitors: (id) => calls.monitors(id),
       schedules: (id) => calls.schedules(id),
       // a watch ends with the frame that made it, even when its renderer forgets to
       watch: (id, fn) => {

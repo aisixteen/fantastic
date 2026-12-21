@@ -3488,7 +3488,7 @@ fn row_keys(row: &Value) -> Vec<String> {
 }
 
 /// Ten finished jobs and one running: `status` with no job_id lists all eleven, each as
-/// `{job_id, status, exit_code, started_at, pty}` and nothing else; a job's command and last
+/// `{job_id, status, exit_code, started_at, starter, pty}` and nothing else; a job's command and last
 /// line are asked by its id.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn status_lists_every_job_short() {
@@ -3509,7 +3509,7 @@ async fn status_lists_every_job_short() {
     for row in rows {
         assert_eq!(
             row_keys(row),
-            ["exit_code", "job_id", "pty", "started_at", "status"],
+            ["exit_code", "job_id", "pty", "started_at", "starter", "status"],
             "{st}"
         );
     }
@@ -3559,7 +3559,7 @@ async fn a_job_that_ends_between_two_statuses_shows_its_end() {
     let before = send_as_root(&kernel, &a, json!({"type": "status"})).await;
     assert_eq!(
         before["jobs"],
-        json!([{"job_id": jid, "status": "running", "exit_code": null, "started_at": before["jobs"][0]["started_at"], "pty": false}]),
+        json!([{"job_id": jid, "status": "running", "exit_code": null, "started_at": before["jobs"][0]["started_at"], "starter": null, "pty": false}]),
         "{before}"
     );
     let _ = send_as_root(&kernel, &a, json!({"type": "stop", "job_id": jid})).await;

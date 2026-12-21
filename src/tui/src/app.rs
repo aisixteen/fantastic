@@ -103,6 +103,10 @@ pub struct App {
     // ── the live picture ─────────────────────────────────────────────────
     pub store: Store,
     pub tasks: Vec<Task>,
+    /// What each agent runs (#1290): the exec agents' jobs and monitors, by their starter.
+    pub held: crate::held::Held,
+    /// The selected agent's list of its jobs and monitors is open (`J`).
+    pub held_open: bool,
     /// Agents whose work finished since the last look, so the tree can show a
     /// settled agent differently from an idle one.
     pub done: HashSet<AgentId>,
@@ -159,6 +163,8 @@ pub struct App {
     /// on every tick — measured 3× a 9 MB read while a canvas loaded).
     rows_inflight: HashSet<AgentId>,
     last_ps: Option<Instant>,
+    /// When the exec agents' holdings were last asked for (#1290); `None`: read them again.
+    last_held: Option<Instant>,
     last_tree: Option<Instant>,
     reflect_asked: HashSet<AgentId>,
     watched: HashSet<AgentId>,
@@ -196,6 +202,8 @@ impl App {
             filtering: false,
             store: Store::default(),
             tasks: Vec::new(),
+            held: crate::held::Held::default(),
+            held_open: false,
             done: HashSet::new(),
             ratatui: HashSet::new(),
             views: HashMap::new(),
@@ -231,6 +239,7 @@ impl App {
             row_cursor: HashMap::new(),
             rows_inflight: HashSet::new(),
             last_ps: None,
+            last_held: None,
             last_tree: None,
             reflect_asked: HashSet::new(),
             watched: HashSet::new(),
@@ -681,7 +690,16 @@ impl App {
                 if e.sender.is_none() && e.verb.as_deref().is_some_and(|v| OWN_READS.contains(&v)) {
                     return;
                 }
+                // nor its reads of what an exec agent holds (#1290)
+                if e.sender.is_none()
+                    && matches!(e.verb.as_deref(), Some("status" | "monitors"))
+                    && e.target.as_ref().is_some_and(|t| self.is_holder(t))
+                {
+                    return;
+                }
                 self.last_ps = None;
+                // a dispatch may start or end a job or a monitor: what the holders hold is read again
+                self.last_held = None;
                 // The kernel publishes one event per dispatch. Both ends moved, so
                 // both ends' rows are stale — and a create/delete verb means the
                 // tree itself changed.
@@ -805,7 +823,27 @@ impl App {
             }
             Got::Agents { records } => {
                 self.records = records.into_iter().map(|r| (r.id.clone(), r)).collect();
+                // the holders that left are forgotten; the ones there are read again (#1290)
+                let holders = self.holders();
+                self.held.keep(&holders);
+                self.last_held = None;
                 self.ask_renderers();
+                self.dirty = true;
+            }
+            Got::Held {
+                holder,
+                status,
+                monitors,
+            } => {
+                self.held.set(&holder, status, monitors);
+                self.reflow();
+            }
+            Got::HeldRow {
+                holder,
+                job_id,
+                row,
+            } => {
+                self.held.set_row(&holder, job_id, row);
                 self.dirty = true;
             }
             Got::Renderer { agent, ratatui } => self.on_renderer(agent, ratatui),
@@ -929,6 +967,7 @@ impl App {
         if full {
             self.last_rows.clear();
             self.last_ps = None;
+            self.last_held = None;
             self.last_tree = None;
         }
 
@@ -993,6 +1032,13 @@ impl App {
             self.last_ps = Some(now);
             cmds.push(Cmd::Ps);
         }
+        // what each exec agent holds (#1290), likewise
+        if self.last_held.is_none() {
+            self.last_held = Some(now);
+            for agent in self.holders() {
+                cmds.push(Cmd::Held { agent });
+            }
+        }
         if self.last_tree.is_none() {
             self.last_tree = Some(now);
             cmds.push(Cmd::Tree);
@@ -1013,6 +1059,37 @@ impl App {
         }
 
         cmds
+    }
+
+    /// The exec agents of the kernel: the holders of jobs and monitors (#1290).
+    pub fn holders(&self) -> Vec<AgentId> {
+        self.records
+            .values()
+            .filter(|r| r.handler_module.as_deref() == Some(crate::held::HOLDER))
+            .map(|r| r.id.clone())
+            .collect()
+    }
+
+    fn is_holder(&self, id: &str) -> bool {
+        self.records
+            .get(id)
+            .is_some_and(|r| r.handler_module.as_deref() == Some(crate::held::HOLDER))
+    }
+
+    /// The selected agent's jobs and monitors (#1290): its count ("" for none) and, while its
+    /// list is open, one line each.
+    pub fn held_of_selected(&self) -> (String, Vec<String>) {
+        let Some(a) = self.selected() else {
+            return (String::new(), Vec::new());
+        };
+        let count = self.held.count(a);
+        if !self.held_open || count.is_empty() {
+            return (count, Vec::new());
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0.0, |d| d.as_secs_f64());
+        (count, self.held.lines(a, now))
     }
 
     /// Queue what the last events made due (`due`).
@@ -1360,6 +1437,57 @@ mod tests {
             count(&app),
             2,
             "an agent that shipped no view and ships one again is sent its call again"
+        );
+    }
+
+    /// #1290: what the exec agents hold is read when the records name them, and again after a
+    /// dispatch; the shell's own reads of them re-arm nothing.
+    #[test]
+    fn the_holders_are_read_after_a_dispatch_and_not_after_the_shells_own_reads_of_them() {
+        let mut app = app_on("lead");
+        app.link = Link::Up;
+        let rec = |id: &str, hm: &str| {
+            serde_json::from_value(serde_json::json!({"id": id, "handler_module": hm})).unwrap()
+        };
+        app.on_got(Got::Agents {
+            records: vec![
+                rec("lead", "ai_chat.tools"),
+                rec("shell", crate::held::HOLDER),
+            ],
+        });
+        let held = |app: &mut App| {
+            app.due()
+                .into_iter()
+                .filter_map(|c| match c {
+                    Cmd::Held { agent } => Some(agent),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            held(&mut app),
+            vec!["shell".to_string()],
+            "the exec agent, and only it"
+        );
+        assert!(held(&mut app).is_empty(), "read once until something moves");
+        let ev = |sender: Option<&str>, verb: &str| {
+            LinkEv::State(fantastic_host::model::StateEvent {
+                kind: "send".into(),
+                sender: sender.map(str::to_string),
+                target: Some("shell".into()),
+                verb: Some(verb.into()),
+                summary: None,
+            })
+        };
+        for verb in ["status", "monitors"] {
+            app.on_link(ev(None, verb));
+            assert!(held(&mut app).is_empty(), "the shell's own {verb} read");
+        }
+        app.on_link(ev(Some("lead"), "start"));
+        assert_eq!(
+            held(&mut app),
+            vec!["shell".to_string()],
+            "a chat started a job"
         );
     }
 

@@ -32,6 +32,8 @@ pub struct TreeRow {
     pub has_children: bool,
     pub collapsed: bool,
     pub presence: Presence,
+    /// The jobs and monitors the agent runs (#1290): "1 job · 1 monitor"; "" for none.
+    pub held: String,
 }
 
 /// What the tree needs in order to be flattened. Everything is borrowed; the pane
@@ -46,6 +48,8 @@ pub struct Src<'a> {
     pub ratatui: &'a std::collections::HashSet<AgentId>,
     /// The terminal the pane shows (the cell `fantastic run` made).
     pub term: Option<&'a str>,
+    /// What each agent runs (#1290).
+    pub held: &'a crate::held::Held,
 }
 
 /// Flatten the tree into the lines to draw.
@@ -113,6 +117,7 @@ pub fn flatten(src: &Src<'_>) -> Vec<TreeRow> {
             has_children: !node.children.is_empty(),
             collapsed,
             presence: crate::presence::of(&node.id, src.tasks, src.done.contains(&node.id)),
+            held: src.held.count(&node.id),
         });
     }
     out
@@ -216,13 +221,19 @@ pub fn render(
             badge.push(theme::RUNNING);
         }
         let text = format!(
-            "{}{arrow} {node} {}{}",
+            "{}{arrow} {node} {}{}{}",
             "  ".repeat(r.depth as usize),
             r.label,
             if badge.is_empty() {
                 String::new()
             } else {
                 format!("  {badge}")
+            },
+            // the jobs and monitors it runs (#1290)
+            if r.held.is_empty() {
+                String::new()
+            } else {
+                format!("  {}", r.held)
             }
         );
         lines.push(Line::from(Span::styled(
@@ -324,6 +335,7 @@ mod tests {
         collapsed: HashSet<AgentId>,
         done: HashSet<AgentId>,
         ratatui: HashSet<AgentId>,
+        held: crate::held::Held,
     }
     impl Bag {
         fn new() -> Self {
@@ -331,6 +343,7 @@ mod tests {
                 collapsed: HashSet::new(),
                 done: HashSet::new(),
                 ratatui: HashSet::new(),
+                held: crate::held::Held::default(),
             }
         }
     }
@@ -349,6 +362,7 @@ mod tests {
             done: &b.done,
             ratatui: &b.ratatui,
             term: Some("term"),
+            held: &b.held,
         })
     }
 
@@ -499,6 +513,7 @@ mod tests {
             done: &b.done,
             ratatui: &b.ratatui,
             term: Some("term"),
+            held: &b.held,
         });
         assert!(rows.is_empty());
     }
