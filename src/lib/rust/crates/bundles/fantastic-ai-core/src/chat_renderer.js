@@ -176,7 +176,7 @@ var FROM = /^\[from ([^\]\s·]+)[^\]]*\]\s*/;
 var SPOT = /\n?\[at (-?\d+),(-?\d+)\]$/;
 var SETUP_BLOCK = /\n\[canvas setup\][\s\S]*$/;
 var THINK = /<think>[\s\S]*?(?:<\/think>|$)/g;
-var REPLY_HEAD = /^\[reply to \d+ · ([^\]·]+?)(?: · [^\]]*)?\]/;
+var REPLY_HEAD = /^\[reply to (?:\d+|-) · ([^\]·]+?)(?: · [^\]]*)?\]/;
 // the answer whose call a reply's header names (its row id), and the reply's place among its replies
 var REPLY_AT = / · ↑(\d+)(?: · (\d+) of (\d+) in batch [^\]·]*)?(?: · \d+ still running)?\]$/;
 var MONITOR_HEAD = /^\[monitor (\d+) · job (\d+) · from (.+?) call (\S+?)(?: · "([^"]*)")?( · job ended)?\]\s*/;
@@ -359,18 +359,22 @@ export function toolOf(role, text, own, me) {
     var calls = callsOf(text, me);
     if (calls.length > 0) return { calls: calls };
   }
-  if (role === "user" && own && REPLY_HEAD.test(text)) {
-    var replies = [];
-    text.split(/(?=\[reply to \d+ · )/).forEach(function (part) {
-      var r = REPLY_HEAD.exec(part);
-      if (!r) return;
-      var at = REPLY_AT.exec(r[0]) || [];
-      replies.push({ label: r[1], text: part.replace(/\s+$/, ""), up: Number(at[1] || 0), k: Number(at[2] || 0), m: Number(at[3] || 0) });
-    });
-    return { replies: replies };
-  }
+  if (role === "user" && own && REPLY_HEAD.test(text)) return { replies: repliesIn(text) };
   return null;
 }
+// the replies a text holds, each from its header on
+function repliesIn(text) {
+  var replies = [];
+  text.split(/(?=\[reply to (?:\d+|-) · )/).forEach(function (part) {
+    var r = REPLY_HEAD.exec(part);
+    if (!r) return;
+    var at = REPLY_AT.exec(r[0]) || [];
+    replies.push({ label: r[1], text: part.replace(/\s+$/, ""), up: Number(at[1] || 0), k: Number(at[2] || 0), m: Number(at[3] || 0) });
+  });
+  return replies;
+}
+// the chat's own row over a kernel start: what it had in flight is over, told in it or not
+var RESTART = "[restart]";
 // the call among `calls` (those a reply comes to, in order) that reply `rp` answers, by its header:
 // a call of the answer it names, with its target and verb, at its place in the batch (counted from
 // the last: the kernel's own texts come before the calls' replies); null: none waits for it
@@ -417,23 +421,24 @@ export function endsCall(phase) { return ENDS[phase] === 1; }
 var CALM = { "": 1, ok: 1 };
 // the agent's state, as the header shows it: working while a call runs, asks you while an
 // inquiry is open, failed when the last call ended with a failure reason, done after a good one
-export function stateOf(phase, reason, asks) {
+// (`calling`: replies to its calls are out, so it is not done)
+export function stateOf(phase, reason, asks, calling) {
   if (asks > 0) return "asks";
-  if (phase === "thinking" || phase === "streaming" || phase === "tool_calling") return "working";
+  if (phase === "thinking" || phase === "streaming" || calling) return "working";
   if (!CALM[reason || ""]) return "failed";
   return reason === "ok" ? "done" : "idle";
 }
 // "send now" is offered while a reply is being generated: the phases of a running call
-export function sendNowShown(phase) { return phase === "thinking" || phase === "streaming" || phase === "tool_calling"; }
+export function sendNowShown(phase) { return phase === "thinking" || phase === "streaming"; }
 // the `send` call of a typed message: `force` cuts the reply in flight (#1103)
 export function sendArgs(typed, me, force) {
   var a = { type: "send", text: typed, client_id: me };
   if (force) a.force = true;
   return a;
 }
-// the word for a running call, as the tree shows it
+// the word for a working agent: its running pass's phase, as the tree shows it, else its calls run
 export function phaseWord(phase) {
-  return phase === "thinking" ? "thinking" : phase === "streaming" ? "writing" : phase === "tool_calling" ? "using tools" : "";
+  return phase === "thinking" ? "thinking" : phase === "streaming" ? "writing" : "using tools";
 }
 // "asks you · 12 min": the age of the oldest open inquiry (`ts` is seconds since the epoch)
 export function inquiryAge(ts, nowMs) {
@@ -506,6 +511,14 @@ export function shapeRows(rows, thoughts, texts, agent, costOf) {
       });
       return;
     }
+    // a reply told in another row of its own (a refusal before the call ran, a late reply, a restart's)
+    if (role === "user" && writer === agent) {
+      repliesIn(head).forEach(function (rp) {
+        var c = askedOf(asked, rp);
+        if (c) c.reply = rp.text;
+      });
+      if (head.indexOf(RESTART) === 0) asked.forEach(function (c) { c.waits = false; });
+    }
     group = null;
     if (t) out.push({ kind: "think", text: t.text, cut: t.cut || 0 });
     var bad = role === "user" ? head.indexOf(MALFORMED) : -1;
@@ -527,6 +540,14 @@ export function shapeRows(rows, thoughts, texts, agent, costOf) {
       var written = w !== "" ? callsOf(head, agent).filter(function (c) { return c.target !== "done"; }) : [];
       called(written, m.id, kind !== "attempt");
     }
+  });
+  return out;
+}
+// the calls of the shaped rows whose reply is still out, in order
+export function callsOut(items) {
+  var out = [];
+  items.forEach(function (e) {
+    if (e.kind === "tools") e.calls.forEach(function (c) { if (c.waits && c.reply === null) out.push({ target: c.target, verb: c.verb }); });
   });
   return out;
 }
@@ -620,7 +641,7 @@ export function inquiryShape(q) {
 // avatar and the pill by the name (the chat's latest line while it is recent, else the call state),
 // the running cost, Stop, Send now, the live status row and the down control
 export function headOf(m, nowMs, st) {
-  var state = stateOf(m.phase, m.reason, m.asks);
+  var state = stateOf(m.phase, m.reason, m.asks, st.cmCalling(m));
   var line = lineShown(m.line, nowMs), age = inquiryAge(m.askTs, nowMs);
   var label = line !== "" ? line : state === "asks" ? "asks you" + (age ? " · " + age : "") : state === "working" ? phaseWord(m.phase) : state === "failed" ? "failed · " + m.reason : "";
   return {
@@ -693,8 +714,6 @@ export class ChatVM extends ViewModel {
   #live = [];
   // the parts streaming now: stream id -> {entry, kind, text}
   #drafts = {};
-  // the open tool run of this view's call
-  #tail = null;
   // the open inquiry cards by `re`, kept over a redraw (a redraw never takes a card away under a click);
   // this session's answered cards, kept over a redraw; the ones answered here
   #shown = {};
@@ -774,15 +793,11 @@ export class ChatVM extends ViewModel {
   }
 
   // ENTRIES: everything drawn goes in order (the view keeps the live status row last)
-  #put(e) {
+  #push(e) {
     const list = this.entries.peek().filter((x) => x !== e);
     list.push(e);
     this.entries.value = list;
     return e;
-  }
-  #push(e) {
-    this.#tail = null;
-    return this.#put(e);
   }
   #remove(e) {
     const list = this.entries.peek();
@@ -853,31 +868,6 @@ export class ChatVM extends ViewModel {
     return str(p, "client_id") === this.me && (!str(p, "source") || str(p, "source") === this.id);
   }
 
-  #openGroup() {
-    if (this.#tail) return this.#tail;
-    const g = { kind: "tools", calls: [], rev: signal(0) };
-    this.#put(g);
-    this.#live.push(g);
-    this.#tail = g;
-    return g;
-  }
-  // the agent's call starts or ends a tool call: the open run shows it
-  #tool(t) {
-    const g = this.#openGroup();
-    if (this.st.cmTool(this.model, { target: str(t, "target"), verb: str(t, "verb"), reply: "reply_preview" in t ? str(t, "reply_preview") : undefined })) this.#runsMoved();
-    const id = str(t, "call_id");
-    let c = id ? g.calls.find((x) => x.id === id) : undefined;
-    if (!c) {
-      c = { id: id, target: str(t, "target"), verb: str(t, "verb"), args: JSON.stringify(obj(t, "args"), null, 2), reply: null, waits: true };
-      g.calls.push(c);
-    }
-    if ("reply_preview" in t) {
-      c.reply = str(t, "reply_preview");
-      if (str(t, "target") === this.id && /^(un)?embed$/.test(str(t, "verb"))) this.#rowsSoon();
-    }
-    g.rev.value++;
-    this.#bump();
-  }
   // a part that streamed ends without being kept: an empty thought goes, a text is marked not sent
   #settle(id, why) {
     const d = this.#drafts[id];
@@ -927,9 +917,6 @@ export class ChatVM extends ViewModel {
         if (ph === "thinking" || ph === "streaming") {
           if (!m.inflight || m.inflight.sendId !== sid) this.#promote(sid);
           this.#phase(ph);
-        } else if (ph === "tool_calling") {
-          this.#tool(obj(det, "tool"));
-          this.#phase(ph);
         } else if (endsCall(ph)) {
           if (m.inflight && (!sid || m.inflight.sendId === sid)) m.inflight = null;
           this.#live = [];
@@ -945,7 +932,6 @@ export class ChatVM extends ViewModel {
       case "part_start": {
         if (!this.#toMe(p)) break;
         const kind = str(p, "kind");
-        if (kind === "call") break; // the tool run shows calls
         if (kind === "text") this.#streamed = true;
         const e =
           kind === "thinking"
@@ -1349,7 +1335,6 @@ export class ChatVM extends ViewModel {
     // this view's running call keeps what it drew live: its rows are not stored yet
     const list = this.entries.peek();
     const kept = this.#live.filter((e) => list.includes(e));
-    const keptTail = this.#tail && kept[kept.length - 1] === this.#tail ? this.#tail : null;
     // a card answered here goes once its answer is among the rows drawn (`#heldRe` keeps it from being asked again)
     const answers = answersIn(tl.rows, this.id);
     this.#answered = this.#answered.filter((e) => {
@@ -1362,12 +1347,13 @@ export class ChatVM extends ViewModel {
       .filter((e) => !this.#answered.includes(e));
     const first = firstId(tl.rows);
     st.cmDrawn(m, first === undefined ? undefined : first + 1, tl.lastId);
+    const items = shapeRows(tl.rows, thoughtsOf(head), texts, this.id, st.passCost);
+    m.calls = callsOut(items);
     batch(() => {
-      this.entries.value = this.#entriesOf(shapeRows(tl.rows, thoughtsOf(head), texts, this.id, st.passCost)).concat(this.#answered, open, kept);
+      this.entries.value = this.#entriesOf(items).concat(this.#answered, open, kept);
       this.earlier.value = { n: tl.earlier, disabled: false };
       this.#bump();
     });
-    this.#tail = keptTail;
     if (!tl.failed) cut.filter((q) => m.queued.includes(q)).forEach((q) => this.#returned(q, q.cut));
     return true;
   }
@@ -1417,8 +1403,6 @@ export class ChatVM extends ViewModel {
         // the message it answers is a stored row, drawn above (#1310)
         if (str(cur, "text_so_far")) this.#live.push(this.#push({ kind: "msg", role: "assistant", text: str(cur, "text_so_far"), meta: "", muted: false, cost: "" }));
         m.inflight = { sendId: str(cur, "send_id") };
-        const lt = obj(cur, "last_tool");
-        if (Object.keys(lt).length > 0) this.#tool(lt);
         this.#phase(str(cur, "phase") || "thinking");
       }
       this.#bump();
@@ -1831,7 +1815,7 @@ var CLOCK = {
 export function mount(ctx) {
   // chat_state.js is in front of this text (`chat_bundle.rs`): its steps are the VM's rules
   return attach(ctx, {
-    state: { cmNew, cmQueue, cmReturned, cmAcked, cmSeen, cmDrawn, cmPhase, cmTool, cmLost, cmStatus, cmScrolled, cmFollow, cmDownShown, cmSendAction, passCost, runningCost, cmRan, cmJobRow, cmMonitorRows, runsText, runsLines },
+    state: { cmNew, cmQueue, cmReturned, cmAcked, cmSeen, cmDrawn, cmPhase, cmCalling, cmLost, cmStatus, cmScrolled, cmFollow, cmDownShown, cmSendAction, passCost, runningCost, cmRan, cmJobRow, cmMonitorRows, runsText, runsLines },
     clock: CLOCK,
   });
 }

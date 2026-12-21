@@ -75,17 +75,16 @@ test("the status row: thinking, writing, a call's target and verb, asks you, wai
   assert.equal(api.cmStatus(m), "thinking…");
   api.cmPhase(m, "streaming");
   assert.equal(api.cmStatus(m), "writing…");
-  api.cmPhase(m, "tool_calling");
-  api.cmTool(m, { target: "files", verb: "read" });
-  assert.equal(api.cmStatus(m), "calling files read…");
-  api.cmTool(m, { target: "files", verb: "read", reply: "ok" });
-  assert.equal(api.cmStatus(m), "using tools…", "the call is over, the pass still runs");
-  api.cmPhase(m, "done", "ok");
-  assert.equal(api.cmStatus(m), "", "the reply came: no row");
+  m.calls = [{ target: "files", verb: "read" }, { target: "shell", verb: "run" }];
+  assert.equal(api.cmStatus(m), "writing…", "the pass first");
+  api.cmPhase(m, "idle", "ok");
+  assert.equal(api.cmStatus(m), "calling files read… (+1)");
+  m.calls = [];
+  assert.equal(api.cmStatus(m), "", "the replies came: no row");
   m["asks"] = 1;
   assert.equal(api.cmStatus(m), "asks you");
   m["asks"] = 0;
-  api.cmTool(m, { target: "shell", verb: "run", reply: '{"job_id":12,"status":"running"}' });
+  api.cmRan(m, [{ reply: { target: "shell", verb: "run", text: '{"job_id":12,"status":"running"}' } }]);
   assert.equal(api.cmStatus(m), "waiting on job 12");
   api.cmRan(m, [{ ended: 12 }]);
   assert.equal(api.cmStatus(m), "", "its end message is stored: the wait is over");
@@ -93,8 +92,10 @@ test("the status row: thinking, writing, a call's target and verb, asks you, wai
 
 test("a finished job's reply starts no wait", () => {
   const m = api.cmNew("web_a");
-  api.cmTool(m, { target: "shell", verb: "run", reply: '{"job_id":3,"status":"done","exit_code":0}' });
-  api.cmTool(m, { target: "files", verb: "read", reply: "plain text" });
+  api.cmRan(m, [
+    { reply: { target: "shell", verb: "run", text: '{"job_id":3,"status":"done","exit_code":0}' } },
+    { reply: { target: "files", verb: "read", text: "plain text" } },
+  ]);
   assert.equal(api.cmStatus(m), "");
 });
 
@@ -208,8 +209,6 @@ test("no job from a reply that names none running, another verb's reply, a reply
   ];
   assert.equal(api.cmRan(m, facts), false);
   assert.equal(api.runsText(m), "");
-  assert.equal(api.cmTool(m, { target: "shell", verb: "start", reply: '{"job_id":12,"status":"running"}' }), true, "a tool event's reply is one of the chat's own");
-  assert.equal(m.jobs[12], "shell");
 });
 
 test("the agent's own rows: a job whose row says it ended ends, a monitor its list lacks or holds dead ends; a refusal ends nothing", () => {

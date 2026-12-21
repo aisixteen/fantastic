@@ -152,7 +152,7 @@ test("readHead stops on a null answer and keeps the rows read", async () => {
 });
 
 test("send now is offered only while a reply is generated, and it sends force", () => {
-  for (const ph of ["thinking", "streaming", "tool_calling"]) assert.equal(api.sendNowShown(ph), true, ph);
+  for (const ph of ["thinking", "streaming"]) assert.equal(api.sendNowShown(ph), true, ph);
   for (const ph of ["idle", "done", "failed", "paused", ""]) assert.equal(api.sendNowShown(ph), false, ph);
   assert.deepEqual(plain(api.sendArgs("hi", "web_1", true)), { type: "send", text: "hi", client_id: "web_1", force: true });
   assert.deepEqual(plain(api.sendArgs("hi", "web_1", false)), { type: "send", text: "hi", client_id: "web_1" });

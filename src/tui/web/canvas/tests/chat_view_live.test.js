@@ -655,7 +655,7 @@ test("the send button sends while the composer holds text, and stops only when i
   v.unmount();
 });
 
-test("the live status row: thinking, calling a target's verb, asks you; never stored; last in the conversation (#1250)", async () => {
+test("the live status row: thinking, calling a target's verb while its reply is out; never stored; last in the conversation (#1250, #1327)", async () => {
   const pg = page();
   const st = store();
   st.add("user", "hi");
@@ -671,18 +671,43 @@ test("the live status row: thinking, calling a target's verb, asks you; never st
   const ev = (p) => pg.emit({ source: "lead", client_id: me, ...p });
   ev({ type: "status", phase: "thinking", detail: { send_id: "a" } });
   assert.deepEqual([row().text, row().hidden, row().last], ["thinking…", false, true]);
-  ev({ type: "status", phase: "tool_calling", detail: { send_id: "a", tool: { call_id: "c1", target: "files", verb: "read", args: {} } } });
-  assert.equal(row().text, "calling files read…");
-  ev({ type: "status", phase: "tool_calling", detail: { send_id: "a", tool: { call_id: "c1", target: "files", verb: "read", args: {}, reply_preview: "ok" } } });
-  ev({ type: "status", phase: "thinking", detail: { send_id: "a" } });
-  assert.equal(row().text, "thinking…", "the call is over");
+  // the pass ends, then its answer is stored and its calls go out
+  const fire = async () => {
+    while (pg.t.fire() > 0) await drain();
+    await drain();
+  };
+  const call = (target, type) => JSON.stringify({ name: "send", arguments: { routing: { target_id: target }, payload: { type } } });
+  const state = () => pg.root.getElementById("state").dataset["state"];
+  ev({ type: "status", phase: "done", detail: { send_id: "a", reason: "ok" } });
+  st.add("assistant", `${call("files", "read")}\n${call("shell", "run")}\n${call("web", "fetch")}`);
+  await fire();
+  assert.deepEqual([row().text, row().hidden, row().last], ["calling files read… (+2)", false, true]);
+  assert.equal(state(), "working", "not done while its calls run");
+  // the first reply wakes the next pass
+  st.add("user", "[reply to 5 · files read · ↑2 · 1 of 3 in batch 2 · 2 still running]\nok", "lead");
+  ev({ type: "status", phase: "thinking", detail: { send_id: "b" } });
+  await fire();
+  assert.equal(row().text, "thinking…");
+  ev({ type: "status", phase: "done", detail: { send_id: "b", reason: "ok" } });
+  st.add("assistant", '{"name":"done","arguments":{}}');
+  await fire();
+  assert.equal(row().text, "calling shell run… (+1)");
+  // a call refused before it ran is told in a notice, a call a restart cut in the restart's
+  st.rows.push({ id: 5, role: "user", kind: "notice", head: "[reply to - · web fetch · ↑2 · 3 of 3 in batch 2] refused", attributes: { source: "lead" } });
+  st.rows.push({ id: 6, role: "user", kind: "notice", head: "[restart] the kernel stopped", attributes: { source: "lead" } });
+  ev({ type: "status", phase: "thinking", detail: { send_id: "c" } });
+  await fire();
+  ev({ type: "status", phase: "done", detail: { send_id: "c", reason: "ok" } });
+  await fire();
+  assert.deepEqual([row().hidden, state()], [true, "done"], "nothing it called is out");
+  ev({ type: "status", phase: "thinking", detail: { send_id: "d" } });
   // a stored reply row arrives, the pass ends: the row is gone
   ev({ type: "part_start", kind: "text", stream_id: "t1" });
   ev({ type: "part_delta", stream_id: "t1", text: "the answer" });
   assert.equal(row().last, true, "a live part joins before the status row");
   ev({ type: "part_end", stream_id: "t1" });
   st.add("assistant", "the answer");
-  ev({ type: "status", phase: "done", detail: { send_id: "a", reason: "ok" } });
+  ev({ type: "status", phase: "done", detail: { send_id: "d", reason: "ok" } });
   while (pg.t.fire() > 0) await drain();
   assert.equal(row().hidden, true, "gone after the reply");
   assert.ok(bubbles(pg.root).includes("the answer"));
@@ -705,10 +730,9 @@ test("the live status row says 'asks you' while a question is open, and 'waiting
   pg.emit({ type: "inquiry_closed", asker: "lead" });
   await drain();
   assert.equal(e().hidden, true);
-  const me = String(pg.calls.find((c) => c["type"] === "status")?.["client_id"]);
-  const ev = (p) => pg.emit({ source: "lead", client_id: me, ...p });
-  ev({ type: "status", phase: "tool_calling", detail: { send_id: "a", tool: { call_id: "j", target: "shell", verb: "run", args: {}, reply_preview: '{"job_id":12,"status":"running"}' } } });
-  ev({ type: "status", phase: "done", detail: { send_id: "a", reason: "ok" } });
+  st.add("user", '[reply to 2 · shell run]\n{"job_id":12,"status":"running"}');
+  pg.reconnect();
+  while (pg.t.fire() > 0) await drain();
   await drain();
   assert.equal(e().text, "waiting on job 12");
   // its end message is stored and read: the wait is over
@@ -771,7 +795,7 @@ test("a small scroll up during a pass holds: head changes move nothing, the view
   assert.equal(down.hidden, false);
   // the pass's head changes (phase, the live status row) move nothing
   ev({ type: "status", phase: "thinking", detail: { send_id: "a" } });
-  ev({ type: "status", phase: "tool_calling", detail: { send_id: "a", tool: { call_id: "j", target: "shell", verb: "run", args: {}, reply_preview: '{"job_id":7,"status":"running"}' } } });
+  ev({ type: "status", phase: "streaming", detail: { send_id: "a" } });
   await drain();
   pg.mutate();
   assert.equal(dialog.scrollTop, 1590, "the view stays where the reader put it");
@@ -786,7 +810,7 @@ test("a small scroll up during a pass holds: head changes move nothing, the view
   dialog.fire("scroll");
   assert.equal(model.following, true);
   // following: a head change alone moves nothing, content that grew below brings the end
-  ev({ type: "status", phase: "streaming", detail: { send_id: "a" } });
+  ev({ type: "status", phase: "thinking", detail: { send_id: "a" } });
   await drain();
   pg.mutate();
   assert.equal(dialog.scrollTop, 1700, "no growth, no jump");
