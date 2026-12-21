@@ -327,9 +327,9 @@ impl Begin {
         });
         let first = self.tail.iter().map(|a| a.row_id).min();
         let meanwhile = matches!((answered, first), (Some(a), Some(f)) if f < a);
-        if !meanwhile {
+        let Some(last) = self.tail.last().map(|a| a.row_id).filter(|_| meanwhile) else {
             return self.run().await;
-        }
+        };
         let text = arrived_notice(self.tail.len());
         let m = crate::life::Incoming {
             text: text.clone(),
@@ -339,7 +339,8 @@ impl Begin {
             attached: None,
         };
         let (k, me) = (Arc::clone(&self.kernel), self.self_id.clone());
-        crate::life::arrive(&k, &me, m, false, self, move |mut b, r| async move {
+        let own = crate::life::Wake::Own(last);
+        crate::life::arrive_with(&k, &me, m, own, self, move |mut b, r| async move {
             if let Ok(row_id) = r {
                 b.tail.push(Arrival {
                     row_id,
@@ -1923,7 +1924,8 @@ async fn retry(mut run: Run, message: String) {
     let attempt = run.retried;
     let row = json!({
         "role": "user",
-        "parent": Value::Null,
+        // the pass's own notice, not an arrival: a boot does not wake on it
+        "parent": run.parent,
         "kind": "notice",
         "content": crate::REFUSALS.render(
             "loop.retry",

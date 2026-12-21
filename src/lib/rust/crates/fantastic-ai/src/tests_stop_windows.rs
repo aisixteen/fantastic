@@ -521,3 +521,63 @@ async fn a_boot_finds_the_messages_a_later_row_of_an_older_pass_hides() {
         assert_eq!(unread_after(&format!("sw_boot{i}"), &rows).await, [2]);
     }
 }
+
+fn a_notice(call: &StoreCall) -> bool {
+    writes(call, "kind", "notice")
+}
+
+/// The rows a boot of `agent` finds unread, by their text.
+async fn unread_at_boot(kernel: &Arc<Kernel>, agent: &AgentId) -> Vec<String> {
+    op(kernel, agent, json!({"type": "boot"})).await;
+    let state = crate::state::state_for(kernel, agent);
+    let life = state.life.lock().unwrap();
+    life.unread.iter().map(|u| u.text.clone()).collect()
+}
+
+/// A pass ended right after it stored a notice of its own: a boot finds the message that came
+/// in while the pass worked, never that notice, and wakes nobody for it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_boot_does_not_wake_on_a_notice_of_the_ended_pass() {
+    let tmp = TempDir::new().unwrap();
+    // the link retry's notice, its pass paused before it reads again
+    let (kernel, a, holds) = world(&tmp, "sw_retry").await;
+    let id = a.as_str();
+    let retries = json!({"type": "update_agent", "id": id, "transport_retries": 1});
+    op(&kernel, &AgentId::from("kernel_state"), retries).await;
+    let fail = vec![ScriptEvent::HttpFail(503)];
+    let s = script(&a, vec![fail], Duration::ZERO);
+    let gate = s.hold_next();
+    say(&kernel, &a, "go").await;
+    assert!(until_passes(&s, 1).await, "the pass never asked");
+    say(&kernel, &a, "came in meanwhile").await;
+    let again = holds.next(a_read);
+    gate.notify_one();
+    again.reached().await;
+    let r = op(&kernel, &a, json!({"type": "pause"})).await;
+    assert_eq!(r, json!({"paused": true, "held": 1}));
+    again.open.notify_one();
+    assert_eq!(rows_with(&kernel, &a, "kind", "notice").await.len(), 1);
+    let unread = unread_at_boot(&kernel, &a).await;
+    assert_eq!(unread.len(), 1, "{unread:?}");
+    assert!(unread[0].contains("came in meanwhile"), "{unread:?}");
+
+    // the wake notice over a message that came in before the last answer, its pass stopped
+    // while that notice is written
+    let (kernel, a, holds) = world(&tmp, "sw_wake").await;
+    let s = script(&a, vec![pass(DONE)], Duration::ZERO);
+    let gate = s.hold_next();
+    say(&kernel, &a, "go").await;
+    assert!(until_passes(&s, 1).await, "the pass never asked");
+    say(&kernel, &a, "came in meanwhile").await;
+    let notice = holds.next(a_notice);
+    gate.notify_one();
+    notice.reached().await;
+    let r = op(&kernel, &a, json!({"type": "stop"})).await;
+    assert_eq!(r["stopped"], json!(true), "{r}");
+    notice.open.notify_one();
+    until_stored(&kernel, &a, "kind", "notice").await;
+    assert!(settle(&kernel).await, "the agent never went quiet");
+    op(&kernel, &a, json!({"type": "boot"})).await;
+    assert!(settle(&kernel).await, "the agent never went quiet");
+    assert_eq!(s.passes_served(), 1, "the boot woke the stopped agent");
+}

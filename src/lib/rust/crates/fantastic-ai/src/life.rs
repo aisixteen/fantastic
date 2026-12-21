@@ -72,6 +72,8 @@ pub(crate) async fn arrive<R, F, Fut>(
 pub(crate) enum Wake {
     /// Stored only.
     No,
+    /// Stored only, a notice of the pass itself: its parent is the last row the pass read.
+    Own(i64),
     /// Put on the unread list; a pass starts when none runs.
     Yes,
     /// A `send` with `force`: the pass in flight is cut first ([`crate::force::cut`]), then
@@ -109,7 +111,10 @@ pub(crate) async fn arrive_with<R, F, Fut>(
         crate::agent_loop::incoming_row(
             &m.text,
             id,
-            crate::agent_loop::incoming_parent(&m.text, &m.origin, self_id.as_str()),
+            match wake_mode {
+                Wake::Own(read) => Some(read),
+                _ => crate::agent_loop::incoming_parent(&m.text, &m.origin, self_id.as_str()),
+            },
             m.notice,
         ),
         m.attached.as_ref(),
@@ -126,7 +131,7 @@ pub(crate) async fn arrive_with<R, F, Fut>(
             let r = r.map(|_| id);
             // landed in the head: the next arrival may mint its id
             drop(gate);
-            if r.is_err() || wake_mode == Wake::No {
+            if r.is_err() || matches!(wake_mode, Wake::No | Wake::Own(_)) {
                 owed.release();
                 return next(rec, r).await;
             }
@@ -556,9 +561,14 @@ fn unread_back(kernel: &Kernel, self_id: &AgentId, rows: &[Value]) -> Left {
                 }
                 None => break,
             },
-            // the pass's own rows lie beside what came in from outside
+            // the pass's own rows lie beside what came in from outside; a notice of its own
+            // stands under what it read
             Some(p)
                 if ends
+                    || (kind == Some("notice")
+                        && r.get("parent")
+                            .and_then(Value::as_i64)
+                            .is_some_and(|read| read >= p))
                     || r.get("id").and_then(Value::as_i64).is_none_or(|id| id <= p)
                     || kind.is_some_and(|k| !["notice", "reply", "message"].contains(&k)) =>
             {
