@@ -441,12 +441,13 @@ impl Kernel {
     /// `delivered` row names it as `parent`) is not delivered again, whichever settle row
     /// it was: a replacement settle the store took for a refused one, or the outcome-unknown
     /// settle a recall wrote for a call that had delivered, is a record, not a second reply.
+    ///
+    /// The store is read over the window `settle_cut` reads, not whole: the rows a start
+    /// reads do not grow with it.
     pub(crate) async fn redeliver(self: &Arc<Self>) {
         let mut rows: Vec<Row> = Vec::new();
         if self.store_id().is_some() {
-            let mut q = Map::new();
-            q.insert("kinds".to_string(), json!(["settle", "delivered"]));
-            match self.store_read(q).await {
+            match self.ledger_window(&["settle", "delivered"]).await {
                 Ok(r) => rows = r,
                 Err(e) => {
                     crate::elog!("  [kernel] the undelivered settles could not be read: {e}");
@@ -467,24 +468,29 @@ impl Kernel {
             .filter_map(|r| r.get("parent").and_then(Value::as_i64))
             .collect();
         let mut seen = std::collections::HashSet::new();
-        let pending: Vec<Row> = rows
-            .into_iter()
-            .filter(|r| kind(r).as_deref() == Some("settle"))
-            .filter(|r| {
-                r.get("parent")
+        // the calls the settles close: who receives each, and its verb
+        let mut calls: HashMap<i64, Row> = HashMap::new();
+        let mut pending: Vec<Row> = Vec::new();
+        for r in rows {
+            if kind(&r).as_deref() == Some("call") {
+                if let Some(id) = r.get("id").and_then(Value::as_i64) {
+                    calls.insert(id, r);
+                }
+            } else if kind(&r).as_deref() == Some("settle")
+                && r.get("parent")
                     .and_then(Value::as_i64)
                     .is_some_and(|exec| !done.contains(&exec) && seen.insert(exec))
-            })
-            .collect();
+            {
+                pending.push(r);
+            }
+        }
         if pending.is_empty() {
             return;
         }
-        // the calls they settle: who receives each, and its verb
         let parents: Vec<i64> = pending
             .iter()
             .filter_map(|r| r.get("parent").and_then(Value::as_i64))
             .collect();
-        let mut calls: HashMap<i64, Row> = HashMap::new();
         for p in &parents {
             if let Some(c) = self.rows.get_one(*p) {
                 calls.insert(*p, c);

@@ -1138,7 +1138,10 @@ impl Kernel {
     /// of those calls on. A store holding fewer calls is read whole. The calls come back
     /// oldest first, then the others. Nothing older than the window is read: a call that old
     /// is not listed, and a restart does not settle it.
-    async fn ledger_window(self: &Arc<Self>, others: &[&str]) -> Result<Vec<Row>, String> {
+    pub(crate) async fn ledger_window(
+        self: &Arc<Self>,
+        others: &[&str],
+    ) -> Result<Vec<Row>, String> {
         let mut q = Map::new();
         q.insert("kinds".to_string(), json!(["call"]));
         q.insert("order".to_string(), json!("desc"));
@@ -2544,8 +2547,10 @@ mod a_restart_reads_a_window_tests {
                         .as_ref()
                         .and_then(Value::as_array)
                         .map(|k| k.iter().filter_map(Value::as_str).collect());
+                    let ids: Option<std::collections::HashSet<i64>> =
+                        a.ids.as_ref().map(|ids| ids.iter().copied().collect());
                     let fits = |(id, r): &(&i64, &Value)| {
-                        a.ids.as_ref().is_none_or(|ids| ids.contains(id))
+                        ids.as_ref().is_none_or(|ids| ids.contains(id))
                             && kinds
                                 .as_ref()
                                 .is_none_or(|k| k.contains(&r["kind"].as_str().unwrap_or("")))
@@ -2649,6 +2654,27 @@ mod a_restart_reads_a_window_tests {
                 (first, Some("b".to_string()), Some("slow".to_string())),
                 (first + 1, None, None)
             ]
+        );
+    }
+
+    /// #1325: the whole start reads a bounded number of rows, the search for results not
+    /// delivered before the stop included.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_start_over_a_large_store_reads_a_bounded_number_of_rows() {
+        let settled = i64::try_from(LEDGER_WINDOW).unwrap() * 3;
+        let (held, _) = seeded(settled);
+        let total = held.len();
+        let (k, served) = kernel_over(held).await;
+        let mut patch = serde_json::Map::new();
+        patch.insert("memory_store_id".to_string(), json!("memory"));
+        let root = k.root().unwrap().id.clone();
+        crate::test_support::update(&k, &root, patch);
+        let out = k.start(false).await;
+        assert_eq!(out["started"], json!(true), "{out}");
+        let read = served.load(Ordering::SeqCst);
+        assert!(
+            read <= 4 * LEDGER_WINDOW + 20,
+            "{read} rows read of {total}"
         );
     }
 
