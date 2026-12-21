@@ -12,8 +12,8 @@ use indexmap::IndexMap;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
-/// The longest line a pipe is read as. A line longer than this is not truncated: the
-/// read RAISES, and the pump reports the raise as the job's stderr.
+/// The longest line a pipe is read as whole. Of a longer one only its end is kept, so
+/// an unterminated stream is never buffered without bound.
 const LINE_LIMIT: usize = 16 * 1024 * 1024;
 
 /// How often a pipe job's live `progress` goes out, per stream. A program can print
@@ -266,18 +266,6 @@ pub fn snap(job_id: TaskId, j: &Job, full: bool) -> Value {
     v
 }
 
-/// Read the rest of a pipe and throw it away — see the overrun branch in
-/// [`read_stream`].
-async fn drain_to_eof<R: tokio::io::AsyncRead + Unpin>(rd: &mut BufReader<R>) {
-    loop {
-        let n = match rd.fill_buf().await {
-            Ok(c) if !c.is_empty() => c.len(),
-            _ => return,
-        };
-        rd.consume(n);
-    }
-}
-
 /// The pump's own line counter, shared by the job's two pipes.
 ///
 /// It lives HERE and not on the job row because the counter belongs to the pump that
@@ -293,13 +281,8 @@ struct Counter {
 /// appended verbatim to the collected text, a lone `\r` is data (only `\n` is
 /// stripped for `line`/`last_line`), and a final line with no newline is collected
 /// with no newline added. Invalid UTF-8 is REPLACED, not dropped, and the pipe keeps
-/// draining past it.
-///
-/// The buffer is [`LINE_LIMIT`]-sized on purpose: the buffer is re-scanned for the separator
-/// once per transport read and the read raises only when a scan finds MORE than the
-/// limit buffered with no separator — so the read granularity is part of where the raise
-/// falls, and a 64 KiB granularity is what a pipe gives. `Err(())` is that
-/// raise, which the pump turns into the `[pump error]` stderr.
+/// draining past it. A line too long to keep is cut to its end
+/// ([`crate::tail::cut_line`]): the monitors match it before that.
 async fn read_stream<R: tokio::io::AsyncRead + Unpin>(
     reader: R,
     owner: AgentId,
@@ -307,7 +290,7 @@ async fn read_stream<R: tokio::io::AsyncRead + Unpin>(
     stream: &'static str,
     kernel: Arc<Kernel>,
     counter: Arc<Mutex<Counter>>,
-) -> Result<(), ()> {
+) {
     let mut rd = BufReader::with_capacity(LINE_LIMIT, reader);
     let mut pace = Pace::default();
     loop {
@@ -315,6 +298,8 @@ async fn read_stream<R: tokio::io::AsyncRead + Unpin>(
         // the data arrives — the whole point of it is that an unterminated stream is
         // never buffered without bound.
         let mut raw: Vec<u8> = Vec::new();
+        // the bytes of its start already let go
+        let mut lost = 0;
         let mut eof = false;
         loop {
             // a held line goes out when its window closes, even while the program
@@ -342,26 +327,23 @@ async fn read_stream<R: tokio::io::AsyncRead + Unpin>(
             let take = sep.map_or(chunk.len(), |i| i + 1);
             raw.extend_from_slice(&chunk[..take]);
             rd.consume(take);
+            if raw.len() > LINE_LIMIT {
+                let over = raw.len() - crate::tail::LINE_RING;
+                raw.drain(..over);
+                lost += over;
+            }
             if sep.is_some() {
                 break;
-            }
-            if raw.len() > LINE_LIMIT {
-                // The raise. KEEP DRAINING the pipe, discarding: a read that stops
-                // while the child goes on writing blocks it: nobody
-                // reads, and a pipe left unread blocks the child's next write, so
-                // the process never exits and `wait()` never returns.
-                pace.flush(&kernel, &owner).await;
-                drain_to_eof(&mut rd).await;
-                return Err(());
             }
         }
         if raw.is_empty() {
             pace.flush(&kernel, &owner).await;
-            return Ok(());
+            return;
         }
         let text = String::from_utf8_lossy(&raw).into_owned();
         let line = text.trim_end_matches('\n').to_string();
         crate::monitor::feed_line(&kernel, &owner, job_id, &line);
+        let line = crate::tail::cut_line(line, lost);
         let n = {
             let mut c = counter.lock().expect("line counter poisoned");
             c.n += 1;
@@ -388,7 +370,7 @@ async fn read_stream<R: tokio::io::AsyncRead + Unpin>(
         .await;
         if eof {
             pace.flush(&kernel, &owner).await;
-            return Ok(());
+            return;
         }
     }
 }
@@ -565,7 +547,7 @@ pub async fn pump(
     // ONE counter across both pipes, held by the PUMP: `n` is a single monotonic
     // sequence over stdout and stderr.
     let counter = Arc::new(Mutex::new(Counter::default()));
-    let (ro, re) = tokio::join!(
+    tokio::join!(
         async {
             match stdout {
                 Some(s) => {
@@ -579,7 +561,7 @@ pub async fn pump(
                     )
                     .await
                 }
-                None => Ok(()),
+                None => (),
             }
         },
         async {
@@ -595,16 +577,10 @@ pub async fn pump(
                     )
                     .await
                 }
-                None => Ok(()),
+                None => (),
             }
         }
     );
-    // a raise from EITHER
-    // pipe is the job's `error`.
-    let fault = match (ro, re) {
-        (Ok(()), Ok(())) => None,
-        _ => Some(crate::REFUSALS.text("pump_error").to_string()),
-    };
     // a signal death is `-signal`, not `None`.
     let code = child.wait().await.ok().and_then(exit_code);
     ready.disarm();
@@ -627,11 +603,8 @@ pub async fn pump(
         }
     };
     settle_run(&kernel, &owner, job_id);
-    let mut done = json!({"type": "job_done", "job_id": job_id.get(), "exit_code": code,
+    let done = json!({"type": "job_done", "job_id": job_id.get(), "exit_code": code,
                           "ok": code == Some(0), "lines": lines, "last_line": last_line});
-    if let Some(f) = fault {
-        done["error"] = json!(f);
-    }
     kernel.emit(&owner, done).await;
 }
 

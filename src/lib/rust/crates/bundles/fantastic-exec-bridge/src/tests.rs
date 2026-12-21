@@ -2606,8 +2606,8 @@ async fn output_is_collected_raw() {
     );
 }
 
-/// A line past asyncio's 64 KiB default is read whole: the reader limit is 16 MiB, so a program's long line does not end the pipe
-/// with `[pump error]`.
+/// A line past asyncio's 64 KiB default is read whole: the reader limit is 16 MiB, so a program's long line is
+/// not cut there.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_overlong_line_is_read_whole() {
     let Some(py) = find_real_python() else {
@@ -3625,4 +3625,51 @@ async fn a_job_that_ends_between_two_statuses_shows_its_end() {
         one["jobs"][0]["exit_code"], after["jobs"][0]["exit_code"],
         "{one}"
     );
+}
+
+/// A line longer than the ring keeps its END, said to be cut, and the lines beside it
+/// stay: neither a 300 KB line nor one past the 16 MiB read limit empties the reply.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_overlong_line_keeps_its_end_and_the_lines_beside_it() {
+    let Some(py) = find_real_python() else {
+        return;
+    };
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a) = mk_kernel(&tmp).await;
+    for size in [300_000, 17 * 1024 * 1024] {
+        let program =
+            format!("{LF_STDIO}print('before'); print('x' * {size} + 'END'); print('after')");
+        let r = send_as_root(
+            &kernel,
+            &a,
+            json!({"type": "run", "command": py.to_string_lossy(), "args": ["-c", program]}),
+        )
+        .await;
+        assert_eq!((&r["exit_code"], &r["printed"]), (&json!(0), &json!(3)));
+        assert_eq!(r["dropped"], 0, "{size}");
+        let lines = r["lines"].as_array().unwrap();
+        assert_eq!(lines.len(), 3, "{size}");
+        assert_eq!(lines[0]["line"], "before");
+        assert_eq!(lines[2]["line"], "after");
+        let long = lines[1]["line"].as_str().unwrap();
+        assert!(long.ends_with("xxEND") && long.len() < fantastic_exec::tail::LINE_RING);
+        let kept = long.matches('x').count();
+        assert!(
+            long.starts_with(&format!("[{} bytes cut", size - kept)),
+            "{}",
+            &long[..60]
+        );
+    }
+    // a line the ring holds whole is cut, not lost, when later output needs its room
+    let program = format!("{LF_STDIO}print('x' * 200000); print('y' * 100000)");
+    let r = send_as_root(
+        &kernel,
+        &a,
+        json!({"type": "run", "command": py.to_string_lossy(), "args": ["-c", program]}),
+    )
+    .await;
+    assert_eq!((&r["printed"], &r["dropped"]), (&json!(2), &json!(0)));
+    let first = r["lines"][0]["line"].as_str().unwrap();
+    assert!(first.starts_with('[') && first.ends_with("xxx"));
+    assert_eq!(r["lines"][1]["line"], "y".repeat(100_000));
 }
