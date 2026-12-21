@@ -208,6 +208,7 @@ async fn say_the_page(h: &Arc<Host>, boot: &Boot) {
             tracing::warn!("--headless: the web host `{web}` is not serving: no page to name");
             return;
         }
+        let say = b.clone();
         crate::kern::web::ensure(
             &h2,
             b.port,
@@ -215,7 +216,7 @@ async fn say_the_page(h: &Arc<Host>, boot: &Boot) {
             fantastic_host::cps::done(
                 move |r: Result<crate::kern::web::Urls, String>| async move {
                     match r {
-                        Ok(urls) => b.say(&format!("fantastic: the canvas: {}", urls.canvas)),
+                        Ok(urls) => say.say(&format!("fantastic: the canvas: {}", urls.canvas)),
                         Err(e) => tracing::warn!("--headless: no page to name: {e}"),
                     }
                 },
