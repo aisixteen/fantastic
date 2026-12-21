@@ -221,6 +221,7 @@ export class Renderers {
     m.root.replaceChildren(style, body);
     const reflect = await reflected;
     if (my !== m.seq || this.mounted.get(key) !== m) return;
+    if (m.o.card === true) this.hearGone(m, reflect);
     const ctx = this.ctxOf(m, body, reflect);
     try {
       const off = await (mod.mount)(ctx);
@@ -232,6 +233,22 @@ export class Renderers {
     } catch (e) {
       console.error(`[renderer] ${m.agent}'s mount threw:`, e);
     }
+  }
+
+  /** Card `m` says its agent was deleted, once the kernel tells the agent's parent so (#339): a
+   *  cell's frame goes with its agent, a card stays where it was embedded. */
+  hearGone(m, reflect) {
+    const parent = reflect !== null && typeof reflect === "object" ? reflect["parent_id"] : null;
+    if (typeof parent !== "string") return;
+    m.ears.add(
+      this.o.calls.watch(parent, (ev) => {
+        if (ev["type"] !== "agent_deleted" || ev["id"] !== m.agent) return;
+        m.gone = true;
+        m.seq++;
+        this.release(m);
+        this.nameOnly(m, "deleted");
+      }),
+    );
   }
 
   ctxOf(m, body, reflect) {

@@ -74,6 +74,7 @@ function rig(sources, modules, o = {}) {
   const sent = [];
   const reflected = [];
   const watching = [];
+  const ears = [];
   const calls = {
     call: async (target, payload) => {
       sent.push([target, payload]);
@@ -97,10 +98,11 @@ function rig(sources, modules, o = {}) {
     },
     reflect: async (target, args) => {
       reflected.push([target, args]);
-      return { id: target, sentence: `${target} reflected`, n: reflected.length };
+      return { id: target, ...(o.parent !== undefined ? { parent_id: o.parent } : {}), sentence: `${target} reflected`, n: reflected.length };
     },
-    watch: (src) => {
+    watch: (src, fn) => {
       watching.push(src);
+      ears.push([src, fn]);
       return () => watching.splice(watching.indexOf(src), 1);
     },
   };
@@ -120,7 +122,7 @@ function rig(sources, modules, o = {}) {
     load: async (src) => modules[src],
     ...(o.placeOf !== undefined ? { placeOf: o.placeOf } : {}),
   });
-  return { r, sent, reflected, watching };
+  return { r, sent, reflected, watching, emit: (src, ev) => ears.filter(([s]) => s === src).forEach(([, fn]) => fn(ev)) };
 }
 
 test("mount_gets_a_shadow_root_and_ctx", async () => {
@@ -408,4 +410,21 @@ test("page_keep_holds_a_guests_value_over_a_switch_away_and_back", async () => {
   r.unmount("guest:chat_1", true);
   await r.mount("chat_1", host, { name: "c" }, "guest:chat_1");
   assert.notEqual(seen[3].page.keep(make), kept, "its agent went");
+});
+
+// #1327 (#339): the kernel tells an agent's parent that it went; a card of it says so at once
+test("a_card_of_a_deleted_agent_says_deleted_and_its_view_is_taken_down", async () => {
+  let down = null;
+  const { r, watching, emit } = rig({ panel: "P" }, { P: { mount: (c) => () => void (down = c.agent.gone()) } }, { parent: "holder" });
+  const card = new El("div");
+  r.embed("panel", card);
+  for (let i = 0; i < 4; i++) await flush();
+  assert.deepEqual(watching, ["holder"]);
+  emit("holder", { type: "agent_deleted", id: "other", meta: null });
+  assert.equal(down, null, "another agent went");
+  emit("holder", { type: "agent_deleted", id: "panel", meta: null });
+  assert.equal(down, true, "its view is down, and knows its agent went");
+  assert.equal(card.shadowRoot.find("name-only")?.textContent, "panel");
+  assert.equal(card.shadowRoot.find("refused-why")?.textContent, "deleted");
+  assert.deepEqual(watching, [], "it watches nothing more");
 });

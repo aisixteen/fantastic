@@ -12,7 +12,8 @@
 //! e) `unembed` of the terminal takes its card out of the page, and the chat's card stays;
 //! f) `unembed` and the cell's removal tear the watch down: once the terminal's card is out and
 //!    its cell deleted, the page sends `unwatch` for it (the page counts its watches per agent and
-//!    sends `unwatch` when the last one ends, so a card that kept its watch holds it back).
+//!    sends `unwatch` when the last one ends, so a card that kept its watch holds it back);
+//! h) the second chat is deleted while its card is on show: the card says `deleted` at once (#339).
 //!
 //! The embed-loop depth cap and the same refusal reason in a cell and in a card are JS units
 //! (`client_renderers.test.js`); a browser probe of a refused card needs an agent the page may
@@ -109,6 +110,9 @@ async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map
         .until(30.0, || async { pg.js_true(&format!("window.__sent.some(f => f && f.type === 'unwatch' && f.src === {})", json!(TERM))).await })
         .await?;
     r.set("E298: f) unembed and the cell's removal tear the terminal's watch down: the page unwatches it", unwatched);
+    rig.page_call(CANVAS, CANVAS, json!({"type": "delete", "id": OTHER})).await?;
+    let said = ui.until(30.0, || async { Ok(chat.card(OTHER).text().await?.is_some_and(|t| t.contains("deleted"))) }).await?;
+    r.set("E298: h) the card of a deleted agent says it was deleted", said);
     info.insert("E298: passes".into(), json!(stub.pass_count()));
     Ok(())
 }
