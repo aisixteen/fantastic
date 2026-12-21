@@ -584,31 +584,27 @@ fn mint_tmp_suffix() -> String {
 /// Nothing that follows
 /// a landed write runs for a failed one.
 pub async fn persist(kernel: &Arc<Kernel>, loader: &Agent, agent: &Agent) -> KernelResult<bool> {
-    let landed = persist_over(kernel, loader, agent, true, &|_| true).await;
-    Ok(landed.is_some())
+    let landed = persist_over(kernel, loader, agent, true, None).await;
+    Ok(landed)
 }
 
 /// [`persist`], merged over the file that is there (`merge`), or in its place: the file of
 /// a deleted agent whose id was made again before its folder went is not the new agent's.
+/// `can` goes to the file in place of the record's own ([`lines_for_disk`]).
 ///
-/// THE FILE HOLDS ONLY LINES THE NEXT START TAKES (#918: a dead one refuses the whole tree):
-/// a line over the parent's cap, or on an agent that is not in the tree or whose own record
-/// is not on disk (`is_there` says), is left off it and stays in RAM. A line the file holds
-/// already on an agent not in the tree stays: its record may be one this runtime skipped.
-///
-/// The targets left off, once the record landed; `None` when it did not.
+/// `true` when the record landed.
 async fn persist_over(
     kernel: &Arc<Kernel>,
     loader: &Agent,
     agent: &Agent,
     merge: bool,
-    is_there: &(dyn Fn(&AgentId) -> bool + Send + Sync),
-) -> Option<Vec<String>> {
+    can: Option<&Map<String, Value>>,
+) -> bool {
     if kernel.storage.is_in_memory() || agent.ephemeral {
-        return None;
+        return false;
     }
     let Some(store_id) = find_store_for(kernel, loader) else {
-        return None; // RAM — nothing wired.
+        return false; // RAM — nothing wired.
     };
     let reldir = loader_reldir(kernel, loader, &agent.root_path);
     let af = if reldir.is_empty() {
@@ -629,27 +625,15 @@ async fn persist_over(
         .and_then(parse_record)
         .unwrap_or_default();
     let record_json = crate::jsonsafe::record_value(&agent.record());
-    let mut left = Vec::new();
-    if let Value::Object(mut record_map) = record_json {
-        if let Some(can) = record_map.get_mut("can") {
-            let held = on_disk.get("can").and_then(Value::as_object);
-            let held = held.into_iter().flat_map(|c| c.keys().cloned()).collect();
-            let id = agent.id.as_str();
-            let mut live = crate::authz::glue::within_cap(
-                kernel,
-                id,
-                agent.parent_id.as_ref(),
-                can,
-                Some(&held),
-            );
-            if let (Some(all), Some(live)) = (can.as_object(), live.as_object_mut()) {
-                live.retain(|t, _| is_there(&AgentId::from(t.as_str())));
-                left.extend(all.keys().filter(|t| !live.contains_key(*t)).cloned());
-            }
-            *can = live;
-        }
+    if let Value::Object(record_map) = record_json {
         for (k, v) in record_map {
             on_disk.insert(k, v);
+        }
+    }
+    if let Some(can) = can {
+        // none at all needs no empty `can`; one on the file is overwritten
+        if !can.is_empty() || on_disk.contains_key("can") {
+            on_disk.insert("can".to_string(), Value::Object(can.clone()));
         }
     }
     // Records persist AS-IS — a single write of the merged JSON. There is no
@@ -657,10 +641,10 @@ async fn persist_over(
     // is a FILE some process (or a `write_stream`) put on disk, not a record field.
     let body = crate::yaml_io::dump(&Value::Object(on_disk));
     if !replace_via_store(kernel, &loader.id, &store_id, &af, body.into_bytes()).await {
-        return None;
+        return false;
     }
     persist_landed(kernel, &loader.id, &af);
-    Some(left)
+    true
 }
 
 /// Write `body` over the store-relative `path` THROUGH the provider: a TMP sibling
@@ -1120,9 +1104,6 @@ struct Dirty {
     /// Ids `added` whose place, last in their parent's order ([`ORDER_FILE`]), has
     /// not landed yet: their next landed record write puts them there.
     created: std::collections::HashSet<AgentId>,
-    /// Ids whose record on disk goes without some of its lines ([`persist_over`]): written
-    /// again when a new agent's record lands.
-    short: std::collections::HashSet<AgentId>,
     /// Ids whose LAST write did not land (queued again): what the flush judges the root's
     /// bound by, apart from every other record.
     failed: std::collections::HashSet<AgentId>,
@@ -1130,6 +1111,21 @@ struct Dirty {
     /// write; it only grows): the id bound the disk holds, apart from the meta in RAM.
     landed_next_id: std::collections::HashMap<AgentId, i64>,
 }
+
+/// A record as the state folder holds it, one of a deleted agent whose folder is not removed
+/// yet too.
+struct OnDisk {
+    path: PathBuf,
+    parent: Option<AgentId>,
+    /// The `can` the file holds.
+    can: Map<String, Value>,
+    /// The file's `can` is not the agent's: some line waits for another record
+    /// ([`lines_for_disk`]).
+    short: bool,
+}
+
+/// What the state folder holds, by id. The drain's own, held for a whole drain.
+type Disk = std::collections::HashMap<AgentId, OnDisk>;
 
 /// A running record writer: the state-stream subscription plus the keepalive
 /// task that debounces and flushes it.
@@ -1142,7 +1138,7 @@ pub struct PersistWriter {
     dirty: Arc<std::sync::Mutex<Dirty>>,
     /// ONE DRAIN AT A TIME: the debounced loop and every [`Self::flush`] hold
     /// it for a whole drain, and a flush waits its turn (FIFO).
-    drain: Arc<tokio::sync::Mutex<()>>,
+    drain: Arc<tokio::sync::Mutex<Disk>>,
     wake: Arc<tokio::sync::Notify>,
     token: crate::kernel::SubscriberToken,
     task: crate::tasks::TaskId,
@@ -1256,16 +1252,24 @@ fn mark_persist(
 /// lands the moment one is.
 pub fn install_persist_writer(kernel: &Arc<Kernel>, loader_id: &AgentId) -> PersistWriter {
     let dirty = Arc::new(std::sync::Mutex::new(Dirty::default()));
+    let mut disk = Disk::new();
     {
         let mut d = dirty.lock().expect("dirty poisoned");
         for e in kernel.agents.iter() {
             if !e.value().ephemeral {
                 d.paths.insert(e.key().clone(), e.value().root_path.clone());
+                let there = OnDisk {
+                    path: e.value().root_path.clone(),
+                    parent: e.value().parent_id.clone(),
+                    can: can_of(e.value()),
+                    short: false,
+                };
+                disk.insert(e.key().clone(), there);
             }
         }
     }
     let wake = Arc::new(tokio::sync::Notify::new());
-    let drain = Arc::new(tokio::sync::Mutex::new(()));
+    let drain = Arc::new(tokio::sync::Mutex::new(disk));
     let k_sub = Arc::clone(kernel);
     let d_sub = Arc::clone(&dirty);
     let w_sub = Arc::clone(&wake);
@@ -1290,7 +1294,6 @@ pub fn install_persist_writer(kernel: &Arc<Kernel>, loader_id: &AgentId) -> Pers
                 d.failed.remove(&aid);
                 d.landed_next_id.remove(&aid);
                 d.created.remove(&aid);
-                d.short.remove(&aid);
                 let Some(path) = d.paths.remove(&aid) else {
                     return;
                 };
@@ -1386,20 +1389,20 @@ impl Drop for Taken<'_> {
 /// writes them. No store wired: the queues stay queued, and that is `Ok` (nothing
 /// is written anywhere, so nothing is claimed).
 ///
-/// THE DISK LOADS AFTER EVERY WRITE, for a kill at any point: a line on an agent that is
-/// not there refuses the next start (#918). So a record written before the one of an agent
-/// it has a line on goes without that line, and again with it once that one landed; and a
-/// deleted agent's folder goes only once every record landed: one that did not may still
-/// name it on disk.
+/// THE DISK LOADS AFTER EVERY WRITE, for a kill at any point: a line that names no agent
+/// there, or is over what its parent's record there holds, refuses the next start (#918).
+/// So a record goes with the lines that fit the other records as they are on disk now
+/// ([`lines_for_disk`]), and again once one it waited for landed; and a deleted agent's
+/// folder goes only once no record on disk names it ([`remove_unnamed`]).
 async fn flush_records(
     kernel: &Arc<Kernel>,
     loader_id: &AgentId,
     dirty: &Arc<std::sync::Mutex<Dirty>>,
-    drain: &tokio::sync::Mutex<()>,
+    drain: &tokio::sync::Mutex<Disk>,
 ) -> Result<(), String> {
     // ONE DRAIN AT A TIME, held across the writes: a drain that took the queues
     // is finished before the next one looks at them.
-    let _drain = drain.lock().await;
+    let mut disk = drain.lock().await;
     // THE LOADER'S OWN STORE. NO PROVIDER ⇒
     // the queues stay queued.
     let Some(loader) = kernel.agents.get(loader_id).map(|e| Arc::clone(&e)) else {
@@ -1416,125 +1419,430 @@ async fn flush_records(
             forget: std::mem::take(&mut d.forget).into(),
         }
     };
-    let mut failed: Vec<String> = Vec::new();
-    while let Some(aid) = taken.persist.front().cloned() {
-        let Some(agent) = kernel.agents.get(&aid).map(|e| Arc::clone(&e)) else {
+    let mut failed: Vec<AgentId> = Vec::new();
+    loop {
+        while let Some(aid) = taken.persist.front().cloned() {
+            let Some(agent) = kernel.agents.get(&aid).map(|e| Arc::clone(&e)) else {
+                taken.persist.pop_front();
+                let mut d = dirty.lock().expect("dirty poisoned");
+                d.failed.remove(&aid);
+                d.landed_next_id.remove(&aid);
+                continue;
+            };
+            if agent.ephemeral {
+                taken.persist.pop_front();
+                continue;
+            }
+            dirty.lock().expect("dirty poisoned").unwritten.remove(&aid);
+            // THE ID MADE AGAIN before its old folder went: in the same place, the new
+            // record is written in place of the old one, never merged over it; in another,
+            // the old folder goes first, so the disk never holds the id twice
+            let elsewhere = |t: &Taken| {
+                let mut old = t.forget.iter();
+                old.any(|(i, p)| *i == aid && *p != agent.root_path)
+            };
+            if elsewhere(&taken) {
+                remove_unnamed(kernel, &loader, &mut disk, &mut taken).await;
+            }
+            let remade = taken.forget.iter().any(|(i, _)| *i == aid);
+            // read BEFORE the write: the record it writes carries this bound or a later one
+            let next_id = agent
+                .meta
+                .read()
+                .expect("meta poisoned")
+                .get("next_id")
+                .and_then(Value::as_i64);
+            let can = lines_for_disk(kernel, &disk, &agent);
+            // still at the front while it is written: a drain cut here puts it back
+            let mut landed = !elsewhere(&taken)
+                && persist_over(kernel, &loader, &agent, !remade, Some(&can)).await;
+            if landed {
+                taken.forget.retain(|(i, _)| *i != aid);
+                note_landed(kernel, loader_id, &mut disk, &agent, can);
+            }
+            // A CREATE'S PLACE, once its record is there: a place that did not land is
+            // the write not landing (queued again, record and place)
+            if landed && dirty.lock().expect("dirty poisoned").created.contains(&aid) {
+                landed = place_last(kernel, &loader, &agent).await;
+                if landed {
+                    dirty.lock().expect("dirty poisoned").created.remove(&aid);
+                }
+            }
             taken.persist.pop_front();
-            let mut d = dirty.lock().expect("dirty poisoned");
-            d.failed.remove(&aid);
-            d.landed_next_id.remove(&aid);
+            if !landed && !kernel.storage.is_in_memory() {
+                dirty
+                    .lock()
+                    .expect("dirty poisoned")
+                    .failed
+                    .insert(aid.clone());
+                taken.requeue(aid.clone());
+                failed.push(aid);
+            } else {
+                let mut d = dirty.lock().expect("dirty poisoned");
+                d.failed.remove(&aid);
+                if let (true, Some(n)) = (landed, next_id) {
+                    let at = d.landed_next_id.entry(aid.clone()).or_insert(n);
+                    *at = (*at).max(n);
+                }
+            }
+            queue_waiting(kernel, &disk, &mut taken, &failed);
+        }
+        // a folder gone may be what a record's line waited for
+        remove_unnamed(kernel, &loader, &mut disk, &mut taken).await;
+        queue_waiting(kernel, &disk, &mut taken, &failed);
+        if taken.persist.is_empty() {
+            break;
+        }
+    }
+    // a folder still named stays queued (`Taken`'s drop)
+    if failed.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<&str> = failed.iter().map(AgentId::as_str).collect();
+    Err(crate::refusal::text(
+        "persistence.records_not_written",
+        &[("ids", &ids.join(", "))],
+    ))
+}
+
+/// The record of `agent` landed with the lines `can`.
+fn note_landed(
+    kernel: &Kernel,
+    loader: &AgentId,
+    disk: &mut Disk,
+    agent: &Agent,
+    can: Map<String, Value>,
+) {
+    let all = can_of(agent);
+    let short = can != all;
+    let was_short = disk.get(&agent.id).is_some_and(|r| r.short);
+    if short && !was_short {
+        let absent: Vec<&str> = all
+            .keys()
+            .map(String::as_str)
+            .filter(|t| *t != "$parent" && !can.contains_key(*t))
+            .filter(|t| !kernel.agents.contains_key(&AgentId::from(*t)))
+            .collect();
+        if !absent.is_empty() {
+            crate::elog!(
+                "  [{loader}] the lines of {} on {} are not written: there is no such agent",
+                agent.id,
+                absent.join(", ")
+            );
+        }
+    }
+    let there = OnDisk {
+        path: agent.root_path.clone(),
+        parent: agent.parent_id.clone(),
+        can,
+        short,
+    };
+    disk.insert(agent.id.clone(), there);
+}
+
+/// Queue the records on disk without all their lines that can go with others now. Not one
+/// whose write failed in this drain: it is queued for the next.
+fn queue_waiting(kernel: &Kernel, disk: &Disk, taken: &mut Taken<'_>, failed: &[AgentId]) {
+    for (id, r) in disk.iter().filter(|(_, r)| r.short) {
+        if taken.persist.contains(id) || failed.contains(id) {
+            continue;
+        }
+        let Some(agent) = kernel.agents.get(id).map(|e| Arc::clone(&e)) else {
             continue;
         };
-        if agent.ephemeral {
-            taken.persist.pop_front();
+        if agent.root_path == r.path && lines_for_disk(kernel, disk, &agent) != r.can {
+            taken.persist.push_back(id.clone());
+        }
+    }
+}
+
+/// The agent's `can`, empty when it has none.
+fn can_of(agent: &Agent) -> Map<String, Value> {
+    let meta = agent.meta.read().expect("meta poisoned");
+    let can = meta.get("can").and_then(Value::as_object);
+    can.cloned().unwrap_or_default()
+}
+
+/// Where a line's target is: its folder on disk, else the one it will have. `None` for
+/// `$parent` and for an agent this runtime skipped.
+fn place_of(kernel: &Kernel, disk: &Disk, t: &str) -> Option<PathBuf> {
+    let id = AgentId::from(t);
+    let there = disk.get(&id).map(|r| r.path.clone());
+    there.or_else(|| kernel.agents.get(&id).map(|a| a.root_path.clone()))
+}
+
+/// Does `can` hold every line of `all` on an agent that is there?
+fn has_all(kernel: &Kernel, can: &Map<String, Value>, all: &Map<String, Value>) -> bool {
+    all.iter().all(|(t, entry)| {
+        can.get(t) == Some(entry)
+            || (t != "$parent" && !kernel.agents.contains_key(&AgentId::from(t.as_str())))
+    })
+}
+
+/// THE LINES `agent`'S RECORD CAN GO WITH, next to the records on disk now, so the next
+/// start takes them all (`check_live`):
+///
+/// - a line on an agent whose own record is not there is left off; one the file holds
+///   already on an agent not in the tree stays, its record may be one this runtime skipped;
+/// - a line its parent's record there does not hold yet is left off, verb by verb;
+/// - a line taken away stays while the record of an agent right under it still needs it.
+///
+/// What is left off or kept makes the record `short`: it is written again when the record it
+/// waits for landed ([`queue_waiting`]).
+fn lines_for_disk(kernel: &Kernel, disk: &Disk, agent: &Agent) -> Map<String, Value> {
+    use crate::authz::glue::{covers, narrows, within_cap};
+    use crate::authz::solver::lines_of;
+    use crate::authz::{Level, Line, Target};
+    let all = can_of(agent);
+    let none = Map::new();
+    let was = disk.get(&agent.id);
+    let old = was.map_or(&none, |r| &r.can);
+    if all.is_empty() && old.is_empty() {
+        return none;
+    }
+    let one = |t: &str, level: &str, slot: &Value| {
+        let mut line = Map::new();
+        line.insert(level.to_string(), slot.clone());
+        serde_json::json!({ t: line })
+    };
+    // is the line on the agent at `at` one that a single line of `can` holds?
+    let held_in = |line: &Line, at: &Path, can: &Map<String, Value>| {
+        lines_of(&Value::Object(can.clone())).iter().any(|h| {
+            let Target::Id(t) = &h.target else {
+                return false;
+            };
+            covers(&h.level, &line.level)
+                && place_of(kernel, disk, t).is_some_and(|p| at.starts_with(p))
+        })
+    };
+    let there = |t: &str| {
+        let id = AgentId::from(t);
+        if t == "$parent" || id == agent.id {
+            return true;
+        }
+        let Some(a) = kernel.agents.get(&id).map(|e| Arc::clone(&e)) else {
+            // a deleted one's folder is about to go
+            return !disk.contains_key(&id);
+        };
+        std::iter::once(id)
+            .chain(kernel.ancestor_chain(&a))
+            .all(|i| {
+                let live = kernel.agents.get(&i).map(|a| a.root_path.clone());
+                disk.get(&i).is_some_and(|r| Some(&r.path) == live.as_ref())
+            })
+    };
+    let parent = agent
+        .parent_id
+        .as_ref()
+        .and_then(|p| kernel.agents.get(p).map(|e| Arc::clone(&e)));
+    let above = parent.as_ref().and_then(|p| disk.get(&p.id));
+    let above_has_all = match (&parent, above) {
+        (Some(p), Some(r)) => has_all(kernel, &r.can, &can_of(p)),
+        _ => false,
+    };
+    let old_lines = lines_of(&Value::Object(old.clone()));
+    let fits = |line: &Value| {
+        lines_of(line).iter().all(|line| {
+            let Target::Id(t) = &line.target else {
+                return true;
+            };
+            let (Some(p), Some(at)) = (&parent, place_of(kernel, disk, t)) else {
+                return true;
+            };
+            at.starts_with(&p.root_path)
+                || above_has_all
+                || old_lines.iter().any(|o| narrows(line, o))
+                || above.is_some_and(|r| held_in(line, &at, &r.can))
+        })
+    };
+    let known = old.keys().cloned().collect();
+    let live = within_cap(
+        kernel,
+        agent.id.as_str(),
+        agent.parent_id.as_ref(),
+        &Value::Object(all.clone()),
+        Some(&known),
+    );
+    let mut out = Map::new();
+    for (t, entry) in live.as_object().into_iter().flatten() {
+        if !there(t) {
             continue;
         }
-        dirty.lock().expect("dirty poisoned").unwritten.remove(&aid);
-        // THE ID MADE AGAIN before its old folder went: in the same place, the new record
-        // is written in place of the old one, never merged over it; in another, the old
-        // folder goes first, so the disk never holds the id twice
-        while let Some(at) = taken
-            .forget
-            .iter()
-            .position(|(i, p)| *i == aid && *p != agent.root_path)
-        {
-            let old = taken.forget[at].1.clone();
-            forget_path(kernel, &loader, &old).await;
-            taken.forget.remove(at);
-        }
-        let remade = taken.forget.iter().any(|(i, _)| *i == aid);
-        // read BEFORE the write: the record it writes carries this bound or a later one
-        let next_id = agent
-            .meta
-            .read()
-            .expect("meta poisoned")
-            .get("next_id")
-            .and_then(Value::as_i64);
-        // still at the front while it is written: a drain cut here puts it back
-        let left = persist_over(kernel, &loader, &agent, !remade, &|t| {
-            // one not in the tree has no folder that is about to go
-            *t == aid
-                || record_there(kernel, dirty, t)
-                || !(kernel.agents.contains_key(t) || taken.forget.iter().any(|(i, _)| i == t))
-        })
-        .await;
-        let mut landed = left.is_some();
-        if let Some(left) = left {
-            taken.forget.retain(|(i, _)| *i != aid);
-            let mut d = dirty.lock().expect("dirty poisoned");
-            if left.is_empty() {
-                d.short.remove(&aid);
-            } else if d.short.insert(aid.clone()) {
-                let absent: Vec<String> = left
-                    .into_iter()
-                    .filter(|t| !kernel.agents.contains_key(&AgentId::from(t.as_str())))
-                    .collect();
-                if !absent.is_empty() {
-                    crate::elog!(
-                        "  [{loader_id}] the lines of {aid} on {} are not written: there is no such agent",
-                        absent.join(", ")
-                    );
+        let mut kept = Map::new();
+        for (level, slot) in entry.as_object().into_iter().flatten() {
+            if fits(&one(t, level, slot)) {
+                kept.insert(level.clone(), slot.clone());
+            } else if let Some(names) = slot.as_array() {
+                let mut names = names.clone();
+                names.retain(|n| fits(&one(t, level, &serde_json::json!([n]))));
+                if !names.is_empty() {
+                    kept.insert(level.clone(), Value::Array(names));
                 }
             }
         }
-        // A CREATE'S PLACE, once its record is there: a place that did not land is
-        // the write not landing (queued again, record and place)
-        if landed && dirty.lock().expect("dirty poisoned").created.contains(&aid) {
-            landed = place_last(kernel, &loader, &agent).await;
-            if landed {
-                let mut d = dirty.lock().expect("dirty poisoned");
-                d.created.remove(&aid);
-                // a line left off may have waited for this one
-                for s in &d.short {
-                    if *s != aid && !taken.persist.contains(s) {
-                        taken.persist.push_back(s.clone());
+        if !kept.is_empty() {
+            out.insert(t.clone(), Value::Object(kept));
+        }
+    }
+    // the lines taken away, against the records right under this one
+    let now = lines_of(&Value::Object(out.clone()));
+    let lost: Vec<(String, Option<PathBuf>)> = old
+        .iter()
+        .filter(|(t, entry)| {
+            let lines = lines_of(&serde_json::json!({ t.as_str(): entry }));
+            !lines.iter().all(|o| now.iter().any(|n| narrows(o, n)))
+        })
+        .map(|(t, _)| (t.clone(), place_of(kernel, disk, t)))
+        .collect();
+    let (Some(was), false) = (was, lost.is_empty()) else {
+        return out;
+    };
+    let settled = has_all(kernel, &out, &all);
+    let mut stay = Vec::new();
+    for (id, r) in disk
+        .iter()
+        .filter(|(_, r)| r.parent.as_ref() == Some(&agent.id))
+    {
+        let can = Value::Object(r.can.clone());
+        let live = within_cap(kernel, id.as_str(), Some(&agent.id), &can, None);
+        for (t, level, slot) in r.can.iter().flat_map(|(t, entry)| {
+            let levels = entry.as_object().into_iter().flatten();
+            levels.map(move |(level, slot)| (t, level, slot))
+        }) {
+            let Some(at) = place_of(kernel, disk, t).filter(|at| !at.starts_with(&was.path)) else {
+                continue;
+            };
+            let fine = settled
+                && kernel.agents.contains_key(&AgentId::from(t.as_str()))
+                && live.get(t).and_then(|e| e.get(level)).is_some();
+            for line in lines_of(&one(t, level, slot)) {
+                if fine || held_in(&line, &at, &out) {
+                    continue;
+                }
+                // a `can` a create line forces may need any line
+                let any = matches!(line.level, Level::Create { .. });
+                let need = lost
+                    .iter()
+                    .filter(|(_, p)| any || p.as_ref().is_some_and(|p| at.starts_with(p)));
+                stay.extend(need.map(|(t, _)| t.clone()));
+            }
+        }
+    }
+    for t in stay {
+        out.insert(t.clone(), old[&t].clone());
+    }
+    out
+}
+
+/// Remove the folders of deleted agents that no record staying on disk names; the others
+/// stay queued. Outermost first, and one that another such folder names after that one;
+/// folders that name each other lose their lines first.
+async fn remove_unnamed(
+    kernel: &Arc<Kernel>,
+    loader: &Agent,
+    disk: &mut Disk,
+    taken: &mut Taken<'_>,
+) {
+    use std::collections::HashSet;
+    loop {
+        let going = removable(kernel, disk, &taken.forget);
+        if going.is_empty() {
+            return;
+        }
+        // named by a record of another such folder
+        let mut named: HashSet<&Path> = HashSet::new();
+        for r in disk.values().filter(|r| is_in(&r.path, &going)) {
+            for n in names(disk, r) {
+                named.extend(n.ancestors().filter(|g| !r.path.starts_with(g)));
+            }
+        }
+        let mut free: Vec<PathBuf> = going
+            .iter()
+            .filter(|g| !named.contains(g.as_path()))
+            .cloned()
+            .collect();
+        free.sort_by_key(|g| g.components().count());
+        for path in &free {
+            // gone with the one it was in
+            if !taken.forget.iter().any(|(_, p)| p == path) {
+                continue;
+            }
+            forget_path(kernel, loader, path).await;
+            disk.retain(|_, r| !r.path.starts_with(path));
+            taken.forget.retain(|(_, p)| !p.starts_with(path));
+        }
+        if !free.is_empty() {
+            continue;
+        }
+        // deepest first: a child never holds more than its parent
+        let mut held: Vec<&mut OnDisk> = disk
+            .values_mut()
+            .filter(|r| !r.can.is_empty() && is_in(&r.path, &going))
+            .collect();
+        held.sort_by_key(|r| std::cmp::Reverse(r.path.components().count()));
+        for r in held {
+            if !write_no_lines(kernel, loader, &r.path).await {
+                return;
+            }
+            r.can.clear();
+        }
+    }
+}
+
+/// Take the lines off the record in the folder `dir` of a deleted agent.
+async fn write_no_lines(kernel: &Arc<Kernel>, loader: &Agent, dir: &Path) -> bool {
+    let Some(store) = find_store_for(kernel, loader) else {
+        return false;
+    };
+    let file = format!("{}/{RECORD_FILE}", loader_reldir(kernel, loader, dir));
+    let raw = read_via_store(kernel, &store, &file).await;
+    let Some(mut rec) = parse_record(&String::from_utf8_lossy(&raw)) else {
+        return true; // no record a start reads
+    };
+    rec.remove("can");
+    let body = crate::yaml_io::dump(&Value::Object(rec));
+    replace_via_store(kernel, &loader.id, &store, &file, body.into_bytes()).await
+}
+
+/// The folders on disk that the record `r` names.
+fn names<'a>(disk: &'a Disk, r: &OnDisk) -> Vec<&'a PathBuf> {
+    let ids = r.can.keys().map(|t| AgentId::from(t.as_str()));
+    ids.filter_map(|t| disk.get(&t).map(|n| &n.path)).collect()
+}
+
+/// Is `path` one of `folders`, or in one?
+fn is_in(path: &Path, folders: &std::collections::HashSet<PathBuf>) -> bool {
+    path.ancestors().any(|a| folders.contains(a))
+}
+
+/// The folders of `forget` that no record staying on disk names.
+fn removable(
+    kernel: &Kernel,
+    disk: &Disk,
+    forget: &std::collections::VecDeque<(AgentId, PathBuf)>,
+) -> std::collections::HashSet<PathBuf> {
+    // the folder of an id made again in the same place is the new agent's
+    let mut going: std::collections::HashSet<PathBuf> = forget
+        .iter()
+        .filter(|(i, p)| kernel.agents.get(i).is_none_or(|a| a.root_path != *p))
+        .map(|(_, p)| p.clone())
+        .collect();
+    // a folder that stays keeps every folder its record names, and the ones those are in
+    loop {
+        let before = going.len();
+        for r in disk.values() {
+            if !r.can.is_empty() && !is_in(&r.path, &going) {
+                for n in names(disk, r) {
+                    for g in n.ancestors() {
+                        going.remove(g);
                     }
                 }
             }
         }
-        taken.persist.pop_front();
-        if !landed && !kernel.storage.is_in_memory() {
-            dirty
-                .lock()
-                .expect("dirty poisoned")
-                .failed
-                .insert(aid.clone());
-            taken.requeue(aid.clone());
-            failed.push(aid.0);
-        } else {
-            let mut d = dirty.lock().expect("dirty poisoned");
-            d.failed.remove(&aid);
-            if let (true, Some(n)) = (landed, next_id) {
-                let at = d.landed_next_id.entry(aid.clone()).or_insert(n);
-                *at = (*at).max(n);
-            }
+        if going.len() == before {
+            return going;
         }
     }
-    if !failed.is_empty() {
-        // the folders stay queued with the records (`Taken`'s drop)
-        return Err(crate::refusal::text(
-            "persistence.records_not_written",
-            &[("ids", &failed.join(", "))],
-        ));
-    }
-    while let Some((_, path)) = taken.forget.front().cloned() {
-        forget_path(kernel, &loader, &path).await;
-        taken.forget.pop_front();
-    }
-    Ok(())
-}
-
-/// Is `id`'s record on disk where the next start reaches it: its own, and those of the
-/// agents it is under, each landed at least once?
-fn record_there(kernel: &Kernel, dirty: &std::sync::Mutex<Dirty>, id: &AgentId) -> bool {
-    let Some(agent) = kernel.agents.get(id).map(|e| Arc::clone(&e)) else {
-        return false;
-    };
-    let above = kernel.ancestor_chain(&agent);
-    let d = dirty.lock().expect("dirty poisoned");
-    std::iter::once(id)
-        .chain(&above)
-        .all(|i| d.paths.contains_key(i) && !d.created.contains(i))
 }
 
 /// What the ROOT LOADER's `boot` installed — the handles a shutdown needs back.

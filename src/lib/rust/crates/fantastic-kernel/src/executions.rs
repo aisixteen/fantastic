@@ -2840,8 +2840,10 @@ mod a_bound_not_written_tests {
         hold: Arc<AtomicBool>,
         gate: Arc<Semaphore>,
         entered: Arc<Notify>,
-        /// Every line on disk that names an agent not there, looked for each time a file
-        /// was renamed into place or a folder removed.
+        /// The child whose record write alone is refused.
+        fail_one: Arc<std::sync::Mutex<String>>,
+        /// Why a start from the disk is refused, tried each time a file was renamed into
+        /// place or a folder removed.
         dead: Arc<std::sync::Mutex<Vec<String>>>,
     }
 
@@ -2891,7 +2893,12 @@ mod a_bound_not_written_tests {
                     .get("path")
                     .and_then(Value::as_str)
                     .is_some_and(|p| p.contains("/agent.yaml") && !p.starts_with("agent.yaml"));
-            if child_write && self.fail_child.load(Ordering::SeqCst) {
+            let one = format!("agents/{}/agent.yaml", self.fail_one.lock().unwrap());
+            let one = header
+                .get("path")
+                .and_then(Value::as_str)
+                .is_some_and(|p| p.contains(&one));
+            if child_write && (one || self.fail_child.load(Ordering::SeqCst)) {
                 return Ok((Some(json!({"error": "this folder is not allowed"})), None));
             }
             if root_write && self.fail.load(Ordering::SeqCst) {
@@ -2904,30 +2911,39 @@ mod a_bound_not_written_tests {
             }
             let out = self.inner.handle_binary(id, call, body, k).await;
             if let Some(what) = what {
-                let dead = dead_lines(&self.inner.root);
-                let mut all = self.dead.lock().unwrap();
-                all.extend(dead.into_iter().map(|l| format!("{what}: {l}")));
+                if let Err(why) = start_from(&self.inner.root) {
+                    self.dead.lock().unwrap().push(format!("{what}: {why}"));
+                }
             }
             out
         }
     }
 
-    /// The lines of the records under `dir` that name an agent with no record there.
-    fn dead_lines(dir: &Path) -> Vec<String> {
-        let mut records = Vec::new();
-        let root = Value::from("kernel_state");
-        crate::persistence::walk_tree(dir, "agents", &root, &mut records, "agents", &mut vec![])
-            .expect("the tree");
-        let ids: Vec<&Value> = records.iter().map(|r| &r["id"]).collect();
-        records
-            .iter()
-            .flat_map(|r| {
-                let can = r.get("can").and_then(Value::as_object);
-                can.into_iter().flatten().map(move |(t, _)| (&r["id"], t))
-            })
-            .filter(|(_, t)| !ids.contains(&&Value::from(t.as_str())))
-            .map(|(id, t)| format!("{id} names {t}"))
-            .collect()
+    /// The bundles of [`disk_kernel`] but its store.
+    fn bundles() -> BundleRegistry {
+        let mut reg = BundleRegistry::new();
+        register_root_loader(&mut reg);
+        reg.register("keep.store", Keep::default());
+        reg.register("flush_on_delete", FlushOnDelete);
+        reg
+    }
+
+    /// The tree a start would load from the records under `dir` now, or why it is refused.
+    fn start_from(dir: &Path) -> Result<Kernel, String> {
+        use crate::persistence::{read_record_clamped, walk_tree};
+        let mut k = Kernel::new();
+        k.bundles = bundles();
+        crate::test_support::register_fake_store(&mut k.bundles, dir);
+        let Some(root) = read_record_clamped(dir, "agent.yaml", &mut vec![])? else {
+            return Ok(k);
+        };
+        let id = root["id"].clone();
+        let mut records = vec![Value::Object(root)];
+        walk_tree(dir, "agents", &id, &mut records, "agents", &mut vec![])?;
+        let records = records.iter().filter_map(|r| r.as_object().cloned());
+        k.load_records(records.collect())
+            .map_err(|e| e.to_string())?;
+        Ok(k)
     }
 
     struct Disk {
@@ -2938,6 +2954,7 @@ mod a_bound_not_written_tests {
         hold: Arc<AtomicBool>,
         gate: Arc<Semaphore>,
         entered: Arc<Notify>,
+        fail_one: Arc<std::sync::Mutex<String>>,
         dead: Arc<std::sync::Mutex<Vec<String>>>,
     }
 
@@ -2983,15 +3000,12 @@ mod a_bound_not_written_tests {
         );
         let fail_child = Arc::new(AtomicBool::new(false));
         let (gate, entered) = (Arc::new(Semaphore::new(0)), Arc::new(Notify::new()));
-        let dead = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (fail_one, dead) = (Arc::default(), Arc::default());
         let mut kernel = Kernel::with_storage(StorageMode::Disk {
             state_dir: dir.join(".fantastic"),
             work_dir: dir.to_path_buf(),
         });
-        let mut reg = BundleRegistry::new();
-        register_root_loader(&mut reg);
-        reg.register("keep.store", Keep::default());
-        reg.register("flush_on_delete", FlushOnDelete);
+        let mut reg = bundles();
         reg.register(
             "file_bridge.tools",
             RootStore {
@@ -3003,6 +3017,7 @@ mod a_bound_not_written_tests {
                 hold: Arc::clone(&hold),
                 gate: Arc::clone(&gate),
                 entered: Arc::clone(&entered),
+                fail_one: Arc::clone(&fail_one),
                 dead: Arc::clone(&dead),
             },
         );
@@ -3036,6 +3051,7 @@ mod a_bound_not_written_tests {
             hold,
             gate,
             entered,
+            fail_one,
             dead,
         }
     }
@@ -3220,11 +3236,11 @@ mod a_bound_not_written_tests {
         d.k.shutdown().await;
     }
 
-    /// #1324: whenever the process is killed, the records on disk name only agents that are
-    /// there: a line lands after the record of the agent it is on, and a deleted agent's
-    /// folder goes after the lines on it.
+    /// #1324: whenever the process is killed, the next start loads the records on disk: a
+    /// line lands after the record of the agent it is on, and a deleted agent's folder goes
+    /// after the lines on it.
     #[tokio::test]
-    async fn no_record_on_disk_names_an_agent_that_is_not_there() {
+    async fn a_start_after_any_write_finds_every_agent_a_line_names() {
         let tmp = tempfile::TempDir::new().unwrap();
         let d = disk_kernel(tmp.path()).await;
         let gives = |to: &str| json!({"type": "update_agent", "id": "holder", "can": {to: {"call": ["reflect"]}}});
@@ -3270,6 +3286,157 @@ mod a_bound_not_written_tests {
         assert_eq!(dead(), Vec::<String>::new(), "a write that failed");
         assert!(!d.dir.join("agents/kept").exists());
         d.k.shutdown().await;
+    }
+
+    /// #1324: a child's line is on disk only while its parent's record there holds it, through
+    /// a create, a widening, a narrowing over three levels and a delete, whatever the order
+    /// the records were queued in; the whole of it is on disk at the end.
+    #[tokio::test]
+    async fn a_start_after_any_write_finds_no_line_over_its_parents_cap() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let d = disk_kernel(tmp.path()).await;
+        let calls = |t: &str, verbs: Value| json!({ t: { "call": verbs } });
+        let made = |parent: &str, id: &str, can: Value| {
+            let mut c = create(parent, id, "keep.store");
+            c["can"] = can;
+            c
+        };
+        let set = |id: &str, can: Value| json!({"type": "update_agent", "id": id, "can": can});
+        let touched = |id: &str| json!({"type": "update_agent", "id": id, "note": "queued first"});
+        let makes = |b: &str| json!({"s": {"create": {"who": ["*"], "what": {b: {"*": "*"}}}}});
+        let steps: Vec<(&str, Vec<Value>)> = vec![
+            (
+                "made before the agent the lines are on",
+                vec![
+                    made("kernel", "p", json!({})),
+                    create("kernel", "s", "keep.store"),
+                    set("p", calls("s", json!(["read"]))),
+                    made("p", "c", calls("s", json!(["read"]))),
+                    made("c", "g", calls("s", json!(["read"]))),
+                ],
+            ),
+            (
+                "widened, the child queued first",
+                vec![
+                    touched("g"),
+                    touched("c"),
+                    set("p", calls("s", json!(["read", "append"]))),
+                    set("c", calls("s", json!(["read", "append"]))),
+                    set("g", calls("s", json!(["read", "append"]))),
+                ],
+            ),
+            (
+                "one verb for another, the parent queued first",
+                vec![
+                    touched("p"),
+                    touched("c"),
+                    set("p", calls("s", json!(["append", "prune"]))),
+                    set("c", calls("s", json!(["append", "prune"]))),
+                ],
+            ),
+            (
+                "every verb",
+                vec![
+                    set("p", calls("s", json!(["*"]))),
+                    set("c", calls("s", json!(["*"]))),
+                ],
+            ),
+            (
+                "one level for another",
+                vec![
+                    touched("p"),
+                    set("p", makes("keep.store")),
+                    set("c", makes("keep.store")),
+                    set("g", makes("keep.store")),
+                ],
+            ),
+            (
+                "one bundle for another",
+                vec![
+                    touched("p"),
+                    set("p", makes("flush_on_delete")),
+                    set("c", makes("flush_on_delete")),
+                ],
+            ),
+            (
+                "narrowed, the parent queued first",
+                vec![
+                    set("p", calls("s", json!(["*"]))),
+                    set("c", calls("s", json!(["read"]))),
+                    set("g", calls("s", json!(["read"]))),
+                    touched("p"),
+                    set("p", json!({})),
+                ],
+            ),
+            (
+                "lines on each other, all deleted",
+                vec![
+                    create("s", "leaf", "keep.store"),
+                    set("p", calls("s", json!(["read"]))),
+                    set("c", calls("leaf", json!(["read"]))),
+                    set("s", calls("g", json!(["read"]))),
+                ],
+            ),
+            (
+                "deleted",
+                vec![
+                    touched("p"),
+                    json!({"type": "delete_agent", "id": "s"}),
+                    json!({"type": "delete_agent", "id": "p"}),
+                ],
+            ),
+        ];
+        for (step, calls) in steps {
+            operator(&d.k, calls).await;
+            d.k.flush_records().await;
+            let refused = std::mem::take(&mut *d.dead.lock().unwrap());
+            assert_eq!(refused, Vec::<String>::new(), "{step}");
+            let disk = start_from(&d.dir).expect("loads");
+            for id in ["p", "c", "g", "s"] {
+                let can = |k: &Kernel| {
+                    let a = k.resolve_target(id)?;
+                    Some(a.record().meta.get("can").cloned().unwrap_or(json!({})))
+                };
+                assert_eq!(can(&disk), can(&d.k), "{step}: {id}");
+            }
+        }
+        d.k.shutdown().await;
+    }
+
+    /// #1324: a record that cannot be written holds back the folder of the agent it still
+    /// names on disk, and no other: any other deleted agent is gone after a stop.
+    #[tokio::test]
+    async fn a_record_that_cannot_be_written_holds_back_only_the_folder_it_names() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let d = disk_kernel(tmp.path()).await;
+        let mut stuck = create("kernel", "stuck", "keep.store");
+        stuck["can"] = json!({"named": {"call": ["read"]}});
+        operator(
+            &d.k,
+            vec![
+                create("kernel", "gone", "keep.store"),
+                create("gone", "under", "keep.store"),
+                create("kernel", "above", "keep.store"),
+                create("above", "named", "keep.store"),
+                stuck,
+            ],
+        )
+        .await;
+        d.k.flush_records().await;
+        *d.fail_one.lock().unwrap() = "stuck".to_string();
+        operator(
+            &d.k,
+            vec![
+                json!({"type": "delete_agent", "id": "gone"}),
+                json!({"type": "delete_agent", "id": "above"}),
+            ],
+        )
+        .await;
+        d.k.flush_records().await;
+        d.k.shutdown().await;
+        assert!(!d.dir.join("agents/gone").exists());
+        assert!(d.dir.join("agents/above/agents/named/agent.yaml").exists());
+        assert_eq!(*d.dead.lock().unwrap(), Vec::<String>::new());
     }
 
     /// #1323: a start whose record store is not there (its record sits under an agent this

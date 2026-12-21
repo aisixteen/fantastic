@@ -522,7 +522,7 @@ fn fields_within(
 /// Is `new` unchanged or narrowed against the stored line `old`: the same target
 /// and level, whose verbs, fields, `who` entries and bundles contain `new`'s, with
 /// the same forced values?
-fn narrows(new: &Line, old: &Line) -> bool {
+pub(crate) fn narrows(new: &Line, old: &Line) -> bool {
     if new.target != old.target {
         return false;
     }
@@ -533,6 +533,18 @@ fn narrows(new: &Line, old: &Line) -> bool {
         (Level::Create { who: nw, what: nt }, Level::Create { who: ow, what: ot }) => {
             names_within(nw, ow) && what_within(nt, ot) && !forces_new_can(nt, ot)
         }
+        _ => false,
+    }
+}
+
+/// Does a line of level `held` hold by itself one of level `level` on the same target or one
+/// under it? Never said of a `create`, whose forced `can` needs lines of its own.
+pub(crate) fn covers(held: &Level, level: &Level) -> bool {
+    match (held, level) {
+        (Level::Call(h), Level::Call(l)) | (Level::Update(h), Level::Update(l)) => {
+            names_within(l, h)
+        }
+        (Level::Update(_), Level::Call(_)) => true,
         _ => false,
     }
 }
