@@ -24,7 +24,7 @@ use std::time::Duration;
 
 use fantastic_bundle::quote_str;
 use fantastic_kernel::{refusal as rf, Agent, AgentId, Kernel};
-use notify::event::EventKind;
+use notify::event::{EventKind, ModifyKind};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use serde_json::{json, Value};
 
@@ -236,6 +236,32 @@ fn layout(root: &Path, norms: &[String]) -> Layout {
     l
 }
 
+/// A watched folder that was deleted or moved away takes its watch with it, on every OS
+/// that watches the folder itself and not its path (FSEvents watches the path): each such
+/// folder of `batch` leaves `armed`, so [`settle`] arms the one now at that path. Returns
+/// the watched paths they report as.
+fn disarm(
+    batch: &[notify::Event],
+    dirs: &HashMap<PathBuf, String>,
+    armed: &mut BTreeSet<PathBuf>,
+) -> Vec<String> {
+    if cfg!(target_os = "macos") {
+        return Vec::new();
+    }
+    batch
+        .iter()
+        .filter(|ev| {
+            matches!(
+                ev.kind,
+                EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
+            )
+        })
+        .flat_map(|ev| &ev.paths)
+        .filter(|p| armed.remove(*p))
+        .filter_map(|p| dirs.get(p).cloned())
+        .collect()
+}
+
 /// Watch every directory the held paths need, then describe the disk again.
 /// Repeats until the description needs nothing new, so the returned layout was
 /// computed after every directory it names was armed: a change after that point
@@ -261,16 +287,23 @@ fn settle(
         }
         if let Some(w) = watcher.upgrade() {
             if let Ok(mut w) = w.lock() {
-                for d in &fresh {
-                    if let Err(e) = w.watch(d, RecursiveMode::NonRecursive) {
-                        if d.exists() {
+                for d in fresh {
+                    match w.watch(&d, RecursiveMode::NonRecursive) {
+                        Ok(()) => {
+                            armed.insert(d);
+                        }
+                        Err(e) if d.exists() => {
                             return Err(format!("{}: {e}", d.display()));
                         }
+                        // gone meanwhile: not armed, the next layout is without it
+                        Err(_) => {}
                     }
                 }
+                continue;
             }
         }
-        armed.extend(fresh);
+        // the watcher was dropped: nothing is armed any more, and the task ends
+        return Ok(lay);
     }
 }
 
@@ -471,6 +504,9 @@ fn rewatch(
                 }
             }
             first_pass = false;
+            // a held folder replaced within the batch is judged itself: no parent
+            // is watched to name it
+            let replaced = disarm(&batch, &lay.dirs, &mut armed);
             // re-arm closer to any held path whose folders have appeared since; a
             // failed re-arm keeps the layout the watch already has
             if let Ok(l) = settle(&root, &norms, &weak, &mut armed) {
@@ -487,7 +523,7 @@ fn rewatch(
             loop {
                 // the paths to judge: the path of every event (an access is no
                 // change), and every held path with no stamp (a pending one)
-                let mut touched: BTreeSet<String> = BTreeSet::new();
+                let mut touched: BTreeSet<String> = replaced.iter().cloned().collect();
                 for ev in &batch {
                     if matches!(ev.kind, EventKind::Access(_)) {
                         continue;

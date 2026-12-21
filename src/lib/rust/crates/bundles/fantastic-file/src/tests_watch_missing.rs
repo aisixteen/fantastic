@@ -322,3 +322,42 @@ async fn a_created_file_is_announced_added_once_then_modified() {
     );
     assert!(kinds.contains(&"modified".to_string()), "{kinds:?}");
 }
+
+/// The next `changed` for `path`, whatever its kind.
+async fn any_changed(rx: &mut fantastic_kernel::inbox::InboxReceiver, path: &str) -> String {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let item = rx.recv().await.expect("the inbox is open");
+            if item.payload["type"] == "changed" && item.payload["path"] == path {
+                return item.payload["kind"].as_str().unwrap_or("").to_string();
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("no changed event for {path}"))
+}
+
+/// #1325: a watched folder that is deleted and made again is watched again, whether the
+/// two changes are seen apart or as one.
+#[cfg(not(target_os = "macos"))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_watched_folder_deleted_and_made_again_still_reports_its_entries() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = kernel(&tmp, json!(["."])).await;
+    let d = tmp.path().join("served").join("d");
+    std::fs::create_dir(&d).unwrap();
+    let mut rx = inbox(&k).await;
+    call(&k, json!({"type": "watch_path", "path": "d"})).await;
+    std::fs::remove_dir(&d).unwrap();
+    assert_eq!(any_changed(&mut rx, "d").await, "deleted");
+    std::fs::create_dir(&d).unwrap();
+    assert_eq!(any_changed(&mut rx, "d").await, "added");
+    std::fs::write(d.join("one.txt"), "1").unwrap();
+    assert_eq!(any_changed(&mut rx, "d/one.txt").await, "added");
+    // both in one batch of events
+    std::fs::remove_dir_all(&d).unwrap();
+    std::fs::create_dir(&d).unwrap();
+    any_changed(&mut rx, "d").await;
+    std::fs::write(d.join("two.txt"), "2").unwrap();
+    assert_eq!(any_changed(&mut rx, "d/two.txt").await, "added");
+}
