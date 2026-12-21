@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::refusal::{self, refusal};
-use crate::{AgentId, Item, Kernel};
+use crate::{AgentId, Asker, Item, Kernel};
 
 /// The shapes a question takes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -199,6 +199,17 @@ async fn publish(kernel: &Arc<Kernel>, who: &AgentId, kind: &str, re: i64, asker
 
 /// `inquiry`: held as open; the pid it runs under is its `re`.
 pub async fn ask(who: &AgentId, a: Inquiry, kernel: &Arc<Kernel>) -> Value {
+    ask_for(who, Asker::current().as_ref(), a, kernel).await
+}
+
+/// [`ask`] from a later step of a verb, for the asker its dispatch captured: a step runs
+/// with no origin of its own.
+pub async fn ask_for(
+    who: &AgentId,
+    asker: Option<&Asker>,
+    a: Inquiry,
+    kernel: &Arc<Kernel>,
+) -> Value {
     let Some(re) = crate::current_task().map(|t| t.0) else {
         return refusal(
             refusal::NOT_CONNECTED,
@@ -211,7 +222,7 @@ pub async fn ask(who: &AgentId, a: Inquiry, kernel: &Arc<Kernel>) -> Value {
     let request_id = a.request_id.clone();
     let held = Held {
         re,
-        asker: crate::current_origin().map(|o| o.0),
+        asker: asker.and_then(Asker::id).map(|o| o.0.clone()),
         text: a.text.trim().to_string(),
         kind: a.kind,
         options: a.options,
@@ -252,6 +263,34 @@ pub fn list(who: &AgentId, a: &Inquiries, kernel: &Arc<Kernel>) -> Value {
     json!({"inquiries": mine})
 }
 
+/// Question `re` off the open list, with its place there; one that is not open is refused.
+fn take(kernel: &Arc<Kernel>, who: &AgentId, re: i64) -> Result<(usize, Held), Value> {
+    let _g = HELD.lock().expect("inquiries poisoned");
+    let mut list = open(kernel, who)?;
+    let Some(at) = list.iter().position(|q| q.re == re) else {
+        let mut r = refusal(
+            refusal::NOT_FOUND,
+            refusal::text(
+                "answer_inquiry.not_open",
+                &[("who", &who.to_string()), ("re", &re.to_string())],
+            ),
+        );
+        refusal::with(&mut r, "arg", json!("re"));
+        return Err(r);
+    };
+    let q = list.remove(at);
+    store(kernel, who, &list);
+    Ok((at, q))
+}
+
+/// Question `re` closed with no message to its asker: the holder's own call to it says
+/// the rest. One that is not open is refused.
+pub async fn close(who: &AgentId, re: i64, kernel: &Arc<Kernel>) -> Result<Held, Value> {
+    let (_, q) = take(kernel, who, re)?;
+    publish(kernel, who, "inquiry_closed", re, q.asker.as_deref()).await;
+    Ok(q)
+}
+
 /// `answer_inquiry`: the answer to the asker under the inquiry's pid; closed. The
 /// answer goes as `[reply to <re> · <agent id> inquiry]`, the shape every asker settles by.
 ///
@@ -262,26 +301,9 @@ pub fn list(who: &AgentId, a: &Inquiries, kernel: &Arc<Kernel>) -> Value {
 pub async fn answer(who: &AgentId, a: AnswerInquiry, kernel: &Arc<Kernel>) -> Value {
     let re = a.re;
     let text = a.answer.text();
-    let (at, q) = {
-        let _g = HELD.lock().expect("inquiries poisoned");
-        let mut list = match open(kernel, who) {
-            Ok(l) => l,
-            Err(e) => return e,
-        };
-        let Some(at) = list.iter().position(|q| q.re == re) else {
-            let mut r = refusal(
-                refusal::NOT_FOUND,
-                refusal::text(
-                    "answer_inquiry.not_open",
-                    &[("who", &who.to_string()), ("re", &re.to_string())],
-                ),
-            );
-            refusal::with(&mut r, "arg", json!("re"));
-            return r;
-        };
-        let q = list.remove(at);
-        store(kernel, who, &list);
-        (at, q)
+    let (at, q) = match take(kernel, who, re) {
+        Ok(taken) => taken,
+        Err(r) => return r,
     };
     let Some(asker) = q.asker.clone() else {
         return refusal(
