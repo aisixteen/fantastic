@@ -412,6 +412,8 @@ impl Kernel {
             .get(&AgentId::from(sid.as_str()))
             .map(|e| Arc::clone(&e))
         else {
+            // The plain answer on purpose (#1292): the memory store is kernel
+            // configuration, not an id an agent named, so no agent's reach applies.
             let mut r = crate::refusal::unknown_agent(&sid);
             crate::refusal::with(
                 &mut r,
@@ -610,6 +612,7 @@ impl Kernel {
             return json!({"flushed": 0});
         };
         let Some(store) = self.live(&store_id) else {
+            // The plain answer on purpose (#1292): kernel bookkeeping, no agent asked.
             return json!({
                 "flushed": 0,
                 "error": crate::refusal::unknown_agent(store_id.as_str()),

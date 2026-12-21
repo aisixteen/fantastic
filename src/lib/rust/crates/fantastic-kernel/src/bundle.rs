@@ -247,6 +247,9 @@ impl<T: Handler> Bundle for T {
         // built at runtime for it) judge the call; the handler gets a typed `Call` or
         // the call never reaches it.
         let Some(agent) = kernel.agents.get(agent_id).map(|e| Arc::clone(&e)) else {
+            // The plain answer on purpose (#1292): the send's target was resolved when it
+            // launched, so an agent missing here was deleted in flight. The caller did not
+            // guess this id, so listing the ids it reaches would not help it.
             return Ok((Some(crate::refusal::unknown_agent(agent_id.as_str())), None));
         };
         let dynamic = Handler::dynamic_verbs(self, &agent, kernel);

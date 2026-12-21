@@ -127,6 +127,8 @@ pub async fn remote_docs<F>(
     F: FnOnce(Value) + Send + 'static,
 {
     let Some(target) = kernel.qualified_target(qualified) else {
+        // The plain answer on purpose (#1292): a remote docs lookup has no agent caller
+        // whose `can` lines could be listed (see `Kernel::unknown_to`).
         return then(crate::refusal::unknown_agent(qualified));
     };
     let mut ask = json!({"type": "reflect"});

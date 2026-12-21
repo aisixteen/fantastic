@@ -358,6 +358,8 @@ impl Kernel {
     ) -> Result<AskerCreate, Value> {
         let supplied = record.get("id").and_then(Value::as_str).map(str::to_string);
         let Some(asker) = crate::send::origin_scope() else {
+            // The plain answer on purpose (#1292): with no origin scope there is no asker
+            // whose `can` lines could be listed.
             return Err(crate::refusal::unknown_agent(parent.as_str()));
         };
         let Some(p) = self.resolve_target(parent.as_str()) else {
