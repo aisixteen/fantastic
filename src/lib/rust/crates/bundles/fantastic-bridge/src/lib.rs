@@ -1438,7 +1438,7 @@ async fn serve_inbound_call(
             })
             .await;
         let data = fantastic_io_bridge::inbound::ack_value(&ack);
-        let _ = state
+        let sent = state
             .transport
             .send_held(transport::Frame::Text(
                 json!({"type": "reply", "id": corr_id, "data": data}),
@@ -1446,6 +1446,9 @@ async fn serve_inbound_call(
             .await;
         if ack.status != fantastic_kernel::Status::Accepted {
             // refused at launch: the refusal is the whole answer
+            if let Err(e) = sent {
+                answer_not_sent(&state, &corr_id, ack.status, &e).await;
+            }
             open.lock().expect("open calls poisoned").remove(&corr_id);
             return;
         }
@@ -1473,10 +1476,8 @@ async fn ship_settle(state: &Arc<BridgeState>, corr_id: &str, out: fantastic_ker
         payload["secret"] = json!(out.secret);
     }
     let mut env = json!({"type": "event", "payload": payload});
-    match out.body {
-        None => {
-            let _ = state.transport.send_held(transport::Frame::Text(env)).await;
-        }
+    let frame = match out.body {
+        None => transport::Frame::Text(env),
         Some(reply_body) => {
             // Binary settle frame — the body rides raw at `["payload", "data", …its
             // slot]` (`…, "bytes"]` for a `read_stream` chunk), `null` there on the
@@ -1487,12 +1488,38 @@ async fn ship_settle(state: &Arc<BridgeState>, corr_id: &str, out: fantastic_ker
                 reply_body.bytes,
             );
             let _ = fantastic_bundle::path::place(&mut env, &at.path, Value::Null);
-            let _ = state
-                .transport
-                .send_held(transport::Frame::Binary(env, at))
-                .await;
+            transport::Frame::Binary(env, at)
         }
+    };
+    if let Err(e) = state.transport.send_held(frame).await {
+        answer_not_sent(state, corr_id, out.status, &e).await;
     }
+}
+
+/// An answer whose own write failed is not sent again (the peer may never take it): the
+/// caller is told so in its place, once.
+async fn answer_not_sent(
+    state: &Arc<BridgeState>,
+    corr_id: &str,
+    status: fantastic_kernel::Status,
+    e: &TransportError,
+) {
+    let text = REFUSALS.render(
+        "answer_not_sent",
+        &[("status", status.as_str()), ("e", &transport_error_text(e))],
+    );
+    let out = fantastic_kernel::Outcome::new(
+        None,
+        fantastic_kernel::Status::Errored,
+        fantastic_kernel::refusal(fantastic_kernel::refusal::TRANSPORT_ERROR, text),
+    );
+    let payload = fantastic_io_bridge::inbound::settle_payload(json!(corr_id), &out);
+    let _ = state
+        .transport
+        .send_held(transport::Frame::Text(
+            json!({"type": "event", "payload": payload}),
+        ))
+        .await;
 }
 
 /// Every event already queued for a watch the far side holds through this leg,
@@ -1603,9 +1630,9 @@ async fn serve_watch(leg: &AgentId, state: &Arc<BridgeState>, kernel: &Arc<Kerne
                 {
                     let mut g = rx.lock().await;
                     while let Some(item) = g.try_recv() {
-                        if send_event(&transport, &tag, item).await.is_err() {
-                            return;
-                        }
+                        // one that did not go out is lost; the end of the link ends
+                        // this task ([`drop_served`])
+                        let _ = send_event(&transport, &tag, item).await;
                     }
                 }
                 ready.ready().await;

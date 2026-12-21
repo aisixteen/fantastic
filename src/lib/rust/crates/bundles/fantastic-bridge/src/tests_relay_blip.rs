@@ -59,12 +59,17 @@ async fn deliver(relay: &mut Relay, frame: Value) {
     relay.send(Message::Text(env.to_string())).await.unwrap();
 }
 
-/// `hold` answers once `go` is told.
+/// More than the test relay (tungstenite's default frame cap, 16 MiB) takes in a frame.
+fn too_big() -> String {
+    "x".repeat(17 * 1024 * 1024)
+}
+
+/// `hold` answers once `go` is told; `big` answers more than the relay takes in a frame.
 struct Holder {
     go: Arc<tokio::sync::Notify>,
 }
 
-fantastic_kernel::stand_in_verbs!(holder_verbs { Hold "hold" {} });
+fantastic_kernel::stand_in_verbs!(holder_verbs { Hold "hold" {}, Big "big" {} });
 
 #[async_trait]
 impl Handler for Holder {
@@ -92,6 +97,7 @@ impl Handler for Holder {
                 self.go.notified().await;
                 Ok(Some(json!({"held": true})))
             }
+            holder_verbs::Call::Big(_) => Ok(Some(json!({"pad": too_big()}))),
             holder_verbs::Call::Reflect(_) => {
                 Ok(Some(json!({"id": id.0, "sentence": "holder", "verbs": {}})))
             }
@@ -239,4 +245,56 @@ async fn what_the_leg_serves_during_an_outage_goes_out_on_the_next_socket() {
     tick(2).await;
     let live = sent(&mut relay, "a live event", is_tick).await;
     assert_eq!(live["payload"]["n"], 2, "{live}");
+}
+
+/// A FRAME THE RELAY DOES NOT TAKE costs one socket, not every next one: the event is not
+/// sent again, and the call whose settle it was is answered with a refusal in its place.
+/// What comes after goes out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_frame_the_relay_refuses_is_not_sent_on_every_next_socket() {
+    /// The relay reads until the frame it does not take, and ends the socket on it.
+    async fn refuse(mut relay: Relay) {
+        tokio::time::timeout(BOUND, async {
+            while let Some(Ok(_)) = relay.next().await {}
+        })
+        .await
+        .expect("the frame came");
+    }
+    let tmp = TempDir::new().unwrap();
+    let (kernel, id, listener, mut relay, _go) = leg(&tmp, "blip_big").await;
+    let held = AgentId::from("held");
+    deliver(&mut relay, json!({"type": "watch", "src": "held"})).await;
+    // a call after the watch: once it is answered, the watch is in place
+    let call = |n: &str, verb: &str| json!({"type": "call", "id": n, "target": "held", "payload": {"type": verb}});
+    let settle_of = |n: &'static str| {
+        move |f: &Value| f["payload"]["type"] == "settle" && f["payload"]["re"] == n
+    };
+    deliver(&mut relay, call("c0", "reflect")).await;
+    sent(&mut relay, "the first settle", settle_of("c0")).await;
+    let emit = |p: Value| fantastic_kernel::send::as_operator(kernel.emit(&held, p));
+
+    emit(json!({"type": "blob", "pad": too_big()})).await;
+    refuse(relay).await;
+    let mut relay = accept(&listener).await;
+    emit(json!({"type": "tick", "n": 1})).await;
+    let is_event = |f: &Value| f["src"] == "held";
+    let next = sent(&mut relay, "the event after it", is_event).await;
+    assert_eq!(next["payload"], json!({"type": "tick", "n": 1}));
+
+    deliver(&mut relay, call("c1", "big")).await;
+    refuse(relay).await;
+    let mut relay = accept(&listener).await;
+    let settle = sent(&mut relay, "an answer to the call", settle_of("c1")).await;
+    assert_eq!(settle["payload"]["status"], "errored", "{settle}");
+    assert_eq!(settle["payload"]["data"]["reason"], "transport_error");
+    let error = settle["payload"]["data"]["error"].as_str().unwrap();
+    assert!(
+        error.starts_with("bridge: the call ended (completed), but its answer could not be sent: "),
+        "{error}"
+    );
+    emit(json!({"type": "tick", "n": 2})).await;
+    let next = sent(&mut relay, "a live event", is_event).await;
+    assert_eq!(next["payload"], json!({"type": "tick", "n": 2}));
+    let r = ask(&kernel, &id, json!({"type": "reflect"})).await;
+    assert_eq!(r["connected"], true, "{r}");
 }

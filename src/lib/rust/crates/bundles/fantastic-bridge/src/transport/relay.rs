@@ -102,8 +102,10 @@ where
     <S as futures_util::Sink<Message>>::Error: std::fmt::Display,
 {
     let mut guard = sink.lock().await;
-    let Some(s) = guard.as_mut() else {
-        return Err(SendFail::NotConnected);
+    // a socket seen to drop is none, also before its writer is taken away
+    let s = match guard.as_mut() {
+        Some(s) if *connected.borrow() => s,
+        _ => return Err(SendFail::NotConnected),
     };
     let failed = match tokio::time::timeout(SEND_TIMEOUT, s.send(msg)).await {
         Ok(Ok(())) => return Ok(()),
@@ -779,18 +781,24 @@ impl BridgeTransport for RelayTransport {
             .map_err(TransportError::from)
     }
 
-    /// A failed write ended its socket, so each round waits for the next one; `close`
-    /// ends the wait.
+    /// Waits for a socket, then writes once: a frame whose own write ended the socket (the
+    /// relay does not take it, or too slowly) would end every next one too. `close` ends
+    /// the wait.
     async fn send_held(&self, frame: Frame) -> Result<(), TransportError> {
         let msg = self.tunnel(frame);
         let mut up = self.connected.subscribe();
         loop {
-            let Err(e) = send_bounded(&self.sink, &self.connected, msg.clone()).await else {
-                return Ok(());
+            let fail = match send_bounded(&self.sink, &self.connected, msg.clone()).await {
+                Ok(()) => return Ok(()),
+                Err(fail) => fail,
             };
             let closed = || self.closed.load(Ordering::SeqCst);
-            if !self.heals || closed() || up.wait_for(|up| *up || closed()).await.is_err() {
-                return Err(e.into());
+            if matches!(fail, SendFail::Failed(_))
+                || !self.heals
+                || closed()
+                || up.wait_for(|up| *up || closed()).await.is_err()
+            {
+                return Err(fail.into());
             }
         }
     }

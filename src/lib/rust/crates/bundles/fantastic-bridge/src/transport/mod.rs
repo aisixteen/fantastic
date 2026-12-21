@@ -129,9 +129,9 @@ pub trait BridgeTransport: Send + Sync {
     }
 
     /// Push a frame nothing would send again: a served call's answer, a watched
-    /// agent's event. A transport that dials again by itself keeps it over a dropped
-    /// socket and sends it on the next one; an `Err` is then the link's end. Default:
-    /// one send.
+    /// agent's event. A transport that dials again by itself keeps it while there is no
+    /// socket and sends it on the next one. It is written ONCE: an `Err` is that write's
+    /// failure, or the link's end. Default: one send.
     async fn send_held(&self, frame: Frame) -> Result<(), TransportError> {
         match frame {
             Frame::Text(v) => self.send_frame(v).await,
