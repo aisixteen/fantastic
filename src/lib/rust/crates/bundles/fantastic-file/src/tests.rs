@@ -843,7 +843,7 @@ async fn only_a_line_on_the_bridge_lets_an_agent_call_it() {
     std::fs::write(dir.join("a.txt"), b"A").unwrap();
     let kernel = mk_kernel(&tmp).await;
     callers(&kernel);
-    let unknown = fantastic_kernel::refusal::unknown_agent("fb");
+    let unknown = fantastic_kernel::test_support::unknown_to(&kernel, "stranger", "fb");
     for payload in [
         json!({"type": "list"}),
         json!({"type": "read", "path": "a.txt"}),
@@ -1383,7 +1383,7 @@ async fn a_caller_with_no_line_is_refused_identically_on_both_channels() {
     std::fs::write(served(&tmp).join("a.txt"), b"A").unwrap();
     let kernel = mk_kernel_with(&tmp, json!({"allow": ["."]})).await;
     callers(&kernel);
-    let unknown = fantastic_kernel::refusal::unknown_agent("fb").to_string();
+    let unknown = fantastic_kernel::test_support::unknown_to(&kernel, "stranger", "fb").to_string();
     for header in [
         json!({"type": "read_stream", "path": "a.txt"}),
         json!({"type": "read", "path": "a.txt"}),

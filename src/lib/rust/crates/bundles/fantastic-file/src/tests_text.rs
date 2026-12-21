@@ -386,7 +386,11 @@ async fn only_a_caller_with_a_line_edits() {
         }
     };
     let r = edit("stranger").await;
-    assert_eq!(r, fantastic_kernel::refusal::unknown_agent("fb"), "{r}");
+    assert_eq!(
+        r,
+        fantastic_kernel::test_support::unknown_to(&k, "stranger", "fb"),
+        "{r}"
+    );
     assert_eq!(text_of(&tmp, "m.py"), "a = 1\n");
     let r = edit("editor").await;
     assert!(r.get("error").is_none(), "{r}");

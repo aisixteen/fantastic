@@ -132,9 +132,10 @@ fn all() -> Value {
     json!({"call": ["*"]})
 }
 
-/// The refusal a caller that holds nothing on `target` gets: the answer for a missing id.
-fn unknown(target: &str) -> Value {
-    crate::refusal::unknown_agent(target)
+/// The refusal `caller` gets on a `target` it holds nothing on: the answer for a
+/// missing id, its text naming the ids the caller's own lines reach (#1292).
+fn unknown(k: &Kernel, caller: &str, target: &str) -> Value {
+    k.unknown_to(Some(&AgentId::from(caller)), target)
 }
 
 fn is_not_allowed(r: &Value, arg: &str) -> bool {
@@ -174,9 +175,9 @@ async fn one_line_on_the_caller_decides_and_the_target_keeps_no_list() {
     assert_eq!(r["id"], "a", "own tree: {r}");
     // no line: the answer for a missing id, byte for byte
     let denied = send_as(&k, "a", "b", json!({"type": "reflect"})).await;
-    assert_eq!(denied, unknown("b"));
+    assert_eq!(denied, unknown(&k, "a", "b"));
     let missing = send_as(&k, "a", "no_such_id", json!({"type": "reflect"})).await;
-    assert_eq!(missing, unknown("no_such_id"));
+    assert_eq!(missing, unknown(&k, "a", "no_such_id"));
     assert!(
         denied.get("side").is_none() && denied.get("agents").is_none(),
         "{denied}"
@@ -192,7 +193,7 @@ async fn one_line_on_the_caller_decides_and_the_target_keeps_no_list() {
     );
     // one-way
     let r = send_as(&k, "b", "a", json!({"type": "reflect"})).await;
-    assert_eq!(r, unknown("a"));
+    assert_eq!(r, unknown(&k, "b", "a"));
 }
 
 /// The operator's hand writes `can` on `id` (every line replaced).
@@ -235,7 +236,7 @@ async fn position_parent_siblings_and_lines_that_reach_a_tree() {
     // the parent is not in the child's tree
     assert_eq!(
         send_as(&k, "c", "a", json!({"type": "ping"})).await,
-        unknown("a")
+        unknown(&k, "c", "a")
     );
     holds(&k, "c", json!({"$parent": call(&["ping"])}));
     assert_eq!(
@@ -250,7 +251,7 @@ async fn position_parent_siblings_and_lines_that_reach_a_tree() {
     // a sibling's child
     assert_eq!(
         send_as(&k, "b", "c", json!({"type": "reflect"})).await,
-        unknown("c")
+        unknown(&k, "b", "c")
     );
     holds(&k, "b", json!({"a": call(&["reflect"])}));
     assert_eq!(
@@ -277,7 +278,7 @@ async fn the_writer_subset_and_the_cap_refuse_a_hand_out_the_writer_cannot_make(
     );
     assert_eq!(
         send_as(&k, "c", "records", json!({"type": "reflect"})).await,
-        unknown("records")
+        unknown(&k, "c", "records")
     );
     holds(&k, "a", json!({"records": call(&["reflect"])}));
     let r = write_can(&k, "rest", "c", json!({"records": call(&["reflect"])})).await;
@@ -328,7 +329,7 @@ async fn nothing_writes_upward() {
         json!({"type": "update_agent", "id": "rest", "description": "x"}),
     )
     .await;
-    assert_eq!(r, unknown("rest"), "the parent's record");
+    assert_eq!(r, unknown(&k, "a", "rest"), "the parent's record");
 }
 
 #[tokio::test]
@@ -352,7 +353,7 @@ async fn a_line_is_checked_at_the_write() {
         assert_eq!(can_of(&k, "b"), before, "{can}");
     }
     let r = write_can(&k, "rest", "b", json!({"nobody_here": all()})).await;
-    assert_eq!(r, unknown("nobody_here"));
+    assert_eq!(r, unknown(&k, "rest", "nobody_here"));
 }
 
 /// A delete the caller's lines do not hold is named in the kernel texts' words
@@ -400,11 +401,11 @@ async fn ids_are_reusable_and_a_delete_takes_the_lines_and_the_subtree() {
         can_of(&k, "a")
     );
     let r = write_can(&k, "rest", "c", json!({"b": all()})).await;
-    assert_eq!(r, unknown("b"), "a new line on the absent id");
+    assert_eq!(r, unknown(&k, "rest", "b"), "a new line on the absent id");
     make(&k, "rest", "b", Value::Null).await;
     assert_eq!(
         send_as(&k, "a", "b", json!({"type": "reflect"})).await,
-        unknown("b"),
+        unknown(&k, "a", "b"),
         "the old line is gone"
     );
     holds(&k, "a", json!({"b": call(&["reflect"])}));
@@ -594,4 +595,81 @@ mod marks {
         assert!(got.lock().expect("got").is_empty(), "a refused write ran");
         assert!(!rows_blob(&k).contains("BAD-CLEAR"));
     }
+}
+
+/// #1292: an agent's unknown answer names the ids its own `can` lines reach, in
+/// record order, each once, a `$parent` line as its parent's id; the same text for
+/// a missing id and a hidden one, on a send, a reflect and a kernel verb's operand.
+/// The operator's stays the plain one. Text only: the fields are the plain ones.
+#[tokio::test]
+async fn the_unknown_answer_names_the_ids_the_caller_reaches() {
+    let (k, _got, _t) = wire_kernel();
+    for id in [
+        "worker_exec",
+        "worker_files",
+        "provider",
+        "memory",
+        "hidden",
+    ] {
+        make(&k, "kernel_state", id, Value::Null).await;
+    }
+    // the worker's parent holds what the worker is given: the cap keeps its lines
+    make(
+        &k,
+        "kernel_state",
+        "lead",
+        json!({
+            "worker_exec": all(),
+            "worker_files": {"call": ["*"], "create": {"who": ["*"], "what": "*"}},
+            "provider": all(),
+            "memory": all(),
+        }),
+    )
+    .await;
+    make(
+        &k,
+        "lead",
+        "worker",
+        json!({
+            "worker_exec": call(&["run"]),
+            "worker_files": {"call": ["read"], "create": {"who": ["*"], "what": "*"}},
+            "provider": call(&["complete"]),
+            "memory": call(&["append"]),
+            "$parent": call(&["send"]),
+        }),
+    )
+    .await;
+    let want =
+        "no agent 'FILES'; you reach: worker_exec, worker_files, provider, memory, lead ($parent)";
+    let missing = send_as(&k, "worker", "FILES", json!({"type": "ping"})).await;
+    assert_eq!(missing["error"], want, "{missing}");
+    let keys: Vec<&String> = missing.as_object().unwrap().keys().collect();
+    assert_eq!(keys, ["error", "reason"], "{missing}");
+    assert_eq!(missing["reason"], "unknown_agent");
+    // a hidden id answers the same bytes, its own id named
+    let hidden = send_as(&k, "worker", "hidden", json!({"type": "ping"})).await;
+    assert_eq!(
+        hidden,
+        json!({"error": want.replace("'FILES'", "'hidden'"), "reason": "unknown_agent"})
+    );
+    let reflect = send_as(&k, "worker", "hidden", json!({"type": "reflect"})).await;
+    assert_eq!(reflect, hidden);
+    // a kernel verb's operand: missing and hidden alike
+    let upd = |id: &str| json!({"type": "update_agent", "id": id, "description": "x"});
+    let gone = send_as(&k, "worker", "kernel", upd("nope")).await;
+    assert_eq!(gone["error"], want.replace("'FILES'", "'nope'"), "{gone}");
+    let seen = send_as(&k, "worker", "kernel", upd("hidden")).await;
+    assert_eq!(seen, hidden, "{seen}");
+    // an agent with no line: told its `can` names none
+    make(&k, "kernel_state", "bare", Value::Null).await;
+    let r = send_as(&k, "bare", "FILES", json!({"type": "ping"})).await;
+    assert_eq!(
+        r,
+        json!({"error": "no agent 'FILES'; your `can` names no agent", "reason": "unknown_agent"})
+    );
+    // the operator: the plain answer
+    assert_eq!(
+        op(&k, "FILES", json!({"type": "ping"})).await,
+        crate::refusal::unknown_agent("FILES")
+    );
 }

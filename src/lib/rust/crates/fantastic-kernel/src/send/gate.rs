@@ -269,6 +269,53 @@ impl Kernel {
         sibling && self.held(caller, parent) != Held::Nothing
     }
 
+    /// The ids `caller`'s own `can` lines name (#1292), in record order, each once:
+    /// a literal id as written, a `$parent` line as its parent's id (when it has
+    /// one). Only the caller's own lines: what its ancestors hold is not its to
+    /// call by name. Read off the caller alone, never the target, so naming them
+    /// in a refusal says nothing about the id that was refused.
+    pub(crate) fn reach_of(&self, caller: &AgentId) -> Vec<String> {
+        let Some(me) = self.agents.get(caller).map(|e| Arc::clone(&e)) else {
+            return Vec::new();
+        };
+        let can = me
+            .meta
+            .read()
+            .expect("meta lock poisoned")
+            .get("can")
+            .cloned()
+            .unwrap_or(Value::Null);
+        let mut ids: Vec<String> = Vec::new();
+        for line in lines_of(&can) {
+            let id = match line.target {
+                crate::authz::Target::Id(t) => t,
+                crate::authz::Target::Parent => match me.parent_id.as_ref() {
+                    Some(p) => {
+                        crate::refusal::text("unknown_agent.reach_parent", &[("id", p.as_str())])
+                    }
+                    None => continue,
+                },
+            };
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        ids
+    }
+
+    /// THE UNKNOWN ANSWER to `caller` for the address `shown`: for an agent, the
+    /// one whose text names the ids it reaches ([`Self::reach_of`],
+    /// [`crate::refusal::unknown_agent_reaching`]); for the operator (`None`), the
+    /// plain one. Every place that answers an agent "no such agent" for an id it
+    /// named answers through here, so a missing id and a hidden one stay the same
+    /// bytes.
+    pub(crate) fn unknown_to(&self, caller: Option<&AgentId>, shown: &str) -> Value {
+        match caller {
+            Some(c) => crate::refusal::unknown_agent_reaching(shown, &self.reach_of(c)),
+            None => crate::refusal::unknown_agent(shown),
+        }
+    }
+
     /// May `origin` receive the outcome of execution `execution_id`, joining it
     /// on `target`? Returns a denial, or None.
     ///
@@ -285,6 +332,8 @@ impl Kernel {
         let joiner = origin.as_ref()?;
         match self.ledger.originator(execution_id) {
             Some(Some(o)) if &o == joiner => None,
+            // the plain answer: the joiner passed the gate on the target, so the
+            // ids it reaches would only name the target back to it
             _ => Some(crate::refusal::unknown_agent(target.id.as_str())),
         }
     }
@@ -330,7 +379,7 @@ impl Kernel {
         what: impl FnOnce() -> String,
     ) -> Value {
         if !self.covers(caller, target) {
-            return crate::refusal::unknown_agent(shown);
+            return self.unknown_to(Some(caller), shown);
         }
         let t = fantastic_bundle::quote_str(target.as_str());
         crate::refusal::not_allowed(
@@ -362,7 +411,7 @@ impl Kernel {
         shown: &str,
     ) -> Value {
         if !self.covers(caller, &target.id) {
-            return crate::refusal::unknown_agent(shown);
+            return self.unknown_to(Some(caller), shown);
         }
         let on_root = target.parent_id.is_none();
         if is_kernel_verb(verb) && !on_root {

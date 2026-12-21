@@ -1431,7 +1431,11 @@ pub(crate) mod create_tests {
         )
         .await
         .result;
-        assert_eq!(r, fantastic_kernel::unknown_agent("box"), "{r}");
+        assert_eq!(
+            r,
+            fantastic_kernel::test_support::unknown_to(&h.kernel, "inside", "box"),
+            "{r}"
+        );
         fantastic_kernel::test_support::grant(
             &h.kernel,
             "inside",
@@ -1452,7 +1456,11 @@ pub(crate) mod create_tests {
         )
         .await
         .result;
-        assert_eq!(r, fantastic_kernel::unknown_agent("box2"), "{r}");
+        assert_eq!(
+            r,
+            fantastic_kernel::test_support::unknown_to(&h.kernel, "inside", "box2"),
+            "{r}"
+        );
         let r = fantastic_kernel::test_support::as_agent("inside", async {
             cps::asker_op(
                 &h,

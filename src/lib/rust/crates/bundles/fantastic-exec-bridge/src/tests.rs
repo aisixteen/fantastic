@@ -493,7 +493,7 @@ async fn only_a_line_on_the_bridge_lets_an_agent_run_a_job() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
     callers(&kernel, &a);
-    let unknown = fantastic_kernel::refusal::unknown_agent(a.as_str());
+    let unknown = fantastic_kernel::test_support::unknown_to(&kernel, "stranger", a.as_str());
     for p in [
         json!({"type": "start", "command": "echo", "args": ["x"]}),
         json!({"type": "status"}),
@@ -1740,7 +1740,7 @@ async fn mail_without_a_line_never_reaches_the_program() {
         kernel.inboxes.contains_key(&AgentId::from("_xbself_9006")),
         "the owner proxy never registered"
     );
-    let unknown = fantastic_kernel::refusal::unknown_agent(a.as_str());
+    let unknown = fantastic_kernel::test_support::unknown_to(&kernel, "stranger", a.as_str());
     for p in [
         json!({"type": "status"}),
         json!({"type": "probe_mail", "x": "TEST-VALUE-MAIL"}),
@@ -1798,7 +1798,7 @@ async fn a_refused_mail_is_never_queued_for_the_program() {
     let out = send_as(&kernel, "stranger", &a, json!({"type": "probe_mail"})).await;
     assert_eq!(
         out,
-        fantastic_kernel::refusal::unknown_agent(a.as_str()),
+        fantastic_kernel::test_support::unknown_to(&kernel, "stranger", a.as_str()),
         "{out}"
     );
     send_as(&kernel, "holder", &a, json!({"type": "after"})).await;

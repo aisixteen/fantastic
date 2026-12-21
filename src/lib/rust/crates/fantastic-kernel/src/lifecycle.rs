@@ -361,7 +361,7 @@ impl Kernel {
             return Err(crate::refusal::unknown_agent(parent.as_str()));
         };
         let Some(p) = self.resolve_target(parent.as_str()) else {
-            return Err(crate::refusal::unknown_agent(parent.as_str()));
+            return Err(self.unknown_to(asker.as_ref(), parent.as_str()));
         };
         let bundle = record
             .get("handler_module")
@@ -531,7 +531,7 @@ fn stage(
     // `parent_id` NAMES THE OWNER. It is a real, REQUIRED argument — resolved
     // like a send target (the reserved `kernel` address included), never defaulted.
     let Some(parent) = kernel.resolve_target(pid) else {
-        return Err(crate::refusal::unknown_agent(pid));
+        return Err(kernel.unknown_to(caller, pid));
     };
     let parent = &parent;
 
@@ -992,7 +992,7 @@ pub(crate) async fn delete_agent(
     // THE ONE REFUSAL SHAPE, py-canonical: a code to branch on and `deleted:false`
     // so a caller reading that field is not told a typo succeeded.
     let unknown = || {
-        let mut r = crate::refusal::unknown_agent(id_str);
+        let mut r = kernel.unknown_to(caller, id_str);
         crate::refusal::with(&mut r, "deleted", json!(false));
         r
     };

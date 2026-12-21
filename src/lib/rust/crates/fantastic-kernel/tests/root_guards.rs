@@ -224,7 +224,7 @@ async fn a_grandchilds_line_on_the_root_is_capped_by_its_parent() {
     .await;
     assert_eq!(
         denial,
-        fantastic_kernel::unknown_agent("kernel"),
+        fantastic_kernel::test_support::unknown_to(&kernel, "leaf", "kernel"),
         "{denial}"
     );
 }

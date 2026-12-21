@@ -40,12 +40,26 @@ fn has_none_of(reply: &Value, keys: &[&str]) -> bool {
     keys.iter().all(|k| reply.get(*k).is_none())
 }
 
-/// The kernel's unknown answer for `aid`: no side, no hint, no ids.
+/// The kernel's unknown answer for `aid`: no side, no hint, no ids. Its text is
+/// `no agent '<aid>'`, which the kernel follows, for an agent caller, with the ids
+/// that caller's own lines reach (#1292): `; you reach: <ids>`, or `; your `can`
+/// names no agent` when it holds none.
 #[must_use]
 pub fn is_unknown(reply: &Value, aid: &str) -> bool {
+    let head = format!("no agent '{aid}'");
+    let text_ok = reply["error"]
+        .as_str()
+        .and_then(|e| e.strip_prefix(&head))
+        .is_some_and(|rest| {
+            rest.is_empty()
+                || rest == "; your `can` names no agent"
+                || rest
+                    .strip_prefix("; you reach: ")
+                    .is_some_and(|ids| !ids.is_empty())
+        });
     reply.is_object()
         && reply["reason"] == "unknown_agent"
-        && reply["error"] == format!("no agent '{aid}'").as_str()
+        && text_ok
         && has_none_of(reply, &["side", "hint", "ids"])
 }
 
@@ -87,6 +101,23 @@ mod tests {
         ));
         assert!(!is_unknown(
             &json!({"reason": "unknown_agent", "error": "no agent 'b'", "hint": "x"}),
+            "b"
+        ));
+        // an agent caller's: the ids it reaches, or that it holds none (#1292)
+        assert!(is_unknown(
+            &json!({"reason": "unknown_agent", "error": "no agent 'b'; you reach: a, c"}),
+            "b"
+        ));
+        assert!(is_unknown(
+            &json!({"reason": "unknown_agent", "error": "no agent 'b'; your `can` names no agent"}),
+            "b"
+        ));
+        assert!(!is_unknown(
+            &json!({"reason": "unknown_agent", "error": "no agent 'b'; you reach: "}),
+            "b"
+        ));
+        assert!(!is_unknown(
+            &json!({"reason": "unknown_agent", "error": "no agent 'bb'; you reach: a"}),
             "b"
         ));
         assert!(is_not_allowed(
