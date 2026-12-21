@@ -444,7 +444,13 @@ impl Pair {
         let booted = op(&self.ka, &self.leg, json!({"type": "boot"}))
             .await
             .result;
-        assert_eq!(booted["booted"], json!(true), "{:?}: {booted}", self.wire);
+        // a `ws` leg dials by itself too: `already` when its own dial was first
+        assert!(
+            booted["booted"] == json!(true)
+                || (matches!(self.wire, Wire::Ws) && booted["already"] == json!(true)),
+            "{:?}: {booted}",
+            self.wire
+        );
         if let (Link::Memory(slot), Some(half)) = (&self.link, half) {
             let pipe = Pipe::open(self.port, &self.b_web, half).await;
             *slot.lock().unwrap() = Some(pipe);

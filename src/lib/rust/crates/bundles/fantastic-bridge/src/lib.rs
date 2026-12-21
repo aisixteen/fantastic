@@ -540,6 +540,12 @@ macro_rules! bridge_handler {
 
             async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
                 let _ = shutdown_reply(agent_id, kernel).await;
+                kernel
+                    .extension::<WsDialing>("bridge.ws_dialing")
+                    .0
+                    .lock()
+                    .expect("ws dialing poisoned")
+                    .remove(agent_id);
                 Ok(())
             }
 
@@ -763,6 +769,19 @@ fn reflect_reply(family: Family, agent_id: &AgentId, kernel: &Kernel) -> Value {
 /// What runs with a boot's reply ([`boot_relay`]).
 type BootDone = Box<dyn FnOnce(Value) -> futures_util::future::BoxFuture<'static, ()> + Send>;
 
+/// ONE DIAL AT A TIME PER `ws` LEG (#1329), held from the check for a live link until the
+/// new one is published: a `boot` that meets the leg's own redial finds that link instead
+/// of making another. The far side keeps one connection per calling kernel and ends the
+/// other for good. Kept ON the kernel.
+#[derive(Default)]
+struct WsDialing(Mutex<HashMap<AgentId, Arc<AsyncMutex<()>>>>);
+
+fn ws_dialing(kernel: &Kernel, agent_id: &AgentId) -> Arc<AsyncMutex<()>> {
+    let on_kernel = kernel.extension::<WsDialing>("bridge.ws_dialing");
+    let mut legs = on_kernel.0.lock().expect("ws dialing poisoned");
+    Arc::clone(legs.entry(agent_id.clone()).or_default())
+}
+
 /// `boot` / `reconnect` as a CALL: a `ws` leg's dial is its own I/O and answers now; a
 /// relay leg's dial reads its password first, a STEP (#795), so the call defers and
 /// its steps settle it (nothing settles in a kernel bookkeeping run: the steps run).
@@ -778,6 +797,8 @@ async fn boot_call(
     }
     match family {
         Family::Ws => {
+            let dialing = ws_dialing(kernel, agent_id);
+            let _one = dialing.lock().await;
             let v = boot_ws(agent_id, kernel, HashSet::new()).await;
             // a record that names an address: the dial failed, not the leg
             if v.get("error").is_some()
@@ -819,7 +840,8 @@ fn boot_kind(agent_id: &AgentId, kernel: &Kernel) -> Result<String, Value> {
 
 /// A `ws` leg's `boot`, with the remote agents a dropped link was watching: the new
 /// link asks the far side for each of them again, so a watcher of this leg keeps
-/// receiving without subscribing anew. A plain `boot` carries none.
+/// receiving without subscribing anew. A plain `boot` carries none. The caller holds the
+/// leg's [`ws_dialing`].
 ///
 /// Boxed: the read loop `boot` spawns redials through this very function, and a
 /// boxed `Send` future breaks the cycle the compiler would otherwise chase.
@@ -1911,12 +1933,14 @@ async fn redial(agent_id: &AgentId, dropped: &Arc<BridgeState>, kernel: &Arc<Ker
     // closing settles it, so `boot` rebuilds instead of answering `already`.
     dropped.transport.close().await;
     let watched = dropped.watching.lock().expect("watching poisoned").clone();
+    let dialing = ws_dialing(kernel, agent_id);
     let mut attempt = 0u32;
     loop {
         let wait = redial_delay(attempt);
         if !wait.is_zero() {
             tokio::time::sleep(wait).await;
         }
+        let _one = dialing.lock().await;
         let current = bridges(kernel).lock().get(agent_id).cloned();
         if !current.is_some_and(|c| Arc::ptr_eq(&c, dropped)) {
             return;

@@ -208,6 +208,38 @@ async fn a_leg_whose_first_dial_fails_is_redialled_until_the_far_end_is_up() {
     assert_eq!(r["connected"], true, "{r}");
 }
 
+/// ONE DIAL AT A TIME PER LEG (#1329): a `boot` sent while the leg's own redial is dialling
+/// waits for that dial and finds its link, it does not dial beside it. Two connections of
+/// one leg say hello with one guid, and the far side ends one of them for good.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_boot_during_the_legs_redial_makes_no_second_connection() {
+    let tmp = TempDir::new().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    drop(listener);
+    let (kernel, bid, mut rx) = ws_leg(&tmp, "rd_one", addr.port()).await;
+    let failed = ask(&kernel, &bid, json!({"type": "boot"})).await;
+    assert!(failed["error"].is_string(), "{failed}");
+    // the redial's dial is under way: its socket is taken, its handshake not answered yet
+    let listener = TcpListener::bind(addr).await.unwrap();
+    let (stream, _) = tokio::time::timeout(BOUND, listener.accept())
+        .await
+        .expect("the leg redialled in time")
+        .unwrap();
+    let (k, id) = (Arc::clone(&kernel), bid.clone());
+    let boot = tokio::spawn(async move { ask(&k, &id, json!({"type": "boot"})).await });
+    let second =
+        tokio::time::timeout(std::time::Duration::from_millis(500), listener.accept()).await;
+    assert!(second.is_err(), "the boot dialled beside the redial");
+    let mut far = tokio_tungstenite::accept_async(stream).await.unwrap();
+    assert_eq!(frame(&mut far).await["type"], "hello");
+    until(&mut rx, "bridge_up", None).await;
+    let booted = tokio::time::timeout(BOUND, boot).await.unwrap().unwrap();
+    assert_eq!(booted, json!({"already": true, "transport": "ws"}));
+    let r = ask(&kernel, &bid, json!({"type": "reflect"})).await;
+    assert_eq!(r["connected"], true, "{r}");
+}
+
 /// A REFUSED `watch_remote` IS SAID (#1329): the far side's `error` frame naming the
 /// watched agent reaches the leg's inbox, and the leg forgets the watch, so a redial does
 /// not ask for it again.
