@@ -22,7 +22,8 @@
 //! `canvas` IS HEADLESS (owner, 2026-10-15): no terminal UI — the browser is
 //! its View — and the kernel's message stream goes to stdout. `--headless`: the
 //! same with no canvas recipe (a recorded `web` host still listens: it is the core
-//! listener, booted in every mode). Both together are refused: `canvas` says it already.
+//! listener, booted in every mode), and the main canvas's page URL it serves is printed at
+//! start as `canvas` prints it (#1296). Both together are refused: `canvas` says it already.
 //! `--port N` belongs to the `web` host: `canvas` or `--headless`; a new one overwrites the
 //! recorded. A `web` with no recorded port (the first `canvas`, or one seeded without) picks a
 //! free port and records it; later runs reuse it. With `--headless` and no `web` record the

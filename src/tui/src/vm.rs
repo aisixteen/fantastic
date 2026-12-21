@@ -145,7 +145,12 @@ async fn served(
 ) -> bool {
     let Ev::Served(r) = ev else { return false };
     match r {
-        Ok(None) => true,
+        Ok(None) => {
+            if let Some(h) = host.filter(|_| boot.headless()) {
+                say_the_page(h, boot).await;
+            }
+            true
+        }
         Ok(Some(urls)) => {
             boot.say(&format!("fantastic: the canvas: {}", urls.canvas));
             app.note(format!("the canvas: {}", urls.canvas));
@@ -174,11 +179,39 @@ async fn served(
     }
 }
 
+/// `--headless` WITHOUT THE CANVAS RECIPE (#1296): the web host it boots still serves the
+/// main canvas's page, so its URL is said on the announce line as `canvas` says it
+/// ([`crate::kern::web::ensure`]: the canvas the tree holds, its page under the web host it
+/// names). No page there is no stop: why goes to the kernel log. Nothing waits for it.
+async fn say_the_page(h: &Arc<Host>, boot: &Boot) {
+    let b = boot.clone();
+    crate::kern::web::ensure(
+        h,
+        boot.port,
+        boot.bind.as_deref(),
+        fantastic_host::cps::done(
+            move |r: Result<crate::kern::web::Urls, String>| async move {
+                match r {
+                    Ok(urls) => b.say(&format!("fantastic: the canvas: {}", urls.canvas)),
+                    Err(e) => tracing::warn!("--headless: no page to name: {e}"),
+                }
+            },
+        ),
+    )
+    .await;
+}
+
 /// Set when the stop was cut (a hang past `STOP_GRACE`; a second stop signal hurries
 /// the stop, it does not cut it): the process then exits 1 (#562).
 pub static CUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 impl Boot {
+    /// `--headless` (the canvas recipe included): no terminal View, the process's own stdout
+    /// is the announce line and the message stream.
+    fn headless(&self) -> bool {
+        self.announce.is_some() && !self.tui
+    }
+
     /// One line, written whole: the stream task and the boot share this file, and
     /// `writeln!` would write the text and its newline apart, so one line could land
     /// inside another (the announce glued to a stream line).
@@ -361,7 +394,7 @@ async fn run(
                         }
                     }
                     // HEADLESS: the kernel's message stream is the whole output.
-                    if boot.announce.is_some() && !boot.tui {
+                    if boot.headless() {
                         spawn_stream(Arc::clone(&h), boot.clone());
                     }
                     // THE TUI CHANNEL: a second `fantastic` here is a thin client
