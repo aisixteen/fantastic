@@ -230,6 +230,23 @@ pub fn kill_session(leader: i32) -> bool {
     unsafe { libc::kill(leader, libc::SIGKILL) == 0 }
 }
 
+/// SIGKILL what is left of the session of `leader`, a job already ended and reaped.
+/// Returns whether anything was. While a member lives the OS gives the number to no new
+/// process, so a live process of that id means the session is gone: it is left alone.
+pub fn kill_rest(leader: i32) -> bool {
+    // SAFETY: `getsid`/`kill` on a plain pid; a vanished one returns -1.
+    if unsafe { libc::getsid(leader) } != -1 {
+        return false;
+    }
+    let mut any = false;
+    for pid in all_pids() {
+        if unsafe { libc::getsid(pid) } == leader {
+            any |= unsafe { libc::kill(pid, libc::SIGKILL) } == 0;
+        }
+    }
+    any
+}
+
 /// Interrupt a job: SIGINT to its own process — a PTY job's too; its terminal is not involved.
 /// Returns whether it was delivered.
 pub fn interrupt(pid: u32, _pty: Option<&PtyMaster>) -> bool {

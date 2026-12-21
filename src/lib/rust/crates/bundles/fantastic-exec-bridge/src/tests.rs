@@ -3733,3 +3733,33 @@ async fn a_command_ends_at_its_exit_whatever_it_left_running() {
     assert!(!sys::job_members(pid).is_empty(), "the server was killed");
     jobs::teardown(&mut jobs::jobs(&kernel).lock()[0]);
 }
+
+/// What a finished command left running is still its job's: `stop` and the agent's end
+/// (`delete_agent`, as shutdown) kill it, and the job stays `done`.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_and_delete_kill_what_a_finished_command_left_running() {
+    for end in ["stop", "delete_agent"] {
+        let tmp = TempDir::new().unwrap();
+        let (kernel, a) = mk_kernel(&tmp).await;
+        let o = sh(&kernel, &a, "run", "sleep 30 >/dev/null 2>&1 &").await;
+        assert_eq!(o.result["status"], "done", "{}", o.result);
+        let pid = jobs::jobs(&kernel).lock()[0].pid;
+        assert_eq!(sys::job_members(pid).len(), 1);
+        if end == "stop" {
+            let job = json!({"type": "stop", "job_id": o.result["job_id"]});
+            let r = send_as_root(&kernel, &a, job.clone()).await;
+            assert_eq!(r, json!({"killed": 1}));
+            assert_eq!(jobs::jobs(&kernel).lock()[0].status, "done");
+        } else {
+            let state = AgentId::from("kernel_state");
+            let r = send_as_root(&kernel, &state, json!({"type": end, "id": a.as_str()})).await;
+            assert!(r.get("error").is_none(), "{r}");
+        }
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        while !sys::job_members(pid).is_empty() {
+            assert!(tokio::time::Instant::now() < deadline, "{end}: it lives on");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+}

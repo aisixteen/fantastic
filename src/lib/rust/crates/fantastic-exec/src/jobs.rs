@@ -663,10 +663,15 @@ pub fn exit_code(s: std::process::ExitStatus) -> Option<i32> {
 
 /// SIGKILL one job: its whole SESSION — the command and everything it launched
 /// (a pipe job's `server &`, a PTY shell's background jobs). Every job leads its
-/// own session (`spawn`), so this never reaches the kernel. Returns whether the
-/// job's own process was signalled.
+/// own session (`spawn`), so this never reaches the kernel. Of a job already ended it
+/// kills what the command left running. Returns whether the job's own process, or
+/// anything an ended one left, was signalled.
 pub fn kill(j: &Job) -> bool {
-    crate::spawn::kill_session(j.pid as i32)
+    if alive(j) {
+        crate::spawn::kill_session(j.pid as i32)
+    } else {
+        crate::sys::kill_rest(j.pid as i32)
+    }
 }
 
 /// Interrupt one job — its Ctrl-C: SIGINT to
@@ -681,9 +686,9 @@ pub fn interrupt(j: &Job) -> bool {
 pub fn teardown(j: &mut Job) {
     if alive(j) {
         j.status = "stopping".to_string();
-        // Best effort: an already-reaped pid is not an error.
-        kill(j);
     }
+    // Best effort: an already-reaped pid is not an error.
+    kill(j);
     // SIGNAL, never `ctrl.abort()`. Aborting drops `serve` at its await point, so
     // the proxy/watcher release that runs after its read loop is skipped and every
     // `_xbw_*`/`_xbself_*` id the job held leaks — watcher rows, live mpsc senders

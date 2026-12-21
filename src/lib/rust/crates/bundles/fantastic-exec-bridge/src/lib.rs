@@ -533,15 +533,17 @@ fn signal_jobs(agent_id: &AgentId, want: Option<&JobRef>, sig: Signal, kernel: &
         if &j.owner != agent_id || want.is_some_and(|w| w.id != *id) {
             continue;
         }
-        if !jobs::alive(j) {
-            continue; // already gone — never pretend
-        }
+        let live = jobs::alive(j);
         let signalled = match sig {
             Signal::Kill => {
-                j.status = "stopping".to_string();
+                if live {
+                    j.status = "stopping".to_string();
+                }
+                // an ended job: what its command left running
                 jobs::kill(j)
             }
-            Signal::Interrupt => jobs::interrupt(j),
+            // already gone — never pretend
+            Signal::Interrupt => live && jobs::interrupt(j),
         };
         if signalled {
             n += 1;

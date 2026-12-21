@@ -660,6 +660,11 @@ pub fn kill_session(leader: i32) -> bool {
     })
 }
 
+/// What is left of an ended job: out of reach, its Job Object went with its [`Child`].
+pub fn kill_rest(_leader: i32) -> bool {
+    false
+}
+
 /// Interrupt a job — the Ctrl-C a user would type. Returns whether it was sent.
 ///
 /// A PTY job: `\x03` typed at its console. ConPTY turns it into a CTRL_C_EVENT
