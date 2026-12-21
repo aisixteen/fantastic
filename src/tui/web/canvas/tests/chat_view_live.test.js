@@ -1199,3 +1199,32 @@ test("scrolled up, the oldest rows drawn stay when newer ones come", async () =>
   assert.deepEqual([shown[0], shown[shown.length - 1]], ["m1", "m301"]);
   v.unmount();
 });
+
+// #1327: a pass another client woke streams here as this page's own does
+test("another client's pass streams its words and thoughts live, then comes from its stored row, once", async () => {
+  const pg = page();
+  const st = store();
+  const v = pg.mount(st.answer);
+  await drain();
+  const ev = (p) => pg.emit({ source: "lead", client_id: "cadencer", ...p });
+  const fire = async () => {
+    while (pg.t.fire() > 0) await drain();
+    await drain();
+  };
+  st.add("user", "[from cadencer · msg 1] go on", "cadencer");
+  ev({ type: "status", phase: "thinking", detail: { send_id: "a" } });
+  await fire();
+  ev({ type: "status", phase: "streaming", detail: { send_id: "a" } });
+  ev({ type: "part_start", kind: "text", stream_id: "s1" });
+  ev({ type: "part_delta", stream_id: "s1", text: "on my" });
+  assert.deepEqual(bubbles(pg.root), ["go on", "on my"]);
+  ev({ type: "part_delta", stream_id: "s1", text: " way" });
+  assert.deepEqual(bubbles(pg.root), ["go on", "on my way"]);
+  assert.equal(pg.kept.get("lead").inflight, null, "it is not this page's call");
+  ev({ type: "part_end", stream_id: "s1" });
+  ev({ type: "status", phase: "done", detail: { send_id: "a", reason: "ok" } });
+  st.add("assistant", "on my way");
+  await fire();
+  assert.deepEqual(bubbles(pg.root), ["go on", "on my way"], "drawn once");
+  v.unmount();
+});

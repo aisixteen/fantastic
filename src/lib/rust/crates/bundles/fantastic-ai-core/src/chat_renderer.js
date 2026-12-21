@@ -710,7 +710,7 @@ export class ChatVM extends ViewModel {
   });
   placeholder = computed(() => (this.name.value ? "Message " + this.name.value : "Message"));
 
-  // the entries this view's running call drew live (its parts): not stored yet, so a redraw keeps
+  // the entries the running call drew live (its parts): not stored yet, so a redraw keeps
   // them after the rows it draws; they become plain entries when the call ends
   #live = [];
   // the entries drawn from the stored rows, by what each is drawn from: {entry, says}
@@ -722,7 +722,7 @@ export class ChatVM extends ViewModel {
   #shown = {};
   #answered = [];
   #heldRe = {};
-  // streamed: this view's call drew text live; settling: that call ended, its answer row not read yet
+  // streamed: the running call drew text live; settling: that call ended, its answer row not read yet
   #streamed = false;
   #settling = false;
   #following = false;
@@ -885,8 +885,18 @@ export class ChatVM extends ViewModel {
   #mine(p) {
     return (!str(p, "client_id") || str(p, "client_id") === this.me) && (!str(p, "source") || str(p, "source") === this.id);
   }
-  #toMe(p) {
-    return str(p, "client_id") === this.me && (!str(p, "source") || str(p, "source") === this.id);
+  // an event of this chat's pass, whoever woke it: every view of the chat draws its parts (#1327)
+  #here(p) {
+    return !str(p, "source") || str(p, "source") === this.id;
+  }
+  // the pass ended: what it drew live are plain entries now, and its text is drawn again from its
+  // stored row, once that row is read; true when it streamed text
+  #over() {
+    const text = this.#streamed;
+    this.#live = [];
+    this.#streamed = false;
+    if (text) this.#settling = true;
+    return text;
   }
 
   // a part that streamed ends without being kept: an empty thought goes, a text is marked not sent
@@ -921,8 +931,9 @@ export class ChatVM extends ViewModel {
         if (endsCall(ph)) this.#soon();
         if (!this.#mine(p)) {
           // another client's call: Stop shows while it runs, its rows are drawn when it ends
-          if (endsCall(ph)) m.stale = true;
-          else {
+          if (endsCall(ph)) {
+            if (!this.#over()) m.stale = true;
+          } else {
             m.running = true;
             if (!m.inflight && ph !== "retrying") this.#phase(ph);
             this.#bump();
@@ -940,18 +951,13 @@ export class ChatVM extends ViewModel {
           this.#phase(ph);
         } else if (endsCall(ph)) {
           if (m.inflight && (!sid || m.inflight.sendId === sid)) m.inflight = null;
-          this.#live = [];
-          // the text it streamed is drawn again from its stored row, once that row is read
-          if (this.#streamed) {
-            this.#streamed = false;
-            this.#settling = true;
-          }
+          this.#over();
           this.#phase("idle", str(det, "reason"));
         }
         break;
       }
       case "part_start": {
-        if (!this.#toMe(p)) break;
+        if (!this.#here(p)) break;
         const kind = str(p, "kind");
         if (kind === "text") this.#streamed = true;
         const e =
@@ -964,14 +970,14 @@ export class ChatVM extends ViewModel {
         break;
       }
       case "part_delta":
-        if (!this.#toMe(p)) break;
+        if (!this.#here(p)) break;
         d = this.#drafts[str(p, "stream_id")];
         if (!d) break;
         d.text += str(p, "text");
         if (d.kind === "thinking" || d.kind === "text") d.entry.text.value = d.text;
         break;
       case "part_end":
-        if (!this.#toMe(p)) break;
+        if (!this.#here(p)) break;
         d = this.#drafts[str(p, "stream_id")];
         if (!d) break;
         if (p.ok === false) {
@@ -989,14 +995,14 @@ export class ChatVM extends ViewModel {
         }
         break;
       case "part_abort":
-        if (this.#toMe(p)) this.#settle(str(p, "stream_id"), str(p, "reason") || "aborted");
+        if (this.#here(p)) this.#settle(str(p, "stream_id"), str(p, "reason") || "aborted");
         break;
       case "done":
         this.#soon();
         if (this.#mine(p)) {
           m.inflight = null;
           this.#bump();
-        } else m.stale = true;
+        } else if (!this.#settling) m.stale = true;
         break;
       // the chat's new line (#709): the head shows it while it is recent
       case "line_summary_changed":
@@ -1358,7 +1364,7 @@ export class ChatVM extends ViewModel {
     // what the chat's own calls run, from their whole texts where read
     st.cmSeen(m, tl.rows, (r) => this.#rowPerson(r, texts));
     this.#ran(tl.rows, texts);
-    // this view's running call keeps what it drew live: its rows are not stored yet
+    // the running call keeps what it drew live: its rows are not stored yet
     const list = this.entries.peek();
     const kept = this.#live.filter((e) => list.includes(e));
     // a card answered here goes once its answer is among the rows drawn (`#heldRe` keeps it from being asked again)
