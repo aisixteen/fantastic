@@ -1334,8 +1334,13 @@ fn reckon_recall(
     // (another message meanwhile), follow the view
     // A FOLD stored after them (written while they waited) summarises rows before
     // them: it stays, or its members come back unfolded
+    let mut after: Vec<i64> = Vec::new();
     if let Some(first) = unread.iter().copied().min() {
-        rows.retain(|r| crate::folds::is_fold(r) || row_id(r).is_none_or(|id| id < first));
+        rows.retain(|r| {
+            let later = row_id(r).filter(|id| !crate::folds::is_fold(r) && *id >= first);
+            after.extend(later);
+            later.is_none()
+        });
     }
     if rows.is_empty() {
         return Ok(RecallPlan::Answer(
@@ -1579,10 +1584,11 @@ fn reckon_recall(
             json!({"id": id, "res": res})
         })
         .collect();
-    // THE MESSAGES THE PASS READS stay in the view, whole and last (#795): a row stored
-    // after them (a resume row, a late reply) must not leave them before its place
+    // THE MESSAGES THE PASS READS stay in the view, whole and last (#795), and every row
+    // that stands among or after them in its place: an ack or a late reply stored between
+    // two of them, the answer they arrived under, a resume row
     let kept = ids.len();
-    ids.extend(unread.iter().map(|id| json!({"id": id, "res": "full"})));
+    ids.extend(after.iter().map(|id| json!({"id": id, "res": "full"})));
     // THE LIVE TASK IS NAMED. The view keeps the first root (the goal) at the top,
     // and after a recall a model with several roots can re-answer the FIRST one
     // and call done. The newest root is

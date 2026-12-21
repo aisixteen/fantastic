@@ -5746,6 +5746,48 @@ async fn long_head(kernel: &Arc<Kernel>, backend: &AgentId, strategy: &str) -> i
     goal
 }
 
+/// #1318: the rows stored among the unread messages (an ack, a late reply, the answer a
+/// message arrived under) stay in the view a recall writes, each in its place.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_recall_keeps_the_rows_stored_among_the_unread_messages() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel(&tmp, "recall_among").await;
+    let mut put = Vec::new();
+    for row in [
+        json!({"role": "user", "content": "the task"}),
+        json!({"role": "user", "content": "first unread"}),
+        json!({"role": "user", "content": "[reply to 7 \u{b7} w2 send]\n{\"accepted\":true}"}),
+        json!({"role": "user", "kind": "late", "content": "a late reply"}),
+        json!({"role": "user", "content": "last unread"}),
+    ] {
+        put.push(put_row(&kernel, &backend, row).await);
+    }
+    let provider: Arc<dyn Provider> = Arc::new(MockProvider {
+        script: script_for(&backend),
+    });
+    let decl = crate::model_format::pass::Pass::for_test(provider).decl;
+    let ids = fantastic_kernel::test_support::as_agent(backend.clone(), async {
+        let me = crate::assembly::self_reflect(&backend, &kernel).await;
+        let window = crate::constants::DEFAULT_CONTEXT_WINDOW;
+        let unread = [put[1], put[4]];
+        crate::retrieval::recalled(&backend, true, &kernel, None, decl, window, None, &unread, &me)
+            .await
+            .expect("recall");
+        let view = crate::memory::load_view(&backend, &kernel).await;
+        view.expect("store read").expect("a view")["ids"].clone()
+    })
+    .await;
+    let ids: Vec<i64> = ids
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["id"].as_i64())
+        // beside the row the recall itself wrote
+        .filter(|id| put.contains(id))
+        .collect();
+    assert_eq!(ids, put, "every row, in its place");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_recall_keeps_a_fold_stored_after_the_message_it_owes() {
     // A fold can land after a message that is still unread (it came in while the
