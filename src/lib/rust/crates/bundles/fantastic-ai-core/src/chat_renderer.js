@@ -1090,6 +1090,7 @@ export class ChatVM extends ViewModel {
     if (!typed) return;
     m.draft = "";
     st.cmFollow(m);
+    this.scrollTo.value = { end: true };
     const q = st.cmQueue(m, typed);
     this.#bump();
     const drop = () => {
@@ -1555,10 +1556,17 @@ export function render(root, vm) {
   // FOLLOWING (#1242, #1289): the view goes to the end only when what it holds grew below (a row,
   // a streamed part, the live status row shown) while the reader follows; a head change alone moves nothing
   let held = dialog.scrollHeight;
+  // The view's own jump is recorded as where it is (`scrolled`), or a reader's small scroll up in the
+  // same frame reads as no move against a stale place; a reader's move not yet heard is taken first,
+  // against the height before the growth.
   const follower = new MutationObserver(() => {
-    const h = dialog.scrollHeight, grew = h > held;
+    const h = dialog.scrollHeight, grew = h > held, before = held;
     held = h;
-    if (grew && vm.following()) dialog.scrollTop = h;
+    if (!grew) return;
+    vm.scrolled(dialog.scrollTop, before, dialog.clientHeight);
+    if (!vm.following()) return;
+    dialog.scrollTop = h;
+    vm.scrolled(dialog.scrollTop, dialog.scrollHeight, dialog.clientHeight);
   });
   follower.observe(dialog, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["hidden"] });
 
