@@ -112,9 +112,10 @@ fn risky(args: &[(String, Value)]) -> Option<&'static str> {
     if !exec {
         return None;
     }
-    let line = args
-        .iter()
-        .filter(|(k, _)| k.as_str() == "command" || k.as_str() == "args")
+    // as it runs, whatever order the call was written in
+    let line = ["command", "args"]
+        .into_iter()
+        .filter_map(|name| args.iter().find(|(k, _)| k == name))
         .map(|(_, v)| flat(v))
         .collect::<Vec<_>>()
         .join(" ");
@@ -216,7 +217,11 @@ fn rewritten(d: &Dialect, calls: &[Call]) -> Option<String> {
 /// The model's own `block` as its report shows it. When one of `calls` runs a destructive
 /// command (#255), the block is the calls written again with it left out, as the form is.
 fn shown_block(d: &Dialect, block: &str, calls: &[Call]) -> String {
-    let safe: Vec<Call> = calls.iter().filter_map(|c| careful(d.grammar, c)).map(|(_, c)| c).collect();
+    let safe: Vec<Call> = calls
+        .iter()
+        .filter_map(|c| careful(d.grammar, c))
+        .map(|(_, c)| c)
+        .collect();
     if safe.is_empty() {
         return block.to_string();
     }
@@ -339,7 +344,14 @@ pub(crate) fn faults(d: &Dialect, text: &str, parts: &[Part]) -> Vec<(usize, Str
         );
         out.push((
             p.start,
-            reported(d, Fault::WrapperOnly, &why, text, (p.start, text.len()), &[]),
+            reported(
+                d,
+                Fault::WrapperOnly,
+                &why,
+                text,
+                (p.start, text.len()),
+                &[],
+            ),
         ));
     }
     out

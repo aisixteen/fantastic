@@ -272,6 +272,22 @@ pub(super) fn read(id: &str, g: &'static Grammar, form: &Blocks, text: &str) -> 
             let mut start = ahead(&form.ahead, &text[i..at]).map_or(at, |o| i + o);
             mask.blank((start, at));
             for (end, what) in (form.block)(&text[at..]) {
+                // a block no call reads in: another family's, whose blocks open alike
+                let what = match what {
+                    What::Fault(why, calls) if calls.is_empty() => {
+                        match calls_of_another(id, g, k.open, &text[at..at + end]) {
+                            c if c.is_empty() => What::Fault(why, c),
+                            c => What::Foreign(Foreign::Form, c),
+                        }
+                    }
+                    What::Calls(calls) if calls.iter().all(|c| g.tool_id(&c.name).is_none()) => {
+                        match read_by_another(id, g, k.open, &text[at..at + end]) {
+                            Some(c) => What::Foreign(Foreign::Form, c),
+                            None => What::Calls(calls),
+                        }
+                    }
+                    what => what,
+                };
                 let mut part = Part::new((start, at + end), what);
                 part.within = within;
                 start = part.end;
@@ -293,6 +309,17 @@ pub(super) fn read(id: &str, g: &'static Grammar, form: &Blocks, text: &str) -> 
             .iter()
             .find(|n| n.own && n.at >= body)
             .is_some_and(|n| until.is_none_or(|u| n.at < u));
+        // the whole of it another family's block, that holds an opener like ours
+        let theirs = until
+            .filter(|_| holds && !k.thought)
+            .map(|u| u + k.close.len())
+            .and_then(|end| Some((end, read_by_another(id, g, k.open, &text[at..end])?)));
+        if let Some((end, calls)) = theirs {
+            parts.push(Part::new((at, end), What::Foreign(Foreign::Form, calls)));
+            mask.blank((at, end));
+            i = end;
+            continue;
+        }
         if holds {
             around.push(Around {
                 span: (at, body),
@@ -335,7 +362,7 @@ pub(super) fn read(id: &str, g: &'static Grammar, form: &Blocks, text: &str) -> 
 
 /// Reads `text` in our own JSON form: a call is a JSON value of the text itself.
 pub(super) fn read_json(id: &str, g: &'static Grammar, text: &str) -> Vec<Part> {
-    let found = markup::scan(g, text);
+    let mut found = markup::scan(g, text);
     let mut mask = Mask::of(text);
     let mut parts: Vec<Part> = Vec::new();
     let from = markup::stray_end(g, text);
@@ -377,9 +404,20 @@ pub(super) fn read_json(id: &str, g: &'static Grammar, text: &str) -> Vec<Part> 
         let until = left[body..].find(k.close).map(|c| body + c);
         let holds = found
             .iter()
-            .any(|s| s.found.start >= body && until.is_none_or(|u| s.found.start < u));
+            .find(|s| s.found.start >= body && until.is_none_or(|u| s.found.start < u));
         i = body;
-        if holds {
+        // a JSON object that is no call of ours, in the block of a family that reads it
+        if let Some(s) = holds.filter(|s| matches!(s.found.body, Body::Bad(_))) {
+            let end = until.map_or(s.found.end, |u| u + k.close.len());
+            if let Some(calls) = read_by_another(id, g, k.open, &text[k.at..end]) {
+                parts.push(Part::new((k.at, end), What::Foreign(Foreign::Form, calls)));
+                found.retain(|s| s.found.start < k.at || s.found.start >= end);
+                mask.blank((k.at, end));
+                i = end;
+                continue;
+            }
+        }
+        if holds.is_some() {
             mask.blank((k.at, body));
             continue;
         }
@@ -472,9 +510,22 @@ fn foreign(
 }
 
 /// The calls of `block`, which opens with the marker `open` of another dialect than `id`:
-/// what the first dialect of that marker reads in it, every one a tool of ours, or the
-/// calls of our JSON form it holds.
+/// what that dialect reads in it, or the calls of our JSON form it holds.
 fn calls_of_another(id: &str, g: &Grammar, open: &str, block: &str) -> Vec<Call> {
+    read_by_another(id, g, open, block).unwrap_or_else(|| {
+        scan(g, &block[open.len()..])
+            .into_iter()
+            .filter_map(|f| match f.body {
+                Body::Call(c) => Some(c),
+                _ => None,
+            })
+            .collect()
+    })
+}
+
+/// The calls the first dialect but `id` that opens a block with `open` reads in `block`,
+/// every one a tool of ours.
+fn read_by_another(id: &str, g: &Grammar, open: &str, block: &str) -> Option<Vec<Call>> {
     let known = |calls: &[Call]| calls.iter().all(|c| g.tool_id(&c.name).is_some());
     super::ids()
         .into_iter()
@@ -493,15 +544,6 @@ fn calls_of_another(id: &str, g: &Grammar, open: &str, block: &str) -> Vec<Call>
                 .flatten()
                 .collect();
             (!calls.is_empty() && known(&calls)).then_some(calls)
-        })
-        .unwrap_or_else(|| {
-            scan(g, &block[open.len()..])
-                .into_iter()
-                .filter_map(|f| match f.body {
-                    Body::Call(c) => Some(c),
-                    _ => None,
-                })
-                .collect()
         })
 }
 

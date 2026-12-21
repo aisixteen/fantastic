@@ -354,7 +354,8 @@ fn an_xml_call_written_in_one_set_reads_no_call_in_the_other() {
         arguments: json!({}),
     };
     for (from, to) in [(sets()[0], sets()[1]), (sets()[1], sets()[0])] {
-        let text = crate::dialect::written::calls_in(xml_of(from), &[call_in(from, &done)]).expect("renders");
+        let text = crate::dialect::written::calls_in(xml_of(from), &[call_in(from, &done)])
+            .expect("renders");
         let (_, read) = crate::dialect::written::read_in(xml_of(to), &text).expect("parses");
         assert!(read.is_empty(), "{text}: {read:?}");
         assert!(calls_of(to, &text).is_empty(), "{text}");
@@ -522,6 +523,38 @@ fn no_tag_or_delimiter_literal_is_left_in_the_readers_code() {
         "tag literals in the reader's code:\n{}",
         found.join("\n")
     );
+}
+
+/// OUTSIDE THE DIALECT LAYER (#1313) no source of the crate writes the markup of any dialect,
+/// or asks which one is active: it works on parts.
+#[test]
+fn only_the_dialect_layer_knows_a_dialect() {
+    let mut marks: Vec<String> = crate::dialect::markup_of(Grammar::shipped())
+        .into_iter()
+        .flat_map(|(a, b)| [a, b])
+        .filter(|t| t.len() > 3)
+        .map(str::to_string)
+        .collect();
+    marks.extend(shipped_tags().into_iter().filter(|t| !t.contains("think")));
+    marks.extend([".dialect.id ==", ".dialect.id !=", ".dialect.holds"].map(String::from));
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let (mut dirs, mut found, mut lines) = (vec![src.clone()], Vec::new(), 0);
+    while let Some(dir) = dirs.pop() {
+        for e in std::fs::read_dir(&dir).expect("a folder").flatten() {
+            let (path, name) = (e.path(), e.file_name().to_string_lossy().to_string());
+            if path.is_dir() {
+                if name != "dialect" && name != "res" {
+                    dirs.push(path);
+                }
+            } else if name.ends_with(".rs") && !name.starts_with("tests") {
+                let text = std::fs::read_to_string(&path).expect("a source");
+                lines += code_of(&text).lines().count();
+                found.extend(literals_in(&name, &text, &marks));
+            }
+        }
+    }
+    assert!(lines > 10_000, "{lines} lines read");
+    assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
 /// THE NEGATIVE CONTROL of the scan (#928): a planted reader source that writes a shipped tag

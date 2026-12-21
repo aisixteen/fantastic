@@ -59,6 +59,16 @@ pub fn unread(bundle: &dyn Bundle) -> Vec<String> {
     out
 }
 
+/// The calls [`unread`] is asked with, typed: each verb of `bundle` with every argument.
+#[must_use]
+pub fn requests(bundle: &dyn Bundle) -> Vec<(&'static Verb, Value)> {
+    bundle
+        .verbs()
+        .iter()
+        .flat_map(|v| samples_of(v.schema()).into_iter().map(move |s| (v, s)))
+        .collect()
+}
+
 /// [`unread`] of a list of verbs.
 #[must_use]
 pub fn unread_verbs(agent: &str, verbs: &[Verb]) -> Vec<String> {

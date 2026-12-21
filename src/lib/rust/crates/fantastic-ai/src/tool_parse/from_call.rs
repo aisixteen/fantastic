@@ -62,7 +62,12 @@ fn send(g: &Grammar, args: &Map<String, Value>) -> Result<ToolCall, String> {
     if let Some(k) = args.keys().find(|k| *k != routing_key && *k != payload_key) {
         return Err(keyed(g, FAULT_SEND_ARGS, &[("key", k.as_str())]));
     }
-    let Some(Value::Object(written)) = args.get(routing_key) else {
+    // a form that marks no types writes an empty object as an empty text
+    let object = |key: &str| match args.get(key) {
+        Some(Value::String(s)) if s.is_empty() => Some(Value::Object(Map::new())),
+        given => given.cloned(),
+    };
+    let Some(Value::Object(written)) = object(routing_key) else {
         return Err(keyed(g, FAULT_ROUTING, &[]));
     };
     if let Some(k) = written.keys().find(|k| g.route_id(k).is_none()) {
@@ -80,9 +85,9 @@ fn send(g: &Grammar, args: &Map<String, Value>) -> Result<ToolCall, String> {
         .iter()
         .filter_map(|(k, v)| g.route_id(k).map(|id| (id.to_string(), v.clone())))
         .collect();
-    let payload = match args.get(payload_key) {
+    let payload = match object(payload_key) {
         None => Map::new(),
-        Some(Value::Object(p)) => p.clone(),
+        Some(Value::Object(p)) => p,
         Some(_) => return Err(keyed(g, FAULT_PAYLOAD, &[])),
     };
     let target = match routing.get("target_id") {

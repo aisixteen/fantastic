@@ -870,6 +870,67 @@ mod tests {
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
+    /// THROUGH BOTH HALVES (#1313): a call of every verb of every registered agent, written in
+    /// each declared dialect, read back and given to the agent's entry, is the typed call.
+    #[test]
+    fn every_dialect_carries_every_call_to_its_entry() {
+        use fantastic_ai::dialect::{by_id, ids, Call, Say, What};
+        use fantastic_kernel::{test_support::arguments, verbs::validate};
+        let reg = registry_with(std::path::Path::new("."), &[]);
+        let calls: Vec<_> = reg
+            .catalog()
+            .flat_map(|(_, b)| arguments::requests(b.as_ref()))
+            .collect();
+        assert!(calls.len() > 100, "{} calls", calls.len());
+        let one = &|id: &str| -> Vec<String> {
+            let d = by_id(id);
+            let written: Vec<Call> = calls
+                .iter()
+                .map(|(verb, sample)| {
+                    let mut payload = sample.clone();
+                    payload["type"] = json!(verb.name);
+                    Call {
+                        name: "send".into(),
+                        arguments: json!({"routing": {"target_id": "a"}, "payload": payload}),
+                    }
+                })
+                .collect();
+            let text = d.write(Say::Calls(&written)).expect("written");
+            let read: Vec<Call> = d
+                .read(&text)
+                .into_iter()
+                .filter_map(|p| match p.what {
+                    What::Calls(c) => Some(c),
+                    _ => None,
+                })
+                .flatten()
+                .collect();
+            assert_eq!(read.len(), calls.len(), "{id}");
+            calls
+                .iter()
+                .zip(read)
+                .filter_map(|((verb, sample), call)| {
+                    let mut payload = call.arguments["payload"].clone();
+                    let kind = payload.as_object_mut().and_then(|p| p.remove("type"));
+                    assert_eq!(kind, Some(json!(verb.name)), "{id}");
+                    let got = validate(verb.name, verb.schema(), &payload);
+                    let want = validate(verb.name, verb.schema(), sample);
+                    (got != want).then(|| format!("{id} {}:\n  {want:?}\n  {got:?}", verb.name))
+                })
+                .collect()
+        };
+        let wrong: Vec<String> = std::thread::scope(|s| {
+            let runs: Vec<_> = ids()
+                .into_iter()
+                .map(|id| s.spawn(move || one(id)))
+                .collect();
+            runs.into_iter()
+                .flat_map(|r| r.join().expect("the check ends"))
+                .collect()
+        });
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
     /// An embedder's bundle (#248): answers every call with a fixed reply.
     struct ExtraProbe;
 
