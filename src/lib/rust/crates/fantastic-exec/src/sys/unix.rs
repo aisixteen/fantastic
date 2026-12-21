@@ -233,19 +233,40 @@ pub fn kill_session(leader: i32) -> bool {
     unsafe { libc::kill(leader, libc::SIGKILL) == 0 }
 }
 
-/// SIGKILL what is left of the session of `leader`, a job already ended and reaped.
-/// Returns whether anything was. While a member lives the OS gives the number to no new
-/// process, so a live process of that id means the session is gone: it is left alone.
-pub fn kill_rest(leader: i32) -> bool {
-    // SAFETY: `getsid`/`kill` on a plain pid; a vanished one returns -1.
+/// What is left of the session of `leader`, a job already ended and reaped. While a
+/// member lives the OS gives the number to no new process, so a live process of that id
+/// means the session is gone: nothing of it is left.
+fn rest(leader: i32) -> Vec<i32> {
+    // SAFETY: `getsid` on a plain pid; a vanished one returns -1.
     if unsafe { libc::getsid(leader) } != -1 {
-        return false;
+        return Vec::new();
     }
+    let mut pids = all_pids();
+    // SAFETY: as above.
+    pids.retain(|pid| unsafe { libc::getsid(*pid) } == leader && !exited(*pid));
+    pids
+}
+
+/// Whether `pid` has exited and only waits to be reaped: where nothing reaps orphans (a
+/// container with no init) it stays in its session for good.
+fn exited(pid: i32) -> bool {
+    // the state is the first field after the name, which may itself hold a `)`
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .is_ok_and(|s| s.rsplit(") ").next().is_some_and(|f| f.starts_with('Z')))
+}
+
+/// Whether the command of the ended job `leader` left anything running.
+pub fn left_running(leader: i32) -> bool {
+    !rest(leader).is_empty()
+}
+
+/// SIGKILL what the command of the ended job `leader` left running. Returns whether
+/// anything was.
+pub fn kill_rest(leader: i32) -> bool {
     let mut any = false;
-    for pid in all_pids() {
-        if unsafe { libc::getsid(pid) } == leader {
-            any |= unsafe { libc::kill(pid, libc::SIGKILL) } == 0;
-        }
+    for pid in rest(leader) {
+        // SAFETY: `kill` on a plain pid; a vanished one returns -1.
+        any |= unsafe { libc::kill(pid, libc::SIGKILL) } == 0;
     }
     any
 }

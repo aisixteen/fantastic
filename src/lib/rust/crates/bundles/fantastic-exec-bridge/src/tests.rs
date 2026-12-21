@@ -3764,6 +3764,37 @@ async fn stop_and_delete_kill_what_a_finished_command_left_running() {
     }
 }
 
+/// The row of a finished job is the only handle on what its command left running:
+/// `clear`, named or bare, keeps it until `stop` has killed that.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_clear_keeps_the_job_whose_command_left_something_running() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a) = mk_kernel(&tmp).await;
+    let o = sh(&kernel, &a, "run", "sleep 30 & echo started").await;
+    assert_eq!(o.result["status"], "done", "{}", o.result);
+    let pid = jobs::jobs(&kernel).lock()[0].pid;
+    let bare = json!({"type": "clear"});
+    let named = json!({"type": "clear", "job_id": o.result["job_id"]});
+    let r = send_as_root(&kernel, &a, bare).await;
+    assert_eq!(r, json!({"cleared": 0}));
+    let r = send_as_root(&kernel, &a, named.clone()).await;
+    assert_eq!(
+        (&r["reason"], &r["arg"]),
+        (&json!("bad_arg"), &json!("job_id"))
+    );
+    let stop = json!({"type": "stop", "job_id": o.result["job_id"]});
+    let r = send_as_root(&kernel, &a, stop).await;
+    assert_eq!(r, json!({"killed": 1}));
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    while !sys::job_members(pid).is_empty() {
+        assert!(tokio::time::Instant::now() < deadline, "it lives on");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let r = send_as_root(&kernel, &a, named).await;
+    assert_eq!(r, json!({"cleared": 1}));
+}
+
 /// A shared exec agent: `interrupt` and `stop` with no `job_id` reach the jobs their
 /// caller started, never another agent's; a `job_id` still names any job.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

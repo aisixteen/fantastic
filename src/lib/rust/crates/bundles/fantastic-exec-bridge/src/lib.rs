@@ -1061,7 +1061,8 @@ fn reply_at_exit(
 /// still `running` or `stopping` is refused. That row is the only handle `stop`,
 /// `cancel`, `delete` and shutdown kill its process through — dropped, the process
 /// would outlive all four. `clear` is also the one caller that wants the label rather
-/// than process liveness — it is deciding what is finished enough to forget.
+/// than process liveness — it is deciding what is finished enough to forget. For the
+/// same reason the row of a finished job stays while anything its command left lives.
 fn clear_reply(agent_id: &AgentId, want: Option<&JobRef>, kernel: &Kernel) -> Value {
     let table = jobs::jobs(kernel);
     let mut g = table.lock();
@@ -1080,6 +1081,13 @@ fn clear_reply(agent_id: &AgentId, want: Option<&JobRef>, kernel: &Kernel) -> Va
                     ),
                 );
             }
+            if sys::left_running(j.pid as i32) {
+                return bad(
+                    "clear",
+                    "job_id",
+                    &REFUSALS.render("clear_left_running", &[("job", &jid.id.0.to_string())]),
+                );
+            }
         }
     }
     let doomed: Vec<jobs::JobKey> = g
@@ -1089,6 +1097,7 @@ fn clear_reply(agent_id: &AgentId, want: Option<&JobRef>, kernel: &Kernel) -> Va
                 && want.is_none_or(|w| w.id == *id)
                 && j.status != "running"
                 && j.status != "stopping"
+                && !sys::left_running(j.pid as i32)
         })
         .map(|(key, _)| key.clone())
         .collect();

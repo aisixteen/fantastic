@@ -635,6 +635,11 @@ pub fn kill_rest(_leader: i32) -> bool {
     false
 }
 
+/// Whether an ended job left anything running: not known, as [`kill_rest`].
+pub fn left_running(_leader: i32) -> bool {
+    false
+}
+
 /// Interrupt a job — the Ctrl-C a user would type. Returns whether it was sent.
 ///
 /// A PTY job: `\x03` typed at its console. ConPTY turns it into a CTRL_C_EVENT

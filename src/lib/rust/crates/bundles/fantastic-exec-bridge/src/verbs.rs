@@ -178,7 +178,7 @@ pub struct Interrupt {
     pub job_id: Option<i64>,
 }
 
-/// Drop finished jobs (one, or all non-running) from the RAM. Returns {cleared}.
+/// Drop finished jobs (one, or all) from the RAM; one whose command left something running is kept until `stop` kills that. Returns {cleared}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Clear {
