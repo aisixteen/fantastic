@@ -2084,7 +2084,7 @@ No args."####,
         r####"Kills that task AND ITS SUBTREE — the id names its own agent. Returns {cancelled:bool, killed:[…]}; the blocked caller's batch item settles as status:'cancelled'. Unknown id ⇒ {cancelled:false}.
 
 args:
-  task_id:int|string (req) — The task's id (`ps` lists them), or the name the caller gave its own execution."####,
+  task_id:int|string (req) — The task's id (`ps` lists them, to a caller that holds `ps`), or the name the caller gave its own execution."####,
     ),
     (
         "shutdown_agents",
