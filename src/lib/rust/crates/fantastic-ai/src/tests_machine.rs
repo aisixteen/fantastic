@@ -1997,3 +1997,25 @@ async fn a_compaction_summarises_every_row_it_drops() {
         );
     }
 }
+
+/// `strip` and `fold` act above the trigger: a chat over the trigger that they do not
+/// change is not told of a compaction.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_strategy_that_changes_nothing_stores_no_compaction() {
+    for strategy in ["fold", "strip"] {
+        let rig = Rig::new(&format!("mc_noop_{strategy}"), Some(40_000), done_answer()).await;
+        rig.update(json!({"context_strategy": strategy})).await;
+        rig.say("one").await;
+        let system = crate::context::estimate_one(&rig.chats()[0][0]);
+        // the prompt lands between the trigger (32000) and where the strategy acts
+        let paste = |n: usize| "padding words go here ".repeat(n);
+        let one = crate::context::estimate_one(&json!({"role": "user", "content": paste(1000)}));
+        let n = (33_500 - system) * 1000 / one;
+        rig.say(&paste(usize::try_from(n).unwrap())).await;
+        rig.say("two").await;
+        let status = rig.verb(json!({"type": "context_status"})).await;
+        assert_eq!(of_kind(&rig.rows().await, "compaction"), 0, "{strategy}");
+        assert_append_only(&rig.s, 1);
+        assert_eq!(status["last_projection"]["fired"], json!(false), "{status}");
+    }
+}
