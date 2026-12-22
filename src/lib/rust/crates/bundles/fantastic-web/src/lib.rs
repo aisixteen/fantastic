@@ -516,7 +516,17 @@ fn mount_all(mut b: Booting) -> std::pin::Pin<Box<dyn std::future::Future<Output
         mount_surface(table, &kernel, child, move |r| async move {
             match r {
                 // Refuse BEFORE the listener binds: no shadowed route ever serves.
-                Err(reason) => b.end(Err(reason)),
+                Err(reason) => {
+                    // a host that serves already goes on; one that never did holds nothing
+                    {
+                        let on_kernel = servers(&b.kernel);
+                        let mut live = on_kernel.lock();
+                        if live.get(&b.agent_id).is_some_and(|h| h.task.is_none()) {
+                            live.remove(&b.agent_id);
+                        }
+                    }
+                    b.end(Err(reason));
+                }
                 Ok(()) => mount_all(b).await,
             }
         })
