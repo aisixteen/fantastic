@@ -322,6 +322,38 @@ impl Kernel {
         }
     }
 
+    /// `refused` as `caller` reads it: a hint that sends the call to the root (an unknown
+    /// tree verb's, a kernel verb's) stays only for a caller that reaches the root. Any
+    /// other reply is untouched.
+    pub(crate) fn root_hint_for(
+        &self,
+        caller: Option<&AgentId>,
+        target: &AgentId,
+        mut refused: Value,
+    ) -> Value {
+        let to_root = match refused.get("reason").and_then(Value::as_str) {
+            Some(crate::refusal::NOT_HERE) => true,
+            Some(crate::refusal::UNHANDLED) => matches!(
+                refused.get("verb").and_then(Value::as_str),
+                Some("create" | "update" | "delete")
+            ),
+            _ => false,
+        };
+        let Some(caller) = caller.filter(|_| to_root) else {
+            return refused;
+        };
+        if self.root().is_some_and(|r| self.covers(caller, &r.id)) {
+            return refused;
+        }
+        if refused.get("hint").is_some() {
+            refused["hint"] = Value::String(crate::refusal::text(
+                "unknown_verb.hint",
+                &[("agent", target.as_str())],
+            ));
+        }
+        refused
+    }
+
     /// May `origin` receive the outcome of execution `execution_id`, joining it
     /// on `target`? Returns a denial, or None.
     ///
@@ -421,7 +453,8 @@ impl Kernel {
         }
         let on_root = target.parent_id.is_none();
         if is_kernel_verb(verb) && !on_root {
-            return crate::refusal::not_here(verb, target.id.as_str());
+            let refused = crate::refusal::not_here(verb, target.id.as_str());
+            return self.root_hint_for(Some(caller), &target.id, refused);
         }
         let bundle = target
             .handler_module
@@ -444,7 +477,8 @@ impl Kernel {
                 .into_iter()
                 .filter(|n| self.allowed(caller, &Act::Call((*n).to_string()), target))
                 .collect();
-            return crate::verbs::unknown_verb(target.id.as_str(), &json!(verb), &callable);
+            let refused = crate::verbs::unknown_verb(target.id.as_str(), &json!(verb), &callable);
+            return self.root_hint_for(Some(caller), &target.id, refused);
         }
         self.lacks(caller, &target.id, shown, verb, || {
             crate::refusal::text(

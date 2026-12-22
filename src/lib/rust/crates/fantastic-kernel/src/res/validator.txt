@@ -22,6 +22,9 @@ of at least {n} character(s)
 @@ label.pattern
 matching /{pattern}/
 
+@@ label.never
+absent
+
 @@ rule.exactly_one
 exactly one of {names} is required
 

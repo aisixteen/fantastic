@@ -914,6 +914,14 @@ fn base_label(s: &Value, root: &Value) -> String {
     if let Some(Value::Array(vals)) = o.get("enum") {
         // `null` is said as it is where the value may be left empty, not as a word
         let names: Vec<String> = vals.iter().filter(|v| !v.is_null()).map(word).collect();
+        if names.is_empty() {
+            // no value at all is allowed, or only `null`
+            return if vals.is_empty() {
+                say("label.never", &[])
+            } else {
+                Value::Null.to_string()
+            };
+        }
         return names.join("|");
     }
     if let Some(one) = o.get("const") {
@@ -2066,6 +2074,15 @@ pub fn record_fields(decl: &RecordDecl) -> Value {
 mod label_bounds {
     use super::label_in;
     use serde_json::json;
+
+    /// A field that may hold no value is said to be absent; one that may hold only `null`, null.
+    #[test]
+    fn a_field_with_no_value_allowed_is_said_absent() {
+        let s = json!({"enum": []});
+        assert_eq!(label_in(&s, &s), "absent");
+        let s = json!({"enum": [null]});
+        assert_eq!(label_in(&s, &s), "null");
+    }
 
     #[test]
     fn a_bounded_number_names_both_ends() {

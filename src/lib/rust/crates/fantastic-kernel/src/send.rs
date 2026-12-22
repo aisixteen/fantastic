@@ -2453,7 +2453,12 @@ fn dispatch(
             //
             // Refused HERE, in the handler — not at the call gate.
             if target.parent_id.is_some() {
-                return Ok((crate::refusal::not_here(verb, target.id.as_str()), None));
+                let refused = crate::refusal::not_here(verb, target.id.as_str());
+                let asker = origin_scope().flatten();
+                return Ok((
+                    kernel.root_hint_for(asker.as_ref(), &target.id, refused),
+                    None,
+                ));
             }
             // The kernel is the agent of its own verbs: `handle_kernel_verb` parses
             // the call through the shared entry and replies with its refusal.
@@ -2511,7 +2516,10 @@ fn dispatch(
             .handle_binary(&target.id, payload, body, &kernel)
             .await
         {
-            Ok((Some(v), body)) => Ok((v, body)),
+            Ok((Some(v), body)) => {
+                let asker = origin_scope().flatten();
+                Ok((kernel.root_hint_for(asker.as_ref(), &target.id, v), body))
+            }
             Ok((None, body)) => Ok((Value::Null, body)),
             // A BUNDLE ERROR IS A TERMINAL FAILURE, marked `raised` exactly as
             // a panic is — a handler raise settles as `failed`

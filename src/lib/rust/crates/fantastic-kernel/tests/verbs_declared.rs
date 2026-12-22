@@ -340,6 +340,42 @@ async fn a_tree_verb_sent_to_an_agent_hints_the_kernel() {
     }
 }
 
+/// An agent that does not reach the root is not sent there: neither by an unknown verb's
+/// hint nor by the refusal of a kernel verb.
+#[tokio::test]
+async fn a_caller_that_does_not_reach_the_root_is_not_sent_to_it() {
+    use fantastic_kernel::test_support::{as_agent, grant, settled};
+    let (_t, k) = with_probe().await;
+    let made = call(
+        &k,
+        "kernel",
+        json!({"type": "create_agent", "parent_id": "kernel_state", "id": "asks",
+               "handler_module": "probe.tools", "word": "hello"}),
+    )
+    .await;
+    assert_eq!(made["id"], "asks", "{made}");
+    grant(&k, "asks", "p", json!({"call": ["*"]}));
+    let ask = |verb: &'static str| {
+        let k = Arc::clone(&k);
+        async move {
+            let item = Item::new(AgentId::from("p"), json!({"type": verb}));
+            as_agent("asks", settled(&k, vec![item])).await.remove(0).result
+        }
+    };
+    for verb in ["create", "update", "delete"] {
+        let r = ask(verb).await;
+        assert_eq!(r["reason"], "unhandled", "{verb}: {r}");
+        assert_eq!(
+            r["hint"], "reflect p tier=detailed lists each verb's arguments",
+            "{verb}: {r}"
+        );
+    }
+    let r = ask("update_agent").await;
+    assert!(r.get("error").is_some(), "{r}");
+    let hint = r["hint"].as_str().unwrap_or_default();
+    assert!(!hint.contains("kernel"), "{r}");
+}
+
 /// The refusal of an unknown verb echoes the RAW `type`: `null` when
 /// it is absent, the number for `5`, the empty string for `""`. `send` refuses those
 /// payloads before any handler runs (`send: payload.type must be a non-empty string`),
