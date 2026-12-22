@@ -95,10 +95,24 @@ fn a_path_leading_out_of_the_root_is_the_callers_bad_arg() {
 fn an_os_failure_inside_the_root_stays_a_transport_error() {
     let tmp = tempfile::TempDir::new().unwrap();
     let root = served(&tmp);
-    std::fs::create_dir_all(root.join("d")).unwrap();
-    std::fs::write(root.join("d/x"), b"x").unwrap();
-    let r = delete_reply(&at(&root), &args(json!({"path": "d"})), false);
+    let long = "n".repeat(300);
+    let r = mkdir_reply(&at(&root), &args(json!({"path": long})), false);
     assert_eq!(r["reason"], "transport_error", "{r}");
+}
+
+/// A `mkdir` where a file has the name is the caller's to change, no failure of the
+/// carry (#1325).
+#[test]
+fn a_mkdir_over_a_file_says_it_exists() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let root = served(&tmp);
+    std::fs::write(root.join("f"), b"x").unwrap();
+    let r = mkdir_reply(&at(&root), &args(json!({"path": "f"})), false);
+    assert_eq!(
+        (&r["reason"], &r["path"]),
+        (&json!("exists"), &json!("f")),
+        "{r}"
+    );
 }
 
 #[test]
@@ -460,7 +474,10 @@ fn bare_delete_refuses_a_populated_dir_recursive_removes_it() {
     std::fs::write(root.join("src/a.txt"), b"x").unwrap();
     let r = at(&root);
     let reply = delete_reply(&r, &args(json!({"path": "src"})), false);
-    assert_eq!(reply["reason"], "transport_error", "{reply}");
+    // the caller left out `recursive`: told so, not that the call did not get through (#1325)
+    assert_eq!(reply["reason"], "bad_arg", "{reply}");
+    assert_eq!(reply["arg"], "recursive", "{reply}");
+    assert!(reply["hint"].as_str().is_some(), "{reply}");
     assert!(root.join("src/a.txt").exists());
     let reply = delete_reply(&r, &args(json!({"path": "src", "recursive": true})), false);
     assert_eq!(reply, json!({"path": "src", "deleted": true}));
@@ -759,7 +776,7 @@ fn truncate_and_recursive_are_booleans() {
     std::fs::create_dir_all(root.join("d")).unwrap();
     std::fs::write(root.join("d/x"), b"x").unwrap();
     let reply = delete_reply(&r, &args(json!({"path": "d", "recursive": false})), false);
-    assert_eq!(reply["reason"], "transport_error", "{reply}");
+    assert_eq!(reply["reason"], "bad_arg", "{reply}");
     let reply = delete_reply(&r, &args(json!({"path": "d", "recursive": true})), false);
     assert_eq!(reply["deleted"], true, "{reply}");
     // anything but a boolean is refused by the entry, by name

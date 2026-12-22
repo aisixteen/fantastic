@@ -49,6 +49,9 @@ expose it first — `allow {path}` (whoever holds that grant)
 @@ path_missing
 path {path} does not exist
 
+@@ delete_populated_hint
+the directory is not empty; `recursive: true` deletes it with everything in it
+
 @@ not_a_dir
 a directory; {path} is not one
 
