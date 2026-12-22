@@ -775,11 +775,25 @@ pub async fn complete(
         }
     })
     .await;
+    let r = provider.report();
     let (whole, why) = match read {
         Ok(r) => r,
-        Err(e) => return failed(&rid, &e),
+        // what the endpoint reported of a request that then failed was billed: the chat
+        // counts it
+        Err(e) => {
+            let mut reply = failed(&rid, &e);
+            name_counts(
+                &mut reply,
+                [
+                    ("prompt_tokens", r.prompt_tokens),
+                    ("completion_tokens", r.completion_tokens),
+                    ("cache_read", r.cache_read),
+                    ("cache_write", r.cache_write),
+                ],
+            );
+            return reply;
+        }
     };
-    let r = provider.report();
     let stop_reason = if why == Some(crate::stream_watch::Why::Thinking) {
         Some(THINKING_CUT.to_string())
     } else {
@@ -788,12 +802,20 @@ pub async fn complete(
     let mut reply = json!({"rid": rid, "model": provider.model(), "prompt_tokens": r.prompt_tokens,
            "completion_tokens": r.completion_tokens, "stop_reason": stop_reason, "text": whole});
     // the cache counts, only when the endpoint has them
-    for (key, n) in [("cache_read", r.cache_read), ("cache_write", r.cache_write)] {
+    name_counts(
+        &mut reply,
+        [("cache_read", r.cache_read), ("cache_write", r.cache_write)],
+    );
+    reply
+}
+
+/// The `counts` the endpoint reported, named in a `complete` reply; the others are absent.
+fn name_counts<const N: usize>(reply: &mut Value, counts: [(&str, Option<i64>); N]) {
+    for (key, n) in counts {
         if let Some(n) = n {
             reply[key] = json!(n);
         }
     }
-    reply
 }
 
 /// The call form a chat's record names ([`crate::dialect::CALL_FORM`], #1149).
@@ -969,12 +991,18 @@ fn image_refs(messages: &[Value]) -> std::collections::VecDeque<String> {
         .collect()
 }
 
-/// The reply of a `complete`, read into the report; `Err` for a failed pass.
+/// The reply of a `complete`, read into the report, a failed pass's counts too; `Err` for a
+/// failed pass.
 fn settle(
     result: &Value,
     report: &Mutex<ProviderReport>,
     model: &Mutex<String>,
 ) -> Result<(), ProviderError> {
+    let mut r = report.lock().expect("report poisoned");
+    r.prompt_tokens = result.get("prompt_tokens").and_then(Value::as_i64);
+    r.completion_tokens = result.get("completion_tokens").and_then(Value::as_i64);
+    r.cache_read = result.get("cache_read").and_then(Value::as_i64);
+    r.cache_write = result.get("cache_write").and_then(Value::as_i64);
     if let Some(err) = result.get("error").and_then(Value::as_str) {
         let mut e = if result.get("kind").and_then(Value::as_str) == Some("ValueError") {
             ProviderError::value_error(err)
@@ -984,15 +1012,10 @@ fn settle(
         e.class = crate::provider::reason_class(result.get("reason").and_then(Value::as_str));
         return Err(e);
     }
-    let mut r = report.lock().expect("report poisoned");
-    r.prompt_tokens = result.get("prompt_tokens").and_then(Value::as_i64);
-    r.completion_tokens = result.get("completion_tokens").and_then(Value::as_i64);
     r.stop_reason = result
         .get("stop_reason")
         .and_then(Value::as_str)
         .map(String::from);
-    r.cache_read = result.get("cache_read").and_then(Value::as_i64);
-    r.cache_write = result.get("cache_write").and_then(Value::as_i64);
     if let Some(m) = result
         .get("model")
         .and_then(Value::as_str)

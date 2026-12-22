@@ -1081,6 +1081,8 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
             return;
         }
         Err(e) => {
+            // what the provider reported of it was billed: a thrown-away attempt's counts
+            rec.cur().rejected(&rec.cur().provider.report());
             let f = abort_parts(&rec.parts, e).await;
             drop(rec.view.take());
             let PassRec { run, .. } = *rec;
@@ -1116,6 +1118,7 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
             )
         });
     if let Some(fault) = refused {
+        rec.cur().rejected(&report);
         let e = ProviderError::permanent(
             crate::model_format::texts::FAULT_RENDER_REFUSED.replace("{detail}", &fault),
             "call_forms",
@@ -1169,6 +1172,7 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
         let seen = hit.seen.to_string();
         rec.loops += 1;
         if rec.loops >= *max_loops {
+            rec.cur().rejected(&report);
             let text = crate::model_format::fill(
                 crate::model_format::texts::REPEAT_FAILED,
                 &[
@@ -1204,6 +1208,7 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
             )
         });
         if let Some(fault) = refused {
+            rec.cur().rejected(&report);
             let e = ProviderError::permanent(
                 crate::model_format::texts::FAULT_RENDER_REFUSED.replace("{detail}", &fault),
                 "call_forms",

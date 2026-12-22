@@ -7,7 +7,11 @@ use std::time::Duration;
 /// A provider agent: `complete` streams the words of its record's `say`.
 struct Echo;
 
-struct Words(Vec<String>, crate::provider::ProviderReport);
+struct Words(
+    Vec<String>,
+    crate::provider::ProviderReport,
+    Option<ProviderError>,
+);
 
 #[async_trait]
 impl Provider for Words {
@@ -16,6 +20,7 @@ impl Provider for Words {
             .0
             .iter()
             .map(|w| Ok(ProviderEvent::Token(w.clone())))
+            .chain(self.2.clone().map(Err))
             .collect();
         Ok(Box::pin(futures_util::stream::iter(toks)))
     }
@@ -67,7 +72,12 @@ impl Handler for Echo {
                 cache_write: m.get("cache_write").and_then(Value::as_i64),
                 stop_reason: None,
             };
-            Arc::new(Words(vec!["hel".into(), "lo".into()], report))
+            // its `cut`: the pass fails with it once the counts are reported
+            let cut = m
+                .get("cut")
+                .and_then(Value::as_str)
+                .map(ProviderError::raised);
+            Arc::new(Words(vec!["hel".into(), "lo".into()], report, cut))
         };
         use provider_verbs::Call;
         Ok(Some(match call {
@@ -653,9 +663,27 @@ async fn a_remote_providers_cache_counts_reach_the_chats_report_and_absent_ones_
     agent(
         &k,
         &root,
-        "chat",
-        json!({"can": {"p": {"call": ["complete", "watch"]}, "q": {"call": ["complete", "watch"]}}}),
+        "cut",
+        json!({"cache_read": 60, "cut": "cut at max_tokens"}),
         tmp.path(),
+    );
+    agent(
+        &k,
+        &root,
+        "chat",
+        json!({"can": {"p": {"call": ["complete", "watch"]}, "q": {"call": ["complete", "watch"]},
+                       "cut": {"call": ["complete", "watch"]}}}),
+        tmp.path(),
+    );
+    // a failed pass's counts cross too (#1321)
+    let rp = RemoteProvider::new(&k, &AgentId::from("chat"), "cut");
+    let e = request(&rp, "chat").await.1.expect_err("the pass failed");
+    assert_eq!(e.message, "cut at max_tokens");
+    let r = rp.report();
+    assert_eq!(
+        (r.prompt_tokens, r.completion_tokens, r.cache_read),
+        (Some(100), Some(5), Some(60)),
+        "a failed pass"
     );
     for (provider, cache) in [("p", (Some(600), Some(300))), ("q", (None, None))] {
         let rp = RemoteProvider::new(&k, &AgentId::from("chat"), provider);
@@ -741,7 +769,11 @@ impl Handler for Many {
         let build = |_m: Map<String, Value>| -> Arc<dyn Provider> {
             let mut toks: Vec<String> = (0..400).map(|i| format!("w{i} ")).collect();
             toks.push("{\"name\":\"done\",\"arguments\":{}}".into());
-            Arc::new(Words(toks, crate::provider::ProviderReport::default()))
+            Arc::new(Words(
+                toks,
+                crate::provider::ProviderReport::default(),
+                None,
+            ))
         };
         use provider_verbs::Call;
         Ok(Some(match call {

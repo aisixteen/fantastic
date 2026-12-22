@@ -504,12 +504,12 @@ impl Pass {
             .take()
     }
 
-    /// A task request settled: its answer (or its failure) is written in the book, its counts
-    /// go to the next stored row's `task` ([`crate::used::task`]).
+    /// A task request settled: its answer (or its failure) is written in the book, the counts
+    /// reported of it go to the next stored row's `task` ([`crate::used::task`]).
     fn answered(&self, asked: Asked, read: Result<String, ProviderError>) {
+        crate::used::task(&self.state, &self.provider.report());
         let task = read.map(|text| {
             let report = self.report(Mode::Task);
-            crate::used::task(&self.state, &report);
             Task {
                 text: crate::think::without_thinking(crate::grammar::Grammar::shipped(), &text),
                 report,

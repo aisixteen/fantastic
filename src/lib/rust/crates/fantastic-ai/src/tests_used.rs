@@ -88,6 +88,8 @@ struct Step {
     transport: bool,
     /// After its text the stream stays open: only a drop ends it.
     pending: bool,
+    /// After its text the request fails, its `report` written (a cut at the output bound).
+    fails: bool,
 }
 
 impl Step {
@@ -98,6 +100,14 @@ impl Step {
             report: Some(report),
             transport: false,
             pending: false,
+            fails: false,
+        }
+    }
+
+    fn fails_with(text: &str, report: ProviderReport) -> Self {
+        Self {
+            fails: true,
+            ..Self::says(text, report)
         }
     }
 
@@ -113,6 +123,7 @@ impl Step {
             report: None,
             transport: false,
             pending: false,
+            fails: false,
         }
     }
 
@@ -183,6 +194,14 @@ impl Provider for Metered {
         if step.transport {
             let fail =
                 futures_util::stream::iter(vec![Err(ProviderError::transport("link dropped"))]);
+            return Ok(Box::pin(head.chain(fail)));
+        }
+        if step.fails {
+            if let Some(r) = step.report {
+                *self.report.lock().unwrap() = r;
+            }
+            let fail =
+                futures_util::stream::iter(vec![Err(ProviderError::raised("cut at max_tokens"))]);
             return Ok(Box::pin(head.chain(fail)));
         }
         if step.pending {
@@ -1051,6 +1070,48 @@ async fn failed_task_adds_nothing() {
     assert_eq!(pass_of(&row)["task"], zero(), "{row}");
     assert_eq!(pass_of(&row)["pass"]["accepted"], c(200, 20, 0, 0));
     assert_eq!(pass_of(&row)["total"], c(200, 20, 0, 0));
+}
+
+/// A FAILED REQUEST WHOSE COUNTS THE PROVIDER REPORTED (#1321) was billed: a pass's is
+/// `pass.rejected` of the next row, a task's is its `task`. So is an answer whose loops fail
+/// its pass.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_request_that_reported_its_counts_is_counted() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a) = mk_kernel(&tmp, "u_failed").await;
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
+            AgentId::from("kernel_state"),
+            json!({"type": "update_agent", "id": a.as_str(),
+                   "repeat_check": {"all_models": {"max_loops": 1}}}),
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
+    assert!(r.get("error").is_none(), "{r}");
+    // one line, so the settle alone finds the loop: a live cut leaves the counts unread
+    let looped = "I will check the same file once more and report. ".repeat(20);
+    let p = Metered::new(vec![
+        Step::fails_with("half an ans", rep(1000, 260, Some(600), None)),
+        Step::fails_with("half a summ", rep(50, 5, None, None)),
+        Step::says(looped, rep(300, 30, None, None)),
+        Step::says(DONE, rep(200, 20, None, None)),
+    ]);
+    assert!(generate(&kernel, &a, &p).await.is_err(), "cut");
+    assert_eq!(summarize(&kernel, &a, &p).await, "", "cut");
+    assert!(generate(&kernel, &a, &p).await.is_err(), "looped");
+    answers(&kernel, &a, &p).await;
+    let row = last_row(&kernel, &a).await;
+    let pass = pass_of(&row);
+    assert_eq!(
+        pass["pass"]["rejected"],
+        c(400 + 300, 260 + 30, 600, 0),
+        "{row}"
+    );
+    assert_eq!(pass["task"], c(50, 5, 0, 0), "{row}");
+    assert_eq!(pass["pass"]["accepted"], c(200, 20, 0, 0));
 }
 
 // U22
