@@ -155,8 +155,7 @@ pub struct App {
     /// Per agent, where the last read that RETURNED ended — the cursor the next
     /// incremental read continues from ([`fantastic_host::model::RowsAfter`]: the
     /// agent's own rows by position, the execution rows by id). Kept apart from the
-    /// pane store, which drops rows it does not show (execution rows), so an agent
-    /// with none shown would otherwise be re-read from row zero on every tick.
+    /// pane store, which keeps only the rows a panel draws.
     row_cursor: HashMap<AgentId, fantastic_host::model::RowsAfter>,
     /// Agents whose row read is in flight: no second read is issued until its
     /// answer lands (a slow first read would otherwise be repeated, cursorless,
@@ -923,7 +922,9 @@ impl App {
             self.note(format!("{target}: {e}"));
         }
         self.tell_panel(target, reply, own);
+        // the act moved the kernel: the target's rows are read on, and the tasks again
         self.last_rows.remove(target);
+        self.last_ps = None;
         self.ran(target);
         self.dirty = true;
     }
@@ -1620,6 +1621,34 @@ mod tests {
             })
             .collect();
         assert_eq!(after, vec![Some(RowsAfter { exec: Some(90) })]);
+    }
+
+    /// #1328: an act's settle has the target's rows read on from the newest one read, and the
+    /// tasks again.
+    #[test]
+    fn a_settled_act_reads_on_from_the_newest_row_and_the_tasks() {
+        use fantastic_host::model::RowsAfter;
+        let mut app = app_on("worker");
+        app.link = Link::Up;
+        let _ = app.due();
+        let newest = RowsAfter { exec: Some(90) };
+        app.on_got(Got::Rows {
+            agent: "worker".into(),
+            rows: vec![],
+            full: true,
+            next: newest,
+        });
+        app.on_got(Got::Sent {
+            target: "worker".into(),
+            reply: serde_json::json!({}),
+            panel: false,
+        });
+        let due = app.due();
+        assert!(due
+            .iter()
+            .any(|c| matches!(c, Cmd::Rows { agent, full: false, after }
+            if agent == "worker" && *after == Some(newest))));
+        assert!(due.iter().any(|c| matches!(c, Cmd::Ps)), "{due:?}");
     }
 
     /// A row event that lands while the agent's read is out is not lost: the read's

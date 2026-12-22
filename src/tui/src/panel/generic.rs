@@ -173,15 +173,14 @@ impl GenericPanel {
 
         // ROWS: the count and the newest few, so an agent that does talk is
         // never drawn as empty.
-        let rows: Vec<_> = cx.store.rows_of(cx.agent).collect();
-        if !rows.is_empty() {
+        if let Some(rows) = cx.store.rows_of(cx.agent).filter(|r| r.count > 0) {
             out.push(Line::from(""));
             out.push(label(&format!(
                 "ROWS · {} · newest {}",
-                rows.len(),
-                rows.len().min(3)
+                rows.count,
+                rows.newest.len()
             )));
-            for row in rows.iter().rev().take(3).rev() {
+            for row in &rows.newest {
                 // A call row carries no content; its verb (and name) is what it says.
                 let said = row
                     .content
@@ -375,6 +374,39 @@ mod tests {
             "a line shows its level and verbs:\n{t}"
         );
         assert!(t.contains("memory        call: append, read"), "{t}");
+    }
+
+    /// #1328: the shell keeps of an agent's rows what this panel draws, their count and the
+    /// newest few, so its memory does not grow with the kernel's calls.
+    #[test]
+    fn the_rows_kept_are_the_ones_drawn_however_many_were_read() {
+        let a: AgentId = "root".into();
+        let mut store = crate::store::Store::default();
+        let read = |store: &mut crate::store::Store, ids: std::ops::Range<i64>| {
+            for id in ids {
+                let row = json!({"id": id, "agent": "root", "kind": "settle", "parent": id - 1,
+                                 "ts": 1.0, "outcome": {"status": "completed"}});
+                store.apply_page(&a, vec![serde_json::from_value(row).unwrap()]);
+            }
+        };
+        read(&mut store, 100_000..100_100);
+        let held = format!("{store:?}").len();
+        read(&mut store, 100_100..101_000);
+        assert!(
+            format!("{store:?}").len() < held + 10,
+            "the store grew with the rows read"
+        );
+        let r = json!({});
+        let cx = Cx {
+            agent: &a,
+            store: &store,
+            reflect: Some(&r),
+        };
+        let t = text(&GenericPanel::new(a.clone()).lines(&cx));
+        assert!(t.contains("ROWS · 1000 · newest 3"), "{t}");
+        for (id, drawn) in [(100_996, false), (100_997, true), (100_999, true)] {
+            assert_eq!(t.contains(&id.to_string()), drawn, "{id}:\n{t}");
+        }
     }
 
     #[test]

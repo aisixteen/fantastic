@@ -106,16 +106,11 @@ impl Runner {
             return;
         };
         let payload = json!({"type":"write","job_id":job_id,"data":data});
-        let (host, tx, what, to) = (
-            Arc::clone(&r.host),
-            r.tx.clone(),
-            cmd.what(),
-            target.clone(),
-        );
+        let (tx, what, to) = (r.tx.clone(), cmd.what(), target.clone());
         let next = Arc::clone(&r);
         by_channel(&r.host, target, payload, move |out| async move {
             let key = to.to_string();
-            settled(host, tx, what, to, false, out).await;
+            settled(tx, what, to, false, out).await;
             Runner::typed(&next, &key);
         })
         .await;
@@ -410,7 +405,7 @@ impl Runner {
     }
 
     /// One act (#795), ACKED at once; its settle comes later as a message to the shell
-    /// ([`settled`]), and the agent's log is re-read then. A refusal at launch is the
+    /// ([`settled`]). A refusal at launch is the
     /// answer now. A message (`send`) is the person's: it goes through the channel
     /// ([`by_channel`]); any other verb (the raw verb console, a view's read) is the
     /// shell's, the operator's.
@@ -421,14 +416,9 @@ impl Runner {
         payload: Value,
         panel: bool,
     ) {
-        let (host, tx, what, to) = (
-            Arc::clone(&self.host),
-            self.tx.clone(),
-            cmd.what(),
-            target.clone(),
-        );
+        let (tx, what, to) = (self.tx.clone(), cmd.what(), target.clone());
         let then = move |out| async move {
-            settled(host, tx, what, to, panel, out).await;
+            settled(tx, what, to, panel, out).await;
         };
         if payload.get("type").and_then(Value::as_str) == Some(SAY) {
             by_channel(&self.host, target, payload, then).await;
@@ -464,11 +454,9 @@ where
     }
 }
 
-/// AN ACT'S SETTLE, delivered to the shell (#795): the reply to the pane that asked,
-/// and — the act moved the kernel — the agent's log re-read rather than guessed from
-/// the reply (the log is the truth), and `ps`.
+/// AN ACT'S SETTLE, delivered to the shell (#795): the reply to the pane that asked. The act
+/// moved the kernel, so the shell then reads the agent's rows on, and `ps` (`App::on_reply`).
 async fn settled(
-    host: Arc<Host>,
     tx: mpsc::Sender<Ev>,
     what: crate::ev::What,
     target: fantastic_host::model::AgentId,
@@ -490,24 +478,6 @@ async fn settled(
                     .send(Ev::Note(format!("{target}: the call did not complete")))
                     .await;
             }
-            // the log is read again, then the tasks: the rows' own calls settle first
-            let (h2, tx2) = (Arc::clone(&host), tx.clone());
-            host.rows(
-                &target.clone(),
-                None,
-                done(move |(rows, next): fantastic_host::RowsGot| async move {
-                    let _ = tx2
-                        .send(Ev::Got(Got::Rows {
-                            agent: target,
-                            rows,
-                            full: true,
-                            next,
-                        }))
-                        .await;
-                    let _ = tx2.send(Ev::Got(Got::Ps(h2.tasks()))).await;
-                }),
-            )
-            .await;
         }
         Err(err) => {
             let _ = tx
@@ -739,7 +709,7 @@ mod spill_tests {
 /// THE TUI'S CHANNEL (#1260), through the act path: a message the shell sends reaches the chat
 /// from the channel agent, and an answer with `re` closes the chat's open question.
 #[cfg(test)]
-mod channel_tests {
+pub(crate) mod channel_tests {
     use super::*;
     use fantastic_kernel::{Agent, AgentId, Item, Kernel};
 
@@ -748,7 +718,7 @@ mod channel_tests {
 
     /// A host on a kernel: the root, the memory store, a chat on it (no provider), and the
     /// channel holding its `send` line on the root's tree, as the blueprint's does.
-    async fn world(name: &str) -> (Arc<Host>, std::path::PathBuf) {
+    pub(crate) async fn world(name: &str) -> (Arc<Host>, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("fc-channel-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -896,6 +866,38 @@ mod channel_tests {
         assert_eq!(heads.len(), 1, "one message, under its sender's line");
         assert_eq!(heads[0].from, CHANNEL);
         assert_eq!(heads[0].re, None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #1328: an act brings its reply alone; the rows it moved are read on from where the last
+    /// read ended (`App::due`), never from the first one by each act.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_act_reads_no_history_of_its_target() {
+        let (host, dir) = world("history").await;
+        let (tx, mut rx) = mpsc::channel(64);
+        let cmds = spawn(Arc::clone(&host), tx);
+        cmds.send(Cmd::Send {
+            target: CHAT.into(),
+            payload: json!({"type": "reflect"}),
+            panel: true,
+        })
+        .await
+        .unwrap();
+        cmds.send(Cmd::Quit).await.unwrap();
+        // the channel ends once the act's last word was sent
+        let mut got = Vec::new();
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while let Some(ev) = rx.recv().await {
+                got.push(ev);
+            }
+        })
+        .await
+        .expect("the act ended (hang guard)");
+        assert!(got.iter().any(|e| matches!(e, Ev::Got(Got::Sent { .. }))));
+        assert!(
+            !got.iter().any(|e| matches!(e, Ev::Got(Got::Rows { .. }))),
+            "the act read its target's rows from the start"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
