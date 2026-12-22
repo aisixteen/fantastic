@@ -2,8 +2,9 @@
 //! JSON in every chat, and the text a model reads of them: each in the dialect of its chat.
 //!
 //! A REPLY is a JSON object or list on one line, under its `[reply to …]` header (a line that
-//! says whose fault an error is, or the call's deadline, may stand between), or after the
-//! words that open a job's end or the action an inquiry proposes. Its text is what
+//! says whose fault an error is, or the call's deadline, may stand between), after the
+//! words that open a job's end or the action an inquiry proposes, or after an agent's own
+//! `[head]` on its line (`[bundles create done] {…}`). Its text is what
 //! [`Dialect::write`] makes of the value; the lines around it stay as they are.
 
 use serde_json::Value;
@@ -61,6 +62,13 @@ fn after_words(line: &str) -> Option<(usize, bool)> {
     line.find("] ").map(|at| (at + 2, false))
 }
 
+/// Where the object starts in a line an agent wrote as `[its head] {…}`: what it tells of an
+/// outcome, a value like a reply's.
+fn after_head(line: &str) -> Option<(usize, bool)> {
+    let at = line.starts_with('[').then(|| line.find("] {"))??;
+    Some((at + 2, false))
+}
+
 /// The call an `action` is: a `send` of its payload to its target.
 fn action_call(g: &Grammar, action: &Value) -> Option<crate::dialect::Call> {
     Some(crate::dialect::Call {
@@ -100,7 +108,7 @@ fn replies(g: &Grammar, text: &str) -> Vec<Reply> {
             headed = Some(tag.verb);
             continue;
         }
-        let from = after_words(line);
+        let from = after_words(line).or_else(|| after_head(line));
         if headed.is_none() && from.is_none() {
             continue;
         }

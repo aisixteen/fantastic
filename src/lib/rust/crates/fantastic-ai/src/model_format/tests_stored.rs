@@ -54,7 +54,9 @@ fn parts() -> Vec<Part> {
         V(json!({"accepted": true})),
         s("\n\n[reply to 16 · notes read · ↑2 · 6 of 6 in batch 2]\nplain words, {not} JSON\n\n[exec job 7 ended] "),
         V(json!({"exit": 0, "tail": "ok\n"})),
-        s("\n"),
+        s("\n[bundles create done] "),
+        V(json!({"id": "worker_1", "bundle": "worker"})),
+        s("\n[note] {no value}\n"),
         Part::Call(send("files", json!({"type": "delete", "path": "x", "limit": 3}))),
     ]
 }
