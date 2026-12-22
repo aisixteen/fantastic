@@ -180,7 +180,8 @@ var REPLY_HEAD = /^\[reply to (?:\d+|-) · ([^\]·]+?)(?: · [^\]]*)?\]/;
 // the answer whose call a reply's header names (its row id), and the reply's place among its replies
 var REPLY_AT = / · ↑(\d+)(?: · (\d+) of (\d+) in batch [^\]·]*)?(?: · \d+ still running)?\]$/;
 var MONITOR_HEAD = /^\[monitor (\d+) · job (\d+) · from (.+?) call (\S+?)(?: · "([^"]*)")?( · job ended)?\]\s*/;
-var MALFORMED = "[malformed call — nothing ran]";
+// the harness's report of a call written wrong: nothing of its answer ran, or the other calls did
+var MALFORMED = /\[malformed call — (?:nothing|the other calls) ran\]/;
 
 // the end of the JSON value that opens at t[j] ({ or [): the index past its close, or -1 when the text ends first
 export function jsonEnd(t, j) {
@@ -417,7 +418,7 @@ export function collapseReports(rows) {
   var out = [];
   rows.forEach(function (m) {
     var last = out[out.length - 1];
-    var rep = typeof m.head === "string" && m.head.indexOf(MALFORMED) >= 0;
+    var rep = typeof m.head === "string" && MALFORMED.test(m.head);
     if (rep && last && typeof last.head === "string" && last.head === m.head) { last.repeat = (last.repeat || 1) + 1; return; }
     out.push(Object.assign({}, m));
   });
@@ -433,12 +434,12 @@ var CALM = { "": 1, ok: 1 };
 // (`calling`: replies to its calls are out, so it is not done)
 export function stateOf(phase, reason, asks, calling) {
   if (asks > 0) return "asks";
-  if (phase === "thinking" || phase === "streaming" || calling) return "working";
+  if (phase === "thinking" || phase === "streaming" || phase === "retrying" || calling) return "working";
   if (!CALM[reason || ""]) return "failed";
   return reason === "ok" ? "done" : "idle";
 }
 // "send now" is offered while a reply is being generated: the phases of a running call
-export function sendNowShown(phase) { return phase === "thinking" || phase === "streaming"; }
+export function sendNowShown(phase) { return phase === "thinking" || phase === "streaming" || phase === "retrying"; }
 // the `send` call of a typed message: `force` cuts the reply in flight (#1103)
 export function sendArgs(typed, me, force) {
   var a = { type: "send", text: typed, client_id: me };
@@ -447,7 +448,7 @@ export function sendArgs(typed, me, force) {
 }
 // the word for a working agent: its running pass's phase, as the tree shows it, else its calls run
 export function phaseWord(phase) {
-  return phase === "thinking" ? "thinking" : phase === "streaming" ? "writing" : "using tools";
+  return phase === "thinking" ? "thinking" : phase === "streaming" ? "writing" : phase === "retrying" ? "retrying" : "using tools";
 }
 // "asks you · 12 min": the age of the oldest open inquiry (`ts` is seconds since the epoch)
 export function inquiryAge(ts, nowMs) {
@@ -515,6 +516,9 @@ export function shapeRows(rows, thoughts, texts, agent, costOf) {
     if (tool && tool.calls) { called(tool.calls, m.id, kind !== "attempt"); return; }
     if (tool) {
       tool.replies.forEach(function (rp) {
+        // the report beside calls that ran comes as a reply to no call
+        var body = rp.text.replace(REPLY_HEAD, "").trim();
+        if (rp.label === "- -" && body.search(MALFORMED) === 0) { group = null; out.push({ id: m.id, kind: "report", text: body }); return; }
         var c = askedOf(asked, rp);
         if (c) c.reply = rp.text;
         else inGroup({ target: "", verb: rp.label, args: "", reply: rp.text, waits: false, row: m.id });
@@ -531,7 +535,7 @@ export function shapeRows(rows, thoughts, texts, agent, costOf) {
     }
     group = null;
     if (t) out.push({ id: m.id, kind: "think", text: t.text, cut: t.cut || 0 });
-    var bad = role === "user" ? head.indexOf(MALFORMED) : -1;
+    var bad = role === "user" ? head.search(MALFORMED) : -1;
     if (bad >= 0) { out.push({ id: m.id, kind: "report", text: head.slice(bad) + (m.repeat ? " ×" + m.repeat : "") }); return; }
     if (kind === "notice") return;
     // the harness's own re-ask of an answer with no call: for the model, not the person (#1307)
@@ -948,6 +952,7 @@ export class ChatVM extends ViewModel {
         if (!ph) break;
         if (endsCall(ph)) this.#soon();
         else if (ph !== "retrying") this.#pass = sid;
+        else this.st.cmRetry(m, det);
         if (!this.#mine(p)) {
           // another client's call: Stop shows while it runs, its rows are drawn when it ends
           if (endsCall(ph)) {
@@ -960,7 +965,7 @@ export class ChatVM extends ViewModel {
             if (why && (sid || why !== "error")) this.#phase(m.phase, why);
           } else {
             m.running = true;
-            if (!m.inflight && ph !== "retrying") this.#phase(ph);
+            if (!m.inflight) this.#phase(ph);
             this.#bump();
             this.#follow();
           }
@@ -974,7 +979,8 @@ export class ChatVM extends ViewModel {
         if (ph === "thinking" || ph === "streaming") {
           if (!m.inflight || m.inflight.sendId !== sid) this.#promote(sid);
           this.#phase(ph);
-        } else if (endsCall(ph)) {
+        } else if (ph === "retrying") this.#phase(ph);
+        else if (endsCall(ph)) {
           if (m.inflight && (!sid || m.inflight.sendId === sid)) m.inflight = null;
           const why = str(det, "reason");
           this.#over(why);
@@ -1164,7 +1170,7 @@ export class ChatVM extends ViewModel {
           const e = this.#push(this.#entryOf({ kind: "card", agent: str(r, "head") }));
           this.#stored.set("card " + e.agent, { entry: e, says: JSON.stringify(e) });
         }
-      } else if (str(r, "head").indexOf(MALFORMED) >= 0) this.#notice(str(r, "head").slice(str(r, "head").indexOf(MALFORMED)), "report warn");
+      } else if (MALFORMED.test(str(r, "head"))) this.#notice(str(r, "head").slice(str(r, "head").search(MALFORMED)), "report warn");
     });
     // the answer row of a call that streamed is stored: its live text (a call form's raw text
     // among it) gives way to the row as drawn. A pass that broke or was stopped ends in a row of its
@@ -1891,7 +1897,7 @@ var CLOCK = {
 export function mount(ctx) {
   // chat_state.js is in front of this text (`chat_bundle.rs`): its steps are the VM's rules
   return attach(ctx, {
-    state: { cmNew, cmQueue, cmReturned, cmAcked, cmSeen, cmDrawn, cmPhase, cmCalling, cmLost, cmStatus, cmScrolled, cmFollow, cmDownShown, cmSendAction, passCost, runningCost, cmRan, cmJobRow, cmMonitorRows, runsText, runsLines },
+    state: { cmNew, cmQueue, cmReturned, cmAcked, cmSeen, cmDrawn, cmPhase, cmRetry, cmCalling, cmLost, cmStatus, cmScrolled, cmFollow, cmDownShown, cmSendAction, passCost, runningCost, cmRan, cmJobRow, cmMonitorRows, runsText, runsLines },
     clock: CLOCK,
   });
 }

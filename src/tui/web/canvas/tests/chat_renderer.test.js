@@ -460,3 +460,14 @@ test("a reply stands under the call its header names, whatever the order it came
   );
   assert.deepEqual(plain(api.callsOut(listed)), [{ target: "w3", verb: "send" }]);
 });
+
+test("the report of a malformed call beside calls that ran is a report, not a call's reply or the person's bubble", () => {
+  const report = "[malformed call — the other calls ran] line 2, col 1:\n  {";
+  const out = plain(api.shapeRows([
+    row(1, "assistant", sendText("files", "read")),
+    row(2, "user", `[reply to - · - -]\n${report}`, "lead"),
+    row(3, "user", "[reply to 9 · files read · ↑1 · 1 of 1 in batch 1]\n[malformed call — the other calls ran] in a file", "lead"),
+  ], undefined, undefined, "lead"));
+  assert.deepEqual(out.map((e) => [e.kind, e.text]), [["tools", undefined], ["report", report]]);
+  assert.match(out[0].calls[0].reply, /in a file$/, "a reply that quotes one is the call's reply");
+});

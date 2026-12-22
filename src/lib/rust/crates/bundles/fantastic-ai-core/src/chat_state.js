@@ -7,7 +7,7 @@
 
 // state
 var END_PX = 2; // the view shows the end within this many px of it (the browser rounds a scroll to a fraction of a px)
-var RUNNING = { thinking: 1, streaming: 1 };
+var RUNNING = { thinking: 1, streaming: 1, retrying: 1 };
 
 // a fresh model; `me` is this page's client id for the agent (its pass events carry it back)
 export function cmNew(me) {
@@ -19,6 +19,8 @@ export function cmNew(me) {
     queued: [],
     // the phase of the agent's call, how its last call ended, the questions it asked, its own line
     phase: "idle", reason: "", asks: 0, askTs: 0, line: null,
+    // what the running call's last retry says: "malformed, retry 1 of 2"
+    retry: "",
     // a call of the agent runs (whoever made it); the send id of this page's own running call
     running: false, inflight: null,
     // the calls whose reply is still out ({target, verb}, in order), from the rows drawn; what the chat's own calls run (#1290): the exec jobs
@@ -109,6 +111,10 @@ export function cmPhase(m, phase, reason) {
   m.phase = phase;
   if (reason !== undefined) m.reason = reason;
 }
+// a `retrying` status's detail: the attempt of how many, and whether the call written wrong is asked again or the request
+export function cmRetry(m, detail) {
+  m.retry = (detail.kind === "call" ? "malformed, " : "") + "retry " + detail.attempt + " of " + detail.of;
+}
 // true while calls of its last answers are out and no pass runs: a pass that ended well is not
 // done before its replies came (#1327)
 export function cmCalling(m) {
@@ -122,11 +128,14 @@ export function cmLost(m) {
   m.inflight = null;
   m.running = false;
   m.calls = [];
+  m.retry = "";
 }
 
 // THE LIVE STATUS ROW (#1250): never stored, drawn at the bottom of the conversation from the model
 export function cmStatus(m) {
   if (m.asks > 0) return "asks you";
+  // a view opened during a retry has not heard its count
+  if (m.phase === "retrying") return m.retry || "retrying…";
   if (RUNNING[m.phase] === 1) return m.phase === "thinking" ? "thinking…" : "writing…";
   if (cmCalling(m)) return "calling " + m.calls[0].target + " " + m.calls[0].verb + "…" + (m.calls.length > 1 ? " (+" + (m.calls.length - 1) + ")" : "");
   var ids = Object.keys(m.jobs);

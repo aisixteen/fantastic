@@ -1386,3 +1386,28 @@ test("a refusal stays on the screen over a redraw, until the person sends again"
   assert.deepEqual(notices(), [], "sent again: the old refusal goes");
   v.unmount();
 });
+
+// #1327: the kernel's `retrying {attempt, of, kind}` in the live status row, whoever woke the pass
+test("a retry says what it repeats and its count, until the next attempt writes", async () => {
+  const pg = page();
+  const st = store();
+  const v = pg.mount(st.answer);
+  await drain();
+  const me = String(pg.calls.find((c) => c["type"] === "status")?.["client_id"]);
+  const row = pg.root.getElementById("livestatus"), badge = pg.root.getElementById("badge");
+  for (const client_id of ["web_other", me]) {
+    const say = (phase, detail = {}) => pg.emit({ type: "status", source: "lead", client_id, phase, detail: { send_id: "a", ...detail } });
+    say("streaming");
+    say("retrying", { attempt: 1, of: 2, error: "line 1", kind: "call" });
+    assert.equal(row.textContent, "malformed, retry 1 of 2", client_id);
+    assert.equal(badge.dataset["state"], "working");
+    say("streaming");
+    assert.equal(row.textContent, "writing…");
+    say("retrying", { attempt: 2, of: 5, error: "the link broke" });
+    assert.equal(row.textContent, "retry 2 of 5");
+    say("done", { reason: "ok" });
+    while (pg.t.fire() > 0) await drain();
+    assert.equal(row.hidden, true);
+  }
+  v.unmount();
+});
