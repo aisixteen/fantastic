@@ -229,15 +229,15 @@ test("page_jobs_and_schedules_are_the_legs_own_reads_of_the_holder", async () =>
   const { r, sent } = rig({ agents: "L" }, { L: { mount: (c) => void (ctx = c) } });
   await r.mount("agents", new El("div"), { name: "agents" });
   const page = ctx.page;
-  assert.deepEqual(await page.jobs("worker_exec"), { jobs: [] });
-  assert.deepEqual(sent[sent.length - 1], ["worker_exec", { type: "status" }]);
-  assert.deepEqual(await page.schedules("cadencer"), { schedules: [] });
-  assert.deepEqual(sent[sent.length - 1], ["cadencer", { type: "list" }]);
+  assert.deepEqual(await page.jobs("box"), { jobs: [] });
+  assert.deepEqual(sent[sent.length - 1], ["box", { type: "status" }]);
+  assert.deepEqual(await page.schedules("timer"), { schedules: [] });
+  assert.deepEqual(sent[sent.length - 1], ["timer", { type: "list" }]);
   // #1290: one job's full row, and the agent's monitors, the same way
-  await page.jobs("worker_exec", 7);
-  assert.deepEqual(sent[sent.length - 1], ["worker_exec", { type: "status", job_id: 7 }]);
-  assert.deepEqual(await page.monitors("worker_exec"), { monitors: [] });
-  assert.deepEqual(sent[sent.length - 1], ["worker_exec", { type: "monitors" }]);
+  await page.jobs("box", 7);
+  assert.deepEqual(sent[sent.length - 1], ["box", { type: "status", job_id: 7 }]);
+  assert.deepEqual(await page.monitors("box"), { monitors: [] });
+  assert.deepEqual(sent[sent.length - 1], ["box", { type: "monitors" }]);
 });
 
 // #1002: a watch of another agent ends with the frame that made it, as its own events' ear does
@@ -246,11 +246,11 @@ test("page_watch_of_another_agent_ends_with_the_frame", async () => {
   const { r, watching } = rig({ agents: "L" }, { L: { mount: (c) => void (ctx = c) } });
   await r.mount("agents", new El("div"), { name: "agents" });
   const page = ctx.page;
-  const off = page.watch("worker_exec", () => {});
-  page.watch("cadencer", () => {});
-  assert.deepEqual([...watching].sort(), ["cadencer", "worker_exec"]);
+  const off = page.watch("box", () => {});
+  page.watch("timer", () => {});
+  assert.deepEqual([...watching].sort(), ["box", "timer"]);
   off();
-  assert.deepEqual(watching, ["cadencer"], "its own off ends one watch");
+  assert.deepEqual(watching, ["timer"], "its own off ends one watch");
   r.unmount("agents");
   await flush();
   assert.deepEqual(watching, [], "the frame's end ends the rest");

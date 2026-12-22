@@ -1233,12 +1233,12 @@ test("another client's pass streams its words and thoughts live, then comes from
   const st = store();
   const v = pg.mount(st.answer);
   await drain();
-  const ev = (p) => pg.emit({ source: "lead", client_id: "cadencer", ...p });
+  const ev = (p) => pg.emit({ source: "lead", client_id: "timer", ...p });
   const fire = async () => {
     while (pg.t.fire() > 0) await drain();
     await drain();
   };
-  st.add("user", "[from cadencer · msg 1] go on", "cadencer");
+  st.add("user", "[from timer · msg 1] go on", "timer");
   ev({ type: "status", phase: "thinking", detail: { send_id: "a" } });
   await fire();
   ev({ type: "status", phase: "streaming", detail: { send_id: "a" } });
@@ -1274,7 +1274,7 @@ test("a pass that ends badly after its first words shows its stored error or sto
     if (kind) st.rows[st.rows.length - 1].kind = kind;
     if (role === "assistant" || kind) seen.push(head);
   };
-  for (const [n, client_id] of [["1", "cadencer"], ["2", me]]) {
+  for (const [n, client_id] of [["1", "timer"], ["2", me]]) {
     const ev = (p) => pg.emit({ source: "lead", client_id, ...p });
     const half = async (id) => {
       ev({ type: "status", phase: "thinking", detail: { send_id: id } });

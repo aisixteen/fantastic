@@ -98,7 +98,7 @@ function start(table) {
   };
   Date.now = () => 160_000;
   const unmount = mount({
-    id: "worker_exec",
+    id: "box",
     root: { appendChild() {} },
     body,
     page: { terminal: () => () => termOff++ },
@@ -191,7 +191,7 @@ test("an agent with no job has no head, and the clock draws none", async () => {
 const makeVM = (replies, later = null) => {
   const kernel = fakeKernel({ replies });
   const clock = fakeClock(160_000);
-  const vm = new ExecTermVM({ agent: fakeAgent(kernel, "worker_exec"), clock, later });
+  const vm = new ExecTermVM({ agent: fakeAgent(kernel, "box"), clock, later });
   return { kernel, clock, vm };
 };
 
@@ -202,13 +202,13 @@ test("the rows follow the agent's table, its job events and the clock", async ()
   });
   await settle();
   assert.deepEqual(vm.rows.value, [{ id: "#7", cmd: "cargo test", run: "1m", state: "running", last: "Compiling a" }]);
-  kernel.emit("worker_exec", { type: "progress", job_id: 7, line: "  built\tit " });
+  kernel.emit("box", { type: "progress", job_id: 7, line: "  built\tit " });
   assert.equal(vm.rows.value[0].last, "built it");
   clock.tick(1000);
   assert.equal(vm.rows.value[0].run, "1m");
   clock.tick(60_000);
   assert.equal(vm.rows.value[0].run, "2m");
-  kernel.emit("worker_exec", { type: "job_done", job_id: 7 });
+  kernel.emit("box", { type: "job_done", job_id: 7 });
   assert.deepEqual(vm.rows.value, []);
 });
 
@@ -216,8 +216,8 @@ test("output lines are drawn once per frame when the page has frames", async () 
   const frames = [];
   const { kernel, vm } = makeVM({ status: (_t, p) => (p.job_id === undefined ? { jobs: [{ job_id: 7, status: "running", pty: false }] } : { jobs: [job(7)] }) }, (fn) => frames.push(fn));
   await settle();
-  kernel.emit("worker_exec", { type: "progress", job_id: 7, line: "one" });
-  kernel.emit("worker_exec", { type: "progress", job_id: 7, line: "two" });
+  kernel.emit("box", { type: "progress", job_id: 7, line: "one" });
+  kernel.emit("box", { type: "progress", job_id: 7, line: "two" });
   assert.equal(frames.length, 1);
   assert.equal(vm.rows.value[0].last, "");
   frames[0]();
@@ -226,10 +226,10 @@ test("output lines are drawn once per frame when the page has frames", async () 
 
 test("disposing ends the watch and the clock; a reply that lands after it changes nothing", async () => {
   const { kernel, clock, vm } = makeVM({});
-  assert.equal(kernel.watching("worker_exec"), 1);
+  assert.equal(kernel.watching("box"), 1);
   assert.equal(clock.pending(), 1);
   vm.dispose();
-  assert.equal(kernel.watching("worker_exec"), 0);
+  assert.equal(kernel.watching("box"), 0);
   assert.equal(clock.pending(), 0);
   kernel.resolve("status", { jobs: [{ job_id: 1, status: "running", pty: false }] });
   await settle();
