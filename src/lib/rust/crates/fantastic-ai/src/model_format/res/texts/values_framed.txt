@@ -1,4 +1,5 @@
- A new line right after a value's
+ A value that keeps `&lt;` before
+such a tag has `&amp;lt;` written there. A new line right after a value's
 opening tag is not part of it, nor is the one that then ends a value of a single line: write
 one more in front of a value that begins with a new line, and start a single line that keeps
 its new line right after the tag.

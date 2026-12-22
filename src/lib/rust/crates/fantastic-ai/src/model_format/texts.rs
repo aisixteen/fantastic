@@ -108,7 +108,7 @@ pub(crate) fn values(d: &crate::dialect::Dialect) -> String {
     let example = d.value(&serde_json::json!({
         "LIST": ["ONE", "TWO"], "OBJECT": {"KEY": "VALUE"}, "NULL": null
     }));
-    // our own form alone frames a text with new lines
+    // our own form alone frames a text with new lines, and marks a tag at its `<`
     let framed = if d.id == crate::dialect::XML_ID {
         include_str!("res/texts/values_framed.txt")
     } else {

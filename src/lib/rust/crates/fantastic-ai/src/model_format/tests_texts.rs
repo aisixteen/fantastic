@@ -282,3 +282,23 @@ fn the_new_line_after_an_opening_tag_is_told_where_it_is_dropped() {
         }
     }
 }
+
+/// A TEXT THAT HOLDS A TAG WRITTEN WITH ITS ENTITY is read back as it was meant only when its
+/// `&` is marked too: the form that reads so tells it (#1322).
+#[test]
+fn how_to_keep_an_entity_before_a_tag_is_told_where_it_is_read() {
+    use crate::dialect::{by_id, ids, Holds, XML_ID};
+    for id in ids() {
+        let d = by_id(id);
+        if d.holds != Holds::Elements {
+            continue;
+        }
+        let text = "&lt;/parameter>";
+        let sent = d.value(&serde_json::json!({ "k": text }));
+        assert_eq!(d.value_in(&sent).expect("read")["k"], text, "{id}");
+        let marks = sent.contains("&amp;lt;");
+        assert_eq!(marks, id == XML_ID, "{id}: {sent}");
+        let told = super::texts::values(d);
+        assert_eq!(told.contains("`&amp;lt;`"), marks, "{id}: {told}");
+    }
+}
