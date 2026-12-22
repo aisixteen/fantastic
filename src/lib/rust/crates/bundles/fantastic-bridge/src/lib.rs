@@ -49,6 +49,10 @@
 //!                                        — the forward's result (#795): settles the
 //!                                        pending forward `re` (`secret`: dotted
 //!                                        paths into `data`, noted as its reply marks)
+//! inbound   {type:"event", payload:{type:"events_dropped"}}
+//!                                        — the far side dropped live events of this
+//!                                        connection: re-emitted on this bridge's
+//!                                        inbox, so its watchers read the state again
 //! inbound   {type:"error", id, error}    — read loop settles the pending forward with it
 //! inbound   {type:"event", src, payload} — re-emitted (payload + `src`) on this bridge's
 //!                                        inbox ONLY for a subscribed `src`, else dropped
@@ -1528,7 +1532,7 @@ async fn answer_not_sent(
 async fn flush_served(
     state: &Arc<BridgeState>,
 ) -> Vec<tokio::sync::OwnedMutexGuard<fantastic_kernel::inbox::InboxReceiver>> {
-    let readers: Vec<(
+    let mut readers: Vec<(
         String,
         Arc<AsyncMutex<fantastic_kernel::inbox::InboxReceiver>>,
     )> = state
@@ -1538,6 +1542,8 @@ async fn flush_served(
         .iter()
         .map(|(src, s)| (src.clone(), Arc::clone(&s.rx)))
         .collect();
+    // one order for every settle: two that hold queues in two orders wait for each other
+    readers.sort_by(|a, b| a.0.cmp(&b.0));
     let mut held = Vec::with_capacity(readers.len());
     for (src, rx) in readers {
         let mut g = rx.lock_owned().await;
@@ -1693,7 +1699,8 @@ enum Wire {
     /// A call for this leg to serve (its frame is typed when it is served).
     Call,
     /// An event for an agent this leg watches on the far side (`src`), or — with
-    /// no `src` — one told to this connection: a forwarded call's `settle`.
+    /// no `src` — one told to this connection: a forwarded call's `settle`, or
+    /// `events_dropped`.
     Event {
         src: Option<String>,
         payload: Map<String, Value>,
@@ -1770,6 +1777,12 @@ async fn read_loop(
                 )));
             }
             Wire::Event { src: None, payload } => {
+                // The far side dropped live events: whoever watches through this leg
+                // is told where those events come.
+                if payload.get("type").and_then(Value::as_str) == Some("events_dropped") {
+                    kernel.emit(&agent_id, Value::Object(payload)).await;
+                    continue;
+                }
                 // A FORWARD'S SETTLE (#795): the far side acked the call frame, and
                 // its result comes as `{type: settle, re: <frame id>, status, data,
                 // secret?}` on this connection; it settles the pending forward.

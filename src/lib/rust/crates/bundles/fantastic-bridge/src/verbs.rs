@@ -34,7 +34,7 @@ pub struct Forward {
     pub payload: Map<String, Value>,
 }
 
-/// Send `{type: watch, src: target}` over the transport and subscribe this leg to `target`: the `{type: event, src, payload}` frames for it are re-emitted on THIS bridge agent's inbox as the payload plus `src`; an event for anything not subscribed is dropped. The far side's refusal comes to that inbox too, as an `error` event with `src`, and ends the subscription. Local watchers subscribe to the bridge itself. Idempotent.
+/// Send `{type: watch, src: target}` over the transport and subscribe this leg to `target`: the `{type: event, src, payload}` frames for it are re-emitted on THIS bridge agent's inbox as the payload plus `src`; an event for anything not subscribed is dropped. The far side's refusal comes to that inbox too, as an `error` event with `src`, and ends the subscription. `events_dropped` there says that the far side dropped events: read the state again. Local watchers subscribe to the bridge itself. Idempotent.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WatchRemote {

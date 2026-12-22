@@ -94,11 +94,9 @@ use out::{Out, OutRx, OutTx, WeakOutTx};
 mod peer;
 
 /// The ping interval — the server pings an idle
-/// socket every 20 s.
-pub(crate) const PING_INTERVAL: Duration = Duration::from_secs(20);
-/// The ping timeout — no pong inside this window
+/// socket every 20 s. A ping with no pong by the next one
 /// closes the socket `1011 keepalive ping timeout`.
-pub(crate) const PING_TIMEOUT: Duration = Duration::from_secs(20);
+pub(crate) const PING_INTERVAL: Duration = Duration::from_secs(20);
 /// The close code websockets uses when the keepalive ping goes unanswered.
 pub(crate) const CLOSE_INTERNAL_ERROR: u16 = 1011;
 /// The close reason websockets sends with it.
@@ -385,25 +383,39 @@ pub(crate) async fn ws_loop(
             }
         });
 
+    // Told when the keepalive gives the connection up.
+    let given_up = Arc::new(tokio::sync::Notify::new());
     // Outbound forwarder: one single-consumer sink for every frame kind.
-    let send_task = fantastic_kernel::spawn_inherit(async move {
-        while let Some(out) = out_rx.recv().await {
-            let msg = match out {
-                Out::Text(line) => Message::Text(line),
-                Out::Binary(blob) => Message::Binary(blob),
-                Out::Ping => Message::Ping(Vec::new()),
-                Out::Close(frame) => {
-                    // A client Close is ECHOED with its payload and FLUSHED
-                    // before the socket goes: aborting here is what made the
-                    // client see 1006 instead of the code it sent.
-                    let _ = sink.send(Message::Close(frame)).await;
-                    let _ = sink.flush().await;
-                    let _ = sink.close().await;
-                    break;
+    let send_task = fantastic_kernel::spawn_inherit({
+        let given_up = Arc::clone(&given_up);
+        async move {
+            let write = async {
+                while let Some(out) = out_rx.recv().await {
+                    let msg = match out {
+                        Out::Text(line) => Message::Text(line),
+                        Out::Binary(blob) => Message::Binary(blob),
+                        Out::Ping => Message::Ping(Vec::new()),
+                        Out::Close(frame) => {
+                            // A client Close is ECHOED with its payload and FLUSHED
+                            // before the socket goes: aborting here is what made the
+                            // client see 1006 instead of the code it sent.
+                            let _ = sink.send(Message::Close(frame)).await;
+                            let _ = sink.flush().await;
+                            let _ = sink.close().await;
+                            break;
+                        }
+                    };
+                    if sink.send(msg).await.is_err() {
+                        break;
+                    }
                 }
             };
-            if sink.send(msg).await.is_err() {
-                break;
+            // The write goes first: on a connection given up, what the socket still
+            // takes (the close frame) goes out, and a write it does not take ends here.
+            tokio::select! {
+                biased;
+                () = write => {}
+                () = given_up.notified() => {}
             }
         }
     });
@@ -434,21 +446,22 @@ pub(crate) async fn ws_loop(
     let mut ping = tokio::time::interval(PING_INTERVAL);
     ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     ping.tick().await; // the first tick completes immediately; skip it
-    let mut awaiting_pong: Option<tokio::time::Instant> = None;
+    let mut awaiting_pong = false;
 
     loop {
         let msg = tokio::select! {
             msg = stream.next() => msg,
             _ = ping.tick() => {
-                if awaiting_pong.is_some_and(|sent| sent.elapsed() >= PING_TIMEOUT) {
+                if awaiting_pong {
                     let _ = out_tx
                         .send(Out::Close(Some(CloseFrame {
                             code: CloseCode::from(CLOSE_INTERNAL_ERROR),
                             reason: keepalive_timeout_reason().into(),
                         })));
+                    given_up.notify_one();
                     break;
                 }
-                awaiting_pong = Some(tokio::time::Instant::now());
+                awaiting_pong = true;
                 if out_tx.send(Out::Ping).is_err() {
                     break;
                 }
@@ -460,7 +473,7 @@ pub(crate) async fn ws_loop(
             Ok(Message::Text(t)) => InboundRaw::Text(t),
             Ok(Message::Binary(b)) => InboundRaw::Binary(b),
             Ok(Message::Pong(_)) => {
-                awaiting_pong = None;
+                awaiting_pong = false;
                 continue;
             }
             Ok(Message::Close(frame)) => {
