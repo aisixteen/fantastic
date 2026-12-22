@@ -240,3 +240,36 @@ async fn a_drop_mid_pass_releases_the_called_agent() {
         .into_value();
     assert_eq!(reply["data"], json!({"answered": true}), "{reply}");
 }
+
+/// EVERY SETTLE TAKES THE WATCHES' QUEUES IN ONE ORDER (#1329), whatever the order the
+/// map gives them: two settles that took them in two orders waited for each other. One
+/// that waits for the first queue holds no other.
+#[tokio::test]
+async fn a_settle_locks_the_served_queues_in_the_order_of_their_names() {
+    let kernel = Arc::new(Kernel::new());
+    let me = AgentId::from("br_order");
+    let (near, _far) = MemoryTransport::pair();
+    let state = Arc::new(BridgeState::new(&me, near, "memory".into(), HashSet::new()));
+    let mut queues = Vec::new();
+    for n in 0..32 {
+        let src = format!("agent_{n:02}");
+        let reader = AgentId::from(format!("{me}>{src}").as_str());
+        let rx = Arc::new(AsyncMutex::new(kernel.ensure_inbox(&reader)));
+        queues.push(Arc::clone(&rx));
+        let served = Served {
+            target: AgentId::from(src.as_str()),
+            reader,
+            rx,
+            task: kernel.spawn_task(&me, "watch_drain", async {}),
+        };
+        state.served.lock().unwrap().insert(src, served);
+    }
+    let first = queues[0].lock().await;
+    let mut flush = Box::pin(flush_served(&state));
+    let waits = futures_util::poll!(&mut flush).is_pending();
+    assert!(waits, "it takes every queue");
+    let taken = queues[1..].iter().filter(|q| q.try_lock().is_err()).count();
+    assert_eq!(taken, 0, "queues held while it waits for the first");
+    drop(first);
+    assert_eq!(flush.await.len(), 32);
+}

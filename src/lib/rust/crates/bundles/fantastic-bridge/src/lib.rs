@@ -1532,7 +1532,7 @@ async fn answer_not_sent(
 async fn flush_served(
     state: &Arc<BridgeState>,
 ) -> Vec<tokio::sync::OwnedMutexGuard<fantastic_kernel::inbox::InboxReceiver>> {
-    let readers: Vec<(
+    let mut readers: Vec<(
         String,
         Arc<AsyncMutex<fantastic_kernel::inbox::InboxReceiver>>,
     )> = state
@@ -1542,6 +1542,8 @@ async fn flush_served(
         .iter()
         .map(|(src, s)| (src.clone(), Arc::clone(&s.rx)))
         .collect();
+    // one order for every settle: two that hold queues in two orders wait for each other
+    readers.sort_by(|a, b| a.0.cmp(&b.0));
     let mut held = Vec::with_capacity(readers.len());
     for (src, rx) in readers {
         let mut g = rx.lock_owned().await;
