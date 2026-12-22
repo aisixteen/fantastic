@@ -293,6 +293,30 @@ async fn a_refused_remote_watch_is_told_and_forgotten() {
     assert_eq!(watching, HashSet::from(["somebody".to_string()]));
 }
 
+/// THE FAR SIDE'S NOTICE THAT IT DROPPED EVENTS IS SAID (#1329): it names no agent and
+/// comes on the leg's inbox, where the watched agents' events do.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_far_sides_events_dropped_reaches_the_legs_inbox() {
+    let tmp = TempDir::new().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (kernel, bid, mut rx) = ws_leg(&tmp, "rd_dropped", port).await;
+    let (booted, mut far) = tokio::join!(
+        ask(&kernel, &bid, json!({"type": "boot"})),
+        accept(&listener)
+    );
+    assert_eq!(booted["booted"], true, "{booted}");
+    far.send(Message::Text(
+        json!({"type": "event", "payload": {"type": "events_dropped"}}).to_string(),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(
+        until(&mut rx, "events_dropped", None).await,
+        json!({"type": "events_dropped"})
+    );
+}
+
 /// The wait before each redial attempt: at once, then one second, doubling to
 /// thirty.
 #[test]
