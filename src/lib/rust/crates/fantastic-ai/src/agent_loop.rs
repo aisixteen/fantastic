@@ -1990,6 +1990,10 @@ async fn retry_after(run: Run, retries: u32, message: String) {
     if !crate::life::is_current(&run.kernel, &run.self_id, run.epoch) {
         return;
     }
+    // the dropped attempt's text ends here: the next one's is not written on to it
+    crate::life::with_entry(&run.kernel, &run.self_id, run.epoch, |c| {
+        c.text_so_far.clear();
+    });
     gather(run).await;
 }
 
