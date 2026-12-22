@@ -1,11 +1,8 @@
 //! user_home_store — THE USER'S HOME: one agent, `home` (`user_store.tools`,
-//! [`user_store`]), keeps the keys' refs ([`secrets`]) and the stored fantastic
-//! locations, in the user's home dir:
+//! [`user_store`]), keeps the stored fantastic locations, in the user's home dir:
 //!
 //! ```text
 //!   <home>/                        0700   FANTASTIC_HOME, else ~/.fantastic
-//!   ├── user/                      0700   what the user keeps (owner 2026-10-19)
-//!   │   └── keys/                  0700   the key mode + refs (`secrets`)
 //!   └── fantastics/                0700   the stored locations (`user_store`)
 //! ```
 //!
@@ -30,11 +27,6 @@ use serde_json::Value;
 
 /// The environment variable that names the home dir; unset → `~/.fantastic`.
 pub const HOME_VAR: &str = "FANTASTIC_HOME";
-
-/// The user's group under the home: `user`.
-pub fn user_dir(home: &Path) -> PathBuf {
-    home.join("user")
-}
 
 /// Create `dir` and every missing level up from `home`, each `0700`; refuse any
 /// level others can read.
@@ -135,7 +127,6 @@ pub(crate) fn read_private(path: &Path) -> Result<Option<Vec<u8>>, Value> {
         .map_err(|e| refusal(BAD_ARG, format!("user_home_store: {}: {e}", path.display())))
 }
 
-pub mod secrets;
 mod sys;
 pub mod user_store;
 

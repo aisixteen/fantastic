@@ -12,7 +12,6 @@ const LIST = {
     { folder: "f1", path: "/h/a", here: true, exists: true, last_seen: 9_700, canvas: "http://c/?a=1&b=2" },
     { folder: "f2", path: "/h/b", here: false, exists: false, last_seen: 0 },
   ],
-  keys: [{ ref: "svc/k", host: "h:1", store: "page" }],
   home: "/home/x",
 };
 
@@ -22,7 +21,7 @@ const make = (replies = { list: LIST }) => {
   return { kernel, vm };
 };
 
-test("the home read once through its own list; locations and keys shaped and escaped", async () => {
+test("the home read once through its own list; locations shaped and escaped", async () => {
   const { kernel, vm } = make();
   assert.equal(vm.shown.value, null);
   await flush();
@@ -36,14 +35,12 @@ test("the home read once through its own list; locations and keys shaped and esc
     '<div class="row"><span class="grow"><b>f1</b> <span class="here">· this one</span><br><code class="dim">/h/a</code><br><a href="http://c/?a=1&amp;b=2" target="_blank" rel="noopener">canvas</a></span><span class="dim">5 min ago</span></div>' +
       '<div class="row"><span class="grow"><b>f2</b> <br><code class="dim">/h/b</code> <span class="err">· gone</span></span><span class="dim"></span></div>',
   );
-  assert.equal(s.keys, '<div class="row"><code class="grow">svc/k</code><span class="dim">h:1 · page</span></div>');
   assert.equal(s.home, "kept in /home/x");
 });
 
-test("empty lists say none; an unregistered fantastic says so", () => {
-  const s = homeShape({ here: { path: "p", stored: false }, locations: [], keys: [], home: "h" }, 0);
+test("an empty list says none; an unregistered fantastic says so", () => {
+  const s = homeShape({ here: { path: "p", stored: false }, locations: [], home: "h" }, 0);
   assert.equal(s.locs, '<div class="empty">none stored</div>');
-  assert.equal(s.keys, '<div class="empty">none stored</div>');
   assert.equal(s.folder, "not registered");
   assert.equal(s.name, "");
 });
@@ -79,7 +76,7 @@ test("a reply after dispose changes nothing", async () => {
 
 test("mount draws the parts, stops keys, and unmounting removes the key listener", async () => {
   const kernel = fakeKernel({ replies: { list: LIST } });
-  const parts = Object.fromEntries(["here", "name", "folder", "locs", "keys", "home", "err"].map((id) => [id, { innerHTML: "", textContent: "" }]));
+  const parts = Object.fromEntries(["here", "name", "folder", "locs", "home", "err"].map((id) => [id, { innerHTML: "", textContent: "" }]));
   const listeners = {};
   const body = {
     querySelector: (sel) => parts[sel.slice(1)],
