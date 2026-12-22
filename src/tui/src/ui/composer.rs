@@ -14,10 +14,8 @@ use unicode_width::UnicodeWidthStr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
-    /// Plain text to the selected agent.
+    /// A line to the selected agent: plain text, or a verb call when it starts with `/`.
     Message,
-    /// A verb call on the selected agent: `type` plus arguments.
-    Verb,
     /// No act path exists (the human's own agent is not installed), so the
     /// composer refuses input and says why rather than dropping keystrokes.
     Locked,
@@ -315,12 +313,18 @@ impl Composer {
         self.text.starts_with("/q ")
     }
 
+    /// The line is a verb call: `/`, the verb and its arguments. The line itself says it, so
+    /// nothing outlives it.
+    pub fn is_verb(&self) -> bool {
+        self.text.starts_with('/') && !self.explicit_queue()
+    }
+
     /// The text actually sent, with an explicit queue prefix removed.
     pub fn payload_text(text: &str) -> &str {
         text.strip_prefix("/q ").unwrap_or(text).trim()
     }
 
-    /// A verb-mode line parsed into a payload. `read path=a.md limit=200` becomes
+    /// A verb line parsed into a payload. `read path=a.md limit=200` becomes
     /// `{"type":"read","path":"a.md","limit":200}`.
     ///
     /// Values are typed: a number is a number, `true`/`false` are booleans,

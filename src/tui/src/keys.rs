@@ -632,8 +632,7 @@ fn composer_key(app: &mut App, k: KeyEvent) {
 }
 
 /// Put the palette's choice into the line. The agent palette retargets by writing
-/// the id; the verb palette switches the composer into verb mode with the verb
-/// already typed, because that is what the human meant by choosing it.
+/// the id; the verb palette writes `/` and the verb, which makes the line a verb call.
 fn commit_palette(app: &mut App) {
     let pick = match &app.composer.palette {
         Palette::Agents { query, sel } => {
@@ -662,7 +661,6 @@ fn commit_palette(app: &mut App) {
         app.composer.kill_word();
     } else {
         app.composer.kill_word();
-        app.composer.mode = Mode::Verb;
         app.composer.insert_str(&format!("/{name} "));
     }
 }
@@ -1157,6 +1155,55 @@ mod tests {
         let p = p.as_any_mut().downcast_mut::<Field>().unwrap();
         assert_eq!(p.0, typed, "every character reaches the field");
         assert!(!app.help && !app.stale, "no shortcut fired");
+    }
+
+    /// #1328: a verb picked in the `/` palette is that one line's: the next line is a message,
+    /// after a send as after the line was cleared.
+    #[test]
+    fn a_line_after_a_picked_verb_is_a_message() {
+        use crate::ev::Cmd;
+        let mut app = crate::ui::frame::tests::app();
+        app.reflow();
+        app.focus = Focus::Composer;
+        let to = app.selected().cloned().expect("a selected agent");
+        app.reflects
+            .insert(to, serde_json::json!({"verbs": {"stop": "ends the work"}}));
+        let line = |app: &mut App, s: &str| {
+            for c in s.chars() {
+                composer_key(app, key(KeyCode::Char(c)));
+            }
+            composer_key(app, key(KeyCode::Enter));
+        };
+        let sent = |app: &mut App| -> Vec<serde_json::Value> {
+            app.drain_cmds()
+                .into_iter()
+                .filter_map(|c| match c {
+                    Cmd::Send { payload, .. } => Some(payload),
+                    _ => None,
+                })
+                .collect()
+        };
+        sent(&mut app);
+        line(&mut app, "/st"); // Enter takes the palette's option
+        assert_eq!(app.composer.text, "/stop ");
+        line(&mut app, "");
+        assert_eq!(sent(&mut app), [serde_json::json!({"type": "stop"})]);
+        line(&mut app, "stop");
+        let got = sent(&mut app);
+        assert_eq!(got.len(), 1, "{:?}", app.notes);
+        assert_eq!(
+            (&got[0]["type"], &got[0]["text"]),
+            (&"send".into(), &"stop".into())
+        );
+        line(&mut app, "/st");
+        composer_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL),
+        );
+        line(&mut app, "please go on");
+        let got = sent(&mut app);
+        assert_eq!(got.len(), 1, "{:?}", app.notes);
+        assert_eq!(got[0]["text"], "please go on");
     }
 
     /// #1318: the terminal that runs the kernel never says it outlives a quit, and its

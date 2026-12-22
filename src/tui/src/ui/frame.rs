@@ -379,8 +379,8 @@ fn term_heading(f: &mut Frame, area: Rect, app: &App) {
 fn composer(f: &mut Frame, area: Rect, app: &App) {
     let focused = app.focus == Focus::Composer;
     let sigil = match app.composer.mode {
+        Mode::Message if app.composer.is_verb() => "/",
         Mode::Message => "›",
-        Mode::Verb => "/",
         Mode::Locked => "×",
     };
     let style = if focused {

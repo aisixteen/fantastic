@@ -1108,13 +1108,13 @@ impl App {
             self.note("select an agent first.");
             return;
         };
-        let verb_mode = self.composer.mode == Mode::Verb || self.composer.text.starts_with('/');
+        let verb = self.composer.is_verb();
         let re = self.composer.re.take();
         let Some(line) = self.composer.take() else {
             return;
         };
 
-        if verb_mode && !line.starts_with("/q ") {
+        if verb {
             match Composer::parse_verb(&line) {
                 Ok(payload) => self.out.push(Cmd::Send {
                     target,
@@ -1243,7 +1243,6 @@ mod tests {
             "b starts from its own line"
         );
         app.composer.insert_str("for b");
-        app.composer.mode = Mode::Verb;
         app.sel = at(&app, "a");
         app.composer_follows();
         assert_eq!(
@@ -1257,10 +1256,7 @@ mod tests {
         assert_eq!(app.composer.caret, "half a thought".len());
         app.sel = at(&app, "b");
         app.composer_follows();
-        assert_eq!(
-            (app.composer.text.as_str(), app.composer.mode),
-            ("for b", Mode::Verb)
-        );
+        assert_eq!(app.composer.text, "for b");
         // a send takes the line of the agent it goes to; the one left behind is not sent
         app.submit();
         assert_eq!(app.composer.text, "");
