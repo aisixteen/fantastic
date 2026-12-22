@@ -596,7 +596,12 @@ fn a_whole_call_with_a_piece_too_many_at_its_end_runs_and_is_told() {
             );
             assert!(r.bad.is_none(), "{id} {over}: {r:?}");
             let told = r.slips.clone().unwrap_or_else(|| panic!("{id}: not told"));
-            assert!(told.contains(over.trim()), "{id}: {told}");
+            let why = crate::model_format::fill(
+                crate::model_format::texts::FAULT_STRAY_CLOSER,
+                &[("tag", over.trim())],
+            );
+            assert!(told.contains(&why), "{id}: {told}");
+            assert!(!r.text.contains(close), "{id}: kept: {}", r.text);
             // alone it runs too, and is told
             let r = answer(id, &bad);
             assert_eq!(runs(&r), [json!("one }")], "{id} {over}: {r:?}");

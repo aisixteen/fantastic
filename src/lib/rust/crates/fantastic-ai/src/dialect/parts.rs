@@ -274,16 +274,18 @@ pub(super) fn read(id: &str, g: &'static Grammar, form: &Blocks, text: &str) -> 
             let mut start = ahead(&form.ahead, &text[i..at]).map_or(at, |o| i + o);
             mask.blank((start, at));
             for (end, what) in (form.block)(&text[at..]) {
+                // each piece is judged by its own text, not by the call before it
+                let piece = &text[start.max(at)..at + end];
                 // a block no call reads in: another family's, whose blocks open alike
                 let what = match what {
                     What::Fault(why, calls) if calls.is_empty() => {
-                        match calls_of_another(id, g, k.open, &text[at..at + end]) {
+                        match calls_of_another(id, g, k.open, piece) {
                             c if c.is_empty() => What::Fault(why, c),
                             c => What::Foreign(Foreign::Form, c),
                         }
                     }
                     What::Calls(calls) if calls.iter().all(|c| g.tool_id(&c.name).is_none()) => {
-                        match read_by_another(id, g, k.open, &text[at..at + end]) {
+                        match read_by_another(id, g, k.open, piece) {
                             Some(c) => What::Foreign(Foreign::Form, c),
                             None => What::Calls(calls),
                         }
