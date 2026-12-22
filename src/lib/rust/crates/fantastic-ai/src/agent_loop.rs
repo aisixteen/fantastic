@@ -2226,18 +2226,13 @@ fn clear_calib_on_type_change(state: &BackendState, kind: &str) {
 }
 
 /// A failed attempt's counts as the endpoint reported them, for its `retry` trace row:
-/// `prompt` (what the cache did not serve or write), `completion`, `cache_read`,
-/// `cache_write`. None when it reported nothing.
+/// `prompt` (what the cache did not serve or write), `completion`, and `cache_read` and
+/// `cache_write` when it named them. None when it reported nothing.
 fn retry_counts(report: &crate::provider::ProviderReport) -> Map<String, Value> {
-    let mut m = Map::new();
-    let Some(c) = Counts::of(report) else {
-        return m;
-    };
-    m.insert("prompt".into(), json!(c.prompt));
-    m.insert("completion".into(), json!(c.completion));
-    m.insert("cache_read".into(), json!(c.cache_read));
-    m.insert("cache_write".into(), json!(c.cache_write));
-    m
+    match serde_json::to_value(Counts::of(report)) {
+        Ok(Value::Object(m)) => m,
+        _ => Map::new(),
+    }
 }
 
 /// The token figures a finished generation's `status` `done` carries (a chat

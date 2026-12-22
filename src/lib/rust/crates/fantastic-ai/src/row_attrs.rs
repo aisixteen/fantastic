@@ -485,9 +485,9 @@ pub(crate) fn cost(
     };
     let tally = crate::prices::Tally {
         input: counts.prompt,
-        write_5m: counts.cache_write,
+        write_5m: counts.cache_write.unwrap_or(0),
         write_1h: 0,
-        read: counts.cache_read,
+        read: counts.cache_read.unwrap_or(0),
         output: counts.completion,
     };
     let priced = crate::prices::PriceBook::of(provider_meta)

@@ -70,6 +70,21 @@ fn a_cache_part_the_endpoint_did_not_report_is_null_not_zero() {
     );
 }
 
+/// #1201: totals of an endpoint that names no cache are null with no hit ratio, not 0 hits.
+#[test]
+fn totals_no_request_named_a_cache_count_for_are_null() {
+    let rows = vec![json!({
+        "role": "assistant", "content": "ok",
+        "attributes": {"used": {"running": {"pass": {"accepted": {"prompt": 80, "completion": 5}}}}},
+    })];
+    let cache = crate::cache_usage::cache_of("c", &rows);
+    assert_eq!(
+        cache["totals"],
+        json!({"prompt": 80, "completion": 5, "cache_read": null, "cache_write": null})
+    );
+    assert_eq!(cache["hit_ratio"], Value::Null);
+}
+
 #[test]
 fn a_chat_with_nothing_counted_has_no_ratio_and_no_pass() {
     let cache = crate::cache_usage::cache_of("c", &[json!({"role": "user", "content": "hi"})]);
@@ -77,7 +92,7 @@ fn a_chat_with_nothing_counted_has_no_ratio_and_no_pass() {
     assert_eq!(cache["last_pass"], Value::Null);
     assert_eq!(cache["kept"], Value::Null);
     assert_eq!(cache["misses"], json!({"passes": 0, "rows": 0}));
-    assert_eq!(cache["totals"]["cache_read"], json!(0));
+    assert_eq!(cache["totals"]["cache_read"], Value::Null);
 }
 
 async fn store(kernel: &Arc<Kernel>, chat: &AgentId, rows: Vec<Value>) {

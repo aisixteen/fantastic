@@ -14,7 +14,8 @@
 //! THE SHAPE is every backend's (Anthropic's own ledger answers the same): `requests`,
 //! the [`crate::USAGE_KEYS`] totals, `prompt_tokens` (all three input kinds), `hit_rate`,
 //! `by_model` (each model's `requests`, `input`, `cache_write`, `cache_read`, `output`,
-//! `hit_rate`, priced or `unpriced`) and `by_agent` (each calling chat's counts and cost).
+//! `hit_rate`, priced or `unpriced`; a cache count no reply named, and its `hit_rate`, is
+//! `null`) and `by_agent` (each calling chat's counts and cost).
 //! A pass's counter is scoped to the pass's model and calling chat ([`Counter::for_pass`]). A split the record has
 //! no cache prices for, and a reply with no split, price every prompt token at the input
 //! price. A record that prices no model reports no cost;
@@ -35,10 +36,10 @@ struct Counts {
     requests: i64,
     /// Uncached input tokens.
     input: i64,
-    /// The prompt tokens the provider wrote to its cache.
-    write: i64,
-    /// The prompt tokens the provider read from its cache.
-    read: i64,
+    /// The prompt tokens the provider wrote to its cache; `None`: no reply named them.
+    write: Option<i64>,
+    /// The prompt tokens the provider read from its cache; `None`: no reply named them.
+    read: Option<i64>,
     output: i64,
 }
 
@@ -46,21 +47,23 @@ impl Counts {
     fn bump(&mut self, c: Counts) {
         self.requests += c.requests;
         self.input += c.input;
-        self.write += c.write;
-        self.read += c.read;
+        for (sum, n) in [(&mut self.write, c.write), (&mut self.read, c.read)] {
+            *sum = n.map_or(*sum, |n| Some(sum.unwrap_or(0) + n));
+        }
         self.output += c.output;
     }
 
     fn prompt(&self) -> i64 {
-        self.input + self.write + self.read
+        self.input + self.write.unwrap_or(0) + self.read.unwrap_or(0)
     }
 
+    /// The share of the prompt the cache served; `null`: no reply said.
     fn hit_rate(&self) -> Value {
         let p = self.prompt();
-        if p > 0 {
-            json!(self.read as f64 / p as f64)
-        } else {
-            json!(0)
+        match self.read {
+            _ if p <= 0 => json!(0),
+            Some(read) => json!(read as f64 / p as f64),
+            None => Value::Null,
         }
     }
 
@@ -78,8 +81,8 @@ impl Counts {
         let defaults = cache_defaults_of(backend);
         let split = Tally {
             input: self.input,
-            write_5m: self.write,
-            read: self.read,
+            write_5m: self.write.unwrap_or(0),
+            read: self.read.unwrap_or(0),
             output: self.output,
             ..Tally::default()
         };
@@ -169,13 +172,13 @@ impl Counter {
 
     /// One OpenAI-wire `usage` object: its `prompt_tokens` (the cache split in
     /// `prompt_tokens_details`: `cache_write_tokens`, `cached_tokens`) and its
-    /// `completion_tokens`. A field the reply leaves out counts 0.
+    /// `completion_tokens`. A cache count the reply leaves out is unknown; any other counts 0.
     pub fn add_openai(&self, usage: &Value) {
         let n = |v: &Value| v.as_i64().unwrap_or(0);
         let d = &usage["prompt_tokens_details"];
-        let (write, read) = (n(&d["cache_write_tokens"]), n(&d["cached_tokens"]));
+        let (write, read) = (d["cache_write_tokens"].as_i64(), d["cached_tokens"].as_i64());
         self.put(Counts {
-            input: n(&usage["prompt_tokens"]) - write - read,
+            input: n(&usage["prompt_tokens"]) - write.unwrap_or(0) - read.unwrap_or(0),
             write,
             read,
             output: n(&usage["completion_tokens"]),
@@ -225,8 +228,8 @@ pub fn now(kernel: &Kernel, agent_id: &str, backend: &str) -> Value {
     for u in by_model.values() {
         rest.requests -= u.requests;
         rest.input -= u.input;
-        rest.write -= u.write;
-        rest.read -= u.read;
+        rest.write = rest.write.map(|n| n - u.write.unwrap_or(0));
+        rest.read = rest.read.map(|n| n - u.read.unwrap_or(0));
         rest.output -= u.output;
     }
     if rest.requests != 0 || rest.prompt() != 0 || rest.output != 0 {
@@ -379,12 +382,16 @@ mod tests {
                     .as_object()
                     .unwrap()
                     .values()
-                    .map(|x| x[part].as_i64().unwrap())
+                    .map(|x| x[part].as_i64().unwrap_or(0))
                     .sum();
                 assert_eq!(json!(sum), v[total], "{key} {part}: {v}");
             }
         }
         assert_eq!(v["by_model"]["m2"]["requests"], json!(1), "{v}");
+        // m2's reply named no cache split: unknown, not a cache that served nothing
+        for k in ["cache_write", "cache_read", "hit_rate"] {
+            assert_eq!(v["by_model"]["m2"][k], Value::Null, "{k}: {v}");
+        }
         assert_eq!(v["by_agent"]["w1"]["requests"], json!(2), "{v}");
     }
 

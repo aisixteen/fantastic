@@ -941,6 +941,8 @@ async fn the_usage_verb_counts_the_passes_priced_and_reset_zeroes_them() {
         (json!(1), json!(1000), json!(1000), json!(200)),
         "{n}"
     );
+    // the reply named no cached tokens: unknown, not 0 hits
+    assert_eq!(n["cache_read_tokens"], Value::Null, "{n}");
     assert!(
         n.get("cost_usd").is_none() && n.get("unpriced_models").is_none(),
         "{n}"

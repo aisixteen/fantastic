@@ -4,7 +4,8 @@
 //! it and reads the endpoint's report after its stream ended ([`crate::model_format::pass`]).
 //! [`Counts::of`] takes four disjoint counts from that report: `prompt` (prompt tokens
 //! the cache neither served nor wrote, saturating), `completion`, `cache_read`,
-//! `cache_write`. A request with no report adds nothing: no estimate ever enters here.
+//! `cache_write`. A request with no report adds nothing: no estimate ever enters here. A
+//! cache count no request of a sum named is absent (unknown, not 0, #1201).
 //!
 //! The assistant row keeps `attributes.used = {pass, running}`, each a [`Used`]:
 //! - `pass.accepted`: the attempt whose answer the chat took (a model-written `stop`
@@ -31,6 +32,14 @@ use serde_json::{json, Map, Value};
 use crate::provider::ProviderReport;
 use crate::state::BackendState;
 
+/// The sum of a cache count: unknown only when neither side names it.
+fn sum(a: Option<i64>, b: Option<i64>) -> Option<i64> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.saturating_add(b)),
+        (a, b) => a.or(b),
+    }
+}
+
 /// Four disjoint token counts of one request, or a sum of them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -39,10 +48,12 @@ pub(crate) struct Counts {
     pub(crate) prompt: i64,
     /// Output tokens.
     pub(crate) completion: i64,
-    /// Prompt tokens served from the endpoint's cache.
-    pub(crate) cache_read: i64,
-    /// Prompt tokens written to the endpoint's cache.
-    pub(crate) cache_write: i64,
+    /// Prompt tokens served from the endpoint's cache, when it reports them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) cache_read: Option<i64>,
+    /// Prompt tokens written to the endpoint's cache, when it reports them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) cache_write: Option<i64>,
 }
 
 impl Counts {
@@ -59,12 +70,13 @@ impl Counts {
         if !reported {
             return None;
         }
-        let cache_read = report.cache_read.unwrap_or(0).max(0);
-        let cache_write = report.cache_write.unwrap_or(0).max(0);
+        let cache_read = report.cache_read.map(|n| n.max(0));
+        let cache_write = report.cache_write.map(|n| n.max(0));
+        let cached = sum(cache_read, cache_write).unwrap_or(0);
         let prompt = report
             .prompt_tokens
             .unwrap_or(0)
-            .saturating_sub(cache_read.saturating_add(cache_write))
+            .saturating_sub(cached)
             .max(0);
         Some(Self {
             prompt,
@@ -80,26 +92,36 @@ impl Counts {
         Self {
             prompt: self.prompt.saturating_add(other.prompt),
             completion: self.completion.saturating_add(other.completion),
-            cache_read: self.cache_read.saturating_add(other.cache_read),
-            cache_write: self.cache_write.saturating_add(other.cache_write),
+            cache_read: sum(self.cache_read, other.cache_read),
+            cache_write: sum(self.cache_write, other.cache_write),
         }
     }
 
-    /// The difference, per count, never below 0.
+    /// The difference, per count, never below 0; nothing left is no counts at all.
     #[must_use]
     pub(crate) fn minus(self, other: Self) -> Self {
-        Self {
-            prompt: self.prompt.saturating_sub(other.prompt).max(0),
-            completion: self.completion.saturating_sub(other.completion).max(0),
-            cache_read: self.cache_read.saturating_sub(other.cache_read).max(0),
-            cache_write: self.cache_write.saturating_sub(other.cache_write).max(0),
+        let less = |a: i64, b: i64| a.saturating_sub(b).max(0);
+        let left = Self {
+            prompt: less(self.prompt, other.prompt),
+            completion: less(self.completion, other.completion),
+            cache_read: self
+                .cache_read
+                .map(|n| less(n, other.cache_read.unwrap_or(0))),
+            cache_write: self
+                .cache_write
+                .map(|n| less(n, other.cache_write.unwrap_or(0))),
+        };
+        if left.is_zero() {
+            return Self::default();
         }
+        left
     }
 
-    /// Every count is 0.
+    /// Every count is 0, or unknown.
     #[must_use]
     pub(crate) fn is_zero(self) -> bool {
-        self == Self::default()
+        let cached = sum(self.cache_read, self.cache_write).unwrap_or(0);
+        self.prompt == 0 && self.completion == 0 && cached == 0
     }
 }
 
@@ -179,8 +201,8 @@ impl Window {
         let c = Counts::of(report)?;
         Some(Self {
             prompt: c.prompt,
-            cache_read: report.cache_read.map(|_| c.cache_read),
-            cache_write: report.cache_write.map(|_| c.cache_write),
+            cache_read: c.cache_read,
+            cache_write: c.cache_write,
         })
     }
 

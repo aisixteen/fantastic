@@ -580,7 +580,7 @@ fn decode_sse_line(st: &mut SseState, line: &str) -> Result<Vec<ProviderEvent>, 
                 st.usage.add_openai(&json!({
                     "prompt_tokens": n,
                     "completion_tokens": output,
-                    "prompt_tokens_details": {"cached_tokens": cached.unwrap_or(0)},
+                    "prompt_tokens_details": {"cached_tokens": cached},
                 }));
             }
             st.final_response = Some(resp);
