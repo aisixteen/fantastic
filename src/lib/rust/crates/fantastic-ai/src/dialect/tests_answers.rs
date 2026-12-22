@@ -399,6 +399,27 @@ fn xml_a_call_that_never_closes_ends_before_the_next() {
     for text in [whole.as_str(), coming] {
         assert!(runs(&answer(XML_ID, text)).is_empty(), "{text}");
     }
+    // nor is what a value quotes after a named value of its own, or after a broken call
+    let named = by_id(XML_ID).value(&json!({"a": "1"}));
+    let mention = format!("the tag {} opens one", g.call_open());
+    let broken = two.replace(g.call_close(), &format!("text {}", g.call_close()));
+    let broken_early = two.replacen(g.argument_open(), &format!("text {}", g.argument_open()), 1);
+    for quoted in [
+        format!("{named}\n{two}\n"),
+        format!("{named}\n{two}\n{mention}"),
+        format!("{mention}\n{broken}\n{two}\n"),
+        format!("{mention}\n{broken_early}\n{two}\n"),
+    ] {
+        let whole = read_of("bad").replace("bad", &quoted);
+        let coming = &whole[..whole.rfind(&two).expect("the quoted one") + two.len()];
+        assert!(runs(&answer(XML_ID, coming)).is_empty(), "{coming}");
+        let r = answer(XML_ID, &format!("{whole}\n{three}"));
+        assert!(runs(&r).iter().all(|p| p == "three"), "{whole}\n{r:?}");
+        assert!(r.bad.is_some() || r.slips.is_some(), "not told: {r:?}");
+    }
+    let whole = read_of("bad").replace("bad", &format!("{named}\n{two}\n"));
+    let r = answer(XML_ID, &format!("{whole}\n{three}"));
+    assert_eq!(runs(&r), [json!("three")], "{r:?}");
 }
 
 /// AN ARGUMENT THAT NEVER CLOSES is told, never left out of the call; so are two calls in one

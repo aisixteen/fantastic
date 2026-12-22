@@ -392,7 +392,8 @@ enum Stop {
     End,
     /// Its tags cannot be followed any further.
     Lost,
-    /// Another call opens where a value or a closer of it belongs.
+    /// Another call opens where the call's own closer belongs. Inside a value of it, the same
+    /// may be a call the value quotes.
     Next,
 }
 
@@ -636,7 +637,7 @@ impl<'t> Walk<'t> {
                 texts::FAULT_NOT_CLOSED,
                 &[("path", holder), ("close", close)],
             );
-            return if rest.starts_with(g.call_open) {
+            return if rest.starts_with(g.call_open) && close == g.call_close {
                 Stop::Next
             } else {
                 Stop::Lost
@@ -748,7 +749,7 @@ fn own_end(g: &Tags, text: &str, from: usize) -> Option<usize> {
 }
 
 /// [`own_end`] for a call whose text names the opener of a call and closes none: the first
-/// closer of a call that stands after a closed value. `None` when a whole call comes first:
+/// closer of a call that stands after a value of this one closed. `None` when a whole call comes first:
 /// it is quoted in a value still coming.
 fn end_past_mentions(g: &Tags, text: &str, from: usize) -> Option<usize> {
     let mut at = from;
@@ -772,7 +773,9 @@ fn end_past_mentions(g: &Tags, text: &str, from: usize) -> Option<usize> {
         }
         let before = text[at..shut].trim_end();
         at = shut + g.call_close.len();
-        if before.ends_with(g.close) {
+        // more values closed than opened: they are the call's own, not a broken call's it quotes
+        let closed = before.matches(g.close).count() > before.matches(g.name_open).count();
+        if closed && before.ends_with(g.close) {
             return Some(at);
         }
     }
@@ -820,7 +823,10 @@ pub(super) fn block(g: &Tags, text: &str) -> (usize, What) {
             let why = if faults.is_empty() { cut } else { faults };
             (text.len(), What::Open(why, begun()))
         }
-        Err(Stop::Next) => (w.at, What::Fault(faults, Vec::new())),
+        Err(Stop::Next) => {
+            let end = own_end(g, text, w.at).unwrap_or(w.at);
+            (end, What::Fault(faults, Vec::new()))
+        }
         Err(Stop::Lost) => {
             match own_end(g, text, w.at).or_else(|| end_past_mentions(g, text, w.at)) {
                 Some(end) => (end, What::Fault(faults, Vec::new())),
