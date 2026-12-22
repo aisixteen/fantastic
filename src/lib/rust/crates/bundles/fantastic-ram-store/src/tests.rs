@@ -1310,3 +1310,28 @@ async fn a_prune_of_everything_takes_the_callers_bytes() {
     assert!(call_bytes(&k, get.clone(), None, "alice").await.1.is_none());
     assert!(call_bytes(&k, get, None, "bob").await.1.is_some());
 }
+
+/// `dump` never shows raw bytes, so `inject` of a dump keeps the ones there (#1325).
+#[tokio::test]
+async fn a_store_restored_from_its_own_dump_keeps_its_bytes() {
+    let k = store();
+    append(&k, "alice", json!([{"id": 1, "content": "a"}])).await;
+    call_bytes(
+        &k,
+        json!({"type": "put_bytes", "ref": "img-1", "media_type": "image/png"}),
+        Some(&[1, 2]),
+        "alice",
+    )
+    .await;
+    let tables = call(&k, json!({"type": "dump"}), None).await["tables"].clone();
+    let out = call(&k, json!({"type": "inject", "tables": tables}), None).await;
+    assert_eq!(out, json!({"rows": 1}));
+    let (got, body) = call_bytes(
+        &k,
+        json!({"type": "get_bytes", "ref": "img-1"}),
+        None,
+        "alice",
+    )
+    .await;
+    assert_eq!(body, Some(vec![1, 2]), "{got}");
+}

@@ -1496,8 +1496,9 @@ impl SqliteStoreBundle {
             Err(e) => return e,
         };
         self.tx(id, kernel, move |db| {
-            // The WHOLE store is replaced, in this one transaction.
-            db.0.execute_batch(STORE_TEXTS.text("wipe_all"))
+            // Every row and fold is replaced, in this one transaction. The raw bytes stay: a
+            // dump never shows them, so the tables say nothing of them.
+            db.0.execute_batch(STORE_TEXTS.text("wipe_tables"))
                 .map_err(db_err)?;
             let mut rows = 0usize;
             for (owner, rs) in &staged.rows {

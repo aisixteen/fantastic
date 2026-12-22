@@ -63,8 +63,8 @@ SELECT t.id FROM text_ids t JOIN text_idx x ON x.rowid = t.rowid WHERE t.owner =
 @@ text_ids_of
 SELECT id FROM text_ids WHERE owner = ?1
 
-@@ wipe_all
-DELETE FROM fold_refs; DELETE FROM ref_lists; DELETE FROM rows; DELETE FROM text_idx; DELETE FROM text_ids; DELETE FROM blobs;
+@@ wipe_tables
+DELETE FROM fold_refs; DELETE FROM ref_lists; DELETE FROM rows; DELETE FROM text_idx; DELETE FROM text_ids;
 
 @@ schema
 PRAGMA foreign_keys = ON;

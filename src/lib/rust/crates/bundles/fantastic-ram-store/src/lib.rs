@@ -721,15 +721,16 @@ impl RamStoreBundle {
     }
 
     fn inject(&self, id: &AgentId, a: &verbs::Inject) -> Value {
-        let t = match load_tables(&a.tables) {
+        let mut t = match load_tables(&a.tables) {
             Ok(t) => t,
             Err(e) => return e,
         };
         let rows: usize = t.rows.values().map(HashMap::len).sum();
-        self.tables
-            .lock()
-            .expect("ram_store poisoned")
-            .insert(id.0.clone(), t);
+        self.with_tables(id, |old| {
+            // the raw bytes stay: a dump never shows them, so the tables say nothing of them
+            t.blobs = std::mem::take(&mut old.blobs);
+            *old = t;
+        });
         json!({"rows": rows})
     }
 
