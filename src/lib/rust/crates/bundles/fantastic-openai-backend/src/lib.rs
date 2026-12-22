@@ -91,7 +91,8 @@ struct OpenAiProvider {
     effort: Option<Effort>,
     key: Arc<dyn KeySource>,
     report: ReportCell,
-    /// The agent's counts: each reply's `usage` adds to them ([`fantastic_ai::usage`]).
+    /// The agent's counts: each answered request and its reply's `usage` add to them
+    /// ([`fantastic_ai::usage`]).
     usage: fantastic_ai::usage::Counter,
     stream_idle: Duration,
 }
@@ -216,6 +217,7 @@ impl Provider for OpenAiProvider {
                 class: fantastic_ai::provider::http_class(code),
             });
         }
+        self.usage.request();
         let st = SseState {
             buf: Vec::new(),
             wrap: ThinkWrap::new(fantastic_ai::grammar::Grammar::shipped()),

@@ -1672,3 +1672,33 @@ async fn every_sampling_knob_ollama_takes_is_sent() {
         "{sent}"
     );
 }
+
+/// A REQUEST CUT IN MID-STREAM (#1321) is a request: the server answered it, though its
+/// usage, in the last piece of the stream, is never read.
+#[tokio::test]
+async fn a_request_cut_in_mid_stream_is_counted() {
+    use wiremock::matchers::method;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string("{\"message\":{\"content\":\"hi\"}}\n"),
+        )
+        .mount(&server)
+        .await;
+    let kernel = Arc::new(Kernel::new());
+    let meta = json!({"endpoint": server.uri(), "model": "m"});
+    let p = build_provider_with(
+        meta.as_object().cloned().unwrap_or_default(),
+        Arc::new(crate::tests_server::NoKey),
+        fantastic_ai::usage::counter(&kernel, "cut"),
+    );
+    let msgs = [json!({"role": "user", "content": "hi"})];
+    let mut s = p.chat(&msgs, None).await.map_err(|e| e.message).unwrap();
+    assert!(s.next().await.is_some(), "its first text came");
+    drop(s);
+    let n = fantastic_ai::usage::now(&kernel, "cut", BACKEND);
+    assert_eq!(n["requests"], json!(1), "{n}");
+}

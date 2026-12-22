@@ -382,6 +382,7 @@ impl Provider for ResponsesProvider {
             tokio::time::sleep(Duration::from_secs_f64(BACKOFF * f64::from(attempt))).await;
         };
 
+        self.usage.request();
         Ok(consume_sse(
             resp,
             SseState::new(

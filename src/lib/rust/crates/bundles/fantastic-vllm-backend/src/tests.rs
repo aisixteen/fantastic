@@ -1551,9 +1551,10 @@ fn stream_idle_seconds_is_validated_and_read_clock_defaults_to_read_timeout() {
 // ─── usage (#192) ───────────────────────────────────────────────────────────
 
 #[test]
-fn the_final_usage_chunk_adds_one_request_and_its_tokens() {
+fn the_final_usage_chunk_adds_its_tokens_to_the_answered_request() {
     let kernel = Kernel::new();
     let usage = fantastic_ai::usage::counter(&kernel, "u1");
+    usage.request();
     let mut st = SseState::new(
         ReportCell::default(),
         usage,
@@ -1599,7 +1600,9 @@ async fn the_usage_verb_shows_the_counts_reset_zeroes_them_and_delete_drops_them
     .await;
     assert_eq!(r["id"], json!(id), "{r}");
     let counts = fantastic_ai::usage::counter(&kernel, &id);
+    counts.request();
     counts.add(250, 30);
+    counts.request();
     counts.add(250, 40);
     let ask = |payload: Value| {
         let kernel = Arc::clone(&kernel);
@@ -1634,7 +1637,8 @@ async fn the_usage_verb_shows_the_counts_reset_zeroes_them_and_delete_drops_them
     assert_eq!(ask(json!({"type": "usage"})).await["requests"], json!(0));
     let bad = ask(json!({"type": "usage", "reset": "yes"})).await;
     assert_eq!(bad["arg"], json!("reset"), "{bad}");
-    fantastic_ai::usage::counter(&kernel, &id).add(9, 9);
+    counts.request();
+    counts.add(9, 9);
     let gone = fantastic_kernel::test_support::send_settled(
         &kernel,
         vec![Item::new(
@@ -1658,6 +1662,7 @@ async fn the_usage_verb_shows_the_counts_reset_zeroes_them_and_delete_drops_them
 fn the_usage_chunks_cache_split_counts_its_writes_and_reads() {
     let kernel = Kernel::new();
     let usage = fantastic_ai::usage::counter(&kernel, "u1");
+    usage.request();
     let mut st = SseState::new(
         ReportCell::default(),
         usage,
@@ -1682,7 +1687,7 @@ fn the_usage_chunks_cache_split_counts_its_writes_and_reads() {
             n[k_out].clone()
         ),
         (
-            json!(2),
+            json!(1),
             json!(10646),
             json!(8),
             json!(5319),
@@ -1795,8 +1800,10 @@ async fn the_usage_reply_is_priced_from_the_records_prices_and_never_zero_unpric
             let r = create(&kernel, rec).await;
             assert_eq!(r["id"], json!(id), "{r}");
             let counts = fantastic_ai::usage::counter(&kernel, &id);
-            counts.add(500_000, 100_000);
-            counts.add(500_000, 100_000);
+            for _ in 0..2 {
+                counts.request();
+                counts.add(500_000, 100_000);
+            }
             fantastic_kernel::test_support::send_settled(
                 &kernel,
                 vec![Item::new(
@@ -2103,4 +2110,30 @@ async fn image_support_comes_from_the_capabilities_setting_not_detection() {
     let r = ask(&kernel, &id, json!({"type": "reflect"})).await;
     assert_eq!(r["capabilities"]["vis"], kept["vis"], "{r}");
     assert_eq!(r["capabilities"]["txt"], json!({"images": false}), "{r}");
+}
+
+/// A REQUEST CUT IN MID-STREAM (#1321) is a request: the server answered it, though its
+/// usage, in the last piece of the stream, is never read.
+#[tokio::test]
+async fn a_request_cut_in_mid_stream_is_counted() {
+    use wiremock::matchers::method;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string("data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n"),
+        )
+        .mount(&server)
+        .await;
+    let kernel = Arc::new(Kernel::new());
+    let mut p = provider_on(&kernel, &server.uri());
+    p.usage = fantastic_ai::usage::counter(&kernel, "cut");
+    let msgs = [json!({"role": "user", "content": "hi"})];
+    let mut s = p.chat(&msgs, None).await.map_err(|e| e.message).unwrap();
+    assert!(s.next().await.is_some(), "its first text came");
+    drop(s);
+    let n = fantastic_ai::usage::now(&kernel, "cut", NAME);
+    assert_eq!(n["requests"], json!(1), "{n}");
 }

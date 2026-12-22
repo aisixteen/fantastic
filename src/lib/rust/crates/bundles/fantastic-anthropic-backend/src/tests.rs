@@ -1580,6 +1580,30 @@ async fn the_usage_log_gets_one_line_per_request() {
     assert_eq!(lines[1]["agent"], json!("a1"));
 }
 
+/// A REQUEST CUT IN MID-STREAM (#1321) has its line too, with what the API reported of it.
+#[tokio::test]
+async fn the_usage_log_gets_the_line_of_a_request_cut_in_mid_stream() {
+    let tmp = TempDir::new().unwrap();
+    let events = [usage_start(100, 400, 1000), text("a")];
+    let (ep, server) = stalling_endpoint(Some(sse(&events))).await;
+    let mut p = provider(&ep, Arc::new(NoKey));
+    p.kernel = file_bridge_kernel(&tmp, json!({"call": ["append"]})).await;
+    p.usage = fresh_usage();
+    p.usage_log = Some("usage.jsonl".into());
+    p.file_bridge_id = Some("fb".into());
+    fantastic_kernel::test_support::as_agent("ant", async {
+        let msgs = [json!({"role": "user", "content": "hi"})];
+        let mut s = p.chat(&msgs, None).await.map_err(|e| e.message).unwrap();
+        assert!(s.next().await.is_some(), "its first text came");
+        drop(s);
+    })
+    .await;
+    let lines = lines_in(&tmp.path().join("usage.jsonl"), 1, &p.usage).await;
+    assert_eq!(lines[0]["input_tokens"], json!(100), "{lines:?}");
+    assert_eq!(lines[0]["cache_read_tokens"], json!(1000), "{lines:?}");
+    server.abort();
+}
+
 /// No `append` line on the bridge: the log is refused by the gate, said in the usage report, and the pass is not failed.
 #[tokio::test]
 async fn a_usage_log_with_no_line_on_the_bridge_is_refused() {

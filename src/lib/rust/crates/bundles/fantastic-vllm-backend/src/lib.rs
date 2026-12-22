@@ -665,6 +665,7 @@ impl Provider for VllmProvider {
             ))
             .for_status(status.as_u16()));
         }
+        self.usage.request();
         Ok(consume_sse(
             resp,
             Arc::clone(&self.report),

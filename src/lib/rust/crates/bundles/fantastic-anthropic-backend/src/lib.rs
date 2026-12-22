@@ -987,9 +987,9 @@ fn consume_sse(
                     st.stored = true;
                     st.store_total().await;
                 }
-                if st.line_due {
+                if st.line_due && (st.stopped || finished) {
                     st.line_due = false;
-                    st.append_usage_line().await;
+                    st.usage_line().await;
                 }
                 if let Some(ev) = pending.pop_front() {
                     return Some((ev, (inner, st, pending, finished)));
@@ -1102,7 +1102,8 @@ struct SseState {
     /// The running total with this request's counts is kept: in the sidecar, or in the
     /// params store.
     stored: bool,
-    /// This request's usage line is not yet appended to the log.
+    /// This request is billed and its usage line is not yet appended to the log: it goes
+    /// when the stream ends, or is dropped.
     line_due: bool,
     endpoint: String,
     /// `Some(bound)` on a MAIN pass, where a cut is a failure.
@@ -1172,6 +1173,7 @@ impl SseState {
                     add_prompt(u, long, input, write, write_1h, read);
                 });
                 drop(usage);
+                self.line_due = true;
                 self.persist();
             }
             // A THINKING BLOCK IS THINKING (#973), its text shown or not: the span opens
@@ -1250,7 +1252,6 @@ impl SseState {
             }
             "message_stop" => {
                 self.stopped = true;
-                self.line_due = true;
             }
             "error" => {
                 let err = &evt["error"];
@@ -1338,14 +1339,15 @@ impl SseState {
     /// Append this request's own counts as one JSON line to the usage log: a file_bridge
     /// `append`, a call whose settle is not waited for (#935). A refusal, or a record
     /// with no `file_bridge_id`, does not fail the pass: it is kept in `Usage` and reported.
-    async fn append_usage_line(&self) {
+    fn usage_line(&self) -> futures_util::future::BoxFuture<'static, ()> {
+        let nothing = Box::pin(std::future::ready(()));
         let Some(path) = &self.log.path else {
-            return;
+            return nothing;
         };
         let Some(bridge) = &self.log.file_bridge_id else {
             self.usage.lock().expect("usage poisoned").log_error =
                 Some(REFUSALS.render("usage_log_no_bridge", &[("path", path)]));
-            return;
+            return nothing;
         };
         let ts = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1366,19 +1368,21 @@ impl SseState {
             json!({"type": "append", "path": path, "bytes": format!("{line}\n")}),
         );
         let (usage, path) = (Arc::clone(&self.usage), path.clone());
-        self.log
-            .kernel
-            .call_then(item, move |out| async move {
-                if out.status != Status::Completed
-                    || out.result.get("error").is_some_and(|e| !e.is_null())
-                {
-                    let why = fantastic_kernel::refusal::error_text(&out.result)
-                        .unwrap_or_else(|| out.status.as_str().to_string());
-                    usage.lock().expect("usage poisoned").log_error =
-                        Some(format!("{path}: {why}"));
-                }
-            })
-            .await;
+        let kernel = Arc::clone(&self.log.kernel);
+        Box::pin(async move {
+            kernel
+                .call_then(item, move |out| async move {
+                    if out.status != Status::Completed
+                        || out.result.get("error").is_some_and(|e| !e.is_null())
+                    {
+                        let why = fantastic_kernel::refusal::error_text(&out.result)
+                            .unwrap_or_else(|| out.status.as_str().to_string());
+                        usage.lock().expect("usage poisoned").log_error =
+                            Some(format!("{path}: {why}"));
+                    }
+                })
+                .await;
+        })
     }
 
     fn end(&mut self, out: &mut VecDeque<Result<ProviderEvent, ProviderError>>) {
@@ -1404,6 +1408,16 @@ impl SseState {
                 "cut_at_max_tokens",
                 &[("name", NAME), ("bound", &bound.to_string())],
             ))));
+        }
+    }
+}
+
+impl Drop for SseState {
+    /// A REQUEST CUT IN MID-STREAM (a stop, a limit, a runaway answer) was billed: its usage
+    /// line is appended too, by a task of the provider's own, as nothing reads this stream on.
+    fn drop(&mut self) {
+        if self.line_due && tokio::runtime::Handle::try_current().is_ok() {
+            fantastic_kernel::spawn_inherit(self.usage_line());
         }
     }
 }

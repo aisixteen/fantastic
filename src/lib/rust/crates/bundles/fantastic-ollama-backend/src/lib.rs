@@ -224,6 +224,7 @@ impl Provider for OllamaProvider {
             });
         }
 
+        self.usage.request();
         Ok(consume_ndjson(
             resp,
             NdjsonState::new(std::sync::Arc::clone(&self.report), self.usage.clone()),
