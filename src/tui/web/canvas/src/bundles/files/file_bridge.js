@@ -9,9 +9,11 @@ import { WatchLedger } from "./watch_ledger.js";
 /** The bridge a renderer's file agent is: its own verbs. */
 export const agentBridge = (agent) => ({ call: (p) => agent.call(p), gone: () => agent.gone?.() === true });
 
-/** A renderer's file agent's change events (a folder view's too), as a hub's subscription. */
+/** A renderer's file agent's change events (a folder view's too), as a hub's subscription; with the
+ *  copies of its `unwatch_path` calls (a watcher hears every call to the agent): another page let go. */
 export const agentChanges = (agent) => (fn) =>
   agent.on((ev) => {
+    if (ev["type"] === "unwatch_path") fn(ev);
     if (ev["type"] === "changed" || ev["type"] === "added" || ev["type"] === "removed") fn(changeOf(ev));
   });
 
@@ -195,6 +197,11 @@ export class WatchHub {
   onEvent(ev) {
     if (typeof ev["path"] !== "string") return;
     const path = norm(ev["path"]);
+    // the bridge holds one watch for this view on every page: let go by another, it is this page's to send again
+    if (ev["type"] === "unwatch_path") {
+      if (this.ledger.held().includes(path)) void this.again(path);
+      return;
+    }
     // events for one path within a tick are one: the last kind stands
     const first = this.pending.size === 0;
     this.pending.set(path, { path, kind: String(ev["kind"] ?? "modified") });
