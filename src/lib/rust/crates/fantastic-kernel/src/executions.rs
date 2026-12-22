@@ -1334,29 +1334,28 @@ impl Kernel {
     /// survives the flush and a restart). A call with no settle row (held or stored)
     /// and no ledger entry is outcome unknown, as `settle_cut` settles it at `start`.
     pub(crate) async fn recall_executions(self: &Arc<Self>, items: &[Item]) -> Result<(), String> {
+        use crate::declared::IdOrName;
         enum Want {
             Name(String),
             Id(i64),
         }
-        let mut wanted: Vec<Want> = Vec::new();
-        for it in items {
-            match it.id.as_ref().map(crate::declared::IdOrName::to_value) {
-                Some(Value::String(s)) if !s.is_empty() => {
-                    if self.ledger.resolve_name(&s).is_none() {
-                        wanted.push(Want::Name(s));
+        // AFTER EACH READ RAM IS ASKED AGAIN: a flush that ended meanwhile takes an execution
+        // found in RAM before it to the store. The store is asked for each id once.
+        let mut asked: HashSet<String> = HashSet::new();
+        let mut next = || {
+            items.iter().filter_map(|it| it.id.as_ref()).find_map(|id| {
+                let want = match id {
+                    IdOrName::Name(s) if s.is_empty() || self.ledger.resolve_name(s).is_some() => {
+                        return None
                     }
-                }
-                Some(Value::Number(n)) => {
-                    if let Some(x) = n.as_i64() {
-                        if !self.ledger.has(x) {
-                            wanted.push(Want::Id(x));
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-        for w in wanted {
+                    IdOrName::Id(x) if self.ledger.has(*x) => return None,
+                    IdOrName::Name(s) => Want::Name(s.clone()),
+                    IdOrName::Id(x) => Want::Id(*x),
+                };
+                asked.insert(id.to_value().to_string()).then_some(want)
+            })
+        };
+        while let Some(w) = next() {
             let mut q = Map::new();
             q.insert("kinds".to_string(), json!(["call"]));
             match &w {
@@ -3802,6 +3801,8 @@ mod a_lost_record_tests {
         /// A prune lands just before the read of this execution's settle: its call
         /// and every row naming it as parent go.
         prune_before_settle_read: Arc<Mutex<Option<i64>>>,
+        /// The read of this name waits: told once it is there, answered once opened.
+        name_read: Option<(&'static str, Arc<[tokio::sync::Notify; 2]>)>,
     }
 
     #[async_trait::async_trait]
@@ -3826,6 +3827,13 @@ mod a_lost_record_tests {
             _k: &Arc<Kernel>,
         ) -> Result<Reply, BundleError> {
             use filtered_store_verbs::Call;
+            if let (Call::Read(a), Some((name, gate))) = (&call, &self.name_read) {
+                let asked = a.r#match.as_ref().and_then(|m| m.get("name"));
+                if asked == Some(&json!(name)) {
+                    gate[0].notify_one();
+                    gate[1].notified().await;
+                }
+            }
             let mut held = self.held.lock().unwrap();
             Ok(Some(match call {
                 Call::Read(a) => {
@@ -3992,6 +4000,33 @@ mod a_lost_record_tests {
         assert_eq!(again.pid.map(|p| p.get()), Some(exec), "its pid");
         let _ = k.flush_executions().await;
         assert!(!told(&mut rx).contains(&exec), "told once");
+    }
+
+    /// One send names a call held in RAM and one the store is asked for; the first is stored
+    /// and leaves RAM while that read is out: it is found in the store, never run again.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_named_call_stored_while_another_is_looked_up_is_not_run_again() {
+        let gate = Arc::new([tokio::sync::Notify::new(), tokio::sync::Notify::new()]);
+        let store = Filtered {
+            name_read: Some(("other", Arc::clone(&gate))),
+            ..Filtered::default()
+        };
+        let (k, _rx) = kernel_on(store).await;
+        let first = reflect_named(&k, "pay-9").await;
+        let k2 = Arc::clone(&k);
+        let again = tokio::spawn(async move {
+            let named =
+                |n: &str| Item::new("memory", json!({"type": "reflect"})).with_id(n.to_string());
+            crate::test_support::send_settled(&k2, vec![named("pay-9"), named("other")]).await
+        });
+        gate[0].notified().await;
+        k.flush_executions().await;
+        assert_eq!(k.ledger.resolve_name("pay-9"), None, "it left RAM");
+        gate[1].notify_one();
+        let again = again.await.unwrap();
+        assert_eq!(again[0].pid, first.pid, "the call ran twice");
+        assert_eq!(again[0].result, first.result);
+        assert_ne!(again[1].pid, first.pid);
     }
 
     /// (a) A NAMED CALL whose call row the store refuses twice WHILE IT RUNS is neither lost
