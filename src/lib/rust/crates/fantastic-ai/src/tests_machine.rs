@@ -1926,3 +1926,24 @@ async fn a_clear_ends_the_pass_in_flight() {
         "the old thread's answer is in the new one: {last:?}"
     );
 }
+
+/// The summaries asked before a request do not take the request's own time.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_slow_summary_leaves_the_pass_its_whole_ceiling() {
+    let rig = Rig::new("mc_sum_slow", Some(10_000), done_answer()).await;
+    some_turns(&rig).await;
+    set_root_timeout(&rig.kernel, json!(4.0));
+    let served = rig.s.passes_served();
+    let gate = rig.s.hold_next();
+    raw_send(&rig, &long_paste()).await;
+    assert!(until_passes(&rig.s, served + 1).await, "no summary asked");
+    let asked = rig.s.hold_next();
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    gate.notify_one();
+    assert!(until_passes(&rig.s, served + 2).await, "no request");
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    asked.notify_one();
+    assert!(crate::tests::settle(&rig.kernel).await);
+    let errors = crate::tests::error_rows(&rig.kernel, &rig.agent).await;
+    assert!(errors.is_empty(), "{errors:?}");
+}

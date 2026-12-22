@@ -156,9 +156,6 @@ pub(crate) struct Run {
     parent: i64,
     /// Link failures retried so far (`transport_retries`).
     retried: u32,
-    /// When the pass's ceiling (`send_timeout`) ends: its attempts share it; a link
-    /// retry starts it again.
-    deadline: std::time::Instant,
     /// The conversation the pass reads, as its history step read it ([`gather`]).
     history: crate::memory::MemResult<Vec<Value>>,
     /// The agent's own `reflect`, as its reflect step read it: the system block's self.
@@ -385,7 +382,6 @@ impl Begin {
             return;
         }
         let provider = (machine.provider)();
-        let deadline = ceiling_from_now(&kernel);
         let run = Run {
             kernel,
             self_id,
@@ -397,7 +393,6 @@ impl Begin {
             client_id,
             parent: last.row_id,
             retried: 0,
-            deadline,
             history: Ok(Vec::new()),
             me: Value::Null,
             observe,
@@ -803,6 +798,9 @@ pub(crate) struct PassRec {
     attempt: usize,
     parts: Arc<tokio::sync::Mutex<PassParts>>,
     gen_started: std::time::Instant,
+    /// The ceiling every attempt of the pass runs inside, from its first own request on: the
+    /// summaries asked before it have their own.
+    deadline: std::time::Instant,
     prev_request: Option<crate::row_attrs::PrevRequest>,
     seed: Option<Value>,
 }
@@ -821,6 +819,7 @@ impl PassRec {
     fn new(run: Run, p: Prepared) -> Self {
         let view = p.pass.view(&p.model_messages, &p.meta);
         let sent = view.messages.clone();
+        let deadline = ceiling_from_now(&run.kernel);
         Self {
             run,
             pass: p.pass,
@@ -839,6 +838,7 @@ impl PassRec {
             attempt: 1,
             parts: p.parts,
             gen_started: std::time::Instant::now(),
+            deadline,
             prev_request: p.prev_request,
             seed: p.seed,
         }
@@ -1001,7 +1001,6 @@ fn ask(rec: Box<PassRec>) -> futures_util::future::BoxFuture<'static, ()> {
         provider.clear_stop_reason();
         let live = Arc::new(LiveView::new(&rec));
         let within = rec
-            .run
             .deadline
             .saturating_duration_since(std::time::Instant::now())
             .max(std::time::Duration::from_millis(1));
@@ -1956,7 +1955,7 @@ async fn retry(mut run: Run, message: String) {
 
 /// The retry's notice is stored: `retrying` said, a short backoff, then the pass
 /// gathered and asked again.
-async fn retry_after(mut run: Run, retries: u32, message: String) {
+async fn retry_after(run: Run, retries: u32, message: String) {
     let attempt = run.retried;
     let mut detail = Map::new();
     detail.insert("attempt".to_string(), json!(attempt));
@@ -1982,7 +1981,6 @@ async fn retry_after(mut run: Run, retries: u32, message: String) {
     if !crate::life::is_current(&run.kernel, &run.self_id, run.epoch) {
         return;
     }
-    run.deadline = ceiling_from_now(&run.kernel);
     gather(run).await;
 }
 
