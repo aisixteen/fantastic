@@ -186,6 +186,7 @@ pub struct RelayTransport {
     relay_pending: RelayPending,
     relay_next_id: AtomicU64,
     identity: SharedIdentity,
+    directory_watched: Arc<AtomicBool>,
 }
 
 /// What runs with the relay password once it is read: the password, or why not
@@ -295,6 +296,7 @@ impl RelayTransport {
             connected: Arc::new(watch::channel(false).0),
             relay_pending: Arc::new(std::sync::Mutex::new(HashMap::new())),
             identity: Arc::new(std::sync::Mutex::new(identity)),
+            directory_watched: Arc::new(AtomicBool::new(false)),
             reconnect_secs,
             spawn,
             stop: Arc::new(tokio::sync::Notify::new()),
@@ -313,6 +315,7 @@ impl RelayTransport {
             relay_pending: Arc::clone(&sup.relay_pending),
             relay_next_id: AtomicU64::new(0),
             identity: Arc::clone(&sup.identity),
+            directory_watched: Arc::clone(&sup.directory_watched),
         });
         // Eager first dial. On success seed the initial source; on failure with
         // reconnect off, fail the boot; otherwise heal in the background.
@@ -556,6 +559,8 @@ struct Sup {
     connected: Arc<Up>,
     relay_pending: RelayPending,
     identity: SharedIdentity,
+    /// Whether the leg watches the relay's directory: asked for again on every redial.
+    directory_watched: Arc<AtomicBool>,
     reconnect_secs: f64,
     spawn: RelaySpawn,
     stop: Arc<tokio::sync::Notify>,
@@ -649,10 +654,19 @@ fn supervise(sup: Arc<Sup>, source: Option<SplitStream<WsStream>>, dial_now: boo
                         Ok(stream) => {
                             let (s, source) = stream.split();
                             sup.up(s).await;
-                            // On socket open again: re-beat, then re-advertise
-                            // (the relay drops our state on disconnect).
+                            // On socket open again: re-beat, then re-advertise and
+                            // watch the directory again (the relay drops our state on
+                            // disconnect).
                             sup.beat();
                             send_announce(&sup.sink, &sup.connected, &sup.identity).await;
+                            if sup.directory_watched.load(Ordering::SeqCst) {
+                                let watch = fantastic_io_bridge::codec::encode_frame(
+                                    &json!({"type": "watch", "target": DIRECTORY_SRC}),
+                                );
+                                let _ =
+                                    send_bounded(&sup.sink, &sup.connected, Message::Text(watch))
+                                        .await;
+                            }
                             supervise(sup, Some(source), false);
                         }
                         Err(_) if sup.reconnect_secs <= 0.0 => sup.finish().await,
@@ -861,10 +875,17 @@ impl BridgeTransport for RelayTransport {
     }
 
     async fn watch_directory(&self, timeout_s: f64) -> Value {
-        self.relay_request(json!({"type":"watch"}), timeout_s).await
+        // held before asking, as the engine holds its side; a refusal withdraws it
+        self.directory_watched.store(true, Ordering::SeqCst);
+        let out = self.relay_request(json!({"type":"watch"}), timeout_s).await;
+        if fantastic_kernel::refusal::error_text(&out).is_some() {
+            self.directory_watched.store(false, Ordering::SeqCst);
+        }
+        out
     }
 
     async fn unwatch_directory(&self) -> Value {
+        self.directory_watched.store(false, Ordering::SeqCst);
         let _ = send_bounded(
             &self.sink,
             &self.connected,
@@ -1276,6 +1297,7 @@ mod tests {
             relay_pending,
             relay_next_id: AtomicU64::new(0),
             identity: Arc::new(std::sync::Mutex::new(json!({}))),
+            directory_watched: Arc::new(AtomicBool::new(false)),
         };
         tokio::time::timeout(Duration::from_secs(2), t.close())
             .await

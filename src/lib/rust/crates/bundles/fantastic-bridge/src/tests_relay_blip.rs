@@ -298,3 +298,64 @@ async fn a_frame_the_relay_refuses_is_not_sent_on_every_next_socket() {
     let r = ask(&kernel, &id, json!({"type": "reflect"})).await;
     assert_eq!(r["connected"], true, "{r}");
 }
+
+/// The next frame the leg sent the relay itself, or its partner, that is a watch, an
+/// unwatch or a call.
+async fn asked(relay: &mut Relay) -> Value {
+    tokio::time::timeout(BOUND, async {
+        loop {
+            let msg = relay
+                .next()
+                .await
+                .expect("the link is up")
+                .expect("a frame");
+            let Ok(text) = msg.to_text() else { continue };
+            let env: Value = serde_json::from_str(text).unwrap();
+            if env["target"] == "relay" || env["payload"]["type"] == "call" {
+                return env;
+            }
+        }
+    })
+    .await
+    .expect("the leg asked nothing")
+}
+
+/// THE DIRECTORY WATCH OUTLIVES A DROP (#1329): the relay forgets it with the socket, so
+/// the leg asks for it again on the next one, and no more once it was given back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_directory_watch_is_asked_for_again_on_the_next_socket() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, id, listener, mut relay, _go) = leg(&tmp, "blip_dir").await;
+    let mut rx = kernel.ensure_inbox(&AgentId::from(id.as_str()));
+    let watch = json!({"type": "watch_directory"});
+    let (out, ()) = tokio::join!(ask(&kernel, &id, watch), async {
+        let w = asked(&mut relay).await;
+        assert_eq!(w["type"], "watch", "{w}");
+        let ack = json!({"type": "reply", "id": w["id"], "data": {"ok": true}});
+        relay.send(Message::Text(ack.to_string())).await.unwrap();
+    });
+    assert_eq!(out, json!({"ok": true}));
+
+    drop(relay);
+    let mut relay = accept(&listener).await;
+    assert_eq!(
+        asked(&mut relay).await,
+        json!({"type": "watch", "target": "relay"})
+    );
+    let ev = json!({"type": "event", "source": "relay", "payload": {"type": "peer_joined", "guid": "C"}});
+    relay.send(Message::Text(ev.to_string())).await.unwrap();
+    tokio::time::timeout(BOUND, async {
+        while rx.recv().await.expect("the inbox stays open").payload["type"] != "peer_joined" {}
+    })
+    .await
+    .expect("the directory's event came");
+
+    ask(&kernel, &id, json!({"type": "unwatch_directory"})).await;
+    assert_eq!(asked(&mut relay).await["type"], "unwatch");
+    drop_link(&kernel, &id, relay).await;
+    let mut relay = accept(&listener).await;
+    let lost = forward(&kernel, &id);
+    let next = asked(&mut relay).await;
+    assert_eq!(next["payload"]["type"], "call", "{next}");
+    lost.abort();
+}
