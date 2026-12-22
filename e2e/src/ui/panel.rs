@@ -188,10 +188,10 @@ impl<'p> Ui<'p> {
     /// As [`Page::cdp`].
     pub async fn press_panel_button(&self, label: &str, secs: f64) -> crate::Result<bool> {
         let expr = format!(
-            "(()=>{{const b=[...document.querySelectorAll('button')].find(b=>!b.hidden&&b.getClientRects().length>0&&b.textContent.replace(/^[^\\p{{L}}\\p{{N}}]+/u,'').toLowerCase().startsWith({}));if(b){{b.click();return true}}return false}})()",
+            "(()=>{{const b=[...document.querySelectorAll('button')].find(b=>!b.hidden&&!b.disabled&&b.getClientRects().length>0&&b.textContent.replace(/^[^\\p{{L}}\\p{{N}}]+/u,'').toLowerCase().startsWith({}));if(b){{b.click();return true}}return false}})()",
             serde_json::to_string(&label.to_lowercase())?
         );
-        // the button appears in a panel frame: read again at each change of the page
+        // the button appears in a panel frame, or is enabled again: read at each change of the page
         self.until(secs, || async {
             Ok(frame_eval(self.page(), &expr, None)
                 .await?
