@@ -235,6 +235,8 @@ struct State {
     completion_tokens: Option<u64>,
     /// What a summary task is answered with, when not [`TASK_SUMMARY`].
     task_answer: Option<String>,
+    /// The next summary task's answer waits for this.
+    task_gate: Option<Arc<tokio::sync::Notify>>,
 }
 
 pub(crate) struct Inner {
@@ -387,6 +389,15 @@ impl Mock {
     pub fn task_answer(&self, text: &str) -> &Self {
         self.st().task_answer = Some(text.to_string());
         self
+    }
+
+    /// Hold the next summary task's answer until the returned gate is notified: a message can
+    /// then arrive while the summary is written.
+    #[must_use]
+    pub fn hold_task(&self) -> Arc<tokio::sync::Notify> {
+        let gate = Arc::new(tokio::sync::Notify::new());
+        self.st().task_gate = Some(Arc::clone(&gate));
+        gate
     }
 
     /// Answer passes by `f(request body)` before the queue.
@@ -825,6 +836,12 @@ async fn handle(i: &Inner, req: HttpRequest, mut conn: Conn) {
     done(200, if task { Kind::Task } else { Kind::Pass });
     if let Some(e) = i.state.lock().expect("mock state").requests.get_mut(idx) {
         e.reply = Some(text.clone());
+    }
+    if task {
+        let gate = i.state.lock().expect("mock state").task_gate.take();
+        if let Some(g) = gate {
+            g.notified().await;
+        }
     }
     if i.opts.sized && i.provider == Provider::Vllm {
         // a prompt near the chat's own estimate: a quarter of the request's characters
