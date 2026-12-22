@@ -292,6 +292,8 @@ struct Usage {
     cur_long: bool,
     /// The last usage-log write error, reported in `usage`.
     log_error: Option<String>,
+    /// Why the sidecar's last write failed, reported the same way; none once a write succeeds.
+    file_error: Option<String>,
     /// The twelve counts of each model that spent them, keyed by the response's model.
     by_model: std::collections::BTreeMap<String, Usage>,
     /// The counts of each calling chat, keyed by its id, each with its own `by_model`
@@ -357,7 +359,7 @@ impl Usage {
         Usage::from_counters(self.counters())
     }
 
-    /// `self`'s counts plus `other`'s. The tier and the log error come from `other`,
+    /// `self`'s counts plus `other`'s. The tier and the write errors come from `other`,
     /// the since-boot side that carries them.
     fn plus(&self, other: &Usage) -> Usage {
         let (a, b) = (self.counters(), other.counters());
@@ -390,6 +392,7 @@ impl Usage {
         Usage {
             cur_long: other.cur_long,
             log_error: other.log_error.clone(),
+            file_error: other.file_error.clone(),
             by_model,
             by_agent,
             ..Usage::from_counters(sum)
@@ -593,7 +596,7 @@ impl Usage {
         out.insert("hit_rate".into(), hit_rate);
         out.insert("saved_tokens".into(), json!(saved));
         out.insert("long_context_requests".into(), json!(self.long_requests));
-        if let Some(e) = &self.log_error {
+        if let Some(e) = self.log_error.as_ref().or(self.file_error.as_ref()) {
             out.insert("usage_log_error".into(), json!(e));
         }
         if let Some(cost) = self.cost_of(model, prices) {
@@ -1289,15 +1292,17 @@ impl SseState {
     /// process's counts. Every count change is persisted by the event that makes it,
     /// so a stream that dies mid-answer keeps what it had billed. A write error does
     /// not fail the pass: it is kept in `Usage` and reported, as the usage log's is.
+    /// One stream of the agent at a time, its base held from the sum to the rename: they
+    /// share the temp file, and an older total must not land over a newer one.
     fn persist(&mut self) {
         let Some(path) = &self.log.persist_to else {
             return;
         };
-        let written = write_usage_file(path, &self.total());
+        let base = self.log.base.lock().expect("usage base poisoned");
+        let total = base.plus(&self.usage.lock().expect("usage poisoned"));
+        let written = write_usage_file(path, &total);
         self.stored = written.is_ok();
-        if let Err(e) = written {
-            self.usage.lock().expect("usage poisoned").log_error = Some(e);
-        }
+        self.usage.lock().expect("usage poisoned").file_error = written.err();
     }
 
     /// The base plus this process's counts.
