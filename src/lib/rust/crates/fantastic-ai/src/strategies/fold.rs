@@ -136,7 +136,7 @@ fn ident_re() -> &'static regex::Regex {
     RE.get_or_init(|| regex::Regex::new(r"\b[0-9a-f]{8,}\b").expect("ident pattern"))
 }
 
-/// The files (at most 30) and identifiers (at most 20) the members of `chain` name.
+/// The files and identifiers the members of `chain` name.
 fn named_in(rows: &[Value], chain: &[usize]) -> (Vec<String>, Vec<String>) {
     let text = chain
         .iter()
@@ -150,33 +150,45 @@ fn named_in(rows: &[Value], chain: &[usize]) -> (Vec<String>, Vec<String>) {
     named(&text)
 }
 
-/// The files (at most 30) and identifiers (at most 20) `text` names.
+/// The files and identifiers `text` names, each once, sorted.
 fn named(text: &str) -> (Vec<String>, Vec<String>) {
-    let find = |re: &regex::Regex, cap: usize| -> Vec<String> {
+    let find = |re: &regex::Regex| -> Vec<String> {
         re.find_iter(text)
             .map(|m| m.as_str().to_string())
             .collect::<BTreeSet<_>>()
             .into_iter()
-            .take(cap)
             .collect()
     };
-    (find(path_re(), 30), find(ident_re(), 20))
+    (find(path_re()), find(ident_re()))
 }
 
-/// The ids and paths the summariser was given (`seen`, the members as [`chain_text`]
-/// cut them) that `summary` lacks: the STATE items it dropped. What the cut left out of
+/// The most files and identifiers a check or an index names.
+const FILES: usize = 30;
+const IDENTS: usize = 20;
+
+/// The ids and paths of the members of `chain` that the summariser was given (`seen`, the
+/// members as [`chain_text`] cut them) and `summary` lacks: the STATE items it dropped. They
+/// are read from the rows, not from `seen`, whose line breaks are written `\n`: a path that
+/// opens a line would take the `n`. What the cut left out of
 /// a long row was never shown, so it is never asked for. An id counts only with a letter
 /// AND a digit — a bare number or a word is not state; a path only with a directory in it
 /// (`out/result.md`) — a bare name with an extension may be a word (`Node.js`).
-fn dropped_state(seen: &str, summary: &str) -> Vec<String> {
-    let (files, idents) = named(seen);
+fn dropped_state(rows: &[Value], chain: &[usize], seen: &str, summary: &str) -> Vec<String> {
+    let (files, idents) = named_in(rows, chain);
+    let shown = |item: &String| seen.contains(item.as_str());
     let state_id = |s: &String| {
         s.chars().any(|c| c.is_ascii_digit()) && s.chars().any(|c| c.is_ascii_alphabetic())
     };
     files
         .into_iter()
-        .filter(|f| f.contains('/'))
-        .chain(idents.into_iter().filter(state_id))
+        .filter(|f| f.contains('/') && shown(f))
+        .take(FILES)
+        .chain(
+            idents
+                .into_iter()
+                .filter(|i| state_id(i) && shown(i))
+                .take(IDENTS),
+        )
         .filter(|item| !summary.contains(item.as_str()))
         .collect()
 }
@@ -191,7 +203,9 @@ pub fn mechanical_index(rows: &[Value], chain: &[usize]) -> String {
         r.get("content")
             .map_or_else(String::new, crate::helpers::shown)
     };
-    let (files, idents) = named_in(rows, chain);
+    let (mut files, mut idents) = named_in(rows, chain);
+    files.truncate(FILES);
+    idents.truncate(IDENTS);
     let mut said: Vec<String> = Vec::new();
     let mut used = 0usize;
     for &i in chain.iter().rev() {
@@ -383,7 +397,7 @@ pub(crate) fn summarize(
     }
     let mut got = estimate_one(&json!({"role": "user", "content": text}));
     let mut retries = 0usize;
-    let mut dropped = dropped_state(&seen, &text);
+    let mut dropped = dropped_state(rows, chain, &seen, &text);
     while cut || got > budget || !dropped.is_empty() {
         if retries == SUMMARY_RETRIES && !(cut || got > budget) {
             // Only STATE items missing after every retry: kept as is — the mechanical
@@ -435,7 +449,7 @@ pub(crate) fn summarize(
             text = again;
         }
         got = estimate_one(&json!({"role": "user", "content": text}));
-        dropped = dropped_state(&seen, &text);
+        dropped = dropped_state(rows, chain, &seen, &text);
     }
     match line {
         Some(title) => match body_only(&text) {
@@ -1046,7 +1060,7 @@ mod tests {
             json!({"role": "assistant", "id": 1, "content": "at 1700000000 the defaced page, id a1b2c3d4e5f6"}),
         ];
         assert_eq!(
-            dropped_state(&chain_text(&rows, &[0]), ""),
+            dropped_state(&rows, &[0], &chain_text(&rows, &[0]), ""),
             vec!["a1b2c3d4e5f6".to_string()]
         );
     }
@@ -1059,7 +1073,7 @@ mod tests {
             json!({"role": "assistant", "id": 1, "content": "built on Node.js and Next.js, wrote out/result.md"}),
         ];
         assert_eq!(
-            dropped_state(&chain_text(&rows, &[0]), ""),
+            dropped_state(&rows, &[0], &chain_text(&rows, &[0]), ""),
             vec!["out/result.md".to_string()]
         );
     }
@@ -1118,5 +1132,18 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(p.asked.lock().unwrap().len(), 1);
+    }
+
+    /// A path at the start of a line is the path itself (#1319): the line break before it is
+    /// no part of it, so a summary that names it is taken at once.
+    #[tokio::test]
+    async fn a_path_that_opens_a_line_is_read_as_it_is() {
+        let rows = vec![
+            json!({"role": "assistant", "id": 1, "content": "diff --stat:\nsrc/a.rs\n\tout/result.md"}),
+        ];
+        let p = Scripted::new(&["T\n\nSTATE: src/a.rs, out/result.md"], 0);
+        let dp = Pass::for_test(p.clone());
+        summarize(&dp, &rows, &[0], None).await.unwrap();
+        assert_eq!(p.asked.lock().unwrap().len(), 1, "asked for a false path");
     }
 }
