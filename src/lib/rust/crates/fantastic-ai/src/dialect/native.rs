@@ -10,7 +10,8 @@ use crate::grammar::Grammar;
 struct Table {
     /// The thought tags: (opener, closer).
     thought: Vec<(String, String)>,
-    /// The native dialects' call blocks (opener, closer); the first is the hermes form's.
+    /// The native dialects' call blocks (opener, closer), the first the hermes form's; the last
+    /// is of no dialect here: a model writes it, and it is told that it is not the chat's form.
     native: Vec<(String, String)>,
     /// What opens each call inside a section of them, by dialect family.
     per_call: std::collections::BTreeMap<String, String>,
