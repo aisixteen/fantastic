@@ -89,6 +89,11 @@ impl<'g> Tags<'g> {
         }
     }
 
+    /// What closes a call, and each value in one.
+    pub(super) fn closers(&self) -> Vec<&'g str> {
+        vec![self.call_close, self.close_stem(), self.item_close]
+    }
+
     fn at_item(&self, rest: &str) -> bool {
         rest.starts_with(self.item_open) || rest.starts_with(self.item_empty)
     }
@@ -848,6 +853,7 @@ pub fn xml_dialect(g: &'static Grammar) -> Dialect {
         holds: super::Holds::Elements,
         reader: Reader::Blocks(Blocks {
             openers: vec![g.call_open()],
+            closers: Tags::of(g).closers(),
             ahead: String::new(),
             block: Box::new(move |text| vec![block(&Tags::of(g), text)]),
         }),

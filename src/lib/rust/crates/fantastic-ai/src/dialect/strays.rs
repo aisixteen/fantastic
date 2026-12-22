@@ -1,7 +1,7 @@
 //! WHAT IS MEANT AS A CALL AND IS OF NO DIALECT: a JSON object that names a tool in
 //! another shape (`{"tool": …}`, `"parameters"`), and a `send`'s arguments with no call
 //! around them. Each is found with the calls it holds, so the chat can show the call to
-//! write instead; none is run.
+//! write instead; none is run. The end of a call that no call before it opened is told too.
 
 use super::parts::{Foreign, Part, Span, What};
 use super::Call;
@@ -22,6 +22,30 @@ pub(super) fn add(g: &Grammar, text: &str, left: &str, own: &[Part], parts: &mut
     let mut found = shaped(g, left, &taken);
     found.extend(headless(g, text, left, &taken));
     parts.extend(found);
+}
+
+/// The ends of a call that no call before them opened: those of `closers` that still stand in
+/// `left` and do not end a marker `around` a call. Those with only white space between them
+/// are one.
+pub(super) fn closers(closers: &[&str], left: &str, around: &dyn Fn(usize) -> bool) -> Vec<Part> {
+    let mut found: Vec<Span> = closers
+        .iter()
+        .flat_map(|c| left.match_indices(c).map(|(at, t)| (at, at + t.len())))
+        .filter(|(at, _)| !around(*at))
+        .collect();
+    found.sort_unstable();
+    let mut runs: Vec<Span> = Vec::new();
+    for (at, end) in found {
+        match runs.last_mut() {
+            Some((_, last)) if at < *last || left[*last..at].trim().is_empty() => {
+                *last = end.max(*last);
+            }
+            _ => runs.push((at, end)),
+        }
+    }
+    runs.into_iter()
+        .map(|span| Part::new(span, What::Foreign(Foreign::Closer, Vec::new())))
+        .collect()
 }
 
 /// `key` first, then every entry of `others` that is not `key`.

@@ -53,6 +53,8 @@ pub enum Foreign {
     Shape,
     /// A call's arguments with no call around them.
     Bare,
+    /// The end of a call, or of a value in one, that no call before it opened.
+    Closer,
     /// A marker that opens a call block and holds no call.
     Wrapper,
 }
@@ -89,6 +91,8 @@ impl Part {
 pub(super) struct Blocks {
     /// What opens a block.
     pub openers: Vec<&'static str>,
+    /// What closes a block, and each value in one: a call holds every one of them.
+    pub closers: Vec<&'static str>,
     /// What stands before the tool's name where a block says it ahead of its opener (empty:
     /// it does not).
     pub ahead: String,
@@ -354,6 +358,8 @@ pub(super) fn read(id: &str, g: &'static Grammar, form: &Blocks, text: &str) -> 
         })
         .collect();
     strays::add(g, text, left, &ours, &mut parts);
+    let around = |at: usize| around.iter().any(|a| a.until == Some(at));
+    parts.extend(strays::closers(&form.closers, left, &around));
     parts.extend(ours);
     whole(text, parts)
 }

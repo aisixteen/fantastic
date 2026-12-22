@@ -95,7 +95,9 @@ pub(crate) fn read_at(raw: &str, decl: &Decl, bound: bool) -> Read {
     let mut good: Vec<dialect::Call> = Vec::new();
     let mut ran = 0usize;
     for p in parts.iter().filter(|p| p.within.is_none()) {
-        let What::Calls(calls) = &p.what else { continue };
+        let What::Calls(calls) = &p.what else {
+            continue;
+        };
         for c in calls {
             if let Ok(t) = tool_call(g, c) {
                 ran += usize::from(crate::route::acting(&t));
@@ -123,6 +125,7 @@ pub(crate) fn read_at(raw: &str, decl: &Decl, bound: bool) -> Read {
             .iter()
             .filter(|p| match &p.what {
                 What::Text => true,
+                What::Foreign(Foreign::Bare | Foreign::Closer, _) => whole,
                 What::Foreign(how, _) => *how != Foreign::Ours,
                 What::Fault(..) => whole,
                 What::Open(..) => whole && cut.is_none(),
@@ -185,9 +188,7 @@ fn without_thought(raw: &str, parts: &[Part]) -> (String, Vec<Part>) {
         let mut q = p.clone();
         q.start = out.len();
         q.end = q.start + text.len();
-        q.within = p
-            .within
-            .and_then(|(s, e)| to(s).map(|n| (n, n + e - s)));
+        q.within = p.within.and_then(|(s, e)| to(s).map(|n| (n, n + e - s)));
         moved.push((from, p.end, out.len()));
         out.push_str(text);
         kept.push(q);

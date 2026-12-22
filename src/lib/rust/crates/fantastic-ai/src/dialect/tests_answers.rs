@@ -447,6 +447,32 @@ fn a_broken_call_is_told_alike_at_the_end_of_an_answer() {
     });
 }
 
+/// THE END OF A CALL WITH NO CALL BEFORE IT is told each time, alone or beside a call that
+/// runs, and never kept in what is stored beside one. Shown in code it is text.
+#[test]
+fn a_closer_that_closes_nothing_is_told() {
+    of_each(|id| {
+        let closers = by_id(id).blocks().map_or(Vec::new(), |b| b.closers.clone());
+        let good = send(id, "files", json!({"type": "read", "path": "one"}));
+        for c in closers {
+            for text in [
+                format!("Ok.{c}\n{good}"),
+                format!("Ok.\n{c}\n{c}\nThen\n{good}"),
+                format!("{good}\n{c}\n"),
+            ] {
+                let r = answer(id, &text);
+                assert_eq!(runs(&r), [json!("one")], "{text}\n{r:?}");
+                assert!(r.slips.is_some(), "not told: {text}\n{r:?}");
+                assert!(!r.text.contains(c), "kept: {text}\n{r:?}");
+            }
+            let r = answer(id, &format!("Ok.\n{c}\n"));
+            assert!(r.bad.is_some(), "not told: {c}\n{r:?}");
+            let r = answer(id, &format!("The tag `{c}` ends one.\n{good}"));
+            assert_eq!((runs(&r), r.slips), (vec![json!("one")], None), "{c}");
+        }
+    });
+}
+
 /// AN ARGUMENT THAT NEVER CLOSES is told, never left out of the call; so are two calls in one
 /// block, never made one.
 #[test]

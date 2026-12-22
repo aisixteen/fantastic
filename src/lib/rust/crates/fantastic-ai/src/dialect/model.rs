@@ -681,7 +681,14 @@ pub(super) fn model_dialect(
 ) -> Dialect {
     let marks = marks_of(parser, g);
     let openers: Vec<&'static str> = marks.iter().map(|(open, _)| *open).collect();
+    // a closer of several blocks ends the message they stand in, not a call
+    let mut closers: Vec<&'static str> = marks
+        .iter()
+        .map(|(_, close)| *close)
+        .filter(|c| marks.iter().filter(|(_, o)| o == c).count() == 1)
+        .collect();
     let form = Arc::new(Form::new(id, holds, template, &marks, g));
+    closers.extend(form.elements.iter().flat_map(xml::Tags::closers));
     // what the template writes ahead of a call's opener, up to the tool's name: read off one
     // call it wrote
     let tool = g.tool("done");
@@ -716,6 +723,7 @@ pub(super) fn model_dialect(
         holds,
         reader: Reader::Blocks(Blocks {
             openers,
+            closers,
             ahead,
             block: Box::new(move |text| block.block(text)),
         }),

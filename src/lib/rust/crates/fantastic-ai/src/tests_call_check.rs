@@ -169,10 +169,13 @@ fn a_native_models_call_in_our_form_is_reported_and_not_stored() {
 fn the_rewrite_is_in_the_models_own_dialect() {
     let qwen = by_id("qwen3");
     let r = &check(&wrap(SEND), 0, qwen)[0];
-    let own = crate::dialect::written::calls_in(qwen, &[crate::dialect::Call {
-        name: "send".into(),
-        arguments: json!({"routing": {"target_id": "files"}, "payload": {"type": "reflect"}}),
-    }])
+    let own = crate::dialect::written::calls_in(
+        qwen,
+        &[crate::dialect::Call {
+            name: "send".into(),
+            arguments: json!({"routing": {"target_id": "files"}, "payload": {"type": "reflect"}}),
+        }],
+    )
     .unwrap();
     assert!(r.contains(&format!("write it as:\n{own}")), "{r}");
     assert!(!r.contains("write it as:\n{\"name\""), "{r}");

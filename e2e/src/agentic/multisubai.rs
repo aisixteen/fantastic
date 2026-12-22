@@ -816,11 +816,13 @@ fn record_split(bk: &Backend) -> (Map<String, Value>, Map<String, Value>) {
 /// solver's PROVIDER (copied from `brain_prov`).
 fn copy_fields(bk: &Backend) -> (Vec<String>, Vec<String>) {
     let (prov, chat) = record_split(bk);
-    let mut copy: Vec<String> = Vec::new();
-    if chat.contains_key("model") {
-        copy.push("model".into());
+    // every field the plug puts on a chat (its call form among them, #1149)
+    let mut copy: Vec<String> = chat.keys().cloned().collect();
+    for k in ["provider_id", "memory_store_id", "context_window"] {
+        if !copy.iter().any(|c| c == k) {
+            copy.push(k.into());
+        }
     }
-    copy.extend(["provider_id", "memory_store_id", "context_window"].map(String::from));
     let mut prov_copy: Vec<String> = prov.keys().cloned().collect();
     prov_copy.push("memory_store_id".into());
     (copy, prov_copy)

@@ -226,17 +226,9 @@ pub fn chat_pair(
     key: Option<&str>,
 ) -> (Value, Value) {
     let provider_id = format!("{id}_provider");
-    let mut chat = Map::new();
-    let mut provider = Map::new();
-    // the request knobs are the provider's too (#632)
-    for (k, v) in plug {
-        provider.insert(k.clone(), v.clone());
-    }
-    for k in ["model", "context_window"] {
-        if let Some(v) = plug.get(k) {
-            chat.insert(k.into(), v.clone());
-        }
-    }
+    // the kernel suite's one split: a field the chat reads (its call form among them) is on
+    // the chat, the request knobs on the provider (#632, #1149)
+    let (mut provider, mut chat) = crate::ai::connect::split_record(plug, &Map::new());
     chat.insert("id".into(), json!(id));
     chat.insert("handler_module".into(), json!("ai_chat.tools"));
     chat.insert("provider_id".into(), json!(provider_id));
@@ -1942,6 +1934,20 @@ mod tests {
             prov["can"]["memory"],
             json!({"call": ["append", "read", "copy", "search"]})
         );
+    }
+
+    /// What only a chat reads is on the chat, whatever the plug's record held it with: on the
+    /// provider it is read by nobody, and the chat runs at its default (#1149).
+    #[test]
+    fn a_seeded_chat_holds_every_field_only_a_chat_reads() {
+        let mut plug = plug();
+        for k in crate::ai::connect::CHAT_ONLY_EXTRA {
+            plug.entry(k).or_insert(json!("set"));
+        }
+        let (chat, prov) = chat_pair(&plug, "a", &Map::new(), None);
+        for k in crate::ai::connect::CHAT_ONLY_EXTRA {
+            assert!(chat.get(k).is_some() && prov.get(k).is_none(), "{k}");
+        }
     }
 
     #[test]

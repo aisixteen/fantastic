@@ -19,6 +19,7 @@ pub(crate) fn writer(
         calls: Box::new(calls),
         reader: super::Reader::Blocks(super::parts::Blocks {
             openers: Vec::new(),
+            closers: Vec::new(),
             ahead: String::new(),
             block: Box::new(|_| Vec::new()),
         }),

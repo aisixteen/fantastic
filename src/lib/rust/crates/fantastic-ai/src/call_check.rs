@@ -24,6 +24,7 @@ use crate::dialect::{Call, Dialect, Foreign, Part, Say, What};
 use crate::grammar::Grammar;
 use crate::model_format::fill;
 use crate::model_format::hint::{self, Fault};
+use crate::model_format::texts::FAULT_STRAY_CLOSER;
 use crate::model_format::texts::{
     REPORT_HEAD, REPORT_HEAD_RAN, REPORT_JSON, REPORT_OTHER_FORM, REPORT_WRAPPED,
     REPORT_WRAPPER_ONLY,
@@ -313,13 +314,20 @@ pub(crate) fn faults(d: &Dialect, text: &str, parts: &[Part]) -> Vec<(usize, Str
                 reported(d, Fault::of_reason(why), why, text, at, calls)
             }
             (What::Open(why, _), None) => reported(d, Fault::of_reason(why), why, text, at, &[]),
+            (What::Foreign(Foreign::Closer, _), _) => {
+                // as written, on one line: what is shown is no tag to the readers of it
+                let tags: Vec<&str> = text[p.start..p.end].split_whitespace().collect();
+                let tags = defang(d.grammar, &tags.join(" "));
+                let why = fill(FAULT_STRAY_CLOSER, &[("tag", &tags)]);
+                reported(d, Fault::of_reason(&why), &why, text, at, &[])
+            }
             (What::Foreign(how, calls), _) => {
                 let (fault, why) = match how {
                     Foreign::Ours | Foreign::Form => (Fault::OtherForm, REPORT_OTHER_FORM),
                     Foreign::Shape => (Fault::OtherForm, REPORT_JSON),
                     Foreign::Bare => (Fault::BareArguments, ""),
-                    // told below, when it is all the answer holds
-                    Foreign::Wrapper => continue,
+                    // told above; and below, when it is all the answer holds
+                    Foreign::Closer | Foreign::Wrapper => continue,
                 };
                 reported(d, fault, why, text, at, calls)
             }
