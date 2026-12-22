@@ -8015,7 +8015,7 @@ async fn delete_drops_every_row_but_the_incarnation() {
     crate::strategies::strip::stripped_state(&kernel)
         .lock()
         .unwrap()
-        .insert(id.clone(), ["x".to_string()].into());
+        .insert(id.clone(), [1].into());
     let mem = crate::memory::mem(&kernel);
     mem.heads
         .lock()
