@@ -285,8 +285,8 @@ pub fn purge(host: &Host, me: &AgentId) {
         return;
     };
     let (k, me) = (Arc::clone(&host.kernel), me.clone());
+    let all = json!({"type": "prune", "before_id": k.mint_id()});
     tokio::spawn(async move {
-        let all = json!({"type": "prune", "before_id": i64::MAX});
         let Some(out) = k
             .bookkeeping_for(&AgentId::from(store.as_str()), &me, all)
             .await

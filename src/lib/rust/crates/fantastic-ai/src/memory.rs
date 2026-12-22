@@ -688,7 +688,8 @@ pub(crate) fn appended(
 
 /// Purge a deleted agent's rows from its memory store ([`crate::verbs::on_delete`]),
 /// unless the delete asked to `keep_memory`. ONE `prune` of every row the agent
-/// owns (no `keep`: fold, view and bookkeeping rows go too; fold refs and the
+/// owns, up to an id minted now: a row of an agent made again under this id has a later
+/// one and stays (no `keep`: fold, view and bookkeeping rows go too; fold refs and the
 /// text index follow in the store). It runs as KERNEL BOOKKEEPING on behalf of
 /// the deleted agent (its key in the store), like the ledger prune: deleting is
 /// already granted, the purge is its consequence, and no agent holds `prune` on
@@ -704,8 +705,8 @@ pub async fn purge(self_id: &AgentId, kernel: &Arc<Kernel>) {
     // the purge is its own task (#795): the cascade never waits for the store; its
     // answer is read when it comes
     let (me, k) = (self_id.clone(), kernel.clone());
+    let payload = json!({"type": "prune", "before_id": kernel.mint_id()});
     tokio::spawn(async move {
-        let payload = json!({"type": "prune", "before_id": i64::MAX});
         let Some(out) = k.bookkeeping_for(&sid, &me, payload).await else {
             return;
         };

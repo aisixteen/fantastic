@@ -46,7 +46,7 @@ use fantastic_kernel::outcome::{body_at, Blob};
 use fantastic_kernel::refusal::{missing, refusal, refusal_hint, with, BAD_ARG, EXISTS, NOT_FOUND};
 use fantastic_kernel::{AgentId, Kernel};
 use fantastic_memory_rows::{
-    as_id, image_refs, may_copy, may_write, prunes_everything, row_refs, stage_rows, stage_tables,
+    as_id, image_refs, may_copy, may_write, prunes_all_below, row_refs, stage_rows, stage_tables,
     Row,
 };
 use serde_json::{json, Map, Value};
@@ -589,7 +589,7 @@ impl RamStoreBundle {
                 }
             }
             let n = t.delete(&owner, &doomed);
-            if prunes_everything(a) {
+            if prunes_all_below(a) && t.ids(&owner).is_empty() {
                 t.blobs.retain(|(o, _), _| *o != owner);
             }
             json!({"pruned": n})

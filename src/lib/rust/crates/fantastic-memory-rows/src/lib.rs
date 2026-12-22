@@ -50,10 +50,10 @@ pub fn image_refs(row: &Map<String, Value>) -> impl Iterator<Item = &str> {
         .filter_map(|image| image.get("ref").and_then(Value::as_str))
 }
 
-/// Is this `prune` of every row its caller has (every id, nothing kept)? Then the
-/// caller's bytes go with its rows: a deleted agent leaves nothing behind.
-pub fn prunes_everything(a: &verbs::Prune) -> bool {
-    a.before_id == Some(i64::MAX) && a.keep.as_ref().is_none_or(Vec::is_empty)
+/// Is this a `prune` of every row below an id, nothing kept? When it leaves the caller no
+/// row, the caller's bytes go too: a deleted agent leaves nothing behind.
+pub fn prunes_all_below(a: &verbs::Prune) -> bool {
+    a.before_id.is_some() && a.keep.as_ref().is_none_or(Vec::is_empty)
 }
 
 /// The rows of an `append` as maps — shared by every store that answers the verb:

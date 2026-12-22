@@ -156,9 +156,10 @@ pub fn parse_record(raw: &str) -> Option<Map<String, Value>> {
 
 /// BOOT SWEEP: removes the leftovers of writes a crash cut short — every regular
 /// file under `dir` (symlinks never followed) named `agent.yaml.tmp.<hex>` or
-/// `children.yaml.tmp.<hex>`, a record's or an order's staging file. Any other name (user files, a staged `lock.yaml` that
-/// another booting process may be mid-acquire) is left alone. Returns how many files
-/// went; an entry that cannot be removed is skipped (it is only debris).
+/// `children.yaml.tmp.<hex>`, the staging file of a record or of an order file. Any
+/// other name (user files, a staged `lock.yaml` that another booting process may be
+/// mid-acquire) is left alone. Returns how many files went; an entry that cannot be
+/// removed is skipped (it is only debris).
 pub fn sweep_tmp(dir: &Path) -> usize {
     let Ok(rd) = fs::read_dir(dir) else {
         return 0;
@@ -173,8 +174,8 @@ pub fn sweep_tmp(dir: &Path) -> usize {
         if kind.is_dir() {
             removed += sweep_tmp(&entry.path());
         } else if kind.is_file()
-            && [RECORD_FILE, ORDER_FILE].iter().any(|f| {
-                name.strip_prefix(&format!("{f}.tmp."))
+            && [RECORD_FILE, ORDER_FILE].iter().any(|staged| {
+                name.strip_prefix(&format!("{staged}.tmp."))
                     .is_some_and(|h| !h.is_empty() && h.bytes().all(|b| b.is_ascii_hexdigit()))
             })
             && fs::remove_file(entry.path()).is_ok()
@@ -410,6 +411,20 @@ fn persist_landed(kernel: &Kernel, loader: &AgentId, path: &str) {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .remove(loader);
+}
+
+/// A dir went: what was said of ITS removal is over, not what another write failed with.
+fn removal_landed(kernel: &Kernel, loader: &AgentId, path: &str) {
+    let h = health(kernel);
+    h.1.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove(&(loader.clone(), path.to_string()));
+    let mut last =
+        h.0.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if last.get(loader).is_some_and(|e| e["path"] == path) {
+        last.remove(loader);
+    }
 }
 
 /// A reply that failed: not an object, or an object with a truthy `error`.
@@ -767,17 +782,18 @@ pub async fn forget(kernel: &Arc<Kernel>, loader: &Agent, agent: &Agent) -> Kern
 }
 
 /// [`forget`] by PATH — what the record writer holds for an agent that has
-/// already left the index.
-pub async fn forget_path(kernel: &Arc<Kernel>, loader: &Agent, agent_root: &Path) {
+/// already left the index. `false` when the store could not remove the dir: it may
+/// still hold the record. A dir that was gone already is removed.
+pub async fn forget_path(kernel: &Arc<Kernel>, loader: &Agent, agent_root: &Path) -> bool {
     if kernel.storage.is_in_memory() {
-        return;
+        return true;
     }
     let Some(store_id) = find_store_for(kernel, loader) else {
-        return;
+        return true;
     };
     let reldir = loader_reldir(kernel, loader, agent_root);
     if reldir.is_empty() {
-        return; // never remove the root
+        return true; // never remove the root
     }
     let out = store_send(
         kernel,
@@ -793,8 +809,9 @@ pub async fn forget_path(kernel: &Arc<Kernel>, loader: &Agent, agent_root: &Path
     .0;
     if out.as_object().is_some() && crate::refusal::is_refused(&out) {
         persist_failed(kernel, &loader.id, &store_id, &reldir, &out);
-        return;
+        return out.get("reason").and_then(Value::as_str) == Some(crate::refusal::NOT_FOUND);
     }
+    removal_landed(kernel, &loader.id, &reldir);
     // OUT OF ITS PARENT'S ORDER. A parent whose own dir went first has no order
     // file left to name it, and nothing is written there (a write would make the
     // dir again).
@@ -802,13 +819,14 @@ pub async fn forget_path(kernel: &Arc<Kernel>, loader: &Agent, agent_root: &Path
         owner_dir(agent_root, &loader_children(loader)),
         agent_root.file_name().and_then(|n| n.to_str()),
     ) else {
-        return;
+        return true;
     };
     let path = order_path(&loader_reldir(kernel, loader, owner));
     let raw = read_via_store(kernel, &store_id, &path).await;
     if let Some(body) = order_without(&String::from_utf8_lossy(&raw), id) {
         replace_via_store(kernel, &loader.id, &store_id, &path, body.into_bytes()).await;
     }
+    true
 }
 
 /// The tree walks' path resolution: `rel` resolved under the
@@ -1437,6 +1455,8 @@ async fn flush_records(
         }
     };
     let mut failed: Vec<AgentId> = Vec::new();
+    // the deleted agents whose folder the store could not remove
+    let mut kept: Vec<AgentId> = Vec::new();
     loop {
         while let Some(aid) = taken.persist.front().cloned() {
             let Some(agent) = kernel.agents.get(&aid).map(|e| Arc::clone(&e)) else {
@@ -1459,7 +1479,7 @@ async fn flush_records(
                 old.any(|(i, p)| *i == aid && *p != agent.root_path)
             };
             if elsewhere(&taken) {
-                remove_unnamed(kernel, &loader, &mut disk, &mut taken).await;
+                remove_unnamed(kernel, &loader, &mut disk, &mut taken, &mut kept).await;
             }
             let remade = taken.forget.iter().any(|(i, _)| *i == aid);
             // read BEFORE the write: the record it writes carries this bound or a later one
@@ -1505,13 +1525,15 @@ async fn flush_records(
             queue_waiting(kernel, &disk, &mut taken, &failed);
         }
         // a folder gone may be what a record's line waited for
-        remove_unnamed(kernel, &loader, &mut disk, &mut taken).await;
+        remove_unnamed(kernel, &loader, &mut disk, &mut taken, &mut kept).await;
         queue_waiting(kernel, &disk, &mut taken, &failed);
         if taken.persist.is_empty() {
             break;
         }
     }
-    // a folder still named stays queued (`Taken`'s drop)
+    // a folder still named, or not removed, stays queued (`Taken`'s drop)
+    kept.retain(|id| !failed.contains(id));
+    failed.append(&mut kept);
     if failed.is_empty() {
         return Ok(());
     }
@@ -1753,16 +1775,19 @@ fn lines_for_disk(kernel: &Kernel, disk: &Disk, agent: &Agent) -> Map<String, Va
 
 /// Remove the folders of deleted agents that no record staying on disk names; the others
 /// stay queued. Outermost first, and one that another such folder names after that one;
-/// folders that name each other lose their lines first.
+/// folders that name each other lose their lines first. One the store could not remove stays
+/// queued too, with the folders its record names, and its id goes to `kept`: this drain does
+/// not ask for it again.
 async fn remove_unnamed(
     kernel: &Arc<Kernel>,
     loader: &Agent,
     disk: &mut Disk,
     taken: &mut Taken<'_>,
+    kept: &mut Vec<AgentId>,
 ) {
     use std::collections::HashSet;
     loop {
-        let going = removable(kernel, disk, &taken.forget);
+        let going = removable(kernel, disk, &taken.forget, kept);
         if going.is_empty() {
             return;
         }
@@ -1784,9 +1809,23 @@ async fn remove_unnamed(
             if !taken.forget.iter().any(|(_, p)| p == path) {
                 continue;
             }
-            forget_path(kernel, loader, path).await;
-            disk.retain(|_, r| !r.path.starts_with(path));
-            taken.forget.retain(|(_, p)| !p.starts_with(path));
+            let landed = forget_path(kernel, loader, path).await;
+            let mut d = taken.dirty.lock().expect("dirty poisoned");
+            if landed {
+                disk.retain(|_, r| !r.path.starts_with(path));
+                for (id, _) in taken.forget.iter().filter(|(_, p)| p.starts_with(path)) {
+                    d.failed.remove(id);
+                }
+                drop(d);
+                taken.forget.retain(|(_, p)| !p.starts_with(path));
+                continue;
+            }
+            for (id, _) in taken.forget.iter().filter(|(_, p)| p == path) {
+                d.failed.insert(id.clone());
+                kept.push(id.clone());
+            }
+            // what its record names stays with it
+            break;
         }
         if !free.is_empty() {
             continue;
@@ -1832,16 +1871,18 @@ fn is_in(path: &Path, folders: &std::collections::HashSet<PathBuf>) -> bool {
     path.ancestors().any(|a| folders.contains(a))
 }
 
-/// The folders of `forget` that no record staying on disk names.
+/// The folders of `forget` that no record staying on disk names; one in `kept` stays.
 fn removable(
     kernel: &Kernel,
     disk: &Disk,
     forget: &std::collections::VecDeque<(AgentId, PathBuf)>,
+    kept: &[AgentId],
 ) -> std::collections::HashSet<PathBuf> {
     // the folder of an id made again in the same place is the new agent's
     let mut going: std::collections::HashSet<PathBuf> = forget
         .iter()
         .filter(|(i, p)| kernel.agents.get(i).is_none_or(|a| a.root_path != *p))
+        .filter(|(i, _)| !kept.contains(i))
         .map(|(_, p)| p.clone())
         .collect();
     // a folder that stays keeps every folder its record names, and the ones those are in

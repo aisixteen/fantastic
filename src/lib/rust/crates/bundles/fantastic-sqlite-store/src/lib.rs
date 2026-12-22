@@ -57,7 +57,7 @@ use fantastic_kernel::refusal::{
 };
 use fantastic_kernel::{AgentId, Kernel};
 use fantastic_memory_rows::{
-    as_id, image_refs, may_copy, may_write, prunes_everything, row_refs, stage_rows, stage_tables,
+    as_id, image_refs, may_copy, may_write, prunes_all_below, row_refs, stage_rows, stage_tables,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
@@ -157,6 +157,15 @@ impl Db<'_> {
             )
             .optional()
             .map(|o| o.is_some())
+    }
+
+    /// Has the owner any row?
+    fn any(&self, owner: &str) -> rusqlite::Result<bool> {
+        self.0.query_row(
+            "SELECT EXISTS (SELECT 1 FROM rows WHERE owner = ?1)",
+            params![owner],
+            |r| r.get(0),
+        )
     }
 
     /// The owner's ids, ascending (ram_store keeps `order` sorted by id).
@@ -862,9 +871,20 @@ pub fn resolve_path(
 #[derive(Default)]
 pub struct SqliteStoreBundle;
 
-/// One connection per store agent, each behind its own lock, kept on the kernel.
+/// One connection per store agent, each behind its own lock, kept on the kernel; and per
+/// store the lock its file is opened under, so callers that come together open it once.
 #[derive(Default)]
-struct Conns(Mutex<HashMap<String, Arc<Mutex<Connection>>>>);
+struct Conns(
+    Mutex<HashMap<String, Arc<Mutex<Connection>>>>,
+    Mutex<HashMap<String, Arc<Mutex<()>>>>,
+);
+
+impl Conns {
+    fn get(&self, id: &AgentId) -> Option<Arc<Mutex<Connection>>> {
+        let open = self.0.lock().expect("sqlite_store poisoned");
+        open.get(&id.0).map(Arc::clone)
+    }
+}
 
 const CONNS: &str = "sqlite_store.conns";
 
@@ -935,13 +955,23 @@ fn close_all_within(kernel: &Kernel, wait: std::time::Duration) -> Vec<String> {
 impl SqliteStoreBundle {
     /// The store's connection, opened (and the schema ensured) on first use.
     fn conn(&self, id: &AgentId, kernel: &Arc<Kernel>) -> Result<Arc<Mutex<Connection>>, Value> {
-        if let Some(c) = conns(kernel)
-            .0
+        let all = conns(kernel);
+        if let Some(c) = all.get(id) {
+            return Ok(c);
+        }
+        let opening = Arc::clone(
+            all.1
+                .lock()
+                .expect("sqlite_store poisoned")
+                .entry(id.0.clone())
+                .or_default(),
+        );
+        // a panic in another caller's open left nothing half done here
+        let _one = opening
             .lock()
-            .expect("sqlite_store poisoned")
-            .get(&id.0)
-        {
-            return Ok(Arc::clone(c));
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(c) = all.get(id) {
+            return Ok(c);
         }
         let path =
             resolve_path(&record(kernel, id), kernel, &own_root(kernel, id)).map_err(|e| {
@@ -1000,12 +1030,10 @@ impl SqliteStoreBundle {
                 .map_err(db_err)?;
         }
         let c = Arc::new(Mutex::new(c));
-        conns(kernel)
-            .0
+        all.0
             .lock()
             .expect("sqlite_store poisoned")
-            .entry(id.0.clone())
-            .or_insert_with(|| Arc::clone(&c));
+            .insert(id.0.clone(), Arc::clone(&c));
         Ok(c)
     }
 
@@ -1409,7 +1437,7 @@ impl SqliteStoreBundle {
         let wanted: HashSet<i64> = a.ids.iter().flatten().copied().collect();
         let keep: Vec<Value> = a.keep.clone().unwrap_or_default();
         let before = a.before_id;
-        let everything = prunes_everything(&a);
+        let all_below = prunes_all_below(&a);
         // The WAL still holds the old frames: the commit is followed by a checkpoint that
         // folds them into the file and truncates it.
         self.tx_folding(
@@ -1419,7 +1447,7 @@ impl SqliteStoreBundle {
                 // the doomed ids are chosen in SQL: no document is loaded to test its `kind`
                 let doomed = db.doomed(&owner, before, &wanted, &keep).map_err(db_err)?;
                 let n = db.delete(&owner, &doomed).map_err(db_err)?;
-                if everything {
+                if all_below && !db.any(&owner).map_err(db_err)? {
                     db.0.execute("DELETE FROM blobs WHERE owner = ?1", params![owner])
                         .map_err(db_err)?;
                 }
@@ -1784,6 +1812,9 @@ impl Handler for SqliteStoreBundle {
             .lock()
             .expect("sqlite_store poisoned")
             .remove(&agent_id.0);
+        if fantastic_kernel::lifecycle::keep_memory(kernel, agent_id) {
+            return Ok(());
+        }
         let path = resolve_path(
             &record(kernel, agent_id),
             kernel,

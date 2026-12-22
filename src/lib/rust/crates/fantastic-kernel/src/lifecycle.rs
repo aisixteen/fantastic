@@ -1110,7 +1110,7 @@ pub(crate) async fn delete_agent(
     if let Some(p) = &parent {
         let rec = target.record();
         let mut receivers = vec![p.id.clone()];
-        receivers.extend(p.watchers().iter().cloned());
+        receivers.extend(p.watchers().iter().map(|w| w.id.clone()));
         for r in receivers {
             if kernel
                 .record_cut_for(Some(&r), &target, rec.clone())
@@ -1190,17 +1190,20 @@ pub(crate) async fn delete_agent(
 
 /// NO LINE OUTLIVES ITS TARGET (#918): every line naming a deleted id goes from
 /// the record that holds it (the kernel's own edit), so an id made again later
-/// inherits no old line.
+/// inherits no old line. The lines a create line forces too: the agents it makes would
+/// be given them. Deepest holders first: a create line stands only while its parent's
+/// forces the same values, so the parent's changes after it.
 fn drop_lines_on(kernel: &Kernel, gone: &[AgentId]) {
-    for holder in kernel.line_holders(gone) {
+    let mut holders = kernel.line_holders(gone);
+    holders.sort_by_cached_key(|h| {
+        let a = kernel.agents.get(h).map(|e| Arc::clone(&e));
+        std::cmp::Reverse(a.map_or(0, |a| kernel.ancestor_chain(&a).len()))
+    });
+    for holder in holders {
         if gone.contains(&holder) {
             continue;
         }
-        let dropped = kernel.edit_can(&holder, |can, _| {
-            let before = can.len();
-            can.retain(|t, _| !gone.iter().any(|g| g.as_str() == t));
-            Ok(can.len() != before)
-        });
+        let dropped = kernel.edit_can(&holder, |can, _| Ok(take_lines_on(can, gone)));
         if let Err(e) = dropped {
             crate::elog!(
                 "  [delete_agent] the lines of {} on a deleted agent stay: {e}",
@@ -1208,6 +1211,27 @@ fn drop_lines_on(kernel: &Kernel, gone: &[AgentId]) {
             );
         }
     }
+}
+
+/// Take the lines on `gone` out of `can` and out of every `can` its create lines force.
+/// Whether any went.
+fn take_lines_on(can: &mut Map<String, Value>, gone: &[AgentId]) -> bool {
+    let before = can.len();
+    can.retain(|t, _| !gone.iter().any(|g| g.as_str() == t));
+    let mut took = can.len() != before;
+    for entry in can.values_mut() {
+        let what = entry.pointer_mut("/create/what");
+        for fields in what
+            .and_then(Value::as_object_mut)
+            .into_iter()
+            .flat_map(Map::values_mut)
+        {
+            if let Some(Value::Object(forced)) = fields.get_mut("can") {
+                took |= take_lines_on(forced, gone);
+            }
+        }
+    }
+    took
 }
 
 fn subtree_ids(kernel: &Arc<Kernel>, agent: &Arc<Agent>, out: &mut Vec<AgentId>) {
