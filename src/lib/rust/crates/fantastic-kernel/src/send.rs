@@ -952,6 +952,7 @@ impl Kernel {
         then: Option<deliver::Then>,
         caller: Option<AgentId>,
     ) -> Outcome {
+        let then = then.map(|t| self.as_step(t));
         let mut launched = match launched {
             Launched::Settled(o) => return o,
             Launched::Joining(j) => {
@@ -1016,7 +1017,10 @@ impl Kernel {
         let kernel = Arc::clone(self);
         // the handler is a child of the dispatch that called, as for any call
         let parent = current_task();
+        // a stop waits for what the settle still does (its continuation's next call)
+        let finishing = pid.map(|p| crate::tasks::Finishing::enter(self, p));
         tokio::spawn(Inherited::capture().scope(async move {
+            let _finishing = finishing;
             let run = kernel.settle_core(launched, has_then);
             let settled = match parent {
                 Some(p) => CURRENT_TASK.scope(p, run).await,
@@ -1773,8 +1777,10 @@ impl Kernel {
                 match tokio::time::timeout(dur, work).await {
                     Ok(j) => j,
                     Err(_) => {
-                        self.defers.forget(task_id);
+                        // killed before it is forgotten: a continuation that starts in
+                        // between is a step of a dying execution, never free work
                         self.cancel_task(&task_id).await;
+                        self.defers.forget(task_id);
                         // THE PROSE, verbatim: target id RAW, verb
                         // `quote_str`-quoted, the timeout as given, plus `task_id`.
                         let r = own_deadline_refusal(&target.id, verb, &d, json!(task_id.0));

@@ -255,3 +255,30 @@ fn fill_is_one_pass() {
     );
     assert_eq!(fill("{nope} {a}", &[("a", "1")]), "{nope} 1");
 }
+
+/// THE NEW LINES OF A FRAMED TEXT are told to the one form that drops them.
+#[test]
+fn the_new_line_after_an_opening_tag_is_told_where_it_is_dropped() {
+    use crate::dialect::{by_id, ids, Holds, XML_ID};
+    for id in ids() {
+        let d = by_id(id);
+        if d.holds != Holds::Elements {
+            continue;
+        }
+        let read = |value: &str| {
+            let text = d
+                .value(&serde_json::json!({"k": "VALUE"}))
+                .replace("VALUE", value);
+            d.value_in(&text).expect("read")["k"].clone()
+        };
+        let drops = read("\n") == "" && read("\none\n") == "one";
+        assert_eq!(drops, id == XML_ID, "{id}");
+        let told = super::texts::values(d);
+        assert_eq!(told.contains("new line right after"), drops, "{id}: {told}");
+        // as told: one more in front, or the line right after the tag
+        if drops {
+            assert_eq!(read("\n\n"), "\n");
+            assert_eq!(read("one\n"), "one\n");
+        }
+    }
+}

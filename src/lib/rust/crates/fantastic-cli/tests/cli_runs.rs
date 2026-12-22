@@ -2074,3 +2074,38 @@ fn a_kernel_killed_at_several_points_boots_clean_with_no_duplicated_or_open_rows
         assert!(settled.contains(&id), "call {id} has no ending: {r}");
     }
 }
+
+/// A field the bundle no longer has, left on a stored record, is said at the load by agent and
+/// name (#1320); a record its bundle would take whole says nothing.
+#[test]
+fn a_stored_field_the_bundle_does_not_declare_is_named_at_the_load() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    create_store(tmp.path());
+    let lead = tmp.path().join(".fantastic/agents/lead");
+    std::fs::create_dir_all(&lead).unwrap();
+    std::fs::write(
+        lead.join("agent.yaml"),
+        r#"{"id": "lead", "handler_module": "ai_chat.tools", "provider_id": "provider", "temperature": 1.0, "max_tokens": 64}"#,
+    )
+    .unwrap();
+    let out = Command::new(fantastic_bin())
+        .args(["kernel_state", "reflect"])
+        .current_dir(tmp.path())
+        .output()
+        .expect("reflect");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    let said: Vec<&str> = stderr
+        .lines()
+        .skip_while(|l| !l.starts_with("[kernel] agent "))
+        .collect();
+    assert!(
+        said.first()
+            .is_some_and(|l| l.starts_with("[kernel] agent lead: ")),
+        "{stderr}"
+    );
+    for field in ["temperature", "max_tokens"] {
+        assert!(stderr.contains(field), "{field}: {stderr}");
+    }
+    assert_eq!(stderr.matches("[kernel] agent ").count(), 1, "{stderr}");
+}

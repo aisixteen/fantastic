@@ -35,13 +35,15 @@
 #![deny(missing_docs)]
 
 use async_trait::async_trait;
+use fantastic_ai::constants::DEFAULT_PASS_TOKENS;
+use fantastic_ai::context::prompt_bound;
 use fantastic_ai::credentials::KeySource;
 use fantastic_ai::declared::metered;
 use fantastic_ai::provider::{
     stream_idle_of, within, Provider, ProviderError, ProviderEvent, ProviderReport, ProviderStream,
     ReportCell, Unconfigured,
 };
-use fantastic_ai::record::{effort_of, Credentials, Effort, ProviderRecord};
+use fantastic_ai::record::{effort_of, knobs_of, Credentials, Effort, ProviderRecord};
 use fantastic_ai::{agent_loop::BackendConfig, helpers, verbs};
 use fantastic_bundle::py_repr_value;
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
@@ -59,9 +61,6 @@ pub const HANDLER_MODULE: &str = "responses_backend.tools";
 
 /// The name a required-field refusal carries.
 const BACKEND: &str = "responses_backend";
-
-/// Per-pass output budget (`max_output_tokens`) for a chat that names no `max_tokens` (#632).
-pub const DEFAULT_MAX_TOKENS: i64 = 8192;
 
 /// EDGE TRANSPORT FAILURES. A 4xx, or any 5xx
 /// carrying a JSON body, is the endpoint deliberately answering and stays loud;
@@ -230,8 +229,12 @@ struct ResponsesProvider {
     /// The key reader, awaited before EACH request.
     key: Arc<dyn KeySource>,
     max_tokens: i64,
-    /// The record's `sampling` object, merged VERBATIM into the body after the
-    /// fixed fields; it may not name a
+    /// The record's `context_window`. A server may count the prompt AND the output against
+    /// one window and refuse a cap the prompt leaves no room for: a pass whose `max_tokens`
+    /// could overrun it ([`prompt_bound`]) sends none and gets the rest of the window.
+    window: Option<i64>,
+    /// The record's `temperature` and `top_p`, then its `sampling` object, merged VERBATIM
+    /// into the body after the fixed fields; `sampling` may not name a
     /// key the provider sets itself ([`OWNED_KEYS`]).
     sampling: Map<String, Value>,
     /// The pass's effort (#965); `None` sends none.
@@ -286,10 +289,15 @@ impl Provider for ResponsesProvider {
         body.insert("model".into(), json!(self.model));
         body.insert("input".into(), json!(items));
         // A SIDE CALL'S OWN BOUND (a fold summary's budget) — else the chat's.
-        match max_tokens.filter(|n| *n != 0) {
-            Some(n) => body.insert("max_output_tokens".into(), json!(n)),
-            None => body.insert("max_output_tokens".into(), json!(self.max_tokens)),
-        };
+        let room = self
+            .window
+            .is_none_or(|w| self.max_tokens.saturating_add(prompt_bound(messages)) <= w);
+        if let Some(n) = max_tokens
+            .filter(|n| *n != 0)
+            .or(room.then_some(self.max_tokens))
+        {
+            body.insert("max_output_tokens".into(), json!(n));
+        }
         body.insert("stream".into(), json!(true));
         // STATELESS: the conversation is ai-core's, never the endpoint's.
         body.insert("store".into(), json!(false));
@@ -374,6 +382,7 @@ impl Provider for ResponsesProvider {
             tokio::time::sleep(Duration::from_secs_f64(BACKOFF * f64::from(attempt))).await;
         };
 
+        self.usage.request();
         Ok(consume_sse(
             resp,
             SseState::new(
@@ -685,8 +694,9 @@ fn consume_sse(
                         if wire_on() {
                             println!("{}", wire_reply_line(&st));
                         }
+                        // no terminal event arrived: the link dropped
                         if let Some(why) = st.finish() {
-                            pending.push_back(Err(ProviderError::raised(why)));
+                            pending.push_back(Err(ProviderError::transport(why)));
                         }
                         continue;
                     };
@@ -694,7 +704,7 @@ fn consume_sse(
                         Ok(bytes) => st.buf.extend_from_slice(&bytes),
                         Err(e) => {
                             finished = true;
-                            pending.push_back(Err(ProviderError::raised(format!(
+                            pending.push_back(Err(ProviderError::transport(format!(
                                 "stream: {}",
                                 error_chain(&e)
                             ))));
@@ -914,7 +924,7 @@ fn build_provider_with(
     let max_tokens = meta
         .get("max_tokens")
         .and_then(Value::as_i64)
-        .unwrap_or(DEFAULT_MAX_TOKENS);
+        .unwrap_or(DEFAULT_PASS_TOKENS);
     let raw_sampling = meta.get("sampling").and_then(Value::as_object);
     let mut owned: Vec<&str> = raw_sampling
         .map(|m| {
@@ -930,14 +940,18 @@ fn build_provider_with(
             REFUSALS.render("sampling_owned", &[("keys", &owned.join(", "))]),
         )));
     }
-    let sampling: Map<String, Value> = raw_sampling
-        .map(|m| {
-            m.iter()
-                .filter(|(_, v)| !v.is_null())
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect()
-        })
-        .unwrap_or_default();
+    // the record's knobs the API takes, then `sampling`: a key it names too stands
+    let mut sampling: Map<String, Value> = knobs_of(&meta)
+        .into_iter()
+        .filter(|(k, _)| ["temperature", "top_p"].contains(&k.as_str()))
+        .collect();
+    sampling.extend(
+        raw_sampling
+            .into_iter()
+            .flatten()
+            .filter(|(_, v)| !v.is_null())
+            .map(|(k, v)| (k.clone(), v.clone())),
+    );
     let stream_idle = stream_idle_of(&meta);
     Arc::new(ResponsesProvider {
         kernel: Arc::clone(kernel),
@@ -947,6 +961,7 @@ fn build_provider_with(
         model,
         key,
         max_tokens,
+        window: meta.get("context_window").and_then(Value::as_i64),
         sampling,
         effort: effort_of(&meta),
         report: ReportCell::default(),

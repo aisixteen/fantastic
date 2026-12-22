@@ -3,8 +3,11 @@
 
 use serde_json::{json, Value};
 
-use super::written::{calls_in, calls_said, read_in, send, xml_block, xml_open_of, xml_param};
-use super::{by_id, ids, Call, Dialect, Holds, Say, What, XML_ID};
+use super::written::{
+    calls_in, calls_said, closer, opener, read_in, send, xml_block, xml_open_of, xml_param,
+    NATIVE_ID,
+};
+use super::{by_id, ids, Call, Dialect, Holds, Say, What, DEFAULT_ID, XML_ID};
 use crate::grammar::Grammar;
 use crate::model_format::read::{read, Read};
 
@@ -354,4 +357,156 @@ fn xml_reads_a_megabyte_in_one_pass() {
     };
     let (small, big) = (time(1 << 18), time(1 << 20));
     assert!(big < small * 12, "4 times the size: {small:?} then {big:?}");
+}
+
+/// A MARKER LEFT OPEN after a good call is told in the form that stores the answer as it is:
+/// kept, it would refuse every later request of the chat.
+#[test]
+fn a_marker_left_open_after_a_good_call_is_told() {
+    let good = send(DEFAULT_ID, "files", json!({"type": "read", "path": "one"}));
+    let r = answer(DEFAULT_ID, &format!("{good}\n{}\n", opener(NATIVE_ID)));
+    let told = r.bad.clone().unwrap_or_else(|| panic!("not told: {r:?}"));
+    assert!(
+        told.contains("line 2, col 1: ") && told.contains("holds no call"),
+        "{told}"
+    );
+}
+
+/// A FORGOTTEN CLOSER SWALLOWS NO CALL: the broken one ends where the next opens, or at its
+/// own closer when a text of it names the opener of a call. A whole call in a text not yet
+/// closed is that text's.
+#[test]
+fn xml_a_call_that_never_closes_ends_before_the_next() {
+    let g = Grammar::shipped();
+    let read_of = |path: &str| send(XML_ID, "files", json!({"type": "read", "path": path}));
+    let (one, two, three) = (read_of("one"), read_of("two"), read_of("three"));
+    let unclosed = read_of("bad").trim_end_matches(g.call_close()).to_string();
+    let mention = read_of("bad").replace("bad", &format!("the tag {} opens one", g.call_open()));
+    for bad in [&unclosed, &mention] {
+        let r = answer(XML_ID, &format!("{one}\n{bad}\n{two}\n{three}\n"));
+        assert_eq!(
+            runs(&r),
+            [json!("one"), json!("two"), json!("three")],
+            "{bad}\n{r:?}"
+        );
+        let told = r.slips.clone().unwrap_or_else(|| panic!("not told: {r:?}"));
+        assert!(told.contains("never closes"), "{told}");
+        assert!(!told.contains("two"), "only the bad one is shown: {told}");
+    }
+    // still coming: what its text quotes is no call
+    let whole = read_of("bad").replace("bad", &format!("like {two}\nand {three}\n"));
+    let coming = &whole[..whole.find(&three).expect("the second one") + three.len()];
+    for text in [whole.as_str(), coming] {
+        assert!(runs(&answer(XML_ID, text)).is_empty(), "{text}");
+    }
+    // nor is what a value quotes after a named value of its own, or after a broken call
+    let named = by_id(XML_ID).value(&json!({"a": "1"}));
+    let mention = format!("the tag {} opens one", g.call_open());
+    let broken = two.replace(g.call_close(), &format!("text {}", g.call_close()));
+    let broken_early = two.replacen(g.argument_open(), &format!("text {}", g.argument_open()), 1);
+    for quoted in [
+        format!("{named}\n{two}\n"),
+        format!("{named}\n{two}\n{mention}"),
+        format!("{mention}\n{broken}\n{two}\n"),
+        format!("{mention}\n{broken_early}\n{two}\n"),
+    ] {
+        let whole = read_of("bad").replace("bad", &quoted);
+        let coming = &whole[..whole.rfind(&two).expect("the quoted one") + two.len()];
+        assert!(runs(&answer(XML_ID, coming)).is_empty(), "{coming}");
+        let r = answer(XML_ID, &format!("{whole}\n{three}"));
+        assert!(runs(&r).iter().all(|p| p == "three"), "{whole}\n{r:?}");
+        assert!(r.bad.is_some() || r.slips.is_some(), "not told: {r:?}");
+    }
+    let whole = read_of("bad").replace("bad", &format!("{named}\n{two}\n"));
+    let r = answer(XML_ID, &format!("{whole}\n{three}"));
+    assert_eq!(runs(&r), [json!("three")], "{r:?}");
+}
+
+/// AN ARGUMENT THAT NEVER CLOSES is told, never left out of the call; so are two calls in one
+/// block, never made one.
+#[test]
+fn a_family_of_texts_drops_no_argument_and_joins_no_calls() {
+    of_each(|id| {
+        let d = by_id(id);
+        if d.holds != Holds::Texts {
+            return;
+        }
+        let read_of = |path: &str| send(id, "files", json!({"type": "read", "path": path}));
+        let next = read_of("next");
+        let bad = read_of("bad");
+        // the tag after the last argument's JSON closes it
+        let end = bad.rfind('}').expect("the payload") + 1;
+        let shut = end + bad[end..].find('>').expect("its closer") + 1;
+        let unclosed = format!("{}{}", &bad[..end], &bad[shut..]);
+        let mut cases = vec![(unclosed, "never closes")];
+        if closer(id) == closer(NATIVE_ID) && opener(id) == opener(NATIVE_ID) {
+            let joined = format!(
+                "{}{}",
+                read_of("one").trim_end_matches(&closer(id)),
+                read_of("two").trim_start_matches(&opener(id))
+            );
+            cases.push((joined, "only 1 of 2 call blocks"));
+        }
+        for (bad, why) in cases {
+            let r = answer(id, &format!("{bad}\n{next}"));
+            assert_eq!(runs(&r), [json!("next")], "{bad}\n{r:?}");
+            let told = r.slips.clone().unwrap_or_else(|| panic!("not told: {r:?}"));
+            assert!(told.contains(why), "{told}");
+        }
+    });
+}
+
+/// A THINK CLOSER SHOWN IN CODE ends no thought: the calls before it run.
+#[test]
+fn a_think_closer_in_code_cancels_no_call() {
+    of_each(|id| {
+        let read_of = |path: &str| send(id, "files", json!({"type": "read", "path": path}));
+        let shut = Grammar::shipped().think_close();
+        for shown in [
+            format!("how `{shut}` is read"),
+            format!("this:\n```\n{shut}\n```"),
+        ] {
+            let r = answer(
+                id,
+                &format!("{}\nNow {shown}\n{}", read_of("one"), read_of("two")),
+            );
+            assert_eq!(runs(&r), [json!("one"), json!("two")], "{shown}: {r:?}");
+        }
+    });
+}
+
+/// Code the thought left open pairs with none of the answer's: its closer is a real one, so
+/// the call before it is thinking and the one after it runs.
+#[test]
+fn code_a_thought_left_open_hides_no_closer() {
+    of_each(|id| {
+        let read_of = |path: &str| send(id, "files", json!({"type": "read", "path": path}));
+        let shut = Grammar::shipped().think_close();
+        let (one, two) = (read_of("one"), read_of("two"));
+        for (thought, said) in [
+            ("```\nlet x\n", "\n\nHere:\n```\nx\n```"),
+            ("```\nlet x\n", "\n\nHere:\n```rust\nx\n```"),
+            ("no, a ` tick ", " the `x`"),
+        ] {
+            let r = answer(id, &format!("I could {one}\n{thought}{shut}{said}\n{two}"));
+            // the JSON form may ask for a call after an open fence again: told, never lost
+            if id == "json" && r.bad.is_some() {
+                continue;
+            }
+            // a call before a real closer runs in inkling, with or without code
+            let ran = runs(&r);
+            let ran = &ran[usize::from(id == "inkling" && ran.len() == 2)..];
+            assert_eq!(ran, [json!("two")], "{thought}{said}: {r:?}");
+            assert!(r.bad.is_none() && r.slips.is_none(), "{thought}: {r:?}");
+        }
+        // a mention stays one, whatever marks the call after it holds
+        let ticks = read_of("a ` tick\n```\nopen");
+        for shown in [
+            format!("how `{shut}` is read"),
+            format!("this:\n```\n{shut}\n```\nas\n```rust\nx\n```"),
+        ] {
+            let r = answer(id, &format!("{one}\nNow {shown}\n{ticks}"));
+            assert_eq!(runs(&r).len(), 2, "{shown}: {r:?}");
+        }
+    });
 }

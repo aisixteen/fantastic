@@ -24,7 +24,7 @@ use serde_json::{json, Value};
 use crate::helpers::{mint_send_id, now_secs};
 use crate::machine::{NOT_ARRIVALS, PASS_ENDS};
 use crate::memory::MemResult;
-use crate::state::{state_for, Arrival};
+use crate::state::{state_for, Arrival, CurrentEntry};
 
 /// A message to store and wake on.
 pub(crate) struct Incoming {
@@ -72,6 +72,8 @@ pub(crate) async fn arrive<R, F, Fut>(
 pub(crate) enum Wake {
     /// Stored only.
     No,
+    /// Stored only, a notice of the pass itself: its parent is the last row the pass read.
+    Own(i64),
     /// Put on the unread list; a pass starts when none runs.
     Yes,
     /// A `send` with `force`: the pass in flight is cut first ([`crate::force::cut`]), then
@@ -109,7 +111,10 @@ pub(crate) async fn arrive_with<R, F, Fut>(
         crate::agent_loop::incoming_row(
             &m.text,
             id,
-            crate::agent_loop::incoming_parent(&m.text, &m.origin, self_id.as_str()),
+            match wake_mode {
+                Wake::Own(read) => Some(read),
+                _ => crate::agent_loop::incoming_parent(&m.text, &m.origin, self_id.as_str()),
+            },
             m.notice,
         ),
         m.attached.as_ref(),
@@ -126,7 +131,7 @@ pub(crate) async fn arrive_with<R, F, Fut>(
             let r = r.map(|_| id);
             // landed in the head: the next arrival may mint its id
             drop(gate);
-            if r.is_err() || wake_mode == Wake::No {
+            if r.is_err() || matches!(wake_mode, Wake::No | Wake::Own(_)) {
                 owed.release();
                 return next(rec, r).await;
             }
@@ -162,20 +167,94 @@ pub(crate) async fn arrive_with<R, F, Fut>(
     .await;
 }
 
-/// The pass in flight, ended without a stop: its request's settle acts on nothing, the
-/// messages not read yet stay on the unread list, and no stop is counted (a reply to a
-/// call an earlier pass made is still read).
-pub(crate) fn supersede(kernel: &Kernel, self_id: &AgentId) -> bool {
+/// The pass in flight, ended without a stop (a pause, a forced message): its request's
+/// settle acts on nothing, the messages not read yet stay on the unread list, and no stop is
+/// counted (a reply to a call an earlier pass made is still read). A pass no request of which
+/// went out has read nothing: its messages are unread again. The entry of the pass it ended.
+pub(crate) fn supersede(kernel: &Kernel, self_id: &AgentId) -> Option<CurrentEntry> {
+    supersede_if(kernel, self_id, |_| true)
+}
+
+/// [`supersede`], when `ends` says so of the pass in flight.
+pub(crate) fn supersede_if(
+    kernel: &Kernel,
+    self_id: &AgentId,
+    ends: fn(&CurrentEntry) -> bool,
+) -> Option<CurrentEntry> {
     let state = state_for(kernel, self_id);
-    let ran = {
+    let entry = {
         let mut life = state.life.lock().expect("life poisoned");
-        let ran = life.running;
+        let entry = state
+            .current_meta
+            .lock()
+            .expect("current poisoned")
+            .take_if(|c| ends(c))?;
         life.running = false;
         life.epoch += 1;
-        ran
+        if entry.request == 0 {
+            life.unread.splice(0..0, entry.tail.iter().cloned());
+        }
+        entry
     };
     state.changed();
-    ran
+    Some(entry)
+}
+
+/// THE CLEAR ROW IS STORED (a `context_clear`): the messages not read yet and the calls out
+/// belong to the old thread and wake nothing, except those the new one holds (stored after the
+/// clear). The entry of a pass woken on the old thread meanwhile, ended here.
+pub(crate) fn new_thread(kernel: &Kernel, self_id: &AgentId) -> Option<CurrentEntry> {
+    let held: std::collections::HashSet<i64> = crate::memory::cached_head(self_id, kernel)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|r| r.get("id").and_then(Value::as_i64))
+        .collect();
+    let state = state_for(kernel, self_id);
+    let entry = {
+        let mut life = state.life.lock().expect("life poisoned");
+        life.unread.retain(|a| held.contains(&a.row_id));
+        life.clears += 1;
+        let old = state
+            .current_meta
+            .lock()
+            .expect("current poisoned")
+            .take_if(|c| !c.tail.iter().any(|a| held.contains(&a.row_id)));
+        if old.is_some() {
+            life.running = false;
+            life.epoch += 1;
+        }
+        old
+    };
+    state.changed();
+    entry
+}
+
+/// `f` on the entry of the pass `epoch`; `None` when that pass is not in flight any more.
+pub(crate) fn with_entry<T>(
+    kernel: &Kernel,
+    self_id: &AgentId,
+    epoch: u64,
+    f: impl FnOnce(&mut CurrentEntry) -> T,
+) -> Option<T> {
+    let state = state_for(kernel, self_id);
+    let life = state.life.lock().expect("life poisoned");
+    if !(life.running && life.epoch == epoch) {
+        return None;
+    }
+    let mut cur = state.current_meta.lock().expect("current poisoned");
+    cur.as_mut().map(f)
+}
+
+/// The entry of the pass `epoch`, taken by the step that closes it; `None` when a stop
+/// closed that pass already (the entry there now is another pass's).
+pub(crate) fn take_entry(kernel: &Kernel, self_id: &AgentId, epoch: u64) -> Option<CurrentEntry> {
+    let state = state_for(kernel, self_id);
+    let life = state.life.lock().expect("life poisoned");
+    if !(life.running && life.epoch == epoch) {
+        return None;
+    }
+    let taken = state.current_meta.lock().expect("current poisoned").take();
+    taken
 }
 
 /// ONE OWED ARRIVAL (`owe(+1)`), given back (`owe(-1)`) exactly once: by [`Owed::release`] when
@@ -261,14 +340,23 @@ pub(crate) fn wake(kernel: &Arc<Kernel>, self_id: &AgentId) {
         } else {
             life.running = true;
             life.epoch += 1;
-            Some((life.epoch, std::mem::take(&mut life.unread)))
+            let tail = std::mem::take(&mut life.unread);
+            // the pass is there to stop from its first moment, its reads included
+            *state.current_meta.lock().expect("current poisoned") =
+                crate::agent_loop::entry_of(&tail);
+            Some((life.epoch, tail))
         }
     };
     let Some((epoch, tail)) = next else { return };
     state.changed();
     let (k, me) = (Arc::clone(kernel), self_id.clone());
-    kernel.spawn_task(self_id, "pass", async move {
-        crate::agent_loop::start(k, me, epoch, tail).await;
+    // THE AGENT'S OWN WORK, not a step of the call that woke it: a cancel of that call
+    // must not end the pass
+    fantastic_kernel::spawn_inherit(async move {
+        let kernel = Arc::clone(&k);
+        kernel.spawn_task(&me.clone(), "pass", async move {
+            crate::agent_loop::start(k, me, epoch, tail).await;
+        });
     });
 }
 
@@ -281,36 +369,37 @@ pub(crate) fn is_current(kernel: &Kernel, self_id: &AgentId, epoch: u64) -> bool
 
 /// THE PASS ENDED (its answer row written, or it failed or was stopped): the in-flight
 /// entry goes, and what arrived meanwhile wakes exactly one next pass. A pass a `stop`
-/// already ended (an older `epoch`) changes nothing.
-pub(crate) fn end(kernel: &Arc<Kernel>, self_id: &AgentId, epoch: u64) {
+/// already ended (an older `epoch`) changes nothing. `true` when this ended it.
+pub(crate) fn end(kernel: &Arc<Kernel>, self_id: &AgentId, epoch: u64) -> bool {
     let state = state_for(kernel, self_id);
     {
         let mut life = state.life.lock().expect("life poisoned");
         if !(life.running && life.epoch == epoch) {
-            return;
+            return false;
         }
         life.running = false;
+        // under the same lock: the next pass's entry is not taken for this one's
+        *state.current_meta.lock().expect("current poisoned") = None;
     }
-    *state.current_meta.lock().expect("current poisoned") = None;
     state.changed();
     wake(kernel, self_id);
+    true
 }
 
-/// END THE PASS IN FLIGHT NOW (a `stop`, a `pause`): its request's settle will act on
-/// nothing, and what is unread stays unread (#1245): a `stop` wakes the next pass over it, a
-/// pause holds it until the resume. `true` when one ran.
-pub(crate) fn abandon(kernel: &Kernel, self_id: &AgentId) -> bool {
+/// END THE PASS IN FLIGHT NOW (a `stop`): its request's settle will act on nothing, and
+/// what is unread stays unread (#1245): the `stop` wakes the next pass over it. The entry of
+/// the pass it ended.
+pub(crate) fn abandon(kernel: &Kernel, self_id: &AgentId) -> Option<CurrentEntry> {
     let state = state_for(kernel, self_id);
-    let ran = {
+    let entry = {
         let mut life = state.life.lock().expect("life poisoned");
-        let ran = life.running;
         life.running = false;
         life.epoch += 1;
         life.stops += 1;
-        ran
+        state.current_meta.lock().expect("current poisoned").take()
     };
     state.changed();
-    ran
+    entry
 }
 
 /// A NEW INCARNATION reads what is unread from the store again ([`restore_unread`]): the list
@@ -321,12 +410,12 @@ pub(crate) fn forget_unread(kernel: &Kernel, self_id: &AgentId) {
     state.changed();
 }
 
-/// How many times the agent's work was stopped: a routed reply reads it when the routing
-/// decided, and one that lands after a later stop is `late`.
-pub(crate) fn stops(kernel: &Kernel, self_id: &AgentId) -> u64 {
+/// How many times the agent's work was stopped, and how many times it was cleared: a routed
+/// reply reads them when the routing decided, and one that lands after a later one is `late`.
+pub(crate) fn ends(kernel: &Kernel, self_id: &AgentId) -> (u64, u64) {
     let state = state_for(kernel, self_id);
-    let n = state.life.lock().expect("life poisoned").stops;
-    n
+    let life = state.life.lock().expect("life poisoned");
+    (life.stops, life.clears)
 }
 
 /// A call an answer sent is in flight (`+1`) or its reply was taken (`-1`).
@@ -362,7 +451,18 @@ pub(crate) fn read_by_pass(kernel: &Kernel, self_id: &AgentId, read: &[i64]) {
         let mut life = state.life.lock().expect("life poisoned");
         let before = life.unread.len();
         let read: std::collections::HashSet<i64> = read.iter().copied().collect();
-        life.unread.retain(|a| !read.contains(&a.row_id));
+        let (took, left) = std::mem::take(&mut life.unread)
+            .into_iter()
+            .partition(|a| read.contains(&a.row_id));
+        life.unread = left;
+        if let Some(c) = state
+            .current_meta
+            .lock()
+            .expect("current poisoned")
+            .as_mut()
+        {
+            c.tail.extend::<Vec<Arrival>>(took);
+        }
         before != life.unread.len()
     };
     if gone {
@@ -393,10 +493,20 @@ pub(crate) fn has_unread(kernel: &Kernel, self_id: &AgentId) -> bool {
     any
 }
 
+/// What an earlier process left an agent with, as its store shows it.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Left {
+    /// The messages no pass read.
+    pub(crate) unread: usize,
+    /// The calls of its last answer, when nothing of its own is stored after that answer: no
+    /// reply, no refusal, no notice.
+    pub(crate) unheard: usize,
+}
+
 /// AT BOOT (#795), as a step: the messages the store holds after the last answer —
 /// stored, acked, never read by a pass because the process stopped first — go back on
 /// the unread list, so the next wake reads them. Read from the store's tail; the
-/// conversation is not loaded. The next step gets how many MESSAGES came back (a stored
+/// conversation is not loaded. The next step gets what was left ([`Left`]: a stored
 /// notice — the harness's own text, a restart notice among them — goes back on the list
 /// but is not counted), or the store's refusal of the read.
 pub(crate) async fn restore_unread<R, F, Fut>(
@@ -406,7 +516,7 @@ pub(crate) async fn restore_unread<R, F, Fut>(
     next: F,
 ) where
     R: Send + 'static,
-    F: FnOnce(R, MemResult<usize>) -> Fut + Send + 'static,
+    F: FnOnce(R, MemResult<Left>) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
     let ask = json!({"type": "read", "from_last_kind": "clear", "order": "desc", "limit": 64});
@@ -417,23 +527,83 @@ pub(crate) async fn restore_unread<R, F, Fut>(
     .await;
 }
 
+/// The last row the pass that `end` closes read: the parent of its answer or its error row.
+/// A `stopped` row stands under what the pass had said, when it had said something: that
+/// row's parent then.
+fn last_read(rows: &[Value], end: &Value) -> Option<i64> {
+    let parent = |r: &Value| r.get("parent").and_then(Value::as_i64);
+    let p = parent(end)?;
+    if end.get("kind").and_then(Value::as_str) != Some("stopped") {
+        return Some(p);
+    }
+    let said = rows.iter().find(|r| {
+        r.get("id").and_then(Value::as_i64) == Some(p)
+            && r.get("role").and_then(Value::as_str) == Some("assistant")
+    });
+    said.map_or(Some(p), parent)
+}
+
 /// The messages among the store's tail `rows` (newest first) that no pass read, put
 /// back on the unread list; how many of them are messages an EARLIER process stored
 /// (notices are not counted: a restart notice left unread is never told again as a
 /// message; nor is a message that arrived in this process while the agent booted, which
 /// did not wait through a stop, #1153).
-fn unread_back(kernel: &Kernel, self_id: &AgentId, rows: &[Value]) -> usize {
+fn unread_back(kernel: &Kernel, self_id: &AgentId, rows: &[Value]) -> Left {
     let mut back: Vec<Arrival> = Vec::new();
     // the arrivals an EARLIER process stored: by id under the bound this process loaded,
     // or written before this process loaded it (#1267: a process killed before its newest
     // bound reached the record minted ids above the bound loaded here)
     let (earlier, loaded_at) = (kernel.rows.restored_bound(), kernel.rows.restored_at());
     let mut before: std::collections::HashSet<i64> = std::collections::HashSet::new();
+    // the last row the newest ended pass read: what came in after it, while that pass
+    // worked, no pass has read
+    let mut read_to: Option<i64> = None;
+    // whether an earlier process stored `r`
+    let was_before = |r: &Value| {
+        let ts = r.pointer("/attributes/ts").and_then(Value::as_f64);
+        r.get("id")
+            .and_then(Value::as_i64)
+            .is_some_and(|id| id < earlier)
+            || ts.is_some_and(|t| t < loaded_at)
+    };
+    let mut unheard = 0;
+    // a row of the agent's own stands after its newest answer
+    let mut own_after = false;
     for r in rows {
         let kind = r.get("kind").and_then(Value::as_str);
         let role = r.get("role").and_then(Value::as_str);
-        if role == Some("assistant") || kind.is_some_and(|k| PASS_ENDS.contains(&k)) {
-            break;
+        let ends = role == Some("assistant") || kind.is_some_and(|k| PASS_ENDS.contains(&k));
+        if read_to.is_none() {
+            if role == Some("assistant") && !own_after && was_before(r) {
+                let said = r.get("content").and_then(Value::as_str).unwrap_or_default();
+                unheard = crate::route::awaited(self_id.as_str(), said);
+            }
+            let source = r.pointer("/attributes/source").and_then(Value::as_str);
+            own_after |= role == Some("user")
+                && (kind.is_some() || source.is_none_or(|s| s == self_id.as_str()));
+        }
+        match read_to {
+            None if ends => match last_read(rows, r) {
+                Some(p) => {
+                    read_to = Some(p);
+                    continue;
+                }
+                None => break,
+            },
+            // the pass's own rows lie beside what came in from outside; a notice of its own
+            // stands under what it read
+            Some(p)
+                if ends
+                    || (kind == Some("notice")
+                        && r.get("parent")
+                            .and_then(Value::as_i64)
+                            .is_some_and(|read| read >= p))
+                    || r.get("id").and_then(Value::as_i64).is_none_or(|id| id <= p)
+                    || kind.is_some_and(|k| !["notice", "reply", "message"].contains(&k)) =>
+            {
+                continue
+            }
+            _ => {}
         }
         let text = r.get("content").and_then(Value::as_str).unwrap_or_default();
         let origin = r
@@ -451,8 +621,7 @@ fn unread_back(kernel: &Kernel, self_id: &AgentId, rows: &[Value]) -> usize {
         let Some(row_id) = r.get("id").and_then(Value::as_i64) else {
             continue;
         };
-        let ts = r.pointer("/attributes/ts").and_then(Value::as_f64);
-        if row_id < earlier || ts.is_some_and(|t| t < loaded_at) {
+        if was_before(r) {
             before.insert(row_id);
         }
         // the row keeps its sender, not its client: the sender stands as the client
@@ -483,7 +652,7 @@ fn unread_back(kernel: &Kernel, self_id: &AgentId, rows: &[Value]) -> usize {
         life.unread = merged;
     }
     state.changed();
-    n
+    Left { unread: n, unheard }
 }
 
 #[cfg(test)]
@@ -520,7 +689,7 @@ mod tests_owed {
             json!({"id": 2, "role": "user", "content": "a message", "attributes": {"source": "p"}}),
         ];
         assert_eq!(
-            unread_back(&kernel, &id, &rows),
+            unread_back(&kernel, &id, &rows).unread,
             1,
             "only the message counts"
         );
@@ -543,7 +712,7 @@ mod tests_owed {
             json!({"id": 50, "role": "user", "content": "unread at the stop", "attributes": {"source": "p"}}),
         ];
         assert_eq!(
-            unread_back(&kernel, &id, &rows),
+            unread_back(&kernel, &id, &rows).unread,
             1,
             "only the earlier process's message counts"
         );
@@ -566,7 +735,7 @@ mod tests_owed {
             json!({"id": 150, "role": "user", "content": "unread at the kill", "attributes": {"source": "p", "ts": at - 5.0}}),
         ];
         assert_eq!(
-            unread_back(&kernel, &id, &rows),
+            unread_back(&kernel, &id, &rows).unread,
             1,
             "the earlier process's message counts, this process's does not"
         );

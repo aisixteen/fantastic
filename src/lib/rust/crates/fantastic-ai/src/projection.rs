@@ -54,6 +54,8 @@ pub enum ProjectFail {
     /// A fold's anchor cannot be known — the pass fails loud
     /// (the anchor lookup's `ValueError`).
     FoldAnchor(crate::folds::FoldAnchorError),
+    /// The request for a compaction's summary failed: no view is made without one.
+    Provider(crate::provider::ProviderError),
     /// A summary's task answer has not come yet (#795): the projection's step sends
     /// its request and runs the projection again ([`project_context`]).
     Pending,
@@ -360,13 +362,16 @@ fn fit(pass: &Pass, who: &For, messages: &[Value]) -> Result<Fitted, ProjectFail
         .map(|a| a.len() as i64)
         .sum();
     let images_over = max_images.is_some_and(|n| image_count > n);
-    if !images_over && total(&messages) <= (b as f64 * TRIGGER) as i64 {
+    let unfired = |messages: Vec<Value>| {
         *state.projection.lock().expect("projection poisoned") = Some(json!({
             "fired": false,
             "trigger": TRIGGER,
             "calibration": round3(calib),
         }));
-        return Ok(Fitted::Unfired(messages));
+        Fitted::Unfired(messages)
+    };
+    if !images_over && total(&messages) <= (b as f64 * TRIGGER) as i64 {
+        return Ok(unfired(messages));
     }
     let system_block: Vec<Value> = messages.iter().take(1).cloned().collect();
     // THE EARLIER COMPACTION'S NOTICE is a stored row (#868) the new one replaces: it is no
@@ -499,8 +504,19 @@ fn fit(pass: &Pass, who: &For, messages: &[Value]) -> Result<Fitted, ProjectFail
         "truncate" => truncate(&body, low, &size),
         "strip" => strip(&body, &pctx),
         "fold" => fold(&body, &pctx)?,
-        _ => compact(&body, &earlier, recent, low, pass)?,
+        _ => compact(&body, &earlier, recent, low, pass)?.map_err(ProjectFail::Provider)?,
     };
+    // A STRATEGY THAT CHANGED NOTHING is no compaction (`strip` and `fold` act above the
+    // trigger): the request goes as it is, with no notice and no view row. A summary is a
+    // change even when every row stays: it replaces the earlier one
+    if !images_over
+        && proj.summary.is_none()
+        && proj.folds.is_empty()
+        && proj.body == body
+        && total(&messages) <= b
+    {
+        return Ok(unfired(messages));
+    }
     let dropped_pre = body.len().saturating_sub(proj.body.len());
     let notice = context_notice(
         &strat_name,

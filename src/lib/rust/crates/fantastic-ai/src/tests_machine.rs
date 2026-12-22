@@ -273,6 +273,17 @@ impl Rig {
         );
     }
 
+    /// A `stop`, answered while a pass still runs.
+    async fn stop(&self) -> Value {
+        fantastic_kernel::test_support::send_settled(
+            &self.kernel,
+            vec![Item::new(self.agent.clone(), json!({"type": "stop"}))],
+        )
+        .await
+        .remove(0)
+        .result
+    }
+
     async fn rows(&self) -> Vec<Value> {
         self.verb(json!({"type": "rows"})).await["rows"]
             .as_array()
@@ -1756,4 +1767,335 @@ async fn s24_a_restart_after_a_failed_summary_moves_no_byte() {
     assert!(!serde_json::to_string(&reqs[3])
         .unwrap()
         .contains("SUMMARY-"));
+}
+
+// ─── a compaction and what crosses it (#1319) ───────────────────────────────
+
+/// The summary requests of a compaction the model was sent, in order.
+fn summary_asks(s: &MockScript) -> Vec<Vec<Value>> {
+    s.requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|m| text_of(&m[0]).starts_with("Summarize the conversation excerpt"))
+        .cloned()
+        .collect()
+}
+
+/// The stored rows of `kind`.
+fn of_kind(rows: &[Value], kind: &str) -> usize {
+    rows.iter().filter(|r| r["kind"] == json!(kind)).count()
+}
+
+/// Turns that a paste after them leaves to a compaction's summary, on a 10000-token window.
+async fn some_turns(rig: &Rig) {
+    for n in 0..10 {
+        rig.say(&format!("TURN-{n} {}", "padding words go here ".repeat(40)))
+            .await;
+    }
+}
+
+/// A paste that takes that window over the trigger.
+fn long_paste() -> String {
+    format!("a long paste: {}", "padding words go here ".repeat(1000))
+}
+
+/// The chat's window is full, and the next `fails` summary requests get an HTTP 503.
+async fn failing_summaries(rig: &Rig, fails: usize) {
+    some_turns(rig).await;
+    *rig.s.passes.lock().unwrap() = (0..fails)
+        .map(|_| vec![ScriptEvent::HttpFail(503)])
+        .collect();
+    let left = AtomicUsize::new(fails);
+    *rig.s.responder.lock().unwrap() = Some(Box::new(move |msgs: &[Value]| {
+        if !is_task(msgs) {
+            return Some(done(9));
+        }
+        let failed = left
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .is_ok();
+        (!failed).then(|| "SUMMARY-OK".to_string())
+    }));
+}
+
+/// A failed summary request is retried as the pass's own request is: the view it would have
+/// made is not stored.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_compaction_summary_is_retried_with_the_pass() {
+    let rig = Rig::new("mc_sum_retry", Some(10_000), done_answer()).await;
+    rig.update(json!({"transport_retries": 1})).await;
+    failing_summaries(&rig, 1).await;
+    rig.say(&long_paste()).await;
+    assert_eq!(summary_asks(&rig.s).len(), 2, "the summary is asked again");
+    assert_eq!(of_kind(&rig.rows().await, "compaction"), 1);
+    let reqs = rig.chats();
+    assert!(
+        text_of(&reqs.last().unwrap()[1]).contains("SUMMARY-OK"),
+        "{}",
+        text_of(&reqs.last().unwrap()[1])
+    );
+}
+
+/// With no retry the pass fails with the provider's error, and the next one compacts again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_compaction_summary_fails_the_pass_and_stores_no_view() {
+    let rig = Rig::new("mc_sum_fail", Some(10_000), done_answer()).await;
+    failing_summaries(&rig, 1).await;
+    let before = rig.chats().len();
+    rig.say(&long_paste()).await;
+    let rows = rig.rows().await;
+    assert_eq!(of_kind(&rows, "compaction"), 0, "a view was stored");
+    let errors = crate::tests::error_rows(&rig.kernel, &rig.agent).await;
+    assert!(errors.iter().any(|e| e.contains("503")), "{errors:?}");
+    assert_eq!(rig.chats().len(), before, "nothing was asked");
+    rig.say("go on").await;
+    let reqs = rig.chats();
+    assert!(text_of(&reqs.last().unwrap()[1]).contains("SUMMARY-OK"));
+}
+
+/// A stop while a compaction's summary is asked ends that request, and nothing of the
+/// compaction is written.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_during_a_compaction_ends_its_summary() {
+    let rig = Rig::new("mc_sum_stop", Some(10_000), done_answer()).await;
+    some_turns(&rig).await;
+    let served = rig.s.passes_served();
+    let gate = rig.s.hold_next();
+    raw_send(&rig, &long_paste()).await;
+    assert!(until_passes(&rig.s, served + 1).await, "no summary asked");
+    let r = rig.stop().await;
+    assert_eq!(r["stopped"], json!(true), "{r}");
+    gate.notify_one();
+    assert!(crate::tests::settle(&rig.kernel).await);
+    // a summary that was not ended writes its view by now; nothing tells when
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let rows = rig.rows().await;
+    assert_eq!(of_kind(&rows, "compaction"), 0, "the stopped view landed");
+    assert_eq!(rig.s.passes_served(), served + 1);
+}
+
+/// A summary asked after a link retry is the pass's to stop too: its execution is in the
+/// pass's entry, though a request of the pass went out before it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_summary_asked_after_a_link_retry_can_be_stopped() {
+    let rig = Rig::new("mc_sum_retry_stop", Some(10_000), done_answer()).await;
+    rig.update(json!({"transport_retries": 1})).await;
+    some_turns(&rig).await;
+    *rig.s.passes.lock().unwrap() = [vec![ScriptEvent::HttpFail(503)]].into();
+    *rig.s.responder.lock().unwrap() = None;
+    let served = rig.s.passes_served();
+    let first = rig.s.hold_next();
+    raw_send(&rig, "go").await;
+    assert!(
+        until_passes(&rig.s, served + 1).await,
+        "the pass never asked"
+    );
+    // the paste lands beside the request that fails: the retry has to compact
+    raw_send(&rig, &long_paste()).await;
+    let _never_opened = rig.s.hold_next();
+    first.notify_one();
+    assert!(until_passes(&rig.s, served + 2).await, "no summary asked");
+    assert_eq!(summary_asks(&rig.s).len(), 1);
+    let state = crate::state::state_for(&rig.kernel, &rig.agent);
+    let execution = || {
+        let cur = state.current_meta.lock().unwrap();
+        cur.as_ref().and_then(|c| c.task_id.clone())
+    };
+    for _ in 0..200 {
+        if execution().is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(execution().is_some(), "a stop has no execution to cancel");
+    let r = rig.stop().await;
+    assert_eq!(r["stopped"], json!(true), "{r}");
+    assert!(crate::tests::settle(&rig.kernel).await);
+    assert_eq!(of_kind(&rig.rows().await, "compaction"), 0);
+}
+
+/// A pause ends a summary's request too: the message is held, and the resume compacts once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pause_during_a_compaction_ends_its_summary() {
+    let rig = Rig::new("mc_sum_pause", Some(10_000), done_answer()).await;
+    some_turns(&rig).await;
+    let served = rig.s.passes_served();
+    let _never_opened = rig.s.hold_next();
+    raw_send(&rig, &long_paste()).await;
+    assert!(until_passes(&rig.s, served + 1).await, "no summary asked");
+    let of = |t: &str| vec![Item::new(rig.agent.clone(), json!({"type": t}))];
+    let r = fantastic_kernel::test_support::send_settled(&rig.kernel, of("pause")).await;
+    assert_eq!(r[0].result["held"], json!(1), "{:?}", r[0].result);
+    let r = fantastic_kernel::test_support::send_settled(&rig.kernel, of("resume")).await;
+    assert_eq!(r[0].result["released"], json!(1), "{:?}", r[0].result);
+    assert!(crate::tests::settle(&rig.kernel).await);
+    assert_eq!(of_kind(&rig.rows().await, "compaction"), 1);
+    assert_eq!(
+        rig.s.passes_served(),
+        served + 3,
+        "one more summary, one request"
+    );
+}
+
+/// A clear ends the pass in flight: its answer is not in the new thread.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_clear_ends_the_pass_in_flight() {
+    let rig = Rig::new("mc_clear_pass", None, done_answer()).await;
+    let gate = rig.s.hold_next();
+    raw_send(&rig, "the old task").await;
+    assert!(until_passes(&rig.s, 1).await, "the pass never asked");
+    let r = fantastic_kernel::test_support::send_settled(
+        &rig.kernel,
+        vec![Item::new(
+            rig.agent.clone(),
+            json!({"type": "context_clear", "why": "next"}),
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
+    assert!(r.get("cleared").is_some(), "{r}");
+    gate.notify_one();
+    assert!(crate::tests::settle(&rig.kernel).await);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    rig.say("the new task").await;
+    let reqs = rig.chats();
+    let last = &reqs.last().unwrap()[1..];
+    assert!(
+        !last.iter().any(|m| text_of(m).contains("Noted 0.")),
+        "the old thread's answer is in the new one: {last:?}"
+    );
+}
+
+/// The summaries asked before a request do not take the request's own time.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_slow_summary_leaves_the_pass_its_whole_ceiling() {
+    let rig = Rig::new("mc_sum_slow", Some(10_000), done_answer()).await;
+    some_turns(&rig).await;
+    set_root_timeout(&rig.kernel, json!(4.0));
+    let served = rig.s.passes_served();
+    let gate = rig.s.hold_next();
+    raw_send(&rig, &long_paste()).await;
+    assert!(until_passes(&rig.s, served + 1).await, "no summary asked");
+    let asked = rig.s.hold_next();
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    gate.notify_one();
+    assert!(until_passes(&rig.s, served + 2).await, "no request");
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    asked.notify_one();
+    assert!(crate::tests::settle(&rig.kernel).await);
+    let errors = crate::tests::error_rows(&rig.kernel, &rig.agent).await;
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+/// A restart keeps the compacted view: its summary, and none of the rows it covers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restart_after_a_compaction_keeps_its_view() {
+    let rig = Rig::new("mc_boot_view", Some(10_000), done_answer()).await;
+    some_turns(&rig).await;
+    rig.say(&long_paste()).await;
+    let reqs = rig.chats();
+    let had = serde_json::to_string(reqs.last().unwrap()).unwrap();
+    assert!(had.contains("SUMMARY-1") && !had.contains("TURN-1 "));
+    rig.verb(json!({"type": "boot"})).await;
+    rig.say("after the restart").await;
+    let reqs = rig.chats();
+    let last = reqs.last().unwrap();
+    let text = serde_json::to_string(last).unwrap();
+    assert!(text.contains("SUMMARY-1"), "the summary is gone");
+    assert_eq!(notices(last), 1);
+    assert!(
+        !text.contains("TURN-1 ") && !text.contains("TURN-2 "),
+        "covered rows came back"
+    );
+    assert!(text.contains("a long paste") && text.contains("after the restart"));
+}
+
+/// Every message a compaction drops is in the text its summary was asked over.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_compaction_summarises_every_row_it_drops() {
+    let rig = Rig::new("mc_drop_sum", Some(20_000), done_answer()).await;
+    for t in ["GOAL", "small one", "small two"] {
+        rig.say(t).await;
+    }
+    for n in 0..6 {
+        rig.say(&format!(
+            "MARK-{n} {}",
+            "padding words go here ".repeat(550)
+        ))
+        .await;
+    }
+    let asks = serde_json::to_string(&summary_asks(&rig.s)).unwrap();
+    assert!(asks.contains("MARK-0"), "no compaction covered a paste");
+    let reqs = rig.chats();
+    let last = serde_json::to_string(reqs.last().unwrap()).unwrap();
+    for n in 0..6 {
+        let mark = format!("MARK-{n} ");
+        assert!(
+            last.contains(&mark) || asks.contains(&mark),
+            "{mark}is neither kept nor summarised"
+        );
+    }
+}
+
+/// `strip` and `fold` act above the trigger: a chat over the trigger that they do not
+/// change is not told of a compaction.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_strategy_that_changes_nothing_stores_no_compaction() {
+    for strategy in ["fold", "strip"] {
+        let rig = Rig::new(&format!("mc_noop_{strategy}"), Some(40_000), done_answer()).await;
+        rig.update(json!({"context_strategy": strategy})).await;
+        rig.say("one").await;
+        let system = crate::context::estimate_one(&rig.chats()[0][0]);
+        // the prompt lands between the trigger (32000) and where the strategy acts
+        let paste = |n: usize| "padding words go here ".repeat(n);
+        let one = crate::context::estimate_one(&json!({"role": "user", "content": paste(1000)}));
+        let n = (33_500 - system) * 1000 / one;
+        rig.say(&paste(usize::try_from(n).unwrap())).await;
+        rig.say("two").await;
+        let status = rig.verb(json!({"type": "context_status"})).await;
+        assert_eq!(of_kind(&rig.rows().await, "compaction"), 0, "{strategy}");
+        assert_append_only(&rig.s, 1);
+        assert_eq!(status["last_projection"]["fired"], json!(false), "{status}");
+    }
+}
+
+/// A summary that replaces an earlier one is a change, though every row still fits: it is
+/// stored and sent, not asked again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_summary_lands_when_every_row_after_the_earlier_one_fits() {
+    let one = crate::context::estimate_one(
+        &json!({"role": "user", "content": "padding words go here ".repeat(1000)}),
+    );
+    let paste = move |tokens: i64| {
+        "padding words go here ".repeat((tokens * 1000 / one).try_into().unwrap())
+    };
+    let rig = Rig::summarised(
+        "mc_resum",
+        Some(40_000),
+        done_answer(),
+        // the first compaction's summary is long (asked twice: it leaves room for one row)
+        Box::new(move |n| match n {
+            0 | 1 => format!("LONG-SUMMARY {}", paste(14_000)),
+            _ => format!("SUMMARY-{}", n + 1),
+        }),
+    )
+    .await;
+    rig.say("the goal").await;
+    for tokens in [14_000, 14_000, 5_000] {
+        rig.say(&paste(tokens)).await;
+    }
+    assert_eq!(summary_asks(&rig.s).len(), 2);
+    assert_eq!(of_kind(&rig.rows().await, "compaction"), 1);
+    // over the trigger (32000) with the long summary, under where a compaction lands without
+    rig.say(&format!("the next one: {}", paste(14_000))).await;
+    assert_eq!(summary_asks(&rig.s).len(), 3, "the summary was not asked");
+    assert_eq!(of_kind(&rig.rows().await, "compaction"), 2);
+    let last = rig.chats().pop().unwrap();
+    let text = serde_json::to_string(&last).unwrap();
+    assert!(text.contains("SUMMARY-3") && !text.contains("LONG-SUMMARY"));
+    assert!(text.contains("the goal") && text.contains("the next one"));
+    assert_eq!(notices(&last), 1);
+    rig.say("two").await;
+    assert_eq!(summary_asks(&rig.s).len(), 3, "the summary is asked again");
 }

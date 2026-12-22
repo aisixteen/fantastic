@@ -97,6 +97,9 @@ pub(crate) struct Pass {
     /// The chat record's `call_form` (#944, #1149): which of our own forms a model with no
     /// native dialect is written in.
     pub(crate) call_form: Option<String>,
+    /// The agent's pass in flight its helpers work for ([`crate::life`]): they end with it.
+    /// `None`: a verb's pass.
+    pub(crate) epoch: Option<u64>,
     /// The trace events of the pass's requests, both modes, in order: a pass takes
     /// them at its end; a verb's pass drops them (a task pass outside a pass writes no
     /// trace row).
@@ -120,11 +123,11 @@ struct Asked {
     max_tokens: Option<i64>,
 }
 
-/// The task answers of a pass, in ask order: each request with its answer (`None`: the
-/// request failed), the next to read, and the request the helper stopped at.
+/// The task answers of a pass, in ask order: each request with its answer or why it
+/// failed, the next to read, and the request the helper stopped at.
 #[derive(Debug, Default)]
 struct Book {
-    answered: Vec<(Asked, Option<Task>)>,
+    answered: Vec<(Asked, Result<Task, ProviderError>)>,
     cursor: usize,
     need: Option<Asked>,
 }
@@ -230,6 +233,7 @@ impl Pass {
             model,
             provider_id,
             call_form,
+            epoch: None,
             events: Mutex::new(trace::Events::default()),
             sizes: Mutex::new(BTreeMap::new()),
             book: Mutex::new(Book::default()),
@@ -297,7 +301,7 @@ impl Pass {
         if kind == self.kind {
             return None;
         }
-        let next = Self::of(
+        let mut next = Self::of(
             Arc::clone(&self.provider),
             Arc::clone(&self.state),
             super::offering(
@@ -309,6 +313,7 @@ impl Pass {
             self.call_form.clone(),
             &self.own,
         );
+        next.epoch = self.epoch;
         let moved = self.take_events();
         *next.events() = moved;
         Some(next)
@@ -434,17 +439,17 @@ impl Pass {
 
     /// A TASK PASS (step 7), READ FROM THE BOOK (#795): each message mapped for the type
     /// with no cache (one stored text each), the answer whole, reasoning stripped; never
-    /// parsed, so a call form in it is text. `Ok(None)`: the request failed or its stream
+    /// parsed, so a call form in it is text. An inner `Err`: the request failed or its stream
     /// did. [`Pending`]: this request has no answer yet — the helper stops, and the step
     /// that runs it sends the request ([`answer`]) and runs it again ([`drive`]).
     pub(crate) fn task(
         &self,
         messages: &[Value],
         max_tokens: Option<i64>,
-    ) -> Result<Option<Task>, Pending> {
+    ) -> Result<Result<Task, ProviderError>, Pending> {
         // no model, no work: a helper of a pass with no model queues and sends nothing
-        if self.no_model().is_some() {
-            return Ok(None);
+        if let Some(fault) = self.no_model() {
+            return Ok(Err(crate::agent_loop::fault_error(fault)));
         }
         // a task's prompt names calls without any form (strategies::neutral_calls); a fault
         // here (a corrupt stored row) is reported and the task sends nothing
@@ -455,7 +460,9 @@ impl Pass {
                 "  [ai] {}: a task prompt could not be written: {f}",
                 self.own
             );
-            return Ok(None);
+            return Ok(Err(crate::agent_loop::fault_error(
+                super::map::PassFault::Render(f),
+            )));
         }
         let asked = Asked { sent, max_tokens };
         let mut b = self
@@ -497,12 +504,12 @@ impl Pass {
             .take()
     }
 
-    /// A task request settled: its answer (or `None`) is written in the book, its counts
-    /// go to the next stored row's `task` ([`crate::used::task`]).
+    /// A task request settled: its answer (or its failure) is written in the book, the counts
+    /// reported of it go to the next stored row's `task` ([`crate::used::task`]).
     fn answered(&self, asked: Asked, read: Result<String, ProviderError>) {
-        let task = read.ok().map(|text| {
+        crate::used::task(&self.state, &self.provider.report());
+        let task = read.map(|text| {
             let report = self.report(Mode::Task);
-            crate::used::task(&self.state, &report);
             Task {
                 text: crate::think::without_thinking(crate::grammar::Grammar::shipped(), &text),
                 report,
@@ -528,6 +535,9 @@ impl crate::provider::Live for Unseen {
 /// out as one `complete` ([`crate::provider::begin`], `owner`'s), and its settle writes
 /// the answer in the book and runs `next` with `rec` and the pass. A pass whose helper
 /// stopped at nothing runs `next` at once.
+///
+/// A request of the pass in flight is that pass's to stop: its abort and its execution are
+/// in the pass's entry. A pass that ended meanwhile asks nothing, and `next` never runs.
 pub(crate) async fn answer<R, F, Fut>(
     kernel: &Arc<Kernel>,
     owner: &AgentId,
@@ -542,6 +552,36 @@ pub(crate) async fn answer<R, F, Fut>(
     let Some(asked) = pass.take_need() else {
         return next(rec, pass).await;
     };
+    // its own signal: a stop of an earlier request never ends this one
+    let abort = Arc::new(tokio::sync::Notify::new());
+    let epoch = pass.epoch;
+    // the pass's own requests so far: a link retry prepares it again after one
+    let mut serial = 0;
+    if let Some(epoch) = epoch {
+        let entered = crate::life::with_entry(kernel, owner, epoch, |c| {
+            c.abort = Arc::clone(&abort);
+            c.task_id = None;
+            c.request
+        });
+        let Some(n) = entered else { return };
+        serial = n;
+    }
+    let (k, me, mine) = (Arc::clone(kernel), owner.clone(), Arc::clone(&abort));
+    let launched: crate::provider::Launched = Box::new(move |pid| {
+        let Some(epoch) = epoch else { return };
+        let entered = crate::life::with_entry(&k, &me, epoch, |c| {
+            // this request settled already: the entry is another one's
+            if Arc::ptr_eq(&c.abort, &mine) && c.request == serial {
+                c.task_id = Some(pid.0.to_string());
+            }
+        });
+        if entered.is_none() {
+            // the pass ended before its request had an execution
+            fantastic_kernel::spawn_inherit(async move {
+                k.cancel_task(&pid).await;
+            });
+        }
+    });
     let provider = Arc::clone(&pass.provider);
     // A FRESH reading per request: the provider's counts cleared first
     provider.clear_prompt_tokens();
@@ -562,17 +602,18 @@ pub(crate) async fn answer<R, F, Fut>(
         sent,
         max_tokens,
         (std::time::Duration::from_secs_f64(secs), secs),
-        Arc::new(tokio::sync::Notify::new()),
+        abort,
         Arc::new(Unseen),
         done,
-        Box::new(|_| {}),
+        launched,
     )
     .await;
 }
 
 /// A HELPER RUN TO ITS END, as STEPS (#795): `helper` runs over the pass; each time it
 /// stops for a task answer ([`Pending`]), that request is sent ([`answer`]) and the
-/// helper runs again, from its start, when it settled. `next` gets the helper's result.
+/// helper runs again, from its start, when it settled. `next` gets the helper's result; it
+/// never runs when the pass it works for ended meanwhile, so nothing of it is written.
 pub(crate) fn drive<R, T, H, F, Fut>(
     kernel: Arc<Kernel>,
     owner: AgentId,
@@ -589,6 +630,12 @@ where
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
     Box::pin(async move {
+        if pass
+            .epoch
+            .is_some_and(|epoch| !crate::life::is_current(&kernel, &owner, epoch))
+        {
+            return;
+        }
         pass.replay();
         let mut rec = rec;
         match helper(&pass, &mut rec) {

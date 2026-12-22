@@ -16,8 +16,8 @@
 //!
 //! Counts with no row yet wait in RAM ([`Pending`], `BackendState.used_pending`) and land
 //! on the next stored assistant row's `pass` ([`land`]); `running` is the chat's sum since
-//! its first pass (`BackendState.used_running`), seeded after a restart from the newest
-//! assistant row ([`seed`]). A process that dies loses what was pending.
+//! its first pass (`BackendState.used_running`), seeded after a restart from its newest
+//! assistant row that carries it ([`seed`]). A process that dies loses what was pending.
 //!
 //! `attributes.window` is attempt 1's `{prompt, cache_read, cache_write}` of the sequence
 //! the stored row came from: the request the view was built for ([`Window`]). The
@@ -286,13 +286,13 @@ impl Landed {
 }
 
 /// `running` seeded once per state, before the chat's first row of this process: the
-/// newest assistant row's `used.running`, else nothing yet. The cost totals likewise, from
-/// the newest assistant row that carries `cost.running` (#970).
-pub(crate) fn seed(state: &BackendState, rows: &[Value]) {
+/// `used.running` of the newest assistant row the chat `own` wrote that carries it, else
+/// nothing yet. The cost totals likewise, from `cost.running` (#970).
+pub(crate) fn seed(state: &BackendState, own: &str, rows: &[Value]) {
     {
         let mut c = state.cost_running.lock().expect("cost_running poisoned");
         if c.is_none() {
-            *c = Some(crate::row_attrs::seed_cost(rows).unwrap_or_default());
+            *c = Some(crate::row_attrs::seed_cost(rows, own).unwrap_or_default());
         }
     }
     if state
@@ -303,7 +303,7 @@ pub(crate) fn seed(state: &BackendState, rows: &[Value]) {
     {
         return;
     }
-    let seeded = crate::row_attrs::seed_used(rows).unwrap_or_default();
+    let seeded = crate::row_attrs::seed_used(rows, own).unwrap_or_default();
     let mut r = state.used_running.lock().expect("used_running poisoned");
     if r.is_none() {
         *r = Some(seeded);

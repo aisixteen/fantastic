@@ -539,18 +539,10 @@ async fn a_refused_key_on_the_server_read_is_permanent() {
     let mut rec = Map::new();
     rec.insert("endpoint".into(), json!(format!("{}/v1", srv.uri())));
     let e = server::read(&rec, &NoKey).await.unwrap_err();
-    assert_eq!(e.status, Some(401));
-    assert_eq!(
-        fantastic_ai::provider::read_reason(e.status),
-        fantastic_kernel::refusal::UNAUTHORIZED
-    );
-    // no HTTP status at all (unreachable) stays the field's bad_arg
+    assert_eq!(e.reason, fantastic_kernel::refusal::UNAUTHORIZED);
+    // a server that cannot be reached is the link (#1320)
     let mut gone = Map::new();
     gone.insert("endpoint".into(), json!("http://127.0.0.1:1/v1"));
     let e = server::read(&gone, &NoKey).await.unwrap_err();
-    assert_eq!(e.status, None);
-    assert_eq!(
-        fantastic_ai::provider::read_reason(e.status),
-        fantastic_kernel::refusal::BAD_ARG
-    );
+    assert_eq!(e.reason, fantastic_kernel::refusal::TRANSPORT_ERROR);
 }

@@ -4,7 +4,8 @@
 //!
 //! Nothing here is kept in RAM or pushed into the system block: each figure is read when
 //! asked, from what the rows hold.
-//! - the thread's totals: the newest assistant row's `used.running.total`;
+//! - the thread's totals: `used.running.total` of the newest assistant row the chat wrote
+//!   that carries it;
 //! - the last pass's request: the newest assistant row's `window`
 //!   (`{prompt, cache_read, cache_write}`); a part the endpoint did not report is
 //!   absent from the window and `null` here (unknown, not zero);
@@ -56,16 +57,18 @@ fn is_trace(r: &Value, event: &str) -> bool {
         && r.get("event").and_then(Value::as_str) == Some(event)
 }
 
-/// The thread's totals and hit ratio over `rows`: `{totals, hit_ratio}`.
-fn thread_of(rows: &[Value]) -> (Counts, Value) {
-    let totals = crate::row_attrs::seed_used(rows).unwrap_or_default().total;
+/// The totals and hit ratio of the chat `own` over `rows`: `{totals, hit_ratio}`.
+fn thread_of(own: &str, rows: &[Value]) -> (Counts, Value) {
+    let totals = crate::row_attrs::seed_used(rows, own)
+        .unwrap_or_default()
+        .total;
     let ratio = hit_ratio(&totals);
     (totals, ratio)
 }
 
-/// The `cache` part of one chat over its stored `rows`.
-pub(crate) fn cache_of(rows: &[Value]) -> Value {
-    let (totals, ratio) = thread_of(rows);
+/// The `cache` part of the chat `own` over its stored `rows`.
+pub(crate) fn cache_of(own: &str, rows: &[Value]) -> Value {
+    let (totals, ratio) = thread_of(own, rows);
     let window = rows
         .iter()
         .rev()

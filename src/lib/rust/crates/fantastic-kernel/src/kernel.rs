@@ -829,19 +829,21 @@ impl Kernel {
         // pending work — nor is the chain carrying it (over a wire, the leg's
         // `inbound_call` is its root: cancelling it cancels this verb's own reply).
         let mine = self.tasks.carriers(crate::tasks::current_task());
-        // QUIET WAITS ON DISPATCHES ONLY — a forked service loop never settles. Nothing is
+        // QUIET WAITS ON DISPATCHES, AND ON WHAT THEIR SETTLES STILL DO (between two steps
+        // of a chain no dispatch is open) — a forked service loop never settles. Nothing is
         // cancelled while it waits: the limit runs from the start of the drain.
         while tokio::time::Instant::now() < deadline
             && !self.hurried.load(std::sync::atomic::Ordering::SeqCst)
-            && !self.tasks.pending_dispatches(&mine).is_empty()
+            && (!self.tasks.pending_dispatches(&mine).is_empty() || self.tasks.finishing(&mine))
         {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
         let mut cancelled: Vec<Value> = Vec::new();
         for tid in self.tasks.pending(&mine) {
             // ROOTS ONLY: the subtree dies with its root, so cancelling a child
-            // here would race the parent's own teardown.
-            if !self.tasks.is_root(&tid) {
+            // here would race the parent's own teardown. A call whose parent has
+            // ended has no root to die with.
+            if !self.tasks.is_root(&tid) && !self.tasks.is_orphan_dispatch(&tid) {
                 continue;
             }
             let out = self.cancel_task(&tid).await;
@@ -853,14 +855,16 @@ impl Kernel {
         // its `cancelled` outcome (and its settle row) a few turns after the abort;
         // the stop that follows flushes the last rows, so it must not start before
         // those endings exist. Bounded: a batch that never settles is not waited
-        // on forever.
+        // on forever. AND EVERY SETTLE IS HANDED ON: its continuation (a chat storing the
+        // reply its call got) runs before the last flush too.
         let deadline = tokio::time::Instant::now() + SETTLE_TIMEOUT;
         while tokio::time::Instant::now() < deadline
-            && self
-                .ledger
-                .unsettled()
-                .iter()
-                .any(|eid| !self.tasks.contains(&crate::tasks::TaskId(*eid)))
+            && (self.tasks.finishing(&mine)
+                || self
+                    .ledger
+                    .unsettled()
+                    .iter()
+                    .any(|eid| !self.tasks.contains(&crate::tasks::TaskId(*eid))))
         {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
@@ -1348,7 +1352,17 @@ impl Kernel {
                 // isn't registered. Root has no handler_module so
                 // always loads.
                 if let Some(hm) = rec.handler_module.as_deref() {
-                    if self.bundles.get(hm).is_none() {
+                    if let Some(b) = self.bundles.get(hm) {
+                        // A field the record's bundle would refuse at a write (one it no
+                        // longer has) loads as it is and does nothing: said here, by name
+                        if let Err(r) = b.check_record("load", &rec.meta) {
+                            crate::elog!(
+                                "[kernel] agent {}: {}",
+                                rec.id,
+                                crate::refusal::error_text(&r).unwrap_or_default(),
+                            );
+                        }
+                    } else {
                         crate::elog!(
                             "[kernel] skipping agent {}: bundle {} not installed in this runtime",
                             rec.id,

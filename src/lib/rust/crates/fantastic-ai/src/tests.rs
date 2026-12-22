@@ -1679,7 +1679,8 @@ async fn compact_returns_projection_with_summary() {
     let proj = crate::model_format::pass::settled(&pass, None, |p| {
         crate::strategies::compact(&b, &[], 4, 1_000_000, p)
     })
-    .await;
+    .await
+    .unwrap();
     assert_eq!(proj.summary.as_deref(), Some("SUMMARY"));
     assert!(!proj.omitted_marker);
     // recent verbatim, NO fabricated summary message in the body — plus the PINNED first
@@ -3366,6 +3367,7 @@ async fn every_model_call_carries_the_layer_default_timeout() {
             a.clone(),
             Arc::clone(&kernel),
             crate::route::Routed {
+                own: crate::route::Born::of(&kernel, a.as_str()),
                 dialect: crate::dialect::by_id(crate::dialect::DEFAULT_ID),
                 text: call,
                 clients: vec!["probe".to_string()],
@@ -3432,6 +3434,7 @@ async fn a_malformed_timeout_arg_is_refused_by_name() {
             a.clone(),
             Arc::clone(&kernel),
             crate::route::Routed {
+                own: crate::route::Born::of(&kernel, a.as_str()),
                 dialect: crate::dialect::by_id(crate::dialect::DEFAULT_ID),
                 text: call,
                 clients: vec!["probe".to_string()],
@@ -3486,6 +3489,7 @@ async fn a_reply_to_naming_no_agent_dispatches_nothing_and_says_so() {
             a.clone(),
             Arc::clone(&kernel),
             crate::route::Routed {
+                own: crate::route::Born::of(&kernel, a.as_str()),
                 dialect: crate::dialect::by_id(crate::dialect::DEFAULT_ID),
                 text: call,
                 clients: vec!["probe".to_string()],
@@ -3513,6 +3517,36 @@ async fn a_reply_to_naming_no_agent_dispatches_nothing_and_says_so() {
         "the agents never went quiet"
     );
     assert_eq!(sb.passes_served(), 0, "the call must not have run");
+}
+
+/// #1318: a `reply_to` naming an agent the model may not `send` to is told as one that
+/// names nobody, and the call does not run: its reply could not be handed over.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reply_to_an_agent_the_model_may_not_message_dispatches_nothing() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a) = mk_kernel(&tmp, "rt_noline").await;
+    let b = add_peer(&kernel, &tmp, &a).await;
+    // live, and `a` holds no line on it
+    let hidden = add_peer(&kernel, &tmp, &b).await;
+    add_peer(&kernel, &tmp, &a).await;
+    let done = r#"{"name":"done","arguments":{}}"#;
+    let call = call_envelope(
+        b.as_str(),
+        json!({"type": "send", "text": "hi", "client_id": "probe"}),
+        Some(hidden.as_str()),
+    );
+    let sa = script(&a, vec![pass(call), pass(done)], Duration::ZERO);
+    let sb = script(&b, vec![pass(done)], Duration::ZERO);
+    let go = json!({"type": "send", "text": "go", "client_id": "probe"});
+    fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), go)]).await;
+    assert!(settle(&kernel).await, "the agents never went quiet");
+    assert_eq!(sb.passes_served(), 0, "the call must not have run");
+    assert_eq!(sa.passes_served(), 2, "the model is told");
+    let told = sa.request(1);
+    assert!(
+        told.contains(&format!("reply_to='{hidden}' names no agent")),
+        "{told}"
+    );
 }
 
 /// A pass whose calls all carried `reply_to:null` DISPATCHED REAL WORK. It is
@@ -4107,6 +4141,7 @@ async fn a_batch_of_calls_without_reply_to_all_come_back() {
             a.clone(),
             Arc::clone(&kernel),
             crate::route::Routed {
+                own: crate::route::Born::of(&kernel, a.as_str()),
                 dialect: crate::dialect::by_id(crate::dialect::DEFAULT_ID),
                 text,
                 clients: vec!["probe".to_string()],
@@ -5744,6 +5779,48 @@ async fn long_head(kernel: &Arc<Kernel>, backend: &AgentId, strategy: &str) -> i
         ).await;
     }
     goal
+}
+
+/// #1318: the rows stored among the unread messages (an ack, a late reply, the answer a
+/// message arrived under) stay in the view a recall writes, each in its place.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_recall_keeps_the_rows_stored_among_the_unread_messages() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel(&tmp, "recall_among").await;
+    let mut put = Vec::new();
+    for row in [
+        json!({"role": "user", "content": "the task"}),
+        json!({"role": "user", "content": "first unread"}),
+        json!({"role": "user", "content": "[reply to 7 \u{b7} w2 send]\n{\"accepted\":true}"}),
+        json!({"role": "user", "kind": "late", "content": "a late reply"}),
+        json!({"role": "user", "content": "last unread"}),
+    ] {
+        put.push(put_row(&kernel, &backend, row).await);
+    }
+    let provider: Arc<dyn Provider> = Arc::new(MockProvider {
+        script: script_for(&backend),
+    });
+    let decl = crate::model_format::pass::Pass::for_test(provider).decl;
+    let ids = fantastic_kernel::test_support::as_agent(backend.clone(), async {
+        let me = crate::assembly::self_reflect(&backend, &kernel).await;
+        let window = crate::constants::DEFAULT_CONTEXT_WINDOW;
+        let unread = [put[1], put[4]];
+        crate::retrieval::recalled(&backend, true, &kernel, None, decl, window, None, &unread, &me)
+            .await
+            .expect("recall");
+        let view = crate::memory::load_view(&backend, &kernel).await;
+        view.expect("store read").expect("a view")["ids"].clone()
+    })
+    .await;
+    let ids: Vec<i64> = ids
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["id"].as_i64())
+        // beside the row the recall itself wrote
+        .filter(|id| put.contains(id))
+        .collect();
+    assert_eq!(ids, put, "every row, in its place");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -7940,7 +8017,10 @@ async fn delete_drops_every_row_but_the_incarnation() {
         .unwrap()
         .insert(id.clone(), ["x".to_string()].into());
     let mem = crate::memory::mem(&kernel);
-    mem.heads.lock().unwrap().insert(id.clone(), vec![]);
+    mem.heads
+        .lock()
+        .unwrap()
+        .insert(id.clone(), Arc::default());
     mem.bodies.lock().unwrap().insert(id.clone(), vec![]);
     mem.watchers.lock().unwrap().insert(id.clone(), vec![]);
     let incarnation = crate::state::incarnation(&kernel, &backend);
@@ -8135,6 +8215,9 @@ mod no_thinking_leak;
 /// A chain in flight across a kernel restart (#726).
 #[path = "tests_restart.rs"]
 mod restart;
+/// A stop, a pause or a message that lands between two store writes (#1318).
+#[path = "tests_stop_windows.rs"]
+mod stop_windows;
 /// The person's questions: asked by the chat of itself, held in its history (#1260).
 #[path = "tests_asked.rs"]
 mod tests_asked;
@@ -9579,12 +9662,19 @@ pub(crate) fn echo_entered(model: &str) -> Arc<tokio::sync::Notify> {
 #[async_trait]
 impl Provider for EchoWords {
     async fn chat(&self, m: &[Value], _x: Option<i64>) -> Result<ProviderStream, ProviderError> {
-        // `m-gated`: the pass waits on `echo_gate` before it answers `done`
+        // `m-gated`: the pass waits on `echo_gate` before it answers `done` (`m-gated-call`:
+        // a call to `slow` whose reply goes nowhere)
         if self.0.starts_with("m-gated") {
             echo_entered(&self.0).notify_one();
             echo_gate(&self.0).notified().await;
+            let text = if self.0 == "m-gated-call" {
+                let work = json!({"type": "send", "text": "work", "ms": 1});
+                call_envelope("slow", work, Some("null"))
+            } else {
+                "released {\"name\":\"done\",\"arguments\":{}}".to_string()
+            };
             return Ok(Box::pin(futures_util::stream::iter(vec![Ok(
-                ProviderEvent::Token("released {\"name\":\"done\",\"arguments\":{}}".to_string()),
+                ProviderEvent::Token(text),
             )])));
         }
         // `m-reask`: a malformed answer, then (re-asked) a good one
@@ -10215,6 +10305,7 @@ async fn a_call_to_a_peer_agent_asks_the_peers_schema_as_a_step() {
             a.clone(),
             Arc::clone(&kernel),
             crate::route::Routed {
+                own: crate::route::Born::of(&kernel, a.as_str()),
                 dialect: crate::dialect::by_id(crate::dialect::DEFAULT_ID),
                 text: call,
                 clients: vec!["probe".to_string()],

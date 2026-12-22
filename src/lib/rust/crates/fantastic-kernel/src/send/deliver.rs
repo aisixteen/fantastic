@@ -24,13 +24,18 @@
 //! execution stays open (its `ps` row, its deadline, `cancel`) until
 //! [`Kernel::settle_deferred`] gives the outcome. One that comes after the
 //! execution already ended (its deadline, a cancel) is late and wakes nothing.
+//!
+//! A CONTINUATION IS A STEP of the execution that made its call, while that one is
+//! open ([`Kernel::as_step`]): its calls are that execution's children, and a killed
+//! execution's continuations start nothing. A kernel that is stopping takes a
+//! continuation's calls: the settle they carry on is work it already took in.
 
 use super::{current_sender, origin_scope, CURRENT_ORIGIN, CURRENT_SENDER};
 use crate::agent::AgentId;
 use crate::kernel::Kernel;
 use crate::outcome::{Item, Outcome, Status};
 use crate::rows::Row;
-use crate::tasks::{current_task, TaskId};
+use crate::tasks::{current_task, TaskId, CURRENT_KILLED, CURRENT_TASK};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -112,6 +117,11 @@ impl DeferTable {
     /// `None` when the handler did not defer.
     pub(crate) fn waiting(&self, pid: TaskId) -> Option<tokio::sync::oneshot::Receiver<Outcome>> {
         self.lock().get_mut(&pid.0).and_then(|s| s.rx.take())
+    }
+
+    /// Does `pid` still wait for the settle its handler deferred?
+    fn open(&self, pid: TaskId) -> bool {
+        self.lock().get(&pid.0).is_some_and(|s| s.tx.is_some())
     }
 
     /// The execution ended: a settle for it from now on is late.
@@ -249,6 +259,34 @@ impl Kernel {
                 || b.dynamic_verbs(&agent, self)
                     .iter()
                     .any(|v| v.name == "reply")
+        })
+    }
+
+    /// `then`, run as a STEP of the dispatch that registers it here: in its task while
+    /// its execution is open (deferred, not settled), with its killed flag, so a cancel or
+    /// a deadline reaches every call of a chain and not only the first. An execution that
+    /// ended leaves the continuation on its own, and a fork's is on its own always. Its
+    /// calls pass the drain gate: they finish work the kernel already took in.
+    pub(crate) fn as_step(self: &Arc<Self>, then: Then) -> Then {
+        let step = current_task()
+            .filter(|t| self.tasks.is_dispatch(t))
+            .zip(CURRENT_KILLED.try_with(Arc::clone).ok());
+        let kernel = Arc::clone(self);
+        Box::new(move |out| {
+            Box::pin(super::with_shutdown(async move {
+                match step {
+                    Some((pid, killed))
+                        if killed.load(std::sync::atomic::Ordering::SeqCst)
+                            || kernel.defers.open(pid) =>
+                    {
+                        let run = async move { then(out).await };
+                        CURRENT_TASK
+                            .scope(pid, CURRENT_KILLED.scope(killed, run))
+                            .await;
+                    }
+                    _ => then(out).await,
+                }
+            }))
         })
     }
 

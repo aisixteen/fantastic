@@ -65,9 +65,9 @@ pub fn no_payload_error(target: &str) -> String {
 }
 
 /// HAND `text` TO `dest` as a message. `born` is `dest`'s incarnation (and, to the agent
-/// itself, how often its work was stopped) when the routing decided it: a reply that
-/// crosses its next boot answers a call the previous incarnation made, and one that
-/// crosses a `stop` answers work the stop ended; each is kept as a `late` row that
+/// itself, how often its work was stopped and cleared) when the routing decided it: a reply
+/// that crosses its next boot answers a call the previous incarnation made, and one that
+/// crosses a `stop` or a clear answers work it ended; each is kept as a `late` row that
 /// wakes nothing.
 ///
 /// To the agent itself the message is an arrival ([`crate::life::arrive`]); `wakes`
@@ -108,31 +108,34 @@ pub(crate) async fn deliver_with(
     let target_agent = AgentId::from(dest);
     let late = crate::state::incarnation(kernel, &target_agent) != born.0;
     if dest == self_id.as_str() {
-        if late || born.1 != crate::life::stops(kernel, self_id) {
-            let (k, me) = (Arc::clone(kernel), self_id.clone());
-            // owed while its row is out
-            crate::life::owe(kernel, self_id, 1);
-            crate::verbs::save_late(self_id, kernel, text, (), move |(), r| async move {
-                if let Err(e) = r {
-                    fantastic_kernel::elog!("  [ai] {me}: a late reply could not be kept: {e}");
-                }
-                crate::life::owe(&k, &me, -1);
-            })
-            .await;
-            return;
-        }
-        let m = crate::life::Incoming {
+        let own = OwnReply {
             text: text.to_string(),
             client_id: client_id.to_string(),
-            origin: self_id.as_str().to_string(),
+            born,
             notice,
+            wakes,
             attached,
         };
-        let me = self_id.clone();
-        crate::life::arrive(kernel, self_id, m, wakes, (), move |(), r| async move {
-            if let Err(e) = r {
-                fantastic_kernel::elog!("  [ai] {me}: a reply could not be stored: {}", e.0);
-            }
+        let (k, me) = (Arc::clone(kernel), self_id.clone());
+        let again = own.clone();
+        // owed until its row landed or was given up
+        let owed = crate::life::Owed::new(kernel, self_id);
+        own.store(kernel, self_id, move |e| async move {
+            // THE REPLY IS KEPT WHILE THE STORE REFUSES IT: its call has acted, and nobody
+            // else tells the model. Written once more when the store takes rows again
+            fantastic_kernel::elog!("  [ai] {me}: a reply could not be stored yet: {}", e.0);
+            fantastic_kernel::spawn_inherit(async move {
+                let lost = me.clone();
+                let said = move |e: crate::memory::MemoryStoreError| async move {
+                    fantastic_kernel::elog!("  [ai] {lost}: a reply could not be stored: {}", e.0);
+                    owed.release();
+                };
+                if k.store_takes_rows().await {
+                    again.store(&k, &me, said).await;
+                } else {
+                    said(e).await;
+                }
+            });
         })
         .await;
         return;
@@ -169,19 +172,68 @@ pub(crate) async fn deliver_with(
     }
 }
 
-/// A destination's incarnation and how often its work was stopped, read when the
-/// routing decided a delivery.
-#[derive(Clone, Copy, Default)]
-pub(crate) struct Born(u64, u64);
+/// A reply (or this layer's own word) on its way into the agent's own memory.
+#[derive(Clone)]
+struct OwnReply {
+    text: String,
+    client_id: String,
+    born: Born,
+    notice: bool,
+    wakes: bool,
+    attached: Option<crate::images::Attached>,
+}
+
+impl OwnReply {
+    /// Its row written: an arrival, or a `late` row when the work it answers is over by now
+    /// ([`deliver`]); `refused` runs when the store does not take it.
+    async fn store<F, Fut>(self, kernel: &Arc<Kernel>, self_id: &AgentId, refused: F)
+    where
+        F: FnOnce(crate::memory::MemoryStoreError) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = ()> + Send + 'static,
+    {
+        if self.born != Born::of(kernel, self_id.as_str()) {
+            crate::verbs::save_late(self_id, kernel, &self.text, refused, |refused, r| async {
+                if let Err(e) = r {
+                    refused(e).await;
+                }
+            })
+            .await;
+            return;
+        }
+        let m = crate::life::Incoming {
+            text: self.text,
+            client_id: self.client_id,
+            origin: self_id.as_str().to_string(),
+            notice: self.notice,
+            attached: self.attached,
+        };
+        crate::life::arrive(
+            kernel,
+            self_id,
+            m,
+            self.wakes,
+            refused,
+            |refused, r| async {
+                if let Err(e) = r {
+                    refused(e).await;
+                }
+            },
+        )
+        .await;
+    }
+}
+
+/// A destination's incarnation, how often its work was stopped and how often it started a new
+/// thread (a `context_clear`), read when the routing decided a delivery.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Born(u64, u64, u64);
 
 impl Born {
     /// `dest`'s, now.
     pub(crate) fn of(kernel: &Kernel, dest: &str) -> Self {
         let id = AgentId::from(dest);
-        Self(
-            crate::state::incarnation(kernel, &id),
-            crate::life::stops(kernel, &id),
-        )
+        let (stops, clears) = crate::life::ends(kernel, &id);
+        Self(crate::state::incarnation(kernel, &id), stops, clears)
     }
 }
 
@@ -616,7 +668,7 @@ async fn keep_note(
 /// THE JOBS THIS AGENT'S CALLS STARTED (#961), by `(agent, job_id)`: the chain of the
 /// call that started each: its incarnation, stops and clears when the routing decided). Kept on the kernel past a delete, as the
 /// incarnation is: a job of a deleted agent's chain is still that chain's.
-type JobChains = Mutex<HashMap<(String, i64), (Born, u64)>>;
+type JobChains = Mutex<HashMap<(String, i64), Born>>;
 
 fn jobs(kernel: &Kernel) -> Arc<JobChains> {
     kernel.extension::<JobChains>("ai_core.job_chains")
@@ -644,20 +696,14 @@ pub(crate) fn job_ended(kernel: &Kernel, self_id: &AgentId, text: &str) -> bool 
     let Some(job) = ended_job_id(text) else {
         return false;
     };
-    let Some((born, clears)) = jobs(kernel)
+    let Some(born) = jobs(kernel)
         .lock()
         .expect("jobs poisoned")
         .remove(&(self_id.as_str().to_string(), job))
     else {
         return false;
     };
-    let now = Born::of(kernel, self_id.as_str());
-    let cleared = state_for(kernel, self_id)
-        .life
-        .lock()
-        .expect("life poisoned")
-        .clears;
-    now.0 != born.0 || now.1 != born.1 || cleared != clears
+    born != Born::of(kernel, self_id.as_str())
 }
 
 /// Drop a deleted agent's open inquiries ([`crate::verbs::on_delete`]).
@@ -670,6 +716,8 @@ pub(crate) fn forget(kernel: &Kernel, self_id: &str) {
 
 /// What one pass's routing takes: its answer and where it came from.
 pub(crate) struct Routed {
+    /// The agent's own incarnation, stops and clears when its pass ended.
+    pub(crate) own: Born,
     /// The answer's raw text (thinking marked).
     pub(crate) text: String,
     /// The client id of the pass.
@@ -789,6 +837,7 @@ async fn route_typed(
     peer_schemas: PeerSchemas,
 ) {
     let Routed {
+        own,
         text,
         client_id,
         clients,
@@ -971,9 +1020,15 @@ async fn route_typed(
         // answer goes, never an argument the target sees; one naming no agent would
         // fail the delivery on that missing agent's inbox, so nobody sees it and the
         // model never learns what its call did. Nothing is dispatched; the model is
-        // told. A peer address (`<guid>|<agent>`) is the peer's to resolve.
+        // told. An agent this one may not `send` to is nobody to it: the same answer. A peer
+        // address (`<guid>|<agent>`) is the peer's to resolve.
         if let Some(rt) = reply_to.as_deref() {
-            if rt != self_id.as_str() && !rt.contains('|') && kernel.resolve_target(rt).is_none() {
+            let reached = || {
+                kernel
+                    .resolve_target(rt)
+                    .is_some_and(|a| kernel.may_call(&self_id, "send", &a.id))
+            };
+            if rt != self_id.as_str() && !rt.contains('|') && !reached() {
                 let verb = match args.get("payload") {
                     Some(Value::Object(p)) => {
                         p.get("type").map_or("?".to_string(), crate::helpers::shown)
@@ -1178,16 +1233,9 @@ async fn route_typed(
         token: message_id.map_or_else(mint_batch_token, |t| t.to_string()),
         cap: crate::context::inline_cap(&meta, model_window),
         dialect,
-        // this agent's own chain, read now: a job a call of it starts is this chain's,
-        // even when a clear lands before the `start` replies
-        own: (
-            Born::of(&kernel, self_id.as_str()),
-            state_for(&kernel, &self_id)
-                .life
-                .lock()
-                .expect("life poisoned")
-                .clears,
-        ),
+        // this agent's own chain: a job a call of it starts is this chain's, even when a
+        // clear lands before the `start` replies
+        own,
         left: tokio::sync::Mutex::new(units.iter().filter(|u| u.idx.is_some()).fold(
             HashMap::new(),
             |mut m, u| {
@@ -1204,7 +1252,11 @@ async fn route_typed(
     // reboots meanwhile is still judged against the incarnation this pass addressed.
     let born: HashMap<String, Born> = owed
         .keys()
-        .map(|d| (d.clone(), Born::of(&kernel, d)))
+        .map(|d| {
+            let to_self = d == self_id.as_str();
+            let b = if to_self { own } else { Born::of(&kernel, d) };
+            (d.clone(), b)
+        })
         .collect();
     let mut seen: HashMap<String, usize> = HashMap::new();
     let mut said: Vec<(String, Vec<String>)> = Vec::new();
@@ -1309,7 +1361,7 @@ struct Batch {
     dialect: &'static crate::dialect::Dialect,
     /// This agent's own incarnation, stops and clears when the routing decided: the
     /// chain a job its calls start belongs to.
-    own: (Born, u64),
+    own: Born,
     /// The dispatched calls whose reply has not landed yet, by where the reply goes.
     /// Held from the count to the hand-over of the reply that says it, so the last reply
     /// handed over never says that one still runs.
@@ -1473,13 +1525,22 @@ impl Reply {
                 &body,
             );
             let ack = o.verb == "send" && out.status == Status::Completed && is_ack_text(&text);
+            // THE AGENT'S OWN CLEAR: its reply is the first the new thread reads
+            let mut born = self.born;
+            if o.verb == "context_clear"
+                && o.target == me.as_str()
+                && o.dest == me.as_str()
+                && out.status == Status::Completed
+            {
+                born.2 = crate::life::ends(kernel, me).1;
+            }
             deliver_with(
                 kernel,
                 me,
                 &o.dest,
                 &text,
                 &self.batch.client_id,
-                self.born,
+                born,
                 false,
                 !ack,
                 attached,
@@ -1637,15 +1698,29 @@ pub(crate) fn route_deadline(kernel: &Kernel) -> f64 {
 /// told by its own dead letter.
 /// Never silent. A call made inside a dispatch (a pass's own store or provider call)
 /// is the pass's plumbing, not the agent's work: the cut message that ran the pass
-/// says it. An agent with messages stored and unread at the stop is told too. Nothing cut
-/// and nothing unread, nothing told.
+/// says it. An agent with messages stored and unread at the stop is told too, and one whose
+/// last answer made calls of which nothing is stored (the kill came before they went out).
+/// Nothing cut and nothing unread, nothing told.
 pub(crate) async fn resume_cut(
     kernel: &Arc<Kernel>,
     self_id: &AgentId,
     cut: &[fantastic_kernel::executions::CutCall],
-    unread: usize,
+    crate::life::Left { unread, unheard }: crate::life::Left,
 ) {
     let me = self_id.as_str();
+    // a call of its own that was cut is told below: the answer's calls had gone out
+    let store = crate::memory::store_of(self_id, kernel).ok();
+    let went = cut.iter().any(|c| {
+        c.caller.as_deref() == Some(me)
+            && c.verb.as_deref() != Some("complete")
+            && store.as_ref().is_none_or(|s| s.as_str() != c.target)
+    });
+    let no_record = (unheard > 0 && !went).then(|| {
+        crate::model_format::fill(
+            crate::model_format::texts::RESTART_NO_RECORD,
+            &[("n", &unheard.to_string())],
+        )
+    });
     let lines: Vec<String> = cut
         .iter()
         .filter_map(|c| {
@@ -1696,16 +1771,21 @@ pub(crate) async fn resume_cut(
         .collect();
     if lines.is_empty() {
         // no call was cut, but messages were stored and unread at the stop: told too
-        if unread > 0 {
-            let text = crate::model_format::fill(
+        let waiting = (unread > 0).then(|| {
+            crate::model_format::fill(
                 crate::model_format::texts::RESTART_UNREAD,
                 &[("n", &unread.to_string())],
-            );
-            crate::life::notice(kernel, self_id, &text, self_id.as_str()).await;
+            )
+        });
+        let told: Vec<String> = no_record.into_iter().chain(waiting).collect();
+        if !told.is_empty() {
+            crate::life::notice(kernel, self_id, &told.join("\n"), self_id.as_str()).await;
         }
         return;
     }
     let text = crate::REFUSALS.render("route.restart", &[("lines", &lines.join("\n"))]);
+    let told: Vec<String> = std::iter::once(text).chain(no_record).collect();
+    let text = told.join("\n");
     // no arrival carries this notice: the agent's own id is its client
     crate::life::notice(kernel, self_id, &text, self_id.as_str()).await;
 }
@@ -1738,6 +1818,18 @@ pub(crate) fn acts(text: &str) -> bool {
     calls_of(crate::grammar::Grammar::shipped(), text)
         .iter()
         .any(acting)
+}
+
+/// How many calls of an answer bring their reply back to the agent that wrote it.
+pub(crate) fn awaited(me: &str, text: &str) -> usize {
+    calls_of(crate::grammar::Grammar::shipped(), text)
+        .iter()
+        .filter(|c| !control(&c.name))
+        .filter(|c| match c.arguments.get("reply_to") {
+            None => true,
+            Some(to) => to.as_str().is_some_and(|t| t == "self" || t == me),
+        })
+        .count()
 }
 
 /// Whether `name` is a control call, not a dispatch: every tool but `send` ends or answers

@@ -125,6 +125,8 @@ pub struct ExecState {
     inner: std::sync::Mutex<Inner>,
     /// A row was put.
     wake: tokio::sync::Notify,
+    /// A flush landed ([`Kernel::store_takes_rows`]).
+    landed: tokio::sync::Notify,
     lock: tokio::sync::Mutex<()>,
 }
 
@@ -133,6 +135,7 @@ impl Default for ExecState {
         Self {
             inner: std::sync::Mutex::new(Inner::default()),
             wake: tokio::sync::Notify::new(),
+            landed: tokio::sync::Notify::new(),
             lock: tokio::sync::Mutex::new(()),
         }
     }
@@ -537,6 +540,21 @@ impl Kernel {
         json!({"started": true, "store": store.id.0, "booted": booted})
     }
 
+    /// THE MEMORY STORE TAKES ROWS: `true` once the flusher's next write lands, whenever that
+    /// is, so a row the store refused may be written again. `false` at once when no flusher
+    /// runs (a kernel not started, or stopping).
+    pub async fn store_takes_rows(&self) -> bool {
+        if !self.started() || self.draining() {
+            return false;
+        }
+        let landed = self.exec.landed.notified();
+        tokio::pin!(landed);
+        landed.as_mut().enable();
+        self.exec.wake.notify_one();
+        landed.await;
+        true
+    }
+
     /// The flush loop: wake on a new row and write what is held, at once, in
     /// bounded batches. ONE write is in flight; rows put meanwhile (their wake is
     /// kept) go in the next batch, which starts the moment this one ends. No timer
@@ -557,6 +575,9 @@ impl Kernel {
                     tokio::time::sleep(RETRY_AFTER_REFUSAL).await;
                 }
                 let out = self.flush_held().await;
+                if out.get("error").is_none() {
+                    self.exec.landed.notify_waiters();
+                }
                 match (out.get("error"), stalled.as_mut()) {
                     (Some(e), None) => {
                         crate::elog!(
@@ -767,7 +788,18 @@ impl Kernel {
                     return Err(first);
                 };
                 refused.retain(|(id, _)| *id < last);
-                for (id, e) in &refused {
+                // THE STORE MAY HAVE TAKEN ROWS AGAIN ONLY PART WAY (space came back): a row
+                // refused before one it took is tried once more, now that it takes them
+                let mut alone: Vec<(i64, Value)> = Vec::new();
+                for (id, e) in refused {
+                    let row: Vec<_> = held.iter().filter(|(h, _)| *h == id).cloned().collect();
+                    if self.append_rows(store, render(&row)).await.is_ok() {
+                        kept.extend(rows.iter().filter(|r| r.0 == id).copied());
+                    } else {
+                        alone.push((id, e));
+                    }
+                }
+                for (id, e) in &alone {
                     crate::elog!(
                         "  [kernel] the store {} refuses execution row {id} on its own ({e}): dead-lettered, the kernel goes on",
                         quote_str(&store.id.0),
@@ -1797,6 +1829,8 @@ mod a_row_the_store_holds_tests {
         /// Refuse an `append` that would hold more rows than this (a disk that fills up);
         /// `usize::MAX`: no limit.
         room: Arc<AtomicUsize>,
+        /// Refuse this many more `append`s (a disk that is full until space comes back).
+        full_for: Arc<AtomicUsize>,
     }
 
     #[async_trait::async_trait]
@@ -1845,7 +1879,13 @@ mod a_row_the_store_holds_tests {
                 }
                 Call::Append(a) => {
                     let id = |r: &Value| r["id"].as_i64().unwrap_or(0);
-                    if self.refuse_all {
+                    let full = |n: usize| n.checked_sub(1);
+                    if self.refuse_all
+                        || self
+                            .full_for
+                            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, full)
+                            .is_ok()
+                    {
                         return Ok(Some(json!({"error": "append: the disk is full"})));
                     }
                     if held.len() + a.rows.len() > self.room.load(Ordering::SeqCst) {
@@ -1889,6 +1929,7 @@ mod a_row_the_store_holds_tests {
                 refuse_all: false,
                 poison: None,
                 room: Arc::new(AtomicUsize::new(usize::MAX)),
+                full_for: Arc::default(),
             },
         );
         crate::test_support::register_root_loader(&mut reg);
@@ -1953,6 +1994,7 @@ mod a_row_the_store_holds_tests {
                 refuse_all: true,
                 poison: None,
                 room: Arc::new(AtomicUsize::new(usize::MAX)),
+                full_for: Arc::default(),
             },
         );
         crate::test_support::register_root_loader(&mut reg);
@@ -2000,6 +2042,7 @@ mod a_row_the_store_holds_tests {
                 refuse_all: false,
                 poison: Some("call"),
                 room: Arc::new(AtomicUsize::new(usize::MAX)),
+                full_for: Arc::default(),
             },
         );
         crate::test_support::register_root_loader(&mut reg);
@@ -2069,6 +2112,7 @@ mod a_row_the_store_holds_tests {
             refuse_all: false,
             poison: Some("settle"),
             room: Arc::new(AtomicUsize::new(usize::MAX)),
+            full_for: Arc::default(),
         })
         .await;
         let root = k.root().expect("root").id.clone();
@@ -2155,6 +2199,7 @@ mod a_row_the_store_holds_tests {
             refuse_all: false,
             poison: Some("call"),
             room: Arc::new(AtomicUsize::new(usize::MAX)),
+            full_for: Arc::default(),
         })
         .await;
         let root = k.root().expect("root").id.clone();
@@ -2220,6 +2265,7 @@ mod a_row_the_store_holds_tests {
             refuse_all: false,
             poison: None,
             room: Arc::clone(&room),
+            full_for: Arc::default(),
         })
         .await;
         // two rows of room left
@@ -2239,6 +2285,32 @@ mod a_row_the_store_holds_tests {
         );
     }
 
+    /// #1318: space comes back while the held rows go one by one: the ones refused before it
+    /// did are written too, none is dead-lettered.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn rows_refused_before_space_came_back_are_written() {
+        let held = Arc::new(Mutex::new(BTreeMap::new()));
+        let full_for = Arc::new(AtomicUsize::new(0));
+        let k = strict_kernel(Strict {
+            held: Arc::clone(&held),
+            refuse_all: false,
+            poison: None,
+            room: Arc::new(AtomicUsize::new(usize::MAX)),
+            full_for: Arc::clone(&full_for),
+        })
+        .await;
+        let put: Vec<i64> = (0..4).map(|_| probe_put(&k, None)).collect();
+        // the batch, the batch again, then the first two rows alone
+        full_for.store(4, Ordering::SeqCst);
+        let out = k.flush_executions().await;
+        assert!(out.get("error").is_none(), "{out}");
+        let stored = held.lock().unwrap();
+        for id in &put {
+            assert!(stored.contains_key(id), "row {id} was thrown away");
+            assert!(!k.rows.contains(*id), "row {id} is still held");
+        }
+    }
+
     /// #860: a reader that lags while the flusher writes the rows it missed to the store
     /// and takes them out of RAM re-reads them from the store, page by page, then the
     /// ones RAM still holds: every row, in id order, once.
@@ -2251,6 +2323,7 @@ mod a_row_the_store_holds_tests {
             refuse_all: false,
             poison: None,
             room: Arc::new(AtomicUsize::new(usize::MAX)),
+            full_for: Arc::default(),
         })
         .await;
         let mut tail = k.tail_rows(k.rows.next_id() - 1);
@@ -2321,6 +2394,7 @@ mod a_row_the_store_holds_tests {
             refuse_all: false,
             poison: None,
             room: Arc::new(AtomicUsize::new(usize::MAX)),
+            full_for: Arc::default(),
         })
         .await;
         let mut tail = k.tail_rows(k.rows.next_id() - 1);
@@ -2365,6 +2439,7 @@ mod a_row_the_store_holds_tests {
             refuse_all: false,
             poison: None,
             room: Arc::new(AtomicUsize::new(usize::MAX)),
+            full_for: Arc::default(),
         })
         .await;
         let mut tail = k.tail_rows(k.rows.next_id() - 1);
@@ -2421,6 +2496,7 @@ mod a_row_the_store_holds_tests {
             refuse_all: false,
             poison: None,
             room: Arc::new(AtomicUsize::new(usize::MAX)),
+            full_for: Arc::default(),
         })
         .await;
         let mut tail = k.tail_rows(k.rows.next_id() - 1);
@@ -2462,6 +2538,7 @@ mod a_row_the_store_holds_tests {
             refuse_all: false,
             poison: None,
             room: Arc::new(AtomicUsize::new(usize::MAX)),
+            full_for: Arc::default(),
         })
         .await;
         assert_eq!(k.exec.lock().durable_bound, k.rows.id_reserved());

@@ -670,3 +670,69 @@ async fn a_message_stored_during_a_pass_starts_the_next_pass_after_stop() {
         "the agent never went quiet"
     );
 }
+
+/// AN ANSWER THAT FINISHES WHILE THE KERNEL STOPS (#1318) sends its calls: they are steps of
+/// work the kernel took in. The call here has `reply_to: null`: were it dropped after the
+/// answer row, no start could tell.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_answer_that_ends_during_the_kernels_stop_sends_its_calls() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = base_kernel(&tmp, |k| {
+        k.bundles.register("echo_provider.tools", EchoProvider);
+        k.bundles.register("sleeper.tools", Sleeper);
+        k.bundles.register(
+            crate::chat::test_chat::HANDLER_MODULE,
+            crate::chat::test_chat::TestChat,
+        );
+    })
+    .await;
+    let chat = echo_chat(&kernel, "chat_stop", "prov_stop", "m-gated-call").await;
+    let slow = AgentId::from("slow");
+    let mut memory = fantastic_ram_store::test_support::memory_meta(
+        &kernel,
+        chat.as_str(),
+        json!({"cli": {"call": ["*"]}, "slow": {"call": ["*"]},
+               "prov_stop": {"call": ["complete", "watch"]}}),
+    )
+    .await;
+    let can = memory.remove("can").expect("the chat's lines");
+    for change in [
+        json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "sleeper.tools", "id": "slow"}),
+        json!({"type": "update_agent", "id": chat.as_str(), "can": can}),
+    ] {
+        let item = Item::new(AgentId::from("kernel_state"), change);
+        let r = fantastic_kernel::test_support::send_settled(&kernel, vec![item])
+            .await
+            .remove(0)
+            .result;
+        assert!(r.get("error").is_none(), "{r}");
+    }
+    let go = json!({"type": "send", "client_id": "cli", "text": "go"});
+    fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(chat.clone(), go)]).await;
+    crate::tests::until_noted(
+        "the provider's complete in flight",
+        &crate::tests::echo_entered("m-gated-call"),
+        || completes(&kernel, "prov_stop") == 1,
+    )
+    .await;
+    let k = Arc::clone(&kernel);
+    let stop = tokio::spawn(async move { k.shutdown_within(Duration::from_secs(10)).await });
+    while !kernel.draining() {
+        tokio::task::yield_now().await;
+    }
+    echo_gate("m-gated-call").notify_one();
+    stop.await.unwrap();
+    let head = crate::memory::cached_head(&chat, &kernel).expect("a head");
+    assert!(
+        head.iter().any(|r| r["role"] == json!("assistant")),
+        "the finished answer is kept: {head:?}"
+    );
+    let rows = fantastic_kernel::test_support::rows_about(&kernel, &slow);
+    let sent: Vec<_> = rows
+        .iter()
+        .filter(|r| r.get("kind") == Some(&json!("call")) && r.get("verb") == Some(&json!("send")))
+        .collect();
+    assert_eq!(sent.len(), 1, "the answer's call was lost: {rows:?}");
+    let status = sent[0].get("outcome").map(|o| &o["status"]);
+    assert_eq!(status, Some(&json!("completed")), "the stop waits for it");
+}

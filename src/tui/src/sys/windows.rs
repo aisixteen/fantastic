@@ -77,6 +77,20 @@ pub(crate) fn interrupt() -> io::Result<Interrupt> {
     tokio::signal::windows::ctrl_c()
 }
 
+/// The hangup: a Unix signal, so it never comes here.
+pub(crate) struct Hangup;
+
+impl Hangup {
+    pub(crate) async fn recv(&mut self) {
+        std::future::pending().await
+    }
+}
+
+/// The hangup (none on Windows).
+pub(crate) fn hangup() -> io::Result<Hangup> {
+    Ok(Hangup)
+}
+
 /// `fantastic __ctrl_break <pid>` — THE STOP HELPER. A host with no console
 /// (the desktop app) cannot reach a canvas's process group:
 /// `GenerateConsoleCtrlEvent` reaches a group only through a console the caller

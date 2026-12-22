@@ -36,10 +36,11 @@ pub(crate) fn cut(
 }
 
 async fn cut_now(kernel: &Arc<Kernel>, agent_id: &AgentId, next: Next) {
-    let Some(entry) = crate::state::take_current(kernel, agent_id) else {
+    // nothing to cut: no pass runs, or its answer is finished and being stored, so the
+    // message is read by the next pass
+    let Some(entry) = crate::life::supersede_if(kernel, agent_id, |c| c.answer.is_none()) else {
         return next().await;
     };
-    crate::life::supersede(kernel, agent_id);
     // the request in flight: an in-process provider's read drops its stream on the abort;
     // the kernel's cancel reaches the provider's `complete`
     entry.abort.notify_one();
@@ -60,7 +61,6 @@ async fn cut_now(kernel: &Arc<Kernel>, agent_id: &AgentId, next: Next) {
         p.publisher.push(evs, true).await;
         parts_guard = Some(p);
     }
-    let (shown, _) = crate::stream_parts::stop_rows(&entry.text_so_far, "");
     let mut detail = serde_json::Map::new();
     detail.insert("reason".to_string(), json!("cancelled"));
     detail.insert("send_id".to_string(), json!(entry.send_id));
@@ -68,7 +68,8 @@ async fn cut_now(kernel: &Arc<Kernel>, agent_id: &AgentId, next: Next) {
     let client_id = entry.client_id.clone();
     let mut rows = Vec::new();
     let mut partial_id = None;
-    if shown.is_some() {
+    // whatever it had written: a thought or a call alone is work cut off too
+    if !entry.text_so_far.trim().is_empty() {
         let id = kernel.mint_id();
         partial_id = Some(id);
         let mut row = json!({

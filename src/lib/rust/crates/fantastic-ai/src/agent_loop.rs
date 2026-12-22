@@ -114,6 +114,31 @@ pub fn incoming_row(text: &str, id: i64, parent: Option<i64>, notice: bool) -> V
     row
 }
 
+/// The in-flight entry of a pass over `tail`; `None` for no message.
+pub(crate) fn entry_of(tail: &[Arrival]) -> Option<CurrentEntry> {
+    let (first, last) = (tail.first()?, tail.last()?);
+    Some(CurrentEntry {
+        client_id: first.client_id.clone(),
+        text: last.text.clone(),
+        send_id: first.send_id.clone(),
+        queued_at: first.at,
+        origin: last.origin.clone(),
+        started_at: crate::helpers::now_secs(),
+        phase: "thinking".to_string(),
+        text_so_far: String::new(),
+        last_tool: None,
+        task_id: None,
+        parts: None,
+        stopped_by: None,
+        notice: tail.iter().all(|a| a.notice),
+        abort: Arc::new(tokio::sync::Notify::new()),
+        answers: last.row_id,
+        tail: tail.to_vec(),
+        answer: None,
+        request: 0,
+    })
+}
+
 /// What one pass is: whose, which, what it reads, and how it asks.
 pub(crate) struct Run {
     kernel: Arc<Kernel>,
@@ -131,9 +156,6 @@ pub(crate) struct Run {
     parent: i64,
     /// Link failures retried so far (`transport_retries`).
     retried: u32,
-    /// When the pass's ceiling (`send_timeout`) ends: its attempts share it; a link
-    /// retry starts it again.
-    deadline: std::time::Instant,
     /// The conversation the pass reads, as its history step read it ([`gather`]).
     history: crate::memory::MemResult<Vec<Value>>,
     /// The agent's own `reflect`, as its reflect step read it: the system block's self.
@@ -202,6 +224,7 @@ pub(crate) async fn run_generation(
         at: crate::helpers::now_secs(),
         notice: false,
     }];
+    *state.current_meta.lock().expect("current poisoned") = entry_of(&tail);
     begin_pass(Arc::clone(kernel), self_id.clone(), epoch, tail, Some(tx)).await;
     rx.await.unwrap_or_else(|_| {
         Err(GenFailure::Provider(ProviderError::cancelled(
@@ -288,6 +311,10 @@ impl Begin {
     /// its answer row; in the sent order it follows that answer) gets the wake notice after
     /// it (a step), then the run is built.
     async fn read(self, rows: crate::memory::MemResult<Vec<Value>>) {
+        // a `stop` meanwhile ended the pass: nothing of it goes on
+        if !crate::life::is_current(&self.kernel, &self.self_id, self.epoch) {
+            return;
+        }
         let answered = rows.as_ref().ok().and_then(|rows| {
             rows.iter()
                 .rev()
@@ -297,9 +324,9 @@ impl Begin {
         });
         let first = self.tail.iter().map(|a| a.row_id).min();
         let meanwhile = matches!((answered, first), (Some(a), Some(f)) if f < a);
-        if !meanwhile {
+        let Some(last) = self.tail.last().map(|a| a.row_id).filter(|_| meanwhile) else {
             return self.run().await;
-        }
+        };
         let text = arrived_notice(self.tail.len());
         let m = crate::life::Incoming {
             text: text.clone(),
@@ -309,7 +336,8 @@ impl Begin {
             attached: None,
         };
         let (k, me) = (Arc::clone(&self.kernel), self.self_id.clone());
-        crate::life::arrive(&k, &me, m, false, self, move |mut b, r| async move {
+        let own = crate::life::Wake::Own(last);
+        crate::life::arrive_with(&k, &me, m, own, self, move |mut b, r| async move {
             if let Ok(row_id) = r {
                 b.tail.push(Arrival {
                     row_id,
@@ -338,30 +366,22 @@ impl Begin {
             client_id,
             observe,
         } = self;
-        let (Some(first), Some(last)) = (tail.first().cloned(), tail.last().cloned()) else {
+        let Some(last) = tail.last().cloned() else {
             crate::life::end(&kernel, &self_id, epoch);
             return;
         };
-        *state.current_meta.lock().expect("current poisoned") = Some(CurrentEntry {
-            client_id: client_id.clone(),
-            text: last.text.clone(),
-            send_id: first.send_id.clone(),
-            queued_at: first.at,
-            origin: last.origin.clone(),
-            started_at: crate::helpers::now_secs(),
-            phase: "thinking".to_string(),
-            text_so_far: String::new(),
-            last_tool: None,
-            task_id: None,
-            parts: None,
-            stopped_by: None,
-            notice: tail.iter().all(|a| a.notice),
-            abort: Arc::new(tokio::sync::Notify::new()),
-            answers: last.row_id,
-            request: 0,
+        // the tail as it is now, the wake notice included
+        let notice = tail.iter().all(|a| a.notice);
+        let current = crate::life::with_entry(&kernel, &self_id, epoch, |c| {
+            c.text = last.text.clone();
+            c.origin = last.origin.clone();
+            c.notice = notice;
+            c.answers = last.row_id;
         });
+        if current.is_none() {
+            return;
+        }
         let provider = (machine.provider)();
-        let deadline = ceiling_from_now(&kernel);
         let run = Run {
             kernel,
             self_id,
@@ -373,7 +393,6 @@ impl Begin {
             client_id,
             parent: last.row_id,
             retried: 0,
-            deadline,
             history: Ok(Vec::new()),
             me: Value::Null,
             observe,
@@ -412,6 +431,10 @@ fn gather(run: Run) -> futures_util::future::BoxFuture<'static, ()> {
                     .max()
                 {
                     run.parent = run.parent.max(newest);
+                    let read = run.parent;
+                    crate::life::with_entry(&run.kernel, &run.self_id, run.epoch, |c| {
+                        c.answers = read;
+                    });
                 }
             }
             run.history = rows;
@@ -473,7 +496,9 @@ fn prepare_and_ask(run: Run) -> futures_util::future::BoxFuture<'static, ()> {
             &k,
             rows,
             (run, caching),
-            |(run, caching), pass| async move {
+            |(run, caching), mut pass| async move {
+                // its helpers' requests end with this pass
+                pass.epoch = Some(run.epoch);
                 if !crate::life::is_current(&run.kernel, &run.self_id, run.epoch) {
                     return;
                 }
@@ -528,7 +553,7 @@ impl Prep {
             return;
         }
         let run = &self.run;
-        let due = std::mem::take(&mut *run.state.recall_due.lock().expect("recall_due poisoned"));
+        let due = *run.state.recall_due.lock().expect("recall_due poisoned");
         if !due {
             let store = run.history.clone();
             return self.assemble(store).await;
@@ -551,6 +576,8 @@ impl Prep {
             (run, caching),
             |(run, caching), pass, recalled| async move {
                 let Some(pass) = pass else { return };
+                // owed until it ran: a stop that ends it leaves it to the next pass
+                *run.state.recall_due.lock().expect("recall_due poisoned") = false;
                 if !crate::life::is_current(&run.kernel, &run.self_id, run.epoch) {
                     return;
                 }
@@ -669,10 +696,10 @@ impl Prep {
                     .map(|(id, of, s)| json!({"id": id, "kind": "keep", "of": of, "summary": s}))
                     .collect();
                 let (k, me) = (Arc::clone(&run.kernel), run.self_id.clone());
-                crate::steps::append(
+                crate::steps::append_kept(
                     &me,
                     &k,
-                    &rows,
+                    rows,
                     (run, caching, pass, store, keeps),
                     |(run, caching, pass, store, keeps), r| async move {
                         if let Err(e) = r {
@@ -735,6 +762,11 @@ impl Prep {
                     .map(|m| prepared(&run, pass, caching, m, newest))
                 {
                     Ok(prep) => ask(Box::new(PassRec::new(run, prep))).await,
+                    // THE KERNEL IS STOPPING and cut a summary: no row, the next start asks
+                    // again (as [`settled`])
+                    Err(GenFailure::Provider(_)) if run.kernel.draining() => {
+                        crate::life::end(&run.kernel, &run.self_id, run.epoch);
+                    }
                     Err(f) => failed(run, f).await,
                 }
             },
@@ -766,6 +798,9 @@ pub(crate) struct PassRec {
     attempt: usize,
     parts: Arc<tokio::sync::Mutex<PassParts>>,
     gen_started: std::time::Instant,
+    /// The ceiling every attempt of the pass runs inside, from its first own request on: the
+    /// summaries asked before it have their own.
+    deadline: std::time::Instant,
     prev_request: Option<crate::row_attrs::PrevRequest>,
     seed: Option<Value>,
 }
@@ -784,6 +819,7 @@ impl PassRec {
     fn new(run: Run, p: Prepared) -> Self {
         let view = p.pass.view(&p.model_messages, &p.meta);
         let sent = view.messages.clone();
+        let deadline = ceiling_from_now(&run.kernel);
         Self {
             run,
             pass: p.pass,
@@ -802,6 +838,7 @@ impl PassRec {
             attempt: 1,
             parts: p.parts,
             gen_started: std::time::Instant::now(),
+            deadline,
             prev_request: p.prev_request,
             seed: p.seed,
         }
@@ -824,7 +861,7 @@ fn assembled(
     let store = store?;
     // a restart keeps counting from the newest row the pass read (#766, 1.7)
     let newest_totals = crate::row_attrs::seed_totals(&store);
-    crate::used::seed(state, &store);
+    crate::used::seed(state, self_id.as_str(), &store);
     let (messages, store_len, read) =
         crate::assembly::assemble_read(self_id, state, kernel, caching, store, &run.me)?;
     // WHAT THIS PASS READS IS READ (#795): a message stored after the tail was taken and
@@ -841,6 +878,7 @@ fn projection_failure(f: crate::projection::ProjectFail) -> GenFailure {
         ProjectFail::Store(e) => GenFailure::Store(e),
         ProjectFail::FoldSummary(e) => GenFailure::FoldSummary(e),
         ProjectFail::FoldAnchor(e) => GenFailure::FoldAnchor(e),
+        ProjectFail::Provider(e) => GenFailure::Provider(e),
         // the projection's steps answer every summary before they end
         ProjectFail::Pending => GenFailure::Store(MemoryStoreError(
             crate::REFUSALS.text("helper_unanswered").to_string(),
@@ -886,14 +924,9 @@ fn prepared(
             Some(run.parent),
         ),
     }));
-    if let Some(c) = state
-        .current_meta
-        .lock()
-        .expect("current poisoned")
-        .as_mut()
-    {
+    crate::life::with_entry(kernel, self_id, run.epoch, |c| {
         c.parts = Some(Arc::clone(&parts));
-    }
+    });
     Prepared {
         pass,
         model_messages,
@@ -905,7 +938,7 @@ fn prepared(
 }
 
 /// The failure a pass fault is: nothing was sent, and no retry can mend it.
-fn fault_error(fault: crate::model_format::map::PassFault) -> ProviderError {
+pub(crate) fn fault_error(fault: crate::model_format::map::PassFault) -> ProviderError {
     let text = match fault {
         crate::model_format::map::PassFault::Mixed(d) => {
             crate::model_format::texts::FAULT_MIXED_FORMS.replace("{detail}", &d)
@@ -947,16 +980,20 @@ fn ask(rec: Box<PassRec>) -> futures_util::future::BoxFuture<'static, ()> {
             rec.run.epoch,
         );
         crate::audit::last_system_block(&kernel, &self_id, &request).await;
-        let (serial, abort) = {
-            let mut cur = state.current_meta.lock().expect("current poisoned");
-            match cur.as_mut() {
-                Some(c) => {
-                    c.request += 1;
-                    c.task_id = None;
-                    (c.request, Arc::clone(&c.abort))
-                }
-                None => return,
-            }
+        // THE KERNEL IS STOPPING: nothing more is asked. The pass ends with no row, so its
+        // messages are unread at the next start
+        if kernel.draining() {
+            crate::life::end(&kernel, &self_id, epoch);
+            return;
+        }
+        let asked = crate::life::with_entry(&kernel, &self_id, epoch, |c| {
+            c.request += 1;
+            c.task_id = None;
+            (c.request, Arc::clone(&c.abort))
+        });
+        let Some((serial, abort)) = asked else {
+            crate::life::end(&kernel, &self_id, epoch);
+            return;
         };
         let provider = Arc::clone(&rec.cur().provider);
         // A FRESH reading per request: the provider's counts cleared first
@@ -964,7 +1001,6 @@ fn ask(rec: Box<PassRec>) -> futures_util::future::BoxFuture<'static, ()> {
         provider.clear_stop_reason();
         let live = Arc::new(LiveView::new(&rec));
         let within = rec
-            .run
             .deadline
             .saturating_duration_since(std::time::Instant::now())
             .max(std::time::Duration::from_millis(1));
@@ -1016,12 +1052,19 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     }
     let raw = match r {
         Ok(raw) => raw,
+        // THE KERNEL IS STOPPING and cut the request: no row says the messages were read,
+        // the next start asks again
+        Err(_) if rec.run.kernel.draining() => {
+            drop(rec.view.take());
+            crate::life::end(&rec.run.kernel, &rec.run.self_id, rec.run.epoch);
+            return;
+        }
         // A CANCEL OF THE REQUEST ends the pass as stopped, never re-asked
         Err(e) if e.is_cancelled() => {
             // its pins go first: nothing of the pass outlives its end
             drop(rec.view.take());
             let PassRec { run, .. } = *rec;
-            let entry = crate::state::take_current(&run.kernel, &run.self_id);
+            let entry = crate::life::take_entry(&run.kernel, &run.self_id, run.epoch);
             let Some(entry) = entry else {
                 crate::life::end(&run.kernel, &run.self_id, run.epoch);
                 return;
@@ -1038,6 +1081,8 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
             return;
         }
         Err(e) => {
+            // what the provider reported of it was billed: a thrown-away attempt's counts
+            rec.cur().rejected(&rec.cur().provider.report());
             let f = abort_parts(&rec.parts, e).await;
             drop(rec.view.take());
             let PassRec { run, .. } = *rec;
@@ -1057,12 +1102,12 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
             // calls written after the answer's `done` are cut and told (#1159); a `stop`
             // ends the chain (#947), so what follows it is cut and no note asks a pass
             let after = crate::model_format::end::after_terminal(&raw, decl)
-                .filter(|(name, _)| name != "stop")
-                .map(|(name, n)| {
+                .filter(|name| name != "stop")
+                .map(|name| {
                     crate::model_format::hint::note(
                         decl.dialect,
                         crate::model_format::hint::Fault::AfterDone,
-                        &[("name", &name), ("n", &n.to_string())],
+                        &[("name", &name)],
                     )
                 });
             (
@@ -1073,6 +1118,7 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
             )
         });
     if let Some(fault) = refused {
+        rec.cur().rejected(&report);
         let e = ProviderError::permanent(
             crate::model_format::texts::FAULT_RENDER_REFUSED.replace("{detail}", &fault),
             "call_forms",
@@ -1126,6 +1172,7 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
         let seen = hit.seen.to_string();
         rec.loops += 1;
         if rec.loops >= *max_loops {
+            rec.cur().rejected(&report);
             let text = crate::model_format::fill(
                 crate::model_format::texts::REPEAT_FAILED,
                 &[
@@ -1161,6 +1208,7 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
             )
         });
         if let Some(fault) = refused {
+            rec.cur().rejected(&report);
             let e = ProviderError::permanent(
                 crate::model_format::texts::FAULT_RENDER_REFUSED.replace("{detail}", &fault),
                 "call_forms",
@@ -1439,7 +1487,11 @@ async fn stopped(rec: Box<PassRec>) {
 /// so the `failed/gave_up` status is the pass's last word, then the inquiry it read is
 /// told, then the pass ends.
 async fn give_up_and_end(run: &Run, reason: &str) {
-    let _ = crate::state::take_current(&run.kernel, &run.self_id);
+    if crate::life::take_entry(&run.kernel, &run.self_id, run.epoch).is_none() {
+        // a `stop` closed this pass while its rows were written
+        crate::life::end(&run.kernel, &run.self_id, run.epoch);
+        return;
+    }
     crate::route::give_up(&run.kernel, &run.self_id, &run.client_id, reason).await;
     crate::life::end(&run.kernel, &run.self_id, run.epoch);
 }
@@ -1462,6 +1514,13 @@ async fn answered(
     // A NATIVE answer cut at the output bound: its whole calls go out, the cut one is
     // named as not sent in the row
     let short = open || native_cut;
+    // a `stop` from here on reads the whole answer, streamed or not
+    let current = crate::life::with_entry(&run.kernel, &run.self_id, run.epoch, |c| {
+        c.text_so_far.clone_from(&last_text);
+    });
+    if current.is_none() {
+        return;
+    }
     {
         let mut p = rec.parts.lock().await;
         let evs = p.splitter.finish();
@@ -1506,6 +1565,14 @@ async fn answered(
     // THE ROW ID IS MINTED AT THE APPEND: ids agree with the store's order only while
     // they are minted as rows are appended.
     let message_id = run.kernel.mint_id();
+    let current = crate::life::with_entry(&run.kernel, &run.self_id, run.epoch, |c| {
+        // a `stop` from here on keeps this row and says which of its calls did not go out
+        c.answer = Some(message_id);
+    });
+    if current.is_none() {
+        // stopped before the row was written: the stop kept what the pass had said
+        return;
+    }
     // STRIPPED: the deliberation is not part of the conversation (its spans ride the
     // row's thinking fields). A pass cut with a block open leaves the CUT MARKER.
     let mut row = json!({
@@ -1557,10 +1624,10 @@ async fn answered(
         slips,
     };
     rows.push(row);
-    crate::steps::append(
+    crate::steps::append_kept(
         &me,
         &k,
-        &rows,
+        rows,
         (rec, landing, next, done),
         move |(rec, landing, next, done), r| async move {
             if let Err(e) = r {
@@ -1655,8 +1722,16 @@ fn route(rec: Box<PassRec>, last_text: String, message_id: i64, cut: bool, slips
     let mut clients: Vec<String> = run.tail.iter().map(|a| a.client_id.clone()).collect();
     clients.dedup();
     crate::life::owe(&run.kernel, &run.self_id, 1);
-    crate::life::end(&run.kernel, &run.self_id, run.epoch);
+    // read while the pass still runs: a stop or a clear that lands before its calls go out
+    // ends the work they are part of
+    let own = crate::route::Born::of(&run.kernel, run.self_id.as_str());
+    if !crate::life::end(&run.kernel, &run.self_id, run.epoch) {
+        // stopped while its rows were written: the row says so, and no call goes out
+        crate::life::owe(&run.kernel, &run.self_id, -1);
+        return;
+    }
     let route = crate::route::Routed {
+        own,
         text: last_text,
         client_id: run.client_id.clone(),
         clients,
@@ -1668,8 +1743,9 @@ fn route(rec: Box<PassRec>, last_text: String, message_id: i64, cut: bool, slips
         slips,
     };
     let (k, me) = (Arc::clone(&run.kernel), run.self_id.clone());
+    // its row is stored, so nobody asks for this answer again: a stop lets its calls go out
     run.kernel
-        .spawn_task(&run.self_id, "route_reply", async move {
+        .spawn_finishing_task(&run.self_id, "route_reply", async move {
             crate::route::route_reply(me.clone(), Arc::clone(&k), route).await;
             crate::life::owe(&k, &me, -1);
         });
@@ -1680,6 +1756,10 @@ fn route(rec: Box<PassRec>, last_text: String, message_id: i64, cut: bool, slips
 /// `transport_retries` (#198, Q4). The pass ends.
 fn failed(run: Run, f: GenFailure) -> futures_util::future::BoxFuture<'static, ()> {
     Box::pin(async move {
+        // stopped while a row of it was written: the stop has said how it ended
+        if !crate::life::is_current(&run.kernel, &run.self_id, run.epoch) {
+            return;
+        }
         #[cfg(test)]
         let mut run = run;
         #[cfg(test)]
@@ -1862,7 +1942,8 @@ async fn retry(mut run: Run, message: String) {
     let attempt = run.retried;
     let row = json!({
         "role": "user",
-        "parent": Value::Null,
+        // the pass's own notice, not an arrival: a boot does not wake on it
+        "parent": run.parent,
         "kind": "notice",
         "content": crate::REFUSALS.render(
             "loop.retry",
@@ -1883,7 +1964,7 @@ async fn retry(mut run: Run, message: String) {
 
 /// The retry's notice is stored: `retrying` said, a short backoff, then the pass
 /// gathered and asked again.
-async fn retry_after(mut run: Run, retries: u32, message: String) {
+async fn retry_after(run: Run, retries: u32, message: String) {
     let attempt = run.retried;
     let mut detail = Map::new();
     detail.insert("attempt".to_string(), json!(attempt));
@@ -1909,7 +1990,6 @@ async fn retry_after(mut run: Run, retries: u32, message: String) {
     if !crate::life::is_current(&run.kernel, &run.self_id, run.epoch) {
         return;
     }
-    run.deadline = ceiling_from_now(&run.kernel);
     gather(run).await;
 }
 

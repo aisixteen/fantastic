@@ -1081,7 +1081,7 @@ export class ChatVM extends ViewModel {
     // the running cost the head shows until the rows are drawn (a redraw below reads it again)
     const cost = { cost: m.cost, costRow: m.costRow };
     // the rows read settle the queued sends they hold; the person's messages are drawn from the history
-    if (this.st.cmSeen(m, fresh, (r) => this.#rowPerson(r)).length > 0) m.stale = true;
+    if (this.st.cmSeen(m, fresh, (r) => this.#rowPerson(r), this.id).length > 0) m.stale = true;
     this.#ran(fresh, null);
     // the answer of a card answered here is stored: it is drawn as a message, and the card goes
     if (answersIn(fresh, this.id).some((re) => this.#answered.some((e) => e.q.re === re))) m.stale = true;
@@ -1317,7 +1317,7 @@ export class ChatVM extends ViewModel {
     const texts = textsOf(head);
     // the rows read settle the queued sends they hold (their stored rows are drawn below), and say
     // what the chat's own calls run, from their whole texts where read
-    st.cmSeen(m, tl.rows, (r) => this.#rowPerson(r));
+    st.cmSeen(m, tl.rows, (r) => this.#rowPerson(r), this.id);
     this.#ran(tl.rows, texts);
     // this view's running call keeps what it drew live: its rows are not stored yet
     const list = this.entries.peek();

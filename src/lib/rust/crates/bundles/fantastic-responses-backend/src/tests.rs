@@ -99,6 +99,7 @@ fn provider(endpoint: String, max_tokens: i64, sampling: Map<String, Value>) -> 
         model: "qwen-test".to_string(),
         key: Arc::new(FixedKey("sk-test")),
         max_tokens,
+        window: None,
         sampling,
         effort: None,
         report: ReportCell::default(),
@@ -1614,4 +1615,136 @@ async fn image_support_comes_from_the_capabilities_setting_not_detection() {
     let r = ask(&kernel, &id, json!({"type": "reflect"})).await;
     assert_eq!(r["capabilities"]["vis"], kept["vis"], "{r}");
     assert_eq!(r["capabilities"]["txt"], json!({"images": false}), "{r}");
+}
+
+/// A `max_tokens` the prompt might not leave room for in the record's `context_window` is not
+/// sent (#1319): a server that counts both against one window would refuse the request.
+#[tokio::test]
+async fn a_cap_the_window_has_no_room_for_is_not_sent() {
+    let (server, ep) = serve(text(&["ok"], "completed", None)).await;
+    let meta = json!({"endpoint": ep, "model": "m", "max_tokens": 64000, "context_window": 65536});
+    let p = build_provider_with(
+        &Arc::new(Kernel::new()),
+        &AgentId::from("resp_window"),
+        meta.as_object().cloned().unwrap(),
+        Arc::new(FixedKey("k")),
+        fantastic_ai::usage::Counter::default(),
+    );
+    let user = |text: String| [json!({"role": "user", "content": text})];
+    for (msgs, bound) in [
+        (user("x".repeat(6000)), None),
+        (user("x".repeat(6000)), Some(64000)),
+        (user("hi".into()), None),
+    ] {
+        let mut s = p.chat(&msgs, bound).await.map_err(|e| e.message).unwrap();
+        while s.next().await.is_some() {}
+    }
+    let caps: Vec<Value> = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| serde_json::from_slice::<Value>(&r.body).unwrap()["max_output_tokens"].clone())
+        .collect();
+    assert_eq!(caps, [Value::Null, json!(64000), json!(64000)]);
+}
+
+/// A DROPPED STREAM IS THE LINK (#1320): a body that breaks, and one that closes before its
+/// terminal event, are transient; a terminal event that says incomplete is the pass's own.
+#[tokio::test]
+async fn a_dropped_stream_is_a_link_failure_and_an_incomplete_answer_is_not() {
+    let first = |ep: String| async move {
+        let p = provider(ep, 100, Map::new());
+        let mut s = p.chat(&msgs(), None).await.map_err(|e| e.message).unwrap();
+        loop {
+            match s.next().await.expect("the stream raises") {
+                Ok(_) => {}
+                Err(e) => return e,
+            }
+        }
+    };
+    let half = sse(&[json!({"type": "response.output_text.delta", "delta": "half"})]);
+    let body = half.clone();
+    let (port, _log) = raw_stub(|_| cut_response("text/event-stream", "event: x\n\n")).await;
+    let broken = first(format!("http://127.0.0.1:{port}/v1/responses")).await;
+    let (_closed, ep) = serve(body).await;
+    let closed = first(ep).await;
+    let (_cut, ep) = serve(text(&["x"], "incomplete", Some("max_output_tokens"))).await;
+    let incomplete = first(ep).await;
+    assert_eq!(
+        [&broken, &closed, &incomplete].map(ProviderError::is_transient),
+        [true, true, false],
+        "{broken} / {closed} / {incomplete}"
+    );
+}
+
+/// The body one pass of a provider with the record fields `extra` sends.
+async fn sent_with(extra: Value) -> Value {
+    let (server, ep) = serve(text(&["ok"], "completed", None)).await;
+    let mut meta = json!({"endpoint": ep, "model": "m"});
+    for (k, v) in extra.as_object().cloned().unwrap() {
+        meta[k] = v;
+    }
+    let p = build_provider_with(
+        &Arc::new(Kernel::new()),
+        &AgentId::from("resp_sent"),
+        meta.as_object().cloned().unwrap(),
+        Arc::new(FixedKey("k")),
+        fantastic_ai::usage::Counter::default(),
+    );
+    let mut s = p.chat(&msgs(), None).await.map_err(|e| e.message).unwrap();
+    while s.next().await.is_some() {}
+    let sent = server.received_requests().await.unwrap();
+    serde_json::from_slice(&sent[0].body).unwrap()
+}
+
+/// The knobs the Responses API takes are sent (#1320); a key `sampling` names too is the
+/// runner's own spelling and stands.
+#[tokio::test]
+async fn the_records_temperature_and_top_p_are_sent() {
+    let b = sent_with(json!({"temperature": 1.0, "top_p": 0.99, "sampling": {"top_p": 0.5}})).await;
+    assert_eq!(
+        (&b["temperature"], &b["top_p"]),
+        (&json!(1.0), &json!(0.5)),
+        "{b}"
+    );
+}
+
+/// A record with no `max_tokens` asks for the shared default budget (#1320).
+#[tokio::test]
+async fn a_record_with_no_max_tokens_asks_for_the_shared_default() {
+    let b = sent_with(json!({})).await;
+    assert_eq!(
+        b["max_output_tokens"],
+        json!(fantastic_ai::constants::DEFAULT_PASS_TOKENS),
+        "{b}"
+    );
+}
+
+/// A REQUEST CUT IN MID-STREAM (#1321) is a request: the server answered it, though its
+/// usage, in the last piece of the stream, is never read.
+#[tokio::test]
+async fn a_request_cut_in_mid_stream_is_counted() {
+    use wiremock::matchers::method;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string(
+                    "data: {\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}\n\n",
+                ),
+        )
+        .mount(&server)
+        .await;
+    let kernel = Arc::new(Kernel::new());
+    let mut p = provider(server.uri(), 100, Map::new());
+    p.usage = fantastic_ai::usage::counter(&kernel, "cut");
+    let msgs = [json!({"role": "user", "content": "hi"})];
+    let mut s = p.chat(&msgs, None).await.map_err(|e| e.message).unwrap();
+    assert!(s.next().await.is_some(), "its first text came");
+    drop(s);
+    let n = fantastic_ai::usage::now(&kernel, "cut", BACKEND);
+    assert_eq!(n["requests"], json!(1), "{n}");
 }

@@ -1,7 +1,7 @@
 A value is its plain text, exactly as it is, with nothing around it and nothing escaped: `true`,
 `12`, a path, a whole file with its new lines and quotes. The agent you call reads it as the
 type it declares, and its refusal names the argument that does not read. Only a tag of this
-call form inside a value is written with `&lt;` for its `<`. An object or a map holds its own
+call form inside a value is written with `&lt;` for its `<`.{framed} An object or a map holds its own
 named values, its keys any text, `$` included; a list holds one item for each member; no value
 is JSON. A list, an object and a null:
 {example}

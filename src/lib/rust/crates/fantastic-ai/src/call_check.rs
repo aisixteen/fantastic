@@ -6,7 +6,8 @@
 //!
 //! - a call written INSIDE a wrapper tag (`<tool_call>{…}</tool_call>`): the
 //!   router refuses it (#188), and the report shows it bare;
-//! - an answer holding a wrapper tag and NO call (`<tool_call> <function_calls>`);
+//! - an answer holding a wrapper tag and NO call (`<tool_call> <function_calls>`), or, in the
+//!   form rows are stored in, one around nothing beside its calls;
 //! - a JSON object in another call shape (`{"tool": …}`, `"parameters"`).
 //!
 //! Each is reported through the one call-fault hinter ([`crate::model_format::hint`]): where
@@ -328,8 +329,10 @@ pub(crate) fn faults(d: &Dialect, text: &str, parts: &[Part]) -> Vec<(usize, Str
         out.push((p.start, one));
     }
     // A WRAPPER OF NO CALL: named, with the shape to write and the done line, so a finished
-    // answer still ends. Never beside a call or another report
-    let none = out.is_empty() && !parts.iter().any(|p| matches!(p.what, What::Calls(_)));
+    // answer still ends. Never beside another report, and beside a call only where the answer
+    // is stored as written: the marker in it would refuse every later pass (#971)
+    let none = out.is_empty()
+        && (d.rows_are_its_text || !parts.iter().any(|p| matches!(p.what, What::Calls(_))));
     let wrapper = parts
         .iter()
         .find(|p| matches!(p.what, What::Foreign(Foreign::Wrapper, _)));

@@ -622,6 +622,7 @@ async fn an_unreachable_endpoint_is_a_transport_failure() {
         endpoint: "http://127.0.0.1:1/api/chat".to_string(),
         model: "test-model".to_string(),
         temperature: None,
+        sampling: Default::default(),
         num_ctx: None,
         num_predict: None,
         effort: None,
@@ -649,6 +650,7 @@ async fn an_empty_model_fails_loud_in_chat() {
             endpoint: "http://127.0.0.1:1/api/chat".to_string(),
             model: m,
             temperature: None,
+            sampling: Default::default(),
             num_ctx: None,
             num_predict: None,
             effort: None,
@@ -754,6 +756,7 @@ async fn each_effort_lands_as_the_think_toggle() {
             endpoint: server.uri(),
             model: "test-model".to_string(),
             temperature: None,
+            sampling: Default::default(),
             num_ctx: None,
             num_predict: None,
             effort,
@@ -1253,12 +1256,13 @@ async fn a_final_ndjson_line_without_a_newline_still_counts() {
         last_answer(&kernel, &backend).await,
         "Hello world {\"name\":\"done\",\"arguments\":{}}"
     );
-    // and a thinking-only pass cut at EOF (no newline) still closes its span once
+    // and a thinking-only pass (no newline) still closes its span once
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/api/chat"))
         .respond_with(
-            ResponseTemplate::new(200).set_body_string("{\"message\":{\"thinking\":\"hm\"}}"),
+            ResponseTemplate::new(200)
+                .set_body_string("{\"message\":{\"thinking\":\"hm\"},\"done\":true}"),
         )
         .mount(&server)
         .await;
@@ -1508,6 +1512,7 @@ async fn http_errors_are_classed_by_the_shared_classifier() {
             endpoint: server.uri(),
             model: "test-model".to_string(),
             temperature: None,
+            sampling: Default::default(),
             num_ctx: None,
             num_predict: None,
             effort: None,
@@ -1609,4 +1614,91 @@ fn provider_ratatui_view_draws_default_and_models() {
     for want in ["Default model", "default", "model_a", "model_b"] {
         assert!(text.contains(want), "{want} missing in:\n{text}");
     }
+}
+
+/// The errors a pass raises over the NDJSON `body`, and the request it sent, for a provider
+/// with the record fields `extra`.
+async fn pass_over(body: String, extra: Value) -> (Vec<ProviderError>, Value) {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(body))
+        .mount(&server)
+        .await;
+    let mut meta = json!({"endpoint": server.uri(), "model": "m"});
+    for (k, v) in extra.as_object().cloned().unwrap() {
+        meta[k] = v;
+    }
+    let p = build_provider_with(
+        meta.as_object().cloned().unwrap(),
+        Arc::new(crate::tests_server::NoKey),
+        Default::default(),
+    );
+    let mut s = p
+        .chat(&[json!({"role": "user", "content": "hi"})], None)
+        .await
+        .expect("pass");
+    let mut errs = Vec::new();
+    while let Some(ev) = s.next().await {
+        errs.extend(ev.err());
+    }
+    let sent = server.received_requests().await.unwrap();
+    (errs, serde_json::from_slice(&sent[0].body).unwrap())
+}
+
+/// A body that closes before its `done` line is a dropped LINK (#1320), never a finished answer.
+#[tokio::test]
+async fn a_stream_closed_before_done_is_a_link_failure() {
+    let half = json!({"message": {"content": "half"}, "done": false});
+    let (errs, _) = pass_over(ndjson_body(&[half.clone()]), json!({})).await;
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert!(errs[0].is_transient(), "{errs:?}");
+    let (errs, _) = pass_over(ndjson_body(&[half, json!({"done": true})]), json!({})).await;
+    assert!(errs.is_empty(), "{errs:?}");
+}
+
+/// Every sampling knob ollama has an option for is in the request, under ollama's name (#1320).
+#[tokio::test]
+async fn every_sampling_knob_ollama_takes_is_sent() {
+    let knobs = json!({"temperature": 1.0, "top_p": 0.99, "top_k": 40, "min_p": 0.05,
+        "presence_penalty": 0.1, "frequency_penalty": 0.2, "repetition_penalty": 1.1,
+        "seed": 7, "stop": ["END"], "max_tokens": 64});
+    let (_, sent) = pass_over(ndjson_body(&[json!({"done": true})]), knobs).await;
+    assert_eq!(
+        sent["options"],
+        json!({"temperature": 1.0, "top_p": 0.99, "top_k": 40, "min_p": 0.05,
+            "presence_penalty": 0.1, "frequency_penalty": 0.2, "repeat_penalty": 1.1,
+            "seed": 7, "stop": ["END"], "num_predict": 64}),
+        "{sent}"
+    );
+}
+
+/// A REQUEST CUT IN MID-STREAM (#1321) is a request: the server answered it, though its
+/// usage, in the last piece of the stream, is never read.
+#[tokio::test]
+async fn a_request_cut_in_mid_stream_is_counted() {
+    use wiremock::matchers::method;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string("{\"message\":{\"content\":\"hi\"}}\n"),
+        )
+        .mount(&server)
+        .await;
+    let kernel = Arc::new(Kernel::new());
+    let meta = json!({"endpoint": server.uri(), "model": "m"});
+    let p = build_provider_with(
+        meta.as_object().cloned().unwrap_or_default(),
+        Arc::new(crate::tests_server::NoKey),
+        fantastic_ai::usage::counter(&kernel, "cut"),
+    );
+    let msgs = [json!({"role": "user", "content": "hi"})];
+    let mut s = p.chat(&msgs, None).await.map_err(|e| e.message).unwrap();
+    assert!(s.next().await.is_some(), "its first text came");
+    drop(s);
+    let n = fantastic_ai::usage::now(&kernel, "cut", BACKEND);
+    assert_eq!(n["requests"], json!(1), "{n}");
 }

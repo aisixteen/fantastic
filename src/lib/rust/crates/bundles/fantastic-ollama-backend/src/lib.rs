@@ -65,6 +65,19 @@ const CFG: BackendConfig = BackendConfig {
     model_window: fantastic_ai::constants::DEFAULT_CONTEXT_WINDOW,
 };
 
+/// The record's sampling knobs beside `temperature`, each with ollama's option name. ollama
+/// has no option for `no_repeat_ngram_size`.
+const SAMPLING: [(&str, &str); 8] = [
+    ("top_p", "top_p"),
+    ("top_k", "top_k"),
+    ("min_p", "min_p"),
+    ("presence_penalty", "presence_penalty"),
+    ("frequency_penalty", "frequency_penalty"),
+    ("repetition_penalty", "repeat_penalty"),
+    ("seed", "seed"),
+    ("stop", "stop"),
+];
+
 // ── ollama provider (NDJSON transport) ──────────────────────────────
 
 /// Provider for ollama's `/api/chat`. PURE RAW TEXT — decodes the NDJSON stream
@@ -75,6 +88,8 @@ struct OllamaProvider {
     model: String,
     /// The calling chat's `temperature` knob (#632); `None` sends none, so the server's own default applies.
     temperature: Option<f64>,
+    /// The record's other sampling knobs, under ollama's option names ([`SAMPLING`]).
+    sampling: serde_json::Map<String, Value>,
     /// ollama context window (`num_ctx`). ollama's RUNTIME default is a small
     /// 4096 regardless of what the model supports (gemma4:12b, e.g., supports
     /// 262144) — an agentic loop's context (docs + history) overflows that and
@@ -144,6 +159,7 @@ impl Provider for OllamaProvider {
         if let Some(t) = self.temperature {
             options.insert("temperature".to_string(), json!(t));
         }
+        options.extend(self.sampling.clone());
         if let Some(n) = self.num_ctx {
             options.insert("num_ctx".to_string(), json!(n));
         }
@@ -208,6 +224,7 @@ impl Provider for OllamaProvider {
             });
         }
 
+        self.usage.request();
         Ok(consume_ndjson(
             resp,
             NdjsonState::new(std::sync::Arc::clone(&self.report), self.usage.clone()),
@@ -261,6 +278,7 @@ fn consume_ndjson(
                         // A trailing line with no newline is still a chunk.
                         if !st.buf.is_empty() {
                             if let Ok(parsed) = serde_json::from_slice::<Value>(&st.buf) {
+                                st.saw_done |= parsed["done"] == json!(true);
                                 note_usage(&parsed, &st.report, &st.usage);
                                 decode_chunk_into(&parsed, &mut st.wrap, &mut pending);
                             }
@@ -271,6 +289,11 @@ fn consume_ndjson(
                         // deliberation is strippable.
                         if let Some(m) = st.wrap.close_marker() {
                             pending.push_back(Ok(ProviderEvent::Token(m.to_string())));
+                        }
+                        if !st.saw_done {
+                            pending.push_back(Err(ProviderError::transport(
+                                REFUSALS.render("no_done", &[("endpoint", &endpoint)]),
+                            )));
                         }
                         continue;
                     };
@@ -297,6 +320,7 @@ fn consume_ndjson(
                         let Ok(parsed) = serde_json::from_slice::<Value>(trimmed) else {
                             continue;
                         };
+                        st.saw_done |= parsed["done"] == json!(true);
                         note_usage(&parsed, &st.report, &st.usage);
                         decode_chunk_into(&parsed, &mut st.wrap, &mut pending);
                         if pending.back().is_some_and(Result::is_err) {
@@ -316,6 +340,9 @@ fn consume_ndjson(
 struct NdjsonState {
     buf: Vec<u8>,
     wrap: ThinkWrap,
+    /// The `done` line arrived: a body that closes without it was cut, and its text must
+    /// never read as an answer.
+    saw_done: bool,
     report: ReportCell,
     /// The agent's counts: the final chunk's usage adds to them.
     usage: fantastic_ai::usage::Counter,
@@ -326,6 +353,7 @@ impl NdjsonState {
         Self {
             buf: Vec::new(),
             wrap: ThinkWrap::new(fantastic_ai::grammar::Grammar::shipped()),
+            saw_done: false,
             report,
             usage,
         }
@@ -614,6 +642,13 @@ fn build_provider_with(
         endpoint,
         model,
         temperature: temperature_of(&meta),
+        sampling: SAMPLING
+            .iter()
+            .filter_map(|(k, option)| {
+                let v = meta.get(*k).filter(|v| !v.is_null())?;
+                Some(((*option).to_string(), v.clone()))
+            })
+            .collect(),
         num_ctx: meta.get("num_ctx").and_then(Value::as_u64),
         // a chat that names none is bounded (#495): ollama's own default is no
         // cap at all

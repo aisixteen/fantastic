@@ -187,8 +187,25 @@ fn register_default_bundles() -> BundleRegistry {
     reg
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
+    let rt = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(e) => {
+            eprintln!("[kernel] no runtime: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let code = rt.block_on(run());
+    // the stop is bounded: a store call still stuck on a blocking thread must not hold the
+    // process after it, as a dropped runtime would
+    rt.shutdown_background();
+    code
+}
+
+async fn run() -> ExitCode {
     // NO tracing subscriber. It wrote ANSI WARN lines to STDOUT ahead of
     // a one-shot's reply, so stdout stopped parsing as JSON; diagnostics are
     // plain, explicit lines.

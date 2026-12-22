@@ -58,8 +58,8 @@ export function cmAcked(m, q, re) {
 }
 // rows read from the store (their ids, roles and person texts, in order): the cursors move, and every
 // queued send whose stored row is among them settles, a send not acked yet by its text. Returns the
-// sends that settled. `textOf(row)`: the person's text of a user row, or null.
-export function cmSeen(m, rows, textOf) {
+// sends that settled. `textOf(row)`: the person's text of a user row, or null; `own`: the chat's id.
+export function cmSeen(m, rows, textOf, own) {
   var settled = [];
   rows.forEach(function (r) {
     if (typeof r.id !== "number") return;
@@ -71,8 +71,9 @@ export function cmSeen(m, rows, textOf) {
       if (q.re === r.id || (q.re === null && r.id > q.since && r.role === "user" && textOf(r) === q.text)) { at = i; break; }
     }
     if (at >= 0) settled.push(m.queued.splice(at, 1)[0]);
-    // the running cost the row carries (`attributes.cost.running`), the newest row's
-    var run = r.attributes && r.attributes.cost && r.attributes.cost.running;
+    // the running cost the row carries (`attributes.cost.running`), the newest row's the chat wrote:
+    // a fork's copied rows carry its parent's
+    var run = r.attributes && (!r.attributes.source || r.attributes.source === own) && r.attributes.cost && r.attributes.cost.running;
     if (run && typeof run.usd === "number" && r.id >= m.costRow) { m.costRow = r.id; m.cost = run.usd; }
   });
   return settled;
