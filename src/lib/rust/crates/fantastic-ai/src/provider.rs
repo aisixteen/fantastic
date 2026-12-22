@@ -245,13 +245,19 @@ impl ProviderError {
     }
 
     /// An `error` OBJECT the provider sent inside a 200 stream (`{message, type, code}`):
-    /// its message behind `prefix`, classed by [`in_stream_kind`]. Issue #945.
+    /// its message behind `prefix`, classed by [`in_stream_kind`], or by a `code` that is
+    /// an HTTP status (vLLM's `500`) as that status before the stream is. Issue #945.
     pub fn in_stream_error(prefix: &str, err: &Value) -> Self {
         let msg = err
             .get("message")
             .and_then(Value::as_str)
             .map_or_else(|| crate::helpers::shown(err), str::to_string);
-        Self::in_stream(format!("{prefix}: {msg}"), in_stream_kind(err))
+        let mut e = Self::in_stream(format!("{prefix}: {msg}"), in_stream_kind(err));
+        let status = err.get("code").and_then(Value::as_u64);
+        if let (ErrorClass::Pass, Some(s)) = (e.class, status.and_then(|n| n.try_into().ok())) {
+            e.class = http_class(s);
+        }
+        e
     }
 
     /// A failure of the link: a retry may succeed.

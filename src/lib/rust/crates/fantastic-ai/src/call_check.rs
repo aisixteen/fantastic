@@ -315,9 +315,7 @@ pub(crate) fn faults(d: &Dialect, text: &str, parts: &[Part]) -> Vec<(usize, Str
             (What::Open(why, _), None) => reported(d, Fault::of_reason(why), why, text, at, &[]),
             (What::Foreign(how, calls), _) => {
                 let (fault, why) = match how {
-                    Foreign::Ours | Foreign::Form | Foreign::Tokens => {
-                        (Fault::OtherForm, REPORT_OTHER_FORM)
-                    }
+                    Foreign::Ours | Foreign::Form => (Fault::OtherForm, REPORT_OTHER_FORM),
                     Foreign::Shape => (Fault::OtherForm, REPORT_JSON),
                     Foreign::Bare => (Fault::BareArguments, ""),
                     // told below, when it is all the answer holds

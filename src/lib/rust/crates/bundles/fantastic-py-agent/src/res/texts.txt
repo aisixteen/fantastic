@@ -20,7 +20,7 @@ args: a list of strings
 folder: required — the program's folder (its cwd; the renderer is read from it)
 
 @@ verbs_required
-verbs: required — a map of verb → {doc: <text>, schema: <JSON schema of the call's arguments, an object>}; `{}` only when `renderer` names a renderer
+verbs: required — a map from each verb to an object: `doc`, a text, and `schema`, the JSON schema of the call's arguments, an object; `{}` only when `renderer` names a renderer
 
 @@ verbs_reserved
 verbs: {verbs} — answered by the kernel; name the program's verbs otherwise

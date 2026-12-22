@@ -23,6 +23,9 @@ pub(crate) enum Whose {
     Chat,
     /// Another sender's: the replies passed on in it; every other byte is the sender's.
     Other,
+    /// A text put to a summary, its calls in words already: its replies, and a proposed
+    /// action as the value it is, for no call stands in a summary's prompt.
+    Told,
 }
 
 /// A reply found in a stored text.
@@ -38,7 +41,7 @@ struct Reply {
 }
 
 /// The verbs of a chat that give rows back, and the key that holds them.
-const ROWS: [(&str, &str); 1] = [("recall", "messages")];
+const ROWS: [(&str, &str); 2] = [("recall", "messages"), ("rows", "rows")];
 
 /// The JSON object or list `line` is, whole.
 fn value_of(line: &str) -> Option<Value> {
@@ -150,15 +153,22 @@ fn with_rows(d: &Dialect, verb: Option<&str>, mut value: Value) -> Result<Value,
         .and_then(|k| value.get_mut(k))
         .and_then(Value::as_array_mut);
     for row in rows.into_iter().flatten() {
-        let whose = match row.get("role").and_then(Value::as_str) {
-            Some("user") => Whose::Other,
-            _ => Whose::Calls,
-        };
-        if let Some(Value::String(s)) = row.get_mut("content") {
-            *s = written(d, s, whose)?;
+        if let Some(s) = row_text(d, row) {
+            row["content"] = Value::String(s?);
         }
     }
     Ok(value)
+}
+
+/// The text of a stored `row` given back, as a chat of the dialect `d` reads it; `None` when
+/// it holds no text.
+pub(crate) fn row_text(d: &Dialect, row: &Value) -> Option<Result<String, String>> {
+    let whose = match row.get("role").and_then(Value::as_str) {
+        Some("user") => Whose::Other,
+        _ => Whose::Calls,
+    };
+    let text = row.get("content")?.as_str()?;
+    Some(written(d, text, whose))
 }
 
 /// `text` as a chat of the dialect `d` reads it.
@@ -167,7 +177,7 @@ pub(crate) fn written(d: &Dialect, text: &str, whose: Whose) -> Result<String, S
         return Ok(text.to_string());
     }
     let prose = |t: &str| match whose {
-        Whose::Other => d.write(Say::Text(t)),
+        Whose::Other | Whose::Told => d.write(Say::Text(t)),
         _ => d.render_text(t),
     };
     if whose == Whose::Calls {
@@ -178,7 +188,7 @@ pub(crate) fn written(d: &Dialect, text: &str, whose: Whose) -> Result<String, S
     for r in replies(Grammar::shipped(), text) {
         out.push_str(&prose(&text[at..r.start])?);
         at = r.end;
-        if r.action {
+        if r.action && whose != Whose::Told {
             // on lines of its own, as a call stands
             if let Some(call) = action_call(Grammar::shipped(), &r.value) {
                 out.truncate(out.trim_end().len());
@@ -245,7 +255,8 @@ pub(crate) fn outline(line: &str) -> String {
     out.trim_end_matches([' ', ',', ':']).to_string()
 }
 
-/// How to get a reply's body again: the call that produced it, its long texts cut.
+/// How to get a reply's body again: the call that produced it, its long texts cut; a call
+/// shown cut is said to be, for it is not the one to send.
 pub(crate) fn resend(target: &str, payload: &Value) -> String {
     /// How much of a text the call shows.
     const TEXT: usize = 200;
@@ -259,7 +270,13 @@ pub(crate) fn resend(target: &str, payload: &Value) -> String {
             other => other.clone(),
         }
     }
-    let mut payload = cut(payload);
+    let shown = cut(payload);
+    let text = if shown == *payload {
+        crate::REFUSALS.text("route.resend")
+    } else {
+        crate::REFUSALS.text("route.resend_cut")
+    };
+    let mut payload = shown;
     if let Some(p) = payload.as_object_mut() {
         p.shift_remove("client_id");
         p.shift_remove("_call_stack");
@@ -272,8 +289,5 @@ pub(crate) fn resend(target: &str, payload: &Value) -> String {
             g.key("payload"): payload,
         }),
     };
-    fill(
-        crate::REFUSALS.text("route.resend"),
-        &[("call", &crate::dialect::render_one(g, &call))],
-    )
+    fill(text, &[("call", &crate::dialect::render_one(g, &call))])
 }

@@ -324,7 +324,7 @@ impl Provider for ResponsesProvider {
             })?;
         auth.set_sensitive(true);
         if wire_on() {
-            println!("{}", wire_request_line(&body, items.len()));
+            fantastic_kernel::elog!("{}", wire_request_line(&body, items.len()));
         }
 
         let mut attempt: u32 = 0;
@@ -375,10 +375,9 @@ impl Provider for ResponsesProvider {
             } else {
                 ctype.as_str()
             };
-            println!(
+            fantastic_kernel::elog!(
                 "[responses] {code} ({ctype_shown}) — transport error, retry {attempt}/{RETRIES}"
             );
-            let _ = std::io::Write::flush(&mut std::io::stdout());
             tokio::time::sleep(Duration::from_secs_f64(BACKOFF * f64::from(attempt))).await;
         };
 
@@ -581,7 +580,7 @@ fn decode_sse_line(st: &mut SseState, line: &str) -> Result<Vec<ProviderEvent>, 
                 st.usage.add_openai(&json!({
                     "prompt_tokens": n,
                     "completion_tokens": output,
-                    "prompt_tokens_details": {"cached_tokens": cached.unwrap_or(0)},
+                    "prompt_tokens_details": {"cached_tokens": cached},
                 }));
             }
             st.final_response = Some(resp);
@@ -692,7 +691,7 @@ fn consume_sse(
                             pending.push_back(Ok(ProviderEvent::Token(m.to_string())));
                         }
                         if wire_on() {
-                            println!("{}", wire_reply_line(&st));
+                            fantastic_kernel::elog!("{}", wire_reply_line(&st));
                         }
                         // no terminal event arrived: the link dropped
                         if let Some(why) = st.finish() {
@@ -727,7 +726,7 @@ fn consume_sse(
                         if st.stop {
                             finished = true;
                             if wire_on() {
-                                println!("{}", wire_reply_line(&st));
+                                fantastic_kernel::elog!("{}", wire_reply_line(&st));
                             }
                             if let Some(why) = st.finish() {
                                 pending.push_back(Err(ProviderError::raised(why)));

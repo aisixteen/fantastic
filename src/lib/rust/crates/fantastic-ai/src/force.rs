@@ -17,37 +17,44 @@ use serde_json::{json, Value};
 
 use crate::events::emit_status;
 use crate::folds::row_id;
-use crate::state::state_for;
+use crate::state::{state_for, Arrival};
 
-/// Cut the pass in flight, when one runs with a request out, then run `next`:
-/// the open parts abort, the cut reply is kept (and folded in the view), the pass's request
-/// is cancelled. The messages not read yet stay on the unread list.
 /// What runs after the cut, type-erased: the cut sits inside the send path it calls back into,
 /// so a generic continuation would nest the send's future type into itself.
 pub(crate) type Next = Box<dyn FnOnce() -> Pin<Box<dyn Future<Output = ()> + Send>> + Send>;
 
+/// `arrival`, the forced message, is unread, and the pass in flight is cut, when one runs with
+/// a request out; then `next`: the open parts abort, the cut reply is kept (and folded in the
+/// view), the pass's request is cancelled. The messages not read yet stay on the unread list,
+/// and no pass starts before the cut is over.
 pub(crate) fn cut(
     kernel: &Arc<Kernel>,
     agent_id: &AgentId,
+    arrival: Arrival,
     next: Next,
 ) -> Pin<Box<dyn Future<Output = ()> + Send>> {
     let (kernel, agent_id) = (Arc::clone(kernel), agent_id.clone());
-    Box::pin(async move { cut_now(&kernel, &agent_id, next).await })
+    Box::pin(async move { cut_now(&kernel, &agent_id, arrival, next).await })
 }
 
-async fn cut_now(kernel: &Arc<Kernel>, agent_id: &AgentId, next: Next) {
+async fn cut_now(kernel: &Arc<Kernel>, agent_id: &AgentId, arrival: Arrival, next: Next) {
     // nothing to cut: no pass runs, or its answer is finished and being stored, so the
     // message is read by the next pass
-    let Some(entry) = crate::life::supersede_if(kernel, agent_id, |c| c.answer.is_none()) else {
+    let Some((entry, epoch)) = crate::life::force(kernel, agent_id, arrival) else {
         return next().await;
     };
+    let (k, me) = (Arc::clone(kernel), agent_id.clone());
+    let next: Next = Box::new(move || {
+        crate::life::end(&k, &me, epoch);
+        next()
+    });
     // the request in flight: an in-process provider's read drops its stream on the abort;
     // the kernel's cancel reaches the provider's `complete`
     entry.abort.notify_one();
     if let Some(pid) = entry.task_id.as_deref().and_then(|t| t.parse::<i64>().ok()) {
         let reached = kernel.cancel_task(&TaskId(pid)).await;
         if reached["cancelled"] != json!(true) {
-            println!(
+            fantastic_kernel::elog!(
                 "  [force] {} kernel cancel did not reach task {pid}: {reached}",
                 agent_id.0
             );
@@ -66,7 +73,7 @@ async fn cut_now(kernel: &Arc<Kernel>, agent_id: &AgentId, next: Next) {
     detail.insert("send_id".to_string(), json!(entry.send_id));
     detail.insert("started_at".to_string(), json!(entry.started_at));
     let client_id = entry.client_id.clone();
-    let mut rows = Vec::new();
+    let mut rows = crate::state::attempt_rows(kernel, &entry.reask, entry.answers);
     let mut partial_id = None;
     // whatever it had written: a thought or a call alone is work cut off too
     if !entry.text_so_far.trim().is_empty() {

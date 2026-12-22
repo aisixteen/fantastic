@@ -11,7 +11,8 @@
     ["<｜tool▁calls▁begin｜>", "<｜tool▁calls▁end｜>"],
     ["<|tool_calls_section_begin|>", "<|tool_calls_section_end|>"],
     ["<|content_invoke_tool_json|>", "<|end_message|>"],
-    ["<|content_invoke_tool_text|>", "<|end_message|>"]
+    ["<|content_invoke_tool_text|>", "<|end_message|>"],
+    ["<|open|>call", "<|close|>call"]
   ],
   "per_call": {
     "deepseek": "<｜tool▁call▁begin｜>",

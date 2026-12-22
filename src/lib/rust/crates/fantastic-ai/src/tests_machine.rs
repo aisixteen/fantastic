@@ -2116,3 +2116,21 @@ async fn a_new_summary_lands_when_every_row_after_the_earlier_one_fits() {
     rig.say("two").await;
     assert_eq!(summary_asks(&rig.s).len(), 3, "the summary is asked again");
 }
+
+/// A message too large for the window is refused by its own size, and the reason is a row of
+/// the chat, as any failed pass's (#1319).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_too_large_for_the_window_is_refused_by_its_size() {
+    let rig = Rig::new("mc_too_large", Some(40_000), done_answer()).await;
+    let big = "padding words go here ".repeat(10_000);
+    let tokens = crate::context::estimate_one(&json!({"role": "user", "content": big}));
+    rig.say(&big).await;
+    assert_eq!(rig.chats().len(), 0, "nothing was sent");
+    let rows = rig.rows().await;
+    let error = rows
+        .iter()
+        .find(|r| r["kind"] == "error")
+        .unwrap_or_else(|| panic!("no error row: {} rows", rows.len()));
+    let said = text_of(error);
+    assert!(said.contains(&format!("message ({tokens} tok)")), "{said}");
+}

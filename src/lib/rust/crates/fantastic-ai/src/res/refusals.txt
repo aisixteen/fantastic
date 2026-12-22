@@ -198,7 +198,7 @@ new fold
 {verb}: a pass is running for {agent_id}
 
 @@ recall.running_hint
-fold once the running pass has answered
+call it once the running pass has answered
 
 @@ recall.caching_hint
 set caching to none or provider_cache
@@ -265,6 +265,9 @@ send to {target} carried no payload, so nothing was dispatched. A call names its
 
 @@ route.resend
 {call} — send it again; the output may differ
+
+@@ route.resend_cut
+{call} — shown with its long texts cut at `…`: to run it again, send it with those texts whole; the output may differ
 
 @@ asked.no_task
 {who}: inquiry outside a task — nothing to answer under
@@ -446,7 +449,7 @@ store (stale array)
 You are `{id}`. {reflect}
 
 @@ projection.too_small
-the system prompt ({sys_tokens} tok) leaves no room in the {window}-token window for even one message; reduce agents/menu or raise context_window
+the newest message ({last_tokens} tok) and the system prompt ({sys_tokens} tok) do not fit in the {window}-token window together; send a shorter message, reduce agents/menu or raise context_window
 
 @@ projection.unknown_strategy
 {name}: unknown context_strategy {value} (valid: {valid})

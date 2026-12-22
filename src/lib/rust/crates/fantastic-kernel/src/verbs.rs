@@ -1174,6 +1174,9 @@ fn matches_leaf(leaf: &Value, v: &Value) -> bool {
             && o.get("exclusiveMinimum")
                 .and_then(Value::as_f64)
                 .is_none_or(|m| f > m)
+            && o.get("exclusiveMaximum")
+                .and_then(Value::as_f64)
+                .is_none_or(|m| f < m)
     };
     let one = |t: &str| -> bool {
         match t {
@@ -1470,7 +1473,7 @@ pub fn check<'a>(name: &str, schema: &Value, payload: &'a Value) -> Result<Args<
         root: schema,
         out: &mut faults,
     }
-    .object("", &top, raw);
+    .object("", &top, raw, true);
     if !faults.is_empty() {
         return Err(refuse_args(name, &faults, &top));
     }
@@ -1504,7 +1507,7 @@ pub(crate) fn wrong_types(
         root: schema,
         out: &mut faults,
     }
-    .object("", &top, read.as_ref().unwrap_or(payload));
+    .object("", &top, read.as_ref().unwrap_or(payload), true);
     faults.retain(|f| matches!(f.why, Why::Type { .. }));
     if faults.is_empty() {
         return Ok(());
@@ -1627,7 +1630,7 @@ impl Look<'_> {
                     .collect();
                 match shapes[..] {
                     [] => {}
-                    [one] => return self.object(at, one, inner),
+                    [one] => return self.object(at, one, inner, false),
                     _ => return self.shapes(at, schema, &shapes, inner),
                 }
             }
@@ -1665,7 +1668,7 @@ impl Look<'_> {
                 root: self.root,
                 out: &mut out,
             }
-            .object(at, shape, inner);
+            .object(at, shape, inner, false);
             if out.is_empty() {
                 fitting += 1;
                 continue;
@@ -1694,8 +1697,9 @@ impl Look<'_> {
 
     /// One object against its schema ([`typing::whole`]): each field in the order it is
     /// written — unknown, or judged by its declaration — then the missing ones, a nested
-    /// part under its dotted path (`record.id`).
-    fn object(&mut self, at: &str, schema: &Value, raw: &Map<String, Value>) {
+    /// part under its dotted path (`record.id`). `call`: `raw` is a payload, whose own
+    /// `type` is its verb, not an argument.
+    fn object(&mut self, at: &str, schema: &Value, raw: &Map<String, Value>, call: bool) {
         let dotted = |k: &str| {
             if at.is_empty() {
                 k.to_string()
@@ -1706,8 +1710,7 @@ impl Look<'_> {
         let props = schema.get("properties").and_then(Value::as_object);
         let open = open_ended(schema);
         let secret = schema.get("writeOnly") == Some(&Value::Bool(true));
-        // a payload's own `type` is its verb, not an argument
-        for (k, v) in raw.iter().filter(|(k, _)| !(at.is_empty() && *k == "type")) {
+        for (k, v) in raw.iter().filter(|(k, _)| !(call && *k == "type")) {
             // a MAP: a field not named is one entry, checked by the declared value shape
             match props.and_then(|p| p.get(k)).or_else(|| map_value(schema)) {
                 Some(p) => self.value(&dotted(k), p, secret, v),
@@ -2070,6 +2073,37 @@ mod label_bounds {
         assert_eq!(label_in(&s, &s), "int >= 1 <= 100");
         let s = json!({"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 5});
         assert_eq!(label_in(&s, &s), "number > 0 < 5");
+        // and is judged by both: the ends themselves are outside
+        for (n, fits) in [(0.0, false), (0.5, true), (5.0, false), (7.0, false)] {
+            assert_eq!(super::matches_leaf(&s, &json!(n)), fits, "{n}");
+        }
+    }
+
+    /// Shapes told apart by their `type`: a nested object is of the one its `type` names —
+    /// no other shape's default is put in, and its texts are read by that shape.
+    #[test]
+    fn a_nested_type_tells_the_shape() {
+        let shape = json!({"oneOf": [
+            {"type": "object", "required": ["type"], "properties": {
+                "type": {"const": "a"}, "n": {"type": "string"},
+                "size": {"type": "integer", "default": 10}}},
+            {"type": "object", "required": ["type"], "properties": {
+                "type": {"const": "b"}, "n": {"type": "integer"}}}
+        ]});
+        let schema = json!({"type": "object", "properties": {
+            "one": shape, "many": {"type": "array", "items": shape}}});
+        let given = json!({"type": "put", "one": {"type": "b", "n": "5"},
+                           "many": [{"type": "b", "n": "6"}, {"type": "a", "n": "7"}]});
+        assert_eq!(
+            super::validate("put", &schema, &given),
+            Ok(json!({"one": {"type": "b", "n": 5},
+                      "many": [{"type": "b", "n": 6}, {"type": "a", "n": "7"}]}))
+        );
+        let given = json!({"type": "put", "one": {"type": "b"}});
+        assert_eq!(
+            super::validate("put", &schema, &given),
+            Ok(json!({"one": {"type": "b"}}))
+        );
     }
 }
 

@@ -638,7 +638,7 @@ mod thinking_fields_tests {
         let c = crate::used::Counts::of(&r).expect("counts");
         assert_eq!(
             (c.prompt, c.cache_read, c.cache_write, c.completion),
-            (10, 70, 20, 5)
+            (10, Some(70), Some(20), 5)
         );
         // the next pass: cleared first, its usage names no cache
         {
@@ -655,6 +655,6 @@ mod thinking_fields_tests {
         let r = report.lock().unwrap().clone();
         assert_eq!((r.cache_read, r.cache_write), (None, None));
         let c = crate::used::Counts::of(&r).expect("counts");
-        assert_eq!((c.prompt, c.cache_read, c.cache_write), (40, 0, 0));
+        assert_eq!((c.prompt, c.cache_read, c.cache_write), (40, None, None));
     }
 }

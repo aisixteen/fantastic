@@ -61,8 +61,8 @@ pub struct BackendConfig {
 /// ends ([`failed`]).
 #[derive(Clone)]
 pub enum GenFailure {
-    /// The context-projection seam refused (`too_small` failsafe, unknown
-    /// strategy): its refusal.
+    /// The context-projection seam refused (an unknown strategy, a request `none` does
+    /// not shrink): its refusal.
     Projection(Value),
     /// The provider pass failed. See [`ProviderError`].
     Provider(ProviderError),
@@ -136,6 +136,7 @@ pub(crate) fn entry_of(tail: &[Arrival]) -> Option<CurrentEntry> {
         tail: tail.to_vec(),
         answer: None,
         request: 0,
+        reask: Vec::new(),
     })
 }
 
@@ -652,7 +653,9 @@ impl Prep {
             crate::memory::MemResult<Vec<Value>>,
         )| {
             need.iter()
-                .map(|(pid, body)| {
+                .map(|(pid, block)| {
+                    let block = crate::model_format::map::told(pass.decl, block);
+                    let body = crate::history_view::body_of(&block);
                     let msgs = [json!({"role": "user", "content": format!("{ask}{body}")})];
                     crate::strategies::summarize(pass, &msgs, None).map(|(text, _cut)| {
                         (
@@ -788,12 +791,13 @@ pub(crate) struct PassRec {
     /// The typed view of the sequence asked now: it holds the pass's pins.
     view: Option<View<'static>>,
     sent: Vec<Value>,
-    reask: Vec<Value>,
     errors: Vec<String>,
     window: Option<Window>,
     cut_before: bool,
     /// Looping answers in a row (#1192): asked again apart from the wrong-call retries.
     loops: usize,
+    /// The other wrong answers of the sequence, the ones the retries count.
+    malformed: usize,
     reason: Option<String>,
     attempt: usize,
     parts: Arc<tokio::sync::Mutex<PassParts>>,
@@ -829,11 +833,11 @@ impl PassRec {
             meta: p.meta,
             view: Some(view),
             sent,
-            reask: Vec::new(),
             errors: Vec::new(),
             window: None,
             cut_before: false,
             loops: 0,
+            malformed: 0,
             reason: None,
             attempt: 1,
             parts: p.parts,
@@ -972,7 +976,6 @@ fn ask(rec: Box<PassRec>) -> futures_util::future::BoxFuture<'static, ()> {
             .as_ref()
             .map(|v| v.messages.clone())
             .unwrap_or_default();
-        request.extend(rec.reask.iter().cloned());
         let (kernel, self_id, state, epoch) = (
             Arc::clone(&rec.run.kernel),
             rec.run.self_id.clone(),
@@ -989,6 +992,7 @@ fn ask(rec: Box<PassRec>) -> futures_util::future::BoxFuture<'static, ()> {
         let asked = crate::life::with_entry(&kernel, &self_id, epoch, |c| {
             c.request += 1;
             c.task_id = None;
+            request.extend(c.reask.iter().cloned());
             (c.request, Arc::clone(&c.abort))
         });
         let Some((serial, abort)) = asked else {
@@ -1303,13 +1307,16 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
             rec.view = Some(view);
             rec.restarted = Some(next);
             rec.may_restart = false;
-            rec.reask.clear();
+            crate::life::with_entry(&rec.run.kernel, &rec.run.self_id, rec.run.epoch, |c| {
+                c.reask.clear();
+            });
             rec.errors.clear();
             rec.window = None;
             rec.cut_before = false;
             rec.reason = None;
             rec.attempt = 1;
             rec.loops = 0;
+            rec.malformed = 0;
             return ask(rec).await;
         }
     }
@@ -1322,7 +1329,8 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     }
     rec.cut_before |= thought_cut;
     // a loop is asked again apart: its own count fails it
-    if attempt.saturating_sub(rec.loops) > CALL_RETRIES || rec.reason.is_some() {
+    rec.malformed += usize::from(looped.is_none());
+    if rec.malformed > CALL_RETRIES || rec.reason.is_some() {
         discard(&rec.run, &rec.parts, None).await;
         drop(rec.view.take());
         return stopped(rec).await;
@@ -1333,11 +1341,13 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     let answer = crate::model_format::read::answer_of(rec.cur().decl.dialect, &raw[..kept_len]);
     // a cut pass or a thinking-only answer is mostly thinking: an empty answer is no
     // message
-    if !answer.trim().is_empty() {
-        rec.reask
-            .push(json!({"role": "assistant", "content": answer}));
-    }
-    rec.reask.push(json!({"role": "user", "content": why}));
+    crate::life::with_entry(&rec.run.kernel, &rec.run.self_id, rec.run.epoch, |c| {
+        if !answer.trim().is_empty() {
+            c.reask
+                .push(json!({"role": "assistant", "content": answer}));
+        }
+        c.reask.push(json!({"role": "user", "content": why}));
+    });
     rec.attempt += 1;
     ask(rec).await;
 }
@@ -1377,7 +1387,7 @@ async fn stopped(rec: Box<PassRec>) {
     let reason = rec.reason.clone().unwrap_or_else(|| {
         crate::model_format::fill(
             crate::model_format::texts::texts(crate::model_format::Section::StopReason),
-            &[("n", &rec.errors.len().to_string())],
+            &[("n", &rec.malformed.to_string())],
         )
     });
     let g = crate::grammar::Grammar::shipped();
@@ -1396,11 +1406,7 @@ async fn stopped(rec: Box<PassRec>) {
         .events()
         .push(Mode::Pass.name(), kind, "stop", fields);
     let run = &rec.run;
-    // THE ATTEMPTS STAY on a harness stop too (owner, 2026-12-03): they were sent, so they
-    // are kept as rows, in the order sent, before the stop row; ids minted first
-    let mut rows: Vec<Value> = rec.reask.iter()
-        .map(|m| json!({"role": m["role"], "content": m["content"], "kind": "attempt", "id": run.kernel.mint_id(), "parent": run.parent}))
-        .collect();
+    let mut rows = attempts(run);
     let message_id = run.kernel.mint_id();
     let mut row = json!({
         "role": "assistant",
@@ -1557,11 +1563,7 @@ async fn answered(
     // WHY KEEPING IS AFFORDABLE: with the per-model-family mapper (each model writes and
     // reads its own trained call form) re-asks are expected to be rare, so the few failed
     // attempts kept in the history cost little next to a cache that never breaks.
-    let mut rows: Vec<Value> = rec
-        .reask
-        .iter()
-        .map(|m| json!({"role": m["role"], "content": m["content"], "kind": "attempt", "id": run.kernel.mint_id(), "parent": run.parent}))
-        .collect();
+    let mut rows = attempts(run);
     // THE ROW ID IS MINTED AT THE APPEND: ids agree with the store's order only while
     // they are minted as rows are appended.
     let message_id = run.kernel.mint_id();
@@ -1817,29 +1819,24 @@ fn failed(run: Run, f: GenFailure) -> futures_util::future::BoxFuture<'static, (
                 // RECORD (`ValueError`: the record cannot run) never opened a pass and
                 // stores nothing.
                 if pe.kind != "ValueError" {
-                    let row = failed_row(&run, &pe.message);
-                    crate::steps::append(
-                        &self_id,
-                        &kernel,
-                        &[row],
-                        run,
-                        move |run, r| async move {
-                            if let Err(e) = r {
-                                fantastic_kernel::elog!(
-                                    "  [ai] {}: the pass's error row could not be stored: {e}",
-                                    run.self_id
-                                );
-                            }
-                            told(run, pe.message, permanent).await;
-                        },
-                    )
+                    let mut rows = attempts(&run);
+                    rows.push(failed_row(&run, &pe.message));
+                    crate::steps::append(&self_id, &kernel, &rows, run, move |run, r| async move {
+                        if let Err(e) = r {
+                            fantastic_kernel::elog!(
+                                "  [ai] {}: the pass's error row could not be stored: {e}",
+                                run.self_id
+                            );
+                        }
+                        told(run, pe.message, permanent).await;
+                    })
                     .await;
                     return;
                 }
                 return told(run, pe.message, permanent).await;
             }
-            // THE SEAM'S OWN WORDS: the projection refused (too small a window, an
-            // unknown strategy)
+            // THE SEAM'S OWN WORDS: the projection refused (an unknown strategy, a request
+            // `none` does not shrink)
             GenFailure::Projection(refusal) => {
                 let e = fantastic_kernel::refusal::error_text(&refusal)
                     .unwrap_or_else(|| refusal.to_string());
@@ -1990,7 +1987,22 @@ async fn retry_after(run: Run, retries: u32, message: String) {
     if !crate::life::is_current(&run.kernel, &run.self_id, run.epoch) {
         return;
     }
+    // the dropped attempt's text ends here: the next one's is not written on to it
+    crate::life::with_entry(&run.kernel, &run.self_id, run.epoch, |c| {
+        c.text_so_far.clear();
+        // the pass is asked again from its first attempt
+        c.reask.clear();
+    });
     gather(run).await;
+}
+
+/// The rows of the wrong answers of `run` and their notes, taken for the append that ends the
+/// pass: a stop that lands during that append does not store them again.
+fn attempts(run: &Run) -> Vec<Value> {
+    let reask = crate::life::with_entry(&run.kernel, &run.self_id, run.epoch, |c| {
+        std::mem::take(&mut c.reask)
+    });
+    crate::state::attempt_rows(&run.kernel, &reask.unwrap_or_default(), run.parent)
 }
 
 /// The error row of a pass that ends in a failure (#177), after the rows it read, so
@@ -2221,18 +2233,13 @@ fn clear_calib_on_type_change(state: &BackendState, kind: &str) {
 }
 
 /// A failed attempt's counts as the endpoint reported them, for its `retry` trace row:
-/// `prompt` (what the cache did not serve or write), `completion`, `cache_read`,
-/// `cache_write`. None when it reported nothing.
+/// `prompt` (what the cache did not serve or write), `completion`, and `cache_read` and
+/// `cache_write` when it named them. None when it reported nothing.
 fn retry_counts(report: &crate::provider::ProviderReport) -> Map<String, Value> {
-    let mut m = Map::new();
-    let Some(c) = Counts::of(report) else {
-        return m;
-    };
-    m.insert("prompt".into(), json!(c.prompt));
-    m.insert("completion".into(), json!(c.completion));
-    m.insert("cache_read".into(), json!(c.cache_read));
-    m.insert("cache_write".into(), json!(c.cache_write));
-    m
+    match serde_json::to_value(Counts::of(report)) {
+        Ok(Value::Object(m)) => m,
+        _ => Map::new(),
+    }
 }
 
 /// The token figures a finished generation's `status` `done` carries (a chat

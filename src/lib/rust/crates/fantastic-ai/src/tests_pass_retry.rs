@@ -1031,7 +1031,8 @@ async fn callless_reask_is_accepted() {
 
 // T8, K41 (cancel)
 /// The chat's `stop` or a cancel during a re-ask: the generation is dropped, no
-/// assistant row comes from it, no pin is left.
+/// answer row comes from it (the wrong answer and its note stay as `attempt` rows), no pin is
+/// left.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cancel_during_reask() {
     let tmp = TempDir::new().unwrap();
@@ -1082,8 +1083,8 @@ async fn cancel_during_reask() {
     let report = qwen_report(h_bad()).expect("bad for qwen");
     for row in store_rows(&kernel, &backend).await {
         let text = row["content"].as_str().unwrap_or_default();
-        assert!(!text.contains(&h_bad()), "{row}");
-        assert!(!text.contains(&report), "{row}");
+        let sent = text.contains(&h_bad()) || text.contains(&report);
+        assert_eq!(sent, row["kind"] == json!("attempt"), "{row}");
     }
     assert!(
         !store_rows(&kernel, &backend)

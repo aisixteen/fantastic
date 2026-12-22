@@ -8,7 +8,7 @@
 {name}: could not connect to {endpoint}
 
 @@ wants_key
- — the API wants a key: name it in `credentials` ({store, ref})
+ — the API wants a key: name it in `credentials` (its `store` and `ref`)
 
 @@ answered_http
 {name}: {endpoint} answered HTTP {status}{why}: {detail}

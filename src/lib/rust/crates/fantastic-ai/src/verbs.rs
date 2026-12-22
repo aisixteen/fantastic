@@ -214,7 +214,7 @@ pub(crate) async fn close_stopped<R, F, Fut>(
         .filter(|w| !w.is_empty())
         .unwrap_or_else(|| "cancel".to_string());
     let (shown, notice) = crate::stream_parts::stop_rows(&entry.text_so_far, &who);
-    let mut rows = Vec::new();
+    let mut rows = crate::state::attempt_rows(kernel, &entry.reask, entry.answers);
     let mut prev = written.unwrap_or(entry.answers);
     if let Some(text) = shown.filter(|_| written.is_none()) {
         let answer_id = kernel.mint_id();
@@ -306,7 +306,7 @@ pub(crate) async fn end_request(entry: &CurrentEntry, kernel: &Arc<Kernel>) {
         let reached = kernel.cancel_task(&TaskId(pid)).await;
         if reached["cancelled"] != json!(true) {
             // named, not dropped: the request had ended already, or was never a task
-            println!("  [stop] kernel cancel did not reach task {pid}: {reached}");
+            fantastic_kernel::elog!("  [stop] kernel cancel did not reach task {pid}: {reached}");
         }
     }
 }
@@ -482,12 +482,14 @@ pub(crate) fn head_of(text: &str) -> String {
 
 /// One row at DIGEST resolution: `{id, parent, kind, role,
 /// head, bytes}` (+ the row's `attributes`, whole), the head capped at 120 code points
-/// with newlines flattened.
-fn digest(r: &Value, own: bool) -> Value {
+/// with newlines flattened. `own`: the dialect of the chat whose own model asks; the head is
+/// then cut from the row as that model reads it (a cut head can be written in no form).
+fn digest(r: &Value, own: Option<&crate::dialect::Dialect>) -> Value {
     // `str(r.get("content", ""))`: an ABSENT content is the empty string, a
     // null one is `None` (4 bytes), a dict one is its repr.
     let content = r.get("content").cloned().unwrap_or_else(|| json!(""));
     let text = crate::helpers::shown(&content);
+    let read = own.and_then(|d| crate::model_format::stored::row_text(d, r)?.ok());
     let mut d = json!({
         "id": r.get("id"),
         "parent": r.get("parent"),
@@ -497,13 +499,13 @@ fn digest(r: &Value, own: bool) -> Value {
             _ => r.get("role").cloned().unwrap_or(Value::Null),
         },
         "role": r.get("role"),
-        "head": head_of(&text),
+        "head": head_of(read.as_ref().unwrap_or(&text)),
         "bytes": text.chars().count(),
     });
     // what the row knows about itself, whole and for the caller only
     // (the chat's own model gets only the visible set, #652)
     if let Some(a) = r.get("attributes") {
-        d["attributes"] = if own {
+        d["attributes"] = if own.is_some() {
             crate::row_attrs::visible_of(a)
         } else {
             a.clone()
@@ -632,6 +634,8 @@ fn history_page(
         }
         None => rows,
     };
+    let dialect = crate::model_format::dialect_of(agent_id, kernel);
+    let own = own.then_some(dialect);
     let mut digests: Vec<Value> = rows
         .iter()
         .filter(|r| r.get("id").and_then(Value::as_i64).is_some())
@@ -672,7 +676,6 @@ fn history_page(
     // THE CAP INVARIANT: a digest page must answer UNDER the inline cap.
     let meta = agent_meta(agent_id, kernel);
     let cap = crate::context::inline_cap(&meta, model_window);
-    let dialect = crate::model_format::dialect_of(agent_id, kernel);
     // FORWARD only from `after`; otherwise the NEWEST page, so a long chat is
     // opened with one call, never by walking every page from its first row.
     let (kept, next) = if args.after.is_some() {
@@ -1602,6 +1605,18 @@ where
                                     &k3,
                                     (settle, pass),
                                     move |(settle, pass), reflected| async move {
+                                        let refused = crate::retrieval::under_a_pass(
+                                            &me4,
+                                            &k4,
+                                            "context_recall",
+                                        );
+                                        if let Some(refused) = refused {
+                                            return settle.with(
+                                                Ok::<_, crate::assembly::BlockFail>(refused),
+                                            );
+                                        }
+                                        // what a paused agent holds is no history yet
+                                        let unread = crate::life::unread_ids(&k4, &me4);
                                         // A dry recall makes no model call, so it uses no pass (#766).
                                         let decl = pass.decl;
                                         crate::retrieval::context_recall(
@@ -1612,7 +1627,7 @@ where
                                             decl,
                                             window,
                                             None,
-                                            Vec::new(),
+                                            unread,
                                             reflected,
                                             settle,
                                             |settle, _pass, r| async move { settle.with(r) },

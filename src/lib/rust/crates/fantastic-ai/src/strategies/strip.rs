@@ -36,7 +36,7 @@ use crate::constants::NOTICE_ENVELOPE_RESERVE;
 use crate::grammar::Grammar;
 use crate::history_view::blocks;
 use crate::model_format::map::{pieces_of, with_pieces, Piece};
-use crate::route::header::{blocks as reply_blocks, reply};
+use crate::route::header::reply;
 use fantastic_kernel::Kernel;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -44,12 +44,12 @@ use std::sync::{Arc, Mutex};
 
 pub use crate::constants::LOW;
 
-/// Per-agent set of stripped pids, as the TAG writes them. In-memory, kept on the
+/// Per-agent set of stripped rows, by id. In-memory, kept on the
 /// kernel ([`fantastic_kernel::Kernel::extension`]) — a strip is a VIEW decision and the
 /// durable store is untouched, so losing this on restart costs one re-strip and nothing
 /// else.
-pub(crate) fn stripped_state(kernel: &Kernel) -> Arc<Mutex<HashMap<String, HashSet<String>>>> {
-    kernel.extension::<Mutex<HashMap<String, HashSet<String>>>>("ai_core.strip")
+pub(crate) fn stripped_state(kernel: &Kernel) -> Arc<Mutex<HashMap<String, HashSet<i64>>>> {
+    kernel.extension::<Mutex<HashMap<String, HashSet<i64>>>>("ai_core.strip")
 }
 
 /// Forget an agent's stripped set: `context_recall` and a deleted agent drop this RAM
@@ -59,11 +59,6 @@ pub fn forget(kernel: &Kernel, self_id: &str) {
         .lock()
         .expect("strip state poisoned")
         .remove(self_id);
-}
-
-/// The pid a reply block's tag names, as written (`-` too), the text the strip state keys on.
-pub(crate) fn pid_key(block: &str) -> Option<String> {
-    Some(reply(Grammar::shipped(), block)?.token)
 }
 
 /// A reply block reduced to its stub: its tag line, and the size of the body that left
@@ -94,7 +89,7 @@ pub fn is_reply(m: &Value, own: &str) -> bool {
             .is_some_and(|c| c.starts_with(Grammar::shipped().header("reply")))
 }
 
-/// Project `body` with every stripped block reduced to its stub. Deterministic
+/// Project `body` with every block of a stripped row reduced to its stub. Deterministic
 /// in (body, stripped) — the same inputs render the same pieces, which is what
 /// keeps the prefix stable between strip events. Also how many blocks were stubbed and
 /// the characters that left the view with them: each block's less its stub's as the
@@ -102,7 +97,7 @@ pub fn is_reply(m: &Value, own: &str) -> bool {
 fn render(
     body: &[Value],
     own: &str,
-    done: &HashSet<String>,
+    done: &HashSet<i64>,
     stub_chars: &dyn Fn(&Piece) -> i64,
 ) -> (Vec<Value>, usize, i64) {
     let mut out = Vec::with_capacity(body.len());
@@ -115,7 +110,7 @@ fn render(
         let Some(id) = m
             .get("id")
             .and_then(Value::as_i64)
-            .filter(|_| is_reply(m, own))
+            .filter(|id| done.contains(id) && is_reply(m, own))
         else {
             out.push(m.clone());
             continue;
@@ -124,7 +119,7 @@ fn render(
         let pieces: Vec<Piece> = blocks(pieces_of(m))
             .into_iter()
             .map(|p| match &p {
-                Piece::Text { text } if pid_key(text).is_some_and(|pid| done.contains(&pid)) => {
+                Piece::Text { text } if reply(Grammar::shipped(), text).is_some() => {
                     let s = stub(text, id);
                     saved += text.chars().count() as i64 - stub_chars(&s);
                     n += 1;
@@ -149,34 +144,15 @@ fn render(
 /// SEEDED FROM THE VIEW ARRAY on first use — stubs survive a restart, and the
 /// prefix bytes are the same before and after it. The view is the head cache's: the
 /// projection reads the head (a step) before a strip runs ([`crate::projection`]).
-fn seed(ctx: &ProjectionCtx<'_>, body: &[Value]) -> HashSet<String> {
-    let mut out = HashSet::new();
-    let Some(view) = crate::memory::cached_view(ctx.self_id, ctx.kernel) else {
-        return out;
-    };
-    let Some(ids) = view.get("ids").and_then(Value::as_array) else {
-        return out;
-    };
-    let stubbed: HashSet<i64> = ids
-        .iter()
+fn seed(ctx: &ProjectionCtx<'_>) -> HashSet<i64> {
+    let view = crate::memory::cached_view(ctx.self_id, ctx.kernel);
+    view.as_ref()
+        .and_then(|v| v.get("ids").and_then(Value::as_array))
+        .into_iter()
+        .flatten()
         .filter(|e| e.get("res").and_then(Value::as_str) == Some("stub"))
         .filter_map(|e| e.get("id").and_then(Value::as_i64))
-        .collect();
-    for m in body {
-        let Some(id) = m.get("id").and_then(Value::as_i64) else {
-            continue;
-        };
-        if !stubbed.contains(&id) || !is_reply(m, ctx.self_id.as_str()) {
-            continue;
-        }
-        let content = m.get("content").and_then(Value::as_str).unwrap_or("");
-        for b in reply_blocks(Grammar::shipped(), content) {
-            if let Some(p) = pid_key(b) {
-                out.insert(p);
-            }
-        }
-    }
-    out
+        .collect()
 }
 
 /// Reduce delivered reply BODIES to their stubs, oldest first, down to the low
@@ -196,14 +172,14 @@ pub fn strip(body: &[Value], ctx: &ProjectionCtx<'_>) -> Projection {
         .expect("strip state poisoned")
         .contains_key(&key);
     if !seeded {
-        let s = seed(ctx, body);
+        let s = seed(ctx);
         stripped_state(ctx.kernel)
             .lock()
             .expect("strip state poisoned")
             .entry(key.clone())
             .or_insert(s);
     }
-    let mut done: HashSet<String> = stripped_state(ctx.kernel)
+    let mut done: HashSet<i64> = stripped_state(ctx.kernel)
         .lock()
         .expect("strip state poisoned")
         .get(&key)
@@ -234,12 +210,8 @@ pub fn strip(body: &[Value], ctx: &ProjectionCtx<'_>) -> Projection {
             if !is_reply(m, ctx.self_id.as_str()) || is_held(m) {
                 continue;
             }
-            let content = m.get("content").and_then(Value::as_str).unwrap_or("");
-            for b in reply_blocks(Grammar::shipped(), content) {
-                if let Some(p) = pid_key(b) {
-                    done.insert(p);
-                }
-            }
+            // the row, never its pid: a notice of no call has `-` for one, as every other
+            done.extend(m.get("id").and_then(Value::as_i64));
             let r = render(body, ctx.self_id.as_str(), &done, &stub_chars);
             rendered = r.0;
             n = r.1;

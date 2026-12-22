@@ -143,7 +143,7 @@ impl<'p> Chat<'p> {
     }
 
     /// The cost the chat shows (#970): the head's running total (`""` while hidden) and the
-    /// small cost under each assistant bubble, in order. `{}` before it has drawn.
+    /// small cost under each assistant bubble and on each run of tool calls, in order. `{}` before it has drawn.
     ///
     /// # Errors
     /// The page's.

@@ -1595,9 +1595,15 @@ impl Reply {
             // THE LIMIT IS THE MODEL'S: measured on the text it would read
             let over =
                 crate::context::reply_tokens(self.batch.dialect, &o.verb, reply) > self.batch.cap;
-            if over && crate::memory::store_reply(me, kernel, p.0, &body) {
+            if over {
                 let size = body.chars().count();
-                body = crate::model_format::texts::BODY_HELD
+                // a body over the cap alone is not held, and never put in the message
+                let text = if crate::memory::store_reply(me, kernel, p.0, &body) {
+                    crate::model_format::texts::BODY_HELD
+                } else {
+                    crate::model_format::texts::BODY_NOT_HELD
+                };
+                body = text
                     .replace("{size}", &size.to_string())
                     .replace(
                         "{cap_mb}",

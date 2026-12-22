@@ -238,6 +238,16 @@ test("an assistant message carries its pass's cost; an unpriced pass carries non
   assert.deepEqual(out.map((i) => i["cost"]), ["$0.012", ""]);
 });
 
+test("a run of tool calls carries the cost of the answers that were only calls", () => {
+  const cost = (usd) => ({ attributes: { source: "a", cost: { usd, running: { usd, priced_passes: 1, unpriced_passes: 0 } } } });
+  const call = (id, words) => ({ id, role: "assistant", kind: "msg", head: words + JSON.stringify({ name: "send", arguments: { routing: { target_id: "files" }, payload: { type: "read" } } }) });
+  const free = { ...call(4, ""), attributes: { source: "a", cost: { unpriced: true, running: { priced_passes: 2, unpriced_passes: 1 } } } };
+  const rows = [{ ...call(2, ""), ...cost(0.012) }, { ...call(3, ""), ...cost(0.03) }, free, { ...call(5, "Looking. "), ...cost(0.5) }];
+  const out = plain(api.shapeRows(rows, undefined, undefined, "a"));
+  // the words of the last answer show its cost, so the run of its call does not repeat it
+  assert.deepEqual(out.map((i) => [i["kind"], i["cost"]]), [["tools", "$0.042"], ["msg", "$0.500"], ["tools", ""]]);
+});
+
 // THE CHAT'S VIEW-MODEL (#1100): `ChatVM` over a fake kernel, a fake page and a fake clock; no DOM.
 // The model it steps is the page's (`page.keep`), chat_state.js's steps are handed in.
 

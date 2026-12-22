@@ -48,6 +48,7 @@ use super::map::Shown;
 use super::{trace, Decl};
 use crate::provider::{Provider, ProviderError, ProviderReport};
 use crate::state::BackendState;
+use crate::used::Counts;
 
 /// Which of the two kinds of model request a pass makes: the `mode` of its trace rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,6 +98,9 @@ pub(crate) struct Pass {
     /// The chat record's `call_form` (#944, #1149): which of our own forms a model with no
     /// native dialect is written in.
     pub(crate) call_form: Option<String>,
+    /// The serving provider's `long_context_tokens`: a request over it is billed at the
+    /// provider's long-context prices.
+    long_over: Option<i64>,
     /// The agent's pass in flight its helpers work for ([`crate::life`]): they end with it.
     /// `None`: a verb's pass.
     pub(crate) epoch: Option<u64>,
@@ -153,7 +157,11 @@ impl Pass {
             super::model_id::model_of(&meta, state, || super::model_id::newest_model_in(&rows));
         // the chat's own `call_form` (#1149), whatever its provider
         let call_form = crate::remote_provider::call_form_of(&meta);
-        let pass = Self::with_model(provider, self_id, state, &meta, model, call_form);
+        let mut pass = Self::with_model(provider, self_id, state, &meta, model, call_form);
+        let serving = pass.provider_id.as_deref().unwrap_or(self_id.as_str());
+        pass.long_over = crate::helpers::agent_meta(&AgentId::from(serving), kernel)
+            .get("long_context_tokens")
+            .and_then(Value::as_i64);
         next(rec, pass).await;
     }
 
@@ -233,6 +241,7 @@ impl Pass {
             model,
             provider_id,
             call_form,
+            long_over: None,
             epoch: None,
             events: Mutex::new(trace::Events::default()),
             sizes: Mutex::new(BTreeMap::new()),
@@ -314,6 +323,7 @@ impl Pass {
             &self.own,
         );
         next.epoch = self.epoch;
+        next.long_over = self.long_over;
         let moved = self.take_events();
         *next.events() = moved;
         Some(next)
@@ -371,12 +381,14 @@ impl Pass {
     }
 
     /// THE WINDOW ESTIMATE of `message` in flight: [`crate::context::estimate_one`] of
-    /// the bytes this pass sends of it ([`super::map::message`]).
+    /// the bytes this pass sends of it: its text the render cache keeps, else mapped here
+    /// ([`super::map::content`]).
     #[must_use]
     pub(crate) fn tokens(&self, message: &Value) -> i64 {
         let shown = Shown::of(message);
+        let source = super::map::canonical(&shown);
         let mut h = Sha256::new();
-        h.update(super::map::canonical(&shown));
+        h.update(&source);
         h.update(
             serde_json::to_vec(&(&shown.role, &shown.images, &shown.cache_mark))
                 .unwrap_or_default(),
@@ -389,7 +401,11 @@ impl Pass {
         if let Some(n) = sizes.get(&key) {
             return *n;
         }
-        let n = crate::context::estimate_one(&super::map::message(self.decl, &self.own, &shown));
+        let content = match self.state.render_cache.kept(self.kind, &shown, &source) {
+            Some(text) => Value::String(text),
+            None => super::map::content(self.decl, &self.own, &shown),
+        };
+        let n = crate::context::estimate_one(&super::map::message_with(&shown, content));
         sizes.insert(key, n);
         n
     }
@@ -424,17 +440,22 @@ impl Pass {
         report
     }
 
+    /// The counts of a request of this pass, by the provider's prices ([`Counts::billed`]).
+    fn counts(&self, report: &ProviderReport) -> Option<Counts> {
+        Counts::billed(report, self.long_over)
+    }
+
     /// A pass attempt the chat threw away: its counts wait for the next row's
     /// `pass.rejected` ([`crate::used::reject`]).
     pub(crate) fn rejected(&self, report: &ProviderReport) {
-        crate::used::reject(&self.state, report);
+        crate::used::reject(&self.state, self.counts(report));
     }
 
     /// The pass attempt the chat took: its counts held until its row is stored
     /// ([`crate::used::Accepted`]).
     #[must_use]
     pub(crate) fn accepted(&self, report: &ProviderReport) -> crate::used::Accepted {
-        crate::used::Accepted::hold(&self.state, report)
+        crate::used::Accepted::hold(&self.state, self.counts(report))
     }
 
     /// A TASK PASS (step 7), READ FROM THE BOOK (#795): each message mapped for the type
@@ -507,7 +528,7 @@ impl Pass {
     /// A task request settled: its answer (or its failure) is written in the book, the counts
     /// reported of it go to the next stored row's `task` ([`crate::used::task`]).
     fn answered(&self, asked: Asked, read: Result<String, ProviderError>) {
-        crate::used::task(&self.state, &self.provider.report());
+        crate::used::task(&self.state, self.counts(&self.provider.report()));
         let task = read.map(|text| {
             let report = self.report(Mode::Task);
             Task {

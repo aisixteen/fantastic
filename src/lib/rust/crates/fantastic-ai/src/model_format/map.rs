@@ -209,6 +209,11 @@ fn written(decl: &Decl, text: &str, whose: Whose) -> String {
     })
 }
 
+/// `text`, put to a summary with its calls in words: its replies in `decl`'s dialect.
+pub(crate) fn told(decl: &Decl, text: &str) -> String {
+    written(decl, text, Whose::Told)
+}
+
 /// A text WE write that shows a call (a report's form, its hint), in the dialect `d`. A
 /// refusal is recorded as the pass's fault, as for any render (no fallback).
 pub(crate) fn in_dialect(d: &crate::dialect::Dialect, text: &str) -> String {
@@ -431,6 +436,15 @@ impl Shown {
     #[must_use]
     pub(crate) fn is_other_senders(&self, own: &str) -> bool {
         self.role.as_str() == Some("user") && !self.harness && self.source.as_deref() != Some(own)
+    }
+
+    /// Whether it is a user row whose text holds replies of the kernel's making: one the chat
+    /// `own` wrote, or one passed on.
+    #[must_use]
+    pub(crate) fn holds_replies(&self, own: &str) -> bool {
+        self.role.as_str() == Some("user")
+            && (!self.is_other_senders(own)
+                || matches!(&self.body, Body::Pieces(p) if self.passed_on(p)))
     }
 
     /// Whether its text can hold a reply of the kernel's making: it opens with the header

@@ -823,7 +823,7 @@ impl Kernel {
                 continue;
             };
             // A hook that fails is logged and the kill still happens: cancel is
-            // not refusable. The stdout line is
+            // not refusable. The log line is
             // `  [cancel] <id> bundle on_cancel raised: <e>`.
             //
             // AS THE AGENT ITSELF, on every path that kills the task — the
@@ -834,7 +834,7 @@ impl Kernel {
             // gated root → agent and dropped.
             let hook = bundle.on_cancel(&agent.id, tid, self);
             if let Err(e) = crate::send::as_agent(&agent.id, hook).await {
-                println!("  [cancel] {} bundle on_cancel raised: {e}", agent.id.0);
+                crate::elog!("  [cancel] {} bundle on_cancel raised: {e}", agent.id.0);
             }
         }
         // ② SIGKILL — leaves-up, no await in the loop.

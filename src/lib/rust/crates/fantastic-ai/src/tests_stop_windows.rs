@@ -636,3 +636,143 @@ async fn a_pass_woken_while_a_clear_is_written_ends_with_the_old_thread() {
         "the old thread's answer is in the new one: {rows:?}"
     );
 }
+
+/// A `context_recall` beside a pass is refused, as a `context_fold` is; one of a paused agent
+/// keeps the reply it holds unread whole in the view it writes (#1318).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_recall_moves_no_view_under_a_pass_and_cuts_no_unread_reply() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a, _) = world(&tmp, "sw_recall").await;
+    let s = script(&a, vec![pass(DONE), pass(DONE)], Duration::ZERO);
+    let gate = s.hold_next();
+    say(&kernel, &a, "one").await;
+    assert!(until_passes(&s, 1).await, "the pass never asked");
+    let recall = json!({"type": "context_recall", "dry": true});
+    let beside = op(&kernel, &a, recall.clone()).await;
+    gate.notify_one();
+    assert!(settle(&kernel).await, "the agent never went quiet");
+    op(&kernel, &a, json!({"type": "pause"})).await;
+    let reply = "[reply to 1 · notes read · \"notes\"]\nheld back";
+    say(&kernel, &a, reply).await;
+    let paused = op(&kernel, &a, recall).await;
+    assert!(paused["kept"].as_i64() > Some(0), "{paused}");
+    let held = rows_with(&kernel, &a, "content", reply).await;
+    let view = crate::memory::cached_view(&a, &kernel).expect("a view");
+    let mut listed = view["ids"].as_array().unwrap().iter();
+    let res = listed
+        .rfind(|e| e["id"] == held[0]["id"])
+        .map(|e| &e["res"]);
+    let seen = (&beside["reason"], res);
+    assert_eq!(seen, (&json!("locked"), Some(&json!("full"))));
+}
+
+/// A message that arrives while a forced one still cuts the reply starts no pass of its own:
+/// one pass reads both once the cut is written (#1318).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_during_a_cut_is_read_with_the_forced_one() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a, holds) = world(&tmp, "sw_cut").await;
+    let going = vec![ScriptEvent::Token("half".to_string()), ScriptEvent::Hang];
+    let s = script(&a, vec![going, pass(DONE), pass(DONE)], Duration::ZERO);
+    say(&kernel, &a, "one").await;
+    let st = crate::state::state_for(&kernel, &a);
+    let written = || {
+        let cur = st.current_meta.lock().unwrap();
+        cur.as_ref().is_some_and(|c| c.text_so_far == "half")
+    };
+    while !written() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let cut = holds.next(an_answer);
+    let (k, me) = (Arc::clone(&kernel), a.clone());
+    let forced = json!({"type": "send", "text": "forced", "client_id": "t", "force": true});
+    let forcing = tokio::spawn(async move { op(&k, &me, forced).await });
+    cut.reached().await;
+    say(&kernel, &a, "meanwhile").await;
+    // time for a pass that must not start to ask the model
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    cut.open.notify_one();
+    let r = forcing.await.unwrap();
+    assert_eq!(r["accepted"], json!(true), "{r}");
+    assert!(settle(&kernel).await, "the agent never went quiet");
+    assert_eq!(
+        s.passes_served(),
+        2,
+        "the forced message was answered twice"
+    );
+    let next = s.request(1);
+    assert!(
+        next.contains("forced") && next.contains("meanwhile"),
+        "{next}"
+    );
+}
+
+/// The wrong answers of a pass and their notes stay as rows however the pass ends: a failure,
+/// a cancel of its request, a stop, a forced message (#1318).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pass_that_ends_early_keeps_its_wrong_answers() {
+    let tmp = TempDir::new().unwrap();
+    let hang = || vec![ScriptEvent::Hang];
+    for (how, then, end) in [
+        (
+            "fail",
+            vec![vec![ScriptEvent::Fail("boom".into())]],
+            "error",
+        ),
+        ("cancel", vec![hang()], "stopped"),
+        ("stop", vec![hang()], "stopped"),
+        ("force", vec![hang(), pass(DONE)], ""),
+    ] {
+        let (kernel, a, _) = world(&tmp, &format!("sw_wrong_{how}")).await;
+        let passes = std::iter::once(pass("Only prose.")).chain(then).collect();
+        let s = script(&a, passes, Duration::ZERO);
+        say(&kernel, &a, "go").await;
+        assert!(until_passes(&s, 2).await, "{how}: never asked again");
+        let st = crate::state::state_for(&kernel, &a);
+        match how {
+            "cancel" => {
+                let task = loop {
+                    let id = st
+                        .current_meta
+                        .lock()
+                        .unwrap()
+                        .as_ref()
+                        .unwrap()
+                        .task_id
+                        .clone();
+                    if let Some(id) = id {
+                        break fantastic_kernel::TaskId(id.parse().unwrap());
+                    }
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                };
+                kernel.cancel_task(&task).await;
+            }
+            "stop" => {
+                op(&kernel, &a, json!({"type": "stop"})).await;
+            }
+            "force" => {
+                let text = json!({"type": "send", "text": "now", "client_id": "t", "force": true});
+                op(&kernel, &a, text).await;
+            }
+            _ => {}
+        }
+        assert!(settle(&kernel).await, "{how}: never went quiet");
+        let rows = history_of(&kernel, &a).await.unwrap();
+        let kinds: Vec<_> = rows
+            .iter()
+            .map(|r| r["kind"].as_str().unwrap_or(""))
+            .collect();
+        let at = kinds.iter().position(|k| *k == "attempt");
+        let at = at.unwrap_or_else(|| panic!("{how}: the wrong answer is gone: {rows:?}"));
+        assert_eq!(rows[at]["content"], "Only prose.", "{how}");
+        let after = &kinds[at + 1..];
+        assert_eq!(
+            after.iter().filter(|k| **k == "attempt").count(),
+            1,
+            "{how}"
+        );
+        if !end.is_empty() {
+            assert_eq!(after, ["attempt", end], "{how}");
+        }
+    }
+}

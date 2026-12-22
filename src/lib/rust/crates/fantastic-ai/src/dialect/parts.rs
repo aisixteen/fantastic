@@ -47,10 +47,8 @@ pub enum What {
 pub enum Foreign {
     /// A call of the form rows are stored in, in a chat of another dialect.
     Ours,
-    /// A call block of another dialect.
+    /// A call block of another form.
     Form,
-    /// A call marked with tokens of no dialect.
-    Tokens,
     /// A JSON object that names a tool in another shape.
     Shape,
     /// A call's arguments with no call around them.

@@ -2567,6 +2567,64 @@ async fn a_total_the_usage_file_holds_is_not_stored_again() {
     .await;
 }
 
+/// STREAMS WRITING AT ONCE (#1321): each write of `usage.json` succeeds and the last one
+/// holds every count; an error of an earlier write goes with the next one that succeeds.
+#[test]
+fn streams_that_persist_at_once_all_write_and_a_later_write_clears_the_error() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path().join("agent");
+    let file = dir.join("usage.json");
+    let (usage, base) = (fresh_usage(), fresh_usage());
+    let stream = || SseState {
+        buf: Vec::new(),
+        wrap: ThinkWrap::new(fantastic_ai::grammar::Grammar::shipped()),
+        thought_block: None,
+        report: ReportCell::default(),
+        usage: Arc::clone(&usage),
+        billed_out: 0,
+        stopped: false,
+        stored: false,
+        line_due: false,
+        endpoint: String::new(),
+        main_pass_max: None,
+        cur_model: MODEL.into(),
+        log: StreamLog {
+            long_context_tokens: None,
+            path: None,
+            file_bridge_id: None,
+            agent_id: "a1".into(),
+            model: MODEL.into(),
+            caller: None,
+            base: Arc::clone(&base),
+            persist_to: Some(file.clone()),
+            kernel: Arc::new(Kernel::new()),
+        },
+        cur: RequestCounts::default(),
+    };
+    let error = || {
+        let u = usage.lock().unwrap();
+        u.snapshot(MODEL, &Prices::default())["usage_log_error"].clone()
+    };
+    stream().persist();
+    assert!(error().is_string(), "the agent's dir is missing");
+    std::fs::create_dir(&dir).unwrap();
+    stream().persist();
+    assert_eq!(error(), Value::Null, "the file is written again");
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| {
+                let mut st = stream();
+                for _ in 0..100 {
+                    usage.lock().unwrap().requests += 1;
+                    st.persist();
+                    assert!(st.stored, "{}", error());
+                }
+            });
+        }
+    });
+    assert_eq!(read_usage_file(&file).requests, 400);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn usage_since_boot_starts_at_zero() {
     let tmp = TempDir::new().unwrap();
@@ -3069,6 +3127,8 @@ fn reflect_names_the_capabilities_of_its_models_and_an_unknown_model_sees_no_ima
     for k in ["max_images", "max_bytes", "max_pixels"] {
         assert!(sees[k].as_i64().is_some_and(|n| n > 0), "{k}: {sees}");
     }
+    // a listed model's dated snapshot is that model
+    assert_eq!(static_capability("claude-haiku-4-5-20251001"), sees);
     for m in [
         "gpt-x",
         "claude-2.1",

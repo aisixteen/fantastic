@@ -117,7 +117,7 @@ pub(crate) fn guard(
         .unwrap_or_default();
     if !own_authorities(rec).contains(&host) {
         let path = routes::percent_decode(req.uri().path());
-        println!(
+        fantastic_kernel::elog!(
             "  [web] {web_agent_id}: refused {kind} {path} for foreign host {}",
             quote_str(&host)
         );
@@ -141,7 +141,7 @@ pub(crate) fn guard(
     }
     let origin = origin.unwrap_or_default();
     let path = routes::percent_decode(req.uri().path());
-    println!(
+    fantastic_kernel::elog!(
         "  [web] {web_agent_id}: refused {kind} {path} from foreign origin {}",
         quote_str(&origin)
     );

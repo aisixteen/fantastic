@@ -918,3 +918,37 @@ async fn summarize_fold_reports_an_unplaceable_span_before_it_summarizes() {
         "no fold row was written"
     );
 }
+
+/// THE STRIP REDUCES THE ROWS IT CHOSE: a notice that belongs to no call has `-` for its
+/// pid, and shortening an old one leaves the one that has just arrived whole (#1319).
+#[tokio::test]
+async fn a_strip_of_one_notice_without_a_pid_leaves_the_later_ones_whole() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel(&tmp, "fa_dash").await;
+    let provider: Arc<dyn Provider> = Arc::new(MockProvider {
+        script: script(&backend, Vec::new(), Duration::ZERO),
+    });
+    let notice = |id: i64, body: &str| json!({"role": "user", "id": id, "content": format!("[reply to - · - -]\n{body}")});
+    let rows = vec![
+        json!({"role": "user", "id": 1, "content": "the goal"}),
+        notice(2, &"an old refusal ".repeat(3000)),
+        json!({"role": "assistant", "id": 3, "content": "again"}),
+        notice(4, "why the last call did not run"),
+    ];
+    let pass = crate::model_format::pass::Pass::for_test(provider);
+    let ctx = crate::strategies::ProjectionCtx {
+        budget: 4000,
+        recent_n: 6,
+        pass: &pass,
+        self_id: &backend,
+        kernel: &kernel,
+        client_id: "cli",
+    };
+    // the second projection starts from what the first one kept
+    for _ in 0..2 {
+        let out = crate::strategies::strip::strip(&rows, &ctx);
+        assert_eq!(out.stripped, 1, "{:#?}", out.body);
+        assert_eq!(crate::view::res_of(&out.body[1]), "stub");
+        assert_eq!(out.body[3], rows[3], "the new notice is whole");
+    }
+}

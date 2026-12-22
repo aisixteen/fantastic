@@ -292,6 +292,8 @@ struct Usage {
     cur_long: bool,
     /// The last usage-log write error, reported in `usage`.
     log_error: Option<String>,
+    /// Why the sidecar's last write failed, reported the same way; none once a write succeeds.
+    file_error: Option<String>,
     /// The twelve counts of each model that spent them, keyed by the response's model.
     by_model: std::collections::BTreeMap<String, Usage>,
     /// The counts of each calling chat, keyed by its id, each with its own `by_model`
@@ -357,7 +359,7 @@ impl Usage {
         Usage::from_counters(self.counters())
     }
 
-    /// `self`'s counts plus `other`'s. The tier and the log error come from `other`,
+    /// `self`'s counts plus `other`'s. The tier and the write errors come from `other`,
     /// the since-boot side that carries them.
     fn plus(&self, other: &Usage) -> Usage {
         let (a, b) = (self.counters(), other.counters());
@@ -390,6 +392,7 @@ impl Usage {
         Usage {
             cur_long: other.cur_long,
             log_error: other.log_error.clone(),
+            file_error: other.file_error.clone(),
             by_model,
             by_agent,
             ..Usage::from_counters(sum)
@@ -593,7 +596,7 @@ impl Usage {
         out.insert("hit_rate".into(), hit_rate);
         out.insert("saved_tokens".into(), json!(saved));
         out.insert("long_context_requests".into(), json!(self.long_requests));
-        if let Some(e) = &self.log_error {
+        if let Some(e) = self.log_error.as_ref().or(self.file_error.as_ref()) {
             out.insert("usage_log_error".into(), json!(e));
         }
         if let Some(cost) = self.cost_of(model, prices) {
@@ -1289,15 +1292,17 @@ impl SseState {
     /// process's counts. Every count change is persisted by the event that makes it,
     /// so a stream that dies mid-answer keeps what it had billed. A write error does
     /// not fail the pass: it is kept in `Usage` and reported, as the usage log's is.
+    /// One stream of the agent at a time, its base held from the sum to the rename: they
+    /// share the temp file, and an older total must not land over a newer one.
     fn persist(&mut self) {
         let Some(path) = &self.log.persist_to else {
             return;
         };
-        let written = write_usage_file(path, &self.total());
+        let base = self.log.base.lock().expect("usage base poisoned");
+        let total = base.plus(&self.usage.lock().expect("usage poisoned"));
+        let written = write_usage_file(path, &total);
         self.stored = written.is_ok();
-        if let Err(e) = written {
-            self.usage.lock().expect("usage poisoned").log_error = Some(e);
-        }
+        self.usage.lock().expect("usage poisoned").file_error = written.err();
     }
 
     /// The base plus this process's counts.
@@ -1559,40 +1564,38 @@ fn reflect_reply(agent_id: &AgentId, kernel: &Kernel, capabilities: Value) -> Va
 /// down by the API anyway, so the chat sends it at this size).
 const IMAGE_LIMITS: (i64, i64, i64) = (100, 5_000_000, 1_150_000);
 
-/// The Claude model ids known to see images (the 3 family on, with their dated
-/// snapshots). Any id not listed here, a `claude-2*`, `claude-instant*`, a future or
-/// custom id, has no static entry; the `capabilities` setting can add one.
+/// The Claude model ids known to see images (the 3 family on); a dated form of one
+/// ([`fantastic_ai::prices::dated_form`]) is that model. Any other id, a `claude-2*`,
+/// `claude-instant*`, a future or custom id, has no static entry; the `capabilities`
+/// setting can add one.
 const IMAGE_MODELS: &[&str] = &[
     "claude-3-haiku-20240307",
     "claude-3-opus-20240229",
     "claude-3-sonnet-20240229",
     "claude-3-5-haiku-20241022",
     "claude-3-5-sonnet",
-    "claude-3-5-sonnet-20240620",
-    "claude-3-5-sonnet-20241022",
     "claude-3-7-sonnet-20250219",
     "claude-sonnet-4-20250514",
     "claude-opus-4-20250514",
     "claude-opus-4-1",
-    "claude-opus-4-1-20250805",
     "claude-sonnet-4-5",
     "claude-haiku-4-5",
     "claude-opus-4-5",
     "claude-opus-4-6",
     "claude-opus-4-7",
     "claude-opus-5-5",
-    "claude-opus-5-5-20260601",
     "claude-sonnet-5-5",
-    "claude-sonnet-5-5-20260101",
     "claude-haiku-5-5",
-    "claude-haiku-5-5-20260101",
     "claude-fable-5-1",
 ];
 
-/// The static capability entry of one model id: a model in [`IMAGE_MODELS`] sees images;
+/// The static capability entry of one model id: a model of [`IMAGE_MODELS`] sees images;
 /// every other id (unknown, `claude-2*`, `claude-instant*`, not a Claude one) does not.
 fn static_capability(model: &str) -> Value {
-    if !IMAGE_MODELS.contains(&model) {
+    if !IMAGE_MODELS
+        .iter()
+        .any(|id| fantastic_ai::prices::dated_form(model, id))
+    {
         return json!({"images": false});
     }
     let (max_images, max_bytes, max_pixels) = IMAGE_LIMITS;

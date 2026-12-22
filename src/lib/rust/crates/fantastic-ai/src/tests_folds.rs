@@ -580,23 +580,3 @@ fn quoted_title_reads_a_tag_that_does_not_open_the_row() {
     assert_eq!(quoted_title(row), Some("the title".to_string()));
     assert_eq!(quoted_title("no tag \u{b7} \"here\""), None);
 }
-
-#[test]
-fn a_block_that_dispatched_nothing_keys_on_its_dash() {
-    // the strip state keys a block on its pid as written: a `-` block is keyed `-`, as the
-    // hand scan keyed it before, and a numbered one on its number
-    let key = crate::strategies::strip::pid_key;
-    assert_eq!(
-        key("[reply to - \u{b7} - -]\ncall NOT dispatched"),
-        Some("-".to_string())
-    );
-    assert_eq!(
-        key("[reply to - \u{b7} - - \u{b7} \u{2191}30]\nx"),
-        Some("-".to_string())
-    );
-    assert_eq!(
-        key("[reply to 42 \u{b7} notes read]\nx"),
-        Some("42".to_string())
-    );
-    assert_eq!(key("prose"), None);
-}

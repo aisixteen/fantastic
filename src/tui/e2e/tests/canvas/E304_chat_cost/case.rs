@@ -1,5 +1,5 @@
-//! E304 chat_cost (#970): the chat view shows a small cost under each assistant bubble and the
-//! chat's running total in its head, both from the row event's `attributes.cost`; the total
+//! E304 chat_cost (#970): the chat view shows a small cost under each assistant bubble and on
+//! each run of tool calls, and the chat's running total in its head, both from the row event's `attributes.cost`; the total
 //! moves as passes end. A chat whose provider has no `prices` shows nothing (never $0).
 //!
 //! Why whole product: the Anthropic stream stub reports the usage, the provider record holds the
@@ -11,16 +11,19 @@
 //! a) before any pass the priced chat's head shows no total;
 //! b) after the first pass: one bubble cost and a head total, both `PASS_USD`;
 //! c) after the second pass: two bubble costs, and the head total moved to their sum;
+//! c2) after an answer that is only a tool call and the answer to its reply: the run of the call
+//!    and the bubble each carry `PASS_USD`, and the head total is the sum of all;
 //! d) a chat on a provider with no `prices` answers and shows no cost at all.
 //!
 //! Runs as a case of E280's group (#925): [`chats`] is seeded at the group's launch, and [`case`]
 //! plays on that host with its own stub, its two chats the only cells shown; every check is named `E304: <its name>`.
 
+use fantastic_e2e::ai::toolparse::send_text;
 use fantastic_e2e::browser::ordered_checks::Checks;
 use fantastic_e2e::browser::reset;
 use fantastic_e2e::browser::rig::{chat_cells, Rig};
 use fantastic_e2e::cdp::Page;
-use fantastic_e2e::mocks::{Mock, Plan, DONE};
+use fantastic_e2e::mocks::{newest_message, Mock, Plan, DONE};
 use fantastic_e2e::ui::Ui;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
@@ -34,6 +37,8 @@ const PRICE: f64 = 1000.0;
 /// One pass at `PRICE`: (2000 + 500) × 1000 / 1e6.
 const PASS_USD: f64 = 2.5;
 const ANSWER: &str = "Noted.";
+/// The message answered with a tool call and no words.
+const ONLY_CALL: &str = "only-a-call";
 
 /// `$2.50` → 2.5; `None` for anything else (an empty head included).
 fn usd(s: &str) -> Option<f64> {
@@ -114,19 +119,33 @@ async fn drive(stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map<String, Va
     let sum: Option<f64> = p2.iter().copied().sum();
     r.set("E304: c) after the second pass: two bubble costs, the head total moved to their sum", p2.len() == 2 && sum.is_some_and(|s| near(head2, s) && near(Some(s), 2.0 * PASS_USD)) && head2 > head1);
 
+    priced.say(ONLY_CALL).await?;
+    let call = until(pg, PRICED, |v| answers(v) >= 3 && passes(v).len() >= 4 && near(usd(v["head"].as_str().unwrap_or("")), 4.0 * PASS_USD), 30.0).await?;
+    info.insert("E304: after_call".into(), call.clone());
+    let p3 = passes(&call);
+    r.set(
+        "E304: c2) an answer that is only a tool call shows its cost on the run of calls, and the head total is the sum",
+        answers(&call) == 3 && p3.len() == 4 && p3.iter().all(|p| near(*p, PASS_USD)) && near(usd(call["head"].as_str().unwrap_or("")), 4.0 * PASS_USD),
+    );
+
     let unpriced = ui.chat_of(UNPRICED);
     unpriced.say("first").await?;
     let u = until(pg, UNPRICED, |v| answers(v) >= 1, 30.0).await?;
     info.insert("E304: unpriced".into(), u.clone());
     r.set("E304: d) a chat with no prices answers and shows no cost, never $0", answers(&u) >= 1 && u["head"].as_str() == Some("") && passes(&u).is_empty());
-    r.set("E304: e) the stub answered every pass", stub.pass_count() >= 3);
+    r.set("E304: e) the stub answered every pass", stub.pass_count() >= 5);
     Ok(())
 }
 
 /// The case on the group's host: its chats seeded at launch and the only cells shown; its page
 /// closed with the origin's storage cleared.
 pub async fn case(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
-    stub.set_script(|_| (format!("{ANSWER} {DONE}"), Plan::default()));
+    stub.set_script(|req| {
+        if newest_message(req).contains(ONLY_CALL) {
+            return (send_text(PRICED, &json!({"type": "status"})), Plan::default());
+        }
+        (format!("{ANSWER} {DONE}"), Plan::default())
+    });
     stub.set_prompt_tokens(PROMPT).set_completion_tokens(Some(COMPLETION));
     let rp = rig.page(1600, 1000, &[]).await?;
     let res = drive(stub, &rp, r, info).await;

@@ -84,7 +84,7 @@ fn body_tokens(body: &str) -> usize {
 }
 
 /// The text of a block after its first line (the tag line).
-fn body_of(block: &str) -> &str {
+pub(crate) fn body_of(block: &str) -> &str {
     block.split_once('\n').map_or("", |(_, b)| b)
 }
 
@@ -126,7 +126,7 @@ fn block_folds(block: &str) -> bool {
 }
 
 /// The large reply blocks of `rows` that carry no summary yet (no `keep` for their pid) and
-/// were never sent: `(pid, body)`, each to be summarised before its first send (#868). A
+/// were never sent: `(pid, block)`, each to be summarised before its first send (#868). A
 /// block already sent keeps the form it was sent in, so it is never asked again.
 #[must_use]
 pub fn unsummarised_large(rows: &[Value], own: &str) -> Vec<(i64, String)> {
@@ -149,7 +149,7 @@ pub fn unsummarised_large(rows: &[Value], own: &str) -> Vec<(i64, String)> {
             if kept_summary(row, Some(pid)).is_some() {
                 continue;
             }
-            out.push((pid, body_of(b).to_string()));
+            out.push((pid, b.to_string()));
         }
     }
     out
@@ -870,7 +870,7 @@ mod tests {
     fn only_an_unsent_large_reply_with_no_summary_is_asked() {
         assert_eq!(
             unsummarised_large(&sent_or_not(3, false), "ai"),
-            vec![(3, big(3)[big(3).find('\n').unwrap() + 1..].to_string())]
+            vec![(3, big(3))]
         );
         assert!(
             unsummarised_large(&sent_or_not(3, true), "ai").is_empty(),

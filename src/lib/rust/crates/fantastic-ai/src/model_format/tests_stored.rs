@@ -146,7 +146,7 @@ fn a_reply_passed_on_is_written_and_a_persons_text_is_not() {
     }
 }
 
-/// ROWS READ BACK: what `recall` gives holds stored calls and replies; each row in it is
+/// ROWS READ BACK: what `recall` and `rows` give holds stored calls and replies; each row in it is
 /// written for the reader, inside the reply.
 #[test]
 fn a_recalled_row_is_in_the_readers_dialect() {
@@ -157,26 +157,28 @@ fn a_recalled_row_is_in_the_readers_dialect() {
         "Reading.\n{}",
         stored_call("files", json!({"type": "read", "path": "a.md"}))
     );
-    let recalled = json!({"messages": [
-        {"id": 1, "role": "assistant", "content": answer},
-        {"id": 2, "role": "user", "content": format!("[from files · msg 3]\n{tag}\n{old}")},
-    ], "count": 2});
-    let row = format!("[reply to 20 · ai recall]\n{recalled}");
-    for id in ids().into_iter().filter(|i| *i != DEFAULT_ID) {
-        let d = by_id(id);
-        let mut want = recalled.clone();
-        want["messages"][0]["content"] = json!(format!(
-            "Reading.\n{}",
-            d.write(Say::Calls(std::slice::from_ref(&call)))
-                .expect("a call")
-        ));
-        want["messages"][1]["content"] =
-            json!(format!("[from files · msg 3]\n{tag}\n{}", reply(d, &old)));
-        assert_eq!(
-            written(d, &row, Whose::Chat).expect("written"),
-            format!("[reply to 20 · ai recall]\n{}", reply(d, &want)),
-            "{id}"
-        );
+    for (verb, key) in [("recall", "messages"), ("rows", "rows")] {
+        let given = json!({key: [
+            {"id": 1, "role": "assistant", "content": answer},
+            {"id": 2, "role": "user", "content": format!("[from files · msg 3]\n{tag}\n{old}")},
+        ], "total": 2});
+        let row = format!("[reply to 20 · ai {verb}]\n{given}");
+        for id in ids().into_iter().filter(|i| *i != DEFAULT_ID) {
+            let d = by_id(id);
+            let mut want = given.clone();
+            want[key][0]["content"] = json!(format!(
+                "Reading.\n{}",
+                d.write(Say::Calls(std::slice::from_ref(&call)))
+                    .expect("a call")
+            ));
+            want[key][1]["content"] =
+                json!(format!("[from files · msg 3]\n{tag}\n{}", reply(d, &old)));
+            assert_eq!(
+                written(d, &row, Whose::Chat).expect("written"),
+                format!("[reply to 20 · ai {verb}]\n{}", reply(d, &want)),
+                "{id}: {verb}"
+            );
+        }
     }
 }
 
@@ -227,6 +229,28 @@ fn a_whole_history_moves_from_dialect_to_dialect() {
     }
     assert_eq!(send_as(DEFAULT_ID), first, "back: the same bytes");
     assert_eq!(rows, kept, "the rows are not touched");
+}
+
+/// A CALL SHOWN CUT SAYS SO (#1322): the note of a held reply offers the call that produced it
+/// to be sent again as it stands only when it stands whole.
+#[test]
+fn a_call_shown_cut_is_not_offered_to_be_sent_as_it_is() {
+    let note = |command: &str| {
+        let payload = json!({"type": "run", "command": command});
+        let note = super::stored::resend("exec", &payload);
+        let calls = crate::dialect::scan(Grammar::shipped(), &note);
+        assert_eq!(calls.len(), 1, "{note}");
+        let said = note[calls[0].end..].to_string();
+        (note, said)
+    };
+    let (whole, said) = note("ls");
+    assert!(whole.starts_with(&stored_call(
+        "exec",
+        json!({"type": "run", "command": "ls"})
+    )));
+    let (cut, said_cut) = note(&"ls; ".repeat(100));
+    assert!(cut.contains("ls; \u{2026}\""), "{cut}");
+    assert_ne!(said_cut, said, "nothing says that it is cut");
 }
 
 /// WHAT A BIG REPLY IS MEASURED ON is what the chat's model reads of it.

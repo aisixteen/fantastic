@@ -96,10 +96,15 @@ export function usdText(usd) {
   if (typeof usd !== "number" || !isFinite(usd) || usd < 0) return "";
   return "$" + usd.toFixed(usd >= 1 ? 2 : usd >= 0.01 ? 3 : 4);
 }
-// the small cost on an assistant row: its pass's `usd`; "" when unpriced
-export function passCost(row) {
-  var c = row && row.attributes && row.attributes.cost;
-  return c && c.unpriced !== true && typeof c.usd === "number" ? usdText(c.usd) : "";
+// the small cost on an assistant row, or on a run of them: the `usd` of its passes, summed; ""
+// when none was priced
+export function passCost(...rows) {
+  var usd = null;
+  rows.forEach(function (row) {
+    var c = row && row.attributes && row.attributes.cost;
+    if (c && c.unpriced !== true && typeof c.usd === "number") usd = (usd || 0) + c.usd;
+  });
+  return usdText(usd);
 }
 // the chat's total in the head; "" while no pass was priced
 export function runningCost(m) { return m.cost === null ? "" : usdText(m.cost); }

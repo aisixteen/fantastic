@@ -35,6 +35,8 @@ pub(crate) const HOWTO_TITLES: &str = include_str!("res/texts/howto_titles.txt")
 pub(crate) const HOWTO_ASYNC: &str = include_str!("res/texts/howto_async.txt");
 /// The digest of a reply held in RAM instead of inlined: `{size}`, `{cap_mb}`, `{origin}`, `{pid}`.
 pub(crate) const BODY_HELD: &str = include_str!("res/texts/body_held.txt");
+/// What stands for a reply too large to inline and to hold: `{size}`, `{cap_mb}`, `{origin}`.
+pub(crate) const BODY_NOT_HELD: &str = include_str!("res/texts/body_not_held.txt");
 /// What a grep answers for a held body dropped past the cap: `{pid}`, `{cap_mb}`.
 pub(crate) const BODY_GONE: &str = include_str!("res/texts/body_gone.txt");
 /// The markers, in the reply notation: each names its row's id and the `recall` call.
@@ -106,7 +108,7 @@ pub(crate) fn values(d: &crate::dialect::Dialect) -> String {
     let example = d.value(&serde_json::json!({
         "LIST": ["ONE", "TWO"], "OBJECT": {"KEY": "VALUE"}, "NULL": null
     }));
-    // our own form alone frames a text with new lines
+    // our own form alone frames a text with new lines, and marks a tag at its `<`
     let framed = if d.id == crate::dialect::XML_ID {
         include_str!("res/texts/values_framed.txt")
     } else {

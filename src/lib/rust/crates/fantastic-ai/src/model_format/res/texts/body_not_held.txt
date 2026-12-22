@@ -1,0 +1,1 @@
+(settled, {size} bytes — NOT inlined and NOT held: alone it is over the {cap_mb} MB of held bodies, so its text is not kept. origin: {origin}. Ask for a smaller part of it)
