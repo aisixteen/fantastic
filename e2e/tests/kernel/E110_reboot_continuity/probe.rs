@@ -14,7 +14,8 @@
 //!      a file DELETED before the stop;
 //!   2. AGENT REBOOT in one process (what coding/E75 does to its AI agent):
 //!      rows planted in the memory store under `ghost`, `ghost` deleted and
-//!      re-created on the same id — its rows are still in the store; `files`
+//!      re-created on the same id — its rows are still in the store, the line on it
+//!      went with it and is written again; `files`
 //!      deleted and re-created on the same root — every file still lists;
 //!   3. STOP (SIGTERM) and BOOT the same directory: every id with its parent,
 //!      every field, the `can` line, the update, both deletes, the guid (read
@@ -373,6 +374,11 @@ async fn steps(spec: &KernelSpec, work: &Path, c: &mut Checks) -> Result<()> {
         ids_of(&again) == planted && content(&again) == content(&before),
         format!("ghost re-created on the same id: {}/{N} rows, same ids and content", again.len()),
     );
+    // no line outlives its target: the one on the deleted `ghost` went, and is written anew
+    let had = records(&hk, c).await?.get("top").map_or(Value::Null, |r| r["can"].clone());
+    c.need(!truthy(&had["ghost"]), format!("the delete of ghost took top's line on it: {had}"));
+    let r = hk.send(&hk.root_id, json!({"type": "update_agent", "id": "top", "can": top_can()})).await?;
+    c.need(r["updated"] == true, format!("top's line on the new ghost: {}", short(&r, 200)));
     let r = hk.send(&hk.root_id, json!({"type": "delete_agent", "id": "files"})).await?;
     c.need(!truthy(&r["error"]), format!("delete_agent files: {}", short(&r, 200)));
     create_files(&hk, c).await?;

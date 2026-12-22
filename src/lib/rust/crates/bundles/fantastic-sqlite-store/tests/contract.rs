@@ -168,13 +168,15 @@ fn alpha(cases: &mut Value) {
                     if send["rows"][0]["refs"] == json!(["4"]) =>
                 {
                     // a text ref is no row id: refused naming its path, not looked up
+                    st["send"]["rows"][0]["refs"] = json!(["four"]);
                     st["expect"] = json!({"reason": "bad_arg", "arg": "rows[0].refs[0]"});
                 }
-                // a number written as text is read by its declared type
+                // a row id or refs of the wrong type: the engine's refusal, naming the path. A
+                // number written as text is read as the number, so the text here is no number
                 (_, "append") if send["rows"][0]["id"] == json!("5") => {
-                    st["expect"] = json!({"ids": [5]});
+                    st["send"]["rows"][0]["id"] = json!("five");
+                    st["expect"] = json!({"reason": "bad_arg", "arg": "rows[0].id"});
                 }
-                // a row id or refs of the wrong type: the engine's refusal, naming the path
                 (_, "append") if send["rows"][0]["id"] == json!(true) => {
                     st["expect"] = json!({"reason": "bad_arg", "arg": "rows[0].id"});
                 }
@@ -216,7 +218,8 @@ fn alpha(cases: &mut Value) {
             {"as": "alice", "send": {"type": "search", "query": "x", "limit": 0}, "expect": {"reason": "bad_arg", "arg": "limit"}},
             {"as": "alice", "send": {"type": "search", "query": "x", "width": 0}, "expect": {"reason": "bad_arg", "arg": "width"}},
             {"as": "alice", "send": {"type": "read", "limit": "0"}, "expect": {"reason": "bad_arg", "arg": "limit"}},
-            {"as": "alice", "send": {"type": "read", "ids": ["2"]}, "expect": {"reason": "bad_arg"}}
+            {"as": "alice", "send": {"type": "read", "ids": ["2"]}, "expect": {"total": 1}},
+            {"as": "alice", "send": {"type": "read", "ids": ["two"]}, "expect": {"reason": "bad_arg"}}
         ]
     }));
 }

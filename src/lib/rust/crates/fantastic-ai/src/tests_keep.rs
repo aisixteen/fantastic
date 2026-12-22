@@ -777,12 +777,19 @@ async fn a_stop_during_the_summary_keeps_nothing_and_the_next_pass_asks_once() {
     .result;
     assert!(stopped.get("error").is_none(), "{stopped}");
     let _ = sent.await;
-    // quiet with the answer still held: the stop alone ended the request
     assert!(
         crate::tests::settle(&kernel).await,
         "the agents never went quiet"
     );
-    gate.notify_one();
+    // its answer is never let through: the stop alone ends the request, which drops the gate
+    let end = std::time::Instant::now() + Duration::from_secs(20);
+    while Arc::strong_count(&gate) > 1 {
+        assert!(
+            std::time::Instant::now() < end,
+            "the stop left the summary's request running"
+        );
+        tokio::task::yield_now().await;
+    }
     assert_eq!(
         s.passes_served(),
         1,

@@ -249,8 +249,9 @@ fn creator(bk: Backend, code: String, validate: bool) -> impl Fn(&Value) -> Opti
             });
         }
         let n = passes(&ms);
-        let last = last_user(&ms);
-        if last.contains("CONCLUDED") && !last.contains("You are the CREATOR here") && !ms.iter().any(|(r, t)| r == "assistant" && t.contains("VALIDATED")) {
+        // the report may come during a pass: the notice of the wake is then the last message
+        let told = ms.iter().any(|(r, t)| r == "user" && t.contains("CONCLUDED") && !t.contains("You are the CREATOR here"));
+        if told && !ms.iter().any(|(r, t)| r == "assistant" && t.contains("VALIDATED")) {
             if !validate {
                 return Some(DONE.to_string());
             }
