@@ -1792,7 +1792,8 @@ per_dialect!(
     minimax_m2,
     gemma4,
     inkling,
-    granite
+    granite,
+    ergo
 );
 
 /// A row the chat wrote as the map writes it for the dialect `id`: its calls of our form in

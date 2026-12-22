@@ -1,8 +1,12 @@
 {
   "thought": [
     ["<think>", "</think>"],
-    ["<mm:think>", "</mm:think>"]
+    ["<mm:think>", "</mm:think>"],
+    ["<ctrl1>", "<ctrl2>"]
   ],
+  "framed": {
+    "ergo": ["<ctrl3>", "<ctrl4>"]
+  },
   "native": [
     ["<tool_call>", "</tool_call>"],
     ["<minimax:tool_call>", "</minimax:tool_call>"],

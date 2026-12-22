@@ -21,6 +21,7 @@ use serde_json::Value;
 
 use crate::grammar::Grammar;
 
+mod framed;
 pub(crate) mod json;
 pub(crate) mod markup;
 mod model;
@@ -288,6 +289,11 @@ const DIALECTS: &[(&str, &[&str], Source)] = &[
         "granite",
         &["granite-3", "granite-4"],
         crate_src(Holds::Json, "qwen", include_str!("templates/granite.jinja")),
+    ),
+    (
+        "ergo",
+        &["ergo-1", "/ergo"],
+        Source::Custom(|g| framed::framed_dialect("ergo", g)),
     ),
 ];
 

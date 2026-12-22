@@ -577,8 +577,14 @@ fn every_dialect_writes_the_sections_that_show_a_call_in_its_own_form() {
                 for f in crate::dialect::scan(Grammar::shipped(), t) {
                     if let crate::dialect::Body::Call(c) = f.body {
                         let ours = crate::dialect::render_one(Grammar::shipped(), &c);
+                        // a form may hold our object whole inside its own marks
+                        let theirs = decl
+                            .dialect
+                            .write(crate::dialect::Say::Calls(&[c]))
+                            .expect("writes");
+                        assert_ne!(theirs, ours, "{} {s:?}", decl.name());
                         assert!(
-                            !shown.contains(&ours),
+                            !shown.replace(&theirs, "").contains(&ours),
                             "{} {s:?}: a call of ours is left in {shown}",
                             decl.name()
                         );

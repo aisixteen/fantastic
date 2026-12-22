@@ -214,7 +214,9 @@ fn a_whole_history_moves_from_dialect_to_dialect() {
         // no reply is left as the bare JSON line a row stores
         for line in whole.lines().filter(|l| l.starts_with(['{', '['])) {
             let bare = serde_json::from_str::<Value>(line).is_ok_and(|v| v.is_object());
-            let framed = reply(d, &json!({"a": 1})).lines().count() > 1
+            // a form that has no frame shows a reply as its JSON, under our header
+            let framed = reply(d, &json!({"a": 1})) == json!({"a": 1}).to_string()
+                || reply(d, &json!({"a": 1})).lines().count() > 1
                 || whole.contains(&format!("\n{line}\n```"));
             assert!(!bare || framed, "{id}: {line}");
         }

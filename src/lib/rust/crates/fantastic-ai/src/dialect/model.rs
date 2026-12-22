@@ -176,7 +176,7 @@ fn tags_in(text: &str) -> Vec<String> {
 
 /// `json` with the first char of each of `tags` in it as a JSON escape: a tag starts with no
 /// char compact JSON writes outside a string.
-fn escape_tags(json: &str, tags: &[String]) -> String {
+pub(super) fn escape_tags(json: &str, tags: &[String]) -> String {
     let mut out = String::with_capacity(json.len());
     let mut from = 0usize;
     for (i, c) in json.char_indices() {

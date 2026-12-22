@@ -22,7 +22,7 @@ fn ours(g: &Grammar, json: &str) -> bool {
 /// What a whole top-level JSON value is as a call: an object whose FIRST key is `name` or
 /// `arguments`, naming one of our tools, or any name with `arguments` (a wrong tool is a
 /// call attempt: the router names the fault). Anything else is prose.
-fn call_body(g: &Grammar, v: &Value) -> Option<Body> {
+pub(super) fn call_body(g: &Grammar, v: &Value) -> Option<Body> {
     let obj = v.as_object()?;
     let first = obj.keys().next()?;
     let (name_key, args_key) = (g.key("name"), g.key("arguments"));
@@ -45,6 +45,11 @@ fn call_body(g: &Grammar, v: &Value) -> Option<Body> {
         )),
         None => None,
     }
+}
+
+/// Why a call whose JSON does not parse is not read.
+pub(super) fn not_json(e: &serde_json::Error) -> String {
+    format!("{}{e}", crate::model_format::texts::FAULT_NOT_JSON)
 }
 
 /// The byte offset in `json` a parse error points at (its line and column).
@@ -158,7 +163,7 @@ fn walk(g: &Grammar, text: &str, from: usize, first: bool) -> Vec<Found> {
                 out.push(Found {
                     start,
                     end,
-                    body: Body::Bad(format!("{}{e}", crate::model_format::texts::FAULT_NOT_JSON)),
+                    body: Body::Bad(not_json(&e)),
                 });
                 i = end;
             }

@@ -13,6 +13,8 @@ struct Table {
     /// The native dialects' call blocks (opener, closer), the first the hermes form's; the last
     /// is of no dialect here: a model writes it, and it is told that it is not the chat's form.
     native: Vec<(String, String)>,
+    /// What stands before and after a call of a family that writes our JSON object.
+    framed: std::collections::BTreeMap<String, (String, String)>,
     /// What opens each call inside a section of them, by dialect family.
     per_call: std::collections::BTreeMap<String, String>,
     /// The quote mark of a family that writes values in a notation of its own.
@@ -65,6 +67,15 @@ pub(super) fn per_call_marker(family: &str) -> &'static str {
         .unwrap_or_else(|| panic!("res/dialect.json has no per_call {family:?}"))
 }
 
+/// What stands before and after a call of the dialect `id`, whose calls are our JSON object.
+pub(super) fn framed(id: &str) -> (&'static str, &'static str) {
+    table()
+        .framed
+        .get(id)
+        .map(|(o, c)| (o.as_str(), c.as_str()))
+        .unwrap_or_else(|| panic!("res/dialect.json has no framed {id:?}"))
+}
+
 /// The quote mark of the dialect `id`'s notation.
 pub(super) fn quote(id: &str) -> &'static str {
     table()
@@ -109,7 +120,13 @@ pub(super) fn hermes_open() -> &'static str {
 /// value's text, never a thought's end ([`crate::think::stray_end`]).
 pub(crate) fn native_blocks(g: &Grammar) -> Vec<(&str, &str)> {
     std::iter::once((g.call_open(), g.call_close()))
-        .chain(table().native.iter().map(|(o, c)| (o.as_str(), c.as_str())))
+        .chain(
+            table()
+                .framed
+                .values()
+                .chain(&table().native)
+                .map(|(o, c)| (o.as_str(), c.as_str())),
+        )
         .collect()
 }
 

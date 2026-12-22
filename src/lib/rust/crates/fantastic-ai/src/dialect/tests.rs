@@ -442,6 +442,8 @@ const REAL_IDS: &[(&str, &str)] = &[
     ("google/gemma-4-27b-it", "gemma4"),
     ("gemma-4-27b-it", "gemma4"),
     ("gemma4:12b", "gemma4"),
+    ("global.amazon.ergo-1.0", "ergo"),
+    ("Amazon-FMR/Ergo", "ergo"),
     ("ibm-granite/granite-3.3-8b-instruct", "granite"),
     ("deepseek-ai/DeepSeek-V3.1", "deepseek_v31"),
     ("deepseek-v3.1", "deepseek_v31"),
@@ -864,7 +866,7 @@ fn a_json_bodied_dialect_writes_nested_arguments_as_objects() {
         name: "send".into(),
         arguments: json!({"routing": {"target_id": "notes"}, "payload": {"type": "write", "path": "a.md", "bytes": format!("x {} y\n", closer(NATIVE_ID))}}),
     }];
-    for id in ["granite", "qwen3", "qwen25"] {
+    for id in ["granite", "qwen3", "qwen25", "ergo"] {
         let d = by_id(id);
         let text =
             crate::dialect::written::calls_in(d, &calls).unwrap_or_else(|e| panic!("{id}: {e}"));
@@ -1200,6 +1202,18 @@ fn a_value_with_no_type_is_the_text_written() {
 #[test]
 fn every_dialect_writes_a_reply_in_its_frame() {
     let texts = hostile();
+    let bare: Vec<_> = ids()
+        .into_iter()
+        .filter(|id| {
+            let v = json!({"\u{1}": 1});
+            by_id(id).write(Say::Reply(&v)).expect("writes") == v.to_string()
+        })
+        .collect();
+    assert_eq!(
+        bare,
+        ["json", "ergo"],
+        "only these show a reply as its JSON alone, under our header"
+    );
     for id in ids() {
         let d = by_id(id);
         let write = |v: &Value| {
@@ -1211,6 +1225,22 @@ fn every_dialect_writes_a_reply_in_its_frame() {
         let small = write(&json!({"\u{1}": 1}));
         match d.holds {
             Holds::Json if id == "json" => assert_eq!(text, v.to_string()),
+            Holds::Json if bare.contains(&id) => {
+                assert_eq!(
+                    serde_json::from_str::<Value>(&text).expect("JSON"),
+                    v,
+                    "{id}"
+                );
+                // no text in it opens or ends a block of the form
+                let parts = d.read(&text);
+                assert!(
+                    !parts.iter().any(|p| matches!(
+                        p.what,
+                        What::Calls(_) | What::Fault(..) | What::Open(..)
+                    )),
+                    "{id}: {parts:?}"
+                );
+            }
             Holds::Json | Holds::Texts => {
                 let (open, close) = small
                     .split_once(&json!({"\u{1}": 1}).to_string())
