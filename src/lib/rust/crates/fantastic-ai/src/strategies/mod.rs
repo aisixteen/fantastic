@@ -172,32 +172,18 @@ pub(crate) fn compact(
     pass: &Pass,
 ) -> Result<Result<Projection, ProviderError>, Pending> {
     let size = |m: &Value| pass.tokens(m);
-    let (overflow, recent_messages) = recent_split(body, recent);
-    if overflow.is_empty() && earlier.is_empty() {
-        return Ok(Ok(Projection {
-            body: fit_tail(body, budget, &size),
-            summary: None,
-            omitted_marker: false,
-            stripped: 0,
-            stripped_bytes: 0,
-            folds: Vec::new(),
-            unanchored: 0,
-        }));
-    }
-    let covered: Vec<Value> = earlier.iter().chain(overflow.iter()).cloned().collect();
-    let summary = match summary_of(pass, &covered, None)? {
-        Ok((s, _cut)) => py_strip(&s).to_string(),
-        Err(e) => return Ok(Err(e)),
+    let shaped = |body: Vec<Value>, summary: Option<String>| Projection {
+        body,
+        summary,
+        ..Projection::default()
     };
-    if summary.is_empty() {
-        return Ok(Err(ProviderError::raised(
-            crate::REFUSALS.text("strategies.no_summary"),
-        )));
+    let Some(first) = body.first() else {
+        return Ok(Ok(shaped(Vec::new(), None)));
+    };
+    let (overflow, recent_messages) = recent_split(body, recent);
+    if overflow.is_empty() && earlier.is_empty() && body.iter().map(size).sum::<i64>() <= budget {
+        return Ok(Ok(shaped(body.to_vec(), None)));
     }
-    // Reserve room for the notice the seam prepends: the wrapper envelope +
-    // the summary text itself (the seam embeds this exact summary).
-    let summary_cost = size(&json!({"role": "user", "content": summary}));
-    let avail = (budget - NOTICE_ENVELOPE_RESERVE - summary_cost).max(0);
     // PIN THE GOAL. The first message is the task framing, and it is the OLDEST — so it is
     // the first thing the overflow split takes. A summary is a lossy retelling; the one
     // message that must survive verbatim is the instruction the whole run serves.
@@ -205,36 +191,43 @@ pub(crate) fn compact(
     // budget, no tasks" — it has not refused to act, it no longer knows what it is
     // doing. `truncate` pins this message too. Cost is one message of budget, charged
     // before the tail.
-    let Some(first) = body.first() else {
-        return Ok(Ok(Projection {
-            body: fit_tail(&recent_messages, avail, &size),
-            summary: Some(summary),
-            omitted_marker: false,
-            stripped: 0,
-            stripped_bytes: 0,
-            folds: Vec::new(),
-            unanchored: 0,
-        }));
+    //
+    // Room is reserved for the notice the seam prepends: the wrapper envelope + the summary
+    // text itself (the seam embeds this exact summary).
+    let room = budget - NOTICE_ENVELOPE_RESERVE - size(first);
+    let kept_from = |summary_cost: i64| {
+        body.len() - fit_tail(&recent_messages, (room - summary_cost).max(0), &size).len()
     };
-    let head_cost = size(first);
-    let kept = fit_tail(&recent_messages, (avail - head_cost).max(0), &size);
+    // EVERY ROW THAT IS NOT KEPT IS SUMMARISED: what fits is decided before the summary is
+    // asked, and asked again over more rows when the summary itself leaves room for fewer
+    let mut from = kept_from(0);
+    let summary = loop {
+        // nothing but the goal stands before the kept rows, and it stays: nothing is dropped
+        if from <= 1 && earlier.is_empty() {
+            return Ok(Ok(shaped(body.to_vec(), None)));
+        }
+        let covered: Vec<Value> = earlier.iter().chain(&body[..from]).cloned().collect();
+        let summary = match summary_of(pass, &covered, None)? {
+            Ok((s, _cut)) => py_strip(&s).to_string(),
+            Err(e) => return Ok(Err(e)),
+        };
+        if summary.is_empty() {
+            return Ok(Err(ProviderError::raised(
+                crate::REFUSALS.text("strategies.no_summary"),
+            )));
+        }
+        let fits_from = kept_from(size(&json!({"role": "user", "content": summary})));
+        if fits_from <= from {
+            break summary;
+        }
+        from = fits_from;
+    };
+    let mut kept = body[from..].to_vec();
     // Only re-add it if the recent window does not already carry it (short bodies).
-    let body = if kept.first() == Some(first) {
-        kept
-    } else {
-        let mut out = vec![first.clone()];
-        out.extend(kept);
-        out
-    };
-    Ok(Ok(Projection {
-        body,
-        summary: Some(summary),
-        omitted_marker: false,
-        stripped: 0,
-        stripped_bytes: 0,
-        folds: Vec::new(),
-        unanchored: 0,
-    }))
+    if from > 0 {
+        kept.insert(0, first.clone());
+    }
+    Ok(Ok(shaped(kept, Some(summary))))
 }
 
 /// `truncate`: keep the first (task-framing) message + the recent messages, drop the

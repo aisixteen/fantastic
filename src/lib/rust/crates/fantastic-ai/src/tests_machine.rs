@@ -1970,3 +1970,30 @@ async fn a_restart_after_a_compaction_keeps_its_view() {
     );
     assert!(text.contains("a long paste") && text.contains("after the restart"));
 }
+
+/// Every message a compaction drops is in the text its summary was asked over.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_compaction_summarises_every_row_it_drops() {
+    let rig = Rig::new("mc_drop_sum", Some(20_000), done_answer()).await;
+    for t in ["GOAL", "small one", "small two"] {
+        rig.say(t).await;
+    }
+    for n in 0..6 {
+        rig.say(&format!(
+            "MARK-{n} {}",
+            "padding words go here ".repeat(550)
+        ))
+        .await;
+    }
+    let asks = serde_json::to_string(&summary_asks(&rig.s)).unwrap();
+    assert!(asks.contains("MARK-0"), "no compaction covered a paste");
+    let reqs = rig.chats();
+    let last = serde_json::to_string(reqs.last().unwrap()).unwrap();
+    for n in 0..6 {
+        let mark = format!("MARK-{n} ");
+        assert!(
+            last.contains(&mark) || asks.contains(&mark),
+            "{mark}is neither kept nor summarised"
+        );
+    }
+}
