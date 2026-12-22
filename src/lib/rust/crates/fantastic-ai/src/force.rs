@@ -47,7 +47,7 @@ async fn cut_now(kernel: &Arc<Kernel>, agent_id: &AgentId, next: Next) {
     if let Some(pid) = entry.task_id.as_deref().and_then(|t| t.parse::<i64>().ok()) {
         let reached = kernel.cancel_task(&TaskId(pid)).await;
         if reached["cancelled"] != json!(true) {
-            println!(
+            fantastic_kernel::elog!(
                 "  [force] {} kernel cancel did not reach task {pid}: {reached}",
                 agent_id.0
             );

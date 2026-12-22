@@ -898,11 +898,11 @@ async fn announce(kernel: &Arc<Kernel>, staged: Staged) -> Value {
     let boot = Box::pin(kernel.announce(&new_agent, json!({"type": "boot"}))).await;
     let new_id = new_agent.id.clone();
     // BRANCH ON THE OUTCOME STATUS, not on the reply shape. A handler that
-    // RAISED settles `failed` and is the one case that prints — on stdout,
+    // RAISED settles `failed` and is the one case that is logged,
     // with the result's text. A boot that merely answered `{error:…}`
     // (`errored`) or completed prints nothing — no WARN for every refusal.
     if let Some(boot) = boot.filter(|b| b.status == crate::outcome::Status::Failed) {
-        println!("  [create_agent] {} boot failed: {}", new_id.0, boot.result);
+        crate::elog!("  [create_agent] {} boot failed: {}", new_id.0, boot.result);
     }
     // Lifecycle event on the PARENT's inbox, not the root's: whoever watches an
     // agent for new children still sees them arrive. Kernel bookkeeping too —
@@ -1230,7 +1230,7 @@ pub(crate) async fn cascade_delete(kernel: &Arc<Kernel>, target: &Arc<Agent>) {
             Box::pin(cascade_delete(kernel, &child)).await;
         }
     }
-    // on_delete hook. The exact stdout line
+    // on_delete hook. The exact log line
     // (`  [cascade] <id> bundle on_delete raised: <e>`) — a
     // hook that raises is logged and the cascade still continues; delete is
     // not refusable. The hook is the agent's own code, so the kernel runs it AS
@@ -1240,7 +1240,7 @@ pub(crate) async fn cascade_delete(kernel: &Arc<Kernel>, target: &Arc<Agent>) {
         if let Some(bundle) = kernel.bundles.get(hm) {
             let hook = bundle.on_delete(&target.id, kernel);
             if let Err(e) = crate::send::as_agent(&target.id, hook).await {
-                println!("  [cascade] {} bundle on_delete raised: {e}", target.id.0);
+                crate::elog!("  [cascade] {} bundle on_delete raised: {e}", target.id.0);
             }
         }
     }

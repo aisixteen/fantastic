@@ -306,7 +306,7 @@ pub(crate) async fn end_request(entry: &CurrentEntry, kernel: &Arc<Kernel>) {
         let reached = kernel.cancel_task(&TaskId(pid)).await;
         if reached["cancelled"] != json!(true) {
             // named, not dropped: the request had ended already, or was never a task
-            println!("  [stop] kernel cancel did not reach task {pid}: {reached}");
+            fantastic_kernel::elog!("  [stop] kernel cancel did not reach task {pid}: {reached}");
         }
     }
 }

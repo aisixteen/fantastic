@@ -1917,6 +1917,54 @@ fn a_closed_stderr_pipe_does_not_panic_the_daemon() {
     );
 }
 
+/// The host read `[kernel] up` and closed the daemon's stdout: a request for a foreign host is
+/// still answered 403 (#1318; a panic in its log line answers nothing).
+#[test]
+fn a_closed_stdout_pipe_does_not_take_a_refusal() {
+    use std::io::{Read, Write};
+    let tmp = daemon_dir();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let port_kv = format!("port={port}");
+    run_cli(
+        tmp.path(),
+        &[
+            "kernel_state",
+            "create_agent",
+            "parent_id=kernel",
+            "handler_module=web.tools",
+            "id=web",
+            &port_kv,
+        ],
+    );
+    let mut child = sys::stoppable(&mut Command::new(fantastic_bin()))
+        .current_dir(tmp.path())
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("spawn the daemon");
+    let mut stdout = child.stdout.take().expect("piped stdout");
+    let mut up = [0; 12];
+    stdout.read_exact(&mut up).expect("the up line");
+    assert_eq!(&up, b"[kernel] up\n");
+    drop(stdout);
+    let mut web = std::net::TcpStream::connect(("127.0.0.1", port)).expect("the web agent");
+    web.set_read_timeout(Some(std::time::Duration::from_secs(10)))
+        .unwrap();
+    web.write_all(b"GET / HTTP/1.1\r\nHost: other.example\r\nConnection: close\r\n\r\n")
+        .unwrap();
+    let mut answer = String::new();
+    let _ = web.read_to_string(&mut answer);
+    sys::stop(&child);
+    let status = wait_bounded(&mut child, 10);
+    assert!(answer.starts_with("HTTP/1.1 403"), "answer={answer:?}");
+    assert!(status.success(), "{status:?}");
+}
+
 /// #1153: a kernel killed (SIGKILL, no stop) at several points while calls are in flight
 /// boots cleanly every time, never hands out an id twice, and leaves no call without its
 /// ending: the calls a kill cut are settled at the next boot, none stays open, and the

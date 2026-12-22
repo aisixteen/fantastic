@@ -710,7 +710,7 @@ pub async fn purge(self_id: &AgentId, kernel: &Arc<Kernel>) {
             return;
         };
         if let Err(e) = checked(&me, &sid, "prune", out) {
-            println!("  [cascade] {me} memory purge failed: {e}");
+            fantastic_kernel::elog!("  [cascade] {me} memory purge failed: {e}");
         }
     });
 }

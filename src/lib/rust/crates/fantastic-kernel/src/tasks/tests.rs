@@ -829,9 +829,9 @@ async fn on_cancel_hook_runs_and_releases_its_resource() {
 }
 
 #[tokio::test]
-async fn on_cancel_failure_prints_a_stdout_line() {
+async fn on_cancel_failure_prints_a_log_line() {
     // The kernel prints `  [cancel] <id> bundle on_cancel raised:
-    // <e>` — STDOUT, and cancel is not refusable:
+    // <e>`, and cancel is not refusable:
     // the abort still happens even though the hook errored. (The line
     // itself is reviewed by inspection — see the note on the state-
     // subscriber twin about capturing process stdout under parallel tests.)
