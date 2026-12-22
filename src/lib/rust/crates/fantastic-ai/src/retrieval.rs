@@ -583,7 +583,7 @@ fn shown_id(id: i64) -> String {
 fn compose(pass: &Pass, prompt: &str) -> Result<String, Pending> {
     Ok(pass
         .task(&[json!({"role": "user", "content": prompt})], None)?
-        .map_or_else(String::new, |done| done.text))
+        .map_or_else(|_| String::new(), |done| done.text))
 }
 
 /// `context_clear`: a NEW THREAD on the same store — a CLEAR-FOLD: one row whose

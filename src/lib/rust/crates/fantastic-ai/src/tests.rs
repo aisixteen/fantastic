@@ -1679,7 +1679,8 @@ async fn compact_returns_projection_with_summary() {
     let proj = crate::model_format::pass::settled(&pass, None, |p| {
         crate::strategies::compact(&b, &[], 4, 1_000_000, p)
     })
-    .await;
+    .await
+    .unwrap();
     assert_eq!(proj.summary.as_deref(), Some("SUMMARY"));
     assert!(!proj.omitted_marker);
     // recent verbatim, NO fabricated summary message in the body — plus the PINNED first

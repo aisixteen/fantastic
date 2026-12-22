@@ -763,6 +763,11 @@ impl Prep {
                     .map(|m| prepared(&run, pass, caching, m, newest))
                 {
                     Ok(prep) => ask(Box::new(PassRec::new(run, prep))).await,
+                    // THE KERNEL IS STOPPING and cut a summary: no row, the next start asks
+                    // again (as [`settled`])
+                    Err(GenFailure::Provider(_)) if run.kernel.draining() => {
+                        crate::life::end(&run.kernel, &run.self_id, run.epoch);
+                    }
                     Err(f) => failed(run, f).await,
                 }
             },
@@ -869,6 +874,7 @@ fn projection_failure(f: crate::projection::ProjectFail) -> GenFailure {
         ProjectFail::Store(e) => GenFailure::Store(e),
         ProjectFail::FoldSummary(e) => GenFailure::FoldSummary(e),
         ProjectFail::FoldAnchor(e) => GenFailure::FoldAnchor(e),
+        ProjectFail::Provider(e) => GenFailure::Provider(e),
         // the projection's steps answer every summary before they end
         ProjectFail::Pending => GenFailure::Store(MemoryStoreError(
             crate::REFUSALS.text("helper_unanswered").to_string(),
@@ -928,7 +934,7 @@ fn prepared(
 }
 
 /// The failure a pass fault is: nothing was sent, and no retry can mend it.
-fn fault_error(fault: crate::model_format::map::PassFault) -> ProviderError {
+pub(crate) fn fault_error(fault: crate::model_format::map::PassFault) -> ProviderError {
     let text = match fault {
         crate::model_format::map::PassFault::Mixed(d) => {
             crate::model_format::texts::FAULT_MIXED_FORMS.replace("{detail}", &d)

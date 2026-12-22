@@ -1757,3 +1757,87 @@ async fn s24_a_restart_after_a_failed_summary_moves_no_byte() {
         .unwrap()
         .contains("SUMMARY-"));
 }
+
+// ─── a compaction and what crosses it (#1319) ───────────────────────────────
+
+/// The summary requests of a compaction the model was sent, in order.
+fn summary_asks(s: &MockScript) -> Vec<Vec<Value>> {
+    s.requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|m| text_of(&m[0]).starts_with("Summarize the conversation excerpt"))
+        .cloned()
+        .collect()
+}
+
+/// The stored rows of `kind`.
+fn of_kind(rows: &[Value], kind: &str) -> usize {
+    rows.iter().filter(|r| r["kind"] == json!(kind)).count()
+}
+
+/// Turns that a paste after them leaves to a compaction's summary, on a 10000-token window.
+async fn some_turns(rig: &Rig) {
+    for n in 0..10 {
+        rig.say(&format!("TURN-{n} {}", "padding words go here ".repeat(40)))
+            .await;
+    }
+}
+
+/// A paste that takes that window over the trigger.
+fn long_paste() -> String {
+    format!("a long paste: {}", "padding words go here ".repeat(1000))
+}
+
+/// The chat's window is full, and the next `fails` summary requests get an HTTP 503.
+async fn failing_summaries(rig: &Rig, fails: usize) {
+    some_turns(rig).await;
+    *rig.s.passes.lock().unwrap() = (0..fails)
+        .map(|_| vec![ScriptEvent::HttpFail(503)])
+        .collect();
+    let left = AtomicUsize::new(fails);
+    *rig.s.responder.lock().unwrap() = Some(Box::new(move |msgs: &[Value]| {
+        if !is_task(msgs) {
+            return Some(done(9));
+        }
+        let failed = left
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .is_ok();
+        (!failed).then(|| "SUMMARY-OK".to_string())
+    }));
+}
+
+/// A failed summary request is retried as the pass's own request is: the view it would have
+/// made is not stored.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_compaction_summary_is_retried_with_the_pass() {
+    let rig = Rig::new("mc_sum_retry", Some(10_000), done_answer()).await;
+    rig.update(json!({"transport_retries": 1})).await;
+    failing_summaries(&rig, 1).await;
+    rig.say(&long_paste()).await;
+    assert_eq!(summary_asks(&rig.s).len(), 2, "the summary is asked again");
+    assert_eq!(of_kind(&rig.rows().await, "compaction"), 1);
+    let reqs = rig.chats();
+    assert!(
+        text_of(&reqs.last().unwrap()[1]).contains("SUMMARY-OK"),
+        "{}",
+        text_of(&reqs.last().unwrap()[1])
+    );
+}
+
+/// With no retry the pass fails with the provider's error, and the next one compacts again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_compaction_summary_fails_the_pass_and_stores_no_view() {
+    let rig = Rig::new("mc_sum_fail", Some(10_000), done_answer()).await;
+    failing_summaries(&rig, 1).await;
+    let before = rig.chats().len();
+    rig.say(&long_paste()).await;
+    let rows = rig.rows().await;
+    assert_eq!(of_kind(&rows, "compaction"), 0, "a view was stored");
+    let errors = crate::tests::error_rows(&rig.kernel, &rig.agent).await;
+    assert!(errors.iter().any(|e| e.contains("503")), "{errors:?}");
+    assert_eq!(rig.chats().len(), before, "nothing was asked");
+    rig.say("go on").await;
+    let reqs = rig.chats();
+    assert!(text_of(&reqs.last().unwrap()[1]).contains("SUMMARY-OK"));
+}

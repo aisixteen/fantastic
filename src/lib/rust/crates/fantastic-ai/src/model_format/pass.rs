@@ -120,11 +120,11 @@ struct Asked {
     max_tokens: Option<i64>,
 }
 
-/// The task answers of a pass, in ask order: each request with its answer (`None`: the
-/// request failed), the next to read, and the request the helper stopped at.
+/// The task answers of a pass, in ask order: each request with its answer or why it
+/// failed, the next to read, and the request the helper stopped at.
 #[derive(Debug, Default)]
 struct Book {
-    answered: Vec<(Asked, Option<Task>)>,
+    answered: Vec<(Asked, Result<Task, ProviderError>)>,
     cursor: usize,
     need: Option<Asked>,
 }
@@ -434,17 +434,17 @@ impl Pass {
 
     /// A TASK PASS (step 7), READ FROM THE BOOK (#795): each message mapped for the type
     /// with no cache (one stored text each), the answer whole, reasoning stripped; never
-    /// parsed, so a call form in it is text. `Ok(None)`: the request failed or its stream
+    /// parsed, so a call form in it is text. An inner `Err`: the request failed or its stream
     /// did. [`Pending`]: this request has no answer yet — the helper stops, and the step
     /// that runs it sends the request ([`answer`]) and runs it again ([`drive`]).
     pub(crate) fn task(
         &self,
         messages: &[Value],
         max_tokens: Option<i64>,
-    ) -> Result<Option<Task>, Pending> {
+    ) -> Result<Result<Task, ProviderError>, Pending> {
         // no model, no work: a helper of a pass with no model queues and sends nothing
-        if self.no_model().is_some() {
-            return Ok(None);
+        if let Some(fault) = self.no_model() {
+            return Ok(Err(crate::agent_loop::fault_error(fault)));
         }
         // a task's prompt names calls without any form (strategies::neutral_calls); a fault
         // here (a corrupt stored row) is reported and the task sends nothing
@@ -455,7 +455,9 @@ impl Pass {
                 "  [ai] {}: a task prompt could not be written: {f}",
                 self.own
             );
-            return Ok(None);
+            return Ok(Err(crate::agent_loop::fault_error(
+                super::map::PassFault::Render(f),
+            )));
         }
         let asked = Asked { sent, max_tokens };
         let mut b = self
@@ -497,10 +499,10 @@ impl Pass {
             .take()
     }
 
-    /// A task request settled: its answer (or `None`) is written in the book, its counts
+    /// A task request settled: its answer (or its failure) is written in the book, its counts
     /// go to the next stored row's `task` ([`crate::used::task`]).
     fn answered(&self, asked: Asked, read: Result<String, ProviderError>) {
-        let task = read.ok().map(|text| {
+        let task = read.map(|text| {
             let report = self.report(Mode::Task);
             crate::used::task(&self.state, &report);
             Task {

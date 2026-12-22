@@ -54,6 +54,8 @@ pub enum ProjectFail {
     /// A fold's anchor cannot be known — the pass fails loud
     /// (the anchor lookup's `ValueError`).
     FoldAnchor(crate::folds::FoldAnchorError),
+    /// The request for a compaction's summary failed: no view is made without one.
+    Provider(crate::provider::ProviderError),
     /// A summary's task answer has not come yet (#795): the projection's step sends
     /// its request and runs the projection again ([`project_context`]).
     Pending,
@@ -499,7 +501,7 @@ fn fit(pass: &Pass, who: &For, messages: &[Value]) -> Result<Fitted, ProjectFail
         "truncate" => truncate(&body, low, &size),
         "strip" => strip(&body, &pctx),
         "fold" => fold(&body, &pctx)?,
-        _ => compact(&body, &earlier, recent, low, pass)?,
+        _ => compact(&body, &earlier, recent, low, pass)?.map_err(ProjectFail::Provider)?,
     };
     let dropped_pre = body.len().saturating_sub(proj.body.len());
     let notice = context_notice(

@@ -81,7 +81,7 @@ async fn a_helpers_task_request_is_a_step_and_its_settle_runs_the_helper_again()
             counted.fetch_add(1, Ordering::SeqCst);
             let one = p.task(&[json!({"role": "user", "content": "one"})], None)?;
             let two = p.task(&[json!({"role": "user", "content": "two"})], None)?;
-            Ok((one.map(|t| t.text), two.map(|t| t.text)))
+            Ok((one.ok().map(|t| t.text), two.ok().map(|t| t.text)))
         };
     let (tx, mut rx) = tokio::sync::oneshot::channel();
     tokio::time::timeout(
