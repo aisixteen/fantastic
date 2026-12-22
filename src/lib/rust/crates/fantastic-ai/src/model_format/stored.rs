@@ -255,7 +255,8 @@ pub(crate) fn outline(line: &str) -> String {
     out.trim_end_matches([' ', ',', ':']).to_string()
 }
 
-/// How to get a reply's body again: the call that produced it, its long texts cut.
+/// How to get a reply's body again: the call that produced it, its long texts cut; a call
+/// shown cut is said to be, for it is not the one to send.
 pub(crate) fn resend(target: &str, payload: &Value) -> String {
     /// How much of a text the call shows.
     const TEXT: usize = 200;
@@ -269,7 +270,13 @@ pub(crate) fn resend(target: &str, payload: &Value) -> String {
             other => other.clone(),
         }
     }
-    let mut payload = cut(payload);
+    let shown = cut(payload);
+    let text = if shown == *payload {
+        crate::REFUSALS.text("route.resend")
+    } else {
+        crate::REFUSALS.text("route.resend_cut")
+    };
+    let mut payload = shown;
     if let Some(p) = payload.as_object_mut() {
         p.shift_remove("client_id");
         p.shift_remove("_call_stack");
@@ -282,8 +289,5 @@ pub(crate) fn resend(target: &str, payload: &Value) -> String {
             g.key("payload"): payload,
         }),
     };
-    fill(
-        crate::REFUSALS.text("route.resend"),
-        &[("call", &crate::dialect::render_one(g, &call))],
-    )
+    fill(text, &[("call", &crate::dialect::render_one(g, &call))])
 }

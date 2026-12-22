@@ -231,6 +231,25 @@ fn a_whole_history_moves_from_dialect_to_dialect() {
     assert_eq!(rows, kept, "the rows are not touched");
 }
 
+/// A CALL SHOWN CUT SAYS SO (#1322): the note of a held reply offers the call that produced it
+/// to be sent again as it stands only when it stands whole.
+#[test]
+fn a_call_shown_cut_is_not_offered_to_be_sent_as_it_is() {
+    let note = |command: &str| {
+        let payload = json!({"type": "run", "command": command});
+        let note = super::stored::resend("exec", &payload);
+        let calls = crate::dialect::scan(Grammar::shipped(), &note);
+        assert_eq!(calls.len(), 1, "{note}");
+        let said = note[calls[0].end..].to_string();
+        (note, said)
+    };
+    let (whole, said) = note("ls");
+    assert!(whole.starts_with(&stored_call("exec", json!({"type": "run", "command": "ls"}))));
+    let (cut, said_cut) = note(&"ls; ".repeat(100));
+    assert!(cut.contains("ls; \u{2026}\""), "{cut}");
+    assert_ne!(said_cut, said, "nothing says that it is cut");
+}
+
 /// WHAT A BIG REPLY IS MEASURED ON is what the chat's model reads of it.
 #[test]
 fn a_replys_size_is_the_size_of_the_text_read() {

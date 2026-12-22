@@ -266,6 +266,9 @@ send to {target} carried no payload, so nothing was dispatched. A call names its
 @@ route.resend
 {call} — send it again; the output may differ
 
+@@ route.resend_cut
+{call} — shown with its long texts cut at `…`: to run it again, send it with those texts whole; the output may differ
+
 @@ asked.no_task
 {who}: inquiry outside a task — nothing to answer under
 
