@@ -446,7 +446,7 @@ store (stale array)
 You are `{id}`. {reflect}
 
 @@ projection.too_small
-the system prompt ({sys_tokens} tok) leaves no room in the {window}-token window for even one message; reduce agents/menu or raise context_window
+the newest message ({last_tokens} tok) and the system prompt ({sys_tokens} tok) do not fit in the {window}-token window together; send a shorter message, reduce agents/menu or raise context_window
 
 @@ projection.unknown_strategy
 {name}: unknown context_strategy {value} (valid: {valid})

@@ -61,8 +61,8 @@ pub struct BackendConfig {
 /// ends ([`failed`]).
 #[derive(Clone)]
 pub enum GenFailure {
-    /// The context-projection seam refused (`too_small` failsafe, unknown
-    /// strategy): its refusal.
+    /// The context-projection seam refused (an unknown strategy, a request `none` does
+    /// not shrink): its refusal.
     Projection(Value),
     /// The provider pass failed. See [`ProviderError`].
     Provider(ProviderError),
@@ -1828,8 +1828,8 @@ fn failed(run: Run, f: GenFailure) -> futures_util::future::BoxFuture<'static, (
                 }
                 return told(run, pe.message, permanent).await;
             }
-            // THE SEAM'S OWN WORDS: the projection refused (too small a window, an
-            // unknown strategy)
+            // THE SEAM'S OWN WORDS: the projection refused (an unknown strategy, a request
+            // `none` does not shrink)
             GenFailure::Projection(refusal) => {
                 let e = fantastic_kernel::refusal::error_text(&refusal)
                     .unwrap_or_else(|| refusal.to_string());

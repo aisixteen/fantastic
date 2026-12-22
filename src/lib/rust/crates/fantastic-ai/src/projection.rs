@@ -43,8 +43,8 @@ pub fn round3(x: f64) -> f64 {
 /// Why a projection produced no view.
 #[derive(Debug)]
 pub enum ProjectFail {
-    /// The `too_small` failsafe or an unknown-strategy config error — the dict IS
-    /// the reply.
+    /// An unknown-strategy config error, or a request `none` does not shrink — the dict
+    /// IS the reply.
     Refusal(Value),
     /// The memory store refused a read or a write the projection needed.
     Store(MemoryStoreError),
@@ -54,7 +54,8 @@ pub enum ProjectFail {
     /// A fold's anchor cannot be known — the pass fails loud
     /// (the anchor lookup's `ValueError`).
     FoldAnchor(crate::folds::FoldAnchorError),
-    /// The request for a compaction's summary failed: no view is made without one.
+    /// The request for a compaction's summary failed: no view is made without one. Or the
+    /// `too_small` failsafe.
     Provider(crate::provider::ProviderError),
     /// A summary's task answer has not come yet (#795): the projection's step sends
     /// its request and runs the projection again ([`project_context`]).
@@ -89,7 +90,7 @@ impl From<crate::strategies::fold::FoldFail> for ProjectFail {
 /// whose view row is written next.
 enum Fitted {
     Unfired(Vec<Value>),
-    TooSmall { event: Value, refusal: Value },
+    TooSmall { event: Value, refusal: String },
     Shaped(Shaped),
 }
 
@@ -265,7 +266,9 @@ async fn ended<R, F, Fut>(
         Ok(Fitted::Unfired(m)) => return next(rec, pass, Ok(m)).await,
         Ok(Fitted::TooSmall { event, refusal }) => {
             to_caller(&who.kernel, &who.self_id, &who.client_id, event).await;
-            return next(rec, pass, Err(ProjectFail::Refusal(refusal))).await;
+            // the pass fails as one whose request failed: its error row says why
+            let e = crate::provider::ProviderError::raised(refusal);
+            return next(rec, pass, Err(ProjectFail::Provider(e))).await;
         }
         Ok(Fitted::Shaped(sh)) => sh,
     };
@@ -408,6 +411,7 @@ fn fit(pass: &Pass, who: &For, messages: &[Value]) -> Result<Fitted, ProjectFail
         let hint = crate::REFUSALS.render(
             "projection.too_small",
             &[
+                ("last_tokens", &last_cost.to_string()),
                 ("sys_tokens", &sys_tokens.to_string()),
                 ("window", &window.to_string()),
             ],
@@ -434,7 +438,7 @@ fn fit(pass: &Pass, who: &For, messages: &[Value]) -> Result<Fitted, ProjectFail
         });
         return Ok(Fitted::TooSmall {
             event,
-            refusal: json!({"error": format!("{name}: context_insufficient — {hint}")}),
+            refusal: format!("{name}: context_insufficient — {hint}"),
         });
     }
     // RAW, as `rec.get("context_strategy", DEFAULT_STRATEGY)` reads it: only an
