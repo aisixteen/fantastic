@@ -1352,7 +1352,17 @@ impl Kernel {
                 // isn't registered. Root has no handler_module so
                 // always loads.
                 if let Some(hm) = rec.handler_module.as_deref() {
-                    if self.bundles.get(hm).is_none() {
+                    if let Some(b) = self.bundles.get(hm) {
+                        // A field the record's bundle would refuse at a write (one it no
+                        // longer has) loads as it is and does nothing: said here, by name
+                        if let Err(r) = b.check_record("load", &rec.meta) {
+                            crate::elog!(
+                                "[kernel] agent {}: {}",
+                                rec.id,
+                                crate::refusal::error_text(&r).unwrap_or_default(),
+                            );
+                        }
+                    } else {
                         crate::elog!(
                             "[kernel] skipping agent {}: bundle {} not installed in this runtime",
                             rec.id,
