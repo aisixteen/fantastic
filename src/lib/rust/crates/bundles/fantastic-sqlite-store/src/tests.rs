@@ -1449,3 +1449,52 @@ fn every_refusal_key_is_used_and_renders_with_its_parameters() {
         assert!(src.contains(&format!("\"{key}\"")), "{key} is never used");
     }
 }
+
+/// #1323: the first callers of a store come together; one opens the file and builds the old
+/// index again, the others wait for that one connection.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn callers_that_come_together_rebuild_an_old_index_once() {
+    const ROWS: i64 = 1500;
+    let tmp = tempfile::TempDir::new().unwrap();
+    let path = tmp.path().join("mem.db");
+    {
+        let c = Connection::open(&path).unwrap();
+        c.execute_batch(STORE_TEXTS.text("schema")).unwrap();
+        c.execute_batch(
+            "DROP TRIGGER rows_text_gone; DROP TABLE text_idx;
+             CREATE VIRTUAL TABLE text_idx USING fts5 (text, tokenize = 'trigram case_sensitive 1');
+             CREATE TABLE built (id INTEGER);
+             CREATE TRIGGER count_built AFTER INSERT ON text_ids BEGIN INSERT INTO built VALUES (new.id); END;
+             BEGIN;",
+        )
+        .unwrap();
+        for id in 1..=ROWS {
+            c.execute(
+                "INSERT INTO rows (owner, id, doc) VALUES ('g1|alice', ?1, ?2)",
+                params![
+                    id,
+                    json!({"id": id, "content": format!("row {id} alpha")}).to_string()
+                ],
+            )
+            .unwrap();
+        }
+        c.execute_batch("COMMIT").unwrap();
+    }
+    let k = kernel(tmp.path());
+    add_store(&k, "mem.db");
+    let callers: Vec<_> = (0..6)
+        .map(|_| {
+            let k = Arc::clone(&k);
+            tokio::spawn(async move { search_ids(&k, "row 1500 alpha").await })
+        })
+        .collect();
+    for c in callers {
+        assert_eq!(c.await.unwrap(), vec![json!(ROWS)]);
+    }
+    close_all(&k);
+    let c = Connection::open(&path).unwrap();
+    let built: i64 = c
+        .query_row("SELECT COUNT(*) FROM built", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(built, ROWS, "each row was indexed once");
+}

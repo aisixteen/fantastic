@@ -842,9 +842,20 @@ pub fn resolve_path(
 #[derive(Default)]
 pub struct SqliteStoreBundle;
 
-/// One connection per store agent, each behind its own lock, kept on the kernel.
+/// One connection per store agent, each behind its own lock, kept on the kernel; and per
+/// store the lock its file is opened under, so callers that come together open it once.
 #[derive(Default)]
-struct Conns(Mutex<HashMap<String, Arc<Mutex<Connection>>>>);
+struct Conns(
+    Mutex<HashMap<String, Arc<Mutex<Connection>>>>,
+    Mutex<HashMap<String, Arc<Mutex<()>>>>,
+);
+
+impl Conns {
+    fn get(&self, id: &AgentId) -> Option<Arc<Mutex<Connection>>> {
+        let open = self.0.lock().expect("sqlite_store poisoned");
+        open.get(&id.0).map(Arc::clone)
+    }
+}
 
 const CONNS: &str = "sqlite_store.conns";
 
@@ -915,13 +926,23 @@ fn close_all_within(kernel: &Kernel, wait: std::time::Duration) -> Vec<String> {
 impl SqliteStoreBundle {
     /// The store's connection, opened (and the schema ensured) on first use.
     fn conn(&self, id: &AgentId, kernel: &Arc<Kernel>) -> Result<Arc<Mutex<Connection>>, Value> {
-        if let Some(c) = conns(kernel)
-            .0
+        let all = conns(kernel);
+        if let Some(c) = all.get(id) {
+            return Ok(c);
+        }
+        let opening = Arc::clone(
+            all.1
+                .lock()
+                .expect("sqlite_store poisoned")
+                .entry(id.0.clone())
+                .or_default(),
+        );
+        // a panic in another caller's open left nothing half done here
+        let _one = opening
             .lock()
-            .expect("sqlite_store poisoned")
-            .get(&id.0)
-        {
-            return Ok(Arc::clone(c));
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(c) = all.get(id) {
+            return Ok(c);
         }
         let path =
             resolve_path(&record(kernel, id), kernel, &own_root(kernel, id)).map_err(|e| {
@@ -980,12 +1001,10 @@ impl SqliteStoreBundle {
                 .map_err(db_err)?;
         }
         let c = Arc::new(Mutex::new(c));
-        conns(kernel)
-            .0
+        all.0
             .lock()
             .expect("sqlite_store poisoned")
-            .entry(id.0.clone())
-            .or_insert_with(|| Arc::clone(&c));
+            .insert(id.0.clone(), Arc::clone(&c));
         Ok(c)
     }
 
