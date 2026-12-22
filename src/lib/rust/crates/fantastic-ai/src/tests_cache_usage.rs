@@ -130,16 +130,39 @@ async fn context_status_carries_the_cache_part_of_the_stored_rows() {
     assert_eq!(cache["hit_ratio"], json!(0.6));
 }
 
+/// [`mk_kernel`] whose agent is of the chat bundle.
+async fn mk_chat(tmp: &TempDir, tag: &str) -> (Arc<Kernel>, AgentId) {
+    let kernel = base_kernel(tmp, |k| {
+        k.bundles.register(
+            crate::chat::test_chat::HANDLER_MODULE,
+            crate::chat::test_chat::TestChat,
+        );
+    })
+    .await;
+    let id = id_for(tmp, tag);
+    let leg = format!("ff_{id}");
+    add_file_bridge(&kernel, &leg, &tmp.path().join(".fantastic")).await;
+    let chat = add_chat(&kernel, &id, &leg).await;
+    (kernel, chat)
+}
+
+async fn add_chat(kernel: &Arc<Kernel>, id: &str, leg: &str) -> AgentId {
+    add_backend_on(kernel, id, leg, crate::chat::test_chat::HANDLER_MODULE).await
+}
+
 #[tokio::test]
 async fn cache_usage_counts_only_the_chats_the_caller_reaches() {
     let tmp = TempDir::new().unwrap();
-    let (kernel, a) = mk_kernel(&tmp, "cu").await;
+    let (kernel, a) = mk_chat(&tmp, "cu").await;
     let leg = format!("ff_{}", id_for(&tmp, "cu"));
-    let b = add_backend(&kernel, &format!("{a}_b"), &leg).await;
-    let hidden = add_backend(&kernel, &format!("{a}_hidden"), &leg).await;
+    let b = add_chat(&kernel, &format!("{a}_b"), &leg).await;
+    let hidden = add_chat(&kernel, &format!("{a}_hidden"), &leg).await;
     store(&kernel, &a, vec![answer((10, 1, 90, 0), (10, 90, 0))]).await;
     store(&kernel, &b, vec![answer((50, 5, 50, 50), (50, 50, 50))]).await;
     store(&kernel, &hidden, vec![answer((7, 7, 7, 7), (7, 7, 7))]).await;
+    // another bundle that answers a verb of the same name is no chat
+    let other = add_backend(&kernel, &format!("{a}_other"), &leg).await;
+    store(&kernel, &other, vec![answer((9, 9, 9, 9), (9, 9, 9))]).await;
     // a holds a line on b; it holds none on `hidden`
     let mut can = crate::helpers::agent_meta(&a, &kernel)
         .get("can")
@@ -197,9 +220,9 @@ async fn cache_usage_counts_only_the_chats_the_caller_reaches() {
 #[tokio::test]
 async fn a_failed_store_read_leaves_the_budget_status_and_drops_the_chat_from_cache_usage() {
     let tmp = TempDir::new().unwrap();
-    let (kernel, a) = mk_kernel(&tmp, "cuf").await;
+    let (kernel, a) = mk_chat(&tmp, "cuf").await;
     let leg = format!("ff_{}", id_for(&tmp, "cuf"));
-    let b = add_backend(&kernel, &format!("{a}_b"), &leg).await;
+    let b = add_chat(&kernel, &format!("{a}_b"), &leg).await;
     store(&kernel, &a, vec![answer((10, 1, 90, 0), (10, 90, 0))]).await;
     store(&kernel, &b, vec![answer((50, 5, 50, 50), (50, 50, 50))]).await;
     // b's store read now fails: it names no memory store

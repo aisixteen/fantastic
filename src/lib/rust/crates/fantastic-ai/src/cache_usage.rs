@@ -129,8 +129,7 @@ fn usage_of(found: Vec<(String, Value)>) -> Value {
     })
 }
 
-/// The agents whose bundle answers `cache_usage`: the chat bundle, a meta bundle on it
-/// included.
+/// The agents of the chat bundle, a meta bundle on it included.
 fn chats(kernel: &Kernel) -> Vec<fantastic_kernel::AgentId> {
     kernel
         .agent_ids()
@@ -140,7 +139,7 @@ fn chats(kernel: &Kernel) -> Vec<fantastic_kernel::AgentId> {
                 .resolve_target(id.as_str())
                 .and_then(|a| a.handler_module.clone())
                 .and_then(|hm| kernel.bundles.get(&hm))
-                .is_some_and(|b| b.verbs().iter().any(|v| v.name == "cache_usage"))
+                .is_some_and(|b| b.name() == crate::chat::NAME)
         })
         .collect()
 }
