@@ -1,4 +1,5 @@
 import { ViewModel, batch, computed, signal } from "../../client/vm.js";
+import { readAgain } from "../../client/ws.js";
 import { insert, members, normalize } from "./dock.js";
 import { bookWith, columnsKey, columnsOf, columnsRead, dockedOf, dropSteps, isGroup, marksOf, onlyAgent, outSteps, releaseSteps, swept } from "./dock_state.js";
 
@@ -10,7 +11,7 @@ import { bookWith, columnsKey, columnsOf, columnsRead, dockedOf, dropSteps, isGr
 //              colTree (the column view's tree; null: the view is not col)
 //   outputs    docked (member -> group: those cells' own frames are not drawn), marks (the same,
 //              as the sidebar hears it), colsOn
-//   commands   track(cells), drop(id, target, zone), dropped(items, x, y), out(d), over(x, y),
+//   commands   track(cells), reread(), drop(id, target, zone), dropped(items, x, y), out(d), over(x, y),
 //              end(), tell(), columns(ids), editColumns(tree)
 //   services   ws (the page's socket: watch, reflect, call), canvas (its id), store, cells()
 //              (the canvas's cells), ask(payload), toast(text), land(items, x, y), group() (the
@@ -76,9 +77,19 @@ export class DockVM extends ViewModel {
       group,
       this.ws.watch(group, (p) => p["type"] === "layout" && this.setTree(group, normalize(p["layout"]), false)),
     );
+    this.#layoutOf(group);
+  }
+
+  #layoutOf(group) {
     void this.ws.reflect(group).then((r) => {
-      if (!this.disposed) this.setTree(group, normalize(r?.layout), false);
+      // a cut read says nothing of the layout: the reconnect reads it again
+      if (!this.disposed && this.#watching.has(group) && !readAgain(r)) this.setTree(group, normalize(r?.layout), false);
     });
+  }
+
+  /** The page's reconnect: a `layout` event may have been missed, so each followed group is read again. */
+  reread() {
+    for (const group of this.#watching.keys()) this.#layoutOf(group);
   }
 
   /** The cells now: the groups among them are followed, those gone dropped; the members whose cell is gone are swept out. Returns member -> group. */
@@ -193,16 +204,24 @@ export class DockVM extends ViewModel {
   }
 }
 
-// THE VIEW GROUP'S OWN VIEW-MODEL: its `layout` (the reflect, then each `layout` event), and the
-// edit of it, which is the group's own verb. Services: agent (the group's `ctx.agent`).
+// THE VIEW GROUP'S OWN VIEW-MODEL: its `layout` (the reflect, then each `layout` event; read again on a
+// reconnect), and the edit of it, which is the group's own verb. Services: agent (the group's
+// `ctx.agent`), onReconnect (the page's).
 export class GroupVM extends ViewModel {
   tree;
 
-  constructor({ agent, reflect }) {
+  constructor({ agent, reflect, onReconnect = () => () => {} }) {
     super();
     this.agent = agent;
     this.tree = signal(normalize(reflect?.layout));
     this.own(agent.on((p) => p["type"] === "layout" && (this.tree.value = normalize(p["layout"]))));
+    this.own(
+      onReconnect(() =>
+        agent.reflect().then((r) => {
+          if (!this.disposed && !readAgain(r)) this.tree.value = normalize(r?.layout);
+        }),
+      ),
+    );
   }
 
   /** The tree edited by the person (a tab picked, a split resized): the group is told. */

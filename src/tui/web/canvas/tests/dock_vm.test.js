@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DockVM, GroupVM } from "../src/bundles/canvas/dock_vm.js";
-import { fakeAgent, fakeKernel, flush, memoryStorage } from "./testkit.js";
+import { fakeAgent, fakeKernel, fakePage, flush, memoryStorage } from "./testkit.js";
 
 // THE DOCK'S VIEW-MODEL (#1100, MVVM): the groups' layouts as the kernel says them, what a drop
 // sends, the column view's tree. The rules are `dock.test.js` and `dock_state.test.js`; here is
@@ -162,4 +162,27 @@ test("a group's own view: its reflect, then each layout event; an edit is its `l
   assert.deepEqual(kernel.sent("g1", "layout"), [{ type: "layout", layout: tabs(["c", "b"]) }]);
   g.dispose();
   assert.equal(kernel.watching("g1"), 0);
+});
+
+// #1327: a `layout` event sent while the socket was down never comes
+test("a reconnect reads each followed group's layout again, for the canvas and the group's own view; a cut read changes nothing", async () => {
+  let reply = { layout: tabs(["a", "b"]) };
+  const kernel = fakeKernel({ replies: { reflect: () => reply } });
+  const { vm } = make({ kernel });
+  const page = fakePage();
+  const g = new GroupVM({ agent: fakeAgent(kernel, "g1"), reflect: reply, onReconnect: page.onReconnect });
+  vm.track(cellsOf("g1", "a", "b", "c"));
+  await flush();
+  const back = async () => {
+    vm.reread();
+    page.reconnect();
+    await flush();
+    return [Object.keys(vm.marks.value), g.tree.value.items.map((x) => x.id)];
+  };
+  reply = { layout: tabs(["b", "c"]) };
+  assert.deepEqual(await back(), [["b", "c"], ["b", "c"]]);
+  reply = { error: "the page's socket closed", reason: "transport_error" };
+  assert.deepEqual(await back(), [["b", "c"], ["b", "c"]]);
+  g.dispose();
+  assert.equal(page.listening(), 0);
 });
