@@ -39,7 +39,7 @@ use fantastic_kernel::refusal::{refusal, refusal_hint, with, BAD_ARG, NOT_FOUND}
 use fantastic_kernel::{AgentId, Kernel};
 use serde_json::{json, Value};
 
-use crate::{private, private_dirs, read_private, secrets::Secrets, write_private};
+use crate::{is_staged, private, private_dirs, read_private, secrets::Secrets, write_private};
 
 /// The `handler_module` this bundle answers to.
 pub const HANDLER_MODULE: &str = "user_store.tools";
@@ -285,16 +285,16 @@ impl Place {
         Ok((target, at))
     }
 
-    /// Remove a fantastic's folder: its `fantastic.yaml`, then the folder — one
-    /// holding anything else is refused, never emptied.
+    /// Remove a fantastic's folder: its `fantastic.yaml` (and what a write of it cut short
+    /// left), then the folder — one holding anything else is refused, never emptied.
     fn remove_folder(dir: &Path) -> Result<(), Value> {
         let file = dir.join(INFO);
-        let others: Vec<String> = fs::read_dir(dir)
+        let (staged, others): (Vec<String>, Vec<String>) = fs::read_dir(dir)
             .map_err(io(dir))?
             .flatten()
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .filter(|n| n != INFO)
-            .collect();
+            .partition(|n| is_staged(n, INFO));
         if !others.is_empty() {
             return Err(refusal(
                 BAD_ARG,
@@ -307,6 +307,9 @@ impl Place {
                     ],
                 ),
             ));
+        }
+        for f in staged.iter().map(|n| dir.join(n)) {
+            fs::remove_file(&f).map_err(io(&f))?;
         }
         fs::remove_file(&file).map_err(io(&file))?;
         fs::remove_dir(dir).map_err(io(dir))

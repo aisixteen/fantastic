@@ -123,3 +123,34 @@ fn the_home_store_lives_with_the_base_bundles() {
         dir.display()
     );
 }
+
+/// A write that failed leaves no staging file, and the next write of that file lands; one
+/// left by a process killed mid-write does not keep the switch from going off (#1325).
+#[tokio::test]
+async fn a_failed_write_does_not_block_the_next_one() {
+    let td = tempfile::tempdir().unwrap();
+    let home = td.path().join("home");
+    let k = kernel(&home);
+    let dir = home.join("fantastics/g1");
+    let file = dir.join("fantastic.yaml");
+    private_dirs(&home, &dir).unwrap();
+    // a folder in the file's place: the rename onto it fails
+    std::fs::create_dir(&file).unwrap();
+    assert!(write_private(&file, b"one").is_err());
+    let names = || -> Vec<String> {
+        std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect()
+    };
+    assert_eq!(names(), ["fantastic.yaml"], "no staging file left");
+    std::fs::remove_dir(&file).unwrap();
+    write_private(&file, b"guid: g1\n").unwrap();
+    // what a process killed mid-write leaves
+    std::fs::write(dir.join("fantastic.tmp.0badf00d"), "guid").unwrap();
+    let off = json!({"type": "register_home_folder", "value": false});
+    let r = call(&k, "user", off).await;
+    assert_eq!(r["unstored"], true, "{r}");
+    assert!(!dir.exists());
+}
