@@ -420,6 +420,13 @@ fn xml_a_call_that_never_closes_ends_before_the_next() {
     let whole = read_of("bad").replace("bad", &format!("{named}\n{two}\n"));
     let r = answer(XML_ID, &format!("{whole}\n{three}"));
     assert_eq!(runs(&r), [json!("three")], "{r:?}");
+    // a closed call whose text names an opener and quotes a whole call hides no call after it
+    for quoted in [format!("{mention}\n{two}\n"), format!("{two}\n{mention}\n")] {
+        let whole = read_of("bad").replace("bad", &quoted);
+        let r = answer(XML_ID, &format!("{one}\n{whole}\n{three}"));
+        assert_eq!(runs(&r), [json!("one"), json!("three")], "{whole}\n{r:?}");
+        assert!(r.slips.is_some(), "not told: {r:?}");
+    }
 }
 
 /// AN ARGUMENT THAT NEVER CLOSES is told, never left out of the call; so are two calls in one

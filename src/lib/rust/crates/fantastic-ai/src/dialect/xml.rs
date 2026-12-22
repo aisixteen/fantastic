@@ -749,8 +749,8 @@ fn own_end(g: &Tags, text: &str, from: usize) -> Option<usize> {
 }
 
 /// [`own_end`] for a call whose text names the opener of a call and closes none: the first
-/// closer of a call that stands after a value of this one closed. `None` when a whole call comes first:
-/// it is quoted in a value still coming.
+/// closer of a call that stands after a value of this one closed. A whole call on the way is quoted in
+/// a value: it is stepped over.
 fn end_past_mentions(g: &Tags, text: &str, from: usize) -> Option<usize> {
     let mut at = from;
     loop {
@@ -765,10 +765,12 @@ fn end_past_mentions(g: &Tags, text: &str, from: usize) -> Option<usize> {
                 }
                 Err(stop) => Err(stop),
             };
-            if matches!(read, Ok(()) | Err(Stop::End)) {
-                return None;
-            }
-            at = open + g.call_open.len();
+            at = open
+                + match read {
+                    Ok(()) => w.at,
+                    Err(Stop::End) => return None,
+                    Err(_) => g.call_open.len(),
+                };
             continue;
         }
         let before = text[at..shut].trim_end();
