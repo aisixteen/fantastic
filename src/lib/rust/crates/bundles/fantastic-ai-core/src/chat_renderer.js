@@ -435,7 +435,7 @@ export function collapseReports(rows) {
   return out;
 }
 // the phases that end a call, or come outside one (`paused`, `idle`): nothing of it runs any more
-var ENDS = { done: 1, failed: 1, stalled: 1, paused: 1, idle: 1 };
+var ENDS = { done: 1, failed: 1, paused: 1, idle: 1 };
 export function endsCall(phase) { return ENDS[phase] === 1; }
 // a call that ended with one of these reasons is not a failure
 var CALM = { "": 1, ok: 1 };

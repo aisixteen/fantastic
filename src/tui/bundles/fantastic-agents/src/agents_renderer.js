@@ -78,27 +78,23 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--fc-color-accent
 .r .sub{font-size:12px;line-height:1.3;color:var(--fc-color-text-subtle);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .r .asks{flex:none;font:500 11px/1 var(--fc-font-family-mono);color:var(--fc-color-status-warn)}
 .sub.ask{color:var(--fc-color-status-warn)}
-.sub.stalled{color:color-mix(in srgb,var(--fc-color-status-warn) 40%,var(--fc-color-status-error))}
 .sub.failed{color:var(--fc-color-status-error)}
 .sub.done{color:var(--fc-color-status-ok)}
 .pins{flex:none;display:flex;flex-direction:column;gap:1px;padding-top:6px;border-top:1px solid var(--fc-color-line-button);max-height:45%;overflow-y:auto}
 .pins[hidden]{display:none}
 .badge{position:absolute;right:-4px;bottom:-4px;display:none;place-items:center;box-sizing:border-box;width:13px;height:13px;border-radius:50%;font:700 9px/1 var(--fc-font-family-sans);box-shadow:0 0 0 2px var(--fc-color-surface-raised)}
 .badge.ask{display:grid;background:var(--fc-color-status-warn);color:var(--fc-color-status-warn-on)}
-.badge.stalled{display:grid;background:color-mix(in srgb,var(--fc-color-status-warn) 40%,var(--fc-color-status-error));color:var(--fc-color-accent-on)}
 .badge.failed{display:grid;background:var(--fc-color-status-error);color:var(--fc-color-accent-on)}
 .badge.done{display:grid;background:var(--fc-color-status-ok);color:var(--fc-color-status-ok-on)}
 .badge.paused{display:grid;background:var(--fc-color-text-subtle);color:var(--fc-color-accent-on)}
 .badge.active{display:grid;border:2px solid var(--fc-color-accent-base);border-top-color:transparent;background:var(--fc-color-surface-raised);animation:spin 1100ms linear infinite;animation-delay:var(--sd,0ms)}
 .r .gl.paused .face{filter:grayscale(1) opacity(.6)}
 /* the outline round a chat's tile, one per state (none at rest): a 1.5px ring 3px outside the
-   tile; Working's is a ray running round it, Stalled's is dashed */
+   tile; Working's is a ray running round it */
 .r .gl.ol::before{content:"";position:absolute;inset:-3px;border-radius:calc(var(--fc-radius-card) + 3px);padding:1.5px;background:var(--olc);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;pointer-events:none}
-.r .gl.ol.dash::before{background:repeating-conic-gradient(var(--olc) 0 9deg,transparent 9deg 15deg)}
 .r .gl.ol.ray::before{background:conic-gradient(from var(--ray),var(--fc-color-line-selected) 0 62%,var(--fc-color-accent-base) 86%,var(--fc-color-line-selected) 100%);animation:ray 1.6s linear infinite;animation-delay:var(--rd,0ms)}
 .r .gl.active{--olc:var(--fc-color-accent-base)}
 .r .gl.ask{--olc:var(--fc-color-status-warn)}
-.r .gl.stalled{--olc:color-mix(in srgb,var(--fc-color-status-warn) 40%,var(--fc-color-status-error))}
 .r .gl.failed{--olc:var(--fc-color-status-error)}
 .r .gl.paused{--olc:var(--fc-color-text-subtle)}
 .r .gl.done{--olc:var(--fc-color-status-ok)}
@@ -177,21 +173,19 @@ export function chatSet(reply) {
   t.forEach(function (x) { if (typeof x === "string") out[x] = true; });
   return out;
 }
-// the state of a chat, the design's six: what it asks > its last phase as its agent list
+// the state of a chat: what it asks > its last phase as its agent list
 // published it (none: at rest). A running pass is Working (the spinner) with its word; a
 // pass's end keeps its badge until the next one.
 var WORKING = { thinking: "thinking", streaming: "writing", retrying: "retrying" };
 var ENDED = {
-  stalled: { kind: "stalled", label: "stalled", glyph: "!" },
   failed: { kind: "failed", label: "failed", glyph: "\u00d7" },
   done: { kind: "done", label: "done", glyph: "\u2713" },
   paused: { kind: "paused", label: "paused", glyph: "II" }
 };
 // the outline round the tile of a chat in state `kind`: Working's runs round it (ray),
-// Stalled's is dashed, each other state's is a plain ring, none at rest
+// each other state's is a plain ring, none at rest
 export function outlineOf(kind) {
   if (kind === "active") return "ol ray";
-  if (kind === "stalled") return "ol dash";
   if (Object.prototype.hasOwnProperty.call(ENDED, kind) || kind === "ask") return "ol";
   return "";
 }
