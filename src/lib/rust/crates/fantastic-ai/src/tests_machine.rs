@@ -273,6 +273,17 @@ impl Rig {
         );
     }
 
+    /// A `stop`, answered while a pass still runs.
+    async fn stop(&self) -> Value {
+        fantastic_kernel::test_support::send_settled(
+            &self.kernel,
+            vec![Item::new(self.agent.clone(), json!({"type": "stop"}))],
+        )
+        .await
+        .remove(0)
+        .result
+    }
+
     async fn rows(&self) -> Vec<Value> {
         self.verb(json!({"type": "rows"})).await["rows"]
             .as_array()
@@ -1840,4 +1851,48 @@ async fn a_failed_compaction_summary_fails_the_pass_and_stores_no_view() {
     rig.say("go on").await;
     let reqs = rig.chats();
     assert!(text_of(&reqs.last().unwrap()[1]).contains("SUMMARY-OK"));
+}
+
+/// A stop while a compaction's summary is asked ends that request, and nothing of the
+/// compaction is written.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_during_a_compaction_ends_its_summary() {
+    let rig = Rig::new("mc_sum_stop", Some(10_000), done_answer()).await;
+    some_turns(&rig).await;
+    let served = rig.s.passes_served();
+    let gate = rig.s.hold_next();
+    raw_send(&rig, &long_paste()).await;
+    assert!(until_passes(&rig.s, served + 1).await, "no summary asked");
+    let r = rig.stop().await;
+    assert_eq!(r["stopped"], json!(true), "{r}");
+    gate.notify_one();
+    assert!(crate::tests::settle(&rig.kernel).await);
+    // a summary that was not ended writes its view by now; nothing tells when
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let rows = rig.rows().await;
+    assert_eq!(of_kind(&rows, "compaction"), 0, "the stopped view landed");
+    assert_eq!(rig.s.passes_served(), served + 1);
+}
+
+/// A pause ends a summary's request too: the message is held, and the resume compacts once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pause_during_a_compaction_ends_its_summary() {
+    let rig = Rig::new("mc_sum_pause", Some(10_000), done_answer()).await;
+    some_turns(&rig).await;
+    let served = rig.s.passes_served();
+    let _never_opened = rig.s.hold_next();
+    raw_send(&rig, &long_paste()).await;
+    assert!(until_passes(&rig.s, served + 1).await, "no summary asked");
+    let of = |t: &str| vec![Item::new(rig.agent.clone(), json!({"type": t}))];
+    let r = fantastic_kernel::test_support::send_settled(&rig.kernel, of("pause")).await;
+    assert_eq!(r[0].result["held"], json!(1), "{:?}", r[0].result);
+    let r = fantastic_kernel::test_support::send_settled(&rig.kernel, of("resume")).await;
+    assert_eq!(r[0].result["released"], json!(1), "{:?}", r[0].result);
+    assert!(crate::tests::settle(&rig.kernel).await);
+    assert_eq!(of_kind(&rig.rows().await, "compaction"), 1);
+    assert_eq!(
+        rig.s.passes_served(),
+        served + 3,
+        "one more summary, one request"
+    );
 }

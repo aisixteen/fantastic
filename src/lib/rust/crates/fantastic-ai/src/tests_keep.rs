@@ -760,12 +760,8 @@ async fn a_stop_during_the_summary_keeps_nothing_and_the_next_pass_asks_once() {
     widen(&kernel, &agent).await;
     let s = script(
         &agent,
-        vec![
-            pass("LOST-SUMMARY"),
-            pass("SECOND-SUMMARY"),
-            pass(DONE),
-            pass(DONE),
-        ],
+        // the stop ends the first summary's request, so that one takes no answer
+        vec![pass("SECOND-SUMMARY"), pass(DONE), pass(DONE)],
         Duration::ZERO,
     );
     let gate = s.hold_next();
@@ -813,7 +809,7 @@ async fn a_stop_during_the_summary_keeps_nothing_and_the_next_pass_asks_once() {
     let kept = keeps(&kernel, &agent).await;
     assert_eq!(kept.len(), 1, "{kept:?}");
     assert_eq!(kept[0]["summary"], json!("SECOND-SUMMARY"));
-    assert!(s.request(2).contains("SECOND-SUMMARY") && !s.request(2).contains("LOST-SUMMARY"));
+    assert!(s.request(2).contains("SECOND-SUMMARY"));
     each_extends_the_last(&s, 2);
 }
 

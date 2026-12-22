@@ -501,7 +501,9 @@ fn prepare_and_ask(run: Run) -> futures_util::future::BoxFuture<'static, ()> {
             &k,
             rows,
             (run, caching),
-            |(run, caching), pass| async move {
+            |(run, caching), mut pass| async move {
+                // its helpers' requests end with this pass
+                pass.epoch = Some(run.epoch);
                 if !crate::life::is_current(&run.kernel, &run.self_id, run.epoch) {
                     return;
                 }
@@ -556,7 +558,7 @@ impl Prep {
             return;
         }
         let run = &self.run;
-        let due = std::mem::take(&mut *run.state.recall_due.lock().expect("recall_due poisoned"));
+        let due = *run.state.recall_due.lock().expect("recall_due poisoned");
         if !due {
             let store = run.history.clone();
             return self.assemble(store).await;
@@ -579,6 +581,8 @@ impl Prep {
             (run, caching),
             |(run, caching), pass, recalled| async move {
                 let Some(pass) = pass else { return };
+                // owed until it ran: a stop that ends it leaves it to the next pass
+                *run.state.recall_due.lock().expect("recall_due poisoned") = false;
                 if !crate::life::is_current(&run.kernel, &run.self_id, run.epoch) {
                     return;
                 }

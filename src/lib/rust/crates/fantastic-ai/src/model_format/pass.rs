@@ -97,6 +97,9 @@ pub(crate) struct Pass {
     /// The chat record's `call_form` (#944, #1149): which of our own forms a model with no
     /// native dialect is written in.
     pub(crate) call_form: Option<String>,
+    /// The agent's pass in flight its helpers work for ([`crate::life`]): they end with it.
+    /// `None`: a verb's pass.
+    pub(crate) epoch: Option<u64>,
     /// The trace events of the pass's requests, both modes, in order: a pass takes
     /// them at its end; a verb's pass drops them (a task pass outside a pass writes no
     /// trace row).
@@ -230,6 +233,7 @@ impl Pass {
             model,
             provider_id,
             call_form,
+            epoch: None,
             events: Mutex::new(trace::Events::default()),
             sizes: Mutex::new(BTreeMap::new()),
             book: Mutex::new(Book::default()),
@@ -297,7 +301,7 @@ impl Pass {
         if kind == self.kind {
             return None;
         }
-        let next = Self::of(
+        let mut next = Self::of(
             Arc::clone(&self.provider),
             Arc::clone(&self.state),
             super::offering(
@@ -309,6 +313,7 @@ impl Pass {
             self.call_form.clone(),
             &self.own,
         );
+        next.epoch = self.epoch;
         let moved = self.take_events();
         *next.events() = moved;
         Some(next)
@@ -530,6 +535,9 @@ impl crate::provider::Live for Unseen {
 /// out as one `complete` ([`crate::provider::begin`], `owner`'s), and its settle writes
 /// the answer in the book and runs `next` with `rec` and the pass. A pass whose helper
 /// stopped at nothing runs `next` at once.
+///
+/// A request of the pass in flight is that pass's to stop: its abort and its execution are
+/// in the pass's entry. A pass that ended meanwhile asks nothing, and `next` never runs.
 pub(crate) async fn answer<R, F, Fut>(
     kernel: &Arc<Kernel>,
     owner: &AgentId,
@@ -544,6 +552,34 @@ pub(crate) async fn answer<R, F, Fut>(
     let Some(asked) = pass.take_need() else {
         return next(rec, pass).await;
     };
+    // its own signal: a stop of an earlier request never ends this one
+    let abort = Arc::new(tokio::sync::Notify::new());
+    let epoch = pass.epoch;
+    if let Some(epoch) = epoch {
+        let entered = crate::life::with_entry(kernel, owner, epoch, |c| {
+            c.abort = Arc::clone(&abort);
+            c.task_id = None;
+        });
+        if entered.is_none() {
+            return;
+        }
+    }
+    let (k, me, mine) = (Arc::clone(kernel), owner.clone(), Arc::clone(&abort));
+    let launched: crate::provider::Launched = Box::new(move |pid| {
+        let Some(epoch) = epoch else { return };
+        let entered = crate::life::with_entry(&k, &me, epoch, |c| {
+            // this request settled already: the entry is another one's
+            if Arc::ptr_eq(&c.abort, &mine) && c.request == 0 {
+                c.task_id = Some(pid.0.to_string());
+            }
+        });
+        if entered.is_none() {
+            // the pass ended before its request had an execution
+            fantastic_kernel::spawn_inherit(async move {
+                k.cancel_task(&pid).await;
+            });
+        }
+    });
     let provider = Arc::clone(&pass.provider);
     // A FRESH reading per request: the provider's counts cleared first
     provider.clear_prompt_tokens();
@@ -564,17 +600,18 @@ pub(crate) async fn answer<R, F, Fut>(
         sent,
         max_tokens,
         (std::time::Duration::from_secs_f64(secs), secs),
-        Arc::new(tokio::sync::Notify::new()),
+        abort,
         Arc::new(Unseen),
         done,
-        Box::new(|_| {}),
+        launched,
     )
     .await;
 }
 
 /// A HELPER RUN TO ITS END, as STEPS (#795): `helper` runs over the pass; each time it
 /// stops for a task answer ([`Pending`]), that request is sent ([`answer`]) and the
-/// helper runs again, from its start, when it settled. `next` gets the helper's result.
+/// helper runs again, from its start, when it settled. `next` gets the helper's result; it
+/// never runs when the pass it works for ended meanwhile, so nothing of it is written.
 pub(crate) fn drive<R, T, H, F, Fut>(
     kernel: Arc<Kernel>,
     owner: AgentId,
@@ -591,6 +628,12 @@ where
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
     Box::pin(async move {
+        if pass
+            .epoch
+            .is_some_and(|epoch| !crate::life::is_current(&kernel, &owner, epoch))
+        {
+            return;
+        }
         pass.replay();
         let mut rec = rec;
         match helper(&pass, &mut rec) {

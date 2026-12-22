@@ -350,12 +350,9 @@ pub(crate) async fn stop_by<R, F, Fut>(
         .unread
         .first()
         .map(|a| a.row_id);
-    if unread.is_some() && unread == entry.tail.first().map(|a| a.row_id) {
-        return next(rec, json!({"stopped": true})).await;
-    }
-    entry.stopped_by = Some(who);
-    // the request in flight: an in-process provider's read drops its stream on the
-    // abort; the kernel's cancel reaches the provider's `complete` (#177)
+    let unasked = unread.is_some() && unread == entry.tail.first().map(|a| a.row_id);
+    // the request in flight, a summary's before it included: an in-process provider's read
+    // drops its stream on the abort; the kernel's cancel reaches the provider's `complete` (#177)
     entry.abort.notify_one();
     if let Some(pid) = entry.task_id.as_deref().and_then(|t| t.parse::<i64>().ok()) {
         let reached = kernel.cancel_task(&TaskId(pid)).await;
@@ -367,6 +364,10 @@ pub(crate) async fn stop_by<R, F, Fut>(
             );
         }
     }
+    if unasked {
+        return next(rec, json!({"stopped": true})).await;
+    }
+    entry.stopped_by = Some(who);
     let (k, me) = (Arc::clone(kernel), agent_id.clone());
     close_stopped(agent_id, entry, kernel, rec, move |rec, r| async move {
         let reply = match r {
