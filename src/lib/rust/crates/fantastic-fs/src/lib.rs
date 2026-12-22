@@ -264,7 +264,7 @@ pub fn write_chunk(
 ) -> Result<(u64, u64), String> {
     use std::io::{Seek, SeekFrom, Write};
     let target = resolve(root, path)?;
-    mkdir_parents(&target)?;
+    mkdir_parents(&target, false)?;
     let exists = target.exists();
     if truncate || !exists {
         std::fs::write(&target, b"").map_err(|e| io_error_str(&e, &target))?;
@@ -296,7 +296,8 @@ pub fn write_chunk(
 /// `mode` (atomic only) creates the file with exactly those permission bits — a
 /// 0600 secret file is never readable by others, not even between create and
 /// chmod: the `.tmp` is created `O_EXCL` with the mode, then `fchmod`ed to it
-/// (the umask may have narrowed it; never widened). Without one, a file that is
+/// (the umask may have narrowed it; never widened). The directories a private file (no
+/// group/other bits) needs and does not find are made private too. Without one, a file that is
 /// replaced keeps its own bits: a script stays executable, a private file private.
 ///
 /// # Errors
@@ -310,7 +311,7 @@ pub fn write_bytes(
     mode: Option<u32>,
 ) -> Result<(), String> {
     let target = resolve(root, path)?;
-    mkdir_parents(&target)?;
+    mkdir_parents(&target, mode.is_some_and(|m| m & 0o077 == 0))?;
     if atomic {
         // A FRESH tmp per write, created exclusively and never through a link: a
         // fixed `<name>.tmp` would follow whatever symlink sat at that name (a
@@ -474,20 +475,28 @@ pub fn list_dir(root: &Path, path: &str) -> Result<Vec<PathBuf>, String> {
 /// The `OSError` text, naming the path whose `mkdir` failed.
 pub fn mkdir(root: &Path, path: &str) -> Result<(), String> {
     let target = resolve(root, path)?;
-    mkdir_p(&target)
+    mkdir_p(&target, false)
 }
 
 /// Try the leaf, create the
-/// parent on ENOENT and retry, and accept an existing DIRECTORY only.
-fn mkdir_p(target: &Path) -> Result<(), String> {
-    match std::fs::create_dir(target) {
+/// parent on ENOENT and retry, and accept an existing DIRECTORY only. `private`: each one
+/// made is open to this user alone ([`sys::create_private_dir`]).
+fn mkdir_p(target: &Path, private: bool) -> Result<(), String> {
+    let create = |d: &Path| {
+        if private {
+            sys::create_private_dir(d)
+        } else {
+            std::fs::create_dir(d)
+        }
+    };
+    match create(target) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             let Some(parent) = target.parent().filter(|p| p != &target) else {
                 return Err(io_error_str(&e, target));
             };
-            mkdir_p(parent)?;
-            match std::fs::create_dir(target) {
+            mkdir_p(parent, private)?;
+            match create(target) {
                 Ok(()) => Ok(()),
                 Err(e) => exists_as_dir(&e, target),
             }
@@ -507,9 +516,9 @@ fn exists_as_dir(e: &std::io::Error, target: &Path) -> Result<(), String> {
 }
 
 /// The parent-dir creation every write does first (`target.parent.mkdir`).
-fn mkdir_parents(target: &Path) -> Result<(), String> {
+fn mkdir_parents(target: &Path, private: bool) -> Result<(), String> {
     match target.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => mkdir_p(parent),
+        Some(parent) if !parent.as_os_str().is_empty() => mkdir_p(parent, private),
         _ => Ok(()),
     }
 }
@@ -537,7 +546,7 @@ pub fn rename(root: &Path, old: &str, new: &str) -> Result<(), String> {
     if o != n && resolve(root, old)? == n {
         return Ok(());
     }
-    mkdir_parents(&n)?;
+    mkdir_parents(&n, false)?;
     let fail = |e: std::io::Error| match fantastic_bundle::errno_of(&e) {
         Some(errno) => os_error_str2(errno, &o.to_string_lossy(), &n.to_string_lossy()),
         None => e.to_string(),

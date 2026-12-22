@@ -4,7 +4,7 @@ use std::cmp::Ordering;
 use std::fs::{File, OpenOptions, Permissions};
 use std::io;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
 use super::Private;
@@ -34,6 +34,11 @@ pub(crate) fn create_new_nofollow(path: &Path, mode: Option<u32>) -> io::Result<
         f.set_permissions(Permissions::from_mode(mode))?;
     }
     Ok(f)
+}
+
+/// `mkdir(path, 0o700)`: private from the start.
+pub(crate) fn create_private_dir(path: &Path) -> io::Result<()> {
+    std::fs::DirBuilder::new().mode(0o700).create(path)
 }
 
 /// The permission bits a file written in place of `path` takes over: `path`'s own
