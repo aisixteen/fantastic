@@ -445,7 +445,7 @@ pub(crate) async fn rows(
 /// The `rows` reply over `head`.
 fn rows_page(args: &Rows, head: Vec<Value>, own: bool) -> Value {
     let total = head.len();
-    let mut rows = Arc::unwrap_or_clone(head);
+    let mut rows = head;
     if let Some(after) = args.after {
         rows.retain(|r| {
             r.get("id")
