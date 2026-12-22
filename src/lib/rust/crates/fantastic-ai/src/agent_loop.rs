@@ -136,6 +136,7 @@ pub(crate) fn entry_of(tail: &[Arrival]) -> Option<CurrentEntry> {
         tail: tail.to_vec(),
         answer: None,
         request: 0,
+        reask: Vec::new(),
     })
 }
 
@@ -788,7 +789,6 @@ pub(crate) struct PassRec {
     /// The typed view of the sequence asked now: it holds the pass's pins.
     view: Option<View<'static>>,
     sent: Vec<Value>,
-    reask: Vec<Value>,
     errors: Vec<String>,
     window: Option<Window>,
     cut_before: bool,
@@ -829,7 +829,6 @@ impl PassRec {
             meta: p.meta,
             view: Some(view),
             sent,
-            reask: Vec::new(),
             errors: Vec::new(),
             window: None,
             cut_before: false,
@@ -972,7 +971,6 @@ fn ask(rec: Box<PassRec>) -> futures_util::future::BoxFuture<'static, ()> {
             .as_ref()
             .map(|v| v.messages.clone())
             .unwrap_or_default();
-        request.extend(rec.reask.iter().cloned());
         let (kernel, self_id, state, epoch) = (
             Arc::clone(&rec.run.kernel),
             rec.run.self_id.clone(),
@@ -989,6 +987,7 @@ fn ask(rec: Box<PassRec>) -> futures_util::future::BoxFuture<'static, ()> {
         let asked = crate::life::with_entry(&kernel, &self_id, epoch, |c| {
             c.request += 1;
             c.task_id = None;
+            request.extend(c.reask.iter().cloned());
             (c.request, Arc::clone(&c.abort))
         });
         let Some((serial, abort)) = asked else {
@@ -1303,7 +1302,9 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
             rec.view = Some(view);
             rec.restarted = Some(next);
             rec.may_restart = false;
-            rec.reask.clear();
+            crate::life::with_entry(&rec.run.kernel, &rec.run.self_id, rec.run.epoch, |c| {
+                c.reask.clear();
+            });
             rec.errors.clear();
             rec.window = None;
             rec.cut_before = false;
@@ -1333,11 +1334,13 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     let answer = crate::model_format::read::answer_of(rec.cur().decl.dialect, &raw[..kept_len]);
     // a cut pass or a thinking-only answer is mostly thinking: an empty answer is no
     // message
-    if !answer.trim().is_empty() {
-        rec.reask
-            .push(json!({"role": "assistant", "content": answer}));
-    }
-    rec.reask.push(json!({"role": "user", "content": why}));
+    crate::life::with_entry(&rec.run.kernel, &rec.run.self_id, rec.run.epoch, |c| {
+        if !answer.trim().is_empty() {
+            c.reask
+                .push(json!({"role": "assistant", "content": answer}));
+        }
+        c.reask.push(json!({"role": "user", "content": why}));
+    });
     rec.attempt += 1;
     ask(rec).await;
 }
@@ -1396,11 +1399,7 @@ async fn stopped(rec: Box<PassRec>) {
         .events()
         .push(Mode::Pass.name(), kind, "stop", fields);
     let run = &rec.run;
-    // THE ATTEMPTS STAY on a harness stop too (owner, 2026-12-03): they were sent, so they
-    // are kept as rows, in the order sent, before the stop row; ids minted first
-    let mut rows: Vec<Value> = rec.reask.iter()
-        .map(|m| json!({"role": m["role"], "content": m["content"], "kind": "attempt", "id": run.kernel.mint_id(), "parent": run.parent}))
-        .collect();
+    let mut rows = attempts(run);
     let message_id = run.kernel.mint_id();
     let mut row = json!({
         "role": "assistant",
@@ -1557,11 +1556,7 @@ async fn answered(
     // WHY KEEPING IS AFFORDABLE: with the per-model-family mapper (each model writes and
     // reads its own trained call form) re-asks are expected to be rare, so the few failed
     // attempts kept in the history cost little next to a cache that never breaks.
-    let mut rows: Vec<Value> = rec
-        .reask
-        .iter()
-        .map(|m| json!({"role": m["role"], "content": m["content"], "kind": "attempt", "id": run.kernel.mint_id(), "parent": run.parent}))
-        .collect();
+    let mut rows = attempts(run);
     // THE ROW ID IS MINTED AT THE APPEND: ids agree with the store's order only while
     // they are minted as rows are appended.
     let message_id = run.kernel.mint_id();
@@ -1817,22 +1812,17 @@ fn failed(run: Run, f: GenFailure) -> futures_util::future::BoxFuture<'static, (
                 // RECORD (`ValueError`: the record cannot run) never opened a pass and
                 // stores nothing.
                 if pe.kind != "ValueError" {
-                    let row = failed_row(&run, &pe.message);
-                    crate::steps::append(
-                        &self_id,
-                        &kernel,
-                        &[row],
-                        run,
-                        move |run, r| async move {
-                            if let Err(e) = r {
-                                fantastic_kernel::elog!(
-                                    "  [ai] {}: the pass's error row could not be stored: {e}",
-                                    run.self_id
-                                );
-                            }
-                            told(run, pe.message, permanent).await;
-                        },
-                    )
+                    let mut rows = attempts(&run);
+                    rows.push(failed_row(&run, &pe.message));
+                    crate::steps::append(&self_id, &kernel, &rows, run, move |run, r| async move {
+                        if let Err(e) = r {
+                            fantastic_kernel::elog!(
+                                "  [ai] {}: the pass's error row could not be stored: {e}",
+                                run.self_id
+                            );
+                        }
+                        told(run, pe.message, permanent).await;
+                    })
                     .await;
                     return;
                 }
@@ -1993,8 +1983,19 @@ async fn retry_after(run: Run, retries: u32, message: String) {
     // the dropped attempt's text ends here: the next one's is not written on to it
     crate::life::with_entry(&run.kernel, &run.self_id, run.epoch, |c| {
         c.text_so_far.clear();
+        // the pass is asked again from its first attempt
+        c.reask.clear();
     });
     gather(run).await;
+}
+
+/// The rows of the wrong answers of `run` and their notes, taken for the append that ends the
+/// pass: a stop that lands during that append does not store them again.
+fn attempts(run: &Run) -> Vec<Value> {
+    let reask = crate::life::with_entry(&run.kernel, &run.self_id, run.epoch, |c| {
+        std::mem::take(&mut c.reask)
+    });
+    crate::state::attempt_rows(&run.kernel, &reask.unwrap_or_default(), run.parent)
 }
 
 /// The error row of a pass that ends in a failure (#177), after the rows it read, so

@@ -73,7 +73,7 @@ async fn cut_now(kernel: &Arc<Kernel>, agent_id: &AgentId, arrival: Arrival, nex
     detail.insert("send_id".to_string(), json!(entry.send_id));
     detail.insert("started_at".to_string(), json!(entry.started_at));
     let client_id = entry.client_id.clone();
-    let mut rows = Vec::new();
+    let mut rows = crate::state::attempt_rows(kernel, &entry.reask, entry.answers);
     let mut partial_id = None;
     // whatever it had written: a thought or a call alone is work cut off too
     if !entry.text_so_far.trim().is_empty() {

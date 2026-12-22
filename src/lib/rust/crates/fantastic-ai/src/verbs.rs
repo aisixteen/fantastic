@@ -214,7 +214,7 @@ pub(crate) async fn close_stopped<R, F, Fut>(
         .filter(|w| !w.is_empty())
         .unwrap_or_else(|| "cancel".to_string());
     let (shown, notice) = crate::stream_parts::stop_rows(&entry.text_so_far, &who);
-    let mut rows = Vec::new();
+    let mut rows = crate::state::attempt_rows(kernel, &entry.reask, entry.answers);
     let mut prev = written.unwrap_or(entry.answers);
     if let Some(text) = shown.filter(|_| written.is_none()) {
         let answer_id = kernel.mint_id();
