@@ -17,8 +17,8 @@ use serde_json::Value;
 fn block(g: &Grammar, marks: (&str, &str), text: &str) -> Vec<(usize, What)> {
     let (open, close) = marks;
     if let Some((call, at, until)) = whole(g, marks, text) {
+        let (until, end) = until;
         let over = text[at..until].trim();
-        let end = until + close.len();
         if over.is_empty() {
             return vec![(end, What::Calls(vec![call]))];
         }
@@ -32,17 +32,33 @@ fn block(g: &Grammar, marks: (&str, &str), text: &str) -> Vec<(usize, What)> {
 }
 
 /// The call `text` opens with, when its object is whole and the block's closer follows it
-/// before another block or object opens: (the call, where its object ends, where the closer
-/// starts).
-fn whole(g: &Grammar, (open, close): (&str, &str), text: &str) -> Option<(Call, usize, usize)> {
+/// before another block or object opens, or in the closer's place one word that is none: (the
+/// call, where its object ends, (where the closer starts, where the block ends)).
+fn whole(
+    g: &Grammar,
+    (open, close): (&str, &str),
+    text: &str,
+) -> Option<(Call, usize, (usize, usize))> {
     let mut de = serde_json::Deserializer::from_str(&text[open.len()..]).into_iter::<Value>();
     let Some(Body::Call(call)) = call_body(g, &de.next()?.ok()?) else {
         return None;
     };
     let at = open.len() + de.byte_offset();
-    let until = at + text[at..].find(close)?;
-    let over = &text[at..until];
-    (!over.contains(open) && !over.contains('{')).then_some((call, at, until))
+    let ends = |over: &str| !over.contains(open) && !over.contains('{');
+    if let Some(n) = text[at..].find(close).filter(|n| ends(&text[at..at + n])) {
+        return Some((call, at, (at + n, at + n + close.len())));
+    }
+    // on the call's own line any word, below it only one that opens as a mark or a bracket
+    let below = text[at..].len() - text[at..].trim_start().len();
+    let line = text[at + below..].lines().next().unwrap_or_default();
+    let word = line.trim();
+    let one = !word.is_empty()
+        && !word.contains(char::is_whitespace)
+        && ends(word)
+        && (!text[at..at + below].contains('\n') || word.starts_with(['<', '>', '}', ']', ')']));
+    let end = at + below + line.trim_end().len();
+    // the closer itself still to come is no other word
+    (one && !close.starts_with(word)).then_some((call, at, (end, end)))
 }
 
 /// A block no whole call and closer were read of: where it ends, and what it is.

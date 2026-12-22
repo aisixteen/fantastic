@@ -490,6 +490,12 @@ impl Dialect {
         Ok(out)
     }
 
+    /// Whether `text` holds a mark that opens one of its blocks.
+    pub(crate) fn opens_in(&self, text: &str) -> bool {
+        self.blocks()
+            .is_some_and(|b| b.openers.iter().any(|o| text.contains(o)))
+    }
+
     /// Its blocks, when its calls are written as blocks.
     fn blocks(&self) -> Option<&parts::Blocks> {
         match &self.reader {

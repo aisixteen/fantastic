@@ -44,13 +44,23 @@ pub(crate) enum End {
     Repeat(String),
 }
 
-/// The calls of `parts` that run, in order, each with where the block holding it ends.
-fn calls(decl: &Decl, parts: &[Part]) -> (Vec<ToolCall>, Vec<usize>) {
+/// The calls of `parts` that run, in order, each with where the block holding it ends: what
+/// is left of the block after its call is the block's too.
+fn calls(raw: &str, decl: &Decl, parts: &[Part]) -> (Vec<ToolCall>, Vec<usize>) {
+    let end = |i: usize| {
+        let p: &Part = &parts[i];
+        parts
+            .get(i + 1)
+            .filter(|n| matches!(n.what, What::Fault(..)) && n.start == p.end)
+            .filter(|n| !decl.dialect.opens_in(&raw[n.start..n.end]))
+            .map_or(p.end, |n| n.end)
+    };
     parts
         .iter()
-        .filter(|p| p.within.is_none())
-        .flat_map(|p| match &p.what {
-            What::Calls(calls) => calls.iter().map(|c| (c, p.end)).collect(),
+        .enumerate()
+        .filter(|(_, p)| p.within.is_none())
+        .flat_map(|(i, p)| match &p.what {
+            What::Calls(calls) => calls.iter().map(|c| (c, end(i))).collect(),
             _ => Vec::new(),
         })
         .filter_map(|(c, end)| Some((tool_call(decl.dialect.grammar, c).ok()?, end)))
@@ -77,7 +87,7 @@ fn first_end(calls: &[ToolCall]) -> Option<(usize, End)> {
 /// sides of it are read (owner, 2026-12-18).
 pub(crate) fn end_of(raw: &str, decl: &Decl) -> Option<(usize, End)> {
     let parts = decl.dialect.read(raw);
-    let (all, ends) = calls(decl, &parts);
+    let (all, ends) = calls(raw, decl, &parts);
     let by_call = first_end(&all).map(|(i, why)| (ends[i], why));
     let by_fault = bad_repeat(raw, decl, &parts).map(|at| (at, End::Malformed));
     [by_call, by_fault]
@@ -127,7 +137,7 @@ fn bad_repeat(raw: &str, decl: &Decl, parts: &[Part]) -> Option<usize> {
 /// nothing (the chain has ended).
 pub(crate) fn after_terminal(raw: &str, decl: &Decl) -> Option<String> {
     let parts = decl.dialect.read(raw);
-    let (all, ends) = calls(decl, &parts);
+    let (all, ends) = calls(raw, decl, &parts);
     let (i, End::Terminal) = first_end(&all)? else {
         return None;
     };

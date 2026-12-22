@@ -607,6 +607,42 @@ fn a_whole_call_with_a_piece_too_many_at_its_end_runs_and_is_told() {
             assert_eq!(runs(&r), [json!("one }")], "{id} {over}: {r:?}");
             assert!(r.bad.is_none() && r.slips.is_some(), "{id} {over}: {r:?}");
         }
+        // another end in the closer's place, last in the answer or not
+        for end in ["</end>", "}</end>", "}", "\n</end>"] {
+            let bad = format!("{open}{}{end}", ours("one }"));
+            for text in [
+                bad.clone(),
+                format!("First.\n{bad}\nThen.\n{}", read_of("two")),
+            ] {
+                let r = answer(id, &text);
+                assert_eq!(runs(&r)[0], json!("one }"), "{id} {end}: {r:?}");
+                assert!(r.bad.is_none(), "{id} {end}: {r:?}");
+                let told = r.slips.clone().unwrap_or_else(|| panic!("{id}: not told"));
+                assert!(told.contains(end.trim()), "{id}: {told}");
+                assert!(
+                    !r.text.contains(end) || end == "}",
+                    "{id}: kept: {}",
+                    r.text
+                );
+            }
+        }
+        // the end of the answer (`done`) keeps what is left of its block, so it is told
+        let done = super::render_one(
+            Grammar::shipped(),
+            &Call {
+                name: "done".into(),
+                arguments: json!({}),
+            },
+        );
+        for end in [format!("}}{close}"), "}".to_string(), close.to_string()] {
+            let text = format!("Done.\n{open}{done}{end}\nmore");
+            let decl = crate::model_format::of(id);
+            let (kept, _) = crate::model_format::end::settle(&text, decl);
+            assert!(kept.ends_with(end.trim()), "{id}: {kept}");
+            let r = answer(id, kept);
+            assert!(r.bad.is_none(), "{id} {end}: {r:?}");
+            assert_eq!(r.slips.is_some(), end.trim() != close.trim(), "{id}: {r:?}");
+        }
         // two objects in one block: neither is guessed at
         let r = answer(id, &format!("{open}{}{}{close}", ours("a"), ours("b")));
         assert!(r.bad.is_some() && runs(&r).is_empty(), "{id}: {r:?}");
