@@ -370,3 +370,58 @@ async fn status_names_two_askers_sorted() {
     let bare = status_reply(&kernel, &backend, json!({"type": "status"})).await;
     assert_eq!(bare["inquiry_from"], json!(want), "{bare}");
 }
+
+/// #1154: a shell line sent as `command` is refused, and the chat reads the refusal as its own
+/// call's fault: the line that says so stands before the reply, which names the argument and
+/// carries the hint.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_shell_line_as_command_reads_back_as_the_chats_own_fault() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = base_kernel(&tmp, |k| {
+        k.bundles.register(
+            fantastic_exec_bridge::HANDLER_MODULE,
+            fantastic_exec_bridge::ExecBridgeBundle,
+        );
+    })
+    .await;
+    let id = id_for(&tmp, "own_fault");
+    let files = format!("ff_{id}");
+    add_file_bridge(&kernel, &files, &tmp.path().join(".fantastic")).await;
+    let chat = add_backend(&kernel, &id, &files).await;
+    for call in [
+        json!({"type": "create_agent", "parent_id": "kernel", "id": "box",
+               "handler_module": fantastic_exec_bridge::HANDLER_MODULE,
+               "cwd": tmp.path().to_string_lossy(), "allowed": [".*"], "inherit_env": ["PATH"]}),
+        json!({"type": "update_agent", "id": chat.as_str(),
+               "can": {files: {"call": ["*"]}, "cli": {"call": ["*"]}, MEMORY: {"call": ["*"]},
+                       "box": {"call": ["*"]}}}),
+    ] {
+        let r = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(AgentId::from("kernel_state"), call)],
+        )
+        .await
+        .remove(0)
+        .result;
+        assert!(r.get("error").is_none(), "{r}");
+    }
+    let args = json!({"target_id": "box",
+                      "payload": {"type": "run", "command": "ls -la | wc -l"}});
+    let wrong = call_text("send", args.as_object().unwrap());
+    let s = script(&chat, vec![pass(wrong), pass(DONE)], Duration::ZERO);
+    spawn_send(&kernel, &chat, "count the files", "t", None)
+        .await
+        .unwrap();
+    assert!(settle(&kernel).await, "the agent never went quiet");
+    let asked = s.request_messages(1);
+    let read = asked.last().unwrap()["content"].as_str().unwrap();
+    let fault = crate::model_format::fill(
+        crate::model_format::texts::REPLY_FAULT_CALLER,
+        &[("reason", "bad_arg")],
+    );
+    let (_, reply) = read
+        .split_once(&fault)
+        .unwrap_or_else(|| panic!("no fault line: {read}"));
+    assert!(reply.contains("\"arg\":\"command\""), "{read}");
+    assert!(reply.contains("the executable alone"), "{read}");
+}
