@@ -298,6 +298,11 @@ function laidOut(text) {
   }
   return text;
 }
+// a `late` row: the kernel's own line, then the job's end message or the reply it keeps, laid out
+function lateText(text) {
+  var m = /^\[[^\]]*\]\s*/.exec(text);
+  return m ? m[0].trim() + "\n" + laidOut(text.slice(m[0].length)) : text;
+}
 // WHAT THE CHAT'S OWN CALLS RUN (#1290), as its rows say it, in order (chat_state's `cmRan` takes
 // them): each reply to a call of its own, in a row it wrote (`[reply to N · <target> <verb>]` over
 // the reply), is {reply: {target, verb, text}}; its exec job's end message (`[exec job N ended]`,
@@ -545,7 +550,7 @@ export function shapeRows(rows, thoughts, texts, agent, costOf) {
     if (kind === "notice") return;
     // the harness's own re-ask of an answer with no call: for the model, not the person (#1307)
     if (kind === "attempt" && role === "user") return;
-    var ex = role === "user" ? execEndText(head) : null;
+    var ex = kind === "late" ? lateText(head) : role === "user" ? execEndText(head) : null;
     if (ex !== null) { out.push({ id: m.id, kind: "msg", role: "user", sender: "", muted: true, text: ex }); return; }
     var mon = role === "user" ? monitorOf(head, writer, agent) : null;
     if (mon) { out.push({ id: m.id, kind: "monitor", tag: mon.tag, text: mon.lines }); return; }

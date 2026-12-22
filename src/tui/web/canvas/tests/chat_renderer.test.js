@@ -487,3 +487,14 @@ test("one-line JSON is laid out and a long line counts as the rows it wraps to, 
   rest.onclick();
   assert.equal(args.textContent, JSON.stringify(JSON.parse(call), null, 2), "a press shows it whole");
 });
+
+test("a late row is muted, not the person's bubble, and the job's end or the reply it holds is laid out", () => {
+  const head = "[late reply — answered a call of a chain that has ended; recorded, not acted on]";
+  const late = (id, text) => ({ ...row(id, "user", `${head}\n${text}`, "lead"), kind: "late" });
+  const out = plain(api.shapeRows([late(1, '[exec job 7 ended] {"job_id":7}'), late(2, '[reply to 8 · files read]\n{"eof":true}'), late(3, "[reply to 9 · files read] gone")], undefined, undefined, "lead"));
+  assert.deepEqual(out.map((e) => [e.muted, e.text]), [
+    [true, `${head}\n[exec job 7 ended]\n{\n  "job_id": 7\n}`],
+    [true, `${head}\n[reply to 8 · files read]\n{\n  "eof": true\n}`],
+    [true, `${head}\n[reply to 9 · files read] gone`],
+  ]);
+});
