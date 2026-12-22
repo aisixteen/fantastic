@@ -1003,3 +1003,57 @@ async fn drain_lines_survives_long_lines_and_bytes_that_are_not_utf8() {
     assert!(got[1].ends_with(" bad"), "{:?}", got[1]);
     assert_eq!(got[2], "last");
 }
+
+/// A handler's answer that cannot be sent is answered as its error, and the program goes on.
+#[tokio::test]
+async fn an_answer_that_cannot_be_sent_is_told_and_the_next_call_runs() {
+    let program = r#"import fantastic_agent as fa
+BAD = {
+    "set": {1},
+    "nan": float("nan"),
+    "wide": 2 ** 64,
+    "surrogate": "\udc80",
+    "long": "x" * (16 * 1024 * 1024),
+}
+def bad(p):
+    return {"value": BAD[p["of"]]}
+def lost(p):
+    raise OSError(BAD["surrogate"])
+fa.serve({"bad": bad, "lost": lost, "ok": lambda p: {"ok": 2 ** 63 - 1}})
+"#;
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    let of = json!({"type": "object", "properties": {"of": {"type": "string"}}, "required": ["of"], "additionalProperties": false});
+    let verbs = json!({
+        "bad": verb("Answers what cannot be sent.", of),
+        "lost": verb("Raises.", none()),
+        "ok": verb("Answers.", none()),
+    });
+    let r = spawn(&kernel, &tmp, "py_bad", program, verbs).await;
+    assert!(r.get("error").is_none(), "{r}");
+    for (of, why) in [
+        ("set", "TypeError"),
+        ("nan", "ValueError"),
+        ("wide", "outside int64"),
+        ("surrogate", "UnicodeEncodeError"),
+        ("long", "exceeds 16 MiB"),
+    ] {
+        let r = call(&kernel, "py_bad", json!({"type": "bad", "of": of})).await;
+        let error = r["error"].as_str().unwrap_or_default();
+        assert!(
+            error.contains("bad raised") && error.contains(why),
+            "{of}: {error}"
+        );
+    }
+    let r = call(&kernel, "py_bad", json!({"type": "lost"})).await;
+    assert!(
+        r["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("lost raised OSError"),
+        "{r}"
+    );
+    let r = call(&kernel, "py_bad", json!({"type": "ok"})).await;
+    assert_eq!(r["ok"], json!(i64::MAX), "{r}");
+    delete(&kernel, "py_bad").await;
+}
