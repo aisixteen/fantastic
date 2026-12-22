@@ -52,6 +52,9 @@ bridge.forward: not connected
 @@ forward_send_failed
 bridge.forward: send failed: {e}
 
+@@ answer_not_sent
+bridge: the call ended ({status}), but its answer could not be sent: {e}
+
 @@ remote_not_connected
 bridge.{kind}_remote: not connected
 

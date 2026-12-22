@@ -1,0 +1,300 @@
+//! A RELAY LEG ACROSS A SHORT OUTAGE (#1329): the transport dials again by itself, and
+//! what was under way on the lost socket is not left hanging. The relay is the test: a
+//! websocket server that drops the leg's socket and takes the next dial when it chooses,
+//! so an outage lasts exactly as long as the test wants.
+
+use super::*;
+use futures_util::{SinkExt, StreamExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+use tokio_tungstenite::tungstenite::http::HeaderValue;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::WebSocketStream;
+
+type Relay = WebSocketStream<TcpStream>;
+
+const BOUND: std::time::Duration = std::time::Duration::from_secs(5);
+
+async fn accept(listener: &TcpListener) -> Relay {
+    let (stream, _) = tokio::time::timeout(BOUND, listener.accept())
+        .await
+        .expect("the leg dialled in time")
+        .unwrap();
+    #[allow(clippy::result_large_err)]
+    let cb = |_: &Request, mut resp: Response| {
+        resp.headers_mut().insert(
+            "Sec-WebSocket-Protocol",
+            HeaderValue::from_static(transport::relay::SUBPROTOCOL),
+        );
+        Ok(resp)
+    };
+    tokio_tungstenite::accept_hdr_async(stream, cb)
+        .await
+        .unwrap()
+}
+
+/// The next frame the leg sent its partner that `pick` takes; the others are passed over.
+async fn sent(relay: &mut Relay, what: &str, pick: impl Fn(&Value) -> bool) -> Value {
+    tokio::time::timeout(BOUND, async {
+        loop {
+            let msg = relay
+                .next()
+                .await
+                .expect("the link is up")
+                .expect("a frame");
+            let Ok(text) = msg.to_text() else { continue };
+            let env: Value = serde_json::from_str(text).unwrap();
+            if env["target"] == "B" && pick(&env["payload"]) {
+                return env["payload"].clone();
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the leg never sent {what}"))
+}
+
+/// The partner's frame, as the relay delivers it.
+async fn deliver(relay: &mut Relay, frame: Value) {
+    let env = json!({"type": "event", "source": "B", "payload": frame});
+    relay.send(Message::Text(env.to_string())).await.unwrap();
+}
+
+/// More than the test relay (tungstenite's default frame cap, 16 MiB) takes in a frame.
+fn too_big() -> String {
+    "x".repeat(17 * 1024 * 1024)
+}
+
+/// `hold` answers once `go` is told; `big` answers more than the relay takes in a frame.
+struct Holder {
+    go: Arc<tokio::sync::Notify>,
+}
+
+fantastic_kernel::stand_in_verbs!(holder_verbs { Hold "hold" {}, Big "big" {} });
+
+#[async_trait]
+impl Handler for Holder {
+    type Call = holder_verbs::Call;
+    fn name(&self) -> &str {
+        "holder.tools"
+    }
+    fn man(&self) -> &'static str {
+        "A test stand-in."
+    }
+    fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
+        holder_verbs::VERBS
+    }
+    fn record(&self) -> &'static fantastic_kernel::RecordDecl {
+        fantastic_kernel::fixture_record!()
+    }
+    async fn handle(
+        &self,
+        id: &AgentId,
+        call: Self::Call,
+        _kernel: &Arc<Kernel>,
+    ) -> Result<Reply, BundleError> {
+        match call {
+            holder_verbs::Call::Hold(_) => {
+                self.go.notified().await;
+                Ok(Some(json!({"held": true})))
+            }
+            holder_verbs::Call::Big(_) => Ok(Some(json!({"pad": too_big()}))),
+            holder_verbs::Call::Reflect(_) => {
+                Ok(Some(json!({"id": id.0, "sentence": "holder", "verbs": {}})))
+            }
+        }
+    }
+}
+
+/// A relay leg up on the test's relay, and an agent `held` it may call and watch.
+async fn leg(
+    tmp: &TempDir,
+    tag: &str,
+) -> (
+    Arc<Kernel>,
+    String,
+    TcpListener,
+    Relay,
+    Arc<tokio::sync::Notify>,
+) {
+    let go = Arc::new(tokio::sync::Notify::new());
+    let mut kernel = Kernel::new();
+    kernel
+        .bundles
+        .register(RELAY_HANDLER_MODULE, RelayConnectorBundle);
+    kernel.bundles.register(
+        "holder.tools",
+        Holder {
+            go: Arc::clone(&go),
+        },
+    );
+    register_relay_store(&mut kernel.bundles);
+    let kernel = Arc::new(kernel);
+    let root = Agent::new(
+        AgentId::from("kernel_state"),
+        None,
+        None,
+        Map::new(),
+        tmp.path().join(".fantastic"),
+        false,
+    );
+    fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
+    kernel.set_root(root);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}", listener.local_addr().unwrap());
+    let id = id_for(tag, tmp);
+    let store = relay_password(&kernel, &id, &url, "pw").await;
+    let mut meta = json!({"transport": "relay", "relay_url": url, "guid": "A",
+                          "partner_guid": "B", "heartbeat": 0, "reconnect": 0.05});
+    with_relay_password(&mut meta, &store);
+    create_leg(&kernel, "holder.tools", "held", json!({})).await;
+    // the create boots the leg
+    let ((), relay) = tokio::join!(
+        create_leg(&kernel, RELAY_HANDLER_MODULE, &id, meta),
+        accept(&listener)
+    );
+    fantastic_kernel::test_support::grant(&kernel, &id, "held", json!({"call": ["*"]}));
+    (kernel, id, listener, relay, go)
+}
+
+/// The relay drops the leg's socket; returns once the leg knows.
+async fn drop_link(kernel: &Arc<Kernel>, id: &str, relay: Relay) {
+    drop(relay);
+    let end = tokio::time::Instant::now() + BOUND;
+    while ask(kernel, id, json!({"type": "reflect"})).await["connected"] == true {
+        assert!(tokio::time::Instant::now() < end, "the drop was not seen");
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+}
+
+fn forward(kernel: &Arc<Kernel>, id: &str) -> tokio::task::JoinHandle<Value> {
+    let (k, id) = (Arc::clone(kernel), id.to_string());
+    tokio::spawn(async move {
+        ask(
+            &k,
+            &id,
+            json!({"type": "forward", "target": "x", "payload": {"type": "reflect"}}),
+        )
+        .await
+    })
+}
+
+/// THE CALLING SIDE: the answer to a forward whose socket dropped may be lost, so the
+/// forward settles with the link's end, as on a plain `ws` leg. The next one, on the
+/// new socket, answers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_forward_in_flight_settles_when_the_relay_socket_drops() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, id, listener, mut relay, _go) = leg(&tmp, "blip_fwd").await;
+    let lost = forward(&kernel, &id);
+    sent(&mut relay, "the call", |f| f["type"] == "call").await;
+    drop(relay);
+    let out = tokio::time::timeout(BOUND, lost)
+        .await
+        .expect("the lost forward never settled")
+        .unwrap();
+    assert_eq!(
+        out,
+        json!({"error": "bridge.forward: bridge transport closed"})
+    );
+
+    let mut relay = accept(&listener).await;
+    let next = forward(&kernel, &id);
+    let call = sent(&mut relay, "the next call", |f| f["type"] == "call").await;
+    deliver(
+        &mut relay,
+        json!({"type": "reply", "id": call["id"], "data": {"ok": true}}),
+    )
+    .await;
+    let out = tokio::time::timeout(BOUND, next).await.unwrap().unwrap();
+    assert_eq!(out, json!({"ok": true}));
+}
+
+/// THE SERVING SIDE: a watched agent's event and a served call's settle that come while
+/// the socket is down go out on the next one, in their order, and the watch lives on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_the_leg_serves_during_an_outage_goes_out_on_the_next_socket() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, id, listener, mut relay, go) = leg(&tmp, "blip_srv").await;
+    let held = AgentId::from("held");
+    deliver(&mut relay, json!({"type": "watch", "src": "held"})).await;
+    deliver(
+        &mut relay,
+        json!({"type": "call", "id": "c1", "target": "held", "payload": {"type": "hold"}}),
+    )
+    .await;
+    sent(&mut relay, "the ack", |f| f["type"] == "reply").await;
+    let tick = |n: i64| {
+        fantastic_kernel::send::as_operator(kernel.emit(&held, json!({"type": "tick", "n": n})))
+    };
+
+    // the relay takes no dial until the test accepts one: both come during the outage
+    drop_link(&kernel, &id, relay).await;
+    tick(1).await;
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    go.notify_one();
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+    let mut relay = accept(&listener).await;
+    let is_tick = |f: &Value| f["payload"]["type"] == "tick";
+    let is_settle = |f: &Value| f["payload"]["type"] == "settle";
+    let first = sent(&mut relay, "what it held", |f| is_tick(f) || is_settle(f)).await;
+    assert_eq!(first["payload"], json!({"type": "tick", "n": 1}), "{first}");
+    let settle = sent(&mut relay, "the held settle", is_settle).await;
+    assert_eq!(settle["payload"]["re"], "c1", "{settle}");
+    assert_eq!(settle["payload"]["data"], json!({"held": true}), "{settle}");
+    tick(2).await;
+    let live = sent(&mut relay, "a live event", is_tick).await;
+    assert_eq!(live["payload"]["n"], 2, "{live}");
+}
+
+/// A FRAME THE RELAY DOES NOT TAKE costs one socket, not every next one: the event is not
+/// sent again, and the call whose settle it was is answered with a refusal in its place.
+/// What comes after goes out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_frame_the_relay_refuses_is_not_sent_on_every_next_socket() {
+    /// The relay reads until the frame it does not take, and ends the socket on it.
+    async fn refuse(mut relay: Relay) {
+        tokio::time::timeout(BOUND, async {
+            while let Some(Ok(_)) = relay.next().await {}
+        })
+        .await
+        .expect("the frame came");
+    }
+    let tmp = TempDir::new().unwrap();
+    let (kernel, id, listener, mut relay, _go) = leg(&tmp, "blip_big").await;
+    let held = AgentId::from("held");
+    deliver(&mut relay, json!({"type": "watch", "src": "held"})).await;
+    // a call after the watch: once it is answered, the watch is in place
+    let call = |n: &str, verb: &str| json!({"type": "call", "id": n, "target": "held", "payload": {"type": verb}});
+    let settle_of = |n: &'static str| {
+        move |f: &Value| f["payload"]["type"] == "settle" && f["payload"]["re"] == n
+    };
+    deliver(&mut relay, call("c0", "reflect")).await;
+    sent(&mut relay, "the first settle", settle_of("c0")).await;
+    let emit = |p: Value| fantastic_kernel::send::as_operator(kernel.emit(&held, p));
+
+    emit(json!({"type": "blob", "pad": too_big()})).await;
+    refuse(relay).await;
+    let mut relay = accept(&listener).await;
+    emit(json!({"type": "tick", "n": 1})).await;
+    let is_event = |f: &Value| f["src"] == "held";
+    let next = sent(&mut relay, "the event after it", is_event).await;
+    assert_eq!(next["payload"], json!({"type": "tick", "n": 1}));
+
+    deliver(&mut relay, call("c1", "big")).await;
+    refuse(relay).await;
+    let mut relay = accept(&listener).await;
+    let settle = sent(&mut relay, "an answer to the call", settle_of("c1")).await;
+    assert_eq!(settle["payload"]["status"], "errored", "{settle}");
+    assert_eq!(settle["payload"]["data"]["reason"], "transport_error");
+    let error = settle["payload"]["data"]["error"].as_str().unwrap();
+    assert!(
+        error.starts_with("bridge: the call ended (completed), but its answer could not be sent: "),
+        "{error}"
+    );
+    emit(json!({"type": "tick", "n": 2})).await;
+    let next = sent(&mut relay, "a live event", is_event).await;
+    assert_eq!(next["payload"], json!({"type": "tick", "n": 2}));
+    let r = ask(&kernel, &id, json!({"type": "reflect"})).await;
+    assert_eq!(r["connected"], true, "{r}");
+}

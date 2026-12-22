@@ -444,7 +444,13 @@ impl Pair {
         let booted = op(&self.ka, &self.leg, json!({"type": "boot"}))
             .await
             .result;
-        assert_eq!(booted["booted"], json!(true), "{:?}: {booted}", self.wire);
+        // a `ws` leg dials by itself too: `already` when its own dial was first
+        assert!(
+            booted["booted"] == json!(true)
+                || (matches!(self.wire, Wire::Ws) && booted["already"] == json!(true)),
+            "{:?}: {booted}",
+            self.wire
+        );
         if let (Link::Memory(slot), Some(half)) = (&self.link, half) {
             let pipe = Pipe::open(self.port, &self.b_web, half).await;
             *slot.lock().unwrap() = Some(pipe);
@@ -909,9 +915,6 @@ async fn a_dropped_link_fails_calls_fast_and_a_redial_resumes_the_watch() {
 async fn a_second_hello_for_the_guid_replaces_the_first_connection() {
     for wire in WIRES {
         let p = pair(wire, true).await;
-        if let Link::Ws(t) = &p.link {
-            t.set_up(false); // the leg's own redial would replace `newer` in pass
-        }
         let mut newer = raw_ws(p.port, &p.b_web).await;
         newer
             .send(TMessage::Text(

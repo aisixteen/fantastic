@@ -192,8 +192,9 @@ fn no_secret(v: &Value) {
     );
 }
 
-/// Wait for the inquiry `send` raised, check the SMTP server was not touched, answer it.
-async fn approve(r: &Rig, answer: Value) -> String {
+/// Wait for the inquiry `send` raised, check the SMTP server was not touched, answer it:
+/// the question the person saw, and what they were answered.
+async fn approve(r: &Rig, answer: Value) -> (String, Outcome) {
     for _ in 0..500 {
         let q = send(&r.kernel, json!({"type": "inquiries"})).await.result;
         if let Some(first) = q["inquiries"].get(0) {
@@ -208,13 +209,7 @@ async fn approve(r: &Rig, answer: Value) -> String {
                 json!({"type": "answer_inquiry", "re": first["re"], "answer": answer}),
             )
             .await;
-            // an operator's inquiry has no asker to tell; the send goes on regardless
-            assert!(
-                out.result.get("answered").is_some() || out.result.get("error").is_some(),
-                "{}",
-                out.result
-            );
-            return text;
+            return (text, out);
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
@@ -340,7 +335,7 @@ async fn a_mailbox_outside_the_list_is_refused() {
 async fn send_waits_for_the_inquiry_and_sends_on_yes() {
     let r = rig().await;
     let payload = json!({"type": "send", "to": ["friend@example.org", "Pat@Corp.Test"], "subject": "Re: Lunch?", "text": "Noon works.\nSee you.", "reply_to_uid": 2});
-    let (out, asked) = tokio::join!(send(&r.kernel, payload), approve(&r, json!(true)));
+    let (out, (asked, _)) = tokio::join!(send(&r.kernel, payload), approve(&r, json!(true)));
     assert_eq!(out.status, Status::Completed, "{}", out.result);
     assert_eq!(out.result["sent"], json!(true));
     let id = out.result["message_id"].as_str().unwrap().to_string();
@@ -737,12 +732,103 @@ async fn a_send_whose_call_ended_sends_nothing_on_a_later_yes() {
     .await
     .remove(0);
     assert_eq!(out.status, Status::TimedOut, "{}", out.result);
-    approve(&r, json!(true)).await;
+    // its question went with it
+    let q = send(&r.kernel, json!({"type": "inquiries"})).await.result;
+    assert_eq!(q["inquiries"], json!([]));
+    let re = out.pid.expect("a pid").0;
+    let late = send(
+        &r.kernel,
+        json!({"type": "answer_inquiry", "re": re, "answer": true}),
+    )
+    .await;
+    assert_eq!(reason(&late), "not_found", "{}", late.result);
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(
         r.smtp.lock().unwrap().mails.is_empty(),
         "a cancelled send was sent"
     );
+}
+
+/// THE PERSON IS TOLD WHAT HAPPENED TO THE MAIL (#1329): the question names the agent
+/// that asked, its answer is answered with the send's own outcome, and its closing is
+/// published. A question whose send is gone (a restart) says so, and closes too.
+#[tokio::test]
+async fn the_answer_to_an_approval_says_what_happened_to_the_mail() {
+    use fantastic_kernel::test_support::as_agent;
+    // a question a restart left on the record, with no send behind it
+    let r = rig_with(fake::PASS, |m| {
+        m.insert(
+            "open_inquiries".into(),
+            json!([{"re": 999_999, "asker": "asker", "text": "Send this mail?", "kind": "confirm",
+                    "options": null, "request_id": null, "reply_client_id": "mail", "ts": 1.0}]),
+        );
+    })
+    .await;
+    let lost = send(
+        &r.kernel,
+        json!({"type": "answer_inquiry", "re": 999_999, "answer": true}),
+    )
+    .await;
+    assert_eq!(reason(&lost), "not_found", "{}", lost.result);
+    assert!(
+        lost.result["error"]
+            .as_str()
+            .unwrap()
+            .contains("nothing was sent"),
+        "{}",
+        lost.result
+    );
+    let q = send(&r.kernel, json!({"type": "inquiries"})).await.result;
+    assert_eq!(q["inquiries"], json!([]), "the lost question is closed");
+
+    let root = r.kernel.root().unwrap().id.clone();
+    fantastic_kernel::test_support::register(
+        &r.kernel,
+        Agent::new(
+            AgentId::from("asker"),
+            None,
+            Some(root),
+            json!({"can": {"mail": {"call": ["*"]}}})
+                .as_object()
+                .cloned()
+                .unwrap(),
+            PathBuf::new(),
+            false,
+        ),
+    );
+    let mut rx = r.kernel.ensure_inbox(&AgentId::from("mail_view"));
+    assert!(fantastic_kernel::send::as_operator(
+        r.kernel
+            .watch(&AgentId::from("mail"), AgentId::from("mail_view"))
+    )
+    .await
+    .is_none());
+    for (yes, sent) in [(true, true), (false, false)] {
+        let payload =
+            json!({"type": "send", "to": ["friend@example.org"], "subject": "Hi", "text": "x"});
+        let asked = as_agent(AgentId::from("asker"), send(&r.kernel, payload));
+        let (out, (_, told)) = tokio::join!(asked, async {
+            let told = approve(&r, json!(yes)).await;
+            r.smtp.lock().unwrap().mails.clear();
+            told
+        });
+        assert_eq!(told.status, Status::Completed, "{}", told.result);
+        assert_eq!(told.result["asker"], json!("asker"), "{}", told.result);
+        assert_eq!(told.result["sent"], json!(sent), "{}", told.result);
+        assert_eq!(told.result["message_id"], out.result["message_id"]);
+        let re = told.result["answered"].clone();
+        loop {
+            let ev = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+                .await
+                .expect("the question's closing was never published")
+                .expect("inbox open")
+                .payload;
+            if ev["type"] == "inquiry_closed" && ev["re"] == re {
+                assert_eq!(ev["asker"], json!("asker"));
+                break;
+            }
+        }
+    }
 }
 
 /// THE LOGIN READ IS A STEP (#795): a `list` defers and sends the login read to the
