@@ -952,6 +952,12 @@ async fn reflect_carries_edit_grammar_and_compose() {
     let keys: Vec<&str> = r.as_object().unwrap().keys().map(String::as_str).collect();
     let at = |k: &str| keys.iter().position(|x| *x == k).unwrap();
     assert!(at("allow_count") < at("edit_grammar") && at("edit_grammar") < at("compose"));
+    // each chat's own instructions say how a text is written: no escape is told here
+    let compose = r["compose"].as_str().unwrap();
+    assert!(
+        !compose.contains('\\') && !compose.contains("JSON"),
+        "{compose}"
+    );
     assert!(r.get("hidden_count").is_none(), "{r}");
     for v in ["read", "write", "edit", "append", "undo"] {
         assert!(r["verbs"].get(v).is_some(), "{v}");

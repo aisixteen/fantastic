@@ -62,7 +62,7 @@ at least one `<<<<<<< SEARCH` / `=======` / `>>>>>>> REPLACE` block
 one or more blocks: `<<<<<<< SEARCH` / <old lines> / `=======` / <new lines> / `>>>>>>> REPLACE`; each SEARCH must match its document EXACTLY ONCE. `edit` is a TRANSACTION over `edits:[{path, hunks, if_match?}]` — even one file rides the array; the blob holds every edit's hunks concatenated in `edits` order, split by the per-edit `hunks` count — with ONE file, `hunks` may be left out and every block applies to it; with several files, a block may name its file on its first line (`<<<<<<< SEARCH path`), and then no hunks are needed; any failure anywhere writes nothing. Text that holds conflict markers takes the 8-character fence instead: `<<<<<<<< SEARCH` / `========` / `>>>>>>>> REPLACE` (N `<`, `=`, `>` with N ≥ 8).
 
 @@ compose
-every content-carrying verb (`write`, `edit`, `append`) takes its document in `bytes`, one JSON string in the payload: the document exactly as it should land, with each newline written `\n`, each quote `\"` and each backslash `\\` — the JSON escapes are undone before it is written, so nothing else is escaped and no fence is needed. An edit names its files as an array in the payload: `"edits": [{"path": "a.py", "hunks": 2}]`.
+every content-carrying verb (`write`, `edit`, `append`) takes its document in `bytes`, one text: the document exactly as it should land, written as your calls write any text, with nothing escaped beyond that and no fence. An edit names its files in `edits`, a list of one object for each file: its `path`, and in `hunks` how many of the blocks are its own.
 
 @@ bytes_missing
 bytes ({what} — str is utf-8-encoded)
