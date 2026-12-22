@@ -443,7 +443,7 @@ pub fn rows(agent_id: &AgentId, args: &Rows, kernel: &Kernel) -> Value {
         return json!({"rows": [], "next": null, "total": 0, "loaded": false});
     };
     let total = head.len();
-    let mut rows = head;
+    let mut rows = Arc::unwrap_or_clone(head);
     if let Some(after) = args.after {
         rows.retain(|r| {
             r.get("id")

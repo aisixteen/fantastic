@@ -8017,7 +8017,10 @@ async fn delete_drops_every_row_but_the_incarnation() {
         .unwrap()
         .insert(id.clone(), ["x".to_string()].into());
     let mem = crate::memory::mem(&kernel);
-    mem.heads.lock().unwrap().insert(id.clone(), vec![]);
+    mem.heads
+        .lock()
+        .unwrap()
+        .insert(id.clone(), Arc::default());
     mem.bodies.lock().unwrap().insert(id.clone(), vec![]);
     mem.watchers.lock().unwrap().insert(id.clone(), vec![]);
     let incarnation = crate::state::incarnation(&kernel, &backend);

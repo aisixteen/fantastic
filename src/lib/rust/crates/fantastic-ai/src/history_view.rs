@@ -198,12 +198,21 @@ pub(crate) fn says_something(text: &str) -> bool {
         .is_empty()
 }
 
-/// Each pass of `rows` as `(parent, id)` of one of its rows: the request that pass sent
-/// read every row up to its parent ([`crate::memory::pass_parent`]).
+/// Each pass row of `rows` as `(parent, id)`, by parent: the request that pass sent read
+/// every row up to its parent ([`crate::memory::pass_parent`]). The id is the smallest of
+/// the row's own and those after it: what [`first_send`] looks up.
 fn pass_spans(rows: &[Value]) -> Vec<(i64, i64)> {
-    rows.iter()
+    let mut passes: Vec<(i64, i64)> = rows
+        .iter()
         .filter_map(|r| Some((crate::memory::pass_parent(r)?, r.get("id")?.as_i64()?)))
-        .collect()
+        .collect();
+    passes.sort_unstable();
+    let mut least = i64::MAX;
+    for p in passes.iter_mut().rev() {
+        least = least.min(p.1);
+        p.1 = least;
+    }
+    passes
 }
 
 /// THE FIRST SEND of `row` (#868, #960): the oldest pass row whose request read it (its
@@ -211,10 +220,8 @@ fn pass_spans(rows: &[Value]) -> Vec<(i64, i64)> {
 fn first_send(passes: &[(i64, i64)], row: &Value) -> Option<i64> {
     let me = row.get("id")?.as_i64()?;
     passes
-        .iter()
-        .filter(|(parent, _)| *parent >= me)
+        .get(passes.partition_point(|(parent, _)| *parent < me))
         .map(|(_, id)| *id)
-        .min()
 }
 
 /// The `keep` rows `keeps` (`(row id, block pid, summary)`) onto the rows that carry those
@@ -228,6 +235,10 @@ pub fn attach_kept(rows: &mut [Value], keeps: &[(i64, i64, Value)], own: &str) {
         return;
     }
     let passes = pass_spans(rows);
+    let mut by_pid: std::collections::HashMap<i64, Vec<(i64, &Value)>> = Default::default();
+    for (id, of, s) in keeps {
+        by_pid.entry(*of).or_default().push((*id, s));
+    }
     for row in rows
         .iter_mut()
         .filter(|r| r.get("role").and_then(Value::as_str) == Some("user") && chat_wrote(r, own))
@@ -238,11 +249,12 @@ pub fn attach_kept(rows: &mut [Value], keeps: &[(i64, i64, Value)], own: &str) {
                 .into_iter()
                 .filter_map(|b| reply(Grammar::shipped(), b).and_then(|t| t.pid))
                 .filter_map(|pid| {
-                    keeps
+                    by_pid
+                        .get(&pid)?
                         .iter()
-                        .filter(|(id, of, _)| *of == pid && sent.is_none_or(|s| *id < s))
-                        .max_by_key(|(id, _, _)| *id)
-                        .map(|(_, _, s)| (pid.to_string(), s.clone()))
+                        .filter(|(id, _)| sent.is_none_or(|s| *id < s))
+                        .max_by_key(|(id, _)| *id)
+                        .map(|(_, s)| (pid.to_string(), (*s).clone()))
                 })
                 .collect();
         if mine.is_empty() {

@@ -19,7 +19,7 @@
 //! line (how to get it again). After a restart there are no bodies — the model
 //! re-reads.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 
 use fantastic_bundle::{py_json_dumps, quote_str};
@@ -68,7 +68,8 @@ pub(crate) type StoreReply = (Map<String, Value>, Option<fantastic_kernel::Bytes
 /// kernels in one process never share them.
 #[derive(Default)]
 pub struct Mem {
-    pub(crate) heads: Mutex<HashMap<String, Vec<Value>>>,
+    /// One lock for every chat of the kernel, so a head is copied outside it (#1319).
+    pub(crate) heads: Mutex<HashMap<String, Arc<Vec<Value>>>>,
     /// `agent → [(pid, body)]`, in the order the bodies arrived.
     pub(crate) bodies: Mutex<HashMap<String, Vec<(i64, String)>>>,
     /// `agent → pids` whose body was dropped past [`HELD_BODIES_CAP`] (a grep names them gone).
@@ -289,12 +290,13 @@ pub async fn head(self_id: &AgentId, kernel: &Arc<Kernel>) -> MemResult<Vec<Valu
 
 /// The head cache as it is, when it is loaded (no store read).
 pub(crate) fn cached_head(self_id: &AgentId, kernel: &Kernel) -> Option<Vec<Value>> {
-    mem(kernel)
+    let head = mem(kernel)
         .heads
         .lock()
         .expect("heads poisoned")
         .get(&self_id.0)
-        .cloned()
+        .cloned();
+    head.map(Arc::unwrap_or_clone)
 }
 
 /// The read that brings the head cache up to the store: the WHOLE head (from the last
@@ -350,16 +352,18 @@ impl HeadRead {
         match self {
             Self::Whole => {
                 // TRACE ROWS ARE NO PART OF THE HEAD (#766): the head does not grow by the cap
-                let h: Vec<Value> = rows_of(res, self_id)
-                    .into_iter()
-                    .filter(|r| !is_trace(r))
-                    .collect();
+                let h: Arc<Vec<Value>> = Arc::new(
+                    rows_of(res, self_id)
+                        .into_iter()
+                        .filter(|r| !is_trace(r))
+                        .collect(),
+                );
                 m.heads
                     .lock()
                     .expect("heads poisoned")
                     .entry(self_id.0.clone())
-                    .or_insert_with(|| h.clone());
-                Some(h)
+                    .or_insert_with(|| Arc::clone(&h));
+                Some(Arc::unwrap_or_clone(h))
             }
             Self::After { ids, .. } => {
                 let fresh = rows_of(res, self_id);
@@ -375,6 +379,7 @@ impl HeadRead {
                     if rid.is_some_and(|i| seen.contains(&i)) || is_trace(&r) {
                         continue;
                     }
+                    let h = Arc::make_mut(h);
                     if kind_of(&r) == Some("clear") {
                         h.clear();
                     }
@@ -383,7 +388,9 @@ impl HeadRead {
                     }
                     h.push(r);
                 }
-                Some(h.clone())
+                let h = Arc::clone(h);
+                drop(heads);
+                Some(Arc::unwrap_or_clone(h))
             }
         }
     }
@@ -497,15 +504,20 @@ pub(crate) fn sent_order(rows: Vec<Value>) -> Vec<Value> {
     if rows.iter().any(|r| id(r).is_none()) {
         return rows; // ids missing: the stored order stands
     }
-    // each pass: (its parent, its newest row)
-    let mut spans: Vec<(i64, i64)> = Vec::new();
+    // each pass, by its parent: its newest row
+    let mut newest: BTreeMap<i64, i64> = BTreeMap::new();
     for r in &rows {
         if let (Some(p), Some(me)) = (pass_parent(r), id(r)) {
-            match spans.iter_mut().find(|s| s.0 == p) {
-                Some(s) => s.1 = s.1.max(me),
-                None => spans.push((p, me)),
-            }
+            let n = newest.entry(p).or_insert(me);
+            *n = me.max(*n);
         }
+    }
+    // (parent, newest row, the newest row of this pass and all before it): the last one says
+    // when no earlier span can hold a row
+    let mut spans: Vec<(i64, i64, i64)> = Vec::with_capacity(newest.len());
+    for (p, n) in newest {
+        let upto = spans.last().map_or(n, |s| s.2.max(n));
+        spans.push((p, n, upto));
     }
     let key = |r: &Value| -> (i64, u8, i64) {
         let me = id(r).unwrap_or(0);
@@ -513,10 +525,11 @@ pub(crate) fn sent_order(rows: Vec<Value>) -> Vec<Value> {
             return (p, 1, me);
         }
         if !from_outside(r) {
-            if let Some(s) = spans
+            if let Some(s) = spans[..spans.partition_point(|s| s.0 < me)]
                 .iter()
-                .filter(|s| s.0 < me && me < s.1)
-                .max_by_key(|s| s.0)
+                .rev()
+                .take_while(|s| me < s.2)
+                .find(|s| me < s.1)
             {
                 return (s.0, 1, me);
             }
@@ -658,6 +671,7 @@ pub(crate) fn appended(
                 let have =
                     id.is_some() && h.iter().any(|x| x.get("id").and_then(Value::as_i64) == id);
                 if !have {
+                    let h = Arc::make_mut(h);
                     if kind_of(&stored) == Some("clear") {
                         h.clear();
                     }
