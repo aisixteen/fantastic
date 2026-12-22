@@ -135,7 +135,7 @@ pub struct StoreTables {
     pub fold_refs: Option<Vec<Value>>,
 }
 
-/// Replace the WHOLE store with the given tables, every key and FK checked; nothing changes on a refusal. Returns {rows}.
+/// Replace every row and fold of the store with the given tables, every key and FK checked; bytes kept by `put_bytes` stay; nothing changes on a refusal. Returns {rows}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Inject {
