@@ -555,21 +555,23 @@ pub(crate) async fn answer<R, F, Fut>(
     // its own signal: a stop of an earlier request never ends this one
     let abort = Arc::new(tokio::sync::Notify::new());
     let epoch = pass.epoch;
+    // the pass's own requests so far: a link retry prepares it again after one
+    let mut serial = 0;
     if let Some(epoch) = epoch {
         let entered = crate::life::with_entry(kernel, owner, epoch, |c| {
             c.abort = Arc::clone(&abort);
             c.task_id = None;
+            c.request
         });
-        if entered.is_none() {
-            return;
-        }
+        let Some(n) = entered else { return };
+        serial = n;
     }
     let (k, me, mine) = (Arc::clone(kernel), owner.clone(), Arc::clone(&abort));
     let launched: crate::provider::Launched = Box::new(move |pid| {
         let Some(epoch) = epoch else { return };
         let entered = crate::life::with_entry(&k, &me, epoch, |c| {
             // this request settled already: the entry is another one's
-            if Arc::ptr_eq(&c.abort, &mine) && c.request == 0 {
+            if Arc::ptr_eq(&c.abort, &mine) && c.request == serial {
                 c.task_id = Some(pid.0.to_string());
             }
         });

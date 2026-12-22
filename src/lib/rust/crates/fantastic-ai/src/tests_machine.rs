@@ -1874,6 +1874,46 @@ async fn a_stop_during_a_compaction_ends_its_summary() {
     assert_eq!(rig.s.passes_served(), served + 1);
 }
 
+/// A summary asked after a link retry is the pass's to stop too: its execution is in the
+/// pass's entry, though a request of the pass went out before it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_summary_asked_after_a_link_retry_can_be_stopped() {
+    let rig = Rig::new("mc_sum_retry_stop", Some(10_000), done_answer()).await;
+    rig.update(json!({"transport_retries": 1})).await;
+    some_turns(&rig).await;
+    *rig.s.passes.lock().unwrap() = [vec![ScriptEvent::HttpFail(503)]].into();
+    *rig.s.responder.lock().unwrap() = None;
+    let served = rig.s.passes_served();
+    let first = rig.s.hold_next();
+    raw_send(&rig, "go").await;
+    assert!(
+        until_passes(&rig.s, served + 1).await,
+        "the pass never asked"
+    );
+    // the paste lands beside the request that fails: the retry has to compact
+    raw_send(&rig, &long_paste()).await;
+    let _never_opened = rig.s.hold_next();
+    first.notify_one();
+    assert!(until_passes(&rig.s, served + 2).await, "no summary asked");
+    assert_eq!(summary_asks(&rig.s).len(), 1);
+    let state = crate::state::state_for(&rig.kernel, &rig.agent);
+    let execution = || {
+        let cur = state.current_meta.lock().unwrap();
+        cur.as_ref().and_then(|c| c.task_id.clone())
+    };
+    for _ in 0..200 {
+        if execution().is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(execution().is_some(), "a stop has no execution to cancel");
+    let r = rig.stop().await;
+    assert_eq!(r["stopped"], json!(true), "{r}");
+    assert!(crate::tests::settle(&rig.kernel).await);
+    assert_eq!(of_kind(&rig.rows().await, "compaction"), 0);
+}
+
 /// A pause ends a summary's request too: the message is held, and the resume compacts once.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_pause_during_a_compaction_ends_its_summary() {
