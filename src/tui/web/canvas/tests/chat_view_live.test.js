@@ -1356,3 +1356,33 @@ test("a reconnect after the answer ended drops the half-written live copy; one w
   assert.deepEqual(bubbles(pg.root), ["hi", "the answer"]);
   v.unmount();
 });
+
+// #1327: a refusal is the view's own line, in no stored row
+test("a refusal stays on the screen over a redraw, until the person sends again", async () => {
+  const pg = page();
+  const st = store();
+  let refuse = true;
+  const v = pg.mount((p) => (p["type"] === "send" && refuse ? { error: "no line", reason: "not_allowed" } : st.answer(p)));
+  await drain();
+  const say = async (t) => {
+    pg.root.getElementById("text").value = t;
+    pg.root.getElementById("send").onclick();
+    await drain();
+  };
+  const redraw = async (head) => {
+    st.add("user", head, "planner");
+    pg.emit({ type: "status", source: "lead", client_id: "web_other", phase: "thinking", detail: { send_id: "a" } });
+    while (pg.t.fire() > 0) await drain();
+    await drain();
+  };
+  const notices = () => pg.root.getElementById("dialog").querySelectorAll(".notice").map((n) => n.textContent);
+  await say("an order");
+  await redraw("one");
+  assert.ok(bubbles(pg.root).includes("one"), "drawn again");
+  assert.deepEqual(notices(), ["✕ no line"]);
+  refuse = false;
+  await say("an order");
+  await redraw("two");
+  assert.deepEqual(notices(), [], "sent again: the old refusal goes");
+  v.unmount();
+});

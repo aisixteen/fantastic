@@ -733,6 +733,8 @@ export class ChatVM extends ViewModel {
   #shown = {};
   #answered = [];
   #heldRe = {};
+  // the view's own errors and warnings, in no stored row: a redraw keeps them until the person sends again
+  #told = [];
   // streamed: the running call drew text live; settling: that call ended, its answer row not read yet
   #streamed = false;
   #settling = false;
@@ -818,7 +820,9 @@ export class ChatVM extends ViewModel {
     if (list.includes(e)) this.entries.value = list.filter((x) => x !== e);
   }
   #notice(text, cls) {
-    return this.#push({ kind: "notice", text: text, cls: cls || "" });
+    const e = this.#push({ kind: "notice", text: text, cls: cls || "" });
+    if (cls === "error" || cls === "warn") this.#told.push(e);
+    return e;
   }
 
   // the shaped rows as entries, the ones drawn already kept (#1327): the view keeps a node per
@@ -1245,6 +1249,7 @@ export class ChatVM extends ViewModel {
     const typed = m.draft.trim();
     if (!typed) return;
     m.draft = "";
+    this.#told = [];
     st.cmFollow(m);
     this.scrollTo.value = { end: true };
     const q = st.cmQueue(m, typed);
@@ -1412,7 +1417,7 @@ export class ChatVM extends ViewModel {
     const items = shapeRows(tl.rows, thoughtsOf(head), texts, this.id, st.passCost);
     m.calls = callsOut(items);
     batch(() => {
-      this.entries.value = this.#entriesOf(items).concat(this.#answered, open, kept);
+      this.entries.value = this.#entriesOf(items).concat(this.#answered, open, this.#told, kept);
       this.earlier.value = { n: tl.earlier, disabled: false };
       this.#bump();
     });
