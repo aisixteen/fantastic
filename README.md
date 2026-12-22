@@ -357,7 +357,6 @@ Each project keeps its own state in its own `.fantastic/`.
 ~/.fantastic/                    <home>: FANTASTIC_HOME, else ~/.fantastic
 ├─ fantastics/<guid>/fantastic.yaml   the registry of your fantastics
 ├─ user/
-│   ├─ keys/…                    key mode + refs
 │   └─ credentials/<id>.yaml     a credential_store's `file` backend default
 └─ logs/<folder>-<hash8>.log     canvas launch logs, every OS
 
