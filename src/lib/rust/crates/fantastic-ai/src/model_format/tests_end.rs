@@ -128,7 +128,7 @@ fn the_first_done_or_stop_ends_the_answer() {
 }
 
 #[test]
-fn the_same_call_three_times_in_a_row_ends_the_answer() {
+fn the_same_call_three_times_ends_the_answer() {
     let loop_ = xml_send("a").repeat(100);
     let at = live("claude-sonnet-5-5", Some(XML_ID), &loop_).expect("cut");
     assert_eq!(&loop_[..at], xml_send("a").repeat(3).trim_end());
@@ -136,14 +136,18 @@ fn the_same_call_three_times_in_a_row_ends_the_answer() {
         settle(&loop_, of(XML_ID)),
         (xml_send("a").repeat(3).trim_end(), Some("send".to_string()))
     );
-    // three sends, not one call thrice: no end
-    let t = format!(
-        "{}{}{}{}",
-        xml_send("a"),
-        xml_send("b"),
-        xml_send("a"),
-        xml_send("a")
+    // with other calls between, at its third time
+    let round: String = (0..5).map(|n| xml_send(&format!("r{n}"))).collect();
+    let t = round.repeat(9);
+    let kept = format!("{round}{round}{}", xml_send("r0"));
+    let at = live("claude-sonnet-5-5", Some(XML_ID), &t).expect("cut");
+    assert_eq!(&t[..at], kept.trim_end());
+    assert_eq!(
+        settle(&t, of(XML_ID)),
+        (kept.trim_end(), Some("send".to_string()))
     );
+    // many sends, none of them a third time: no end
+    let t = round.repeat(2);
     assert_eq!(end_of(&t, of(XML_ID)), None);
     let t = format!("{}{}", json_send("a").repeat(2), json_send("b"));
     assert_eq!(end_of(&t, of(DEFAULT_ID)), None);

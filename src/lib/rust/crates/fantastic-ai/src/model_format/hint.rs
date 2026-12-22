@@ -37,7 +37,7 @@ pub(crate) enum Fault {
     WrapperOnly,
     /// The answer holds no call.
     NoCall,
-    /// The answer wrote the same call several times in a row.
+    /// The answer wrote the same call several times.
     Repeat,
     /// The answer's thinking passed its budget and was cut.
     ThinkingCut,

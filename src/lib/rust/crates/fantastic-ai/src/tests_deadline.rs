@@ -406,7 +406,7 @@ async fn a_shell_line_as_command_reads_back_as_the_chats_own_fault() {
         assert!(r.get("error").is_none(), "{r}");
     }
     let args = json!({"target_id": "box",
-                      "payload": {"type": "run", "command": "ls -la | wc -l"}});
+                      "payload": {"type": "run", "command": "ls -la", "args": ["src"]}});
     let wrong = call_text("send", args.as_object().unwrap());
     let s = script(&chat, vec![pass(wrong), pass(DONE)], Duration::ZERO);
     spawn_send(&kernel, &chat, "count the files", "t", None)
