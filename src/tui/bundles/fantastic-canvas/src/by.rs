@@ -213,7 +213,7 @@ pub async fn create_child<F, Fut>(
             spec.insert("id".into(), json!(ok.id));
             spec.extend(ok.forced);
             let itself = by.asking_chat(host).map(|chat| {
-                crate::SCHEMA_TEXTS.render(
+                crate::TEXTS.render(
                     "create.line_hint",
                     &[("asker", chat.as_str()), ("canvas", parent.as_str())],
                 )
