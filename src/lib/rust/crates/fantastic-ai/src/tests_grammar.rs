@@ -548,12 +548,16 @@ fn no_text_holds_a_piece_of_a_call() {
     let ours = files.len();
     for dir in [crates.clone(), crates.join("bundles")] {
         for e in std::fs::read_dir(dir).expect("a folder").flatten() {
-            if ["fantastic-ai", "fantastic-scenario-probes"].contains(&&*e.file_name().to_string_lossy())
+            if ["fantastic-ai", "fantastic-scenario-probes"]
+                .contains(&&*e.file_name().to_string_lossy())
             {
                 continue;
             }
             for res in ["src/res", "src/refusal/res"] {
-                let texts = std::fs::read_dir(e.path().join(res)).into_iter().flatten().flatten();
+                let texts = std::fs::read_dir(e.path().join(res))
+                    .into_iter()
+                    .flatten()
+                    .flatten();
                 files.extend(texts.map(|t| t.path()).filter(|p| {
                     p.extension().is_some_and(|e| e == "txt")
                         && !p.ends_with("schema.txt")
@@ -562,10 +566,14 @@ fn no_text_holds_a_piece_of_a_call() {
             }
         }
     }
-    assert!(files.len() > ours + 15, "{} texts of other crates", files.len() - ours);
+    assert!(
+        files.len() > ours + 15,
+        "{} texts of other crates",
+        files.len() - ours
+    );
     let place = regex::Regex::new(r"\{[a-z_]+\}").expect("a place to fill");
-    let piece =
-        regex::Regex::new(r#""[a-z_]+"\s*:|\{[a-z_]+\??(, [a-z_]+\??)+\}|\{[a-z_]+: "#).expect("a piece");
+    let piece = regex::Regex::new(r#""[a-z_]+"\s*:|\{[a-z_]+\??(, [a-z_]+\??)+\}|\{[a-z_]+: "#)
+        .expect("a piece");
     let mut found = Vec::new();
     for f in files {
         let text = std::fs::read_to_string(&f).expect("a text");
