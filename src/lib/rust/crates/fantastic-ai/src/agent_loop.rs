@@ -794,6 +794,8 @@ pub(crate) struct PassRec {
     cut_before: bool,
     /// Looping answers in a row (#1192): asked again apart from the wrong-call retries.
     loops: usize,
+    /// The other wrong answers of the sequence, the ones the retries count.
+    malformed: usize,
     reason: Option<String>,
     attempt: usize,
     parts: Arc<tokio::sync::Mutex<PassParts>>,
@@ -833,6 +835,7 @@ impl PassRec {
             window: None,
             cut_before: false,
             loops: 0,
+            malformed: 0,
             reason: None,
             attempt: 1,
             parts: p.parts,
@@ -1311,6 +1314,7 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
             rec.reason = None;
             rec.attempt = 1;
             rec.loops = 0;
+            rec.malformed = 0;
             return ask(rec).await;
         }
     }
@@ -1323,7 +1327,8 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     }
     rec.cut_before |= thought_cut;
     // a loop is asked again apart: its own count fails it
-    if attempt.saturating_sub(rec.loops) > CALL_RETRIES || rec.reason.is_some() {
+    rec.malformed += usize::from(looped.is_none());
+    if rec.malformed > CALL_RETRIES || rec.reason.is_some() {
         discard(&rec.run, &rec.parts, None).await;
         drop(rec.view.take());
         return stopped(rec).await;
@@ -1380,7 +1385,7 @@ async fn stopped(rec: Box<PassRec>) {
     let reason = rec.reason.clone().unwrap_or_else(|| {
         crate::model_format::fill(
             crate::model_format::texts::texts(crate::model_format::Section::StopReason),
-            &[("n", &rec.errors.len().to_string())],
+            &[("n", &rec.malformed.to_string())],
         )
     });
     let g = crate::grammar::Grammar::shipped();
