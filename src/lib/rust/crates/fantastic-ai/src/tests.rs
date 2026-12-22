@@ -5420,6 +5420,66 @@ async fn a_page_of_its_own_rows_fits_the_cap_in_the_chats_form() {
     assert!(over.is_empty(), "{over:?}");
 }
 
+/// #1322: the heads `history` gives the chat's own model are cut from its rows as it reads them,
+/// in its call form; anyone else gets the heads of the rows as stored.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_heads_of_its_own_history_are_in_the_chats_form() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel(&tmp, "hheads").await;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
+            AgentId::from("kernel_state"),
+            json!({"type": "update_agent", "id": backend.as_str(), "call_form": "xml"}),
+        )],
+    )
+    .await;
+    let call = crate::dialect::render_one(
+        crate::grammar::Grammar::shipped(),
+        &crate::dialect::Call {
+            name: "send".into(),
+            arguments: json!({"routing": {"target_id": "files"}, "payload": {"type": "read", "path": "a.md"}}),
+        },
+    );
+    let reply = "[reply to 3 · files read]\n{\"text\":\"old\",\"n\":1}";
+    store_append(
+        &kernel,
+        &backend,
+        json!([
+            {"role": "assistant", "content": call},
+            {"role": "user", "content": reply, "attributes": {"source": backend.as_str()}},
+        ]),
+    )
+    .await;
+    let ask = || vec![Item::new(backend.clone(), json!({"type": "history"}))];
+    let heads = |given: Value| -> Vec<Value> {
+        let rows = given["rows"].as_array().expect("rows").iter();
+        rows.map(|r| r["head"].clone()).collect()
+    };
+    let own = fantastic_kernel::test_support::as_agent(
+        backend.clone(),
+        fantastic_kernel::test_support::settled(&kernel, ask()),
+    )
+    .await
+    .remove(0)
+    .result;
+    let theirs = fantastic_kernel::test_support::send_settled(&kernel, ask())
+        .await
+        .remove(0)
+        .result;
+    use crate::model_format::stored::{written, Whose};
+    let d = crate::dialect::by_id("xml");
+    let head = |t: &str| json!(crate::verbs::head_of(t));
+    assert_eq!(
+        heads(own),
+        [
+            head(&written(d, &call, Whose::Calls).unwrap()),
+            head(&written(d, reply, Whose::Chat).unwrap()),
+        ]
+    );
+    assert_eq!(heads(theirs), [head(&call), head(reply)]);
+}
+
 /// PER-CLIENT EVENTS LAND ON THE AGENT'S INBOX, tagged with `client_id` — never
 /// on an inbox named after the client.
 ///

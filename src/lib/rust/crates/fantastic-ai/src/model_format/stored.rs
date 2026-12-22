@@ -38,7 +38,7 @@ struct Reply {
 }
 
 /// The verbs of a chat that give rows back, and the key that holds them.
-const ROWS: [(&str, &str); 1] = [("recall", "messages")];
+const ROWS: [(&str, &str); 2] = [("recall", "messages"), ("rows", "rows")];
 
 /// The JSON object or list `line` is, whole.
 fn value_of(line: &str) -> Option<Value> {
@@ -150,15 +150,22 @@ fn with_rows(d: &Dialect, verb: Option<&str>, mut value: Value) -> Result<Value,
         .and_then(|k| value.get_mut(k))
         .and_then(Value::as_array_mut);
     for row in rows.into_iter().flatten() {
-        let whose = match row.get("role").and_then(Value::as_str) {
-            Some("user") => Whose::Other,
-            _ => Whose::Calls,
-        };
-        if let Some(Value::String(s)) = row.get_mut("content") {
-            *s = written(d, s, whose)?;
+        if let Some(s) = row_text(d, row) {
+            row["content"] = Value::String(s?);
         }
     }
     Ok(value)
+}
+
+/// The text of a stored `row` given back, as a chat of the dialect `d` reads it; `None` when
+/// it holds no text.
+pub(crate) fn row_text(d: &Dialect, row: &Value) -> Option<Result<String, String>> {
+    let whose = match row.get("role").and_then(Value::as_str) {
+        Some("user") => Whose::Other,
+        _ => Whose::Calls,
+    };
+    let text = row.get("content")?.as_str()?;
+    Some(written(d, text, whose))
 }
 
 /// `text` as a chat of the dialect `d` reads it.
