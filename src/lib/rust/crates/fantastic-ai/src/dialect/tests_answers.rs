@@ -7,7 +7,7 @@ use super::written::{
     calls_in, calls_said, closer, opener, read_in, send, xml_block, xml_open_of, xml_param,
     NATIVE_ID,
 };
-use super::{by_id, ids, Call, Dialect, Holds, Say, What, XML_ID};
+use super::{by_id, ids, Call, Dialect, Holds, Say, What, DEFAULT_ID, XML_ID};
 use crate::grammar::Grammar;
 use crate::model_format::read::{read, Read};
 
@@ -357,6 +357,19 @@ fn xml_reads_a_megabyte_in_one_pass() {
     };
     let (small, big) = (time(1 << 18), time(1 << 20));
     assert!(big < small * 12, "4 times the size: {small:?} then {big:?}");
+}
+
+/// A MARKER LEFT OPEN after a good call is told in the form that stores the answer as it is:
+/// kept, it would refuse every later request of the chat.
+#[test]
+fn a_marker_left_open_after_a_good_call_is_told() {
+    let good = send(DEFAULT_ID, "files", json!({"type": "read", "path": "one"}));
+    let r = answer(DEFAULT_ID, &format!("{good}\n{}\n", opener(NATIVE_ID)));
+    let told = r.bad.clone().unwrap_or_else(|| panic!("not told: {r:?}"));
+    assert!(
+        told.contains("line 2, col 1: ") && told.contains("holds no call"),
+        "{told}"
+    );
 }
 
 /// AN ARGUMENT THAT NEVER CLOSES is told, never left out of the call; so are two calls in one
