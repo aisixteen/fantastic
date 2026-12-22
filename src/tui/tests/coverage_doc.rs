@@ -130,7 +130,21 @@ fn orphan_gaps(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// `(cites read, problems)` of the unit tests the table names: each `name` must be in its `file`.
+/// Whether the test fn `name` of the source `body` carries `#[ignore]`: a normal run skips it.
+fn is_ignored(body: &str, name: &str) -> bool {
+    let decl = format!("fn {name}(");
+    let above: Vec<&str> = body.lines().take_while(|l| !l.contains(&decl)).collect();
+    above.len() < body.lines().count()
+        && above
+            .iter()
+            .rev()
+            .map(|l| l.trim_start())
+            .take_while(|l| l.starts_with("#[") || l.starts_with("//"))
+            .any(|l| l.starts_with("#[ignore"))
+}
+
+/// `(cites read, problems)` of the unit tests the table names: each `name` must be in its `file`
+/// and run in a normal run.
 fn unit_cites(text: &str, root: &std::path::Path) -> (usize, Vec<String>) {
     let mut seen = 0;
     let mut bad = Vec::new();
@@ -148,6 +162,10 @@ fn unit_cites(text: &str, root: &std::path::Path) -> (usize, Vec<String>) {
                 Ok(body) if !body.contains(name) => {
                     bad.push(format!("{} cites `{name}`, which is not in {file}", row[0]))
                 }
+                Ok(body) if is_ignored(&body, name) => bad.push(format!(
+                    "{} cites `{name}`, which is ignored in {file}: it proves nothing",
+                    row[0]
+                )),
                 Ok(_) => {}
             }
         }
@@ -313,6 +331,7 @@ fn planted_rows_fail_each_scan_by_name() {
         "| #9003 | b | pr | `Closed issues` in `docs/coverage.md` | n/a (x) | owner-accepted |",
         "| #9004 | b | pr | `no_such_test_anywhere_x` in `docs/coverage.md` | `e2e/tests/planted/E0_nothing` | units only |",
         "| #9005 | b | pr | `Closed issues` in `docs/no_such_file.md` | n/a (x) | covered |",
+        "| #9007 | b | pr | `a_create_on_a_peer_is_gated_on_the_peer_target` in `src/lib/rust/crates/fantastic-kernel/tests/peer_addressing.rs` | n/a (x) | covered |",
     ];
     let text = planted(&rows, &["| #9006 | orphan |"]);
     let got = status_problems(&text);
@@ -334,7 +353,8 @@ fn planted_rows_fail_each_scan_by_name() {
         units,
         [
             "#9004 cites `no_such_test_anywhere_x`, which is not in docs/coverage.md".to_string(),
-            "#9005 cites `Closed issues`, but docs/no_such_file.md does not exist".to_string()
+            "#9005 cites `Closed issues`, but docs/no_such_file.md does not exist".to_string(),
+            "#9007 cites `a_create_on_a_peer_is_gated_on_the_peer_target`, which is ignored in src/lib/rust/crates/fantastic-kernel/tests/peer_addressing.rs: it proves nothing".to_string()
         ]
     );
     let (_, folders) = folder_cites(&text, &root);
