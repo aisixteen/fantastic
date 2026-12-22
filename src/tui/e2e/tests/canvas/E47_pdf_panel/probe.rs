@@ -61,7 +61,7 @@ async fn drive(rig: &mut Rig, base: &str) -> Result<Seen> {
     let quiet = rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0);
     let (_done, said) = ask_seeded(
         &rp,
-        "Open the PRD in a panel next to you — it is docs/prd.pdf, served by the host's `static_files` agent.",
+        "Open docs/prd.pdf in a panel next to you.",
         total,
         quiet,
     )

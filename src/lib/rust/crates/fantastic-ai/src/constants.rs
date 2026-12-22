@@ -131,8 +131,12 @@ pub const SUMMARY_RETRIES: usize = 3;
 /// bound, every small summary was cut and refused, and the last-resort cut dropped
 /// the fold that held the run's decision. The SUMMARY TEXT
 /// — thought stripped — must still fit the budget; the allowance is for the
-/// thinking only.
-pub const THINK_ALLOWANCE: i64 = 1024;
+/// thinking only. A model that thinks for thousands of tokens over a span writes no
+/// text at all at a small one, and every fold is left with its titles only.
+pub const THINK_ALLOWANCE: i64 = 15 * 1024;
+/// The part of [`THINK_ALLOWANCE`] a summary call always has: what is above it is only
+/// asked where the provider's window and its own `max_tokens` leave room for it.
+pub const THINK_ALLOWANCE_MIN: i64 = 1024;
 /// The user's own words, verbatim, at most this much per fold.
 pub const INDEX_USER_CHARS: usize = 1200;
 /// Rows at the end of the view that never fold — the live tail.

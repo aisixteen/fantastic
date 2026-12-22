@@ -40,7 +40,6 @@ use std::sync::OnceLock;
 // `crate::strategies::fold::…` path keeps working.
 pub use crate::constants::{
     FOLD_AT, FOLD_RUN, INDEX_USER_CHARS, KEEP_TAIL, MAX_TITLE, SUMMARY_BUDGET, SUMMARY_RETRIES,
-    THINK_ALLOWANCE,
 };
 
 /// The joined `· "title"` marks of a span — what a degraded fold carries instead
@@ -428,8 +427,8 @@ fn body_only(text: &str) -> Option<String> {
 }
 
 /// `(title, body, degraded)`. The model is told the budget ([`SUMMARY_BUDGET`]);
-/// the call's `max_tokens` is the budget plus [`THINK_ALLOWANCE`] (a reasoning
-/// model's thought counts against it). An answer OVER the budget, or CUT OFF by
+/// the call's `max_tokens` is the budget plus the room for thinking
+/// ([`Pass::side_bound`]: a reasoning model's thought counts against it). An answer OVER the budget, or CUT OFF by
 /// it, is asked again, telling the model the numbers — up to [`SUMMARY_RETRIES`]
 /// times; then [`FoldSummaryError`], never a truncated summary and never a
 /// silent unfolded span.
@@ -458,11 +457,9 @@ pub(crate) fn summarize(
     };
     let budget = SUMMARY_BUDGET;
     let ask = |content: String| -> Result<(String, bool), Pending> {
-        let (text, cut) = crate::strategies::summarize(
-            pass,
-            &[json!({"role": "user", "content": content})],
-            Some(budget + THINK_ALLOWANCE),
-        )?;
+        let msgs = [json!({"role": "user", "content": content})];
+        let bound = pass.side_bound(&msgs, budget);
+        let (text, cut) = crate::strategies::summarize(pass, &msgs, Some(bound))?;
         Ok((py_strip(&text).to_string(), cut))
     };
     let seen = chain_text(rows, chain);
@@ -1008,9 +1005,33 @@ mod tests {
             .unwrap();
         assert_eq!(body, "whole summary");
         assert_eq!(SUMMARY_BUDGET, 1024);
-        let bound = SUMMARY_BUDGET + THINK_ALLOWANCE; // the thought counts against max_tokens
+        let bound = SUMMARY_BUDGET + crate::constants::THINK_ALLOWANCE; // the thought counts against max_tokens
         let asked: Vec<Option<i64>> = p.asked.lock().unwrap().iter().map(|(m, _)| *m).collect();
         assert_eq!(asked, vec![Some(bound); 4]);
+    }
+
+    /// The room a summary's thinking gets ends where the provider's window or its own
+    /// `max_tokens` ends, and is never under the least one.
+    #[tokio::test]
+    async fn a_summary_asks_no_more_than_its_provider_has_room_for() {
+        use crate::constants::{THINK_ALLOWANCE, THINK_ALLOWANCE_MIN};
+        let least = SUMMARY_BUDGET + THINK_ALLOWANCE_MIN;
+        let whole = SUMMARY_BUDGET + THINK_ALLOWANCE;
+        for (window, most, want) in [
+            (None, None, whole..=whole),
+            (Some(262_144), Some(131_072), whole..=whole),
+            (Some(262_144), Some(8192), 8192..=8192),
+            (Some(12_000), None, least + 1..=11_999),
+            (Some(4096), Some(1000), least..=least),
+        ] {
+            let p = Scripted::new(&["TITLE\n\nbody"], 0);
+            let dp = Pass::for_test(p.clone()).bounded_for_test(window, most);
+            summarize(&dp, &rows6(), &[1, 2, 3, 4, 5], None)
+                .await
+                .unwrap();
+            let asked = p.asked.lock().unwrap()[0].0.expect("a bound");
+            assert!(want.contains(&asked), "{window:?} {most:?}: {asked}");
+        }
     }
 
     #[tokio::test]

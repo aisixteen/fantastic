@@ -101,6 +101,10 @@ pub(crate) struct Pass {
     /// The serving provider's `long_context_tokens`: a request over it is billed at the
     /// provider's long-context prices.
     long_over: Option<i64>,
+    /// The serving provider's window (its `context_window` or `num_ctx`, else the chat's).
+    window: Option<i64>,
+    /// The serving provider's `max_tokens`: the most its model writes in one answer.
+    most: Option<i64>,
     /// The agent's pass in flight its helpers work for ([`crate::life`]): they end with it.
     /// `None`: a verb's pass.
     pub(crate) epoch: Option<u64>,
@@ -159,9 +163,13 @@ impl Pass {
         let call_form = crate::remote_provider::call_form_of(&meta);
         let mut pass = Self::with_model(provider, self_id, state, &meta, model, call_form);
         let serving = pass.provider_id.as_deref().unwrap_or(self_id.as_str());
-        pass.long_over = crate::helpers::agent_meta(&AgentId::from(serving), kernel)
-            .get("long_context_tokens")
-            .and_then(Value::as_i64);
+        let served = crate::helpers::agent_meta(&AgentId::from(serving), kernel);
+        let named = |m: &Map<String, Value>, k: &str| m.get(k).and_then(Value::as_i64);
+        pass.long_over = named(&served, "long_context_tokens");
+        pass.window = [&served, &meta]
+            .into_iter()
+            .find_map(|m| named(m, "context_window").or_else(|| named(m, "num_ctx")));
+        pass.most = named(&served, "max_tokens");
         next(rec, pass).await;
     }
 
@@ -242,6 +250,8 @@ impl Pass {
             provider_id,
             call_form,
             long_over: None,
+            window: None,
+            most: None,
             epoch: None,
             events: Mutex::new(trace::Events::default()),
             sizes: Mutex::new(BTreeMap::new()),
@@ -324,6 +334,7 @@ impl Pass {
         );
         next.epoch = self.epoch;
         next.long_over = self.long_over;
+        (next.window, next.most) = (self.window, self.most);
         let moved = self.take_events();
         *next.events() = moved;
         Some(next)
@@ -414,6 +425,30 @@ impl Pass {
     #[must_use]
     pub(crate) fn tokens_all(&self, messages: &[Value]) -> i64 {
         messages.iter().map(|m| self.tokens(m)).sum()
+    }
+
+    /// The `max_tokens` of a side call that asks `messages` for a text of `budget` tokens:
+    /// the budget and [`crate::constants::THINK_ALLOWANCE`] for the thinking before it, cut
+    /// to what the provider's window and its own `max_tokens` leave (an endpoint refuses a
+    /// bound over either), never under [`crate::constants::THINK_ALLOWANCE_MIN`].
+    #[must_use]
+    pub(crate) fn side_bound(&self, messages: &[Value], budget: i64) -> i64 {
+        use crate::constants::{THINK_ALLOWANCE, THINK_ALLOWANCE_MIN};
+        // the prompt is an estimate, and dense text holds more tokens than it says
+        let prompt = self.tokens_all(messages) * 5 / 4;
+        let room = self.window.map(|w| w - prompt);
+        [room, self.most]
+            .into_iter()
+            .flatten()
+            .fold(budget + THINK_ALLOWANCE, i64::min)
+            .max(budget + THINK_ALLOWANCE_MIN)
+    }
+
+    /// A pass whose provider has the window `window` and writes `most` at a time (tests).
+    #[cfg(test)]
+    pub(crate) fn bounded_for_test(mut self, window: Option<i64>, most: Option<i64>) -> Self {
+        (self.window, self.most) = (window, most);
+        self
     }
 
     /// THE REPORT READ, after a request's stream ended: the endpoint's report. When it
