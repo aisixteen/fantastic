@@ -1648,3 +1648,33 @@ async fn a_cap_the_window_has_no_room_for_is_not_sent() {
         .collect();
     assert_eq!(caps, [Value::Null, json!(64000), json!(64000)]);
 }
+
+/// A DROPPED STREAM IS THE LINK (#1320): a body that breaks, and one that closes before its
+/// terminal event, are transient; a terminal event that says incomplete is the pass's own.
+#[tokio::test]
+async fn a_dropped_stream_is_a_link_failure_and_an_incomplete_answer_is_not() {
+    let first = |ep: String| async move {
+        let p = provider(ep, 100, Map::new());
+        let mut s = p.chat(&msgs(), None).await.map_err(|e| e.message).unwrap();
+        loop {
+            match s.next().await.expect("the stream raises") {
+                Ok(_) => {}
+                Err(e) => return e,
+            }
+        }
+    };
+    let half = sse(&[json!({"type": "response.output_text.delta", "delta": "half"})]);
+    let body = half.clone();
+    let (port, _log) = raw_stub(|_| cut_response("text/event-stream", "event: x\n\n")).await;
+    let broken = first(format!("http://127.0.0.1:{port}/v1/responses")).await;
+    let (_closed, ep) = serve(body).await;
+    let closed = first(ep).await;
+    let (_cut, ep) = serve(text(&["x"], "incomplete", Some("max_output_tokens"))).await;
+    let incomplete = first(ep).await;
+    assert_eq!(
+        [&broken, &closed, &incomplete].map(ProviderError::is_transient),
+        [true, true, false],
+        "{broken} / {closed} / {incomplete}"
+    );
+}
+

@@ -202,6 +202,7 @@ impl Provider for OpenAiProvider {
         let st = SseState {
             buf: Vec::new(),
             wrap: ThinkWrap::new(fantastic_ai::grammar::Grammar::shipped()),
+            saw_end: false,
             report: Arc::clone(&self.report),
             usage: self.usage.clone(),
             // a main pass runs at the record's bound; a side call names its own
@@ -254,7 +255,11 @@ fn consume_sse(
                         if let Some(m) = st.wrap.close_marker() {
                             pending.push_back(Ok(ProviderEvent::Token(m.to_string())));
                         }
-                        if let Some(e) = main_pass_cut(&st) {
+                        if !st.saw_end {
+                            pending.push_back(Err(ProviderError::transport(
+                                REFUSALS.render("no_finish_reason", &[("endpoint", &endpoint)]),
+                            )));
+                        } else if let Some(e) = main_pass_cut(&st) {
                             pending.push_back(Err(e));
                         }
                         continue;
@@ -288,6 +293,9 @@ fn consume_sse(
 struct SseState {
     buf: Vec<u8>,
     wrap: ThinkWrap,
+    /// The answer's end arrived (a `finish_reason`, or `[DONE]`): a body that closes
+    /// without one was cut, and its text must never read as an answer.
+    saw_end: bool,
     report: ReportCell,
     /// The agent's counts: the reply's `usage` adds to them.
     usage: fantastic_ai::usage::Counter,
@@ -326,7 +334,11 @@ fn decode_line(
         return;
     };
     let data = data.trim_start();
-    if data.is_empty() || data == "[DONE]" {
+    if data == "[DONE]" {
+        st.saw_end = true;
+        return;
+    }
+    if data.is_empty() {
         return;
     }
     let Ok(parsed) = serde_json::from_str::<Value>(data) else {
@@ -340,6 +352,7 @@ fn decode_line(
         )));
         return;
     }
+    st.saw_end |= parsed["choices"][0]["finish_reason"].is_string();
     note_usage(&parsed, &st.report, &st.usage);
     decode_chunk_into(&parsed, &mut st.wrap, out);
 }

@@ -476,6 +476,14 @@ async fn a_stream_without_message_stop_did_not_finish() {
     assert!(e.contains("ended without message_stop"), "{e}");
 }
 
+/// A stream that closes before its `message_stop` is a dropped LINK (#1320): a retry may mend it.
+#[tokio::test]
+async fn a_stream_closed_before_message_stop_is_a_link_failure() {
+    let (_srv, ep) = api(200, sse(&[start(), text("half")])).await;
+    let e = pass_error(&provider(&ep, Arc::new(NoKey))).await;
+    assert!(e.is_transient(), "{:?}: {e}", e.class);
+}
+
 #[tokio::test]
 async fn an_error_event_carries_the_apis_own_message() {
     let err =

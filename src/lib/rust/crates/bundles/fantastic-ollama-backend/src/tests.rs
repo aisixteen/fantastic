@@ -1253,12 +1253,13 @@ async fn a_final_ndjson_line_without_a_newline_still_counts() {
         last_answer(&kernel, &backend).await,
         "Hello world {\"name\":\"done\",\"arguments\":{}}"
     );
-    // and a thinking-only pass cut at EOF (no newline) still closes its span once
+    // and a thinking-only pass (no newline) still closes its span once
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/api/chat"))
         .respond_with(
-            ResponseTemplate::new(200).set_body_string("{\"message\":{\"thinking\":\"hm\"}}"),
+            ResponseTemplate::new(200)
+                .set_body_string("{\"message\":{\"thinking\":\"hm\"},\"done\":true}"),
         )
         .mount(&server)
         .await;
@@ -1610,3 +1611,45 @@ fn provider_ratatui_view_draws_default_and_models() {
         assert!(text.contains(want), "{want} missing in:\n{text}");
     }
 }
+
+/// The errors a pass raises over the NDJSON `body`, and the request it sent, for a provider
+/// with the record fields `extra`.
+async fn pass_over(body: String, extra: Value) -> (Vec<ProviderError>, Value) {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/chat"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(body))
+        .mount(&server)
+        .await;
+    let mut meta = json!({"endpoint": server.uri(), "model": "m"});
+    for (k, v) in extra.as_object().cloned().unwrap() {
+        meta[k] = v;
+    }
+    let p = build_provider_with(
+        meta.as_object().cloned().unwrap(),
+        Arc::new(crate::tests_server::NoKey),
+        Default::default(),
+    );
+    let mut s = p
+        .chat(&[json!({"role": "user", "content": "hi"})], None)
+        .await
+        .expect("pass");
+    let mut errs = Vec::new();
+    while let Some(ev) = s.next().await {
+        errs.extend(ev.err());
+    }
+    let sent = server.received_requests().await.unwrap();
+    (errs, serde_json::from_slice(&sent[0].body).unwrap())
+}
+
+/// A body that closes before its `done` line is a dropped LINK (#1320), never a finished answer.
+#[tokio::test]
+async fn a_stream_closed_before_done_is_a_link_failure() {
+    let half = json!({"message": {"content": "half"}, "done": false});
+    let (errs, _) = pass_over(ndjson_body(&[half.clone()]), json!({})).await;
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert!(errs[0].is_transient(), "{errs:?}");
+    let (errs, _) = pass_over(ndjson_body(&[half, json!({"done": true})]), json!({})).await;
+    assert!(errs.is_empty(), "{errs:?}");
+}
+

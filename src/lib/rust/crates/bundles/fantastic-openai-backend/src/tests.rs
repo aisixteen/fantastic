@@ -4,6 +4,7 @@ fn st() -> SseState {
     SseState {
         buf: Vec::new(),
         wrap: ThinkWrap::new(fantastic_ai::grammar::Grammar::shipped()),
+        saw_end: false,
         report: ReportCell::default(),
         usage: fantastic_ai::usage::Counter::default(),
         main_pass_max: None,
@@ -884,3 +885,56 @@ async fn a_cap_the_window_has_no_room_for_is_not_sent() {
         .collect();
     assert_eq!(caps, [Value::Null, json!(64000), json!(64000)]);
 }
+
+/// The errors a pass raises over the stream `sse`, and the body it sent, for a provider with
+/// the record fields `extra`.
+async fn pass_over(sse: &str, extra: Value) -> (Vec<ProviderError>, Value) {
+    use wiremock::matchers::method;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string(sse),
+        )
+        .mount(&server)
+        .await;
+    let mut meta = json!({"endpoint": format!("{}/v1", server.uri()), "model": "m"});
+    for (k, v) in extra.as_object().cloned().unwrap() {
+        meta[k] = v;
+    }
+    let p = build_provider_with(
+        meta.as_object().cloned().unwrap(),
+        Arc::new(NoKey),
+        fantastic_ai::usage::Counter::default(),
+    );
+    let mut s = p
+        .chat(&[json!({"role": "user", "content": "hi"})], None)
+        .await
+        .expect("pass");
+    let mut errs = Vec::new();
+    while let Some(ev) = s.next().await {
+        errs.extend(ev.err());
+    }
+    let sent = server.received_requests().await.unwrap();
+    (errs, serde_json::from_slice(&sent[0].body).unwrap())
+}
+
+/// A body that closes with neither a `finish_reason` nor `[DONE]` is a dropped LINK (#1320),
+/// never a finished answer; either of the two ends one.
+#[tokio::test]
+async fn a_stream_closed_before_its_end_is_a_link_failure() {
+    let half = "data: {\"choices\":[{\"delta\":{\"content\":\"half\"}}]}\n\n";
+    let (errs, _) = pass_over(half, json!({})).await;
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert!(errs[0].is_transient(), "{errs:?}");
+    for end in [
+        "data: [DONE]\n\n",
+        "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+    ] {
+        let (errs, _) = pass_over(&format!("{half}{end}"), json!({})).await;
+        assert!(errs.is_empty(), "{end}: {errs:?}");
+    }
+}
+

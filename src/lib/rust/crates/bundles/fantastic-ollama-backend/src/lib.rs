@@ -261,6 +261,7 @@ fn consume_ndjson(
                         // A trailing line with no newline is still a chunk.
                         if !st.buf.is_empty() {
                             if let Ok(parsed) = serde_json::from_slice::<Value>(&st.buf) {
+                                st.saw_done |= parsed["done"] == json!(true);
                                 note_usage(&parsed, &st.report, &st.usage);
                                 decode_chunk_into(&parsed, &mut st.wrap, &mut pending);
                             }
@@ -271,6 +272,11 @@ fn consume_ndjson(
                         // deliberation is strippable.
                         if let Some(m) = st.wrap.close_marker() {
                             pending.push_back(Ok(ProviderEvent::Token(m.to_string())));
+                        }
+                        if !st.saw_done {
+                            pending.push_back(Err(ProviderError::transport(
+                                REFUSALS.render("no_done", &[("endpoint", &endpoint)]),
+                            )));
                         }
                         continue;
                     };
@@ -297,6 +303,7 @@ fn consume_ndjson(
                         let Ok(parsed) = serde_json::from_slice::<Value>(trimmed) else {
                             continue;
                         };
+                        st.saw_done |= parsed["done"] == json!(true);
                         note_usage(&parsed, &st.report, &st.usage);
                         decode_chunk_into(&parsed, &mut st.wrap, &mut pending);
                         if pending.back().is_some_and(Result::is_err) {
@@ -316,6 +323,9 @@ fn consume_ndjson(
 struct NdjsonState {
     buf: Vec<u8>,
     wrap: ThinkWrap,
+    /// The `done` line arrived: a body that closes without it was cut, and its text must
+    /// never read as an answer.
+    saw_done: bool,
     report: ReportCell,
     /// The agent's counts: the final chunk's usage adds to them.
     usage: fantastic_ai::usage::Counter,
@@ -326,6 +336,7 @@ impl NdjsonState {
         Self {
             buf: Vec::new(),
             wrap: ThinkWrap::new(fantastic_ai::grammar::Grammar::shipped()),
+            saw_done: false,
             report,
             usage,
         }

@@ -695,8 +695,9 @@ fn consume_sse(
                         if wire_on() {
                             println!("{}", wire_reply_line(&st));
                         }
+                        // no terminal event arrived: the link dropped
                         if let Some(why) = st.finish() {
-                            pending.push_back(Err(ProviderError::raised(why)));
+                            pending.push_back(Err(ProviderError::transport(why)));
                         }
                         continue;
                     };
@@ -704,7 +705,7 @@ fn consume_sse(
                         Ok(bytes) => st.buf.extend_from_slice(&bytes),
                         Err(e) => {
                             finished = true;
-                            pending.push_back(Err(ProviderError::raised(format!(
+                            pending.push_back(Err(ProviderError::transport(format!(
                                 "stream: {}",
                                 error_chain(&e)
                             ))));

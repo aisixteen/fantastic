@@ -1370,7 +1370,7 @@ impl SseState {
             out.push_back(Ok(ProviderEvent::Token(m.to_string())));
         }
         if !self.stopped {
-            out.push_back(Err(ProviderError::raised(REFUSALS.render(
+            out.push_back(Err(ProviderError::transport(REFUSALS.render(
                 "no_message_stop",
                 &[("name", NAME), ("endpoint", &self.endpoint)],
             ))));
