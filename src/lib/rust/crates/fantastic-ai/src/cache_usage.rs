@@ -125,6 +125,7 @@ fn usage_of(found: Vec<(String, Value)>) -> Value {
             completion: int(t, "completion"),
             cache_read: t["cache_read"].as_i64(),
             cache_write: t["cache_write"].as_i64(),
+            ..Counts::default()
         });
         chats.push(json!({"id": id, "totals": t, "hit_ratio": cache["hit_ratio"]}));
     }

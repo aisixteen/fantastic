@@ -709,6 +709,44 @@ async fn cost_from_total() {
     );
 }
 
+/// A LONG REQUEST IS PRICED AS THE PROVIDER PRICES IT (#1321): each request over the
+/// provider's `long_context_tokens` at its long prices, the pass's others at the base ones.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_over_the_long_context_line_costs_the_long_prices() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a) = mk_kernel(&tmp, "u_long").await;
+    for call in [
+        json!({"type": "create_agent", "parent_id": "kernel", "handler_module": HANDLER_MODULE,
+               "id": "u_long_prov", "long_context_tokens": 150,
+               "price_input_long_per_mtok": 2.0, "price_output_long_per_mtok": 10.0,
+               "prices": {"test-model": {"input": 1.0, "output": 5.0, "cache_read": 0.5}}}),
+        json!({"type": "update_agent", "id": a.as_str(), "provider_id": "u_long_prov"}),
+    ] {
+        let r = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(AgentId::from("kernel_state"), call)],
+        )
+        .await
+        .remove(0)
+        .result;
+        assert!(r.get("error").is_none(), "{r}");
+    }
+    let p = Metered::new(vec![
+        Step::says("SUMMARY", rep(151, 4, None, None)),
+        Step::says(foreign(), rep(150, 10, None, None)),
+        Step::says(DONE, rep(200, 20, Some(120), None)),
+    ]);
+    summarize(&kernel, &a, &p).await;
+    answers(&kernel, &a, &p).await;
+    let row = last_row(&kernel, &a).await;
+    assert_eq!(pass_of(&row)["total"], c(381, 34, 120, 0), "{row}");
+    let usd = row["attributes"]["cost"]["usd"].as_f64().expect("priced");
+    // by hand: the base 150 * 1 + 10 * 5; the long (151 + 80) * 2 + 24 * 10, and its cache
+    // read at 0.5 scaled by 2 / 1
+    let want = (150.0 + 50.0 + 231.0 * 2.0 + 240.0 + 120.0) / 1e6;
+    assert!((usd - want).abs() < 1e-12, "{usd} {want}");
+}
+
 // U11
 /// Cleanliness, `pass.rejected / (pass.accepted + pass.rejected)` over the four counts,
 /// equals the hand-computed value for a retried pass (U2) and a stopped one (U3); the
@@ -1150,7 +1188,11 @@ async fn a_fork_counts_from_zero() {
     assert_eq!(running_of(&parents)["total"], c(100, 10, 0, 0), "copied");
     let totals = |st: &Value| st["cache"]["totals"].clone();
     let st = ask(fork.clone(), json!({"type": "context_status"})).await;
-    assert_eq!(totals(&st), uncached(0, 0), "the fork spent nothing yet: {st}");
+    assert_eq!(
+        totals(&st),
+        uncached(0, 0),
+        "the fork spent nothing yet: {st}"
+    );
     answers(&kernel, &fork, &p).await;
     let row = last_row(&kernel, &fork).await;
     assert_eq!(running_of(&row)["total"], c(200, 20, 0, 0), "{row}");

@@ -745,6 +745,7 @@ fn a_pass_is_priced_from_the_serving_providers_prices_and_never_as_zero() {
         completion,
         cache_read: Some(cache_read),
         cache_write: Some(cache_write),
+        ..Default::default()
     };
     let usage = counts(200, 50, 600, 200);
     let c = cost(Some(&usage), &priced, "m-a", None).unwrap();

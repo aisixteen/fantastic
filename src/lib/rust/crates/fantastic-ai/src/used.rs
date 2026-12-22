@@ -29,6 +29,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
+use crate::prices::Tally;
 use crate::provider::ProviderReport;
 use crate::state::BackendState;
 
@@ -54,6 +55,26 @@ pub(crate) struct Counts {
     /// Prompt tokens written to the endpoint's cache, when it reports them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) cache_write: Option<i64>,
+    /// The part of these counts the provider bills at its long-context prices
+    /// ([`Counts::billed`]): the row's cost is made from it, no row keeps it.
+    #[serde(skip)]
+    pub(crate) long: Tally,
+}
+
+/// Two tallies joined, count by count.
+fn joined(a: Tally, b: Tally, f: fn(i64, i64) -> i64) -> Tally {
+    Tally {
+        input: f(a.input, b.input),
+        write_5m: f(a.write_5m, b.write_5m),
+        write_1h: f(a.write_1h, b.write_1h),
+        read: f(a.read, b.read),
+        output: f(a.output, b.output),
+    }
+}
+
+/// `a` less `b`, never below 0.
+fn less(a: i64, b: i64) -> i64 {
+    a.saturating_sub(b).max(0)
 }
 
 impl Counts {
@@ -83,7 +104,36 @@ impl Counts {
             completion: report.completion_tokens.unwrap_or(0).max(0),
             cache_read,
             cache_write,
+            long: Tally::default(),
         })
+    }
+
+    /// [`Self::of`] the request, all of it long when its prompt is over `long_over`, the
+    /// serving provider's `long_context_tokens`.
+    #[must_use]
+    pub(crate) fn billed(report: &ProviderReport, long_over: Option<i64>) -> Option<Self> {
+        let mut c = Self::of(report)?;
+        if long_over.is_some_and(|t| report.prompt_tokens.unwrap_or(0) > t) {
+            c.long = c.tally();
+        }
+        Some(c)
+    }
+
+    /// The counts as the prices take them.
+    fn tally(&self) -> Tally {
+        Tally {
+            input: self.prompt,
+            write_5m: self.cache_write.unwrap_or(0),
+            write_1h: 0,
+            read: self.cache_read.unwrap_or(0),
+            output: self.completion,
+        }
+    }
+
+    /// What is billed at the base prices, and what at the long-context ones.
+    #[must_use]
+    pub(crate) fn tallies(&self) -> (Tally, Tally) {
+        (joined(self.tally(), self.long, less), self.long)
     }
 
     /// The sum, per count.
@@ -94,13 +144,13 @@ impl Counts {
             completion: self.completion.saturating_add(other.completion),
             cache_read: sum(self.cache_read, other.cache_read),
             cache_write: sum(self.cache_write, other.cache_write),
+            long: joined(self.long, other.long, i64::saturating_add),
         }
     }
 
     /// The difference, per count, never below 0; nothing left is no counts at all.
     #[must_use]
     pub(crate) fn minus(self, other: Self) -> Self {
-        let less = |a: i64, b: i64| a.saturating_sub(b).max(0);
         let left = Self {
             prompt: less(self.prompt, other.prompt),
             completion: less(self.completion, other.completion),
@@ -110,6 +160,7 @@ impl Counts {
             cache_write: self
                 .cache_write
                 .map(|n| less(n, other.cache_write.unwrap_or(0))),
+            long: joined(self.long, other.long, less),
         };
         if left.is_zero() {
             return Self::default();
@@ -239,18 +290,17 @@ pub(crate) struct Pending {
     pub(crate) task: Counts,
 }
 
-/// A thrown-away pass attempt's report: its counts wait for the next row's
-/// `pass.rejected`.
-pub(crate) fn reject(state: &BackendState, report: &ProviderReport) {
-    if let Some(c) = Counts::of(report) {
+/// A thrown-away pass attempt's counts: they wait for the next row's `pass.rejected`.
+pub(crate) fn reject(state: &BackendState, counts: Option<Counts>) {
+    if let Some(c) = counts {
         let mut p = state.used_pending.lock().expect("used_pending poisoned");
         p.rejected = p.rejected.plus(c);
     }
 }
 
-/// A task pass's report: its counts wait for the next row's `task`.
-pub(crate) fn task(state: &BackendState, report: &ProviderReport) {
-    if let Some(c) = Counts::of(report) {
+/// A task pass's counts: they wait for the next row's `task`.
+pub(crate) fn task(state: &BackendState, counts: Option<Counts>) {
+    if let Some(c) = counts {
         let mut p = state.used_pending.lock().expect("used_pending poisoned");
         p.task = p.task.plus(c);
     }
@@ -265,12 +315,12 @@ pub(crate) struct Accepted {
 }
 
 impl Accepted {
-    /// The accepted attempt of `state`'s pass, with its report.
+    /// The accepted attempt of `state`'s pass, with its counts.
     #[must_use]
-    pub(crate) fn hold(state: &Arc<BackendState>, report: &ProviderReport) -> Self {
+    pub(crate) fn hold(state: &Arc<BackendState>, counts: Option<Counts>) -> Self {
         Self {
             state: Arc::clone(state),
-            counts: Counts::of(report),
+            counts,
         }
     }
 

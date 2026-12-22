@@ -176,7 +176,10 @@ impl Counter {
     pub fn add_openai(&self, usage: &Value) {
         let n = |v: &Value| v.as_i64().unwrap_or(0);
         let d = &usage["prompt_tokens_details"];
-        let (write, read) = (d["cache_write_tokens"].as_i64(), d["cached_tokens"].as_i64());
+        let (write, read) = (
+            d["cache_write_tokens"].as_i64(),
+            d["cached_tokens"].as_i64(),
+        );
         self.put(Counts {
             input: n(&usage["prompt_tokens"]) - write.unwrap_or(0) - read.unwrap_or(0),
             write,

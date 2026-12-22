@@ -471,7 +471,8 @@ pub(crate) enum PassCost {
 /// The cost of one row's pass, priced from its counts (`used.pass.total`, #766 1.7) with
 /// the serving provider's `prices` ([`crate::prices`], #970): `prompt` at `input`,
 /// `completion` at `output`, `cache_read` at `cache_read` and `cache_write` at
-/// `cache_write_5m`, an unset cache price taking the provider's `defaults`. `None` when
+/// `cache_write_5m`, an unset cache price taking the provider's `defaults`; the counts of a
+/// request over its `long_context_tokens` at its long prices, as its own `usage`. `None` when
 /// the pass counted nothing.
 pub(crate) fn cost(
     counts: Option<&crate::used::Counts>,
@@ -483,18 +484,10 @@ pub(crate) fn cost(
     let Some(entry) = crate::prices::entry(provider_meta, model) else {
         return Some(PassCost::Unpriced);
     };
-    let tally = crate::prices::Tally {
-        input: counts.prompt,
-        write_5m: counts.cache_write.unwrap_or(0),
-        write_1h: 0,
-        read: counts.cache_read.unwrap_or(0),
-        output: counts.completion,
-    };
+    let (base, long) = counts.tallies();
     let priced = crate::prices::PriceBook::of(provider_meta)
         .prices_for(model)
-        .and_then(|p| {
-            crate::prices::cost_of(model, tally, crate::prices::Tally::default(), &p, defaults)
-        });
+        .and_then(|p| crate::prices::cost_of(model, base, long, &p, defaults));
     Some(match priced {
         Some(cost) => PassCost::Priced {
             cost,
