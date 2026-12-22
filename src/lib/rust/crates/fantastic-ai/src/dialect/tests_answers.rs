@@ -3,7 +3,10 @@
 
 use serde_json::{json, Value};
 
-use super::written::{calls_in, calls_said, read_in, send, xml_block, xml_open_of, xml_param};
+use super::written::{
+    calls_in, calls_said, closer, opener, read_in, send, xml_block, xml_open_of, xml_param,
+    NATIVE_ID,
+};
 use super::{by_id, ids, Call, Dialect, Holds, Say, What, XML_ID};
 use crate::grammar::Grammar;
 use crate::model_format::read::{read, Read};
@@ -354,4 +357,38 @@ fn xml_reads_a_megabyte_in_one_pass() {
     };
     let (small, big) = (time(1 << 18), time(1 << 20));
     assert!(big < small * 12, "4 times the size: {small:?} then {big:?}");
+}
+
+/// AN ARGUMENT THAT NEVER CLOSES is told, never left out of the call; so are two calls in one
+/// block, never made one.
+#[test]
+fn a_family_of_texts_drops_no_argument_and_joins_no_calls() {
+    of_each(|id| {
+        let d = by_id(id);
+        if d.holds != Holds::Texts {
+            return;
+        }
+        let read_of = |path: &str| send(id, "files", json!({"type": "read", "path": path}));
+        let next = read_of("next");
+        let bad = read_of("bad");
+        // the tag after the last argument's JSON closes it
+        let end = bad.rfind('}').expect("the payload") + 1;
+        let shut = end + bad[end..].find('>').expect("its closer") + 1;
+        let unclosed = format!("{}{}", &bad[..end], &bad[shut..]);
+        let mut cases = vec![(unclosed, "never closes")];
+        if closer(id) == closer(NATIVE_ID) && opener(id) == opener(NATIVE_ID) {
+            let joined = format!(
+                "{}{}",
+                read_of("one").trim_end_matches(&closer(id)),
+                read_of("two").trim_start_matches(&opener(id))
+            );
+            cases.push((joined, "only 1 of 2 call blocks"));
+        }
+        for (bad, why) in cases {
+            let r = answer(id, &format!("{bad}\n{next}"));
+            assert_eq!(runs(&r), [json!("next")], "{bad}\n{r:?}");
+            let told = r.slips.clone().unwrap_or_else(|| panic!("not told: {r:?}"));
+            assert!(told.contains(why), "{told}");
+        }
+    });
 }

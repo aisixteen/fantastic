@@ -840,6 +840,9 @@ impl Family {
             Holds::Texts => {
                 let first = self.parse(block, &tools(g, &[], |a| text_types(g, a)))?;
                 let calls = self.parse(block, &tools(g, &first, |a| text_types(g, a)))?;
+                if let Some(why) = self.left_out(block).filter(|_| !calls.is_empty()) {
+                    return Err(why);
+                }
                 // an object of a `send` that is no JSON the parser leaves as its text
                 for (c, k) in calls.iter().flat_map(|c| objects(g).map(|k| (c, k))) {
                     let text = c.arguments.get(k).and_then(Value::as_str);
@@ -883,6 +886,69 @@ impl Family {
             return Err(super::unread());
         }
         Ok(calls)
+    }
+
+    /// What a parser of texts leaves out of `block` without a word: an argument that never
+    /// closes, and a second call, whose arguments it gives to the first.
+    fn left_out(&self, block: &str) -> Option<String> {
+        use crate::model_format::{fill, texts};
+        let tags = &self.form.call_tags;
+        let closes = |t: &str| t.starts_with("</");
+        // an argument stands between an opener and the closer the template writes next
+        let around: Vec<(&str, &str)> = tags
+            .windows(2)
+            .filter(|w| !closes(&w[0]) && closes(&w[1]))
+            .map(|w| (w[0].as_str(), w[1].as_str()))
+            .collect();
+        let mut seen = vec![0usize; around.len()];
+        // the block without its arguments
+        let (mut left, mut at) = (String::new(), 0usize);
+        while let Some((open, i)) = around
+            .iter()
+            .enumerate()
+            .filter_map(|(i, (o, _))| block[at..].find(o).map(|n| (at + n, i)))
+            .min()
+        {
+            let (tag, close) = around[i];
+            let body = open + tag.len();
+            let Some(end) = block[body..].find(close).map(|c| body + c) else {
+                let shown = block[open..]
+                    .find('>')
+                    .map_or(tag, |e| &block[open..=open + e]);
+                return Some(fill(
+                    texts::FAULT_NOT_CLOSED,
+                    &[("path", shown), ("close", close)],
+                ));
+            };
+            seen[i] += 1;
+            left.push_str(&block[at..open]);
+            at = end + close.len();
+        }
+        left.push_str(&block[at..]);
+        if seen.iter().any(|n| *n != seen[0]) {
+            // a name with no value, or a value with no name
+            return Some(super::unread());
+        }
+        // an opener written twice in a row opens one call
+        let names = |after: &str| {
+            let after = after.trim_start();
+            !after.is_empty() && !tags.iter().any(|t| after.starts_with(t.as_str()))
+        };
+        let calls = tags
+            .iter()
+            .filter(|t| !closes(t) && !around.iter().any(|(o, _)| o == t))
+            .map(|t| {
+                left.match_indices(t.as_str())
+                    .filter(|(o, _)| names(&left[o + t.len()..]))
+                    .count()
+            })
+            .max()?;
+        (calls > 1).then(|| {
+            fill(
+                texts::FAULT_BLOCKS,
+                &[("read", "1"), ("blocks", &calls.to_string())],
+            )
+        })
     }
 
     /// What the crate's parser reads in `block`, told the tools `known`.
