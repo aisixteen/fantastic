@@ -1602,6 +1602,18 @@ where
                                     &k3,
                                     (settle, pass),
                                     move |(settle, pass), reflected| async move {
+                                        let refused = crate::retrieval::under_a_pass(
+                                            &me4,
+                                            &k4,
+                                            "context_recall",
+                                        );
+                                        if let Some(refused) = refused {
+                                            return settle.with(
+                                                Ok::<_, crate::assembly::BlockFail>(refused),
+                                            );
+                                        }
+                                        // what a paused agent holds is no history yet
+                                        let unread = crate::life::unread_ids(&k4, &me4);
                                         // A dry recall makes no model call, so it uses no pass (#766).
                                         let decl = pass.decl;
                                         crate::retrieval::context_recall(
@@ -1612,7 +1624,7 @@ where
                                             decl,
                                             window,
                                             None,
-                                            Vec::new(),
+                                            unread,
                                             reflected,
                                             settle,
                                             |settle, _pass, r| async move { settle.with(r) },

@@ -734,6 +734,23 @@ pub(crate) fn kept_entry(row: &Value, msg: &Value, res: &str) -> Value {
     e
 }
 
+/// The refusal of a `verb` that rewrites the view while a pass runs: a pass in flight reads
+/// the view, it must not move under it.
+pub(crate) fn under_a_pass(agent_id: &AgentId, kernel: &Kernel, verb: &str) -> Option<Value> {
+    let state = crate::state::state_for(kernel, agent_id);
+    let running = state.life.lock().expect("life poisoned").running;
+    running.then(|| {
+        fantastic_kernel::refusal::refusal_hint(
+            fantastic_kernel::refusal::LOCKED,
+            crate::REFUSALS.render(
+                "recall.running",
+                &[("verb", verb), ("agent_id", agent_id.as_str())],
+            ),
+            crate::REFUSALS.text("recall.running_hint"),
+        )
+    })
+}
+
 /// `context_fold` (operator only — not in the model's howto): fold a chosen
 /// stretch of the agent's VIEW into ONE fold row, the same kind and shape an
 /// automatic fold writes (members in `refs`, reachable by `history {fold}`,
@@ -762,23 +779,10 @@ pub(crate) async fn context_fold(
     model_window: i64,
     settle: crate::steps::Settle,
 ) {
-    use fantastic_kernel::refusal::{bad, refusal_hint, with, BAD_ARG, LOCKED};
+    use fantastic_kernel::refusal::{bad, refusal_hint, with, BAD_ARG};
     let verb = "context_fold";
-    // A pass in flight reads the view: it must not move under it.
-    if crate::state::state_for(kernel, agent_id)
-        .life
-        .lock()
-        .expect("life poisoned")
-        .running
-    {
-        return settle.with(Ok::<_, crate::assembly::BlockFail>(refusal_hint(
-            LOCKED,
-            crate::REFUSALS.render(
-                "recall.running",
-                &[("verb", verb), ("agent_id", &agent_id.to_string())],
-            ),
-            crate::REFUSALS.text("recall.running_hint"),
-        )));
+    if let Some(refused) = under_a_pass(agent_id, kernel, verb) {
+        return settle.with(Ok::<_, crate::assembly::BlockFail>(refused));
     }
     // The view is rendered as the next pass renders it, so the fold
     // persists exactly the view the next pass will send. A primer pins its prefix.

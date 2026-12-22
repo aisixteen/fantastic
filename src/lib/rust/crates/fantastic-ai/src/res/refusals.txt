@@ -198,7 +198,7 @@ new fold
 {verb}: a pass is running for {agent_id}
 
 @@ recall.running_hint
-fold once the running pass has answered
+call it once the running pass has answered
 
 @@ recall.caching_hint
 set caching to none or provider_cache

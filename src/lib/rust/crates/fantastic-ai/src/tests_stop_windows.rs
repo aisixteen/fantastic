@@ -677,3 +677,32 @@ async fn a_message_during_a_cut_is_read_with_the_forced_one() {
         "{next}"
     );
 }
+
+/// A `context_recall` beside a pass is refused, as a `context_fold` is; one of a paused agent
+/// keeps the reply it holds unread whole in the view it writes (#1318).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_recall_moves_no_view_under_a_pass_and_cuts_no_unread_reply() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a, _) = world(&tmp, "sw_recall").await;
+    let s = script(&a, vec![pass(DONE), pass(DONE)], Duration::ZERO);
+    let gate = s.hold_next();
+    say(&kernel, &a, "one").await;
+    assert!(until_passes(&s, 1).await, "the pass never asked");
+    let recall = json!({"type": "context_recall", "dry": true});
+    let beside = op(&kernel, &a, recall.clone()).await;
+    gate.notify_one();
+    assert!(settle(&kernel).await, "the agent never went quiet");
+    op(&kernel, &a, json!({"type": "pause"})).await;
+    let reply = "[reply to 1 · notes read · \"notes\"]\nheld back";
+    say(&kernel, &a, reply).await;
+    let paused = op(&kernel, &a, recall).await;
+    assert!(paused["kept"].as_i64() > Some(0), "{paused}");
+    let held = rows_with(&kernel, &a, "content", reply).await;
+    let view = crate::memory::cached_view(&a, &kernel).expect("a view");
+    let mut listed = view["ids"].as_array().unwrap().iter();
+    let res = listed
+        .rfind(|e| e["id"] == held[0]["id"])
+        .map(|e| &e["res"]);
+    let seen = (&beside["reason"], res);
+    assert_eq!(seen, (&json!("locked"), Some(&json!("full"))));
+}
