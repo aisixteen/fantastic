@@ -761,6 +761,9 @@ impl Handler for CanvasBundle {
 
     async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
         follow::stop(kernel, agent_id);
+        if let Some(host) = Self::host(kernel) {
+            state::purge(&host, agent_id);
+        }
         Ok(())
     }
 

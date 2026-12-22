@@ -1661,3 +1661,21 @@ async fn a_leg_that_is_not_registered_says_no_agent_on_both_channels() {
         assert_eq!(body, None, "{verb}");
     }
 }
+
+/// #1325: the state folder is no more exposed under another letter case, nor through a
+/// link to one deeper in the root.
+#[tokio::test]
+async fn the_state_folder_is_hidden_under_any_letter_case_and_behind_a_link() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = bridge(&tmp, Some(json!(["."]))).await;
+    let s = served(&tmp);
+    for dir in [".Fantastic", "sub/.fantastic"] {
+        std::fs::create_dir_all(s.join(dir)).unwrap();
+        std::fs::write(s.join(dir).join("agent.yaml"), b"can: {}\n").unwrap();
+    }
+    symlink(".fantastic", s.join("sub/state")).unwrap();
+    for path in [".Fantastic/agent.yaml", "sub/state/agent.yaml"] {
+        let r = read(&k, path).await;
+        assert_eq!(r["reason"], "not_found", "{path}: {r}");
+    }
+}

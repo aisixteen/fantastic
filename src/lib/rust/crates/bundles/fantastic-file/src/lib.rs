@@ -579,7 +579,7 @@ fn write_stream_reply(
 /// the bridge's own lines decide (its own tree it reaches by position, so a pump
 /// within itself needs no line). Each end SELF-clamps — the pump only coordinates, never touching bytes, so
 /// an end that refuses refuses the pump. A pump ONTO ITS OWN SOURCE (the sink is the source and
-/// `sink_path` names the same file) is refused.
+/// `sink_path` names the same file, or both ends land on one file of this disk) is refused.
 async fn pump_reply(agent_id: &AgentId, a: &verbs::Pump, kernel: &Arc<Kernel>) -> Value {
     // an end the call leaves out is this bridge; the sink file is the source's by default
     let src = a.source.clone().unwrap_or_else(|| agent_id.0.to_string());
@@ -602,6 +602,7 @@ async fn pump_reply(agent_id: &AgentId, a: &verbs::Pump, kernel: &Arc<Kernel>) -
     // settles the pump. Nothing waits.
     pump_step(Pumping {
         kernel: Arc::clone(kernel),
+        me: agent_id.clone(),
         src_id: AgentId::from(src.as_str()),
         sink_id: AgentId::from(sink.as_str()),
         src,
@@ -626,6 +627,8 @@ struct Pumping {
     kernel: Arc<Kernel>,
     src: String,
     sink: String,
+    /// The bridge that pumps: both ends are its sends.
+    me: AgentId,
     src_id: AgentId,
     sink_id: AgentId,
     spath: String,
@@ -715,6 +718,13 @@ fn pump_read(p: Pumping, read: fantastic_kernel::Outcome) -> PumpStep {
                 ),
             ));
         };
+        if p.first && same_ends(&p) {
+            return p.done(rf::bad(
+                "pump",
+                "sink_path",
+                REFUSALS.text("pump_sink_is_source"),
+            ));
+        }
         let kernel = Arc::clone(&p.kernel);
         let item = Item::new(
             p.sink_id.clone(),
@@ -787,6 +797,45 @@ fn pump_wrote(mut p: Pumping, rmeta: Value, wmeta: Value) -> PumpStep {
     })
 }
 
+/// Are the two ends of a pump one file under two names: two bridges over one folder, a
+/// link, a hard link? Judged on disk when both are file bridges of this kernel, once the
+/// source answered and before the first write empties it; an end this bridge may not
+/// call is that end's to refuse.
+fn same_ends(p: &Pumping) -> bool {
+    let on_disk = |id: &AgentId, path: &str| {
+        let a = p.kernel.resolve_target(id.as_str())?;
+        let rec = a.record();
+        if rec.handler_module.as_deref() != Some(HANDLER_MODULE) {
+            return None;
+        }
+        let root = clamp_root(&rec.meta, &p.kernel, &a.root_path).ok()?;
+        fantastic_fs::resolve(&root, path).ok()
+    };
+    if !p.kernel.may_call(&p.me, "write_stream", &p.sink_id) {
+        return false;
+    }
+    match (on_disk(&p.src_id, &p.spath), on_disk(&p.sink_id, &p.dpath)) {
+        (Some(from), Some(to)) => same_file(&from, &to),
+        _ => false,
+    }
+}
+
+/// Do two paths name one existing entry on disk, whatever names lead to it?
+#[cfg(unix)]
+fn same_file(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (std::fs::metadata(a), std::fs::metadata(b)) {
+        (Ok(a), Ok(b)) => (a.dev(), a.ino()) == (b.dev(), b.ino()),
+        _ => false,
+    }
+}
+
+/// Do two paths name one existing entry on disk, whatever names lead to it?
+#[cfg(not(unix))]
+fn same_file(a: &Path, b: &Path) -> bool {
+    matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
+}
+
 /// Do two pump paths name ONE file — equal once normalised (`./x` is `x`)?
 /// Only a root-relative path to something inside the root is
 /// judged; anything else (absent, absolute, climbing out, the root itself) is its
@@ -846,9 +895,12 @@ pub(crate) fn exposed(allow: &[String], path: &str) -> bool {
 }
 
 /// The kernel's own state folder (`.fantastic/`: records and their lines, the
-/// local channels). No `allow` list exposes it, at any depth.
+/// local channels). No `allow` list exposes it, at any depth, nor under another letter
+/// case: a disk that ignores case opens the same folder.
 pub(crate) fn is_state_path(norm_path: &str) -> bool {
-    norm_path.split('/').any(|s| s == ".fantastic")
+    norm_path
+        .split('/')
+        .any(|s| s.eq_ignore_ascii_case(".fantastic"))
 }
 
 /// Is `path` a directory on the way to an exposed path? (`list` shows it.)
@@ -867,7 +919,15 @@ fn lands_exposed(root: &Path, allow: &[String], path: &str) -> bool {
     let Ok(target) = fantastic_fs::resolve(root, path) else {
         return false;
     };
-    // a link that lands in the state folder serves nothing
+    // a link that lands in the state folder serves nothing, nor does any other name the
+    // disk opens a state folder under
+    let in_state = target
+        .ancestors()
+        .take_while(|a| *a != root)
+        .any(|a| same_file(a, &a.with_file_name(".fantastic")));
+    if in_state {
+        return false;
+    }
     if root
         .join(".fantastic")
         .canonicalize()

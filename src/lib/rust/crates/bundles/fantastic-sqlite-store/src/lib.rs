@@ -55,7 +55,9 @@ use fantastic_kernel::refusal::{
     missing, refusal, refusal_hint, with, BAD_ARG, EXISTS, NOT_ALLOWED, NOT_FOUND, UNHANDLED,
 };
 use fantastic_kernel::{AgentId, Kernel};
-use fantastic_memory_rows::{as_id, may_copy, may_write, row_refs, stage_rows, stage_tables};
+use fantastic_memory_rows::{
+    as_id, image_refs, may_copy, may_write, prunes_everything, row_refs, stage_rows, stage_tables,
+};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
 
@@ -997,9 +999,9 @@ impl SqliteStoreBundle {
         self.tx_folding(id, kernel, f, false).await
     }
 
-    /// [`Self::tx`]; with `fold_wal`, a commit that pruned rows is followed, under the same hold of
-    /// the connection, by a checkpoint into the file that truncates the WAL, so the pruned text is
-    /// gone from the disk and not only from the tables.
+    /// [`Self::tx`]; with `fold_wal`, a commit is followed, under the same hold of the connection,
+    /// by a checkpoint into the file that truncates the WAL, so what a prune removed (text, or an
+    /// image alone) is gone from the disk and not only from the tables.
     async fn tx_folding<F>(&self, id: &AgentId, kernel: &Arc<Kernel>, f: F, fold_wal: bool) -> Value
     where
         F: FnOnce(&Db<'_>) -> Result<Value, Value> + Send + 'static,
@@ -1019,11 +1021,7 @@ impl SqliteStoreBundle {
             match out {
                 Ok(v) => match tx.commit() {
                     Ok(()) => {
-                        if fold_wal
-                            && v.get("pruned")
-                                .and_then(Value::as_u64)
-                                .is_some_and(|n| n > 0)
-                        {
+                        if fold_wal {
                             let _ = c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
                         }
                         v
@@ -1389,6 +1387,7 @@ impl SqliteStoreBundle {
         let wanted: HashSet<i64> = a.ids.iter().flatten().copied().collect();
         let keep: Vec<Value> = a.keep.clone().unwrap_or_default();
         let before = a.before_id;
+        let everything = prunes_everything(&a);
         // The WAL still holds the old frames: the commit is followed by a checkpoint that
         // folds them into the file and truncates it.
         self.tx_folding(
@@ -1398,6 +1397,10 @@ impl SqliteStoreBundle {
                 // the doomed ids are chosen in SQL: no document is loaded to test its `kind`
                 let doomed = db.doomed(&owner, before, &wanted, &keep).map_err(db_err)?;
                 let n = db.delete(&owner, &doomed).map_err(db_err)?;
+                if everything {
+                    db.0.execute("DELETE FROM blobs WHERE owner = ?1", params![owner])
+                        .map_err(db_err)?;
+                }
                 Ok(json!({"pruned": n}))
             },
             true,
@@ -1473,6 +1476,15 @@ impl SqliteStoreBundle {
             }
             let n = rows.len();
             db.insert(&to, &rows).map_err(db_err)?;
+            // the images the rows name go with them: the bytes are kept per owner
+            for image in rows.iter().flat_map(image_refs) {
+                db.0.execute(
+                    "INSERT OR REPLACE INTO blobs (owner, ref, media_type, data)
+                     SELECT ?1, ref, media_type, data FROM blobs WHERE owner = ?2 AND ref = ?3",
+                    params![to, from, image],
+                )
+                .map_err(db_err)?;
+            }
             Ok(json!({"ids": ids, "copied": n}))
         })
         .await
