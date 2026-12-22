@@ -1100,12 +1100,12 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
             // calls written after the answer's `done` are cut and told (#1159); a `stop`
             // ends the chain (#947), so what follows it is cut and no note asks a pass
             let after = crate::model_format::end::after_terminal(&raw, decl)
-                .filter(|(name, _)| name != "stop")
-                .map(|(name, n)| {
+                .filter(|name| name != "stop")
+                .map(|name| {
                     crate::model_format::hint::note(
                         decl.dialect,
                         crate::model_format::hint::Fault::AfterDone,
-                        &[("name", &name), ("n", &n.to_string())],
+                        &[("name", &name)],
                     )
                 });
             (

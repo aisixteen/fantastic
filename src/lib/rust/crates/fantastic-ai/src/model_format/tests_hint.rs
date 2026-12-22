@@ -33,7 +33,11 @@ fn bare(id: &str) -> String {
         let at = whole.find("{\"routing\"").expect("the arguments");
         whole[at..whole.len() - 1].to_string()
     } else {
-        whole.split_once('\n').expect("the opener's line").1.to_string()
+        whole
+            .split_once('\n')
+            .expect("the opener's line")
+            .1
+            .to_string()
     }
 }
 
@@ -327,15 +331,11 @@ fn calls_after_done_are_told_the_same_in_both_forms() {
             2,
             "{id}: the cut stays"
         );
-        let (name, n) = super::end::after_terminal(&raw, of(id)).expect("calls after done");
-        assert_eq!((name.as_str(), n), ("done", 2), "{id}");
-        let told = note(
-            by_id(id),
-            Fault::AfterDone,
-            &[("name", &name), ("n", &n.to_string())],
-        );
+        let name = super::end::after_terminal(&raw, of(id)).expect("calls after done");
+        assert_eq!(name, "done", "{id}");
+        let told = note(by_id(id), Fault::AfterDone, &[("name", &name)]);
         assert!(
-            told.contains("the 2 call(s) written after it did not run"),
+            told.contains("what is written after it did not run"),
             "{id}: {told}"
         );
         notes.push(told);

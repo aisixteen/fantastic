@@ -1,5 +1,5 @@
 //! THE END OF AN ANSWER (#947): the provider reads its stream a block at a time (#1192) and
-//! drops it at the answer's first `done`; the reply's text ends with that `done`.
+//! drops it at the answer's first `done`; what had arrived after it is told, never run.
 
 use super::*;
 use futures_util::StreamExt;
@@ -50,7 +50,14 @@ async fn complete_stops_reading_after_a_whole_done() {
     )
     .unwrap();
     let r = crate::remote_provider::complete(&AgentId::from("p"), &a, &kernel, p).await;
-    assert_eq!(r["text"], json!(head.trim_end()), "{r}");
+    let text = r["text"].as_str().unwrap();
+    let decl = crate::model_format::of(crate::dialect::DEFAULT_ID);
+    assert_eq!(
+        crate::model_format::end::settle(text, decl).0,
+        head.trim_end()
+    );
+    // more of the same `done` is nothing the model lost
+    assert_eq!(crate::model_format::end::after_terminal(text, decl), None);
     let read = pulled.load(Ordering::SeqCst);
     // read a block at a time (#1192): dropped at the first block past the done
     let block = (crate::stream_watch::MIN_BLOCK + crate::model_format::end::HOLD + head.len())
@@ -60,4 +67,34 @@ async fn complete_stops_reading_after_a_whole_done() {
         read <= block && read < total,
         "the stream is dropped at the end: {read} of {total} chunks read (a block: {block})"
     );
+}
+
+/// A call written after the `done` is told, whatever its size: the stream is dropped inside it.
+#[tokio::test]
+async fn a_long_call_after_the_done_is_told_through_the_stream() {
+    use crate::dialect::{written, DEFAULT_ID, XML_ID};
+    let tmp = TempDir::new().unwrap();
+    let kernel = base_kernel(&tmp, |_| {}).await;
+    for id in [DEFAULT_ID, XML_ID] {
+        let head = format!("Checked.\n{}", written::done(id));
+        let report = json!({"type": "send", "text": "the report ".repeat(400)});
+        let p: Arc<dyn Provider> = Arc::new(Runaway {
+            answer: format!("{head}\n{}\n", written::send(id, "lead", report)),
+            size: 8,
+            pulled: Arc::new(AtomicUsize::new(0)),
+        });
+        let a: crate::declared::Complete = serde_json::from_value(
+            json!({"messages": [{"role": "user", "content": "hi"}], "rid": "r1", "call_form": id}),
+        )
+        .unwrap();
+        let r = crate::remote_provider::complete(&AgentId::from("p"), &a, &kernel, p).await;
+        let text = r["text"].as_str().unwrap();
+        let decl = crate::model_format::of(id);
+        assert_eq!(crate::model_format::end::settle(text, decl).0, head, "{id}");
+        assert_eq!(
+            crate::model_format::end::after_terminal(text, decl).as_deref(),
+            Some("done"),
+            "{id}: {text}"
+        );
+    }
 }

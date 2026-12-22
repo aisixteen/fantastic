@@ -120,21 +120,28 @@ fn bad_repeat(raw: &str, decl: &Decl, parts: &[Part]) -> Option<usize> {
     None
 }
 
-/// The calls an answer wrote after the `done` or `stop` it ends at (#1159): that call's
-/// name and how many followed it. `None` when the answer ends otherwise, or nothing
-/// followed. The cut stays (#947); after a `done` the chat tells the model what it left
-/// out, after a `stop` nothing (the chain has ended).
-pub(crate) fn after_terminal(raw: &str, decl: &Decl) -> Option<(String, usize)> {
-    if !matches!(end_of(raw, decl), Some((_, End::Terminal))) {
+/// The `done` or `stop` an answer ends at, by name, when it wrote a call after it (#1159):
+/// a whole one, or one begun where the stream was dropped. `None` when the answer ends
+/// otherwise, or only more of the same call followed, which loses nothing. The cut stays
+/// (#947); after a `done` the chat tells the model that it left something out, after a `stop`
+/// nothing (the chain has ended).
+pub(crate) fn after_terminal(raw: &str, decl: &Decl) -> Option<String> {
+    let parts = decl.dialect.read(raw);
+    let (all, ends) = calls(decl, &parts);
+    let (i, End::Terminal) = first_end(&all)? else {
+        return None;
+    };
+    if end_of(raw, decl)?.1 != End::Terminal {
         return None;
     }
-    let (all, _) = calls(decl, &decl.dialect.read(raw));
-    match first_end(&all) {
-        Some((i, End::Terminal)) if all.len() > i + 1 => {
-            Some((all[i].name.clone(), all.len() - i - 1))
-        }
-        _ => None,
-    }
+    let end = &all[i];
+    let block = parts.iter().find(|p| p.end == ends[i])?;
+    let block = &raw[block.start..block.end];
+    let lost = all[i + 1..].iter().any(|c| c.name != end.name)
+        || parts.iter().filter(|p| p.start >= ends[i]).any(|p| {
+            matches!(p.what, What::Open(..)) && !block.starts_with(raw[p.start..p.end].trim_end())
+        });
+    lost.then(|| end.name.clone())
 }
 
 /// The settle's cut of a finished answer: the text it keeps (up to its first `done` or
