@@ -58,6 +58,7 @@ test("changed re-lists only the parent; a modified file changes nothing", () => 
   m.listed("src", [file("src/one.txt"), file("src/new.txt")]);
   assert.deepEqual(m.changed({ path: "src/one.txt", kind: "modified" }), []);
   assert.deepEqual(m.changed({ path: "docs/x", kind: "added" }), [], "docs is not open");
+  assert.deepEqual(m.changed({ path: "src", kind: "watched" }), [{ kind: "list", path: "src" }], "its watch was sent again: what it missed is read");
   assert.deepEqual(m.changed({ path: "top.txt", kind: "added" }), [{ kind: "list", path: "" }]);
 });
 

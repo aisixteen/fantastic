@@ -217,3 +217,17 @@ test("the page's socket came back: the tree, chats, phases and questions are rea
   vm.dispose();
   assert.equal(page.listening(), 0);
 });
+
+// #1327: the kernel keeps its watches in memory only
+test("a reconnect watches the open folders again, then reads them", async () => {
+  const kernel = fakeKernel({ replies: { tree: { tree: null }, chats: { tree: [] }, reflect: {}, inquiries: { inquiries: [] }, list: { files: [] }, watch_path: {} } });
+  const page = fakePage();
+  const vm = new api.AgentsVM({ agent: fakeAgent(kernel, "list"), bus: { on: () => () => {}, post() {} }, id: "list", page, clock: fakeClock() });
+  vm.setFiles(true);
+  await flush();
+  kernel.calls.length = 0;
+  page.reconnect();
+  await flush();
+  assert.deepEqual(kernel.sent("list").filter((p) => p.path !== undefined), [{ type: "watch_path", path: "." }, { type: "list", path: "." }]);
+  vm.dispose();
+});

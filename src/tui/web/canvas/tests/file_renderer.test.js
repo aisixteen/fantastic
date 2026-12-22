@@ -158,3 +158,17 @@ test("the page's socket came back: the file is read again", async () => {
   vm.dispose();
   assert.equal(page.listening(), 0);
 });
+
+// #1327: the kernel keeps the view's change relay in memory only
+test("a reconnect asks for the view's change relay again, before the read; on a page with the file services too", async () => {
+  const page = fakePage();
+  const { kernel, vm } = make({ replies: { read: lines(0, 1, 1) }, page });
+  await vm.start();
+  page.reconnect();
+  await flush();
+  assert.deepEqual(kernel.sent("v1").map((p) => p.type), ["watch", "kernel_reflect", "read", "watch", "read"]);
+  const served = make({ page: { ...fakePage(), ...page, preview: () => () => {} } });
+  served.vm.relay();
+  page.reconnect();
+  assert.equal(served.kernel.sent("v1", "watch").length, 2);
+});

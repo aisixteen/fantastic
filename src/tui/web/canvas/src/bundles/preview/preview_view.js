@@ -264,7 +264,7 @@ export function mountPreview(ctx, o = {}) {
   const pinnedPath = typeof o["pinned"] === "string" ? o["pinned"] : saved.pinned;
   const vm = new PreviewVM({
     bridge,
-    hub: new WatchHub(bridge, agentChanges(ctx.agent)),
+    hub: new WatchHub(bridge, agentChanges(ctx.agent), ctx.page.onReconnect),
     selfId: ctx.id,
     persist: typeof o["persist"] === "function" ? o["persist"] : () => {},
     files,

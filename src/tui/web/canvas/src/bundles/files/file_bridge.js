@@ -100,10 +100,13 @@ export class WatchHub {
 
   bridge;
   subscribe;
+  onReconnect;
 
-  constructor(bridge, subscribe) {
+  /** `onReconnect(fn) -> off`: the page's (a restarted kernel holds no watch any more). */
+  constructor(bridge, subscribe, onReconnect = () => () => {}) {
     this.bridge = bridge;
     this.subscribe = subscribe;
+    this.onReconnect = onReconnect;
   }
 
   /** Every path held on the bridge by this page. */
@@ -118,7 +121,10 @@ export class WatchHub {
     let mine = this.subs.get(owner);
     if (mine === undefined) this.subs.set(owner, (mine = new Map()));
     mine.set(p, fn);
-    this.off ??= this.subscribe((ev) => this.onEvent(ev));
+    if (this.off === null) {
+      const offs = [this.subscribe((ev) => this.onEvent(ev)), this.onReconnect(() => this.held().forEach((h) => void this.again(h)))];
+      this.off = () => offs.forEach((off) => off());
+    }
     const act = this.ledger.acquire(p, owner);
     try {
       if (act === "watch") {
@@ -139,6 +145,15 @@ export class WatchHub {
   async arm(p) {
     const r = await this.bridge.call({ type: "watch_path", path: wire(p) });
     if (isRefusal(r)) throw new Error(`watch ${p || "."}: ${said(r)}`);
+  }
+
+  /** The bridge let go of `p`, still held here: it is watched again, then its holders, told `watched`, read what they missed. */
+  async again(p) {
+    const arm = this.arm(p);
+    this.arming.set(p, arm);
+    await arm.catch((e) => console.error(`[files] ${e.message}`));
+    if (this.arming.get(p) === arm) this.arming.delete(p);
+    this.tell(p, { path: p, kind: "watched" });
   }
 
   /** Remove `owner`'s hold on `p` from the books; the bridge is told when it was the last. */
@@ -191,15 +206,20 @@ export class WatchHub {
     this.pending.clear();
     for (const c of batch) {
       const parent = parentOf(c.path);
-      for (const mine of [...this.subs.values()]) {
-        for (const [held, fn] of mine) {
-          if (held !== c.path && held !== parent) continue;
-          try {
-            fn(c);
-          } catch (e) {
-            console.error("[files] a change handler threw:", e);
-          }
-        }
+      this.tell(c.path, c);
+      if (parent !== c.path) this.tell(parent, c);
+    }
+  }
+
+  /** The holders of `held` hear the change `c`. */
+  tell(held, c) {
+    for (const mine of [...this.subs.values()]) {
+      const fn = mine.get(held);
+      if (fn === undefined) continue;
+      try {
+        fn(c);
+      } catch (e) {
+        console.error("[files] a change handler threw:", e);
       }
     }
   }

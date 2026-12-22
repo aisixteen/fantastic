@@ -682,11 +682,11 @@ export class AgentsVM extends ViewModel {
     this.own(() => this.clock.clearInterval(t));
   }
 
-  /** Everything the list shows, read again: the tree, the phases, the questions, the open folders
-   *  and each holder's count (the page's socket came back, and what changed meanwhile is read). */
+  /** Everything the list shows, read again: the tree, the phases, the questions, the open folders (watched
+   *  again first: a restarted kernel holds no watch) and each holder's count (the page's socket came back, and what changed meanwhile is read). */
   read() {
     Object.keys(this.#holders).forEach((id) => this.#readHolder(id));
-    return Promise.all([this.#refreshTree(), this.#readPhases(), this.#readInquiries()].concat(Object.keys(this.#watching).map((p) => this.#readDir(p))));
+    return Promise.all([this.#refreshTree(), this.#readPhases(), this.#readInquiries()].concat(Object.keys(this.#watching).map((p) => this.#watchDir(p).then(() => this.#readDir(p)))));
   }
 
   /** Say to the host that the list is here (it answers with `restore`). */
@@ -842,11 +842,12 @@ export class AgentsVM extends ViewModel {
 
   // the files agent holds one watch per shown folder (its `watch_path`); what came or went the agent
   // list publishes (`files_changed`)
+  #watchDir(path) { return this.#call({ type: "watch_path", path: path }); }
   #syncFiles() {
     var plan = watchPlan(wantedWatches(this.filesOn.peek(), this.open.peek()), this.#watching);
     plan.add.forEach((p) => {
       this.#watching[p] = true;
-      this.#call({ type: "watch_path", path: p });
+      this.#watchDir(p);
       this.#readDir(p);
     });
     plan.drop.forEach((p) => {
