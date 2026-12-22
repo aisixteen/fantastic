@@ -55,8 +55,8 @@
 //!   replacing register, a parent arriving after its children, an unregister
 //!   that leaves children behind) rebuilds the whole snapshot: cold.
 
-use super::line::{Line, Target};
-use super::solver::{Act, Basis, Cedar, Sets, Slot as Every, STRUCTURE};
+use super::line::{Level, Line, Target, What};
+use super::solver::{lines_of, Act, Basis, Cedar, Sets, Slot as Every, STRUCTURE};
 use crate::agent::{Agent, AgentId};
 use crate::kernel::Kernel;
 use crate::send::gate::{sample_id, Candidates, Held, PROBE};
@@ -1037,6 +1037,25 @@ impl Compiler {
     }
 }
 
+/// Does the create line `l` force a `can` naming any of `ids`, at any depth?
+fn forces_line_on(l: &Line, ids: &[AgentId]) -> bool {
+    let Level::Create {
+        what: What::Bundles(m),
+        ..
+    } = &l.level
+    else {
+        return false;
+    };
+    m.values()
+        .filter_map(|fields| fields.get("can"))
+        .any(|can| {
+            lines_of(can).iter().any(|f| {
+                matches!(&f.target, Target::Id(t) if ids.iter().any(|i| i.as_str() == t))
+                    || forces_line_on(f, ids)
+            })
+        })
+}
+
 impl Kernel {
     /// Put agent `a` in the tree and compile it. The agent goes into
     /// [`Kernel::agents`] under the writer lock, so a reader that finds it
@@ -1302,7 +1321,10 @@ impl Kernel {
                 ((target == caller || s.node.above(caller, who)) && self.local(caller))
                     || e.is_some_and(|e| e.call_all)
             }
-            Every::Field => e.is_some_and(|e| e.update_all),
+            Every::Field => {
+                (target != caller && s.node.above(caller, who) && self.local(caller))
+                    || e.is_some_and(|e| e.update_all)
+            }
         }
     }
 
@@ -1322,13 +1344,19 @@ impl Kernel {
     }
 
     /// The principals whose lines name any of `ids` as a literal target (the
-    /// index keeps a target whether it is registered or not).
+    /// index keeps a target whether it is registered or not), or force a `can` that does.
     pub(crate) fn line_holders(&self, ids: &[AgentId]) -> Vec<AgentId> {
         let c = self.grants.lock();
         let mut out: HashSet<AgentId> = HashSet::new();
         for id in ids {
             if let Some(ps) = c.by_target.get(id) {
                 out.extend(ps.iter().cloned());
+            }
+        }
+        // a forced line gives its holder nothing, so the index does not have it
+        for (p, s) in &c.sets {
+            if s.lines.iter().any(|l| forces_line_on(l, ids)) {
+                out.insert(p.clone());
             }
         }
         out.into_iter().collect()

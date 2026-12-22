@@ -3863,3 +3863,66 @@ fn a_token_is_twice_its_byte_count_in_lowercase_hex_and_fresh_each_time() {
     assert_ne!(t, token_hex(16));
     assert!(token_hex(0).is_empty());
 }
+
+/// #1324: `update: ["*"]` is handed on by who holds it, stays through the operator's write
+/// and an ancestor's edit, and is not held by who holds some fields only.
+#[tokio::test]
+async fn a_star_update_line_is_handed_on_by_its_holder() {
+    use crate::authz::glue::{can_write, Recipient};
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = mk_v9_kernel(&tmp);
+    op_create(&k, "kernel", "svc", "counting.tools", Value::Null).await;
+    let star = json!({"svc": {"update": ["*"]}});
+    op_create(&k, "kernel", "hub", "counting.tools", star.clone()).await;
+    op_create(&k, "hub", "kid", "counting.tools", star.clone()).await;
+    assert_eq!(meta_of(&k, "kid")["can"], star, "the operator's write");
+    holds(&k, "hub", json!({"kid": {"call": ["reflect"]}}));
+    assert_eq!(meta_of(&k, "kid")["can"], star, "an edit of its parent");
+    let some = json!({"svc": {"update": ["note", "model"]}});
+    op_create(&k, "kernel", "part", "counting.tools", some).await;
+    let line = crate::authz::solver::lines_of(&star).remove(0);
+    for (who, may) in [("hub", true), ("part", false)] {
+        let parent = AgentId::from(who);
+        let to = Recipient::Pending { parent: &parent };
+        let r = can_write(&k, &parent, to, &line);
+        assert_eq!(r.is_ok(), may, "{who}: {r:?}");
+    }
+}
+
+/// #1324: a deleted id leaves the lines a create line forces too, at every depth, so the
+/// create still works and a new agent of that id is reached by none of them.
+#[tokio::test]
+async fn a_deleted_id_leaves_the_lines_a_create_line_forces() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = mk_v9_kernel(&tmp);
+    for id in ["hub", "vault", "other"] {
+        op_create(&k, "kernel", id, "counting.tools", Value::Null).await;
+    }
+    let reads = json!({"vault": {"call": ["get"]}, "other": {"call": ["get"]}});
+    let forced = |can: Value| {
+        json!({"hub": create_line(json!(["*"]), json!({"chatlike": {"can": can, "model": "*", "temperature": "*"}})),
+               "other": {"call": ["get"]}})
+    };
+    holds(&k, "hub", json!({"other": {"call": ["get"]}}));
+    let mut w = forced(reads.clone());
+    w["vault"] = json!({"call": ["get"]});
+    op_create(&k, "kernel", "w", "counting.tools", w).await;
+    op_create(&k, "w", "w_kid", "counting.tools", forced(reads)).await;
+    let r = op_send(&k, json!({"type": "delete_agent", "id": "vault"})).await;
+    assert_eq!(r["deleted"], true, "{r}");
+    let left = forced(json!({"other": {"call": ["get"]}}));
+    assert_eq!(meta_of(&k, "w")["can"], left);
+    assert_eq!(meta_of(&k, "w_kid")["can"], left, "the line below it stays");
+    let r = send_as(
+        &k,
+        "w",
+        "kernel",
+        json!({"type": "create_agent", "parent_id": "hub", "handler_module": "chatlike", "id": "c1"}),
+    )
+    .await;
+    assert_eq!(r["id"], "c1", "{r}");
+    assert_eq!(
+        meta_of(&k, "c1")["can"],
+        json!({"other": {"call": ["get"]}})
+    );
+}
