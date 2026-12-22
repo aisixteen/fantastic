@@ -641,7 +641,7 @@ struct FloodEvidence {
 impl FloodEvidence {
     fn sample(&mut self, st: &Value) {
         let at = self.spawn.elapsed();
-        let ring = self.pty.ring_text();
+        let (ring, _) = self.pty.ring_text();
         if self.first_printed.is_none() && first_printed(&ring).is_some() {
             self.first_printed = Some(at);
         }
@@ -661,7 +661,7 @@ impl std::fmt::Display for FloodEvidence {
             f,
             "after {:?} the child had produced {} bytes; first printed output seen at {:?}; states:",
             self.spawn.elapsed(),
-            self.pty.ring_text().len(),
+            self.pty.ring_text().0.len(),
             self.first_printed,
         )?;
         for (at, bytes, st) in &self.states {
@@ -1125,4 +1125,45 @@ async fn interrupt_reaches_the_command_a_shell_runs() {
             assert_eq!(st["jobs"][0]["exit_code"], 7, "the shell died: {st}");
         }
     }
+}
+
+/// A terminal job that printed more than its ring holds: `printed` counts every line,
+/// `dropped` the lost ones too, and a line keeps the number it was printed under (#1317).
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_terminal_job_counts_the_lines_its_ring_lost() {
+    let tmp = TempDir::new().unwrap();
+    let k = kernel_with(&tmp, "term_lost", json!({"inherit_env": ["PATH"]})).await;
+    let r = start_call(
+        &k,
+        "term_lost",
+        json!({"type": "start", "command": "seq", "args": ["60000"],
+               "pty": {"cols": 80, "rows": 24}}),
+    )
+    .await;
+    let jid = r["job_id"].as_i64().unwrap();
+    ended(&k, "term_lost", jid).await;
+    let t = call(
+        &k,
+        "term_lost",
+        json!({"type": "tail", "job_id": jid, "lines": 2}),
+    )
+    .await;
+    assert_eq!(t["printed"], 60000, "{t}");
+    assert_eq!(t["dropped"], 59998, "{t}");
+    assert_eq!(
+        t["lines"][1],
+        json!({"n": 60000, "stream": "pty", "line": "60000"}),
+        "{t}"
+    );
+    let g = call(
+        &k,
+        "term_lost",
+        json!({"type": "grep", "job_id": jid, "match": "^59000$"}),
+    )
+    .await;
+    assert_eq!(g["matches"][0]["line"], 59000, "{g}");
+    let (scanned, dropped) = (g["scanned"].as_u64(), g["dropped"].as_u64());
+    assert!(dropped > Some(0), "{g}");
+    assert_eq!(scanned.zip(dropped).map(|(s, d)| s + d), Some(60000), "{g}");
 }
