@@ -12,7 +12,7 @@ const MODES: [&str; 2] = ["--headless", "mcp"];
 fn scratch(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("fc-stop-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
-    for sub in ["home", "w", "run"] {
+    for sub in ["home", "w"] {
         std::fs::create_dir_all(d.join(sub)).unwrap();
     }
     d
@@ -25,7 +25,6 @@ fn start(t: &Path, before: &str, mode: &str) -> Child {
         .args([env!("CARGO_BIN_EXE_fantastic"), mode])
         .current_dir(t.join("w"))
         .env("FANTASTIC_HOME", t.join("home"))
-        .env("XDG_RUNTIME_DIR", t.join("run"))
         // held open: `mcp` ends with its stdin
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -76,10 +75,7 @@ fn lock(t: &Path) -> PathBuf {
 
 /// The kernel is up: its MCP channel listens (the last step of a start).
 fn up(t: &Path) -> bool {
-    let folders = std::fs::read_dir(t.join("run")).unwrap().flatten();
-    folders
-        .flat_map(|d| std::fs::read_dir(d.path()).into_iter().flatten().flatten())
-        .any(|e| e.file_name().to_string_lossy().contains("-mcp"))
+    fantastic_tui::local::address(&t.join("w/.fantastic/cli"), fantastic_tui::local::MCP).exists()
 }
 
 #[test]

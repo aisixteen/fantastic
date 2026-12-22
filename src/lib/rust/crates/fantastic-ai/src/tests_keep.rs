@@ -776,12 +776,13 @@ async fn a_stop_during_the_summary_keeps_nothing_and_the_next_pass_asks_once() {
     .remove(0)
     .result;
     assert!(stopped.get("error").is_none(), "{stopped}");
-    gate.notify_one();
     let _ = sent.await;
+    // quiet with the answer still held: the stop alone ended the request
     assert!(
         crate::tests::settle(&kernel).await,
         "the agents never went quiet"
     );
+    gate.notify_one();
     assert_eq!(
         s.passes_served(),
         1,

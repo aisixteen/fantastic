@@ -468,8 +468,8 @@ fn daemon_stderr_has_no_tracing_prefix() {
         "tracing ERROR on stderr: {stderr}"
     );
     assert!(
-        !stderr.contains("agent.yaml"),
-        "a corrupt record is skipped silently: {stderr}"
+        stderr.contains("agents/broken/agent.yaml"),
+        "the record that cannot be read is named: {stderr}"
     );
 }
 

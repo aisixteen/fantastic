@@ -170,10 +170,11 @@ fn alpha(cases: &mut Value) {
                     // a text ref is no row id: refused naming its path, not looked up
                     st["expect"] = json!({"reason": "bad_arg", "arg": "rows[0].refs[0]"});
                 }
-                // a row id or refs of the wrong type: the engine's refusal, naming the path
+                // a number written as text is read by its declared type
                 (_, "append") if send["rows"][0]["id"] == json!("5") => {
-                    st["expect"] = json!({"reason": "bad_arg", "arg": "rows[0].id"});
+                    st["expect"] = json!({"ids": [5]});
                 }
+                // a row id or refs of the wrong type: the engine's refusal, naming the path
                 (_, "append") if send["rows"][0]["id"] == json!(true) => {
                     st["expect"] = json!({"reason": "bad_arg", "arg": "rows[0].id"});
                 }
