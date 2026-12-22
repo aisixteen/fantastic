@@ -576,7 +576,7 @@ impl Rig {
         Ok(why)
     }
 
-    /// The plug's record fields for `create_agent` (no role, no overrides).
+    /// The plug's record fields for `create_agent` (no agent id, no overrides).
     ///
     /// # Panics
     /// When no plug was asked for.
