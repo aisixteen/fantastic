@@ -2019,3 +2019,43 @@ async fn a_strategy_that_changes_nothing_stores_no_compaction() {
         assert_eq!(status["last_projection"]["fired"], json!(false), "{status}");
     }
 }
+
+/// A summary that replaces an earlier one is a change, though every row still fits: it is
+/// stored and sent, not asked again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_summary_lands_when_every_row_after_the_earlier_one_fits() {
+    let one = crate::context::estimate_one(
+        &json!({"role": "user", "content": "padding words go here ".repeat(1000)}),
+    );
+    let paste = move |tokens: i64| {
+        "padding words go here ".repeat((tokens * 1000 / one).try_into().unwrap())
+    };
+    let rig = Rig::summarised(
+        "mc_resum",
+        Some(40_000),
+        done_answer(),
+        // the first compaction's summary is long (asked twice: it leaves room for one row)
+        Box::new(move |n| match n {
+            0 | 1 => format!("LONG-SUMMARY {}", paste(14_000)),
+            _ => format!("SUMMARY-{}", n + 1),
+        }),
+    )
+    .await;
+    rig.say("the goal").await;
+    for tokens in [14_000, 14_000, 5_000] {
+        rig.say(&paste(tokens)).await;
+    }
+    assert_eq!(summary_asks(&rig.s).len(), 2);
+    assert_eq!(of_kind(&rig.rows().await, "compaction"), 1);
+    // over the trigger (32000) with the long summary, under where a compaction lands without
+    rig.say(&format!("the next one: {}", paste(14_000))).await;
+    assert_eq!(summary_asks(&rig.s).len(), 3, "the summary was not asked");
+    assert_eq!(of_kind(&rig.rows().await, "compaction"), 2);
+    let last = rig.chats().pop().unwrap();
+    let text = serde_json::to_string(&last).unwrap();
+    assert!(text.contains("SUMMARY-3") && !text.contains("LONG-SUMMARY"));
+    assert!(text.contains("the goal") && text.contains("the next one"));
+    assert_eq!(notices(&last), 1);
+    rig.say("two").await;
+    assert_eq!(summary_asks(&rig.s).len(), 3, "the summary is asked again");
+}

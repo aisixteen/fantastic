@@ -507,8 +507,14 @@ fn fit(pass: &Pass, who: &For, messages: &[Value]) -> Result<Fitted, ProjectFail
         _ => compact(&body, &earlier, recent, low, pass)?.map_err(ProjectFail::Provider)?,
     };
     // A STRATEGY THAT CHANGED NOTHING is no compaction (`strip` and `fold` act above the
-    // trigger): the request goes as it is, with no notice and no view row
-    if !images_over && proj.folds.is_empty() && proj.body == body && total(&messages) <= b {
+    // trigger): the request goes as it is, with no notice and no view row. A summary is a
+    // change even when every row stays: it replaces the earlier one
+    if !images_over
+        && proj.summary.is_none()
+        && proj.folds.is_empty()
+        && proj.body == body
+        && total(&messages) <= b
+    {
         return Ok(unfired(messages));
     }
     let dropped_pre = body.len().saturating_sub(proj.body.len());
