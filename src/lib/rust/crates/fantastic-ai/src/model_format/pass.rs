@@ -371,12 +371,14 @@ impl Pass {
     }
 
     /// THE WINDOW ESTIMATE of `message` in flight: [`crate::context::estimate_one`] of
-    /// the bytes this pass sends of it ([`super::map::message`]).
+    /// the bytes this pass sends of it: its text the render cache keeps, else mapped here
+    /// ([`super::map::content`]).
     #[must_use]
     pub(crate) fn tokens(&self, message: &Value) -> i64 {
         let shown = Shown::of(message);
+        let source = super::map::canonical(&shown);
         let mut h = Sha256::new();
-        h.update(super::map::canonical(&shown));
+        h.update(&source);
         h.update(
             serde_json::to_vec(&(&shown.role, &shown.images, &shown.cache_mark))
                 .unwrap_or_default(),
@@ -389,7 +391,11 @@ impl Pass {
         if let Some(n) = sizes.get(&key) {
             return *n;
         }
-        let n = crate::context::estimate_one(&super::map::message(self.decl, &self.own, &shown));
+        let content = match self.state.render_cache.kept(self.kind, &shown, &source) {
+            Some(text) => Value::String(text),
+            None => super::map::content(self.decl, &self.own, &shown),
+        };
+        let n = crate::context::estimate_one(&super::map::message_with(&shown, content));
         sizes.insert(key, n);
         n
     }

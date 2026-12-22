@@ -1870,3 +1870,27 @@ async fn queued_pass_serial() {
     assert_eq!((b.rows, b.kept, b.cold), (sb.rows, sb.kept, sb.cold));
     assert_eq!((a.rows, a.kept, a.cold), (sa.rows, sa.kept, sa.cold));
 }
+
+/// THE SIZE OF A KEPT ROW IS READ FROM ITS KEPT TEXT: a new pass that measures the history
+/// maps only what the cache does not hold, and measures the same (#1319).
+#[tokio::test]
+async fn a_warm_pass_measures_its_kept_rows_without_mapping_them() {
+    let r = Count::new("measured");
+    let typed = |state: &Arc<crate::state::BackendState>| {
+        let p = Canned::new("ok");
+        let mut pass =
+            super::pass::Pass::typed_for_test(p, Arc::clone(state), "qwen3", Some("qwen3-8b"));
+        pass.kind = r.name();
+        pass.decl = r.decl();
+        pass
+    };
+    let (first, second) = (rows_n(1, 8, 40), rows_n(1, 9, 40));
+    let state = crate::state::BackendState::new();
+    let _ = pass_view(&typed(&state), &conv(&refs(&first), "go"));
+    let messages = conv(&refs(&second), "next");
+    let before = r.calls();
+    let warm = typed(&state).tokens_all(&messages[1..]);
+    assert_eq!(r.calls() - before, 2, "the new row and the arriving one");
+    let cold = typed(&crate::state::BackendState::new()).tokens_all(&messages[1..]);
+    assert_eq!(warm, cold);
+}
