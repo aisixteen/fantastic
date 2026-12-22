@@ -2506,6 +2506,43 @@ async fn usage_survives_a_restart_through_the_params_store() {
     assert_eq!(got["requests"], json!(2), "{got}");
 }
 
+/// THE TOTAL IS KEPT ONCE (#1321): a provider whose `usage.json` holds it writes no row in
+/// its params store, whose rows nothing removes; one whose file cannot be written keeps it
+/// there.
+#[tokio::test]
+async fn a_total_the_usage_file_holds_is_not_stored_again() {
+    let tmp = TempDir::new().unwrap();
+    let (_srv, ep) = api(200, pass_events(35)).await;
+    let kernel = mk_unbounded_store(&tmp, &ep, "u_rows", json!({})).await;
+    let id = AgentId::from("u_rows");
+    let mut p = provider(&ep, Arc::new(NoKey));
+    p.kernel = Arc::clone(&kernel);
+    p.agent_id = "u_rows".into();
+    p.usage = fresh_usage();
+    let file = tmp.path().join("usage.json");
+    let stored = || async {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        fantastic_ai::remote_provider::kept_usage(&id, &kernel, tx, |tx, v| async move {
+            let _ = tx.send(v);
+        })
+        .await;
+        rx.await.expect("the read ran its next step")
+    };
+    fantastic_kernel::test_support::as_agent(id.clone(), async {
+        p.usage_file = Some(file.clone());
+        drain(&p, None).await.unwrap();
+        drain(&p, None).await.unwrap();
+        let written: Value =
+            serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(written["requests"], json!(2), "{written}");
+        assert_eq!(stored().await, None, "the file holds the total already");
+        p.usage_file = Some(tmp.path().join("no_such_dir/usage.json"));
+        drain(&p, None).await.unwrap();
+        assert_eq!(stored().await.expect("kept")["requests"], json!(3));
+    })
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn usage_since_boot_starts_at_zero() {
     let tmp = TempDir::new().unwrap();

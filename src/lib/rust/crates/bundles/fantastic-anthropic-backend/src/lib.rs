@@ -30,7 +30,8 @@
 //!   mark, the body is the plain one.
 //! - USAGE: each stream's token counts accumulate into the agent's [`Usage`], side
 //!   calls included. The counts persist: every change rewrites the agent's own
-//!   `usage.json` with the running total, so a restart keeps them (#308). The
+//!   `usage.json` with the running total, so a restart keeps them (#308); a total that
+//!   file does not hold (no dir, a refused write) goes to the params store. The
 //!   `usage` verb and `reflect` read them.
 
 #![deny(missing_docs)]
@@ -1056,8 +1057,8 @@ struct StreamLog {
     base: Arc<Mutex<Usage>>,
     /// The sidecar the running total is written to, when the agent has a dir.
     persist_to: Option<std::path::PathBuf>,
-    /// The kernel the agent's params store is reached through: the running total is
-    /// also written there, once a request ends.
+    /// The kernel the agent's params store is reached through: a running total the
+    /// sidecar does not hold is written there, once a request ends.
     kernel: Arc<Kernel>,
 }
 
@@ -1098,7 +1099,8 @@ struct SseState {
     /// The output tokens this stream has already billed to the agent's usage.
     billed_out: i64,
     stopped: bool,
-    /// The running total is already in the params store for this request.
+    /// The running total with this request's counts is kept: in the sidecar, or in the
+    /// params store.
     stored: bool,
     /// This request's usage line is not yet appended to the log.
     line_due: bool,
@@ -1286,11 +1288,13 @@ impl SseState {
     /// process's counts. Every count change is persisted by the event that makes it,
     /// so a stream that dies mid-answer keeps what it had billed. A write error does
     /// not fail the pass: it is kept in `Usage` and reported, as the usage log's is.
-    fn persist(&self) {
+    fn persist(&mut self) {
         let Some(path) = &self.log.persist_to else {
             return;
         };
-        if let Err(e) = write_usage_file(path, &self.total()) {
+        let written = write_usage_file(path, &self.total());
+        self.stored = written.is_ok();
+        if let Err(e) = written {
             self.usage.lock().expect("usage poisoned").log_error = Some(e);
         }
     }
@@ -1302,8 +1306,9 @@ impl SseState {
         base.plus(&boot)
     }
 
-    /// The request is over (stopped, or the stream ended) with counts billed, and the
-    /// params store has not had them yet.
+    /// The request is over (stopped, or the stream ended) with counts billed, and nothing
+    /// holds them yet: every write to the params store is a row more, so a total the sidecar
+    /// holds is not written there too.
     fn store_due(&self, finished: bool) -> bool {
         !self.stored && (self.stopped || finished) && (self.cur.input > 0 || self.billed_out > 0)
     }
