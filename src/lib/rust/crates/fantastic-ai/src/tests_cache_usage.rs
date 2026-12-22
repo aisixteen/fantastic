@@ -41,7 +41,7 @@ fn the_cache_part_matches_the_stored_attributes() {
         // a task pass's trace is not the pass's
         json!({"kind": "trace", "event": "render_cold", "mode": "task", "type": "default", "kept": 99, "kept_endpoint": 99}),
     ];
-    let cache = crate::cache_usage::cache_of(&rows);
+    let cache = crate::cache_usage::cache_of("c", &rows);
     assert_eq!(
         cache["last_pass"],
         json!({"prompt_tokens": 320, "cache_read": 300, "cache_write": 0})
@@ -63,7 +63,7 @@ fn a_cache_part_the_endpoint_did_not_report_is_null_not_zero() {
         "role": "assistant", "content": "ok",
         "attributes": {"window": {"prompt": 80, "cache_read": 20}},
     })];
-    let cache = crate::cache_usage::cache_of(&rows);
+    let cache = crate::cache_usage::cache_of("c", &rows);
     assert_eq!(
         cache["last_pass"],
         json!({"prompt_tokens": 100, "cache_read": 20, "cache_write": null})
@@ -72,7 +72,7 @@ fn a_cache_part_the_endpoint_did_not_report_is_null_not_zero() {
 
 #[test]
 fn a_chat_with_nothing_counted_has_no_ratio_and_no_pass() {
-    let cache = crate::cache_usage::cache_of(&[json!({"role": "user", "content": "hi"})]);
+    let cache = crate::cache_usage::cache_of("c", &[json!({"role": "user", "content": "hi"})]);
     assert_eq!(cache["hit_ratio"], Value::Null);
     assert_eq!(cache["last_pass"], Value::Null);
     assert_eq!(cache["kept"], Value::Null);

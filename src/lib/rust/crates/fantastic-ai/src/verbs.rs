@@ -932,8 +932,9 @@ pub(crate) async fn context_status(
                 settle,
                 move |settle, rows| async move {
                     let mut status = status_of_context(&me2, &k2, model_window, reaction);
-                    status["cache"] =
-                        rows.map_or(Value::Null, |rows| crate::cache_usage::cache_of(&rows));
+                    status["cache"] = rows.map_or(Value::Null, |rows| {
+                        crate::cache_usage::cache_of(me2.as_str(), &rows)
+                    });
                     settle.reply(status);
                 },
             )

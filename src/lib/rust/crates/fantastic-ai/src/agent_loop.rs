@@ -861,7 +861,7 @@ fn assembled(
     let store = store?;
     // a restart keeps counting from the newest row the pass read (#766, 1.7)
     let newest_totals = crate::row_attrs::seed_totals(&store);
-    crate::used::seed(state, &store);
+    crate::used::seed(state, self_id.as_str(), &store);
     let (messages, store_len, read) =
         crate::assembly::assemble_read(self_id, state, kernel, caching, store, &run.me)?;
     // WHAT THIS PASS READS IS READ (#795): a message stored after the tail was taken and

@@ -1114,6 +1114,76 @@ async fn a_failed_request_that_reported_its_counts_is_counted() {
     assert_eq!(pass["pass"]["accepted"], c(200, 20, 0, 0));
 }
 
+/// A FORK COUNTS ITS OWN SPEND (#1321): the rows it was copied carry the parent's totals,
+/// which it neither shows nor goes on from.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fork_counts_from_zero() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a) = mk_kernel(&tmp, "u_fork").await;
+    let p = Metered::new(vec![
+        Step::says(DONE, rep(100, 10, None, None)),
+        Step::says(DONE, rep(200, 20, None, None)),
+    ]);
+    answers(&kernel, &a, &p).await;
+    let ask = |to: AgentId, payload: Value| {
+        let kernel = Arc::clone(&kernel);
+        async move {
+            fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(to, payload)])
+                .await
+                .remove(0)
+                .result
+        }
+    };
+    let made = ask(a.clone(), json!({"type": "subagent", "fork": true})).await;
+    let fork = AgentId::from(made["id"].as_str().unwrap_or_else(|| panic!("{made}")));
+    let parents = last_row(&kernel, &fork).await;
+    assert_eq!(running_of(&parents)["total"], c(100, 10, 0, 0), "copied");
+    let totals = |st: &Value| st["cache"]["totals"].clone();
+    let st = ask(fork.clone(), json!({"type": "context_status"})).await;
+    assert_eq!(totals(&st), zero(), "the fork spent nothing yet: {st}");
+    answers(&kernel, &fork, &p).await;
+    let row = last_row(&kernel, &fork).await;
+    assert_eq!(running_of(&row)["total"], c(200, 20, 0, 0), "{row}");
+    assert_eq!(
+        row["attributes"]["cost"]["running"]["unpriced_passes"],
+        json!(1),
+        "its own pass alone: {row}"
+    );
+    let st = ask(a.clone(), json!({"type": "context_status"})).await;
+    assert_eq!(
+        totals(&st),
+        c(100, 10, 0, 0),
+        "the parent keeps its own: {st}"
+    );
+}
+
+/// A STOPPED REPLY'S PARTIAL ROW CARRIES NO COUNTS (#1321): the totals are the newest
+/// row's that has them, shown and gone on from after a restart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stopped_replys_row_keeps_the_totals() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a) = mk_kernel(&tmp, "u_partial").await;
+    let p = Metered::new(vec![
+        Step::says(DONE, rep(100, 10, None, None)),
+        Step::says(DONE, rep(200, 20, None, None)),
+    ]);
+    answers(&kernel, &a, &p).await;
+    // what a stop stores of a reply it cut (`close_stopped`)
+    put_row(&kernel, &a, json!({"role": "assistant", "content": "half"})).await;
+    let st = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(a.clone(), json!({"type": "context_status"}))],
+    )
+    .await
+    .remove(0)
+    .result;
+    assert_eq!(st["cache"]["totals"], c(100, 10, 0, 0), "{st}");
+    crate::state::drop_state(&kernel, &a);
+    answers(&kernel, &a, &p).await;
+    let row = last_row(&kernel, &a).await;
+    assert_eq!(running_of(&row)["total"], c(300, 30, 0, 0), "{row}");
+}
+
 // U22
 /// A `stop` the model writes is a well-formed call the chat took: `pass.accepted`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

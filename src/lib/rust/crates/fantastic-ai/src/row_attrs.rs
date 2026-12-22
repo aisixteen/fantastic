@@ -437,10 +437,23 @@ pub(crate) fn seed_totals(rows: &[Value]) -> Option<Value> {
     newest_attributes(rows)?.get("totals").cloned()
 }
 
-/// The token counts since the chat's first pass, as the newest assistant row among `rows`
-/// keeps them (`used.running`, #766 1.7), if it has them: a restart keeps counting.
-pub(crate) fn seed_used(rows: &[Value]) -> Option<crate::used::Used> {
-    crate::used::Used::from_value(newest_attributes(rows)?.get("used")?.get("running")?)
+/// The `attributes` of the assistant rows the chat `own` wrote, newest first. A fork's
+/// copied rows are its parent's: the totals they carry are the parent's spend.
+fn own_answers<'a>(rows: &'a [Value], own: &'a str) -> impl Iterator<Item = &'a Value> {
+    rows.iter()
+        .rev()
+        .filter(move |r| {
+            r.get("role").and_then(Value::as_str) == Some("assistant") && chat_wrote(r, own)
+        })
+        .filter_map(|r| r.get("attributes"))
+}
+
+/// The token counts since the first pass of the chat `own`, as its newest assistant row
+/// among `rows` that carries them keeps them (`used.running`, #766 1.7; the row of a stopped
+/// reply carries none): a restart keeps counting.
+pub(crate) fn seed_used(rows: &[Value], own: &str) -> Option<crate::used::Used> {
+    own_answers(rows, own)
+        .find_map(|a| crate::used::Used::from_value(a.get("used")?.get("running")?))
 }
 
 /// The cost of one row's pass ([`cost`]).
@@ -567,13 +580,10 @@ pub(crate) fn cost_value(pass: &PassCost, running: Running) -> Value {
     Value::Object(m)
 }
 
-/// The chat's cost totals as the newest assistant row among `rows` that carries
+/// The cost totals of the chat `own` as its newest assistant row among `rows` that carries
 /// `cost.running` keeps them: a restart keeps counting.
-pub(crate) fn seed_cost(rows: &[Value]) -> Option<Running> {
-    rows.iter()
-        .rev()
-        .filter(|r| r.get("role").and_then(Value::as_str) == Some("assistant"))
-        .find_map(|r| Running::from_value(r.get("attributes")?.get("cost")?.get("running")?))
+pub(crate) fn seed_cost(rows: &[Value], own: &str) -> Option<Running> {
+    own_answers(rows, own).find_map(|a| Running::from_value(a.get("cost")?.get("running")?))
 }
 
 /// `row` with `attributes.source` set to `source` (the agent that sent it; a peer

@@ -172,6 +172,15 @@ test("the head total follows the newest row that carries it and shows nothing wh
   assert.equal(api.runningCost(m), "$0.050");
 });
 
+test("a fork's head total is its own: the rows it was copied carry its parent's (#1321)", () => {
+  const by = (source, r) => { r.attributes.source = source; return r; };
+  const m = api.cmNew("web_a");
+  api.cmSeen(m, [by("lead", costed(5, 0.01, 0.9))], () => null, "fork");
+  assert.equal(api.runningCost(m), "", "the fork spent nothing yet");
+  api.cmSeen(m, [by("fork", costed(9, 0.02, 0.02))], () => null, "fork");
+  assert.equal(api.runningCost(m), "$0.020");
+});
+
 // WHAT THE CHAT'S OWN CALLS RUN (#1290): its jobs and monitors come from its own calls' replies,
 // each kept with the agent the call went to; its job's end message, an `unmonitor`'s reply and the
 // agent's own rows of them end them.
