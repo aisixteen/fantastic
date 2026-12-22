@@ -99,6 +99,7 @@ fn provider(endpoint: String, max_tokens: i64, sampling: Map<String, Value>) -> 
         model: "qwen-test".to_string(),
         key: Arc::new(FixedKey("sk-test")),
         max_tokens,
+        window: None,
         sampling,
         effort: None,
         report: ReportCell::default(),
@@ -1614,4 +1615,36 @@ async fn image_support_comes_from_the_capabilities_setting_not_detection() {
     let r = ask(&kernel, &id, json!({"type": "reflect"})).await;
     assert_eq!(r["capabilities"]["vis"], kept["vis"], "{r}");
     assert_eq!(r["capabilities"]["txt"], json!({"images": false}), "{r}");
+}
+
+/// A `max_tokens` the prompt might not leave room for in the record's `context_window` is not
+/// sent (#1319): a server that counts both against one window would refuse the request.
+#[tokio::test]
+async fn a_cap_the_window_has_no_room_for_is_not_sent() {
+    let (server, ep) = serve(text(&["ok"], "completed", None)).await;
+    let meta = json!({"endpoint": ep, "model": "m", "max_tokens": 64000, "context_window": 65536});
+    let p = build_provider_with(
+        &Arc::new(Kernel::new()),
+        &AgentId::from("resp_window"),
+        meta.as_object().cloned().unwrap(),
+        Arc::new(FixedKey("k")),
+        fantastic_ai::usage::Counter::default(),
+    );
+    let user = |text: String| [json!({"role": "user", "content": text})];
+    for (msgs, bound) in [
+        (user("x".repeat(6000)), None),
+        (user("x".repeat(6000)), Some(64000)),
+        (user("hi".into()), None),
+    ] {
+        let mut s = p.chat(&msgs, bound).await.map_err(|e| e.message).unwrap();
+        while s.next().await.is_some() {}
+    }
+    let caps: Vec<Value> = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| serde_json::from_slice::<Value>(&r.body).unwrap()["max_output_tokens"].clone())
+        .collect();
+    assert_eq!(caps, [Value::Null, json!(64000), json!(64000)]);
 }

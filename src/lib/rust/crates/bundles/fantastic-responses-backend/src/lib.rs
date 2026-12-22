@@ -35,6 +35,7 @@
 #![deny(missing_docs)]
 
 use async_trait::async_trait;
+use fantastic_ai::context::prompt_bound;
 use fantastic_ai::credentials::KeySource;
 use fantastic_ai::declared::metered;
 use fantastic_ai::provider::{
@@ -230,6 +231,10 @@ struct ResponsesProvider {
     /// The key reader, awaited before EACH request.
     key: Arc<dyn KeySource>,
     max_tokens: i64,
+    /// The record's `context_window`. A server may count the prompt AND the output against
+    /// one window and refuse a cap the prompt leaves no room for: a pass whose `max_tokens`
+    /// could overrun it ([`prompt_bound`]) sends none and gets the rest of the window.
+    window: Option<i64>,
     /// The record's `sampling` object, merged VERBATIM into the body after the
     /// fixed fields; it may not name a
     /// key the provider sets itself ([`OWNED_KEYS`]).
@@ -286,10 +291,15 @@ impl Provider for ResponsesProvider {
         body.insert("model".into(), json!(self.model));
         body.insert("input".into(), json!(items));
         // A SIDE CALL'S OWN BOUND (a fold summary's budget) — else the chat's.
-        match max_tokens.filter(|n| *n != 0) {
-            Some(n) => body.insert("max_output_tokens".into(), json!(n)),
-            None => body.insert("max_output_tokens".into(), json!(self.max_tokens)),
-        };
+        let room = self
+            .window
+            .is_none_or(|w| self.max_tokens.saturating_add(prompt_bound(messages)) <= w);
+        if let Some(n) = max_tokens
+            .filter(|n| *n != 0)
+            .or(room.then_some(self.max_tokens))
+        {
+            body.insert("max_output_tokens".into(), json!(n));
+        }
         body.insert("stream".into(), json!(true));
         // STATELESS: the conversation is ai-core's, never the endpoint's.
         body.insert("store".into(), json!(false));
@@ -947,6 +957,7 @@ fn build_provider_with(
         model,
         key,
         max_tokens,
+        window: meta.get("context_window").and_then(Value::as_i64),
         sampling,
         effort: effort_of(&meta),
         report: ReportCell::default(),

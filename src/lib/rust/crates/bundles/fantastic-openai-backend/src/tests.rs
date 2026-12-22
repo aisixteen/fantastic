@@ -184,6 +184,7 @@ async fn http_errors_are_classed_by_the_shared_classifier() {
             temperature: None,
             top_p: None,
             max_tokens: 16,
+            window: None,
             stop: None,
             effort: None,
             key: Arc::new(NoKey),
@@ -841,4 +842,45 @@ async fn a_main_pass_cut_at_max_tokens_fails_naming_it() {
         "{errs:?}"
     );
     assert_eq!(errs[1], None, "a side call's own bound is no failure");
+}
+
+/// A `max_tokens` the prompt might not leave room for in the record's `context_window` is not
+/// sent (#1319): a server that counts both against one window would refuse the request.
+#[tokio::test]
+async fn a_cap_the_window_has_no_room_for_is_not_sent() {
+    use wiremock::matchers::method;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string("data: [DONE]\n\n"),
+        )
+        .mount(&server)
+        .await;
+    let meta = json!({"endpoint": format!("{}/v1", server.uri()), "model": "m",
+        "max_tokens": 64000, "context_window": 65536});
+    let p = build_provider_with(
+        meta.as_object().cloned().unwrap(),
+        Arc::new(NoKey),
+        fantastic_ai::usage::Counter::default(),
+    );
+    let user = |text: String| [json!({"role": "user", "content": text})];
+    for (msgs, bound) in [
+        (user("x".repeat(6000)), None),
+        (user("x".repeat(6000)), Some(64000)),
+        (user("hi".into()), None),
+    ] {
+        let mut s = p.chat(&msgs, bound).await.expect("pass");
+        while s.next().await.is_some() {}
+    }
+    let caps: Vec<Value> = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| serde_json::from_slice::<Value>(&r.body).unwrap()["max_tokens"].clone())
+        .collect();
+    assert_eq!(caps, [Value::Null, json!(64000), json!(64000)]);
 }

@@ -26,6 +26,7 @@
 
 use async_trait::async_trait;
 use fantastic_ai::constants::DEFAULT_PASS_TOKENS;
+use fantastic_ai::context::prompt_bound;
 use fantastic_ai::credentials::KeySource;
 use fantastic_ai::declared::metered;
 use fantastic_ai::provider::{
@@ -66,6 +67,10 @@ struct OpenAiProvider {
     /// The chat's `top_p` knob; `None` sends none, so the server's own setting applies.
     top_p: Option<f64>,
     max_tokens: u64,
+    /// The record's `context_window`. A server may count the prompt AND the output against
+    /// one window and refuse a cap the prompt leaves no room for: a pass whose `max_tokens`
+    /// could overrun it ([`prompt_bound`]) sends none and gets the rest of the window.
+    window: Option<i64>,
     /// The chat's `stop` knob (fantastic#632): strings that end the completion, sent as is.
     stop: Option<Value>,
     /// The pass's effort (#965); `None` sends none.
@@ -129,8 +134,16 @@ impl Provider for OpenAiProvider {
             "messages": messages,
             "stream": true,
             "stream_options": {"include_usage": true},
-            "max_tokens": cap,
         });
+        let room = self.window.is_none_or(|w| {
+            i64::try_from(cap)
+                .unwrap_or(i64::MAX)
+                .saturating_add(prompt_bound(&messages))
+                <= w
+        });
+        if max_tokens.is_some() || room {
+            body["max_tokens"] = json!(cap);
+        }
         if let (Some(t), Some(obj)) = (self.temperature, body.as_object_mut()) {
             obj.insert("temperature".into(), json!(t));
         }
@@ -533,6 +546,7 @@ fn build_provider_with(
         temperature: meta.get("temperature").and_then(Value::as_f64),
         top_p: meta.get("top_p").and_then(Value::as_f64),
         max_tokens: pass_tokens(&meta),
+        window: meta.get("context_window").and_then(Value::as_i64),
         stop: stop_of(&meta),
         effort: effort_of(&meta),
         key,

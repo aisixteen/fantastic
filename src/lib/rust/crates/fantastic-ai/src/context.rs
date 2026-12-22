@@ -60,6 +60,30 @@ pub fn budget(meta: &Map<String, Value>, model_window: i64) -> i64 {
     (resolve_context_window(meta, model_window) - output_reserve(meta)).max(BUDGET_FLOOR)
 }
 
+/// Tokens a chat template adds around one message (role markers, separators) — a
+/// generous bound (Qwen's ChatML adds ~5).
+pub const MESSAGE_OVERHEAD: i64 = 16;
+
+/// An UPPER bound on the prompt's tokens: every byte of each message's role and
+/// content (a byte-level BPE token is at least one byte) plus
+/// [`MESSAGE_OVERHEAD`] per message. Never below the server's count, so a pass it
+/// lets keep its `max_tokens` fits the window.
+#[must_use]
+pub fn prompt_bound(messages: &[Value]) -> i64 {
+    messages
+        .iter()
+        .map(|m| {
+            let role = m.get("role").map(crate::helpers::shown).unwrap_or_default();
+            let content = match m.get("content") {
+                Some(Value::String(s)) => s.len(),
+                Some(v) => serde_json::to_string(v).map_or(0, |s| s.len()),
+                None => "null".len(),
+            };
+            i64::try_from(role.len() + content).unwrap_or(i64::MAX) + MESSAGE_OVERHEAD
+        })
+        .sum()
+}
+
 /// The agent's configured `recent_n` (verbatim recent messages kept by
 /// compact/truncate); its range and default are the record's declared ones.
 pub fn recent_n(meta: &Map<String, Value>) -> usize {

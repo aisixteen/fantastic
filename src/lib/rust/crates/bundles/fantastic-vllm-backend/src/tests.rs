@@ -611,7 +611,10 @@ async fn a_cap_the_prompt_leaves_no_room_for_sends_no_max_tokens() {
     p.window = Some(65536);
     let big = vec![json!({"role": "user", "content": "x".repeat(6000)})];
     drain(&p, &big, None).await.expect("big");
-    assert_eq!(prompt_bound(&big), 4 + 6000 + MESSAGE_OVERHEAD);
+    assert_eq!(
+        prompt_bound(&big),
+        4 + 6000 + fantastic_ai::context::MESSAGE_OVERHEAD
+    );
     drain(&p, &hi(), None).await.expect("small");
     let sent = bodies(&server).await;
     assert!(sent[0].get("max_tokens").is_none(), "{:?}", sent[0]);
