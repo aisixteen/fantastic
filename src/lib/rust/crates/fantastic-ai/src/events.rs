@@ -1,9 +1,9 @@
 //! Event routing + the status phase machine.
 //!
-//! Per the LLM contract, stream events go to the originating caller ONLY, by ONE
-//! rule: every event lands on the BACKEND's inbox tagged with its `client_id`, and
-//! each view watching the agent (the browser's WS subscription, the terminal) filters
-//! to its own id. No fan-out to other agents, and no agent is found by a fixed id.
+//! Stream events go out by ONE rule: every event lands on the BACKEND's inbox tagged with
+//! the `client_id` of the caller whose pass it is, and each view watching the agent (the
+//! browser's WS subscription, the terminal) draws it, whoever made the call. No fan-out to
+//! other agents, and no agent is found by a fixed id.
 
 use crate::helpers::now_secs;
 use crate::state::BackendState;

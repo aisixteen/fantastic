@@ -64,7 +64,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 .who.muted .msg{background:var(--fc-color-surface-well);color:var(--fc-color-text-muted);box-shadow:none;font:12px/1.45 var(--fc-font-family-mono)}
 .msg.not-sent{opacity:.5;text-decoration:line-through}
 .who.queued{max-width:100%;opacity:.6;font-style:italic}
-.live-status{align-self:flex-start;font-size:12px;font-style:italic;color:var(--fc-color-text-muted);animation:pulse var(--fc-duration-think) var(--fc-easing-in-out) infinite}
+.live-status{align-self:flex-start;max-width:100%;overflow-wrap:anywhere;font-size:12px;font-style:italic;color:var(--fc-color-text-muted);animation:pulse var(--fc-duration-think) var(--fc-easing-in-out) infinite}
 .live-status[hidden]{display:none}
 .down{flex:none;align-self:center;height:28px;margin:4px 0;padding:0 14px;border:0;border-radius:var(--fc-radius-pill);background:var(--fc-color-surface-button);color:var(--fc-color-text-subtle);font-size:12px}
 .down[hidden]{display:none}
@@ -176,7 +176,9 @@ var FROM = /^\[from ([^\]\s·]+)[^\]]*\]\s*/;
 var SPOT = /\n?\[at (-?\d+),(-?\d+)\]$/;
 var SETUP_BLOCK = /\n\[canvas setup\][\s\S]*$/;
 var THINK = /<think>[\s\S]*?(?:<\/think>|$)/g;
-var REPLY_HEAD = /^\[reply to \d+ · ([^\]·]+?)(?: · [^\]]*)?\]/;
+var REPLY_HEAD = /^\[reply to (?:\d+|-) · ([^\]·]+?)(?: · [^\]]*)?\]/;
+// the answer whose call a reply's header names (its row id), and the reply's place among its replies
+var REPLY_AT = / · ↑(\d+)(?: · (\d+) of (\d+) in batch [^\]·]*)?(?: · \d+ still running)?\]$/;
 var MONITOR_HEAD = /^\[monitor (\d+) · job (\d+) · from (.+?) call (\S+?)(?: · "([^"]*)")?( · job ended)?\]\s*/;
 var MALFORMED = "[malformed call — nothing ran]";
 
@@ -326,52 +328,74 @@ export function monitorOf(text, writer, own) {
   if (!m) return null;
   return { tag: "monitor " + m[1] + " · job " + m[2] + (m[5] ? ' "' + m[5] + '"' : "") + (m[6] ? " · ended" : ""), lines: f.text.slice(m[0].length).replace(/\s+$/, "") };
 }
-// the calls a text makes: one entry each (a cut-off call head still counts one)
-export function callsOf(text) {
+// the agents a `send`'s `to` names (one, or a list): the kernel sends each its own call, and
+// `target_id` is not read then
+function recipients(to) {
+  return (Array.isArray(to) ? to : typeof to === "string" ? [to] : [])
+    .map(function (t) { return String(t).trim(); })
+    .filter(function (t) { return t !== ""; });
+}
+// the calls a text makes: one entry each (a cut-off call head still counts one); `waits`: its reply
+// comes to the chat (`own`), so a `send` that hands it to nobody else, never `done`, `keep` and the like
+export function callsOf(text, own) {
   var calls = [];
   callSpans(text).forEach(function (sp) {
-    var target = "", verb = "", name = "";
+    var targets = [""], verb = "", name = "", waits = false;
     if (sp.whole) {
       try {
-        var o = JSON.parse(sp.json), a = o.arguments || {};
+        var o = JSON.parse(sp.json), a = o.arguments || {}, g = a.routing || {};
         name = typeof o.name === "string" ? o.name : "";
-        target = a.routing && typeof a.routing.target_id === "string" ? a.routing.target_id : "";
+        targets = recipients(g.to);
+        if (targets.length === 0) targets = [typeof g.target_id === "string" ? g.target_id : ""];
         verb = a.payload && typeof a.payload.type === "string" ? a.payload.type : "";
+        waits = name === "send" && (g.reply_to === undefined || g.reply_to === "self" || g.reply_to === own);
       } catch (e) { /* not JSON: counts as no call */ }
     } else {
       var n = /"name"\s*:\s*"([^"]*)"/.exec(sp.json), t = /"target_id"\s*:\s*"([^"]*)"/.exec(sp.json), v = /"type"\s*:\s*"([^"]*)"/.exec(sp.json);
-      name = n ? n[1] : ""; target = t ? t[1] : ""; verb = v ? v[1] : "";
+      name = n ? n[1] : ""; targets = [t ? t[1] : ""]; verb = v ? v[1] : "";
     }
-    if (name) calls.push({ target: target || name, verb: verb, args: text.slice(sp.start, sp.end) });
+    if (name) targets.forEach(function (target) {
+      calls.push({ target: target || name, verb: verb, args: text.slice(sp.start, sp.end), waits: waits });
+    });
   });
   return calls;
 }
 // a row that is a tool call (assistant, calls only) or its replies (the next user message the chat
-// wrote: one or several `[reply to …]`; `own`: the chat wrote it, a person's typed one is plain text)
-export function toolOf(role, text, own) {
+// wrote: one or several `[reply to …]`; `own`: the chat wrote it, a person's typed one is plain text;
+// `me`: the chat's id)
+export function toolOf(role, text, own, me) {
   if (role === "assistant" && words(text) === "") {
-    var calls = callsOf(text);
+    var calls = callsOf(text, me);
     if (calls.length > 0) return { calls: calls };
   }
-  if (role === "user" && own && REPLY_HEAD.test(text)) {
-    var replies = [];
-    text.split(/(?=\[reply to \d+ · )/).forEach(function (part) {
-      var r = REPLY_HEAD.exec(part);
-      if (r) replies.push({ label: r[1], text: part.replace(/\s+$/, "") });
-    });
-    return { replies: replies };
-  }
+  if (role === "user" && own && REPLY_HEAD.test(text)) return { replies: repliesIn(text) };
   return null;
 }
-export function newGroup() { return { kind: "tools", calls: [] }; }
-export function addTool(g, t) {
-  if (t.calls) { t.calls.forEach(function (c) { g.calls.push({ id: "", target: c.target, verb: c.verb, args: c.args, reply: null }); }); return; }
-  t.replies.forEach(function (rp) {
-    var open = null;
-    for (var i = 0; i < g.calls.length; i++) if (g.calls[i].reply === null) { open = g.calls[i]; break; }
-    if (open) open.reply = rp.text;
-    else g.calls.push({ id: "", target: "", verb: rp.label, args: "", reply: rp.text });
+// the replies a text holds, each from its header on
+function repliesIn(text) {
+  var replies = [];
+  text.split(/(?=\[reply to (?:\d+|-) · )/).forEach(function (part) {
+    var r = REPLY_HEAD.exec(part);
+    if (!r) return;
+    var at = REPLY_AT.exec(r[0]) || [];
+    replies.push({ label: r[1], text: part.replace(/\s+$/, ""), up: Number(at[1] || 0), k: Number(at[2] || 0), m: Number(at[3] || 0) });
   });
+  return replies;
+}
+// the chat's own row over a kernel start: what it had in flight is over, told in it or not
+var RESTART = "[restart]";
+// the call among `calls` (those a reply comes to, in order) that reply `rp` answers, by its header:
+// a call of the answer it names, with its target and verb, at its place in the batch (counted from
+// the last: the kernel's own texts come before the calls' replies); null: none waits for it
+function askedOf(calls, rp) {
+  var of = calls.filter(function (c) { return !rp.up || c.row === rp.up; });
+  var same = of.filter(function (c) {
+    // "-": refused before it ran, with no verb read, or no target
+    var target = rp.label.replace(/ \S+$/, ""), verb = rp.label.slice(target.length + 1);
+    return c.reply === null && (target === "-" ? c.target === "send" : c.target === target && (verb === "-" || verb === (c.verb || "?")));
+  });
+  var at = of[of.length - 1 - (rp.m - rp.k)];
+  return same.indexOf(at) >= 0 ? at : same[0] || null;
 }
 export function groupTitle(g) {
   var verbs = [];
@@ -406,23 +430,24 @@ export function endsCall(phase) { return ENDS[phase] === 1; }
 var CALM = { "": 1, ok: 1 };
 // the agent's state, as the header shows it: working while a call runs, asks you while an
 // inquiry is open, failed when the last call ended with a failure reason, done after a good one
-export function stateOf(phase, reason, asks) {
+// (`calling`: replies to its calls are out, so it is not done)
+export function stateOf(phase, reason, asks, calling) {
   if (asks > 0) return "asks";
-  if (phase === "thinking" || phase === "streaming" || phase === "tool_calling") return "working";
+  if (phase === "thinking" || phase === "streaming" || calling) return "working";
   if (!CALM[reason || ""]) return "failed";
   return reason === "ok" ? "done" : "idle";
 }
 // "send now" is offered while a reply is being generated: the phases of a running call
-export function sendNowShown(phase) { return phase === "thinking" || phase === "streaming" || phase === "tool_calling"; }
+export function sendNowShown(phase) { return phase === "thinking" || phase === "streaming"; }
 // the `send` call of a typed message: `force` cuts the reply in flight (#1103)
 export function sendArgs(typed, me, force) {
   var a = { type: "send", text: typed, client_id: me };
   if (force) a.force = true;
   return a;
 }
-// the word for a running call, as the tree shows it
+// the word for a working agent: its running pass's phase, as the tree shows it, else its calls run
 export function phaseWord(phase) {
-  return phase === "thinking" ? "thinking" : phase === "streaming" ? "writing" : phase === "tool_calling" ? "using tools" : "";
+  return phase === "thinking" ? "thinking" : phase === "streaming" ? "writing" : "using tools";
 }
 // "asks you · 12 min": the age of the oldest open inquiry (`ts` is seconds since the epoch)
 export function inquiryAge(ts, nowMs) {
@@ -458,55 +483,88 @@ export function bodyOf(m, texts) {
   var full = texts && typeof m.id === "number" ? texts.get(m.id) : undefined;
   return typeof m.bytes === "number" && m.bytes > CUT && typeof full === "string" ? full : head;
 }
-// history rows (+ the thoughts kept on their rows: id -> {text, cut}; + the whole texts: id -> text) -> what the transcript shows, in order;
+// history rows (+ the thoughts kept on their rows: id -> {text, cut}; + the whole texts: id -> text) -> what the transcript shows, in order,
+// each with the `id` of the row it is drawn from;
 // `costOf(row)`: the small cost an assistant row shows (chat_state.js `passCost`)
 export function shapeRows(rows, thoughts, texts, agent, costOf) {
   var out = [];
-  var group = null;
+  var group = null, asked = [];
   var shown = cardRows(rows);
+  function inGroup(c) {
+    if (!group) { group = { id: c.row, kind: "tools", calls: [] }; out.push(group); }
+    group.calls.push(c);
+  }
+  // the calls of row `id`, waiting for their replies (an answer asked again sent none of its own)
+  function called(calls, id, sent) {
+    calls.forEach(function (c) {
+      var x = { target: c.target, verb: c.verb, args: c.args, reply: null, waits: c.waits && sent, row: id };
+      inGroup(x);
+      if (x.waits) asked.push(x);
+    });
+  }
   collapseReports(rows).forEach(function (m) {
     var role = String(m.role || ""), head = bodyOf(m, texts), kind = m.kind || "";
     if (kind === "embed" || kind === "unembed") {
       group = null;
-      if (kind === "embed" && shown[head] === m.id) out.push({ kind: "card", agent: head });
+      if (kind === "embed" && shown[head] === m.id) out.push({ id: m.id, kind: "card", agent: head });
       return;
     }
     var t = thoughts && typeof m.id === "number" ? thoughts.get(m.id) : undefined;
     var writer = writerOf(m, agent);
-    var tool = kind === "notice" ? null : toolOf(role, head, writer === agent);
+    var tool = kind === "notice" ? null : toolOf(role, head, writer === agent, agent);
+    if (tool && tool.calls) { called(tool.calls, m.id, kind !== "attempt"); return; }
     if (tool) {
-      if (!group) { group = newGroup(); out.push(group); }
-      addTool(group, tool);
+      tool.replies.forEach(function (rp) {
+        var c = askedOf(asked, rp);
+        if (c) c.reply = rp.text;
+        else inGroup({ target: "", verb: rp.label, args: "", reply: rp.text, waits: false, row: m.id });
+      });
       return;
     }
+    // a reply told in another row of its own (a refusal before the call ran, a late reply, a restart's)
+    if (role === "user" && writer === agent) {
+      repliesIn(head).forEach(function (rp) {
+        var c = askedOf(asked, rp);
+        if (c) c.reply = rp.text;
+      });
+      if (head.indexOf(RESTART) === 0) asked.forEach(function (c) { c.waits = false; });
+    }
     group = null;
-    if (t) out.push({ kind: "think", text: t.text, cut: t.cut || 0 });
+    if (t) out.push({ id: m.id, kind: "think", text: t.text, cut: t.cut || 0 });
     var bad = role === "user" ? head.indexOf(MALFORMED) : -1;
-    if (bad >= 0) { out.push({ kind: "report", text: head.slice(bad) + (m.repeat ? " ×" + m.repeat : "") }); return; }
+    if (bad >= 0) { out.push({ id: m.id, kind: "report", text: head.slice(bad) + (m.repeat ? " ×" + m.repeat : "") }); return; }
     if (kind === "notice") return;
     // the harness's own re-ask of an answer with no call: for the model, not the person (#1307)
     if (kind === "attempt" && role === "user") return;
     var ex = role === "user" ? execEndText(head) : null;
-    if (ex !== null) { out.push({ kind: "msg", role: "user", sender: "", muted: true, text: ex }); return; }
+    if (ex !== null) { out.push({ id: m.id, kind: "msg", role: "user", sender: "", muted: true, text: ex }); return; }
     var mon = role === "user" ? monitorOf(head, writer, agent) : null;
-    if (mon) { out.push({ kind: "monitor", tag: mon.tag, text: mon.lines }); return; }
+    if (mon) { out.push({ id: m.id, kind: "monitor", tag: mon.tag, text: mon.lines }); return; }
     if (role === "user") {
       var p = personText(head, writer, agent);
-      out.push({ kind: "msg", role: "user", sender: p.sender, text: p.text });
+      out.push({ id: m.id, kind: "msg", role: "user", sender: p.sender, text: p.text });
     } else {
       var w = words(head);
-      if (w !== "") out.push({ kind: "msg", role: "assistant", sender: "", text: w, cost: costOf(m) });
+      if (w !== "") out.push({ id: m.id, kind: "msg", role: "assistant", sender: "", text: w, cost: costOf(m) });
       // the calls written in the same message are a run of their own, after its words
-      var written = w !== "" ? callsOf(head).filter(function (c) { return c.target !== "done"; }) : [];
-      if (written.length > 0) { group = newGroup(); out.push(group); addTool(group, { calls: written }); }
+      var written = w !== "" ? callsOf(head, agent).filter(function (c) { return c.target !== "done"; }) : [];
+      called(written, m.id, kind !== "attempt");
     }
+  });
+  return out;
+}
+// the calls of the shaped rows whose reply is still out, in order
+export function callsOut(items) {
+  var out = [];
+  items.forEach(function (e) {
+    if (e.kind === "tools") e.calls.forEach(function (c) { if (c.waits && c.reply === null) out.push({ target: c.target, verb: c.verb }); });
   });
   return out;
 }
 // the newest `keep` history rows, oldest first: the newest page, then back with `before` until `keep` are drawn
 export async function historyTail(call, keep) {
   keep = keep || 300;
-  var win = [], bytes = 0, lastId = 0, total = 0, failed = false, args = { type: "history" };
+  var win = [], bytes = 0, lastId = 0, total = 0, failed = false, args = { type: "history", limit: keep };
   for (var page = 0; page < 1000 && win.length < keep; page++) {
     var r = await call(args);
     // no rows in the answer: a read that failed (the socket closed under it), never an empty history
@@ -519,7 +577,7 @@ export async function historyTail(call, keep) {
     });
     win = rows.concat(win);
     if (typeof r.next !== "number") break;
-    args = { type: "history", before: r.next };
+    args = { type: "history", before: r.next, limit: keep - win.length };
   }
   if (win.length > keep) win = win.slice(win.length - keep);
   return { rows: win, bytes: bytes, lastId: lastId, earlier: Math.max(0, total - win.length), failed: failed };
@@ -593,7 +651,7 @@ export function inquiryShape(q) {
 // avatar and the pill by the name (the chat's latest line while it is recent, else the call state),
 // the running cost, Stop, Send now, the live status row and the down control
 export function headOf(m, nowMs, st) {
-  var state = stateOf(m.phase, m.reason, m.asks);
+  var state = stateOf(m.phase, m.reason, m.asks, st.cmCalling(m));
   var line = lineShown(m.line, nowMs), age = inquiryAge(m.askTs, nowMs);
   var label = line !== "" ? line : state === "asks" ? "asks you" + (age ? " · " + age : "") : state === "working" ? phaseWord(m.phase) : state === "failed" ? "failed · " + m.reason : "";
   return {
@@ -661,19 +719,21 @@ export class ChatVM extends ViewModel {
   });
   placeholder = computed(() => (this.name.value ? "Message " + this.name.value : "Message"));
 
-  // the entries this view's running call drew live (its parts): not stored yet, so a redraw keeps
+  // the running call's send id, as its events or a status read named it
+  #pass = "";
+  // the entries the running call drew live (its parts): not stored yet, so a redraw keeps
   // them after the rows it draws; they become plain entries when the call ends
   #live = [];
+  // the entries drawn from the stored rows, by what each is drawn from: {entry, says}
+  #stored = new Map();
   // the parts streaming now: stream id -> {entry, kind, text}
   #drafts = {};
-  // the open tool run of this view's call
-  #tail = null;
   // the open inquiry cards by `re`, kept over a redraw (a redraw never takes a card away under a click);
   // this session's answered cards, kept over a redraw; the ones answered here
   #shown = {};
   #answered = [];
   #heldRe = {};
-  // streamed: this view's call drew text live; settling: that call ended, its answer row not read yet
+  // streamed: the running call drew text live; settling: that call ended, its answer row not read yet
   #streamed = false;
   #settling = false;
   #following = false;
@@ -747,15 +807,11 @@ export class ChatVM extends ViewModel {
   }
 
   // ENTRIES: everything drawn goes in order (the view keeps the live status row last)
-  #put(e) {
+  #push(e) {
     const list = this.entries.peek().filter((x) => x !== e);
     list.push(e);
     this.entries.value = list;
     return e;
-  }
-  #push(e) {
-    this.#tail = null;
-    return this.#put(e);
   }
   #remove(e) {
     const list = this.entries.peek();
@@ -765,16 +821,34 @@ export class ChatVM extends ViewModel {
     return this.#push({ kind: "notice", text: text, cls: cls || "" });
   }
 
-  // the shaped rows as entries; a message from another agent carries its meta line
+  // the shaped rows as entries, the ones drawn already kept (#1327): the view keeps a node per
+  // entry, so what the person opened, selected or typed in it stays
   #entriesOf(items) {
+    const before = this.#stored;
+    this.#stored = new Map();
     return items.map((it) => {
-      if (it.kind === "tools") return { kind: "tools", calls: it.calls, rev: signal(0) };
-      if (it.kind === "think") return { kind: "think", text: it.text, cut: it.cut };
-      if (it.kind === "card") return { kind: "card", agent: it.agent };
-      if (it.kind === "report") return { kind: "notice", text: it.text, cls: "report warn" };
-      if (it.kind === "monitor") return { kind: "msg", role: "assistant", text: it.text, meta: it.tag, muted: false, cost: "" };
-      return { kind: "msg", role: it.role, text: it.text, meta: metaOf(it.sender, this.title), muted: it.muted === true, cost: it.cost || "" };
+      const key = it.kind === "card" ? "card " + it.agent : it.kind + " " + it.id;
+      const e = this.#entryOf(it), says = JSON.stringify(e), had = before.get(key);
+      const at = had !== undefined && (had.says === says || it.kind === "tools") ? had.entry : e;
+      if (it.kind === "tools") {
+        if (at === e) e.rev = signal(0);
+        else if (had.says !== says) {
+          at.calls = e.calls;
+          at.rev.value++;
+        }
+      }
+      if (it.id !== undefined) this.#stored.set(key, { entry: at, says: says });
+      return at;
     });
+  }
+  // a shaped row as its entry; a message from another agent carries its meta line
+  #entryOf(it) {
+    if (it.kind === "tools") return { kind: "tools", calls: it.calls };
+    if (it.kind === "think") return { kind: "think", text: it.text, cut: it.cut };
+    if (it.kind === "card") return { kind: "card", agent: it.agent };
+    if (it.kind === "report") return { kind: "notice", text: it.text, cls: "report warn" };
+    if (it.kind === "monitor") return { kind: "msg", role: "assistant", text: it.text, meta: it.tag, muted: false, cost: "" };
+    return { kind: "msg", role: it.role, text: it.text, meta: metaOf(it.sender, this.title), muted: it.muted === true, cost: it.cost || "" };
   }
 
   // this view's pass started: its messages are stored by now, and a queued send settles when its row is read, not here
@@ -786,7 +860,8 @@ export class ChatVM extends ViewModel {
   }
 
   // THE AGENT'S STATE, read again on its events: whether a call runs (any client's), and its
-  // phase while none of this view's own runs
+  // phase while none of this view's own runs. Resolves to the running call's send id ("": none
+  // runs), undefined when the read said nothing
   #followStatus() {
     if (this.disposed) return Promise.resolve();
     return this.#call({ type: "status", client_id: this.me }).then(
@@ -801,6 +876,7 @@ export class ChatVM extends ViewModel {
           else if (!cur && m.phase !== "idle") this.#phase("idle");
         }
         this.#bump();
+        return str(cur, "send_id");
       },
       () => {},
     );
@@ -822,35 +898,21 @@ export class ChatVM extends ViewModel {
   #mine(p) {
     return (!str(p, "client_id") || str(p, "client_id") === this.me) && (!str(p, "source") || str(p, "source") === this.id);
   }
-  #toMe(p) {
-    return str(p, "client_id") === this.me && (!str(p, "source") || str(p, "source") === this.id);
+  // an event of this chat's pass, whoever woke it: every view of the chat draws its parts (#1327)
+  #here(p) {
+    return !str(p, "source") || str(p, "source") === this.id;
+  }
+  // the pass ended: what it drew live are plain entries now, and its text is drawn again from its
+  // stored row, once that row is read; true when it streamed text and its rows are still to come (a
+  // cancelled pass stored its rows before its end is told)
+  #over(why) {
+    const text = this.#streamed && why !== "cancelled";
+    this.#live = [];
+    this.#streamed = false;
+    if (text) this.#settling = true;
+    return text;
   }
 
-  #openGroup() {
-    if (this.#tail) return this.#tail;
-    const g = { kind: "tools", calls: [], rev: signal(0) };
-    this.#put(g);
-    this.#live.push(g);
-    this.#tail = g;
-    return g;
-  }
-  // the agent's call starts or ends a tool call: the open run shows it
-  #tool(t) {
-    const g = this.#openGroup();
-    if (this.st.cmTool(this.model, { target: str(t, "target"), verb: str(t, "verb"), reply: "reply_preview" in t ? str(t, "reply_preview") : undefined })) this.#runsMoved();
-    const id = str(t, "call_id");
-    let c = id ? g.calls.find((x) => x.id === id) : undefined;
-    if (!c) {
-      c = { id: id, target: str(t, "target"), verb: str(t, "verb"), args: JSON.stringify(obj(t, "args"), null, 2), reply: null };
-      g.calls.push(c);
-    }
-    if ("reply_preview" in t) {
-      c.reply = str(t, "reply_preview");
-      if (str(t, "target") === this.id && /^(un)?embed$/.test(str(t, "verb"))) this.#rowsSoon();
-    }
-    g.rev.value++;
-    this.#bump();
-  }
   // a part that streamed ends without being kept: an empty thought goes, a text is marked not sent
   #settle(id, why) {
     const d = this.#drafts[id];
@@ -881,10 +943,16 @@ export class ChatVM extends ViewModel {
         // the agent's status event carries a phase
         if (!ph) break;
         if (endsCall(ph)) this.#soon();
+        else if (ph !== "retrying") this.#pass = sid;
         if (!this.#mine(p)) {
           // another client's call: Stop shows while it runs, its rows are drawn when it ends
-          if (endsCall(ph)) m.stale = true;
-          else {
+          if (endsCall(ph)) {
+            const why = str(det, "reason");
+            if (!this.#over(why)) m.stale = true;
+            // how it ended is the chat's state, whoever woke it (#1327); `paused` and `idle` end no
+            // pass, nor does an `error` of no pass: another agent's reply that did not reach the chat
+            if (why && (sid || why !== "error")) this.#phase(m.phase, why);
+          } else {
             m.running = true;
             if (!m.inflight && ph !== "retrying") this.#phase(ph);
             this.#bump();
@@ -900,25 +968,18 @@ export class ChatVM extends ViewModel {
         if (ph === "thinking" || ph === "streaming") {
           if (!m.inflight || m.inflight.sendId !== sid) this.#promote(sid);
           this.#phase(ph);
-        } else if (ph === "tool_calling") {
-          this.#tool(obj(det, "tool"));
-          this.#phase(ph);
         } else if (endsCall(ph)) {
           if (m.inflight && (!sid || m.inflight.sendId === sid)) m.inflight = null;
-          this.#live = [];
-          // the text it streamed is drawn again from its stored row, once that row is read
-          if (this.#streamed) {
-            this.#streamed = false;
-            this.#settling = true;
-          }
-          this.#phase("idle", str(det, "reason"));
+          const why = str(det, "reason");
+          this.#over(why);
+          if (why === "cancelled") m.stale = true;
+          this.#phase("idle", why);
         }
         break;
       }
       case "part_start": {
-        if (!this.#toMe(p)) break;
+        if (!this.#here(p)) break;
         const kind = str(p, "kind");
-        if (kind === "call") break; // the tool run shows calls
         if (kind === "text") this.#streamed = true;
         const e =
           kind === "thinking"
@@ -930,14 +991,14 @@ export class ChatVM extends ViewModel {
         break;
       }
       case "part_delta":
-        if (!this.#toMe(p)) break;
+        if (!this.#here(p)) break;
         d = this.#drafts[str(p, "stream_id")];
         if (!d) break;
         d.text += str(p, "text");
         if (d.kind === "thinking" || d.kind === "text") d.entry.text.value = d.text;
         break;
       case "part_end":
-        if (!this.#toMe(p)) break;
+        if (!this.#here(p)) break;
         d = this.#drafts[str(p, "stream_id")];
         if (!d) break;
         if (p.ok === false) {
@@ -955,14 +1016,14 @@ export class ChatVM extends ViewModel {
         }
         break;
       case "part_abort":
-        if (this.#toMe(p)) this.#settle(str(p, "stream_id"), str(p, "reason") || "aborted");
+        if (this.#here(p)) this.#settle(str(p, "stream_id"), str(p, "reason") || "aborted");
         break;
       case "done":
         this.#soon();
         if (this.#mine(p)) {
           m.inflight = null;
           this.#bump();
-        } else m.stale = true;
+        } else if (!this.#settling) m.stale = true;
         break;
       // the chat's new line (#709): the head shows it while it is recent
       case "line_summary_changed":
@@ -1063,9 +1124,10 @@ export class ChatVM extends ViewModel {
     if (values.length) this.answer(e, values.join(", "));
   }
 
-  // the person's text of a stored row (a queued send settles by it while its ack is not here yet)
-  #rowPerson(r) {
-    return r.role === "user" ? personText(str(r, "head"), writerOf(r, this.id), this.id).text : null;
+  // the person's text of a stored row, whole where `texts` holds it (a queued send settles by it
+  // while its ack is not here yet)
+  #rowPerson(r, texts) {
+    return r.role === "user" ? personText(bodyOf(r, texts), writerOf(r, this.id), this.id).text : null;
   }
 
   // rows after the last seen: embed cards and the checker's reports arrive as rows, not events
@@ -1076,8 +1138,10 @@ export class ChatVM extends ViewModel {
     const rowsOf = (h) => (h && Array.isArray(h.rows) ? h.rows : []);
     let fresh = m.lastRow > 0 ? rowsOf(await read({ after: m.lastRow })) : [];
     if (this.disposed) return;
-    if (fresh.length === 0) fresh = rowsOf(await read({})).filter((r) => typeof r.id === "number" && r.id > m.lastRow);
+    if (fresh.length === 0) fresh = rowsOf(await read({ limit: this.#keepRows })).filter((r) => typeof r.id === "number" && r.id > m.lastRow);
     if (this.disposed) return;
+    // scrolled up, the rows the person reads stay: none leaves the top for a new one
+    if (!m.following) this.#keepRows += fresh.length;
     // the running cost the head shows until the rows are drawn (a redraw below reads it again)
     const cost = { cost: m.cost, costRow: m.costRow };
     // the rows read settle the queued sends they hold; the person's messages are drawn from the history
@@ -1090,12 +1154,16 @@ export class ChatVM extends ViewModel {
         const have = this.entries.peek().find((e) => e.kind === "card" && e.agent === str(r, "head"));
         if (r.kind === "unembed") {
           if (have) this.#remove(have);
-        } else if (!have) this.#push({ kind: "card", agent: str(r, "head") });
+        } else if (!have) {
+          const e = this.#push(this.#entryOf({ kind: "card", agent: str(r, "head") }));
+          this.#stored.set("card " + e.agent, { entry: e, says: JSON.stringify(e) });
+        }
       } else if (str(r, "head").indexOf(MALFORMED) >= 0) this.#notice(str(r, "head").slice(str(r, "head").indexOf(MALFORMED)), "report warn");
     });
     // the answer row of a call that streamed is stored: its live text (a call form's raw text
-    // among it) gives way to the row as drawn
-    if (this.#settling && fresh.some((r) => r.role === "assistant")) {
+    // among it) gives way to the row as drawn. A pass that broke or was stopped ends in a row of its
+    // own kind, and no event comes after it (#1327)
+    if (fresh.some((r) => r.kind === "error" || r.kind === "stopped" || (this.#settling && r.role === "assistant"))) {
       this.#settling = false;
       m.stale = true;
     }
@@ -1142,8 +1210,14 @@ export class ChatVM extends ViewModel {
     this.st.cmLost(this.model);
     this.#bump();
     this.#readRuns();
-    this.#followStatus().then(() => {
+    this.#followStatus().then((runs) => {
       if (this.disposed) return;
+      // the call that drew live here ended meanwhile (another may run by now): its answer is a stored row
+      if (runs !== undefined && runs !== this.#pass) {
+        this.#live = [];
+        this.#drafts = {};
+        this.#streamed = false;
+      }
       this.#inquiries();
       this.#newRows();
     });
@@ -1173,17 +1247,13 @@ export class ChatVM extends ViewModel {
     this.scrollTo.value = { end: true };
     const q = st.cmQueue(m, typed);
     this.#bump();
-    const drop = () => {
-      st.cmUnqueue(m, q);
-      this.#bump();
-    };
     this.#call(sendArgs(typed, this.me, force === true))
       .then((r) => {
         if (r && typeof r.error === "string") {
-          st.cmUnqueue(m, q);
-          if (this.disposed) return;
-          this.#notice("✕ " + r.error + (typeof r.hint === "string" && r.hint ? " — " + r.hint : ""), "error");
-          drop();
+          const why = "✕ " + r.error + (typeof r.hint === "string" && r.hint ? " — " + r.hint : "");
+          // the socket closed before the ack: it may have come; the rows read next say (`#drawHistory`)
+          if (r.reason === "transport_error") q.cut = why;
+          else this.#returned(q, why);
           return;
         }
         const settled = st.cmAcked(m, q, r ? r.re : undefined);
@@ -1195,13 +1265,14 @@ export class ChatVM extends ViewModel {
         }
         this.#rowsSoon();
       })
-      .catch((e) => {
-        st.cmUnqueue(m, q);
-        if (!this.disposed) {
-          this.#notice("✕ " + e.message, "error");
-          drop();
-        }
-      });
+      .catch((e) => this.#returned(q, "✕ " + e.message));
+  }
+  // send `q` never came: its text is back in the composer (the model's, a gone view's too), with the reason
+  #returned(q, why) {
+    this.st.cmReturned(this.model, q);
+    if (this.disposed) return;
+    this.#notice(why, "error");
+    this.#bump();
   }
   stop() {
     this.#call({ type: "stop" });
@@ -1298,6 +1369,8 @@ export class ChatVM extends ViewModel {
     const m = this.model, st = this.st;
     this.#keepRows = keep;
     m.stale = false;
+    // the sends the socket cut before this read: its rows say whether they came
+    const cut = m.queued.filter((q) => q.cut !== undefined);
     const tl = await historyTail((p) => this.#call(p), keep);
     if (this.disposed) return false;
     // a read that failed keeps what is drawn; the next event or reconnect reads the rows again
@@ -1317,12 +1390,11 @@ export class ChatVM extends ViewModel {
     const texts = textsOf(head);
     // the rows read settle the queued sends they hold (their stored rows are drawn below), and say
     // what the chat's own calls run, from their whole texts where read
-    st.cmSeen(m, tl.rows, (r) => this.#rowPerson(r), this.id);
+    st.cmSeen(m, tl.rows, (r) => this.#rowPerson(r, texts), this.id);
     this.#ran(tl.rows, texts);
-    // this view's running call keeps what it drew live: its rows are not stored yet
+    // the running call keeps what it drew live: its rows are not stored yet
     const list = this.entries.peek();
     const kept = this.#live.filter((e) => list.includes(e));
-    const keptTail = this.#tail && kept[kept.length - 1] === this.#tail ? this.#tail : null;
     // a card answered here goes once its answer is among the rows drawn (`#heldRe` keeps it from being asked again)
     const answers = answersIn(tl.rows, this.id);
     this.#answered = this.#answered.filter((e) => {
@@ -1335,12 +1407,14 @@ export class ChatVM extends ViewModel {
       .filter((e) => !this.#answered.includes(e));
     const first = firstId(tl.rows);
     st.cmDrawn(m, first === undefined ? undefined : first + 1, tl.lastId);
+    const items = shapeRows(tl.rows, thoughtsOf(head), texts, this.id, st.passCost);
+    m.calls = callsOut(items);
     batch(() => {
-      this.entries.value = this.#entriesOf(shapeRows(tl.rows, thoughtsOf(head), texts, this.id, st.passCost)).concat(this.#answered, open, kept);
+      this.entries.value = this.#entriesOf(items).concat(this.#answered, open, kept);
       this.earlier.value = { n: tl.earlier, disabled: false };
       this.#bump();
     });
-    this.#tail = keptTail;
+    if (!tl.failed) cut.filter((q) => m.queued.includes(q)).forEach((q) => this.#returned(q, q.cut));
     return true;
   }
   /** The earlier control: 300 rows more (not while a call of this view runs). */
@@ -1384,13 +1458,12 @@ export class ChatVM extends ViewModel {
     if (snap && typeof snap === "object") {
       const cur = obj(snap, "current");
       m.running = Object.keys(cur).length > 0;
+      this.#pass = str(cur, "send_id");
       if (m.running && cur.is_mine !== true && str(cur, "phase")) this.#phase(str(cur, "phase"));
       if (cur.is_mine === true) {
         // the message it answers is a stored row, drawn above (#1310)
         if (str(cur, "text_so_far")) this.#live.push(this.#push({ kind: "msg", role: "assistant", text: str(cur, "text_so_far"), meta: "", muted: false, cost: "" }));
         m.inflight = { sendId: str(cur, "send_id") };
-        const lt = obj(cur, "last_tool");
-        if (Object.keys(lt).length > 0) this.#tool(lt);
         this.#phase(str(cur, "phase") || "thinking");
       }
       this.#bump();
@@ -1477,6 +1550,8 @@ export function render(root, vm) {
     const box = el("details", "tools"), sum = el("summary"), body = el("div");
     box.dataset.part = "tools";
     box.append(sum, body);
+    // a row per call, kept while its call says the same (its text may be opened)
+    let rows = [];
     const off = effect(() => {
       e.rev.value;
       const title = groupTitle(e);
@@ -1485,15 +1560,21 @@ export function render(root, vm) {
       tn.dataset.part = "tools-name";
       tv.dataset.part = "tools-verbs";
       sum.append(tn, tv);
-      body.textContent = "";
-      e.calls.forEach((c) => {
+      const had = rows;
+      rows = e.calls.map((c, i) => {
+        const says = JSON.stringify(c);
+        if (had[i] && had[i].says === says) return had[i];
         const row = el("div", "call");
         row.dataset.part = "tool-call";
-        row.appendChild(el("div", "ct" + (c.reply === null ? " run" : ""), (c.target ? c.target + " " : "") + c.verb));
+        row.appendChild(el("div", "ct" + (c.reply === null && c.waits ? " run" : ""), (c.target ? c.target + " " : "") + c.verb));
         if (c.args) toolText(el, c.args).forEach((n) => row.appendChild(n));
         if (c.reply !== null) toolText(el, c.reply).forEach((n) => row.appendChild(n));
-        body.appendChild(row);
+        return { row: row, says: says };
       });
+      rows.forEach((r, i) => {
+        if (body.children[i] !== r.row) body.insertBefore(r.row, body.children[i] || null);
+      });
+      while (body.children.length > rows.length) body.children[rows.length].remove();
     });
     return { node: box, off: off };
   };
@@ -1803,7 +1884,7 @@ var CLOCK = {
 export function mount(ctx) {
   // chat_state.js is in front of this text (`chat_bundle.rs`): its steps are the VM's rules
   return attach(ctx, {
-    state: { cmNew, cmQueue, cmUnqueue, cmAcked, cmSeen, cmDrawn, cmPhase, cmTool, cmLost, cmStatus, cmScrolled, cmFollow, cmDownShown, cmSendAction, passCost, runningCost, cmRan, cmJobRow, cmMonitorRows, runsText, runsLines },
+    state: { cmNew, cmQueue, cmReturned, cmAcked, cmSeen, cmDrawn, cmPhase, cmCalling, cmLost, cmStatus, cmScrolled, cmFollow, cmDownShown, cmSendAction, passCost, runningCost, cmRan, cmJobRow, cmMonitorRows, runsText, runsLines },
     clock: CLOCK,
   });
 }

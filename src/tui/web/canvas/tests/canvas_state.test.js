@@ -37,6 +37,7 @@ import {
   titleOf,
   viewOf,
   viewedOf,
+  wentWith,
   wheelZoom,
   zoomStep,
 } from "../src/bundles/canvas/canvas_state.js";
@@ -619,4 +620,10 @@ test("a landing with nothing in it asks the canvas for no presets; one with an i
   assert.equal(asked, 0, "no item, no call");
   await landSteps(EMPTY, [{ item: { kind: "file", path: "a.md" }, x: 0, y: 0 }], presets);
   assert.equal(asked, 1);
+});
+
+// #1327: a frame that only leaves the page keeps what its view held; one whose agent went does not
+test("a frame goes with its agent only when its cell left the canvas: not on a switch in fit, not a guest", () => {
+  const m = model([cell("a"), cell("b", { hidden: true })], { picked: "guest_1" });
+  assert.deepEqual([["a", "a"], ["b", "b"], ["guest_1", keyOf(m, "guest_1")], ["went", "went"]].map(([id, key]) => wentWith(m, id, key)), [false, false, false, true]);
 });

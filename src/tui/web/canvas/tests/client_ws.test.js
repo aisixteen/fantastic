@@ -71,6 +71,34 @@ test("a_refusal_at_launch_resolves_as_data", async () => {
   ws.close();
 });
 
+// #1327: a call made while the page has no socket waits for the next one, over failed attempts too:
+// it is never called cut off and then sent all the same
+test("a_call_made_with_no_socket_waits_over_a_failed_attempt_and_goes_once", async () => {
+  const f = fakeSockets();
+  const ws = new Ws({ url: "ws://h/c/ws", canvas: "c", socket: f.factory, retryMs: 0 });
+  f.last().open();
+  f.last().drop();
+  let answer = null;
+  const p = ws.call("lead", { type: "send", text: "do it" }).then((r) => (answer = r));
+  const none = f.sockets.length;
+  await tick(5);
+  assert.equal(f.sockets.length, none + 1);
+  f.last().drop(); // the kernel is still down
+  await tick(5);
+  assert.equal(answer, null, "not sent yet, so not refused");
+  f.last().open();
+  const sent = f.last().frames("call");
+  assert.deepEqual(sent.map((c) => c.payload), [{ type: "send", text: "do it" }]);
+  f.last().push({ type: "event", payload: { type: "settle", re: sent[0].id, status: "ok", data: { re: 4 } } });
+  await p;
+  assert.deepEqual(answer, { re: 4 });
+  // the socket ended for good: what still waits never hangs
+  f.last().drop();
+  const q = ws.call("lead", { type: "stop" });
+  ws.close();
+  assert.equal((await q).reason, "transport_error");
+});
+
 test("watch_is_ref_counted_and_resent_on_reconnect", async () => {
   const f = fakeSockets();
   const ws = new Ws({ url: "ws://h/c/ws", canvas: "c", socket: f.factory, retryMs: 0 });

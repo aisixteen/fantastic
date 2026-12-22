@@ -7,25 +7,25 @@
 
 // state
 var END_PX = 2; // the view shows the end within this many px of it (the browser rounds a scroll to a fraction of a px)
-var RUNNING = { thinking: 1, streaming: 1, tool_calling: 1 };
-var OVER = { done: 1, failed: 1, stalled: 1, paused: 1, idle: 1 };
+var RUNNING = { thinking: 1, streaming: 1 };
 
 // a fresh model; `me` is this page's client id for the agent (its pass events carry it back)
 export function cmNew(me) {
   return {
     me: me,
     n: 0,
-    // my queued sends, oldest first: {n, text, re, since} (`re`: the stored row id from the send ack, once it came; `since`: the last row read when it was sent)
+    // my queued sends, oldest first: {n, text, re, since} (`re`: the stored row id from the send ack, once it came; `since`: the last row read when it was sent;
+    // `cut`: why it is not known to have come, when the socket closed before its ack)
     queued: [],
     // the phase of the agent's call, how its last call ended, the questions it asked, its own line
     phase: "idle", reason: "", asks: 0, askTs: 0, line: null,
     // a call of the agent runs (whoever made it); the send id of this page's own running call
     running: false, inflight: null,
-    // the call in flight ({target, verb}); what the chat's own calls run (#1290): the exec jobs
+    // the calls whose reply is still out ({target, verb}, in order), from the rows drawn; what the chat's own calls run (#1290): the exec jobs
     // started and not ended yet (job id -> the agent the call went to), the monitors filed
     // (monitor id -> {target, job, row}: its agent, its job, the reply that filed it) and the ids
     // known ended, never counted again
-    call: null, jobs: {}, monitors: {}, ended: {},
+    calls: [], jobs: {}, monitors: {}, ended: {},
     // the cursors: the first and the last stored row drawn
     firstRow: 0, lastRow: 0,
     // rows may have been missed (a reconnect, dropped events): the next read draws the stored rows again
@@ -56,6 +56,12 @@ export function cmAcked(m, q, re) {
   if (re <= m.lastRow) return cmUnqueue(m, q);
   return false;
 }
+// a stored row's text, or its head (a digest flattens its newlines), is the sent one's
+function sameText(row, sent) { return row !== null && row.replace(/\n/g, " ") === sent.replace(/\n/g, " "); }
+// a send that never came: it leaves the queue, and its text is the draft again, before what was typed since
+export function cmReturned(m, q) {
+  if (cmUnqueue(m, q)) m.draft = m.draft === "" ? q.text : q.text + "\n" + m.draft;
+}
 // rows read from the store (their ids, roles and person texts, in order): the cursors move, and every
 // queued send whose stored row is among them settles, a send not acked yet by its text. Returns the
 // sends that settled. `textOf(row)`: the person's text of a user row, or null; `own`: the chat's id.
@@ -68,7 +74,7 @@ export function cmSeen(m, rows, textOf, own) {
     var at = -1;
     for (var i = 0; i < m.queued.length; i++) {
       var q = m.queued[i];
-      if (q.re === r.id || (q.re === null && r.id > q.since && r.role === "user" && textOf(r) === q.text)) { at = i; break; }
+      if (q.re === r.id || (q.re === null && r.id > q.since && r.role === "user" && sameText(textOf(r), q.text))) { at = i; break; }
     }
     if (at >= 0) settled.push(m.queued.splice(at, 1)[0]);
     // the running cost the row carries (`attributes.cost.running`), the newest row's the chat wrote:
@@ -102,14 +108,11 @@ export function runningCost(m) { return m.cost === null ? "" : usdText(m.cost); 
 export function cmPhase(m, phase, reason) {
   m.phase = phase;
   if (reason !== undefined) m.reason = reason;
-  if (OVER[phase] === 1) m.call = null;
 }
-// the agent's call starts or ends a tool call: {target, verb, reply}. A reply is one of the chat's
-// own (`cmRan`): true when what it runs changed
-export function cmTool(m, t) {
-  var done = typeof t.reply === "string";
-  m.call = done ? null : { target: t.target || "", verb: t.verb || "" };
-  return done && cmRan(m, [{ reply: { target: t.target || "", verb: t.verb || "", text: t.reply } }]);
+// true while calls of its last answers are out and no pass runs: a pass that ended well is not
+// done before its replies came (#1327)
+export function cmCalling(m) {
+  return m.calls.length > 0 && RUNNING[m.phase] !== 1 && (m.reason === "" || m.reason === "ok");
 }
 // rows may be missing: the next read draws the stored rows again
 export function cmStale(m) { m.stale = true; }
@@ -118,16 +121,14 @@ export function cmLost(m) {
   m.stale = true;
   m.inflight = null;
   m.running = false;
-  m.call = null;
+  m.calls = [];
 }
 
 // THE LIVE STATUS ROW (#1250): never stored, drawn at the bottom of the conversation from the model
 export function cmStatus(m) {
   if (m.asks > 0) return "asks you";
-  if (RUNNING[m.phase] === 1) {
-    if (m.phase === "tool_calling" && m.call) return "calling " + (m.call.target ? m.call.target + " " : "") + m.call.verb + "…";
-    return m.phase === "thinking" ? "thinking…" : m.phase === "streaming" ? "writing…" : "using tools…";
-  }
+  if (RUNNING[m.phase] === 1) return m.phase === "thinking" ? "thinking…" : "writing…";
+  if (cmCalling(m)) return "calling " + m.calls[0].target + " " + m.calls[0].verb + "…" + (m.calls.length > 1 ? " (+" + (m.calls.length - 1) + ")" : "");
   var ids = Object.keys(m.jobs);
   if (ids.length > 0) return "waiting on job " + ids[0] + (ids.length > 1 ? " (+" + (ids.length - 1) + ")" : "");
   return "";
@@ -154,7 +155,7 @@ export function cmSendAction(typed, inflight) { return typed.trim() !== "" ? "se
 // the monitor it filed (`monitor_id`, on its `job_id`), the reply to an `unmonitor` the monitor that
 // ended; the job's end message ends the job and the monitors on it. Each id keeps the agent its call
 // went to: that agent's own rows of it are read there (`status {job_id}`, `monitors`). A fact (the
-// renderer's `runsOf`, a tool event's reply) is {reply: {target, verb, text}} or {ended: job id}.
+// renderer's `runsOf`) is {reply: {target, verb, text}} or {ended: job id}.
 var JOB_VERBS = { start: 1, run: 1 };
 var LIVE_JOB = { running: 1, stopping: 1 };
 function replyOf(text) {

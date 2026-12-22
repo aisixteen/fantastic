@@ -5,7 +5,7 @@ import { onMac } from "./viewer.js";
 import { CELL_MENU, closeIntent } from "./cell_menu.js";
 import { trackDrag } from "./frame_controls.js";
 import { SIDEBAR_TOPIC, VIEW_MODES, effectiveMode, fitSelect } from "./view_mode.js";
-import { DROP_SLOT, headOf, landSteps, makeOf, mcpMake, menuAt, presetsOf, groupPresetOf, pressedOf, remade, sideHidden, sideOverlayOf, titleOf } from "./canvas_state.js";
+import { DROP_SLOT, headOf, landSteps, makeOf, mcpMake, menuAt, presetsOf, groupPresetOf, pressedOf, remade, sideHidden, sideOverlayOf, titleOf, wentWith } from "./canvas_state.js";
 import { CanvasVM } from "./canvas_vm.js";
 import { createDocking } from "./dock_page.js";
 import { DRAG_MIME, boxCentre, decodeDrag, dropPlan, openedItems, worldAt } from "../files/drag.js";
@@ -594,7 +594,7 @@ export async function mountCanvas(o) {
         makeShell(v.cell, v.key, v.rect);
       }
     }
-    for (const id of [...frames.keys()]) if (!members.includes(id)) removeFrame(id, true);
+    for (const id of [...frames.keys()]) if (!members.includes(id)) removeFrame(id, wentWith(vm.model.value, id, frames.get(id).key));
     // DOM order follows the canvas's order (later on top) — moved only when it differs:
     // a moved node reloads what it holds (a renderer's <iframe>)
     const want = members.map((id) => frames.get(id)?.el).filter((el) => el !== undefined);

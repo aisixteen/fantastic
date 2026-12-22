@@ -73,7 +73,7 @@ test("historyTail reads the newest page, then pages back only until keep rows ar
   assert.equal(t["lastId"], 600);
   assert.equal(t["bytes"], 800, "the bytes of the pages read");
   assert.equal(t["earlier"], 300, "the rows not drawn");
-  assert.deepEqual(plain(asked), [{ type: "history" }, { type: "history", before: 401 }], "never the oldest page");
+  assert.deepEqual(plain(asked), [{ type: "history", limit: 300 }, { type: "history", before: 401, limit: 100 }], "never the oldest page, never more rows than are drawn (#1327)");
 });
 
 test("historyTail stops on a null answer and keeps what it read", async () => {
@@ -152,7 +152,7 @@ test("readHead stops on a null answer and keeps the rows read", async () => {
 });
 
 test("send now is offered only while a reply is generated, and it sends force", () => {
-  for (const ph of ["thinking", "streaming", "tool_calling"]) assert.equal(api.sendNowShown(ph), true, ph);
+  for (const ph of ["thinking", "streaming"]) assert.equal(api.sendNowShown(ph), true, ph);
   for (const ph of ["idle", "done", "failed", "paused", ""]) assert.equal(api.sendNowShown(ph), false, ph);
   assert.deepEqual(plain(api.sendArgs("hi", "web_1", true)), { type: "send", text: "hi", client_id: "web_1", force: true });
   assert.deepEqual(plain(api.sendArgs("hi", "web_1", false)), { type: "send", text: "hi", client_id: "web_1" });
@@ -420,4 +420,43 @@ test("the re-ask of an answer with no call is not shown; the answer is", () => {
     row(4, "assistant", '{"name":"done","arguments":{}}'),
   ]));
   assert.deepEqual(out.filter((e) => e.kind === "msg").map((e) => [e.role, e.text]), [["user", "is it done?"], ["assistant", "Yes, all three are done."]]);
+});
+
+// #1327: which call a reply answers, and which calls none comes to
+const callText = (name, args) => JSON.stringify({ name, arguments: args });
+const sendText = (target_id, type, more = {}) => callText("send", { routing: { target_id, ...more }, payload: { type } });
+
+test("a reply stands under the call its header names, whatever the order it came in; a call no reply comes to does not wait", () => {
+  const rows = [
+    row(10, "assistant", [callText("line_summary", { text: "builds" }), sendText("shell", "run"), sendText("files", "read"), sendText("files", "read"), sendText("log", "note", { reply_to: "none" })].join("\n")),
+    row(11, "user", "[reply to 22 \u00b7 files read \u00b7 \u219110 \u00b7 3 of 3 in batch 10 \u00b7 2 still running]\nsecond file", "lead"),
+    row(12, "user", "hello", "user"),
+    row(13, "user", "[reply to 21 \u00b7 files read \u00b7 \u219110 \u00b7 2 of 3 in batch 10 \u00b7 1 still running]\nfirst file", "lead"),
+    row(14, "assistant", callText("done", {})),
+  ];
+  const out = plain(api.shapeRows(rows, undefined, undefined, "lead"));
+  assert.deepEqual(out.map((e) => e.kind), ["tools", "msg", "tools"]);
+  assert.deepEqual(
+    out[0].calls.map((c) => [c.target, c.verb, c.waits, c.reply === null ? null : c.reply.split("\n")[1]]),
+    [
+      ["line_summary", "", false, null],
+      ["shell", "run", true, null],
+      ["files", "read", true, "first file"],
+      ["files", "read", true, "second file"],
+      ["log", "note", false, null],
+    ],
+  );
+  assert.deepEqual(out[2].calls.map((c) => [c.target, c.waits]), [["done", false]], "a finished run waits for nothing");
+  // a `send` to a list is one call per recipient, as the kernel sends it: `to` goes over `target_id`
+  const listed = plain(api.shapeRows([
+    row(20, "assistant", [sendText("w9", "send", { to: ["w1", " w2 "] }), sendText(undefined, "send", { to: "w3" }), sendText("files", "read", { to: [] })].join("\n")),
+    row(21, "user", "[reply to 31 \u00b7 w2 send \u00b7 \u219120 \u00b7 2 of 4 in batch 20 \u00b7 3 still running]\nack 2", "lead"),
+    row(22, "user", "[reply to 30 \u00b7 w1 send \u00b7 \u219120 \u00b7 1 of 4 in batch 20 \u00b7 2 still running]\nack 1", "lead"),
+    row(23, "user", "[reply to 33 \u00b7 files read \u00b7 \u219120 \u00b7 4 of 4 in batch 20 \u00b7 1 still running]\na file", "lead"),
+  ], undefined, undefined, "lead"));
+  assert.deepEqual(
+    listed.flatMap((e) => e.calls.map((c) => [c.target, c.verb, c.reply === null ? null : c.reply.split("\n")[1]])),
+    [["w1", "send", "ack 1"], ["w2", "send", "ack 2"], ["w3", "send", null], ["files", "read", "a file"]],
+  );
+  assert.deepEqual(plain(api.callsOut(listed)), [{ target: "w3", verb: "send" }]);
 });

@@ -152,7 +152,7 @@ export class Renderers {
     const m = this.mounted.get(key);
     if (m === undefined) return;
     m.gone = gone;
-    if (gone && key === m.agent) this.kept.delete(m.agent);
+    if (gone && m.o.card !== true) this.kept.delete(m.agent);
     this.mounted.delete(key);
     m.seq++;
     this.release(m);
@@ -221,6 +221,7 @@ export class Renderers {
     m.root.replaceChildren(style, body);
     const reflect = await reflected;
     if (my !== m.seq || this.mounted.get(key) !== m) return;
+    if (m.o.card === true) this.hearGone(m, reflect);
     const ctx = this.ctxOf(m, body, reflect);
     try {
       const off = await (mod.mount)(ctx);
@@ -232,6 +233,22 @@ export class Renderers {
     } catch (e) {
       console.error(`[renderer] ${m.agent}'s mount threw:`, e);
     }
+  }
+
+  /** Card `m` says its agent was deleted, once the kernel tells the agent's parent so (#339): a
+   *  cell's frame goes with its agent, a card stays where it was embedded. */
+  hearGone(m, reflect) {
+    const parent = reflect !== null && typeof reflect === "object" ? reflect["parent_id"] : null;
+    if (typeof parent !== "string") return;
+    m.ears.add(
+      this.o.calls.watch(parent, (ev) => {
+        if (ev["type"] !== "agent_deleted" || ev["id"] !== m.agent) return;
+        m.gone = true;
+        m.seq++;
+        this.release(m);
+        this.nameOnly(m, "deleted");
+      }),
+    );
   }
 
   ctxOf(m, body, reflect) {
@@ -266,7 +283,7 @@ export class Renderers {
         return ear;
       },
       keep: (make) => {
-        if (m.key !== m.agent) return make();
+        if (m.o.card === true) return make();
         if (!this.kept.has(m.agent)) this.kept.set(m.agent, make());
         return this.kept.get(m.agent);
       },
@@ -320,7 +337,7 @@ export class Renderers {
     // a loop or past the cap: the card shows why, and its renderer is never asked for
     const refused = embedRefusal(above, id);
     if (refused !== null) console.error(`[renderer] ${refused}`);
-    void this.mountAs(key, id, el, refused === null ? { name: id } : { name: refused, hasRenderer: false }, from);
+    void this.mountAs(key, id, el, refused === null ? { name: id, card: true } : { name: refused, hasRenderer: false, card: true }, from);
     return (gone = false) => this.unmount(key, gone);
   }
 

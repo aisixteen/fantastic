@@ -128,6 +128,9 @@ pub fn reply_tokens(dialect: &Dialect, verb: &str, reply: &Value) -> i64 {
 /// the end (`next: null`) and stopped paging before the older items. `truncated`
 /// is true only when items remain after it, so the cursor points past it. A limit
 /// already met (a negative one) is still the empty page.
+///
+/// A FEW RENDERINGS, NOT ONE PER ITEM (#1327): the page is doubled until it is over the cap,
+/// then the cut is halved in between, so its cost grows with what it holds.
 #[must_use]
 pub fn fit_reply(
     items: &[Value],
@@ -137,25 +140,26 @@ pub fn fit_reply(
     verb: &str,
 ) -> (Vec<Value>, bool) {
     let cap = (cap_tokens as f64 * 0.8) as i64;
-    let mut kept: Vec<Value> = Vec::new();
-    for (i, it) in items.iter().enumerate() {
-        // SIGNED, as `len(kept) >= limit` reads it: a NEGATIVE limit is already
-        // satisfied by the empty page, so it returns one — `as u64`/`as usize`
-        // turned `-1` into "no limit" and served every row that fit.
-        if limit.is_some_and(|l| kept.len() as i64 >= l) {
-            return (kept, true);
+    // SIGNED: a NEGATIVE limit is already satisfied by the empty page, so it returns one;
+    // `as usize` alone turned `-1` into "no limit" and served every row that fit.
+    let max = limit.map_or(items.len(), |l| items.len().min(l.max(0) as usize));
+    let fits = |n: usize| reply_tokens(dialect, verb, &Value::Array(items[..n].to_vec())) <= cap;
+    // the longest page known to fit, the shortest known not to
+    let (mut fit, mut over) = (0usize, max + 1);
+    while fit + 1 < over {
+        let n = if over > max {
+            (fit * 2).clamp(1, max)
+        } else {
+            fit + (over - fit) / 2
+        };
+        if fits(n) {
+            fit = n;
+        } else {
+            over = n;
         }
-        let mut trial = kept.clone();
-        trial.push(it.clone());
-        if reply_tokens(dialect, verb, &Value::Array(trial.clone())) > cap {
-            if kept.is_empty() {
-                return (trial, i + 1 < items.len());
-            }
-            return (kept, true);
-        }
-        kept = trial;
     }
-    (kept, false)
+    let kept = if fit == 0 { max.min(1) } else { fit };
+    (items[..kept].to_vec(), kept < items.len())
 }
 
 #[cfg(test)]
@@ -231,6 +235,29 @@ mod tests {
         assert_eq!(fit_reply(&items, 256, Some(-1)), (vec![], true));
         assert_eq!(fit_reply(&items, 256, Some(0)), (vec![], true));
         assert_eq!(fit_reply(&[], 256, None), (vec![], false));
+    }
+
+    /// #1327: the cost of a page grows with what it holds, not with its square: judged
+    /// against one rendering of all the rows, so the machine's speed does not count.
+    #[test]
+    fn a_long_page_is_cut_in_a_few_renderings_of_it() {
+        let items: Vec<Value> = (1..=1000).map(|i| row(i, 300)).collect();
+        let all = Value::Array(items.clone());
+        // what the first rendering of a process loads is not counted
+        let _ = super::reply_tokens(json_form(), "history", &all);
+        let at = std::time::Instant::now();
+        let whole = super::reply_tokens(json_form(), "history", &all);
+        let one = at.elapsed();
+        let cap = whole; // 80 percent of the rows fit
+        let at = std::time::Instant::now();
+        let (kept, more) = fit_reply(&items, cap, None);
+        let took = at.elapsed();
+        assert!(
+            more && kept.len() > 700 && kept.len() < 1000,
+            "{}",
+            kept.len()
+        );
+        assert!(took < one * 60, "one rendering {one:?}, the page {took:?}");
     }
 
     #[test]
