@@ -610,3 +610,29 @@ async fn a_read_that_crosses_a_forgotten_head_loses_no_history() {
         s.request(1)
     );
 }
+
+/// A message that comes while a `context_clear` writes its row is the old thread's, and so is
+/// the pass it wakes (#1319): the pass ends with it and answers nothing in the new thread.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pass_woken_while_a_clear_is_written_ends_with_the_old_thread() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a, holds) = world(&tmp, "sw_clear").await;
+    let s = script(&a, vec![pass("Noted."), pass(DONE)], Duration::ZERO);
+    let gate = s.hold_next();
+    let clear = holds.next(|c| writes(c, "kind", "clear"));
+    let (k, me) = (Arc::clone(&kernel), a.clone());
+    let clearing = tokio::spawn(async move { op(&k, &me, json!({"type": "context_clear"})).await });
+    clear.reached().await;
+    say(&kernel, &a, "the old task").await;
+    assert!(until_passes(&s, 1).await, "the pass never asked");
+    clear.open.notify_one();
+    let r = clearing.await.unwrap();
+    assert!(r.get("cleared").is_some(), "{r}");
+    gate.notify_one();
+    assert!(settle(&kernel).await, "the agent never went quiet");
+    let rows = history_of(&kernel, &a).await.unwrap();
+    assert!(
+        !rows.iter().any(|r| r["content"] == "Noted."),
+        "the old thread's answer is in the new one: {rows:?}"
+    );
+}

@@ -681,15 +681,12 @@ async fn new_thread(
                     crate::life::wake(&k2, &me2);
                     return settle.with(Err::<Value, _>(e));
                 }
-                // A NEW THREAD: the messages not read yet belong to the old one, and wake nothing.
-                // The calls out and the jobs they started end with it (#961).
-                let st = crate::state::state_for(&k2, &me2);
-                {
-                    let mut life = st.life.lock().expect("life poisoned");
-                    life.unread.retain(|a| a.row_id > rid);
-                    life.clears += 1;
+                // A NEW THREAD: what the old one left ends with it, the jobs its calls started
+                // included (#961)
+                if let Some(old) = crate::life::new_thread(&k2, &me2) {
+                    crate::verbs::end_request(&old, &k2).await;
+                    crate::life::wake(&k2, &me2);
                 }
-                st.changed();
                 // The persisted view names rows behind the clear — empty it, so the view is the
                 // store from the clear on. RAM is scratch; the store is never cleared.
                 let budget = agent_budget(&agent_meta(&me2, &k2), model_window);

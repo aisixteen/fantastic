@@ -297,6 +297,20 @@ pub async fn stop<R, F, Fut>(
     .await;
 }
 
+/// The request in flight of an ended pass ends, a summary's before it included: an in-process
+/// provider's read drops its stream on the abort; the kernel's cancel reaches the provider's
+/// `complete` (#177).
+pub(crate) async fn end_request(entry: &CurrentEntry, kernel: &Arc<Kernel>) {
+    entry.abort.notify_one();
+    if let Some(pid) = entry.task_id.as_deref().and_then(|t| t.parse::<i64>().ok()) {
+        let reached = kernel.cancel_task(&TaskId(pid)).await;
+        if reached["cancelled"] != json!(true) {
+            // named, not dropped: the request had ended already, or was never a task
+            println!("  [stop] kernel cancel did not reach task {pid}: {reached}");
+        }
+    }
+}
+
 /// [`stop`], the pass ended by `ends`: a `stop` counts as one ([`crate::life::abandon`]), a
 /// pause does not ([`crate::life::supersede`]): what its calls bring is held for the resume.
 pub(crate) async fn stop_by<R, F, Fut>(
@@ -351,19 +365,7 @@ pub(crate) async fn stop_by<R, F, Fut>(
         .first()
         .map(|a| a.row_id);
     let unasked = unread.is_some() && unread == entry.tail.first().map(|a| a.row_id);
-    // the request in flight, a summary's before it included: an in-process provider's read
-    // drops its stream on the abort; the kernel's cancel reaches the provider's `complete` (#177)
-    entry.abort.notify_one();
-    if let Some(pid) = entry.task_id.as_deref().and_then(|t| t.parse::<i64>().ok()) {
-        let reached = kernel.cancel_task(&TaskId(pid)).await;
-        if reached["cancelled"] != json!(true) {
-            // named, not dropped: the request had ended already, or was never a task
-            println!(
-                "  [stop] {} kernel cancel did not reach task {pid}: {reached}",
-                agent_id.0
-            );
-        }
-    }
+    end_request(&entry, kernel).await;
     if unasked {
         return next(rec, json!({"stopped": true})).await;
     }

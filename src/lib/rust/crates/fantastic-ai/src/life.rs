@@ -200,6 +200,35 @@ pub(crate) fn supersede_if(
     Some(entry)
 }
 
+/// THE CLEAR ROW IS STORED (a `context_clear`): the messages not read yet and the calls out
+/// belong to the old thread and wake nothing, except those the new one holds (stored after the
+/// clear). The entry of a pass woken on the old thread meanwhile, ended here.
+pub(crate) fn new_thread(kernel: &Kernel, self_id: &AgentId) -> Option<CurrentEntry> {
+    let held: std::collections::HashSet<i64> = crate::memory::cached_head(self_id, kernel)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|r| r.get("id").and_then(Value::as_i64))
+        .collect();
+    let state = state_for(kernel, self_id);
+    let entry = {
+        let mut life = state.life.lock().expect("life poisoned");
+        life.unread.retain(|a| held.contains(&a.row_id));
+        life.clears += 1;
+        let old = state
+            .current_meta
+            .lock()
+            .expect("current poisoned")
+            .take_if(|c| !c.tail.iter().any(|a| held.contains(&a.row_id)));
+        if old.is_some() {
+            life.running = false;
+            life.epoch += 1;
+        }
+        old
+    };
+    state.changed();
+    entry
+}
+
 /// `f` on the entry of the pass `epoch`; `None` when that pass is not in flight any more.
 pub(crate) fn with_entry<T>(
     kernel: &Kernel,

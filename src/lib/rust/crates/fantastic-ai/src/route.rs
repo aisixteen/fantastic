@@ -716,6 +716,8 @@ pub(crate) fn forget(kernel: &Kernel, self_id: &str) {
 
 /// What one pass's routing takes: its answer and where it came from.
 pub(crate) struct Routed {
+    /// The agent's own incarnation, stops and clears when its pass ended.
+    pub(crate) own: Born,
     /// The answer's raw text (thinking marked).
     pub(crate) text: String,
     /// The client id of the pass.
@@ -835,6 +837,7 @@ async fn route_typed(
     peer_schemas: PeerSchemas,
 ) {
     let Routed {
+        own,
         text,
         client_id,
         clients,
@@ -1230,9 +1233,9 @@ async fn route_typed(
         token: message_id.map_or_else(mint_batch_token, |t| t.to_string()),
         cap: crate::context::inline_cap(&meta, model_window),
         dialect,
-        // this agent's own chain, read now: a job a call of it starts is this chain's,
-        // even when a clear lands before the `start` replies
-        own: Born::of(&kernel, self_id.as_str()),
+        // this agent's own chain: a job a call of it starts is this chain's, even when a
+        // clear lands before the `start` replies
+        own,
         left: tokio::sync::Mutex::new(units.iter().filter(|u| u.idx.is_some()).fold(
             HashMap::new(),
             |mut m, u| {
@@ -1249,7 +1252,11 @@ async fn route_typed(
     // reboots meanwhile is still judged against the incarnation this pass addressed.
     let born: HashMap<String, Born> = owed
         .keys()
-        .map(|d| (d.clone(), Born::of(&kernel, d)))
+        .map(|d| {
+            let to_self = d == self_id.as_str();
+            let b = if to_self { own } else { Born::of(&kernel, d) };
+            (d.clone(), b)
+        })
         .collect();
     let mut seen: HashMap<String, usize> = HashMap::new();
     let mut said: Vec<(String, Vec<String>)> = Vec::new();
