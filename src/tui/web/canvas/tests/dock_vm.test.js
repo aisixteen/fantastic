@@ -62,6 +62,15 @@ test("a group gone from the cells is no longer watched; a member gone is swept o
   assert.deepEqual([...vm.docked.value], []);
 });
 
+// #1327: `layout` takes a tree, and nothing is left of this one
+test("a group whose members are all gone is left by one of them, so its canvas deletes it", async () => {
+  const { vm, kernel } = make();
+  vm.track(cellsOf("g1", "c"));
+  await flush();
+  vm.track(cellsOf("g1", "c"));
+  assert.deepEqual(kernel.sent("g1").filter((p) => p.type !== "reflect"), [{ type: "undock", id: "a" }]);
+});
+
 test("a drop on a cell of a group docks it there; a refusal is said", async () => {
   const kernel = fakeKernel({ replies: { reflect: { layout: tabs(["a", "b"]) }, dock: { error: "no" } } });
   const { vm, said } = make({ kernel });

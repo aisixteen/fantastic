@@ -112,7 +112,8 @@ export class DockVM extends ViewModel {
       // members is deleted by its canvas on that update (the page deletes nothing itself)
       if (!this.#issued.has(key)) {
         this.#issued.add(key);
-        void this.ws.call(group, { type: "layout", layout: kept ?? {} });
+        // no member left is no layout to write: one leaves, which says the group is alone
+        void this.ws.call(group, kept !== null ? { type: "layout", layout: kept } : { type: "undock", id: members(book.get(group))[0] });
       }
     }
     return this.docked.value;
