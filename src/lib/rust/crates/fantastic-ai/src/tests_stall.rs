@@ -697,6 +697,51 @@ async fn a_cancelled_pass_is_not_retried() {
     assert!(error_rows(&rows).is_empty(), "{rows:#?}");
 }
 
+/// A `stop` whose agent is deleted while it closes the pass says `stopped`, with no error: no
+/// transcript is left to write to (#1311).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_beside_a_delete_is_no_error() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel(&tmp, "rt_stop_delete").await;
+    let s = script(&backend, vec![pass("ack")], Duration::ZERO);
+    let _held = s.hold_next();
+    let (k, b) = (Arc::clone(&kernel), backend.clone());
+    let _first = tokio::spawn(async move {
+        let send = json!({"type": "send", "text": "go", "client_id": "probe"});
+        fantastic_kernel::test_support::send_settled(&k, vec![Item::new(b, send)]).await
+    });
+    assert!(until_passes(&s, 1).await, "the pass never started");
+    // the stop is held at the open parts of the pass, its entry taken, until the delete is done
+    let state = crate::state::state_for(&kernel, &backend);
+    let parts = state
+        .current_meta
+        .lock()
+        .unwrap()
+        .as_ref()
+        .and_then(|c| c.parts.clone())
+        .expect("the pass has its parts");
+    let guard = parts.lock_owned().await;
+    let (k, b) = (Arc::clone(&kernel), backend.clone());
+    let stop = tokio::spawn(async move { crate::verbs::stopped(&b, None, &k).await });
+    while state.current_meta.lock().unwrap().is_some() {
+        tokio::task::yield_now().await;
+    }
+    let gone = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
+            AgentId::from("kernel_state"),
+            json!({"type": "delete_agent", "id": backend.as_str()}),
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
+    assert!(gone.get("error").is_none(), "{gone}");
+    assert!(!kernel.exists(backend.as_str()));
+    drop(guard);
+    assert_eq!(stop.await.unwrap(), json!({"stopped": true}));
+}
+
 /// A message held while the chain runs is answered by the one pass that reads it after
 /// the chain's pass failed (#533, #795).
 #[tokio::test(start_paused = true)] // the stall timer is the subject: the paused clock fires it with no real seconds

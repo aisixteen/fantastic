@@ -15,6 +15,16 @@ pub(super) fn is_kernel_verb(verb: &str) -> bool {
         .any(|v| v.name == verb)
 }
 
+/// Is `verb` a kernel verb the root answers WITHOUT the call gate, because it checks
+/// itself: on the operand (create/update/delete), on the caller's own rows
+/// or lines (`ledger`, `cancel`, `ack_deadletter`, `renderer`), or the operator's alone
+/// (the process verbs). `ps` is not one (#1295): it takes the gate like every verb, so
+/// an agent with no line on the root is refused it exactly as on `reflect`, and one
+/// that holds a line there without `ps` is told so.
+pub(super) fn checks_itself(verb: &str) -> bool {
+    is_kernel_verb(verb) && verb != "ps"
+}
+
 /// `Err` is a RAISE the verb emulates (a store read that failed, an
 /// `int()` that threw) — settled `failed`, out of band; `Ok` is the reply.
 pub(super) async fn handle_kernel_verb(
@@ -74,7 +84,7 @@ pub(super) async fn handle_kernel_verb(
             let caller = crate::send::current_origin();
             let id = AgentId::from(args.id.as_str());
             if !kernel.holds(caller.as_ref(), crate::Held::Call, &id) {
-                return Ok(crate::refusal::unknown_agent(&args.id));
+                return Ok(kernel.unknown_to(caller.as_ref(), &args.id));
             }
             let k = Arc::clone(kernel);
             let name = args.id.clone();
@@ -86,9 +96,10 @@ pub(super) async fn handle_kernel_verb(
         }
         // The live TASK TABLE: one row per in-flight dispatch, `parent` chaining
         // them into the send tree. `ps` shows its own row too — it IS a dispatch.
-        // It needs no line. The operator sees every row; an agent sees the rows of
-        // the agents in its own tree, with a `parent` task of an agent outside it
-        // shown as `null`. Kernel service tasks are the operator's alone.
+        // An agent reaches it through the call gate (a line on the root that holds
+        // `ps`, #1295). The operator sees every row; an agent sees the rows of the
+        // agents in its own tree, with a `parent` task of an agent outside it shown
+        // as `null`. Kernel service tasks are the operator's alone.
         K::Ps(args) => {
             let viewer = crate::send::current_origin();
             let rows = visible_tasks(kernel, viewer.as_ref());
@@ -105,8 +116,8 @@ pub(super) async fn handle_kernel_verb(
         // resources (OS subprocesses, PTYs, sockets) die with it. An unknown or
         // already-finished id returns {cancelled:false} — it does not pretend.
         // `task_id` is the declared `IdOrName`: a number is the task's id, text is the
-        // NAME a caller gave its own execution — the ledger resolves it. Text is never
-        // read as a number. Either resolving to nothing is an honest
+        // NAME a caller gave its own execution — the ledger resolves it — and a text of
+        // digits no such execution has is the id. Either resolving to nothing is an honest
         // `{cancelled:false}`, not a refusal: the kernel does not pretend to know whether
         // a stranger's id ever existed.
         //
@@ -117,7 +128,10 @@ pub(super) async fn handle_kernel_verb(
             let viewer = crate::send::current_origin();
             let resolved = match args.task_id {
                 IdOrName::Id(n) => Some(n),
-                IdOrName::Name(name) => kernel.ledger.resolve_own_name(&name, viewer.as_ref()),
+                IdOrName::Name(name) => kernel
+                    .ledger
+                    .resolve_own_name(&name, viewer.as_ref())
+                    .or_else(|| crate::declared::id_of(&name)),
             };
             let reachable = |n: i64| match &viewer {
                 None => true,
@@ -342,13 +356,13 @@ async fn update_agent(kernel: &Arc<Kernel>, args: crate::declared::kernel::Updat
     // The patch is the declared arguments' remainder: every field of the record to
     // change. Capture changed-field names so the lifecycle event carries the
     // changed field names.
-    let patch: Map<String, Value> = args.fields;
+    let mut patch: Map<String, Value> = args.fields;
     let carried = args.meta;
     let changed: Vec<String> = patch.keys().cloned().collect();
-    let Some(target) = kernel.agents.get(&id).map(|e| Arc::clone(&e)) else {
-        return crate::refusal::unknown_agent(id.as_str());
-    };
     let origin = crate::send::current_origin();
+    let Some(target) = kernel.agents.get(&id).map(|e| Arc::clone(&e)) else {
+        return kernel.unknown_to(origin.as_ref(), id.as_str());
+    };
     if let Some(caller) = &origin {
         // A caller that does not cover the target (`Kernel::covers`) gets the
         // unknown answer before any key is looked at: an empty patch included, so
@@ -377,7 +391,7 @@ async fn update_agent(kernel: &Arc<Kernel>, args: crate::declared::kernel::Updat
             let held = kernel.held(caller, &target.id);
             let mine = *caller == target.id || target.parent_id.as_ref() == Some(caller);
             if !mine && held == crate::send::gate::Held::Nothing {
-                return crate::refusal::unknown_agent(id.as_str());
+                return kernel.unknown_to(Some(caller), id.as_str());
             }
             if !mine && held < crate::send::gate::Held::Update {
                 return crate::refusal::not_allowed(
@@ -406,9 +420,11 @@ async fn update_agent(kernel: &Arc<Kernel>, args: crate::declared::kernel::Updat
         Some(bundle) => bundle.check_write("update_agent", &patch, &current, Some(&id.0)),
         None => crate::declared::bare_record::check("update_agent", &patch),
     };
-    if let Err(refused) = judged {
-        return refused;
+    match judged {
+        Ok(read) => patch = read,
+        Err(refused) => return refused,
     }
+    crate::lifecycle::read_create_lines(kernel, &mut patch);
     // `can` LINES, judged at write time against the legal shape (their declared
     // shape was the entry's, above).
     if let Some(why) = crate::lifecycle::bad_can(&patch) {
@@ -438,8 +454,8 @@ async fn update_agent(kernel: &Arc<Kernel>, args: crate::declared::kernel::Updat
     // LIVE AT THE WRITE (#918): an agent's write that leaves a line dead (over
     // the parent's cap, or naming no agent) is refused. The operator stays
     // ungated: its write lands without its lines over the parent's cap (trimmed
-    // as a narrowed line trims), so nothing it writes fails the next load.
-    let mut patch = patch;
+    // as a narrowed line trims). A line on an agent not made yet stays; the record
+    // on disk goes without it until that agent is there (`persistence::persist`).
     if let Some(new) = patch.get("can").cloned() {
         if origin.is_some() {
             if let Err(why) = crate::authz::glue::check_live(
@@ -459,6 +475,7 @@ async fn update_agent(kernel: &Arc<Kernel>, args: crate::declared::kernel::Updat
                 id.as_str(),
                 target.parent_id.as_ref(),
                 &new,
+                None,
             );
             patch.insert("can".to_string(), live);
         }
@@ -581,7 +598,8 @@ fn updated_reply(
 /// operator: any). The ack is a row in the kernel's store (`kind: ack`); an acked
 /// dead letter may be pruned.
 async fn ack_deadletter(kernel: &Arc<Kernel>, id: &IdOrName) -> Result<Value, Value> {
-    // the declared type decides: a number is an execution's id, text its name
+    // a number is an execution's id; a text its name, or its id when no execution has
+    // that name
     let raw = match id {
         IdOrName::Id(n) => json!(n),
         IdOrName::Name(s) => json!(s),
@@ -591,10 +609,18 @@ async fn ack_deadletter(kernel: &Arc<Kernel>, id: &IdOrName) -> Result<Value, Va
         .ledger_entries()
         .await
         .map_err(|e| crate::executions::raised("RuntimeError", &e))?;
-    let hit = entries.into_iter().find(|e| match id {
-        IdOrName::Id(n) => e.get("id").and_then(Value::as_i64) == Some(*n),
-        IdOrName::Name(_) => e.get("name") == Some(&raw),
-    });
+    let of_id = |n: i64| {
+        entries
+            .iter()
+            .find(|e| e.get("id").and_then(Value::as_i64) == Some(n))
+    };
+    let hit = match id {
+        IdOrName::Id(n) => of_id(*n),
+        IdOrName::Name(name) => entries
+            .iter()
+            .find(|e| e.get("name") == Some(&raw))
+            .or_else(|| crate::declared::id_of(name).and_then(of_id)),
+    };
     let mine = hit.filter(|e| match &viewer {
         None => true,
         Some(v) => e.get("_caller").and_then(Value::as_str) == Some(v.0.as_str()),

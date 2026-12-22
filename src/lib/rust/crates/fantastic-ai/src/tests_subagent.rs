@@ -169,6 +169,40 @@ async fn another_bundles_record_wins_over_the_copy_and_its_lines_join() {
     assert_eq!(kc["$parent"], json!({"call": ["send"]}), "{kc:?}");
 }
 
+/// A child of another compiled bundle takes from the copy only the fields that bundle's
+/// record declares: the parent's own settings are not sent to a record that refuses them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_child_of_another_bundle_takes_only_the_fields_its_record_has() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a) = mk_kernel(&tmp, "sa_kind").await;
+    let pm = parent_with_settings(&kernel, &a).await;
+    let root = tmp.path().to_string_lossy().into_owned();
+    let out = verb(
+        &kernel,
+        &a,
+        json!({"type": "subagent", "id": "sa_files",
+            "fields": {"handler_module": "file_bridge.tools", "root": root, "allow": ["."]}}),
+    )
+    .await;
+    assert_eq!(out, json!({"id": "sa_files"}));
+    let km = agent_meta(&AgentId::from("sa_files"), &kernel);
+    assert_eq!(km["root"], json!(root), "the call's fields: {km:?}");
+    for k in ["model", "call_form", "context_titles", "repeat_check"] {
+        assert!(pm.contains_key(k), "the parent has {k}: {pm:?}");
+        assert!(!km.contains_key(k), "{k} is the parent's alone: {km:?}");
+    }
+    // a field the CALL names is still judged by the child's record
+    let out = verb(
+        &kernel,
+        &a,
+        json!({"type": "subagent", "id": "sa_wrong",
+            "fields": {"handler_module": "file_bridge.tools", "root": root, "allow": ["."], "model": "m"}}),
+    )
+    .await;
+    assert_eq!(out["reason"], "bad_arg", "{out}");
+    assert!(!kernel.exists("sa_wrong"), "nothing is made");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_asker_with_no_create_line_makes_nothing() {
     let tmp = TempDir::new().unwrap();
@@ -386,7 +420,14 @@ async fn the_childs_lines_are_capped_by_the_given_parent() {
 #[test]
 fn the_model_is_told_about_subagent() {
     let told = crate::model_format::texts::HOWTO_REFLECT;
-    for word in ["`subagent`", "`fields`", "`fork: true`", "`can`"] {
+    for word in [
+        "`subagent`",
+        "`fields`",
+        "`fork: true`",
+        "`can`",
+        // the root may leave position no create: then even this one needs a line (#1326)
+        "`position_creates: false`",
+    ] {
         assert!(told.contains(word), "{word} is not told");
     }
 }

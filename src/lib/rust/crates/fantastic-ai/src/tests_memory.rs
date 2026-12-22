@@ -97,16 +97,14 @@ async fn the_endpoints_count_calibrates_the_estimate() {
     set_meta(
         &kernel,
         &ai,
-        json!({"context_window": 12000, "output_reserve": 0}),
+        json!({"context_window": 12000, "output_reserve": 0, "context_strategy": "truncate"}),
     )
     .await;
     let state = crate::state::state_for(&kernel, &ai);
-    let msgs = vec![
-        json!({"role": "system", "content": "s"}),
-        json!({"role": "user", "content": "x".repeat(4000)}),
-    ];
+    let mut msgs = vec![json!({"role": "system", "content": "s"})];
+    msgs.extend((0..20).map(|_| json!({"role": "user", "content": "x".repeat(400)})));
     let provider: Arc<dyn Provider> = Arc::new(Reporting(0));
-    // under the trigger by our own estimate (~1000 of a ~12k budget)
+    // under the trigger by our own estimate (~2000 of a ~12k budget)
     let out = as_agent(
         ai.clone(),
         crate::projection::projected(
@@ -391,7 +389,7 @@ async fn an_agent_without_a_memory_store_fails_loud() {
     let want = format!(
         "{ai}: no `memory_store_id` — an AI agent keeps its conversation in a memory store \
          and runs without none. Create one (e.g. a ram_store), set memory_store_id on {ai}, \
-         and give {ai} a line on it (can: {{<store>: {{call: [append, read, search]}}}})"
+         and give {ai} a line on it (in its `can`, the store with `call` of `append`, `read` and `search`)"
     );
     assert!(
         out.result["error"]
@@ -539,4 +537,31 @@ async fn a_refused_arrival_releases_the_gate_and_its_debt() {
         0,
         "nothing is owed"
     );
+}
+
+/// A long history is read in time that grows with its length, not with its square (#1319).
+#[test]
+fn a_long_history_is_read_without_comparing_every_answer_with_every_other() {
+    let n = 40_000;
+    let mut rows = Vec::new();
+    for k in 0..n {
+        let id = 2 * k + 1;
+        rows.push(
+            json!({"role": "user", "id": id, "attributes": {"source": "me"},
+            "content": format!("[reply to {id} · notes read]\nbody")}),
+        );
+        rows.push(json!({"role": "assistant", "id": id + 1, "parent": id, "content": "ok"}));
+    }
+    rows.push(json!({"kind": "keep", "id": 2 * n + 1, "of": 1, "summary": "late"}));
+    let started = std::time::Instant::now();
+    let read = crate::memory::chat_rows(rows, "me");
+    assert!(crate::history_view::unsummarised_large(&read, "me").is_empty());
+    let took = started.elapsed();
+    assert_eq!(read.len(), 2 * n);
+    assert!(
+        read.windows(2)
+            .all(|w| w[0]["id"].as_i64() < w[1]["id"].as_i64()),
+        "the order moved"
+    );
+    assert!(took < std::time::Duration::from_secs(8), "took {took:?}");
 }

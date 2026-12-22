@@ -184,6 +184,13 @@ export class FileVM extends ViewModel {
     return this.agent.call(p).then((r) => r, (e) => ({ error: String((e && e.message) || e) }));
   }
 
+  /** The view's change relay, asked for now and on each reconnect: a restarted kernel holds none. */
+  relay() {
+    const ask = () => void this.#call({ type: "watch" });
+    if (this.onReconnect !== null) this.own(this.onReconnect(ask));
+    ask();
+  }
+
   /** The change relay, the agent names for the breadcrumb, then the first read. */
   start() {
     this.own(
@@ -191,9 +198,9 @@ export class FileVM extends ViewModel {
         if (rereads(ev, this.kind, this.path)) this.refresh();
       }),
     );
+    this.relay();
     // the page's socket came back: what changed meanwhile is read
     if (this.onReconnect !== null) this.own(this.onReconnect(() => void this.refresh()));
-    this.#call({ type: "watch" });
     // the agent names for the breadcrumb: the kernel's reflect, sent on as the view
     return this.#call({ type: "kernel_reflect" })
       .then((r) => {
@@ -305,7 +312,7 @@ export function mount(ctx) {
   const vm = new FileVM({ agent: ctx.agent, kind: KIND, path: PATH, page: ctx.page || {} });
   if (vm.service !== null) {
     // the view's change relay first: the services hear the bridge's changes as its emits
-    void ctx.agent.call({ type: "watch" });
+    vm.relay();
     const off = vm.service(ctx, vm.serviceOptions);
     return () => {
       off();

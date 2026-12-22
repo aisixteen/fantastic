@@ -13,6 +13,8 @@ function disk() {
   b.put("a.txt", "one\ntwo\n");
   b.put("docs/readme.md", "# Title\n");
   b.put("pic.png", "x");
+  b.put("docs/prd.pdf", "%PDF-1.1");
+  b.put("a.zip", "z");
   b.mkdir("empty");
   return b;
 }
@@ -71,14 +73,56 @@ test("a folder is a listing, folders first; an empty one says so; a binary is a 
   const { vm, files } = preview();
   files.select({ path: "docs", agent: null });
   await settle();
-  assert.deepEqual(vm.body.value, { k: "dir", rows: [{ name: "⋯ readme.md", size: "8 B" }] });
+  assert.deepEqual(vm.body.value, { k: "dir", rows: [{ name: "⋯ prd.pdf", size: "8 B" }, { name: "⋯ readme.md", size: "8 B" }] });
   assert.equal(vm.header.value.kind, "folder");
   files.select({ path: "empty", agent: null });
   await settle();
   assert.deepEqual(vm.body.value, { k: "message", cls: "pv-empty", text: "This folder is empty." });
+  files.select({ path: "a.zip", agent: null });
+  await settle();
+  assert.deepEqual(vm.body.value, { k: "card", lines: ["a.zip", "zip · 1 B", "binary: no content is shown"] });
+  vm.dispose();
+});
+
+const said = (b) => ({ ...b, bytes: new TextDecoder().decode(b.bytes) });
+
+test("a picture and a PDF are drawn from their bytes, again when they change on disk; one over the cap is a card", async () => {
+  const b = disk();
+  const { vm, files } = preview(b);
   files.select({ path: "pic.png", agent: null });
   await settle();
-  assert.deepEqual(vm.body.value, { k: "card", lines: ["pic.png", "png · 1 B", "binary: no content is shown"] });
+  assert.deepEqual(said(vm.body.value), { k: "image", name: "pic.png", bytes: "x", mime: "image/png" });
+  files.select({ path: "docs/prd.pdf", agent: null });
+  await settle();
+  assert.deepEqual(said(vm.body.value), { k: "pdf", name: "prd.pdf", bytes: "%PDF-1.1", mime: "application/pdf" });
+  b.put("docs/prd.pdf", "%PDF-1.2");
+  await settle();
+  assert.equal(said(vm.body.value).bytes, "%PDF-1.2", "a change on disk shows");
+  b.sizes.set("docs/prd.pdf", 64 * 1024 * 1024);
+  await vm.refresh();
+  assert.deepEqual(vm.body.value, { k: "card", lines: ["prd.pdf", "pdf · 64.0 MiB", "binary: no content is shown"] });
+  vm.dispose();
+});
+
+test("a file view that reaches only its own path draws its PDF: `read` refuses it as not text, its bytes come from `read_stream`", async () => {
+  const b = disk();
+  b.binary.add("docs/prd.pdf");
+  const was = b.call.bind(b);
+  b.call = async (p) => (p["type"] === "list" ? { error: "list: outside this view", reason: "unauthorized" } : was(p));
+  const { vm } = preview(b, { pinned: "docs/prd.pdf" });
+  await settle();
+  assert.deepEqual(said(vm.body.value), { k: "pdf", name: "prd.pdf", bytes: "%PDF-1.1", mime: "application/pdf" });
+  assert.equal(vm.header.value.meta, "8 bytes · pdf");
+  vm.dispose();
+});
+
+test("a view with no `read_stream` line says the refusal", async () => {
+  const b = disk();
+  const was = b.call.bind(b);
+  b.call = async (p) => (p["type"] === "read_stream" ? { error: "'v' holds no call 'read_stream' on 'files'", reason: "not_allowed" } : was(p));
+  const { vm } = preview(b, { pinned: "docs/prd.pdf" });
+  await settle();
+  assert.deepEqual(vm.body.value, { k: "message", cls: "pv-error", text: "'v' holds no call 'read_stream' on 'files'" });
   vm.dispose();
 });
 

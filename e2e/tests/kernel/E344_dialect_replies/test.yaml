@@ -1,0 +1,10 @@
+# WHAT to measure and HOW LONG to allow. NO MODEL: scripted OpenAI-compatible servers play the
+# models of the kernel's own ai_chat.tools chats over vllm_backend providers, driven over web_rest.
+id: dialect_replies
+group: kernel
+title: "a chat reads every reply in its own call form (#1313): a file read, a list, nothing, null, an error, a held body, a job's end, a reply passed on from a chat of another form"
+runner: probe.rs
+runtimes: [rust]
+costs: free
+limits:
+  idle_seconds: 120

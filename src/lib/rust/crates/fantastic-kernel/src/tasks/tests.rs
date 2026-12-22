@@ -557,7 +557,7 @@ async fn cancel_unknown_or_finished_task_is_honest() {
     }
 }
 
-// ─── ps and cancel: no line, own tasks and those below ───
+// ─── ps (a line on the root) and cancel (none): own tasks and those below ───
 
 /// A slow agent created by the operator under `parent`.
 async fn mk_child(kernel: &Arc<Kernel>, id: &str, parent: &str) -> AgentId {
@@ -574,6 +574,12 @@ async fn mk_child(kernel: &Arc<Kernel>, id: &str, parent: &str) -> AgentId {
     .result;
     assert_eq!(r["id"], json!(id), "create_agent failed: {r}");
     AgentId::from(id)
+}
+
+/// The line on the root that `ps` takes (#1295): every agent below that reads the task
+/// table holds it.
+fn ps_line() -> Value {
+    json!({"kernel_state": {"call": ["ps"]}})
 }
 
 /// Send `payload` to the kernel as `agent`.
@@ -609,11 +615,11 @@ async fn start_slow(
 
 #[tokio::test]
 async fn ps_and_cancel_reach_own_tasks_and_those_below() {
-    // An agent wields `ps` and `cancel` with no line: the killer's own handler
-    // finds its child's task through `ps` and cancels it.
+    // An agent wields `ps` with its line on the root and `cancel` with none: the
+    // killer's own handler finds its child's task through `ps` and cancels it.
     let sh = Arc::new(Shared::default());
     let kernel = mk_kernel(Arc::clone(&sh));
-    let killer = mk_agent(&kernel, "slow_killer").await;
+    let killer = mk_agent_grant(&kernel, "slow_killer", ps_line()).await;
     let victim = mk_child(&kernel, "slow_victim", "slow_killer").await;
     let (caller, victim_task) = start_slow(&kernel, &victim).await;
 
@@ -647,7 +653,7 @@ async fn ps_and_cancel_reach_own_tasks_and_those_below() {
 async fn ps_lists_no_task_outside_the_callers_tree() {
     let sh = Arc::new(Shared::default());
     let kernel = mk_kernel(Arc::clone(&sh));
-    let killer = mk_agent(&kernel, "slow_killer").await;
+    let killer = mk_agent_grant(&kernel, "slow_killer", ps_line()).await;
     let stranger = mk_agent(&kernel, "slow_stranger").await;
     let (caller, task) = start_slow(&kernel, &stranger).await;
 
@@ -671,7 +677,7 @@ async fn ps_nulls_a_parent_task_of_a_hidden_agent() {
     // the viewer sees b's task, and its parent — a's task — as null.
     let sh = Arc::new(Shared::default());
     let kernel = mk_kernel(Arc::clone(&sh));
-    let viewer = mk_agent(&kernel, "slow_viewer").await;
+    let viewer = mk_agent_grant(&kernel, "slow_viewer", ps_line()).await;
     let b = mk_child(&kernel, "slow_b", "slow_viewer").await;
     let a = mk_agent_grant(&kernel, "slow_a", json!({"slow_b": {"call": ["*"]}})).await;
     let caller = tokio::spawn({
@@ -707,7 +713,7 @@ async fn ps_nulls_a_parent_task_of_a_hidden_agent() {
 #[tokio::test]
 async fn service_tasks_show_to_the_operator_only() {
     let kernel = mk_kernel(Arc::new(Shared::default()));
-    let agent = mk_agent(&kernel, "slow_a").await;
+    let agent = mk_agent_grant(&kernel, "slow_a", ps_line()).await;
     let live = kernel.spawn_keepalive_task(
         &AgentId::from("kernel_state"),
         "persist_writer",
@@ -823,9 +829,9 @@ async fn on_cancel_hook_runs_and_releases_its_resource() {
 }
 
 #[tokio::test]
-async fn on_cancel_failure_prints_a_stdout_line() {
+async fn on_cancel_failure_prints_a_log_line() {
     // The kernel prints `  [cancel] <id> bundle on_cancel raised:
-    // <e>` — STDOUT, and cancel is not refusable:
+    // <e>`, and cancel is not refusable:
     // the abort still happens even though the hook errored. (The line
     // itself is reviewed by inspection — see the note on the state-
     // subscriber twin about capturing process stdout under parallel tests.)
@@ -1606,9 +1612,13 @@ async fn verb_docs_of_an_agent_render_its_dynamic_verbs_beside_the_bundles_own()
         send("a1", json!({"type": "own_a1", "x": 3})).await,
         json!({"ok": true})
     );
-    let r = send("a1", json!({"type": "own_a1", "x": "3"})).await;
     assert_eq!(
-        r["error"], "own_a1: argument 'x' must be int, got str",
+        send("a1", json!({"type": "own_a1", "x": "3"})).await,
+        json!({"ok": true})
+    );
+    let r = send("a1", json!({"type": "own_a1", "x": "three"})).await;
+    assert_eq!(
+        r["error"], "own_a1: argument 'x' must be int, got text \"three\"",
         "{r}"
     );
     let r = send("a1", json!({"type": "own_a2", "x": 3})).await;

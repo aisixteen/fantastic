@@ -110,3 +110,16 @@ async fn reflect_frame_keys_are_exact() {
     let keys: Vec<&str> = obj.keys().map(String::as_str).collect();
     assert_eq!(keys, vec!["id", "sentence",]);
 }
+
+/// Every argument, given as text, is read as the type it is declared; a wrong one is
+/// refused by its path.
+#[test]
+fn every_declared_argument_reads_from_text_and_refuses_by_its_path() {
+    use fantastic_kernel::test_support::arguments::{unread, unrefused};
+    let wrong = [
+        unread(&crate::WebRestBundle),
+        unrefused(&crate::WebRestBundle),
+    ]
+    .concat();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

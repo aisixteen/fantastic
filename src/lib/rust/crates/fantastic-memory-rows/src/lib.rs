@@ -40,6 +40,22 @@ pub fn row_refs(row: &Map<String, Value>) -> Option<&Vec<Value>> {
         .and_then(Value::as_array)
 }
 
+/// The refs of the images `row` names (`images: [{ref, …}]`): the bytes `put_bytes` keeps
+/// beside the rows.
+pub fn image_refs(row: &Map<String, Value>) -> impl Iterator<Item = &str> {
+    row.get("images")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|image| image.get("ref").and_then(Value::as_str))
+}
+
+/// Is this a `prune` of every row below an id, nothing kept? When it leaves the caller no
+/// row, the caller's bytes go too: a deleted agent leaves nothing behind.
+pub fn prunes_all_below(a: &verbs::Prune) -> bool {
+    a.before_id.is_some() && a.keep.as_ref().is_none_or(Vec::is_empty)
+}
+
 /// The rows of an `append` as maps — shared by every store that answers the verb:
 /// each row gets the id it carries or one minted, no id twice in the batch. The
 /// engine already checked the types of `id` and `refs`; a store still checks
@@ -187,10 +203,10 @@ pub fn may_copy(kernel: &Kernel, a: &verbs::CopyRows) -> Result<(), Value> {
         return Err(fantastic_kernel::unknown_agent(from.as_str()));
     };
     if !kernel.holds(asker.as_ref(), Held::Own, &from) {
-        return Err(fantastic_kernel::unknown_agent(from.as_str()));
+        return Err(kernel.unknown_to(asker.as_ref(), from.as_str()));
     }
     if !kernel.holds(asker.as_ref(), Held::Update, &to) {
-        return Err(fantastic_kernel::unknown_agent(to.as_str()));
+        return Err(kernel.unknown_to(asker.as_ref(), to.as_str()));
     }
     Ok(())
 }

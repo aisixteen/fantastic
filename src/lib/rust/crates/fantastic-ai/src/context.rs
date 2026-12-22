@@ -5,6 +5,7 @@
 //! the agent record meta.
 
 use crate::constants::{BUDGET_FLOOR, CHARS_PER_TOKEN};
+use crate::dialect::Dialect;
 use fantastic_bundle::py_json_dumps;
 use serde_json::{json, Map, Value};
 
@@ -59,6 +60,30 @@ pub fn budget(meta: &Map<String, Value>, model_window: i64) -> i64 {
     (resolve_context_window(meta, model_window) - output_reserve(meta)).max(BUDGET_FLOOR)
 }
 
+/// Tokens a chat template adds around one message (role markers, separators) — a
+/// generous bound (Qwen's ChatML adds ~5).
+pub const MESSAGE_OVERHEAD: i64 = 16;
+
+/// An UPPER bound on the prompt's tokens: every byte of each message's role and
+/// content (a byte-level BPE token is at least one byte) plus
+/// [`MESSAGE_OVERHEAD`] per message. Never below the server's count, so a pass it
+/// lets keep its `max_tokens` fits the window.
+#[must_use]
+pub fn prompt_bound(messages: &[Value]) -> i64 {
+    messages
+        .iter()
+        .map(|m| {
+            let role = m.get("role").map(crate::helpers::shown).unwrap_or_default();
+            let content = match m.get("content") {
+                Some(Value::String(s)) => s.len(),
+                Some(v) => serde_json::to_string(v).map_or(0, |s| s.len()),
+                None => "null".len(),
+            };
+            i64::try_from(role.len() + content).unwrap_or(i64::MAX) + MESSAGE_OVERHEAD
+        })
+        .sum()
+}
+
 /// The agent's configured `recent_n` (verbatim recent messages kept by
 /// compact/truncate); its range and default are the record's declared ones.
 pub fn recent_n(meta: &Map<String, Value>) -> usize {
@@ -77,13 +102,22 @@ pub fn inline_cap(meta: &Map<String, Value>, model_window: i64) -> i64 {
     (budget(meta, model_window) / 8).max(BUDGET_FLOOR)
 }
 
+/// The tokens of a reply as the model of a chat in `dialect` reads it: what the inline cap is
+/// compared with, by the delivery and by each verb that trims its page to it.
+#[must_use]
+pub fn reply_tokens(dialect: &Dialect, verb: &str, reply: &Value) -> i64 {
+    let read = crate::model_format::stored::reply(dialect, verb, reply)
+        .unwrap_or_else(|_| crate::tool_parse::render_reply(reply));
+    estimate_one(&json!({"role": "user", "content": read}))
+}
+
 /// THE CAP INVARIANT. Every verb an agent calls on itself must answer UNDER the
 /// inline cap, or its answer is stored and digested and the model pulls its own
 /// reply (a large grep result comes back as a receipt and the run drowns in
 /// pulls). Keep items from the front while the
 /// rendered reply fits. Returns `(kept, truncated)`.
 ///
-/// MEASURED ON THE SERIALIZED FORM, with headroom for the envelope the verb
+/// MEASURED AS THE MODEL READS IT, in the chat's dialect ([`reply_tokens`]), with headroom for the envelope the verb
 /// wraps around these items (`total`, `next`, …). JSON escaping inflates raw
 /// text by up to ~30% on newline-heavy bodies; the margin is what keeps "fits"
 /// true at the seam.
@@ -94,35 +128,52 @@ pub fn inline_cap(meta: &Map<String, Value>, model_window: i64) -> i64 {
 /// the end (`next: null`) and stopped paging before the older items. `truncated`
 /// is true only when items remain after it, so the cursor points past it. A limit
 /// already met (a negative one) is still the empty page.
+///
+/// A FEW RENDERINGS, NOT ONE PER ITEM (#1327): the page is doubled until it is over the cap,
+/// then the cut is halved in between, so its cost grows with what it holds.
 #[must_use]
-pub fn fit_reply(items: &[Value], cap_tokens: i64, limit: Option<i64>) -> (Vec<Value>, bool) {
+pub fn fit_reply(
+    items: &[Value],
+    cap_tokens: i64,
+    limit: Option<i64>,
+    dialect: &Dialect,
+    verb: &str,
+) -> (Vec<Value>, bool) {
     let cap = (cap_tokens as f64 * 0.8) as i64;
-    let mut kept: Vec<Value> = Vec::new();
-    for (i, it) in items.iter().enumerate() {
-        // SIGNED, as `len(kept) >= limit` reads it: a NEGATIVE limit is already
-        // satisfied by the empty page, so it returns one — `as u64`/`as usize`
-        // turned `-1` into "no limit" and served every row that fit.
-        if limit.is_some_and(|l| kept.len() as i64 >= l) {
-            return (kept, true);
+    // SIGNED: a NEGATIVE limit is already satisfied by the empty page, so it returns one;
+    // `as usize` alone turned `-1` into "no limit" and served every row that fit.
+    let max = limit.map_or(items.len(), |l| items.len().min(l.max(0) as usize));
+    let fits = |n: usize| reply_tokens(dialect, verb, &Value::Array(items[..n].to_vec())) <= cap;
+    // the longest page known to fit, the shortest known not to
+    let (mut fit, mut over) = (0usize, max + 1);
+    while fit + 1 < over {
+        let n = if over > max {
+            (fit * 2).clamp(1, max)
+        } else {
+            fit + (over - fit) / 2
+        };
+        if fits(n) {
+            fit = n;
+        } else {
+            over = n;
         }
-        let mut trial = kept.clone();
-        trial.push(it.clone());
-        let rendered = py_json_dumps(&Value::Array(trial.clone()), true, None);
-        if estimate_one(&json!({"role": "user", "content": rendered})) > cap {
-            if kept.is_empty() {
-                return (trial, i + 1 < items.len());
-            }
-            return (kept, true);
-        }
-        kept = trial;
     }
-    (kept, false)
+    let kept = if fit == 0 { max.min(1) } else { fit };
+    (items[..kept].to_vec(), kept < items.len())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::fit_reply;
+    use crate::dialect::Dialect;
     use serde_json::{json, Value};
+
+    fn json_form() -> &'static Dialect {
+        crate::dialect::by_id("json")
+    }
+
+    fn fit_reply(items: &[Value], cap: i64, limit: Option<i64>) -> (Vec<Value>, bool) {
+        super::fit_reply(items, cap, limit, json_form(), "history")
+    }
 
     /// Ids of every item, paged through with `fit_reply` the way `history` pages:
     /// each page resumes past the last kept item while `truncated` says more remain.
@@ -184,6 +235,29 @@ mod tests {
         assert_eq!(fit_reply(&items, 256, Some(-1)), (vec![], true));
         assert_eq!(fit_reply(&items, 256, Some(0)), (vec![], true));
         assert_eq!(fit_reply(&[], 256, None), (vec![], false));
+    }
+
+    /// #1327: the cost of a page grows with what it holds, not with its square: judged
+    /// against one rendering of all the rows, so the machine's speed does not count.
+    #[test]
+    fn a_long_page_is_cut_in_a_few_renderings_of_it() {
+        let items: Vec<Value> = (1..=1000).map(|i| row(i, 300)).collect();
+        let all = Value::Array(items.clone());
+        // what the first rendering of a process loads is not counted
+        let _ = super::reply_tokens(json_form(), "history", &all);
+        let at = std::time::Instant::now();
+        let whole = super::reply_tokens(json_form(), "history", &all);
+        let one = at.elapsed();
+        let cap = whole; // 80 percent of the rows fit
+        let at = std::time::Instant::now();
+        let (kept, more) = fit_reply(&items, cap, None);
+        let took = at.elapsed();
+        assert!(
+            more && kept.len() > 700 && kept.len() < 1000,
+            "{}",
+            kept.len()
+        );
+        assert!(took < one * 60, "one rendering {one:?}, the page {took:?}");
     }
 
     #[test]

@@ -99,19 +99,25 @@ export class TreeModel {
   /** A `changed {path, kind}` event from the bridge. */
   changed(ev) {
     const p = norm(ev.path);
+    if (ev.kind === "watched") return this.relist(p); // its watch was sent again: what it missed is read
     const out = [];
     if (ev.kind === "modified" && this.nodes.get(p)?.type === "file") return out; // the previews follow it
     if (ev.kind === "deleted" && this.expanded.has(p)) out.push(...this.collapse(p));
     const parent = parentOf(p);
-    if (p !== this.root && this.expanded.has(parent)) {
-      const n = this.nodes.get(parent);
-      if (n.status === "loading") n.stale = true;
-      else {
-        n.status = "loading";
-        out.push({ kind: "list", path: parent });
-      }
-    }
+    if (p !== this.root) out.push(...this.relist(parent));
     return out;
+  }
+
+  /** The open folder `p` is listed again (once more after a listing still out). */
+  relist(p) {
+    if (!this.expanded.has(p)) return [];
+    const n = this.nodes.get(p);
+    if (n.status === "loading") {
+      n.stale = true;
+      return [];
+    }
+    n.status = "loading";
+    return [{ kind: "list", path: p }];
   }
 
   /** The cell goes away: every watch ends. */

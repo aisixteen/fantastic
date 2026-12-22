@@ -19,6 +19,12 @@ file {path} not found{hint}
 @@ not_the_root
 a path inside the root, not the root itself
 
+@@ path_absolute
+relative to the root, not absolute: {path}{hint}
+
+@@ path_out_of_root
+inside the root: {path} leads out of it{hint}
+
 @@ one_raw_chunk
 bytes (one raw chunk)
 
@@ -43,20 +49,23 @@ expose it first — `allow {path}` (whoever holds that grant)
 @@ path_missing
 path {path} does not exist
 
+@@ delete_populated_hint
+the directory is not empty; `recursive: true` deletes it with everything in it
+
 @@ not_a_dir
 a directory; {path} is not one
 
 @@ list_origin
-{agent_id} list {path} — list {{path: {path}}}; changes as files change
+{agent_id} list {path} — `list` with `path` {path}; changes as files change
 
 @@ needs_block
 at least one `<<<<<<< SEARCH` / `=======` / `>>>>>>> REPLACE` block
 
 @@ edit_grammar
-one or more blocks: `<<<<<<< SEARCH` / <old lines> / `=======` / <new lines> / `>>>>>>> REPLACE`; each SEARCH must match its document EXACTLY ONCE. `edit` is a TRANSACTION over `edits:[{path, hunks, if_match?}]` — even one file rides the array; the blob holds every edit's hunks concatenated in `edits` order, split by the per-edit `hunks` count — with ONE file, `hunks` may be left out and every block applies to it; with several files, a block may name its file on its first line (`<<<<<<< SEARCH path`), and then no hunks are needed; any failure anywhere writes nothing. Text that holds conflict markers takes the 8-character fence instead: `<<<<<<<< SEARCH` / `========` / `>>>>>>>> REPLACE` (N `<`, `=`, `>` with N ≥ 8).
+one or more blocks: `<<<<<<< SEARCH` / <old lines> / `=======` / <new lines> / `>>>>>>> REPLACE`; each SEARCH must match its document EXACTLY ONCE; with no new lines the old lines are deleted. `edit` is a TRANSACTION over `edits`, a list with one object for each file (its `path`, `hunks` and, if wanted, `if_match`) — even one file rides the list; the blob holds every edit's hunks concatenated in `edits` order, split by the per-edit `hunks` count — with ONE file, `hunks` may be left out and every block applies to it; with several files, a block may name its file on its first line (`<<<<<<< SEARCH path`), and then no hunks are needed; any failure anywhere writes nothing. Text that holds conflict markers takes the 8-character fence instead: `<<<<<<<< SEARCH` / `========` / `>>>>>>>> REPLACE` (N `<`, `=`, `>` with N ≥ 8).
 
 @@ compose
-every content-carrying verb (`write`, `edit`, `append`) takes its document in `bytes`, one JSON string in the payload: the document exactly as it should land, with each newline written `\n`, each quote `\"` and each backslash `\\` — the JSON escapes are undone before it is written, so nothing else is escaped and no fence is needed. An edit names its files as an array in the payload: `"edits": [{"path": "a.py", "hunks": 2}]`.
+every content-carrying verb (`write`, `edit`, `append`) takes its document in `bytes`, one text: the document exactly as it should land, written as your calls write any text, with nothing escaped beyond that and no fence. An edit names its files in `edits`, a list of one object for each file: its `path`, and in `hunks` how many of the blocks are its own.
 
 @@ bytes_missing
 bytes ({what} — str is utf-8-encoded)
@@ -71,7 +80,7 @@ a text file (this one is binary)
 valid utf-8 (this file is not)
 
 @@ read_origin
-{bridge} {path} lines {from}-{to} version {ver} — read {{path: {path}, offset: {off}, limit: {limit}}}; a different version means the file changed since
+{bridge} {path} lines {from}-{to} version {ver} — `read` with `path` {path}, `offset` {off}, `limit` {limit}; a different version means the file changed since
 
 @@ doc_whole
 the whole document

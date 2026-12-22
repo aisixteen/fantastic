@@ -5,7 +5,7 @@
 use crate::grammar::Grammar;
 use serde_json::{json, Value};
 
-use super::read::{answer_of, read};
+use super::read::{answer_of, read, read_at};
 use super::texts::{self, FAULT_NOT_A_TOOL, HOWTO_SEND, REPORT_NO_CALL, STOP_REASON};
 use super::{fill, of, Section, DEFAULT};
 use crate::dialect::{self, Body, Call};
@@ -77,9 +77,9 @@ fn a_call_that_is_not_json_is_reported_with_its_whole_block() {
 }
 
 #[test]
-fn a_call_cut_before_its_end_is_open_and_not_reported() {
+fn a_call_cut_at_the_bound_is_open_and_not_reported() {
     let raw = "Writing.\n{\"name\": \"send\", \"arguments\": {\"routing\": {\"target_id\": \"f";
-    let r = read(raw, of(DEFAULT));
+    let r = read_at(raw, of(DEFAULT), true);
     assert!(r.open);
     assert_eq!(r.bad, None);
     assert_eq!(r.text, raw);
@@ -96,8 +96,8 @@ fn a_call_in_thinking_is_thinking() {
         send("a", json!({"type": "status"}))
     );
     let r = read(&raw, of(DEFAULT));
-    assert!(calls_of(Grammar::shipped(), &answer_of(Grammar::shipped(), &raw)).is_empty());
-    assert_eq!(answer_of(Grammar::shipped(), &raw), "No call yet.");
+    assert!(calls_of(Grammar::shipped(), &answer_of(crate::dialect::by_id(crate::dialect::DEFAULT_ID), &raw)).is_empty());
+    assert_eq!(answer_of(crate::dialect::by_id(crate::dialect::DEFAULT_ID), &raw), "No call yet.");
     assert_eq!(r.text, raw);
 }
 
@@ -110,7 +110,7 @@ fn think_text_inside_a_call_is_kept() {
             json!({"type": "write", "path": "a.md", "bytes": "<think>keep me</think> and <think>unclosed"})
         )
     );
-    let answer = answer_of(Grammar::shipped(), &raw);
+    let answer = answer_of(crate::dialect::by_id(crate::dialect::DEFAULT_ID), &raw);
     let calls = calls_of(Grammar::shipped(), &answer);
     assert_eq!(calls.len(), 1, "{answer}");
     assert_eq!(
@@ -126,7 +126,7 @@ fn a_stray_think_close_inside_a_call_is_kept() {
         "files",
         json!({"type": "write", "path": "a.md", "bytes": "x </think> y"}),
     );
-    let calls = calls_of(Grammar::shipped(), &answer_of(Grammar::shipped(), &raw));
+    let calls = calls_of(Grammar::shipped(), &answer_of(crate::dialect::by_id(crate::dialect::DEFAULT_ID), &raw));
     assert_eq!(calls.len(), 1, "{raw}");
     assert_eq!(calls[0].arguments["payload"]["bytes"], "x </think> y");
 }
@@ -167,7 +167,7 @@ fn a_native_answer_is_stored_in_our_form() {
         name: "send".into(),
         arguments: json!({"routing": {"target_id": "files"}, "payload": {"type": "read", "path": "a \"q\".rs"}}),
     }];
-    let raw = format!("Looking.\n{}", (d.dialect.render)(&calls).expect("renders"));
+    let raw = format!("Looking.\n{}", crate::dialect::written::calls_in(d.dialect, &calls).expect("renders"));
     let r = read(&raw, d);
     assert_eq!(r.bad, None, "{raw}");
     assert!(!r.open);
@@ -210,6 +210,35 @@ fn every_text_that_shows_a_call_shows_a_whole_one() {
     }
 }
 
+/// A chat reads its how-to in one call form: every call a section shows is a whole call, so the
+/// chat's own form writes it, and no piece of another form is left in the prose around them.
+#[test]
+fn a_how_to_shows_calls_in_the_chats_form_alone() {
+    let d = of(dialect::XML_ID).dialect;
+    let g = Grammar::shipped();
+    for s in Section::ALL {
+        let shown = d.render_text(texts::texts(s)).expect("the section renders");
+        let (prose, _) = crate::dialect::written::read_in(d, &shown).expect("each call it shows reads back");
+        for key in ["arguments", "routing", "payload"] {
+            let piece = format!("\"{}\":", g.key(key));
+            assert!(
+                !prose.contains(&piece),
+                "{s:?} holds a piece of a call: {piece}"
+            );
+        }
+    }
+}
+
+/// One rule ends an answer: the `done` call. The working rules say the same for a wait.
+#[test]
+fn a_wait_ends_the_answer_with_done_as_every_answer_does() {
+    let words = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(words(HOWTO_SEND).contains("An answer with no call is asked again. End it with"));
+    assert!(words(texts::HOWTO_WORKING).contains(
+        "is not the result: end your answer with the `done` call, and the job's end message wakes you with it."
+    ));
+}
+
 #[test]
 fn quote_escapes_the_four_entities() {
     assert_eq!(
@@ -225,4 +254,51 @@ fn fill_is_one_pass() {
         "{b} x {b}"
     );
     assert_eq!(fill("{nope} {a}", &[("a", "1")]), "{nope} 1");
+}
+
+/// THE NEW LINES OF A FRAMED TEXT are told to the one form that drops them.
+#[test]
+fn the_new_line_after_an_opening_tag_is_told_where_it_is_dropped() {
+    use crate::dialect::{by_id, ids, Holds, XML_ID};
+    for id in ids() {
+        let d = by_id(id);
+        if d.holds != Holds::Elements {
+            continue;
+        }
+        let read = |value: &str| {
+            let text = d
+                .value(&serde_json::json!({"k": "VALUE"}))
+                .replace("VALUE", value);
+            d.value_in(&text).expect("read")["k"].clone()
+        };
+        let drops = read("\n") == "" && read("\none\n") == "one";
+        assert_eq!(drops, id == XML_ID, "{id}");
+        let told = super::texts::values(d);
+        assert_eq!(told.contains("new line right after"), drops, "{id}: {told}");
+        // as told: one more in front, or the line right after the tag
+        if drops {
+            assert_eq!(read("\n\n"), "\n");
+            assert_eq!(read("one\n"), "one\n");
+        }
+    }
+}
+
+/// A TEXT THAT HOLDS A TAG WRITTEN WITH ITS ENTITY is read back as it was meant only when its
+/// `&` is marked too: the form that reads so tells it (#1322).
+#[test]
+fn how_to_keep_an_entity_before_a_tag_is_told_where_it_is_read() {
+    use crate::dialect::{by_id, ids, Holds, XML_ID};
+    for id in ids() {
+        let d = by_id(id);
+        if d.holds != Holds::Elements {
+            continue;
+        }
+        let text = "&lt;/parameter>";
+        let sent = d.value(&serde_json::json!({ "k": text }));
+        assert_eq!(d.value_in(&sent).expect("read")["k"], text, "{id}");
+        let marks = sent.contains("&amp;lt;");
+        assert_eq!(marks, id == XML_ID, "{id}: {sent}");
+        let told = super::texts::values(d);
+        assert_eq!(told.contains("`&amp;lt;`"), marks, "{id}: {told}");
+    }
 }

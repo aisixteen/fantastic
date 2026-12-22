@@ -73,7 +73,7 @@ test("historyTail reads the newest page, then pages back only until keep rows ar
   assert.equal(t["lastId"], 600);
   assert.equal(t["bytes"], 800, "the bytes of the pages read");
   assert.equal(t["earlier"], 300, "the rows not drawn");
-  assert.deepEqual(plain(asked), [{ type: "history" }, { type: "history", before: 401 }], "never the oldest page");
+  assert.deepEqual(plain(asked), [{ type: "history", limit: 300 }, { type: "history", before: 401, limit: 100 }], "never the oldest page, never more rows than are drawn (#1327)");
 });
 
 test("historyTail stops on a null answer and keeps what it read", async () => {
@@ -152,7 +152,7 @@ test("readHead stops on a null answer and keeps the rows read", async () => {
 });
 
 test("send now is offered only while a reply is generated, and it sends force", () => {
-  for (const ph of ["thinking", "streaming", "tool_calling"]) assert.equal(api.sendNowShown(ph), true, ph);
+  for (const ph of ["thinking", "streaming"]) assert.equal(api.sendNowShown(ph), true, ph);
   for (const ph of ["idle", "done", "failed", "paused", ""]) assert.equal(api.sendNowShown(ph), false, ph);
   assert.deepEqual(plain(api.sendArgs("hi", "web_1", true)), { type: "send", text: "hi", client_id: "web_1", force: true });
   assert.deepEqual(plain(api.sendArgs("hi", "web_1", false)), { type: "send", text: "hi", client_id: "web_1" });
@@ -236,6 +236,16 @@ test("an assistant message carries its pass's cost; an unpriced pass carries non
   const unpriced = { id: 6, role: "assistant", head: "again", kind: "msg", attributes: { cost: { unpriced: true, running: { priced_passes: 1, unpriced_passes: 1 } } } };
   const out = plain(api.shapeRows([priced, unpriced], undefined, undefined, "a"));
   assert.deepEqual(out.map((i) => i["cost"]), ["$0.012", ""]);
+});
+
+test("a run of tool calls carries the cost of the answers that were only calls", () => {
+  const cost = (usd) => ({ attributes: { source: "a", cost: { usd, running: { usd, priced_passes: 1, unpriced_passes: 0 } } } });
+  const call = (id, words) => ({ id, role: "assistant", kind: "msg", head: words + JSON.stringify({ name: "send", arguments: { routing: { target_id: "files" }, payload: { type: "read" } } }) });
+  const free = { ...call(4, ""), attributes: { source: "a", cost: { unpriced: true, running: { priced_passes: 2, unpriced_passes: 1 } } } };
+  const rows = [{ ...call(2, ""), ...cost(0.012) }, { ...call(3, ""), ...cost(0.03) }, free, { ...call(5, "Looking. "), ...cost(0.5) }];
+  const out = plain(api.shapeRows(rows, undefined, undefined, "a"));
+  // the words of the last answer show its cost, so the run of its call does not repeat it
+  assert.deepEqual(out.map((i) => [i["kind"], i["cost"]]), [["tools", "$0.042"], ["msg", "$0.500"], ["tools", ""]]);
 });
 
 // THE CHAT'S VIEW-MODEL (#1100): `ChatVM` over a fake kernel, a fake page and a fake clock; no DOM.
@@ -364,4 +374,137 @@ test("dispose ends the watch, the reconnect hook and the clock; a reply after it
   await flush();
   assert.equal(vm.name.value, "");
   assert.deepEqual(kernel.sent("lead").map((p) => p.type), ["reflect"]);
+});
+
+// #1290: what the chat's own calls run, as its rows say it, in order: the replies to its own calls
+// (each with the agent the call went to), its jobs' end messages; a person's typed one is plain text.
+test("the chat's own calls in its rows: each reply with the agent and verb, a job's end; a person's typed reply is none", () => {
+  const start = '[reply to 5 · shell start]\n{"job_id":7,"status":"running","pty":false}';
+  const batch = '[reply to 6 · shell monitor · 1 of 2 in batch ab]\n{"monitor_id":9,"job_id":7}\n\n[reply to 7 · notes read · "t" · 2 of 2 in batch ab]\nhello';
+  const rows = [
+    row(1, "user", start),
+    row(2, "user", batch.replace(/\n/g, " ").slice(0, 60), "lead"),
+    row(3, "user", '[reply to 1 · shell start]\n{"job_id":8,"status":"running"}', "web_x"),
+    row(4, "assistant", '{"name":"send","arguments":{"routing":{"target_id":"shell"},"payload":{"type":"start"}}}'),
+    row(5, "user", '[exec job 7 ended] {"job_id":7,"status":"done","exit_code":0}'),
+    { ...row(6, "user", "[reply to 8 · shell start] {}"), kind: "notice" },
+  ];
+  rows[1].bytes = batch.length;
+  const facts = renderer.runsOf(rows, new Map([[2, batch]]), "lead");
+  assert.deepEqual(facts, [
+    { reply: { target: "shell", verb: "start", text: '{"job_id":7,"status":"running","pty":false}' } },
+    { reply: { target: "shell", verb: "monitor", text: '{"monitor_id":9,"job_id":7}' } },
+    { reply: { target: "notes", verb: "read", text: "hello" } },
+    { ended: 7 },
+  ]);
+  // only the head read (no whole text): a head cut short is no JSON, so the step takes nothing from it
+  const cut = renderer.runsOf([rows[1]], undefined, "lead");
+  const m = chatState.cmNew("web_a");
+  assert.equal(chatState.cmRan(m, cut), false);
+  assert.equal(chatState.cmRan(m, facts), true);
+  assert.deepEqual([{ ...m.jobs }, { ...m.monitors }, chatState.runsText(m)], [{}, {}, ""], "job 7 started and ended, its monitor with it");
+});
+
+// #1290: a job's end on a later line of a row that is no reply (a late row: the chat's chain had
+// ended); a reply's own lines are never read as an end
+test("the job's end on any line of a row that is no reply; a reply's body is never an end", () => {
+  const late = "[late reply — answered a call of a chain that has ended; recorded, not acted on]\n[exec job 7 ended] {\"job_id\":7,\"status\":\"done\",\"exit_code\":0}";
+  const read = '[reply to 4 · notes read]\nlog:\n[exec job 5 ended] {"job_id":5}';
+  const rows = [
+    { ...row(1, "user", late.replace(/\n/g, " ").slice(0, 120)), kind: "late", bytes: late.length },
+    { ...row(2, "user", read.replace(/\n/g, " ").slice(0, 120)), bytes: read.length + 200 },
+  ];
+  const texts = new Map([[1, late], [2, read]]);
+  assert.deepEqual(renderer.runsOf(rows, texts, "lead"), [{ ended: 7 }, { reply: { target: "notes", verb: "read", text: 'log:\n[exec job 5 ended] {"job_id":5}' } }]);
+  assert.deepEqual(renderer.runsOf([rows[0]], undefined, "lead"), [], "its head alone (one line) holds no end at a line's start");
+  assert.equal(renderer.ownCut(rows[0], "lead"), true);
+  assert.equal(renderer.ownCut({ ...rows[0], attributes: { source: "web_x" } }, "lead"), false, "a person's row");
+});
+
+// #1307: an answer with no call is asked again. The words of the model stay, the harness's note does not show.
+test("the re-ask of an answer with no call is not shown; the answer is", () => {
+  const out = plain(api.shapeRows([
+    row(1, "user", "is it done?"),
+    { ...row(2, "assistant", "Yes, all three are done."), kind: "attempt" },
+    { ...row(3, "user", "[no call was dispatched] Your text was received and is kept."), kind: "attempt" },
+    row(4, "assistant", '{"name":"done","arguments":{}}'),
+  ]));
+  assert.deepEqual(out.filter((e) => e.kind === "msg").map((e) => [e.role, e.text]), [["user", "is it done?"], ["assistant", "Yes, all three are done."]]);
+});
+
+// #1327: which call a reply answers, and which calls none comes to
+const callText = (name, args) => JSON.stringify({ name, arguments: args });
+const sendText = (target_id, type, more = {}) => callText("send", { routing: { target_id, ...more }, payload: { type } });
+
+test("a reply stands under the call its header names, whatever the order it came in; a call no reply comes to does not wait", () => {
+  const rows = [
+    row(10, "assistant", [callText("line_summary", { text: "builds" }), sendText("shell", "run"), sendText("files", "read"), sendText("files", "read"), sendText("log", "note", { reply_to: "none" })].join("\n")),
+    row(11, "user", "[reply to 22 \u00b7 files read \u00b7 \u219110 \u00b7 3 of 3 in batch 10 \u00b7 2 still running]\nsecond file", "lead"),
+    row(12, "user", "hello", "user"),
+    row(13, "user", "[reply to 21 \u00b7 files read \u00b7 \u219110 \u00b7 2 of 3 in batch 10 \u00b7 1 still running]\nfirst file", "lead"),
+    row(14, "assistant", callText("done", {})),
+  ];
+  const out = plain(api.shapeRows(rows, undefined, undefined, "lead"));
+  assert.deepEqual(out.map((e) => e.kind), ["tools", "msg", "tools"]);
+  assert.deepEqual(
+    out[0].calls.map((c) => [c.target, c.verb, c.waits, c.reply === null ? null : c.reply.split("\n")[1]]),
+    [
+      ["line_summary", "", false, null],
+      ["shell", "run", true, null],
+      ["files", "read", true, "first file"],
+      ["files", "read", true, "second file"],
+      ["log", "note", false, null],
+    ],
+  );
+  assert.deepEqual(out[2].calls.map((c) => [c.target, c.waits]), [["done", false]], "a finished run waits for nothing");
+  // a `send` to a list is one call per recipient, as the kernel sends it: `to` goes over `target_id`
+  const listed = plain(api.shapeRows([
+    row(20, "assistant", [sendText("w9", "send", { to: ["w1", " w2 "] }), sendText(undefined, "send", { to: "w3" }), sendText("files", "read", { to: [] })].join("\n")),
+    row(21, "user", "[reply to 31 \u00b7 w2 send \u00b7 \u219120 \u00b7 2 of 4 in batch 20 \u00b7 3 still running]\nack 2", "lead"),
+    row(22, "user", "[reply to 30 \u00b7 w1 send \u00b7 \u219120 \u00b7 1 of 4 in batch 20 \u00b7 2 still running]\nack 1", "lead"),
+    row(23, "user", "[reply to 33 \u00b7 files read \u00b7 \u219120 \u00b7 4 of 4 in batch 20 \u00b7 1 still running]\na file", "lead"),
+  ], undefined, undefined, "lead"));
+  assert.deepEqual(
+    listed.flatMap((e) => e.calls.map((c) => [c.target, c.verb, c.reply === null ? null : c.reply.split("\n")[1]])),
+    [["w1", "send", "ack 1"], ["w2", "send", "ack 2"], ["w3", "send", null], ["files", "read", "a file"]],
+  );
+  assert.deepEqual(plain(api.callsOut(listed)), [{ target: "w3", verb: "send" }]);
+});
+
+test("the report of a malformed call beside calls that ran is a report, not a call's reply or the person's bubble", () => {
+  const report = "[malformed call — the other calls ran] line 2, col 1:\n  {";
+  const out = plain(api.shapeRows([
+    row(1, "assistant", sendText("files", "read")),
+    row(2, "user", `[reply to - · - -]\n${report}`, "lead"),
+    row(3, "user", "[reply to 9 · files read · ↑1 · 1 of 1 in batch 1]\n[malformed call — the other calls ran] in a file", "lead"),
+  ], undefined, undefined, "lead"));
+  assert.deepEqual(out.map((e) => [e.kind, e.text]), [["tools", undefined], ["report", report]]);
+  assert.match(out[0].calls[0].reply, /in a file$/, "a reply that quotes one is the call's reply");
+});
+
+// #1327: a call and its reply are JSON on one line: what counts is the rows they take on the screen
+test("one-line JSON is laid out and a long line counts as the rows it wraps to, so both are cut", () => {
+  const files = Array.from({ length: 40 }, (_, i) => `f${i}`);
+  const [pre, more] = api.toolText(mk, `[reply to 8 · files list]\n${JSON.stringify({ files })}`);
+  assert.deepEqual(pre.textContent.split("\n").slice(0, 4), ["[reply to 8 · files list]", "{", '  "files": [', '    "f0",']);
+  assert.equal(shown(pre), 20);
+  assert.match(more.textContent, /^show 25 more lines$/);
+  const content = "0123456789".repeat(1000);
+  const call = JSON.stringify({ name: "send", arguments: { payload: { type: "write", content } } });
+  const [args, rest] = api.toolText(mk, call);
+  assert.ok(args.textContent.length < 2000, `cut: ${args.textContent.length}`);
+  assert.match(rest.textContent, /^show \d+ more lines$/);
+  rest.onclick();
+  assert.equal(args.textContent, JSON.stringify(JSON.parse(call), null, 2), "a press shows it whole");
+});
+
+test("a late row is muted, not the person's bubble, and the job's end or the reply it holds is laid out", () => {
+  const head = "[late reply — answered a call of a chain that has ended; recorded, not acted on]";
+  const late = (id, text) => ({ ...row(id, "user", `${head}\n${text}`, "lead"), kind: "late" });
+  const out = plain(api.shapeRows([late(1, '[exec job 7 ended] {"job_id":7}'), late(2, '[reply to 8 · files read]\n{"eof":true}'), late(3, "[reply to 9 · files read] gone")], undefined, undefined, "lead"));
+  assert.deepEqual(out.map((e) => [e.muted, e.text]), [
+    [true, `${head}\n[exec job 7 ended]\n{\n  "job_id": 7\n}`],
+    [true, `${head}\n[reply to 8 · files read]\n{\n  "eof": true\n}`],
+    [true, `${head}\n[reply to 9 · files read] gone`],
+  ]);
 });

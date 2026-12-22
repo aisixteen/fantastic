@@ -47,13 +47,16 @@ exec_bridge: spawn failed: {error}
 exec_bridge: child exited before it could be tracked
 
 @@ status_job_origin
-{agent_id} status {{job_id: {job_id}}} — a live job; re-send for its output NOW, which may differ
+{agent_id} `status` with `job_id` {job_id} — a live job; re-send for its output NOW, which may differ
 
 @@ status_table_origin
 {agent_id} status — the job table NOW, short (a job's detail: status job_id=); re-send, it changes
 
 @@ clear_running
 a finished job (job {job} is {status} — `stop` it, then clear)
+
+@@ clear_left_running
+a job that left nothing running (job {job}'s command left something — `stop` it, then clear)
 
 @@ declare_needs_job
 exec_bridge: declare_verbs needs a running job — the verbs are its program's

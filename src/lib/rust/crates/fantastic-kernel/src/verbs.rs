@@ -13,9 +13,9 @@
 //! entry the kernel-facing [`Bundle`](crate::Bundle) runs BEFORE the handler: the
 //! verb is in the list (builtin, from `verbs!`, or dynamic, from
 //! [`Handler::dynamic_verbs`](crate::bundle::Handler::dynamic_verbs)), then each argument
-//! is known, present when required and of its type — ONE engine, the JSON schema
-//! ([`validate`]), no coercion: a wrongly typed value is refused by name and the
-//! refusal is the agent's reply. A record field is known to the bundle's own record
+//! is read as its declared type when it came as text, then known, present when required
+//! and of its type — ONE engine, the JSON schema ([`validate`]): every fault is told by
+//! its path and the refusal is the agent's reply. A record field is known to the bundle's own record
 //! declaration ([`check_record`]). `reflect` renders the same
 //! declarations ([`line`], [`detail`]).
 
@@ -24,6 +24,7 @@ use std::sync::OnceLock;
 
 use crate::refusal::{refusal_hint, with, BAD_ARG, MISSING_ARG, RESERVED_ID, UNHANDLED};
 use crate::texts::Texts;
+use crate::typing;
 
 #[doc(hidden)]
 pub use schemars;
@@ -121,7 +122,7 @@ impl RecordDecl {
     pub fn get(&self, meta: &Map<String, Value>, field: &str) -> Option<Value> {
         let decl = self.schema().get("properties").and_then(|p| p.get(field));
         meta.get(field)
-            .filter(|v| decl.map_or(!v.is_null(), |d| matches_type(d, v)))
+            .filter(|v| decl.map_or(!v.is_null(), |d| fits(d, self.schema(), v)))
             .cloned()
             .or_else(|| {
                 decl.and_then(|f| f.get("default"))
@@ -296,6 +297,58 @@ impl DynVerb {
             schema: Value::Object(schema),
         }
     }
+}
+
+/// A JSON SCHEMA given as an argument, for its declaration
+/// (`#[schemars(with = "Option<fantastic_kernel::verbs::SchemaWords>")]`): the words the
+/// entry reads, each of its type; any other word is free.
+#[derive(schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct SchemaWords {
+    #[serde(rename = "type")]
+    kind: Option<OneOrMore>,
+    description: Option<String>,
+    properties: Option<std::collections::BTreeMap<String, SchemaWords>>,
+    required: Option<Vec<String>>,
+    items: Option<Box<SchemaWords>>,
+    additional_properties: Option<Rest>,
+    any_of: Option<Vec<SchemaWords>>,
+    one_of: Option<Vec<SchemaWords>>,
+    all_of: Option<Vec<SchemaWords>>,
+    definitions: Option<std::collections::BTreeMap<String, SchemaWords>>,
+    #[serde(rename = "$defs")]
+    defs: Option<std::collections::BTreeMap<String, SchemaWords>>,
+    #[serde(rename = "$ref")]
+    reference: Option<String>,
+    pattern: Option<String>,
+    minimum: Option<f64>,
+    maximum: Option<f64>,
+    exclusive_minimum: Option<f64>,
+    exclusive_maximum: Option<f64>,
+    min_length: Option<u64>,
+    max_length: Option<u64>,
+    min_items: Option<u64>,
+    max_items: Option<u64>,
+    write_only: Option<bool>,
+}
+
+/// A type, or several.
+#[derive(schemars::JsonSchema)]
+#[serde(untagged)]
+#[allow(dead_code)]
+enum OneOrMore {
+    One(String),
+    More(Vec<String>),
+}
+
+/// Whether other fields are taken, or what they are.
+#[derive(schemars::JsonSchema)]
+#[serde(untagged)]
+#[allow(dead_code)]
+enum Rest {
+    Any(bool),
+    Of(Box<SchemaWords>),
 }
 
 /// One verb a running program declares: its name, what it does and the JSON schema of
@@ -741,8 +794,10 @@ fn doc_of(schema: &Value) -> String {
         .to_string()
 }
 
-fn type_label(s: &Value) -> String {
-    let mut label = base_label(s);
+/// What a value of the schema `s`, a part of `root`, is: its type and its limits.
+fn label_in(s: &Value, root: &Value) -> String {
+    let s = &*typing::whole(s, root);
+    let mut label = base_label(s, root);
     if let Some(n) = s.get("exclusiveMinimum").and_then(Value::as_f64) {
         label.push(' ');
         label.push_str(&say("label.exclusive_minimum", &[("n", &n.to_string())]));
@@ -792,7 +847,7 @@ fn map_value(schema: &Value) -> Option<&Value> {
 /// The alternatives an OBJECT schema requires (`anyOf`/`oneOf` whose every entry is
 /// only a `required` list): the key (`anyOf` = at least one, `oneOf` = exactly one)
 /// and each alternative's field names. `None` when the schema declares none.
-fn required_alternatives(schema: &Value) -> Option<(&'static str, Vec<Vec<&str>>)> {
+pub(crate) fn required_alternatives(schema: &Value) -> Option<(&'static str, Vec<Vec<&str>>)> {
     for key in ["anyOf", "oneOf"] {
         let Some(Value::Array(alts)) = schema.get(key) else {
             continue;
@@ -848,19 +903,29 @@ fn alternatives_text(schema: &Value) -> Option<String> {
     Some(say(rule, &[("names", &alternatives_names(&groups))]))
 }
 
-fn base_label(s: &Value) -> String {
+fn base_label(s: &Value, root: &Value) -> String {
     let Some(o) = s.as_object() else {
         return "any".to_string();
     };
+    let word = |v: &Value| match v {
+        Value::String(t) => format!("'{t}'"),
+        other => other.to_string(),
+    };
     if let Some(Value::Array(vals)) = o.get("enum") {
-        let names: Vec<String> = vals
-            .iter()
-            .map(|v| match v {
-                Value::String(t) => format!("'{t}'"),
-                other => other.to_string(),
-            })
-            .collect();
+        // `null` is said as it is where the value may be left empty, not as a word
+        let names: Vec<String> = vals.iter().filter(|v| !v.is_null()).map(word).collect();
+        if names.is_empty() {
+            // no value at all is allowed, or only `null`
+            return if vals.is_empty() {
+                say("label.never", &[])
+            } else {
+                Value::Null.to_string()
+            };
+        }
         return names.join("|");
+    }
+    if let Some(one) = o.get("const") {
+        return word(one);
     }
     for key in ["anyOf", "oneOf"] {
         if required_alternatives(s).is_some() {
@@ -870,7 +935,7 @@ fn base_label(s: &Value) -> String {
             let labels: Vec<String> = alts
                 .iter()
                 .filter(|a| a.get("type").and_then(Value::as_str) != Some("null"))
-                .map(type_label)
+                .map(|a| label_in(a, root))
                 .collect();
             if !labels.is_empty() {
                 return labels.join("|");
@@ -885,11 +950,12 @@ fn base_label(s: &Value) -> String {
             "boolean" => "bool".to_string(),
             "array" => format!(
                 "list[{}]",
-                o.get("items").map_or_else(|| "any".to_string(), type_label)
+                o.get("items")
+                    .map_or_else(|| "any".to_string(), |i| label_in(i, root))
             ),
             "object" => map_value(s).map_or_else(
                 || "object".to_string(),
-                |v| format!("map[{}]", type_label(v)),
+                |v| format!("map[{}]", label_in(v, root)),
             ),
             other => other.to_string(),
         }
@@ -928,7 +994,7 @@ pub fn args(schema: &Value) -> Vec<Arg> {
         .iter()
         .map(|(name, p)| Arg {
             name: name.clone(),
-            ty: type_label(p),
+            ty: label_in(p, schema),
             required: required.contains(&name.as_str()),
             default: p.get("default").filter(|d| !d.is_null()).cloned(),
             doc: doc_of(p),
@@ -1093,20 +1159,17 @@ pub fn lines(rows: &[Row]) -> Value {
 
 // ─── checking a call ────────────────────────────────────────────────────────
 
-fn matches_type(schema: &Value, v: &Value) -> bool {
-    let Some(o) = schema.as_object() else {
+/// Does `v` fit the alternative `leaf` ([`typing::leaves`]) by its own kind: its type,
+/// its words, its limits. What an object or a list holds is [`check_value`]'s.
+fn matches_leaf(leaf: &Value, v: &Value) -> bool {
+    let Some(o) = leaf.as_object() else {
         return true;
     };
     if let Some(Value::Array(vals)) = o.get("enum") {
         return vals.contains(v);
     }
-    for key in ["anyOf", "oneOf"] {
-        if required_alternatives(schema).is_some() {
-            break;
-        }
-        if let Some(Value::Array(alts)) = o.get(key) {
-            return alts.iter().any(|a| matches_type(a, v));
-        }
+    if let Some(one) = o.get("const") {
+        return one == v;
     }
     let within = |n: &serde_json::Number| -> bool {
         let f = n.as_f64().unwrap_or(f64::NAN);
@@ -1119,6 +1182,9 @@ fn matches_type(schema: &Value, v: &Value) -> bool {
             && o.get("exclusiveMinimum")
                 .and_then(Value::as_f64)
                 .is_none_or(|m| f > m)
+            && o.get("exclusiveMaximum")
+                .and_then(Value::as_f64)
+                .is_none_or(|m| f < m)
     };
     let one = |t: &str| -> bool {
         match t {
@@ -1139,18 +1205,14 @@ fn matches_type(schema: &Value, v: &Value) -> bool {
                 .as_number()
                 .is_some_and(|n| (n.is_i64() || n.is_u64()) && within(n)),
             "number" => v.as_number().is_some_and(within),
-            "array" => match (v, o.get("items")) {
-                (Value::Array(items), it) => {
-                    o.get("minItems")
+            "array" => v.as_array().is_some_and(|items| {
+                o.get("minItems")
+                    .and_then(Value::as_u64)
+                    .is_none_or(|m| items.len() as u64 >= m)
+                    && o.get("maxItems")
                         .and_then(Value::as_u64)
-                        .is_none_or(|m| items.len() as u64 >= m)
-                        && o.get("maxItems")
-                            .and_then(Value::as_u64)
-                            .is_none_or(|m| items.len() as u64 <= m)
-                        && it.is_none_or(|it| items.iter().all(|x| matches_type(it, x)))
-                }
-                _ => false,
-            },
+                        .is_none_or(|m| items.len() as u64 <= m)
+            }),
             "object" => v.is_object(),
             _ => true,
         }
@@ -1180,30 +1242,136 @@ fn pattern_matches(pattern: &str, text: &str) -> bool {
         .is_some_and(|re| re.is_match(text))
 }
 
-fn refuse_arg(verb: &str, code: &str, arg: &str, why: String, schema: &Value) -> Value {
-    // the hint: the verb's real argument list, and what the named argument is
+/// One thing wrong in a call or a record, at the full path of the part that is wrong
+/// (`edits[1].hunks`, `can.$parent.call[0]`).
+#[derive(Debug)]
+struct Fault {
+    /// The refusal's code.
+    code: &'static str,
+    /// The path.
+    at: String,
+    /// What is wrong there.
+    why: Why,
+}
+
+#[derive(Debug)]
+enum Why {
+    /// Not declared.
+    Unknown,
+    /// Declared as required, not given.
+    Missing,
+    /// Not of its declaration: what that is, and what was given.
+    Type { want: String, got: String },
+    /// Fits more than one of the shapes where one is taken: what was given.
+    Shape { got: &'static str },
+    /// A rule over several arguments, said whole.
+    Rule(String),
+}
+
+impl Fault {
+    /// The fault as a line about a verb's argument.
+    fn of_argument(&self) -> String {
+        let arg = fantastic_bundle::quote_str(&self.at);
+        match &self.why {
+            Why::Unknown => say("check.unknown", &[("arg", &arg)]),
+            Why::Missing => say("check.missing", &[("arg", &arg)]),
+            Why::Type { want, got } => {
+                say("check.type", &[("arg", &arg), ("want", want), ("got", got)])
+            }
+            Why::Shape { got } => say("check.one_shape", &[("arg", &arg), ("got", got)]),
+            Why::Rule(rule) => rule.clone(),
+        }
+    }
+
+    /// The fault as a line about a field of a record of `bundle`.
+    fn of_field(&self, bundle: &str) -> String {
+        let field = fantastic_bundle::quote_str(&self.at);
+        match &self.why {
+            Why::Unknown => say("record.unknown", &[("bundle", bundle), ("field", &field)]),
+            Why::Missing => say("record.missing", &[("bundle", bundle), ("field", &field)]),
+            Why::Type { want, got } => say(
+                "record.type",
+                &[("field", &field), ("want", want), ("got", got)],
+            ),
+            Why::Shape { .. } | Why::Rule(_) => self.of_argument(),
+        }
+    }
+}
+
+/// How much of a text that is not its argument's type a refusal repeats.
+const GOT_CHARS: usize = 60;
+
+/// What was given, as a refusal says it: a text by its first characters on one line,
+/// anything else by its kind. A value whose declaration is `writeOnly` (a secret) is
+/// never repeated.
+fn got(secret: bool, v: &Value) -> String {
+    match v {
+        Value::String(s) if !secret => {
+            let shown: String = s
+                .chars()
+                .take(GOT_CHARS)
+                .flat_map(|c| {
+                    let plain = (!c.is_control()).then_some(c);
+                    let spelled = c.is_control().then(|| c.escape_default());
+                    plain.into_iter().chain(spelled.into_iter().flatten())
+                })
+                .collect();
+            let key = if s.chars().nth(GOT_CHARS).is_some() {
+                "got.text_cut"
+            } else {
+                "got.text"
+            };
+            say(key, &[("text", &shown)])
+        }
+        other => fantastic_bundle::py_type_name(other).to_string(),
+    }
+}
+
+/// What a value is to be, as a refusal says it: its type with its limits, and `null`
+/// where that is taken too.
+pub(crate) fn wanted(schema: &Value, root: &Value) -> String {
+    let label = label_in(schema, root);
+    let null = typing::leaves(schema, root)
+        .iter()
+        .any(|l| typing::takes_null(l));
+    if null && label != "any" {
+        either(&[&label, "null"])
+    } else {
+        label
+    }
+}
+
+/// The reply of a call with `faults`, in the order they stand: one line each, the code
+/// and the argument of the first, and the verb's real argument list.
+fn refuse_args(verb: &str, faults: &[Fault], schema: &Value) -> Value {
+    let first = &faults[0];
+    let lines: Vec<String> = faults
+        .iter()
+        .map(|f| {
+            say(
+                "refuse.reason",
+                &[("verb", verb), ("why", &f.of_argument())],
+            )
+        })
+        .collect();
     let list = arg_list(schema);
     let hint = match args(schema)
         .into_iter()
-        .find(|a| a.name == arg && !a.doc.is_empty())
+        .find(|a| a.name == first.at && !a.doc.is_empty())
     {
         Some(a) => say(
             "refuse.hint_with_doc",
             &[
                 ("verb", verb),
                 ("args", &list),
-                ("arg", arg),
+                ("arg", &first.at),
                 ("doc", &a.doc.replace('\n', " ")),
             ],
         ),
         None => say("refuse.hint", &[("verb", verb), ("args", &list)]),
     };
-    let mut r = refusal_hint(
-        code,
-        say("refuse.reason", &[("verb", verb), ("why", &why)]),
-        hint,
-    );
-    with(&mut r, "arg", json!(arg));
+    let mut r = refusal_hint(first.code, lines.join("\n"), hint);
+    with(&mut r, "arg", json!(first.at));
     with(&mut r, "verb", json!(verb));
     r
 }
@@ -1225,29 +1393,26 @@ pub fn check_agent_id(verb: &str, arg: &str, id: &str) -> Result<(), Value> {
     validate(verb, &schema, &json!({ arg: id })).map(|_| ())
 }
 
-/// Check the ARGUMENTS of one call against a schema — the ONE validation engine,
+/// Read and check the ARGUMENTS of one call by a schema — the ONE validation engine,
 /// builtin and dynamic verbs alike. `Ok` carries the arguments; `Err` the refusal, by
-/// argument name, with the verb's real argument list. NO coercion: a value of the
-/// wrong type is refused, never typed on the caller's behalf.
+/// argument name, with the verb's real argument list.
 ///
-/// Order: unknown → missing → wrongly typed.
+/// Order: a text where the schema declares another type is READ as that type
+/// ([`crate::typing`]); then every argument is judged — unknown, wrongly typed, over a
+/// limit, in the order written, then the missing ones — and every fault is told; then
+/// the declared defaults are put in.
 pub fn validate(name: &str, schema: &Value, payload: &Value) -> Result<Value, Value> {
-    let Value::Object(mut raw) = args_of(payload) else {
-        return Ok(Value::Object(Map::new()));
-    };
-    check_object(name, "", schema, &raw, schema)?;
-    apply_defaults(schema, &mut raw);
-    Ok(Value::Object(raw))
+    check(name, schema, payload).map(Args::into_value)
 }
 
 /// The ARGUMENTS of one call, checked: the payload's own map read in place
-/// (its `type` skipped), or — only when a declared default fills a gap — an
-/// owned copy carrying the defaults.
+/// (its `type` skipped), or — only when a text was read as its declared type or a
+/// declared default fills a gap — an owned copy carrying them.
 #[derive(Debug)]
 pub enum Args<'a> {
     /// The payload as sent: nothing to add.
     Borrowed(&'a Map<String, Value>),
-    /// The arguments with the declared defaults put in.
+    /// The arguments read and with the declared defaults put in.
     Owned(Map<String, Value>),
 }
 
@@ -1300,33 +1465,73 @@ impl Args<'_> {
     }
 }
 
-/// [`validate`] without copying the payload: the same checks, in the same
-/// order, read on the payload's own map; an owned copy is made only when a
-/// declared default must be put in.
+/// [`validate`] without copying the payload: an owned copy is made only when a text is
+/// read as its declared type or a declared default must be put in.
 ///
 /// # Errors
 /// The refusal, as [`validate`] answers it.
 pub fn check<'a>(name: &str, schema: &Value, payload: &'a Value) -> Result<Args<'a>, Value> {
-    let Value::Object(map) = payload else {
-        let mut raw = Map::new();
-        check_object(name, "", schema, &raw, schema)?;
-        apply_defaults(schema, &mut raw);
-        return Ok(Args::Owned(raw));
-    };
-    check_object(name, "", schema, map, schema)?;
-    if needs_defaults(schema, map, true) {
-        let mut raw = map.clone();
-        raw.shift_remove("type");
-        apply_defaults(schema, &mut raw);
-        return Ok(Args::Owned(raw));
+    let top = typing::whole(schema, schema);
+    let nothing = Map::new();
+    let given = payload.as_object();
+    let read = typing::read_object(&top, schema, given.unwrap_or(&nothing), true);
+    let raw = read.as_ref().or(given).unwrap_or(&nothing);
+    let mut faults = Vec::new();
+    Look {
+        root: schema,
+        out: &mut faults,
     }
-    Ok(Args::Borrowed(map))
+    .object("", &top, raw, true);
+    if !faults.is_empty() {
+        return Err(refuse_args(name, &faults, &top));
+    }
+    match given {
+        Some(given) if read.is_none() && !needs_defaults(&top, schema, given, true) => {
+            Ok(Args::Borrowed(given))
+        }
+        _ => {
+            let mut raw = read.or_else(|| given.cloned()).unwrap_or_default();
+            raw.shift_remove("type");
+            apply_defaults(&top, schema, &mut raw);
+            Ok(Args::Owned(raw))
+        }
+    }
+}
+
+/// Refuse the values of `payload` that are not what `schema` declares them, read
+/// first — and nothing else of the call: what is unknown or missing is the agent's to say.
+///
+/// # Errors
+/// The refusal, as [`validate`] words it.
+pub(crate) fn wrong_types(
+    name: &str,
+    schema: &Value,
+    payload: &Map<String, Value>,
+) -> Result<(), Value> {
+    let top = typing::whole(schema, schema);
+    let read = typing::read_object(&top, schema, payload, true);
+    let mut faults = Vec::new();
+    Look {
+        root: schema,
+        out: &mut faults,
+    }
+    .object("", &top, read.as_ref().unwrap_or(payload), true);
+    faults.retain(|f| matches!(f.why, Why::Type { .. }));
+    if faults.is_empty() {
+        return Ok(());
+    }
+    Err(refuse_args(name, &faults, &top))
 }
 
 /// Would [`apply_defaults`] put anything into `raw` (`top`: the payload's own
 /// map, whose `type` is no argument)?
-fn needs_defaults(schema: &Value, raw: &Map<String, Value>, top: bool) -> bool {
+fn needs_defaults(schema: &Value, root: &Value, raw: &Map<String, Value>, top: bool) -> bool {
     let props = schema.get("properties").and_then(Value::as_object);
+    let below = |p: &Value, v: &Value| match v {
+        Value::Object(inner) => typing::shape_of(p, root, inner)
+            .is_some_and(|shape| needs_defaults(&shape, root, inner, false)),
+        _ => false,
+    };
     if let Some(props) = props {
         for (k, p) in props {
             match raw.get(k) {
@@ -1335,12 +1540,11 @@ fn needs_defaults(schema: &Value, raw: &Map<String, Value>, top: bool) -> bool {
                         return true;
                     }
                 }
-                Some(Value::Object(inner)) => {
-                    if described_object(p).is_some_and(|obj| needs_defaults(obj, inner, false)) {
+                Some(v) => {
+                    if below(p, v) {
                         return true;
                     }
                 }
-                Some(_) => {}
             }
         }
     }
@@ -1349,10 +1553,8 @@ fn needs_defaults(schema: &Value, raw: &Map<String, Value>, top: bool) -> bool {
             if (top && k == "type") || props.is_some_and(|p| p.contains_key(k)) {
                 continue;
             }
-            if let (Some(obj), Value::Object(inner)) = (described_object(value_schema), v) {
-                if needs_defaults(obj, inner, false) {
-                    return true;
-                }
+            if below(value_schema, v) {
+                return true;
             }
         }
     }
@@ -1363,8 +1565,16 @@ fn needs_defaults(schema: &Value, raw: &Map<String, Value>, top: bool) -> bool {
 /// part of the API, shown by `reflect` as `(default …)`); a nested declared object
 /// and the values of a map are filled the same way. Runs after the check, so only
 /// a call that passed is completed.
-fn apply_defaults(schema: &Value, raw: &mut Map<String, Value>) {
-    if let Some(props) = schema.get("properties").and_then(Value::as_object) {
+fn apply_defaults(schema: &Value, root: &Value, raw: &mut Map<String, Value>) {
+    let below = |p: &Value, v: &mut Value| {
+        if let Value::Object(inner) = v {
+            if let Some(shape) = typing::shape_of(p, root, inner) {
+                apply_defaults(&shape, root, inner);
+            }
+        }
+    };
+    let props = schema.get("properties").and_then(Value::as_object);
+    if let Some(props) = props {
         for (k, p) in props {
             match raw.get_mut(k) {
                 None => {
@@ -1372,295 +1582,173 @@ fn apply_defaults(schema: &Value, raw: &mut Map<String, Value>) {
                         raw.insert(k.clone(), d.clone());
                     }
                 }
-                Some(Value::Object(inner)) => {
-                    if let Some(obj) = described_object(p) {
-                        apply_defaults(obj, inner);
-                    }
-                }
-                Some(_) => {}
+                Some(v) => below(p, v),
             }
         }
     }
     if let Some(value_schema) = map_value(schema) {
-        let named = schema.get("properties").and_then(Value::as_object);
         for (k, v) in raw.iter_mut() {
-            if named.is_some_and(|p| p.contains_key(k)) {
-                continue;
-            }
-            if let (Some(obj), Value::Object(inner)) = (described_object(value_schema), v) {
-                apply_defaults(obj, inner);
+            if !props.is_some_and(|p| p.contains_key(k)) {
+                below(value_schema, v);
             }
         }
     }
 }
 
-/// Is a required argument ABSENT: not sent. A value sent is judged by its declared
-/// type, `minLength` and `minItems`, never read as "not there".
-fn is_missing(value: Option<&Value>) -> bool {
-    value.is_none()
+/// Does `v` fit `schema` (a part of `root`) whole, what it holds included?
+pub(crate) fn fits(schema: &Value, root: &Value, v: &Value) -> bool {
+    let mut out = Vec::new();
+    Look {
+        root,
+        out: &mut out,
+    }
+    .value("", schema, false, v);
+    out.is_empty()
 }
 
-/// Is this schema an object with declared properties, required fields or a map
-/// value (so its fields are checked by name, not just "is an object")?
-fn is_described_object(s: &Value) -> bool {
-    let object = match s.get("type") {
-        Some(Value::String(t)) => t == "object",
-        Some(Value::Array(ts)) => ts.iter().any(|t| t.as_str() == Some("object")),
-        _ => false,
-    };
-    object
-        && (s.get("properties").is_some() || s.get("required").is_some() || map_value(s).is_some())
+/// The walk that judges a value by its declaration and writes down every fault with
+/// its full path. `root` is the schema a `$ref` points into.
+struct Look<'a> {
+    root: &'a Value,
+    out: &'a mut Vec<Fault>,
 }
 
-/// The object SHAPES a schema offers as alternatives (`anyOf`/`oneOf` with two or
-/// more described objects, as a `can` line's `call`/`update`/`create`): the key and
-/// the shapes. One object beside `null` is an optional object, not alternatives.
-fn object_alternatives(schema: &Value) -> Option<(&'static str, Vec<&Value>)> {
-    ["anyOf", "oneOf"].into_iter().find_map(|key| {
-        let alts: Vec<&Value> = schema
-            .get(key)
-            .and_then(Value::as_array)?
-            .iter()
-            .filter(|a| is_described_object(a))
-            .collect();
-        (alts.len() > 1).then_some((key, alts))
-    })
-}
+impl Look<'_> {
+    fn fault(&mut self, code: &'static str, at: &str, why: Why) {
+        self.out.push(Fault {
+            code,
+            at: at.to_string(),
+            why,
+        });
+    }
 
-/// An object value against alternative shapes: `oneOf` takes exactly one, `anyOf`
-/// at least one. When none fits, the refusal (`bad_arg`) is the one of the shape
-/// whose required fields the value gives (the shape it meant), else of the first.
-fn check_alternatives(
-    name: &str,
-    path: &str,
-    key: &str,
-    alts: &[&Value],
-    inner: &Map<String, Value>,
-    top: &Value,
-) -> Result<(), Value> {
-    let mut fits = 0;
-    let mut meant = None;
-    let mut first = None;
-    for alt in alts {
-        match check_object(name, path, alt, inner, top) {
-            Ok(()) => fits += 1,
-            Err(e) => {
-                let gives = alt
-                    .get("required")
-                    .and_then(Value::as_array)
-                    .is_some_and(|r| {
-                        r.iter()
-                            .filter_map(Value::as_str)
-                            .all(|f| inner.contains_key(f))
-                    });
-                if gives && meant.is_none() {
-                    meant = Some(e);
-                } else if first.is_none() {
-                    first = Some(e);
+    /// One value against its schema: an object by the fields of its shape, a list item
+    /// by item, anything else by its type. `secret`: a declaration above is `writeOnly`.
+    fn value(&mut self, at: &str, schema: &Value, secret: bool, v: &Value) {
+        let secret = secret || schema.get("writeOnly") == Some(&Value::Bool(true));
+        let root = self.root;
+        let leaves = typing::leaves(schema, root);
+        let before = self.out.len();
+        match v {
+            Value::Object(inner) => {
+                let shapes: Vec<&Value> = leaves
+                    .iter()
+                    .map(AsRef::as_ref)
+                    .filter(|l| typing::is_shape(l))
+                    .collect();
+                match shapes[..] {
+                    [] => {}
+                    [one] => return self.object(at, one, inner, false),
+                    _ => return self.shapes(at, schema, &shapes, inner),
+                }
+            }
+            Value::Array(items) => {
+                if let Some(list) = typing::list_of(schema, root, items) {
+                    for (i, x) in items.iter().enumerate() {
+                        if let Some(item) = typing::item_of(&list, i) {
+                            self.value(&format!("{at}[{i}]"), item, secret, x);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        // an item that is wrong is the fault, not the list that holds it
+        if self.out.len() == before && !leaves.iter().any(|l| matches_leaf(l, v)) {
+            let why = Why::Type {
+                want: wanted(schema, root),
+                got: got(secret, v),
+            };
+            self.fault(BAD_ARG, at, why);
+        }
+    }
+
+    /// An object against several shapes: `oneOf` takes exactly one, `anyOf` at least
+    /// one. When none fits, the faults are those of the shape whose required fields it
+    /// gives (the one naming most of them), else of the first: a value that fits no
+    /// shape is a bad argument, even when that shape lacks a field.
+    fn shapes(&mut self, at: &str, schema: &Value, shapes: &[&Value], inner: &Map<String, Value>) {
+        let mut fitting = 0;
+        let mut meant: Option<(usize, Vec<Fault>)> = None;
+        for shape in shapes {
+            let mut out = Vec::new();
+            Look {
+                root: self.root,
+                out: &mut out,
+            }
+            .object(at, shape, inner, false);
+            if out.is_empty() {
+                fitting += 1;
+                continue;
+            }
+            let gives = typing::gives(shape, inner);
+            if meant.as_ref().is_none_or(|(best, _)| gives > *best) {
+                meant = Some((gives, out));
+            }
+        }
+        let only_one = typing::whole(schema, self.root).get("oneOf").is_some();
+        match fitting {
+            0 => self.out.extend(
+                meant
+                    .into_iter()
+                    .flat_map(|(_, faults)| faults)
+                    .map(|f| Fault { code: BAD_ARG, ..f }),
+            ),
+            1 => {}
+            _ if only_one => {
+                let got = fantastic_bundle::py_type_name(&Value::Object(Map::new()));
+                self.fault(BAD_ARG, at, Why::Shape { got });
+            }
+            _ => {}
+        }
+    }
+
+    /// One object against its schema ([`typing::whole`]): each field in the order it is
+    /// written — unknown, or judged by its declaration — then the missing ones, a nested
+    /// part under its dotted path (`record.id`). `call`: `raw` is a payload, whose own
+    /// `type` is its verb, not an argument.
+    fn object(&mut self, at: &str, schema: &Value, raw: &Map<String, Value>, call: bool) {
+        let dotted = |k: &str| {
+            if at.is_empty() {
+                k.to_string()
+            } else {
+                format!("{at}.{k}")
+            }
+        };
+        let props = schema.get("properties").and_then(Value::as_object);
+        let open = open_ended(schema);
+        let secret = schema.get("writeOnly") == Some(&Value::Bool(true));
+        for (k, v) in raw.iter().filter(|(k, _)| !(call && *k == "type")) {
+            // a MAP: a field not named is one entry, checked by the declared value shape
+            match props.and_then(|p| p.get(k)).or_else(|| map_value(schema)) {
+                Some(p) => self.value(&dotted(k), p, secret, v),
+                None if open => {}
+                None => self.fault(BAD_ARG, &dotted(k), Why::Unknown),
+            }
+        }
+        if let Some(Value::Array(req)) = schema.get("required") {
+            for r in req.iter().filter_map(Value::as_str) {
+                // ABSENT is not sent: a value sent is judged by its declaration
+                if !raw.contains_key(r) {
+                    self.fault(MISSING_ARG, &dotted(r), Why::Missing);
                 }
             }
         }
-    }
-    if fits == 1 || (key == "anyOf" && fits > 1) {
-        return Ok(());
-    }
-    if fits > 1 {
-        return Err(refuse_arg(
-            name,
-            BAD_ARG,
-            path,
-            say(
-                "check.one_shape",
-                &[
-                    ("arg", &fantastic_bundle::quote_str(path)),
-                    (
-                        "got",
-                        fantastic_bundle::py_type_name(&Value::Object(inner.clone())),
-                    ),
-                ],
-            ),
-            top,
-        ));
-    }
-    // a value that fits no shape is a bad argument, even when the shape it meant
-    // lacks a field
-    let mut e = meant.or(first).expect("two or more alternatives");
-    e["reason"] = Value::from(BAD_ARG);
-    Err(e)
-}
-
-/// Does the schema describe an object with declared properties (so its fields are
-/// checked by name, not just "is an object")?
-fn described_object(schema: &Value) -> Option<&Value> {
-    if is_described_object(schema) {
-        return Some(schema);
-    }
-    // an optional object: `anyOf` the object and null
-    ["anyOf", "oneOf"]
-        .iter()
-        .filter_map(|k| schema.get(*k).and_then(Value::as_array))
-        .flatten()
-        .find(|alt| is_described_object(alt))
-}
-
-/// The array part of a schema (itself, or the array alternative of an optional one).
-fn array_schema(schema: &Value) -> Option<&Value> {
-    let is = |s: &Value| match s.get("type") {
-        Some(Value::String(t)) => t == "array",
-        Some(Value::Array(ts)) => ts.iter().any(|t| t.as_str() == Some("array")),
-        _ => false,
-    };
-    if is(schema) {
-        return Some(schema);
-    }
-    ["anyOf", "oneOf"]
-        .iter()
-        .filter_map(|k| schema.get(*k).and_then(Value::as_array))
-        .flatten()
-        .find(|alt| is(alt))
-}
-
-/// The items of an array value, each checked at `path[i]`.
-fn check_items(
-    name: &str,
-    path: &str,
-    schema: &Value,
-    v: &Value,
-    top: &Value,
-) -> Result<(), Value> {
-    if let (Some(items), Value::Array(list)) =
-        (array_schema(schema).and_then(|a| a.get("items")), v)
-    {
-        for (i, x) in list.iter().enumerate() {
-            check_value(name, &format!("{path}[{i}]"), items, x, top)?;
-        }
-    }
-    Ok(())
-}
-
-/// One value against its schema, at `path`: a declared object is checked by its
-/// fields, an array item by item (`versions[0].branch`), anything else by its type.
-/// The refusal names the path of the part that failed.
-fn check_value(
-    name: &str,
-    path: &str,
-    schema: &Value,
-    v: &Value,
-    top: &Value,
-) -> Result<(), Value> {
-    if let (Some((key, alts)), Value::Object(inner)) = (object_alternatives(schema), v) {
-        return check_alternatives(name, path, key, &alts, inner, top);
-    }
-    if let (Some(obj), Value::Object(inner)) = (described_object(schema), v) {
-        return check_object(name, path, obj, inner, top);
-    }
-    check_items(name, path, schema, v, top)?;
-    if !matches_type(schema, v) {
-        return Err(refuse_arg(
-            name,
-            BAD_ARG,
-            path,
-            say(
-                "check.type",
-                &[
-                    ("arg", &fantastic_bundle::quote_str(path)),
-                    ("want", &type_label(schema)),
-                    ("got", fantastic_bundle::py_type_name(v)),
-                ],
-            ),
-            top,
-        ));
-    }
-    Ok(())
-}
-
-/// One object against its schema: unknown → missing → wrongly typed, a nested
-/// object checked the same way under its dotted path (`record.id`). `top` is the
-/// verb's own schema, for the hint.
-fn check_object(
-    name: &str,
-    path: &str,
-    schema: &Value,
-    raw: &Map<String, Value>,
-    top: &Value,
-) -> Result<(), Value> {
-    let dotted = |k: &str| {
-        if path.is_empty() {
-            k.to_string()
-        } else {
-            format!("{path}.{k}")
-        }
-    };
-    let props = schema.get("properties").and_then(Value::as_object);
-    let open = open_ended(schema);
-    // a payload's own `type` is its verb, not an argument
-    let arg = |k: &str| !(path.is_empty() && k == "type");
-    for (k, v) in raw.iter().filter(|(k, _)| arg(k)) {
-        let known = props.is_some_and(|p| p.contains_key(k));
-        // a MAP: a field not named is one entry, checked by the declared value shape
-        if let (false, Some(value_schema)) = (known, map_value(schema)) {
-            check_value(name, &dotted(k), value_schema, v, top)?;
-            continue;
-        }
-        if !known && !open {
-            return Err(refuse_arg(
-                name,
-                BAD_ARG,
-                &dotted(k),
-                say(
-                    "check.unknown",
-                    &[("arg", &fantastic_bundle::quote_str(&dotted(k)))],
-                ),
-                top,
-            ));
-        }
-    }
-    if let Some(Value::Array(req)) = schema.get("required") {
-        for r in req.iter().filter_map(Value::as_str) {
-            if is_missing(raw.get(r)) {
-                return Err(refuse_arg(
-                    name,
-                    MISSING_ARG,
-                    &dotted(r),
-                    say(
-                        "check.missing",
-                        &[("arg", &fantastic_bundle::quote_str(&dotted(r)))],
-                    ),
-                    top,
-                ));
+        if let Some((key, groups)) = required_alternatives(schema) {
+            let n = groups
+                .iter()
+                .filter(|g| g.iter().all(|f| raw.contains_key(*f)))
+                .count();
+            let names = alternatives_names(&groups);
+            if n == 0 {
+                let rule = say("rule.one_of", &[("names", &names)]);
+                self.fault(MISSING_ARG, &dotted(&names), Why::Rule(rule));
+            } else if key == "oneOf" && n > 1 {
+                let rule = say("check.only_one", &[("names", &names)]);
+                self.fault(BAD_ARG, &dotted(&names), Why::Rule(rule));
             }
         }
     }
-    if let Some((key, groups)) = required_alternatives(schema) {
-        let given = |g: &Vec<&str>| g.iter().all(|f| !is_missing(raw.get(*f)));
-        let n = groups.iter().filter(|g| given(g)).count();
-        let names = alternatives_names(&groups);
-        if n == 0 {
-            return Err(refuse_arg(
-                name,
-                MISSING_ARG,
-                &dotted(&names),
-                say("rule.one_of", &[("names", &names)]),
-                top,
-            ));
-        }
-        if key == "oneOf" && n > 1 {
-            return Err(refuse_arg(
-                name,
-                BAD_ARG,
-                &dotted(&names),
-                say("check.only_one", &[("names", &names)]),
-                top,
-            ));
-        }
-    }
-    if let Some(props) = props {
-        for (k, v) in raw.iter().filter(|(k, _)| arg(k)) {
-            let Some(p) = props.get(k) else { continue };
-            check_value(name, &dotted(k), p, v, top)?;
-        }
-    }
-    Ok(())
 }
 
 /// The schema of a call carried as an argument (`schedule`'s stored call, `send`'s
@@ -1832,22 +1920,46 @@ pub fn resolve_taken(
     ))
 }
 
-/// Check the FIELDS of a record patch (`create_agent` / `update_agent`) against what
+/// The fields of a record patch READ by what declares them — the bundle's own record
+/// (`own`), then what the kernel declares for every record (`common`): a text where a
+/// field declares another type becomes that type, a list or an object part by part.
+/// `None` when there is nothing to read. Nothing is refused here ([`check_record`]).
+#[must_use]
+pub fn read_record(
+    fields: &Map<String, Value>,
+    common: &RecordDecl,
+    own: &RecordDecl,
+) -> Option<Map<String, Value>> {
+    let mut out: Option<Map<String, Value>> = None;
+    for schema in [own.schema(), common.schema()] {
+        let now = out.as_ref().unwrap_or(fields);
+        if let Some(read) = typing::read_object(schema, schema, now, false) {
+            out = Some(read);
+        }
+    }
+    out
+}
+
+/// Read and check the FIELDS of a record patch (`create_agent` / `update_agent`) by what
 /// the kernel declares for every record (`common`) and the bundle's own record
 /// (`own`) — the SHARED ENTRY a bundle's [`Bundle::check_record`](crate::Bundle::check_record)
-/// runs, so the target's bundle judges the fields, never the kernel.
+/// runs, so the target's bundle judges the fields, never the kernel. `Ok` carries the
+/// fields as their declarations type them ([`read_record`]).
 ///
 /// First the SUBSTRATE WIRING no record may carry (`root_path`, `ctx`, `parent`,
-/// `handler_module`, fixed at create, and `parent_id`, the tree's). Then a field neither record names is refused by name,
+/// `handler_module`, fixed at create, and `parent_id`, the tree's). Then, field by field, a field neither record names is refused by name,
 /// with both lists; a known one must be of its type. A freeform record (`own.open`)
 /// accepts any field the common record does not own.
+///
+/// # Errors
+/// The refusal naming every field that is wrong.
 pub fn check_record(
     verb: &str,
     bundle: &str,
     fields: &Map<String, Value>,
     common: &RecordDecl,
     own: &RecordDecl,
-) -> Result<(), Value> {
+) -> Result<Map<String, Value>, Value> {
     // REFUSED, not silently skipped.
     // `handler_module` is fixed at create:
     // swapping it would leave a live agent whose in-process state belongs to the OLD
@@ -1864,94 +1976,80 @@ pub fn check_record(
             ));
         }
     }
-    let (cs, os) = (common.schema(), own.schema());
-    let cprops = cs.get("properties").and_then(Value::as_object);
-    let oprops = os.get("properties").and_then(Value::as_object);
-    let list = || {
-        let mut all: Vec<Arg> = args(cs);
-        all.extend(args(os));
-        all.iter().map(arg_text).collect::<Vec<_>>().join(", ")
-    };
-    for k in fields.keys() {
-        if !(cprops.is_some_and(|p| p.contains_key(k))
-            || oprops.is_some_and(|p| p.contains_key(k))
-            || own.open)
-        {
-            let mut r = refusal_hint(
-                BAD_ARG,
-                say(
-                    "record.unknown",
-                    &[
-                        ("verb", verb),
-                        ("bundle", bundle),
-                        ("field", &fantastic_bundle::quote_str(k)),
-                    ],
-                ),
-                say("record.takes", &[("bundle", bundle), ("fields", &list())]),
-            );
-            with(&mut r, "arg", json!(k));
-            return Err(r);
-        }
-    }
-    // a field is judged by EVERY declaration that names it (the common record's and
-    // the bundle's own): a bundle may narrow what the common record allows
-    for schema in [cs, os] {
-        for (k, v) in fields {
+    let fields = read_record(fields, common, own).unwrap_or_else(|| fields.clone());
+    let schemas = [common.schema(), own.schema()];
+    let mut faults: Vec<Fault> = Vec::new();
+    for (k, v) in &fields {
+        // a field is judged by EVERY declaration that names it (the common record's and
+        // the bundle's own): a bundle may narrow what the common record allows
+        let mut known = own.open;
+        for schema in schemas {
             let Some(p) = schema.get("properties").and_then(|p| p.get(k)) else {
                 continue;
             };
-            // a declared object is checked by its own fields (`credentials.store`),
-            // a list item by item (`versions[0].branch`)
-            if let (Some(obj), Value::Object(inner)) = (described_object(p), v) {
-                check_object(verb, k, obj, inner, schema)?;
-                continue;
+            known = true;
+            let before = faults.len();
+            Look {
+                root: schema,
+                out: &mut faults,
             }
-            check_items(verb, k, p, v, schema)?;
-            if !matches_type(p, v) {
-                let mut r = refusal_hint(
-                    BAD_ARG,
-                    say(
-                        "record.type",
-                        &[
-                            ("verb", verb),
-                            ("field", &fantastic_bundle::quote_str(k)),
-                            ("want", &type_label(p)),
-                            ("got", fantastic_bundle::py_type_name(v)),
-                        ],
-                    ),
-                    say("record.takes", &[("bundle", bundle), ("fields", &list())]),
-                );
-                with(&mut r, "arg", json!(k));
-                return Err(r);
+            .value(k, p, false, v);
+            if faults.len() > before {
+                break;
             }
+        }
+        if !known {
+            faults.push(Fault {
+                code: BAD_ARG,
+                at: k.clone(),
+                why: Why::Unknown,
+            });
         }
     }
     // a record is BORN with the fields its bundle requires
     if verb == "create_agent" {
-        for schema in [cs, os] {
+        for schema in schemas {
             if let Some(Value::Array(req)) = schema.get("required") {
                 for r in req.iter().filter_map(Value::as_str) {
                     if !fields.contains_key(r) {
-                        let mut refused = refusal_hint(
-                            MISSING_ARG,
-                            say(
-                                "record.missing",
-                                &[
-                                    ("verb", verb),
-                                    ("bundle", bundle),
-                                    ("field", &fantastic_bundle::quote_str(r)),
-                                ],
-                            ),
-                            say("record.takes", &[("bundle", bundle), ("fields", &list())]),
-                        );
-                        with(&mut refused, "arg", json!(r));
-                        return Err(refused);
+                        faults.push(Fault {
+                            code: MISSING_ARG,
+                            at: r.to_string(),
+                            why: Why::Missing,
+                        });
                     }
                 }
             }
         }
     }
-    Ok(())
+    let Some(first) = faults.first() else {
+        return Ok(fields);
+    };
+    let lines: Vec<String> = faults
+        .iter()
+        .map(|f| {
+            say(
+                "refuse.reason",
+                &[("verb", verb), ("why", &f.of_field(bundle))],
+            )
+        })
+        .collect();
+    let takes: Vec<String> = schemas
+        .iter()
+        .flat_map(|s| args(s))
+        .map(|a| arg_text(&a))
+        .collect();
+    let mut r = refusal_hint(
+        first.code,
+        lines.join("\n"),
+        say(
+            "record.takes",
+            &[("bundle", bundle), ("fields", &takes.join(", "))],
+        ),
+    );
+    with(&mut r, "arg", json!(first.at));
+    with(&mut r, "verb", json!(verb));
+    Err(r)
 }
 
 /// The record's fields as the catalog shape (`{fields:[{name, type, required,
@@ -1974,15 +2072,55 @@ pub fn record_fields(decl: &RecordDecl) -> Value {
 
 #[cfg(test)]
 mod label_bounds {
-    use super::type_label;
+    use super::label_in;
     use serde_json::json;
+
+    /// A field that may hold no value is said to be absent; one that may hold only `null`, null.
+    #[test]
+    fn a_field_with_no_value_allowed_is_said_absent() {
+        let s = json!({"enum": []});
+        assert_eq!(label_in(&s, &s), "absent");
+        let s = json!({"enum": [null]});
+        assert_eq!(label_in(&s, &s), "null");
+    }
 
     #[test]
     fn a_bounded_number_names_both_ends() {
         let s = json!({"type": "integer", "minimum": 1, "maximum": 100});
-        assert_eq!(type_label(&s), "int >= 1 <= 100");
+        assert_eq!(label_in(&s, &s), "int >= 1 <= 100");
         let s = json!({"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 5});
-        assert_eq!(type_label(&s), "number > 0 < 5");
+        assert_eq!(label_in(&s, &s), "number > 0 < 5");
+        // and is judged by both: the ends themselves are outside
+        for (n, fits) in [(0.0, false), (0.5, true), (5.0, false), (7.0, false)] {
+            assert_eq!(super::matches_leaf(&s, &json!(n)), fits, "{n}");
+        }
+    }
+
+    /// Shapes told apart by their `type`: a nested object is of the one its `type` names —
+    /// no other shape's default is put in, and its texts are read by that shape.
+    #[test]
+    fn a_nested_type_tells_the_shape() {
+        let shape = json!({"oneOf": [
+            {"type": "object", "required": ["type"], "properties": {
+                "type": {"const": "a"}, "n": {"type": "string"},
+                "size": {"type": "integer", "default": 10}}},
+            {"type": "object", "required": ["type"], "properties": {
+                "type": {"const": "b"}, "n": {"type": "integer"}}}
+        ]});
+        let schema = json!({"type": "object", "properties": {
+            "one": shape, "many": {"type": "array", "items": shape}}});
+        let given = json!({"type": "put", "one": {"type": "b", "n": "5"},
+                           "many": [{"type": "b", "n": "6"}, {"type": "a", "n": "7"}]});
+        assert_eq!(
+            super::validate("put", &schema, &given),
+            Ok(json!({"one": {"type": "b", "n": 5},
+                      "many": [{"type": "b", "n": 6}, {"type": "a", "n": "7"}]}))
+        );
+        let given = json!({"type": "put", "one": {"type": "b"}});
+        assert_eq!(
+            super::validate("put", &schema, &given),
+            Ok(json!({"one": {"type": "b"}}))
+        );
     }
 }
 

@@ -210,9 +210,37 @@ function page() {
   // the page's globals the view reads (no DOM in node)
   globalThis.document = { createElement: (tag) => new El(tag), createTextNode: (s) => new Text_(s) };
   globalThis.window = { addEventListener() {}, removeEventListener() {} };
+  // the view's observers of its dialog: `mutate` runs them, as the browser does after a change
+  const watchers = new Set();
   globalThis.MutationObserver = class {
-    observe() {}
-    disconnect() {}
+    constructor(fn) {
+      this.fn = fn;
+    }
+    observe() {
+      watchers.add(this);
+    }
+    disconnect() {
+      watchers.delete(this);
+    }
+  };
+  const mutate = () => {
+    for (const w of [...watchers]) w.fn([]);
+  };
+  // the view's observers of its dialog's box: `resize` runs them, as the browser does after a layout
+  const sized = new Set();
+  globalThis.ResizeObserver = class {
+    constructor(fn) {
+      this.fn = fn;
+    }
+    observe() {
+      sized.add(this);
+    }
+    disconnect() {
+      sized.delete(this);
+    }
+  };
+  const resize = () => {
+    for (const w of [...sized]) w.fn([]);
   };
   const clock = { ...t.api, now: () => Date.now() };
   const listeners = new Set();
@@ -222,7 +250,7 @@ function page() {
   const back = new Set();
   const calls = [];
   /** mount the renderer on the shared root, as the page's `draw` does: a fresh body each time */
-  const mount = (answer, reflect = () => ({ id: "lead", display_name: "Lead", provider_id: "p" })) => {
+  const mount = (answer, reflect = () => ({ id: "lead", display_name: "Lead", provider_id: "p" }), services = {}) => {
     root.replaceChildren();
     const body = new El("div");
     body.className = "view";
@@ -234,8 +262,9 @@ function page() {
       root,
       body,
       page: {
+        ...services,
         skin: "",
-        mount: () => () => {},
+        mount: services.mount ?? (() => () => {}),
         keep: (make) => {
           if (!kept.has("lead")) kept.set("lead", make());
           return kept.get("lead");
@@ -279,7 +308,7 @@ function page() {
   const reconnect = () => {
     for (const fn of [...back]) fn();
   };
-  return { t, root, mount, emit, calls, listeners, reconnect, back, kept };
+  return { t, root, mount, emit, calls, listeners, reconnect, back, kept, mutate, resize };
 }
 
 /** the agent's stored rows, read through `history` (one page) and `rows` */
@@ -407,7 +436,7 @@ test("a chain of calls this view started keeps drawing the stored rows while its
   // the call's row (a send to the planner) and its reply are stored; the reply wakes the
   // next call AT ONCE, before this view reads the rows
   st.add("assistant", '{"name":"send","arguments":{"routing":{"target_id":"planner"},"payload":{"type":"send","text":"plan"}}}');
-  st.add("user", "[reply to 2 · send] ok", "lead");
+  st.add("user", "[reply to 2 · planner send] ok", "lead");
   st.add("user", "[from planner · msg 4] the plan is ready", "planner");
   ev({ type: "status", phase: "thinking", detail: { send_id: "b" } });
   ev({ type: "part_start", kind: "thinking", stream_id: "b1" });
@@ -530,7 +559,7 @@ test("the view registers for the page's reconnect and drops it at unmount; a rec
   // rows stored while the socket was down: no event reached the view
   st.add("user", "hello");
   st.add("assistant", '{"name":"send","arguments":{"routing":{"target_id":"files"},"payload":{"type":"read"}}}');
-  st.add("user", "[reply to 2 · read] contents", "lead");
+  st.add("user", "[reply to 2 · files read] contents", "lead");
   st.add("assistant", "all done");
   assert.deepEqual(bubbles(pg.root), [], "nothing drawn without an event");
   const before = pg.calls.length;
@@ -626,7 +655,7 @@ test("the send button sends while the composer holds text, and stops only when i
   v.unmount();
 });
 
-test("the live status row: thinking, calling a target's verb, asks you; never stored; last in the conversation (#1250)", async () => {
+test("the live status row: thinking, calling a target's verb while its reply is out; never stored; last in the conversation (#1250, #1327)", async () => {
   const pg = page();
   const st = store();
   st.add("user", "hi");
@@ -642,22 +671,74 @@ test("the live status row: thinking, calling a target's verb, asks you; never st
   const ev = (p) => pg.emit({ source: "lead", client_id: me, ...p });
   ev({ type: "status", phase: "thinking", detail: { send_id: "a" } });
   assert.deepEqual([row().text, row().hidden, row().last], ["thinking…", false, true]);
-  ev({ type: "status", phase: "tool_calling", detail: { send_id: "a", tool: { call_id: "c1", target: "files", verb: "read", args: {} } } });
-  assert.equal(row().text, "calling files read…");
-  ev({ type: "status", phase: "tool_calling", detail: { send_id: "a", tool: { call_id: "c1", target: "files", verb: "read", args: {}, reply_preview: "ok" } } });
-  ev({ type: "status", phase: "thinking", detail: { send_id: "a" } });
-  assert.equal(row().text, "thinking…", "the call is over");
+  // the pass ends, then its answer is stored and its calls go out
+  const fire = async () => {
+    while (pg.t.fire() > 0) await drain();
+    await drain();
+  };
+  const call = (target, type) => JSON.stringify({ name: "send", arguments: { routing: { target_id: target }, payload: { type } } });
+  const state = () => pg.root.getElementById("state").dataset["state"];
+  ev({ type: "status", phase: "done", detail: { send_id: "a", reason: "ok" } });
+  st.add("assistant", `${call("files", "read")}\n${call("shell", "run")}\n${call("web", "fetch")}`);
+  await fire();
+  assert.deepEqual([row().text, row().hidden, row().last], ["calling files read… (+2)", false, true]);
+  assert.equal(state(), "working", "not done while its calls run");
+  // the first reply wakes the next pass
+  st.add("user", "[reply to 5 · files read · ↑2 · 1 of 3 in batch 2 · 2 still running]\nok", "lead");
+  ev({ type: "status", phase: "thinking", detail: { send_id: "b" } });
+  await fire();
+  assert.equal(row().text, "thinking…");
+  ev({ type: "status", phase: "done", detail: { send_id: "b", reason: "ok" } });
+  st.add("assistant", '{"name":"done","arguments":{}}');
+  await fire();
+  assert.equal(row().text, "calling shell run… (+1)");
+  // a call refused before it ran is told in a notice, a call a restart cut in the restart's
+  st.rows.push({ id: 5, role: "user", kind: "notice", head: "[reply to - · web fetch · ↑2 · 3 of 3 in batch 2] refused", attributes: { source: "lead" } });
+  st.rows.push({ id: 6, role: "user", kind: "notice", head: "[restart] the kernel stopped", attributes: { source: "lead" } });
+  ev({ type: "status", phase: "thinking", detail: { send_id: "c" } });
+  await fire();
+  ev({ type: "status", phase: "done", detail: { send_id: "c", reason: "ok" } });
+  await fire();
+  assert.deepEqual([row().hidden, state()], [true, "done"], "nothing it called is out");
+  ev({ type: "status", phase: "thinking", detail: { send_id: "d" } });
   // a stored reply row arrives, the pass ends: the row is gone
   ev({ type: "part_start", kind: "text", stream_id: "t1" });
   ev({ type: "part_delta", stream_id: "t1", text: "the answer" });
   assert.equal(row().last, true, "a live part joins before the status row");
   ev({ type: "part_end", stream_id: "t1" });
   st.add("assistant", "the answer");
-  ev({ type: "status", phase: "done", detail: { send_id: "a", reason: "ok" } });
+  ev({ type: "status", phase: "done", detail: { send_id: "d", reason: "ok" } });
   while (pg.t.fire() > 0) await drain();
   assert.equal(row().hidden, true, "gone after the reply");
   assert.ok(bubbles(pg.root).includes("the answer"));
   assert.equal(row().last, true, "the status row stays last after the history redraw");
+  // how a pass ended is told whoever woke it: this page's own is stopped, a worker's then ends well
+  // with a call out, and the next one of the worker's is stopped
+  const theirs = (p) => ev({ client_id: "worker", ...p });
+  ev({ type: "status", phase: "thinking", detail: { send_id: "e" } });
+  ev({ type: "status", phase: "done", detail: { send_id: "e", reason: "cancelled" } });
+  await fire();
+  assert.equal(state(), "failed");
+  theirs({ type: "status", phase: "thinking", detail: { send_id: "f" } });
+  await fire();
+  theirs({ type: "status", phase: "done", detail: { send_id: "f", reason: "ok" } });
+  st.rows.push({ id: 9, role: "assistant", kind: "msg", head: call("shell", "run") });
+  await fire();
+  assert.deepEqual([row().text, state()], ["calling shell run…", "working"]);
+  // another agent's reply to this chat was refused: no pass of its own
+  theirs({ type: "status", phase: "failed", detail: { reason: "error", error: "no" } });
+  await fire();
+  assert.equal(state(), "working");
+  theirs({ type: "status", phase: "thinking", detail: { send_id: "g" } });
+  await fire();
+  theirs({ type: "status", phase: "done", detail: { send_id: "g", reason: "cancelled" } });
+  await fire();
+  assert.deepEqual([row().hidden, state()], [true, "failed"], "a stopped chain waits for no reply");
+  // paused and resumed: no pass ended, so the last end stands
+  theirs({ client_id: "lead", type: "status", phase: "paused", detail: {} });
+  theirs({ client_id: "lead", type: "status", phase: "idle", detail: {} });
+  await fire();
+  assert.deepEqual([row().hidden, state()], [true, "failed"]);
   v.unmount();
 });
 
@@ -676,10 +757,9 @@ test("the live status row says 'asks you' while a question is open, and 'waiting
   pg.emit({ type: "inquiry_closed", asker: "lead" });
   await drain();
   assert.equal(e().hidden, true);
-  const me = String(pg.calls.find((c) => c["type"] === "status")?.["client_id"]);
-  const ev = (p) => pg.emit({ source: "lead", client_id: me, ...p });
-  ev({ type: "status", phase: "tool_calling", detail: { send_id: "a", tool: { call_id: "j", target: "shell", verb: "run", args: {}, reply_preview: '{"job_id":12,"status":"running"}' } } });
-  ev({ type: "status", phase: "done", detail: { send_id: "a", reason: "ok" } });
+  st.add("user", '[reply to 2 · shell run]\n{"job_id":12,"status":"running"}');
+  pg.reconnect();
+  while (pg.t.fire() > 0) await drain();
   await drain();
   assert.equal(e().text, "waiting on job 12");
   // its end message is stored and read: the wait is over
@@ -701,9 +781,12 @@ test("follow only at the last message: scrolled up the view stays and a down con
   const model = pg.kept.get("lead");
   assert.equal(down.hidden, true, "at the end: no control");
   assert.equal(model.following, true);
-  // the reader scrolls up
+  // the reader scrolls up from the end (#1289: a scroll up is what stops following)
   dialog.scrollHeight = 2000;
   dialog.clientHeight = 400;
+  dialog.scrollTop = 1600;
+  dialog.fire("scroll");
+  assert.equal(model.following, true);
   dialog.scrollTop = 100;
   dialog.fire("scroll");
   assert.equal(model.following, false);
@@ -712,6 +795,286 @@ test("follow only at the last message: scrolled up the view stays and a down con
   assert.equal(model.following, true);
   assert.equal(dialog.scrollTop, 2000, "jumped to the end");
   assert.equal(down.hidden, true);
+  v.unmount();
+});
+
+test("a small scroll up during a pass holds: head changes move nothing, the view goes to the end only when content below grows while following (#1289)", async () => {
+  const pg = page();
+  const st = store();
+  st.add("user", "hello");
+  const v = pg.mount(st.answer);
+  await drain();
+  const dialog = pg.root.getElementById("dialog");
+  const down = pg.root.getElementById("down");
+  const model = pg.kept.get("lead");
+  const me = String(pg.calls.find((c) => c["type"] === "status")?.["client_id"]);
+  const ev = (p) => pg.emit({ source: "lead", client_id: me, ...p });
+  // at the end of a long dialog, following
+  dialog.scrollHeight = 2000;
+  dialog.clientHeight = 400;
+  dialog.scrollTop = 1600;
+  dialog.fire("scroll");
+  assert.equal(model.following, true);
+  // the reader scrolls up 10 px, inside the old 48 px zone
+  dialog.scrollTop = 1590;
+  dialog.fire("scroll");
+  assert.equal(model.following, false, "any scroll up stops following");
+  assert.equal(down.hidden, false);
+  // the pass's head changes (phase, the live status row) move nothing
+  ev({ type: "status", phase: "thinking", detail: { send_id: "a" } });
+  ev({ type: "status", phase: "streaming", detail: { send_id: "a" } });
+  await drain();
+  pg.mutate();
+  assert.equal(dialog.scrollTop, 1590, "the view stays where the reader put it");
+  // content grows below while scrolled up: still there
+  dialog.scrollHeight = 2100;
+  pg.mutate();
+  assert.equal(dialog.scrollTop, 1590);
+  // the down control: the end, following again
+  (down.onclick)();
+  assert.equal(dialog.scrollTop, 2100, "jumped to the end");
+  dialog.scrollTop = 1700;
+  dialog.fire("scroll");
+  assert.equal(model.following, true);
+  // following: a head change alone moves nothing, content that grew below brings the end
+  ev({ type: "status", phase: "thinking", detail: { send_id: "a" } });
+  await drain();
+  pg.mutate();
+  assert.equal(dialog.scrollTop, 1700, "no growth, no jump");
+  dialog.scrollHeight = 2200;
+  pg.mutate();
+  assert.equal(dialog.scrollTop, 2200, "the new row's end");
+  v.unmount();
+});
+
+test("a read the socket cut leaves the chat as drawn; the reconnect after it reads the rows again", async () => {
+  const pg = page();
+  const st = store();
+  st.add("user", "hello");
+  st.add("assistant", "hi there");
+  let cut = false;
+  const v = pg.mount((p) => (cut && (p.type === "history" || p.type === "rows") ? { error: "the page's socket closed before the answer came", reason: "transport_error" } : st.answer(p)));
+  await drain();
+  const dialog = pg.root.getElementById("dialog");
+  assert.ok(dialog.textContent.includes("hi there"));
+  // the socket comes back and closes again while the rows are read
+  cut = true;
+  pg.reconnect();
+  await drain();
+  assert.ok(dialog.textContent.includes("hi there"), "a failed read is no empty chat");
+  cut = false;
+  st.add("assistant", "and one more");
+  pg.reconnect();
+  await drain();
+  assert.ok(dialog.textContent.includes("hi there") && dialog.textContent.includes("and one more"));
+  v.unmount();
+});
+
+test("an answered question's card goes once its answer is drawn as a message: it does not stay under the newer rows", async () => {
+  const pg = page();
+  const st = store();
+  st.add("user", "ask me");
+  let open = [{ re: 4, text: "which one?", kind: "text", ts: 1 }];
+  const v = pg.mount((p) => (p.type === "inquiries" ? { inquiries: open } : p.type === "send" ? { accepted: true, re: 9 } : st.answer(p)));
+  await drain();
+  const cards = () => pg.root.getElementById("dialog").querySelectorAll(".inq").length;
+  assert.equal(cards(), 1, "the open question");
+  const card = pg.root.getElementById("dialog").querySelectorAll(".inq")[0];
+  card.querySelectorAll("input")[0].value = "the red one";
+  open = [];
+  card.querySelectorAll("button").at(-1).onclick();
+  await drain();
+  assert.equal(card.dataset.state, "answered");
+  assert.equal(cards(), 1, "until its answer is stored");
+  const me = String(pg.calls.find((c) => c["type"] === "status")?.["client_id"]);
+  st.add("user", `[from ${me} · re 4]\nthe red one`, me);
+  st.add("assistant", "red it is");
+  pg.reconnect();
+  while (pg.t.fire() > 0) await drain();
+  await drain();
+  assert.deepEqual(bubbles(pg.root), ["ask me", "the red one", "red it is"]);
+  assert.equal(cards(), 0, "the answer is in the chat, the card is not under it");
+  // another question asked after it is its own card
+  open = [{ re: 12, text: "how many?", kind: "text", ts: 2 }];
+  pg.emit({ type: "inquiry_opened", re: 12, asker: "lead", holder: "lead", source: "lead", open: 1 });
+  while (pg.t.fire() > 0) await drain();
+  await drain();
+  assert.equal(cards(), 1);
+  v.unmount();
+});
+
+test("a box that changes size keeps the end while following; scrolled up it moves nothing", async () => {
+  const pg = page();
+  const st = store();
+  st.add("user", "hello");
+  const v = pg.mount(st.answer);
+  await drain();
+  const dialog = pg.root.getElementById("dialog");
+  const model = pg.kept.get("lead");
+  dialog.scrollHeight = 2000;
+  dialog.clientHeight = 400;
+  dialog.scrollTop = 1600;
+  dialog.fire("scroll");
+  assert.equal(model.following, true);
+  // a wider box: the text takes fewer lines, and the browser moves the view short of the new end
+  dialog.scrollHeight = 1500;
+  dialog.scrollTop = 1010;
+  pg.resize();
+  assert.equal(dialog.scrollTop, 1500, "the end again");
+  dialog.scrollTop = 1100;
+  dialog.fire("scroll");
+  assert.equal(model.following, true, "a resize is not the reader's scroll");
+  // scrolled up by the reader: a resize leaves the view where it is
+  dialog.scrollTop = 700;
+  dialog.fire("scroll");
+  dialog.scrollHeight = 1800;
+  pg.resize();
+  assert.deepEqual([dialog.scrollTop, model.following], [700, false]);
+  v.unmount();
+});
+
+test("scrolled up when the view went: the same place when it is mounted again", async () => {
+  const pg = page();
+  const st = store();
+  st.add("user", "hello");
+  const first = pg.mount(st.answer);
+  await drain();
+  const model = pg.kept.get("lead");
+  const was = pg.root.getElementById("dialog");
+  was.scrollHeight = 2000;
+  was.clientHeight = 400;
+  was.scrollTop = 1600;
+  was.fire("scroll");
+  was.scrollTop = 900;
+  was.fire("scroll");
+  assert.equal(model.following, false);
+  first.unmount();
+  // the new dialog is empty, its end is its top, until the rows are drawn
+  const again = pg.mount((p) => {
+    const dialog = pg.root.getElementById("dialog");
+    if (p.type === "history") {
+      dialog.scrollHeight = 400;
+      dialog.clientHeight = 400;
+      dialog.scrollTop = 0;
+      dialog.fire("scroll");
+    }
+    return st.answer(p);
+  });
+  await drain();
+  const dialog = pg.root.getElementById("dialog");
+  assert.deepEqual([dialog.scrollTop, model.following], [900, false]);
+  again.unmount();
+});
+
+test("a chat's own job and monitor show in its head, from its own calls' replies; a press lists them, read where they run; they leave when the job's end is read (#1290)", async () => {
+  const pg = page();
+  const st = store();
+  const started = Date.now() / 1000 - 65;
+  // the agent the calls went to: its own rows of what runs there (job 8 and monitor 10 are another chat's)
+  const shell = {
+    jobs: {
+      7: { job_id: 7, status: "running", exit_code: null, started_at: started, command: "sleep", args: ["30"], last_line: "tick 3", pty: false },
+      8: { job_id: 8, status: "running", exit_code: null, started_at: started, command: "make", args: [], last_line: "", pty: false },
+    },
+    monitors: [
+      { monitor_id: 9, job_id: 7, notify: "lead", match: "ERROR", label: null, status: "running" },
+      { monitor_id: 10, job_id: 8, notify: "other", match: null, label: null, status: "running" },
+    ],
+  };
+  const reads = [];
+  const services = {
+    jobs: (id, jobId) => {
+      reads.push(`status ${id} ${jobId}`);
+      return Promise.resolve(id === "shell" && shell.jobs[jobId] ? { jobs: [shell.jobs[jobId]] } : { error: "no line", reason: "unauthorized" });
+    },
+    monitors: (id) => (reads.push(`monitors ${id}`), Promise.resolve(id === "shell" ? { monitors: shell.monitors } : { error: "no line", reason: "unauthorized" })),
+  };
+  st.add("user", "run the build");
+  st.add("assistant", '{"name":"send","arguments":{"routing":{"target_id":"shell"},"payload":{"type":"start","command":"sleep","args":["30"]}}}');
+  st.add("user", '[reply to 3 · shell start]\n{"job_id":7,"status":"running","pty":false}');
+  st.add("user", '[reply to 4 · shell monitor]\n{"monitor_id":9,"job_id":7,"notify":"lead","match":"ERROR","every":null,"tail":null,"label":null}');
+  // a person's typed reply is plain text, never a call of the chat's own
+  st.add("user", '[reply to 1 · shell start]\n{"job_id":8,"status":"running"}', "web_x");
+  const v = pg.mount(st.answer, undefined, services);
+  await drain();
+  const head = pg.root.getElementById("runs");
+  const list = pg.root.getElementById("runslist");
+  assert.equal(head.textContent, "1 job · 1 monitor", "its own job and monitor, not another chat's, not a person's typed reply");
+  assert.equal(head.hidden, false);
+  assert.equal(list.hidden, true, "the list is closed until pressed");
+  assert.deepEqual([...reads].sort(), ["monitors shell", "status shell 7"], "read where they run, once");
+  // a press opens the list: the job's own row (command, run time, state, last line), what the monitor watches
+  head.onclick();
+  await drain();
+  assert.equal(list.hidden, false);
+  assert.equal(head.attrs["aria-expanded"], "true");
+  assert.deepEqual(list.children.map((n) => n.textContent), ["job 7 on shell · sleep 30 · 1m · running · tick 3", "monitor 9 on shell · job 7 · match 'ERROR'"]);
+  // a pass that changes nothing it runs reads nothing where it runs
+  const before = reads.length;
+  st.add("assistant", "still building");
+  pg.emit({ type: "done", source: "lead" });
+  while (pg.t.fire() > 0) await drain();
+  assert.equal(reads.length, before);
+  // the job's end message is read: the job ends, its monitor with it, and the head shows nothing
+  st.add("user", '[exec job 7 ended] {"job_id":7,"status":"done","exit_code":0}');
+  pg.emit({ type: "done", source: "lead" });
+  while (pg.t.fire() > 0) await drain();
+  assert.equal(head.hidden, true, "nothing left: no count");
+  assert.equal(list.hidden, true, "and no list");
+  assert.equal(reads.length, before, "nothing it runs is left to read");
+  assert.equal(pg.t.intervals, 1, "no timer of its own: the clock's tick only");
+  v.unmount();
+});
+
+test("what ended where it runs leaves: a job whose own row says so (its end message never came), a job its agent holds no more (a restart), a monitor its agent holds dead; a remount keeps it ended (#1290)", async () => {
+  const pg = page();
+  const st = store();
+  const shell = {
+    jobs: { 7: { job_id: 7, status: "done", exit_code: 0, started_at: 1 }, 8: { job_id: 8, status: "running", exit_code: null, started_at: 1 } },
+    monitors: [{ monitor_id: 9, job_id: 8, notify: "lead", match: null, label: null, status: "dead", error: "refused" }],
+  };
+  const services = {
+    // job 6 is not in the agent's table any more (the kernel restarted): `not_found`, naming it
+    jobs: (id, jobId) => Promise.resolve(shell.jobs[jobId] ? { jobs: [shell.jobs[jobId]] } : { error: `no job ${jobId}`, reason: "not_found", job_id: jobId }),
+    monitors: () => Promise.resolve({ monitors: shell.monitors }),
+  };
+  st.add("user", '[reply to 2 · shell start]\n{"job_id":6,"status":"running","pty":false}');
+  st.add("user", '[reply to 3 · shell start]\n{"job_id":7,"status":"running","pty":false}');
+  st.add("user", '[reply to 4 · shell start]\n{"job_id":8,"status":"running","pty":false}');
+  st.add("user", '[reply to 5 · shell monitor]\n{"monitor_id":9,"job_id":8,"notify":"lead","match":null}');
+  const v = pg.mount(st.answer, undefined, services);
+  await drain();
+  assert.equal(pg.root.getElementById("runs").textContent, "1 job", "job 6 is gone, job 7 ended, monitor 9 is dead");
+  v.unmount();
+  const w = pg.mount(st.answer, undefined, services);
+  await drain();
+  assert.equal(pg.root.getElementById("runs").textContent, "1 job", "the rows drawn again count what ended no more");
+  w.unmount();
+});
+
+test("a job whose chat's chain had ended ends by its late row: the row's whole text is read, its second line names the job (#1290)", async () => {
+  const pg = page();
+  const st = store();
+  st.add("user", '[reply to 3 · shell start]\n{"job_id":7,"status":"running","pty":false}');
+  // the whole texts the chat's `rows` holds, by id (a row cut short in its head)
+  const whole = new Map();
+  const answer = (p) =>
+    p["type"] === "rows"
+      ? { rows: st.rows.filter((r) => r.id > (p["after"] || 0) && whole.has(r.id)).map((r) => ({ id: r.id, role: r.role, content: whole.get(r.id) })), next: null }
+      : st.answer(p);
+  const services = { jobs: (id, jobId) => Promise.resolve({ jobs: [{ job_id: jobId, status: "running" }] }), monitors: () => Promise.resolve({ monitors: [] }) };
+  const v = pg.mount(answer, undefined, services);
+  await drain();
+  const head = pg.root.getElementById("runs");
+  assert.equal(head.textContent, "1 job");
+  // the chat was stopped after its `start`: the job's end message is kept as a late row, under its own first line
+  const text = "[late reply — answered a call of a chain that has ended; recorded, not acted on]\n[exec job 7 ended] " + JSON.stringify({ job_id: 7, status: "done", exit_code: 0, lines: 3 });
+  const id = st.rows.length + 1;
+  st.rows.push({ id, role: "user", kind: "late", head: text.replace(/\n/g, " ").slice(0, 120), bytes: text.length });
+  whole.set(id, text);
+  pg.emit({ type: "done", source: "lead" });
+  while (pg.t.fire() > 0) await drain();
+  assert.equal(head.hidden, true, "the late row ended the job");
   v.unmount();
 });
 
@@ -738,4 +1101,385 @@ test("the head shows the running total of the newest priced row, and an assistan
   await drain();
   assert.equal(cost.textContent, "$0.512");
   m.unmount();
+});
+
+test("the line of a run of tool calls shows its cost, and moves when a later call joins the run", async () => {
+  const pg = page();
+  const st = store();
+  const call = (id, usd) => ({ id, role: "assistant", kind: "msg", head: JSON.stringify({ name: "send", arguments: { routing: { target_id: "files" }, payload: { type: "read" } } }), attributes: { cost: { usd, running: { usd } } } });
+  st.add("user", "hello");
+  st.rows.push(call(2, 0.012));
+  const m = pg.mount(st.answer);
+  await drain();
+  assert.ok(dialogText(pg.root).includes("$0.012"), dialogText(pg.root));
+  st.rows.push(call(3, 0.03));
+  pg.emit({ type: "done", source: "lead" });
+  while (pg.t.fire() > 0) await drain();
+  assert.ok(dialogText(pg.root).includes("$0.042"), dialogText(pg.root));
+  m.unmount();
+});
+
+// #1310: the message a running call answers is a stored row: a view opened meanwhile draws it once, whole.
+test("a view opened while its call runs draws the message once, from its row", async () => {
+  const pg = page();
+  const st = store();
+  st.add("user", "hello");
+  const current = { phase: "streaming", send_id: "s1", is_mine: true, text: "hello", text_so_far: "hi th" };
+  pg.mount((p) => (p["type"] === "status" ? { current } : st.answer(p)));
+  await drain();
+  assert.deepEqual(bubbles(pg.root), ["hello", "hi th"]);
+});
+
+// #1327: the socket closed before a send's ack: the rows say whether the message came
+test("a send the socket cut settles by its stored row; one that never came is back in the composer with the reason", async () => {
+  const pg = page();
+  const st = store();
+  const cut = { error: "the page's socket closed before the answer came", reason: "transport_error", hint: "the page reconnects on its own; send it again" };
+  const v = pg.mount((p) => (p["type"] === "send" ? cut : st.answer(p)));
+  await drain();
+  const text = pg.root.getElementById("text");
+  const queue = () => pg.root.getElementById("queue").textContent;
+  const settle = async () => {
+    pg.reconnect();
+    while (pg.t.fire() > 0) await drain();
+    await drain();
+  };
+  const say = async (t) => {
+    text.value = t;
+    pg.root.getElementById("send").onclick();
+    await drain();
+  };
+  // a history row holds the head of the text, its newlines flattened
+  await say("it\ncame");
+  assert.equal(queue(), "it\ncame", "not known yet: it waits for the reconnect");
+  st.add("user", "it came");
+  await settle();
+  assert.deepEqual([queue(), text.value, bubbles(pg.root)], ["", "", ["it came"]]);
+  assert.ok(!dialogText(pg.root).includes("closed before"), "it came: no error is said");
+  await say("lost");
+  await settle();
+  assert.deepEqual([queue(), text.value], ["", "lost"]);
+  assert.ok(dialogText(pg.root).includes("send it again"), "the reason stands after the rows are drawn again");
+  v.unmount();
+});
+
+test("a refused send puts its text back in the composer", async () => {
+  const pg = page();
+  const st = store();
+  const v = pg.mount((p) => (p["type"] === "send" ? { error: "no line", reason: "not_allowed" } : st.answer(p)));
+  await drain();
+  const text = pg.root.getElementById("text");
+  text.value = "an order";
+  pg.root.getElementById("send").onclick();
+  await drain();
+  assert.equal(text.value, "an order");
+  assert.equal(pg.root.getElementById("queue").textContent, "");
+  v.unmount();
+});
+
+// #1327: a redraw from the stored rows keeps the nodes of what did not change
+test("a redraw while the agent works keeps an opened call and thought, and an embedded view stays mounted", async () => {
+  const pg = page();
+  const st = store();
+  const call = (target, type) => JSON.stringify({ name: "send", arguments: { routing: { target_id: target }, payload: { type } } });
+  const long = Array.from({ length: 30 }, (_, i) => `line ${i}`).join(" ");
+  st.add("user", "go");
+  st.add("assistant", `${call("files", "read")}\n${call("shell", "run")}`);
+  st.add("user", `[reply to 9 · files read · ↑2 · 1 of 2 in batch 2 · 1 still running]\n${long.replace(/ line/g, "\nline")}`, "lead");
+  st.add("assistant", "looked");
+  st.rows[3].has_thinking = true;
+  let mounts = 0;
+  const v = pg.mount(
+    (p) => (p["type"] === "rows" ? { rows: [{ id: 4, thinking: "a thought" }], next: null } : st.answer(p)),
+    undefined,
+    { mount: () => (mounts++, () => void mounts--) },
+  );
+  await drain();
+  const pass = async () => {
+    pg.emit({ type: "status", source: "lead", client_id: "web_other", phase: "thinking", detail: { send_id: "a" } });
+    while (pg.t.fire() > 0) await drain();
+    await drain();
+  };
+  st.rows.push({ id: 5, role: null, kind: "embed", head: "panel" });
+  await pass();
+  assert.equal(mounts, 1);
+  const dialog = pg.root.getElementById("dialog");
+  const tools = dialog.querySelector("details.tools"), think = dialog.querySelector("details.think"), card = dialog.querySelector(".card");
+  const more = tools.querySelector(".more");
+  more.onclick();
+  tools.open = think.open = true;
+  // the slow call's reply is stored: its group shows it, in the same node
+  st.rows.push({ id: 6, role: "user", kind: "msg", head: "[reply to 10 · shell run · ↑2 · 2 of 2 in batch 2]\nbuilt", attributes: { source: "lead" } });
+  await pass();
+  assert.ok(dialog.querySelector("details.tools") === tools && tools.textContent.includes("built"), "the group is the same node, with the new reply");
+  assert.ok(tools.querySelector(".more") === more && more.textContent === "show less", "the opened text stays open");
+  assert.ok(dialog.querySelector("details.think") === think, "the thought's node stays");
+  assert.ok(dialog.querySelector(".card") === card && mounts === 1, "the embedded view was not mounted again");
+  v.unmount();
+});
+
+test("scrolled up, the oldest rows drawn stay when newer ones come", async () => {
+  const pg = page();
+  const st = store();
+  for (let i = 1; i <= 300; i++) st.add("user", `m${i}`);
+  const v = pg.mount((p) => {
+    const r = st.answer(p);
+    return p["type"] === "history" && typeof p["limit"] === "number" ? { ...r, rows: r.rows.slice(-p["limit"]), total: st.rows.length } : r;
+  });
+  await drain();
+  const dialog = pg.root.getElementById("dialog");
+  dialog.scrollHeight = 2000;
+  dialog.clientHeight = 400;
+  dialog.scrollTop = 1600;
+  dialog.fire("scroll");
+  dialog.scrollTop = 100;
+  dialog.fire("scroll");
+  st.add("user", "m301");
+  pg.emit({ type: "status", source: "lead", client_id: "web_other", phase: "thinking", detail: { send_id: "a" } });
+  while (pg.t.fire() > 0) await drain();
+  await drain();
+  const shown = bubbles(pg.root);
+  assert.deepEqual([shown[0], shown[shown.length - 1]], ["m1", "m301"]);
+  v.unmount();
+});
+
+// #1327: a pass another client woke streams here as this page's own does
+test("another client's pass streams its words and thoughts live, then comes from its stored row, once", async () => {
+  const pg = page();
+  const st = store();
+  const v = pg.mount(st.answer);
+  await drain();
+  const ev = (p) => pg.emit({ source: "lead", client_id: "timer", ...p });
+  const fire = async () => {
+    while (pg.t.fire() > 0) await drain();
+    await drain();
+  };
+  st.add("user", "[from timer · msg 1] go on", "timer");
+  ev({ type: "status", phase: "thinking", detail: { send_id: "a" } });
+  await fire();
+  ev({ type: "status", phase: "streaming", detail: { send_id: "a" } });
+  ev({ type: "part_start", kind: "text", stream_id: "s1" });
+  ev({ type: "part_delta", stream_id: "s1", text: "on my" });
+  assert.deepEqual(bubbles(pg.root), ["go on", "on my"]);
+  ev({ type: "part_delta", stream_id: "s1", text: " way" });
+  assert.deepEqual(bubbles(pg.root), ["go on", "on my way"]);
+  assert.equal(pg.kept.get("lead").inflight, null, "it is not this page's call");
+  ev({ type: "part_end", stream_id: "s1" });
+  ev({ type: "status", phase: "done", detail: { send_id: "a", reason: "ok" } });
+  st.add("assistant", "on my way");
+  await fire();
+  assert.deepEqual(bubbles(pg.root), ["go on", "on my way"], "drawn once");
+  v.unmount();
+});
+
+// #1327: a pass that broke or was stopped after its first words says so from its stored row, whoever
+// woke it: no event comes after its end
+test("a pass that ends badly after its first words shows its stored error or stop row, another client's and this page's own", async () => {
+  const pg = page();
+  const st = store();
+  const v = pg.mount(st.answer);
+  await drain();
+  const me = String(pg.calls.find((c) => c["type"] === "status")?.["client_id"]);
+  const fire = async () => {
+    while (pg.t.fire() > 0) await drain();
+    await drain();
+  };
+  const seen = [];
+  const add = (role, head, kind) => {
+    st.add(role, head, "lead");
+    if (kind) st.rows[st.rows.length - 1].kind = kind;
+    if (role === "assistant" || kind) seen.push(head);
+  };
+  for (const [n, client_id] of [["1", "timer"], ["2", me]]) {
+    const ev = (p) => pg.emit({ source: "lead", client_id, ...p });
+    const half = async (id) => {
+      ev({ type: "status", phase: "thinking", detail: { send_id: id } });
+      await fire();
+      ev({ type: "status", phase: "streaming", detail: { send_id: id } });
+      ev({ type: "part_start", kind: "text", stream_id: id });
+      ev({ type: "part_delta", stream_id: id, text: "half " + id });
+      assert.ok(bubbles(pg.root).some((t) => t.includes("half " + id)));
+      ev({ type: "part_abort", stream_id: id, reason: "aborted" });
+    };
+    // a failure is told, then its row is stored
+    await half("f" + n);
+    ev({ type: "status", phase: "failed", detail: { send_id: "f" + n, reason: "error" } });
+    add("user", "the pass failed: boom " + n, "error");
+    await fire();
+    assert.deepEqual(bubbles(pg.root), seen, "the failed pass of " + client_id);
+    // a stop stores its rows, then is told; a read between the two has them already
+    await half("s" + n);
+    add("assistant", "cut words " + n);
+    add("user", "stopped by ann " + n, "stopped");
+    ev({ type: "done" });
+    await fire();
+    ev({ type: "status", phase: "done", detail: { send_id: "s" + n, reason: "cancelled" } });
+    await fire();
+    assert.deepEqual(bubbles(pg.root), seen, "the stopped pass of " + client_id);
+  }
+  v.unmount();
+});
+
+// #1327: the event carries the running pass's `send_id` and the other agent's `client_id`
+test("another agent's refused reply leaves the answer this page's own pass is streaming on the screen", async () => {
+  const pg = page();
+  const st = store();
+  const v = pg.mount(st.answer);
+  await drain();
+  const me = String(pg.calls.find((c) => c["type"] === "status")?.["client_id"]);
+  const ev = (p) => pg.emit({ source: "lead", client_id: me, ...p });
+  ev({ type: "status", phase: "thinking", detail: { send_id: "a" } });
+  while (pg.t.fire() > 0) await drain();
+  ev({ type: "status", phase: "streaming", detail: { send_id: "a" } });
+  ev({ type: "part_start", kind: "text", stream_id: "a" });
+  ev({ type: "part_delta", stream_id: "a", text: "one " });
+  ev({ client_id: "worker", type: "status", phase: "failed", detail: { send_id: "a", reason: "error", error: "no" } });
+  st.add("user", "[reply to 2 · files read] contents", "lead");
+  while (pg.t.fire() > 0) await drain();
+  await drain();
+  ev({ type: "part_delta", stream_id: "a", text: "two" });
+  assert.ok(bubbles(pg.root).some((t) => t.includes("one two")), bubbles(pg.root).join(" | "));
+  v.unmount();
+});
+
+// #1327: the end of the pass was in the gap: its stored answer takes the live copy's place
+test("a reconnect after the answer ended drops the half-written live copy; one while it still runs keeps it", async () => {
+  const pg = page();
+  const st = store();
+  let current = null;
+  const v = pg.mount((p) => (p["type"] === "status" ? { current } : st.answer(p)));
+  await drain();
+  const me = String(pg.calls.find((c) => c["type"] === "status")?.["client_id"]);
+  const ev = (p) => pg.emit({ source: "lead", client_id: me, ...p });
+  const back = async () => {
+    pg.reconnect();
+    await drain();
+    while (pg.t.fire() > 0) await drain();
+    await drain();
+  };
+  st.add("user", "hi");
+  ev({ type: "status", phase: "thinking", detail: { send_id: "a" } });
+  ev({ type: "status", phase: "streaming", detail: { send_id: "a" } });
+  ev({ type: "part_start", kind: "text", stream_id: "s1" });
+  ev({ type: "part_delta", stream_id: "s1", text: "the ans" });
+  current = { phase: "streaming", send_id: "a", is_mine: true };
+  await back();
+  assert.deepEqual(bubbles(pg.root), ["hi", "the ans"], "it still runs");
+  // the answer is stored and the next pass runs already
+  st.add("assistant", "the answer");
+  current = { phase: "thinking", send_id: "b", is_mine: true };
+  await back();
+  assert.deepEqual(bubbles(pg.root), ["hi", "the answer"]);
+  v.unmount();
+});
+
+// #1327: a refusal is the view's own line, in no stored row
+test("a refusal stays on the screen over a redraw, until the person sends again", async () => {
+  const pg = page();
+  const st = store();
+  let refuse = true;
+  const v = pg.mount((p) => (p["type"] === "send" && refuse ? { error: "no line", reason: "not_allowed" } : st.answer(p)));
+  await drain();
+  const say = async (t) => {
+    pg.root.getElementById("text").value = t;
+    pg.root.getElementById("send").onclick();
+    await drain();
+  };
+  const redraw = async (head) => {
+    st.add("user", head, "planner");
+    pg.emit({ type: "status", source: "lead", client_id: "web_other", phase: "thinking", detail: { send_id: "a" } });
+    while (pg.t.fire() > 0) await drain();
+    await drain();
+  };
+  const notices = () => pg.root.getElementById("dialog").querySelectorAll(".notice").map((n) => n.textContent);
+  await say("an order");
+  await redraw("one");
+  assert.ok(bubbles(pg.root).includes("one"), "drawn again");
+  assert.deepEqual(notices(), ["✕ no line"]);
+  refuse = false;
+  await say("an order");
+  await redraw("two");
+  assert.deepEqual(notices(), [], "sent again: the old refusal goes");
+  v.unmount();
+});
+
+// #1327: the kernel's `retrying {attempt, of, kind}` in the live status row, whoever woke the pass
+test("a retry says what it repeats and its count, until the next attempt writes", async () => {
+  const pg = page();
+  const st = store();
+  const v = pg.mount(st.answer);
+  await drain();
+  const me = String(pg.calls.find((c) => c["type"] === "status")?.["client_id"]);
+  const row = pg.root.getElementById("livestatus"), badge = pg.root.getElementById("badge");
+  for (const client_id of ["web_other", me]) {
+    const say = (phase, detail = {}) => pg.emit({ type: "status", source: "lead", client_id, phase, detail: { send_id: "a", ...detail } });
+    say("streaming");
+    say("retrying", { attempt: 1, of: 2, error: "line 1", kind: "call" });
+    assert.equal(row.textContent, "malformed, retry 1 of 2", client_id);
+    assert.equal(badge.dataset["state"], "working");
+    say("streaming");
+    assert.equal(row.textContent, "writing…");
+    say("retrying", { attempt: 2, of: 5, error: "the link broke" });
+    assert.equal(row.textContent, "retry 2 of 5");
+    say("done", { reason: "ok" });
+    while (pg.t.fire() > 0) await drain();
+    assert.equal(row.hidden, true);
+  }
+  v.unmount();
+});
+
+// #1327: an agent that is nearly always working is read back as any other
+test("the earlier control pages back while a call runs, and keeps what streams", async () => {
+  const pg = page();
+  const st = store();
+  for (let i = 1; i <= 320; i++) st.add("user", `m${i}`);
+  const v = pg.mount((p) => {
+    if (p["type"] !== "history" || p["after"] !== undefined) return st.answer(p);
+    const older = st.rows.filter((r) => p["before"] === undefined || r.id < p["before"]);
+    return { rows: older.slice(-p["limit"]), next: older.length > p["limit"] ? older[older.length - p["limit"]].id : null, total: st.rows.length };
+  });
+  await drain();
+  const earlier = pg.root.getElementById("earlier");
+  assert.equal(earlier.textContent, "Earlier: 20 messages");
+  pg.emit({ type: "status", source: "lead", client_id: "web_other", phase: "streaming", detail: { send_id: "a" } });
+  pg.emit({ type: "part_start", source: "lead", client_id: "web_other", kind: "text", stream_id: "s1" });
+  pg.emit({ type: "part_delta", source: "lead", client_id: "web_other", stream_id: "s1", text: "at it" });
+  earlier.onclick();
+  await drain();
+  const got = bubbles(pg.root);
+  assert.deepEqual([got[0], got.length, got.at(-1)], ["m1", 321, "at it"]);
+  assert.equal(earlier.hidden, true);
+  v.unmount();
+});
+
+test("a finished job's long result is cut as a tool's text is, with the same button", async () => {
+  const pg = page();
+  const st = store();
+  st.add("user", `[exec job 7 ended] ${JSON.stringify({ job_id: 7, output: Array.from({ length: 200 }, (_, i) => `line ${i}`) })}`);
+  const v = pg.mount(st.answer);
+  await drain();
+  const who = pg.root.getElementById("dialog").querySelector(".who.muted"), more = who.querySelector(".more");
+  assert.equal(bubbles(pg.root)[0].split("\n").length, 20);
+  assert.match(more.textContent, /^show \d+ more lines$/);
+  more.onclick();
+  assert.ok(bubbles(pg.root)[0].includes("line 199"));
+  v.unmount();
+});
+
+// #1327: the watch hands the page a copy of each call to the agent
+test("a message another agent sends is drawn while a long request runs, not when the next one starts", async () => {
+  const pg = page();
+  const st = store();
+  const v = pg.mount(st.answer);
+  await drain();
+  pg.emit({ type: "status", source: "lead", client_id: "web_other", phase: "streaming", detail: { send_id: "a" } });
+  while (pg.t.fire() > 0) await drain();
+  for (const type of ["send", "inquiry"]) {
+    pg.emit({ type, text: `a ${type}` });
+    st.add("user", `[from planner · msg 4]\na ${type}`, "planner");
+    while (pg.t.fire() > 0) await drain();
+    await drain();
+    assert.equal(bubbles(pg.root).at(-1), `a ${type}`);
+  }
+  v.unmount();
 });

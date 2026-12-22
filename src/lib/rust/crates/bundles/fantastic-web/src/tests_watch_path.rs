@@ -111,6 +111,8 @@ async fn a_refused_auto_watch_is_an_error_frame_not_silence() {
     assert_eq!(first["type"], "error", "{first}");
     // a denial is the unknown answer
     assert_eq!(first["reason"], "unknown_agent", "{first}");
+    // and it names the agent, so a dialing kernel's leg knows which watch it was
+    assert_eq!(first["src"], "files", "{first}");
     // NOT REGISTERED: the agent's events reach nobody on this socket.
     fantastic_kernel::send::as_operator(kernel.emit(
         &AgentId::from("files"),

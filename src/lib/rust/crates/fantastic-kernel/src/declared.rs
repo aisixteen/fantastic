@@ -13,7 +13,8 @@ use serde_json::{Map, Value};
 pub enum IdOrName {
     /// The numeric id.
     Id(i64),
-    /// The name the caller gave its own execution (text is never read as a number).
+    /// The name the caller gave its own execution; a text of digits that no execution
+    /// has as its name is the numeric id ([`id_of`]).
     Name(String),
 }
 
@@ -44,6 +45,12 @@ impl IdOrName {
             Self::Name(s) => Value::from(s.as_str()),
         }
     }
+}
+
+/// The numeric id a text of digits is, for a text no execution has as its name.
+#[must_use]
+pub fn id_of(text: &str) -> Option<i64> {
+    crate::typing::integer(text.trim()).and_then(|n| n.as_i64())
 }
 
 /// The call a wire leg's hand-in carries onward: the `item` of its `inbound_call`
@@ -207,7 +214,7 @@ pub mod kernel {
         pub meta: Option<Map<String, Value>>,
     }
 
-    /// The live kernel-wide TASK TABLE — {tasks:[{id, agent, parent, verb, started_at}]}, one row per in-flight dispatch. Paged.
+    /// The live kernel-wide TASK TABLE — {tasks:[{id, agent, parent, verb, started_at}]}, one row per in-flight dispatch. An agent sees its own tree's rows, and needs a line on the root that calls `ps`. Paged.
     #[derive(Debug, Deserialize, JsonSchema)]
     #[serde(deny_unknown_fields)]
     pub struct Ps {
@@ -246,7 +253,7 @@ pub mod kernel {
     #[derive(Debug, Deserialize, JsonSchema)]
     #[serde(deny_unknown_fields)]
     pub struct Cancel {
-        /// The task's id (`ps` lists them), or the name the caller gave its own execution.
+        /// The task's id (`ps` lists them, to a caller that holds `ps`), or the name the caller gave its own execution.
         pub task_id: IdOrName,
     }
 
@@ -443,7 +450,7 @@ pub mod bare_record {
     pub fn check(
         verb: &str,
         fields: &serde_json::Map<String, serde_json::Value>,
-    ) -> Result<(), serde_json::Value> {
+    ) -> Result<serde_json::Map<String, serde_json::Value>, serde_json::Value> {
         crate::verbs::check_record(
             verb,
             &crate::refusal::text("declared.bare_agent", &[]),

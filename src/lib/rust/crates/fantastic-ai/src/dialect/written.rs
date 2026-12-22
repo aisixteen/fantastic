@@ -1,15 +1,114 @@
 //! TESTS: calls written through a dialect, so no test spells out the literal text of a call
 //! form. What a dialect does not recognise is shown by writing it in another dialect.
 
-use super::{by_id, Call};
+use super::{by_id, Call, Dialect, Say, What};
 use serde_json::Value;
+
+/// `calls` written in the dialect `d`.
+pub(crate) fn calls_in(d: &Dialect, calls: &[Call]) -> Result<String, String> {
+    d.write(Say::Calls(calls))
+}
+
+/// A dialect named `id` that writes calls as `calls` does and reads none.
+pub(crate) fn writer(
+    id: &'static str,
+    calls: impl Fn(&[Call]) -> Result<String, String> + Send + Sync + 'static,
+) -> &'static Dialect {
+    Box::leak(Box::new(Dialect {
+        id,
+        calls: Box::new(calls),
+        reader: super::Reader::Blocks(super::parts::Blocks {
+            openers: Vec::new(),
+            closers: Vec::new(),
+            ahead: String::new(),
+            block: Box::new(|_| Vec::new()),
+        }),
+        ..super::xml::xml_dialect(crate::grammar::Grammar::shipped())
+    }))
+}
+
+/// Where the call blocks of `text` start in the dialect `d`.
+pub(crate) fn starts_in(d: &Dialect, text: &str) -> Vec<usize> {
+    d.read(text)
+        .iter()
+        .filter(|p| matches!(p.what, What::Calls(_) | What::Fault(..) | What::Open(..)))
+        .map(|p| p.start)
+        .collect()
+}
+
+/// The arguments `v` as the dialect `id` says them: each as text where its form does not
+/// mark its type ([`super::Holds`]).
+pub(crate) fn said(id: &str, v: &Value) -> Value {
+    use super::Holds;
+    let d = by_id(id);
+    // a value inside a form that marks no scalar; elements do not mark what is empty either
+    fn texts(v: &Value, empties: bool) -> Value {
+        match v {
+            Value::Object(m) if empties || !m.is_empty() => m
+                .iter()
+                .map(|(k, v)| (k.clone(), texts(v, empties)))
+                .collect(),
+            Value::Array(a) if empties || !a.is_empty() => {
+                a.iter().map(|v| texts(v, empties)).collect()
+            }
+            Value::Object(_) | Value::Array(_) => Value::String(String::new()),
+            Value::Null | Value::String(_) => v.clone(),
+            other => Value::String(other.to_string()),
+        }
+    }
+    let Value::Object(m) = v else {
+        return v.clone();
+    };
+    m.iter()
+        .map(|(k, v)| {
+            let said = match (d.holds, v) {
+                (Holds::Json, _) => v.clone(),
+                (Holds::Texts, Value::Object(_) | Value::Array(_) | Value::String(_)) => v.clone(),
+                (Holds::Texts, _) if super::model::objects(d.grammar).contains(&k.as_str()) => {
+                    v.clone()
+                }
+                (Holds::Texts, v) => Value::String(v.to_string()),
+                (holds, v) => texts(v, holds == Holds::Notation),
+            };
+            (k.clone(), said)
+        })
+        .collect()
+}
+
+/// `calls` as the dialect `id` says them ([`said`]).
+pub(crate) fn calls_said(id: &str, calls: &[Call]) -> Vec<Call> {
+    calls
+        .iter()
+        .map(|c| Call {
+            name: c.name.clone(),
+            arguments: said(id, &c.arguments),
+        })
+        .collect()
+}
+
+/// `text` read by the dialect `d`: its text and thinking, and its calls; the first call
+/// that does not read is its fault.
+pub(crate) fn read_in(d: &Dialect, text: &str) -> Result<(String, Vec<Call>), String> {
+    let (mut prose, mut calls) = (String::new(), Vec::new());
+    for p in d.read(text) {
+        match p.what {
+            What::Calls(c) => calls.extend(c),
+            What::Fault(why, _) | What::Open(why, _) => return Err(why),
+            _ => prose.push_str(&text[p.start..p.end]),
+        }
+    }
+    Ok((prose, calls))
+}
 
 /// One call named `name` with `arguments`, written in the dialect `id`.
 pub(crate) fn call(id: &str, name: &str, arguments: Value) -> String {
-    (by_id(id).render)(&[Call {
-        name: name.into(),
-        arguments,
-    }])
+    calls_in(
+        by_id(id),
+        &[Call {
+            name: name.into(),
+            arguments,
+        }],
+    )
     .expect("the dialect writes the call")
 }
 

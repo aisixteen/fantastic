@@ -45,7 +45,10 @@ use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use fantastic_kernel::outcome::{body_at, Blob};
 use fantastic_kernel::refusal::{missing, refusal, refusal_hint, with, BAD_ARG, EXISTS, NOT_FOUND};
 use fantastic_kernel::{AgentId, Kernel};
-use fantastic_memory_rows::{as_id, may_copy, may_write, row_refs, stage_rows, stage_tables, Row};
+use fantastic_memory_rows::{
+    as_id, image_refs, may_copy, may_write, prunes_all_below, row_refs, stage_rows, stage_tables,
+    Row,
+};
 use serde_json::{json, Map, Value};
 
 /// The `handler_module` this bundle answers to.
@@ -586,6 +589,9 @@ impl RamStoreBundle {
                 }
             }
             let n = t.delete(&owner, &doomed);
+            if prunes_all_below(a) && t.ids(&owner).is_empty() {
+                t.blobs.retain(|(o, _), _| *o != owner);
+            }
             json!({"pruned": n})
         })
     }
@@ -703,21 +709,28 @@ impl RamStoreBundle {
                 }
             }
             let n = rows.len();
+            // the images the rows name go with them: the bytes are kept per owner
+            for image in rows.iter().flat_map(image_refs) {
+                if let Some(b) = t.blobs.get(&(from.clone(), image.to_string())).cloned() {
+                    t.blobs.insert((to.clone(), image.to_string()), b);
+                }
+            }
             t.insert(&to, rows);
             json!({"ids": ids, "copied": n})
         })
     }
 
     fn inject(&self, id: &AgentId, a: &verbs::Inject) -> Value {
-        let t = match load_tables(&a.tables) {
+        let mut t = match load_tables(&a.tables) {
             Ok(t) => t,
             Err(e) => return e,
         };
         let rows: usize = t.rows.values().map(HashMap::len).sum();
-        self.tables
-            .lock()
-            .expect("ram_store poisoned")
-            .insert(id.0.clone(), t);
+        self.with_tables(id, |old| {
+            // the raw bytes stay: a dump never shows them, so the tables say nothing of them
+            t.blobs = std::mem::take(&mut old.blobs);
+            *old = t;
+        });
         json!({"rows": rows})
     }
 

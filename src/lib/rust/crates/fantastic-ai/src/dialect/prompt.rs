@@ -8,7 +8,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use minijinja::{context, Environment};
 use serde_json::Value;
 
-use super::{env_for, mj, Source, DIALECTS};
+use super::model::{env_for, mj};
+use super::{Source, DIALECTS};
 
 /// The bundled chat template of the dialect [`super::for_model`] picks for `model`
 /// (with `call_form`): `None` when that dialect is one of our own forms, which bundle no

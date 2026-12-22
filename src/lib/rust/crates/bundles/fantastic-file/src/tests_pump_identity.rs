@@ -157,3 +157,34 @@ async fn a_pump_cannot_reach_an_end_the_bridge_cannot() {
         "nothing was copied"
     );
 }
+
+/// #1325: one file under two names (a second bridge on the same folder, a link, a hard
+/// link) is a pump onto its own source: refused before the first write empties it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pump_onto_the_same_file_under_another_name_is_refused() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = wire(&tmp, true).await;
+    let g = tmp.path().join("g");
+    let r = op(
+        &k,
+        "kernel_state",
+        json!({"type": "update_agent", "id": "f", "root": g.display().to_string()}),
+        None,
+    )
+    .await;
+    assert!(r.get("error").is_none(), "{r}");
+    let data: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+    std::fs::write(g.join("big.bin"), &data).unwrap();
+    fantastic_kernel::test_support::symlink("big.bin", g.join("link.bin")).unwrap();
+    std::fs::hard_link(g.join("big.bin"), g.join("hard.bin")).unwrap();
+    for args in [
+        json!({"source_path": "big.bin", "sink": "g"}),
+        json!({"source_path": "big.bin", "sink_path": "link.bin"}),
+        json!({"source_path": "big.bin", "sink_path": "hard.bin"}),
+    ] {
+        let out = pump(&k, "c", args.clone()).await;
+        assert_eq!(out["reason"], "bad_arg", "{args}: {out}");
+        assert_eq!(out["arg"], "sink_path", "{args}: {out}");
+        assert!(std::fs::read(g.join("big.bin")).unwrap() == data, "{args}");
+    }
+}

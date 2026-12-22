@@ -175,6 +175,37 @@ pub(crate) async fn append<R, F, Fut>(
     .await;
 }
 
+/// [`append`] for rows that cost work to make again (a finished answer, a paid summary): a
+/// write the store refuses is made once more when the store takes rows again
+/// ([`Kernel::store_takes_rows`]), and only a second refusal goes to `next`.
+pub(crate) async fn append_kept<R, F, Fut>(
+    self_id: &AgentId,
+    kernel: &Arc<Kernel>,
+    rows: Vec<Value>,
+    rec: R,
+    next: F,
+) where
+    R: Send + 'static,
+    F: FnOnce(R, MemResult<Vec<i64>>) -> Fut + Send + 'static,
+    Fut: Future<Output = ()> + Send + 'static,
+{
+    let (me, k, again) = (self_id.clone(), Arc::clone(kernel), rows.clone());
+    append(self_id, kernel, &rows, rec, move |rec, r| async move {
+        let Err(e) = r else {
+            return next(rec, r).await;
+        };
+        // the step ends here; the wait is a task of its own
+        fantastic_kernel::spawn_inherit(async move {
+            if k.store_takes_rows().await {
+                append(&me, &k, &again, rec, next).await;
+            } else {
+                next(rec, Err(e)).await;
+            }
+        });
+    })
+    .await;
+}
+
 /// THE AGENT'S CONVERSATION FROM ITS HEAD, as a step ([`crate::memory::load_history`]
 /// with `behind = false`): the head read from the store the first time, else the rows
 /// after its newest merged in; the next step gets the rows.
@@ -194,25 +225,38 @@ where
 /// THE HEAD BROUGHT UP TO THE STORE, as a step ([`crate::memory::refresh_head`]): read
 /// whole the first time, else the rows after its newest merged in; the next step gets
 /// the head's rows, bookkeeping and card rows included.
-pub(crate) async fn refreshed<R, F, Fut>(self_id: &AgentId, kernel: &Arc<Kernel>, rec: R, next: F)
+pub(crate) fn refreshed<R, F, Fut>(
+    self_id: &AgentId,
+    kernel: &Arc<Kernel>,
+    rec: R,
+    next: F,
+) -> futures_util::future::BoxFuture<'static, ()>
 where
     R: Send + 'static,
     F: FnOnce(R, MemResult<Vec<Value>>) -> Fut + Send + 'static,
     Fut: Future<Output = ()> + Send + 'static,
 {
-    let read = crate::memory::head_read(self_id, kernel);
     let (me, k) = (self_id.clone(), Arc::clone(kernel));
-    store(
-        self_id,
-        kernel,
-        read.payload(),
-        None,
-        rec,
-        move |rec, r| async move {
-            next(rec, r.map(|(res, _)| read.merge(&me, &k, &res))).await;
-        },
-    )
-    .await;
+    Box::pin(async move {
+        let read = crate::memory::head_read(&me, &k);
+        let (me2, k2) = (me.clone(), Arc::clone(&k));
+        store(
+            &me,
+            &k,
+            read.payload(),
+            None,
+            rec,
+            move |rec, r| async move {
+                match r.map(|(res, _)| read.merge(&me2, &k2, &res)) {
+                    Ok(Some(head)) => next(rec, Ok(head)).await,
+                    // the cache was dropped meanwhile: read again, whole
+                    Ok(None) => refreshed(&me2, &k2, rec, next).await,
+                    Err(e) => next(rec, Err(e)).await,
+                }
+            },
+        )
+        .await;
+    })
 }
 
 /// THE AGENT'S OWN `reflect` (`tree: none`), as a step: what the system block's self
@@ -294,7 +338,8 @@ where
         None,
         rec,
         move |rec, r| async move {
-            next(rec, r.map(|(res, _)| read.merge(&me, &k, &res))).await;
+            let head = r.map(|(res, _)| read.merge(&me, &k, &res).unwrap_or_default());
+            next(rec, head).await;
         },
     )
     .await;

@@ -1,0 +1,1 @@
+text stands between the values of `{path}`: `{text}`. A value that holds `{argument_close}` itself writes it as `{argument_close_marked}`

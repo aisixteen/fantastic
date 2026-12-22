@@ -145,7 +145,15 @@ async fn served(
 ) -> bool {
     let Ev::Served(r) = ev else { return false };
     match r {
-        Ok(None) => true,
+        // the web host is up and no canvas recipe ran (it names its own URL below). In a
+        // `--headless` run the page is still served, so its URL is said too (#1296); in the
+        // terminal UI nothing is said, as before. `/` is not touched: it stays 404 (owner, 2026-12-20).
+        Ok(None) => {
+            if let Some(h) = host.filter(|_| boot.headless()) {
+                say_the_page(h, boot).await;
+            }
+            true
+        }
         Ok(Some(urls)) => {
             boot.say(&format!("fantastic: the canvas: {}", urls.canvas));
             app.note(format!("the canvas: {}", urls.canvas));
@@ -174,11 +182,66 @@ async fn served(
     }
 }
 
+/// `--headless` WITHOUT THE CANVAS RECIPE (#1296): the web host it boots still serves the
+/// main canvas's page, so its URL is said on the announce line as `canvas` says it
+/// ([`crate::kern::web::ensure`]: the canvas the tree holds, its page under the web host it
+/// names). Said only once that web host answers that it is running: a web boot that failed
+/// (its port taken) settles the same way, and its record still names the port it asked for.
+/// No page there is no stop: why goes to the kernel log. Nothing waits for it.
+async fn say_the_page(h: &Arc<Host>, boot: &Boot) {
+    let web = fantastic_host::find::canvas(&h.kernel)
+        .and_then(|c| fantastic_canvas::link::web_of(&h.kernel, &c));
+    let web = match web {
+        Ok(w) => w,
+        Err(e) => {
+            tracing::warn!("--headless: no page to name: {e}");
+            return;
+        }
+    };
+    let (h2, b) = (Arc::clone(h), boot.clone());
+    let asked = web.clone();
+    h.operator_then(
+        &asked,
+        serde_json::json!({"type": "reflect"}),
+        move |out| async move {
+            let running = Host::read(out)
+                .ok()
+                .and_then(|r| r.get("running").and_then(serde_json::Value::as_bool));
+            if running != Some(true) {
+                tracing::warn!("--headless: the web host `{web}` is not serving: no page to name");
+                return;
+            }
+            let say = b.clone();
+            crate::kern::web::ensure(
+                &h2,
+                b.port,
+                b.bind.as_deref(),
+                fantastic_host::cps::done(
+                    move |r: Result<crate::kern::web::Urls, String>| async move {
+                        match r {
+                            Ok(urls) => say.say(&format!("fantastic: the canvas: {}", urls.canvas)),
+                            Err(e) => tracing::warn!("--headless: no page to name: {e}"),
+                        }
+                    },
+                ),
+            )
+            .await;
+        },
+    )
+    .await;
+}
+
 /// Set when the stop was cut (a hang past `STOP_GRACE`; a second stop signal hurries
 /// the stop, it does not cut it): the process then exits 1 (#562).
 pub static CUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 impl Boot {
+    /// `--headless` (the canvas recipe included): no terminal View, the process's own stdout
+    /// is the announce line and the message stream.
+    fn headless(&self) -> bool {
+        self.announce.is_some() && !self.tui
+    }
+
     /// One line, written whole: the stream task and the boot share this file, and
     /// `writeln!` would write the text and its newline apart, so one line could land
     /// inside another (the announce glued to a stream line).
@@ -264,6 +327,9 @@ async fn run(
     // headless `fantastic canvas` left the lock file behind (measured).
     let mut term_sig = crate::sys::terminate().expect("SIGTERM handler");
     let mut int_sig = crate::sys::interrupt().expect("SIGINT handler");
+    let mut hup_sig = crate::sys::hangup().expect("SIGHUP handler");
+    // the boot's answer (`Ev::Started`) is still to come
+    let mut starting = true;
 
     loop {
         // BOOT, once, as soon as the directory is seeded — BEFORE the wait: with
@@ -361,7 +427,7 @@ async fn run(
                         }
                     }
                     // HEADLESS: the kernel's message stream is the whole output.
-                    if boot.announce.is_some() && !boot.tui {
+                    if boot.headless() {
                         spawn_stream(Arc::clone(&h), boot.clone());
                     }
                     // THE TUI CHANNEL: a second `fantastic` here is a thin client
@@ -412,12 +478,17 @@ async fn run(
             }
             dispatch(&mut app, &cmds);
         }
+        // A REFUSED START ENDS HERE: with no View and no kernel nothing below would wake
+        if app.quit {
+            break;
+        }
 
         tokio::select! {
             biased;
 
             _ = term_sig.recv() => app.quit = true,
             _ = int_sig.recv() => app.quit = true,
+            _ = hup_sig.recv() => app.quit = true,
 
             // NO IDLE WAKEUPS (owner 2026-10-08): a frame only while a View is
             // attached and something is dirty or animating; the tick (the caret,
@@ -443,12 +514,15 @@ async fn run(
                             let _ = t.clear();
                         }
                         app.enter(slots.remove(&view).unwrap_or_default());
+                        // the keys' help says what a quit does in THIS terminal
+                        app.remote = view != LOCAL;
                         crate::ui::layout(&mut app, ratatui::layout::Rect::new(0, 0, w, h), latest == Some(view));
                         let buf = t
                             .draw(|f| crate::ui::draw(f, &app))
                             .expect("the off-screen backend cannot fail")
                             .buffer
                             .clone();
+                        app.remote = false;
                         slots.insert(view, app.leave());
                         let b = t.backend();
                         let cursor = b.cursor_visible().then(|| {
@@ -516,7 +590,10 @@ async fn run(
                 for ev in evs {
                     match ev {
                         // the start is taken at the top of the loop
-                        Ev::Started(r) => up = Some(r.map(|s| s.0)),
+                        Ev::Started(r) => {
+                            starting = false;
+                            up = Some(r.map(|s| s.0));
+                        }
                         // the web served before the start: held until the host is known
                         Ev::Served(_) if host.is_none() => held.push(ev),
                         ev => {
@@ -556,10 +633,41 @@ async fn run(
     if let Some(c) = &cmds {
         let _ = c.try_send(Cmd::Quit);
     }
+    // A second signal. A hangup is not one: a closing terminal may send several
+    let mut second = std::pin::pin!(async {
+        tokio::select! { _ = term_sig.recv() => {}, _ = int_sig.recv() => {} }
+    });
+    // A QUIT DURING THE BOOT: what it started is stopped like any kernel, so its answer is
+    // taken first; a second signal, or the stop's own budget, ends the wait
+    let mut budget = std::pin::pin!(tokio::time::sleep(crate::kern::host::STOP_GRACE));
+    while starting {
+        tokio::select! {
+            ev = rx.recv() => match ev {
+                Some(Ev::Started(r)) => {
+                    starting = false;
+                    up = Some(r.map(|s| s.0));
+                }
+                Some(_) => {}
+                None => starting = false,
+            },
+            () = async { tokio::select! { () = &mut second => {}, () = &mut budget => {} } } => {
+                app.note("the stop was cut (the kernel was still starting)");
+                CUT.store(true, std::sync::atomic::Ordering::SeqCst);
+                drop(frames);
+                return app;
+            }
+        }
+    }
+    match up.take() {
+        Some(Ok(h)) => host = Some(h),
+        Some(Err(e)) => {
+            boot.say(&format!("fantastic: {e}"));
+            app.note(e);
+            failed();
+        }
+        None => {}
+    }
     if let Some(h) = &host {
-        let second = async {
-            tokio::select! { _ = term_sig.recv() => {}, _ = int_sig.recv() => {} }
-        };
         // a person at the TUI waits a short while for running calls, then the stop hurries;
         // a headless stop keeps the full quiet of the 120 s budget (#1153)
         let quiet = if boot.tui {
@@ -619,7 +727,7 @@ fn dispatch(app: &mut App, cmds: &Option<mpsc::Sender<Cmd>>) {
 
 /// `--headless`: one line per row, as it lands. The kernel's execution rows come
 /// off its row tail; an agent's own rows come from its row event (the shell
-/// sends the `subscribe` of every agent's view at boot) — a digest, so the line names the row and
+/// sends the `subscribe` of every agent's view, at boot or when it is made) — a digest, so the line names the row and
 /// its size, never its content.
 fn spawn_stream(h: Arc<Host>, boot: Boot) {
     let tail_boot = boot.clone();
@@ -634,10 +742,24 @@ fn spawn_stream(h: Arc<Host>, boot: Boot) {
     });
     let w = fantastic_kernel::AgentId::from(format!("{}#stream", h.cfg.client_id).as_str());
     let mut rx = h.kernel.ensure_inbox(&w);
+    // the agents made from now on, taken before the ones there are listed, so none is missed
+    let (made, mut agents) = mpsc::unbounded_channel();
+    let later = made.clone();
+    h.kernel
+        .add_state_subscriber(Arc::new(move |ev: &serde_json::Value, _body| {
+            if ev["kind"] == "added" {
+                if let Some(id) = ev["agent_id"].as_str() {
+                    let _ = later.send(id.to_string());
+                }
+            }
+        }));
+    for agent in h.kernel.agent_ids() {
+        let _ = made.send(agent.0);
+    }
     tokio::spawn(async move {
-        for agent in h.kernel.agent_ids() {
-            let (h2, who, watcher) = (Arc::clone(&h), agent.0.clone(), w.0.clone());
-            h.subscribe_then(&agent.0, move |call| async move {
+        while let Some(agent) = agents.recv().await {
+            let (h2, who, watcher) = (Arc::clone(&h), agent.clone(), w.0.clone());
+            h.subscribe_then(&agent, move |call| async move {
                 if let Some(call) = call {
                     h2.operator_then(&who, call.payload(Some(&watcher)), |_| async {})
                         .await;
@@ -645,6 +767,8 @@ fn spawn_stream(h: Arc<Host>, boot: Boot) {
             })
             .await;
         }
+    });
+    tokio::spawn(async move {
         while let Some(item) = rx.recv().await {
             let p = &item.payload;
             if p.get("type").and_then(serde_json::Value::as_str) != Some("row") {
@@ -702,6 +826,58 @@ mod tests {
         assert_eq!(stream_line(&call), "[13] files call list");
         let by = json!({"id": 14, "agent": "canvas_root", "kind": "call", "verb": "move", "caller": "canvas_ws"});
         assert_eq!(stream_line(&by), "[14] canvas_root call move by canvas_ws");
+    }
+
+    /// #1328: an agent made while the stream runs has its own messages in it.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_stream_shows_the_messages_of_an_agent_made_after_its_start() {
+        use std::io::BufRead;
+        let (host, dir) = crate::kern::runner::channel_tests::world("stream").await;
+        let (theirs, ours) = std::os::unix::net::UnixStream::pair().unwrap();
+        let (tx, mut lines) = mpsc::unbounded_channel();
+        std::thread::spawn(move || {
+            for l in std::io::BufReader::new(theirs)
+                .lines()
+                .map_while(Result::ok)
+            {
+                let _ = tx.send(l);
+            }
+        });
+        let boot = Boot {
+            canvas: false,
+            port: None,
+            bind: None,
+            run: None,
+            tui: false,
+            announce: Some(Arc::new(std::os::fd::OwnedFd::from(ours).into())),
+        };
+        spawn_stream(Arc::clone(&host), boot);
+        let mut until = async |what: &str| {
+            let seen = async { while !lines.recv().await.expect("the stream").contains(what) {} };
+            tokio::time::timeout(Duration::from_secs(10), seen)
+                .await
+                .unwrap_or_else(|_| panic!("no line with `{what}`"));
+        };
+        let made = fantastic_host::cps::op(
+            &host,
+            "kernel",
+            json!({"type": "create_agent", "parent_id": "kernel", "id": "later",
+                   "handler_module": fantastic_ai_core::chat_bundle::HANDLER_MODULE,
+                   "memory_store_id": "memory", "can": {"memory": {"call": ["*"]}}}),
+        )
+        .await;
+        assert!(made.result.get("error").is_none(), "{:?}", made.result);
+        until(" later call watch").await;
+        let sent = fantastic_host::cps::op(
+            &host,
+            "later",
+            json!({"type": "send", "text": "hello", "client_id": "t", "to": ["later"]}),
+        )
+        .await;
+        assert_eq!(sent.result["accepted"], json!(true), "{:?}", sent.result);
+        until(" later user").await;
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -231,7 +231,7 @@ async fn an_inbound_frame_is_decided_only_by_the_legs_lines() {
         .result;
     assert_eq!(
         r,
-        fantastic_kernel::refusal::unknown_agent("t2"),
+        fantastic_kernel::test_support::unknown_to(&kernel, "ws", "t2"),
         "the leg holds nothing on t2"
     );
     // an agent handing a frame in gets only the leg's lines, not its own
@@ -242,7 +242,11 @@ async fn an_inbound_frame_is_decided_only_by_the_legs_lines() {
     .await
     .remove(0)
     .result;
-    assert_eq!(r, fantastic_kernel::refusal::unknown_agent("t2"), "{r}");
+    assert_eq!(
+        r,
+        fantastic_kernel::test_support::unknown_to(&kernel, "ws", "t2"),
+        "{r}"
+    );
     let direct = fantastic_kernel::Item::new(AgentId::from("t2"), json!({"type": "get_routes"}));
     let r = fantastic_kernel::test_support::as_agent(
         "other",

@@ -12,15 +12,15 @@ leg (#1270: no agent stands for the person).
 `scenario.yaml` holds the task, the roster, the grants and the assertions. It is
 the ONLY copy: a changed task is changed for every run, so results stay comparable.
 
-## Roles, not bundle names
+## The roster
 
-The roster names a ROLE; each runner supplies whatever its kernel has:
+Each entry names its bundle and its agent id:
 
-| role | rust |
+| bundle | what it is |
 |---|---|
-| `memory` | `file_bridge` data store |
-| `purchase_desk` | `purchase_probe` (test-only) |
-| `person_leg` | `web_ws` leg: the person's presses, each an `inbound_call` naming its execution |
+| `file_bridge.tools` | the data store |
+| `purchase_probe.tools` | test-only |
+| `web_ws.tools` | the person's leg: the person's presses, each an `inbound_call` naming its execution |
 
 `purchase_probe` is a TEST-ONLY bundle (the rust feature `scenario-probes`); a default build
 carries none of it.

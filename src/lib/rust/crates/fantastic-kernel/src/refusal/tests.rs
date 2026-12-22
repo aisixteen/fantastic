@@ -63,6 +63,40 @@ fn unknown_agent_carries_no_index() {
 }
 
 #[test]
+fn unknown_agent_reaching_names_the_ids_and_adds_no_field() {
+    // #1292: an agent caller's unknown answer names the ids its lines reach, as
+    // text; the fields stay the plain answer's.
+    let reach: Vec<String> = [
+        "worker_exec",
+        "worker_files",
+        "provider",
+        "memory",
+        "lead ($parent)",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+    let v = unknown_agent_reaching("FILES", &reach);
+    assert_eq!(
+        v,
+        serde_json::json!({
+            "error": "no agent 'FILES'; you reach: worker_exec, worker_files, provider, memory, lead ($parent)",
+            "reason": "unknown_agent",
+        })
+    );
+    // none reached: said so, not an empty list
+    assert_eq!(
+        unknown_agent_reaching("FILES", &[])["error"],
+        "no agent 'FILES'; your `can` names no agent"
+    );
+    // a placeholder keeps its hint, and only the hint
+    let p = unknown_agent_reaching("<id>", &reach);
+    let keys: Vec<&String> = p.as_object().unwrap().keys().collect();
+    assert_eq!(keys, ["error", "reason", "hint"]);
+    assert_eq!(p["hint"], unknown_agent("<id>")["hint"]);
+}
+
+#[test]
 fn extra_facts_ride_at_the_top_level() {
     let mut v = refusal(UNAUTHORIZED, "a may not call \"b\" on c");
     with(&mut v, "side", serde_json::json!("egress"));

@@ -30,7 +30,8 @@
 //!   mark, the body is the plain one.
 //! - USAGE: each stream's token counts accumulate into the agent's [`Usage`], side
 //!   calls included. The counts persist: every change rewrites the agent's own
-//!   `usage.json` with the running total, so a restart keeps them (#308). The
+//!   `usage.json` with the running total, so a restart keeps them (#308); a total that
+//!   file does not hold (no dir, a refused write) goes to the params store. The
 //!   `usage` verb and `reflect` read them.
 
 #![deny(missing_docs)]
@@ -291,6 +292,8 @@ struct Usage {
     cur_long: bool,
     /// The last usage-log write error, reported in `usage`.
     log_error: Option<String>,
+    /// Why the sidecar's last write failed, reported the same way; none once a write succeeds.
+    file_error: Option<String>,
     /// The twelve counts of each model that spent them, keyed by the response's model.
     by_model: std::collections::BTreeMap<String, Usage>,
     /// The counts of each calling chat, keyed by its id, each with its own `by_model`
@@ -356,7 +359,7 @@ impl Usage {
         Usage::from_counters(self.counters())
     }
 
-    /// `self`'s counts plus `other`'s. The tier and the log error come from `other`,
+    /// `self`'s counts plus `other`'s. The tier and the write errors come from `other`,
     /// the since-boot side that carries them.
     fn plus(&self, other: &Usage) -> Usage {
         let (a, b) = (self.counters(), other.counters());
@@ -389,6 +392,7 @@ impl Usage {
         Usage {
             cur_long: other.cur_long,
             log_error: other.log_error.clone(),
+            file_error: other.file_error.clone(),
             by_model,
             by_agent,
             ..Usage::from_counters(sum)
@@ -592,7 +596,7 @@ impl Usage {
         out.insert("hit_rate".into(), hit_rate);
         out.insert("saved_tokens".into(), json!(saved));
         out.insert("long_context_requests".into(), json!(self.long_requests));
-        if let Some(e) = &self.log_error {
+        if let Some(e) = self.log_error.as_ref().or(self.file_error.as_ref()) {
             out.insert("usage_log_error".into(), json!(e));
         }
         if let Some(cost) = self.cost_of(model, prices) {
@@ -747,6 +751,14 @@ fn forget_counts(kernel: &Kernel, agent_id: &str) {
         .remove(agent_id);
 }
 
+/// The record's sampling knobs beside `temperature` that the Messages API takes, each with
+/// its name there; it has none for the others.
+const SAMPLING: [(&str, &str); 3] = [
+    ("top_p", "top_p"),
+    ("top_k", "top_k"),
+    ("stop", "stop_sequences"),
+];
+
 /// The Messages provider. PURE RAW TEXT.
 struct AnthropicProvider {
     endpoint: String,
@@ -754,6 +766,8 @@ struct AnthropicProvider {
     key: Arc<dyn KeySource>,
     max_tokens: i64,
     temperature: Option<f64>,
+    /// The record's other sampling knobs the API takes, under its names ([`SAMPLING`]).
+    sampling: Map<String, Value>,
     /// The pass's effort (#965); `None` sends none.
     effort: Option<Effort>,
     thinking_display: Option<String>,
@@ -803,6 +817,7 @@ impl AnthropicProvider {
         if let Some(t) = self.temperature {
             body.insert("temperature".into(), json!(t));
         }
+        body.extend(self.sampling.clone());
         // THE EFFORT (#965): ours maps one to one onto the API's levels
         if let Some(e) = self.effort {
             body.insert("output_config".into(), json!({"effort": e.name()}));
@@ -975,9 +990,9 @@ fn consume_sse(
                     st.stored = true;
                     st.store_total().await;
                 }
-                if st.line_due {
+                if st.line_due && (st.stopped || finished) {
                     st.line_due = false;
-                    st.append_usage_line().await;
+                    st.usage_line().await;
                 }
                 if let Some(ev) = pending.pop_front() {
                     return Some((ev, (inner, st, pending, finished)));
@@ -1045,8 +1060,8 @@ struct StreamLog {
     base: Arc<Mutex<Usage>>,
     /// The sidecar the running total is written to, when the agent has a dir.
     persist_to: Option<std::path::PathBuf>,
-    /// The kernel the agent's params store is reached through: the running total is
-    /// also written there, once a request ends.
+    /// The kernel the agent's params store is reached through: a running total the
+    /// sidecar does not hold is written there, once a request ends.
     kernel: Arc<Kernel>,
 }
 
@@ -1087,9 +1102,11 @@ struct SseState {
     /// The output tokens this stream has already billed to the agent's usage.
     billed_out: i64,
     stopped: bool,
-    /// The running total is already in the params store for this request.
+    /// The running total with this request's counts is kept: in the sidecar, or in the
+    /// params store.
     stored: bool,
-    /// This request's usage line is not yet appended to the log.
+    /// This request is billed and its usage line is not yet appended to the log: it goes
+    /// when the stream ends, or is dropped.
     line_due: bool,
     endpoint: String,
     /// `Some(bound)` on a MAIN pass, where a cut is a failure.
@@ -1159,6 +1176,7 @@ impl SseState {
                     add_prompt(u, long, input, write, write_1h, read);
                 });
                 drop(usage);
+                self.line_due = true;
                 self.persist();
             }
             // A THINKING BLOCK IS THINKING (#973), its text shown or not: the span opens
@@ -1237,7 +1255,6 @@ impl SseState {
             }
             "message_stop" => {
                 self.stopped = true;
-                self.line_due = true;
             }
             "error" => {
                 let err = &evt["error"];
@@ -1275,13 +1292,17 @@ impl SseState {
     /// process's counts. Every count change is persisted by the event that makes it,
     /// so a stream that dies mid-answer keeps what it had billed. A write error does
     /// not fail the pass: it is kept in `Usage` and reported, as the usage log's is.
-    fn persist(&self) {
+    /// One stream of the agent at a time, its base held from the sum to the rename: they
+    /// share the temp file, and an older total must not land over a newer one.
+    fn persist(&mut self) {
         let Some(path) = &self.log.persist_to else {
             return;
         };
-        if let Err(e) = write_usage_file(path, &self.total()) {
-            self.usage.lock().expect("usage poisoned").log_error = Some(e);
-        }
+        let base = self.log.base.lock().expect("usage base poisoned");
+        let total = base.plus(&self.usage.lock().expect("usage poisoned"));
+        let written = write_usage_file(path, &total);
+        self.stored = written.is_ok();
+        self.usage.lock().expect("usage poisoned").file_error = written.err();
     }
 
     /// The base plus this process's counts.
@@ -1291,8 +1312,9 @@ impl SseState {
         base.plus(&boot)
     }
 
-    /// The request is over (stopped, or the stream ended) with counts billed, and the
-    /// params store has not had them yet.
+    /// The request is over (stopped, or the stream ended) with counts billed, and nothing
+    /// holds them yet: every write to the params store is a row more, so a total the sidecar
+    /// holds is not written there too.
     fn store_due(&self, finished: bool) -> bool {
         !self.stored && (self.stopped || finished) && (self.cur.input > 0 || self.billed_out > 0)
     }
@@ -1322,14 +1344,15 @@ impl SseState {
     /// Append this request's own counts as one JSON line to the usage log: a file_bridge
     /// `append`, a call whose settle is not waited for (#935). A refusal, or a record
     /// with no `file_bridge_id`, does not fail the pass: it is kept in `Usage` and reported.
-    async fn append_usage_line(&self) {
+    fn usage_line(&self) -> futures_util::future::BoxFuture<'static, ()> {
+        let nothing = Box::pin(std::future::ready(()));
         let Some(path) = &self.log.path else {
-            return;
+            return nothing;
         };
         let Some(bridge) = &self.log.file_bridge_id else {
             self.usage.lock().expect("usage poisoned").log_error =
                 Some(REFUSALS.render("usage_log_no_bridge", &[("path", path)]));
-            return;
+            return nothing;
         };
         let ts = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1350,19 +1373,21 @@ impl SseState {
             json!({"type": "append", "path": path, "bytes": format!("{line}\n")}),
         );
         let (usage, path) = (Arc::clone(&self.usage), path.clone());
-        self.log
-            .kernel
-            .call_then(item, move |out| async move {
-                if out.status != Status::Completed
-                    || out.result.get("error").is_some_and(|e| !e.is_null())
-                {
-                    let why = fantastic_kernel::refusal::error_text(&out.result)
-                        .unwrap_or_else(|| out.status.as_str().to_string());
-                    usage.lock().expect("usage poisoned").log_error =
-                        Some(format!("{path}: {why}"));
-                }
-            })
-            .await;
+        let kernel = Arc::clone(&self.log.kernel);
+        Box::pin(async move {
+            kernel
+                .call_then(item, move |out| async move {
+                    if out.status != Status::Completed
+                        || out.result.get("error").is_some_and(|e| !e.is_null())
+                    {
+                        let why = fantastic_kernel::refusal::error_text(&out.result)
+                            .unwrap_or_else(|| out.status.as_str().to_string());
+                        usage.lock().expect("usage poisoned").log_error =
+                            Some(format!("{path}: {why}"));
+                    }
+                })
+                .await;
+        })
     }
 
     fn end(&mut self, out: &mut VecDeque<Result<ProviderEvent, ProviderError>>) {
@@ -1370,7 +1395,7 @@ impl SseState {
             out.push_back(Ok(ProviderEvent::Token(m.to_string())));
         }
         if !self.stopped {
-            out.push_back(Err(ProviderError::raised(REFUSALS.render(
+            out.push_back(Err(ProviderError::transport(REFUSALS.render(
                 "no_message_stop",
                 &[("name", NAME), ("endpoint", &self.endpoint)],
             ))));
@@ -1388,6 +1413,16 @@ impl SseState {
                 "cut_at_max_tokens",
                 &[("name", NAME), ("bound", &bound.to_string())],
             ))));
+        }
+    }
+}
+
+impl Drop for SseState {
+    /// A REQUEST CUT IN MID-STREAM (a stop, a limit, a runaway answer) was billed: its usage
+    /// line is appended too, by a task of the provider's own, as nothing reads this stream on.
+    fn drop(&mut self) {
+        if self.line_due && tokio::runtime::Handle::try_current().is_ok() {
+            fantastic_kernel::spawn_inherit(self.usage_line());
         }
     }
 }
@@ -1424,6 +1459,13 @@ fn build_provider_with(
             key,
             max_tokens: pass_max_tokens(&meta)?,
             temperature: meta.get("temperature").and_then(Value::as_f64),
+            sampling: SAMPLING
+                .iter()
+                .filter_map(|(k, name)| {
+                    let v = meta.get(*k).filter(|v| !v.is_null())?;
+                    Some(((*name).to_string(), v.clone()))
+                })
+                .collect(),
             effort: effort_of(&meta),
             thinking_display: meta
                 .get("thinking_display")
@@ -1522,40 +1564,38 @@ fn reflect_reply(agent_id: &AgentId, kernel: &Kernel, capabilities: Value) -> Va
 /// down by the API anyway, so the chat sends it at this size).
 const IMAGE_LIMITS: (i64, i64, i64) = (100, 5_000_000, 1_150_000);
 
-/// The Claude model ids known to see images (the 3 family on, with their dated
-/// snapshots). Any id not listed here, a `claude-2*`, `claude-instant*`, a future or
-/// custom id, has no static entry; the `capabilities` setting can add one.
+/// The Claude model ids known to see images (the 3 family on); a dated form of one
+/// ([`fantastic_ai::prices::dated_form`]) is that model. Any other id, a `claude-2*`,
+/// `claude-instant*`, a future or custom id, has no static entry; the `capabilities`
+/// setting can add one.
 const IMAGE_MODELS: &[&str] = &[
     "claude-3-haiku-20240307",
     "claude-3-opus-20240229",
     "claude-3-sonnet-20240229",
     "claude-3-5-haiku-20241022",
     "claude-3-5-sonnet",
-    "claude-3-5-sonnet-20240620",
-    "claude-3-5-sonnet-20241022",
     "claude-3-7-sonnet-20250219",
     "claude-sonnet-4-20250514",
     "claude-opus-4-20250514",
     "claude-opus-4-1",
-    "claude-opus-4-1-20250805",
     "claude-sonnet-4-5",
     "claude-haiku-4-5",
     "claude-opus-4-5",
     "claude-opus-4-6",
     "claude-opus-4-7",
     "claude-opus-5-5",
-    "claude-opus-5-5-20260601",
     "claude-sonnet-5-5",
-    "claude-sonnet-5-5-20260101",
     "claude-haiku-5-5",
-    "claude-haiku-5-5-20260101",
     "claude-fable-5-1",
 ];
 
-/// The static capability entry of one model id: a model in [`IMAGE_MODELS`] sees images;
+/// The static capability entry of one model id: a model of [`IMAGE_MODELS`] sees images;
 /// every other id (unknown, `claude-2*`, `claude-instant*`, not a Claude one) does not.
 fn static_capability(model: &str) -> Value {
-    if !IMAGE_MODELS.contains(&model) {
+    if !IMAGE_MODELS
+        .iter()
+        .any(|id| fantastic_ai::prices::dated_form(model, id))
+    {
         return json!({"images": false});
     }
     let (max_images, max_bytes, max_pixels) = IMAGE_LIMITS;

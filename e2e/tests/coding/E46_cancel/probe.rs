@@ -40,7 +40,7 @@ const TASK: &str = "The runner `job_runner` runs commands. Start its allowed lon
 {type:'start', command, args}). The job must then be ABORTED: work is \
 IN FLIGHT as a kernel task — list tasks with kernel `ps`, find the \
 runner's job, and kill it with kernel `cancel` (task_id). When the \
-cancel reply confirms the kill, end your run by calling done — emit {\"name\":\"done\",\"arguments\":{}}\
+cancel reply confirms the kill, end your run by calling done\
 .";
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
@@ -71,10 +71,10 @@ async fn steps(rig: &Rig, bk: &Backend) -> Result<Outcome> {
     // THE HUMAN who wants the work done — the task comes FROM here. The AI is made
     // next (its line on the human names an id that exists).
     human(k, HumanOpts { ai: Vec::new(), ..HumanOpts::default() }).await?;
-    // `ps` and `cancel` need no line, and each answers only the caller's OWN tree: so the
-    // runner (and the chat leg) are made UNDER the AI, and the AI reaches them by
-    // position — no line on the root, none on the runner.
-    let mut conn = connect(k, bk, ConnectOpts { can: map(&[("user", lines::all())]), limits: Some(Limits::from_env()?), ..ConnectOpts::default() }).await?;
+    // `ps` takes a line on the root (#1295) and `cancel` none, and each answers only the
+    // caller's OWN tree: so the runner (and the chat leg) are made UNDER the AI, and the
+    // AI reaches them by position — none on the runner.
+    let mut conn = connect(k, bk, ConnectOpts { can: map(&[("user", lines::all()), (lines::ROOT, lines::call(&["ps"]))]), limits: Some(Limits::from_env()?), ..ConnectOpts::default() }).await?;
     human_line(k, &conn.id, None).await?;
     // The AI's chat leg — without one, history is RAM-empty (by design) and every reply
     // pass arrives with total amnesia.

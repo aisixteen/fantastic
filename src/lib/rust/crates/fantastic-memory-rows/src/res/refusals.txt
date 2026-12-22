@@ -2,7 +2,7 @@
 append: row {rid} already exists for this owner
 
 @@ inject_needs_owner_row
-inject: every row needs {{owner, row}}
+inject: every row needs its `owner` and its `row`
 
 @@ inject_needs_id
 inject: every row needs an int id

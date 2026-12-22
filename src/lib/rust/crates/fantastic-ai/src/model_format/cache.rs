@@ -600,6 +600,14 @@ impl<H: Hasher> RenderCache<H> {
         (rendered, false)
     }
 
+    /// The mapped text kept for `shown` of the type `kind`, whose canonical bytes are
+    /// `source`: read to measure it, no use and no pin.
+    pub(crate) fn kept(&self, kind: &'static str, shown: &Shown, source: &[u8]) -> Option<String> {
+        let inner = self.lock();
+        let e = inner.entries.get(&(kind, shown.id?))?;
+        (e.source == source).then(|| e.rendered.clone())
+    }
+
     /// What the cache holds now (tests).
     #[cfg(test)]
     pub(crate) fn stats(&self) -> Stats {

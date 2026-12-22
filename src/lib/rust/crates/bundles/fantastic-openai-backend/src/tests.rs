@@ -4,6 +4,7 @@ fn st() -> SseState {
     SseState {
         buf: Vec::new(),
         wrap: ThinkWrap::new(fantastic_ai::grammar::Grammar::shipped()),
+        saw_end: false,
         report: ReportCell::default(),
         usage: fantastic_ai::usage::Counter::default(),
         main_pass_max: None,
@@ -184,6 +185,8 @@ async fn http_errors_are_classed_by_the_shared_classifier() {
             temperature: None,
             top_p: None,
             max_tokens: 16,
+            window: None,
+            sampling: Map::new(),
             stop: None,
             effort: None,
             key: Arc::new(NoKey),
@@ -841,4 +844,139 @@ async fn a_main_pass_cut_at_max_tokens_fails_naming_it() {
         "{errs:?}"
     );
     assert_eq!(errs[1], None, "a side call's own bound is no failure");
+}
+
+/// A `max_tokens` the prompt might not leave room for in the record's `context_window` is not
+/// sent (#1319): a server that counts both against one window would refuse the request.
+#[tokio::test]
+async fn a_cap_the_window_has_no_room_for_is_not_sent() {
+    use wiremock::matchers::method;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string("data: [DONE]\n\n"),
+        )
+        .mount(&server)
+        .await;
+    let meta = json!({"endpoint": format!("{}/v1", server.uri()), "model": "m",
+        "max_tokens": 64000, "context_window": 65536});
+    let p = build_provider_with(
+        meta.as_object().cloned().unwrap(),
+        Arc::new(NoKey),
+        fantastic_ai::usage::Counter::default(),
+    );
+    let user = |text: String| [json!({"role": "user", "content": text})];
+    for (msgs, bound) in [
+        (user("x".repeat(6000)), None),
+        (user("x".repeat(6000)), Some(64000)),
+        (user("hi".into()), None),
+    ] {
+        let mut s = p.chat(&msgs, bound).await.expect("pass");
+        while s.next().await.is_some() {}
+    }
+    let caps: Vec<Value> = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| serde_json::from_slice::<Value>(&r.body).unwrap()["max_tokens"].clone())
+        .collect();
+    assert_eq!(caps, [Value::Null, json!(64000), json!(64000)]);
+}
+
+/// The errors a pass raises over the stream `sse`, and the body it sent, for a provider with
+/// the record fields `extra`.
+async fn pass_over(sse: &str, extra: Value) -> (Vec<ProviderError>, Value) {
+    use wiremock::matchers::method;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string(sse),
+        )
+        .mount(&server)
+        .await;
+    let mut meta = json!({"endpoint": format!("{}/v1", server.uri()), "model": "m"});
+    for (k, v) in extra.as_object().cloned().unwrap() {
+        meta[k] = v;
+    }
+    let p = build_provider_with(
+        meta.as_object().cloned().unwrap(),
+        Arc::new(NoKey),
+        fantastic_ai::usage::Counter::default(),
+    );
+    let mut s = p
+        .chat(&[json!({"role": "user", "content": "hi"})], None)
+        .await
+        .expect("pass");
+    let mut errs = Vec::new();
+    while let Some(ev) = s.next().await {
+        errs.extend(ev.err());
+    }
+    let sent = server.received_requests().await.unwrap();
+    (errs, serde_json::from_slice(&sent[0].body).unwrap())
+}
+
+/// A body that closes with neither a `finish_reason` nor `[DONE]` is a dropped LINK (#1320),
+/// never a finished answer; either of the two ends one.
+#[tokio::test]
+async fn a_stream_closed_before_its_end_is_a_link_failure() {
+    let half = "data: {\"choices\":[{\"delta\":{\"content\":\"half\"}}]}\n\n";
+    let (errs, _) = pass_over(half, json!({})).await;
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert!(errs[0].is_transient(), "{errs:?}");
+    for end in [
+        "data: [DONE]\n\n",
+        "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+    ] {
+        let (errs, _) = pass_over(&format!("{half}{end}"), json!({})).await;
+        assert!(errs.is_empty(), "{end}: {errs:?}");
+    }
+}
+
+/// Every sampling knob the record sets is in the request (#1320).
+#[tokio::test]
+async fn every_sampling_knob_the_record_sets_is_sent() {
+    let knobs = json!({"temperature": 1.0, "top_p": 0.99, "top_k": 40, "min_p": 0.05,
+        "presence_penalty": 0.1, "frequency_penalty": 0.2, "repetition_penalty": 1.1,
+        "no_repeat_ngram_size": 3, "seed": 7, "stop": ["END"]});
+    let (_, body) = pass_over("data: [DONE]\n\n", knobs.clone()).await;
+    for (k, v) in knobs.as_object().unwrap() {
+        assert_eq!(&body[k], v, "{k}: {body}");
+    }
+}
+
+/// A REQUEST CUT IN MID-STREAM (#1321) is a request: the server answered it, though its
+/// usage, in the last piece of the stream, is never read.
+#[tokio::test]
+async fn a_request_cut_in_mid_stream_is_counted() {
+    use wiremock::matchers::method;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string("data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n"),
+        )
+        .mount(&server)
+        .await;
+    let kernel = Arc::new(Kernel::new());
+    let meta = json!({"endpoint": server.uri(), "model": "m"});
+    let p = build_provider_with(
+        meta.as_object().cloned().unwrap_or_default(),
+        Arc::new(NoKey),
+        fantastic_ai::usage::counter(&kernel, "cut"),
+    );
+    let msgs = [json!({"role": "user", "content": "hi"})];
+    let mut s = p.chat(&msgs, None).await.map_err(|e| e.message).unwrap();
+    assert!(s.next().await.is_some(), "its first text came");
+    drop(s);
+    let n = fantastic_ai::usage::now(&kernel, "cut", BACKEND);
+    assert_eq!(n["requests"], json!(1), "{n}");
 }

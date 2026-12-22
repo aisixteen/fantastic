@@ -1611,18 +1611,77 @@ fn event_frame_bytes_use_spaced_separators_and_ascii_escapes() {
     );
 }
 
-/// The keepalive contract, pinned at the source (a live test
-/// would have to idle 40 s). The loop pings every `PING_INTERVAL` and closes
-/// `1011 keepalive ping timeout` when no pong lands inside `PING_TIMEOUT`.
-#[test]
-fn server_pings_and_closes_1011_without_pong() {
-    assert_eq!(crate::ws::PING_INTERVAL, std::time::Duration::from_secs(20));
-    assert_eq!(crate::ws::PING_TIMEOUT, std::time::Duration::from_secs(20));
-    assert_eq!(crate::ws::CLOSE_INTERNAL_ERROR, 1011);
-    assert_eq!(
-        crate::ws::keepalive_timeout_reason(),
-        "keepalive ping timeout"
-    );
+/// Freeze the clock: from here on only `tokio::time::advance` moves it. The task that
+/// always yields keeps the runtime from idling, which would advance it by itself.
+fn hold_clock() {
+    tokio::time::pause();
+    tokio::spawn(async {
+        loop {
+            tokio::task::yield_now().await;
+        }
+    });
+}
+
+/// Move the held clock on by `by` and let the server react to it.
+async fn pass_time(by: Duration) {
+    tokio::time::advance(by).await;
+    for _ in 0..2000 {
+        tokio::task::yield_now().await;
+    }
+}
+
+/// The next item of `ty` on `rx` while the clock is held, within 5 s of real time.
+async fn next_held(rx: &mut fantastic_kernel::inbox::InboxReceiver, ty: &str) -> Value {
+    let end = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        while let Some(item) = rx.try_recv() {
+            if item.payload["type"] == json!(ty) {
+                return item.into_payload();
+            }
+        }
+        assert!(std::time::Instant::now() < end, "no `{ty}` in time");
+        tokio::task::yield_now().await;
+    }
+}
+
+/// A ping with no pong by the next tick closes the socket `1011 keepalive ping
+/// timeout`, also when that tick runs less late than the ping's own did (#1329).
+#[tokio::test]
+async fn server_pings_and_closes_1011_without_pong() {
+    use futures_util::StreamExt;
+    use tokio_tungstenite::tungstenite::Message as TMessage;
+    let tmp = TempDir::new().unwrap();
+    let web_id = "web_keepalive";
+    let (kernel, port) = stage_web_with_ws(&tmp, web_id).await;
+    let leg = AgentId::from(format!("{web_id}_ws").as_str());
+    let watcher = AgentId::from("leg_watcher");
+    let mut rx = kernel.ensure_inbox(&watcher);
+    fantastic_kernel::send::as_operator(kernel.watch(&leg, watcher.clone())).await;
+    hold_clock();
+    // never read before the close: a read would answer the ping
+    let (mut ws, _) =
+        tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/{web_id}/ws"))
+            .await
+            .expect("ws connect");
+    next_held(&mut rx, "socket_open").await;
+    // the interval's first tick, at once: a timer fires in whole milliseconds
+    pass_time(Duration::from_millis(2)).await;
+
+    // the ping goes out 4 ms late, the next tick runs 2 ms late
+    pass_time(Duration::from_millis(20_002)).await;
+    pass_time(Duration::from_millis(19_998)).await;
+    next_held(&mut rx, "socket_closed").await;
+    let mut pings = 0;
+    let close = loop {
+        match ws.next().await.expect("a close frame").expect("a frame") {
+            TMessage::Ping(_) => pings += 1,
+            TMessage::Close(f) => break f.expect("a code"),
+            _ => {}
+        }
+    };
+    assert_eq!(pings, 1);
+    assert_eq!(u16::from(close.code), 1011);
+    assert_eq!(close.reason, "keepalive ping timeout");
 }
 
 /// The route table is the baked routes (no `/`).
@@ -2206,13 +2265,13 @@ async fn reflect_sentence_and_verbs_are_exact() {
 }
 
 /// The record's `host`, `bind` and `port` are judged by the record declaration at
-/// the write: an empty text or a port that is not a number never reaches a read.
+/// the write: an empty text or a port that is no number never reaches a read.
 #[test]
 fn the_record_declaration_refuses_an_empty_host_or_bind_and_a_text_port() {
     for (field, bad) in [
         ("host", json!("")),
         ("bind", json!("")),
-        ("port", json!("8080")),
+        ("port", json!("http")),
     ] {
         let mut meta = Map::new();
         meta.insert(field.into(), bad.clone());
@@ -3757,7 +3816,7 @@ async fn the_hosts_record_is_checked_by_its_declaration() {
     let kernel = mk_kernel(&tmp, false, false);
     for (field, value) in [
         ("colour", json!("red")),
-        ("port", json!("8080")),
+        ("port", json!("http")),
         ("allowed_origins", json!("https://ui.example")),
         ("host", json!("")),
     ] {
@@ -3807,7 +3866,7 @@ async fn fetch_file_is_checked_by_its_declaration() {
             "fetch_file: missing argument 'offset'",
         ),
         (
-            json!({"agent_id": "x", "path": "a", "offset": "0", "length": 1}),
+            json!({"agent_id": "x", "path": "a", "offset": "start", "length": 1}),
             "fetch_file: argument 'offset' must be int",
         ),
         (

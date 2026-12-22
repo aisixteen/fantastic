@@ -26,6 +26,21 @@ use crate::state::state_for;
 const PAUSE: &str = "pause";
 const RESUME: &str = "resume";
 
+/// The last `pause` row of `rows`, as a new row: a clear writes it again behind itself, so
+/// the new thread says the agent is paused, since when and why.
+pub(crate) fn again(rows: &[Value]) -> Value {
+    let was = rows
+        .iter()
+        .rev()
+        .find(|r| r.get("kind").and_then(Value::as_str) == Some(PAUSE));
+    let since = was.and_then(|r| r.get("paused_since").and_then(Value::as_f64));
+    json!({
+        "kind": PAUSE,
+        "paused_since": since.unwrap_or_else(now_secs),
+        "reason": was.and_then(|r| r.get("reason")),
+    })
+}
+
 /// The pause state as the store head shows it.
 pub struct PauseView {
     /// Paused right now.
@@ -163,16 +178,19 @@ pub(crate) async fn pause(
                     json!({"paused": true, "held": crate::life::unread_count(&k, &me)}),
                 ));
             }
+            // PAUSED BEFORE THE PASS ENDS: a message that arrives while the rows below are
+            // written starts no other pass
+            crate::life::set_paused(&k, &me, true);
             // The stop writes the `[stopped by …]` marker and closes the open parts.
             let (me2, k2) = (me.clone(), Arc::clone(&k));
-            crate::verbs::stop(
+            crate::verbs::stop_by(
                 &me,
                 None,
                 who,
+                crate::life::supersede,
                 &k,
                 (reason, settle),
                 move |(reason, settle), _| async move {
-                    crate::life::set_paused(&k2, &me2, true);
                     let row = json!({
                         "kind": PAUSE,
                         "paused_since": now_secs(),
@@ -184,7 +202,9 @@ pub(crate) async fn pause(
                             return settle.with(Err::<Value, _>(e));
                         }
                         announce(&me3, &k3, "paused").await;
-                        settle.with(Ok::<_, BundleError>(json!({"paused": true, "held": 0})));
+                        settle.with(Ok::<_, BundleError>(
+                            json!({"paused": true, "held": crate::life::unread_count(&k3, &me3)}),
+                        ));
                     })
                     .await;
                 },
@@ -214,7 +234,8 @@ pub(crate) async fn resume(
                 Ok(v) => v,
                 Err(e) => return settle.with(Err::<Value, _>(e)),
             };
-            if !v.paused {
+            // the flag is what holds the messages: a clear or a refused write leaves no row
+            if !v.paused && !held(&k, &me) {
                 return settle.with(Ok::<_, BundleError>(
                     json!({"resumed": false, "released": 0}),
                 ));

@@ -65,6 +65,15 @@ pub struct AgentRecord {
     pub parent_id: Option<String>,
 }
 
+/// One watch on an agent's inbox.
+#[derive(Debug, Clone)]
+pub(crate) struct Watcher {
+    /// The inbox the traffic is mirrored into: an agent's, or a reader's.
+    pub(crate) id: AgentId,
+    /// The agent that asked for it, whose lines it lasts by; `None`: the operator.
+    pub(crate) by: Option<AgentId>,
+}
+
 /// The recursive substrate node.
 ///
 /// Stable across the substrate; reads are lock-free for hot paths
@@ -92,7 +101,7 @@ pub struct Agent {
     /// Synthetic ids (browser clients) + agent ids currently watching
     /// this agent's inbox, each once, in the order they came. A SNAPSHOT swapped
     /// whole by `watch` / `unwatch`: the fanout reads it without a lock or a copy.
-    watcher_ids: arc_swap::ArcSwap<Vec<AgentId>>,
+    watcher_ids: arc_swap::ArcSwap<Vec<Watcher>>,
     /// Where this agent's `agent.yaml` + `agents/` dir lives on disk.
     pub root_path: PathBuf,
     /// Skip disk writes when true (cli, repl, in-test fixtures).
@@ -165,16 +174,20 @@ impl Agent {
     }
 
     /// Who watches this agent's inbox now (a snapshot).
-    pub(crate) fn watchers(&self) -> Arc<Vec<AgentId>> {
+    pub(crate) fn watchers(&self) -> Arc<Vec<Watcher>> {
         self.watcher_ids.load_full()
     }
 
-    /// Add `id` to the watchers (once).
-    pub(crate) fn add_watcher(&self, id: &AgentId) {
+    /// Add `id` to the watchers (once), asked for by `by` (the last to ask).
+    pub(crate) fn add_watcher(&self, id: &AgentId, by: Option<&AgentId>) {
         self.watcher_ids.rcu(|ws| {
             let mut ws = Vec::clone(ws);
-            if !ws.contains(id) {
-                ws.push(id.clone());
+            match ws.iter_mut().find(|w| w.id == *id) {
+                Some(w) => w.by = by.cloned(),
+                None => ws.push(Watcher {
+                    id: id.clone(),
+                    by: by.cloned(),
+                }),
             }
             ws
         });
@@ -182,8 +195,12 @@ impl Agent {
 
     /// Drop `id` from the watchers.
     pub(crate) fn remove_watcher(&self, id: &AgentId) {
-        self.watcher_ids
-            .rcu(|ws| ws.iter().filter(|w| *w != id).cloned().collect::<Vec<_>>());
+        self.watcher_ids.rcu(|ws| {
+            ws.iter()
+                .filter(|w| w.id != *id)
+                .cloned()
+                .collect::<Vec<_>>()
+        });
     }
 
     /// Is this an agent on a connected peer kernel (see [`Agent::remote`])?
@@ -291,8 +308,9 @@ impl Agent {
 
     /// The `can` field under ONE write lock: `edit` gets `can` (empty when
     /// absent) and the record, and says whether it changed it (or refuses).
-    /// Nothing is written unless `edit` returns `Ok(true)`; an emptied `can` is
-    /// removed from the record.
+    /// Nothing is written unless `edit` returns `Ok(true)`; an emptied `can` stays
+    /// in the record as an empty one, since a record write adds and replaces fields
+    /// and never takes one off the file ([`crate::persistence::persist`]).
     pub(crate) fn edit_can(
         &self,
         edit: impl FnOnce(&mut Map<String, Value>, &Map<String, Value>) -> Result<bool, String>,
@@ -305,11 +323,7 @@ impl Agent {
             .unwrap_or_default();
         let changed = edit(&mut can, &m)?;
         if changed {
-            if can.is_empty() {
-                m.remove("can");
-            } else {
-                m.insert("can".to_string(), Value::Object(can));
-            }
+            m.insert("can".to_string(), Value::Object(can));
         }
         Ok(changed)
     }

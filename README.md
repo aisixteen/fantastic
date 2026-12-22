@@ -22,7 +22,7 @@ interchangeable — a step written as code and the same step written as an LLM c
 plug into the wiring identically.
 
 There is no client library. **The protocol is the API**: every agent answers
-`{"type":"reflect"}` with what it is, and `docs` says how to call it. Given only
+`{"type":"reflect"}` with what it is and, asked with a `tier`, how to call it. Given only
 those self-descriptions, an AI wires the system itself — that is the bar the
 model-driven test suite holds it to.
 
@@ -32,18 +32,18 @@ Every interaction is one batch send — a list of items, each `{target, payload}
 answered in order with `{pid, status, result}`:
 
 ```json
-[{"target": "kernel", "payload": {"type": "reflect", "readme": true}}]
+[{"target": "kernel", "payload": {"type": "reflect", "bundles": "all"}}]
 ```
 
-That one reflect returns the live tree, the kernel's manual index and, with
+That one reflect returns the live tree, the kernel's verbs and, with
 `bundles: "all"`, every kind of agent you can create — enough for a person or a
-model to take it from there with `create_agent`, `send` and `docs`.
+model to take it from there with `create_agent`, `send` and `reflect`.
 
 | | |
 |---|---|
 | **Agents** | a recursive tree; each runs a bundle (a handler module) and keeps its state in its own record |
 | **`send`** | the one primitive: batched, concurrent, each item a kernel task you can `ps` and `cancel`, joinable and idempotent by id |
-| **`reflect` / `docs`** | what an agent is / how to call it — the whole self-description, one round-trip each |
+| **`reflect`** | what an agent is and, with `tier: "detailed"`, how to call it — the whole self-description, one round-trip |
 | **The call gate** | deny-all: a caller may call a verb on a target only with a `can` line for it on that target or an ancestor of it, held by every ancestor of the caller too; an agent reaches its own subtree without a line; no line reads as no such agent |
 | **Bridges** | every edge to the outside — another kernel, the disk, a process, a browser, an MCP server — is an IO leg, sealed until opened |
 | **Memory** | every message lives in a memory store agent; AI agents fold, recall and page their own history |
@@ -78,7 +78,7 @@ others), and what Fantastic does instead. "Not built" means exactly that.
 |---|---|
 | **Agent loop**: a while-loop per agent (model → tools → repeat until a step cap), or a hand-built state graph | No loop object. A model pass is one message; a chain continues only when the model sends — to itself or to others. All calls of a pass dispatch at once as one kernel batch, and their replies come back later as one message: flat asynchronous flows between addressable agents, mailbox-style. A chain ends only by the model's own `done`; silent passes are capped and thought-only passes are rerolled |
 | **Tool calling**: the provider's native function-calling API with JSON schemas | One pure-JSON call (`name`, `arguments` with `routing` and `payload`), prompt-taught in each model's own call dialect and read from the finished answer only, the same on every provider and local model. A malformed call gets a compiler-style report (line, caret, the form to write); a call written inside the model's thinking never runs |
-| **Tool discovery**: a fixed tool list in the prompt; skill files for progressive disclosure | Every agent answers `reflect` (what it is) and `docs` (how to call it, one-liners or detailed). A model drills down on demand, and docs it already read shrink to stubs |
+| **Tool discovery**: a fixed tool list in the prompt; skill files for progressive disclosure | Every agent answers `reflect`: what it is and, with a `tier`, how to call it (`oneliners` or `detailed`). A model drills down on demand |
 | **Parallel tool calls** in one pass, when the provider supports them | Every send is a batch. One pass of 500 calls runs as one kernel batch on every runtime |
 | **Multi-agent**: handoffs, supervisor, swarm, agent-as-tool, sub-agents with their own context | Every AI is an agent with an id: AI-to-AI sends, fan-out to many recipients, inquiries between AIs. Models build their own durable teams — sub-AIs, workers, schedules — and tear them down. No prebuilt supervisor or handoff presets |
 | **Graphs and workflows**: an explicit state-graph or workflow DSL with conditional edges, cycles and fan-out | No graph DSL. The graph is the agent tree plus its grant edges, and a node can be code, a model, a process or a file store — interchangeably. Models wire graphs from the agents' own self-descriptions; a scheduler drives recurring flows |
@@ -147,7 +147,7 @@ Expand-Archive $A -DestinationPath .               # → .\fantastic.exe
 Then READ before running anything — **doc mode** starts nothing and writes nothing:
 
 ```sh
-./fantastic                  # stdout not a terminal (an agent's shell): the readme + every command
+./fantastic                  # stdout not a terminal (an agent's shell): what the kernel is and how to call its agents
 ```
 
 From there, run the mode the user asks for (see [Commands](#commands)): `fantastic mcp`
@@ -281,10 +281,10 @@ it prints its readme and the command list, and starts and writes nothing.
 ```sh
 fantastic                         # the terminal UI; a fresh folder is seeded on launch
 fantastic canvas [--port N] [--host ADDR]  # the browser canvas, headless; the kernel's message stream on stdout
-fantastic --headless [--port N] [--host ADDR]  # no UI: the message stream; a recorded `web` host still serves its routes (the flags set it)
+fantastic --headless [--port N] [--host ADDR]  # no UI: the message stream; a recorded `web` host still serves its routes (the flags set it), and the canvas page's URL is printed at start
 fantastic [canvas] run CMD [ARGS] # your own program from $PATH in a terminal (with canvas: a terminal cell)
 fantastic mcp                     # MCP over stdio (tools `reflect`, `send`); attaches to a running kernel, or runs it
-fantastic send '<item json>'      # one call into the running kernel; `$env:NAME` values come from this shell, marked secret
+fantastic send '<item json>'      # one call into the running kernel; `$env:NAME` values come from this shell; those sent to a key store of this kernel are recorded as `[secret]`
 ```
 
 These words are **recipes**: each adds its agents only if they are missing, then
@@ -318,8 +318,8 @@ content (`html`, `gl`).
   `▶`. A terminal re-attaches to its live job after a reload and redraws.
 - **html cells** run sandboxed (null origin) unless `trusted: true`. Their only
   way out is the connector: `fantastic.send`, `emit`, `onMessage`, `watch`. An AI
-  builds them with the view's verbs (`docs of=<view id>`).
-- **Canvases** are flat peers. A canvas node makes another (read its `docs`), and
+  builds them with the view's verbs (`reflect` the view with `tier: "detailed"`).
+- **Canvases** are flat peers. A canvas node makes another (`reflect` it with `tier: "detailed"`), and
   `?canvas=<node id>` opens it. Its page is a thin client (no kernel of its own)
   and shows only its own subtree. A tab under 768px wide draws the cells as one column, any other
   as the free canvas; the layout moves cells, never the agents.
@@ -327,7 +327,7 @@ content (`html`, `gl`).
   with every verb (god mode). You narrow it with
   `update_agent`.
 - **The system block**: `<state>/prompt.md` is every AI's system prompt. Edit
-  it, and every AI uses your text from its next pass.
+  it, and an AI uses your text once its chat restarts.
 
 ### Agents, bundles and keys
 
@@ -340,7 +340,7 @@ content (`html`, `gl`).
   `<provider>/<host>` that is bound to that host. Where it keeps them is the
   store's own record (`backend`): a 0600 file, the keychain, or the
   environment. Your home is `FANTASTIC_HOME`, or
-  `~/.fantastic`, and holds key refs and the list of your
+  `~/.fantastic`, and holds the list of your
   fantastics (see [Where fantastic keeps your files](#where-fantastic-keeps-your-files)).
 - **Coding CLIs** connect through `<state>/agents/web/agents/mcp/agents/mcp_config/.mcp.json`, which every start
   writes (`claude --mcp-config <state>/agents/web/agents/mcp/agents/mcp_config/.mcp.json`). The client is the `mcp`
@@ -357,7 +357,6 @@ Each project keeps its own state in its own `.fantastic/`.
 ~/.fantastic/                    <home>: FANTASTIC_HOME, else ~/.fantastic
 ├─ fantastics/<guid>/fantastic.yaml   the registry of your fantastics
 ├─ user/
-│   ├─ keys/…                    key mode + refs
 │   └─ credentials/<id>.yaml     a credential_store's `file` backend default
 └─ logs/<folder>-<hash8>.log     canvas launch logs, every OS
 

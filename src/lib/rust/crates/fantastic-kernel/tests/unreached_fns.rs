@@ -352,16 +352,6 @@ async fn an_asker_names_the_asking_agent_and_call_for_then_runs_then_once() {
     );
 }
 
-#[test]
-fn a_routing_field_is_read_as_its_kind() {
-    use fantastic_kernel::typing::routing;
-    assert_eq!(routing("radius", "integer", &json!("3")).unwrap(), json!(3));
-    assert_eq!(routing("t", "number", &json!("1.5")).unwrap(), json!(1.5));
-    assert_eq!(routing("t", "number", &json!(2)).unwrap(), json!(2));
-    let bad = routing("radius", "integer", &json!("x")).unwrap_err();
-    assert!(fantastic_kernel::is_refused(&bad), "{bad}");
-}
-
 mod decls {
     use fantastic_kernel::texts::Texts;
     use fantastic_kernel::verbs::{self, RecordDecl, Verb};

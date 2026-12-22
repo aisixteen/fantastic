@@ -16,17 +16,103 @@ fn at(root: &Path) -> Result<PathBuf, String> {
 }
 
 /// An absolute path is refused by the clamp ([`fantastic_fs::resolve`]), and
-/// the agent layer answers that refusal as a transport error.
+/// the agent layer answers it as the CALLER's argument (#1293): `bad_arg`, its text
+/// saying paths are relative to the root and naming it.
 #[test]
-fn an_absolute_path_is_a_transport_error_at_the_agent_layer() {
+fn an_absolute_path_is_the_callers_bad_arg_at_the_agent_layer() {
     let tmp = tempfile::TempDir::new().unwrap();
-    let r = read_stream_reply(
-        &fb(),
-        &at(tmp.path()),
-        &args(json!({"path": "/etc/passwd"})),
-    )
-    .0;
-    assert_eq!(r["reason"], "transport_error");
+    let root = at(tmp.path());
+    let r = read_stream_reply(&fb(), &root, &args(json!({"path": "/etc/passwd"}))).0;
+    let shown = root.as_ref().unwrap().display().to_string();
+    assert_eq!(
+        r,
+        json!({
+            "error": format!(
+                "read_stream: path must be relative to the root, not absolute: '/etc/passwd' \
+                 — paths are relative to the root {shown}"
+            ),
+            "reason": "bad_arg",
+            "arg": "path",
+        }),
+        "{r}"
+    );
+    // an absolute path INSIDE the root is shown its relative form
+    std::fs::write(tmp.path().join("a.txt"), b"a").unwrap();
+    let inside = format!("{shown}/a.txt");
+    let r = read_stream_reply(&fb(), &root, &args(json!({"path": inside}))).0;
+    assert_eq!(r["reason"], "bad_arg", "{r}");
+    assert!(
+        r["error"].as_str().unwrap().ends_with(&format!(
+            "— paths are relative to the root {shown}, e.g. a.txt"
+        )),
+        "{r}"
+    );
+}
+
+/// A path that climbs out of the root (#1287) is the caller's argument too — not
+/// `transport_error`, which tells the model its call may be right and to resend it.
+#[test]
+fn a_path_leading_out_of_the_root_is_the_callers_bad_arg() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let root = at(&served(&tmp));
+    let shown = root.as_ref().unwrap().display().to_string();
+    let want = |verb: &str, arg: &str, path: &str| {
+        json!({
+            "error": format!(
+                "{verb}: {arg} must be inside the root: '{path}' leads out of it \
+                 — paths are relative to the root {shown}"
+            ),
+            "reason": "bad_arg",
+            "arg": arg,
+        })
+    };
+    let p = "../repo/test_calc.py";
+    let (r, b) = read_stream_reply(&fb(), &root, &args(json!({"path": p})));
+    assert_eq!(r, want("read_stream", "path", p));
+    assert_eq!(b, None);
+    let r = write_stream_reply(&root, &args(json!({"path": p})), Some(b"x"), false);
+    assert_eq!(r, want("write_stream", "path", p));
+    let r = list_reply(&fb(), &root, &args(json!({"path": ".."})));
+    assert_eq!(r, want("list", "path", ".."));
+    let r = delete_reply(&root, &args(json!({"path": p})), false);
+    assert_eq!(r, want("delete", "path", p));
+    let r = mkdir_reply(&root, &args(json!({"path": "a/../../up"})), false);
+    assert_eq!(r, want("mkdir", "path", "a/../../up"));
+    let r = rename_reply(
+        &root,
+        &args(json!({"old_path": "x.txt", "new_path": p})),
+        false,
+    );
+    assert_eq!(r, want("rename", "new_path", p));
+    let gate = gate_path("edit", "edits", &root, &[".".to_string()], p);
+    assert_eq!(gate, Some(want("edit", "edits", p)));
+    assert!(!tmp.path().join("repo").exists(), "nothing written outside");
+}
+
+/// An OS failure on a path INSIDE the root stays `transport_error` (#1287): the
+/// call may be right, the disk refused it.
+#[test]
+fn an_os_failure_inside_the_root_stays_a_transport_error() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let root = served(&tmp);
+    let long = "n".repeat(300);
+    let r = mkdir_reply(&at(&root), &args(json!({"path": long})), false);
+    assert_eq!(r["reason"], "transport_error", "{r}");
+}
+
+/// A `mkdir` where a file has the name is the caller's to change, no failure of the
+/// carry (#1325).
+#[test]
+fn a_mkdir_over_a_file_says_it_exists() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let root = served(&tmp);
+    std::fs::write(root.join("f"), b"x").unwrap();
+    let r = mkdir_reply(&at(&root), &args(json!({"path": "f"})), false);
+    assert_eq!(
+        (&r["reason"], &r["path"]),
+        (&json!("exists"), &json!("f")),
+        "{r}"
+    );
 }
 
 #[test]
@@ -302,24 +388,23 @@ fn an_in_root_symlink_pointing_outside_refuses() {
     let r = at(&root);
     // The lexical form is in-root; the canonical form is not.
     let (m, b) = read_stream_reply(&fb(), &r, &args(json!({"path": "docs/secret.txt"})));
-    assert_eq!(m["reason"], "transport_error", "{m}");
+    assert_eq!(m["reason"], "bad_arg", "{m}");
     assert!(
-        m["error"]
-            .as_str()
-            .unwrap()
-            .starts_with("fs: path 'docs/secret.txt' escapes root"),
+        m["error"].as_str().unwrap().starts_with(
+            "read_stream: path must be inside the root: 'docs/secret.txt' leads out of it"
+        ),
         "{m}"
     );
     assert_eq!(b, None);
     let l = list_reply(&fb(), &r, &args(json!({"path": "docs"})));
-    assert_eq!(l["reason"], "transport_error", "{l}");
+    assert_eq!(l["reason"], "bad_arg", "{l}");
     let w = write_stream_reply(
         &r,
         &args(json!({"path": "docs/new.txt"})),
         Some(b"x"),
         false,
     );
-    assert_eq!(w["reason"], "transport_error", "{w}");
+    assert_eq!(w["reason"], "bad_arg", "{w}");
     assert!(!outside.join("new.txt").exists());
     // An in-root symlink still serves.
     std::fs::write(root.join("real.txt"), b"r").unwrap();
@@ -341,12 +426,12 @@ fn dangling_symlink_pointing_outside_root_refuses() {
     symlink(outside.join("gone.txt"), root.join("dangling")).unwrap();
     let r = at(&root);
     let w = write_stream_reply(&r, &args(json!({"path": "dangling"})), Some(b"x"), false);
-    assert_eq!(w["reason"], "transport_error", "{w}");
+    assert_eq!(w["reason"], "bad_arg", "{w}");
     assert!(
         w["error"]
             .as_str()
             .unwrap()
-            .starts_with("fs: path 'dangling' escapes root"),
+            .starts_with("write_stream: path must be inside the root: 'dangling' leads out of it"),
         "{w}"
     );
     assert!(!outside.join("gone.txt").exists());
@@ -355,7 +440,7 @@ fn dangling_symlink_pointing_outside_root_refuses() {
         m["error"]
             .as_str()
             .unwrap()
-            .starts_with("fs: path 'dangling' escapes root"),
+            .starts_with("read_stream: path must be inside the root: 'dangling' leads out of it"),
         "{m}"
     );
     // A dangling link pointing INSIDE the root is still a deletable name.
@@ -389,7 +474,10 @@ fn bare_delete_refuses_a_populated_dir_recursive_removes_it() {
     std::fs::write(root.join("src/a.txt"), b"x").unwrap();
     let r = at(&root);
     let reply = delete_reply(&r, &args(json!({"path": "src"})), false);
-    assert_eq!(reply["reason"], "transport_error", "{reply}");
+    // the caller left out `recursive`: told so, not that the call did not get through (#1325)
+    assert_eq!(reply["reason"], "bad_arg", "{reply}");
+    assert_eq!(reply["arg"], "recursive", "{reply}");
+    assert!(reply["hint"].as_str().is_some(), "{reply}");
     assert!(root.join("src/a.txt").exists());
     let reply = delete_reply(&r, &args(json!({"path": "src", "recursive": true})), false);
     assert_eq!(reply, json!({"path": "src", "deleted": true}));
@@ -514,19 +602,75 @@ fn the_root_itself_is_no_operand_of_delete_rename_mkdir() {
     assert!(root.join("keep.txt").exists() && root.join("a").is_dir());
 }
 
-#[test]
-fn absolute_path_is_refused_with_bad_arg() {
-    for payload in [
-        json!({"type": "read_stream", "path": "/README.md"}),
-        json!({"type": "write_stream", "path": "/x"}),
-        json!({"type": "list", "path": "/"}),
-        json!({"type": "delete", "path": "/README.md"}),
-        json!({"type": "mkdir", "path": "/x"}),
-        json!({"type": "rename", "old_path": "/README.md", "new_path": "y"}),
-        json!({"type": "open_view", "kind": "file", "path": "/etc"}),
+/// An absolute path reaches the bridge (no pattern in the declaration answers it
+/// with a regex) and is refused there as the caller's argument, its text saying
+/// paths are relative to the root and naming it (#1293).
+#[tokio::test]
+async fn absolute_path_is_refused_with_bad_arg_naming_the_root() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let kernel = bridge(&tmp, Some(json!(["."]))).await;
+    let shown = fantastic_bundle::realpath(&served(&tmp))
+        .unwrap()
+        .display()
+        .to_string();
+    for (payload, verb, arg) in [
+        (
+            json!({"type": "read", "path": "/README.md"}),
+            "read",
+            "path",
+        ),
+        (
+            json!({"type": "read_stream", "path": "/README.md"}),
+            "read_stream",
+            "path",
+        ),
+        (
+            json!({"type": "write_stream", "path": "/x"}),
+            "write_stream",
+            "path",
+        ),
+        (json!({"type": "list", "path": "/"}), "list", "path"),
+        (
+            json!({"type": "delete", "path": "/README.md"}),
+            "delete",
+            "path",
+        ),
+        (json!({"type": "mkdir", "path": "/x"}), "mkdir", "path"),
+        (
+            json!({"type": "rename", "old_path": "/README.md", "new_path": "y"}),
+            "rename",
+            "old_path",
+        ),
+        (
+            json!({"type": "watch_path", "path": "/etc"}),
+            "watch_path",
+            "path",
+        ),
+        (
+            json!({"type": "open_view", "kind": "file", "path": "/etc"}),
+            "open_view",
+            "path",
+        ),
     ] {
-        let reply = entry_refuses(&payload);
-        assert_eq!(reply["reason"], "bad_arg", "{payload} → {reply}");
+        let path = payload
+            .get("path")
+            .or_else(|| payload.get("old_path"))
+            .and_then(Value::as_str)
+            .unwrap()
+            .to_string();
+        let reply = call(&kernel, payload.clone()).await;
+        assert_eq!(
+            reply,
+            json!({
+                "error": format!(
+                    "{verb}: {arg} must be relative to the root, not absolute: '{path}' \
+                     — paths are relative to the root {shown}"
+                ),
+                "reason": "bad_arg",
+                "arg": arg,
+            }),
+            "{payload}"
+        );
     }
 }
 
@@ -632,7 +776,7 @@ fn truncate_and_recursive_are_booleans() {
     std::fs::create_dir_all(root.join("d")).unwrap();
     std::fs::write(root.join("d/x"), b"x").unwrap();
     let reply = delete_reply(&r, &args(json!({"path": "d", "recursive": false})), false);
-    assert_eq!(reply["reason"], "transport_error", "{reply}");
+    assert_eq!(reply["reason"], "bad_arg", "{reply}");
     let reply = delete_reply(&r, &args(json!({"path": "d", "recursive": true})), false);
     assert_eq!(reply["deleted"], true, "{reply}");
     // anything but a boolean is refused by the entry, by name
@@ -843,7 +987,7 @@ async fn only_a_line_on_the_bridge_lets_an_agent_call_it() {
     std::fs::write(dir.join("a.txt"), b"A").unwrap();
     let kernel = mk_kernel(&tmp).await;
     callers(&kernel);
-    let unknown = fantastic_kernel::refusal::unknown_agent("fb");
+    let unknown = fantastic_kernel::test_support::unknown_to(&kernel, "stranger", "fb");
     for payload in [
         json!({"type": "list"}),
         json!({"type": "read", "path": "a.txt"}),
@@ -1056,6 +1200,40 @@ async fn pump_takes_source_path_only() {
     assert!(!served.join("b.txt").exists());
 }
 
+/// A pump end that refuses its path as the caller's argument (absolute, or leading
+/// out of its root) refuses the pump's own argument the same way (#1287): the pump's
+/// caller named that path, so the answer is `bad_arg` on `source_path` / `sink_path`,
+/// not `transport_error`.
+#[tokio::test]
+async fn a_pump_end_refusing_its_path_is_the_pumps_bad_arg() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let served = served(&tmp);
+    let kernel = mk_kernel(&tmp).await;
+    std::fs::write(served.join("a.txt"), b"hello").unwrap();
+    let out = call(
+        &kernel,
+        json!({"type": "pump", "source_path": "../a.txt", "sink_path": "b.txt"}),
+    )
+    .await;
+    assert_eq!(out["reason"], "bad_arg", "{out}");
+    assert_eq!(out["arg"], "source_path", "{out}");
+    assert!(!served.join("b.txt").exists());
+    let out = call(
+        &kernel,
+        json!({"type": "pump", "source_path": "a.txt", "sink_path": "/tmp/b.txt"}),
+    )
+    .await;
+    assert_eq!(out["reason"], "bad_arg", "{out}");
+    assert_eq!(out["arg"], "sink_path", "{out}");
+    // an end that is not there is still the transport between the ends
+    let out = call(
+        &kernel,
+        json!({"type": "pump", "source": "nobody", "source_path": "a.txt"}),
+    )
+    .await;
+    assert_eq!(out["reason"], "transport_error", "{out}");
+}
+
 // ─── the allow list ───────────
 
 fn site(tmp: &tempfile::TempDir) {
@@ -1138,8 +1316,9 @@ async fn nothing_outside_the_root_can_be_read() {
     let tmp = tempfile::TempDir::new().unwrap();
     let k = bridge(&tmp, Some(json!(["."]))).await;
     let r = read(&k, "../../etc/passwd").await;
+    assert_eq!(r["reason"], "bad_arg", "the clamp answers first: {r}");
     assert!(
-        r["error"].as_str().unwrap().contains("escape"),
+        r["error"].as_str().unwrap().contains("leads out of it"),
         "the clamp answers first: {r}"
     );
 }
@@ -1383,7 +1562,7 @@ async fn a_caller_with_no_line_is_refused_identically_on_both_channels() {
     std::fs::write(served(&tmp).join("a.txt"), b"A").unwrap();
     let kernel = mk_kernel_with(&tmp, json!({"allow": ["."]})).await;
     callers(&kernel);
-    let unknown = fantastic_kernel::refusal::unknown_agent("fb").to_string();
+    let unknown = fantastic_kernel::test_support::unknown_to(&kernel, "stranger", "fb").to_string();
     for header in [
         json!({"type": "read_stream", "path": "a.txt"}),
         json!({"type": "read", "path": "a.txt"}),
@@ -1497,5 +1676,23 @@ async fn a_leg_that_is_not_registered_says_no_agent_on_both_channels() {
             "{verb}"
         );
         assert_eq!(body, None, "{verb}");
+    }
+}
+
+/// #1325: the state folder is no more exposed under another letter case, nor through a
+/// link to one deeper in the root.
+#[tokio::test]
+async fn the_state_folder_is_hidden_under_any_letter_case_and_behind_a_link() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = bridge(&tmp, Some(json!(["."]))).await;
+    let s = served(&tmp);
+    for dir in [".Fantastic", "sub/.fantastic"] {
+        std::fs::create_dir_all(s.join(dir)).unwrap();
+        std::fs::write(s.join(dir).join("agent.yaml"), b"can: {}\n").unwrap();
+    }
+    symlink(".fantastic", s.join("sub/state")).unwrap();
+    for path in [".Fantastic/agent.yaml", "sub/state/agent.yaml"] {
+        let r = read(&k, path).await;
+        assert_eq!(r["reason"], "not_found", "{path}: {r}");
     }
 }

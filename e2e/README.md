@@ -129,6 +129,13 @@ cargo run --manifest-path e2e/Cargo.toml --locked -- --group agentic --lanes 1
 - Each AI chat's `last_system_block.txt` (the system block of its last request, #942) is copied
   into `system_blocks/<test tree>/<its path>` in the run dir before the test's tree is removed.
   Audit only.
+- The rows an agentic or coding test's store still holds when its kernel is about to stop are
+  kept whole, one JSON row a line, in `conversations/<test tree>/<agent>.jsonl` in the run dir.
+  Deleting an agent purges its rows, so one deleted during the test has no file, except in
+  `self_managed_groups` and `multisubai_build`: their loops also write the files while the
+  agents live, and a deleted agent's file ends at the last such write (what it wrote between
+  that and the delete is lost). An id used again in one test keeps only its last agent's rows.
+  Audit only.
 - The key is read by the `creds` store under the ref `anthropic`, bound to the host of
   `ANTHROPIC_ENDPOINT`; the record names `credentials: {store: creds, ref: anthropic}`
   and never the value.
@@ -193,38 +200,31 @@ same rule the kernel holds itself to, for the same reason: a guessed default is
 how a run ends up measuring something other than what you meant, and here that
 mistake also costs real passes to discover.
 
-## A model per role
+## A model per agent
 
-`FANTASTIC_AI_MODEL` is the default model for every AI a probe creates. A probe that
-names its roles (`BK.record(role="master")`) lets one run give each role its own
-model: `FANTASTIC_AI_MODEL_<ROLE>` (the role upper-cased, any non-alphanumeric
-character becoming `_`, so `review-lane` reads `FANTASTIC_AI_MODEL_REVIEW_LANE`)
-overrides the default for that role only. Roles are plain strings and none is
-hard-coded; a role with no override, an empty override, or a role nobody has heard
-of gets the default, and an unset `FANTASTIC_AI_MODEL` is still refused. Every other
-record field (endpoint, key reference, caching, output cap) is the same for every
-role. A probe prints the resulting role -> model pairs in its log header
-(`BK.model_for(role)`, `BK.roles_used()`), so a result says which model played which
-part. For `self_managed_groups` (E124, roles `master` and `worker`):
+`FANTASTIC_AI_MODEL` is the default model for every AI a probe creates.
+`FANTASTIC_AI_MODEL_<ID>` (the agent's id upper-cased, any non-alphanumeric character
+becoming `_`, so `ai_rev` reads `FANTASTIC_AI_MODEL_AI_REV`) overrides the default for that
+agent only; an agent with no override, or an empty one, gets the default, and an unset
+`FANTASTIC_AI_MODEL` is still refused. Every other record field (endpoint, key reference,
+caching, output cap) is the same for every agent. `self_managed_groups` (E124: the master
+`ai`, its workers `g<k>_worker`) and `peer_review` (E48: the coder `ai`, the reviewer
+`ai_rev`) print the resulting id -> model pairs in their log header
+(`Backend::models_used`), so a result says which model each agent ran:
 
 ```sh
-# one model for every role
+# one model for every agent
 BACKEND=anthropic FANTASTIC_AI_MODEL=<model> ...
 
-# one role overridden: the master on its own model, workers on the default
-BACKEND=anthropic FANTASTIC_AI_MODEL=<haiku> FANTASTIC_AI_MODEL_MASTER=<sonnet> ...
+# E124: the master on its own model, the workers on the default
+BACKEND=anthropic FANTASTIC_AI_MODEL=<haiku> FANTASTIC_AI_MODEL_AI=<sonnet> ...
 
-# both named: a Sonnet master with Haiku workers
+# E124: both named (every worker's id is `g<k>_worker` to the harness)
 BACKEND=anthropic FANTASTIC_AI_MODEL=<haiku> \
-  FANTASTIC_AI_MODEL_MASTER=<sonnet> FANTASTIC_AI_MODEL_WORKER=<haiku> ...
-```
+  FANTASTIC_AI_MODEL_AI=<sonnet> FANTASTIC_AI_MODEL_G_K__WORKER=<haiku> ...
 
-`peer_review` (E48, roles `coder` and `reviewer`) and `self_managed_groups` (roles
-`master` and `worker`) name their roles:
-
-```sh
-# a Haiku coder and a Sonnet reviewer
-BACKEND=anthropic FANTASTIC_AI_MODEL=<haiku> FANTASTIC_AI_MODEL_REVIEWER=<sonnet> ...
+# E48: a Haiku coder and a Sonnet reviewer
+BACKEND=anthropic FANTASTIC_AI_MODEL=<haiku> FANTASTIC_AI_MODEL_AI_REV=<sonnet> ...
 ```
 
 The model names are the operator's to give; none is guessed. The rule is unit-tested

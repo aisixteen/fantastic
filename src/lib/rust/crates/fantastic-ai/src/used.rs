@@ -4,7 +4,8 @@
 //! it and reads the endpoint's report after its stream ended ([`crate::model_format::pass`]).
 //! [`Counts::of`] takes four disjoint counts from that report: `prompt` (prompt tokens
 //! the cache neither served nor wrote, saturating), `completion`, `cache_read`,
-//! `cache_write`. A request with no report adds nothing: no estimate ever enters here.
+//! `cache_write`. A request with no report adds nothing: no estimate ever enters here. A
+//! cache count no request of a sum named is absent (unknown, not 0, #1201).
 //!
 //! The assistant row keeps `attributes.used = {pass, running}`, each a [`Used`]:
 //! - `pass.accepted`: the attempt whose answer the chat took (a model-written `stop`
@@ -16,8 +17,8 @@
 //!
 //! Counts with no row yet wait in RAM ([`Pending`], `BackendState.used_pending`) and land
 //! on the next stored assistant row's `pass` ([`land`]); `running` is the chat's sum since
-//! its first pass (`BackendState.used_running`), seeded after a restart from the newest
-//! assistant row ([`seed`]). A process that dies loses what was pending.
+//! its first pass (`BackendState.used_running`), seeded after a restart from its newest
+//! assistant row that carries it ([`seed`]). A process that dies loses what was pending.
 //!
 //! `attributes.window` is attempt 1's `{prompt, cache_read, cache_write}` of the sequence
 //! the stored row came from: the request the view was built for ([`Window`]). The
@@ -28,8 +29,17 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
+use crate::prices::Tally;
 use crate::provider::ProviderReport;
 use crate::state::BackendState;
+
+/// The sum of a cache count: unknown only when neither side names it.
+fn sum(a: Option<i64>, b: Option<i64>) -> Option<i64> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.saturating_add(b)),
+        (a, b) => a.or(b),
+    }
+}
 
 /// Four disjoint token counts of one request, or a sum of them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,10 +49,32 @@ pub(crate) struct Counts {
     pub(crate) prompt: i64,
     /// Output tokens.
     pub(crate) completion: i64,
-    /// Prompt tokens served from the endpoint's cache.
-    pub(crate) cache_read: i64,
-    /// Prompt tokens written to the endpoint's cache.
-    pub(crate) cache_write: i64,
+    /// Prompt tokens served from the endpoint's cache, when it reports them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) cache_read: Option<i64>,
+    /// Prompt tokens written to the endpoint's cache, when it reports them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) cache_write: Option<i64>,
+    /// The part of these counts the provider bills at its long-context prices
+    /// ([`Counts::billed`]): the row's cost is made from it, no row keeps it.
+    #[serde(skip)]
+    pub(crate) long: Tally,
+}
+
+/// Two tallies joined, count by count.
+fn joined(a: Tally, b: Tally, f: fn(i64, i64) -> i64) -> Tally {
+    Tally {
+        input: f(a.input, b.input),
+        write_5m: f(a.write_5m, b.write_5m),
+        write_1h: f(a.write_1h, b.write_1h),
+        read: f(a.read, b.read),
+        output: f(a.output, b.output),
+    }
+}
+
+/// `a` less `b`, never below 0.
+fn less(a: i64, b: i64) -> i64 {
+    a.saturating_sub(b).max(0)
 }
 
 impl Counts {
@@ -59,19 +91,49 @@ impl Counts {
         if !reported {
             return None;
         }
-        let cache_read = report.cache_read.unwrap_or(0).max(0);
-        let cache_write = report.cache_write.unwrap_or(0).max(0);
+        let cache_read = report.cache_read.map(|n| n.max(0));
+        let cache_write = report.cache_write.map(|n| n.max(0));
+        let cached = sum(cache_read, cache_write).unwrap_or(0);
         let prompt = report
             .prompt_tokens
             .unwrap_or(0)
-            .saturating_sub(cache_read.saturating_add(cache_write))
+            .saturating_sub(cached)
             .max(0);
         Some(Self {
             prompt,
             completion: report.completion_tokens.unwrap_or(0).max(0),
             cache_read,
             cache_write,
+            long: Tally::default(),
         })
+    }
+
+    /// [`Self::of`] the request, all of it long when its prompt is over `long_over`, the
+    /// serving provider's `long_context_tokens`.
+    #[must_use]
+    pub(crate) fn billed(report: &ProviderReport, long_over: Option<i64>) -> Option<Self> {
+        let mut c = Self::of(report)?;
+        if long_over.is_some_and(|t| report.prompt_tokens.unwrap_or(0) > t) {
+            c.long = c.tally();
+        }
+        Some(c)
+    }
+
+    /// The counts as the prices take them.
+    fn tally(&self) -> Tally {
+        Tally {
+            input: self.prompt,
+            write_5m: self.cache_write.unwrap_or(0),
+            write_1h: 0,
+            read: self.cache_read.unwrap_or(0),
+            output: self.completion,
+        }
+    }
+
+    /// What is billed at the base prices, and what at the long-context ones.
+    #[must_use]
+    pub(crate) fn tallies(&self) -> (Tally, Tally) {
+        (joined(self.tally(), self.long, less), self.long)
     }
 
     /// The sum, per count.
@@ -80,26 +142,37 @@ impl Counts {
         Self {
             prompt: self.prompt.saturating_add(other.prompt),
             completion: self.completion.saturating_add(other.completion),
-            cache_read: self.cache_read.saturating_add(other.cache_read),
-            cache_write: self.cache_write.saturating_add(other.cache_write),
+            cache_read: sum(self.cache_read, other.cache_read),
+            cache_write: sum(self.cache_write, other.cache_write),
+            long: joined(self.long, other.long, i64::saturating_add),
         }
     }
 
-    /// The difference, per count, never below 0.
+    /// The difference, per count, never below 0; nothing left is no counts at all.
     #[must_use]
     pub(crate) fn minus(self, other: Self) -> Self {
-        Self {
-            prompt: self.prompt.saturating_sub(other.prompt).max(0),
-            completion: self.completion.saturating_sub(other.completion).max(0),
-            cache_read: self.cache_read.saturating_sub(other.cache_read).max(0),
-            cache_write: self.cache_write.saturating_sub(other.cache_write).max(0),
+        let left = Self {
+            prompt: less(self.prompt, other.prompt),
+            completion: less(self.completion, other.completion),
+            cache_read: self
+                .cache_read
+                .map(|n| less(n, other.cache_read.unwrap_or(0))),
+            cache_write: self
+                .cache_write
+                .map(|n| less(n, other.cache_write.unwrap_or(0))),
+            long: joined(self.long, other.long, less),
+        };
+        if left.is_zero() {
+            return Self::default();
         }
+        left
     }
 
-    /// Every count is 0.
+    /// Every count is 0, or unknown.
     #[must_use]
     pub(crate) fn is_zero(self) -> bool {
-        self == Self::default()
+        let cached = sum(self.cache_read, self.cache_write).unwrap_or(0);
+        self.prompt == 0 && self.completion == 0 && cached == 0
     }
 }
 
@@ -179,8 +252,8 @@ impl Window {
         let c = Counts::of(report)?;
         Some(Self {
             prompt: c.prompt,
-            cache_read: report.cache_read.map(|_| c.cache_read),
-            cache_write: report.cache_write.map(|_| c.cache_write),
+            cache_read: c.cache_read,
+            cache_write: c.cache_write,
         })
     }
 
@@ -217,18 +290,17 @@ pub(crate) struct Pending {
     pub(crate) task: Counts,
 }
 
-/// A thrown-away pass attempt's report: its counts wait for the next row's
-/// `pass.rejected`.
-pub(crate) fn reject(state: &BackendState, report: &ProviderReport) {
-    if let Some(c) = Counts::of(report) {
+/// A thrown-away pass attempt's counts: they wait for the next row's `pass.rejected`.
+pub(crate) fn reject(state: &BackendState, counts: Option<Counts>) {
+    if let Some(c) = counts {
         let mut p = state.used_pending.lock().expect("used_pending poisoned");
         p.rejected = p.rejected.plus(c);
     }
 }
 
-/// A task pass's report: its counts wait for the next row's `task`.
-pub(crate) fn task(state: &BackendState, report: &ProviderReport) {
-    if let Some(c) = Counts::of(report) {
+/// A task pass's counts: they wait for the next row's `task`.
+pub(crate) fn task(state: &BackendState, counts: Option<Counts>) {
+    if let Some(c) = counts {
         let mut p = state.used_pending.lock().expect("used_pending poisoned");
         p.task = p.task.plus(c);
     }
@@ -243,12 +315,12 @@ pub(crate) struct Accepted {
 }
 
 impl Accepted {
-    /// The accepted attempt of `state`'s pass, with its report.
+    /// The accepted attempt of `state`'s pass, with its counts.
     #[must_use]
-    pub(crate) fn hold(state: &Arc<BackendState>, report: &ProviderReport) -> Self {
+    pub(crate) fn hold(state: &Arc<BackendState>, counts: Option<Counts>) -> Self {
         Self {
             state: Arc::clone(state),
-            counts: Counts::of(report),
+            counts,
         }
     }
 
@@ -286,13 +358,13 @@ impl Landed {
 }
 
 /// `running` seeded once per state, before the chat's first row of this process: the
-/// newest assistant row's `used.running`, else nothing yet. The cost totals likewise, from
-/// the newest assistant row that carries `cost.running` (#970).
-pub(crate) fn seed(state: &BackendState, rows: &[Value]) {
+/// `used.running` of the newest assistant row the chat `own` wrote that carries it, else
+/// nothing yet. The cost totals likewise, from `cost.running` (#970).
+pub(crate) fn seed(state: &BackendState, own: &str, rows: &[Value]) {
     {
         let mut c = state.cost_running.lock().expect("cost_running poisoned");
         if c.is_none() {
-            *c = Some(crate::row_attrs::seed_cost(rows).unwrap_or_default());
+            *c = Some(crate::row_attrs::seed_cost(rows, own).unwrap_or_default());
         }
     }
     if state
@@ -303,7 +375,7 @@ pub(crate) fn seed(state: &BackendState, rows: &[Value]) {
     {
         return;
     }
-    let seeded = crate::row_attrs::seed_used(rows).unwrap_or_default();
+    let seeded = crate::row_attrs::seed_used(rows, own).unwrap_or_default();
     let mut r = state.used_running.lock().expect("used_running poisoned");
     if r.is_none() {
         *r = Some(seeded);

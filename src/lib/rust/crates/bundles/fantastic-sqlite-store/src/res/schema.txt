@@ -101,7 +101,7 @@ Delete exactly these rows.
 Kinds that are kept.
 
 @@ verb.inject
-Replace the WHOLE store with the given tables, every key and FK checked; nothing changes on a refusal. Returns {rows}.
+Replace every row and fold of the store with the given tables, every key and FK checked; bytes kept by `put_bytes` stay; nothing changes on a refusal. Returns {rows}.
 
 @@ verb.inject.tables
 A `dump`: {rows:[{owner, row}], fold_refs:[{owner, fold, members}]}.

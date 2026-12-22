@@ -284,10 +284,12 @@ impl CanvasBundle {
         }
         create_child(host, by, spec, asked, move |r| async move {
             if let Some(e) = r.get("error").and_then(Value::as_str) {
-                return done(fantastic_kernel::refusal(
-                    fantastic_kernel::refusal::BAD_ARG,
-                    format!("create: {e}"),
-                ))
+                let why = format!("create: {e}");
+                let code = fantastic_kernel::refusal::BAD_ARG;
+                return done(match r.get("hint").and_then(Value::as_str) {
+                    Some(hint) => fantastic_kernel::refusal_hint(code, why, hint),
+                    None => fantastic_kernel::refusal(code, why),
+                })
                 .await;
             }
             done(r).await;
@@ -761,6 +763,9 @@ impl Handler for CanvasBundle {
 
     async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
         follow::stop(kernel, agent_id);
+        if let Some(host) = Self::host(kernel) {
+            state::purge(&host, agent_id);
+        }
         Ok(())
     }
 
@@ -1156,6 +1161,48 @@ pub(crate) mod create_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A chat that may hand out a line itself, asking the canvas for a cell with it: the canvas
+    /// still refuses (its own lines hold none), and says how the chat makes that cell itself.
+    /// An asker that is no chat is not told of a chat's verb.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_refused_line_tells_a_chat_how_to_make_the_cell_itself() {
+        let (h, dir) = blueprint_world("line-hint").await;
+        for (id, hm) in [("asking_chat", "ai_chat.tools"), ("asking_plain", "fake_store.tools")] {
+            let r = cps::op(&h, "kernel", json!({"type": "create_agent", "parent_id": "canvas_root", "id": id, "handler_module": hm})).await;
+            assert!(r.result.get("error").is_none(), "{:?}", r.result);
+            for (target, line) in [
+                ("canvas_root", json!({"call": ["create"], "create": {"who": ["*"], "what": "*"}})),
+                ("plain_cell", json!({"call": ["reflect"]})),
+            ] {
+                fantastic_kernel::test_support::grant(&h.kernel, id, target, line);
+            }
+            let made = format!("{id}_cell");
+            let item = fantastic_kernel::Item::new(
+                AgentId::from("canvas_root"),
+                json!({"type": "create", "record": chat_rec(&made, json!({"plain_cell": {"call": ["reflect"]}}))}),
+            );
+            let r = fantastic_kernel::test_support::as_agent(
+                id,
+                fantastic_kernel::test_support::settled(&h.kernel, vec![item]),
+            )
+            .await
+            .remove(0)
+            .result;
+            let e = r["error"].as_str().unwrap_or_default();
+            assert!(e.contains("'canvas_root' holds no call 'reflect'"), "{r}");
+            assert!(!h.kernel.exists(&made), "nothing is made");
+            let hint = r["hint"].as_str().unwrap_or_default();
+            if hm == "ai_chat.tools" {
+                for part in ["subagent", "asking_chat", "parent_id=canvas_root"] {
+                    assert!(hint.contains(part), "{part}: {r}");
+                }
+            } else {
+                assert!(!hint.is_empty() && !hint.contains("subagent"), "{r}");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// RULE C (#918): a chat the page makes on the main canvas may carry lines only on
     /// agents the canvas holds itself. An EXISTING `ai_chat` cell (`pg`) under `canvas_root`
     /// is not one: a new chat naming it in a line is refused and nothing is made.
@@ -1431,7 +1478,11 @@ pub(crate) mod create_tests {
         )
         .await
         .result;
-        assert_eq!(r, fantastic_kernel::unknown_agent("box"), "{r}");
+        assert_eq!(
+            r,
+            fantastic_kernel::test_support::unknown_to(&h.kernel, "inside", "box"),
+            "{r}"
+        );
         fantastic_kernel::test_support::grant(
             &h.kernel,
             "inside",
@@ -1452,7 +1503,11 @@ pub(crate) mod create_tests {
         )
         .await
         .result;
-        assert_eq!(r, fantastic_kernel::unknown_agent("box2"), "{r}");
+        assert_eq!(
+            r,
+            fantastic_kernel::test_support::unknown_to(&h.kernel, "inside", "box2"),
+            "{r}"
+        );
         let r = fantastic_kernel::test_support::as_agent("inside", async {
             cps::asker_op(
                 &h,
@@ -1626,7 +1681,7 @@ pub(crate) mod create_tests {
                 );
             }
         }
-        // wrongly typed, never coerced
+        // of another type than declared
         for (p, arg) in [
             (json!({"type": "create", "record": "x"}), "record"),
             (json!({"type": "delete", "id": 3}), "id"),
@@ -1799,7 +1854,14 @@ pub(crate) mod create_tests {
         assert_eq!(p["records"]["file"]["bridge"], json!("project"));
         assert_eq!(
             p["records"]["file"]["can"]["project"]["call"],
-            json!(["list", "read", "watch_path", "unwatch_path", "watch"])
+            json!([
+                "list",
+                "read",
+                "watch_path",
+                "unwatch_path",
+                "watch",
+                "read_stream"
+            ])
         );
         assert_eq!(p["sidebar"], json!("left"));
         assert_eq!(

@@ -105,12 +105,12 @@ async fn replay(handler: &str, scenario: &Value) -> Vec<Value> {
 
 /// The shared file also holds steps that coerce text into numbers and accept the
 /// old `keep` string/dict forms; these stores do
-/// not (alpha: a wrongly typed argument is refused, never coerced). So the steps
-/// that rely on coercion are left out here, and every refusal the declared
+/// not: a text is read as a number only when it is one as the entry reads it (no
+/// superscript digit, no zero limit). So the steps that rely on more are left out here, and every refusal the declared
 /// verbs now give is asserted in its refusal form instead.
 fn alpha(cases: &mut Value) {
     let scenarios = cases["scenarios"].as_array_mut().unwrap();
-    // scenarios that only test coercion
+    // scenarios that only test the wider reading
     scenarios.retain(|s| {
         !matches!(
             s["name"].as_str().unwrap(),
@@ -168,10 +168,13 @@ fn alpha(cases: &mut Value) {
                     if send["rows"][0]["refs"] == json!(["4"]) =>
                 {
                     // a text ref is no row id: refused naming its path, not looked up
+                    st["send"]["rows"][0]["refs"] = json!(["four"]);
                     st["expect"] = json!({"reason": "bad_arg", "arg": "rows[0].refs[0]"});
                 }
-                // a row id or refs of the wrong type: the engine's refusal, naming the path
+                // a row id or refs of the wrong type: the engine's refusal, naming the path. A
+                // number written as text is read as the number, so the text here is no number
                 (_, "append") if send["rows"][0]["id"] == json!("5") => {
+                    st["send"]["rows"][0]["id"] = json!("five");
                     st["expect"] = json!({"reason": "bad_arg", "arg": "rows[0].id"});
                 }
                 (_, "append") if send["rows"][0]["id"] == json!(true) => {
@@ -215,7 +218,8 @@ fn alpha(cases: &mut Value) {
             {"as": "alice", "send": {"type": "search", "query": "x", "limit": 0}, "expect": {"reason": "bad_arg", "arg": "limit"}},
             {"as": "alice", "send": {"type": "search", "query": "x", "width": 0}, "expect": {"reason": "bad_arg", "arg": "width"}},
             {"as": "alice", "send": {"type": "read", "limit": "0"}, "expect": {"reason": "bad_arg", "arg": "limit"}},
-            {"as": "alice", "send": {"type": "read", "ids": ["2"]}, "expect": {"reason": "bad_arg"}}
+            {"as": "alice", "send": {"type": "read", "ids": ["2"]}, "expect": {"total": 1}},
+            {"as": "alice", "send": {"type": "read", "ids": ["two"]}, "expect": {"reason": "bad_arg"}}
         ]
     }));
 }

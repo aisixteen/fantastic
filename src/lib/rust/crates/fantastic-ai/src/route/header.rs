@@ -71,7 +71,7 @@ impl Shapes {
     /// # Panics
     /// A pattern built from escaped entries is refused by `regex`: the load checked each
     /// entry, so this does not happen.
-    pub(crate) fn build(headers: &[String; 13]) -> Self {
+    pub(crate) fn build(headers: &[String; 14]) -> Self {
         let h = |id: &str| {
             regex::escape(&headers[HEADERS.iter().position(|k| *k == id).expect("a header id")])
         };
@@ -84,11 +84,12 @@ impl Shapes {
             re = h("re"),
         );
         let reply = format!(
-            r#"^{reply}(?P<pid>\S+) {dot} (?P<target>\S+) (?P<verb>[^{close}\s]+)(?: {dot} "(?P<title>[^"]*)")?(?: {dot} {up}(?P<up>\S+?))?(?: {dot} (?P<n>\d+) {of} (?P<m>\d+) {batch} (?P<b>\S+?))?{close}"#,
+            r#"^{reply}(?P<pid>\S+) {dot} (?P<target>\S+) (?P<verb>[^{close}\s]+)(?: {dot} "(?P<title>[^"]*)")?(?: {dot} {up}(?P<up>\S+?))?(?: {dot} (?P<n>\d+) {of} (?P<m>\d+) {batch} (?P<b>\S+?)(?: {dot} \d+ {left})?)?{close}"#,
             reply = h("reply"),
             up = h("up"),
             of = h("of"),
             batch = h("batch"),
+            left = h("left"),
         );
         Self {
             vouched: Regex::new(&vouched).expect("vouched pattern"),
@@ -189,8 +190,9 @@ pub fn reply_what(g: &Grammar, target_verb: (&str, &str), title: Option<&str>) -
 }
 
 /// A reply block's tag: `[reply to <pid> · <target> <verb> · "<title>" · ↑<answer> · k of
-/// M in batch <b>]`. The title, the link and the batch place (`k`, `m`, token) are left
-/// off when absent.
+/// M in batch <b> · N still running]`. The title, the link and the batch place (`k`, `m`,
+/// token, how many calls of the batch still run) are left off when absent, and so is a count
+/// of none (#1308).
 #[must_use]
 pub fn reply_head(
     g: &Grammar,
@@ -198,7 +200,7 @@ pub fn reply_head(
     target_verb: (&str, &str),
     title: Option<&str>,
     up: Option<i64>,
-    batch: Option<(usize, usize, &str)>,
+    batch: Option<(usize, usize, &str, usize)>,
 ) -> String {
     let (dot, h) = (g.header("dot"), |id: &str| g.header(id));
     let mut tag = format!(
@@ -209,12 +211,15 @@ pub fn reply_head(
     if let Some(u) = up {
         tag.push_str(&format!(" {dot} {}{u}", h("up")));
     }
-    if let Some((k, m, token)) = batch {
+    if let Some((k, m, token, left)) = batch {
         tag.push_str(&format!(
             " {dot} {k} {} {m} {} {token}",
             h("of"),
             h("batch")
         ));
+        if left > 0 {
+            tag.push_str(&format!(" {dot} {left} {}", h("left")));
+        }
     }
     tag.push_str(h("close"));
     tag
@@ -379,7 +384,7 @@ mod tests {
                 ("notes", "read"),
                 Some("t"),
                 Some(4660),
-                Some((1, 2, "b7")),
+                Some((1, 2, "b7", 0)),
             );
             assert_eq!(
                 head,
@@ -389,6 +394,24 @@ mod tests {
             assert_eq!(
                 (r.pid, r.title.as_deref(), r.up, r.batch, r.end),
                 (Some(4711), Some("t"), Some(4660), Some((1, 2)), head.len())
+            );
+            // calls of the batch still running are counted at its end
+            let head = reply_head(
+                g,
+                "4711",
+                ("notes", "read"),
+                None,
+                Some(4660),
+                Some((2, 3, "b7", 1)),
+            );
+            assert_eq!(
+                head,
+                "[reply to 4711 · notes read · ↑4660 · 2 of 3 in batch b7 · 1 still running]"
+            );
+            let r = reply(g, &format!("{head}\nbody")).unwrap();
+            assert_eq!(
+                (r.up, r.batch, r.end),
+                (Some(4660), Some((2, 3)), head.len())
             );
             let from = from_head(
                 g,

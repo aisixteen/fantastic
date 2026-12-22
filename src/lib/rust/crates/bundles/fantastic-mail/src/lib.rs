@@ -43,7 +43,7 @@ use fantastic_ai::steps::Settle;
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
 use fantastic_kernel::inquiry::{self, Answer, Inquiry, Kind};
 use fantastic_kernel::refusal::{self as rf, refusal};
-use fantastic_kernel::{current_origin, AgentId, Kernel, TaskId};
+use fantastic_kernel::{current_origin, AgentId, Asker, Kernel, TaskId};
 use serde_json::{json, Map, Value};
 
 use crate::imap::Fail;
@@ -90,13 +90,6 @@ struct Sent {
     message_id: String,
 }
 
-/// A `send`'s approval: the deferred `send` the person's answer settles, or an
-/// answer that came before the `send` deferred.
-enum Slot {
-    Waiting(Pending),
-    Answered(Decision),
-}
-
 /// A `send` that asked and deferred its settle (#795): nothing waits on the
 /// person; the answer settles it, as a message to its caller.
 struct Pending {
@@ -104,15 +97,10 @@ struct Pending {
     args: verbs::Send,
 }
 
-#[derive(Clone)]
-struct Decision {
-    yes: bool,
-}
-
 /// The mail bundle: the sends waiting for an answer, and the recent sends, per agent.
 #[derive(Default, Clone)]
 pub struct MailBundle {
-    slots: Arc<Mutex<HashMap<(String, i64), Slot>>>,
+    slots: Arc<Mutex<HashMap<(String, i64), Pending>>>,
     sent: Arc<Mutex<HashMap<String, VecDeque<Sent>>>>,
     counter: Arc<AtomicU64>,
 }
@@ -254,35 +242,6 @@ fn gate_mailbox(id: &AgentId, m: &Map<String, Value>, mailbox: &str) -> Result<(
     Err(r)
 }
 
-/// Whether the inquiry `re` is still open on `id`.
-fn is_open(kernel: &Arc<Kernel>, id: &AgentId, re: i64) -> bool {
-    inquiry::list(id, &inquiry::Inquiries { asker: None }, kernel)["inquiries"]
-        .as_array()
-        .is_some_and(|l| l.iter().any(|q| q["re"] == json!(re)))
-}
-
-/// Take inquiry `re` off the agent's open list.
-async fn drop_open(kernel: &Arc<Kernel>, id: &AgentId, re: i64) {
-    let mut open = meta(kernel, id)
-        .remove(inquiry::OPEN_FIELD)
-        .and_then(|v| v.as_array().cloned())
-        .unwrap_or_default();
-    open.retain(|q| q["re"] != json!(re));
-    let mut patch = Map::new();
-    patch.insert(inquiry::OPEN_FIELD.to_string(), Value::Array(open));
-    // a call (#795): nothing waits for it; a refusal is said, the question stays listed
-    let me = id.clone();
-    kernel
-        .write_own(id, patch, move |written| async move {
-            if fantastic_kernel::is_refused(&written) {
-                fantastic_kernel::elog!(
-                    "  [mail] {me}: the answered inquiry {re} stayed open: {written}"
-                );
-            }
-        })
-        .await;
-}
-
 impl MailBundle {
     /// A read (`list`, `fetch`, `mark`): the login read (a step), then the IMAP session,
     /// the agent's own I/O under this execution; `settle` settles it. A mark that took
@@ -353,6 +312,8 @@ impl MailBundle {
             Err(r) => return settle.reply(r),
         };
         let (me, aid, k) = (self.clone(), id.clone(), Arc::clone(kernel));
+        // who asked, for the question: the login's step has no origin of its own
+        let asker = Asker::current();
         // the login must be readable before a person is asked
         read_login(
             id,
@@ -374,8 +335,9 @@ impl MailBundle {
                 );
                 // the inquiry is held under this call's execution: its pid is the `re`; the
                 // mail agent asks for itself, so its own id is the client the answer names
-                let ask = inquiry::ask(
+                let ask = inquiry::ask_for(
                     &aid,
+                    asker.as_ref(),
                     Inquiry {
                         text,
                         kind: Kind::Confirm,
@@ -385,36 +347,26 @@ impl MailBundle {
                     },
                     &k,
                 );
-                let asked = match settle.pid() {
-                    Some(pid) => fantastic_kernel::CURRENT_TASK.scope(pid, ask).await,
-                    None => ask.await,
+                let Some(pid) = settle.pid() else {
+                    return settle.reply(ask.await);
                 };
-                let Some(re) = asked.get("re").and_then(Value::as_i64) else {
+                // ended while the login was read: nobody is asked
+                if !k.tasks.contains(&pid) {
+                    return;
+                }
+                // waiting before the question shows, so an answer always finds it
+                let key = (aid.0.clone(), pid.0);
+                let slots = || me.slots.lock().expect("slots poisoned");
+                slots().insert(key.clone(), Pending { pid, args: a });
+                let asked = fantastic_kernel::CURRENT_TASK.scope(pid, ask).await;
+                if fantastic_kernel::is_refused(&asked) {
+                    slots().remove(&key);
                     return settle.reply(asked);
-                };
-                let key = (aid.0.clone(), re);
-                let answered = {
-                    let mut slots = me.slots.lock().expect("slots poisoned");
-                    match slots.remove(&key) {
-                        Some(Slot::Answered(d)) => Some((d, a)),
-                        _ => {
-                            if let Some(pid) = settle.pid() {
-                                slots.insert(key, Slot::Waiting(Pending { pid, args: a }));
-                            }
-                            None
-                        }
-                    }
-                };
-                // answered before this call waited: go on now
-                if let Some((d, a)) = answered {
-                    me.decided(
-                        aid,
-                        k,
-                        a,
-                        d.yes,
-                        Box::new(move |v| Box::pin(async move { settle.reply(v) })),
-                    )
-                    .await;
+                }
+                // ended while it asked: the question goes too
+                let ended = !slots().contains_key(&key);
+                if ended {
+                    let _ = inquiry::close(&aid, pid.0, &k).await;
                 }
             },
         )
@@ -576,7 +528,16 @@ impl MailBundle {
         done(json!({"sent": true, "message_id": message_id, "to": a.to})).await;
     }
 
-    async fn answer(&self, id: &AgentId, kernel: &Arc<Kernel>, a: verbs::AnswerInquiry) -> Value {
+    /// The person's answer to a `send`'s question: the question closes, the send goes on
+    /// and settles its own call, and the person is answered what became of the mail —
+    /// `{answered, asker}` with the send's result, or its refusal.
+    async fn answer(
+        &self,
+        id: &AgentId,
+        kernel: &Arc<Kernel>,
+        a: verbs::AnswerInquiry,
+        person: Settle,
+    ) {
         // Approval is a person's: an operator send has no origin agent. Any agent (the
         // asker, another AI) answering is refused, and the inquiry stays open.
         if let Some(who) = current_origin() {
@@ -588,55 +549,63 @@ impl MailBundle {
                 ),
             );
             rf::with(&mut r, "arg", json!("re"));
-            return r;
+            return person.reply(r);
         }
         let re = a.re;
         let yes = match &a.answer {
             Answer::Flag(b) => *b,
             other => other.text().eq_ignore_ascii_case("yes"),
         };
-        let was_open = is_open(kernel, id, re);
-        let out = inquiry::answer(id, a, kernel).await;
-        if !was_open {
-            return out;
-        }
-        // The person has answered: the waiting send goes on even when the asker could
-        // not be told (the question is then closed here).
-        if is_open(kernel, id, re) {
-            drop_open(kernel, id, re).await;
-        }
-        let waiting = {
-            let mut slots = self.slots.lock().expect("slots poisoned");
-            match slots.remove(&(id.0.clone(), re)) {
-                Some(Slot::Waiting(p)) => Some(p),
-                _ => {
-                    slots.insert((id.0.clone(), re), Slot::Answered(Decision { yes }));
-                    None
-                }
-            }
+        let asker = match inquiry::close(id, re, kernel).await {
+            Ok(q) => q.asker,
+            Err(r) => return person.reply(r),
         };
-        // the deferred `send` goes on as the mail agent's own work, and settles
-        if let Some(p) = waiting {
-            let (me, k, aid) = (self.clone(), Arc::clone(kernel), id.clone());
-            kernel.spawn_task(id, "send", async move {
-                let k2 = Arc::clone(&k);
-                let done: Done = Box::new(move |res| {
-                    Box::pin(async move {
-                        let status = if fantastic_kernel::is_refused(&res) {
-                            fantastic_kernel::Status::Errored
-                        } else {
-                            fantastic_kernel::Status::Completed
-                        };
-                        k2.settle_deferred(
-                            p.pid,
-                            fantastic_kernel::Outcome::new(Some(p.pid), status, res),
-                        );
-                    })
-                });
+        let waiting = self
+            .slots
+            .lock()
+            .expect("slots poisoned")
+            .remove(&(id.0.clone(), re));
+        // its send is gone (a restart): nothing to approve
+        let Some(p) = waiting else {
+            let mut r = refusal(
+                rf::NOT_FOUND,
+                REFUSALS.render(
+                    "send_ended",
+                    &[("id", &id.to_string()), ("re", &re.to_string())],
+                ),
+            );
+            rf::with(&mut r, "arg", json!("re"));
+            return person.reply(r);
+        };
+        let (me, k, aid) = (self.clone(), Arc::clone(kernel), id.clone());
+        let k2 = Arc::clone(&k);
+        let done: Done = Box::new(move |res| {
+            Box::pin(async move {
+                let status = if fantastic_kernel::is_refused(&res) {
+                    fantastic_kernel::Status::Errored
+                } else {
+                    fantastic_kernel::Status::Completed
+                };
+                let mut told = res.clone();
+                k2.settle_deferred(
+                    p.pid,
+                    fantastic_kernel::Outcome::new(Some(p.pid), status, res),
+                );
+                if status == fantastic_kernel::Status::Completed {
+                    told["answered"] = json!(re);
+                    told["asker"] = json!(asker);
+                }
+                person.reply(told);
+            })
+        });
+        // The mail agent's own work, not a part of this answer's call: the person's call
+        // ending must not cut an approved mail and leave its send unsettled.
+        fantastic_kernel::spawn_inherit(async move {
+            let k2 = Arc::clone(&k);
+            k2.spawn_task(&aid.clone(), "send", async move {
                 me.decided(aid, k, p.args, yes, done).await;
             });
-        }
-        out
+        });
     }
 
     fn reflect(&self, id: &AgentId, kernel: &Arc<Kernel>, account: Option<String>) -> Value {
@@ -747,20 +716,23 @@ impl Handler for MailBundle {
         Some(RENDERER.to_string())
     }
 
-    /// A deferred `send` cancelled (its deadline, `cancel`): the person's later
-    /// answer finds nothing to send.
+    /// A deferred `send` cancelled (its deadline, `cancel`): nothing is sent, and its
+    /// question closes.
     async fn on_cancel(
         &self,
         agent_id: &AgentId,
         task_id: &TaskId,
-        _kernel: &Arc<Kernel>,
+        kernel: &Arc<Kernel>,
     ) -> Result<(), BundleError> {
-        self.slots
+        let waited = self
+            .slots
             .lock()
             .expect("slots poisoned")
-            .retain(|(owner, _), slot| {
-                !(owner == &agent_id.0 && matches!(slot, Slot::Waiting(p) if p.pid == *task_id))
-            });
+            .remove(&(agent_id.0.clone(), task_id.0));
+        if waited.is_some() {
+            // not open yet: the `send` that is asking closes it
+            let _ = inquiry::close(agent_id, task_id.0, kernel).await;
+        }
         Ok(())
     }
 
@@ -810,7 +782,11 @@ impl Handler for MailBundle {
                 return Ok(None);
             }
             Call::Inquiries(a) => return Ok(Some(inquiry::list(agent_id, &a, kernel))),
-            Call::AnswerInquiry(a) => return Ok(Some(self.answer(agent_id, kernel, a).await)),
+            Call::AnswerInquiry(a) => {
+                self.answer(agent_id, kernel, a, fantastic_ai::steps::deferred(kernel))
+                    .await;
+                return Ok(None);
+            }
         };
         self.read(agent_id, kernel, out, fantastic_ai::steps::deferred(kernel))
             .await;

@@ -39,17 +39,17 @@ pub(crate) fn json_of(g: &'static Grammar) -> &'static Dialect {
         return crate::dialect::by_id(crate::dialect::DEFAULT_ID);
     }
     static D: OnceLock<Dialect> = OnceLock::new();
-    D.get_or_init(|| crate::dialect::default_dialect(set_b()))
+    D.get_or_init(|| crate::dialect::json::json_dialect(set_b()))
 }
 
 /// Our XML twin's dialect, writing with `g`.
 pub(crate) fn xml_of(g: &'static Grammar) -> &'static Dialect {
     if is_shipped(g) {
         static A: OnceLock<Dialect> = OnceLock::new();
-        return A.get_or_init(|| crate::dialect::xml_dialect(Grammar::shipped()));
+        return A.get_or_init(|| crate::dialect::xml::xml_dialect(Grammar::shipped()));
     }
     static B: OnceLock<Dialect> = OnceLock::new();
-    B.get_or_init(|| crate::dialect::xml_dialect(set_b()))
+    B.get_or_init(|| crate::dialect::xml::xml_dialect(set_b()))
 }
 
 /// The call `c`, written in `from`, with every name written as `to` writes it: its tool

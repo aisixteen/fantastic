@@ -146,6 +146,7 @@ fn provider_idle(
         key,
         max_tokens: 8000,
         temperature: None,
+        sampling: Map::new(),
         effort: None,
         thinking_display: None,
         usage: Arc::new(Mutex::new(Usage::default())),
@@ -476,6 +477,14 @@ async fn a_stream_without_message_stop_did_not_finish() {
     assert!(e.contains("ended without message_stop"), "{e}");
 }
 
+/// A stream that closes before its `message_stop` is a dropped LINK (#1320): a retry may mend it.
+#[tokio::test]
+async fn a_stream_closed_before_message_stop_is_a_link_failure() {
+    let (_srv, ep) = api(200, sse(&[start(), text("half")])).await;
+    let e = pass_error(&provider(&ep, Arc::new(NoKey))).await;
+    assert!(e.is_transient(), "{:?}: {e}", e.class);
+}
+
 #[tokio::test]
 async fn an_error_event_carries_the_apis_own_message() {
     let err =
@@ -600,7 +609,7 @@ fn at_the_write(meta: &Map<String, Value>, record: &Map<String, Value>) -> Optio
         &RECORD,
     ) {
         Err(r) => Some(fantastic_kernel::refusal::error_text(&r).unwrap_or_default()),
-        Ok(()) => validate(meta, record),
+        Ok(read) => validate(&read, record),
     }
 }
 
@@ -1571,6 +1580,30 @@ async fn the_usage_log_gets_one_line_per_request() {
     assert_eq!(lines[1]["agent"], json!("a1"));
 }
 
+/// A REQUEST CUT IN MID-STREAM (#1321) has its line too, with what the API reported of it.
+#[tokio::test]
+async fn the_usage_log_gets_the_line_of_a_request_cut_in_mid_stream() {
+    let tmp = TempDir::new().unwrap();
+    let events = [usage_start(100, 400, 1000), text("a")];
+    let (ep, server) = stalling_endpoint(Some(sse(&events))).await;
+    let mut p = provider(&ep, Arc::new(NoKey));
+    p.kernel = file_bridge_kernel(&tmp, json!({"call": ["append"]})).await;
+    p.usage = fresh_usage();
+    p.usage_log = Some("usage.jsonl".into());
+    p.file_bridge_id = Some("fb".into());
+    fantastic_kernel::test_support::as_agent("ant", async {
+        let msgs = [json!({"role": "user", "content": "hi"})];
+        let mut s = p.chat(&msgs, None).await.map_err(|e| e.message).unwrap();
+        assert!(s.next().await.is_some(), "its first text came");
+        drop(s);
+    })
+    .await;
+    let lines = lines_in(&tmp.path().join("usage.jsonl"), 1, &p.usage).await;
+    assert_eq!(lines[0]["input_tokens"], json!(100), "{lines:?}");
+    assert_eq!(lines[0]["cache_read_tokens"], json!(1000), "{lines:?}");
+    server.abort();
+}
+
 /// No `append` line on the bridge: the log is refused by the gate, said in the usage report, and the pass is not failed.
 #[tokio::test]
 async fn a_usage_log_with_no_line_on_the_bridge_is_refused() {
@@ -2497,6 +2530,101 @@ async fn usage_survives_a_restart_through_the_params_store() {
     assert_eq!(got["requests"], json!(2), "{got}");
 }
 
+/// THE TOTAL IS KEPT ONCE (#1321): a provider whose `usage.json` holds it writes no row in
+/// its params store, whose rows nothing removes; one whose file cannot be written keeps it
+/// there.
+#[tokio::test]
+async fn a_total_the_usage_file_holds_is_not_stored_again() {
+    let tmp = TempDir::new().unwrap();
+    let (_srv, ep) = api(200, pass_events(35)).await;
+    let kernel = mk_unbounded_store(&tmp, &ep, "u_rows", json!({})).await;
+    let id = AgentId::from("u_rows");
+    let mut p = provider(&ep, Arc::new(NoKey));
+    p.kernel = Arc::clone(&kernel);
+    p.agent_id = "u_rows".into();
+    p.usage = fresh_usage();
+    let file = tmp.path().join("usage.json");
+    let stored = || async {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        fantastic_ai::remote_provider::kept_usage(&id, &kernel, tx, |tx, v| async move {
+            let _ = tx.send(v);
+        })
+        .await;
+        rx.await.expect("the read ran its next step")
+    };
+    fantastic_kernel::test_support::as_agent(id.clone(), async {
+        p.usage_file = Some(file.clone());
+        drain(&p, None).await.unwrap();
+        drain(&p, None).await.unwrap();
+        let written: Value =
+            serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(written["requests"], json!(2), "{written}");
+        assert_eq!(stored().await, None, "the file holds the total already");
+        p.usage_file = Some(tmp.path().join("no_such_dir/usage.json"));
+        drain(&p, None).await.unwrap();
+        assert_eq!(stored().await.expect("kept")["requests"], json!(3));
+    })
+    .await;
+}
+
+/// STREAMS WRITING AT ONCE (#1321): each write of `usage.json` succeeds and the last one
+/// holds every count; an error of an earlier write goes with the next one that succeeds.
+#[test]
+fn streams_that_persist_at_once_all_write_and_a_later_write_clears_the_error() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path().join("agent");
+    let file = dir.join("usage.json");
+    let (usage, base) = (fresh_usage(), fresh_usage());
+    let stream = || SseState {
+        buf: Vec::new(),
+        wrap: ThinkWrap::new(fantastic_ai::grammar::Grammar::shipped()),
+        thought_block: None,
+        report: ReportCell::default(),
+        usage: Arc::clone(&usage),
+        billed_out: 0,
+        stopped: false,
+        stored: false,
+        line_due: false,
+        endpoint: String::new(),
+        main_pass_max: None,
+        cur_model: MODEL.into(),
+        log: StreamLog {
+            long_context_tokens: None,
+            path: None,
+            file_bridge_id: None,
+            agent_id: "a1".into(),
+            model: MODEL.into(),
+            caller: None,
+            base: Arc::clone(&base),
+            persist_to: Some(file.clone()),
+            kernel: Arc::new(Kernel::new()),
+        },
+        cur: RequestCounts::default(),
+    };
+    let error = || {
+        let u = usage.lock().unwrap();
+        u.snapshot(MODEL, &Prices::default())["usage_log_error"].clone()
+    };
+    stream().persist();
+    assert!(error().is_string(), "the agent's dir is missing");
+    std::fs::create_dir(&dir).unwrap();
+    stream().persist();
+    assert_eq!(error(), Value::Null, "the file is written again");
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| {
+                let mut st = stream();
+                for _ in 0..100 {
+                    usage.lock().unwrap().requests += 1;
+                    st.persist();
+                    assert!(st.stored, "{}", error());
+                }
+            });
+        }
+    });
+    assert_eq!(read_usage_file(&file).requests, 400);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn usage_since_boot_starts_at_zero() {
     let tmp = TempDir::new().unwrap();
@@ -2999,6 +3127,8 @@ fn reflect_names_the_capabilities_of_its_models_and_an_unknown_model_sees_no_ima
     for k in ["max_images", "max_bytes", "max_pixels"] {
         assert!(sees[k].as_i64().is_some_and(|n| n > 0), "{k}: {sees}");
     }
+    // a listed model's dated snapshot is that model
+    assert_eq!(static_capability("claude-haiku-4-5-20251001"), sees);
     for m in [
         "gpt-x",
         "claude-2.1",
@@ -3310,20 +3440,13 @@ async fn a_refused_key_on_the_read_is_permanent() {
         let e = server::read(&rec(json!({"endpoint": ep})), &NoKey)
             .await
             .unwrap_err();
-        assert_eq!(e.status, Some(code));
-        assert_eq!(
-            fantastic_ai::provider::read_reason(e.status),
-            fantastic_kernel::refusal::UNAUTHORIZED
-        );
+        assert_eq!(e.reason, fantastic_kernel::refusal::UNAUTHORIZED);
     }
     let (_srv, ep) = models(503, json!({})).await;
     let e = server::read(&rec(json!({"endpoint": ep})), &NoKey)
         .await
         .unwrap_err();
-    assert_eq!(
-        fantastic_ai::provider::read_reason(e.status),
-        fantastic_kernel::refusal::TRANSPORT_ERROR
-    );
+    assert_eq!(e.reason, fantastic_kernel::refusal::TRANSPORT_ERROR);
 }
 
 // ─── the chat's max_tokens and the model entry (#940) ────────────────────────
@@ -4162,4 +4285,79 @@ async fn the_providers_usage_equals_the_rows_group_totals() {
         (3, 1550, 2700, 190),
         "{got}"
     );
+}
+
+/// The sampling knobs the Messages API takes are sent, `stop` under its name (#1320).
+#[tokio::test]
+async fn the_records_sampling_knobs_are_sent() {
+    let mut events = vec![start(), text("ok")];
+    events.extend(stop("end_turn"));
+    let (srv, ep) = api(200, sse(&events)).await;
+    let meta = json!({"endpoint": ep, "model": MODEL, "max_tokens": 100, "temperature": 1.0,
+        "top_p": 0.99, "top_k": 40, "stop": ["END"]});
+    let p = build_provider_with(
+        &AgentId::from("a_knobs"),
+        &Arc::new(Kernel::new()),
+        meta.as_object().cloned().unwrap(),
+        Arc::new(NoKey),
+        None,
+    );
+    let mut s = p
+        .chat(&[json!({"role": "user", "content": "hi"})], None)
+        .await
+        .expect("pass");
+    while s.next().await.is_some() {}
+    let sent = srv.received_requests().await.unwrap();
+    let b: Value = serde_json::from_slice(&sent[0].body).unwrap();
+    assert_eq!(
+        json!([
+            b["temperature"],
+            b["top_p"],
+            b["top_k"],
+            b["stop_sequences"]
+        ]),
+        json!([1.0, 0.99, 40, ["END"]]),
+        "{b}"
+    );
+}
+
+/// THE READ BEFORE A PASS FAILS LIKE THE PASS (#1320): an API that cannot be reached is the
+/// link, so the chat's `transport_retries` ask again; a refused key is permanent, and the
+/// chat gives up.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_read_of_the_limits_reaches_the_chat_with_its_class() {
+    let (_refused, refused) = models(401, json!({})).await;
+    let dead = "http://127.0.0.1:1/v1/messages".to_string();
+    for (id, ep, want) in [
+        ("rd_dead", dead, "[retry 1/1]"),
+        ("rd_key", refused, "gave_up"),
+    ] {
+        let tmp = TempDir::new().unwrap();
+        let kernel = mk_unbounded_store(&tmp, &ep, id, json!({})).await;
+        let chat = pair_chat(&kernel, &AgentId::from(id)).await;
+        let r = call(
+            &kernel,
+            "kernel_state",
+            json!({"type": "update_agent", "id": chat.as_str(), "transport_retries": 1}),
+        )
+        .await;
+        assert!(r.get("error").is_none(), "{r}");
+        let mut rx = kernel.ensure_inbox(&chat);
+        call(
+            &kernel,
+            id,
+            json!({"type": "send", "text": "hi", "client_id": "t"}),
+        )
+        .await;
+        assert!(
+            fantastic_ai::state::settle(&kernel, Duration::from_secs(20)).await,
+            "{id}: the agents never went quiet"
+        );
+        let rows = call(&kernel, id, json!({"type": "rows"})).await;
+        let mut seen = rows.to_string();
+        while let Some(v) = rx.try_recv() {
+            seen.push_str(&v.payload.to_string());
+        }
+        assert!(seen.contains(want), "{id}: {seen}");
+    }
 }

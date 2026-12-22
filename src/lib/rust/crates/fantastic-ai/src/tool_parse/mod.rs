@@ -19,10 +19,9 @@
 //! plain text, the dialect layer reads it.
 
 pub mod from_call;
-pub mod markup;
 pub mod render;
 pub mod shape;
-pub mod typed;
+pub mod tools;
 
 #[cfg(test)]
 mod tests_calls;
@@ -31,7 +30,7 @@ mod tests_malformed;
 #[cfg(test)]
 mod tests_render;
 
-use crate::dialect::Body;
+use crate::dialect::{markup, Body};
 use crate::grammar::Grammar;
 
 pub use render::{render_call, render_reply};

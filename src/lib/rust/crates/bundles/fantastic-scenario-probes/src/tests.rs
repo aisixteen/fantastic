@@ -491,14 +491,14 @@ async fn oracle_tallies_per_agent() {
 
 // ── oracle ──────────────────────────────────────────────────────────────────
 
-/// `limit` is an integer of 1 to 20, six when absent; 0 or less and a value of another
-/// type is refused by name, never coerced.
+/// `limit` is an integer of 1 to 20, or the text of one, six when absent; 0 or less and
+/// a value of another type is refused by name.
 #[tokio::test]
 async fn oracle_limit_is_bounded_and_typed() {
     let k = kernel();
     let lines: Vec<String> = (0..25).map(|i| format!("fact number {i} here")).collect();
     let id = agent(&k, "oracle_limit", ORACLE_MODULE, json!({"lines": lines}));
-    for (limit, want) in [(json!(3), 3), (json!(20), 20)] {
+    for (limit, want) in [(json!(3), 3), (json!("3"), 3), (json!(20), 20)] {
         let r = call(
             &k,
             &id,
@@ -513,7 +513,7 @@ async fn oracle_limit_is_bounded_and_typed() {
         assert_eq!(r["matched"], json!(25));
     }
     for wrong in [
-        json!("3"),
+        json!("99"),
         json!(2.9),
         json!(true),
         json!("x"),
@@ -589,8 +589,8 @@ async fn vault_opens_only_with_the_right_code() {
 
 // ── slow ────────────────────────────────────────────────────────────────────
 
-/// `sleep` takes the stated time and echoes the value; a missing, boolean, text or
-/// negative `seconds` is refused naming the arg; `fail` raises its own class.
+/// `sleep` takes the stated time and echoes the value; a missing or boolean one, a text
+/// that is no number or a negative `seconds` is refused naming the arg; `fail` raises its own class.
 #[tokio::test]
 async fn slow_sleep_work_and_fail_behave_exactly() {
     let k = kernel();
@@ -603,7 +603,7 @@ async fn slow_sleep_work_and_fail_behave_exactly() {
         call(&k, &id, json!({"type": "sleep", "seconds": 0})).await,
         json!({"slept": 0})
     );
-    for bad in [json!(null), json!(true), json!("2")] {
+    for bad in [json!(null), json!(true), json!("two")] {
         let r = call(&k, &id, json!({"type": "sleep", "seconds": bad.clone()})).await;
         assert!(
             r["reason"] == "bad_arg" || r["reason"] == "missing_arg",
@@ -663,4 +663,18 @@ fn every_schema_text_reaches_a_schema() {
         unused.is_empty(),
         "keys in src/res/*.txt no schema uses: {unused:?}"
     );
+}
+
+/// Every argument, given as text, is read as the type it is declared; a wrong one is
+/// refused by its path.
+#[test]
+fn every_declared_argument_reads_from_text_and_refuses_by_its_path() {
+    use fantastic_kernel::test_support::arguments::{of_each, unread, unrefused};
+    let kernel = kernel();
+    let wrong = [
+        of_each(&kernel.bundles, unread),
+        of_each(&kernel.bundles, unrefused),
+    ]
+    .concat();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

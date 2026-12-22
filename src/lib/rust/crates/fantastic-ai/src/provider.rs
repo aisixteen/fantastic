@@ -46,16 +46,16 @@ pub enum ErrorClass {
 }
 
 /// The refusal reason for a provider's READ of its endpoint before a pass (a record
-/// field left to the server: model, window, slots): the HTTP status through the one
-/// classifier — a permanent one (the key, the path) is its permanent code, so the chain
-/// gives up at once; a transient one is `transport_error`; any other answer, or no HTTP
-/// status at all (unreachable, an unreadable body), is `bad_arg` on the field.
+/// field left to the server: model, window, slots) that answered an error: the HTTP status
+/// through the one classifier — a permanent one (the key, the path) is its permanent code,
+/// so the chain gives up at once; a transient one is `transport_error`, as a server that
+/// cannot be reached is; any other answer is `bad_arg` on the field.
 #[must_use]
-pub fn read_reason(status: Option<u16>) -> &'static str {
-    match status.map(http_class) {
-        Some(ErrorClass::Permanent(code)) => code,
-        Some(ErrorClass::Transient) => fantastic_kernel::refusal::TRANSPORT_ERROR,
-        _ => fantastic_kernel::refusal::BAD_ARG,
+pub fn read_reason(status: u16) -> &'static str {
+    match http_class(status) {
+        ErrorClass::Permanent(code) => code,
+        ErrorClass::Transient => fantastic_kernel::refusal::TRANSPORT_ERROR,
+        ErrorClass::Pass => fantastic_kernel::refusal::BAD_ARG,
     }
 }
 
@@ -245,13 +245,19 @@ impl ProviderError {
     }
 
     /// An `error` OBJECT the provider sent inside a 200 stream (`{message, type, code}`):
-    /// its message behind `prefix`, classed by [`in_stream_kind`]. Issue #945.
+    /// its message behind `prefix`, classed by [`in_stream_kind`], or by a `code` that is
+    /// an HTTP status (vLLM's `500`) as that status before the stream is. Issue #945.
     pub fn in_stream_error(prefix: &str, err: &Value) -> Self {
         let msg = err
             .get("message")
             .and_then(Value::as_str)
             .map_or_else(|| crate::helpers::shown(err), str::to_string);
-        Self::in_stream(format!("{prefix}: {msg}"), in_stream_kind(err))
+        let mut e = Self::in_stream(format!("{prefix}: {msg}"), in_stream_kind(err));
+        let status = err.get("code").and_then(Value::as_u64);
+        if let (ErrorClass::Pass, Some(s)) = (e.class, status.and_then(|n| n.try_into().ok())) {
+            e.class = http_class(s);
+        }
+        e
     }
 
     /// A failure of the link: a retry may succeed.

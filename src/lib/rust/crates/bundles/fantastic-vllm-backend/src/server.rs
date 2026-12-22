@@ -27,7 +27,7 @@
 use crate::seconds;
 use fantastic_ai::credentials::KeySource;
 use fantastic_ai::helpers;
-use fantastic_kernel::refusal::{refusal, with, BAD_ARG};
+use fantastic_kernel::refusal::{refusal, with, BAD_ARG, TRANSPORT_ERROR, UNAUTHORIZED};
 use fantastic_kernel::{AgentId, Kernel};
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
@@ -42,15 +42,15 @@ const INFO: &str = "vllm:cache_config_info";
 pub struct ServerReadError {
     pub field: String,
     pub message: String,
-    /// The endpoint's HTTP status, when it answered one (`provider::read_reason`).
-    pub status: Option<u16>,
+    /// The refusal's reason: the link, a key refused, or the field's own fault.
+    pub reason: &'static str,
 }
 
 fn fail(field: &str, message: String) -> ServerReadError {
     ServerReadError {
         field: field.to_string(),
         message,
-        status: None,
+        reason: BAD_ARG,
     }
 }
 
@@ -89,8 +89,9 @@ async fn get(
     if let Some(key) = key {
         req = req.bearer_auth(key);
     }
-    let unreachable = || {
-        fail(
+    let unreachable = || ServerReadError {
+        reason: TRANSPORT_ERROR,
+        ..fail(
             field,
             crate::REFUSALS.render("unreachable", &[("field", field), ("url", &url)]),
         )
@@ -99,7 +100,7 @@ async fn get(
     let status = resp.status().as_u16();
     if status != 200 {
         return Err(ServerReadError {
-            status: Some(status),
+            reason: fantastic_ai::provider::read_reason(status),
             ..fail(
                 field,
                 crate::REFUSALS.render(
@@ -317,11 +318,11 @@ pub async fn read(
         .trim_end_matches('/')
         .to_string();
     // a key the store refuses is the record's `credentials` at fault, whichever field
-    // was to be read
-    let secret = key
-        .key(&endpoint)
-        .await
-        .map_err(|e| fail("credentials", e.to_string()))?;
+    // was to be read; permanent, no retry mends it
+    let secret = key.key(&endpoint).await.map_err(|e| ServerReadError {
+        reason: UNAUTHORIZED,
+        ..fail("credentials", e.to_string())
+    })?;
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs_f64(seconds(rec, "connect_timeout")))
         .read_timeout(Duration::from_secs_f64(seconds(rec, "read_timeout")))
@@ -383,13 +384,7 @@ pub async fn resolve(
     let values = match read(&rec, key).await {
         Ok(v) => v,
         Err(e) => {
-            // a key the store refuses is permanent too: no retry mends it
-            let reason = if e.field == "credentials" {
-                fantastic_kernel::refusal::UNAUTHORIZED
-            } else {
-                fantastic_ai::provider::read_reason(e.status)
-            };
-            let mut r = refusal(reason, e.message);
+            let mut r = refusal(e.reason, e.message);
             with(&mut r, "arg", json!(e.field));
             return Err(r);
         }

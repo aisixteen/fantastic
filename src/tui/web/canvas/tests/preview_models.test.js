@@ -15,11 +15,11 @@ test("preview model: extOf is the lower-cased extension, none for a dot file or 
   assert.equal(extOf("a."), "");
 });
 
-test("preview model: the mode from the listing: a folder; images, PDFs and binaries are cards; large text is paged; markdown; text", () => {
+test("preview model: the mode from the listing: a folder; an image; a PDF; a binary is a card; large text is paged; markdown; text", () => {
   assert.equal(modeFor({ type: "dir", name: "src" }), "dir");
-  assert.equal(modeFor({ type: "file", name: "a.png", size: 10 }), "binary", "the canvas reads text only: an image is a card");
-  assert.equal(modeFor({ type: "file", name: "a.svg" }), "binary");
-  assert.equal(modeFor({ type: "file", name: "a.pdf", size: 10 }), "binary");
+  assert.equal(modeFor({ type: "file", name: "a.png", size: 10 }), "image");
+  assert.equal(modeFor({ type: "file", name: "a.svg" }), "image");
+  assert.equal(modeFor({ type: "file", name: "a.pdf", size: 10 }), "pdf");
   assert.equal(modeFor({ type: "file", name: "a.zip", size: 1 }), "binary");
   assert.equal(modeFor({ type: "file", name: "a.txt", size: TEXT_MAX + 1 }), "large");
   assert.equal(modeFor({ type: "file", name: "a.md", size: TEXT_MAX + 1 }), "large", "a big markdown is paged, not rendered");

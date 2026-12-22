@@ -50,8 +50,8 @@ struct Inner {
     store_id: Option<AgentId>,
     started: bool,
     flusher_task: Option<TaskId>,
-    /// How many `call` rows the store holds for the kernel (counted as flushed,
-    /// re-read at every prune) — what the retention window is measured against.
+    /// How many `call` rows the store holds for the kernel (read by `start`, counted
+    /// as flushed, re-read at every prune) — what the retention window is measured against.
     stored_calls: usize,
     /// The calls the previous process left in flight, settled as dead letters by
     /// `start` (`settle_cut`): each still to be told to its caller and
@@ -125,6 +125,8 @@ pub struct ExecState {
     inner: std::sync::Mutex<Inner>,
     /// A row was put.
     wake: tokio::sync::Notify,
+    /// A flush landed ([`Kernel::store_takes_rows`]).
+    landed: tokio::sync::Notify,
     lock: tokio::sync::Mutex<()>,
 }
 
@@ -133,6 +135,7 @@ impl Default for ExecState {
         Self {
             inner: std::sync::Mutex::new(Inner::default()),
             wake: tokio::sync::Notify::new(),
+            landed: tokio::sync::Notify::new(),
             lock: tokio::sync::Mutex::new(()),
         }
     }
@@ -223,6 +226,10 @@ impl Kernel {
     /// and nothing queued. The record writer keeps the `next_id` each landed write carried
     /// (read before the write), and that is what is marked; a later value is written by the
     /// next flush.
+    ///
+    /// THE ROOT'S STORE NOT THERE, NO BOUND: when the store its `store_id` names is not live
+    /// (it was skipped at the load, say) nothing writes the bound, so no row past it is
+    /// stored. A root that names none keeps its record in RAM, and its bound with it.
     async fn secure_bound(self: &Arc<Self>) -> Result<i64, Value> {
         let reserved = self.rows.id_reserved();
         let Some(root) = self.root() else {
@@ -237,6 +244,18 @@ impl Kernel {
         let bound = on_root.map_or(reserved, |b| b.min(reserved));
         if bound <= self.exec.lock().durable_bound {
             return Ok(bound);
+        }
+        let named = root
+            .meta
+            .read()
+            .expect("meta poisoned")
+            .get("store_id")
+            .is_some_and(Value::is_string);
+        if named && !self.storage.is_in_memory() && crate::persistence::find_store(self).is_none() {
+            return Err(Value::from(crate::refusal::text(
+                "executions.no_record_store",
+                &[],
+            )));
         }
         if let Some(bundle) = root
             .handler_module
@@ -412,6 +431,8 @@ impl Kernel {
             .get(&AgentId::from(sid.as_str()))
             .map(|e| Arc::clone(&e))
         else {
+            // The plain answer on purpose (#1292): the memory store is kernel
+            // configuration, not an id an agent named, so no agent's reach applies.
             let mut r = crate::refusal::unknown_agent(&sid);
             crate::refusal::with(
                 &mut r,
@@ -445,7 +466,11 @@ impl Kernel {
             booted.push(a.id.0.clone());
         }
         let probe = self
-            .bookkeeping(&store, json!({"type": "read", "limit": 1}), None)
+            .bookkeeping(
+                &store,
+                json!({"type": "read", "kinds": ["call"], "limit": 1}),
+                None,
+            )
             .await
             .result;
         if let Some(err) = crate::refusal::error_text(&probe) {
@@ -484,6 +509,12 @@ impl Kernel {
         {
             let mut st = self.exec.lock();
             st.store_id = Some(store.id.clone());
+            // the window counts the calls of the processes before this one too
+            st.stored_calls = probe
+                .get("total")
+                .and_then(Value::as_u64)
+                .and_then(|n| usize::try_from(n).ok())
+                .unwrap_or(0);
             st.started = true;
         }
         // a block reserved since the bound went to the root (a reservation before the start
@@ -535,6 +566,21 @@ impl Kernel {
         json!({"started": true, "store": store.id.0, "booted": booted})
     }
 
+    /// THE MEMORY STORE TAKES ROWS: `true` once the flusher's next write lands, whenever that
+    /// is, so a row the store refused may be written again. `false` at once when no flusher
+    /// runs (a kernel not started, or stopping).
+    pub async fn store_takes_rows(&self) -> bool {
+        if !self.started() || self.draining() {
+            return false;
+        }
+        let landed = self.exec.landed.notified();
+        tokio::pin!(landed);
+        landed.as_mut().enable();
+        self.exec.wake.notify_one();
+        landed.await;
+        true
+    }
+
     /// The flush loop: wake on a new row and write what is held, at once, in
     /// bounded batches. ONE write is in flight; rows put meanwhile (their wake is
     /// kept) go in the next batch, which starts the moment this one ends. No timer
@@ -555,6 +601,9 @@ impl Kernel {
                     tokio::time::sleep(RETRY_AFTER_REFUSAL).await;
                 }
                 let out = self.flush_held().await;
+                if out.get("error").is_none() {
+                    self.exec.landed.notify_waiters();
+                }
                 match (out.get("error"), stalled.as_mut()) {
                     (Some(e), None) => {
                         crate::elog!(
@@ -578,6 +627,10 @@ impl Kernel {
                 if stalled.is_none() || self.rows.is_empty() {
                     break;
                 }
+            }
+            // the store takes writes: the records whose last write did not land go again
+            if stalled.is_none() {
+                self.retry_records();
             }
         }
     }
@@ -610,6 +663,7 @@ impl Kernel {
             return json!({"flushed": 0});
         };
         let Some(store) = self.live(&store_id) else {
+            // The plain answer on purpose (#1292): kernel bookkeeping, no agent asked.
             return json!({
                 "flushed": 0,
                 "error": crate::refusal::unknown_agent(store_id.as_str()),
@@ -764,7 +818,18 @@ impl Kernel {
                     return Err(first);
                 };
                 refused.retain(|(id, _)| *id < last);
-                for (id, e) in &refused {
+                // THE STORE MAY HAVE TAKEN ROWS AGAIN ONLY PART WAY (space came back): a row
+                // refused before one it took is tried once more, now that it takes them
+                let mut alone: Vec<(i64, Value)> = Vec::new();
+                for (id, e) in refused {
+                    let row: Vec<_> = held.iter().filter(|(h, _)| *h == id).cloned().collect();
+                    if self.append_rows(store, render(&row)).await.is_ok() {
+                        kept.extend(rows.iter().filter(|r| r.0 == id).copied());
+                    } else {
+                        alone.push((id, e));
+                    }
+                }
+                for (id, e) in &alone {
                     crate::elog!(
                         "  [kernel] the store {} refuses execution row {id} on its own ({e}): dead-lettered, the kernel goes on",
                         quote_str(&store.id.0),
@@ -928,7 +993,9 @@ impl Kernel {
     /// THE STORE-SIDE RETENTION WINDOW (`ledger_cap`). Over the cap, the OLDEST
     /// settled executions leave the kernel's store — unnamed first, then named (a
     /// named one carries a dedup contract, so it goes last) — each with its settle
-    /// and ack rows, and the task rows that only belonged to what was pruned. A
+    /// and ack rows, and the task rows that only belonged to what was pruned: older
+    /// than the newest call that goes, and named by no call that stays. The kernel's own
+    /// `internal` calls have no settle and go like settled ones. A
     /// DEAD LETTER that nobody acked stays: it is waiting for a person. In-flight
     /// work is never pruned, nor the task a call in flight was made in. Returns how
     /// many executions went.
@@ -943,13 +1010,7 @@ impl Kernel {
                 return 0;
             }
         };
-        let calls: Vec<&Row> = rows
-            .iter()
-            .filter(|r| {
-                kind_of(r) == Some("call")
-                    && r.get("internal").and_then(Value::as_bool) != Some(true)
-            })
-            .collect();
+        let calls: Vec<&Row> = rows.iter().filter(|r| kind_of(r) == Some("call")).collect();
         let mut settles: HashMap<i64, &Row> = HashMap::new();
         let mut acked: HashSet<i64> = HashSet::new();
         for r in &rows {
@@ -977,6 +1038,9 @@ impl Kernel {
             let Some(cid) = c.get("id").and_then(Value::as_i64) else {
                 return false;
             };
+            if c.get("internal").and_then(Value::as_bool) == Some(true) {
+                return true; // nothing settles it
+            }
             let Some(st) = settles.get(&cid) else {
                 return false; // in flight
             };
@@ -1019,17 +1083,13 @@ impl Kernel {
                 }
             }
         }
-        let floor = calls
-            .iter()
-            .filter_map(|c| c.get("id").and_then(Value::as_i64))
-            .filter(|id| !gone.contains(id))
-            .min();
-        let in_flight_in: HashSet<i64> = calls
+        let newest_gone = gone.iter().copied().max().unwrap_or(0);
+        let made_in: HashSet<i64> = calls
             .iter()
             .filter(|c| {
                 c.get("id")
                     .and_then(Value::as_i64)
-                    .is_some_and(|id| !settles.contains_key(&id))
+                    .is_some_and(|id| !gone.contains(&id))
             })
             .filter_map(|c| c.get("parent").and_then(Value::as_i64))
             .collect();
@@ -1038,9 +1098,9 @@ impl Kernel {
                 continue;
             };
             match kind_of(r) {
-                // the task a call still in flight was made in stays with it: a
+                // the task a call that stays was made in stays with it: a
                 // restart's `settle_cut` reads it to tell the call's caller
-                Some("task") if floor.is_some_and(|f| rid < f) && !in_flight_in.contains(&rid) => {
+                Some("task") if rid < newest_gone && !made_in.contains(&rid) => {
                     doomed.insert(rid);
                 }
                 _ => {}
@@ -1135,7 +1195,10 @@ impl Kernel {
     /// of those calls on. A store holding fewer calls is read whole. The calls come back
     /// oldest first, then the others. Nothing older than the window is read: a call that old
     /// is not listed, and a restart does not settle it.
-    async fn ledger_window(self: &Arc<Self>, others: &[&str]) -> Result<Vec<Row>, String> {
+    pub(crate) async fn ledger_window(
+        self: &Arc<Self>,
+        others: &[&str],
+    ) -> Result<Vec<Row>, String> {
         let mut q = Map::new();
         q.insert("kinds".to_string(), json!(["call"]));
         q.insert("order".to_string(), json!("desc"));
@@ -1271,29 +1334,28 @@ impl Kernel {
     /// survives the flush and a restart). A call with no settle row (held or stored)
     /// and no ledger entry is outcome unknown, as `settle_cut` settles it at `start`.
     pub(crate) async fn recall_executions(self: &Arc<Self>, items: &[Item]) -> Result<(), String> {
+        use crate::declared::IdOrName;
         enum Want {
             Name(String),
             Id(i64),
         }
-        let mut wanted: Vec<Want> = Vec::new();
-        for it in items {
-            match it.id.as_ref().map(crate::declared::IdOrName::to_value) {
-                Some(Value::String(s)) if !s.is_empty() => {
-                    if self.ledger.resolve_name(&s).is_none() {
-                        wanted.push(Want::Name(s));
+        // AFTER EACH READ RAM IS ASKED AGAIN: a flush that ended meanwhile takes an execution
+        // found in RAM before it to the store. The store is asked for each id once.
+        let mut asked: HashSet<String> = HashSet::new();
+        let mut next = || {
+            items.iter().filter_map(|it| it.id.as_ref()).find_map(|id| {
+                let want = match id {
+                    IdOrName::Name(s) if s.is_empty() || self.ledger.resolve_name(s).is_some() => {
+                        return None
                     }
-                }
-                Some(Value::Number(n)) => {
-                    if let Some(x) = n.as_i64() {
-                        if !self.ledger.has(x) {
-                            wanted.push(Want::Id(x));
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-        for w in wanted {
+                    IdOrName::Id(x) if self.ledger.has(*x) => return None,
+                    IdOrName::Name(s) => Want::Name(s.clone()),
+                    IdOrName::Id(x) => Want::Id(*x),
+                };
+                asked.insert(id.to_value().to_string()).then_some(want)
+            })
+        };
+        while let Some(w) = next() {
             let mut q = Map::new();
             q.insert("kinds".to_string(), json!(["call"]));
             match &w {
@@ -1794,6 +1856,8 @@ mod a_row_the_store_holds_tests {
         /// Refuse an `append` that would hold more rows than this (a disk that fills up);
         /// `usize::MAX`: no limit.
         room: Arc<AtomicUsize>,
+        /// Refuse this many more `append`s (a disk that is full until space comes back).
+        full_for: Arc<AtomicUsize>,
     }
 
     #[async_trait::async_trait]
@@ -1842,7 +1906,13 @@ mod a_row_the_store_holds_tests {
                 }
                 Call::Append(a) => {
                     let id = |r: &Value| r["id"].as_i64().unwrap_or(0);
-                    if self.refuse_all {
+                    let full = |n: usize| n.checked_sub(1);
+                    if self.refuse_all
+                        || self
+                            .full_for
+                            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, full)
+                            .is_ok()
+                    {
                         return Ok(Some(json!({"error": "append: the disk is full"})));
                     }
                     if held.len() + a.rows.len() > self.room.load(Ordering::SeqCst) {
@@ -1886,6 +1956,7 @@ mod a_row_the_store_holds_tests {
                 refuse_all: false,
                 poison: None,
                 room: Arc::new(AtomicUsize::new(usize::MAX)),
+                full_for: Arc::default(),
             },
         );
         crate::test_support::register_root_loader(&mut reg);
@@ -1950,6 +2021,7 @@ mod a_row_the_store_holds_tests {
                 refuse_all: true,
                 poison: None,
                 room: Arc::new(AtomicUsize::new(usize::MAX)),
+                full_for: Arc::default(),
             },
         );
         crate::test_support::register_root_loader(&mut reg);
@@ -1997,6 +2069,7 @@ mod a_row_the_store_holds_tests {
                 refuse_all: false,
                 poison: Some("call"),
                 room: Arc::new(AtomicUsize::new(usize::MAX)),
+                full_for: Arc::default(),
             },
         );
         crate::test_support::register_root_loader(&mut reg);
@@ -2066,6 +2139,7 @@ mod a_row_the_store_holds_tests {
             refuse_all: false,
             poison: Some("settle"),
             room: Arc::new(AtomicUsize::new(usize::MAX)),
+            full_for: Arc::default(),
         })
         .await;
         let root = k.root().expect("root").id.clone();
@@ -2152,6 +2226,7 @@ mod a_row_the_store_holds_tests {
             refuse_all: false,
             poison: Some("call"),
             room: Arc::new(AtomicUsize::new(usize::MAX)),
+            full_for: Arc::default(),
         })
         .await;
         let root = k.root().expect("root").id.clone();
@@ -2217,6 +2292,7 @@ mod a_row_the_store_holds_tests {
             refuse_all: false,
             poison: None,
             room: Arc::clone(&room),
+            full_for: Arc::default(),
         })
         .await;
         // two rows of room left
@@ -2236,6 +2312,32 @@ mod a_row_the_store_holds_tests {
         );
     }
 
+    /// #1318: space comes back while the held rows go one by one: the ones refused before it
+    /// did are written too, none is dead-lettered.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn rows_refused_before_space_came_back_are_written() {
+        let held = Arc::new(Mutex::new(BTreeMap::new()));
+        let full_for = Arc::new(AtomicUsize::new(0));
+        let k = strict_kernel(Strict {
+            held: Arc::clone(&held),
+            refuse_all: false,
+            poison: None,
+            room: Arc::new(AtomicUsize::new(usize::MAX)),
+            full_for: Arc::clone(&full_for),
+        })
+        .await;
+        let put: Vec<i64> = (0..4).map(|_| probe_put(&k, None)).collect();
+        // the batch, the batch again, then the first two rows alone
+        full_for.store(4, Ordering::SeqCst);
+        let out = k.flush_executions().await;
+        assert!(out.get("error").is_none(), "{out}");
+        let stored = held.lock().unwrap();
+        for id in &put {
+            assert!(stored.contains_key(id), "row {id} was thrown away");
+            assert!(!k.rows.contains(*id), "row {id} is still held");
+        }
+    }
+
     /// #860: a reader that lags while the flusher writes the rows it missed to the store
     /// and takes them out of RAM re-reads them from the store, page by page, then the
     /// ones RAM still holds: every row, in id order, once.
@@ -2248,6 +2350,7 @@ mod a_row_the_store_holds_tests {
             refuse_all: false,
             poison: None,
             room: Arc::new(AtomicUsize::new(usize::MAX)),
+            full_for: Arc::default(),
         })
         .await;
         let mut tail = k.tail_rows(k.rows.next_id() - 1);
@@ -2318,6 +2421,7 @@ mod a_row_the_store_holds_tests {
             refuse_all: false,
             poison: None,
             room: Arc::new(AtomicUsize::new(usize::MAX)),
+            full_for: Arc::default(),
         })
         .await;
         let mut tail = k.tail_rows(k.rows.next_id() - 1);
@@ -2362,6 +2466,7 @@ mod a_row_the_store_holds_tests {
             refuse_all: false,
             poison: None,
             room: Arc::new(AtomicUsize::new(usize::MAX)),
+            full_for: Arc::default(),
         })
         .await;
         let mut tail = k.tail_rows(k.rows.next_id() - 1);
@@ -2418,6 +2523,7 @@ mod a_row_the_store_holds_tests {
             refuse_all: false,
             poison: None,
             room: Arc::new(AtomicUsize::new(usize::MAX)),
+            full_for: Arc::default(),
         })
         .await;
         let mut tail = k.tail_rows(k.rows.next_id() - 1);
@@ -2459,6 +2565,7 @@ mod a_row_the_store_holds_tests {
             refuse_all: false,
             poison: None,
             room: Arc::new(AtomicUsize::new(usize::MAX)),
+            full_for: Arc::default(),
         })
         .await;
         assert_eq!(k.exec.lock().durable_bound, k.rows.id_reserved());
@@ -2541,8 +2648,10 @@ mod a_restart_reads_a_window_tests {
                         .as_ref()
                         .and_then(Value::as_array)
                         .map(|k| k.iter().filter_map(Value::as_str).collect());
+                    let ids: Option<std::collections::HashSet<i64>> =
+                        a.ids.as_ref().map(|ids| ids.iter().copied().collect());
                     let fits = |(id, r): &(&i64, &Value)| {
-                        a.ids.as_ref().is_none_or(|ids| ids.contains(id))
+                        ids.as_ref().is_none_or(|ids| ids.contains(id))
                             && kinds
                                 .as_ref()
                                 .is_none_or(|k| k.contains(&r["kind"].as_str().unwrap_or("")))
@@ -2646,6 +2755,27 @@ mod a_restart_reads_a_window_tests {
                 (first, Some("b".to_string()), Some("slow".to_string())),
                 (first + 1, None, None)
             ]
+        );
+    }
+
+    /// #1325: the whole start reads a bounded number of rows, the search for results not
+    /// delivered before the stop included.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_start_over_a_large_store_reads_a_bounded_number_of_rows() {
+        let settled = i64::try_from(LEDGER_WINDOW).unwrap() * 3;
+        let (held, _) = seeded(settled);
+        let total = held.len();
+        let (k, served) = kernel_over(held).await;
+        let mut patch = serde_json::Map::new();
+        patch.insert("memory_store_id".to_string(), json!("memory"));
+        let root = k.root().unwrap().id.clone();
+        crate::test_support::update(&k, &root, patch);
+        let out = k.start(false).await;
+        assert_eq!(out["started"], json!(true), "{out}");
+        let read = served.load(Ordering::SeqCst);
+        assert!(
+            read <= 4 * LEDGER_WINDOW + 20,
+            "{read} rows read of {total}"
         );
     }
 
@@ -2817,6 +2947,11 @@ mod a_bound_not_written_tests {
         hold: Arc<AtomicBool>,
         gate: Arc<Semaphore>,
         entered: Arc<Notify>,
+        /// The child whose record write alone is refused.
+        fail_one: Arc<std::sync::Mutex<String>>,
+        /// Why a start from the disk is refused, tried each time a file was renamed into
+        /// place or a folder removed.
+        dead: Arc<std::sync::Mutex<Vec<String>>>,
     }
 
     #[async_trait::async_trait]
@@ -2850,6 +2985,11 @@ mod a_bound_not_written_tests {
             k: &Arc<Kernel>,
         ) -> Result<(Reply, Option<crate::Blob>), BundleError> {
             let header = call.payload();
+            let what = match &call {
+                Call::Rename(a) => Some(format!("{} written", a.new_path)),
+                Call::Delete(a) => Some(format!("{} removed", a.path)),
+                _ => None,
+            };
             let root_write = header.get("type").and_then(Value::as_str) == Some("write_stream")
                 && header
                     .get("path")
@@ -2860,7 +3000,12 @@ mod a_bound_not_written_tests {
                     .get("path")
                     .and_then(Value::as_str)
                     .is_some_and(|p| p.contains("/agent.yaml") && !p.starts_with("agent.yaml"));
-            if child_write && self.fail_child.load(Ordering::SeqCst) {
+            let one = format!("agents/{}/agent.yaml", self.fail_one.lock().unwrap());
+            let one = header
+                .get("path")
+                .and_then(Value::as_str)
+                .is_some_and(|p| p.contains(&one));
+            if child_write && (one || self.fail_child.load(Ordering::SeqCst)) {
                 return Ok((Some(json!({"error": "this folder is not allowed"})), None));
             }
             if root_write && self.fail.load(Ordering::SeqCst) {
@@ -2871,8 +3016,41 @@ mod a_bound_not_written_tests {
                 // closed ⇒ `Err` at once: the gate is open
                 let _ = self.gate.acquire().await;
             }
-            self.inner.handle_binary(id, call, body, k).await
+            let out = self.inner.handle_binary(id, call, body, k).await;
+            if let Some(what) = what {
+                if let Err(why) = start_from(&self.inner.root) {
+                    self.dead.lock().unwrap().push(format!("{what}: {why}"));
+                }
+            }
+            out
         }
+    }
+
+    /// The bundles of [`disk_kernel`] but its store.
+    fn bundles() -> BundleRegistry {
+        let mut reg = BundleRegistry::new();
+        register_root_loader(&mut reg);
+        reg.register("keep.store", Keep::default());
+        reg.register("flush_on_delete", FlushOnDelete);
+        reg
+    }
+
+    /// The tree a start would load from the records under `dir` now, or why it is refused.
+    fn start_from(dir: &Path) -> Result<Kernel, String> {
+        use crate::persistence::{read_record_clamped, walk_tree};
+        let mut k = Kernel::new();
+        k.bundles = bundles();
+        crate::test_support::register_fake_store(&mut k.bundles, dir);
+        let Some(root) = read_record_clamped(dir, "agent.yaml", &mut vec![])? else {
+            return Ok(k);
+        };
+        let id = root["id"].clone();
+        let mut records = vec![Value::Object(root)];
+        walk_tree(dir, "agents", &id, &mut records, "agents", &mut vec![])?;
+        let records = records.iter().filter_map(|r| r.as_object().cloned());
+        k.load_records(records.collect())
+            .map_err(|e| e.to_string())?;
+        Ok(k)
     }
 
     struct Disk {
@@ -2883,6 +3061,41 @@ mod a_bound_not_written_tests {
         hold: Arc<AtomicBool>,
         gate: Arc<Semaphore>,
         entered: Arc<Notify>,
+        fail_one: Arc<std::sync::Mutex<String>>,
+        dead: Arc<std::sync::Mutex<Vec<String>>>,
+    }
+
+    /// An agent whose delete hook has the pending records written, as any other agent's work
+    /// going on meanwhile would.
+    struct FlushOnDelete;
+
+    #[async_trait::async_trait]
+    impl Handler for FlushOnDelete {
+        type Call = crate::test_support::NoCall;
+        fn man(&self) -> &'static str {
+            "A test stand-in."
+        }
+        fn name(&self) -> &str {
+            "flush_on_delete"
+        }
+        fn verbs(&self) -> &'static [crate::Verb] {
+            crate::test_support::no_verbs()
+        }
+        fn record(&self) -> &'static crate::RecordDecl {
+            crate::fixture_record!()
+        }
+        async fn handle(
+            &self,
+            _id: &AgentId,
+            _call: Self::Call,
+            _k: &Arc<Kernel>,
+        ) -> Result<Reply, BundleError> {
+            Ok(None)
+        }
+        async fn on_delete(&self, _id: &AgentId, k: &Arc<Kernel>) -> Result<(), BundleError> {
+            k.flush_records().await;
+            Ok(())
+        }
     }
 
     /// A started kernel whose root record is written through [`RootStore`] under `dir`, its
@@ -2894,13 +3107,12 @@ mod a_bound_not_written_tests {
         );
         let fail_child = Arc::new(AtomicBool::new(false));
         let (gate, entered) = (Arc::new(Semaphore::new(0)), Arc::new(Notify::new()));
+        let (fail_one, dead) = (Arc::default(), Arc::default());
         let mut kernel = Kernel::with_storage(StorageMode::Disk {
             state_dir: dir.join(".fantastic"),
             work_dir: dir.to_path_buf(),
         });
-        let mut reg = BundleRegistry::new();
-        register_root_loader(&mut reg);
-        reg.register("keep.store", Keep::default());
+        let mut reg = bundles();
         reg.register(
             "file_bridge.tools",
             RootStore {
@@ -2912,6 +3124,8 @@ mod a_bound_not_written_tests {
                 hold: Arc::clone(&hold),
                 gate: Arc::clone(&gate),
                 entered: Arc::clone(&entered),
+                fail_one: Arc::clone(&fail_one),
+                dead: Arc::clone(&dead),
             },
         );
         kernel.bundles = reg;
@@ -2944,6 +3158,8 @@ mod a_bound_not_written_tests {
             hold,
             gate,
             entered,
+            fail_one,
+            dead,
         }
     }
 
@@ -3078,6 +3294,295 @@ mod a_bound_not_written_tests {
         assert_eq!(d.k.exec.lock().durable_bound, bound);
         assert_eq!(next_id_on_disk(&d.dir), bound);
         d.k.shutdown().await;
+    }
+
+    /// The operator's calls, each answered with no error.
+    async fn operator(k: &Arc<Kernel>, payloads: Vec<Value>) {
+        for p in payloads {
+            let out =
+                crate::test_support::send_settled(k, vec![crate::Item::new("kernel", p.clone())])
+                    .await
+                    .remove(0)
+                    .result;
+            assert!(out.get("error").is_none(), "{p}: {out}");
+        }
+    }
+
+    fn create(parent: &str, id: &str, bundle: &str) -> Value {
+        json!({"type": "create_agent", "parent_id": parent, "handler_module": bundle, "id": id})
+    }
+
+    /// #1324, #1274: a child record that did not land is written with the next rows the
+    /// flusher stores, no other record having changed.
+    #[tokio::test]
+    async fn a_record_that_did_not_land_is_written_after_the_next_stored_rows() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let d = disk_kernel(tmp.path()).await;
+        operator(&d.k, vec![create("kernel", "memory", "keep.store")]).await;
+        d.k.flush_records().await;
+        crate::test_support::use_memory_store(&d.k, &AgentId::from("memory"));
+        let flusher = tokio::spawn(Arc::clone(&d.k).flusher());
+        d.fail_child.store(true, Ordering::SeqCst);
+        operator(&d.k, vec![create("kernel", "late", "keep.store")]).await;
+        // the writer's own try, then nothing of its queue wakes it again
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        assert!(d.k.record_write_failed(&AgentId::from("late")));
+        d.fail_child.store(false, Ordering::SeqCst);
+        let mut row = Map::new();
+        row.insert("kind".to_string(), Value::from("probe"));
+        d.k.rows_put(&AgentId::from("memory"), row).expect("put");
+        let record = d.dir.join("agents/late/agent.yaml");
+        let written = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while !record.exists() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+        assert!(written.is_ok(), "the record was not tried again");
+        flusher.abort();
+        d.k.shutdown().await;
+    }
+
+    /// #1324: whenever the process is killed, the next start loads the records on disk: a
+    /// line lands after the record of the agent it is on, and a deleted agent's folder goes
+    /// after the lines on it.
+    #[tokio::test]
+    async fn a_start_after_any_write_finds_every_agent_a_line_names() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let d = disk_kernel(tmp.path()).await;
+        let gives = |to: &str| json!({"type": "update_agent", "id": "holder", "can": {to: {"call": ["reflect"]}}});
+        let held = || std::fs::read_to_string(d.dir.join("agents/holder/agent.yaml")).unwrap();
+        let dead = || std::mem::take(&mut *d.dead.lock().unwrap());
+        operator(&d.k, vec![create("kernel", "holder", "keep.store")]).await;
+        d.k.flush_records().await;
+
+        // the holder is queued first, then the agents (one under another) its line names
+        operator(
+            &d.k,
+            vec![
+                json!({"type": "update_agent", "id": "holder", "note": "queued first"}),
+                create("kernel", "top", "keep.store"),
+                create("top", "leaf", "keep.store"),
+                create("top", "slow", "flush_on_delete"),
+                gives("leaf"),
+            ],
+        )
+        .await;
+        d.k.flush_records().await;
+        assert_eq!(dead(), Vec::<String>::new(), "made, then named");
+        assert!(held().contains("leaf"), "{}", held());
+
+        // the records are written in the middle of the delete of a tree
+        operator(&d.k, vec![json!({"type": "delete_agent", "id": "top"})]).await;
+        d.k.flush_records().await;
+        assert_eq!(dead(), Vec::<String>::new(), "a tree deleted");
+        assert!(!d.dir.join("agents/top").exists());
+
+        // the holder's write fails while the agent it named goes
+        operator(
+            &d.k,
+            vec![create("kernel", "kept", "keep.store"), gives("kept")],
+        )
+        .await;
+        d.k.flush_records().await;
+        d.fail_child.store(true, Ordering::SeqCst);
+        operator(&d.k, vec![json!({"type": "delete_agent", "id": "kept"})]).await;
+        d.k.flush_records().await;
+        d.fail_child.store(false, Ordering::SeqCst);
+        d.k.flush_records().await;
+        assert_eq!(dead(), Vec::<String>::new(), "a write that failed");
+        assert!(!d.dir.join("agents/kept").exists());
+        d.k.shutdown().await;
+    }
+
+    /// #1324: a child's line is on disk only while its parent's record there holds it, through
+    /// a create, a widening, a narrowing over three levels and a delete, whatever the order
+    /// the records were queued in; the whole of it is on disk at the end.
+    #[tokio::test]
+    async fn a_start_after_any_write_finds_no_line_over_its_parents_cap() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let d = disk_kernel(tmp.path()).await;
+        let calls = |t: &str, verbs: Value| json!({ t: { "call": verbs } });
+        let made = |parent: &str, id: &str, can: Value| {
+            let mut c = create(parent, id, "keep.store");
+            c["can"] = can;
+            c
+        };
+        let set = |id: &str, can: Value| json!({"type": "update_agent", "id": id, "can": can});
+        let touched = |id: &str| json!({"type": "update_agent", "id": id, "note": "queued first"});
+        let makes = |b: &str| json!({"s": {"create": {"who": ["*"], "what": {b: {"*": "*"}}}}});
+        let steps: Vec<(&str, Vec<Value>)> = vec![
+            (
+                "made before the agent the lines are on",
+                vec![
+                    made("kernel", "p", json!({})),
+                    create("kernel", "s", "keep.store"),
+                    set("p", calls("s", json!(["read"]))),
+                    made("p", "c", calls("s", json!(["read"]))),
+                    made("c", "g", calls("s", json!(["read"]))),
+                ],
+            ),
+            (
+                "widened, the child queued first",
+                vec![
+                    touched("g"),
+                    touched("c"),
+                    set("p", calls("s", json!(["read", "append"]))),
+                    set("c", calls("s", json!(["read", "append"]))),
+                    set("g", calls("s", json!(["read", "append"]))),
+                ],
+            ),
+            (
+                "one verb for another, the parent queued first",
+                vec![
+                    touched("p"),
+                    touched("c"),
+                    set("p", calls("s", json!(["append", "prune"]))),
+                    set("c", calls("s", json!(["append", "prune"]))),
+                ],
+            ),
+            (
+                "every verb",
+                vec![
+                    set("p", calls("s", json!(["*"]))),
+                    set("c", calls("s", json!(["*"]))),
+                ],
+            ),
+            (
+                "one level for another",
+                vec![
+                    touched("p"),
+                    set("p", makes("keep.store")),
+                    set("c", makes("keep.store")),
+                    set("g", makes("keep.store")),
+                ],
+            ),
+            (
+                "one bundle for another",
+                vec![
+                    touched("p"),
+                    set("p", makes("flush_on_delete")),
+                    set("c", makes("flush_on_delete")),
+                ],
+            ),
+            (
+                "narrowed, the parent queued first",
+                vec![
+                    set("p", calls("s", json!(["*"]))),
+                    set("c", calls("s", json!(["read"]))),
+                    set("g", calls("s", json!(["read"]))),
+                    touched("p"),
+                    set("p", json!({})),
+                ],
+            ),
+            (
+                "lines on each other, all deleted",
+                vec![
+                    create("s", "leaf", "keep.store"),
+                    set("p", calls("s", json!(["read"]))),
+                    set("c", calls("leaf", json!(["read"]))),
+                    set("s", calls("g", json!(["read"]))),
+                ],
+            ),
+            (
+                "deleted",
+                vec![
+                    touched("p"),
+                    json!({"type": "delete_agent", "id": "s"}),
+                    json!({"type": "delete_agent", "id": "p"}),
+                ],
+            ),
+        ];
+        for (step, calls) in steps {
+            operator(&d.k, calls).await;
+            d.k.flush_records().await;
+            let refused = std::mem::take(&mut *d.dead.lock().unwrap());
+            assert_eq!(refused, Vec::<String>::new(), "{step}");
+            let disk = start_from(&d.dir).expect("loads");
+            for id in ["p", "c", "g", "s"] {
+                let can = |k: &Kernel| {
+                    let a = k.resolve_target(id)?;
+                    Some(a.record().meta.get("can").cloned().unwrap_or(json!({})))
+                };
+                assert_eq!(can(&disk), can(&d.k), "{step}: {id}");
+            }
+        }
+        d.k.shutdown().await;
+    }
+
+    /// #1324: a record that cannot be written holds back the folder of the agent it still
+    /// names on disk, and no other: any other deleted agent is gone after a stop.
+    #[tokio::test]
+    async fn a_record_that_cannot_be_written_holds_back_only_the_folder_it_names() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let d = disk_kernel(tmp.path()).await;
+        let mut stuck = create("kernel", "stuck", "keep.store");
+        stuck["can"] = json!({"named": {"call": ["read"]}});
+        operator(
+            &d.k,
+            vec![
+                create("kernel", "gone", "keep.store"),
+                create("gone", "under", "keep.store"),
+                create("kernel", "above", "keep.store"),
+                create("above", "named", "keep.store"),
+                stuck,
+            ],
+        )
+        .await;
+        d.k.flush_records().await;
+        *d.fail_one.lock().unwrap() = "stuck".to_string();
+        operator(
+            &d.k,
+            vec![
+                json!({"type": "delete_agent", "id": "gone"}),
+                json!({"type": "delete_agent", "id": "above"}),
+            ],
+        )
+        .await;
+        d.k.flush_records().await;
+        d.k.shutdown().await;
+        assert!(!d.dir.join("agents/gone").exists());
+        assert!(d.dir.join("agents/above/agents/named/agent.yaml").exists());
+        assert_eq!(*d.dead.lock().unwrap(), Vec::<String>::new());
+    }
+
+    /// #1323: a start whose record store is not there (its record sits under an agent this
+    /// runtime has no bundle for) stores no execution row: the root's counter cannot be
+    /// written, so the next start would hand the same ids out again.
+    #[tokio::test]
+    async fn no_row_is_stored_when_the_record_store_did_not_load() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let state = tmp.path().join(".fantastic");
+        for (dir, text) in [
+            ("", "id: kernel_state\nhandler_module: kernel_state.tools\nstore_id: store\nmemory_store_id: memory\nguid: g\nnext_id: 100\n"),
+            ("agents/memory", "id: memory\nhandler_module: keep.store\n"),
+            ("agents/old", "id: old\nhandler_module: gone.tools\n"),
+            ("agents/old/agents/store", "id: store\nhandler_module: file_bridge.tools\nroot: '@state'\nallow:\n  - .\n"),
+        ] {
+            std::fs::create_dir_all(state.join(dir)).unwrap();
+            std::fs::write(state.join(dir).join("agent.yaml"), text).unwrap();
+        }
+        let ids: Arc<std::sync::Mutex<Vec<i64>>> = Arc::default();
+        let mut reg = BundleRegistry::new();
+        register_root_loader(&mut reg);
+        reg.register(
+            "keep.store",
+            Keep {
+                ids: Arc::clone(&ids),
+            },
+        );
+        crate::test_support::register_fake_store(&mut reg, &state);
+        let opts = crate::bootstrap::BootstrapOptions::one_shot(&state, tmp.path());
+        let k = crate::bootstrap::bootstrap(reg, opts).expect("boot").kernel;
+        assert!(!k.exists("store"));
+        let started = k.start(true).await;
+        assert_eq!(started["started"], true, "{started}");
+        operator(&k, vec![json!({"type": "reflect"})]).await;
+        let out = k.flush_executions().await;
+        k.shutdown().await;
+        assert_eq!(*ids.lock().unwrap(), Vec::<i64>::new(), "no row is stored");
+        assert_eq!(next_id_on_disk(&state), 100);
+        assert!(out.get("error").is_some(), "the flush says why: {out}");
     }
 
     /// #1153: a child record the store will not write (a folder its `allow` list does not
@@ -3296,6 +3801,8 @@ mod a_lost_record_tests {
         /// A prune lands just before the read of this execution's settle: its call
         /// and every row naming it as parent go.
         prune_before_settle_read: Arc<Mutex<Option<i64>>>,
+        /// The read of this name waits: told once it is there, answered once opened.
+        name_read: Option<(&'static str, Arc<[tokio::sync::Notify; 2]>)>,
     }
 
     #[async_trait::async_trait]
@@ -3320,6 +3827,13 @@ mod a_lost_record_tests {
             _k: &Arc<Kernel>,
         ) -> Result<Reply, BundleError> {
             use filtered_store_verbs::Call;
+            if let (Call::Read(a), Some((name, gate))) = (&call, &self.name_read) {
+                let asked = a.r#match.as_ref().and_then(|m| m.get("name"));
+                if asked == Some(&json!(name)) {
+                    gate[0].notify_one();
+                    gate[1].notified().await;
+                }
+            }
             let mut held = self.held.lock().unwrap();
             Ok(Some(match call {
                 Call::Read(a) => {
@@ -3486,6 +4000,33 @@ mod a_lost_record_tests {
         assert_eq!(again.pid.map(|p| p.get()), Some(exec), "its pid");
         let _ = k.flush_executions().await;
         assert!(!told(&mut rx).contains(&exec), "told once");
+    }
+
+    /// One send names a call held in RAM and one the store is asked for; the first is stored
+    /// and leaves RAM while that read is out: it is found in the store, never run again.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_named_call_stored_while_another_is_looked_up_is_not_run_again() {
+        let gate = Arc::new([tokio::sync::Notify::new(), tokio::sync::Notify::new()]);
+        let store = Filtered {
+            name_read: Some(("other", Arc::clone(&gate))),
+            ..Filtered::default()
+        };
+        let (k, _rx) = kernel_on(store).await;
+        let first = reflect_named(&k, "pay-9").await;
+        let k2 = Arc::clone(&k);
+        let again = tokio::spawn(async move {
+            let named =
+                |n: &str| Item::new("memory", json!({"type": "reflect"})).with_id(n.to_string());
+            crate::test_support::send_settled(&k2, vec![named("pay-9"), named("other")]).await
+        });
+        gate[0].notified().await;
+        k.flush_executions().await;
+        assert_eq!(k.ledger.resolve_name("pay-9"), None, "it left RAM");
+        gate[1].notify_one();
+        let again = again.await.unwrap();
+        assert_eq!(again[0].pid, first.pid, "the call ran twice");
+        assert_eq!(again[0].result, first.result);
+        assert_ne!(again[1].pid, first.pid);
     }
 
     /// (a) A NAMED CALL whose call row the store refuses twice WHILE IT RUNS is neither lost

@@ -1,0 +1,1 @@
+[restart] The kernel stopped and a new kernel started on the same records. Your last answer made {n} call(s), and no reply to any of them was stored: a call may never have gone out, or it ran and its result was lost. Check what was done, then send again what is still needed.

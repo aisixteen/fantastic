@@ -4,6 +4,9 @@ export { extOf, human };
 
 // WHAT THE PREVIEWER SHOWS for a path, and where it is bound. Pure; no DOM.
 
+/** A picture or a PDF above this is shown as its card. */
+export const IMAGE_MAX = 16 * 1024 * 1024;
+export const PDF_MAX = 32 * 1024 * 1024;
 /** A text file above this is shown a page of lines at a time. */
 export const TEXT_MAX = 1024 * 1024;
 /** Text above this is shown plain (no highlighting), with a note. */
@@ -11,7 +14,12 @@ export const HIGHLIGHT_MAX = 256 * 1024;
 /** The lines of one `read` page of a large file. */
 export const PAGE_LINES = 1000;
 
-const IMAGES = ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "avif"];
+/** The media type a picture or a PDF is drawn as, by its extension. */
+const MIME = {
+  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp",
+  svg: "image/svg+xml", bmp: "image/bmp", ico: "image/x-icon", avif: "image/avif", pdf: "application/pdf",
+};
+export const mimeOf = (name) => MIME[extOf(name)] ?? null;
 const BINARIES = ["zip", "gz", "db", "sqlite", "wasm", "exe", "so", "dylib", "dll", "o", "a", "class", "jar", "woff", "woff2", "ttf", "mp3", "mp4", "mov"];
 
 /** The mode for a path, from what the listing said of it. */
@@ -19,8 +27,9 @@ export function modeFor(s) {
   if (s.type === "dir") return "dir";
   const ext = extOf(s.name);
   const size = s.size !== undefined && s.size >= 0 ? s.size : 0; // -1: the bridge could not stat it
-  // the canvas reads files as text through `read`: an image or a PDF is shown as its card
-  if (IMAGES.includes(ext) || ext === "pdf" || BINARIES.includes(ext)) return "binary";
+  if (ext === "pdf") return size <= PDF_MAX ? "pdf" : "binary";
+  if (ext in MIME) return size <= IMAGE_MAX ? "image" : "binary";
+  if (BINARIES.includes(ext)) return "binary";
   if (size > TEXT_MAX) return "large";
   if (ext === "md" || ext === "markdown") return "markdown";
   return "text";

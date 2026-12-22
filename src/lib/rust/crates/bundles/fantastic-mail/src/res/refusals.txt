@@ -62,6 +62,9 @@ Subject: {subject}
 @@ only_a_person
 {id}: answer_inquiry: only a person answers a send's approval, not the agent {who}
 
+@@ send_ended
+{id}: the send behind question {re} has ended — nothing was sent
+
 @@ mark_needs
 mail: mark needs `seen` or `flag`
 

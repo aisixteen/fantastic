@@ -141,7 +141,7 @@ async fn the_assistant_row_keeps_used_and_every_row_a_ts() {
     assert_eq!(digest["attributes"], answer["attributes"]);
     assert!(h["rows"][0]["attributes"]["ts"].is_number(), "{h}");
 
-    // an endpoint with no cache counts: 0 in `used`, absent from the window
+    // an endpoint with no cache counts: absent from `used` and the window, never 0
     *s.report.lock().unwrap() = ProviderReport {
         prompt_tokens: Some(1000),
         completion_tokens: Some(40),
@@ -151,7 +151,7 @@ async fn the_assistant_row_keeps_used_and_every_row_a_ts() {
     let answer = last_answer(&kernel, &agent).await;
     assert_eq!(
         answer["attributes"]["used"]["pass"]["pass"]["accepted"],
-        json!({"prompt": 1000, "completion": 40, "cache_read": 0, "cache_write": 0})
+        json!({"prompt": 1000, "completion": 40})
     );
     assert_eq!(answer["attributes"]["window"], json!({"prompt": 1000}));
 }
@@ -163,7 +163,7 @@ async fn an_endpoint_that_reports_nothing_counts_nothing() {
     let _s = script(&agent, passes(1), Duration::ZERO);
     say(&kernel, &agent, "go").await;
     let answer = last_answer(&kernel, &agent).await;
-    let zero = json!({"prompt": 0, "completion": 0, "cache_read": 0, "cache_write": 0});
+    let zero = json!({"prompt": 0, "completion": 0});
     assert_eq!(
         answer["attributes"]["used"]["pass"]["total"], zero,
         "{answer}"
@@ -743,8 +743,9 @@ fn a_pass_is_priced_from_the_serving_providers_prices_and_never_as_zero() {
     let counts = |prompt, completion, cache_read, cache_write| crate::used::Counts {
         prompt,
         completion,
-        cache_read,
-        cache_write,
+        cache_read: Some(cache_read),
+        cache_write: Some(cache_write),
+        ..Default::default()
     };
     let usage = counts(200, 50, 600, 200);
     let c = cost(Some(&usage), &priced, "m-a", None).unwrap();
@@ -840,8 +841,8 @@ fn the_running_cost_sums_priced_passes_and_is_seeded_from_the_newest_row() {
         json!({"role": "assistant", "attributes": {}}),
         json!({"role": "user", "content": "x"}),
     ];
-    assert_eq!(seed_cost(&rows), Some(r));
-    assert_eq!(seed_cost(&[]), None);
+    assert_eq!(seed_cost(&rows, "c"), Some(r));
+    assert_eq!(seed_cost(&[], "c"), None);
 }
 
 #[tokio::test]
@@ -1076,7 +1077,7 @@ async fn the_totals_of_a_scripted_run_validate_against_the_request_and_the_provi
     );
     assert_eq!(
         answers[2]["attributes"]["used"]["pass"]["total"],
-        json!({"prompt": 800, "completion": 20, "cache_read": 0, "cache_write": 0})
+        json!({"prompt": 800, "completion": 20})
     );
     assert_eq!(answers[2]["attributes"]["window"], json!({"prompt": 800}));
 

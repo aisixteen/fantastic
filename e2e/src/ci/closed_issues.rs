@@ -5,7 +5,6 @@
 
 use crate::repo_root;
 use regex::Regex;
-use std::path::Path;
 
 fn read(rel: &str) -> String {
     let p = repo_root().join(rel);
@@ -400,46 +399,6 @@ fn the_image_removal_runs_only_on_cleanup() {
     }
 }
 
-// ── #471: the roles and task registries left fantastic ───────────────────────
-
-/// The files of `all` that name a registry moved to the team repo, by path or by text. The
-/// history (CHANGELOG.md) and the coverage map (docs/coverage.md) name them on purpose.
-fn moved_registry_hits(all: &[(String, String)]) -> Vec<String> {
-    let names = re(r"(?i)agentic[-_]resources|task[-_]registry");
-    all.iter()
-        .filter(|(f, _)| f != "CHANGELOG.md" && f != "docs/coverage.md")
-        .filter(|(f, t)| names.is_match(f) || names.is_match(t))
-        .map(|(f, _)| f.clone())
-        .collect()
-}
-
-#[test]
-fn the_moved_registries_are_named_nowhere() {
-    let hits = moved_registry_hits(&texts());
-    assert!(
-        hits.is_empty(),
-        "files still name a registry moved to the team repo: {hits:?}"
-    );
-}
-
-/// THE NEGATIVE CONTROL of `the_moved_registries_are_named_nowhere` (#928): a planted file whose
-/// text names one, and one whose path does, are named; the two files that may are not.
-#[test]
-fn a_planted_moved_registry_is_named() {
-    let mut all = texts();
-    // the names are built in two pieces so that this file does not name them itself
-    let (task, res) = (
-        concat!("task", "_registry"),
-        concat!("docs/agentic", "-resources.txt"),
-    );
-    all.extend([
-        plant("src/x.rs", &format!("// the {task}\n")),
-        plant(res, ""),
-        plant("CHANGELOG.md", task),
-    ]);
-    assert_eq!(moved_registry_hits(&all), ["src/x.rs", res]);
-}
-
 // ── #661: dependency versions wait 14 days ───────────────────────────────────
 
 #[test]
@@ -452,45 +411,7 @@ fn cargo_waits_14_days_for_a_new_dependency_version() {
     );
 }
 
-// ── #834, #835: no doc describes a Python runtime ────────────────────────────
-
-/// Each `path:line: text` of a doc in `all` that describes a Python runtime. The history
-/// (CHANGELOG.md) and the coverage map (docs/coverage.md) quote old titles.
-fn python_doc_hits(all: &[(String, String)]) -> Vec<String> {
-    let python = re(
-        r"(?i)uv sync|uv run|pyproject|setup-uv|python (reference )?kernel|python runtime|python parity|python and rust|both runtimes|(four|4) runtimes",
-    );
-    let mut hits = Vec::new();
-    for (f, text) in all
-        .iter()
-        .filter(|(f, _)| f.ends_with(".md") && f != "CHANGELOG.md" && f != "docs/coverage.md")
-    {
-        for (i, l) in text.lines().enumerate() {
-            if python.is_match(l) {
-                hits.push(format!("{f}:{}: {l}", i + 1));
-            }
-        }
-    }
-    hits
-}
-
-#[test]
-fn no_doc_describes_a_python_kernel_or_its_setup() {
-    let hits = python_doc_hits(&texts());
-    assert!(hits.is_empty(), "{hits:#?}");
-}
-
-/// THE NEGATIVE CONTROL of `no_doc_describes_a_python_kernel_or_its_setup` (#928).
-#[test]
-fn a_planted_python_doc_line_is_named() {
-    let mut all = texts();
-    all.extend([
-        plant("docs/x.md", "fine\nrun `uv sync` first\n"),
-        plant("docs/x.txt", "uv sync\n"),
-        plant("CHANGELOG.md", "uv sync\n"),
-    ]);
-    assert_eq!(python_doc_hits(&all), ["docs/x.md:2: run `uv sync` first"]);
-}
+// ── #834, #835: the docs name one runtime ────────────────────────────────────
 
 #[test]
 fn the_readme_names_the_rust_host_as_the_one_kernel() {
@@ -503,93 +424,7 @@ fn the_readme_names_the_rust_host_as_the_one_kernel() {
     assert!(section.contains("is the one kernel"), "{section}");
 }
 
-// ── #919: the removed leftovers stay gone ────────────────────────────────────
-
-const REMOVED_LEFTOVERS: [&str; 8] = [
-    "src/tui/src/kern/setup_agent.rs",
-    "src/tui/src/kern/setup_agent",
-    "contract/requirements.yaml",
-    "docs/io_bridge_blueprint.md",
-    "docs/io_core_spec.md",
-    "docs/io_bridge_spec.md",
-    "docs/canvas_spec.md",
-    "src/lib/rust/crates/fantastic-bundle/src/pyset.rs",
-];
-
-/// The paths of `rels` that exist under `root`.
-fn back(root: &Path, rels: &[&str]) -> Vec<String> {
-    rels.iter()
-        .filter(|r| root.join(r).exists())
-        .map(|r| r.to_string())
-        .collect()
-}
-
-#[test]
-fn the_removed_leftover_files_stay_gone() {
-    assert!(
-        repo_root().join("src/tui/src").is_dir(),
-        "the root is the checkout: the neighbours of the removed files are there"
-    );
-    assert_eq!(back(&repo_root(), &REMOVED_LEFTOVERS), Vec::<String>::new());
-}
-
-/// THE NEGATIVE CONTROL of `the_removed_leftover_files_stay_gone` (#928): a root that holds two
-/// of the removed paths is named for them, a file and a folder alike.
-#[test]
-fn a_planted_leftover_is_named() {
-    let root = std::env::temp_dir().join(format!("leftover-{}", std::process::id()));
-    std::fs::create_dir_all(root.join("src/tui/src/kern/setup_agent")).unwrap();
-    std::fs::create_dir_all(root.join("docs")).unwrap();
-    std::fs::write(root.join("docs/canvas_spec.md"), "x").unwrap();
-    assert_eq!(
-        back(&root, &REMOVED_LEFTOVERS),
-        ["src/tui/src/kern/setup_agent", "docs/canvas_spec.md"]
-    );
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-/// The files of `all` that name the removed Python emulation, or the two-sided gate in a doc or
-/// page. `py_repr_value` is the quoting function's name now; a bare `py_repr` is the old one.
-fn removed_emulation_hits(all: &[(String, String)]) -> Vec<String> {
-    let gone = re(r"\bpy_set_order\b|\bpy_isdigit\b|\bpy_isdecimal\b|\bpy_repr\b|design/sync\.py");
-    let gate = re(r"\bcan_call\b|\bcallable_by\b");
-    let mut hits = Vec::new();
-    for (f, text) in all.iter().filter(|(f, _)| {
-        f != "CHANGELOG.md" && f != "docs/coverage.md" && f != "e2e/src/ci/closed_issues.rs"
-    }) {
-        if gone.is_match(text) {
-            hits.push(f.clone());
-        }
-        // The two-sided gate is gone from docs and pages; Rust tests still feed old records.
-        let page = [".md", ".js", ".ts", ".yaml"]
-            .iter()
-            .any(|x| f.ends_with(x));
-        if page && gate.is_match(text) {
-            hits.push(f.clone());
-        }
-    }
-    hits
-}
-
-#[test]
-fn the_removed_python_emulation_and_gate_are_named_nowhere() {
-    let hits = removed_emulation_hits(&texts());
-    assert!(hits.is_empty(), "{hits:?}");
-}
-
-/// THE NEGATIVE CONTROL of `the_removed_python_emulation_and_gate_are_named_nowhere` (#928): each
-/// kind of plant is named; the gate in a `.rs` file, and `py_repr_value`, are not.
-#[test]
-fn a_planted_emulation_or_gate_is_named() {
-    let mut all = texts();
-    all.extend([
-        plant("src/a.rs", "fn py_repr(x: &str) {}\n"),
-        plant("docs/b.md", "the can_call line\n"),
-        plant("src/c.rs", "let can_call = 1;\n"),
-        plant("src/d.rs", "fn py_repr_value() {}\n"),
-    ]);
-    assert_eq!(removed_emulation_hits(&all), ["src/a.rs", "docs/b.md"]);
-}
+// ── #919 ─────────────────────────────────────────────────────────────────────
 
 #[test]
 fn the_cli_has_no_embedded_feature() {

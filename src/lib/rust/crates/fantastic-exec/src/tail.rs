@@ -16,31 +16,61 @@ use serde_json::{json, Value};
 pub const LINE_RING: usize = 256 * 1024;
 
 /// Append one printed line to a pipe job's ring, dropping the oldest past
-/// [`LINE_RING`].
+/// [`LINE_RING`]. A long line that gives way to little else keeps its end: dropping it
+/// whole would empty the ring.
 pub fn line_ring_add(job: &mut Job, n: u64, stream: &str, line: &str) {
     job.line_ring
         .push_back((n, stream.to_string(), line.to_string()));
     job.line_ring_bytes += line.len() + 1;
     while job.line_ring_bytes > LINE_RING {
-        let Some((_, _, old)) = job.line_ring.pop_front() else {
+        let Some((_, _, old)) = job.line_ring.front_mut() else {
             break;
         };
         job.line_ring_bytes -= old.len() + 1;
-        job.line_ring_dropped += 1;
+        if job.line_ring_bytes < LINE_RING / 2 {
+            *old = keep_end(old, 0);
+            job.line_ring_bytes += old.len() + 1;
+        } else {
+            job.line_ring.pop_front();
+            job.line_ring_dropped += 1;
+        }
     }
+}
+
+/// A printed line as the job keeps it: whole when the ring can hold it, else its end,
+/// saying how much was cut. `lost`: the bytes of its start the read already let go.
+pub fn cut_line(line: String, lost: usize) -> String {
+    if lost == 0 && line.len() < LINE_RING {
+        return line;
+    }
+    keep_end(&line, lost)
+}
+
+/// The end of a long `line`, half the ring at most with its mark, so the lines beside
+/// it keep the other half.
+fn keep_end(line: &str, lost: usize) -> String {
+    let mark = |n: usize| {
+        let said = crate::REFUSALS.render("line_cut", &[("bytes", &n.to_string())]);
+        said + " "
+    };
+    let mut at = line.len().saturating_sub(LINE_RING / 2) + mark(lost + line.len()).len();
+    while !line.is_char_boundary(at) {
+        at += 1;
+    }
+    mark(lost + at) + &line[at..]
 }
 
 /// The output a job has printed so far, oldest first, and how many earlier lines
 /// the ring already dropped.
 fn job_lines(job: &Job, stream: &str) -> (Vec<(u64, String, String)>, u64) {
     if let Some(pty) = &job.pty {
-        let text = pty.ring_text();
+        let (text, dropped) = pty.ring_text();
         let rows = py_splitlines(&text)
             .into_iter()
             .enumerate()
-            .map(|(i, l)| ((i + 1) as u64, "pty".to_string(), l.to_string()))
+            .map(|(i, l)| (dropped + i as u64 + 1, "pty".to_string(), l.to_string()))
             .collect();
-        return (rows, 0);
+        return (rows, dropped);
     }
     let rows = job
         .line_ring
@@ -62,6 +92,11 @@ fn hit(r: &(u64, String, String)) -> Value {
 }
 
 /// `tail {job_id, lines, stream}` — the last lines a job has printed so far.
+///
+/// The reply's `dropped` counts every printed line it does NOT carry (#1291): the
+/// lines the ring already lost AND the earlier lines its `lines` count left out. A
+/// job that printed 250 lines, read with the last 200, says `dropped` 50; a reader
+/// whose first line is not the job's first can tell its head was cut, and by how much.
 pub fn tail_reply(
     kernel: &Kernel,
     owner: &AgentId,
@@ -76,19 +111,20 @@ pub fn tail_reply(
     let Some(job) = jid.find(&g, owner) else {
         return crate::no_such_job(jid);
     };
-    let (rows, dropped) = job_lines(job, stream);
+    let (rows, ring_dropped) = job_lines(job, stream);
     let printed = if job.pty.is_some() {
-        rows.len() as u64
+        ring_dropped + rows.len() as u64
     } else {
         job.lines
     };
+    let cut = rows.len().saturating_sub(n);
     let shown = jid.id.0;
     json!({
         "job_id": jid.id.0,
         "status": job.status,
-        "lines": rows[rows.len().saturating_sub(n)..].iter().map(row).collect::<Vec<_>>(),
+        "lines": rows[cut..].iter().map(row).collect::<Vec<_>>(),
         "printed": printed,
-        "dropped": dropped,
+        "dropped": ring_dropped + cut as u64,
         "origin": crate::REFUSALS.render(
             "tail_origin",
             &[("owner", &owner.to_string()), ("shown", &shown.to_string())],

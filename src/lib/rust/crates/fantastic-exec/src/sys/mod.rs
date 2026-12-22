@@ -9,9 +9,10 @@
 //!   `FANTASTIC_CTRL_FD` advertises) and one the relay serves as a [`CtrlStream`]
 //!   ([`ctrl_stream`]), split into [`CtrlReadHalf`] / [`CtrlWriteHalf`];
 //! - **a job** — [`spawn`] starts one (a pipe job, or a PTY job on a [`PtySlave`])
-//!   and answers a [`Child`]: its pid, its pipes, `wait`/`try_wait`. A job is a
+//!   and answers a [`Child`]: its pid, its pipes ([`Held`]), `wait`/`try_wait`. A job is a
 //!   CONTAINER — everything it launches stays in it — and [`kill_session`] kills
-//!   the whole container by the job's pid; [`interrupt`] is the polite Ctrl-C.
+//!   the whole container by the job's pid ([`kill_rest`] what an ended job left in
+//!   it, [`left_running`] whether it did); [`interrupt`] is the polite Ctrl-C.
 //!   [`exit_code`] is the exit code of what `wait` answers
 //!   ([`KILLED_EXIT_CODE`] for a killed job), and [`cwd_failed`] tells a spawn
 //!   that failed on its directory from one that failed on its program;

@@ -108,7 +108,7 @@ impl JsonSchema for Start {
     }
 }
 
-/// Start a command; its reply comes when it EXITS: {job_id, status, exit_code, lines}, the last `tail` lines. The call's own deadline bounds it. For a long or interactive job use start. Read files with files.read, not run.
+/// Start a command; its reply comes when it EXITS: {job_id, status, exit_code, lines, printed, dropped}, the last `tail` lines; `dropped` counts the printed lines the reply leaves out, those before the last `tail` and those older than the 256 KiB ring. The call's own deadline bounds it. For a long or interactive job use start. Read files with files.read, not run.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Run {
@@ -154,7 +154,7 @@ impl JsonSchema for Run {
     }
 }
 
-/// One job (with its `cwd`; read its output with `tail`/`grep`), or, with no job_id, every job of this agent, short: {job_id, status, exit_code, started_at, pty} (its command and output are asked by its job_id). A job's id is its kernel task id: `ps` lists it, `cancel task_id=` kills it. Returns {jobs:[…]}.
+/// One job (with its `cwd`; read its output with `tail`/`grep`), or, with no job_id, every job of this agent, short: {job_id, status, exit_code, started_at, pty} (its command and output are asked by its job_id). A job's id is its kernel task id: `cancel task_id=` kills it. Returns {jobs:[…]}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Status {
@@ -162,23 +162,23 @@ pub struct Status {
     pub job_id: Option<i64>,
 }
 
-/// SIGKILL one job (its whole session: the command and everything it launched) or ALL running jobs on this agent. Returns {killed}.
+/// SIGKILL one job (its whole session: the command and everything it launched, what an ended command left running too) or, with no job_id, every job YOU started on this agent. Returns {killed}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Stop {
-    /// The job; absent, every running job.
+    /// The job; absent, every job you started.
     pub job_id: Option<i64>,
 }
 
-/// SIGINT one job or ALL running jobs on this agent. Returns {interrupted}.
+/// Ctrl-C one running job or, with no job_id, every running job YOU started on this agent. Returns {interrupted}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Interrupt {
-    /// The job; absent, every running job.
+    /// The job; absent, every running job you started.
     pub job_id: Option<i64>,
 }
 
-/// Drop finished jobs (one, or all non-running) from the RAM. Returns {cleared}.
+/// Drop finished jobs (one, or all) from the RAM; one whose command left something running is kept until `stop` kills that. Returns {cleared}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Clear {
@@ -212,7 +212,7 @@ pub struct Resize {
     pub rows: u16,
 }
 
-/// Flow control from a streaming consumer (an xterm acks each `output` chunk after parsing it): the reader pauses past 100K unacked chars and resumes under 5K. After an `output` replay the reader does not pause for the backlog until this viewer's first ack or its stream ends. Returns {unacked, paused}.
+/// Flow control from a streaming consumer (an xterm acks each `output` chunk after parsing it): from a job's first ack on, the reader pauses past 100K unacked chars and resumes under 5K; with nothing watching this agent it does not pause. After an `output` replay it does not pause until the next ack. Returns {unacked, paused}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Ack {
@@ -232,7 +232,7 @@ pub struct Output {
     pub max_bytes: Option<u64>,
 }
 
-/// The last lines a job has printed SO FAR — running or ended, pipe or PTY. Returns {job_id, status, lines:[{n, stream, line}], printed, dropped}.
+/// The last lines a job has printed SO FAR — running or ended, pipe or PTY. Returns {job_id, status, lines:[{n, stream, line}], printed, dropped}; `dropped` counts the printed lines the reply leaves out, those before the last `lines` and those older than the 256 KiB ring.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Tail {
@@ -355,6 +355,7 @@ pub struct Declared {
     pub description: Option<String>,
     /// The JSON schema of its arguments (`type: object`, `properties`, `required`).
     #[serde(rename = "inputSchema")]
+    #[schemars(with = "Option<fantastic_kernel::verbs::SchemaWords>")]
     pub input_schema: Option<Map<String, Value>>,
 }
 

@@ -26,8 +26,8 @@
 //!   8. a bridge to a dead port: `boot` fails with an error, bounded (no hang);
 //!      `forward` is refused `not_connected`;
 //!   9. the peer dies: `connected:false` (bounded poll), `forward` is refused promptly;
-//!      the peer comes back on the same port: still down (the readme: no
-//!      auto-reconnect), `reconnect` → booted, `forward` reaches it again.
+//!      the peer comes back on the same port: the bridge redials it by itself (bounded
+//!      poll, no `reconnect` sent) and `forward` reaches it again; `reconnect` → booted.
 //!
 //! relay_connector, against a stub relay (the relay's routing):
 //!  10. both kernels' connectors dial it with the password from their credential
@@ -501,13 +501,16 @@ async fn dead_peer_checks(k: &HostKernel, mut p: HostKernel, pspec: &KernelSpec,
     c.need(truthy(&f["error"]) && dt < 5.0, format!("forward to the dead peer refused in {dt:.1}s: {}", short(&f)));
 
     let p2 = boot_kernel(pspec, pwork, Some(port)).await?;
-    let still = send(k, "br", json!({"type": "reflect"})).await?;
-    c.need(still["connected"] == false, format!("peer back on :{port} — no auto-reconnect (readme): connected={}", still["connected"]));
-    let rc = send(k, "br", json!({"type": "reconnect"})).await?;
-    c.need(rc["booted"] == true, format!("reconnect: {}", short(&rc)));
+    // the bridge's own redial: its longest wait between two dials is 30 s
+    let up = poll(Duration::from_secs(45), Duration::from_millis(200), || async {
+        Ok((send(k, "br", json!({"type": "reflect"})).await?["connected"] == true).then_some(()))
+    }).await?;
+    c.need(up.is_some(), format!("peer back on :{port} → {rt} bridge redials it by itself"));
     let root = send(&p2, &p2.root_id.clone(), json!({"type": "reflect"})).await?["id"].clone();
     let rr = send(k, "br", json!({"type": "forward", "target": "kernel_state", "payload": {"type": "reflect"}})).await?;
     c.need(rr["id"] == root && truthy(&root), format!("forward reaches the revived peer (guid is not on a rest reflect; root {} vs {root})", rr["id"]));
+    let rc = send(k, "br", json!({"type": "reconnect"})).await?;
+    c.need(rc["booted"] == true, format!("reconnect: {}", short(&rc)));
     Ok(p2)
 }
 

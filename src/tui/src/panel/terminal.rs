@@ -141,6 +141,29 @@ impl TerminalPanel {
         }
     }
 
+    /// Pasted text as ONE write: line ends as Enter sends them, between the paste marks when
+    /// the program asked for them.
+    pub fn paste(&mut self, s: &str, out: &mut Vec<Cmd>) {
+        let s = s.replace("\r\n", "\r").replace('\n', "\r");
+        self.typed(
+            if self.screen.screen().bracketed_paste() {
+                format!("\x1b[200~{s}\x1b[201~")
+            } else {
+                s
+            },
+            out,
+        );
+    }
+
+    /// What the person typed goes to the program, and the pane follows its screen again.
+    fn typed(&mut self, data: String, out: &mut Vec<Cmd>) {
+        if self.scrollback > 0 {
+            self.scrollback = 0;
+            self.screen.set_scrollback(0);
+        }
+        self.write(data, out);
+    }
+
     fn write(&self, data: String, out: &mut Vec<Cmd>) {
         // Keys before a job exists, or after it exited, have nowhere to go.
         let Some(job) = self.job.as_ref().filter(|_| !self.closed) else {
@@ -206,11 +229,7 @@ impl Panel for TerminalPanel {
                 return Handled::Yes;
             }
             if let Some(data) = Self::bytes_of(k) {
-                if self.scrollback > 0 {
-                    self.scrollback = 0;
-                    self.screen.set_scrollback(0);
-                }
-                self.write(data, out);
+                self.typed(data, out);
             }
             return Handled::Yes;
         }

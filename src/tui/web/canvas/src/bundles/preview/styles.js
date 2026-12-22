@@ -40,6 +40,10 @@ const CSS = `
   .preview-view .tk-num { color: ${tok("color.syntax.number")}; }
   .preview-view .tk-type { color: ${tok("color.syntax.type")}; }
   .preview-view .tk-punct { color: ${tok("color.syntax.punct")}; }
+  /* a picture and a PDF */
+  .preview-view .pv-img { flex: 1; min-height: 0; display: grid; place-items: center; overflow: auto; padding: 8px; }
+  .preview-view .pv-img img { max-width: 100%; max-height: 100%; object-fit: contain; }
+  .preview-view object.pv-pdf { flex: 1; width: 100%; border: 0; }
   /* a folder's entries */
   .preview-view .pv-dir { flex: 1; overflow: auto; padding: 6px 0; }
   .preview-view .pv-dir .e { display: flex; gap: 10px; padding: 2px 12px; }

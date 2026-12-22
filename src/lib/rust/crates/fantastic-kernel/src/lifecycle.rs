@@ -358,10 +358,12 @@ impl Kernel {
     ) -> Result<AskerCreate, Value> {
         let supplied = record.get("id").and_then(Value::as_str).map(str::to_string);
         let Some(asker) = crate::send::origin_scope() else {
+            // The plain answer on purpose (#1292): with no origin scope there is no asker
+            // whose `can` lines could be listed.
             return Err(crate::refusal::unknown_agent(parent.as_str()));
         };
         let Some(p) = self.resolve_target(parent.as_str()) else {
-            return Err(crate::refusal::unknown_agent(parent.as_str()));
+            return Err(self.unknown_to(asker.as_ref(), parent.as_str()));
         };
         let bundle = record
             .get("handler_module")
@@ -438,6 +440,27 @@ impl Kernel {
             }
         }
         Ok(AskerCreate { id, forced })
+    }
+}
+
+/// The values the create lines of a record's `can` hold (`create.what.{bundle}.{field}`)
+/// read by that bundle's record: they are set on, and compared with, the records it makes.
+pub(crate) fn read_create_lines(kernel: &Kernel, meta: &mut Map<String, Value>) {
+    let Some(Value::Object(can)) = meta.get_mut("can") else {
+        return;
+    };
+    let whats = can
+        .values_mut()
+        .filter_map(|line| line.get_mut("create")?.get_mut("what")?.as_object_mut());
+    for (name, fields) in whats.flat_map(Map::iter_mut) {
+        let (Some(bundle), Value::Object(set)) = (kernel.bundles.get(name), &*fields) else {
+            continue;
+        };
+        if let Some(read) =
+            crate::verbs::read_record(set, &crate::declared::record::RECORD, bundle.record())
+        {
+            *fields = Value::Object(read);
+        }
     }
 }
 
@@ -531,7 +554,7 @@ fn stage(
     // `parent_id` NAMES THE OWNER. It is a real, REQUIRED argument — resolved
     // like a send target (the reserved `kernel` address included), never defaulted.
     let Some(parent) = kernel.resolve_target(pid) else {
-        return Err(crate::refusal::unknown_agent(pid));
+        return Err(kernel.unknown_to(caller, pid));
     };
     let parent = &parent;
 
@@ -574,6 +597,15 @@ fn stage(
         }
     }
 
+    // THE FIELDS AS THE RECORD TYPES THEM, before a line's value is set beside them; what
+    // does not read is refused with the rest below.
+    if let Some(read) =
+        crate::verbs::read_record(&meta, &crate::declared::record::RECORD, bundle.record())
+    {
+        meta = read;
+    }
+    read_create_lines(kernel, &mut meta);
+
     // NO FIELD, NO SET (rule 8): the lines' forced values over the bundle's and the
     // creator's, and every key named by the caller's lines and the cap's.
     let mut can_forced = false;
@@ -588,7 +620,7 @@ fn stage(
     // bundle's own check first: the target's bundle judges them through its
     // shared entry (the declared shape of `can` included); the kernel only routes
     // the refusal. Then the `can` lines against the legal shape.
-    bundle.check_write("create_agent", &meta, &Map::new(), None)?;
+    let mut meta = bundle.check_write("create_agent", &meta, &Map::new(), None)?;
     if let Some(why) = bad_can(&meta) {
         return Err(crate::refusal::refusal(crate::refusal::INVALID_META, &why));
     }
@@ -620,7 +652,7 @@ fn stage(
         } else {
             meta.insert(
                 "can".to_string(),
-                crate::authz::glue::within_cap(kernel, &id, Some(&parent.id), &can),
+                crate::authz::glue::within_cap(kernel, &id, Some(&parent.id), &can, None),
             );
         }
     }
@@ -866,11 +898,11 @@ async fn announce(kernel: &Arc<Kernel>, staged: Staged) -> Value {
     let boot = Box::pin(kernel.announce(&new_agent, json!({"type": "boot"}))).await;
     let new_id = new_agent.id.clone();
     // BRANCH ON THE OUTCOME STATUS, not on the reply shape. A handler that
-    // RAISED settles `failed` and is the one case that prints — on stdout,
+    // RAISED settles `failed` and is the one case that is logged,
     // with the result's text. A boot that merely answered `{error:…}`
     // (`errored`) or completed prints nothing — no WARN for every refusal.
     if let Some(boot) = boot.filter(|b| b.status == crate::outcome::Status::Failed) {
-        println!("  [create_agent] {} boot failed: {}", new_id.0, boot.result);
+        crate::elog!("  [create_agent] {} boot failed: {}", new_id.0, boot.result);
     }
     // Lifecycle event on the PARENT's inbox, not the root's: whoever watches an
     // agent for new children still sees them arrive. Kernel bookkeeping too —
@@ -992,7 +1024,7 @@ pub(crate) async fn delete_agent(
     // THE ONE REFUSAL SHAPE, py-canonical: a code to branch on and `deleted:false`
     // so a caller reading that field is not told a typo succeeded.
     let unknown = || {
-        let mut r = crate::refusal::unknown_agent(id_str);
+        let mut r = kernel.unknown_to(caller, id_str);
         crate::refusal::with(&mut r, "deleted", json!(false));
         r
     };
@@ -1078,7 +1110,7 @@ pub(crate) async fn delete_agent(
     if let Some(p) = &parent {
         let rec = target.record();
         let mut receivers = vec![p.id.clone()];
-        receivers.extend(p.watchers().iter().cloned());
+        receivers.extend(p.watchers().iter().map(|w| w.id.clone()));
         for r in receivers {
             if kernel
                 .record_cut_for(Some(&r), &target, rec.clone())
@@ -1109,6 +1141,9 @@ pub(crate) async fn delete_agent(
         .lock()
         .expect("deleted poisoned")
         .extend(gone.iter().cloned());
+    // THE LINES GO FIRST, so the records that held them are queued for the disk before any
+    // folder of the subtree is; and once more after, for a line written while the hooks ran
+    drop_lines_on(kernel, &gone);
     cascade_delete(kernel, &target).await;
     drop_lines_on(kernel, &gone);
     if keep {
@@ -1155,17 +1190,20 @@ pub(crate) async fn delete_agent(
 
 /// NO LINE OUTLIVES ITS TARGET (#918): every line naming a deleted id goes from
 /// the record that holds it (the kernel's own edit), so an id made again later
-/// inherits no old line.
+/// inherits no old line. The lines a create line forces too: the agents it makes would
+/// be given them. Deepest holders first: a create line stands only while its parent's
+/// forces the same values, so the parent's changes after it.
 fn drop_lines_on(kernel: &Kernel, gone: &[AgentId]) {
-    for holder in kernel.line_holders(gone) {
+    let mut holders = kernel.line_holders(gone);
+    holders.sort_by_cached_key(|h| {
+        let a = kernel.agents.get(h).map(|e| Arc::clone(&e));
+        std::cmp::Reverse(a.map_or(0, |a| kernel.ancestor_chain(&a).len()))
+    });
+    for holder in holders {
         if gone.contains(&holder) {
             continue;
         }
-        let dropped = kernel.edit_can(&holder, |can, _| {
-            let before = can.len();
-            can.retain(|t, _| !gone.iter().any(|g| g.as_str() == t));
-            Ok(can.len() != before)
-        });
+        let dropped = kernel.edit_can(&holder, |can, _| Ok(take_lines_on(can, gone)));
         if let Err(e) = dropped {
             crate::elog!(
                 "  [delete_agent] the lines of {} on a deleted agent stay: {e}",
@@ -1173,6 +1211,27 @@ fn drop_lines_on(kernel: &Kernel, gone: &[AgentId]) {
             );
         }
     }
+}
+
+/// Take the lines on `gone` out of `can` and out of every `can` its create lines force.
+/// Whether any went.
+fn take_lines_on(can: &mut Map<String, Value>, gone: &[AgentId]) -> bool {
+    let before = can.len();
+    can.retain(|t, _| !gone.iter().any(|g| g.as_str() == t));
+    let mut took = can.len() != before;
+    for entry in can.values_mut() {
+        let what = entry.pointer_mut("/create/what");
+        for fields in what
+            .and_then(Value::as_object_mut)
+            .into_iter()
+            .flat_map(Map::values_mut)
+        {
+            if let Some(Value::Object(forced)) = fields.get_mut("can") {
+                took |= take_lines_on(forced, gone);
+            }
+        }
+    }
+    took
 }
 
 fn subtree_ids(kernel: &Arc<Kernel>, agent: &Arc<Agent>, out: &mut Vec<AgentId>) {
@@ -1195,7 +1254,7 @@ pub(crate) async fn cascade_delete(kernel: &Arc<Kernel>, target: &Arc<Agent>) {
             Box::pin(cascade_delete(kernel, &child)).await;
         }
     }
-    // on_delete hook. The exact stdout line
+    // on_delete hook. The exact log line
     // (`  [cascade] <id> bundle on_delete raised: <e>`) — a
     // hook that raises is logged and the cascade still continues; delete is
     // not refusable. The hook is the agent's own code, so the kernel runs it AS
@@ -1205,7 +1264,7 @@ pub(crate) async fn cascade_delete(kernel: &Arc<Kernel>, target: &Arc<Agent>) {
         if let Some(bundle) = kernel.bundles.get(hm) {
             let hook = bundle.on_delete(&target.id, kernel);
             if let Err(e) = crate::send::as_agent(&target.id, hook).await {
-                println!("  [cascade] {} bundle on_delete raised: {e}", target.id.0);
+                crate::elog!("  [cascade] {} bundle on_delete raised: {e}", target.id.0);
             }
         }
     }

@@ -3,7 +3,6 @@
 //!
 //! ```text
 //!   <home>/
-//!   ├── user/keys/                 the stored keys (refs + hosts shown, never values)
 //!   └── fantastics/                0700   one FOLDER per registered fantastic
 //!       └── <guid | name>/         0700   the kernel's guid, or the name given it
 //!           └── fantastic.yaml     0600   {guid, name, path, pid, canvas, stored_at, last_seen}
@@ -39,7 +38,7 @@ use fantastic_kernel::refusal::{refusal, refusal_hint, with, BAD_ARG, NOT_FOUND}
 use fantastic_kernel::{AgentId, Kernel};
 use serde_json::{json, Value};
 
-use crate::{private, private_dirs, read_private, secrets::Secrets, write_private};
+use crate::{is_staged, private, private_dirs, read_private, write_private};
 
 /// The `handler_module` this bundle answers to.
 pub const HANDLER_MODULE: &str = "user_store.tools";
@@ -51,8 +50,8 @@ pub mod verbs;
 /// declared verbs (`docs`, `reflect`).
 const MAN: &str = include_str!("res/man.txt");
 
-/// Its renderer (an ES module, `export function mount(ctx)`): the switch and name, the
-/// stored locations and the keys.
+/// Its renderer (an ES module, `export function mount(ctx)`): the switch and name and the
+/// stored locations.
 const RENDERER: &str = include_str!("home_renderer.js");
 
 /// The record field holding the switch; absent or anything but `true` = off.
@@ -218,12 +217,6 @@ impl Place {
 
     fn list(&self, me: &Me) -> Result<Value, Value> {
         let home = self.home()?;
-        let keys: Vec<Value> = Secrets::new(Ok(home.to_path_buf()))
-            .every_ref()
-            .map_err(|e| refusal(BAD_ARG, format!("user_store: {e}")))?
-            .into_iter()
-            .map(|(s, r, h)| json!({"store": s, "ref": r, "host": h}))
-            .collect();
         let locations = self.locations(me)?;
         let folder = locations
             .iter()
@@ -233,7 +226,6 @@ impl Place {
             "home": home.display().to_string(),
             "here": {"path": self.here.display().to_string(), "guid": me.guid, "name": me.name,
                      "folder": folder, "stored": folder.is_some(), SWITCH: me.on},
-            "keys": keys,
             "locations": locations,
         }))
     }
@@ -285,16 +277,16 @@ impl Place {
         Ok((target, at))
     }
 
-    /// Remove a fantastic's folder: its `fantastic.yaml`, then the folder — one
-    /// holding anything else is refused, never emptied.
+    /// Remove a fantastic's folder: its `fantastic.yaml` (and what a write of it cut short
+    /// left), then the folder — one holding anything else is refused, never emptied.
     fn remove_folder(dir: &Path) -> Result<(), Value> {
         let file = dir.join(INFO);
-        let others: Vec<String> = fs::read_dir(dir)
+        let (staged, others): (Vec<String>, Vec<String>) = fs::read_dir(dir)
             .map_err(io(dir))?
             .flatten()
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .filter(|n| n != INFO)
-            .collect();
+            .partition(|n| is_staged(n, INFO));
         if !others.is_empty() {
             return Err(refusal(
                 BAD_ARG,
@@ -307,6 +299,9 @@ impl Place {
                     ],
                 ),
             ));
+        }
+        for f in staged.iter().map(|n| dir.join(n)) {
+            fs::remove_file(&f).map_err(io(&f))?;
         }
         fs::remove_file(&file).map_err(io(&file))?;
         fs::remove_dir(dir).map_err(io(dir))
@@ -1318,27 +1313,6 @@ mod tests {
         assert!(bundle
             .check_record("update_agent", json!({SWITCH: "yes"}).as_object().unwrap())
             .is_err());
-    }
-
-    #[test]
-    fn keys_are_listed_from_the_user_dir() {
-        let h = home();
-        let s = Secrets::new(Ok(h.clone()));
-        s.set_mode(crate::secrets::Mode::Plain).unwrap();
-        s.remember_ref("page_credentials", "vllm/box:8000", "box:8000")
-            .unwrap();
-        let st = UserStore::new(Ok(h.clone()), h.parent().unwrap().join("p"));
-        let me = Me {
-            guid: Some("g".into()),
-            on: false,
-            name: None,
-        };
-        let l = st.place.list(&me).unwrap();
-        assert_eq!(
-            l["keys"],
-            json!([{"store": "page_credentials", "ref": "vllm/box:8000", "host": "box:8000"}])
-        );
-        assert!(h.join("user/keys/refs.json").exists());
     }
 
     // ─── the web side: its renderer ─────────────────

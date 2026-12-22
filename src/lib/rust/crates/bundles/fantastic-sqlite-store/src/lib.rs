@@ -45,6 +45,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -55,7 +56,9 @@ use fantastic_kernel::refusal::{
     missing, refusal, refusal_hint, with, BAD_ARG, EXISTS, NOT_ALLOWED, NOT_FOUND, UNHANDLED,
 };
 use fantastic_kernel::{AgentId, Kernel};
-use fantastic_memory_rows::{as_id, may_copy, may_write, row_refs, stage_rows, stage_tables};
+use fantastic_memory_rows::{
+    as_id, image_refs, may_copy, may_write, prunes_all_below, row_refs, stage_rows, stage_tables,
+};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
 
@@ -154,6 +157,15 @@ impl Db<'_> {
             )
             .optional()
             .map(|o| o.is_some())
+    }
+
+    /// Has the owner any row?
+    fn any(&self, owner: &str) -> rusqlite::Result<bool> {
+        self.0.query_row(
+            "SELECT EXISTS (SELECT 1 FROM rows WHERE owner = ?1)",
+            params![owner],
+            |r| r.get(0),
+        )
     }
 
     /// The owner's ids, ascending (ram_store keeps `order` sorted by id).
@@ -602,8 +614,26 @@ fn finish_read(
     Ok(json!({"rows": out, "next": next, "total": total}))
 }
 
+/// Says, when its call's future is dropped (a cancel, a timeout), that nobody waits any more:
+/// a blocking task cannot be aborted, so the statement in it looks at this.
+struct CallGone(Arc<AtomicBool>);
+
+impl Drop for CallGone {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// How many steps of a `query`'s statement run between two looks at [`CallGone`].
+const QUERY_STEPS: i32 = 10_000;
+
 /// `query`, run: one read-only statement over a file of `allowed` (the record's `query_allow`, resolved).
-fn query_run(allowed: Vec<(String, Result<PathBuf, String>)>, a: &verbs::Query) -> Value {
+/// It stops once `gone` says its call is.
+fn query_run(
+    allowed: Vec<(String, Result<PathBuf, String>)>,
+    a: &verbs::Query,
+    gone: Arc<AtomicBool>,
+) -> Value {
     let bad = |arg: &str, msg: String| {
         let mut r = refusal(BAD_ARG, REFUSALS.render("query_bad", &[("msg", &msg)]));
         with(&mut r, "arg", json!(arg));
@@ -675,6 +705,7 @@ fn query_run(allowed: Vec<(String, Result<PathBuf, String>)>, a: &verbs::Query) 
         return db_err(e);
     }
     let _ = conn.busy_timeout(std::time::Duration::from_secs(5));
+    conn.progress_handler(QUERY_STEPS, Some(move || gone.load(Ordering::Relaxed)));
     // Only reads: a select's own reads and functions. Anything else (a write, ATTACH, a pragma) is refused as the statement is prepared.
     conn.authorizer(Some(|ctx: rusqlite::hooks::AuthContext<'_>| {
         use rusqlite::hooks::{AuthAction, Authorization};
@@ -840,9 +871,20 @@ pub fn resolve_path(
 #[derive(Default)]
 pub struct SqliteStoreBundle;
 
-/// One connection per store agent, each behind its own lock, kept on the kernel.
+/// One connection per store agent, each behind its own lock, kept on the kernel; and per
+/// store the lock its file is opened under, so callers that come together open it once.
 #[derive(Default)]
-struct Conns(Mutex<HashMap<String, Arc<Mutex<Connection>>>>);
+struct Conns(
+    Mutex<HashMap<String, Arc<Mutex<Connection>>>>,
+    Mutex<HashMap<String, Arc<Mutex<()>>>>,
+);
+
+impl Conns {
+    fn get(&self, id: &AgentId) -> Option<Arc<Mutex<Connection>>> {
+        let open = self.0.lock().expect("sqlite_store poisoned");
+        open.get(&id.0).map(Arc::clone)
+    }
+}
 
 const CONNS: &str = "sqlite_store.conns";
 
@@ -913,13 +955,23 @@ fn close_all_within(kernel: &Kernel, wait: std::time::Duration) -> Vec<String> {
 impl SqliteStoreBundle {
     /// The store's connection, opened (and the schema ensured) on first use.
     fn conn(&self, id: &AgentId, kernel: &Arc<Kernel>) -> Result<Arc<Mutex<Connection>>, Value> {
-        if let Some(c) = conns(kernel)
-            .0
+        let all = conns(kernel);
+        if let Some(c) = all.get(id) {
+            return Ok(c);
+        }
+        let opening = Arc::clone(
+            all.1
+                .lock()
+                .expect("sqlite_store poisoned")
+                .entry(id.0.clone())
+                .or_default(),
+        );
+        // a panic in another caller's open left nothing half done here
+        let _one = opening
             .lock()
-            .expect("sqlite_store poisoned")
-            .get(&id.0)
-        {
-            return Ok(Arc::clone(c));
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(c) = all.get(id) {
+            return Ok(c);
         }
         let path =
             resolve_path(&record(kernel, id), kernel, &own_root(kernel, id)).map_err(|e| {
@@ -978,12 +1030,10 @@ impl SqliteStoreBundle {
                 .map_err(db_err)?;
         }
         let c = Arc::new(Mutex::new(c));
-        conns(kernel)
-            .0
+        all.0
             .lock()
             .expect("sqlite_store poisoned")
-            .entry(id.0.clone())
-            .or_insert_with(|| Arc::clone(&c));
+            .insert(id.0.clone(), Arc::clone(&c));
         Ok(c)
     }
 
@@ -997,9 +1047,9 @@ impl SqliteStoreBundle {
         self.tx_folding(id, kernel, f, false).await
     }
 
-    /// [`Self::tx`]; with `fold_wal`, a commit that pruned rows is followed, under the same hold of
-    /// the connection, by a checkpoint into the file that truncates the WAL, so the pruned text is
-    /// gone from the disk and not only from the tables.
+    /// [`Self::tx`]; with `fold_wal`, a commit is followed, under the same hold of the connection,
+    /// by a checkpoint into the file that truncates the WAL, so what a prune removed (text, or an
+    /// image alone) is gone from the disk and not only from the tables.
     async fn tx_folding<F>(&self, id: &AgentId, kernel: &Arc<Kernel>, f: F, fold_wal: bool) -> Value
     where
         F: FnOnce(&Db<'_>) -> Result<Value, Value> + Send + 'static,
@@ -1019,11 +1069,7 @@ impl SqliteStoreBundle {
             match out {
                 Ok(v) => match tx.commit() {
                     Ok(()) => {
-                        if fold_wal
-                            && v.get("pruned")
-                                .and_then(Value::as_u64)
-                                .is_some_and(|n| n > 0)
-                        {
+                        if fold_wal {
                             let _ = c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
                         }
                         v
@@ -1074,7 +1120,9 @@ impl SqliteStoreBundle {
     /// `query` opens its own read-only connection and may run long: on the blocking pool.
     async fn query(&self, id: &AgentId, a: verbs::Query, kernel: &Arc<Kernel>) -> Value {
         let allowed = self.allowed(id, kernel);
-        blocking(move || query_run(allowed, &a)).await
+        let gone = Arc::new(AtomicBool::new(false));
+        let _call = CallGone(Arc::clone(&gone));
+        blocking(move || query_run(allowed, &a, gone)).await
     }
 
     async fn reflect(&self, id: &AgentId, kernel: &Arc<Kernel>) -> Value {
@@ -1389,6 +1437,7 @@ impl SqliteStoreBundle {
         let wanted: HashSet<i64> = a.ids.iter().flatten().copied().collect();
         let keep: Vec<Value> = a.keep.clone().unwrap_or_default();
         let before = a.before_id;
+        let all_below = prunes_all_below(&a);
         // The WAL still holds the old frames: the commit is followed by a checkpoint that
         // folds them into the file and truncates it.
         self.tx_folding(
@@ -1398,6 +1447,10 @@ impl SqliteStoreBundle {
                 // the doomed ids are chosen in SQL: no document is loaded to test its `kind`
                 let doomed = db.doomed(&owner, before, &wanted, &keep).map_err(db_err)?;
                 let n = db.delete(&owner, &doomed).map_err(db_err)?;
+                if all_below && !db.any(&owner).map_err(db_err)? {
+                    db.0.execute("DELETE FROM blobs WHERE owner = ?1", params![owner])
+                        .map_err(db_err)?;
+                }
                 Ok(json!({"pruned": n}))
             },
             true,
@@ -1473,6 +1526,15 @@ impl SqliteStoreBundle {
             }
             let n = rows.len();
             db.insert(&to, &rows).map_err(db_err)?;
+            // the images the rows name go with them: the bytes are kept per owner
+            for image in rows.iter().flat_map(image_refs) {
+                db.0.execute(
+                    "INSERT OR REPLACE INTO blobs (owner, ref, media_type, data)
+                     SELECT ?1, ref, media_type, data FROM blobs WHERE owner = ?2 AND ref = ?3",
+                    params![to, from, image],
+                )
+                .map_err(db_err)?;
+            }
             Ok(json!({"ids": ids, "copied": n}))
         })
         .await
@@ -1484,8 +1546,9 @@ impl SqliteStoreBundle {
             Err(e) => return e,
         };
         self.tx(id, kernel, move |db| {
-            // The WHOLE store is replaced, in this one transaction.
-            db.0.execute_batch(STORE_TEXTS.text("wipe_all"))
+            // Every row and fold is replaced, in this one transaction. The raw bytes stay: a
+            // dump never shows them, so the tables say nothing of them.
+            db.0.execute_batch(STORE_TEXTS.text("wipe_tables"))
                 .map_err(db_err)?;
             let mut rows = 0usize;
             for (owner, rs) in &staged.rows {
@@ -1749,6 +1812,9 @@ impl Handler for SqliteStoreBundle {
             .lock()
             .expect("sqlite_store poisoned")
             .remove(&agent_id.0);
+        if fantastic_kernel::lifecycle::keep_memory(kernel, agent_id) {
+            return Ok(());
+        }
         let path = resolve_path(
             &record(kernel, agent_id),
             kernel,

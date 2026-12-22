@@ -4,7 +4,7 @@
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-use crate::layout::Zone;
+use crate::layout::{Node, Zone};
 
 /// Dock agent `id` onto `target`, one of the group's members: the centre is a tab beside it, an edge a split on that side. An agent already among the target's tabs is only shown. The agent keeps its place in the agent tree. Answers {layout, alone}; `alone` is true when fewer than two members are left: the group is then no group, and the canvas deletes it.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -34,7 +34,7 @@ pub struct Undock {
 #[serde(deny_unknown_fields)]
 pub struct Layout {
     /// The new tree: `leaf {id}`, `tabs {active, items}` or `split {dir, sizes, items}`.
-    pub layout: serde_json::Value,
+    pub layout: Node,
 }
 
 fantastic_kernel::verbs! {

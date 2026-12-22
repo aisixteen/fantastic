@@ -77,7 +77,7 @@ the key was read for {read_for}, not for {asked}
 {backend}: credential {ref} in {store}: {field} is not a legal HTTP header value (a control or non-ASCII character, or whitespace at an edge) — store it again without
 
 @@ credentials.none_named
-{backend}: no `credentials` on {id} — name the key's credential store and ref (update_agent {id} credentials={{store: <id>, ref: <ref>}})
+{backend}: no `credentials` on {id} — name the key's credential store and ref (the verb `update_agent` sets it: `credentials` holds `store` and `ref`)
 
 @@ credentials.no_field
 {backend}: credential {ref} in {store} has no {field} field
@@ -136,6 +136,9 @@ complete: image ref {ref} of this request did not arrive on the binary path
 @@ remote.no_model
 complete: no model — the chat names none, this provider has no {default_field}, and its server names none ({why})
 
+@@ remote.no_models
+models: this provider's record names no `models` and no `model`, and no default is set
+
 @@ remote.not_a_model
 set_default_model: `{m}` is not one of this provider's models {names}
 
@@ -169,6 +172,9 @@ ai_chat: complete on `{provider}` ended {status}: {result}
 @@ remote.is_agent
 ai_chat: provider `{provider}` is an agent: its requests are `complete` calls
 
+@@ recall.why_place
+<one sentence>
+
 @@ recall.prompt
 You are rebuilding your own working context. Below is the HEAD of your
 conversation as one line per row: id · kind · title · size · ↑parent. Fold rows stand for
@@ -177,8 +183,8 @@ DIGEST resolution; your budget for the body is {budget} tokens and the digests u
 {used}. Replies ALREADY IN THIS HISTORY (their calls need not be repeated; the task itself may be unfinished):
 {done}
 Choose which rows you want IN FULL next pass (expansions cost their size) and say in one
-sentence why. Reply JSON only:
-{"expand": [<id>, ...], "why": "<one sentence>"}
+sentence why. Reply with this alone, the ids and the sentence yours:
+{answer}
 
 {lines}
 
@@ -192,7 +198,7 @@ new fold
 {verb}: a pass is running for {agent_id}
 
 @@ recall.running_hint
-fold once the running pass has answered
+call it once the running pass has answered
 
 @@ recall.caching_hint
 set caching to none or provider_cache
@@ -252,13 +258,16 @@ mechanical fit
 [recall {rid} · kept {kept} rows, {expanded} in full] {why}{live_txt}
 
 @@ route.no_target
-no target_id, so nothing was dispatched — a send must name the AGENT it goes to: "routing": {"target_id": "agent"}, "payload": {"type": "verb"}. Send `kernel` the verb `reflect` for the list of agent ids.
+no target_id, so nothing was dispatched — a send must name the AGENT it goes to, as `target_id` in `routing`, and its verb, as `type` in `payload`. Send `kernel` the verb `reflect` for the list of agent ids.
 
 @@ route.no_payload
-send to {target} carried no payload, so nothing was dispatched. A call names its verb in `type`, e.g. "type": "reflect".
+send to {target} carried no payload, so nothing was dispatched. A call names its verb as `type` in `payload`, `reflect` for one.
 
 @@ route.resend
-{target} {verb} {shown} — re-send it; the output may differ
+{call} — send it again; the output may differ
+
+@@ route.resend_cut
+{call} — shown with its long texts cut at `…`: to run it again, send it with those texts whole; the output may differ
 
 @@ asked.no_task
 {who}: inquiry outside a task — nothing to answer under
@@ -272,17 +281,14 @@ inquiry_answer: nothing asked you in this run — an answer goes to an inquiry y
 @@ route.placeholder
 that is the PLACEHOLDER, not an answer — `answer` came back as {answer}. Say what you actually concluded.
 
-@@ route.keep_takes
-keep: it takes `of` the id of the reply and `summary` what to keep of it
+@@ route.deadline_line
+(deadline {deadline}s)
 
 @@ route.exec_job_open
 [exec job 
 
 @@ route.reply_to_unknown
 reply_to={reply_to} names no agent, so nothing was dispatched to {target}. `reply_to` is where this call's reply goes (left out: back to you) and never reaches the target — an argument of the target's verb needs the name its docs give.
-
-@@ route.text_or_int
-text or an integer
 
 @@ route.deadline
 your message to {target} hit its {deadline}s deadline → dead letter {pid}; resend or drop
@@ -352,8 +358,8 @@ fold: the summary of rows {from}…{to} was {how} its {budget}-token budget afte
 @@ fold.cut_off_at
 cut off at
 
-@@ strategies.stub_summary
-[Earlier conversation omitted — summary unavailable]
+@@ strategies.no_summary
+The model gave no summary of the earlier conversation.
 
 @@ strategies.summarize
 Summarize the conversation excerpt below concisely, PRESERVING names, decisions, facts, preferences, and unresolved tasks. Output ONLY the summary.
@@ -443,7 +449,7 @@ store (stale array)
 You are `{id}`. {reflect}
 
 @@ projection.too_small
-the system prompt ({sys_tokens} tok) leaves no room in the {window}-token window for even one message; reduce agents/menu or raise context_window
+the newest message ({last_tokens} tok) and the system prompt ({sys_tokens} tok) do not fit in the {window}-token window together; send a shorter message, reduce agents/menu or raise context_window
 
 @@ projection.unknown_strategy
 {name}: unknown context_strategy {value} (valid: {valid})
@@ -482,10 +488,10 @@ git push --force
  before you answered
 
 @@ history.verbs_hint
-the verbs {target} answers: send {target} {{type: reflect, tier: oneliners}}
+the verbs {target} answers: send {target} the verb `reflect` with the `tier` `oneliners`
 
 @@ history.call_hint
-how to call it: send {target} {{type: reflect, verb: '{verb}', tier: detailed}}
+how to call it: send {target} the verb `reflect` with `{verb}` as `verb` and the `tier` `detailed`
 
 @@ pass.our_form
 {id}: our call form in message {i} ({role}): {shown}
@@ -493,14 +499,8 @@ how to call it: send {target} {{type: reflect, verb: '{verb}', tier: detailed}}
 @@ pass.native_block
 a native call block ({o}) in message {i}
 
-@@ dialect.xml_name_markup
-xml: the call name `{name}` holds markup
-
 @@ dialect.xml_args_not_object
 xml: a call's arguments are not an object
-
-@@ dialect.xml_arg_markup
-xml: the argument name `{k}` holds markup
 
 @@ dialect.args_not_object
 a call's arguments are not an object
@@ -531,6 +531,9 @@ a call's arguments are not an object
 
 @@ dialect.call_ends
 {id}: a call turn ends unlike a plain turn
+
+@@ dialect.reply_frame
+{id}: its template writes no turn that answers a call
 
 @@ dialect.no_parser
 no crate parser {parser}
@@ -596,7 +599,7 @@ watch: {watcher} has no registered inbox, so nothing would read the row events
 register the reader first — ctx.ensure_inbox({watcher}) — then watch
 
 @@ memory.no_store
-{self_id}: no `memory_store_id` — an AI agent keeps its conversation in a memory store and runs without none. Create one (e.g. a ram_store), set memory_store_id on {self_id}, and give {self_id} a line on it (can: {{<store>: {{call: [append, read, search]}}}})
+{self_id}: no `memory_store_id` — an AI agent keeps its conversation in a memory store and runs without none. Create one (e.g. a ram_store), set memory_store_id on {self_id}, and give {self_id} a line on it (in its `can`, the store with `call` of `append`, `read` and `search`)
 
 @@ memory.store_failed
 {self_id}: memory store {store} {verb} failed: {err}{hint}

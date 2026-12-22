@@ -103,6 +103,9 @@ pub struct App {
     // ── the live picture ─────────────────────────────────────────────────
     pub store: Store,
     pub tasks: Vec<Task>,
+    /// What each chat's own calls run (#1290): its exec jobs and monitors, from the rows its
+    /// view reads.
+    pub runs: crate::runs::Runs,
     /// Agents whose work finished since the last look, so the tree can show a
     /// settled agent differently from an idle one.
     pub done: HashSet<AgentId>,
@@ -134,7 +137,8 @@ pub struct App {
     pub stale: bool,
     pub quit: bool,
     /// The event being applied came from a THIN CLIENT's View (`share`): a quit
-    /// gesture then detaches that client instead of ending the kernel.
+    /// gesture then detaches that client instead of ending the kernel. Set while that
+    /// View is drawn too: its help says so.
     pub remote: bool,
     /// Set by `leave` under `remote`; the ViewModel detaches the client.
     pub detach: bool,
@@ -151,14 +155,17 @@ pub struct App {
     /// Per agent, where the last read that RETURNED ended — the cursor the next
     /// incremental read continues from ([`fantastic_host::model::RowsAfter`]: the
     /// agent's own rows by position, the execution rows by id). Kept apart from the
-    /// pane store, which drops rows it does not show (execution rows), so an agent
-    /// with none shown would otherwise be re-read from row zero on every tick.
+    /// pane store, which keeps only the rows a panel draws.
     row_cursor: HashMap<AgentId, fantastic_host::model::RowsAfter>,
     /// Agents whose row read is in flight: no second read is issued until its
     /// answer lands (a slow first read would otherwise be repeated, cursorless,
     /// on every tick — measured 3× a 9 MB read while a canvas loaded).
     rows_inflight: HashSet<AgentId>,
     last_ps: Option<Instant>,
+    /// The chat whose jobs and monitors were last read where they run (#1290), and whether
+    /// its rows changed what it runs since: its list is read again.
+    runs_of: Option<AgentId>,
+    runs_due: bool,
     last_tree: Option<Instant>,
     reflect_asked: HashSet<AgentId>,
     watched: HashSet<AgentId>,
@@ -196,6 +203,7 @@ impl App {
             filtering: false,
             store: Store::default(),
             tasks: Vec::new(),
+            runs: crate::runs::Runs::default(),
             done: HashSet::new(),
             ratatui: HashSet::new(),
             views: HashMap::new(),
@@ -231,6 +239,8 @@ impl App {
             row_cursor: HashMap::new(),
             rows_inflight: HashSet::new(),
             last_ps: None,
+            runs_of: None,
+            runs_due: false,
             last_tree: None,
             reflect_asked: HashSet::new(),
             watched: HashSet::new(),
@@ -805,7 +815,26 @@ impl App {
             }
             Got::Agents { records } => {
                 self.records = records.into_iter().map(|r| (r.id.clone(), r)).collect();
+                // a chat gone takes what its calls ran with it (#1290)
+                let records = &self.records;
+                self.runs.retain(|c| records.contains_key(c));
                 self.ask_renderers();
+                self.dirty = true;
+            }
+            Got::Runs {
+                chat,
+                on,
+                job,
+                seq,
+                reply,
+            } => {
+                let moved = match job {
+                    Some(id) => self.runs.job_read(&chat, seq, id, &reply),
+                    None => self.runs.monitors_read(&chat, seq, &on, &reply),
+                };
+                if moved {
+                    self.reflow();
+                }
                 self.dirty = true;
             }
             Got::Renderer { agent, ratatui } => self.on_renderer(agent, ratatui),
@@ -861,42 +890,74 @@ impl App {
                 self.reflect_asked.insert(agent);
                 self.dirty = true;
             }
-            Got::Sent { target, reply } => {
-                self.on_reply(&target, &reply);
+            Got::Sent {
+                target,
+                reply,
+                panel,
+            } => {
+                self.on_reply(&target, &reply, panel);
             }
-            Got::Refused { what, err } => self.on_refusal(what, err),
+            Got::Refused { what, err, panel } => self.on_refusal(what, err, panel),
         }
     }
 
-    /// A reply to something the human sent. Routed to the panel that asked, which
-    /// is why every panel parses its own replies.
-    fn on_reply(&mut self, target: &AgentId, reply: &Value) {
+    /// `reply` for the panel of `agent`: what its own call answered (`own`), or what the
+    /// person's did. An agent's view takes a reply for the one of the call it has out, so it
+    /// is given only its own; every other panel shows the person's.
+    fn tell_panel(&mut self, agent: &AgentId, reply: &Value, own: bool) {
+        let mut out = Vec::new();
+        if let Some(p) = self.panels.get_mut(agent) {
+            if own || p.kind() != PanelKind::Ratatui {
+                p.on_reply(reply, &mut out);
+            }
+        }
+        self.out.extend(out);
+    }
+
+    /// A reply to something the human sent (or, `own`, the target's pane itself). Routed to
+    /// the panel that asked, which is why every panel parses its own replies.
+    fn on_reply(&mut self, target: &AgentId, reply: &Value, own: bool) {
         // A refusal INSIDE a reply is still data and still belongs on screen.
         if let Some(e) = reply.get("error").and_then(Value::as_str) {
             self.note(format!("{target}: {e}"));
         }
-        let mut out = Vec::new();
-        if let Some(mut p) = self.panels.remove(target) {
-            p.on_reply(reply, &mut out);
-            self.panels.insert(target.clone(), p);
-        }
-        self.out.extend(out);
+        self.tell_panel(target, reply, own);
+        // the act moved the kernel: the target's rows are read on, and the tasks again
         self.last_rows.remove(target);
+        self.last_ps = None;
+        self.ran(target);
         self.dirty = true;
     }
 
-    fn on_refusal(&mut self, _what: What, err: KernelErr) {
+    /// WHAT A CHAT'S OWN CALLS RUN (#1290), from the rows its view read (its `rows` block): a
+    /// change is drawn on its row, and the selected chat's list is read again where it runs.
+    fn ran(&mut self, chat: &AgentId) {
+        let is_chat = self.records.get(chat).is_some_and(|r| {
+            r.handler_module.as_deref() == Some(fantastic_ai_core::chat_bundle::HANDLER_MODULE)
+        });
+        let Some(rows) = self
+            .panels
+            .get(chat)
+            .filter(|_| is_chat)
+            .and_then(|p| p.reply_to("rows"))
+        else {
+            return;
+        };
+        if self.runs.seen(chat, rows) {
+            let shown = self.selected() == Some(chat);
+            self.runs_due |= shown;
+            self.reflow();
+        }
+    }
+
+    fn on_refusal(&mut self, _what: What, err: KernelErr, panel: Option<AgentId>) {
         // The pane that asked shows the answer. A refusal IS the answer, and the
         // statusline can only hold one truncated line of it.
         if let KernelErr::Refused(r) = &err {
             if let Ok(v) = serde_json::to_value(r.as_ref()) {
-                if let Some(agent) = self.selected().cloned() {
-                    if let Some(mut p) = self.panels.remove(&agent) {
-                        let mut out = Vec::new();
-                        p.on_reply(&v, &mut out);
-                        self.panels.insert(agent, p);
-                        self.out.extend(out);
-                    }
+                let own = panel.is_some();
+                if let Some(agent) = panel.or_else(|| self.selected().cloned()) {
+                    self.tell_panel(&agent, &v, own);
                 }
             }
         }
@@ -929,6 +990,7 @@ impl App {
         if full {
             self.last_rows.clear();
             self.last_ps = None;
+            self.runs_due = true;
             self.last_tree = None;
         }
 
@@ -993,6 +1055,19 @@ impl App {
             self.last_ps = Some(now);
             cmds.push(Cmd::Ps);
         }
+        // what the selected chat's own calls run (#1290): read where it runs when it is selected,
+        // and again when its rows changed what it runs; only while its open view shows the list
+        let sel = self.selected().cloned();
+        if std::mem::take(&mut self.runs_due) || sel != self.runs_of {
+            if let Some(chat) = sel.as_ref().filter(|c| self.panels.contains_key(*c)) {
+                let (seq, reads) = self.runs.reads(chat);
+                for (on, job) in reads {
+                    let chat = chat.clone();
+                    cmds.push(Cmd::Runs { chat, on, job, seq });
+                }
+            }
+            self.runs_of = sel;
+        }
         if self.last_tree.is_none() {
             self.last_tree = Some(now);
             cmds.push(Cmd::Tree);
@@ -1034,15 +1109,19 @@ impl App {
             self.note("select an agent first.");
             return;
         };
-        let verb_mode = self.composer.mode == Mode::Verb || self.composer.text.starts_with('/');
+        let verb = self.composer.is_verb();
         let re = self.composer.re.take();
         let Some(line) = self.composer.take() else {
             return;
         };
 
-        if verb_mode && !line.starts_with("/q ") {
+        if verb {
             match Composer::parse_verb(&line) {
-                Ok(payload) => self.out.push(Cmd::Send { target, payload }),
+                Ok(payload) => self.out.push(Cmd::Send {
+                    target,
+                    payload,
+                    panel: false,
+                }),
                 Err(e) => self.note(format!("not a verb call: {e}")),
             }
             return;
@@ -1050,7 +1129,11 @@ impl App {
         let text = Composer::payload_text(&line).to_string();
         let client_id = self.cfg.client_id.clone();
         let payload = say_payload(&target, &text, &client_id, re);
-        self.out.push(Cmd::Send { target, payload });
+        self.out.push(Cmd::Send {
+            target,
+            payload,
+            panel: false,
+        });
     }
 }
 /// The payload a human's message becomes. `re` is what threads an answer onto the row that
@@ -1161,7 +1244,6 @@ mod tests {
             "b starts from its own line"
         );
         app.composer.insert_str("for b");
-        app.composer.mode = Mode::Verb;
         app.sel = at(&app, "a");
         app.composer_follows();
         assert_eq!(
@@ -1175,10 +1257,7 @@ mod tests {
         assert_eq!(app.composer.caret, "half a thought".len());
         app.sel = at(&app, "b");
         app.composer_follows();
-        assert_eq!(
-            (app.composer.text.as_str(), app.composer.mode),
-            ("for b", Mode::Verb)
-        );
+        assert_eq!(app.composer.text, "for b");
         // a send takes the line of the agent it goes to; the one left behind is not sent
         app.submit();
         assert_eq!(app.composer.text, "");
@@ -1281,6 +1360,54 @@ mod tests {
         assert_eq!(asked(&app), 2, "a record whose view changed is asked again");
     }
 
+    /// The person's own message, and any other agent's refusal, may land while the view's
+    /// read is out: neither is taken for that read's reply.
+    #[test]
+    fn a_view_takes_only_the_replies_of_its_own_reads() {
+        let mut app = app_on("worker");
+        renderer(&mut app, "worker", Some(VIEW));
+        app.select("worker".into(), PanelKind::Ratatui);
+        let refused = || {
+            KernelErr::Refused(Box::new(
+                serde_json::from_value(serde_json::json!({"error": "not_allowed"})).unwrap(),
+            ))
+        };
+        let held = |app: &App| app.panels["worker"].reply_to("status").cloned();
+        app.on_got(Got::Sent {
+            target: "worker".into(),
+            reply: serde_json::json!({"accepted": true}),
+            panel: false,
+        });
+        app.on_got(Got::Refused {
+            what: What::Send,
+            err: refused(),
+            panel: None,
+        });
+        assert_eq!(held(&app), None);
+        let state = serde_json::json!({"state": "idle"});
+        app.on_got(Got::Sent {
+            target: "worker".into(),
+            reply: state.clone(),
+            panel: true,
+        });
+        assert_eq!(held(&app), Some(state));
+        // its own refused read ends that read, whichever agent is selected
+        app.out.clear();
+        app.select("worker".into(), PanelKind::Ratatui);
+        app.sel = 0;
+        app.on_got(Got::Refused {
+            what: What::Send,
+            err: refused(),
+            panel: Some("worker".into()),
+        });
+        app.out.clear();
+        app.select("worker".into(), PanelKind::Ratatui);
+        assert!(
+            app.out.iter().any(|c| matches!(c, Cmd::Send { .. })),
+            "the next read goes out"
+        );
+    }
+
     #[test]
     fn an_agent_that_ships_a_view_gets_the_ratatui_panel_when_selected() {
         let mut app = app_on("worker");
@@ -1293,7 +1420,7 @@ mod tests {
         assert!(
             app.out
                 .iter()
-                .any(|c| matches!(c, Cmd::Send { target, payload }
+                .any(|c| matches!(c, Cmd::Send { target, payload, .. }
                 if target == "worker" && payload["type"] == "status")),
             "{:?}",
             app.out.len()
@@ -1363,6 +1490,107 @@ mod tests {
         );
     }
 
+    /// #1290: a chat's jobs and monitors come from the rows its view reads (its own calls'
+    /// replies); the selected chat's are read where they run, once, and again only when its
+    /// rows change what it runs; a row read there that says the job ended takes it off.
+    #[test]
+    fn a_chats_own_calls_run_what_its_rows_say_and_the_selected_chats_are_read_where_they_run() {
+        let chat = fantastic_ai_core::chat_bundle::HANDLER_MODULE;
+        let mut app = app_on("lead");
+        app.link = Link::Up;
+        app.on_got(Got::Agents {
+            records: vec![serde_json::from_value(
+                serde_json::json!({"id": "lead", "handler_module": chat}),
+            )
+            .unwrap()],
+        });
+        // a view whose block reads the chat's `rows`, as the chat's own does
+        let view = r#"{"layout": {"direction": "Vertical", "constraints": [{"Fill": 1}]},
+            "blocks": [{"id": "rows", "widget": "list", "read": {"verb": "rows"}, "items": "rows", "item": [{"path": "content"}]}]}"#;
+        renderer(&mut app, "lead", Some(view));
+        app.select("lead".into(), PanelKind::Ratatui);
+        let runs = |app: &mut App| {
+            app.due()
+                .into_iter()
+                .filter_map(|c| match c {
+                    Cmd::Runs { chat, on, job, seq } => Some((chat, on, job, seq)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert!(runs(&mut app).is_empty(), "it runs nothing yet");
+        // the view's `rows` read answers first (its first block): the chat's own start, and a
+        // person's typed reply that is plain text
+        let row = |id: i64, content: &str, source: &str| serde_json::json!({"id": id, "role": "user", "content": content, "attributes": {"source": source}});
+        let mut rows = vec![
+            row(
+                1,
+                "[reply to 5 · shell start]\n{\"job_id\":7,\"status\":\"running\",\"pty\":false}",
+                "lead",
+            ),
+            row(
+                2,
+                "[reply to 1 · shell start]\n{\"job_id\":8,\"status\":\"running\"}",
+                "client-1",
+            ),
+        ];
+        app.on_got(Got::Sent {
+            target: "lead".into(),
+            reply: serde_json::json!({"rows": rows}),
+            panel: true,
+        });
+        assert_eq!(app.runs.count("lead"), "1 job");
+        let row_count = |app: &App| {
+            app.trows
+                .iter()
+                .find(|r| r.id == "lead")
+                .map(|r| r.runs.clone())
+        };
+        assert_eq!(row_count(&app).as_deref(), Some("1 job"), "on its row");
+        let read = runs(&mut app);
+        assert_eq!(
+            read.iter()
+                .map(|(c, on, job, _)| (c.as_str(), on.as_str(), *job))
+                .collect::<Vec<_>>(),
+            vec![("lead", "shell", Some(7))]
+        );
+        assert!(
+            runs(&mut app).is_empty(),
+            "read once until its rows change it"
+        );
+        let seq = read[0].3;
+        // an answer to an older read is stale: nothing changes
+        app.on_got(Got::Runs {
+            chat: "lead".into(),
+            on: "shell".into(),
+            job: Some(7),
+            seq: seq - 1,
+            reply: serde_json::json!({"jobs": [{"job_id": 7, "status": "done"}]}),
+        });
+        assert_eq!(app.runs.count("lead"), "1 job", "a stale answer");
+        // the job's row read where it runs says it ended (its end message never came)
+        app.on_got(Got::Runs {
+            chat: "lead".into(),
+            on: "shell".into(),
+            job: Some(7),
+            seq,
+            reply: serde_json::json!({"jobs": [{"job_id": 7, "status": "done"}]}),
+        });
+        assert_eq!(app.runs.count("lead"), "");
+        assert_eq!(row_count(&app).as_deref(), Some(""));
+        // the rows read again: an id that ended is never counted again
+        rows.push(row(3, "ok", "lead"));
+        // its view reads its rows again (as a row event makes it)
+        app.select("lead".into(), PanelKind::Ratatui);
+        app.on_got(Got::Sent {
+            target: "lead".into(),
+            reply: serde_json::json!({"rows": rows}),
+            panel: true,
+        });
+        assert_eq!(app.runs.count("lead"), "");
+        assert!(runs(&mut app).is_empty());
+    }
+
     /// The execution rows moved are read from the newest id any read returned.
     #[test]
     fn a_row_event_rereads_from_the_newest_execution_row_read() {
@@ -1393,6 +1621,34 @@ mod tests {
             })
             .collect();
         assert_eq!(after, vec![Some(RowsAfter { exec: Some(90) })]);
+    }
+
+    /// #1328: an act's settle has the target's rows read on from the newest one read, and the
+    /// tasks again.
+    #[test]
+    fn a_settled_act_reads_on_from_the_newest_row_and_the_tasks() {
+        use fantastic_host::model::RowsAfter;
+        let mut app = app_on("worker");
+        app.link = Link::Up;
+        let _ = app.due();
+        let newest = RowsAfter { exec: Some(90) };
+        app.on_got(Got::Rows {
+            agent: "worker".into(),
+            rows: vec![],
+            full: true,
+            next: newest,
+        });
+        app.on_got(Got::Sent {
+            target: "worker".into(),
+            reply: serde_json::json!({}),
+            panel: false,
+        });
+        let due = app.due();
+        assert!(due
+            .iter()
+            .any(|c| matches!(c, Cmd::Rows { agent, full: false, after }
+            if agent == "worker" && *after == Some(newest))));
+        assert!(due.iter().any(|c| matches!(c, Cmd::Ps)), "{due:?}");
     }
 
     /// A row event that lands while the agent's read is out is not lost: the read's

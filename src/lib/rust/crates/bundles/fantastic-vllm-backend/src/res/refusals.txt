@@ -23,7 +23,7 @@
 {name}: http client: {e}
 
 @@ wants_key
- — the door wants a key: name it in `credentials` ({store, ref})
+ — the door wants a key: name it in `credentials` (its `store` and `ref`)
 
 @@ answered_http
 {name}: {endpoint} answered HTTP {status}{why}: {detail}

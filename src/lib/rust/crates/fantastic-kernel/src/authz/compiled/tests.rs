@@ -486,104 +486,117 @@ fn compiled_grants_equal_direct_cedar_on_random_trees() {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(40);
+    // each tree on a thread of its own
+    let checked: usize = std::thread::scope(|scope| {
+        let runs: Vec<_> = (1..=trees)
+            .map(|seed| scope.spawn(move || random_edits(seed)))
+            .collect();
+        runs.into_iter()
+            .map(|run| run.join().expect("the tree's checks hold"))
+            .sum()
+    });
+    assert!(checked > 0);
+}
+
+/// One random tree and its random edits, the table held to direct Cedar after each: how
+/// many answers were compared.
+fn random_edits(seed: u64) -> usize {
     let mut checked = 0;
-    for seed in 1..=trees {
-        let mut rng = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
-        let n = 4 + rng.below(8);
-        let (k, mut ids) = random_tree(&mut rng, n);
-        checked += check(&k, &format!("seed {seed} built"));
-        let mut extra = 0;
-        for step in 0..8 {
-            let at = format!("seed {seed} step {step}");
-            match rng.below(8) {
-                0 | 1 => {
-                    let id = rng.pick(&ids).clone();
-                    if !id.contains('|') && k.agents.contains_key(&aid(&id)) {
-                        set_can(&k, &id, random_can(&mut rng, &ids));
-                    }
-                }
-                2 => {
-                    extra += 1;
-                    let id = format!("n_{extra}");
-                    let parent = rng.pick(&ids).clone();
-                    let can = (rng.below(2) == 0).then(|| random_can(&mut rng, &ids));
-                    put(&k, &id, *rng.pick(&BUNDLES), Some(&parent), can);
-                    ids.push(id);
-                }
-                3 => {
-                    let id = rng.pick(&ids[1..]).clone();
-                    k.unregister(&aid(&id));
-                }
-                4 => {
-                    let id = rng.pick(&ids[1..]).clone();
-                    if let Some(a) = k
-                        .agents
-                        .get(&aid(&id))
-                        .filter(|a| !a.is_remote())
-                        .map(|e| Arc::clone(&e))
-                    {
-                        let can = a.meta.read().expect("meta").get("can").cloned();
-                        let parent = a.parent_id.as_ref().map(|p| p.0.clone());
-                        put(&k, &id, *rng.pick(&BUNDLES), parent.as_deref(), can);
-                    }
-                }
-                5 => {
-                    // a remote agent, and a local one naming it as parent (with
-                    // lines, so it caps and is capped through it)
-                    extra += 1;
-                    let (remote, child) = (format!("g{extra}|r"), format!("u_{extra}"));
-                    put_remote(&k, &remote);
-                    let can = Some(random_can(&mut rng, &ids));
-                    put(&k, &child, *rng.pick(&BUNDLES), Some(&remote), can);
-                    let grand = format!("w_{extra}");
-                    put(&k, &grand, *rng.pick(&BUNDLES), Some(&child), None);
-                    ids.push(remote);
-                    ids.push(child);
-                    ids.push(grand);
-                }
-                6 => {
-                    // A TREE RELOAD (`load_records`): the whole table goes with
-                    // the old tree, and a new one — some ids kept, some new, some
-                    // gone — compiles from nothing
-                    extra += 1;
-                    let keep: Vec<String> = ids
-                        .iter()
-                        .filter(|i| !i.contains('|') && rng.below(2) == 0)
-                        .cloned()
-                        .collect();
-                    k.grants_clear();
-                    put(&k, "a0", Some("kernel"), None, None);
-                    let mut fresh = vec!["a0".to_string()];
-                    for (i, id) in keep.iter().filter(|i| *i != "a0").enumerate() {
-                        let parent = fresh[i.saturating_sub(2).min(fresh.len() - 1)].clone();
-                        put(&k, id, *rng.pick(&BUNDLES), Some(&parent), None);
-                        fresh.push(id.clone());
-                    }
-                    let id = format!("l_{extra}");
-                    put(&k, &id, Some("b1"), Some(rng.pick(&fresh).as_str()), None);
-                    fresh.push(id);
-                    for id in &fresh {
-                        if rng.below(2) == 0 {
-                            set_can(&k, id, random_can(&mut rng, &fresh));
-                        }
-                    }
-                    ids = fresh;
-                }
-                _ => {
-                    extra += 1;
-                    let (child, parent) = (format!("o_{extra}"), format!("m_{extra}"));
-                    put(&k, &child, Some("b1"), Some(&parent), None);
-                    checked += check(&k, &format!("{at} orphan"));
-                    let under = rng.pick(&ids).clone();
-                    put(&k, &parent, Some("b2"), Some(&under), None);
-                    ids.push(child);
-                    ids.push(parent);
+    let mut rng = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+    let n = 4 + rng.below(8);
+    let (k, mut ids) = random_tree(&mut rng, n);
+    checked += check(&k, &format!("seed {seed} built"));
+    let mut extra = 0;
+    for step in 0..8 {
+        let at = format!("seed {seed} step {step}");
+        match rng.below(8) {
+            0 | 1 => {
+                let id = rng.pick(&ids).clone();
+                if !id.contains('|') && k.agents.contains_key(&aid(&id)) {
+                    set_can(&k, &id, random_can(&mut rng, &ids));
                 }
             }
-            checked += check(&k, &at);
+            2 => {
+                extra += 1;
+                let id = format!("n_{extra}");
+                let parent = rng.pick(&ids).clone();
+                let can = (rng.below(2) == 0).then(|| random_can(&mut rng, &ids));
+                put(&k, &id, *rng.pick(&BUNDLES), Some(&parent), can);
+                ids.push(id);
+            }
+            3 => {
+                let id = rng.pick(&ids[1..]).clone();
+                k.unregister(&aid(&id));
+            }
+            4 => {
+                let id = rng.pick(&ids[1..]).clone();
+                if let Some(a) = k
+                    .agents
+                    .get(&aid(&id))
+                    .filter(|a| !a.is_remote())
+                    .map(|e| Arc::clone(&e))
+                {
+                    let can = a.meta.read().expect("meta").get("can").cloned();
+                    let parent = a.parent_id.as_ref().map(|p| p.0.clone());
+                    put(&k, &id, *rng.pick(&BUNDLES), parent.as_deref(), can);
+                }
+            }
+            5 => {
+                // a remote agent, and a local one naming it as parent (with
+                // lines, so it caps and is capped through it)
+                extra += 1;
+                let (remote, child) = (format!("g{extra}|r"), format!("u_{extra}"));
+                put_remote(&k, &remote);
+                let can = Some(random_can(&mut rng, &ids));
+                put(&k, &child, *rng.pick(&BUNDLES), Some(&remote), can);
+                let grand = format!("w_{extra}");
+                put(&k, &grand, *rng.pick(&BUNDLES), Some(&child), None);
+                ids.push(remote);
+                ids.push(child);
+                ids.push(grand);
+            }
+            6 => {
+                // A TREE RELOAD (`load_records`): the whole table goes with
+                // the old tree, and a new one — some ids kept, some new, some
+                // gone — compiles from nothing
+                extra += 1;
+                let keep: Vec<String> = ids
+                    .iter()
+                    .filter(|i| !i.contains('|') && rng.below(2) == 0)
+                    .cloned()
+                    .collect();
+                k.grants_clear();
+                put(&k, "a0", Some("kernel"), None, None);
+                let mut fresh = vec!["a0".to_string()];
+                for (i, id) in keep.iter().filter(|i| *i != "a0").enumerate() {
+                    let parent = fresh[i.saturating_sub(2).min(fresh.len() - 1)].clone();
+                    put(&k, id, *rng.pick(&BUNDLES), Some(&parent), None);
+                    fresh.push(id.clone());
+                }
+                let id = format!("l_{extra}");
+                put(&k, &id, Some("b1"), Some(rng.pick(&fresh).as_str()), None);
+                fresh.push(id);
+                for id in &fresh {
+                    if rng.below(2) == 0 {
+                        set_can(&k, id, random_can(&mut rng, &fresh));
+                    }
+                }
+                ids = fresh;
+            }
+            _ => {
+                extra += 1;
+                let (child, parent) = (format!("o_{extra}"), format!("m_{extra}"));
+                put(&k, &child, Some("b1"), Some(&parent), None);
+                checked += check(&k, &format!("{at} orphan"));
+                let under = rng.pick(&ids).clone();
+                put(&k, &parent, Some("b2"), Some(&under), None);
+                ids.push(child);
+                ids.push(parent);
+            }
         }
+        checked += check(&k, &at);
     }
-    assert!(checked > 0);
+    checked
 }
 
 // ------------------------------------------------------------------ U2–U6

@@ -79,20 +79,23 @@ runs:
       key enter
       wait 1200
       key tab
-      type Reply with exactly one word: DELTA
+      type Name the capital of France in one word
       key enter
-      wait 180000
+      until 180000 Paris
+      until 60000 generating false
       shot answer
       key ctrl-c
       wait 150
       key ctrl-c
       exit 15000
     frames:
-      answer: {contains: ["DELTA", "vllm-1:"]}
+      # the question does not hold the word: only the answer can put it on screen and in a row
+      answer: {contains: ["Paris", "generating false"]}
     after_exit:
       exit_code: 0
       lock_released: true
       rows_grew: true
+      rows_contain: ["Paris"]
 
   # ── a restart: boot is lazy — the agent holds no history until its next pass;
   #    its ratatui view reads what it holds (`rows`) and draws the conversation ──

@@ -35,6 +35,8 @@ pub(crate) const HOWTO_TITLES: &str = include_str!("res/texts/howto_titles.txt")
 pub(crate) const HOWTO_ASYNC: &str = include_str!("res/texts/howto_async.txt");
 /// The digest of a reply held in RAM instead of inlined: `{size}`, `{cap_mb}`, `{origin}`, `{pid}`.
 pub(crate) const BODY_HELD: &str = include_str!("res/texts/body_held.txt");
+/// What stands for a reply too large to inline and to hold: `{size}`, `{cap_mb}`, `{origin}`.
+pub(crate) const BODY_NOT_HELD: &str = include_str!("res/texts/body_not_held.txt");
 /// What a grep answers for a held body dropped past the cap: `{pid}`, `{cap_mb}`.
 pub(crate) const BODY_GONE: &str = include_str!("res/texts/body_gone.txt");
 /// The markers, in the reply notation: each names its row's id and the `recall` call.
@@ -93,6 +95,27 @@ pub(crate) const FAULT_PAYLOAD: &str = include_str!("res/texts/fault_payload.txt
 pub(crate) const FAULT_NO_TARGET: &str = include_str!("res/texts/fault_no_target.txt");
 /// A `stop` with no non-empty `reason` (S25).
 pub(crate) const FAULT_STOP_REASON: &str = include_str!("res/texts/fault_stop_reason.txt");
+
+/// How a value is written in a call of `d`: the forms that hold values alike share a text;
+/// the example is `d`'s own.
+pub(crate) fn values(d: &crate::dialect::Dialect) -> String {
+    use crate::dialect::Holds;
+    let text = match d.holds {
+        Holds::Json | Holds::Texts => return include_str!("res/texts/values_json.txt").to_string(),
+        Holds::Notation => include_str!("res/texts/values_notation.txt"),
+        Holds::Elements => include_str!("res/texts/values_elements.txt"),
+    };
+    let example = d.value(&serde_json::json!({
+        "LIST": ["ONE", "TWO"], "OBJECT": {"KEY": "VALUE"}, "NULL": null
+    }));
+    // our own form alone frames a text with new lines, and marks a tag at its `<`
+    let framed = if d.id == crate::dialect::XML_ID {
+        include_str!("res/texts/values_framed.txt")
+    } else {
+        ""
+    };
+    super::fill(text, &[("example", &example), ("framed", framed)])
+}
 
 /// A section's text.
 pub(crate) fn texts(s: Section) -> &'static str {
@@ -175,10 +198,22 @@ pub(crate) const FAULT_NOT_JSON: &str = include_str!("res/texts/fault_not_json.t
 pub(crate) const FAULT_CUT: &str = include_str!("res/texts/fault_cut.txt");
 /// The head of native call arguments that do not parse as JSON (the parser's error follows).
 pub(crate) const FAULT_ARGS_NOT_JSON: &str = include_str!("res/texts/fault_args_not_json.txt");
-/// An xml parameter whose value opens as JSON (`{` or `[`) but does not parse: its key and the parser's error.
-pub(crate) const FAULT_PARAM_NOT_JSON: &str = include_str!("res/texts/fault_param_not_json.txt");
-/// An xml parameter holding one whole JSON value and then more text: its key and that text.
-pub(crate) const FAULT_PARAM_TAIL: &str = include_str!("res/texts/fault_param_tail.txt");
+/// A value with no closer: `{path}`, `{close}`.
+pub(crate) const FAULT_NOT_CLOSED: &str = include_str!("res/texts/fault_not_closed.txt");
+/// Text between two values: `{path}`, `{text}`.
+pub(crate) const FAULT_TEXT_BETWEEN: &str = include_str!("res/texts/fault_text_between.txt");
+/// A name given twice in one object: `{path}`.
+pub(crate) const FAULT_TWICE: &str = include_str!("res/texts/fault_twice.txt");
+/// Named values and items side by side: `{path}`.
+pub(crate) const FAULT_MIXED_VALUES: &str = include_str!("res/texts/fault_mixed_values.txt");
+/// An opener that cannot be read: `{tag}`.
+pub(crate) const FAULT_TAG: &str = include_str!("res/texts/fault_tag.txt");
+/// A closer with nothing open: `{tag}`.
+pub(crate) const FAULT_STRAY_CLOSER: &str = include_str!("res/texts/fault_stray_closer.txt");
+/// A call whose opener is not there: `{tag}`.
+pub(crate) const FAULT_NO_OPENER: &str = include_str!("res/texts/fault_no_opener.txt");
+/// An object written as JSON text: `{path}`.
+pub(crate) const FAULT_JSON_VALUE: &str = include_str!("res/texts/fault_json_value.txt");
 /// The line before an error reply whose `reason` is the caller's own mistake: `{reason}`.
 pub(crate) const REPLY_FAULT_CALLER: &str = include_str!("res/texts/reply_fault_caller.txt");
 /// The line before an error reply whose `reason` says the call did not get through: `{reason}`.
@@ -216,3 +251,6 @@ pub(crate) const RESTART_CUT_TO_YOU: &str = include_str!("res/texts/restart_cut_
 /// A restart notice for an agent that had no call cut but messages it had not read at the
 /// stop: `{n}` of them.
 pub(crate) const RESTART_UNREAD: &str = include_str!("res/texts/restart_unread.txt");
+/// A restart notice for an agent whose last answer made calls the store holds no trace of:
+/// `{n}` of them.
+pub(crate) const RESTART_NO_RECORD: &str = include_str!("res/texts/restart_no_record.txt");

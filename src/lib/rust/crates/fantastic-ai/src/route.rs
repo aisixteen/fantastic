@@ -23,7 +23,7 @@ use crate::grammar::Grammar;
 use crate::helpers::mint_batch_token;
 use crate::history_view::point_to_docs;
 use crate::state::state_for;
-use crate::tool_parse::calls_of;
+use crate::tool_parse::{calls_of, tools};
 use fantastic_bundle::{py_repr_value, py_strip, quote_str};
 use fantastic_kernel::outcome::Status;
 use fantastic_kernel::{AgentId, Item, Kernel};
@@ -65,9 +65,9 @@ pub fn no_payload_error(target: &str) -> String {
 }
 
 /// HAND `text` TO `dest` as a message. `born` is `dest`'s incarnation (and, to the agent
-/// itself, how often its work was stopped) when the routing decided it: a reply that
-/// crosses its next boot answers a call the previous incarnation made, and one that
-/// crosses a `stop` answers work the stop ended; each is kept as a `late` row that
+/// itself, how often its work was stopped and cleared) when the routing decided it: a reply
+/// that crosses its next boot answers a call the previous incarnation made, and one that
+/// crosses a `stop` or a clear answers work it ended; each is kept as a `late` row that
 /// wakes nothing.
 ///
 /// To the agent itself the message is an arrival ([`crate::life::arrive`]); `wakes`
@@ -108,31 +108,34 @@ pub(crate) async fn deliver_with(
     let target_agent = AgentId::from(dest);
     let late = crate::state::incarnation(kernel, &target_agent) != born.0;
     if dest == self_id.as_str() {
-        if late || born.1 != crate::life::stops(kernel, self_id) {
-            let (k, me) = (Arc::clone(kernel), self_id.clone());
-            // owed while its row is out
-            crate::life::owe(kernel, self_id, 1);
-            crate::verbs::save_late(self_id, kernel, text, (), move |(), r| async move {
-                if let Err(e) = r {
-                    fantastic_kernel::elog!("  [ai] {me}: a late reply could not be kept: {e}");
-                }
-                crate::life::owe(&k, &me, -1);
-            })
-            .await;
-            return;
-        }
-        let m = crate::life::Incoming {
+        let own = OwnReply {
             text: text.to_string(),
             client_id: client_id.to_string(),
-            origin: self_id.as_str().to_string(),
+            born,
             notice,
+            wakes,
             attached,
         };
-        let me = self_id.clone();
-        crate::life::arrive(kernel, self_id, m, wakes, (), move |(), r| async move {
-            if let Err(e) = r {
-                fantastic_kernel::elog!("  [ai] {me}: a reply could not be stored: {}", e.0);
-            }
+        let (k, me) = (Arc::clone(kernel), self_id.clone());
+        let again = own.clone();
+        // owed until its row landed or was given up
+        let owed = crate::life::Owed::new(kernel, self_id);
+        own.store(kernel, self_id, move |e| async move {
+            // THE REPLY IS KEPT WHILE THE STORE REFUSES IT: its call has acted, and nobody
+            // else tells the model. Written once more when the store takes rows again
+            fantastic_kernel::elog!("  [ai] {me}: a reply could not be stored yet: {}", e.0);
+            fantastic_kernel::spawn_inherit(async move {
+                let lost = me.clone();
+                let said = move |e: crate::memory::MemoryStoreError| async move {
+                    fantastic_kernel::elog!("  [ai] {lost}: a reply could not be stored: {}", e.0);
+                    owed.release();
+                };
+                if k.store_takes_rows().await {
+                    again.store(&k, &me, said).await;
+                } else {
+                    said(e).await;
+                }
+            });
         })
         .await;
         return;
@@ -169,19 +172,68 @@ pub(crate) async fn deliver_with(
     }
 }
 
-/// A destination's incarnation and how often its work was stopped, read when the
-/// routing decided a delivery.
-#[derive(Clone, Copy, Default)]
-pub(crate) struct Born(u64, u64);
+/// A reply (or this layer's own word) on its way into the agent's own memory.
+#[derive(Clone)]
+struct OwnReply {
+    text: String,
+    client_id: String,
+    born: Born,
+    notice: bool,
+    wakes: bool,
+    attached: Option<crate::images::Attached>,
+}
+
+impl OwnReply {
+    /// Its row written: an arrival, or a `late` row when the work it answers is over by now
+    /// ([`deliver`]); `refused` runs when the store does not take it.
+    async fn store<F, Fut>(self, kernel: &Arc<Kernel>, self_id: &AgentId, refused: F)
+    where
+        F: FnOnce(crate::memory::MemoryStoreError) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = ()> + Send + 'static,
+    {
+        if self.born != Born::of(kernel, self_id.as_str()) {
+            crate::verbs::save_late(self_id, kernel, &self.text, refused, |refused, r| async {
+                if let Err(e) = r {
+                    refused(e).await;
+                }
+            })
+            .await;
+            return;
+        }
+        let m = crate::life::Incoming {
+            text: self.text,
+            client_id: self.client_id,
+            origin: self_id.as_str().to_string(),
+            notice: self.notice,
+            attached: self.attached,
+        };
+        crate::life::arrive(
+            kernel,
+            self_id,
+            m,
+            self.wakes,
+            refused,
+            |refused, r| async {
+                if let Err(e) = r {
+                    refused(e).await;
+                }
+            },
+        )
+        .await;
+    }
+}
+
+/// A destination's incarnation, how often its work was stopped and how often it started a new
+/// thread (a `context_clear`), read when the routing decided a delivery.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Born(u64, u64, u64);
 
 impl Born {
     /// `dest`'s, now.
     pub(crate) fn of(kernel: &Kernel, dest: &str) -> Self {
         let id = AgentId::from(dest);
-        Self(
-            crate::state::incarnation(kernel, &id),
-            crate::life::stops(kernel, &id),
-        )
+        let (stops, clears) = crate::life::ends(kernel, &id);
+        Self(crate::state::incarnation(kernel, &id), stops, clears)
     }
 }
 
@@ -249,8 +301,8 @@ fn reply_as_text(out: &fantastic_kernel::Outcome) -> std::borrow::Cow<'_, Value>
 /// A title lives INSIDE the reply tag, so it may not carry the character that closes the
 /// tag, the quote that closes the title, nor a newline that would end the tag line. Capped at 140
 /// characters: it is a sentence, not a body.
-fn clean_title(raw: Option<&Value>) -> Option<String> {
-    let text = raw?.as_str()?;
+fn clean_title(raw: Option<&str>) -> Option<String> {
+    let text = raw?;
     let mut out = String::new();
     let mut gap = false;
     for c in text.chars() {
@@ -355,7 +407,7 @@ pub(crate) fn fan_out(
 /// otherwise the call that produced it — re-sending it may not give the same
 /// bytes, and the line says so.
 #[must_use]
-pub fn origin_line(result: &Value, target: &str, verb: &str, payload: &Value) -> String {
+pub fn origin_line(result: &Value, target: &str, payload: &Value) -> String {
     if let Some(o) = result.get("origin").and_then(Value::as_str) {
         if !py_strip(o).is_empty() {
             return fantastic_bundle::py_split_whitespace(o)
@@ -365,22 +417,7 @@ pub fn origin_line(result: &Value, target: &str, verb: &str, payload: &Value) ->
                 .collect();
         }
     }
-    let mut args = Map::new();
-    if let Some(p) = payload.as_object() {
-        for (k, v) in p {
-            if !matches!(k.as_str(), "type" | "client_id" | "_call_stack") {
-                args.insert(k.clone(), v.clone());
-            }
-        }
-    }
-    let shown: String = fantastic_bundle::py_json_dumps(&Value::Object(args), false, None)
-        .chars()
-        .take(200)
-        .collect();
-    crate::REFUSALS.render(
-        "route.resend",
-        &[("target", target), ("verb", verb), ("shown", &shown)],
-    )
+    crate::model_format::stored::resend(target, payload)
 }
 
 fn you_sent(args: &Map<String, Value>) -> Value {
@@ -565,19 +602,20 @@ pub(crate) async fn answer_inquiry(
     let Some(client_id) = open else {
         return Some(crate::REFUSALS.text("route.nothing_asked").to_string());
     };
-    let answer = call.arguments.get("answer").cloned().unwrap_or(Value::Null);
+    let tools::InquiryAnswer { answer } = match tools::read(&call.arguments) {
+        Ok(given) => given,
+        Err(refused) => return Some(crate::tool_parse::render_reply(&refused)),
+    };
     // THE PLACEHOLDER IS NOT AN ANSWER — a model copies the shown example back
     // verbatim (e.g. "..." written as the verdict).
-    let real = answer
-        .as_str()
-        .filter(|s| !py_strip(s).trim_matches('.').is_empty());
-    let Some(real) = real else {
-        return Some(
-            crate::REFUSALS.render("route.placeholder", &[("answer", &py_repr_value(&answer))]),
-        );
-    };
+    if py_strip(&answer).trim_matches('.').is_empty() {
+        return Some(crate::REFUSALS.render(
+            "route.placeholder",
+            &[("answer", &py_repr_value(&json!(answer)))],
+        ));
+    }
     let mut body = Map::new();
-    body.insert("answer".to_string(), json!(real));
+    body.insert("answer".to_string(), json!(answer));
     close_inquiry(kernel, self_id, &client_id, body).await;
     None
 }
@@ -590,13 +628,9 @@ async fn keep_note(
     client_id: &str,
     call: &crate::tool_parse::ToolCall,
 ) -> Option<String> {
-    let of = call
-        .arguments
-        .get("of")
-        .and_then(|v| crate::tool_parse::typed::integer("of", v).ok());
-    let summary = call.arguments.get("summary").and_then(Value::as_str);
-    let (Some(of), Some(summary)) = (of, summary) else {
-        return Some(crate::REFUSALS.text("route.keep_takes").to_string());
+    let tools::Keep { of, summary } = match tools::read(&call.arguments) {
+        Ok(keep) => keep,
+        Err(refused) => return Some(crate::tool_parse::render_reply(&refused)),
     };
     if let Err(why) = crate::memory::keep_check(self_id, kernel, of) {
         return Some(why);
@@ -634,15 +668,17 @@ async fn keep_note(
 /// THE JOBS THIS AGENT'S CALLS STARTED (#961), by `(agent, job_id)`: the chain of the
 /// call that started each: its incarnation, stops and clears when the routing decided). Kept on the kernel past a delete, as the
 /// incarnation is: a job of a deleted agent's chain is still that chain's.
-type JobChains = Mutex<HashMap<(String, i64), (Born, u64)>>;
+type JobChains = Mutex<HashMap<(String, i64), Born>>;
 
 fn jobs(kernel: &Kernel) -> Arc<JobChains> {
     kernel.extension::<JobChains>("ai_core.job_chains")
 }
 
 /// The job id an exec job's end message names: its text opens with
-/// `[exec job <id> ended]` (`fantastic-exec/src/res/exit_message.txt`).
-fn ended_job_id(text: &str) -> Option<i64> {
+/// `[exec job <id> ended]` (`fantastic-exec/src/res/exit_message.txt`). A view reads it too:
+/// a chat's own job ended (#1290).
+#[must_use]
+pub fn ended_job_id(text: &str) -> Option<i64> {
     text.strip_prefix(crate::REFUSALS.text("route.exec_job_open"))?
         .split_once(" ended]")?
         .0
@@ -660,20 +696,14 @@ pub(crate) fn job_ended(kernel: &Kernel, self_id: &AgentId, text: &str) -> bool 
     let Some(job) = ended_job_id(text) else {
         return false;
     };
-    let Some((born, clears)) = jobs(kernel)
+    let Some(born) = jobs(kernel)
         .lock()
         .expect("jobs poisoned")
         .remove(&(self_id.as_str().to_string(), job))
     else {
         return false;
     };
-    let now = Born::of(kernel, self_id.as_str());
-    let cleared = state_for(kernel, self_id)
-        .life
-        .lock()
-        .expect("life poisoned")
-        .clears;
-    now.0 != born.0 || now.1 != born.1 || cleared != clears
+    born != Born::of(kernel, self_id.as_str())
 }
 
 /// Drop a deleted agent's open inquiries ([`crate::verbs::on_delete`]).
@@ -686,6 +716,8 @@ pub(crate) fn forget(kernel: &Kernel, self_id: &str) {
 
 /// What one pass's routing takes: its answer and where it came from.
 pub(crate) struct Routed {
+    /// The agent's own incarnation, stops and clears when its pass ended.
+    pub(crate) own: Born,
     /// The answer's raw text (thinking marked).
     pub(crate) text: String,
     /// The client id of the pass.
@@ -699,6 +731,8 @@ pub(crate) struct Routed {
     /// The backend's window ([`crate::agent_loop::BackendConfig::model_window`]): the
     /// inline cap a reply body is measured against.
     pub(crate) model_window: i64,
+    /// The dialect of the pass: what the chat reads its replies in.
+    pub(crate) dialect: &'static crate::dialect::Dialect,
     /// The answer's row: every reply's `↑` and batch token.
     pub(crate) message_id: Option<i64>,
     /// The model stopped with a block open: the pass sends nothing, its closed calls
@@ -803,11 +837,13 @@ async fn route_typed(
     peer_schemas: PeerSchemas,
 ) {
     let Routed {
+        own,
         text,
         client_id,
         clients,
         send_timeout,
         model_window,
+        dialect,
         message_id,
         cut,
         slips,
@@ -843,7 +879,7 @@ async fn route_typed(
     // EVERY CALL GOES OUT AT ONCE, each through `Kernel::call` (concurrent,
     // side-effect order across calls undefined), and each reply is ONE message when
     // it comes (#795, Q3): never held until the batch is whole, because that would be
-    // a wait. The tag's `k of M` says how much of the batch a message is.
+    // a wait. The tag's `k of M` is the call's place, `N still running` what is to come.
     let mut items: Vec<Item> = Vec::new();
     // The deadline each item runs under, as the model is told it (parallel to
     // `items`): the call's own `timeout` as given, else the route default.
@@ -984,9 +1020,15 @@ async fn route_typed(
         // answer goes, never an argument the target sees; one naming no agent would
         // fail the delivery on that missing agent's inbox, so nobody sees it and the
         // model never learns what its call did. Nothing is dispatched; the model is
-        // told. A peer address (`<guid>|<agent>`) is the peer's to resolve.
+        // told. An agent this one may not `send` to is nobody to it: the same answer. A peer
+        // address (`<guid>|<agent>`) is the peer's to resolve.
         if let Some(rt) = reply_to.as_deref() {
-            if rt != self_id.as_str() && !rt.contains('|') && kernel.resolve_target(rt).is_none() {
+            let reached = || {
+                kernel
+                    .resolve_target(rt)
+                    .is_some_and(|a| kernel.may_call(&self_id, "send", &a.id))
+            };
+            if rt != self_id.as_str() && !rt.contains('|') && !reached() {
                 let verb = match args.get("payload") {
                     Some(Value::Object(p)) => {
                         p.get("type").map_or("?".to_string(), crate::helpers::shown)
@@ -1040,7 +1082,8 @@ async fn route_typed(
         };
 
         let mut payload = payload.clone();
-        // the schema the target's verb is read by: its own, or its connected kernel's
+        // what the target's verb declares, its own or its connected kernel's: does it take
+        // a client
         let remote = payload
             .get("type")
             .and_then(Value::as_str)
@@ -1076,35 +1119,16 @@ async fn route_typed(
         {
             payload.insert("client_id".to_string(), json!(client_id));
         }
-        // THE PARSER READ TEXT: each value takes the type the target verb's schema
-        // states (a `limit` of `7` is the integer 7, a `path` of `007` stays text).
-        if let Err(refused) =
-            crate::tool_parse::typed::payload(&kernel, target, &mut payload, remote)
-        {
-            if let Some(rt) = reply_to {
-                units.push(Unit {
-                    dest: rt,
-                    target: target.to_string(),
-                    verb: "-".to_string(),
-                    idx: None,
-                    body: Some(crate::tool_parse::render_reply(&refused)),
-                    title: None,
-                });
-            }
-            continue;
-        }
-        // The call's own bounds are read as the numbers they are, or the call is refused.
-        let (timeout_read, retries_read) = match (
-            args.get("timeout")
-                .map(|t| crate::tool_parse::typed::routing("timeout", t))
-                .transpose(),
-            args.get("retries")
-                .map(|r| crate::tool_parse::typed::routing("retries", r))
-                .transpose(),
-        ) {
-            (Ok(t), Ok(r)) => (t, r),
-            (Err(refused), _) | (_, Err(refused)) => {
-                if let Some(rt) = reply_to {
+        // The call's own bounds, read by its declaration ([`tools::Send`]). The payload is
+        // read by the agent it goes to.
+        let bounds: tools::Send = match tools::read(args) {
+            Ok(bounds) => bounds,
+            Err(refused) => {
+                // a `reply_to` that is no id names nobody to tell
+                let told = (refused["arg"] == "reply_to")
+                    .then(|| self_id.as_str().to_string())
+                    .or(reply_to);
+                if let Some(rt) = told {
                     units.push(Unit {
                         dest: rt,
                         target: target.to_string(),
@@ -1161,34 +1185,14 @@ async fn route_typed(
         // The model may NAME the execution (dedup/join across retries) and may
         // bound its own call; each is carried in its declared type. A verb's own `id`
         // (`delete_agent`, ...) is in `payload` and reaches the target.
-        if let Some(id) = args.get("id") {
-            match serde_json::from_value::<fantastic_kernel::declared::IdOrName>(id.clone()) {
-                Ok(id) => item = item.with_id(id),
-                Err(_) => {
-                    let refused = fantastic_kernel::refusal::bad(
-                        "send",
-                        "id",
-                        crate::REFUSALS.text("route.text_or_int"),
-                    );
-                    if let Some(rt) = reply_to {
-                        units.push(Unit {
-                            dest: rt,
-                            target: target.to_string(),
-                            verb: "-".to_string(),
-                            idx: None,
-                            body: Some(crate::tool_parse::render_reply(&refused)),
-                            title: None,
-                        });
-                    }
-                    continue;
-                }
-            }
+        if let Some(id) = bounds.id {
+            item = item.with_id(id);
         }
-        if let Some(t) = timeout_read.as_ref().and_then(Value::as_f64) {
+        if let Some(t) = bounds.timeout {
             item = item.with_timeout(t);
         }
-        if let Some(r) = retries_read.as_ref().and_then(Value::as_u64) {
-            item = item.with_retries(u32::try_from(r).unwrap_or(u32::MAX));
+        if let Some(r) = bounds.retries {
+            item = item.with_retries(r);
         }
         item = item.with_reply_to(match &reply_to {
             Some(rt) => fantastic_kernel::ReplyTo::Agent(AgentId::from(rt.as_str())),
@@ -1196,8 +1200,8 @@ async fn route_typed(
         });
         items.push(item);
         deadlines.push(
-            timeout_read
-                .as_ref()
+            args.get("timeout")
+                .filter(|t| !t.is_null())
                 .map(crate::helpers::shown)
                 .unwrap_or_else(|| fantastic_bundle::py_float_repr(send_timeout)),
         );
@@ -1211,7 +1215,7 @@ async fn route_typed(
                 verb,
                 idx: Some(items.len() - 1),
                 body: None,
-                title: clean_title(args.get("title")),
+                title: clean_title(bounds.title.as_deref()),
             });
         }
     }
@@ -1228,16 +1232,17 @@ async fn route_typed(
         // it has one, so every `↑` and every `batch` names a row the model can see.
         token: message_id.map_or_else(mint_batch_token, |t| t.to_string()),
         cap: crate::context::inline_cap(&meta, model_window),
-        // this agent's own chain, read now: a job a call of it starts is this chain's,
-        // even when a clear lands before the `start` replies
-        own: (
-            Born::of(&kernel, self_id.as_str()),
-            state_for(&kernel, &self_id)
-                .life
-                .lock()
-                .expect("life poisoned")
-                .clears,
-        ),
+        dialect,
+        // this agent's own chain: a job a call of it starts is this chain's, even when a
+        // clear lands before the `start` replies
+        own,
+        left: tokio::sync::Mutex::new(units.iter().filter(|u| u.idx.is_some()).fold(
+            HashMap::new(),
+            |mut m, u| {
+                *m.entry(u.dest.clone()).or_insert(0) += 1;
+                m
+            },
+        )),
     };
     let owed: HashMap<String, usize> = units.iter().fold(HashMap::new(), |mut m, u| {
         *m.entry(u.dest.clone()).or_insert(0) += 1;
@@ -1247,7 +1252,11 @@ async fn route_typed(
     // reboots meanwhile is still judged against the incarnation this pass addressed.
     let born: HashMap<String, Born> = owed
         .keys()
-        .map(|d| (d.clone(), Born::of(&kernel, d)))
+        .map(|d| {
+            let to_self = d == self_id.as_str();
+            let b = if to_self { own } else { Born::of(&kernel, d) };
+            (d.clone(), b)
+        })
         .collect();
     let mut seen: HashMap<String, usize> = HashMap::new();
     let mut said: Vec<(String, Vec<String>)> = Vec::new();
@@ -1263,13 +1272,13 @@ async fn route_typed(
             // THIS LAYER'S OWN TEXT (a refusal before dispatch): one message per
             // destination, now
             None => {
+                let left = batch.left.lock().await.get(&u.dest).copied().unwrap_or(0);
                 let block = batch.block(
                     "-",
                     &u.target,
                     &u.verb,
                     u.title.as_deref(),
-                    k,
-                    m,
+                    (k, m, left),
                     &u.body.unwrap_or_default(),
                 );
                 match said.iter_mut().find(|(d, _)| *d == u.dest) {
@@ -1348,15 +1357,21 @@ struct Batch {
     message_id: Option<i64>,
     token: String,
     cap: i64,
+    /// The dialect the chat reads its replies in.
+    dialect: &'static crate::dialect::Dialect,
     /// This agent's own incarnation, stops and clears when the routing decided: the
     /// chain a job its calls start belongs to.
-    own: (Born, u64),
+    own: Born,
+    /// The dispatched calls whose reply has not landed yet, by where the reply goes.
+    /// Held from the count to the hand-over of the reply that says it, so the last reply
+    /// handed over never says that one still runs.
+    left: tokio::sync::Mutex<HashMap<String, usize>>,
 }
 
 impl Batch {
     /// ONE reply block, tagged — the ONE line a reply is known by, forever (in the
     /// store, in `recall` pages, and as the stub a stripped body leaves):
-    /// `[reply to <pid> · <target> <verb> · "<title>" · ↑<answer> · k of M in batch <b>]`.
+    /// `[reply to <pid> · <target> <verb> · "<title>" · ↑<answer> · k of M in batch <b> · N still running]`.
     #[allow(clippy::too_many_arguments)]
     fn block(
         &self,
@@ -1364,11 +1379,10 @@ impl Batch {
         target: &str,
         verb: &str,
         title: Option<&str>,
-        k: usize,
-        m: usize,
+        (k, m, left): (usize, usize, usize),
         body: &str,
     ) -> String {
-        let batch = (m > 1).then_some((k, m, self.token.as_str()));
+        let batch = (m > 1).then_some((k, m, self.token.as_str(), left));
         let tag = header::reply_head(
             Grammar::shipped(),
             pid,
@@ -1412,7 +1426,7 @@ impl Reply {
     async fn take(&self, kernel: &Arc<Kernel>, out: fantastic_kernel::Outcome) {
         // THE IMAGES OF A RECALLED ROW go on the reply row (#868): read from the row, never
         // carried in the answer the model or a caller sees
-        if let Some(id) = self.image_recall(&out) {
+        if let Some(id) = self.image_recall(kernel, &out) {
             let me = self.batch.self_id.clone();
             // the row is in the head the chat holds: read there, the store is not asked; a
             // row older than the head (before a clear) is read from the store whole
@@ -1475,14 +1489,18 @@ impl Reply {
         );
     }
 
-    /// The row id of a settled `recall` this agent made of its own rows (by id).
-    fn image_recall(&self, out: &fantastic_kernel::Outcome) -> Option<i64> {
+    /// The row id of a settled `recall` this agent made of its own rows (by id), read by
+    /// the verb's declaration as the verb read it: a call form may write it as text.
+    fn image_recall(&self, kernel: &Arc<Kernel>, out: &fantastic_kernel::Outcome) -> Option<i64> {
         let o = self.owed.as_ref()?;
-        (o.verb == "recall"
-            && o.target == self.batch.self_id.as_str()
-            && out.status == Status::Completed)
-            .then(|| self.sent.1.get("id").and_then(Value::as_i64))
-            .flatten()
+        let me = self.batch.self_id.as_str();
+        if o.verb != "recall" || o.target != me || out.status != Status::Completed {
+            return None;
+        }
+        let schema = fantastic_kernel::typing::verb_schema(kernel, me, "recall", &Map::new())?;
+        fantastic_kernel::typing::read_map(&schema, self.sent.1.as_object()?)
+            .get("id")
+            .and_then(Value::as_i64)
     }
 
     /// The reply is rendered and delivered, with the images of the row it recalled.
@@ -1497,23 +1515,36 @@ impl Reply {
         if let Some(o) = &self.owed {
             let body = self.render(kernel, &out, o);
             let pid = out.pid.map_or_else(|| "-".to_string(), |t| t.0.to_string());
+            let mut left = self.batch.left.lock().await;
+            let running = left.get_mut(&o.dest).map_or(0, |n| {
+                *n = n.saturating_sub(1);
+                *n
+            });
             let text = self.batch.block(
                 &pid,
                 &o.target,
                 &o.verb,
                 o.title.as_deref(),
-                o.k,
-                o.m,
+                (o.k, o.m, running),
                 &body,
             );
             let ack = o.verb == "send" && out.status == Status::Completed && is_ack_text(&text);
+            // THE AGENT'S OWN CLEAR: its reply is the first the new thread reads
+            let mut born = self.born;
+            if o.verb == "context_clear"
+                && o.target == me.as_str()
+                && o.dest == me.as_str()
+                && out.status == Status::Completed
+            {
+                born.2 = crate::life::ends(kernel, me).1;
+            }
             deliver_with(
                 kernel,
                 me,
                 &o.dest,
                 &text,
                 &self.batch.client_id,
-                self.born,
+                born,
                 false,
                 !ack,
                 attached,
@@ -1556,15 +1587,23 @@ impl Reply {
             }
         }
         let pointed = point_to_docs(&o.target, &o.verb, &shown);
-        let mut body = crate::tool_parse::render_reply(pointed.as_ref().unwrap_or(&shown));
+        let reply = pointed.as_ref().unwrap_or(&shown);
+        let mut body = crate::tool_parse::render_reply(reply);
         // FULL ASYNC. A reply is DATA: over the inline cap it is held in RAM under its
         // pid and replaced by its digest + its ORIGIN line. A body is never persisted.
         if let Some(p) = out.pid {
-            let over = crate::context::estimate_one(&json!({"role": "user", "content": body}))
-                > self.batch.cap;
-            if over && crate::memory::store_reply(me, kernel, p.0, &body) {
+            // THE LIMIT IS THE MODEL'S: measured on the text it would read
+            let over =
+                crate::context::reply_tokens(self.batch.dialect, &o.verb, reply) > self.batch.cap;
+            if over {
                 let size = body.chars().count();
-                body = crate::model_format::texts::BODY_HELD
+                // a body over the cap alone is not held, and never put in the message
+                let text = if crate::memory::store_reply(me, kernel, p.0, &body) {
+                    crate::model_format::texts::BODY_HELD
+                } else {
+                    crate::model_format::texts::BODY_NOT_HELD
+                };
+                body = text
                     .replace("{size}", &size.to_string())
                     .replace(
                         "{cap_mb}",
@@ -1573,7 +1612,7 @@ impl Reply {
                     .replace("{pid}", &p.0.to_string())
                     .replace(
                         "{origin}",
-                        &origin_line(&out.result, &o.target, &o.verb, &self.sent.1),
+                        &origin_line(&out.result, &o.target, &self.sent.1),
                     );
             }
         }
@@ -1581,7 +1620,9 @@ impl Reply {
             body = format!("{line}\n{body}");
         }
         if o.verb == "send" && out.pid.is_some() && !dead_letter {
-            body = format!("(deadline {}s)\n{body}", self.deadline);
+            let line =
+                crate::REFUSALS.render("route.deadline_line", &[("deadline", &self.deadline)]);
+            body = format!("{line}\n{body}");
         }
         body
     }
@@ -1667,15 +1708,29 @@ pub(crate) fn route_deadline(kernel: &Kernel) -> f64 {
 /// told by its own dead letter.
 /// Never silent. A call made inside a dispatch (a pass's own store or provider call)
 /// is the pass's plumbing, not the agent's work: the cut message that ran the pass
-/// says it. An agent with messages stored and unread at the stop is told too. Nothing cut
-/// and nothing unread, nothing told.
+/// says it. An agent with messages stored and unread at the stop is told too, and one whose
+/// last answer made calls of which nothing is stored (the kill came before they went out).
+/// Nothing cut and nothing unread, nothing told.
 pub(crate) async fn resume_cut(
     kernel: &Arc<Kernel>,
     self_id: &AgentId,
     cut: &[fantastic_kernel::executions::CutCall],
-    unread: usize,
+    crate::life::Left { unread, unheard }: crate::life::Left,
 ) {
     let me = self_id.as_str();
+    // a call of its own that was cut is told below: the answer's calls had gone out
+    let store = crate::memory::store_of(self_id, kernel).ok();
+    let went = cut.iter().any(|c| {
+        c.caller.as_deref() == Some(me)
+            && c.verb.as_deref() != Some("complete")
+            && store.as_ref().is_none_or(|s| s.as_str() != c.target)
+    });
+    let no_record = (unheard > 0 && !went).then(|| {
+        crate::model_format::fill(
+            crate::model_format::texts::RESTART_NO_RECORD,
+            &[("n", &unheard.to_string())],
+        )
+    });
     let lines: Vec<String> = cut
         .iter()
         .filter_map(|c| {
@@ -1726,16 +1781,21 @@ pub(crate) async fn resume_cut(
         .collect();
     if lines.is_empty() {
         // no call was cut, but messages were stored and unread at the stop: told too
-        if unread > 0 {
-            let text = crate::model_format::fill(
+        let waiting = (unread > 0).then(|| {
+            crate::model_format::fill(
                 crate::model_format::texts::RESTART_UNREAD,
                 &[("n", &unread.to_string())],
-            );
-            crate::life::notice(kernel, self_id, &text, self_id.as_str()).await;
+            )
+        });
+        let told: Vec<String> = no_record.into_iter().chain(waiting).collect();
+        if !told.is_empty() {
+            crate::life::notice(kernel, self_id, &told.join("\n"), self_id.as_str()).await;
         }
         return;
     }
     let text = crate::REFUSALS.render("route.restart", &[("lines", &lines.join("\n"))]);
+    let told: Vec<String> = std::iter::once(text).chain(no_record).collect();
+    let text = told.join("\n");
     // no arrival carries this notice: the agent's own id is its client
     crate::life::notice(kernel, self_id, &text, self_id.as_str()).await;
 }
@@ -1768,6 +1828,18 @@ pub(crate) fn acts(text: &str) -> bool {
     calls_of(crate::grammar::Grammar::shipped(), text)
         .iter()
         .any(acting)
+}
+
+/// How many calls of an answer bring their reply back to the agent that wrote it.
+pub(crate) fn awaited(me: &str, text: &str) -> usize {
+    calls_of(crate::grammar::Grammar::shipped(), text)
+        .iter()
+        .filter(|c| !control(&c.name))
+        .filter(|c| match c.arguments.get("reply_to") {
+            None => true,
+            Some(to) => to.as_str().is_some_and(|t| t == "self" || t == me),
+        })
+        .count()
 }
 
 /// Whether `name` is a control call, not a dispatch: every tool but `send` ends or answers
@@ -1856,7 +1928,7 @@ mod tests {
     #[test]
     fn a_quoted_title_round_trips_through_the_tag() {
         for g in crate::grammar::sets::sets() {
-            let title = clean_title(Some(&json!("say \"hi\" ] now"))).unwrap();
+            let title = clean_title(Some("say \"hi\" ] now")).unwrap();
             let head = header::reply_head(g, "5", ("notes", "read"), Some(&title), None, None);
             let t = header::reply(g, &head).expect("the tag reads back");
             assert_eq!(
@@ -1870,26 +1942,19 @@ mod tests {
     fn clean_title_is_stable() {
         // Runs of `]`/`\r`/`\n` collapse to ONE space, then the strip
         // (White_Space + `\x1c`–`\x1f`), then 140 CODE POINTS.
+        assert_eq!(clean_title(Some("a]]\r\nb")), Some("a b".to_string()));
+        assert_eq!(clean_title(Some("say \"hi\"")), Some("say  hi".to_string()));
         assert_eq!(
-            clean_title(Some(&json!("a]]\r\nb"))),
-            Some("a b".to_string())
-        );
-        assert_eq!(
-            clean_title(Some(&json!("say \"hi\""))),
-            Some("say  hi".to_string())
-        );
-        assert_eq!(
-            clean_title(Some(&json!("  a \u{1c}"))),
+            clean_title(Some("  a \u{1c}")),
             Some("a".to_string()),
             "the information separators are stripped; a plain `trim()` leaves them"
         );
         // 150 family emoji cut to 140 CODE POINTS (not graphemes, not bytes).
         let long = "\u{1f468}".repeat(150);
-        let cut = clean_title(Some(&json!(long))).unwrap();
+        let cut = clean_title(Some(long.as_str())).unwrap();
         assert_eq!(cut.chars().count(), 140);
-        // Non-string / strip-empty is no title at all.
-        assert_eq!(clean_title(Some(&json!(7))), None);
-        assert_eq!(clean_title(Some(&json!("\u{1d}\n"))), None);
+        // Strip-empty is no title at all.
+        assert_eq!(clean_title(Some("\u{1d}\n")), None);
         assert_eq!(clean_title(None), None);
     }
 
@@ -1902,13 +1967,13 @@ mod tests {
         assert_eq!(
             no_target_error(),
             "no target_id, so nothing was dispatched — a send must name the AGENT \
-             it goes to: \"routing\": {\"target_id\": \"agent\"}, \"payload\": {\"type\": \"verb\"}. \
+             it goes to, as `target_id` in `routing`, and its verb, as `type` in `payload`. \
              Send `kernel` the verb `reflect` for the list of agent ids."
         );
         assert_eq!(
             no_payload_error("totals"),
             "send to 'totals' carried no payload, so nothing was dispatched. A call \
-             names its verb in `type`, e.g. \"type\": \"reflect\"."
+             names its verb as `type` in `payload`, `reflect` for one."
         );
         // The third is composed by the reader, which OWNS the wording (the resource text
         // `fault_no_target.txt`); what this asserts is that the router delivers THAT,

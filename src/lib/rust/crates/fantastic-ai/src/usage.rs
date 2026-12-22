@@ -1,9 +1,10 @@
 //! THE `usage` VERB of a provider backend that keeps no ledger of its own (#192, #970):
 //! each agent's token counts since its kernel started (RAM, a restart zeroes them), from
 //! the usage each streamed reply reports, side calls included. The backend hands its
-//! provider the agent's [`Counter`] and adds each reply's reported usage to it where it
-//! reads that usage; the `usage` verb ([`crate::declared::UsageVerb`]) answers
-//! [`reply`].
+//! provider the agent's [`Counter`], counts a request once the server answers it
+//! ([`Counter::request`]) and adds the reply's reported usage where it reads it, so a
+//! request cut in mid-stream counts, with the tokens reported of it; the `usage` verb
+//! ([`crate::declared::UsageVerb`]) answers [`reply`].
 //!
 //! The counts are priced (#970) at the record's `prices` for its `model`
 //! ([`crate::prices`]): `cost_usd` and its breakdown. A reply that reports its cache
@@ -13,7 +14,8 @@
 //! THE SHAPE is every backend's (Anthropic's own ledger answers the same): `requests`,
 //! the [`crate::USAGE_KEYS`] totals, `prompt_tokens` (all three input kinds), `hit_rate`,
 //! `by_model` (each model's `requests`, `input`, `cache_write`, `cache_read`, `output`,
-//! `hit_rate`, priced or `unpriced`) and `by_agent` (each calling chat's counts and cost).
+//! `hit_rate`, priced or `unpriced`; a cache count no reply named, and its `hit_rate`, is
+//! `null`) and `by_agent` (each calling chat's counts and cost).
 //! A pass's counter is scoped to the pass's model and calling chat ([`Counter::for_pass`]). A split the record has
 //! no cache prices for, and a reply with no split, price every prompt token at the input
 //! price. A record that prices no model reports no cost;
@@ -34,10 +36,10 @@ struct Counts {
     requests: i64,
     /// Uncached input tokens.
     input: i64,
-    /// The prompt tokens the provider wrote to its cache.
-    write: i64,
-    /// The prompt tokens the provider read from its cache.
-    read: i64,
+    /// The prompt tokens the provider wrote to its cache; `None`: no reply named them.
+    write: Option<i64>,
+    /// The prompt tokens the provider read from its cache; `None`: no reply named them.
+    read: Option<i64>,
     output: i64,
 }
 
@@ -45,21 +47,23 @@ impl Counts {
     fn bump(&mut self, c: Counts) {
         self.requests += c.requests;
         self.input += c.input;
-        self.write += c.write;
-        self.read += c.read;
+        for (sum, n) in [(&mut self.write, c.write), (&mut self.read, c.read)] {
+            *sum = n.map_or(*sum, |n| Some(sum.unwrap_or(0) + n));
+        }
         self.output += c.output;
     }
 
     fn prompt(&self) -> i64 {
-        self.input + self.write + self.read
+        self.input + self.write.unwrap_or(0) + self.read.unwrap_or(0)
     }
 
+    /// The share of the prompt the cache served; `null`: no reply said.
     fn hit_rate(&self) -> Value {
         let p = self.prompt();
-        if p > 0 {
-            json!(self.read as f64 / p as f64)
-        } else {
-            json!(0)
+        match self.read {
+            _ if p <= 0 => json!(0),
+            Some(read) => json!(read as f64 / p as f64),
+            None => Value::Null,
         }
     }
 
@@ -77,8 +81,8 @@ impl Counts {
         let defaults = cache_defaults_of(backend);
         let split = Tally {
             input: self.input,
-            write_5m: self.write,
-            read: self.read,
+            write_5m: self.write.unwrap_or(0),
+            read: self.read.unwrap_or(0),
             output: self.output,
             ..Tally::default()
         };
@@ -101,7 +105,8 @@ struct Ledger {
 }
 
 /// One agent's running counts, handed to its provider for a pass ([`Counter::for_pass`]):
-/// each reply's reported usage is added with [`Counter::add`] or [`Counter::add_openai`].
+/// each answered request is counted with [`Counter::request`], its reply's reported usage
+/// with [`Counter::add`] or [`Counter::add_openai`].
 /// A default counter belongs to no agent (a test's).
 #[derive(Clone, Default)]
 pub struct Counter {
@@ -147,29 +152,40 @@ impl Counter {
         }
     }
 
-    /// One reply's reported usage: one request, its `prompt` and `output` tokens.
-    pub fn add(&self, prompt: i64, output: i64) {
+    /// One request the server answered: its usage comes at the end of its stream, which a
+    /// stop, a limit or a cut leaves unread.
+    pub fn request(&self) {
         self.put(Counts {
             requests: 1,
+            ..Counts::default()
+        });
+    }
+
+    /// One reply's reported usage: its `prompt` and `output` tokens.
+    pub fn add(&self, prompt: i64, output: i64) {
+        self.put(Counts {
             input: prompt,
             output,
             ..Counts::default()
         });
     }
 
-    /// One OpenAI-wire `usage` object: one request, its `prompt_tokens` (the cache split in
+    /// One OpenAI-wire `usage` object: its `prompt_tokens` (the cache split in
     /// `prompt_tokens_details`: `cache_write_tokens`, `cached_tokens`) and its
-    /// `completion_tokens`. A field the reply leaves out counts 0.
+    /// `completion_tokens`. A cache count the reply leaves out is unknown; any other counts 0.
     pub fn add_openai(&self, usage: &Value) {
         let n = |v: &Value| v.as_i64().unwrap_or(0);
         let d = &usage["prompt_tokens_details"];
-        let (write, read) = (n(&d["cache_write_tokens"]), n(&d["cached_tokens"]));
+        let (write, read) = (
+            d["cache_write_tokens"].as_i64(),
+            d["cached_tokens"].as_i64(),
+        );
         self.put(Counts {
-            requests: 1,
-            input: n(&usage["prompt_tokens"]) - write - read,
+            input: n(&usage["prompt_tokens"]) - write.unwrap_or(0) - read.unwrap_or(0),
             write,
             read,
             output: n(&usage["completion_tokens"]),
+            ..Counts::default()
         });
     }
 }
@@ -215,8 +231,8 @@ pub fn now(kernel: &Kernel, agent_id: &str, backend: &str) -> Value {
     for u in by_model.values() {
         rest.requests -= u.requests;
         rest.input -= u.input;
-        rest.write -= u.write;
-        rest.read -= u.read;
+        rest.write = rest.write.map(|n| n - u.write.unwrap_or(0));
+        rest.read = rest.read.map(|n| n - u.read.unwrap_or(0));
         rest.output -= u.output;
     }
     if rest.requests != 0 || rest.prompt() != 0 || rest.output != 0 {
@@ -330,9 +346,15 @@ mod tests {
         let c = counter(&kernel, "p");
         let u = json!({"prompt_tokens": 100, "completion_tokens": 7,
                        "prompt_tokens_details": {"cache_write_tokens": 20, "cached_tokens": 70}});
-        c.for_pass(Some("m1"), Some("lead".into())).add_openai(&u);
-        c.for_pass(Some("m1"), Some("w1".into())).add_openai(&u);
-        c.for_pass(Some("m2"), Some("w1".into())).add(50, 5);
+        for (model, chat) in [("m1", "lead"), ("m1", "w1"), ("m2", "w1")] {
+            let pass = c.for_pass(Some(model), Some(chat.into()));
+            pass.request();
+            if model == "m1" {
+                pass.add_openai(&u);
+            } else {
+                pass.add(50, 5);
+            }
+        }
         let v = now(&kernel, "p", "openai_backend");
         let [k_in, k_write, k_read, k_out] = crate::USAGE_KEYS;
         assert_eq!(
@@ -363,21 +385,25 @@ mod tests {
                     .as_object()
                     .unwrap()
                     .values()
-                    .map(|x| x[part].as_i64().unwrap())
+                    .map(|x| x[part].as_i64().unwrap_or(0))
                     .sum();
                 assert_eq!(json!(sum), v[total], "{key} {part}: {v}");
             }
         }
         assert_eq!(v["by_model"]["m2"]["requests"], json!(1), "{v}");
+        // m2's reply named no cache split: unknown, not a cache that served nothing
+        for k in ["cache_write", "cache_read", "hit_rate"] {
+            assert_eq!(v["by_model"]["m2"][k], Value::Null, "{k}: {v}");
+        }
         assert_eq!(v["by_agent"]["w1"]["requests"], json!(2), "{v}");
     }
 
     #[test]
     fn a_reset_zeroes_the_breakdowns_too() {
         let kernel = Kernel::new();
-        counter(&kernel, "p")
-            .for_pass(Some("m"), Some("c".into()))
-            .add(1, 1);
+        let c = counter(&kernel, "p").for_pass(Some("m"), Some("c".into()));
+        c.request();
+        c.add(1, 1);
         assert_eq!(reply(&kernel, "p", "x", true)["requests"], json!(1));
         let v = now(&kernel, "p", "x");
         assert_eq!(v["requests"], json!(0));

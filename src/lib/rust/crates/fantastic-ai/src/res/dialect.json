@@ -1,8 +1,12 @@
 {
   "thought": [
     ["<think>", "</think>"],
-    ["<mm:think>", "</mm:think>"]
+    ["<mm:think>", "</mm:think>"],
+    ["<ctrl1>", "<ctrl2>"]
   ],
+  "framed": {
+    "ergo": ["<ctrl3>", "<ctrl4>"]
+  },
   "native": [
     ["<tool_call>", "</tool_call>"],
     ["<minimax:tool_call>", "</minimax:tool_call>"],
@@ -11,10 +15,26 @@
     ["<｜tool▁calls▁begin｜>", "<｜tool▁calls▁end｜>"],
     ["<|tool_calls_section_begin|>", "<|tool_calls_section_end|>"],
     ["<|content_invoke_tool_json|>", "<|end_message|>"],
-    ["<|content_invoke_tool_text|>", "<|end_message|>"]
+    ["<|content_invoke_tool_text|>", "<|end_message|>"],
+    ["<|open|>call", "<|close|>call"]
   ],
   "per_call": {
     "deepseek": "<｜tool▁call▁begin｜>",
-    "kimi_k2": "<|tool_call_begin|>"
+    "kimi_k2": "<|tool_call_begin|>",
+    "minimax": "\n<invoke name=\"",
+    "minimax_m3": "]<]minimax[>[<invoke name=\""
+  },
+  "quote": {
+    "gemma4": "<|\"|>"
+  },
+  "elements": {
+    "minimax_m3": {
+      "mark": "]<]minimax[>[",
+      "call": ["]<]minimax[>[<invoke name=\"", "\">", "]<]minimax[>[</invoke>"],
+      "value": ["]<]minimax[>[<", ">", "/>", "]<]minimax[>[</>"],
+      "item": ["]<]minimax[>[<item>", "]<]minimax[>[<item/>", "]<]minimax[>[</item>"],
+      "item_name": "item",
+      "null": "null"
+    }
   }
 }

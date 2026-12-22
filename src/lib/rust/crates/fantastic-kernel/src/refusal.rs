@@ -268,14 +268,44 @@ pub fn not_allowed(arg: &str, error: impl Into<String>, hint: impl Into<String>)
 ///
 /// The one shape is also the answer for any act on an agent the caller cannot
 /// see (it holds nothing on it), so it names nothing the caller could not
-/// already see: it carries no live ids and no count.
+/// already see: it carries no live ids and no count. This is the answer when no
+/// agent asked (the operator, kernel bookkeeping); an agent caller gets
+/// [`unknown_agent_reaching`].
 ///
 /// This is NOT a repair and NOT a fallback — the call still fails, exactly once,
 /// by the one path.
 #[must_use]
 pub fn unknown_agent(agent_id: &str) -> Value {
+    unknown_with(
+        agent_id,
+        text("unknown_agent", &[("id", &quote_str(agent_id))]),
+    )
+}
+
+/// The unknown answer to an AGENT caller (#1292): [`unknown_agent`], whose text
+/// also names `reach`, the ids the caller's own `can` lines name, so a caller that
+/// guessed an id recovers in one step instead of a round of reflects. `reach` is
+/// read off the CALLER alone, never off the id it named, so the answer stays the
+/// same bytes whether that id is missing or only hidden from it. Text only: the
+/// fields are [`unknown_agent`]'s.
+#[must_use]
+pub fn unknown_agent_reaching(agent_id: &str, reach: &[String]) -> Value {
     let quoted = quote_str(agent_id);
-    let mut v = refusal(UNKNOWN_AGENT, text("unknown_agent", &[("id", &quoted)]));
+    let error = if reach.is_empty() {
+        text("unknown_agent.reach_none", &[("id", &quoted)])
+    } else {
+        text(
+            "unknown_agent.reach",
+            &[("id", &quoted), ("ids", &reach.join(", "))],
+        )
+    };
+    unknown_with(agent_id, error)
+}
+
+/// The `unknown_agent` refusal with `error`, and the placeholder hint when
+/// `agent_id` is one.
+fn unknown_with(agent_id: &str, error: String) -> Value {
+    let mut v = refusal(UNKNOWN_AGENT, error);
     // An id wrapped in angle brackets is structurally a SLOT, not a name — no id
     // this kernel mints can contain them (`{bundle}_{hex6}` or a bundle name), so
     // this costs no guessing.
@@ -283,7 +313,10 @@ pub fn unknown_agent(agent_id: &str) -> Value {
         with(
             &mut v,
             "hint",
-            Value::String(text("unknown_agent.placeholder_hint", &[("id", &quoted)])),
+            Value::String(text(
+                "unknown_agent.placeholder_hint",
+                &[("id", &quote_str(agent_id))],
+            )),
         );
     }
     v

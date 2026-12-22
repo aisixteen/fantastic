@@ -688,6 +688,7 @@ fn a_locked_boot_sweeps_leftover_tmp_files() {
     std::fs::write(fdir.join("agent.yaml"), body).unwrap();
     std::fs::write(fdir.join("agent.yaml.tmp.deadbeef"), "id: half").unwrap();
     std::fs::write(child.join("agent.yaml.tmp.0badf00d"), "").unwrap();
+    std::fs::write(fdir.join("children.yaml.tmp.00c0ffee"), "- child_a").unwrap();
     std::fs::write(child.join("keep.txt"), "x").unwrap();
     std::fs::write(child.join("notes.tmp.md"), "mine").unwrap();
     let booted = bootstrap(
@@ -698,6 +699,7 @@ fn a_locked_boot_sweeps_leftover_tmp_files() {
     assert!(child.join("notes.tmp.md").exists());
     assert!(!fdir.join("agent.yaml.tmp.deadbeef").exists());
     assert!(!child.join("agent.yaml.tmp.0badf00d").exists());
+    assert!(!fdir.join("children.yaml.tmp.00c0ffee").exists());
     assert!(child.join("keep.txt").exists());
     assert_eq!(
         std::fs::read_to_string(fdir.join("agent.yaml")).unwrap(),
@@ -984,4 +986,198 @@ fn state_dir_for_with_nothing_given_is_cwd_dot_fantastic() {
         state_dir_for(None, None).unwrap(),
         std::env::current_dir().unwrap().join(".fantastic")
     );
+}
+
+/// A disk kernel on `dir`, its record writer up and its store there (wired on the first boot,
+/// read back on every later one).
+async fn up(dir: &std::path::Path) -> KernelResult<Arc<Kernel>> {
+    let store_root = dir.join(".fantastic");
+    let mut reg = with_loader(BundleRegistry::new());
+    reg.register("noop.tools", Noop);
+    crate::test_support::register_fake_store(&mut reg, &store_root);
+    let kernel = bootstrap(reg, BootstrapOptions::daemon(&store_root, dir))?.kernel;
+    boot_root(&kernel).await;
+    if !kernel.exists("store") {
+        crate::test_support::wire_fake_store(&kernel, &store_root).await;
+    }
+    Ok(kernel)
+}
+
+/// Every payload sent to the kernel by the operator, each one answered with no error.
+async fn operator(kernel: &Arc<Kernel>, payloads: Vec<Value>) {
+    for p in payloads {
+        let out = crate::test_support::send_settled(kernel, vec![Item::new("kernel", p.clone())])
+            .await
+            .remove(0)
+            .result;
+        assert!(out.get("error").is_none(), "{p}: {out}");
+    }
+}
+
+fn create(parent: &str, id: &str, can: Value) -> Value {
+    json!({"type": "create_agent", "parent_id": parent, "handler_module": "noop.tools",
+           "id": id, "can": can})
+}
+
+fn meta_at(kernel: &Kernel, id: &str) -> Map<String, Value> {
+    kernel.resolve_target(id).expect("agent").record().meta
+}
+
+/// #1324: an agent whose LAST line goes (its target deleted, or its parent's line narrowed)
+/// holds none on disk either, so the next start neither refuses the tree nor gives it back.
+#[tokio::test]
+async fn the_last_line_taken_away_is_gone_after_a_restart() {
+    let tmp = TempDir::new().unwrap();
+    let line = |t: &str| json!({ t: { "call": ["reflect"] } });
+    let k = up(tmp.path()).await.expect("boot");
+    operator(
+        &k,
+        vec![
+            create("kernel", "keys", json!({})),
+            create("kernel", "files", json!({})),
+            create("kernel", "holder", line("keys")),
+            create("kernel", "parent", line("files")),
+            create("parent", "child", line("files")),
+        ],
+    )
+    .await;
+    k.flush_records().await;
+    operator(
+        &k,
+        vec![
+            json!({"type": "delete_agent", "id": "keys"}),
+            json!({"type": "update_agent", "id": "parent", "can": {}}),
+        ],
+    )
+    .await;
+    k.flush_records().await;
+    shutdown(&tmp.path().join(".fantastic")).unwrap();
+
+    let k = up(tmp.path()).await.expect("the next start loads the tree");
+    for id in ["holder", "parent", "child"] {
+        let can = meta_at(&k, id).get("can").cloned().unwrap_or(json!({}));
+        assert_eq!(can, json!({}), "{id} holds no line");
+    }
+    shutdown(&tmp.path().join(".fantastic")).unwrap();
+}
+
+/// #1324: the operator's line on an id that is not there works in RAM and is not on disk, so
+/// the next start is not refused; it is there once an agent of that id is. A line already on
+/// disk on an agent this runtime skips stays.
+#[tokio::test]
+async fn a_line_on_a_missing_id_does_not_refuse_the_next_start() {
+    let tmp = TempDir::new().unwrap();
+    let state = tmp.path().join(".fantastic");
+    let k = up(tmp.path()).await.expect("boot");
+    let lines = |ids: &[&str]| -> Value {
+        let can: Map<String, Value> = ids
+            .iter()
+            .map(|id| (id.to_string(), json!({"call": ["reflect"]})))
+            .collect();
+        Value::Object(can)
+    };
+    operator(
+        &k,
+        vec![
+            create("kernel", "typed", lines(&["mistyped", "later"])),
+            create("kernel", "skipped", json!({})),
+            create("kernel", "holder", lines(&["skipped"])),
+        ],
+    )
+    .await;
+    k.flush_records().await;
+    assert_eq!(meta_at(&k, "typed")["can"], lines(&["mistyped", "later"]));
+    operator(&k, vec![create("kernel", "later", json!({}))]).await;
+    k.flush_records().await;
+    shutdown(&state).unwrap();
+    let skipped = state.join("agents/skipped/agent.yaml");
+    std::fs::write(&skipped, "id: skipped\nhandler_module: gone.tools\n").unwrap();
+
+    for _ in 0..2 {
+        let k = up(tmp.path()).await.expect("the next start loads the tree");
+        assert_eq!(meta_at(&k, "typed")["can"], lines(&["later"]));
+        assert_eq!(meta_at(&k, "holder")["can"], lines(&["skipped"]));
+        operator(
+            &k,
+            vec![json!({"type": "update_agent", "id": "holder", "can": lines(&["skipped", "mistyped"])})],
+        )
+        .await;
+        k.flush_records().await;
+        shutdown(&state).unwrap();
+    }
+}
+
+/// #1324: an id deleted and made again before the writer removed the old folder starts from
+/// its own record: nothing of the old agent's is on disk, in the same place or in another.
+#[tokio::test]
+async fn an_id_made_again_at_once_keeps_nothing_of_the_old_agent() {
+    let tmp = TempDir::new().unwrap();
+    let k = up(tmp.path()).await.expect("boot");
+    let mut old = create("kernel", "same", json!({"files": {"call": ["reflect"]}}));
+    old["note"] = json!("old");
+    operator(
+        &k,
+        vec![
+            create("kernel", "files", json!({})),
+            old,
+            create("same", "under", json!({})),
+            create("kernel", "moved", json!({})),
+        ],
+    )
+    .await;
+    k.flush_records().await;
+    operator(
+        &k,
+        vec![
+            json!({"type": "delete_agent", "id": "same"}),
+            json!({"type": "delete_agent", "id": "moved"}),
+            json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "noop.tools", "id": "same"}),
+            json!({"type": "create_agent", "parent_id": "files", "handler_module": "noop.tools", "id": "moved"}),
+        ],
+    )
+    .await;
+    k.flush_records().await;
+    shutdown(&tmp.path().join(".fantastic")).unwrap();
+
+    let agents = tmp.path().join(".fantastic/agents");
+    let same = std::fs::read_to_string(agents.join("same/agent.yaml")).unwrap();
+    assert!(
+        !same.contains("note") && !same.contains("files"),
+        "the old agent's fields are on disk: {same}"
+    );
+    assert!(!agents.join("same/agents/under").exists());
+    let k = up(tmp.path()).await.expect("the next start loads the tree");
+    assert!(meta_at(&k, "same").get("can").is_none());
+    assert_eq!(
+        k.resolve_target("moved").unwrap().parent_id,
+        Some(AgentId::from("files"))
+    );
+    shutdown(&tmp.path().join(".fantastic")).unwrap();
+}
+
+/// #1324: a start refused because a line names an agent whose record file cannot be read
+/// names that file and why.
+#[test]
+fn a_refused_start_names_the_record_file_that_cannot_be_read() {
+    let tmp = TempDir::new().unwrap();
+    let state = tmp.path().join(".fantastic");
+    let put = |id: &str, text: &str| {
+        let dir = state.join("agents").join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("agent.yaml"), text).unwrap();
+    };
+    put("broken", "id: broken\nhandler_module: [noop.tools\n");
+    put(
+        "holder",
+        "id: holder\nhandler_module: noop.tools\ncan:\n  broken:\n    call:\n      - reflect\n",
+    );
+    let mut reg = with_loader(BundleRegistry::new());
+    reg.register("noop.tools", Noop);
+    let why = bootstrap(reg, BootstrapOptions::one_shot(&state, tmp.path()))
+        .err()
+        .expect("a line on an agent that is not there refuses the start")
+        .to_string();
+    assert!(why.contains("can['broken'] names no agent"), "{why}");
+    let file = std::path::Path::new("agents/broken/agent.yaml");
+    assert!(why.contains(&file.display().to_string()), "{why}");
 }

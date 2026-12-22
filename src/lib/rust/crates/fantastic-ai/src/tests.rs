@@ -1250,6 +1250,45 @@ impl Provider for SummaryProvider {
 /// EMPTY `client_id` is falsy — it takes the redacted branch and is echoed back
 /// as `''`, where rust turned it into `'cli'`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_status_gives_the_head_of_a_long_message() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel(&tmp, "rt_status_head").await;
+    let s = script(&backend, vec![pass("ack")], Duration::ZERO);
+    let release = s.hold_next();
+    let (k, b, brief) = (Arc::clone(&kernel), backend.clone(), "long\n".repeat(4000));
+    let join = tokio::spawn(async move {
+        let send = json!({"type": "send", "text": brief, "client_id": "probe"});
+        fantastic_kernel::test_support::send_settled(&k, vec![Item::new(b, send)]).await
+    });
+    assert!(until_passes(&s, 1).await, "the pass never started");
+    let ask = |v: Value| {
+        let (k, b) = (Arc::clone(&kernel), backend.clone());
+        async move {
+            fantastic_kernel::test_support::send_settled(&k, vec![Item::new(b, v)])
+                .await
+                .remove(0)
+                .result
+        }
+    };
+    let st = ask(json!({"type": "status", "client_id": "probe"})).await;
+    let text = st["current"]["text"].as_str().expect("its own message");
+    assert_eq!(text.chars().count(), 120, "a head, not the message (#1310)");
+    assert!(text.starts_with("long long "), "{text}");
+    // the message is a stored row while its pass runs: a view draws it from there
+    let rows = ask(json!({"type": "history"})).await;
+    assert!(
+        rows["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["bytes"] == json!(20_000)),
+        "{rows}"
+    );
+    drop(release);
+    let _ = join.await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn status_current_shape_is_stable() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "rt_status").await;
@@ -1640,7 +1679,8 @@ async fn compact_returns_projection_with_summary() {
     let proj = crate::model_format::pass::settled(&pass, None, |p| {
         crate::strategies::compact(&b, &[], 4, 1_000_000, p)
     })
-    .await;
+    .await
+    .unwrap();
     assert_eq!(proj.summary.as_deref(), Some("SUMMARY"));
     assert!(!proj.omitted_marker);
     // recent verbatim, NO fabricated summary message in the body — plus the PINNED first
@@ -3327,6 +3367,8 @@ async fn every_model_call_carries_the_layer_default_timeout() {
             a.clone(),
             Arc::clone(&kernel),
             crate::route::Routed {
+                own: crate::route::Born::of(&kernel, a.as_str()),
+                dialect: crate::dialect::by_id(crate::dialect::DEFAULT_ID),
                 text: call,
                 clients: vec!["probe".to_string()],
                 client_id: "probe".to_string(),
@@ -3366,7 +3408,7 @@ async fn every_model_call_carries_the_layer_default_timeout() {
 
 /// A `timeout` that is not a number is REFUSED by name where the call is read —
 /// never dropped (defaulting the call to the layer's `send_timeout` as if the
-/// model had never written the arg), never coerced.
+/// model had never written the arg).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_malformed_timeout_arg_is_refused_by_name() {
     let tmp = TempDir::new().unwrap();
@@ -3392,6 +3434,8 @@ async fn a_malformed_timeout_arg_is_refused_by_name() {
             a.clone(),
             Arc::clone(&kernel),
             crate::route::Routed {
+                own: crate::route::Born::of(&kernel, a.as_str()),
+                dialect: crate::dialect::by_id(crate::dialect::DEFAULT_ID),
                 text: call,
                 clients: vec!["probe".to_string()],
                 client_id: "probe".to_string(),
@@ -3410,7 +3454,8 @@ async fn a_malformed_timeout_arg_is_refused_by_name() {
     );
     let pass_req = sa.request(0);
     assert!(
-        pass_req.contains("timeout must be number"),
+        pass_req.contains("argument 'timeout' must be number or null, got text")
+            && pass_req.contains("soon"),
         "must carry the refusal naming the argument: {pass_req}"
     );
     assert!(
@@ -3444,6 +3489,8 @@ async fn a_reply_to_naming_no_agent_dispatches_nothing_and_says_so() {
             a.clone(),
             Arc::clone(&kernel),
             crate::route::Routed {
+                own: crate::route::Born::of(&kernel, a.as_str()),
+                dialect: crate::dialect::by_id(crate::dialect::DEFAULT_ID),
                 text: call,
                 clients: vec!["probe".to_string()],
                 client_id: "probe".to_string(),
@@ -3470,6 +3517,36 @@ async fn a_reply_to_naming_no_agent_dispatches_nothing_and_says_so() {
         "the agents never went quiet"
     );
     assert_eq!(sb.passes_served(), 0, "the call must not have run");
+}
+
+/// #1318: a `reply_to` naming an agent the model may not `send` to is told as one that
+/// names nobody, and the call does not run: its reply could not be handed over.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reply_to_an_agent_the_model_may_not_message_dispatches_nothing() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a) = mk_kernel(&tmp, "rt_noline").await;
+    let b = add_peer(&kernel, &tmp, &a).await;
+    // live, and `a` holds no line on it
+    let hidden = add_peer(&kernel, &tmp, &b).await;
+    add_peer(&kernel, &tmp, &a).await;
+    let done = r#"{"name":"done","arguments":{}}"#;
+    let call = call_envelope(
+        b.as_str(),
+        json!({"type": "send", "text": "hi", "client_id": "probe"}),
+        Some(hidden.as_str()),
+    );
+    let sa = script(&a, vec![pass(call), pass(done)], Duration::ZERO);
+    let sb = script(&b, vec![pass(done)], Duration::ZERO);
+    let go = json!({"type": "send", "text": "go", "client_id": "probe"});
+    fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(a.clone(), go)]).await;
+    assert!(settle(&kernel).await, "the agents never went quiet");
+    assert_eq!(sb.passes_served(), 0, "the call must not have run");
+    assert_eq!(sa.passes_served(), 2, "the model is told");
+    let told = sa.request(1);
+    assert!(
+        told.contains(&format!("reply_to='{hidden}' names no agent")),
+        "{told}"
+    );
 }
 
 /// A pass whose calls all carried `reply_to:null` DISPATCHED REAL WORK. It is
@@ -3606,6 +3683,25 @@ async fn the_inline_cap_bounds_each_reply() {
     }
 }
 
+/// A REPLY TOO BIG TO HOLD is not put in the message either: over
+/// [`crate::memory::HELD_BODIES_CAP`] alone, its size and its origin line stand for it (#1319).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reply_over_the_held_cap_is_told_by_its_origin() {
+    let cap = crate::context::inline_cap(
+        json!({"context_window": 4500, "output_reserve": 0})
+            .as_object()
+            .unwrap(),
+        crate::constants::DEFAULT_CONTEXT_WINDOW,
+    );
+    let frac = (crate::memory::HELD_BODIES_CAP + 1024) as f64 / (cap as f64 * 4.0);
+    let (replies, cap) = two_reads_pass("rt_overheld", frac).await;
+    for r in &replies {
+        assert!(r.len() < 4 * cap as usize, "{} bytes in the message", r.len());
+        assert!(r.contains("NOT inlined and NOT held"), "{r}");
+        assert!(r.contains("alpha.txt") || r.contains("beta.txt"), "{r}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn replies_that_fit_together_are_all_inline() {
     let (replies, _) = two_reads_pass("rt_batchfit", 0.3).await;
@@ -3660,6 +3756,15 @@ async fn the_batch_stamp_lives_inside_the_reply_tag() {
         !pass2.contains("[1 of 2 in batch"),
         "no trailing stamp line may survive: {pass2}"
     );
+    // the first reply back says one call still runs, the last says nothing of it (#1308)
+    let rows = reply_rows(&kernel, &backend).await;
+    let blocks: Vec<bool> = rows
+        .iter()
+        .flat_map(|r| r.lines())
+        .filter(|l| l.contains(" of 2 in batch "))
+        .map(|l| l.ends_with(" · 1 still running]"))
+        .collect();
+    assert_eq!(blocks, [true, false], "{pass2}");
 }
 
 /// Read the newest batch token out of a request. Anchored on the STAMP (`1 of 2 in
@@ -4055,6 +4160,8 @@ async fn a_batch_of_calls_without_reply_to_all_come_back() {
             a.clone(),
             Arc::clone(&kernel),
             crate::route::Routed {
+                own: crate::route::Born::of(&kernel, a.as_str()),
+                dialect: crate::dialect::by_id(crate::dialect::DEFAULT_ID),
                 text,
                 clients: vec!["probe".to_string()],
                 client_id: "probe".to_string(),
@@ -5265,6 +5372,114 @@ async fn history_pages_through_a_row_whose_digest_is_over_the_cap() {
     }
 }
 
+/// #1313: a page an agent asks of its own rows fits its inline cap AS ITS MODEL READS IT, in the
+/// chat's call form: else the reply is held, and the agent has to ask for its own page again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_page_of_its_own_rows_fits_the_cap_in_the_chats_form() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel(&tmp, "hform").await;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
+            AgentId::from("kernel_state"),
+            json!({"type": "update_agent", "id": backend.as_str(), "context_window": 40_000, "call_form": "xml"}),
+        )],
+    )
+    .await;
+    let rows: Vec<Value> = (0..400)
+        .map(|i| json!({"role": if i % 2 == 0 { "user" } else { "assistant" }, "content": format!("row {i} needle{}", "\nof it".repeat(20))}))
+        .collect();
+    store_append(&kernel, &backend, json!(rows)).await;
+    let cap = crate::context::inline_cap(&crate::helpers::agent_meta(&backend, &kernel), 0);
+    let d = crate::dialect::by_id("xml");
+    let asked = [
+        json!({"type": "history"}),
+        json!({"type": "recall", "limit": 100}),
+        json!({"type": "grep", "query": "needle", "limit": 100}),
+    ];
+    let mut over = Vec::new();
+    for a in asked {
+        let verb = a["type"].as_str().unwrap().to_string();
+        let got = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(backend.clone(), a)],
+        )
+        .await
+        .remove(0)
+        .result;
+        let read = crate::model_format::stored::reply(d, &verb, &got).unwrap();
+        let size = crate::context::estimate_one(&json!({"role": "user", "content": read}));
+        assert!(
+            size > cap / 2,
+            "{verb}: too small to show it: {size} of {cap}: {got}"
+        );
+        if size > cap {
+            over.push(format!("{verb}: {size} tokens, the cap is {cap}"));
+        }
+    }
+    assert!(over.is_empty(), "{over:?}");
+}
+
+/// #1322: the heads `history` gives the chat's own model are cut from its rows as it reads them,
+/// in its call form; anyone else gets the heads of the rows as stored.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_heads_of_its_own_history_are_in_the_chats_form() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel(&tmp, "hheads").await;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
+            AgentId::from("kernel_state"),
+            json!({"type": "update_agent", "id": backend.as_str(), "call_form": "xml"}),
+        )],
+    )
+    .await;
+    let call = crate::dialect::render_one(
+        crate::grammar::Grammar::shipped(),
+        &crate::dialect::Call {
+            name: "send".into(),
+            arguments: json!({"routing": {"target_id": "files"}, "payload": {"type": "read", "path": "a.md"}}),
+        },
+    );
+    let reply = "[reply to 3 · files read]\n{\"text\":\"old\",\"n\":1}";
+    store_append(
+        &kernel,
+        &backend,
+        json!([
+            {"role": "assistant", "content": call},
+            {"role": "user", "content": reply, "attributes": {"source": backend.as_str()}},
+        ]),
+    )
+    .await;
+    let ask = || vec![Item::new(backend.clone(), json!({"type": "history"}))];
+    let heads = |given: Value| -> Vec<Value> {
+        let rows = given["rows"].as_array().expect("rows").iter();
+        rows.map(|r| r["head"].clone()).collect()
+    };
+    let own = fantastic_kernel::test_support::as_agent(
+        backend.clone(),
+        fantastic_kernel::test_support::settled(&kernel, ask()),
+    )
+    .await
+    .remove(0)
+    .result;
+    let theirs = fantastic_kernel::test_support::send_settled(&kernel, ask())
+        .await
+        .remove(0)
+        .result;
+    use crate::model_format::stored::{written, Whose};
+    let d = crate::dialect::by_id("xml");
+    let head = |t: &str| json!(crate::verbs::head_of(t));
+    assert_eq!(
+        heads(own),
+        [
+            head(&written(d, &call, Whose::Calls).unwrap()),
+            head(&written(d, reply, Whose::Chat).unwrap()),
+        ]
+    );
+    assert_eq!(heads(theirs), [head(&call), head(reply)]);
+}
+
 /// PER-CLIENT EVENTS LAND ON THE AGENT'S INBOX, tagged with `client_id` — never
 /// on an inbox named after the client.
 ///
@@ -5643,6 +5858,48 @@ async fn long_head(kernel: &Arc<Kernel>, backend: &AgentId, strategy: &str) -> i
         ).await;
     }
     goal
+}
+
+/// #1318: the rows stored among the unread messages (an ack, a late reply, the answer a
+/// message arrived under) stay in the view a recall writes, each in its place.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_recall_keeps_the_rows_stored_among_the_unread_messages() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel(&tmp, "recall_among").await;
+    let mut put = Vec::new();
+    for row in [
+        json!({"role": "user", "content": "the task"}),
+        json!({"role": "user", "content": "first unread"}),
+        json!({"role": "user", "content": "[reply to 7 \u{b7} w2 send]\n{\"accepted\":true}"}),
+        json!({"role": "user", "kind": "late", "content": "a late reply"}),
+        json!({"role": "user", "content": "last unread"}),
+    ] {
+        put.push(put_row(&kernel, &backend, row).await);
+    }
+    let provider: Arc<dyn Provider> = Arc::new(MockProvider {
+        script: script_for(&backend),
+    });
+    let decl = crate::model_format::pass::Pass::for_test(provider).decl;
+    let ids = fantastic_kernel::test_support::as_agent(backend.clone(), async {
+        let me = crate::assembly::self_reflect(&backend, &kernel).await;
+        let window = crate::constants::DEFAULT_CONTEXT_WINDOW;
+        let unread = [put[1], put[4]];
+        crate::retrieval::recalled(&backend, true, &kernel, None, decl, window, None, &unread, &me)
+            .await
+            .expect("recall");
+        let view = crate::memory::load_view(&backend, &kernel).await;
+        view.expect("store read").expect("a view")["ids"].clone()
+    })
+    .await;
+    let ids: Vec<i64> = ids
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["id"].as_i64())
+        // beside the row the recall itself wrote
+        .filter(|id| put.contains(id))
+        .collect();
+    assert_eq!(ids, put, "every row, in its place");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -7837,9 +8094,12 @@ async fn delete_drops_every_row_but_the_incarnation() {
     crate::strategies::strip::stripped_state(&kernel)
         .lock()
         .unwrap()
-        .insert(id.clone(), ["x".to_string()].into());
+        .insert(id.clone(), [1].into());
     let mem = crate::memory::mem(&kernel);
-    mem.heads.lock().unwrap().insert(id.clone(), vec![]);
+    mem.heads
+        .lock()
+        .unwrap()
+        .insert(id.clone(), Arc::default());
     mem.bodies.lock().unwrap().insert(id.clone(), vec![]);
     mem.watchers.lock().unwrap().insert(id.clone(), vec![]);
     let incarnation = crate::state::incarnation(&kernel, &backend);
@@ -7926,7 +8186,8 @@ async fn history_by_fold_takes_an_integer_id_and_refuses_the_rest() {
             .result
         }
     };
-    for fold in [json!(f)] {
+    // the id as a number, or as the text of one
+    for fold in [json!(f), json!(f.to_string()), json!(format!(" {f} "))] {
         let h = hist(fold.clone()).await;
         assert_eq!(
             serde_json::to_string(&h["fold"]).unwrap(),
@@ -7941,14 +8202,13 @@ async fn history_by_fold_takes_an_integer_id_and_refuses_the_rest() {
             .collect();
         assert_eq!(ids, vec![r1, r2], "{fold}");
     }
-    // a `fold` that is not an integer is refused by name, never read as one
+    // a `fold` that is not an integer, nor the text of one, is refused by name
     for fold in [
         json!("abc"),
         json!(f as f64 + 0.0),
         json!(true),
         json!("+1"),
-        json!(format!(" {f} ")),
-        json!(f.to_string()),
+        json!(format!("0{f}")),
     ] {
         let h = hist(fold.clone()).await;
         assert_eq!(h["reason"], json!("bad_arg"), "{fold}: {h}");
@@ -8034,6 +8294,9 @@ mod no_thinking_leak;
 /// A chain in flight across a kernel restart (#726).
 #[path = "tests_restart.rs"]
 mod restart;
+/// A stop, a pause or a message that lands between two store writes (#1318).
+#[path = "tests_stop_windows.rs"]
+mod stop_windows;
 /// The person's questions: asked by the chat of itself, held in its history (#1260).
 #[path = "tests_asked.rs"]
 mod tests_asked;
@@ -9333,6 +9596,33 @@ async fn delete_agent_removes_its_rows_and_index() {
     assert_eq!(hit["total"], json!(0), "{hit}");
 }
 
+/// #1324: the purge takes the deleted agent's rows and no row of an agent made again under
+/// its id, even one stored before the purge reached the store. One thread: the purge's own
+/// task runs only once this test waits, after the new row is in.
+#[tokio::test]
+async fn a_purge_leaves_the_rows_written_after_the_delete() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel(&tmp, "purge_late").await;
+    plant_memory(&kernel, &backend, "zq-old-token-5").await;
+    crate::memory::purge(&backend, &kernel).await;
+    let late = json!({"type": "append", "rows": [{"role": "user", "content": "the new brief"}]});
+    let out = kernel
+        .bookkeeping_for(&AgentId::from(MEMORY), &backend, late)
+        .await
+        .expect("the store is up")
+        .result;
+    assert_eq!(out["appended"], json!(1), "{out}");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let rows = loop {
+        let (rows, _) = rows_of_owner(&kernel, backend.as_str()).await;
+        if rows.len() < 4 || std::time::Instant::now() >= deadline {
+            break rows;
+        }
+        tokio::task::yield_now().await;
+    };
+    assert_eq!(rows.len(), 1, "only the new row is left: {rows:?}");
+}
+
 /// #1240: the purge is kernel bookkeeping, so an agent whose line on the store is
 /// the default `append, read, search` (no `prune`) still has its rows removed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -9478,12 +9768,19 @@ pub(crate) fn echo_entered(model: &str) -> Arc<tokio::sync::Notify> {
 #[async_trait]
 impl Provider for EchoWords {
     async fn chat(&self, m: &[Value], _x: Option<i64>) -> Result<ProviderStream, ProviderError> {
-        // `m-gated`: the pass waits on `echo_gate` before it answers `done`
+        // `m-gated`: the pass waits on `echo_gate` before it answers `done` (`m-gated-call`:
+        // a call to `slow` whose reply goes nowhere)
         if self.0.starts_with("m-gated") {
             echo_entered(&self.0).notify_one();
             echo_gate(&self.0).notified().await;
+            let text = if self.0 == "m-gated-call" {
+                let work = json!({"type": "send", "text": "work", "ms": 1});
+                call_envelope("slow", work, Some("null"))
+            } else {
+                "released {\"name\":\"done\",\"arguments\":{}}".to_string()
+            };
             return Ok(Box::pin(futures_util::stream::iter(vec![Ok(
-                ProviderEvent::Token("released {\"name\":\"done\",\"arguments\":{}}".to_string()),
+                ProviderEvent::Token(text),
             )])));
         }
         // `m-reask`: a malformed answer, then (re-asked) a good one
@@ -9861,7 +10158,10 @@ async fn a_chats_call_is_judged_by_the_chats_grants_not_its_providers() {
         "the call's reply is in the chat: {text}"
     );
     assert!(
-        crate::tests::has(&text, "\"error\":\"no agent 'vault'\""),
+        crate::tests::has(
+            &text,
+            "\"error\":\"no agent 'vault'; you reach: prov, memory\""
+        ),
         "the chat's own grants refuse it, not the provider's (the unknown answer): {text}"
     );
 }
@@ -9938,7 +10238,10 @@ async fn a_pass_woken_by_a_broad_agent_keeps_the_chats_own_grants() {
         "the call's reply is in the chat: {text}"
     );
     assert!(
-        crate::tests::has(&text, "\"error\":\"no agent 'vault'\""),
+        crate::tests::has(
+            &text,
+            "\"error\":\"no agent 'vault'; you reach: boss, prov2, memory\""
+        ),
         "the chat's own grants refuse it, not boss's (the unknown answer): {text}"
     );
 }
@@ -10108,6 +10411,8 @@ async fn a_call_to_a_peer_agent_asks_the_peers_schema_as_a_step() {
             a.clone(),
             Arc::clone(&kernel),
             crate::route::Routed {
+                own: crate::route::Born::of(&kernel, a.as_str()),
+                dialect: crate::dialect::by_id(crate::dialect::DEFAULT_ID),
                 text: call,
                 clients: vec!["probe".to_string()],
                 client_id: "probe".to_string(),

@@ -15,7 +15,7 @@ use serde_json::{json, Map, Value};
 use super::cache::{bound_of, epoch, why, Ctx, Hash, Hasher, RenderCache, Sha, View, Why};
 use super::map::Shown;
 use super::{of, trace, Decl};
-use crate::dialect::{Call, Dialect};
+use crate::dialect::Call;
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
@@ -107,20 +107,13 @@ fn dialect_of(
     name: &'static str,
     f: impl Fn(&str) -> String + Send + Sync + 'static,
 ) -> &'static Decl {
-    let d: &'static Dialect = Box::leak(Box::new(Dialect {
-        id: name,
-        render: Box::new(move |calls| {
-            Ok(calls
-                .iter()
-                .map(|c| f(c.arguments["text"].as_str().unwrap_or("")))
-                .collect::<Vec<_>>()
-                .join(""))
-        }),
-        parse: Box::new(|t| Ok((t.to_string(), vec![]))),
-        marker: Box::new(|_| false),
-        starts: Box::new(|_| vec![]),
-        grammar: Grammar::shipped(),
-    }));
+    let d = crate::dialect::written::writer(name, move |calls| {
+        Ok(calls
+            .iter()
+            .map(|c| f(c.arguments["text"].as_str().unwrap_or("")))
+            .collect::<Vec<_>>()
+            .join(""))
+    });
     Box::leak(Box::new(Decl { dialect: d }))
 }
 
@@ -1822,6 +1815,54 @@ async fn task_pass_leaves_cache() {
     assert_eq!(b.messages, c.messages);
 }
 
+/// A SUMMARY PROMPT IS IN THE CHAT'S DIALECT (#1322): the calls of its rows are words, the
+/// replies are written as every request of the chat writes them, a proposed action as a value;
+/// what a person typed stays as it is.
+#[tokio::test]
+async fn a_summary_prompt_holds_its_replies_in_the_chats_dialect() {
+    let call = crate::dialect::render_one(
+        crate::grammar::Grammar::shipped(),
+        &crate::dialect::Call {
+            name: "send".into(),
+            arguments: json!({"routing": {"target_id": "files"}, "payload": {"type": "read"}}),
+        },
+    );
+    let (v, act) = (
+        json!({"text": "old", "n": 1}),
+        json!({"target": "files", "payload": {"type": "read"}}),
+    );
+    let tag = "[reply to 3 · files read]";
+    let words = crate::REFUSALS.text("verbs.proposed_action").trim_start();
+    let rows = [
+        json!({"role": "assistant", "id": 1, "content": call}),
+        json!({"role": "user", "id": 2, "content": format!("{tag}\n{v}\n{words}{act}"), "attributes": {"source": "ai"}}),
+        json!({"role": "user", "id": 3, "content": format!("{tag}\n{v}"), "attributes": {"source": "client-1"}}),
+    ];
+    for id in crate::dialect::ids() {
+        let provider = Canned::new("the summary");
+        let state = crate::state::BackendState::new();
+        let pass = super::pass::Pass::typed_for_test(provider.clone(), state, id, Some("m"));
+        crate::model_format::pass::settled(&pass, None, |p| {
+            crate::strategies::summarize(p, &rows, None)
+        })
+        .await;
+        let d = crate::dialect::by_id(id);
+        let reply = |v: &Value| match id {
+            super::DEFAULT => v.to_string(),
+            _ => d.write(crate::dialect::Say::Reply(v)).unwrap(),
+        };
+        assert_eq!(
+            provider.asked()[0][1]["content"],
+            format!(
+                "assistant: [call send → files: read]\nuser: {tag}\n{}\n{words}{}\nuser: {tag}\n{v}",
+                reply(&v),
+                reply(&act)
+            ),
+            "{id}"
+        );
+    }
+}
+
 // K35
 /// A chat runs one pass at a time (#795: the next pass starts once the one in flight
 /// ended): the second pass's view is built only after the first pass ended (its pins
@@ -1876,4 +1917,28 @@ async fn queued_pass_serial() {
     assert_eq!(b.messages, sb.messages);
     assert_eq!((b.rows, b.kept, b.cold), (sb.rows, sb.kept, sb.cold));
     assert_eq!((a.rows, a.kept, a.cold), (sa.rows, sa.kept, sa.cold));
+}
+
+/// THE SIZE OF A KEPT ROW IS READ FROM ITS KEPT TEXT: a new pass that measures the history
+/// maps only what the cache does not hold, and measures the same (#1319).
+#[tokio::test]
+async fn a_warm_pass_measures_its_kept_rows_without_mapping_them() {
+    let r = Count::new("measured");
+    let typed = |state: &Arc<crate::state::BackendState>| {
+        let p = Canned::new("ok");
+        let mut pass =
+            super::pass::Pass::typed_for_test(p, Arc::clone(state), "qwen3", Some("qwen3-8b"));
+        pass.kind = r.name();
+        pass.decl = r.decl();
+        pass
+    };
+    let (first, second) = (rows_n(1, 8, 40), rows_n(1, 9, 40));
+    let state = crate::state::BackendState::new();
+    let _ = pass_view(&typed(&state), &conv(&refs(&first), "go"));
+    let messages = conv(&refs(&second), "next");
+    let before = r.calls();
+    let warm = typed(&state).tokens_all(&messages[1..]);
+    assert_eq!(r.calls() - before, 2, "the new row and the arriving one");
+    let cold = typed(&crate::state::BackendState::new()).tokens_all(&messages[1..]);
+    assert_eq!(warm, cold);
 }

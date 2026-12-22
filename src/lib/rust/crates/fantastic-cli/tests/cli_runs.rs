@@ -468,8 +468,8 @@ fn daemon_stderr_has_no_tracing_prefix() {
         "tracing ERROR on stderr: {stderr}"
     );
     assert!(
-        !stderr.contains("agent.yaml"),
-        "a corrupt record is skipped silently: {stderr}"
+        stderr.contains("agents/broken/agent.yaml"),
+        "the record that cannot be read is named: {stderr}"
     );
 }
 
@@ -951,7 +951,7 @@ fn a_non_finite_kv_argument_round_trips_instead_of_panicking() {
     );
     assert!(!stderr.contains("panicked"), "{stderr}");
     // a field the record does not type is the text as written: the wide integer's
-    // exact digits and the non-finite words come back unchanged, never coerced.
+    // exact digits and the non-finite words come back unchanged.
     for want in [
         "\"big2\": \"123456789012345678901234567890\"",
         "\"inf\": \"inf\"",
@@ -1917,6 +1917,54 @@ fn a_closed_stderr_pipe_does_not_panic_the_daemon() {
     );
 }
 
+/// The host read `[kernel] up` and closed the daemon's stdout: a request for a foreign host is
+/// still answered 403 (#1318; a panic in its log line answers nothing).
+#[test]
+fn a_closed_stdout_pipe_does_not_take_a_refusal() {
+    use std::io::{Read, Write};
+    let tmp = daemon_dir();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let port_kv = format!("port={port}");
+    run_cli(
+        tmp.path(),
+        &[
+            "kernel_state",
+            "create_agent",
+            "parent_id=kernel",
+            "handler_module=web.tools",
+            "id=web",
+            &port_kv,
+        ],
+    );
+    let mut child = sys::stoppable(&mut Command::new(fantastic_bin()))
+        .current_dir(tmp.path())
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("spawn the daemon");
+    let mut stdout = child.stdout.take().expect("piped stdout");
+    let mut up = [0; 12];
+    stdout.read_exact(&mut up).expect("the up line");
+    assert_eq!(&up, b"[kernel] up\n");
+    drop(stdout);
+    let mut web = std::net::TcpStream::connect(("127.0.0.1", port)).expect("the web agent");
+    web.set_read_timeout(Some(std::time::Duration::from_secs(10)))
+        .unwrap();
+    web.write_all(b"GET / HTTP/1.1\r\nHost: other.example\r\nConnection: close\r\n\r\n")
+        .unwrap();
+    let mut answer = String::new();
+    let _ = web.read_to_string(&mut answer);
+    sys::stop(&child);
+    let status = wait_bounded(&mut child, 10);
+    assert!(answer.starts_with("HTTP/1.1 403"), "answer={answer:?}");
+    assert!(status.success(), "{status:?}");
+}
+
 /// #1153: a kernel killed (SIGKILL, no stop) at several points while calls are in flight
 /// boots cleanly every time, never hands out an id twice, and leaves no call without its
 /// ending: the calls a kill cut are settled at the next boot, none stays open, and the
@@ -2073,4 +2121,39 @@ fn a_kernel_killed_at_several_points_boots_clean_with_no_duplicated_or_open_rows
         let id = r["id"].as_i64().expect("a call row has an id");
         assert!(settled.contains(&id), "call {id} has no ending: {r}");
     }
+}
+
+/// A field the bundle no longer has, left on a stored record, is said at the load by agent and
+/// name (#1320); a record its bundle would take whole says nothing.
+#[test]
+fn a_stored_field_the_bundle_does_not_declare_is_named_at_the_load() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    create_store(tmp.path());
+    let lead = tmp.path().join(".fantastic/agents/lead");
+    std::fs::create_dir_all(&lead).unwrap();
+    std::fs::write(
+        lead.join("agent.yaml"),
+        r#"{"id": "lead", "handler_module": "ai_chat.tools", "provider_id": "provider", "temperature": 1.0, "max_tokens": 64}"#,
+    )
+    .unwrap();
+    let out = Command::new(fantastic_bin())
+        .args(["kernel_state", "reflect"])
+        .current_dir(tmp.path())
+        .output()
+        .expect("reflect");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    let said: Vec<&str> = stderr
+        .lines()
+        .skip_while(|l| !l.starts_with("[kernel] agent "))
+        .collect();
+    assert!(
+        said.first()
+            .is_some_and(|l| l.starts_with("[kernel] agent lead: ")),
+        "{stderr}"
+    );
+    for field in ["temperature", "max_tokens"] {
+        assert!(stderr.contains(field), "{field}: {stderr}");
+    }
+    assert_eq!(stderr.matches("[kernel] agent ").count(), 1, "{stderr}");
 }

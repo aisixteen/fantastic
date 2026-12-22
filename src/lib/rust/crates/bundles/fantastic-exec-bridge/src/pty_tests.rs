@@ -641,7 +641,7 @@ struct FloodEvidence {
 impl FloodEvidence {
     fn sample(&mut self, st: &Value) {
         let at = self.spawn.elapsed();
-        let ring = self.pty.ring_text();
+        let (ring, _) = self.pty.ring_text();
         if self.first_printed.is_none() && first_printed(&ring).is_some() {
             self.first_printed = Some(at);
         }
@@ -661,7 +661,7 @@ impl std::fmt::Display for FloodEvidence {
             f,
             "after {:?} the child had produced {} bytes; first printed output seen at {:?}; states:",
             self.spawn.elapsed(),
-            self.pty.ring_text().len(),
+            self.pty.ring_text().0.len(),
             self.first_printed,
         )?;
         for (at, bytes, st) in &self.states {
@@ -671,9 +671,10 @@ impl std::fmt::Display for FloodEvidence {
     }
 }
 
-/// Like `FLOOD`, but the child is silent for 8 s first: the Windows (ConPTY) stall
+/// Like `GATED_FLOOD`, but the child is silent for 8 s before its flood: the Windows (ConPTY) stall
 /// seen in #93, where a started child can print nothing for several seconds.
 const SLOW_FLOOD: &str = "import sys, time
+sys.stdin.readline()
 time.sleep(8)
 sys.stdout.write('x' * 150000 + '\\nDONE\\n')
 sys.stdout.flush()
@@ -685,7 +686,7 @@ sys.stdin.readline()
 /// so far, so it zeroes the count and resumes the reader.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_replay_clears_the_backlog_a_gone_viewer_left() {
-    replay_clears_the_backlog("term_f", FLOOD).await;
+    replay_clears_the_backlog("term_f", GATED_FLOOD).await;
 }
 
 /// The same replay, when the child stays silent for a while before its flood
@@ -712,6 +713,7 @@ async fn replay_clears_the_backlog(id: &str, program: &str) {
             }
         }
     });
+    unacked_viewer(&k, id).await;
     let spawn = tokio::time::Instant::now();
     let r = start_call(
         &k,
@@ -733,6 +735,10 @@ async fn replay_clears_the_backlog(id: &str, program: &str) {
         states: Vec::new(),
     };
     let probe = json!({"type": "ack", "job_id": jid, "chars": 0});
+    // a job pauses only for a viewer that acks: the first ack is in before the flood starts
+    call(&k, id, probe.clone()).await;
+    let line = json!({"type": "write", "job_id": jid, "data": ENTER});
+    call(&k, id, line).await;
     // Wait on the observable state, not a fixed window: a child on a slow start
     // (ConPTY, #93) may print nothing for a long while before its flood lands.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
@@ -811,6 +817,12 @@ async fn watch_as_viewer(
     rx
 }
 
+/// A viewer on `owner` that takes its stream and never acks.
+async fn unacked_viewer(kernel: &Arc<Kernel>, owner: &str) {
+    let mut rx = watch_as_viewer(kernel, owner, "viewer_unacked").await;
+    tokio::spawn(async move { while rx.recv().await.is_some() {} });
+}
+
 /// The job's printed lines, joined: what `tail` reads from the ring, with no ack.
 async fn printed(kernel: &Arc<Kernel>, id: &str, jid: i64) -> String {
     let t = call(
@@ -881,6 +893,7 @@ async fn a_flood_after_the_first_ack_pauses_the_reader() {
     let Some(py) = python() else { return };
     let tmp = TempDir::new().unwrap();
     let k = kernel_with(&tmp, "term_g2", json!({})).await;
+    unacked_viewer(&k, "term_g2").await;
     let jid = start_program(&k, "term_g2", &py, GATED_FLOOD).await;
     call(&k, "term_g2", json!({"type": "output", "job_id": jid})).await;
     let st = call(
@@ -910,83 +923,6 @@ async fn a_flood_after_the_first_ack_pauses_the_reader() {
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    assert!(
-        st["paused"] == json!(true)
-            && st["unacked"].as_u64().unwrap() > fantastic_exec::pty::HIGH_WATERMARK as u64,
-        "{st}"
-    );
-}
-
-/// With no attach there is no grace: a flood past HIGH pauses the reader as before.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn with_no_attach_a_flood_pauses_the_reader() {
-    let Some(py) = python() else { return };
-    let tmp = TempDir::new().unwrap();
-    let k = kernel_with(&tmp, "term_g3", json!({})).await;
-    let jid = start_program(&k, "term_g3", &py, GATED_FLOOD).await;
-    call(
-        &k,
-        "term_g3",
-        json!({"type": "write", "job_id": jid, "data": format!("go{ENTER}")}),
-    )
-    .await;
-    let mut st = json!({});
-    for _ in 0..250 {
-        st = call(
-            &k,
-            "term_g3",
-            json!({"type": "ack", "job_id": jid, "chars": 0}),
-        )
-        .await;
-        if st["paused"] == json!(true) {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    assert!(
-        st["paused"] == json!(true)
-            && st["unacked"].as_u64().unwrap() > fantastic_exec::pty::HIGH_WATERMARK as u64,
-        "{st}"
-    );
-}
-
-/// A replay opens a grace, then the viewer's stream ends before any ack: the grace is
-/// over, so a flood past HIGH pauses the reader. The program prints DONE1 after its
-/// flood, and a paused reader never reads that far.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_flood_after_the_viewer_stream_ends_pauses_the_reader() {
-    let Some(py) = python() else { return };
-    let tmp = TempDir::new().unwrap();
-    let k = kernel_with(&tmp, "term_g4", json!({})).await;
-    let viewer = AgentId::from("viewer_g4");
-    let _rx = watch_as_viewer(&k, "term_g4", "viewer_g4").await;
-    let jid = start_program(&k, "term_g4", &py, GATED_FLOOD).await;
-    call(&k, "term_g4", json!({"type": "output", "job_id": jid})).await;
-    k.unwatch(&AgentId::from("term_g4"), &viewer).await;
-    call(
-        &k,
-        "term_g4",
-        json!({"type": "write", "job_id": jid, "data": format!("go{ENTER}")}),
-    )
-    .await;
-    // Wait on the observable state, not a fixed window: the reader pauses once
-    // it has read past HIGH with no viewer watching (ConPTY can deliver slowly).
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
-    let mut st = json!({});
-    loop {
-        st = call(
-            &k,
-            "term_g4",
-            json!({"type": "ack", "job_id": jid, "chars": 0}),
-        )
-        .await;
-        if st["paused"] == json!(true) || tokio::time::Instant::now() >= deadline {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    let text = printed(&k, "term_g4", jid).await;
-    assert!(!text.contains("DONE1"), "the reader ran past the flood");
     assert!(
         st["paused"] == json!(true)
             && st["unacked"].as_u64().unwrap() > fantastic_exec::pty::HIGH_WATERMARK as u64,
@@ -1035,4 +971,204 @@ async fn status_without_a_job_id_lists_a_pty_job_short() {
     let after = call(&k, "term_l", json!({"type": "status"})).await;
     assert_eq!(after["jobs"][0]["job_id"], json!(jid), "{after}");
     assert_ne!(after["jobs"][0]["status"], json!("running"), "{after}");
+}
+
+/// A terminal whose output no viewer takes never freezes its program: past HIGH the
+/// reader reads on, so the job reaches its end — with nothing watching the agent, after
+/// a viewer replayed or acked and left, and with a watcher that never took this job's
+/// output (a list of agents watches every one).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn with_no_viewer_a_flood_does_not_pause_the_reader() {
+    let Some(py) = python() else { return };
+    let program = "import sys\nsys.stdin.readline()\n\
+                   sys.stdout.write('x' * 500000 + '\\nLAST\\n')";
+    for (took, stays) in [
+        (None, false),
+        (Some(json!({"type": "output"})), false),
+        (Some(json!({"type": "ack", "chars": 0})), false),
+        (None, true),
+    ] {
+        let tmp = TempDir::new().unwrap();
+        let k = kernel_with(&tmp, "term_g3", json!({})).await;
+        let viewer = AgentId::from("viewer_g3");
+        let mut rx = watch_as_viewer(&k, "term_g3", viewer.as_str()).await;
+        tokio::spawn(async move { while rx.recv().await.is_some() {} });
+        let jid = start_program(&k, "term_g3", &py, program).await;
+        if let Some(mut took) = took {
+            took["job_id"] = json!(jid);
+            call(&k, "term_g3", took).await;
+        }
+        if !stays {
+            k.unwatch(&AgentId::from("term_g3"), &viewer).await;
+        }
+        let go = json!({"type": "write", "job_id": jid, "data": ENTER});
+        call(&k, "term_g3", go).await;
+        ended(&k, "term_g3", jid).await;
+        assert!(printed(&k, "term_g3", jid).await.contains("LAST"));
+    }
+}
+
+/// The job's status once it left `running`/`stopping`.
+async fn ended(kernel: &Arc<Kernel>, id: &str, jid: i64) -> String {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+    loop {
+        let st = call(kernel, id, json!({"type": "status", "job_id": jid})).await;
+        let status = st["jobs"][0]["status"].as_str().unwrap().to_string();
+        if status != "running" && status != "stopping" {
+            return status;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "never ended: {st}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// A paused reader still sees its program end: a viewer that never acks pauses it, and
+/// `stop` ends the job.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_ends_a_job_whose_reader_is_paused() {
+    let Some(py) = python() else { return };
+    let tmp = TempDir::new().unwrap();
+    let k = kernel_with(&tmp, "term_p", json!({})).await;
+    unacked_viewer(&k, "term_p").await;
+    let jid = start_program(&k, "term_p", &py, FLOOD).await;
+    paused(&k, "term_p", jid).await;
+    call(&k, "term_p", json!({"type": "stop", "job_id": jid})).await;
+    assert_eq!(ended(&k, "term_p", jid).await, "stopped");
+}
+
+/// A terminal job ends when its command exits, though a process it left behind still
+/// holds the terminal.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_terminal_job_ends_at_its_exit_whatever_it_left_running() {
+    let tmp = TempDir::new().unwrap();
+    let k = kernel_with(&tmp, "term_l", json!({"env": {"PATH": "/usr/bin:/bin"}})).await;
+    let r = start_call(
+        &k,
+        "term_l",
+        json!({"type": "start", "command": "/bin/sh",
+               "args": ["-c", "trap '' HUP; sleep 30 & echo started"],
+               "pty": {"cols": 80, "rows": 24}}),
+    )
+    .await;
+    let jid = r["job_id"].as_i64().unwrap();
+    assert_eq!(ended(&k, "term_l", jid).await, "done");
+    assert!(printed(&k, "term_l", jid).await.contains("started"));
+    call(
+        &k,
+        "kernel_state",
+        json!({"type": "delete_agent", "id": "term_l"}),
+    )
+    .await;
+}
+
+/// Until the reader is paused past HIGH, and its `ack` reply.
+async fn paused(kernel: &Arc<Kernel>, id: &str, jid: i64) -> Value {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        let st = call(
+            kernel,
+            id,
+            json!({"type": "ack", "job_id": jid, "chars": 0}),
+        )
+        .await;
+        if st["paused"] == json!(true) {
+            return st;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "not paused: {st}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// `interrupt` is the Ctrl-C a person types: on a terminal it reaches the command an
+/// interactive shell runs in the foreground, and the shell lives on; a pipe job's
+/// reaches the command its shell waits for.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn interrupt_reaches_the_command_a_shell_runs() {
+    let tmp = TempDir::new().unwrap();
+    let env = json!({"env": {"PATH": "/usr/bin:/bin"}});
+    let k = kernel_with(&tmp, "sh_int", env).await;
+    for pty in [true, false] {
+        let mut p = json!({"type": "start", "command": "/bin/sh",
+                           "args": ["-c", "sleep 30; echo next"]});
+        if pty {
+            p["args"] = json!(["-i"]);
+            p["pty"] = json!({"cols": 80, "rows": 24});
+        }
+        let jid = start_call(&k, "sh_int", p).await["job_id"]
+            .as_i64()
+            .unwrap();
+        let pid = fantastic_exec::jobs::jobs(&k).lock()
+            [&(AgentId::from("sh_int"), fantastic_kernel::TaskId(jid))]
+            .pid;
+        let typed = |s: &str| json!({"type": "write", "job_id": jid, "bytes": s});
+        if pty {
+            call(&k, "sh_int", typed("sleep 30\n")).await;
+        }
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while in_session(pid).is_empty() {
+            assert!(tokio::time::Instant::now() < deadline, "no sleep");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        // the shell has handed the terminal to its command by the time it runs
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let r = call(&k, "sh_int", json!({"type": "interrupt", "job_id": jid})).await;
+        assert_eq!(r, json!({"interrupted": 1}));
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while in_session(pid).into_iter().any(exists) {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "pty {pty}: the command runs on"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        if pty {
+            call(&k, "sh_int", typed("exit 7\n")).await;
+            ended(&k, "sh_int", jid).await;
+            let st = call(&k, "sh_int", json!({"type": "status", "job_id": jid})).await;
+            assert_eq!(st["jobs"][0]["exit_code"], 7, "the shell died: {st}");
+        }
+    }
+}
+
+/// A terminal job that printed more than its ring holds: `printed` counts every line,
+/// `dropped` the lost ones too, and a line keeps the number it was printed under (#1317).
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_terminal_job_counts_the_lines_its_ring_lost() {
+    let tmp = TempDir::new().unwrap();
+    let k = kernel_with(&tmp, "term_lost", json!({"inherit_env": ["PATH"]})).await;
+    let r = start_call(
+        &k,
+        "term_lost",
+        json!({"type": "start", "command": "seq", "args": ["60000"],
+               "pty": {"cols": 80, "rows": 24}}),
+    )
+    .await;
+    let jid = r["job_id"].as_i64().unwrap();
+    ended(&k, "term_lost", jid).await;
+    let t = call(
+        &k,
+        "term_lost",
+        json!({"type": "tail", "job_id": jid, "lines": 2}),
+    )
+    .await;
+    assert_eq!(t["printed"], 60000, "{t}");
+    assert_eq!(t["dropped"], 59998, "{t}");
+    assert_eq!(
+        t["lines"][1],
+        json!({"n": 60000, "stream": "pty", "line": "60000"}),
+        "{t}"
+    );
+    let g = call(
+        &k,
+        "term_lost",
+        json!({"type": "grep", "job_id": jid, "match": "^59000$"}),
+    )
+    .await;
+    assert_eq!(g["matches"][0]["line"], 59000, "{g}");
+    let (scanned, dropped) = (g["scanned"].as_u64(), g["dropped"].as_u64());
+    assert!(dropped > Some(0), "{g}");
+    assert_eq!(scanned.zip(dropped).map(|(s, d)| s + d), Some(60000), "{g}");
 }

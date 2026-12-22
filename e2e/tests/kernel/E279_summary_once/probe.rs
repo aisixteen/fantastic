@@ -10,13 +10,15 @@
 //!
 //!   1. a `read` of a file over the fold size: its reply is a large reply;
 //!   2. `done` (before it, the summary task of the reply (#868), which the mock answers
-//!      with thinking only, no text);
-//!   - a second message to the chat;
-//!   3. `done`.
+//!      with thinking only, no text; its answer is held while a message arrives);
+//!   3. `done`: this request is the first to hold that message;
+//!   - a last message to the chat;
+//!   4. `done`.
 //!
-//! Checks: three chat requests and one summary task; the chat stores no `keep` row with
+//! Checks: four chat requests and one summary task; the chat stores no `keep` row with
 //! an empty summary (none at all); chat request 2 holds the reply folded, without its body
-//! and without a summary; each chat request extends the one before, message for message.
+//! and without a summary, and not the message that arrived during the summary, which request 3
+//! holds; each chat request extends the one before, message for message.
 
 use fantastic_e2e::ai::toolparse::send_text;
 use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel};
@@ -37,6 +39,8 @@ const AI: &str = "ai";
 const FILES: &str = "files";
 const PROV: &str = "ai_prov";
 const MODEL: &str = "mock-scripted";
+/// The message sent while the summary is written.
+const ARRIVED: &str = "ARRIVED-DURING-SUMMARY";
 const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
@@ -83,16 +87,25 @@ async fn steps(hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result<()> {
     m.reply_all(vec![
         send_text(FILES, &json!({"type": "read", "path": "big.txt"})),
         format!("Read it.\n{DONE}"),
+        format!("Noted.\n{DONE}"),
         format!("Still here.\n{DONE}"),
     ]);
+    let gate = m.hold_task();
     let out = hk.send(AI, json!({"type": "send", "client_id": "cli", "text": "Read big.txt."})).await?;
     c.need(!truthy(&out["error"]), format!("the send is accepted: {}", short(&out, 200)));
-    passes_at_least(m, 2, Duration::from_secs(60)).await;
+    let asked = |m: &Mock| m.requests().iter().any(|r| r.kind == Kind::Task);
+    c.need(m.until(asked, Duration::from_secs(60)).await, "the summary is asked");
+    // the summary's answer is held: this message arrives while it is written
+    let out = hk.send(AI, json!({"type": "send", "client_id": "cli", "text": ARRIVED})).await?;
+    c.need(!truthy(&out["error"]), format!("the send during the summary is accepted: {}", short(&out, 200)));
+    c.need(m.pass_count() == 1, "the chat request waits for the summary");
+    gate.notify_one();
+    passes_at_least(m, 3, Duration::from_secs(60)).await;
     c.need(idle(hk, &[AI], Duration::from_secs(60)).await?, "the chain settles after the first message");
     let out = hk.send(AI, json!({"type": "send", "client_id": "cli", "text": "Again."})).await?;
-    c.need(!truthy(&out["error"]), format!("the second send is accepted: {}", short(&out, 200)));
-    passes_at_least(m, 3, Duration::from_secs(60)).await;
-    c.need(idle(hk, &[AI], Duration::from_secs(60)).await?, "the chain settles after the second message");
+    c.need(!truthy(&out["error"]), format!("the last send is accepted: {}", short(&out, 200)));
+    passes_at_least(m, 4, Duration::from_secs(60)).await;
+    c.need(idle(hk, &[AI], Duration::from_secs(60)).await?, "the chain settles after the last message");
 
     let summaries = m.requests().iter().filter(|r| r.kind == Kind::Task).count();
     c.need(summaries == 1, format!("one summary request for the large reply: {summaries}"));
@@ -102,13 +115,15 @@ async fn steps(hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result<()> {
     c.need(keeps.is_empty(), format!("a summary that says nothing keeps no row: {}", short(&json!(keeps), 300)));
 
     let chats: Vec<Vec<Value>> = m.passes().iter().map(messages).collect();
-    c.need(chats.len() == 3, format!("three chat requests: {}", chats.len()));
-    if chats.len() == 3 {
+    c.need(chats.len() == 4, format!("four chat requests: {}", chats.len()));
+    if chats.len() == 4 {
         let after = json!(chats[1]).to_string();
         c.need(after.contains("<folded id=") && !after.contains(&"x".repeat(1000)), "the reply is folded from its first send, its body not sent");
         // a fold with no summary shows the body's first line in its `head`; a kept one does not
         c.need(after.contains("<folded id=") && after.contains(" head=\\\""), "the fold carries no summary (its head shows)");
-        for k in 1..3 {
+        c.need(!after.contains(ARRIVED), "the request built after the summary holds no message that arrived during it");
+        c.need(json!(chats[2]).to_string().contains(ARRIVED), "the next request holds the message that arrived during the summary");
+        for k in 1..4 {
             let at = break_at(&chats[k - 1], &chats[k]);
             c.need(at.is_none(), format!("chat request {} extends chat request {} byte for byte (first difference: {at:?})", k + 1, k));
         }

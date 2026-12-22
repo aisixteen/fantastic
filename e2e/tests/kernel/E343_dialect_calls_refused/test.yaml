@@ -1,0 +1,10 @@
+# WHAT to measure and HOW LONG to allow. NO MODEL: scripted OpenAI-compatible servers play the
+# models of the kernel's own ai_chat.tools chats over vllm_backend providers, driven over web_rest.
+id: dialect_calls_refused
+group: kernel
+title: "one answer with a good call and three bad ones, in six call forms (#1313): the good one runs, each refusal names path, given text and what is right in the chat's own form, and the corrected calls pass"
+runner: probe.rs
+runtimes: [rust]
+costs: free
+limits:
+  idle_seconds: 120

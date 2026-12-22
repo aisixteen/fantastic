@@ -18,7 +18,7 @@ use std::sync::Arc;
 use super::cache::RenderCache;
 use super::tests_cache::{run, Opts, Renderer, Tags, QWEN};
 use super::Decl;
-use crate::dialect::{render_one, Call, Dialect};
+use crate::dialect::{render_one, Call};
 
 /// About 1M tokens at four bytes a token.
 const TARGET_BYTES: usize = 4_000_000;
@@ -34,23 +34,16 @@ impl Timed {
     fn new(inner: &'static Decl, id: &'static str) -> Self {
         let (calls, nanos) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicU64::new(0)));
         let (c, n) = (Arc::clone(&calls), Arc::clone(&nanos));
-        let dialect: &'static Dialect = Box::leak(Box::new(Dialect {
-            id,
-            render: Box::new(move |calls| {
-                let start = Instant::now();
-                let out = (inner.dialect.render)(calls);
-                n.fetch_add(
-                    u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX),
-                    Ordering::SeqCst,
-                );
-                c.fetch_add(1, Ordering::SeqCst);
-                out
-            }),
-            parse: Box::new(|t| Ok((t.to_string(), vec![]))),
-            marker: Box::new(|_| false),
-            starts: Box::new(|_| vec![]),
-            grammar: Grammar::shipped(),
-        }));
+        let dialect = crate::dialect::written::writer(id, move |calls| {
+            let start = Instant::now();
+            let out = crate::dialect::written::calls_in(inner.dialect, calls);
+            n.fetch_add(
+                u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX),
+                Ordering::SeqCst,
+            );
+            c.fetch_add(1, Ordering::SeqCst);
+            out
+        });
         Self {
             decl: Box::leak(Box::new(Decl { dialect })),
             calls,

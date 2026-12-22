@@ -549,8 +549,8 @@ impl Kernel {
                 Ok((Some(*n), None, raw))
             }
             IdOrName::Name(s) if !s.is_empty() => {
-                let joined = self.ledger.resolve_name(s);
-                Ok((joined, Some(s.clone()), raw))
+                // a text names the new call, digits too: no older execution's number
+                Ok((self.ledger.resolve_name(s), Some(s.clone()), raw))
             }
             IdOrName::Name(_) => Err(crate::refusal::bad(
                 "send",
@@ -595,6 +595,22 @@ impl Kernel {
         } else {
             Arc::new(all)
         }
+    }
+
+    /// The agent a send's target names: `"kernel"`, a literal id, or a qualified
+    /// `<guid>|<agent id>`.
+    fn addressed(&self, target: &str) -> Option<Arc<Agent>> {
+        self.resolve_target(target)
+            .or_else(|| self.qualified_target(target))
+    }
+
+    /// The paths of `payload` that `target`'s bundle calls secret, `target` read as a
+    /// send reads it: for an agent whose own call carries that send inside.
+    #[must_use]
+    pub fn secret_paths(&self, target: &str, payload: &Value) -> Vec<String> {
+        self.addressed(target)
+            .map(|t| Arc::unwrap_or_clone(self.with_bundle_marks(&t, payload, Arc::default())))
+            .unwrap_or_default()
     }
 
     /// One item's SYNCHRONOUS half: validate, resolve, gate.
@@ -731,13 +747,10 @@ impl Kernel {
         // 9. resolve — `"kernel"` names the root, else a literal id, else a
         // QUALIFIED `<guid>|<agent id>`: this kernel's own guid names a local
         // agent, a connected peer's guid an agent there (cross-kernel addressing).
-        let Some(target) = self
-            .resolve_target(item.target.as_str())
-            .or_else(|| self.qualified_target(item.target.as_str()))
-        else {
-            return Launched::Settled(Outcome::refused(crate::refusal::unknown_agent(
-                item.target.as_str(),
-            )));
+        let Some(target) = self.addressed(item.target.as_str()) else {
+            return Launched::Settled(Outcome::refused(
+                self.unknown_to(caller.as_ref(), item.target.as_str()),
+            ));
         };
 
         // 9b. THE TARGET'S OWN SECRETS — its bundle names paths of this payload
@@ -749,9 +762,10 @@ impl Kernel {
         // 10. ── CALL GATE — the caller's lines and the ancestor cap ──────
         // The operator (origin `None`) is ungated. Every AGENT send is judged on
         // the CALLER's side alone, by verb:
-        // - a kernel verb sent to the root is not gated here: each checks itself
-        //   (create/update/delete on the operand, `ps`/`cancel`/`ledger`/… own
-        //   only, the process verbs operator only);
+        // - a kernel verb sent to the root is not gated here when it checks itself
+        //   (create/update/delete on the operand, `cancel`/`ledger`/… own only,
+        //   the process verbs operator only); `ps` is not one of them and takes
+        //   the gate like any verb (#1295): no line on the root, no `ps`;
         // - a kernel verb sent to any other agent takes the gate like any verb;
         //   when it passes, dispatch answers `not_here`;
         // - `reflect` passes when the caller holds anything on the target;
@@ -761,7 +775,7 @@ impl Kernel {
         // told what its lines lack ([`Kernel::call_denial`]).
         if let Some(orig) = caller.as_ref() {
             let on_root = self.root().is_some_and(|r| r.id == target.id);
-            let denial = if is_kernel_verb(&verb) && on_root {
+            let denial = if checks_itself(&verb) && on_root {
                 None
             } else if verb == "reflect" {
                 (self.held(orig, &target.id) == gate::Held::Nothing)
@@ -946,6 +960,7 @@ impl Kernel {
         then: Option<deliver::Then>,
         caller: Option<AgentId>,
     ) -> Outcome {
+        let then = then.map(|t| self.as_step(t));
         let mut launched = match launched {
             Launched::Settled(o) => return o,
             Launched::Joining(j) => {
@@ -1010,7 +1025,10 @@ impl Kernel {
         let kernel = Arc::clone(self);
         // the handler is a child of the dispatch that called, as for any call
         let parent = current_task();
+        // a stop waits for what the settle still does (its continuation's next call)
+        let finishing = pid.map(|p| crate::tasks::Finishing::enter(self, p));
         tokio::spawn(Inherited::capture().scope(async move {
+            let _finishing = finishing;
             let run = kernel.settle_core(launched, has_then);
             let settled = match parent {
                 Some(p) => CURRENT_TASK.scope(p, run).await,
@@ -1767,8 +1785,10 @@ impl Kernel {
                 match tokio::time::timeout(dur, work).await {
                     Ok(j) => j,
                     Err(_) => {
-                        self.defers.forget(task_id);
+                        // killed before it is forgotten: a continuation that starts in
+                        // between is a step of a dying execution, never free work
                         self.cancel_task(&task_id).await;
+                        self.defers.forget(task_id);
                         // THE PROSE, verbatim: target id RAW, verb
                         // `quote_str`-quoted, the timeout as given, plus `task_id`.
                         let r = own_deadline_refusal(&target.id, verb, &d, json!(task_id.0));
@@ -1940,18 +1960,27 @@ impl Kernel {
                 .filter(|a| a.is_remote())?;
             return self.watch_peer(&remote, watcher_id).await;
         };
-        if let Some(orig) = current_sender() {
-            if let Some(denial) = self.gate(&orig, "watch", &src) {
+        let by = current_sender();
+        if let Some(orig) = &by {
+            if let Some(denial) = self.gate(orig, "watch", &src) {
                 return Some(denial);
             }
         }
         if let Some(r) = self.no_consumer(&watcher_id, src_id) {
             return Some(r);
         }
-        {
-            src.add_watcher(&watcher_id);
-        }
+        src.add_watcher(&watcher_id, by.as_ref());
         None
+    }
+
+    /// Does the watch `w` on `target` still stand: its asker's lines allow `watch` now, as
+    /// they did when it asked? Asked at each delivery, so a line taken away anywhere above
+    /// the asker ends it at once.
+    fn still_watches(&self, w: &crate::agent::Watcher, target: &Agent) -> bool {
+        w.by.as_ref().is_none_or(|by| {
+            let act = crate::authz::solver::Act::Call("watch".to_string());
+            self.allowed(by, &act, target)
+        })
     }
 
     /// A WATCHER MUST ALREADY BE A READER: a lazily created inbox would be a
@@ -1988,7 +2017,7 @@ impl Kernel {
         }
         current_sender()?;
         let Some(n) = self.agents.get(node).map(|e| Arc::clone(&e)) else {
-            return Some(crate::refusal::unknown_agent(node.as_str()));
+            return Some(self.unknown_to(Some(watcher), node.as_str()));
         };
         self.gate(watcher, "watch", &n)
     }
@@ -2145,7 +2174,8 @@ impl Kernel {
             );
         }
         let watchers = target.watchers();
-        for w in watchers.iter() {
+        for w in watchers.iter().filter(|w| self.still_watches(w, target)) {
+            let w = &w.id;
             let Some(tx) = self.inboxes.get(w).map(|e| e.clone()) else {
                 continue;
             };
@@ -2199,7 +2229,8 @@ impl Kernel {
             );
         }
         let watchers = target.watchers();
-        for w in watchers.iter() {
+        for w in watchers.iter().filter(|w| self.still_watches(w, target)) {
+            let w = &w.id;
             // the sender is taken out of the map first: no map guard is held
             // across the delivery
             let Some(tx) = self.inboxes.get(w).map(|e| e.clone()) else {
@@ -2422,7 +2453,12 @@ fn dispatch(
             //
             // Refused HERE, in the handler — not at the call gate.
             if target.parent_id.is_some() {
-                return Ok((crate::refusal::not_here(verb, target.id.as_str()), None));
+                let refused = crate::refusal::not_here(verb, target.id.as_str());
+                let asker = origin_scope().flatten();
+                return Ok((
+                    kernel.root_hint_for(asker.as_ref(), &target.id, refused),
+                    None,
+                ));
             }
             // The kernel is the agent of its own verbs: `handle_kernel_verb` parses
             // the call through the shared entry and replies with its refusal.
@@ -2480,7 +2516,10 @@ fn dispatch(
             .handle_binary(&target.id, payload, body, &kernel)
             .await
         {
-            Ok((Some(v), body)) => Ok((v, body)),
+            Ok((Some(v), body)) => {
+                let asker = origin_scope().flatten();
+                Ok((kernel.root_hint_for(asker.as_ref(), &target.id, v), body))
+            }
             Ok((None, body)) => Ok((Value::Null, body)),
             // A BUNDLE ERROR IS A TERMINAL FAILURE, marked `raised` exactly as
             // a panic is — a handler raise settles as `failed`
@@ -2551,7 +2590,7 @@ pub(crate) use deliver::DeferTable;
 pub use deliver::{Asker, Deferred};
 pub(crate) mod gate;
 mod kernel_verbs;
-use kernel_verbs::{handle_kernel_verb, is_kernel_verb};
+use kernel_verbs::{checks_itself, handle_kernel_verb, is_kernel_verb};
 
 #[cfg(test)]
 mod tests;

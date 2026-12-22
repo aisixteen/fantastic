@@ -455,7 +455,7 @@ async fn schedule_requires_target_and_payload_type() {
 async fn schedule_rejects_a_bad_timeout() {
     let tmp = TempDir::new().unwrap();
     let (kernel, sch) = mk_kernel(&tmp).await;
-    for bad_value in [json!(0), json!(-1), json!("5"), json!(true)] {
+    for bad_value in [json!(0), json!(-1), json!("0"), json!("soon"), json!(true)] {
         let r = fantastic_kernel::test_support::send_settled(
             &kernel,
             vec![Item::new(
@@ -1046,7 +1046,7 @@ async fn non_int_args_are_bad_arg_refusals() {
     let tmp = TempDir::new().unwrap();
     let (kernel, sch, _hits) = mk_probed(&tmp, &["p_x"], None, true).await;
     for bad_value in [
-        json!("60"),
+        json!("1.5"),
         json!(1.5),
         json!(true),
         json!(null),
@@ -1093,7 +1093,7 @@ async fn non_int_args_are_bad_arg_refusals() {
     assert_eq!(ok["schedule"]["interval_seconds"], json!(60), "{ok}");
 
     for bad_value in [
-        json!("100"),
+        json!("all"),
         json!(2.0),
         json!(true),
         json!(null),
@@ -1259,7 +1259,7 @@ async fn refusal_text_quotes_values_with_quote_str() {
     .remove(0)
     .result;
     assert_eq!(r["error"], "schedule 'nope' not found");
-    // A non-string id is refused by name, never coerced.
+    // An id that is no text is refused by name.
     let r = fantastic_kernel::test_support::send_settled(
         &kernel,
         vec![Item::new(
@@ -1308,7 +1308,7 @@ async fn schedule_faults_are_named_by_the_declaration() {
                 .result
         }
     };
-    let r = call(json!({"type": "schedule", "interval_seconds": "60",
+    let r = call(json!({"type": "schedule", "interval_seconds": "hourly",
                         "target": "kernel_state", "payload": {"type": "ping"}}))
     .await;
     assert_eq!(r["arg"], "interval_seconds", "{r}");

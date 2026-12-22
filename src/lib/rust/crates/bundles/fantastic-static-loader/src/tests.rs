@@ -974,3 +974,16 @@ async fn a_loader_without_a_create_line_builds_its_roster_by_position() {
         Some("static_loader")
     );
 }
+
+/// Every argument, given as text, is read as the type it is declared; a wrong one is
+/// refused by its path.
+#[test]
+fn every_declared_argument_reads_from_text_and_refuses_by_its_path() {
+    use fantastic_kernel::test_support::arguments::{unread, unrefused};
+    let wrong = [
+        unread(&crate::StaticLoaderBundle),
+        unrefused(&crate::StaticLoaderBundle),
+    ]
+    .concat();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

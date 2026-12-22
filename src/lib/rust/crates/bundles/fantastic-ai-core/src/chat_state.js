@@ -6,23 +6,28 @@
 // the renderer's `mount` hands them to the view-model (`ChatVM`'s `state`); a unit imports this file.
 
 // state
-var FOLLOW_PX = 48; // the reader is "at the last message" within this many px of the end
-var RUNNING = { thinking: 1, streaming: 1, tool_calling: 1 };
-var OVER = { done: 1, failed: 1, stalled: 1, paused: 1, idle: 1 };
+var END_PX = 2; // the view shows the end within this many px of it (the browser rounds a scroll to a fraction of a px)
+var RUNNING = { thinking: 1, streaming: 1, retrying: 1 };
 
 // a fresh model; `me` is this page's client id for the agent (its pass events carry it back)
 export function cmNew(me) {
   return {
     me: me,
     n: 0,
-    // my queued sends, oldest first: {n, text, re, since} (`re`: the stored row id from the send ack, once it came; `since`: the last row read when it was sent)
+    // my queued sends, oldest first: {n, text, re, since} (`re`: the stored row id from the send ack, once it came; `since`: the last row read when it was sent;
+    // `cut`: why it is not known to have come, when the socket closed before its ack)
     queued: [],
     // the phase of the agent's call, how its last call ended, the questions it asked, its own line
     phase: "idle", reason: "", asks: 0, askTs: 0, line: null,
+    // what the running call's last retry says: "malformed, retry 1 of 2"
+    retry: "",
     // a call of the agent runs (whoever made it); the send id of this page's own running call
     running: false, inflight: null,
-    // the call in flight ({target, verb}) and the exec jobs started and not ended yet (id -> true)
-    call: null, jobs: {},
+    // the calls whose reply is still out ({target, verb}, in order), from the rows drawn; what the chat's own calls run (#1290): the exec jobs
+    // started and not ended yet (job id -> the agent the call went to), the monitors filed
+    // (monitor id -> {target, job, row}: its agent, its job, the reply that filed it) and the ids
+    // known ended, never counted again
+    calls: [], jobs: {}, monitors: {}, ended: {},
     // the cursors: the first and the last stored row drawn
     firstRow: 0, lastRow: 0,
     // rows may have been missed (a reconnect, dropped events): the next read draws the stored rows again
@@ -53,10 +58,16 @@ export function cmAcked(m, q, re) {
   if (re <= m.lastRow) return cmUnqueue(m, q);
   return false;
 }
+// a stored row's text, or its head (a digest flattens its newlines), is the sent one's
+function sameText(row, sent) { return row !== null && row.replace(/\n/g, " ") === sent.replace(/\n/g, " "); }
+// a send that never came: it leaves the queue, and its text is the draft again, before what was typed since
+export function cmReturned(m, q) {
+  if (cmUnqueue(m, q)) m.draft = m.draft === "" ? q.text : q.text + "\n" + m.draft;
+}
 // rows read from the store (their ids, roles and person texts, in order): the cursors move, and every
 // queued send whose stored row is among them settles, a send not acked yet by its text. Returns the
-// sends that settled. `textOf(row)`: the person's text of a user row, or null.
-export function cmSeen(m, rows, textOf) {
+// sends that settled. `textOf(row)`: the person's text of a user row, or null; `own`: the chat's id.
+export function cmSeen(m, rows, textOf, own) {
   var settled = [];
   rows.forEach(function (r) {
     if (typeof r.id !== "number") return;
@@ -65,15 +76,13 @@ export function cmSeen(m, rows, textOf) {
     var at = -1;
     for (var i = 0; i < m.queued.length; i++) {
       var q = m.queued[i];
-      if (q.re === r.id || (q.re === null && r.id > q.since && r.role === "user" && textOf(r) === q.text)) { at = i; break; }
+      if (q.re === r.id || (q.re === null && r.id > q.since && r.role === "user" && sameText(textOf(r), q.text))) { at = i; break; }
     }
     if (at >= 0) settled.push(m.queued.splice(at, 1)[0]);
-    // the running cost the row carries (`attributes.cost.running`), the newest row's
-    var run = r.attributes && r.attributes.cost && r.attributes.cost.running;
+    // the running cost the row carries (`attributes.cost.running`), the newest row's the chat wrote:
+    // a fork's copied rows carry its parent's
+    var run = r.attributes && (!r.attributes.source || r.attributes.source === own) && r.attributes.cost && r.attributes.cost.running;
     if (run && typeof run.usd === "number" && r.id >= m.costRow) { m.costRow = r.id; m.cost = run.usd; }
-    // an exec job's end message: the job is not waited on any more
-    var j = /^\[exec job (\d+) ended\]/.exec(typeof r.head === "string" ? r.head : "");
-    if (j && r.role === "user") delete m.jobs[j[1]];
   });
   return settled;
 }
@@ -89,10 +98,15 @@ export function usdText(usd) {
   if (typeof usd !== "number" || !isFinite(usd) || usd < 0) return "";
   return "$" + usd.toFixed(usd >= 1 ? 2 : usd >= 0.01 ? 3 : 4);
 }
-// the small cost on an assistant row: its pass's `usd`; "" when unpriced
-export function passCost(row) {
-  var c = row && row.attributes && row.attributes.cost;
-  return c && c.unpriced !== true && typeof c.usd === "number" ? usdText(c.usd) : "";
+// the small cost on an assistant row, or on a run of them: the `usd` of its passes, summed; ""
+// when none was priced
+export function passCost(...rows) {
+  var usd = null;
+  rows.forEach(function (row) {
+    var c = row && row.attributes && row.attributes.cost;
+    if (c && c.unpriced !== true && typeof c.usd === "number") usd = (usd || 0) + c.usd;
+  });
+  return usdText(usd);
 }
 // the chat's total in the head; "" while no pass was priced
 export function runningCost(m) { return m.cost === null ? "" : usdText(m.cost); }
@@ -101,18 +115,15 @@ export function runningCost(m) { return m.cost === null ? "" : usdText(m.cost); 
 export function cmPhase(m, phase, reason) {
   m.phase = phase;
   if (reason !== undefined) m.reason = reason;
-  if (OVER[phase] === 1) m.call = null;
 }
-// the agent's call starts or ends a tool call: {target, verb, reply}
-export function cmTool(m, t) {
-  var done = typeof t.reply === "string";
-  m.call = done ? null : { target: t.target || "", verb: t.verb || "" };
-  if (done) {
-    // an exec job that started and is still running: waited on until its end message is stored
-    var j = null;
-    try { j = JSON.parse(t.reply); } catch (e) { /* not JSON: no job */ }
-    if (j && typeof j === "object" && typeof j.job_id === "number" && !("exit_code" in j) && j.status !== "done" && j.status !== "failed") m.jobs[String(j.job_id)] = true;
-  }
+// a `retrying` status's detail: the attempt of how many, and whether the call written wrong is asked again or the request
+export function cmRetry(m, detail) {
+  m.retry = (detail.kind === "call" ? "malformed, " : "") + "retry " + detail.attempt + " of " + detail.of;
+}
+// true while calls of its last answers are out and no pass runs: a pass that ended well is not
+// done before its replies came (#1327)
+export function cmCalling(m) {
+  return m.calls.length > 0 && RUNNING[m.phase] !== 1 && (m.reason === "" || m.reason === "ok");
 }
 // rows may be missing: the next read draws the stored rows again
 export function cmStale(m) { m.stale = true; }
@@ -121,29 +132,160 @@ export function cmLost(m) {
   m.stale = true;
   m.inflight = null;
   m.running = false;
-  m.call = null;
+  m.calls = [];
+  m.retry = "";
 }
 
 // THE LIVE STATUS ROW (#1250): never stored, drawn at the bottom of the conversation from the model
 export function cmStatus(m) {
   if (m.asks > 0) return "asks you";
-  if (RUNNING[m.phase] === 1) {
-    if (m.phase === "tool_calling" && m.call) return "calling " + (m.call.target ? m.call.target + " " : "") + m.call.verb + "…";
-    return m.phase === "thinking" ? "thinking…" : m.phase === "streaming" ? "writing…" : "using tools…";
-  }
+  // a view opened during a retry has not heard its count
+  if (m.phase === "retrying") return m.retry || "retrying…";
+  if (RUNNING[m.phase] === 1) return m.phase === "thinking" ? "thinking…" : "writing…";
+  if (cmCalling(m)) return "calling " + m.calls[0].target + " " + m.calls[0].verb + "…" + (m.calls.length > 1 ? " (+" + (m.calls.length - 1) + ")" : "");
   var ids = Object.keys(m.jobs);
   if (ids.length > 0) return "waiting on job " + ids[0] + (ids.length > 1 ? " (+" + (ids.length - 1) + ")" : "");
   return "";
 }
 
-// FOLLOWING (#1242): at the last message the view follows new rows; scrolled up it does not
+// FOLLOWING (#1242, #1289): at the last message the view follows new rows; scrolled up it does not.
+// Any scroll up stops following, however small; reaching the end again (or the down control) resumes
+// it; a scroll that only moved down, short of the end, leaves it as it was. A shrink of the content
+// that pulls the view up keeps it at the end, so it never reads as the reader's scroll.
 export function cmScrolled(m, top, height, client) {
+  var up = top < m.scroll;
   m.scroll = top;
-  m.following = height - top - client < FOLLOW_PX;
+  if (height - top - client < END_PX) m.following = true;
+  else if (up) m.following = false;
 }
 export function cmFollow(m) { m.following = true; }
 // the "down" control is offered while the reader is not at the last message
 export function cmDownShown(m) { return !m.following; }
 // the composer: Enter or the button sends the text; with none, the button stops a running call
 export function cmSendAction(typed, inflight) { return typed.trim() !== "" ? "send" : inflight ? "stop" : "send"; }
+
+// THE CHAT'S OWN JOBS AND MONITORS (#1290), from its own calls only: the reply to a `start` or `run`
+// it made names the job that runs (`job_id`, while its `status` is running), the reply to a `monitor`
+// the monitor it filed (`monitor_id`, on its `job_id`), the reply to an `unmonitor` the monitor that
+// ended; the job's end message ends the job and the monitors on it. Each id keeps the agent its call
+// went to: that agent's own rows of it are read there (`status {job_id}`, `monitors`). A fact (the
+// renderer's `runsOf`) is {reply: {target, verb, text}} or {ended: job id}.
+var JOB_VERBS = { start: 1, run: 1 };
+var LIVE_JOB = { running: 1, stopping: 1 };
+function replyOf(text) {
+  try {
+    var v = JSON.parse(text);
+    return v !== null && typeof v === "object" && !Array.isArray(v) ? v : null;
+  } catch (e) { return null; }
+}
+// id `k` (a job's or a monitor's) ended: it is never counted again, nor is a monitor on a job that ended
+function over(m, k) {
+  var moved = m.jobs[k] !== undefined || m.monitors[k] !== undefined;
+  delete m.jobs[k];
+  delete m.monitors[k];
+  m.ended[k] = true;
+  Object.keys(m.monitors).forEach(function (id) {
+    if (String(m.monitors[id].job) !== k) return;
+    delete m.monitors[id];
+    m.ended[id] = true;
+    moved = true;
+  });
+  return moved;
+}
+function replied(m, target, verb, text) {
+  var v = target ? replyOf(text) : null;
+  if (v === null) return false;
+  if (JOB_VERBS[verb] === 1) {
+    var j = String(v.job_id);
+    if (typeof v.job_id !== "number" || v.status !== "running" || m.ended[j] || m.jobs[j] === target) return false;
+    m.jobs[j] = target;
+    return true;
+  }
+  if (typeof v.monitor_id !== "number") return false;
+  var k = String(v.monitor_id), have = m.monitors[k];
+  if (verb === "unmonitor") return have !== undefined && have.target === target && over(m, k);
+  // a monitor on a job already ended is not counted
+  if (verb !== "monitor" || have !== undefined || m.ended[k] || (typeof v.job_id === "number" && m.ended[String(v.job_id)])) return false;
+  m.monitors[k] = { target: target, job: typeof v.job_id === "number" ? v.job_id : null, row: v };
+  return true;
+}
+// the facts, in the order they happened: true when what the chat runs changed
+export function cmRan(m, facts) {
+  var moved = false;
+  facts.forEach(function (f) {
+    if (f.reply) moved = replied(m, f.reply.target, f.reply.verb, f.reply.text) || moved;
+    else if (typeof f.ended === "number") moved = over(m, String(f.ended)) || moved;
+  });
+  return moved;
+}
+// a job's own row, read from its agent (`status {job_id}`): one no longer running has ended, as has
+// one the agent holds no more (`not_found` naming that job: a restart emptied its table). The row,
+// or null when the read holds none of it (a refusal: it ends nothing)
+export function cmJobRow(m, id, reply) {
+  if (reply && reply.reason === "not_found" && reply.job_id === id) {
+    over(m, String(id));
+    return null;
+  }
+  var r = reply && Array.isArray(reply.jobs) ? reply.jobs[0] : null;
+  if (!r || typeof r !== "object" || r.job_id !== id) return null;
+  if (LIVE_JOB[r.status] !== 1) over(m, String(id));
+  return r;
+}
+// agent `target`'s `monitors` read: a monitor the chat filed there that the list lacks, or that is no
+// longer running (dead), has ended. The chat's own rows there, by id ({} when the read is no list: a refusal)
+export function cmMonitorRows(m, target, reply) {
+  var all = reply && Array.isArray(reply.monitors) ? reply.monitors : null, out = {};
+  if (all === null) return out;
+  Object.keys(m.monitors).forEach(function (k) {
+    if (m.monitors[k].target !== target) return;
+    var r = null;
+    all.forEach(function (x) { if (x && String(x.monitor_id) === k) r = x; });
+    if (r === null || r.status !== "running") over(m, k);
+    else out[k] = r;
+  });
+  return out;
+}
+// the count the head shows: "1 job", "2 jobs · 1 monitor"; "" for none
+export function runsText(m) {
+  var jobs = Object.keys(m.jobs).length, mons = Object.keys(m.monitors).length, out = [];
+  if (jobs > 0) out.push(jobs + (jobs === 1 ? " job" : " jobs"));
+  if (mons > 0) out.push(mons + (mons === 1 ? " monitor" : " monitors"));
+  return out.join(" · ");
+}
+// how long a job has run, `secs` seconds: "42s", "3m", "1h 5m", "2d"
+export function runText(secs) {
+  var s = Math.max(0, Math.floor(secs));
+  if (s < 60) return s + "s";
+  if (s < 3600) return Math.floor(s / 60) + "m";
+  if (s < 86400) { var m = Math.floor((s % 3600) / 60); return Math.floor(s / 3600) + "h" + (m ? " " + m + "m" : ""); }
+  return Math.floor(s / 86400) + "d";
+}
+function oneLine(t) { return String(t == null ? "" : t).replace(/\s+/g, " ").trim(); }
+// one line of the opened list for a job on `target`, from its row (its own `status {job_id}` row
+// where read) at `now` (epoch seconds): "job 7 on shell · cargo build · 3m · running · Compiling foo"
+export function jobLine(target, j, now) {
+  var cmd = [j.command].concat(Array.isArray(j.args) ? j.args : []).filter(function (x) { return typeof x === "string" && x !== ""; }).join(" ");
+  var parts = ["job " + j.job_id + " on " + target];
+  if (cmd) parts.push(cmd);
+  if (typeof j.started_at === "number") parts.push(runText(now - j.started_at));
+  parts.push(String(j.status || ""));
+  var last = oneLine(j.last_line);
+  if (last) parts.push(last);
+  return parts.join(" · ");
+}
+// one line for a monitor on `target`: what it watches, "monitor 3 on shell · job 7 · match 'ERROR' · build"
+export function monitorLine(target, x) {
+  var parts = ["monitor " + x.monitor_id + " on " + target, "job " + x.job_id];
+  parts.push(typeof x.match === "string" && x.match !== "" ? "match '" + x.match + "'" : "every line");
+  if (typeof x.label === "string" && x.label !== "") parts.push(x.label);
+  return parts.join(" · ");
+}
+// the opened list: a line per job and per monitor the chat runs, from their rows read (`jobs`,
+// `monitors`: by id), else from what the call's reply said
+export function runsLines(m, jobs, monitors, now) {
+  var out = [];
+  Object.keys(m.jobs).forEach(function (k) { out.push(jobLine(m.jobs[k], jobs[k] || { job_id: Number(k), status: "running" }, now)); });
+  Object.keys(m.monitors).forEach(function (k) { out.push(monitorLine(m.monitors[k].target, monitors[k] || m.monitors[k].row)); });
+  return out;
+}
 // end state

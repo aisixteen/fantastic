@@ -37,7 +37,7 @@
 //! line that create gives a file view on `files` is theirs); each draws with its
 //! bundle's renderer in its frame body's shadow root. A cell closes with the canvas's
 //! `hide` (the view agent stays, as a view outlived its cell). The canvas holds
-//! `list`, `read` and the watch verbs on `files`, so the previewer here only reads.
+//! `list`, `read`, `read_stream` and the watch verbs on `files`, so the previewer here only reads.
 
 use super::{On, Pre};
 use fantastic_e2e::browser::page_hook;
@@ -52,7 +52,7 @@ use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-const FILE_VERBS: [&str; 5] = ["list", "read", "watch_path", "unwatch_path", "watch"];
+const FILE_VERBS: [&str; 6] = ["list", "read", "watch_path", "unwatch_path", "watch", "read_stream"];
 const TREE: &str = "tree_e89";
 const PIN: &str = "prev_pin";
 const FOLLOW: &str = "prev_follow";
@@ -64,6 +64,13 @@ const SENTINEL: &str = "view_e89_sentinel";
 const MD: &str = "prev_md";
 /// Its file: in none of the paths checks 10 and 12 watch.
 const MD_PATH: &str = "notes.md";
+/// File views of a PDF and of a picture, hidden until the Markdown one is (check p).
+const PDF: &str = "prev_pdf";
+const PDF_PATH: &str = "brief.pdf";
+const PDF_BYTES: &str = "%PDF-1.1\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 144]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n";
+const PIC: &str = "prev_pic";
+const PIC_PATH: &str = "dot.svg";
+const PIC_BYTES: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><circle cx="20" cy="20" r="18" fill="teal"/></svg>"#;
 
 /// A file_bridge VIEW agent (`view: file|folder` over `files`) for the canvas: its
 /// renderer is the tree or the previewer; its `can` line reaches the bridge.
@@ -231,6 +238,22 @@ async fn run(rig: &mut Rig, r: &mut Pre<'_>, info: &mut Map<String, Value>) -> R
         r.set("s3 pressed again, the file rendered again", ok);
         rig.page_call(CANVAS, CANVAS, json!({"type": "hide", "id": MD})).await?;
         pg.until_fn(15.0, || closed(&pg, &[MD])).await?;
+        // p) a PDF and a picture, each drawn from its file's own bytes
+        for id in [PDF, PIC] {
+            rig.page_call(CANVAS, CANVAS, json!({"type": "show", "id": id})).await?;
+        }
+        let framed = || async {
+            Ok(ui.framed_pdfs().await?.iter().any(|f| {
+                f["cell"] == PDF && f["b64"].as_str().and_then(fantastic_e2e::value::b64_decode).is_some_and(|b| b == PDF_BYTES.as_bytes())
+            }))
+        };
+        r.set("p1 a PDF's file view frames the file's own bytes", pg.until_fn(20.0, framed).await?);
+        let painted = || async { Ok(ui.painted_pictures(PIC).await? == [PIC_PATH]) };
+        r.set("p2 a picture's file view paints it", pg.until_fn(20.0, painted).await?);
+        for id in [PDF, PIC] {
+            rig.page_call(CANVAS, CANVAS, json!({"type": "hide", "id": id})).await?;
+        }
+        pg.until_fn(15.0, || closed(&pg, &[PDF, PIC])).await?;
         // 12 deleting the three views this probe placed releases their relays (#157). Other views of
         // the same paths (the web host's `static_files` of `.`) keep their own relays: a path one of
         // them still shows is theirs, so only a held path no remaining view shows is a leak.
@@ -283,7 +306,7 @@ async fn run(rig: &mut Rig, r: &mut Pre<'_>, info: &mut Map<String, Value>) -> R
     res
 }
 
-/// THE CASE (#925): its project files written (`docs/a.md` is this case's own), its four views and
+/// THE CASE (#925): its project files written (`docs/a.md` is this case's own), its six views and
 /// the sentinel made by the page's `create` (each kept in `made` for the reset), then its play.
 ///
 /// # Errors
@@ -296,6 +319,8 @@ pub async fn case(on: On<'_>) -> Result<()> {
     std::fs::write(src.join("one.txt"), "one")?;
     std::fs::write(docs.join("a.md"), "# Title\n\nsome *text*\n")?;
     std::fs::write(rig.proj.join(MD_PATH), "# Notes\n\nsome *text*\n")?;
+    std::fs::write(rig.proj.join(PDF_PATH), PDF_BYTES)?;
+    std::fs::write(rig.proj.join(PIC_PATH), PIC_BYTES)?;
     // the cells as the page makes them (its `create`): their line on `files` is the one that create gives a file view
     let at = |rec: Value, x: i64, y: i64, w: i64, h: i64| with(rec, json!({"x": x, "y": y, "w": w, "h": h}));
     let cells = [
@@ -303,6 +328,8 @@ pub async fn case(on: On<'_>) -> Result<()> {
         at(cell_rec(PIN, "file", "src/one.txt"), 600, 60, 520, 360),
         at(cell_rec(FOLLOW, "file", "src/one.txt"), 600, 460, 520, 420),
         at(cell_rec(MD, "file", MD_PATH), 40, 60, 520, 400),
+        at(cell_rec(PDF, "file", PDF_PATH), 40, 60, 520, 400),
+        at(cell_rec(PIC, "file", PIC_PATH), 600, 60, 520, 400),
         // the sentinel view stays hidden: it only carries the page route that reads the held paths
         cell_rec(SENTINEL, "folder", "e89_sentinel"),
     ];
@@ -310,8 +337,10 @@ pub async fn case(on: On<'_>) -> Result<()> {
         made.push(reset::create(rig, CANVAS, c).await?);
     }
     rig.page_call(CANVAS, CANVAS, json!({"type": "hide", "id": SENTINEL})).await?;
-    // the Markdown previewer waits hidden until the three cells close (check s)
-    rig.page_call(CANVAS, CANVAS, json!({"type": "hide", "id": MD})).await?;
+    // the Markdown, PDF and picture previewers wait hidden until the three cells close (checks s and p)
+    for id in [MD, PDF, PIC] {
+        rig.page_call(CANVAS, CANVAS, json!({"type": "hide", "id": id})).await?;
+    }
     run(rig, &mut r, info).await
 }
 
@@ -323,7 +352,7 @@ mod tests {
     fn a_cell_is_a_view_of_the_files_bridge_with_a_can_line() {
         let c = cell_rec(PIN, "file", "src/one.txt");
         assert_eq!((c["view"].as_str(), c["path"].as_str(), c["bridge"].as_str()), (Some("file"), Some("src/one.txt"), Some("files")));
-        assert_eq!(c["can"]["files"]["call"].as_array().unwrap().len(), 5);
+        assert_eq!(c["can"]["files"]["call"], json!(FILE_VERBS));
     }
 
     #[test]

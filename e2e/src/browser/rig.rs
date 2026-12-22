@@ -188,7 +188,7 @@ const PROMPT_BRIDGE: &str = "prompt_file";
 const KEY_STORE: &str = "page_credentials";
 /// The canvas verbs a probe's AI calls: reading the canvas, placing its cells,
 /// making and deleting them.
-const CANVAS_VERBS: [&str; 10] = [
+pub const CANVAS_VERBS: [&str; 10] = [
     "reflect", "state", "move", "lock", "hide", "show", "min", "max", "create", "delete",
 ];
 
@@ -206,7 +206,7 @@ pub fn canvas_hand() -> Map<String, Value> {
     // no more than its parent holds
     m.insert(
         "files".to_string(),
-        json!({"call": ["list", "read", "watch_path", "unwatch_path", "watch"]}),
+        json!({"call": ["list", "read", "watch_path", "unwatch_path", "watch", "read_stream"]}),
     );
     m
 }
@@ -226,17 +226,9 @@ pub fn chat_pair(
     key: Option<&str>,
 ) -> (Value, Value) {
     let provider_id = format!("{id}_provider");
-    let mut chat = Map::new();
-    let mut provider = Map::new();
-    // the request knobs are the provider's too (#632)
-    for (k, v) in plug {
-        provider.insert(k.clone(), v.clone());
-    }
-    for k in ["model", "context_window"] {
-        if let Some(v) = plug.get(k) {
-            chat.insert(k.into(), v.clone());
-        }
-    }
+    // the kernel suite's one split: a field the chat reads (its call form among them) is on
+    // the chat, the request knobs on the provider (#632, #1149)
+    let (mut provider, mut chat) = crate::ai::connect::split_record(plug, &Map::new());
     chat.insert("id".into(), json!(id));
     chat.insert("handler_module".into(), json!("ai_chat.tools"));
     chat.insert("provider_id".into(), json!(provider_id));
@@ -576,7 +568,7 @@ impl Rig {
         Ok(why)
     }
 
-    /// The plug's record fields for `create_agent` (no role, no overrides).
+    /// The plug's record fields for `create_agent` (no agent id, no overrides).
     ///
     /// # Panics
     /// When no plug was asked for.
@@ -1916,7 +1908,7 @@ mod tests {
         );
         assert_eq!(
             chat["can"]["files"],
-            json!({"call": ["list", "read", "watch_path", "unwatch_path", "watch"]}),
+            json!({"call": ["list", "read", "watch_path", "unwatch_path", "watch", "read_stream"]}),
             "the main canvas's own line on the files, no more"
         );
         assert_eq!(prov["id"], "ai_x_provider");
@@ -1942,6 +1934,20 @@ mod tests {
             prov["can"]["memory"],
             json!({"call": ["append", "read", "copy", "search"]})
         );
+    }
+
+    /// What only a chat reads is on the chat, whatever the plug's record held it with: on the
+    /// provider it is read by nobody, and the chat runs at its default (#1149).
+    #[test]
+    fn a_seeded_chat_holds_every_field_only_a_chat_reads() {
+        let mut plug = plug();
+        for k in crate::ai::connect::CHAT_ONLY_EXTRA {
+            plug.entry(k).or_insert(json!("set"));
+        }
+        let (chat, prov) = chat_pair(&plug, "a", &Map::new(), None);
+        for k in crate::ai::connect::CHAT_ONLY_EXTRA {
+            assert!(chat.get(k).is_some() && prov.get(k).is_none(), "{k}");
+        }
     }
 
     #[test]

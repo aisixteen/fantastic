@@ -65,7 +65,7 @@ fn agent(kernel: &Kernel, id: &AgentId) -> Option<Arc<Agent>> {
 /// missing.
 fn refuse(kernel: &Kernel, writer: &AgentId, id: &AgentId, why: impl FnOnce() -> String) -> Value {
     if kernel.held(writer, id) == Held::Nothing {
-        return crate::refusal::unknown_agent(id.as_str());
+        return kernel.unknown_to(Some(writer), id.as_str());
     }
     crate::refusal::not_allowed(
         "can",
@@ -132,7 +132,7 @@ pub(crate) fn check_can_edit(
 /// (capped)?
 fn may_write_can(kernel: &Kernel, writer: &AgentId, r: &AgentId) -> Result<(), Value> {
     let Some(ra) = agent(kernel, r) else {
-        return Err(crate::refusal::unknown_agent(r.as_str()));
+        return Err(kernel.unknown_to(Some(writer), r.as_str()));
     };
     if kernel.allowed_written(writer, &Act::Update("can".to_string()), &ra) {
         return Ok(());
@@ -171,7 +171,7 @@ fn hands_out(
     };
     // a line on a missing id: the writer holds nothing there
     let Some(ta) = agent(kernel, &t) else {
-        return Err(crate::refusal::unknown_agent(t.as_str()));
+        return Err(kernel.unknown_to(Some(writer), t.as_str()));
     };
     let lacks = |what: String| {
         refuse(kernel, writer, &t, || {
@@ -323,7 +323,7 @@ pub(crate) fn check_live(
             continue;
         }
         if let Err(refused) = hands_out(kernel, p, Recipient::Pending { parent: p }, line) {
-            let why = if refused == crate::refusal::unknown_agent(t) {
+            let why = if refused == kernel.unknown_to(Some(p), t) {
                 text(
                     "can.holds_no_line",
                     &[("holder", &repr(p.as_str())), ("target", &repr(t))],
@@ -346,13 +346,15 @@ pub(crate) fn check_live(
 
 /// THE PART WITHIN THE CAP of `can`, held by `holder` under `parent` (#918): each
 /// level on each target judged alone ([`check_live`]); one over the parent's cap is
-/// dropped, and a target left with none goes. A line on an id not in the tree is
-/// kept: only the cap is trimmed. What the operator's write keeps.
+/// dropped, and a target left with none goes. A line on an id neither in the tree nor
+/// in `known` names no agent and is dropped; `None` keeps it: only the cap is trimmed.
+/// What the operator's write keeps, and (with `known`) what goes to disk.
 pub(crate) fn within_cap(
     kernel: &Kernel,
     holder: &str,
     parent: Option<&AgentId>,
     can: &Value,
+    known: Option<&std::collections::HashSet<String>>,
 ) -> Value {
     let Some(map) = can.as_object() else {
         return can.clone();
@@ -367,7 +369,8 @@ pub(crate) fn within_cap(
         for (level, slot) in levels {
             let one = json!({ t.clone(): { level.clone(): slot.clone() } });
             let named = std::collections::HashSet::from([t.clone()]);
-            if check_live(kernel, holder, parent, &one, Some(&named)).is_ok() {
+            let known = known.unwrap_or(&named);
+            if check_live(kernel, holder, parent, &one, Some(known)).is_ok() {
                 kept.insert(level.clone(), slot.clone());
             }
         }
@@ -410,6 +413,7 @@ pub(crate) fn prune_below(kernel: &Kernel, holder: &AgentId) {
             id.as_str(),
             Some(&parent),
             &Value::Object(map.clone()),
+            None,
         );
         let mut dead: Vec<(String, String)> = Vec::new();
         for (t, entry) in &map {
@@ -518,7 +522,7 @@ fn fields_within(
 /// Is `new` unchanged or narrowed against the stored line `old`: the same target
 /// and level, whose verbs, fields, `who` entries and bundles contain `new`'s, with
 /// the same forced values?
-fn narrows(new: &Line, old: &Line) -> bool {
+pub(crate) fn narrows(new: &Line, old: &Line) -> bool {
     if new.target != old.target {
         return false;
     }
@@ -529,6 +533,18 @@ fn narrows(new: &Line, old: &Line) -> bool {
         (Level::Create { who: nw, what: nt }, Level::Create { who: ow, what: ot }) => {
             names_within(nw, ow) && what_within(nt, ot) && !forces_new_can(nt, ot)
         }
+        _ => false,
+    }
+}
+
+/// Does a line of level `held` hold by itself one of level `level` on the same target or one
+/// under it? Never said of a `create`, whose forced `can` needs lines of its own.
+pub(crate) fn covers(held: &Level, level: &Level) -> bool {
+    match (held, level) {
+        (Level::Call(h), Level::Call(l)) | (Level::Update(h), Level::Update(l)) => {
+            names_within(l, h)
+        }
+        (Level::Update(_), Level::Call(_)) => true,
         _ => false,
     }
 }

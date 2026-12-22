@@ -1,11 +1,8 @@
 //! user_home_store — THE USER'S HOME: one agent, `home` (`user_store.tools`,
-//! [`user_store`]), keeps the keys' refs ([`secrets`]) and the stored fantastic
-//! locations, in the user's home dir:
+//! [`user_store`]), keeps the stored fantastic locations, in the user's home dir:
 //!
 //! ```text
 //!   <home>/                        0700   FANTASTIC_HOME, else ~/.fantastic
-//!   ├── user/                      0700   what the user keeps (owner 2026-10-19)
-//!   │   └── keys/                  0700   the key mode + refs (`secrets`)
 //!   └── fantastics/                0700   the stored locations (`user_store`)
 //! ```
 //!
@@ -30,11 +27,6 @@ use serde_json::Value;
 
 /// The environment variable that names the home dir; unset → `~/.fantastic`.
 pub const HOME_VAR: &str = "FANTASTIC_HOME";
-
-/// The user's group under the home: `user`.
-pub fn user_dir(home: &Path) -> PathBuf {
-    home.join("user")
-}
 
 /// Create `dir` and every missing level up from `home`, each `0700`; refuse any
 /// level others can read.
@@ -98,12 +90,31 @@ pub(crate) fn private(p: &Path, dir: bool) -> Result<(), Value> {
 
 /// Write `bytes` to `path` atomically, created `0600`.
 pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> Result<(), Value> {
-    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+    // a fresh name per write, gone when the write fails: a leftover never blocks the next one
+    let tmp = path.with_extension(format!(
+        "{STAGED}{}",
+        fantastic_kernel::lifecycle::token_hex(4)
+    ));
     let io =
         |e: std::io::Error| refusal(BAD_ARG, format!("user_home_store: {}: {e}", path.display()));
     let mut f = sys::create_private_file(&tmp).map_err(io)?;
-    f.write_all(bytes).and_then(|()| f.sync_all()).map_err(io)?;
-    fs::rename(&tmp, path).map_err(io)
+    let written = f.write_all(bytes).and_then(|()| f.sync_all());
+    drop(f);
+    written.and_then(|()| fs::rename(&tmp, path)).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        io(e)
+    })
+}
+
+/// How the extension of [`write_private`]'s staging file starts.
+const STAGED: &str = "tmp.";
+
+/// Is `name` a staging file [`write_private`] made for `file`?
+pub(crate) fn is_staged(name: &str, file: &str) -> bool {
+    Path::new(file)
+        .with_extension(STAGED)
+        .to_str()
+        .is_some_and(|start| name.starts_with(start))
 }
 
 pub(crate) fn read_private(path: &Path) -> Result<Option<Vec<u8>>, Value> {
@@ -116,7 +127,6 @@ pub(crate) fn read_private(path: &Path) -> Result<Option<Vec<u8>>, Value> {
         .map_err(|e| refusal(BAD_ARG, format!("user_home_store: {}: {e}", path.display())))
 }
 
-pub mod secrets;
 mod sys;
 pub mod user_store;
 

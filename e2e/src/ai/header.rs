@@ -15,9 +15,9 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 /// The header ids of the `headers` group.
-const IDS: [&str; 13] = [
-    "reply", "from", "fold", "dot", "close", "up", "to", "msg", "re", "of", "batch", "refs",
-    "level",
+const IDS: [&str; 14] = [
+    "reply", "from", "fold", "dot", "close", "up", "to", "msg", "re", "of", "batch", "left",
+    "refs", "level",
 ];
 
 fn entries() -> &'static HashMap<&'static str, String> {
@@ -45,7 +45,7 @@ pub fn header(id: &str) -> &'static str {
         .unwrap_or_else(|| panic!("no header {id}"))
 }
 
-/// A reply block's tag, read: `[reply to <pid> · <target> <verb> · "<title>" · ↑<up> · k of m in batch <b>]`.
+/// A reply block's tag, read: `[reply to <pid> · <target> <verb> · "<title>" · ↑<up> · k of m in batch <b> · N still running]`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Reply {
     /// The call's id as written (`-` when nothing dispatched).
@@ -90,11 +90,12 @@ fn readers() -> &'static (Regex, Regex) {
             re = h("re"),
         );
         let reply = format!(
-            r#"^{reply}(?P<pid>\S+) {dot} (?P<target>\S+) (?P<verb>[^{close}\s]+)(?: {dot} "(?P<title>[^"]*)")?(?: {dot} {up}(?P<up>\S+?))?(?: {dot} (?P<n>\d+) {of} (?P<m>\d+) {batch} (?P<b>\S+?))?{close}"#,
+            r#"^{reply}(?P<pid>\S+) {dot} (?P<target>\S+) (?P<verb>[^{close}\s]+)(?: {dot} "(?P<title>[^"]*)")?(?: {dot} {up}(?P<up>\S+?))?(?: {dot} (?P<n>\d+) {of} (?P<m>\d+) {batch} (?P<b>\S+?)(?: {dot} \d+ {left})?)?{close}"#,
             reply = h("reply"),
             up = h("up"),
             of = h("of"),
             batch = h("batch"),
+            left = h("left"),
         );
         (Regex::new(&from).expect("the from pattern"), Regex::new(&reply).expect("the reply pattern"))
     })
@@ -314,6 +315,13 @@ mod tests {
         let r =
             reply("[reply to 3 \u{b7} x reflect \u{b7} 2 of 5 in batch b9]\nbody").expect("a tag");
         assert_eq!(r.batch, Some((2, 5, "b9".to_string())));
+        // with the calls that still run counted after it (#1308)
+        let head = "[reply to 3 \u{b7} x reflect \u{b7} 2 of 5 in batch b9 \u{b7} 3 still running]";
+        let r = reply(&format!("{head}\nbody")).expect("a tag");
+        assert_eq!(
+            (r.batch, r.end),
+            (Some((2, 5, "b9".to_string())), head.len())
+        );
         assert!(reply("prose [reply to 3 \u{b7} x reflect]").is_none());
         assert!(reply("[reply to 3 x reflect]").is_none());
         assert!(from("quoted [from a \u{b7} msg 1]").is_none());

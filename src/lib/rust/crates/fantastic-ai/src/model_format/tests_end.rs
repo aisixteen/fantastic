@@ -42,13 +42,7 @@ fn xml(name: &str, params: &[(&str, &str)]) -> String {
 }
 
 fn xml_send(target: &str) -> String {
-    xml(
-        "send",
-        &[
-            ("routing", &format!("{{\"target_id\":\"{target}\"}}")),
-            ("payload", "{\"type\":\"reflect\"}"),
-        ],
-    )
+    crate::dialect::written::send(XML_ID, target, serde_json::json!({"type": "reflect"})) + "\n\n"
 }
 
 fn json_send(target: &str) -> String {
@@ -83,7 +77,7 @@ fn live_why(
 #[test]
 fn the_first_done_or_stop_ends_the_answer() {
     let done = xml("done", &[]);
-    let stop = xml("stop", &[("reason", "\"x\"")]);
+    let stop = xml("stop", &[("reason", "x")]);
     // the runaway of #947: three sends, a done, a stray stop, then done on and on
     let runaway = format!(
         "{}{}{}{done}{stop}{}",
@@ -223,7 +217,7 @@ fn rendered(id: &str, calls: &[(&str, serde_json::Value)]) -> String {
             arguments: a.clone(),
         })
         .collect();
-    (crate::dialect::by_id(id).render)(&calls).expect("renders") + "\n"
+    crate::dialect::written::calls_in(crate::dialect::by_id(id), &calls).expect("renders") + "\n"
 }
 
 fn nope(id: &str) -> String {
@@ -255,7 +249,10 @@ fn closing_forms() -> Vec<&'static str> {
     let ids: Vec<&'static str> = crate::dialect::ids()
         .into_iter()
         .filter(|id| {
-            *id == DEFAULT_ID || crate::dialect::closes_block(Grammar::shipped(), &nope(id))
+            *id == DEFAULT_ID
+                || crate::dialect::markup_of(Grammar::shipped())
+                    .iter()
+                    .any(|(_, close)| nope(id).trim_end().ends_with(close))
         })
         .collect();
     let skipped: Vec<_> = crate::dialect::ids()
@@ -279,7 +276,7 @@ fn unclosed(id: &str, block: &str) -> String {
             .expect("a JSON call ends with }")
             .to_string();
     }
-    let (_, close) = crate::dialect::native_blocks(Grammar::shipped())
+    let (_, close) = crate::dialect::markup_of(Grammar::shipped())
         .into_iter()
         .filter(|(_, c)| b.ends_with(c))
         .max_by_key(|(_, c)| c.len())

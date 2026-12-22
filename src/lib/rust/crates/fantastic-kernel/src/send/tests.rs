@@ -149,6 +149,36 @@ async fn unwatch_stops_fanout() {
     );
 }
 
+/// #1324: a watch lasts as long as its asker's line: once the line is gone nothing more is
+/// mirrored to the reader it registered; the operator's own watch goes on.
+#[tokio::test]
+async fn a_watch_ends_with_the_line_it_was_asked_under() {
+    let kernel = Arc::new(Kernel::new());
+    let root = make_agent("kernel_state");
+    kernel.register(Arc::clone(&root));
+    kernel.set_root(root);
+    let src = AgentId::from("src");
+    kernel.register(granted("src", Some("kernel_state"), json!({})));
+    let line = json!({"src": {"call": ["watch"]}});
+    kernel.register(granted("spy", Some("kernel_state"), line));
+    let mut spy = kernel.ensure_inbox(&AgentId::from("spy_reader"));
+    let mut op = kernel.ensure_inbox(&AgentId::from("op_reader"));
+    let asked = kernel.watch(&src, AgentId::from("spy_reader"));
+    let refused = crate::test_support::as_agent(AgentId::from("spy"), asked).await;
+    assert!(refused.is_none(), "{refused:?}");
+    crate::send::as_operator(kernel.watch(&src, AgentId::from("op_reader"))).await;
+    let say = |n: i64| crate::send::as_operator(kernel.emit(&src, json!({"type": "say", "n": n})));
+    say(1).await;
+    assert_eq!(spy.try_recv().expect("mirrored").payload["n"], 1);
+    kernel
+        .edit_can(&AgentId::from("spy"), |c, _| Ok(c.remove("src").is_some()))
+        .expect("edited");
+    say(2).await;
+    assert!(spy.try_recv().is_none(), "mirrored without a line");
+    assert_eq!(op.try_recv().expect("mirrored").payload["n"], 1);
+    assert_eq!(op.try_recv().expect("mirrored").payload["n"], 2);
+}
+
 /// An emit onto ANOTHER agent's inbox needs an `emit` line in the emitter's
 /// `can`; a denied emit is dropped. Emitting on your own inbox is position, so
 /// every bundle publishes with no line.
@@ -604,11 +634,11 @@ async fn an_ungranted_agent_cannot_watch_another() {
     .await;
     assert_eq!(
         denial.expect("an ungranted watch was allowed"),
-        crate::refusal::unknown_agent("secret"),
+        crate::test_support::unknown_to(&kernel, "nosy", "secret"),
         "the unknown answer"
     );
     // ...and nothing was registered, so no payload can ever reach it.
-    assert!(!secret.watchers().contains(&AgentId::from("nosy")));
+    assert!(!secret.watchers().iter().any(|w| w.id.as_str() == "nosy"));
 }
 
 #[tokio::test]
@@ -628,7 +658,7 @@ async fn an_operator_watch_stays_ungated() {
             .await
             .is_none()
     );
-    assert!(src.watchers().contains(&AgentId::from("cli")));
+    assert!(src.watchers().iter().any(|w| w.id.as_str() == "cli"));
 }
 
 #[tokio::test]
@@ -671,13 +701,27 @@ async fn watch_on_a_node_needs_a_watch_line() {
         kernel.authorize_state_watch(&stranger, &node)
     })
     .await;
-    assert_eq!(hidden, Some(crate::refusal::unknown_agent("canvas_root")));
+    assert_eq!(
+        hidden,
+        Some(crate::test_support::unknown_to(
+            &kernel,
+            "stranger",
+            "canvas_root"
+        ))
+    );
     let missing = AgentId::from("nowhere");
     let gone = crate::test_support::as_agent(leaf_id.clone(), async {
         kernel.authorize_state_watch(&leaf_id, &missing)
     })
     .await;
-    assert_eq!(gone, Some(crate::refusal::unknown_agent("nowhere")));
+    assert_eq!(
+        gone,
+        Some(crate::test_support::unknown_to(
+            &kernel,
+            leaf_id.as_str(),
+            "nowhere"
+        ))
+    );
 
     // An OPERATOR tap (the in-process shell's scope) is ungated.
     let operator_tap = crate::send::as_operator(async {
@@ -711,7 +755,7 @@ async fn no_origin_scope_neither_watches_nor_emits() {
     .await
     .unwrap();
     assert_eq!(watched, Some(crate::refusal::unknown_agent("src")));
-    assert!(!src.watchers().contains(&AgentId::from("cli")));
+    assert!(!src.watchers().iter().any(|w| w.id.as_str() == "cli"));
     assert!(
         rx.try_recv().is_none(),
         "an emit with no origin scope landed"
@@ -727,7 +771,7 @@ async fn no_origin_scope_neither_watches_nor_emits() {
     }))
     .await
     .unwrap();
-    assert!(src.watchers().contains(&AgentId::from("cli")));
+    assert!(src.watchers().iter().any(|w| w.id.as_str() == "cli"));
     assert_eq!(
         rx.try_recv().expect("the shell's emit").payload["type"],
         "shell"
@@ -883,16 +927,22 @@ async fn a_denial_with_nothing_held_is_the_unknown_agent_answer() {
     let d = kernel
         .gate(&AgentId::from("totals"), "write_stream", &store)
         .expect("deny-all gate let an ungranted call through");
-    // byte-identical to a send naming a missing id, with no `side`
-    let missing = crate::test_support::send_settled(
-        &kernel,
-        vec![Item::new("ghost", json!({"type": "ping"}))],
-    )
+    // byte-identical to the same sender's send naming a missing id, with no `side`
+    let missing = crate::send::as_operator(crate::test_support::as_agent(
+        AgentId::from("totals"),
+        crate::test_support::settled(&kernel, vec![Item::new("ghost", json!({"type": "ping"}))]),
+    ))
     .await
     .remove(0)
     .result;
-    assert_eq!(d, crate::refusal::unknown_agent("kernel_store"));
-    assert_eq!(missing, crate::refusal::unknown_agent("ghost"));
+    assert_eq!(
+        d,
+        crate::test_support::unknown_to(&kernel, "totals", "kernel_store")
+    );
+    assert_eq!(
+        missing,
+        crate::test_support::unknown_to(&kernel, "totals", "ghost")
+    );
     assert!(d.get("side").is_none());
     // a line naming another verb on the same target: the same answer
     let rest = granted(
@@ -904,7 +954,10 @@ async fn a_denial_with_nothing_held_is_the_unknown_agent_answer() {
     let d = kernel
         .gate(&AgentId::from("rest"), "write_stream", &store)
         .expect("an unheld verb was admitted");
-    assert_eq!(d, crate::refusal::unknown_agent("kernel_store"));
+    assert_eq!(
+        d,
+        crate::test_support::unknown_to(&kernel, "rest", "kernel_store")
+    );
 }
 
 // The verbs these tests send to the stand-in bundles below, as the stand-ins declare
@@ -1258,7 +1311,8 @@ async fn a_registered_agent_without_a_reader_cannot_be_a_watcher() {
             .get(&AgentId::from("src"))
             .expect("src")
             .watchers()
-            .contains(&AgentId::from("ghost")),
+            .iter()
+            .any(|w| w.id.as_str() == "ghost"),
         "a refused watch registered the mirror anyway"
     );
 }
@@ -2025,7 +2079,7 @@ args:
     (
         "ps",
         r####"args: limit:int >= 1?, after:string? — The live kernel-wide TASK TABLE — {tasks:[{id, agent, parent, verb, started_at}]}, one row per in-flight dispatch"####,
-        r####"The live kernel-wide TASK TABLE — {tasks:[{id, agent, parent, verb, started_at}]}, one row per in-flight dispatch. Paged.
+        r####"The live kernel-wide TASK TABLE — {tasks:[{id, agent, parent, verb, started_at}]}, one row per in-flight dispatch. An agent sees its own tree's rows, and needs a line on the root that calls `ps`. Paged.
 
 args:
   limit:int >= 1? — A page size: absent, everything.
@@ -2061,7 +2115,7 @@ No args."####,
         r####"Kills that task AND ITS SUBTREE — the id names its own agent. Returns {cancelled:bool, killed:[…]}; the blocked caller's batch item settles as status:'cancelled'. Unknown id ⇒ {cancelled:false}.
 
 args:
-  task_id:int|string (req) — The task's id (`ps` lists them), or the name the caller gave its own execution."####,
+  task_id:int|string (req) — The task's id (`ps` lists them, to a caller that holds `ps`), or the name the caller gave its own execution."####,
     ),
     (
         "shutdown_agents",
@@ -2579,7 +2633,7 @@ async fn a_handler_cannot_send_as_anyone_but_itself() {
     assert_eq!(out.result["status"], "Failed", "{}", out.result);
     assert_eq!(
         out.result["got"],
-        crate::refusal::unknown_agent("h_d"),
+        crate::test_support::unknown_to(&kernel, "h_a", "h_d"),
         "{}",
         out.result
     );
@@ -2616,7 +2670,7 @@ async fn kernel_bookkeeping_runs_the_handler_as_the_agent_with_no_origin() {
         .await;
     assert_eq!(
         out.result["got"],
-        crate::refusal::unknown_agent("h_a"),
+        crate::test_support::unknown_to(&kernel, "h_d", "h_a"),
         "{}",
         out.result
     );
@@ -2741,7 +2795,7 @@ async fn ack_deadletter_refusals_and_acks_are_byte_exact() {
 
     let missing = r#"{"error":"ack_deadletter: argument 'id' must be int|string, got NoneType","reason":"bad_arg","hint":"ack_deadletter takes — args: id:int|string (req). id: An execution id, or its name.","arg":"id","verb":"ack_deadletter"}"#;
     assert_eq!(ack(Value::Null).await, missing);
-    // text is a NAME, never a number: an empty one names no execution
+    // an empty text names no execution
     assert_eq!(
         ack(json!("")).await,
         r#"{"error":"ack_deadletter: no execution '' of yours in the ledger","reason":"not_found","arg":"id"}"#
@@ -2760,8 +2814,8 @@ async fn ack_deadletter_refusals_and_acks_are_byte_exact() {
             r#"{{"error":"ack_deadletter: execution {did} is 'completed', not a dead letter — only failed / timed_out / cancelled work is acknowledged","reason":"bad_arg","arg":"id"}}"#
         )
     );
-    // by NAME, then again by its id: acked, then already acked; the id's decimal
-    // TEXT is a name, not the id
+    // by NAME, then again by its id, a number or its digits as text: acked, then
+    // already acked
     assert_eq!(
         ack(json!("dl_job")).await,
         format!(r#"{{"acked":true,"id":{fid}}}"#)
@@ -2772,9 +2826,19 @@ async fn ack_deadletter_refusals_and_acks_are_byte_exact() {
     );
     assert_eq!(
         ack(json!(fid.to_string())).await,
-        format!(
-            r#"{{"error":"ack_deadletter: no execution '{fid}' of yours in the ledger","reason":"not_found","arg":"id"}}"#
-        )
+        format!(r#"{{"acked":true,"id":{fid},"already":true}}"#)
+    );
+    // digits an execution has as its NAME are that one
+    let named = crate::test_support::send_settled(
+        &kernel,
+        vec![Item::new(AgentId::from("nr"), json!({"type": "raise"})).with_id("7000001")],
+    )
+    .await
+    .remove(0);
+    let nid = named.pid.expect("an id").0;
+    assert_eq!(
+        ack(json!("7000001")).await,
+        format!(r#"{{"acked":true,"id":{nid}}}"#)
     );
 }
 

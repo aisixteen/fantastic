@@ -37,6 +37,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use crate::dialect::{Foreign, Part, What};
 use fantastic_kernel::{AgentId, Kernel};
 use serde_json::{json, Map, Value};
 
@@ -47,6 +48,7 @@ use super::map::Shown;
 use super::{trace, Decl};
 use crate::provider::{Provider, ProviderError, ProviderReport};
 use crate::state::BackendState;
+use crate::used::Counts;
 
 /// Which of the two kinds of model request a pass makes: the `mode` of its trace rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,6 +98,16 @@ pub(crate) struct Pass {
     /// The chat record's `call_form` (#944, #1149): which of our own forms a model with no
     /// native dialect is written in.
     pub(crate) call_form: Option<String>,
+    /// The serving provider's `long_context_tokens`: a request over it is billed at the
+    /// provider's long-context prices.
+    long_over: Option<i64>,
+    /// The serving provider's window (its `context_window` or `num_ctx`, else the chat's).
+    window: Option<i64>,
+    /// The serving provider's `max_tokens`: the most its model writes in one answer.
+    most: Option<i64>,
+    /// The agent's pass in flight its helpers work for ([`crate::life`]): they end with it.
+    /// `None`: a verb's pass.
+    pub(crate) epoch: Option<u64>,
     /// The trace events of the pass's requests, both modes, in order: a pass takes
     /// them at its end; a verb's pass drops them (a task pass outside a pass writes no
     /// trace row).
@@ -119,11 +131,11 @@ struct Asked {
     max_tokens: Option<i64>,
 }
 
-/// The task answers of a pass, in ask order: each request with its answer (`None`: the
-/// request failed), the next to read, and the request the helper stopped at.
+/// The task answers of a pass, in ask order: each request with its answer or why it
+/// failed, the next to read, and the request the helper stopped at.
 #[derive(Debug, Default)]
 struct Book {
-    answered: Vec<(Asked, Option<Task>)>,
+    answered: Vec<(Asked, Result<Task, ProviderError>)>,
     cursor: usize,
     need: Option<Asked>,
 }
@@ -149,7 +161,15 @@ impl Pass {
             super::model_id::model_of(&meta, state, || super::model_id::newest_model_in(&rows));
         // the chat's own `call_form` (#1149), whatever its provider
         let call_form = crate::remote_provider::call_form_of(&meta);
-        let pass = Self::with_model(provider, self_id, state, &meta, model, call_form);
+        let mut pass = Self::with_model(provider, self_id, state, &meta, model, call_form);
+        let serving = pass.provider_id.as_deref().unwrap_or(self_id.as_str());
+        let served = crate::helpers::agent_meta(&AgentId::from(serving), kernel);
+        let named = |m: &Map<String, Value>, k: &str| m.get(k).and_then(Value::as_i64);
+        pass.long_over = named(&served, "long_context_tokens");
+        pass.window = [&served, &meta]
+            .into_iter()
+            .find_map(|m| named(m, "context_window").or_else(|| named(m, "num_ctx")));
+        pass.most = named(&served, "max_tokens");
         next(rec, pass).await;
     }
 
@@ -229,6 +249,10 @@ impl Pass {
             model,
             provider_id,
             call_form,
+            long_over: None,
+            window: None,
+            most: None,
+            epoch: None,
             events: Mutex::new(trace::Events::default()),
             sizes: Mutex::new(BTreeMap::new()),
             book: Mutex::new(Book::default()),
@@ -296,7 +320,7 @@ impl Pass {
         if kind == self.kind {
             return None;
         }
-        let next = Self::of(
+        let mut next = Self::of(
             Arc::clone(&self.provider),
             Arc::clone(&self.state),
             super::offering(
@@ -308,6 +332,9 @@ impl Pass {
             self.call_form.clone(),
             &self.own,
         );
+        next.epoch = self.epoch;
+        next.long_over = self.long_over;
+        (next.window, next.most) = (self.window, self.most);
         let moved = self.take_events();
         *next.events() = moved;
         Some(next)
@@ -365,12 +392,14 @@ impl Pass {
     }
 
     /// THE WINDOW ESTIMATE of `message` in flight: [`crate::context::estimate_one`] of
-    /// the bytes this pass sends of it ([`super::map::message`]).
+    /// the bytes this pass sends of it: its text the render cache keeps, else mapped here
+    /// ([`super::map::content`]).
     #[must_use]
     pub(crate) fn tokens(&self, message: &Value) -> i64 {
         let shown = Shown::of(message);
+        let source = super::map::canonical(&shown);
         let mut h = Sha256::new();
-        h.update(super::map::canonical(&shown));
+        h.update(&source);
         h.update(
             serde_json::to_vec(&(&shown.role, &shown.images, &shown.cache_mark))
                 .unwrap_or_default(),
@@ -383,7 +412,11 @@ impl Pass {
         if let Some(n) = sizes.get(&key) {
             return *n;
         }
-        let n = crate::context::estimate_one(&super::map::message(self.decl, &self.own, &shown));
+        let content = match self.state.render_cache.kept(self.kind, &shown, &source) {
+            Some(text) => Value::String(text),
+            None => super::map::content(self.decl, &self.own, &shown),
+        };
+        let n = crate::context::estimate_one(&super::map::message_with(&shown, content));
         sizes.insert(key, n);
         n
     }
@@ -392,6 +425,30 @@ impl Pass {
     #[must_use]
     pub(crate) fn tokens_all(&self, messages: &[Value]) -> i64 {
         messages.iter().map(|m| self.tokens(m)).sum()
+    }
+
+    /// The `max_tokens` of a side call that asks `messages` for a text of `budget` tokens:
+    /// the budget and [`crate::constants::THINK_ALLOWANCE`] for the thinking before it, cut
+    /// to what the provider's window and its own `max_tokens` leave (an endpoint refuses a
+    /// bound over either), never under [`crate::constants::THINK_ALLOWANCE_MIN`].
+    #[must_use]
+    pub(crate) fn side_bound(&self, messages: &[Value], budget: i64) -> i64 {
+        use crate::constants::{THINK_ALLOWANCE, THINK_ALLOWANCE_MIN};
+        // the prompt is an estimate, and dense text holds more tokens than it says
+        let prompt = self.tokens_all(messages) * 5 / 4;
+        let room = self.window.map(|w| w - prompt);
+        [room, self.most]
+            .into_iter()
+            .flatten()
+            .fold(budget + THINK_ALLOWANCE, i64::min)
+            .max(budget + THINK_ALLOWANCE_MIN)
+    }
+
+    /// A pass whose provider has the window `window` and writes `most` at a time (tests).
+    #[cfg(test)]
+    pub(crate) fn bounded_for_test(mut self, window: Option<i64>, most: Option<i64>) -> Self {
+        (self.window, self.most) = (window, most);
+        self
     }
 
     /// THE REPORT READ, after a request's stream ended: the endpoint's report. When it
@@ -418,32 +475,37 @@ impl Pass {
         report
     }
 
+    /// The counts of a request of this pass, by the provider's prices ([`Counts::billed`]).
+    fn counts(&self, report: &ProviderReport) -> Option<Counts> {
+        Counts::billed(report, self.long_over)
+    }
+
     /// A pass attempt the chat threw away: its counts wait for the next row's
     /// `pass.rejected` ([`crate::used::reject`]).
     pub(crate) fn rejected(&self, report: &ProviderReport) {
-        crate::used::reject(&self.state, report);
+        crate::used::reject(&self.state, self.counts(report));
     }
 
     /// The pass attempt the chat took: its counts held until its row is stored
     /// ([`crate::used::Accepted`]).
     #[must_use]
     pub(crate) fn accepted(&self, report: &ProviderReport) -> crate::used::Accepted {
-        crate::used::Accepted::hold(&self.state, report)
+        crate::used::Accepted::hold(&self.state, self.counts(report))
     }
 
     /// A TASK PASS (step 7), READ FROM THE BOOK (#795): each message mapped for the type
     /// with no cache (one stored text each), the answer whole, reasoning stripped; never
-    /// parsed, so a call form in it is text. `Ok(None)`: the request failed or its stream
+    /// parsed, so a call form in it is text. An inner `Err`: the request failed or its stream
     /// did. [`Pending`]: this request has no answer yet — the helper stops, and the step
     /// that runs it sends the request ([`answer`]) and runs it again ([`drive`]).
     pub(crate) fn task(
         &self,
         messages: &[Value],
         max_tokens: Option<i64>,
-    ) -> Result<Option<Task>, Pending> {
+    ) -> Result<Result<Task, ProviderError>, Pending> {
         // no model, no work: a helper of a pass with no model queues and sends nothing
-        if self.no_model().is_some() {
-            return Ok(None);
+        if let Some(fault) = self.no_model() {
+            return Ok(Err(crate::agent_loop::fault_error(fault)));
         }
         // a task's prompt names calls without any form (strategies::neutral_calls); a fault
         // here (a corrupt stored row) is reported and the task sends nothing
@@ -454,7 +516,9 @@ impl Pass {
                 "  [ai] {}: a task prompt could not be written: {f}",
                 self.own
             );
-            return Ok(None);
+            return Ok(Err(crate::agent_loop::fault_error(
+                super::map::PassFault::Render(f),
+            )));
         }
         let asked = Asked { sent, max_tokens };
         let mut b = self
@@ -496,12 +560,12 @@ impl Pass {
             .take()
     }
 
-    /// A task request settled: its answer (or `None`) is written in the book, its counts
-    /// go to the next stored row's `task` ([`crate::used::task`]).
+    /// A task request settled: its answer (or its failure) is written in the book, the counts
+    /// reported of it go to the next stored row's `task` ([`crate::used::task`]).
     fn answered(&self, asked: Asked, read: Result<String, ProviderError>) {
-        let task = read.ok().map(|text| {
+        crate::used::task(&self.state, self.counts(&self.provider.report()));
+        let task = read.map(|text| {
             let report = self.report(Mode::Task);
-            crate::used::task(&self.state, &report);
             Task {
                 text: crate::think::without_thinking(crate::grammar::Grammar::shipped(), &text),
                 report,
@@ -527,6 +591,9 @@ impl crate::provider::Live for Unseen {
 /// out as one `complete` ([`crate::provider::begin`], `owner`'s), and its settle writes
 /// the answer in the book and runs `next` with `rec` and the pass. A pass whose helper
 /// stopped at nothing runs `next` at once.
+///
+/// A request of the pass in flight is that pass's to stop: its abort and its execution are
+/// in the pass's entry. A pass that ended meanwhile asks nothing, and `next` never runs.
 pub(crate) async fn answer<R, F, Fut>(
     kernel: &Arc<Kernel>,
     owner: &AgentId,
@@ -541,6 +608,36 @@ pub(crate) async fn answer<R, F, Fut>(
     let Some(asked) = pass.take_need() else {
         return next(rec, pass).await;
     };
+    // its own signal: a stop of an earlier request never ends this one
+    let abort = Arc::new(tokio::sync::Notify::new());
+    let epoch = pass.epoch;
+    // the pass's own requests so far: a link retry prepares it again after one
+    let mut serial = 0;
+    if let Some(epoch) = epoch {
+        let entered = crate::life::with_entry(kernel, owner, epoch, |c| {
+            c.abort = Arc::clone(&abort);
+            c.task_id = None;
+            c.request
+        });
+        let Some(n) = entered else { return };
+        serial = n;
+    }
+    let (k, me, mine) = (Arc::clone(kernel), owner.clone(), Arc::clone(&abort));
+    let launched: crate::provider::Launched = Box::new(move |pid| {
+        let Some(epoch) = epoch else { return };
+        let entered = crate::life::with_entry(&k, &me, epoch, |c| {
+            // this request settled already: the entry is another one's
+            if Arc::ptr_eq(&c.abort, &mine) && c.request == serial {
+                c.task_id = Some(pid.0.to_string());
+            }
+        });
+        if entered.is_none() {
+            // the pass ended before its request had an execution
+            fantastic_kernel::spawn_inherit(async move {
+                k.cancel_task(&pid).await;
+            });
+        }
+    });
     let provider = Arc::clone(&pass.provider);
     // A FRESH reading per request: the provider's counts cleared first
     provider.clear_prompt_tokens();
@@ -561,17 +658,18 @@ pub(crate) async fn answer<R, F, Fut>(
         sent,
         max_tokens,
         (std::time::Duration::from_secs_f64(secs), secs),
-        Arc::new(tokio::sync::Notify::new()),
+        abort,
         Arc::new(Unseen),
         done,
-        Box::new(|_| {}),
+        launched,
     )
     .await;
 }
 
 /// A HELPER RUN TO ITS END, as STEPS (#795): `helper` runs over the pass; each time it
 /// stops for a task answer ([`Pending`]), that request is sent ([`answer`]) and the
-/// helper runs again, from its start, when it settled. `next` gets the helper's result.
+/// helper runs again, from its start, when it settled. `next` gets the helper's result; it
+/// never runs when the pass it works for ended meanwhile, so nothing of it is written.
 pub(crate) fn drive<R, T, H, F, Fut>(
     kernel: Arc<Kernel>,
     owner: AgentId,
@@ -588,6 +686,12 @@ where
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
     Box::pin(async move {
+        if pass
+            .epoch
+            .is_some_and(|epoch| !crate::life::is_current(&kernel, &owner, epoch))
+        {
+            return;
+        }
         pass.replay();
         let mut rec = rec;
         match helper(&pass, &mut rec) {
@@ -672,7 +776,7 @@ pub(crate) fn mixed_forms(
     messages: &[Value],
     unread: &[bool],
 ) -> Option<String> {
-    let native = decl.dialect.id != crate::dialect::DEFAULT_ID;
+    let d = decl.dialect;
     for (i, m) in messages.iter().enumerate() {
         // a kept failed attempt is the model's own mistake, already answered by its re-ask;
         // another sender's text is plain text, never read as a call (#1243)
@@ -682,37 +786,43 @@ pub(crate) fn mixed_forms(
         let Some(text) = m.get("content").and_then(Value::as_str) else {
             continue;
         };
-        if native {
-            let ours = crate::tool_parse::markup::scan(decl.dialect.grammar, text)
-                .into_iter()
-                .find(|s| {
-                    s.wrapper.is_none() && matches!(s.found.body, crate::dialect::Body::Call(_))
-                });
-            if let Some(s) = ours {
-                let role = m.get("role").and_then(Value::as_str).unwrap_or("?");
-                let shown: String = text[s.found.start..s.found.end].chars().take(80).collect();
-                return Some(crate::REFUSALS.render(
-                    "pass.our_form",
-                    &[
-                        ("id", &decl.dialect.id.to_string()),
-                        ("i", &i.to_string()),
-                        ("role", role),
-                        ("shown", &shown),
-                    ],
-                ));
+        let role = m.get("role").and_then(Value::as_str).unwrap_or("?");
+        let text = if role == "user" {
+            super::stored::before_replies(text)
+        } else {
+            text
+        };
+        let parts = d.read(text);
+        let shown = |p: &Part| -> String { text[p.start..p.end].chars().take(80).collect() };
+        if d.rows_are_its_text {
+            if !matches!(role, "system" | "assistant") {
+                continue;
             }
-        } else if matches!(
-            m.get("role").and_then(Value::as_str),
-            Some("system" | "assistant")
-        ) {
-            if let Some((o, _, _)) =
-                crate::tool_parse::markup::native_block(decl.dialect.grammar, text)
-            {
-                return Some(crate::REFUSALS.render(
-                    "pass.native_block",
-                    &[("o", &o.to_string()), ("i", &i.to_string())],
-                ));
+            let foreign = parts.iter().find_map(|p| match p.what {
+                What::Foreign(Foreign::Form | Foreign::Wrapper, _) => Some(shown(p)),
+                _ => p.within.map(|(s, e)| text[s..e].to_string()),
+            });
+            if let Some(o) = foreign {
+                return Some(
+                    crate::REFUSALS
+                        .render("pass.native_block", &[("o", &o), ("i", &i.to_string())]),
+                );
             }
+            continue;
+        }
+        let ours = parts
+            .iter()
+            .find(|p| matches!(&p.what, What::Foreign(Foreign::Ours, calls) if !calls.is_empty()));
+        if let Some(p) = ours {
+            return Some(crate::REFUSALS.render(
+                "pass.our_form",
+                &[
+                    ("id", &d.id.to_string()),
+                    ("i", &i.to_string()),
+                    ("role", &role.to_string()),
+                    ("shown", &shown(p)),
+                ],
+            ));
         }
     }
     None

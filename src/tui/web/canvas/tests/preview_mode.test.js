@@ -1,14 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { TEXT_MAX, modeFor, refine, targetOf } from "../src/bundles/preview/preview_model.js";
+import { IMAGE_MAX, PDF_MAX, TEXT_MAX, modeFor, refine, targetOf } from "../src/bundles/preview/preview_model.js";
 
 const file = (name, size = 10) => ({ type: "file", name, size });
 
-test("modeFor: a folder is dir; images, pdf and binaries are cards by extension; text by size", () => {
+test("modeFor: a folder is dir; images and pdf by extension, a card over their cap; binaries are cards; text by size", () => {
   assert.equal(modeFor({ type: "dir", name: "src" }), "dir");
-  assert.equal(modeFor(file("a.PNG")), "binary");
-  assert.equal(modeFor(file("a.svg")), "binary");
-  assert.equal(modeFor(file("a.pdf")), "binary");
+  assert.equal(modeFor(file("a.PNG")), "image");
+  assert.equal(modeFor(file("a.svg", IMAGE_MAX)), "image");
+  assert.equal(modeFor(file("a.svg", IMAGE_MAX + 1)), "binary");
+  assert.equal(modeFor(file("a.pdf", PDF_MAX)), "pdf");
+  assert.equal(modeFor(file("a.pdf", PDF_MAX + 1)), "binary");
   for (const n of ["a.zip", "x.wasm", "lib.so", "f.woff2", "m.mp4", "db.sqlite"]) assert.equal(modeFor(file(n)), "binary", n);
   assert.equal(modeFor(file("a.rs", TEXT_MAX)), "text", "exactly 1 MiB is still text");
   assert.equal(modeFor(file("a.rs", TEXT_MAX + 1)), "large", "one byte over is paged");

@@ -67,7 +67,7 @@ async fn every_verb_is_checked_by_its_declaration() {
         let r = op(&k, "mcp", p.clone()).await;
         assert_eq!(why(&r), (Some("missing_arg"), Some(arg)), "{p}: {r}");
     }
-    // wrongly typed, never coerced
+    // of another type than declared
     for (p, arg) in [(json!({"type": "inbound_send", "items": "x"}), "items")] {
         let r = op(&k, "mcp", p.clone()).await;
         assert_eq!(why(&r), (Some("bad_arg"), Some(arg)), "{p}: {r}");

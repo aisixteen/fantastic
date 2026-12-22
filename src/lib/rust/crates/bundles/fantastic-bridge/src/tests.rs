@@ -2016,7 +2016,7 @@ async fn a_binary_non_forward_verb_is_answered_by_the_text_dispatch() {
             // `forward` IS the binary verb: it validates its own envelope
             assert_eq!(
                 bin.result["error"],
-                json!("forward: missing argument 'payload'"),
+                json!("forward: missing argument 'payload'\nforward: missing argument 'target'"),
                 "{:?}",
                 bin.result
             );
@@ -2234,6 +2234,10 @@ mod redial;
 #[path = "tests_two_way.rs"]
 mod two_way;
 
+/// A relay leg across a short outage (#1329).
+#[path = "tests_relay_blip.rs"]
+mod relay_blip;
+
 /// Every bridge verb is checked by its declaration before it runs: an unknown
 /// argument, a missing one, a wrongly typed one is refused by name, on both families.
 #[tokio::test]
@@ -2299,7 +2303,7 @@ async fn every_bridge_verb_is_checked_by_its_declaration() {
     }
     for (payload, want) in [
         (
-            json!({"type": "list_peers", "list_timeout": "5"}),
+            json!({"type": "list_peers", "list_timeout": "soon"}),
             "list_peers: argument 'list_timeout' must be",
         ),
         (

@@ -10,6 +10,9 @@ ollama: request failed: {e}
 @@ stream_error
 ollama: stream error: {e}
 
+@@ no_done
+ollama: the stream from {endpoint} ended before its `done` line — the connection was cut mid-answer; this pass is NOT complete
+
 @@ not_a_model_list
 model: GET {url} is not a model list
 

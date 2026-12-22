@@ -152,23 +152,13 @@ fn table_of(kernel: &Kernel, web_id: &str) -> Arc<AsyncRwLock<crate::routes::Rou
         .expect("a running host")
 }
 
-/// The refusal ran BEFORE any bind. The held port makes an early `start_serving`
-/// fail its bind, which REMOVES the host's server entry and leaves no task, so
-/// "no task" alone cannot see it. A refused boot keeps its entry (inserted by the
-/// boot, untouched by the refusal) with no task: an entry gone means
-/// `start_serving` ran, a task present means it bound.
-fn assert_never_served(kernel: &Kernel, web_id: &str) {
-    let (present, has_task) = {
-        let servers = servers(kernel);
-        let servers = servers.lock();
-        let handle = servers.get(&AgentId::from(web_id));
-        (handle.is_some(), handle.is_some_and(|h| h.task.is_some()))
-    };
-    assert!(
-        present,
-        "start_serving ran before the refusal (its failed bind removed the entry)"
-    );
-    assert!(!has_task, "no serving task may start");
+/// A refused boot leaves nothing that serves, and `reflect` says so (#1329). That the
+/// refusal ran BEFORE any bind is what its text tells: the held port makes an early
+/// `start_serving` answer a failed bind instead of the two legs.
+async fn assert_never_served(kernel: &Arc<Kernel>, web_id: &str) {
+    let r = verb(kernel, web_id, json!({"type": "reflect"})).await;
+    assert_eq!(r["running"], false, "{r}");
+    assert_eq!(r["surfaces"], json!({}), "{r}");
 }
 
 #[tokio::test]
@@ -195,7 +185,18 @@ async fn two_children_declaring_the_same_literal_route_path_are_refused_at_boot(
     for needle in ["RuntimeError", "/shared/ws", "a_dup", "b_dup"] {
         assert!(text.contains(needle), "{needle} missing: {r}");
     }
-    assert_never_served(&kernel, web_id);
+    assert_never_served(&kernel, web_id).await;
+    // the conflicting child gone, the next boot serves the other one
+    let r = verb(
+        &kernel,
+        "kernel",
+        json!({"type": "delete_agent", "id": "a_dup"}),
+    )
+    .await;
+    assert!(r.get("error").is_none(), "{r}");
+    give_port(&kernel, web_id, ANY_PORT).await;
+    let r = verb(&kernel, web_id, json!({"type": "boot"})).await;
+    assert_eq!(r["surfaces"], json!(["b_dup"]), "{r}");
     stop(&kernel, web_id).await;
 }
 
@@ -271,7 +272,7 @@ async fn a_second_catch_all_ws_leg_is_refused_at_boot_naming_both() {
     ] {
         assert!(text.contains(needle), "{needle} missing: {r}");
     }
-    assert_never_served(&kernel, web_id);
+    assert_never_served(&kernel, web_id).await;
     stop(&kernel, web_id).await;
 }
 

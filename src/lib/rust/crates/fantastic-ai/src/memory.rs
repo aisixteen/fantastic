@@ -19,7 +19,7 @@
 //! line (how to get it again). After a restart there are no bodies — the model
 //! re-reads.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 
 use fantastic_bundle::{py_json_dumps, quote_str};
@@ -68,7 +68,8 @@ pub(crate) type StoreReply = (Map<String, Value>, Option<fantastic_kernel::Bytes
 /// kernels in one process never share them.
 #[derive(Default)]
 pub struct Mem {
-    pub(crate) heads: Mutex<HashMap<String, Vec<Value>>>,
+    /// One lock for every chat of the kernel, so a head is copied outside it (#1319).
+    pub(crate) heads: Mutex<HashMap<String, Arc<Vec<Value>>>>,
     /// `agent → [(pid, body)]`, in the order the bodies arrived.
     pub(crate) bodies: Mutex<HashMap<String, Vec<(i64, String)>>>,
     /// `agent → pids` whose body was dropped past [`HELD_BODIES_CAP`] (a grep names them gone).
@@ -284,17 +285,18 @@ pub async fn head(self_id: &AgentId, kernel: &Arc<Kernel>) -> MemResult<Vec<Valu
     }
     let read = HeadRead::Whole;
     let res = store_call(self_id, kernel, read.payload()).await?;
-    Ok(read.merge(self_id, kernel, &res))
+    Ok(read.merge(self_id, kernel, &res).unwrap_or_default())
 }
 
 /// The head cache as it is, when it is loaded (no store read).
 pub(crate) fn cached_head(self_id: &AgentId, kernel: &Kernel) -> Option<Vec<Value>> {
-    mem(kernel)
+    let head = mem(kernel)
         .heads
         .lock()
         .expect("heads poisoned")
         .get(&self_id.0)
-        .cloned()
+        .cloned();
+    head.map(Arc::unwrap_or_clone)
 }
 
 /// The read that brings the head cache up to the store: the WHOLE head (from the last
@@ -337,32 +339,36 @@ impl HeadRead {
         }
     }
 
-    /// The store's answer `res` taken into the head cache: the head as it is now.
+    /// The store's answer `res` taken into the head cache: the head as it is now. `None`: the
+    /// cache was dropped while the rows after its newest were read ([`forget_head`]), so they
+    /// are no head: nothing is cached, and the head is to be read whole.
     pub(crate) fn merge(
         &self,
         self_id: &AgentId,
         kernel: &Kernel,
         res: &Map<String, Value>,
-    ) -> Vec<Value> {
+    ) -> Option<Vec<Value>> {
         let m = mem(kernel);
         match self {
             Self::Whole => {
                 // TRACE ROWS ARE NO PART OF THE HEAD (#766): the head does not grow by the cap
-                let h: Vec<Value> = rows_of(res, self_id)
-                    .into_iter()
-                    .filter(|r| !is_trace(r))
-                    .collect();
+                let h: Arc<Vec<Value>> = Arc::new(
+                    rows_of(res, self_id)
+                        .into_iter()
+                        .filter(|r| !is_trace(r))
+                        .collect(),
+                );
                 m.heads
                     .lock()
                     .expect("heads poisoned")
                     .entry(self_id.0.clone())
-                    .or_insert_with(|| h.clone());
-                h
+                    .or_insert_with(|| Arc::clone(&h));
+                Some(Arc::unwrap_or_clone(h))
             }
             Self::After { ids, .. } => {
                 let fresh = rows_of(res, self_id);
                 let mut heads = m.heads.lock().expect("heads poisoned");
-                let h = heads.entry(self_id.0.clone()).or_default();
+                let h = heads.get_mut(&self_id.0)?;
                 // THE HEAD AS IT IS NOW, not as it was before the read: a row appended while
                 // the read was out (a message arriving during a pass, #795) is in both, and
                 // is kept once
@@ -373,6 +379,7 @@ impl HeadRead {
                     if rid.is_some_and(|i| seen.contains(&i)) || is_trace(&r) {
                         continue;
                     }
+                    let h = Arc::make_mut(h);
                     if kind_of(&r) == Some("clear") {
                         h.clear();
                     }
@@ -381,7 +388,9 @@ impl HeadRead {
                     }
                     h.push(r);
                 }
-                h.clone()
+                let h = Arc::clone(h);
+                drop(heads);
+                Some(Arc::unwrap_or_clone(h))
             }
         }
     }
@@ -396,9 +405,13 @@ impl HeadRead {
 /// TESTS: a pass reads it as a step ([`crate::steps`]).
 #[cfg(any(test, feature = "test-support"))]
 pub async fn refresh_head(self_id: &AgentId, kernel: &Arc<Kernel>) -> MemResult<Vec<Value>> {
-    let read = head_read(self_id, kernel);
-    let res = store_call(self_id, kernel, read.payload()).await?;
-    Ok(read.merge(self_id, kernel, &res))
+    loop {
+        let read = head_read(self_id, kernel);
+        let res = store_call(self_id, kernel, read.payload()).await?;
+        if let Some(h) = read.merge(self_id, kernel, &res) {
+            return Ok(h);
+        }
+    }
 }
 
 /// The agent's conversation, in order. AGENT ID IS CONVERSATION ID: a second
@@ -491,15 +504,20 @@ pub(crate) fn sent_order(rows: Vec<Value>) -> Vec<Value> {
     if rows.iter().any(|r| id(r).is_none()) {
         return rows; // ids missing: the stored order stands
     }
-    // each pass: (its parent, its newest row)
-    let mut spans: Vec<(i64, i64)> = Vec::new();
+    // each pass, by its parent: its newest row
+    let mut newest: BTreeMap<i64, i64> = BTreeMap::new();
     for r in &rows {
         if let (Some(p), Some(me)) = (pass_parent(r), id(r)) {
-            match spans.iter_mut().find(|s| s.0 == p) {
-                Some(s) => s.1 = s.1.max(me),
-                None => spans.push((p, me)),
-            }
+            let n = newest.entry(p).or_insert(me);
+            *n = me.max(*n);
         }
+    }
+    // (parent, newest row, the newest row of this pass and all before it): the last one says
+    // when no earlier span can hold a row
+    let mut spans: Vec<(i64, i64, i64)> = Vec::with_capacity(newest.len());
+    for (p, n) in newest {
+        let upto = spans.last().map_or(n, |s| s.2.max(n));
+        spans.push((p, n, upto));
     }
     let key = |r: &Value| -> (i64, u8, i64) {
         let me = id(r).unwrap_or(0);
@@ -507,10 +525,11 @@ pub(crate) fn sent_order(rows: Vec<Value>) -> Vec<Value> {
             return (p, 1, me);
         }
         if !from_outside(r) {
-            if let Some(s) = spans
+            if let Some(s) = spans[..spans.partition_point(|s| s.0 < me)]
                 .iter()
-                .filter(|s| s.0 < me && me < s.1)
-                .max_by_key(|s| s.0)
+                .rev()
+                .take_while(|s| me < s.2)
+                .find(|s| me < s.1)
             {
                 return (s.0, 1, me);
             }
@@ -652,6 +671,7 @@ pub(crate) fn appended(
                 let have =
                     id.is_some() && h.iter().any(|x| x.get("id").and_then(Value::as_i64) == id);
                 if !have {
+                    let h = Arc::make_mut(h);
                     if kind_of(&stored) == Some("clear") {
                         h.clear();
                     }
@@ -668,7 +688,8 @@ pub(crate) fn appended(
 
 /// Purge a deleted agent's rows from its memory store ([`crate::verbs::on_delete`]),
 /// unless the delete asked to `keep_memory`. ONE `prune` of every row the agent
-/// owns (no `keep`: fold, view and bookkeeping rows go too; fold refs and the
+/// owns, up to an id minted now: a row of an agent made again under this id has a later
+/// one and stays (no `keep`: fold, view and bookkeeping rows go too; fold refs and the
 /// text index follow in the store). It runs as KERNEL BOOKKEEPING on behalf of
 /// the deleted agent (its key in the store), like the ledger prune: deleting is
 /// already granted, the purge is its consequence, and no agent holds `prune` on
@@ -684,13 +705,13 @@ pub async fn purge(self_id: &AgentId, kernel: &Arc<Kernel>) {
     // the purge is its own task (#795): the cascade never waits for the store; its
     // answer is read when it comes
     let (me, k) = (self_id.clone(), kernel.clone());
+    let payload = json!({"type": "prune", "before_id": kernel.mint_id()});
     tokio::spawn(async move {
-        let payload = json!({"type": "prune", "before_id": i64::MAX});
         let Some(out) = k.bookkeeping_for(&sid, &me, payload).await else {
             return;
         };
         if let Err(e) = checked(&me, &sid, "prune", out) {
-            println!("  [cascade] {me} memory purge failed: {e}");
+            fantastic_kernel::elog!("  [cascade] {me} memory purge failed: {e}");
         }
     });
 }

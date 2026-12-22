@@ -132,7 +132,15 @@ async fn copy_moves_rows_between_owners_only_as_the_kernel_allows() {
         Some("alice"),
     )
     .await;
-    assert_eq!(out, fantastic_kernel::unknown_agent("bob"), "{out}");
+    // an agent asker is told the ids it reaches (#1292): the unknown answer for "bob"
+    assert_eq!(out["reason"], "unknown_agent", "{out}");
+    assert!(
+        out["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("no agent 'bob'; "),
+        "{out}"
+    );
     // from an agent bob holds nothing on: the same, for it
     let out = call(
         &k,
@@ -140,7 +148,15 @@ async fn copy_moves_rows_between_owners_only_as_the_kernel_allows() {
         Some("bob"),
     )
     .await;
-    assert_eq!(out, fantastic_kernel::unknown_agent("alice"), "{out}");
+    // an agent asker is told the ids it reaches (#1292): the unknown answer for "alice"
+    assert_eq!(out["reason"], "unknown_agent", "{out}");
+    assert!(
+        out["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("no agent 'alice'; "),
+        "{out}"
+    );
     assert!(ids(&call(&k, json!({"type": "read"}), Some("bob")).await).is_empty());
     // a fold without its members is refused whole
     let out = call(
@@ -204,7 +220,15 @@ async fn a_call_line_on_from_is_not_enough_to_copy_its_rows() {
         Some("dave"),
     )
     .await;
-    assert_eq!(out, fantastic_kernel::unknown_agent("alice"), "{out}");
+    // an agent asker is told the ids it reaches (#1292): the unknown answer for "alice"
+    assert_eq!(out["reason"], "unknown_agent", "{out}");
+    assert!(
+        out["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("no agent 'alice'; "),
+        "{out}"
+    );
     assert!(ids(&call(&k, json!({"type": "read"}), Some("dave")).await).is_empty());
     // dave copies his own rows into his own child: from is his own
     append(&k, "dave", json!([{"id": 7, "content": "mine"}])).await;
@@ -533,19 +557,25 @@ async fn a_row_holding_a_non_json_number_is_refused_and_the_store_survives() {
 }
 
 #[tokio::test]
-async fn digit_string_refs_are_refused_as_not_row_ids() {
+async fn refs_are_row_ids_written_as_numbers_or_digits() {
     let k = store();
     let first = append(&k, "alice", json!([{"kind": "msg", "content": "a"}])).await;
     let rid = first["ids"][0].as_i64().unwrap();
     let r = append(
         &k,
         "alice",
-        json!([{"kind": "fold", "content": "f", "refs": [rid.to_string()]}]),
+        json!([{"kind": "fold", "content": "f", "refs": ["the first"]}]),
     )
     .await;
     assert_eq!(r["reason"], "bad_arg", "{r}");
     assert_eq!(r["arg"], "rows[0].refs[0]", "{r}");
-    // The int ref is found.
+    let r = append(
+        &k,
+        "alice",
+        json!([{"kind": "fold", "content": "f", "refs": [rid.to_string()]}]),
+    )
+    .await;
+    assert_eq!(r["appended"], 1, "digits are read as the row id: {r}");
     let r = append(
         &k,
         "alice",
@@ -663,7 +693,7 @@ async fn arg_refusals_carry_error_reason_arg_in_that_order() {
     // a row id that is not a kernel int and refs that are not row ids are the engine's refusals
     for (payload, at) in [
         (
-            json!({"type": "append", "rows": [{"id": "5"}]}),
+            json!({"type": "append", "rows": [{"id": "five"}]}),
             "rows[0].id",
         ),
         (json!({"type": "append", "rows": [{"id": 0}]}), "rows[0].id"),
@@ -696,15 +726,15 @@ async fn arg_refusals_carry_error_reason_arg_in_that_order() {
 
 #[tokio::test]
 async fn limits_and_ids_are_typed_integers() {
-    // `limit`/`width` are integers: 0 falls back to the default; text, a float, a
-    // bool and a negative number are refused by name.
+    // `limit`/`width` are integers, a text of digits is read as one; any other text, a
+    // float, a bool and a negative number are refused by name.
     let k = store();
     let rows: Vec<Value> = (1..=5)
         .map(|i| json!({"id": i, "content": format!("needle {i}")}))
         .collect();
     append(&k, "alice", Value::Array(rows)).await;
     let hits = |r: &Value| r["matches"].as_array().unwrap().len();
-    for (limit, want) in [(json!(2), 2), (json!(3), 3)] {
+    for (limit, want) in [(json!(2), 2), (json!(3), 3), (json!("3"), 3)] {
         let r = call(
             &k,
             json!({"type": "search", "query": "needle", "limit": limit.clone()}),
@@ -715,7 +745,13 @@ async fn limits_and_ids_are_typed_integers() {
         assert_eq!(r["total"], json!(5), "limit={limit}");
         assert_eq!(r["truncated"], json!(want < 5), "limit={limit}");
     }
-    for limit in [json!("3"), json!(" 2 "), json!(-1), json!(2.0), json!(true)] {
+    for limit in [
+        json!("three"),
+        json!("2.0"),
+        json!(-1),
+        json!(2.0),
+        json!(true),
+    ] {
         let r = call(
             &k,
             json!({"type": "search", "query": "needle", "limit": limit.clone()}),
@@ -733,7 +769,7 @@ async fn limits_and_ids_are_typed_integers() {
     .await;
     assert_eq!(r["matches"][0]["text"], json!("nee"));
     // a row-id list takes integers only
-    let r = call(&k, json!({"type": "read", "ids": ["1"]}), Some("alice")).await;
+    let r = call(&k, json!({"type": "read", "ids": ["one"]}), Some("alice")).await;
     assert_eq!(r["reason"], json!("bad_arg"), "{r}");
     assert_eq!(r["arg"], json!("ids[0]"), "{r}");
 }
@@ -1143,7 +1179,15 @@ async fn a_copy_to_a_deleted_owner_is_refused_and_nothing_lands() {
         Some("alice"),
     )
     .await;
-    assert_eq!(out, fantastic_kernel::unknown_agent("alice_kid"), "{out}");
+    // an agent asker is told the ids it reaches (#1292): the unknown answer for "alice_kid"
+    assert_eq!(out["reason"], "unknown_agent", "{out}");
+    assert!(
+        out["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("no agent 'alice_kid'; "),
+        "{out}"
+    );
     let dump = call(&k, json!({"type": "dump"}), None).await;
     assert!(
         !dump["tables"]["rows"]
@@ -1238,4 +1282,55 @@ fn every_refusal_key_is_used_and_renders_with_its_parameters() {
     for key in REFUSALS.keys() {
         assert!(src.contains(&format!("\"{key}\"")), "{key} is never used");
     }
+}
+
+/// #1325: the prune of everything a caller has (a deleted agent's purge) takes its bytes
+/// too, and only its own; a prune of some rows takes none.
+#[tokio::test]
+async fn a_prune_of_everything_takes_the_callers_bytes() {
+    let k = store();
+    for who in ["alice", "bob"] {
+        call_bytes(
+            &k,
+            json!({"type": "put_bytes", "ref": "img-1", "media_type": "image/png"}),
+            Some(&[1, 0, 2]),
+            who,
+        )
+        .await;
+    }
+    let get = json!({"type": "get_bytes", "ref": "img-1"});
+    let rows =
+        json!({"type": "append", "rows": [{"id": 1, "content": "x"}, {"id": 2, "content": "y"}]});
+    call(&k, rows, Some("alice")).await;
+    call(&k, json!({"type": "prune", "before_id": 2}), Some("alice")).await;
+    assert!(call_bytes(&k, get.clone(), None, "alice").await.1.is_some());
+    // the last row goes, and the bytes with it
+    call(&k, json!({"type": "prune", "before_id": 3}), Some("alice")).await;
+    assert!(call_bytes(&k, get.clone(), None, "alice").await.1.is_none());
+    assert!(call_bytes(&k, get, None, "bob").await.1.is_some());
+}
+
+/// `dump` never shows raw bytes, so `inject` of a dump keeps the ones there (#1325).
+#[tokio::test]
+async fn a_store_restored_from_its_own_dump_keeps_its_bytes() {
+    let k = store();
+    append(&k, "alice", json!([{"id": 1, "content": "a"}])).await;
+    call_bytes(
+        &k,
+        json!({"type": "put_bytes", "ref": "img-1", "media_type": "image/png"}),
+        Some(&[1, 2]),
+        "alice",
+    )
+    .await;
+    let tables = call(&k, json!({"type": "dump"}), None).await["tables"].clone();
+    let out = call(&k, json!({"type": "inject", "tables": tables}), None).await;
+    assert_eq!(out, json!({"rows": 1}));
+    let (got, body) = call_bytes(
+        &k,
+        json!({"type": "get_bytes", "ref": "img-1"}),
+        None,
+        "alice",
+    )
+    .await;
+    assert_eq!(body, Some(vec![1, 2]), "{got}");
 }

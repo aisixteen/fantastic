@@ -10,6 +10,9 @@ The directory the bridge serves: relative to the work folder, or `@state/…`, `
 @@ record.Record.allow
 What the bridge exposes, relative to `root`: a file, or everything under a directory (`.` is the whole root). No list, or an empty one, exposes nothing.
 
+@@ record.Record.view
+`file` or `folder`: the record is a VIEW, which shows the one `path` of its `bridge`. Absent, the record is a bridge.
+
 @@ record.Record.bridge
 A view's bridge: the agent id of the file bridge it shows.
 

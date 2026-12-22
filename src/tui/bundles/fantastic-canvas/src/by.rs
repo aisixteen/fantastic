@@ -5,6 +5,9 @@ use fantastic_host::Host;
 use fantastic_kernel::AgentId;
 use serde_json::{json, Map, Value};
 
+/// The bundle of an AI chat.
+const CHAT: &str = "ai_chat.tools";
+
 /// Who a canvas verb's kernel calls (`create_agent`, `update_agent`, `delete_agent`) go
 /// as. The shell's own calls are the operator's. A verb that acts for an asker — the
 /// page's leg among them, judged by its own lines like any other — is checked as the
@@ -39,6 +42,16 @@ impl By {
             asker: fantastic_kernel::Asker::current(),
             agent: fantastic_kernel::Inherited::capture(),
         }
+    }
+
+    /// The asking agent when it is an AI chat: it can make an agent itself (`subagent`).
+    fn asking_chat(&self, host: &Host) -> Option<AgentId> {
+        let By::Asker { asker, .. } = self else {
+            return None;
+        };
+        let id = asker.as_ref()?.id()?;
+        let hm = host.kernel.resolve_target(id.as_str())?.handler_module.clone()?;
+        (host.kernel.bundles.base_of(&hm) == CHAT).then(|| id.clone())
     }
 
     pub fn is_asker(&self) -> bool {
@@ -199,8 +212,20 @@ pub async fn create_child<F, Fut>(
         Ok(ok) => {
             spec.insert("id".into(), json!(ok.id));
             spec.extend(ok.forced);
+            let itself = by.asking_chat(host).map(|chat| {
+                crate::SCHEMA_TEXTS.render(
+                    "create.line_hint",
+                    &[("asker", chat.as_str()), ("canvas", parent.as_str())],
+                )
+            });
             by.own(host, "kernel", Value::Object(spec), move |out| {
-                then(out.result)
+                let mut r = out.result;
+                // the asker's own check passed above: a line only this canvas may not hand out
+                let line = r["reason"] == fantastic_kernel::refusal::NOT_ALLOWED && r["arg"] == "can";
+                if let Some(hint) = itself.filter(|_| line) {
+                    r["hint"] = json!(hint);
+                }
+                then(r)
             })
             .await;
         }

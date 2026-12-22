@@ -18,6 +18,7 @@
 //! This lives in its own module because the provider crates (ollama, vllm) import
 //! [`ThinkWrap`] — the markers are wire vocabulary, not loop internals.
 
+use crate::dialect::markup::stray_end;
 use crate::grammar::Grammar;
 
 // The markers a provider wraps reasoning-channel text in are the call grammar's
@@ -38,7 +39,7 @@ pub const THINKING_CAP: usize = 32000;
 pub fn thinking_fields(g: &Grammar, text: &str) -> serde_json::Map<String, serde_json::Value> {
     let (open, close) = (g.think_open(), g.think_close());
     let mut spans: Vec<String> = Vec::new();
-    // what came before a stray closer is thinking ([`stray_end`]), its markers out
+    // what came before a stray closer is thinking ([`crate::dialect::markup::stray_end`]), its markers out
     let start = stray_end(g, text);
     if start > 0 {
         let head = text[..start - close.len()]
@@ -89,72 +90,6 @@ pub fn thinking_fields(g: &Grammar, text: &str) -> serde_json::Map<String, serde
         );
     }
     out
-}
-
-/// Where the call whose `{` is at `at` ends for a reader looking for think markers: past
-/// its JSON, or past the brace when it is no JSON; `None` when the text ends inside it.
-fn call_json_end(text: &str, at: usize) -> Option<usize> {
-    let mut de = serde_json::Deserializer::from_str(&text[at..]).into_iter::<serde_json::Value>();
-    match de.next() {
-        Some(Ok(_)) => Some(at + de.byte_offset()),
-        Some(Err(e)) if e.is_eof() => None,
-        _ => Some(at + 1),
-    }
-}
-
-/// Where the answer may start: just past the LAST stray `</think>` — a closer no
-/// `<think>` opened, which ends a deliberation the provider did not mark as one (a
-/// reasoning channel split early sends the rest of the thought, and its closer, as
-/// content) — or 0 when there is none.
-pub(crate) fn stray_end(g: &Grammar, text: &str) -> usize {
-    let (think_open, think_close) = (g.think_open(), g.think_close());
-    let (mut i, mut start) = (0usize, 0usize);
-    loop {
-        let open = text[i..].find(think_open).map(|r| i + r);
-        let close = text[i..].find(think_close).map(|r| i + r);
-        // a call's JSON may hold a `</think>` (a file's text): it is not a closer
-        let marker = open.into_iter().chain(close).min();
-        // a native call block (a dialect's own markup) is skipped whole the same way
-        let native = crate::dialect::native_blocks(g)
-            .into_iter()
-            .filter_map(|(o, c)| text[i..].find(o).map(|r| (i + r, o.len(), c)))
-            .filter(|(k, _, _)| marker.is_none_or(|m| *k < m))
-            .min_by_key(|(k, _, _)| *k);
-        let ours = crate::dialect::next_call(g, text, i).filter(|k| marker.is_none_or(|m| *k < m));
-        if let Some((k, olen, closer)) = native.filter(|(k, _, _)| ours.is_none_or(|o| *k < o)) {
-            match text[k + olen..].find(closer) {
-                Some(r) => {
-                    i = k + olen + r + closer.len();
-                    continue;
-                }
-                None => return start,
-            }
-        }
-        if let Some(k) = ours {
-            match call_json_end(text, k) {
-                Some(e) => {
-                    i = e;
-                    continue;
-                }
-                None => return start,
-            }
-        }
-        match (open, close) {
-            (Some(o), Some(c)) if o < c => {
-                // a span: on past its own closer
-                let a = o + think_open.len();
-                match text[a..].find(think_close) {
-                    Some(r) => i = a + r + think_close.len(),
-                    None => return start,
-                }
-            }
-            (_, Some(c)) => {
-                i = c + think_close.len();
-                start = i;
-            }
-            _ => return start,
-        }
-    }
 }
 
 /// The ANSWER: every `<think>…</think>` span dropped whole — what dispatch reads
@@ -579,6 +514,21 @@ mod tests {
         assert_eq!(without_thinking(g(), "a</think>b</think>c"), "c");
         // a span after the stray is still dropped
         assert_eq!(without_thinking(g(), "a</think>b<think>t</think>c"), "bc");
+        // one shown in code is a mention; code the thought left open hides no real one
+        for shown in ["see `</think>` here", "see\n```\n</think>\n```\nhere"] {
+            assert_eq!(without_thinking(g(), shown), shown);
+        }
+        for left_open in ["a ` tick", "```\nlet x"] {
+            let text = format!("{left_open}\n</think>\n\nthe `answer`");
+            assert_eq!(without_thinking(g(), &text), "the `answer`");
+        }
+        assert_eq!(
+            without_thinking(g(), "a ` tick </think> the `x`"),
+            "the `x`"
+        );
+        let fenced = "Here:\n```\nx\n```";
+        let text = format!("```\nlet x\n</think>\n\n{fenced}");
+        assert_eq!(without_thinking(g(), &text), fenced);
         // no stray: unchanged
         assert_eq!(without_thinking(g(), "<think>a</think>b"), "b");
     }
@@ -688,7 +638,7 @@ mod thinking_fields_tests {
         let c = crate::used::Counts::of(&r).expect("counts");
         assert_eq!(
             (c.prompt, c.cache_read, c.cache_write, c.completion),
-            (10, 70, 20, 5)
+            (10, Some(70), Some(20), 5)
         );
         // the next pass: cleared first, its usage names no cache
         {
@@ -705,6 +655,6 @@ mod thinking_fields_tests {
         let r = report.lock().unwrap().clone();
         assert_eq!((r.cache_read, r.cache_write), (None, None));
         let c = crate::used::Counts::of(&r).expect("counts");
-        assert_eq!((c.prompt, c.cache_read, c.cache_write), (40, 0, 0));
+        assert_eq!((c.prompt, c.cache_read, c.cache_write), (40, None, None));
     }
 }

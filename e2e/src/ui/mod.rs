@@ -44,6 +44,7 @@ pub const PAGE_PARTS: &[(&str, &[&str])] = &[
             "world",
             "view-switch",
             "view:",
+            "side-open",
             "full-hint",
             "frame",
             "frame-head",
@@ -156,6 +157,8 @@ pub const PAGE_PARTS: &[(&str, &[&str])] = &[
             "earlier",
             "clear",
             "down",
+            "jobs",
+            "jobs-line",
         ],
     ),
 ];

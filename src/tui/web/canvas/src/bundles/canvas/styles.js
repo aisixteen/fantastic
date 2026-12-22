@@ -10,6 +10,8 @@ export const CANVAS_CSS = `
   #page { position: relative; display: flex; flex-direction: row; width: 100%; height: 100vh; z-index: 1; }
   #side { flex: 0 0 auto; height: 100vh; overflow: hidden; border-right: 1px solid ${tint("color.ink", 10)}; background: ${tok("color.surface.bezel")}; }
   #side[hidden] { display: none; }
+  /* under 768px (#1288) the sidebar, when opened, is drawn OVER the column: the canvas stays edge to edge */
+  #side.over { position: absolute; left: 0; top: 28px; bottom: 0; height: auto; box-sizing: border-box; width: min(400px, 100%); z-index: 80; box-shadow: ${tok("shadow.bezel")}; }
   #canvas { position: relative; flex: 1 1 0; min-width: 0; height: 100vh; overflow: hidden; z-index: 1; }
   .canvas-world { position: absolute; inset: 0; transform-origin: 0 0; }
   /* its own layer only while it pans / zooms (canvas.js moving) */
@@ -126,6 +128,12 @@ export const CANVAS_CSS = `
   /* THE VIEW SWITCH: fit | col | spatial, in the strip the sidebar's show/hide controls are in */
   .view-switch { position: absolute; top: 0; left: 0; z-index: 70; height: 28px; display: flex; align-items: center; gap: 2px; padding: 0 6px; }
   .view-switch[hidden] { display: none; }
+  /* the sidebar's button under 768px (#1288), in the strip the view switch leaves there */
+  .side-open { position: absolute; top: 4px; left: 6px; z-index: 70; height: 20px; padding: 0 8px; border-radius: ${tok("radius.chip")}; border: 1px solid ${tint("color.ink", 6)};
+    background: ${tint("color.ink", 5)}; color: ${tok("color.text.muted")}; font: 600 11px ${tok("font.family.mono")}; letter-spacing: 0.5px; text-transform: uppercase; cursor: pointer; }
+  .side-open[hidden] { display: none; }
+  .side-open:hover { background: ${tint("color.ink", 12)}; }
+  .side-open[aria-expanded="true"] { background: ${tint("color.accent.base", 16)}; border-color: ${tint("color.accent.base", 40)}; color: ${tok("color.accent.text")}; }
   .view-switch button { height: 20px; padding: 0 8px; border-radius: ${tok("radius.chip")}; border: 1px solid ${tint("color.ink", 6)};
     background: ${tint("color.ink", 5)}; color: ${tok("color.text.muted")}; font: 600 11px ${tok("font.family.mono")}; letter-spacing: 0.5px; text-transform: uppercase; cursor: pointer; }
   .view-switch button:hover { background: ${tint("color.ink", 12)}; }

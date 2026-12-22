@@ -18,6 +18,8 @@ use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+pub mod arguments;
+
 /// A JSON number written bare that an `f64` cannot hold: `NaN`,
 /// `Infinity` or `-Infinity`, as the exact token (see [`crate::jsonsafe`]).
 #[must_use]
@@ -663,6 +665,13 @@ pub fn revoke(kernel: &Arc<Kernel>, holder: &str, target: &str) -> bool {
     kernel
         .edit_can(&agent.id, |can, _| Ok(can.remove(target).is_some()))
         .unwrap_or_else(|e| panic!("revoke: {holder} -> {target}: {e}"))
+}
+
+/// The unknown answer the kernel gives `caller` for the address `shown`
+/// ([`Kernel::unknown_to`]): a test compares a refusal with it to pin that a hidden
+/// target answers the same bytes as a missing id.
+pub fn unknown_to(kernel: &Kernel, caller: &str, shown: &str) -> Value {
+    kernel.unknown_to(Some(&AgentId::from(caller)), shown)
 }
 
 /// The test standing in for `agent`'s HANDLER: the sends `work` makes are that

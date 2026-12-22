@@ -545,11 +545,10 @@ async fn verb_docs_part_picks_text_schemas_or_both() {
     assert_eq!(bad["reason"], json!("bad_arg"), "{bad}");
 }
 
-/// A call to an agent on a CONNECTED kernel is typed by THAT kernel's declaration:
-/// the sender asks the peer's `reflect verb=<verb> part=schema` first, then reads the
-/// text by it — `x` written as `100` reaches the page as the number 100 (#719).
+/// What an agent on a CONNECTED kernel declares of a verb is asked of THAT kernel: its
+/// `reflect verb=<verb> part=schema` (#719). The peer's own entry reads the call (#1313).
 #[tokio::test]
-async fn a_call_to_a_peer_agent_is_typed_by_the_peers_schema() {
+async fn a_peers_declaration_of_a_verb_is_asked_of_the_peer() {
     let tmp = TempDir::new().unwrap();
     let k = kernel(&tmp, Some(HOST));
     let calls = Calls::default();
@@ -575,13 +574,7 @@ async fn a_call_to_a_peer_agent_is_typed_by_the_peers_schema() {
         .await
         .expect("the peer answered")
         .expect("the peer declares place");
-    let mut payload = json!({"type": "place", "x": "100", "kind": "007"})
-        .as_object()
-        .cloned()
-        .unwrap();
-    fantastic_kernel::typing::payload(&k, &target, &mut payload, Some(&schema)).unwrap();
-    assert_eq!(payload["x"], json!(100));
-    assert_eq!(payload["kind"], json!("007"));
+    assert_eq!(schema["properties"]["x"]["type"], json!("number"));
     assert_eq!(
         *calls.lock().unwrap(),
         vec![(
@@ -589,13 +582,6 @@ async fn a_call_to_a_peer_agent_is_typed_by_the_peers_schema() {
             json!({"type": "reflect", "verb": "place", "part": "schema"})
         )]
     );
-    let mut wrong = json!({"type": "place", "x": "far"})
-        .as_object()
-        .cloned()
-        .unwrap();
-    let refused =
-        fantastic_kernel::typing::payload(&k, &target, &mut wrong, Some(&schema)).unwrap_err();
-    assert_eq!(refused["arg"], json!("x"), "{refused}");
 }
 
 /// A schema ask the peer drops unanswered (it disconnected) ends: its continuation is

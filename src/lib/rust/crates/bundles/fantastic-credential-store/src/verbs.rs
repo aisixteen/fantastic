@@ -9,10 +9,11 @@ use schemars::schema::Schema;
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-/// A map of field name to non-empty text.
+/// A map of field name to non-empty text. `writeOnly`: a refusal never repeats a value.
 fn text_fields(_gen: &mut SchemaGenerator) -> Schema {
     serde_json::from_value(serde_json::json!({
         "type": "object",
+        "writeOnly": true,
         "additionalProperties": {"type": "string", "minLength": 1},
     }))
     .expect("a map schema")

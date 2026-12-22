@@ -95,7 +95,7 @@ async fn undock(kernel: &Arc<Kernel>, id: &AgentId, a: verbs::Undock) -> Value {
 
 /// The page's own edit (`layout {layout}`): the tree it sends, in its one form.
 async fn page_edit(kernel: &Arc<Kernel>, id: &AgentId, a: verbs::Layout) -> Value {
-    match Node::of(Some(&a.layout)) {
+    match a.layout.normalize() {
         Some(next) => apply(kernel, id, Some(next)).await,
         None => refusal(BAD_ARG, "layout: `layout` is no valid tree"),
     }

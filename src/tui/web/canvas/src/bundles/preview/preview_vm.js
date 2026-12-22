@@ -1,13 +1,13 @@
 import { ViewModel, computed, signal, untracked } from "../../client/vm.js";
-import { isRefusal, readAll, said } from "../files/file_bridge.js";
+import { isRefusal, readAll, readBytes, said } from "../files/file_bridge.js";
 import { inRoot, nameOf, norm, parentOf, wire } from "../files/paths.js";
 import { crumbs, kindOf, metaOf, noViewHandler } from "./header_model.js";
 import { parseMarkdown, dirOf } from "./markdown.js";
-import { HIGHLIGHT_MAX, PAGE_LINES, extOf, human, modeFor, refine, targetOf } from "./preview_model.js";
+import { HIGHLIGHT_MAX, IMAGE_MAX, PAGE_LINES, PDF_MAX, extOf, human, mimeOf, modeFor, refine, targetOf } from "./preview_model.js";
 
 // THE PREVIEWER'S VIEW-MODEL (#1100): what the preview cell is bound to and the file it loads and
-// holds live. READ ONLY: the canvas holds `list`, `read`, `watch_path`, `unwatch_path` and `watch` on
-// the project's files, so nothing here writes. No DOM; the previewer draws from it. It is the ONE
+// holds live. READ ONLY: the canvas holds `list`, `read`, `read_stream`, `watch_path`, `unwatch_path` and
+// `watch` on the project's files, so nothing here writes. No DOM; the previewer draws from it. It is the ONE
 // shared preview: the file renderer and the tree's selection both reach it through `ctx.page.preview`.
 //
 //   inputs     binding (follow the tree, or pinned to a path), fileMode (file or agent), source
@@ -15,7 +15,7 @@ import { HIGHLIGHT_MAX, PAGE_LINES, extOf, human, modeFor, refine, targetOf } fr
 //              loaded thing changed: path, agent, mode, content, text), files.selection
 //   outputs    header, note, body
 //   commands   refresh, pin, unpin, setFileMode, toggleMode, togglePin, setSource, page, say
-//   services   bridge + hub (the file agent's list/read/watch), selfId, persist, files (the page's FilesVM)
+//   services   bridge + hub (the file agent's list/read/read_stream/watch), selfId, persist, files (the page's FilesVM)
 
 const dirRows = (entries) =>
   [...entries]
@@ -47,6 +47,8 @@ export class PreviewVM extends ViewModel {
   isAgent = false;
   held = null;
   seq = 0;
+  /** counts the pictures and PDFs read: each read is drawn */
+  bytesRead = 0;
   /** counts the pages asked for: only the latest one's reply is applied */
   pageAsk = 0;
   /** the last bridge refusal of a read, for the verbs to pass on */
@@ -90,11 +92,13 @@ export class PreviewVM extends ViewModel {
               ? c.agent
               : c.k === "error"
                 ? c.error
-                : "";
+                : c.k === "image" || c.k === "pdf"
+                  ? c.n
+                  : "";
     return `${this.path}:${this.mode}:${c.k}:${sub}`;
   });
 
-  /** the body's model: one of message, card, dir, markdown, text, large, agent (made again only when the shown thing changed) */
+  /** the body's model: one of message, card, dir, markdown, text, image, pdf, large, agent (made again only when the shown thing changed) */
   body = computed(() => {
     this.bodyKey.value;
     return untracked(() => this.bodyOf());
@@ -210,7 +214,8 @@ export class PreviewVM extends ViewModel {
     // is what its one `read` line proves (no size), and its name the last part of the path
     if (isRefusal(r) && r["reason"] === "unauthorized") {
       const head = (await this.o.bridge.call({ type: "read", path: wire(path), offset: 0, limit: 1 }));
-      if (isRefusal(head)) return { refusal: head };
+      // `read` refuses a file that is not text by its `path`: the file is there
+      if (isRefusal(head) && refine("text", head).mode !== "binary") return { refusal: head };
       return { entry: { name: path.split("/").pop() ?? path, path, type: "file" } };
     }
     if (isRefusal(r)) return { refusal: r };
@@ -298,6 +303,23 @@ export class PreviewVM extends ViewModel {
         this.text = r.text;
         this.textVersion = r.version;
         this.content = { k: "text" };
+        return;
+      }
+      case "image":
+      case "pdf": {
+        const r = await readBytes(this.o.bridge, path, mode === "pdf" ? PDF_MAX : IMAGE_MAX);
+        if (my !== this.seq) return;
+        if (r.ok) {
+          this.size = r.bytes.length;
+          this.content = { k: mode, bytes: r.bytes, n: ++this.bytesRead };
+        } else if (r.refusal["reason"] === "too_large") {
+          this.mode = "binary";
+          this.size = r.refusal["size"];
+          this.content = { k: "binary", size: this.size };
+        } else {
+          this.mode = "error";
+          this.content = { k: "error", error: said(r.refusal) };
+        }
         return;
       }
       case "large":
@@ -422,6 +444,9 @@ export class PreviewVM extends ViewModel {
         const big = this.text.length > HIGHLIGHT_MAX;
         return { k: "text", text: this.text, name: this.name(), big, warn: big ? "a large file: shown without highlighting" : null };
       }
+      case "image":
+      case "pdf":
+        return { k: c.k, name: this.name(), bytes: c.bytes, mime: mimeOf(this.name()) };
       case "binary":
         return { k: "card", lines: [this.name(), `${extOf(this.name()) || "no extension"} · ${human(c.size)}`, "binary: no content is shown"] };
       case "large": {

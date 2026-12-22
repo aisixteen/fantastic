@@ -512,7 +512,9 @@ async fn a_chat_completes_through_the_engine_and_reads_its_native_call() {
     };
     let answer = format!(
         "Hello{}",
-        (fantastic_ai::dialect::by_id("qwen3").render)(&[call]).expect("renders")
+        fantastic_ai::dialect::by_id("qwen3")
+            .write(fantastic_ai::dialect::Say::Calls(&[call]))
+            .expect("writes")
     );
     let f = fake(tmp.path(), &[&answer], &[]);
     let (kernel, backend) = mk_kernel(&tmp, &f).await;

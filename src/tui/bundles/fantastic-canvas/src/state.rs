@@ -175,11 +175,33 @@ impl Doc {
     }
 }
 
+/// What a cell's `meta` says of its place: `x`, `y`, `w`, `h`, each a number. The canvas's
+/// own verbs declare it; the kernel's `create_agent` and `update_agent` leave a `meta` free,
+/// so it is read here by the same declaration ([`rect_of`]).
+#[must_use]
+pub fn place_schema() -> &'static Value {
+    static SCHEMA: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    SCHEMA.get_or_init(|| {
+        serde_json::to_value(schemars::schema_for!(CellRect)).expect("a place schema")
+    })
+}
+
+/// Where a cell sits, as a `meta` says it; its other keys are the caller's own.
+#[derive(schemars::JsonSchema)]
+#[allow(dead_code)]
+pub struct CellRect {
+    x: Option<f64>,
+    y: Option<f64>,
+    w: Option<f64>,
+    h: Option<f64>,
+}
+
 /// The `x`, `y`, `w`, `h` a `meta` names (only those that are finite numbers),
 /// within the bounds ([`MAX_COORD`]).
 #[must_use]
 pub fn rect_of(meta: Option<&serde_json::Map<String, Value>>) -> [Option<f64>; 4] {
-    let n = |k: &str| meta.and_then(|m| m.get(k)).and_then(Value::as_f64);
+    let meta = meta.map(|m| fantastic_kernel::typing::read_map(place_schema(), m));
+    let n = |k: &str| meta.as_ref().and_then(|m| m.get(k)).and_then(Value::as_f64);
     [
         n("x").and_then(coord),
         n("y").and_then(coord),
@@ -250,6 +272,31 @@ pub fn cached(kernel: &Kernel, me: &AgentId) -> Option<Doc> {
         Some(Slot::Ready(d)) => Some(d.clone()),
         _ => None,
     }
+}
+
+/// `me` is being deleted: everything it keeps in its memory store goes (this document, the
+/// kept dialogs), unless the delete asked to `keep_memory`. A chat's purge is the same one:
+/// the kernel's bookkeeping for the deleted agent, its own task.
+pub fn purge(host: &Host, me: &AgentId) {
+    if fantastic_kernel::lifecycle::keep_memory(&host.kernel, me) {
+        return;
+    }
+    let Ok(store) = super::by::store_of(host, me) else {
+        return;
+    };
+    let (k, me) = (Arc::clone(&host.kernel), me.clone());
+    let all = json!({"type": "prune", "before_id": k.mint_id()});
+    tokio::spawn(async move {
+        let Some(out) = k
+            .bookkeeping_for(&AgentId::from(store.as_str()), &me, all)
+            .await
+        else {
+            return;
+        };
+        if let Some(e) = out.result.get("error") {
+            tracing::warn!(canvas = %me, "canvas: purging its memory: {e}");
+        }
+    });
 }
 
 /// Drop `me`'s document from RAM (the canvas is gone or its kernel stops); the next

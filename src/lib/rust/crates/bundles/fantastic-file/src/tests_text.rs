@@ -386,7 +386,11 @@ async fn only_a_caller_with_a_line_edits() {
         }
     };
     let r = edit("stranger").await;
-    assert_eq!(r, fantastic_kernel::refusal::unknown_agent("fb"), "{r}");
+    assert_eq!(
+        r,
+        fantastic_kernel::test_support::unknown_to(&k, "stranger", "fb"),
+        "{r}"
+    );
     assert_eq!(text_of(&tmp, "m.py"), "a = 1\n");
     let r = edit("editor").await;
     assert!(r.get("error").is_none(), "{r}");
@@ -792,11 +796,19 @@ async fn non_int_args_are_bad_arg_refusals() {
         assert_eq!(r["reason"], "bad_arg", "{bad}: {r}");
         assert_eq!(r["arg"], "offset");
     }
-    for bad in [json!("200"), json!(2.0), json!(true), json!(0), json!(-1)] {
+    for bad in [
+        json!("0200"),
+        json!(2.0),
+        json!(true),
+        json!("0"),
+        json!(-1),
+    ] {
         let r = call(&k, json!({"type": "read", "path": "n.txt", "limit": bad})).await;
         assert_eq!(r["reason"], "bad_arg", "{bad}: {r}");
         assert_eq!(r["arg"], "limit");
     }
+    let r = call(&k, json!({"type": "read", "path": "n.txt", "limit": "2"})).await;
+    assert_eq!(r["lines"].as_array().unwrap().len(), 2, "{r}");
     let r = call(&k, json!({"type": "read", "path": "n.txt"})).await;
     assert_eq!(r["lines"].as_array().unwrap().len(), 10);
     assert_eq!(r["lines"][0]["n"], 1);
@@ -809,18 +821,14 @@ async fn edit_hunk_count_must_be_an_int() {
     let k = mk(&tmp, json!({})).await;
     seed(&k, "m.py", "a = 1\n").await;
     let blob = block("a = 1", "a = 2");
-    for bad in [json!("1"), json!(1.5), json!(true), json!(0), json!(-1)] {
+    for bad in [json!("one"), json!(1.5), json!(true), json!(0), json!(-1)] {
         let r = call(
             &k,
             json!({"type": "edit", "edits": [{"path": "m.py", "hunks": bad}], "bytes": blob}),
         )
         .await;
-        // the entry judges the list; the call's own typed decode names the item field
         assert_eq!(r["reason"], "bad_arg", "{bad}: {r}");
-        assert!(
-            r["error"].as_str().unwrap().starts_with("edit: "),
-            "{bad}: {r}"
-        );
+        assert_eq!(r["arg"], "edits[0].hunks", "{bad}: {r}");
     }
     assert_eq!(text_of(&tmp, "m.py"), "a = 1\n");
 }
@@ -944,6 +952,12 @@ async fn reflect_carries_edit_grammar_and_compose() {
     let keys: Vec<&str> = r.as_object().unwrap().keys().map(String::as_str).collect();
     let at = |k: &str| keys.iter().position(|x| *x == k).unwrap();
     assert!(at("allow_count") < at("edit_grammar") && at("edit_grammar") < at("compose"));
+    // each chat's own instructions say how a text is written: no escape is told here
+    let compose = r["compose"].as_str().unwrap();
+    assert!(
+        !compose.contains('\\') && !compose.contains("JSON"),
+        "{compose}"
+    );
     assert!(r.get("hidden_count").is_none(), "{r}");
     for v in ["read", "write", "edit", "append", "undo"] {
         assert!(r["verbs"].get(v).is_some(), "{v}");
@@ -1185,4 +1199,36 @@ async fn mixed_fence_lengths_in_one_edit() {
     let r = patch(&k, "g.txt", Some(&blob), json!({})).await;
     assert!(r.get("reason").is_none(), "{r}");
     assert_eq!(text_of(&tmp, "g.txt"), "a = 2\nb = 3\n");
+}
+
+/// A block with no new lines deletes its old lines whole, line break included; one empty
+/// new line leaves an empty line; a match inside a line goes alone (#1325).
+#[tokio::test]
+async fn a_block_with_no_new_lines_deletes_the_old_lines() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = mk(&tmp, json!({})).await;
+    let gone = |old: &str| format!("<<<<<<< SEARCH\n{old}\n=======\n>>>>>>> REPLACE");
+    for (before, patch, after) in [
+        ("a\nb\nc\n", gone("b"), "a\nc\n"),
+        ("a\nb\nc\n", gone("a\nb"), "c\n"),
+        ("a\r\nb\r\nc\r\n", gone("b"), "a\r\nc\r\n"),
+        // the last line, with and without the file's final line break
+        ("a\nb\n", gone("b"), "a\n"),
+        ("a\nb", gone("b"), "a"),
+        ("b", gone("b"), ""),
+        // the old lines hold their own line break
+        ("a\nb\n\nc\n", gone("b\n"), "a\nc\n"),
+        ("a\nb\n", gone("b\n"), "a\n"),
+        ("a\nxby\nc\n", gone("b"), "a\nxy\nc\n"),
+        ("a\nb\nc\n", block("b", ""), "a\n\nc\n"),
+    ] {
+        seed(&k, "d.txt", before).await;
+        let r = call(
+            &k,
+            json!({"type": "edit", "edits": [{"path": "d.txt"}], "bytes": patch}),
+        )
+        .await;
+        assert_eq!(r["edited"], true, "{r}");
+        assert_eq!(text_of(&tmp, "d.txt"), after, "{before:?} {patch:?}");
+    }
 }

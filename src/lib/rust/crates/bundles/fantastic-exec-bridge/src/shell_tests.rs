@@ -446,7 +446,7 @@ async fn shell_is_refused_at_write_unless_true_false_or_login() {
     let r = mk(&k, &tmp, "bad_text", json!({"shell": "bash"})).await;
     assert_eq!(
         r["error"],
-        json!("create_agent: record field 'shell' must be bool|'login', got str"),
+        json!("create_agent: record field 'shell' must be bool|'login', got text \"bash\""),
         "{r}"
     );
 }
@@ -529,4 +529,45 @@ async fn a_login_terminal_writes_its_last_launched_command_on_its_own_record() {
     let rec = k.resolve_target("sh_last").unwrap().record();
     assert_eq!(rec.meta.get("last_cmd"), Some(&json!("sleep 30")));
     teardown(&k, "sh_last");
+}
+
+/// The process table is read after the terminal printed, never on a clock: a terminal
+/// nobody uses costs nothing (#1317).
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_idle_login_terminal_reads_no_process_table() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static LOOKS: AtomicUsize = AtomicUsize::new(0);
+    fn table() -> Option<String> {
+        LOOKS.fetch_add(1, Ordering::SeqCst);
+        Some(String::new())
+    }
+    let tmp = TempDir::new().unwrap();
+    let k = kernel(&tmp);
+    mk(
+        &k,
+        &tmp,
+        "sh_idle",
+        json!({"allowed": [".*"], "inherit_env": ["PATH"]}),
+    )
+    .await;
+    let r = start_call(
+        &k,
+        "sh_idle",
+        json!({"type": "start", "command": "cat", "pty": pty()}),
+    )
+    .await;
+    let job = fantastic_exec::JobRef::of(r["job_id"].as_i64().unwrap()).id;
+    let (print, printed) = tokio::sync::watch::channel(());
+    crate::watch_last_cmd(&k, &AgentId::from("sh_idle"), job, printed, table);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let idle = LOOKS.load(Ordering::SeqCst);
+    print.send_replace(());
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    while LOOKS.load(Ordering::SeqCst) == 0 {
+        assert!(tokio::time::Instant::now() < deadline, "never read");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    teardown(&k, "sh_idle");
+    assert_eq!(idle, 0, "read with nothing printed");
 }

@@ -79,7 +79,7 @@ const SELF_KEYS: [&str; 3] = ["id", "description", "memory_store_id"];
 
 /// THE PLACEHOLDERS a system prompt may hold, filled per agent and per pass —
 /// so a prompt that REPLACES the default block keeps its
-/// live parts: `{self}` this agent's identity and grants, `{store}` its memory
+/// live parts: `{self}` this agent's identity, `{store}` its memory
 /// store id, `{howto}` the fixed how-to blocks. `{self}\n\n{howto}` IS the
 /// default block, byte for byte. Only the
 /// parts a prompt names are built; any other `{…}` stays as written.
@@ -378,8 +378,8 @@ pub(crate) fn system_pieces(
     me: &Value,
 ) -> Result<Vec<SysPiece>, PromptFileError> {
     // THE WRAP: the record's `pre_system_prompt` goes BEFORE
-    // whichever prompt is in force and `post_system_prompt` AFTER it, each read
-    // live and taken verbatim — no placeholders, and neither replaces anything.
+    // whichever prompt is in force and `post_system_prompt` AFTER it, each
+    // taken verbatim — no placeholders, and neither replaces anything.
     // Absent or null adds nothing (`_system_content`).
     let meta = crate::helpers::agent_meta(self_id, kernel);
     let inner = inner_system_pieces(self_id, kernel, env, me)?;

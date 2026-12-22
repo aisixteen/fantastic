@@ -90,13 +90,13 @@ pub struct Resume {
     pub note: Option<String>,
 }
 
-/// A view of this agent's conversation exactly as it HOLDS it in memory — its loaded head, no store read. Returns {rows, next, total, loaded}.
+/// A view of this agent's conversation exactly as it HOLDS it in memory: its head, read from the store when it holds none yet. OLDEST FIRST: a page starts at the oldest row, and `next` is the cursor for `after` (newer rows). For the newest rows ask `history`. Returns {rows, next, total}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Rows {
     /// A row id: the page starts with the rows newer than it.
     pub after: Option<i64>,
-    /// At most this many rows.
+    /// At most this many rows, from the oldest (or from `after`).
     #[schemars(range(min = 1))]
     pub limit: Option<i64>,
 }

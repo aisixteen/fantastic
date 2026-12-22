@@ -1298,7 +1298,7 @@ async fn steps(rig: &Rig, bk: &Backend, brain: &Backend, py: &str, opts: &Opts) 
         "description".into(),
         json!("A AI agent: one completion per send. No loop of its own."),
     );
-    make_chat(k, brain, &meta, None, None).await?;
+    make_chat(k, brain, &meta, None).await?;
 
     // The BUILDER — the pass that walks away.
     let mut can = ai_can(

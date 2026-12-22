@@ -8,7 +8,7 @@
 //! cut and calls written after the answer's end. Their notes hold no block and no position, and go out through [`note`].
 
 use super::fill;
-use crate::dialect::{Call, Dialect, DEFAULT_ID};
+use crate::dialect::{Call, Dialect, Say};
 use crate::tool_parse::defang;
 use serde_json::{Map, Value};
 
@@ -134,15 +134,6 @@ impl Fault {
     }
 }
 
-/// The `form` filler: what one call is written as, in `d`'s own words.
-pub(crate) fn form_name(d: &Dialect) -> &'static str {
-    if d.id == DEFAULT_ID {
-        include_str!("res/texts/hint_form_json.txt")
-    } else {
-        include_str!("res/texts/hint_form_block.txt")
-    }
-}
-
 /// The call a report shows when the model's own cannot be read: a send, its target and its
 /// verb the placeholders of `res/texts/hint_skeleton.json`.
 pub(crate) fn skeleton_call(d: &Dialect) -> Call {
@@ -193,7 +184,7 @@ pub(crate) fn shape_of(d: &Dialect, call: &Call) -> Option<String> {
 /// One call, written in `d`'s form; empty when its template refuses it (the refusal is the
 /// pass's fault, recorded by the dialect layer).
 pub(crate) fn written(d: &Dialect, call: &Call) -> String {
-    match (d.render)(std::slice::from_ref(call)) {
+    match d.write(Say::Calls(std::slice::from_ref(call))) {
         Ok(w) => w,
         Err(e) => {
             super::map::record_fault(format!("{}: {e}", d.id));
@@ -212,7 +203,7 @@ pub(crate) fn fill_reason(d: &Dialect, reason: &str) -> String {
             arguments: Value::Object(Map::new()),
         },
     );
-    fill(reason, &[("form", form_name(d)), ("done", &done)])
+    fill(reason, &[("form", d.form), ("done", &done)])
 }
 
 /// The note of a fault of the whole answer ([`Fault::is_note`]), its `fillers` filled and
@@ -236,7 +227,7 @@ pub(crate) fn report(
     rewritten: Option<&str>,
 ) -> String {
     let g = d.grammar;
-    let form = form_name(d);
+    let form = d.form;
     let skeleton = written(d, &skeleton_call(d));
     let done = written(
         d,

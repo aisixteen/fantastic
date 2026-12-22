@@ -92,6 +92,24 @@ pub(crate) fn create_new_nofollow(path: &Path, mode: Option<u32>) -> io::Result<
     Ok(f)
 }
 
+/// Create the directory `path`, then make it private on its own handle: a protected
+/// DACL granting this user alone.
+pub(crate) fn create_private_dir(path: &Path) -> io::Result<()> {
+    std::fs::create_dir(path)?;
+    let f = OpenOptions::new()
+        .access_mode(READ_CONTROL | WRITE_DAC)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)?;
+    let (user, _) = token_sids()?;
+    set_dacl(&f, &acl_for(&user, false)?)
+}
+
+/// No permission bits here: a file written in place of another takes the ACL its
+/// folder gives it.
+pub(crate) fn bits_to_keep(_path: &Path) -> Option<u32> {
+    None
+}
+
 /// ONE open that never follows a link in the leaf's place
 /// (`FILE_FLAG_OPEN_REPARSE_POINT` opens the link itself, judged and refused as
 /// not a regular file; `FILE_FLAG_BACKUP_SEMANTICS` lets a directory open, to

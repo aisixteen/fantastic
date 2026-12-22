@@ -3,6 +3,7 @@ use crate::outcome::Item;
 
 use super::*;
 use crate::agent::Agent;
+use crate::test_support::unknown_to;
 use serde_json::json;
 use std::path::Path;
 
@@ -662,9 +663,10 @@ async fn tree_none_omits_the_tree_and_a_value_the_declaration_lacks_is_refused()
         let r = kernel_reflect(&kernel, json!({"type": "reflect", "tree": flag.clone()}))
             .await
             .result;
-        if flag.is_null() {
-            // an explicit null is an absent argument
-            assert!(r["tree"].is_object(), "tree=null: {r}");
+        if flag.is_null() || flag == "" {
+            // an explicit null is an absent argument, and so is an empty text: no word
+            // is empty
+            assert!(r["tree"].is_object(), "tree={flag}: {r}");
             continue;
         }
         assert_eq!(r["reason"], "bad_arg", "tree={flag}: {r}");
@@ -1416,8 +1418,8 @@ async fn reflect_with_nothing_held_is_byte_identical_to_an_unknown_agent() {
     // chat_b holds no line on prov_1
     let hidden = reflect_as(&kernel, "chat_b", "prov_1", json!({"type": "reflect"})).await;
     let missing = reflect_as(&kernel, "chat_b", "ghost_1", json!({"type": "reflect"})).await;
-    assert_eq!(hidden.result, crate::refusal::unknown_agent("prov_1"));
-    assert_eq!(missing.result, crate::refusal::unknown_agent("ghost_1"));
+    assert_eq!(hidden.result, unknown_to(&kernel, "chat_b", "prov_1"));
+    assert_eq!(missing.result, unknown_to(&kernel, "chat_b", "ghost_1"));
     assert_eq!(hidden.status, missing.status);
     assert_eq!(
         serde_json::to_string(&hidden.result)
@@ -1437,7 +1439,7 @@ async fn reflect_with_nothing_held_is_byte_identical_to_an_unknown_agent() {
     )
     .await
     .expect("no roster node raised");
-    assert_eq!(reply, crate::refusal::unknown_agent("prov_1"));
+    assert_eq!(reply, unknown_to(&kernel, "chat_b", "prov_1"));
 }
 
 #[tokio::test]
@@ -1720,7 +1722,7 @@ async fn root_extras_show_to_the_operator_only() {
     let r = reflect_as(&kernel, "chat_b", "kernel", payload)
         .await
         .result;
-    assert_eq!(r, crate::refusal::unknown_agent("kernel"));
+    assert_eq!(r, unknown_to(&kernel, "chat_b", "kernel"));
 }
 
 #[tokio::test]
@@ -1736,7 +1738,7 @@ async fn a_bundles_free_reflect_keys_show_to_any_holder() {
     let r = reflect_as(&kernel, "chat_b", "prov_1", payload)
         .await
         .result;
-    assert_eq!(r, crate::refusal::unknown_agent("prov_1"), "{r}");
+    assert_eq!(r, unknown_to(&kernel, "chat_b", "prov_1"), "{r}");
 }
 
 #[tokio::test]

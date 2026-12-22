@@ -448,7 +448,7 @@ pub async fn apply_reflect_flags(
     let sight = Arc::new(Sight::of(kernel, caller));
     let held = sight.held(&target.id);
     if held == Held::Nothing {
-        *reply = crate::refusal::unknown_agent(target.id.as_str());
+        *reply = kernel.unknown_to(caller, target.id.as_str());
         return Ok(());
     }
     // The whole reply: the operator, or the caller's own tree.

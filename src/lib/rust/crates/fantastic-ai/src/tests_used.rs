@@ -46,10 +46,21 @@ fn no_usage() -> ProviderReport {
     ProviderReport::default()
 }
 
-/// Four counts as a row keeps them.
+/// The counts as a row keeps them. No script here reports a cache count of 0, so a 0 is
+/// one no request named: left out (#1201).
 fn c(prompt: i64, completion: i64, cache_read: i64, cache_write: i64) -> Value {
-    json!({"prompt": prompt, "completion": completion,
-           "cache_read": cache_read, "cache_write": cache_write})
+    let mut v = json!({"prompt": prompt, "completion": completion});
+    for (k, n) in [("cache_read", cache_read), ("cache_write", cache_write)] {
+        if n != 0 {
+            v[k] = json!(n);
+        }
+    }
+    v
+}
+
+/// The totals `context_status` shows when no request named a cache count.
+fn uncached(prompt: i64, completion: i64) -> Value {
+    json!({"prompt": prompt, "completion": completion, "cache_read": null, "cache_write": null})
 }
 
 /// Nothing counted.
@@ -88,6 +99,8 @@ struct Step {
     transport: bool,
     /// After its text the stream stays open: only a drop ends it.
     pending: bool,
+    /// After its text the request fails, its `report` written (a cut at the output bound).
+    fails: bool,
 }
 
 impl Step {
@@ -98,6 +111,14 @@ impl Step {
             report: Some(report),
             transport: false,
             pending: false,
+            fails: false,
+        }
+    }
+
+    fn fails_with(text: &str, report: ProviderReport) -> Self {
+        Self {
+            fails: true,
+            ..Self::says(text, report)
         }
     }
 
@@ -113,6 +134,7 @@ impl Step {
             report: None,
             transport: false,
             pending: false,
+            fails: false,
         }
     }
 
@@ -183,6 +205,14 @@ impl Provider for Metered {
         if step.transport {
             let fail =
                 futures_util::stream::iter(vec![Err(ProviderError::transport("link dropped"))]);
+            return Ok(Box::pin(head.chain(fail)));
+        }
+        if step.fails {
+            if let Some(r) = step.report {
+                *self.report.lock().unwrap() = r;
+            }
+            let fail =
+                futures_util::stream::iter(vec![Err(ProviderError::raised("cut at max_tokens"))]);
             return Ok(Box::pin(head.chain(fail)));
         }
         if step.pending {
@@ -679,6 +709,44 @@ async fn cost_from_total() {
     );
 }
 
+/// A LONG REQUEST IS PRICED AS THE PROVIDER PRICES IT (#1321): each request over the
+/// provider's `long_context_tokens` at its long prices, the pass's others at the base ones.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_over_the_long_context_line_costs_the_long_prices() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a) = mk_kernel(&tmp, "u_long").await;
+    for call in [
+        json!({"type": "create_agent", "parent_id": "kernel", "handler_module": HANDLER_MODULE,
+               "id": "u_long_prov", "long_context_tokens": 150,
+               "price_input_long_per_mtok": 2.0, "price_output_long_per_mtok": 10.0,
+               "prices": {"test-model": {"input": 1.0, "output": 5.0, "cache_read": 0.5}}}),
+        json!({"type": "update_agent", "id": a.as_str(), "provider_id": "u_long_prov"}),
+    ] {
+        let r = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(AgentId::from("kernel_state"), call)],
+        )
+        .await
+        .remove(0)
+        .result;
+        assert!(r.get("error").is_none(), "{r}");
+    }
+    let p = Metered::new(vec![
+        Step::says("SUMMARY", rep(151, 4, None, None)),
+        Step::says(foreign(), rep(150, 10, None, None)),
+        Step::says(DONE, rep(200, 20, Some(120), None)),
+    ]);
+    summarize(&kernel, &a, &p).await;
+    answers(&kernel, &a, &p).await;
+    let row = last_row(&kernel, &a).await;
+    assert_eq!(pass_of(&row)["total"], c(381, 34, 120, 0), "{row}");
+    let usd = row["attributes"]["cost"]["usd"].as_f64().expect("priced");
+    // by hand: the base 150 * 1 + 10 * 5; the long (151 + 80) * 2 + 24 * 10, and its cache
+    // read at 0.5 scaled by 2 / 1
+    let want = (150.0 + 50.0 + 231.0 * 2.0 + 240.0 + 120.0) / 1e6;
+    assert!((usd - want).abs() < 1e-12, "{usd} {want}");
+}
+
 // U11
 /// Cleanliness, `pass.rejected / (pass.accepted + pass.rejected)` over the four counts,
 /// equals the hand-computed value for a retried pass (U2) and a stopped one (U3); the
@@ -794,7 +862,7 @@ async fn cache_counts_exceed_prompt() {
     assert_eq!(counts.prompt, 0);
     assert_eq!(
         (counts.completion, counts.cache_read, counts.cache_write),
-        (5, 80, 50)
+        (5, Some(80), Some(50))
     );
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp, "u_exceed").await;
@@ -812,11 +880,10 @@ async fn cache_counts_exceed_prompt() {
         json!({"prompt": 0, "cache_read": 80, "cache_write": 50})
     );
     for k in ["prompt", "completion", "cache_read", "cache_write"] {
-        let parts = pass["pass"]["accepted"][k]
-            .as_i64()
-            .unwrap()
-            .saturating_add(pass["pass"]["rejected"][k].as_i64().unwrap())
-            .saturating_add(pass["task"][k].as_i64().unwrap());
+        let n = |v: &Value| v[k].as_i64().unwrap_or(0);
+        let parts = n(&pass["pass"]["accepted"])
+            .saturating_add(n(&pass["pass"]["rejected"]))
+            .saturating_add(n(&pass["task"]));
         assert_eq!(pass["total"][k].as_i64().unwrap(), parts, "{k}");
     }
 }
@@ -1053,6 +1120,122 @@ async fn failed_task_adds_nothing() {
     assert_eq!(pass_of(&row)["total"], c(200, 20, 0, 0));
 }
 
+/// A FAILED REQUEST WHOSE COUNTS THE PROVIDER REPORTED (#1321) was billed: a pass's is
+/// `pass.rejected` of the next row, a task's is its `task`. So is an answer whose loops fail
+/// its pass.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_request_that_reported_its_counts_is_counted() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a) = mk_kernel(&tmp, "u_failed").await;
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
+            AgentId::from("kernel_state"),
+            json!({"type": "update_agent", "id": a.as_str(),
+                   "repeat_check": {"all_models": {"max_loops": 1}}}),
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
+    assert!(r.get("error").is_none(), "{r}");
+    // one line, so the settle alone finds the loop: a live cut leaves the counts unread
+    let looped = "I will check the same file once more and report. ".repeat(20);
+    let p = Metered::new(vec![
+        Step::fails_with("half an ans", rep(1000, 260, Some(600), None)),
+        Step::fails_with("half a summ", rep(50, 5, None, None)),
+        Step::says(looped, rep(300, 30, None, None)),
+        Step::says(DONE, rep(200, 20, None, None)),
+    ]);
+    assert!(generate(&kernel, &a, &p).await.is_err(), "cut");
+    assert_eq!(summarize(&kernel, &a, &p).await, "", "cut");
+    assert!(generate(&kernel, &a, &p).await.is_err(), "looped");
+    answers(&kernel, &a, &p).await;
+    let row = last_row(&kernel, &a).await;
+    let pass = pass_of(&row);
+    assert_eq!(
+        pass["pass"]["rejected"],
+        c(400 + 300, 260 + 30, 600, 0),
+        "{row}"
+    );
+    assert_eq!(pass["task"], c(50, 5, 0, 0), "{row}");
+    assert_eq!(pass["pass"]["accepted"], c(200, 20, 0, 0));
+}
+
+/// A FORK COUNTS ITS OWN SPEND (#1321): the rows it was copied carry the parent's totals,
+/// which it neither shows nor goes on from.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fork_counts_from_zero() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a) = mk_kernel(&tmp, "u_fork").await;
+    let p = Metered::new(vec![
+        Step::says(DONE, rep(100, 10, None, None)),
+        Step::says(DONE, rep(200, 20, None, None)),
+    ]);
+    answers(&kernel, &a, &p).await;
+    let ask = |to: AgentId, payload: Value| {
+        let kernel = Arc::clone(&kernel);
+        async move {
+            fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(to, payload)])
+                .await
+                .remove(0)
+                .result
+        }
+    };
+    let made = ask(a.clone(), json!({"type": "subagent", "fork": true})).await;
+    let fork = AgentId::from(made["id"].as_str().unwrap_or_else(|| panic!("{made}")));
+    let parents = last_row(&kernel, &fork).await;
+    assert_eq!(running_of(&parents)["total"], c(100, 10, 0, 0), "copied");
+    let totals = |st: &Value| st["cache"]["totals"].clone();
+    let st = ask(fork.clone(), json!({"type": "context_status"})).await;
+    assert_eq!(
+        totals(&st),
+        uncached(0, 0),
+        "the fork spent nothing yet: {st}"
+    );
+    answers(&kernel, &fork, &p).await;
+    let row = last_row(&kernel, &fork).await;
+    assert_eq!(running_of(&row)["total"], c(200, 20, 0, 0), "{row}");
+    assert_eq!(
+        row["attributes"]["cost"]["running"]["unpriced_passes"],
+        json!(1),
+        "its own pass alone: {row}"
+    );
+    let st = ask(a.clone(), json!({"type": "context_status"})).await;
+    assert_eq!(
+        totals(&st),
+        uncached(100, 10),
+        "the parent keeps its own: {st}"
+    );
+}
+
+/// A STOPPED REPLY'S PARTIAL ROW CARRIES NO COUNTS (#1321): the totals are the newest
+/// row's that has them, shown and gone on from after a restart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stopped_replys_row_keeps_the_totals() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a) = mk_kernel(&tmp, "u_partial").await;
+    let p = Metered::new(vec![
+        Step::says(DONE, rep(100, 10, None, None)),
+        Step::says(DONE, rep(200, 20, None, None)),
+    ]);
+    answers(&kernel, &a, &p).await;
+    // what a stop stores of a reply it cut (`close_stopped`)
+    put_row(&kernel, &a, json!({"role": "assistant", "content": "half"})).await;
+    let st = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(a.clone(), json!({"type": "context_status"}))],
+    )
+    .await
+    .remove(0)
+    .result;
+    assert_eq!(st["cache"]["totals"], uncached(100, 10), "{st}");
+    crate::state::drop_state(&kernel, &a);
+    answers(&kernel, &a, &p).await;
+    let row = last_row(&kernel, &a).await;
+    assert_eq!(running_of(&row)["total"], c(300, 30, 0, 0), "{row}");
+}
+
 // U22
 /// A `stop` the model writes is a well-formed call the chat took: `pass.accepted`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1071,7 +1254,8 @@ async fn model_stop_is_accepted() {
 
 // U23
 /// The shape: `pass` and `running` have exactly `pass.accepted`, `pass.rejected`,
-/// `task` and `total`, each exactly the four counts; `total` is the sum of the others.
+/// `task` and `total`, each its counts, a cache count only where a request named it;
+/// `total` is the sum of the others.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn used_shape() {
     let tmp = TempDir::new().unwrap();
@@ -1092,17 +1276,24 @@ async fn used_shape() {
     let used = &row["attributes"]["used"];
     assert_eq!(keys(used), ["pass", "running"]);
     let four = ["cache_read", "cache_write", "completion", "prompt"];
+    let named = [
+        &four[..],
+        &four[..],
+        &["cache_read", "completion", "prompt"],
+        &four[..],
+    ];
     for group in [&used["pass"], &used["running"]] {
         assert_eq!(keys(group), ["pass", "task", "total"]);
         assert_eq!(keys(&group["pass"]), ["accepted", "rejected"]);
-        for part in [
+        let parts = [
             &group["pass"]["accepted"],
             &group["pass"]["rejected"],
             &group["task"],
             &group["total"],
-        ] {
-            assert_eq!(keys(part), four);
-            assert!(four.iter().all(|k| part[*k].is_i64()), "{part}");
+        ];
+        for (part, want) in parts.iter().zip(named) {
+            assert_eq!(keys(part), want);
+            assert!(want.iter().all(|k| part[*k].is_i64()), "{part}");
         }
         let sum = add(
             &add(&group["pass"]["accepted"], &group["pass"]["rejected"]),

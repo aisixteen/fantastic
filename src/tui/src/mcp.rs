@@ -172,19 +172,13 @@ fn own(paths: Paths) -> ! {
         )
         .init();
 
-    let rt = match tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-    {
-        Ok(rt) => rt,
+    match crate::run_to_end(serve(paths, std_out, &mut err_out)) {
+        Ok(code) => std::process::exit(code),
         Err(e) => {
             let _ = writeln!(err_out, "fantastic mcp: no runtime: {e}");
             std::process::exit(1);
         }
-    };
-    let code = rt.block_on(serve(paths, std_out, &mut err_out));
-    drop(rt);
-    std::process::exit(code);
+    }
 }
 
 /// What a coding CLI that runs `fantastic mcp` in a shell reads on stderr: how
@@ -202,6 +196,25 @@ fn fatal(err_out: &mut std::fs::File, msg: &str) -> i32 {
 }
 
 async fn serve(paths: Paths, std_out: std::fs::File, err_out: &mut std::fs::File) -> i32 {
+    // THE STOP SIGNALS, BEFORE THE BOOT: one that comes while it runs is held, and the kernel
+    // it started is stopped in its own order
+    let (mut term, mut int, mut hup) = match (
+        crate::sys::terminate(),
+        crate::sys::interrupt(),
+        crate::sys::hangup(),
+    ) {
+        (Ok(t), Ok(i), Ok(h)) => (t, i, h),
+        (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => {
+            return fatal(err_out, &format!("no stop signal handler: {e}"))
+        }
+    };
+    let mut signal = std::pin::pin!(async {
+        tokio::select! {
+            _ = term.recv() => tracing::info!("SIGTERM — shutting down"),
+            _ = int.recv() => tracing::info!("SIGINT — shutting down"),
+            _ = hup.recv() => tracing::info!("SIGHUP — shutting down"),
+        }
+    });
     // ── boot / rehydrate ─────────────────────────────────────────────────────
     // THE ONE BOOT (`kern::host::boot_all`): the kernel and the grant watch.
     // the web boot's settle is not taken (#920): nothing here reads its port
@@ -209,14 +222,26 @@ async fn serve(paths: Paths, std_out: std::fs::File, err_out: &mut std::fs::File
         fantastic_host::cps::done(|_: Result<Option<crate::kern::web::Urls>, String>| async {});
     // the kernel up is a message (#920: the boot does not wait for it); this process has
     // nothing to serve before it
-    let (tx, rx) = tokio::sync::oneshot::channel();
+    let (tx, mut rx) = tokio::sync::oneshot::channel();
     let started = fantastic_host::cps::done(
         move |r: Result<Arc<fantastic_host::Host>, String>| async move {
             let _ = tx.send(r);
         },
     );
     crate::kern::host::boot_all(&paths, crate::extras(), None, None, false, started, served).await;
-    let host = match rx.await {
+    // a signal now is kept until the boot answers, inside the stop's own budget
+    let mut stopping = false;
+    let answer = tokio::select! {
+        r = &mut rx => r,
+        () = &mut signal => {
+            stopping = true;
+            match tokio::time::timeout(crate::kern::host::STOP_GRACE, rx).await {
+                Ok(r) => r,
+                Err(_) => return fatal(err_out, "the stop was cut (the kernel was still starting)"),
+            }
+        }
+    };
+    let host = match answer {
         Ok(Ok(h)) => h,
         Ok(Err(e)) => return fatal(err_out, &e),
         Err(_) => return fatal(err_out, "the boot never said it started"),
@@ -234,14 +259,11 @@ async fn serve(paths: Paths, std_out: std::fs::File, err_out: &mut std::fs::File
         return code;
     }
 
-    let mut term = match crate::sys::terminate() {
-        Ok(s) => s,
-        Err(e) => return fatal(err_out, &format!("no SIGTERM handler: {e}")),
-    };
-    tokio::select! {
-        _ = serve_conn(served, tokio::io::stdin(), tokio::fs::File::from_std(std_out)) => tracing::info!("stdin closed — shutting down"),
-        _ = term.recv() => tracing::info!("SIGTERM — shutting down"),
-        _ = tokio::signal::ctrl_c() => tracing::info!("SIGINT — shutting down"),
+    if !stopping {
+        tokio::select! {
+            _ = serve_conn(served, tokio::io::stdin(), tokio::fs::File::from_std(std_out)) => tracing::info!("stdin closed — shutting down"),
+            () = &mut signal => {}
+        }
     }
 
     // ── shutdown, in the kernel's order ──────────────────────────────────────

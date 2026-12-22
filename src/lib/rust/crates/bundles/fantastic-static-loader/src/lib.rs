@@ -234,7 +234,7 @@ impl Hydration {
             }
             None => {
                 if let Some(e) = fantastic_kernel::refusal::error_text(&reply) {
-                    println!("  [static_loader] {} boot: {e}", self.agent.id);
+                    fantastic_kernel::elog!("  [static_loader] {} boot: {e}", self.agent.id);
                 }
             }
         }

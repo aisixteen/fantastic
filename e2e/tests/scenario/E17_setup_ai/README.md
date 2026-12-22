@@ -13,5 +13,5 @@ before the `answer` run. The key is read from the shell's environment and never 
 | run | proves |
 |---|---|
 | `init` | a store from the blueprint |
-| `answer` | next start: `vllm-1` rehydrates from its records; the human asks for one word, `DELTA`, and it is on screen; the transcript rows grew |
+| `answer` | next start: `vllm-1` rehydrates from its records; the human asks a question whose one-word answer it does not hold; the answer is on screen and in a stored row |
 | `recall` | a restart: boot is lazy, the agent's chat view opens on its rows (Conversation, Say) |

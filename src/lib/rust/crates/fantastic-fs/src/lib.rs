@@ -86,22 +86,53 @@ pub fn resolve_root(root: &str, base: &Path) -> Result<PathBuf, String> {
 /// `fs: path '<path>' escapes root` — the `ValueError` text; the cwd's
 /// `OSError` text when a relative root cannot absolutize ([`realpath`]).
 pub fn resolve(root: &Path, path: &str) -> Result<PathBuf, String> {
-    let root_p = realpath(root)?;
-    if is_absolute(path) {
-        // An absolute path is a hard escape — refused, never silently re-rooted
-        // (a stripped slash would serve `/etc/passwd` as `root/etc/passwd`).
-        return Err(TEXTS.render(
+    clamp(root, path).map_err(Clamp::into_text)
+}
+
+/// Does the clamp refuse `path` ITSELF — absolute, or landing outside `root`
+/// through `..` or a symlink — as [`resolve`] would? That is the caller's
+/// argument at fault; an OS failure while resolving is not, and answers `false`.
+#[must_use]
+pub fn escapes(root: &Path, path: &str) -> bool {
+    matches!(clamp(root, path), Err(Clamp::Escapes(_)))
+}
+
+/// Why [`clamp`] refused: the path escapes the root (the caller's argument), or
+/// the OS failed while resolving it.
+enum Clamp {
+    Escapes(String),
+    Os(String),
+}
+
+impl Clamp {
+    fn into_text(self) -> String {
+        match self {
+            Self::Escapes(e) | Self::Os(e) => e,
+        }
+    }
+}
+
+/// [`resolve`], its refusal told apart: an escape or an OS failure.
+fn clamp(root: &Path, path: &str) -> Result<PathBuf, Clamp> {
+    let root_p = realpath(root).map_err(Clamp::Os)?;
+    let escapes = |root_p: &Path| {
+        Clamp::Escapes(TEXTS.render(
             "path_escapes",
             &[
                 ("path", &quote_str(path)),
-                ("hint", &not_found_hint(&root_p, path)),
+                ("hint", &not_found_hint(root_p, path)),
             ],
-        ));
+        ))
+    };
+    if is_absolute(path) {
+        // An absolute path is a hard escape — refused, never silently re-rooted
+        // (a stripped slash would serve `/etc/passwd` as `root/etc/passwd`).
+        return Err(escapes(&root_p));
     }
     let target = if path.is_empty() {
         root_p.clone()
     } else {
-        realpath(&root_p.join(path))?
+        realpath(&root_p.join(path)).map_err(Clamp::Os)?
     };
     if !target.starts_with(&root_p) {
         // the two paths said, LOUD: the error text names neither
@@ -111,13 +142,7 @@ pub fn resolve(root: &Path, path: &str) -> Result<PathBuf, String> {
             target.display(),
             root_p.display()
         );
-        return Err(TEXTS.render(
-            "path_escapes",
-            &[
-                ("path", &quote_str(path)),
-                ("hint", &not_found_hint(&root_p, path)),
-            ],
-        ));
+        return Err(escapes(&root_p));
     }
     Ok(target)
 }
@@ -239,7 +264,7 @@ pub fn write_chunk(
 ) -> Result<(u64, u64), String> {
     use std::io::{Seek, SeekFrom, Write};
     let target = resolve(root, path)?;
-    mkdir_parents(&target)?;
+    mkdir_parents(&target, false)?;
     let exists = target.exists();
     if truncate || !exists {
         std::fs::write(&target, b"").map_err(|e| io_error_str(&e, &target))?;
@@ -271,7 +296,9 @@ pub fn write_chunk(
 /// `mode` (atomic only) creates the file with exactly those permission bits — a
 /// 0600 secret file is never readable by others, not even between create and
 /// chmod: the `.tmp` is created `O_EXCL` with the mode, then `fchmod`ed to it
-/// (the umask may have narrowed it; never widened).
+/// (the umask may have narrowed it; never widened). The directories a private file (no
+/// group/other bits) needs and does not find are made private too. Without one, a file that is
+/// replaced keeps its own bits: a script stays executable, a private file private.
 ///
 /// # Errors
 /// The `OSError` text, the clamp's `ValueError` text, or
@@ -284,7 +311,7 @@ pub fn write_bytes(
     mode: Option<u32>,
 ) -> Result<(), String> {
     let target = resolve(root, path)?;
-    mkdir_parents(&target)?;
+    mkdir_parents(&target, mode.is_some_and(|m| m & 0o077 == 0))?;
     if atomic {
         // A FRESH tmp per write, created exclusively and never through a link: a
         // fixed `<name>.tmp` would follow whatever symlink sat at that name (a
@@ -296,6 +323,7 @@ pub fn write_bytes(
             fantastic_kernel::lifecycle::token_hex(4)
         ));
         let tmp = target.with_file_name(name);
+        let mode = mode.or_else(|| sys::bits_to_keep(&target));
         if let Err(e) = write_new_with_mode(&tmp, data, mode) {
             let _ = sys::unlink(&tmp);
             return Err(e);
@@ -447,20 +475,28 @@ pub fn list_dir(root: &Path, path: &str) -> Result<Vec<PathBuf>, String> {
 /// The `OSError` text, naming the path whose `mkdir` failed.
 pub fn mkdir(root: &Path, path: &str) -> Result<(), String> {
     let target = resolve(root, path)?;
-    mkdir_p(&target)
+    mkdir_p(&target, false)
 }
 
 /// Try the leaf, create the
-/// parent on ENOENT and retry, and accept an existing DIRECTORY only.
-fn mkdir_p(target: &Path) -> Result<(), String> {
-    match std::fs::create_dir(target) {
+/// parent on ENOENT and retry, and accept an existing DIRECTORY only. `private`: each one
+/// made is open to this user alone ([`sys::create_private_dir`]).
+fn mkdir_p(target: &Path, private: bool) -> Result<(), String> {
+    let create = |d: &Path| {
+        if private {
+            sys::create_private_dir(d)
+        } else {
+            std::fs::create_dir(d)
+        }
+    };
+    match create(target) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             let Some(parent) = target.parent().filter(|p| p != &target) else {
                 return Err(io_error_str(&e, target));
             };
-            mkdir_p(parent)?;
-            match std::fs::create_dir(target) {
+            mkdir_p(parent, private)?;
+            match create(target) {
                 Ok(()) => Ok(()),
                 Err(e) => exists_as_dir(&e, target),
             }
@@ -480,21 +516,37 @@ fn exists_as_dir(e: &std::io::Error, target: &Path) -> Result<(), String> {
 }
 
 /// The parent-dir creation every write does first (`target.parent.mkdir`).
-fn mkdir_parents(target: &Path) -> Result<(), String> {
+fn mkdir_parents(target: &Path, private: bool) -> Result<(), String> {
     match target.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => mkdir_p(parent),
+        Some(parent) if !parent.as_os_str().is_empty() => mkdir_p(parent, private),
         _ => Ok(()),
     }
 }
 
-/// Both ends clamped, new parents created.
+/// The path a name itself is at: a symlink's own ([`lexical_leaf`]), never what it
+/// points to; anything else resolved.
+fn own_path(root: &Path, path: &str) -> Result<PathBuf, String> {
+    if is_symlink(root, path)? {
+        lexical_leaf(root, path)
+    } else {
+        resolve(root, path)
+    }
+}
+
+/// Both ends clamped, new parents created. A symlink at either end is the link
+/// itself, as in [`remove`]: it moves, or is replaced, and its target stays.
 ///
 /// # Errors
 /// The `OSError` text, in its two-filename form.
 pub fn rename(root: &Path, old: &str, new: &str) -> Result<(), String> {
-    let o = resolve(root, old)?;
-    let n = resolve(root, new)?;
-    mkdir_parents(&n)?;
+    let o = own_path(root, old)?;
+    let n = own_path(root, new)?;
+    // a link renamed onto its own target would replace the file with a link to
+    // itself: they are one file, and a file renamed to itself stays
+    if o != n && resolve(root, old)? == n {
+        return Ok(());
+    }
+    mkdir_parents(&n, false)?;
     let fail = |e: std::io::Error| match fantastic_bundle::errno_of(&e) {
         Some(errno) => os_error_str2(errno, &o.to_string_lossy(), &n.to_string_lossy()),
         None => e.to_string(),

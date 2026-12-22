@@ -1202,6 +1202,61 @@ async fn forced_values_in_what_overwrite_the_creators_and_bundles() {
     );
 }
 
+/// #1313: a record given as text is stored as its declarations type it — at a create,
+/// in the agents made with it, in the values its create lines force, and at an update.
+#[tokio::test]
+async fn a_record_given_as_text_is_stored_typed() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = mk_v9_kernel(&tmp);
+    let r = op_send(
+        &k,
+        json!({"type": "create_agent", "parent_id": "kernel",
+            "handler_module": "counting.tools", "id": "maker", "delete_lock": "true",
+            "can": {"maker": {"create": {"who": ["*"],
+                "what": {"chatlike": {"delete_lock": "true", "model": "7"}}}}},
+            "agents": [{"id": "kid", "handler_module": "counting.tools",
+                        "delete_lock": "false"}]}),
+    )
+    .await;
+    assert_eq!(r["id"], "maker", "{r}");
+    assert_eq!(meta_of(&k, "maker")["delete_lock"], json!(true));
+    assert_eq!(meta_of(&k, "kid")["delete_lock"], json!(false));
+    let forced = &meta_of(&k, "maker")["can"]["maker"]["create"]["what"]["chatlike"];
+    assert_eq!(*forced, json!({"delete_lock": true, "model": "7"}));
+    // the value the creator writes is read before the line's is set over it
+    let r = send_as(
+        &k,
+        "maker",
+        "kernel",
+        json!({"type": "create_agent", "parent_id": "maker",
+               "handler_module": "chatlike", "id": "c1", "delete_lock": "false"}),
+    )
+    .await;
+    assert_eq!(r["id"], "c1", "{r}");
+    assert_eq!(meta_of(&k, "c1")["delete_lock"], json!(true));
+    let r = op_send(
+        &k,
+        json!({"type": "update_agent", "id": "kid", "delete_lock": "true"}),
+    )
+    .await;
+    assert_eq!(r["updated"], json!(true), "{r}");
+    assert_eq!(meta_of(&k, "kid")["delete_lock"], json!(true));
+    let r = op_send(
+        &k,
+        json!({"type": "update_agent", "id": "kid", "delete_lock": "yes",
+               "can": {"$parent": {"call": "send"}}}),
+    )
+    .await;
+    assert_eq!(
+        r["error"],
+        "update_agent: record field 'delete_lock' must be bool or null, got text \"yes\"\n\
+         update_agent: record field 'can.$parent.call' must be list[string], got text \"send\"",
+        "{r}"
+    );
+    assert_eq!(r["arg"], "delete_lock");
+    assert_eq!(meta_of(&k, "kid")["delete_lock"], json!(true), "unchanged");
+}
+
 #[tokio::test]
 async fn an_ancestors_forced_value_beats_the_callers_free_one() {
     let tmp = tempfile::TempDir::new().unwrap();
@@ -1558,7 +1613,7 @@ async fn create_reach_is_the_targets_whole_tree() {
     );
     assert_eq!(
         send_as(&k, "leg", "kernel", mk("outside", "c3")).await,
-        crate::refusal::unknown_agent("outside")
+        crate::test_support::unknown_to(&k, "leg", "outside")
     );
 }
 
@@ -1671,7 +1726,7 @@ async fn a_verb_acting_for_an_asker_is_checked_as_the_asker() {
         "field": "description", "value": "x"}),
     )
     .await;
-    assert_eq!(r, crate::refusal::unknown_agent("boss"));
+    assert_eq!(r, crate::test_support::unknown_to(&k, "asker", "boss"));
     for id in ["asker", "boss"] {
         let r = send_as(&k, "asker", "helper", json!({"type": "zap", "id": id})).await;
         assert_eq!(r["deleted"], false, "{id}: {r}");
@@ -1947,7 +2002,7 @@ async fn an_update_line_needs_every_verb_held_even_with_no_fields() {
         json!({"svc": {"update": ["description"]}}),
     ] {
         let r = send_as(&k, "w", "kernel", give(can.clone())).await;
-        assert_eq!(r, crate::refusal::unknown_agent("svc"), "{can}");
+        assert_eq!(r, crate::test_support::unknown_to(&k, "w", "svc"), "{can}");
         assert!(meta_of(&k, "r").get("can").is_none(), "{can}");
         assert!(!k.may_call(&AgentId::from("r"), "zap", &AgentId::from("svc")));
     }
@@ -2279,7 +2334,7 @@ async fn a_forced_can_in_what_is_checked_as_grant_lines_once_when_written() {
         give(line(json!({"vault": {"call": ["x"]}}))),
     )
     .await;
-    assert_eq!(r, crate::refusal::unknown_agent("vault"));
+    assert_eq!(r, crate::test_support::unknown_to(&k, "w", "vault"));
     assert!(meta_of(&k, "r").get("can").is_none());
     // (written last: from here r's own line forces `can` on the chatlike agents
     // under hub, r included, so only the operator changes r's `can`)
@@ -2389,7 +2444,7 @@ async fn a_line_on_a_missing_id_is_refused_for_an_agent_writer() {
     let k = writer_kernel(&tmp, json!({"can": "*"}), Value::Null).await;
     let ghost = json!({"ghost": {"call": ["x"]}});
     let r = send_as(&k, "w", "kernel", give(ghost.clone())).await;
-    assert_eq!(r, crate::refusal::unknown_agent("ghost"));
+    assert_eq!(r, crate::test_support::unknown_to(&k, "w", "ghost"));
     assert!(meta_of(&k, "r").get("can").is_none());
     // the operator writes it
     let r = op_send(&k, give(ghost.clone())).await;
@@ -2416,7 +2471,7 @@ async fn narrowing_a_can_is_always_allowed() {
         give(json!({"svc": {"call": ["get", "set"]}})),
     )
     .await;
-    assert_eq!(r, crate::refusal::unknown_agent("svc"));
+    assert_eq!(r, crate::test_support::unknown_to(&k, "w", "svc"));
     // and dropping it is narrowing too
     let r = send_as(&k, "w", "kernel", give(json!({}))).await;
     assert_eq!(r["updated"], true, "{r}");
@@ -2437,7 +2492,7 @@ async fn forcing_a_can_into_a_stored_line_is_checked_as_a_hand_out() {
     let r = send_as(&k, "w", "kernel", give(forced)).await;
     assert_eq!(
         r,
-        crate::refusal::unknown_agent("svc"),
+        crate::test_support::unknown_to(&k, "w", "svc"),
         "w holds nothing on svc"
     );
     assert_eq!(meta_of(&k, "r")["can"], wide);
@@ -2450,11 +2505,11 @@ async fn a_refused_write_on_an_unheld_id_is_the_unknown_answer() {
     op_create(&k, "kernel", "w2", "counting.tools", Value::Null).await;
     // a line on an existing id the writer holds nothing on answers as a missing id
     let r = send_as(&k, "w", "kernel", give(json!({"svc": {"call": ["x"]}}))).await;
-    assert_eq!(r, crate::refusal::unknown_agent("svc"));
+    assert_eq!(r, crate::test_support::unknown_to(&k, "w", "svc"));
     assert!(r.get("side").is_none() && r.get("agents").is_none(), "{r}");
     // a recipient the writer holds nothing on: the unknown answer for it
     let r = send_as(&k, "w2", "kernel", give(json!({"hub": {"call": ["x"]}}))).await;
-    assert_eq!(r, crate::refusal::unknown_agent("r"));
+    assert_eq!(r, crate::test_support::unknown_to(&k, "w2", "r"));
     assert!(meta_of(&k, "r").get("can").is_none());
 }
 
@@ -2524,7 +2579,7 @@ async fn bundle_defaults_can_lines_are_checked_as_the_creators_write() {
     };
     // the bundle's default line is the creator's write: the maker holds no `get`
     let r = send_as(&k, "maker", "kernel", mk("maker", "k1")).await;
-    assert_eq!(r, crate::refusal::unknown_agent("svc"));
+    assert_eq!(r, crate::test_support::unknown_to(&k, "maker", "svc"));
     assert!(!k.exists("k1"));
     let r = send_as(&k, "keeper", "kernel", mk("keeper", "k2")).await;
     assert_eq!(r["id"], "k2", "{r}");
@@ -2899,7 +2954,7 @@ async fn an_update_of_a_structure_field_names_the_field() {
 async fn a_stranger_still_gets_the_unknown_answer_with_no_id_leak() {
     let tmp = tempfile::TempDir::new().unwrap();
     let k = seen_kernel(&tmp).await;
-    let unknown = crate::refusal::unknown_agent("c1");
+    let unknown = crate::test_support::unknown_to(&k, "stranger", "c1");
     for payload in [json!({"type": "zap", "id": "x"}), json!({"type": "nope"})] {
         assert_eq!(
             send_as(&k, "stranger", "c1", payload.clone()).await,
@@ -2925,7 +2980,7 @@ async fn a_stranger_still_gets_the_unknown_answer_with_no_id_leak() {
         "handler_module": "asker.tools", "id": "c9"}),
     )
     .await;
-    assert_eq!(r, crate::refusal::unknown_agent("hub"));
+    assert_eq!(r, crate::test_support::unknown_to(&k, "stranger", "hub"));
     // and the creator, past its line, is named the part it lacks
     let r = send_as(
         &k,
@@ -2954,7 +3009,7 @@ async fn a_delete_past_the_line_is_named_to_a_caller_that_sees_the_target() {
     }
     // a stranger: the unknown answer, as for a missing id
     let r = send_as(&k, "stranger", "kernel", del).await;
-    let mut unknown = crate::refusal::unknown_agent("c1");
+    let mut unknown = crate::test_support::unknown_to(&k, "stranger", "c1");
     crate::refusal::with(&mut unknown, "deleted", json!(false));
     assert_eq!(r, unknown);
     assert!(k.exists("c1"));
@@ -3381,12 +3436,12 @@ async fn a_narrowed_line_trims_a_grandchild_and_keeps_a_line_that_fits() {
     .await;
     assert_eq!(r["updated"], true, "{r}");
     assert!(
-        meta_of(&k, "kid").get("can").is_none(),
+        meta_of(&k, "kid")["can"] == json!({}),
         "the kid's line went: {:?}",
         meta_of(&k, "kid")
     );
     assert!(
-        meta_of(&k, "grand").get("can").is_none(),
+        meta_of(&k, "grand")["can"] == json!({}),
         "the grandchild's line went: {:?}",
         meta_of(&k, "grand")
     );
@@ -3807,4 +3862,67 @@ fn a_token_is_twice_its_byte_count_in_lowercase_hex_and_fresh_each_time() {
         .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)));
     assert_ne!(t, token_hex(16));
     assert!(token_hex(0).is_empty());
+}
+
+/// #1324: `update: ["*"]` is handed on by who holds it, stays through the operator's write
+/// and an ancestor's edit, and is not held by who holds some fields only.
+#[tokio::test]
+async fn a_star_update_line_is_handed_on_by_its_holder() {
+    use crate::authz::glue::{can_write, Recipient};
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = mk_v9_kernel(&tmp);
+    op_create(&k, "kernel", "svc", "counting.tools", Value::Null).await;
+    let star = json!({"svc": {"update": ["*"]}});
+    op_create(&k, "kernel", "hub", "counting.tools", star.clone()).await;
+    op_create(&k, "hub", "kid", "counting.tools", star.clone()).await;
+    assert_eq!(meta_of(&k, "kid")["can"], star, "the operator's write");
+    holds(&k, "hub", json!({"kid": {"call": ["reflect"]}}));
+    assert_eq!(meta_of(&k, "kid")["can"], star, "an edit of its parent");
+    let some = json!({"svc": {"update": ["note", "model"]}});
+    op_create(&k, "kernel", "part", "counting.tools", some).await;
+    let line = crate::authz::solver::lines_of(&star).remove(0);
+    for (who, may) in [("hub", true), ("part", false)] {
+        let parent = AgentId::from(who);
+        let to = Recipient::Pending { parent: &parent };
+        let r = can_write(&k, &parent, to, &line);
+        assert_eq!(r.is_ok(), may, "{who}: {r:?}");
+    }
+}
+
+/// #1324: a deleted id leaves the lines a create line forces too, at every depth, so the
+/// create still works and a new agent of that id is reached by none of them.
+#[tokio::test]
+async fn a_deleted_id_leaves_the_lines_a_create_line_forces() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = mk_v9_kernel(&tmp);
+    for id in ["hub", "vault", "other"] {
+        op_create(&k, "kernel", id, "counting.tools", Value::Null).await;
+    }
+    let reads = json!({"vault": {"call": ["get"]}, "other": {"call": ["get"]}});
+    let forced = |can: Value| {
+        json!({"hub": create_line(json!(["*"]), json!({"chatlike": {"can": can, "model": "*", "temperature": "*"}})),
+               "other": {"call": ["get"]}})
+    };
+    holds(&k, "hub", json!({"other": {"call": ["get"]}}));
+    let mut w = forced(reads.clone());
+    w["vault"] = json!({"call": ["get"]});
+    op_create(&k, "kernel", "w", "counting.tools", w).await;
+    op_create(&k, "w", "w_kid", "counting.tools", forced(reads)).await;
+    let r = op_send(&k, json!({"type": "delete_agent", "id": "vault"})).await;
+    assert_eq!(r["deleted"], true, "{r}");
+    let left = forced(json!({"other": {"call": ["get"]}}));
+    assert_eq!(meta_of(&k, "w")["can"], left);
+    assert_eq!(meta_of(&k, "w_kid")["can"], left, "the line below it stays");
+    let r = send_as(
+        &k,
+        "w",
+        "kernel",
+        json!({"type": "create_agent", "parent_id": "hub", "handler_module": "chatlike", "id": "c1"}),
+    )
+    .await;
+    assert_eq!(r["id"], "c1", "{r}");
+    assert_eq!(
+        meta_of(&k, "c1")["can"],
+        json!({"other": {"call": ["get"]}})
+    );
 }

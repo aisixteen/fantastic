@@ -4,8 +4,9 @@ Free: no model. The PACKAGED rust kernel (staged by `artifacts.stage`): a one-sh
 `reflect` in an empty directory, then a booted kernel driven over `web_rest` —
 `rest`'s root reflect carries no operator frame (`runtime`, `env`, `version`,
 `peers`, `guid`), the operator's one-shots after the stop carry the documented
-root keys and the twelve kernel verbs (`kernel reflect part=docs`), `rest` sees no
-kernel verb at its `call: [reflect]` level, and `reflect rest bundles: "all"`
+root keys and the twelve kernel verbs (`kernel reflect part=docs`), `rest` sees the
+kernel verbs its lines give (the tree verbs of its `create` line, the `ps` of its
+root line, #1295), and `reflect rest bundles: "all"`
 with one instance per listed kind under `rest` whose `reflect part=docs` gives a
 oneliner for every verb (kinds that cannot be instantiated: `NO_INSTANCE`).
 The kind set, each kind's docs verbs and schema field names are compared with a

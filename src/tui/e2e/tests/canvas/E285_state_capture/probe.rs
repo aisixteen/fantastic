@@ -138,9 +138,13 @@ fn preview(pg: &Page) -> Fut<'_> {
         ui.until(20.0, move || async move { Ok(nc().await?.is_some()) }).await?;
         let made = new_cell().await?;
         let id = made.ok_or_else(|| format!("opening {row} made no cell in 20 s"))?;
+        // a file view is no chat and has none beneath it: the compact list leaves it out (#1119),
+        // a search by its name, the file's, finds it
+        list.set_filter(NOTE).await?;
         // the list draws the new agent's row once it has read the tree again: the click waits for it
         ui.expect(&format!("agents_list.row({id})"), 20.0, || async { list.row(&id).present().await }).await?;
         list.click(&id).await?;
+        list.set_filter("").await?;
         if !ui.until(20.0, || async { Ok(ui.frames().await?.contains(&id)) }).await? {
             return Err(format!("{id} (opened from {row}) is not drawn once picked").into());
         }
@@ -425,7 +429,8 @@ fn reset<'a>(w: &'a mut World, c: &'a Case) -> group::Fut<'a, ()> {
     })
 }
 
-/// A state's play: set through the hook and kept (or NOT CAPTURED, with why).
+/// A state's play: set through the hook and kept. A state NOT CAPTURED fails its case, unless
+/// this machine hosts no window for its run.
 fn play<'a>(w: &'a mut World, c: &'a Case) -> group::Fut<'a, ()> {
     Box::pin(async move {
         let i = w.index(&c.id)?;
@@ -439,8 +444,10 @@ fn play<'a>(w: &'a mut World, c: &'a Case) -> group::Fut<'a, ()> {
             Some(Surf::Missing(why)) => report::Record::not_captured(&s.name(), why),
             None => return Err(format!("{}: no page is open", c.id).into()),
         };
+        let hosted = !matches!(w.open.as_ref().map(|o| &o.surf), Some(Surf::Missing(_)));
+        let missed = rec.missed().filter(|_| hosted).map(str::to_string);
         w.w.records[i] = Some(rec);
-        Ok(())
+        missed.map_or(Ok(()), |why| Err(format!("{}: NOT CAPTURED: {why}", c.id).into()))
     })
 }
 

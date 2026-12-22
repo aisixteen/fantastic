@@ -207,7 +207,26 @@ async fn solve_cases(env: &Env, c: &mut Checks) -> Result<()> {
     let m = model(swarm(code, "000".into())).await?;
     let out = multisubai::play_solve(env, &Backend::scripted(&m.url(), MODEL), &knobs()).await?;
     c.need(out == Outcome::Fail(String::new()), format!("3b: the wrong code fails `the code is right`: {out:?}"));
+    // each run's conversations outlive its kernel: every solver's own rows, a file each
+    let n = kept()?;
+    c.need(n == [2; SOLVERS.len()], format!("3: each solver's conversation is kept, one file per run: {n:?}"));
     Ok(())
+}
+
+/// Of each solver, how many runs so far kept a conversation it answered in.
+fn kept() -> Result<Vec<usize>> {
+    let at = std::path::PathBuf::from(std::env::var("E2E_RUN_DIR")?).join("conversations");
+    let files = fantastic_e2e::oslayer::walk(&at);
+    Ok(SOLVERS
+        .iter()
+        .map(|sid| {
+            files
+                .iter()
+                .filter(|f| f.file_name().is_some_and(|n| n == format!("{sid}.jsonl").as_str()))
+                .filter(|f| std::fs::read_to_string(f).is_ok_and(|t| t.contains("\"role\":\"assistant\"")))
+                .count()
+        })
+        .collect())
 }
 
 // ── multisubai build ──
@@ -230,8 +249,9 @@ fn creator(bk: Backend, code: String, validate: bool) -> impl Fn(&Value) -> Opti
             });
         }
         let n = passes(&ms);
-        let last = last_user(&ms);
-        if last.contains("CONCLUDED") && !last.contains("You are the CREATOR here") && !ms.iter().any(|(r, t)| r == "assistant" && t.contains("VALIDATED")) {
+        // the report may come during a pass: the notice of the wake is then the last message
+        let told = ms.iter().any(|(r, t)| r == "user" && t.contains("CONCLUDED") && !t.contains("You are the CREATOR here"));
+        if told && !ms.iter().any(|(r, t)| r == "assistant" && t.contains("VALIDATED")) {
             if !validate {
                 return Some(DONE.to_string());
             }
@@ -317,6 +337,9 @@ async fn build_cases(env: &Env, c: &mut Checks) -> Result<()> {
             c.need(out == Outcome::Fail(String::new()), format!("4b: a creator that never validates fails the wake check: {out:?}"));
         }
     }
+    // 4a's fleet is deleted before its kernel stops, 4b's is not: both are kept
+    let n = kept()?;
+    c.need(n == [4; SOLVERS.len()], format!("4: a deleted solver's conversation is kept too: {n:?}"));
     Ok(())
 }
 

@@ -100,7 +100,7 @@ pub(crate) fn registry_with(state: &std::path::Path, extras: &[crate::Extra]) ->
         fantastic_web_mcp::HANDLER_MODULE,
         fantastic_web_mcp::WebMcpBundle,
     );
-    // THE USER'S HOME (`home`): the key refs and stored fantastic locations in
+    // THE USER'S HOME (`home`): the stored fantastic locations in
     // the user's home. Its directory and "here" (this fantastic's
     // state folder) are fixed here, by the binary — never by a record.
     reg.register(
@@ -614,7 +614,7 @@ pub async fn stop(kernel: &Arc<Kernel>, quiet: Duration) {
 
 /// THE ONE BOOT, every mode's and an embedder's: [`boot`] (the stock bundles plus
 /// `extras`). Every line is in the records; nothing writes one here. With
-/// `web_port`/`web_bind` and no canvas, the folder must hold a `web` record to set them on;
+/// `web_port`/`web_bind` and no canvas, a `web` agent must have loaded to set them on;
 /// none is refused: the kernel is stopped ([`stop`]) and the reason given. Opens no
 /// socket, never seeds.
 ///
@@ -668,7 +668,7 @@ pub async fn boot_all(
         if asked && !canvas && web_host(&host.kernel).is_none() {
             stop(&host.kernel, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
             return started(Err(
-                "--port/--host: the folder has no `web` record to set them on".into(),
+                "--port/--host: no `web` agent runs here to set them on: the folder has no record of one, or its record was skipped (the log names each skipped agent)".into(),
             ))
             .await;
         }
@@ -849,6 +849,86 @@ mod tests {
         ] {
             assert!(reg.get(m).is_none(), "{m} was never asked for");
         }
+    }
+
+    /// Every argument of every registered agent, given as text, is read as the type it is
+    /// declared.
+    #[test]
+    fn every_declared_argument_reads_from_text() {
+        use fantastic_kernel::test_support::arguments;
+        let reg = registry_with(std::path::Path::new("."), &[]);
+        let wrong = arguments::of_each(&reg, arguments::unread);
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// A wrong text for any argument of any registered agent is refused by its full path.
+    #[test]
+    fn every_declared_argument_refuses_by_its_path() {
+        use fantastic_kernel::test_support::arguments;
+        let reg = registry_with(std::path::Path::new("."), &[]);
+        let wrong = arguments::of_each(&reg, arguments::unrefused);
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// THROUGH BOTH HALVES (#1313): a call of every verb of every registered agent, written in
+    /// each declared dialect, read back and given to the agent's entry, is the typed call.
+    #[test]
+    fn every_dialect_carries_every_call_to_its_entry() {
+        use fantastic_ai::dialect::{by_id, ids, Call, Say, What};
+        use fantastic_kernel::{test_support::arguments, verbs::validate};
+        let reg = registry_with(std::path::Path::new("."), &[]);
+        let calls: Vec<_> = reg
+            .catalog()
+            .flat_map(|(_, b)| arguments::requests(b.as_ref()))
+            .collect();
+        assert!(calls.len() > 100, "{} calls", calls.len());
+        let one = &|id: &str| -> Vec<String> {
+            let d = by_id(id);
+            let written: Vec<Call> = calls
+                .iter()
+                .map(|(verb, sample)| {
+                    let mut payload = sample.clone();
+                    payload["type"] = json!(verb.name);
+                    Call {
+                        name: "send".into(),
+                        arguments: json!({"routing": {"target_id": "a"}, "payload": payload}),
+                    }
+                })
+                .collect();
+            let text = d.write(Say::Calls(&written)).expect("written");
+            let read: Vec<Call> = d
+                .read(&text)
+                .into_iter()
+                .filter_map(|p| match p.what {
+                    What::Calls(c) => Some(c),
+                    _ => None,
+                })
+                .flatten()
+                .collect();
+            assert_eq!(read.len(), calls.len(), "{id}");
+            calls
+                .iter()
+                .zip(read)
+                .filter_map(|((verb, sample), call)| {
+                    let mut payload = call.arguments["payload"].clone();
+                    let kind = payload.as_object_mut().and_then(|p| p.remove("type"));
+                    assert_eq!(kind, Some(json!(verb.name)), "{id}");
+                    let got = validate(verb.name, verb.schema(), &payload);
+                    let want = validate(verb.name, verb.schema(), sample);
+                    (got != want).then(|| format!("{id} {}:\n  {want:?}\n  {got:?}", verb.name))
+                })
+                .collect()
+        };
+        let wrong: Vec<String> = std::thread::scope(|s| {
+            let runs: Vec<_> = ids()
+                .into_iter()
+                .map(|id| s.spawn(move || one(id)))
+                .collect();
+            runs.into_iter()
+                .flat_map(|r| r.join().expect("the check ends"))
+                .collect()
+        });
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     /// An embedder's bundle (#248): answers every call with a fixed reply.
@@ -1198,6 +1278,39 @@ mod tests {
         assert_eq!(web["tree"], json!([]), "no web agent exists: {web}");
     }
 
+    /// #1323: `--port` on a folder whose `web` record was skipped with the agent above it does
+    /// not say the folder has no such record.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_port_with_a_skipped_web_record_is_not_told_as_no_record() {
+        let tmp = std::env::temp_dir().join(format!("fc-skipped-web-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let state = tmp.join(".fantastic");
+        for (dir, text) in [
+            ("", "id: kernel_state\nhandler_module: kernel_state.tools\nmemory_store_id: kernel_memory\n"),
+            ("agents/kernel_memory", "id: kernel_memory\nhandler_module: ram_store.tools\n"),
+            ("agents/old", "id: old\nhandler_module: gone.tools\n"),
+            ("agents/old/agents/web", "id: web\nhandler_module: web.tools\n"),
+        ] {
+            std::fs::create_dir_all(state.join(dir)).unwrap();
+            std::fs::write(state.join(dir).join("agent.yaml"), text).unwrap();
+        }
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let started = fantastic_host::cps::done(move |r: Result<Arc<Host>, String>| async move {
+            let _ = tx.send(r.map(|_| ()));
+        });
+        let served = fantastic_host::cps::done(|_| async {});
+        let paths = Paths::of(state, tmp.clone());
+        boot_all(&paths, &[], Some(free_port()), None, false, started, served).await;
+        let why = tokio::time::timeout(std::time::Duration::from_secs(60), rx)
+            .await
+            .expect("started (hang guard)")
+            .expect("started once")
+            .expect_err("no web runs to set the port on");
+        assert!(!why.contains("has no `web` record"), "{why}");
+        assert!(why.contains("skipped"), "{why}");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
     /// #469: a CLI host kernel makes a `ws_bridge` and `forward` reaches an agent on the
     /// other kernel (memory transport). Before the registry held `ws_bridge.tools`,
     /// `boot` and `forward` were refused: "cannot be imported in this runtime".
@@ -1532,6 +1645,11 @@ mod tests {
                 .flat_map(|b| b.verbs().iter())
                 // a file view's own verbs (a record's dynamic verbs, #1125)
                 .chain(fantastic_file::VIEW_VERBS.iter())
+                // the MCP tools, declared like verbs
+                .chain([
+                    &fantastic_web_mcp::verbs::REFLECT_TOOL,
+                    &fantastic_web_mcp::verbs::SEND_TOOL,
+                ])
                 .chain(declared::kernel::VERBS)
                 .chain(declared::common::VERBS),
             bundles

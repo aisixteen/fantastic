@@ -7,7 +7,7 @@
 # the line a file view holds on the canvas's `files_id` bridge: what its tree or previewer
 # sends on through it (the canvas holds this line and hands it out; the canvas reads, it
 # never writes)
-file_line: {call: [list, read, watch_path, unwatch_path, watch]}
+file_line: {call: [list, read, watch_path, unwatch_path, watch, read_stream]}
 
 records:
   # a terminal pick: an exec agent in the project dir, with the human's whole

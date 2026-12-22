@@ -48,6 +48,8 @@ pub(crate) enum Why {
 /// The checks of one stream.
 pub(crate) struct Watch {
     text: String,
+    /// What had come after the end of the answer: the settle tells the model of a call in it.
+    after: String,
     /// The text every block check has read.
     stable: usize,
     think: Option<ThinkMeter>,
@@ -67,6 +69,7 @@ impl Watch {
     ) -> Self {
         Self {
             text: String::new(),
+            after: String::new(),
             stable: 0,
             think,
             decl: crate::model_format::of(crate::dialect::for_model(model, call_form).id),
@@ -103,6 +106,7 @@ impl Watch {
     }
 
     /// The text read, as the answer stands.
+    #[cfg(test)]
     pub(crate) fn into_text(self) -> String {
         self.text
     }
@@ -157,7 +161,12 @@ impl Watch {
         while !self.text.is_char_boundary(margin) {
             margin -= 1;
         }
-        let opened = (self.decl.dialect.marker)(&self.text[margin..lines.max(margin)]);
+        let opened = self
+            .decl
+            .dialect
+            .read(&self.text[margin..lines.max(margin)])
+            .iter()
+            .any(crate::dialect::Part::is_call);
         if !opened && lines - self.end_read < (self.end_read / 8).max(MIN_BLOCK) {
             return None;
         }
@@ -167,14 +176,15 @@ impl Watch {
             .0?
             .0;
         let keep = self.text[..at].trim_end().len();
-        self.text.truncate(keep);
+        self.after = self.text.split_off(keep);
         Some(Why::End)
     }
 }
 
 /// THE ONE LOOP: `stream` read through `watch`. `each` gets every piece of text as it
-/// comes (and the close of a thinking span the cap ended). The text read, and why it was
-/// dropped early; a wire error (a stall among them) ends it as that error.
+/// comes (and the close of a thinking span the cap ended). The text read, with what had come
+/// after the answer's end, and why it was dropped early; a wire error (a stall among them)
+/// ends it as that error.
 pub(crate) async fn read<F, Fut>(
     mut stream: ProviderStream,
     mut watch: Watch,
@@ -207,7 +217,7 @@ where
         }
     };
     drop(stream);
-    Ok((watch.into_text(), why))
+    Ok((watch.text + &watch.after, why))
 }
 
 #[cfg(test)]

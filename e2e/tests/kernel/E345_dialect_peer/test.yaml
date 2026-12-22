@@ -1,0 +1,10 @@
+# WHAT to measure and HOW LONG to allow. NO MODEL: scripted OpenAI-compatible servers play the
+# models of the kernel's own ai_chat.tools chats over vllm_backend providers, driven over web_rest.
+id: dialect_peer
+group: kernel
+title: "a chat in our xml form calls an agent of another kernel (#1313): the other kernel's entry reads the numbers and refuses a wrong one"
+runner: probe.rs
+runtimes: [rust]
+costs: free
+limits:
+  idle_seconds: 120

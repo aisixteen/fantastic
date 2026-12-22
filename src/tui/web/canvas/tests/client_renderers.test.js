@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EMBED_DEPTH, Renderers, embedRefusal, measure } from "../src/client/renderers.js";
 import { Bus } from "../src/client/bus.js";
+import { fakePage } from "./testkit.js";
 
 // THE RENDERER MOUNT (waves §1.5): the renderer gets a shadow root on the frame body and
 // its ctx; a `redraw` swaps the module in place (the old unmount runs, the root stays);
@@ -74,18 +75,25 @@ function rig(sources, modules, o = {}) {
   const sent = [];
   const reflected = [];
   const watching = [];
+  const ears = [];
   const calls = {
     call: async (target, payload) => {
       sent.push([target, payload]);
+      const cut = payload["type"] === "renderer" ? o.cut?.("renderer") : null;
+      if (cut) return cut;
       const no = o.refuse?.[String(payload["id"])];
       if (payload["type"] === "renderer" && no !== undefined) return { error: no, reason: "not_allowed" };
       if (payload["type"] === "renderer") return { id: payload["id"], source: sources[String(payload["id"])] ?? null };
       if (payload["type"] === "move") return o.moved ?? { ok: true };
       return { ok: true };
     },
-    status: async (target) => {
-      sent.push([target, { type: "status" }]);
+    status: async (target, jobId) => {
+      sent.push([target, typeof jobId === "number" ? { type: "status", job_id: jobId } : { type: "status" }]);
       return { jobs: [] };
+    },
+    monitors: async (target) => {
+      sent.push([target, { type: "monitors" }]);
+      return { monitors: [] };
     },
     schedules: async (target) => {
       sent.push([target, { type: "list" }]);
@@ -93,10 +101,13 @@ function rig(sources, modules, o = {}) {
     },
     reflect: async (target, args) => {
       reflected.push([target, args]);
-      return { id: target, sentence: `${target} reflected`, n: reflected.length };
+      const cut = o.cut?.("reflect");
+      if (cut) return cut;
+      return { id: target, ...(o.parent !== undefined ? { parent_id: o.parent } : {}), sentence: `${target} reflected`, n: reflected.length };
     },
-    watch: (src) => {
+    watch: (src, fn) => {
       watching.push(src);
+      ears.push([src, fn]);
       return () => watching.splice(watching.indexOf(src), 1);
     },
   };
@@ -105,7 +116,7 @@ function rig(sources, modules, o = {}) {
     gl: o.gl ?? (() => () => {}),
     files: () => () => {},
     preview: () => () => {},
-    onReconnect: () => () => {},
+    onReconnect: o.onReconnect ?? (() => () => {}),
     skin: ":root{}",
   };
   const r = new Renderers({
@@ -116,7 +127,7 @@ function rig(sources, modules, o = {}) {
     load: async (src) => modules[src],
     ...(o.placeOf !== undefined ? { placeOf: o.placeOf } : {}),
   });
-  return { r, sent, reflected, watching };
+  return { r, sent, reflected, watching, emit: (src, ev) => ears.filter(([s]) => s === src).forEach(([, fn]) => fn(ev)) };
 }
 
 test("mount_gets_a_shadow_root_and_ctx", async () => {
@@ -223,10 +234,15 @@ test("page_jobs_and_schedules_are_the_legs_own_reads_of_the_holder", async () =>
   const { r, sent } = rig({ agents: "L" }, { L: { mount: (c) => void (ctx = c) } });
   await r.mount("agents", new El("div"), { name: "agents" });
   const page = ctx.page;
-  assert.deepEqual(await page.jobs("worker_exec"), { jobs: [] });
-  assert.deepEqual(sent[sent.length - 1], ["worker_exec", { type: "status" }]);
-  assert.deepEqual(await page.schedules("cadencer"), { schedules: [] });
-  assert.deepEqual(sent[sent.length - 1], ["cadencer", { type: "list" }]);
+  assert.deepEqual(await page.jobs("box"), { jobs: [] });
+  assert.deepEqual(sent[sent.length - 1], ["box", { type: "status" }]);
+  assert.deepEqual(await page.schedules("timer"), { schedules: [] });
+  assert.deepEqual(sent[sent.length - 1], ["timer", { type: "list" }]);
+  // #1290: one job's full row, and the agent's monitors, the same way
+  await page.jobs("box", 7);
+  assert.deepEqual(sent[sent.length - 1], ["box", { type: "status", job_id: 7 }]);
+  assert.deepEqual(await page.monitors("box"), { monitors: [] });
+  assert.deepEqual(sent[sent.length - 1], ["box", { type: "monitors" }]);
 });
 
 // #1002: a watch of another agent ends with the frame that made it, as its own events' ear does
@@ -235,11 +251,11 @@ test("page_watch_of_another_agent_ends_with_the_frame", async () => {
   const { r, watching } = rig({ agents: "L" }, { L: { mount: (c) => void (ctx = c) } });
   await r.mount("agents", new El("div"), { name: "agents" });
   const page = ctx.page;
-  const off = page.watch("worker_exec", () => {});
-  page.watch("cadencer", () => {});
-  assert.deepEqual([...watching].sort(), ["cadencer", "worker_exec"]);
+  const off = page.watch("box", () => {});
+  page.watch("timer", () => {});
+  assert.deepEqual([...watching].sort(), ["box", "timer"]);
   off();
-  assert.deepEqual(watching, ["cadencer"], "its own off ends one watch");
+  assert.deepEqual(watching, ["timer"], "its own off ends one watch");
   r.unmount("agents");
   await flush();
   assert.deepEqual(watching, [], "the frame's end ends the rest");
@@ -380,4 +396,59 @@ test("page_keep_holds_one_value_per_agent_over_unmount_and_reconnect_ends_with_t
   let back = 0;
   const off = seen[2].page.onReconnect(() => void back++);
   assert.equal(typeof off, "function");
+});
+
+// #1327: an agent shown as a guest (no cell of this canvas) keeps its value too; a card does not
+test("page_keep_holds_a_guests_value_over_a_switch_away_and_back", async () => {
+  const seen = [];
+  const { r } = rig({ chat_1: "C" }, { C: { mount: (c) => void seen.push(c) } });
+  const host = new El("div");
+  const make = () => ({ draft: "" });
+  await r.mount("chat_1", host, { name: "c" }, "guest:chat_1");
+  const kept = seen[0].page.keep(make);
+  r.unmount("guest:chat_1");
+  await r.mount("chat_1", host, { name: "c" }, "guest:chat_1");
+  assert.equal(seen[1].page.keep(make), kept);
+  r.embed("chat_1", new El("div"));
+  await flush();
+  assert.notEqual(seen[2].page.keep(make), kept, "a card's own");
+  r.unmount("guest:chat_1", true);
+  await r.mount("chat_1", host, { name: "c" }, "guest:chat_1");
+  assert.notEqual(seen[3].page.keep(make), kept, "its agent went");
+});
+
+// #1327 (#339): the kernel tells an agent's parent that it went; a card of it says so at once
+test("a_card_of_a_deleted_agent_says_deleted_and_its_view_is_taken_down", async () => {
+  let down = null;
+  const { r, watching, emit } = rig({ panel: "P" }, { P: { mount: (c) => () => void (down = c.agent.gone()) } }, { parent: "holder" });
+  const card = new El("div");
+  r.embed("panel", card);
+  for (let i = 0; i < 4; i++) await flush();
+  assert.deepEqual(watching, ["holder"]);
+  emit("holder", { type: "agent_deleted", id: "other", meta: null });
+  assert.equal(down, null, "another agent went");
+  emit("holder", { type: "agent_deleted", id: "panel", meta: null });
+  assert.equal(down, true, "its view is down, and knows its agent went");
+  assert.equal(card.shadowRoot.find("name-only")?.textContent, "panel");
+  assert.equal(card.shadowRoot.find("refused-why")?.textContent, "deleted");
+  assert.deepEqual(watching, [], "it watches nothing more");
+});
+
+// #1327: the reads of a view are cut when the socket closes under them
+test("a_view_whose_read_the_socket_cut_is_drawn_when_the_socket_is_back", async () => {
+  const page = fakePage(), cut = { error: "the page's socket closed", reason: "transport_error" };
+  const mounts = [], left = { renderer: 1, reflect: 1 };
+  const { r } = rig({ p: "A" }, { A: { mount: (c) => void mounts.push(c.reflect.id) } }, {
+    onReconnect: page.onReconnect,
+    cut: (read) => (left[read]-- > 0 ? cut : null),
+  });
+  const host = new El("div");
+  await r.mount("p", host, { name: "panel" });
+  assert.equal(host.shadowRoot.find("refused-why")?.textContent, cut.error);
+  page.reconnect(); // this time the agent's own reflect is cut
+  for (let i = 0; i < 4; i++) await flush();
+  assert.deepEqual(mounts, [], "a view is not handed a cut read");
+  page.reconnect();
+  for (let i = 0; i < 4; i++) await flush();
+  assert.deepEqual([mounts, page.listening()], [["p"], 0], "drawn once, and it waits for nothing more");
 });

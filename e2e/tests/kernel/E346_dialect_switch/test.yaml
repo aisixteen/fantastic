@@ -1,0 +1,10 @@
+# WHAT to measure and HOW LONG to allow. NO MODEL: scripted OpenAI-compatible servers play the
+# models of the kernel's own ai_chat.tools chats over vllm_backend providers, driven over web_rest.
+id: dialect_switch
+group: kernel
+title: "a chat changes its call form over restarts (#1313): json, xml, a model's own form and back; its whole history goes out in the active one"
+runner: probe.rs
+runtimes: [rust]
+costs: free
+limits:
+  idle_seconds: 120

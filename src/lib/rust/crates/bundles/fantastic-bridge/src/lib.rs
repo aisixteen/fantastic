@@ -49,6 +49,10 @@
 //!                                        — the forward's result (#795): settles the
 //!                                        pending forward `re` (`secret`: dotted
 //!                                        paths into `data`, noted as its reply marks)
+//! inbound   {type:"event", payload:{type:"events_dropped"}}
+//!                                        — the far side dropped live events of this
+//!                                        connection: re-emitted on this bridge's
+//!                                        inbox, so its watchers read the state again
 //! inbound   {type:"error", id, error}    — read loop settles the pending forward with it
 //! inbound   {type:"event", src, payload} — re-emitted (payload + `src`) on this bridge's
 //!                                        inbox ONLY for a subscribed `src`, else dropped
@@ -83,7 +87,7 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use tokio::sync::Mutex as AsyncMutex;
 
 pub mod record;
@@ -230,6 +234,26 @@ pub(crate) struct Served {
 }
 
 impl BridgeState {
+    fn new(
+        agent_id: &AgentId,
+        transport: Arc<dyn BridgeTransport>,
+        transport_kind: String,
+        watching: HashSet<String>,
+    ) -> Self {
+        Self {
+            transport,
+            transport_kind,
+            read_task: AsyncMutex::new(None),
+            pending: Mutex::new(HashMap::new()),
+            // this boot's correlator nonce; the count restarts under it
+            corr_prefix: new_corr_prefix(agent_id),
+            corr_counter: AtomicU64::new(0),
+            down_emitted: std::sync::atomic::AtomicBool::new(false),
+            watching: Mutex::new(watching),
+            served: Mutex::new(HashMap::new()),
+        }
+    }
+
     fn pending_count(&self) -> usize {
         self.pending.lock().expect("pending poisoned").len()
     }
@@ -520,6 +544,12 @@ macro_rules! bridge_handler {
 
             async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
                 let _ = shutdown_reply(agent_id, kernel).await;
+                kernel
+                    .extension::<WsDialing>("bridge.ws_dialing")
+                    .0
+                    .lock()
+                    .expect("ws dialing poisoned")
+                    .remove(agent_id);
                 Ok(())
             }
 
@@ -743,6 +773,19 @@ fn reflect_reply(family: Family, agent_id: &AgentId, kernel: &Kernel) -> Value {
 /// What runs with a boot's reply ([`boot_relay`]).
 type BootDone = Box<dyn FnOnce(Value) -> futures_util::future::BoxFuture<'static, ()> + Send>;
 
+/// ONE DIAL AT A TIME PER `ws` LEG (#1329), held from the check for a live link until the
+/// new one is published: a `boot` that meets the leg's own redial finds that link instead
+/// of making another. The far side keeps one connection per calling kernel and ends the
+/// other for good. Kept ON the kernel.
+#[derive(Default)]
+struct WsDialing(Mutex<HashMap<AgentId, Arc<AsyncMutex<()>>>>);
+
+fn ws_dialing(kernel: &Kernel, agent_id: &AgentId) -> Arc<AsyncMutex<()>> {
+    let on_kernel = kernel.extension::<WsDialing>("bridge.ws_dialing");
+    let mut legs = on_kernel.0.lock().expect("ws dialing poisoned");
+    Arc::clone(legs.entry(agent_id.clone()).or_default())
+}
+
 /// `boot` / `reconnect` as a CALL: a `ws` leg's dial is its own I/O and answers now; a
 /// relay leg's dial reads its password first, a STEP (#795), so the call defers and
 /// its steps settle it (nothing settles in a kernel bookkeeping run: the steps run).
@@ -757,7 +800,19 @@ async fn boot_call(
         let _ = shutdown_reply(agent_id, kernel).await;
     }
     match family {
-        Family::Ws => Some(boot_ws(agent_id, kernel, HashSet::new()).await),
+        Family::Ws => {
+            let dialing = ws_dialing(kernel, agent_id);
+            let _one = dialing.lock().await;
+            let v = boot_ws(agent_id, kernel, HashSet::new()).await;
+            // a record that names an address: the dial failed, not the leg
+            if v.get("error").is_some()
+                && meta_string(agent_id, kernel, "transport").as_deref() == Some("ws")
+                && ws_url(agent_id, kernel).is_ok()
+            {
+                redial_first(agent_id, kernel).await;
+            }
+            Some(v)
+        }
         Family::Relay => {
             let settle = fantastic_ai::steps::deferred(kernel);
             boot_relay(
@@ -789,7 +844,8 @@ fn boot_kind(agent_id: &AgentId, kernel: &Kernel) -> Result<String, Value> {
 
 /// A `ws` leg's `boot`, with the remote agents a dropped link was watching: the new
 /// link asks the far side for each of them again, so a watcher of this leg keeps
-/// receiving without subscribing anew. A plain `boot` carries none.
+/// receiving without subscribing anew. A plain `boot` carries none. The caller holds the
+/// leg's [`ws_dialing`].
 ///
 /// Boxed: the read loop `boot` spawns redials through this very function, and a
 /// boxed `Send` future breaks the cycle the compiler would otherwise chase.
@@ -894,18 +950,12 @@ fn booted<'a>(
     carried: HashSet<String>,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Value> + Send + 'a>> {
     Box::pin(async move {
-        let state = Arc::new(BridgeState {
-            transport: Arc::clone(&transport),
-            transport_kind: kind.clone(),
-            read_task: AsyncMutex::new(None),
-            pending: Mutex::new(HashMap::new()),
-            // this boot's correlator nonce; the count restarts under it
-            corr_prefix: new_corr_prefix(agent_id),
-            corr_counter: AtomicU64::new(0),
-            down_emitted: std::sync::atomic::AtomicBool::new(false),
-            watching: Mutex::new(carried.clone()),
-            served: Mutex::new(HashMap::new()),
-        });
+        let state = Arc::new(BridgeState::new(
+            agent_id,
+            Arc::clone(&transport),
+            kind.clone(),
+            carried.clone(),
+        ));
 
         // HELLO FIRST: the far `web_ws` registers this connection as this kernel's
         // leg, so its agents reach ours as `<guid>|<agent>` — at every boot, so a
@@ -955,11 +1005,8 @@ fn booted<'a>(
     })
 }
 
-/// Build the ws transport — `host` explicit, nothing guessed.
-async fn build_ws_transport(
-    agent_id: &AgentId,
-    kernel: &Arc<Kernel>,
-) -> Result<Arc<dyn BridgeTransport>, String> {
+/// The address a ws leg's record names — `host` explicit, nothing guessed.
+fn ws_url(agent_id: &AgentId, kernel: &Kernel) -> Result<String, String> {
     let peer_id = meta_string(agent_id, kernel, "peer_id")
         .ok_or_else(|| REFUSALS.text("peer_id_required").to_string())?;
     let port = meta_value(agent_id, kernel, "port")
@@ -967,7 +1014,15 @@ async fn build_ws_transport(
         .ok_or_else(|| REFUSALS.text("port_required").to_string())?;
     let host = meta_string(agent_id, kernel, "host")
         .ok_or_else(|| REFUSALS.text("host_required").to_string())?;
-    let url = format!("ws://{host}:{port}/{peer_id}/ws");
+    Ok(format!("ws://{host}:{port}/{peer_id}/ws"))
+}
+
+/// Build the ws transport: dial the record's address.
+async fn build_ws_transport(
+    agent_id: &AgentId,
+    kernel: &Arc<Kernel>,
+) -> Result<Arc<dyn BridgeTransport>, String> {
+    let url = ws_url(agent_id, kernel)?;
     WsTransport::connect(&url)
         .await
         .map(|t| t as Arc<dyn BridgeTransport>)
@@ -1087,6 +1142,7 @@ fn relay_args(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<RelayArgs, Str
 fn transport_error_text(e: &TransportError) -> String {
     match e {
         TransportError::ConnectionClosed(m) | TransportError::Other(m) => m.clone(),
+        TransportError::Dropped => REFUSALS.text("transport_closed").to_string(),
     }
 }
 
@@ -1251,25 +1307,29 @@ async fn watch_remote_reply(
             )
         }
     };
-    if kind == "unwatch" {
-        state
-            .watching
-            .lock()
-            .expect("watching poisoned")
-            .remove(target);
-    }
+    // Held before asking: the read loop may get the far side's refusal, or an event,
+    // before this verb resumes.
+    let added = {
+        let mut watching = state.watching.lock().expect("watching poisoned");
+        if kind == "watch" {
+            watching.insert(target.to_string())
+        } else {
+            watching.remove(target);
+            false
+        }
+    };
     let frame = json!({ "type": kind, "src": target });
     if let Err(e) = state.transport.send_frame(frame).await {
+        if added {
+            state
+                .watching
+                .lock()
+                .expect("watching poisoned")
+                .remove(target);
+        }
         return json!({
             "error": REFUSALS.render("remote_send_failed", &[("kind", &kind.to_string()), ("e", &transport_error_text(&e))])
         });
-    }
-    if kind == "watch" {
-        state
-            .watching
-            .lock()
-            .expect("watching poisoned")
-            .insert(target.to_string());
     }
     let key = if kind == "watch" {
         "watching"
@@ -1382,12 +1442,17 @@ async fn serve_inbound_call(
             })
             .await;
         let data = fantastic_io_bridge::inbound::ack_value(&ack);
-        let _ = state
+        let sent = state
             .transport
-            .send_frame(json!({"type": "reply", "id": corr_id, "data": data}))
+            .send_held(transport::Frame::Text(
+                json!({"type": "reply", "id": corr_id, "data": data}),
+            ))
             .await;
         if ack.status != fantastic_kernel::Status::Accepted {
             // refused at launch: the refusal is the whole answer
+            if let Err(e) = sent {
+                answer_not_sent(&state, &corr_id, ack.status, &e).await;
+            }
             open.lock().expect("open calls poisoned").remove(&corr_id);
             return;
         }
@@ -1415,10 +1480,8 @@ async fn ship_settle(state: &Arc<BridgeState>, corr_id: &str, out: fantastic_ker
         payload["secret"] = json!(out.secret);
     }
     let mut env = json!({"type": "event", "payload": payload});
-    match out.body {
-        None => {
-            let _ = state.transport.send_frame(env).await;
-        }
+    let frame = match out.body {
+        None => transport::Frame::Text(env),
         Some(reply_body) => {
             // Binary settle frame — the body rides raw at `["payload", "data", …its
             // slot]` (`…, "bytes"]` for a `read_stream` chunk), `null` there on the
@@ -1429,9 +1492,38 @@ async fn ship_settle(state: &Arc<BridgeState>, corr_id: &str, out: fantastic_ker
                 reply_body.bytes,
             );
             let _ = fantastic_bundle::path::place(&mut env, &at.path, Value::Null);
-            let _ = state.transport.send_binary(env, at).await;
+            transport::Frame::Binary(env, at)
         }
+    };
+    if let Err(e) = state.transport.send_held(frame).await {
+        answer_not_sent(state, corr_id, out.status, &e).await;
     }
+}
+
+/// An answer whose own write failed is not sent again (the peer may never take it): the
+/// caller is told so in its place, once.
+async fn answer_not_sent(
+    state: &Arc<BridgeState>,
+    corr_id: &str,
+    status: fantastic_kernel::Status,
+    e: &TransportError,
+) {
+    let text = REFUSALS.render(
+        "answer_not_sent",
+        &[("status", status.as_str()), ("e", &transport_error_text(e))],
+    );
+    let out = fantastic_kernel::Outcome::new(
+        None,
+        fantastic_kernel::Status::Errored,
+        fantastic_kernel::refusal(fantastic_kernel::refusal::TRANSPORT_ERROR, text),
+    );
+    let payload = fantastic_io_bridge::inbound::settle_payload(json!(corr_id), &out);
+    let _ = state
+        .transport
+        .send_held(transport::Frame::Text(
+            json!({"type": "event", "payload": payload}),
+        ))
+        .await;
 }
 
 /// Every event already queued for a watch the far side holds through this leg,
@@ -1440,7 +1532,7 @@ async fn ship_settle(state: &Arc<BridgeState>, corr_id: &str, out: fantastic_ker
 async fn flush_served(
     state: &Arc<BridgeState>,
 ) -> Vec<tokio::sync::OwnedMutexGuard<fantastic_kernel::inbox::InboxReceiver>> {
-    let readers: Vec<(
+    let mut readers: Vec<(
         String,
         Arc<AsyncMutex<fantastic_kernel::inbox::InboxReceiver>>,
     )> = state
@@ -1450,6 +1542,8 @@ async fn flush_served(
         .iter()
         .map(|(src, s)| (src.clone(), Arc::clone(&s.rx)))
         .collect();
+    // one order for every settle: two that hold queues in two orders wait for each other
+    readers.sort_by(|a, b| a.0.cmp(&b.0));
     let mut held = Vec::with_capacity(readers.len());
     for (src, rx) in readers {
         let mut g = rx.lock_owned().await;
@@ -1470,11 +1564,11 @@ async fn send_event(
 ) -> Result<(), TransportError> {
     let mut env = json!({"type": "event", "src": src, "payload": item.payload});
     match item.body {
-        None => transport.send_frame(env).await,
+        None => transport.send_held(transport::Frame::Text(env)).await,
         Some(b) => {
             let at = Blob::new(b.nested_in("payload"), b.bytes);
             let _ = fantastic_bundle::path::place(&mut env, &at.path, Value::Null);
-            transport.send_binary(env, at).await
+            transport.send_held(transport::Frame::Binary(env, at)).await
         }
     }
 }
@@ -1542,9 +1636,9 @@ async fn serve_watch(leg: &AgentId, state: &Arc<BridgeState>, kernel: &Arc<Kerne
                 {
                     let mut g = rx.lock().await;
                     while let Some(item) = g.try_recv() {
-                        if send_event(&transport, &tag, item).await.is_err() {
-                            return;
-                        }
+                        // one that did not go out is lost; the end of the link ends
+                        // this task ([`drop_served`])
+                        let _ = send_event(&transport, &tag, item).await;
                     }
                 }
                 ready.ready().await;
@@ -1605,7 +1699,8 @@ enum Wire {
     /// A call for this leg to serve (its frame is typed when it is served).
     Call,
     /// An event for an agent this leg watches on the far side (`src`), or — with
-    /// no `src` — one told to this connection: a forwarded call's `settle`.
+    /// no `src` — one told to this connection: a forwarded call's `settle`, or
+    /// `events_dropped`.
     Event {
         src: Option<String>,
         payload: Map<String, Value>,
@@ -1616,8 +1711,13 @@ enum Wire {
         data: Option<Value>,
         secret: Option<Value>,
     },
-    /// The far side's refusal of a call this leg forwarded.
-    Error { id: String, error: Option<Value> },
+    /// The far side's refusal of a call this leg forwarded, or — naming the agent
+    /// (`src`) — of a watch it asked for.
+    Error {
+        id: String,
+        src: Option<String>,
+        error: Option<Value>,
+    },
     /// The far side asks to watch one of this leg's agents.
     Watch,
     /// The far side gives a watch back.
@@ -1639,6 +1739,12 @@ async fn read_loop(
     loop {
         let frame = match state.transport.recv_frame().await {
             Ok(f) => f,
+            // The socket dropped under a transport that dials again by itself: the loop
+            // goes on, but the answers to the forwards in flight may be lost.
+            Err(TransportError::Dropped) => {
+                fail_pending(&kernel, &state, REFUSALS.text("transport_closed"));
+                continue;
+            }
             Err(TransportError::ConnectionClosed(_)) => break,
             Err(_) => break,
         };
@@ -1671,6 +1777,12 @@ async fn read_loop(
                 )));
             }
             Wire::Event { src: None, payload } => {
+                // The far side dropped live events: whoever watches through this leg
+                // is told where those events come.
+                if payload.get("type").and_then(Value::as_str) == Some("events_dropped") {
+                    kernel.emit(&agent_id, Value::Object(payload)).await;
+                    continue;
+                }
                 // A FORWARD'S SETTLE (#795): the far side acked the call frame, and
                 // its result comes as `{type: settle, re: <frame id>, status, data,
                 // secret?}` on this connection; it settles the pending forward.
@@ -1752,7 +1864,21 @@ async fn read_loop(
                     settle_forward(&kernel, d, data, body.and_then(|b| b.under("data")), marks);
                 }
             }
-            Wire::Error { id, error } => {
+            Wire::Error { id, src, error } => {
+                // A REFUSED `watch_remote`: forgotten, so no redial asks for it again,
+                // and told on the bridge's own inbox, where its events would have come.
+                let refused = src.is_some_and(|s| {
+                    let mut watching = state.watching.lock().expect("watching poisoned");
+                    watching.remove(&s)
+                });
+                if refused {
+                    let mut refusal = frame;
+                    if let Some(m) = refusal.as_object_mut() {
+                        m.remove("id");
+                    }
+                    kernel.emit(&agent_id, refusal).await;
+                    continue;
+                }
                 // The pending future RESOLVES with this value — the
                 // forward returns it verbatim, with no `bridge.forward:` prefix.
                 let err = fantastic_kernel::refusal::error_text(&json!({ "error": error }))
@@ -1806,6 +1932,17 @@ async fn read_loop(
     // loop is not a drop to heal: the memory transport is a test pair, and the
     // relay transport heals its own socket.
     if family == Family::Ws && state.transport_kind == "ws" {
+        // A link the far side ENDED (a newer connection of this kernel replaced it) is
+        // no drop: dialled again it would replace that one, and that one this, without
+        // end. The leg is as before its boot.
+        if state.transport.retired() {
+            let on_kernel = bridges(&kernel);
+            let mut live = on_kernel.lock();
+            if live.get(&agent_id).is_some_and(|c| Arc::ptr_eq(c, &state)) {
+                live.remove(&agent_id);
+            }
+            return;
+        }
         redial(&agent_id, &state, &kernel).await;
     }
 }
@@ -1836,12 +1973,14 @@ async fn redial(agent_id: &AgentId, dropped: &Arc<BridgeState>, kernel: &Arc<Ker
     // closing settles it, so `boot` rebuilds instead of answering `already`.
     dropped.transport.close().await;
     let watched = dropped.watching.lock().expect("watching poisoned").clone();
+    let dialing = ws_dialing(kernel, agent_id);
     let mut attempt = 0u32;
     loop {
         let wait = redial_delay(attempt);
         if !wait.is_zero() {
             tokio::time::sleep(wait).await;
         }
+        let _one = dialing.lock().await;
         let current = bridges(kernel).lock().get(agent_id).cloned();
         if !current.is_some_and(|c| Arc::ptr_eq(&c, dropped)) {
             return;
@@ -1854,6 +1993,32 @@ async fn redial(agent_id: &AgentId, dropped: &Arc<BridgeState>, kernel: &Arc<Ker
     }
 }
 
+/// A leg whose first dial failed redials as one whose link dropped ([`redial`]): its
+/// state holds no link yet, and a leg already redialling keeps its own.
+async fn redial_first(agent_id: &AgentId, kernel: &Arc<Kernel>) {
+    let state = Arc::new(BridgeState::new(
+        agent_id,
+        Arc::new(transport::NoLink),
+        "ws".to_string(),
+        HashSet::new(),
+    ));
+    // it was never up: no `bridge_down`
+    state.down_emitted.store(true, Ordering::SeqCst);
+    {
+        let on_kernel = bridges(kernel);
+        let mut live = on_kernel.lock();
+        if live.contains_key(agent_id) {
+            return;
+        }
+        live.insert(agent_id.clone(), Arc::clone(&state));
+    }
+    let (me, k, waiting) = (agent_id.clone(), Arc::clone(kernel), Arc::clone(&state));
+    let task = kernel.spawn_task(agent_id, "read_loop", async move {
+        redial(&me, &waiting, &k).await;
+    });
+    *state.read_task.lock().await = Some(task);
+}
+
 // ── memory transport test seam ──────────────────────────────────────
 
 /// Pending memory-transport injections keyed by the agent id that
@@ -1861,7 +2026,8 @@ async fn redial(agent_id: &AgentId, dropped: &Arc<BridgeState>, kernel: &Arc<Ker
 /// no record-level config (a Queue can't be serialized), so tests
 /// stash a paired half here and the bridge's `boot` consumes it.
 #[cfg(any(test, feature = "test-support"))]
-static INJECTED: OnceLock<Mutex<HashMap<AgentId, Arc<dyn BridgeTransport>>>> = OnceLock::new();
+static INJECTED: std::sync::OnceLock<Mutex<HashMap<AgentId, Arc<dyn BridgeTransport>>>> =
+    std::sync::OnceLock::new();
 
 #[cfg(any(test, feature = "test-support"))]
 fn injected_map() -> std::sync::MutexGuard<'static, HashMap<AgentId, Arc<dyn BridgeTransport>>> {

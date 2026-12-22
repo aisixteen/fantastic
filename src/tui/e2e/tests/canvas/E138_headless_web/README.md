@@ -18,4 +18,4 @@ The launch: one `canvas` run records `web` and the canvas agents; with the host 
 | a1 | headless serves the recorded `web` on its port: the canvas page answers 200 with HTML |
 | a2 | a declared route works: a call through the canvas's socket `/canvas_root/ws` answers (the canvas's `state`: its id, no error) |
 | b1 | a second agent's route on the same host: `static_files` serves a file that was allowed on it |
-| b2 | the process is headless: no `the canvas:` announcement after the headless start (the record alone served) |
+| b2 | the headless start names the page its recorded host serves (#1296): one `fantastic: the canvas:` line, on the recorded port |

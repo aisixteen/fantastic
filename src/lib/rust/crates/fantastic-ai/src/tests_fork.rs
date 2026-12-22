@@ -1071,3 +1071,38 @@ async fn fork_and_mark_refusals_put_sentence_in_error_code_in_reason() {
     assert_eq!(out["reason"], "locked", "{out}");
     assert_ne!(out["error"], out["reason"], "{out}");
 }
+
+/// #1325: the fork gets the bytes of the images its copied rows name, under its own key.
+#[tokio::test]
+async fn a_fork_holds_the_images_of_the_rows_it_copied() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, parent) = mk_kernel(&tmp, "fk_image").await;
+    as_agent(
+        parent.clone(),
+        crate::memory::put_bytes(&parent, &kernel, "img-7", "image/png", vec![1, 0, 2]),
+    )
+    .await
+    .expect("the image is kept");
+    let user = put_row(
+        &kernel,
+        &parent,
+        json!({"role": "user", "content": "look", "images": [{"type": "image", "ref": "img-7", "media_type": "image/png"}]}),
+    )
+    .await;
+    put_row(
+        &kernel,
+        &parent,
+        json!({"role": "assistant", "content": "a picture", "parent": user}),
+    )
+    .await;
+    let out = verb(&kernel, &parent, json!({"type": "subagent", "fork": true})).await;
+    assert_eq!(out["copied"], 2, "{out}");
+    let fork = AgentId::from(out["id"].as_str().expect("the fork's id"));
+    let (media, bytes) = as_agent(
+        fork.clone(),
+        crate::memory::get_bytes(&fork, &kernel, "img-7"),
+    )
+    .await
+    .expect("the fork's own copy of the image");
+    assert_eq!((media.as_str(), bytes), ("image/png", vec![1, 0, 2]));
+}

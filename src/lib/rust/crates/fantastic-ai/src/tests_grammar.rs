@@ -294,11 +294,16 @@ fn every_shape_round_trips_under_each_set_and_form() {
                 "the router reads the same call"
             );
             for d in [json_of(g), xml_of(g)] {
-                let text = (d.render)(std::slice::from_ref(&call))
+                let text = crate::dialect::written::calls_in(d, std::slice::from_ref(&call))
                     .unwrap_or_else(|e| panic!("{}: {e}", d.id));
-                let (prose, back) = (d.parse)(&text)
+                let (prose, back) = crate::dialect::written::read_in(d, &text)
                     .unwrap_or_else(|e| panic!("{} {}: {e}\n{text}", d.id, call.name));
-                assert_eq!(back, std::slice::from_ref(&call), "{}: {text}", d.id);
+                assert_eq!(
+                    back,
+                    crate::dialect::written::calls_said(d.id, std::slice::from_ref(&call)),
+                    "{}: {text}",
+                    d.id
+                );
                 assert!(prose.trim().is_empty(), "{}: {prose:?}", d.id);
                 let reports = check(&text, 1, d);
                 assert!(reports.is_empty(), "{}: {text}\n{reports:?}", d.id);
@@ -327,7 +332,7 @@ fn a_call_written_in_one_set_is_refused_by_the_other() {
     for (from, to) in [(sets()[0], sets()[1]), (sets()[1], sets()[0])] {
         let text = render_one(from, &call_in(from, &send));
         assert!(calls_of(to, &text).is_empty(), "{text}");
-        let (_, read) = (json_of(to).parse)(&text).expect("parses");
+        let (_, read) = crate::dialect::written::read_in(json_of(to), &text).expect("parses");
         assert!(read.is_empty(), "{text}: {read:?}");
         let reports = check(&text, 0, json_of(to));
         assert_eq!(reports.len(), 1, "{text}: {reports:?}");
@@ -349,8 +354,9 @@ fn an_xml_call_written_in_one_set_reads_no_call_in_the_other() {
         arguments: json!({}),
     };
     for (from, to) in [(sets()[0], sets()[1]), (sets()[1], sets()[0])] {
-        let text = (xml_of(from).render)(&[call_in(from, &done)]).expect("renders");
-        let (_, read) = (xml_of(to).parse)(&text).expect("parses");
+        let text = crate::dialect::written::calls_in(xml_of(from), &[call_in(from, &done)])
+            .expect("renders");
+        let (_, read) = crate::dialect::written::read_in(xml_of(to), &text).expect("parses");
         assert!(read.is_empty(), "{text}: {read:?}");
         assert!(calls_of(to, &text).is_empty(), "{text}");
     }
@@ -517,6 +523,106 @@ fn no_tag_or_delimiter_literal_is_left_in_the_readers_code() {
         "tag literals in the reader's code:\n{}",
         found.join("\n")
     );
+}
+
+/// NO PIECE OF A CALL in a text a model reads (#1313): a text shows a whole call, which the
+/// chat's dialect writes, or says it in words. How JSON holds a value is said to those who
+/// write JSON alone. The texts of every other crate are read too (#1322): what an agent answers
+/// is read by a chat of any dialect. Not a schema's own words, which name the fields a reply
+/// has, nor the scenario agents', which are such words.
+#[test]
+fn no_text_holds_a_piece_of_a_call() {
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = vec![src.join("res/refusals.txt")];
+    for dir in ["model_format/res/texts", "model_format/res/shared"] {
+        files.extend(
+            std::fs::read_dir(src.join(dir))
+                .expect("a folder")
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|e| e == "txt")),
+        );
+    }
+    assert!(files.len() > 60, "{} texts", files.len());
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let ours = files.len();
+    for dir in [crates.clone(), crates.join("bundles")] {
+        for e in std::fs::read_dir(dir).expect("a folder").flatten() {
+            if ["fantastic-ai", "fantastic-scenario-probes"]
+                .contains(&&*e.file_name().to_string_lossy())
+            {
+                continue;
+            }
+            for res in ["src/res", "src/refusal/res"] {
+                let texts = std::fs::read_dir(e.path().join(res))
+                    .into_iter()
+                    .flatten()
+                    .flatten();
+                files.extend(texts.map(|t| t.path()).filter(|p| {
+                    p.extension().is_some_and(|e| e == "txt")
+                        && !p.ends_with("schema.txt")
+                        && !p.ends_with("man.txt")
+                }));
+            }
+        }
+    }
+    assert!(
+        files.len() > ours + 15,
+        "{} texts of other crates",
+        files.len() - ours
+    );
+    let place = regex::Regex::new(r"\{[a-z_]+\}").expect("a place to fill");
+    let piece = regex::Regex::new(r#""[a-z_]+"\s*:|\{[a-z_]+\??(, [a-z_]+\??)+\}|\{[a-z_]+: "#)
+        .expect("a piece");
+    let mut found = Vec::new();
+    for f in files {
+        let text = std::fs::read_to_string(&f).expect("a text");
+        // a name in braces is filled; a call holds it as a number would stand
+        let text = place.replace_all(&text, "1");
+        for seg in crate::dialect::split(Grammar::shipped(), &text) {
+            let crate::dialect::Seg::Text(t) = seg else {
+                continue;
+            };
+            // a line that is JSON whole is a value, no piece
+            let whole = |l: &&str| serde_json::from_str::<Value>(l).is_ok();
+            for line in t.lines().filter(|l| piece.is_match(l) && !whole(l)) {
+                found.push(format!("{}: {line}", f.display()));
+            }
+        }
+    }
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+/// OUTSIDE THE DIALECT LAYER (#1313) no source of the crate writes the markup of any dialect,
+/// or asks which one is active: it works on parts.
+#[test]
+fn only_the_dialect_layer_knows_a_dialect() {
+    let mut marks: Vec<String> = crate::dialect::markup_of(Grammar::shipped())
+        .into_iter()
+        .flat_map(|(a, b)| [a, b])
+        .filter(|t| t.len() > 3)
+        .map(str::to_string)
+        .collect();
+    marks.extend(shipped_tags().into_iter().filter(|t| !t.contains("think")));
+    marks.extend([".dialect.id ==", ".dialect.id !=", ".dialect.holds"].map(String::from));
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let (mut dirs, mut found, mut lines) = (vec![src.clone()], Vec::new(), 0);
+    while let Some(dir) = dirs.pop() {
+        for e in std::fs::read_dir(&dir).expect("a folder").flatten() {
+            let (path, name) = (e.path(), e.file_name().to_string_lossy().to_string());
+            if path.is_dir() {
+                if name != "dialect" && name != "res" {
+                    dirs.push(path);
+                }
+            } else if name.ends_with(".rs") && !name.starts_with("tests") {
+                let text = std::fs::read_to_string(&path).expect("a source");
+                lines += code_of(&text).lines().count();
+                found.extend(literals_in(&name, &text, &marks));
+            }
+        }
+    }
+    assert!(lines > 10_000, "{lines} lines read");
+    assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
 /// THE NEGATIVE CONTROL of the scan (#928): a planted reader source that writes a shipped tag

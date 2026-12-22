@@ -7,10 +7,12 @@ driven over `web_rest`.
 The script: the chat reads a file over the fold size (a `file_bridge` `read`); its reply is a
 large reply, summarised before its first send (#868). The mock answers the summary task
 with thinking only (`Mock::task_answer`: the text is empty, as when a thinking model spends
-its budget thinking). Then a plain `done`, a second message, and a second `done`.
+its budget thinking) and holds the answer until a message has arrived (`Mock::hold_task`).
+Then a plain `done`, a `done` for that message, a last message, and its `done`.
 
 Checks: one summary task in the whole run; no `keep` row with an empty summary; the
-request after the summary folds the reply (no body) with no summary; each chat request
+request after the summary folds the reply (no body) with no summary and without the message that arrived during it, which
+the next request holds; each chat request
 extends the one before it byte for byte. The checks are listed in `probe.rs`'s header.
 
 ```sh

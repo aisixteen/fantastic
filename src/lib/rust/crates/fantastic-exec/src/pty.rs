@@ -7,13 +7,15 @@
 //! table: incremental UTF-8 decode (a multi-byte char split across reads is not
 //! `<?>` litter), writes in FULL and serialized per job (a bracketed paste is never
 //! truncated or interleaved), a bounded scrollback RING for re-attach, and VSCode's
-//! flow control (the reader pauses past [`HIGH_WATERMARK`] unacked chars; a
-//! streamer's `ack` resumes it under [`LOW_WATERMARK`]).
+//! flow control (once a viewer acks the job's output, the reader pauses past
+//! [`HIGH_WATERMARK`] unacked chars; its `ack` resumes it under
+//! [`LOW_WATERMARK`]).
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use fantastic_bundle::py_splitlines;
 use fantastic_kernel::refusal::{bad, refusal, with, NOT_FOUND, TRANSPORT_ERROR};
 use fantastic_kernel::{AgentId, Kernel};
 use serde_json::{json, Value};
@@ -45,12 +47,14 @@ struct PtyInner {
     rows: u16,
     ring: VecDeque<String>,
     ring_bytes: usize,
+    /// Lines the ring already dropped from its front.
+    ring_dropped: u64,
     unacked: usize,
     paused: bool,
-    /// A viewer's replay opened a re-attach grace: until its first ack or its stream's
-    /// end, the backlog does not pause the reader (the replay's own counts are not its
-    /// to ack yet).
-    reattach: bool,
+    /// No viewer has acked since the job started or was last replayed: until one does,
+    /// the backlog does not pause the reader. A watcher of the agent need not take this
+    /// job's output, and a replay's own counts are not its viewer's to ack yet.
+    grace: bool,
     eof: bool,
     decoder: encoding_rs::Decoder,
     paste_dir: Option<PathBuf>,
@@ -66,9 +70,10 @@ impl Pty {
                 rows,
                 ring: VecDeque::new(),
                 ring_bytes: 0,
+                ring_dropped: 0,
                 unacked: 0,
                 paused: false,
-                reattach: false,
+                grace: true,
                 eof: false,
                 decoder: encoding_rs::UTF_8.new_decoder_without_bom_handling(),
                 paste_dir: None,
@@ -82,9 +87,11 @@ impl Pty {
         self.st.lock().expect("pty poisoned")
     }
 
-    /// The ring's text NOW — what `tail`/`grep` read on a PTY job.
-    pub fn ring_text(&self) -> String {
-        self.lock().ring.iter().map(String::as_str).collect()
+    /// The ring's text NOW and how many lines it lost before it — what `tail`/`grep`
+    /// read on a PTY job.
+    pub fn ring_text(&self) -> (String, u64) {
+        let g = self.lock();
+        (g.ring.iter().map(String::as_str).collect(), g.ring_dropped)
     }
 
     /// `(cols, rows)` — for `status`.
@@ -102,39 +109,55 @@ impl Pty {
 
 /// THE JOB'S TASK for a PTY job. It owns the reader — reading
 /// HERE, never in a verb's dispatch, keeps every `output` emit in the job's own
-/// context — pauses it past the high-water mark until an `ack` wakes it, and ends
-/// at EOF with `job_done`.
+/// context — pauses it past a viewer's high-water mark until an `ack` wakes it, and
+/// settles the job at the command's exit with `job_done`. It reads on while a process
+/// the command left holds the terminal. Each read is marked on `printed`, which closes
+/// with this task.
 pub async fn pump(
     owner: AgentId,
     mut ready: jobs::Ready,
     mut child: sys::Child,
     pty: Arc<Pty>,
+    printed: tokio::sync::watch::Sender<()>,
     kernel: Arc<Kernel>,
 ) {
     // The job's id is this task's own id, sent once `start` has filed the row.
     let Some(job_id) = ready.id(&child).await else {
         return;
     };
+    // dropped at the job's end: it tells the monitors
+    let mut ready = Some(ready);
     let mut buf = vec![0u8; 4096];
+    // the command's exit, once seen, and its code
+    let mut exited: Option<Option<i32>> = None;
     loop {
-        let paused = {
-            let g = pty.lock();
-            if g.eof {
-                break;
+        // THE COMMAND'S EXIT IS NOT THE TERMINAL'S END: what it left running may hold
+        // the terminal open. The job ends once all the command printed is read.
+        if let Some(code) = exited {
+            if !pty.master.held() {
+                if let Some(ready) = ready.take() {
+                    end(&owner, job_id, ready, code, &pty, &kernel).await;
+                }
             }
-            g.paused
-        };
-        if paused {
-            pty.wake.notified().await;
-            continue;
         }
-        let n = match pty.master.read(&mut buf).await {
+        // no viewer's backlog holds a command that has exited
+        let paused = exited.is_none() && pty.lock().paused;
+        let read = tokio::select! {
+            r = pty.master.read(&mut buf), if !paused => Some(r),
+            () = pty.wake.notified(), if paused => None,
+            s = child.wait(), if exited.is_none() => {
+                exited = Some(s.ok().and_then(jobs::exit_code));
+                None
+            }
+        };
+        let n = match read {
+            None => continue,
             // EOF, or EIO once the child closed the slave: the program is done.
-            Ok(0) | Err(_) => {
+            Some(Ok(0) | Err(_)) => {
                 pty.lock().eof = true;
                 break;
             }
-            Ok(n) => n,
+            Some(Ok(n)) => n,
         };
         let (text, past_high) = {
             let mut g = pty.lock();
@@ -146,19 +169,22 @@ pub async fn pump(
             }
             ring_add(&mut g, &out);
             g.unacked += out.chars().count();
-            (out, g.unacked > HIGH_WATERMARK && g.reattach)
+            (out, g.unacked > HIGH_WATERMARK && !g.grace)
         };
-        // The grace belongs to the replaying viewer's stream: once nothing mirrors
-        // the job any more, that stream has ended and the backlog pauses as usual.
+        // The viewer that acked has left: with nothing mirroring the job nobody is there
+        // to ack, and what is printed is owed to no one until another does.
         if past_high && !kernel.has_watchers(&owner).await {
-            pty.lock().reattach = false;
+            let mut g = pty.lock();
+            g.unacked = 0;
+            g.grace = true;
         }
         {
             let mut g = pty.lock();
-            if g.unacked > HIGH_WATERMARK && !g.reattach {
+            if g.unacked > HIGH_WATERMARK && !g.grace {
                 g.paused = true;
             }
         }
+        printed.send_replace(());
         crate::monitor::feed_text(&kernel, &owner, job_id, &text);
         kernel
             .emit(
@@ -167,10 +193,27 @@ pub async fn pump(
             )
             .await;
     }
-    let code = child.wait().await.ok().and_then(jobs::exit_code);
+    if let Some(ready) = ready.take() {
+        let code = match exited {
+            Some(code) => code,
+            None => child.wait().await.ok().and_then(jobs::exit_code),
+        };
+        end(&owner, job_id, ready, code, &pty, &kernel).await;
+    }
+}
+
+/// THE JOB ENDED with `code`: its row finalised, its caller told, `job_done` out.
+async fn end(
+    owner: &AgentId,
+    job_id: fantastic_kernel::TaskId,
+    mut ready: jobs::Ready,
+    code: Option<i32>,
+    pty: &Pty,
+    kernel: &Arc<Kernel>,
+) {
     ready.disarm();
     {
-        let table = jobs::jobs(&kernel);
+        let table = jobs::jobs(kernel);
         let mut g = table.lock();
         if let Some(j) = g.get_mut(&(owner.clone(), job_id)) {
             j.exit_code = code;
@@ -183,13 +226,14 @@ pub async fn pump(
             };
         }
     }
-    if let Some(dir) = pty.lock().paste_dir.take() {
+    let pasted = pty.lock().paste_dir.take();
+    if let Some(dir) = pasted {
         let _ = fantastic_fs::remove(&dir, "", true);
     }
-    jobs::settle_run(&kernel, &owner, job_id);
+    jobs::settle_run(kernel, owner, job_id);
     kernel
         .emit(
-            &owner,
+            owner,
             json!({"type": "job_done", "job_id": job_id.get(), "exit_code": code,
                    "ok": code == Some(0)}),
         )
@@ -201,7 +245,13 @@ fn ring_add(g: &mut PtyInner, text: &str) {
     g.ring_bytes += text.len();
     while g.ring_bytes > PTY_RING {
         match g.ring.pop_front() {
-            Some(old) => g.ring_bytes -= old.len(),
+            Some(mut old) => {
+                g.ring_bytes -= old.len();
+                // The line still held at the cut is not lost, and a `\r\n` cut in two ends
+                // one line: count the lines up to the next char, less the one it is on.
+                old.push(g.ring.front().and_then(|t| t.chars().next()).unwrap_or(' '));
+                g.ring_dropped += py_splitlines(&old).len() as u64 - 1;
+            }
             None => break,
         }
     }
@@ -302,8 +352,8 @@ pub fn ack_reply(kernel: &Kernel, owner: &AgentId, job_id: i64, chars: u64) -> V
     };
     let (unacked, paused) = {
         let mut g = pty.lock();
-        // the re-attach grace ends at the viewer's first ack after its replay
-        g.reattach = false;
+        // the grace ends at a viewer's first ack
+        g.grace = false;
         g.unacked = g
             .unacked
             .saturating_sub(usize::try_from(chars).unwrap_or(usize::MAX));
@@ -340,7 +390,7 @@ pub fn output_reply(
         // streamed but never acked is owed to no one, so the backlog clears and
         // the reader resumes.
         g.unacked = 0;
-        g.reattach = true;
+        g.grace = true;
         if g.paused {
             g.paused = false;
             // the pump re-reads in the job's own context

@@ -351,7 +351,7 @@ fn markers(id: i64) -> Vec<(&'static str, Piece)> {
 /// The unfold call a marker written by `decl` holds, read by the dialect's parser, as the
 /// stored call text (our form) it gives on.
 fn unfold_call(decl: &Decl, marker: &str) -> String {
-    let (_, calls) = (decl.dialect.parse)(marker).unwrap_or_else(|e| {
+    let (_, calls) = crate::dialect::written::read_in(decl.dialect, marker).unwrap_or_else(|e| {
         panic!(
             "{}: the unfold call is refused: {e} in {marker}",
             decl.name()
@@ -400,8 +400,8 @@ fn every_marker_names_its_id_and_the_recall_call() {
                 decl.name()
             );
             assert_eq!(
-                crate::tool_parse::typed::integer("id", &a["payload"]["id"]).ok(),
-                Some(id),
+                a["payload"]["id"].to_string().trim_matches('"'),
+                id.to_string(),
                 "{} {kind}: {call}",
                 decl.name()
             );
@@ -577,8 +577,14 @@ fn every_dialect_writes_the_sections_that_show_a_call_in_its_own_form() {
                 for f in crate::dialect::scan(Grammar::shipped(), t) {
                     if let crate::dialect::Body::Call(c) = f.body {
                         let ours = crate::dialect::render_one(Grammar::shipped(), &c);
+                        // a form may hold our object whole inside its own marks
+                        let theirs = decl
+                            .dialect
+                            .write(crate::dialect::Say::Calls(&[c]))
+                            .expect("writes");
+                        assert_ne!(theirs, ours, "{} {s:?}", decl.name());
                         assert!(
-                            !shown.contains(&ours),
+                            !shown.replace(&theirs, "").contains(&ours),
                             "{} {s:?}: a call of ours is left in {shown}",
                             decl.name()
                         );

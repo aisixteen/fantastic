@@ -16,7 +16,7 @@
 //!   2. a sibling with no line gets the unknown answer from `creds` and from each provider.
 
 use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel};
-use fantastic_e2e::lines::{all, is_unknown};
+use fantastic_e2e::lines::{all, is_unknown_to_agent};
 use fantastic_e2e::mocks::{Mock, Provider, DONE};
 use fantastic_e2e::fixtures::passes::run_pass;
 use fantastic_e2e::fixtures::{get, provider as provider_line, text_of, token_hex};
@@ -94,7 +94,7 @@ async fn steps(hk: &mut HostKernel, mocks: &[(&'static str, Mock)], key: &str, w
     c.need(rec["id"] == KEYLESS && !fantastic_e2e::value::truthy(&kr["can"]),
            format!("create {KEYLESS} (no line): {}", short(&rec, 200)));
     let got = via(hk, KEYLESS, "creds", json!({"type": "get", "ref": "vllm"})).await?;
-    c.need(is_unknown(&got, "creds") && !got.to_string().contains(key),
+    c.need(is_unknown_to_agent(&got, "creds") && !got.to_string().contains(key),
            format!("{KEYLESS} holds no `creds` line: the store answers it unknown: {}", short(&got, 200)));
 
     for (p, _kind, module, fields, read) in providers() {
@@ -111,7 +111,7 @@ async fn steps(hk: &mut HostKernel, mocks: &[(&'static str, Mock)], key: &str, w
         let rec = hk.create(prec).await?;
         c.need(rec["id"] == pid.as_str(), format!("{p}: create provider: {}", short(&rec, 200)));
         let got = via(hk, KEYLESS, &pid, json!({"type": "complete", "messages": [{"role": "user", "content": "hi"}]})).await?;
-        c.need(is_unknown(&got, &pid), format!("{p}: {KEYLESS} holds no line on the provider: unknown: {}", short(&got, 200)));
+        c.need(is_unknown_to_agent(&got, &pid), format!("{p}: {KEYLESS} holds no line on the provider: unknown: {}", short(&got, 200)));
         let cw = read.get("context_window").or_else(|| fields.get("context_window")).cloned();
         let rec = hk
             .create(json!({"parent_id": "rest", "handler_module": "ai_chat.tools", "id": aid,

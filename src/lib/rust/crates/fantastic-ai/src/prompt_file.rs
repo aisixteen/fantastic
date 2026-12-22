@@ -7,10 +7,11 @@
 //! only — every read and watch is its own gated send, so its own `can` holds a line
 //! on the view (`read`, `watch`). It watches the view through a private inbox and
 //! arms the view's change relay (`watch`): a `changed` event for the path marks the
-//! text STALE, and the next pass reads it again — no restart, and no read on a pass
-//! nothing changed. RAM only: armed on the first pass that needs it, re-armed when
-//! the record names another view or path, dropped when either field is cleared
-//! or the agent deleted. The reason a set file is unusable is also the agent's
+//! text STALE, and the next pass reads it again — until the run's first request fixes
+//! the system block (#868): from then on the file is neither watched nor read, and an
+//! edit of it is the block after the chat restarts. RAM only: armed on the first pass
+//! that needs it, re-armed when the record names another view or path, dropped when the
+//! block is fixed, either field is cleared or the agent deleted. The reason a set file is unusable is also the agent's
 //! `system_prompt_file_error` until a read succeeds.
 
 use std::collections::HashMap;
@@ -101,7 +102,8 @@ type Next<R> = Box<dyn FnOnce(R) -> futures_util::future::BoxFuture<'static, ()>
 /// view or path), the file read again when the view reported it changed — each call a
 /// step, whose settle is the next one; then `next`. Nothing is looked up when
 /// `system_prompt_file` is not set (the default block), and a file held before is
-/// dropped; nor when the record's own `system_prompt` is in force. What the pass then
+/// dropped; nor when the record's own `system_prompt` is in force, or the run's block is
+/// fixed already (#868). What the pass then
 /// reads is [`current`].
 pub(crate) async fn refresh<R, F, Fut>(self_id: &AgentId, kernel: &Arc<Kernel>, rec: R, next: F)
 where
@@ -109,6 +111,17 @@ where
     F: FnOnce(R) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
+    // the run's block is fixed: nothing would use the file, so it is let go
+    let fixed = crate::state::existing(kernel, self_id).is_some_and(|s| {
+        s.system_block
+            .lock()
+            .expect("system_block poisoned")
+            .is_some()
+    });
+    if fixed {
+        drop_file(self_id, kernel).await;
+        return next(rec).await;
+    }
     let meta = crate::helpers::agent_meta(self_id, kernel);
     // the record's own `system_prompt` beats the file: nothing is looked up then
     if crate::record::record_system_prompt(&meta).is_some() {

@@ -98,7 +98,7 @@ pub(crate) enum Basis {
     Wide,
 }
 
-/// The slot a partial evaluation leaves unknown: [`Cedar::decide_all`] answers whether every
+/// The slot of a line that may hold a `*`: [`Cedar::decide_all`] answers whether every
 /// value of it is allowed (a `*` slot).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Slot {
@@ -595,8 +595,10 @@ impl Cedar {
             == Decision::Allow
     }
 
-    /// Does `ps` allow `principal` every value of `slot` on `resource`? A partial
-    /// evaluation with the verb (`call`) or the field (`update`) unknown.
+    /// Does `ps` allow `principal` every value of `slot` on `resource`? For the verb
+    /// (`call`) a partial evaluation with it unknown. For the field (`update`) the field `*`:
+    /// a permit that lists fields never lists it ([`in_list`]), and the structure fields
+    /// ([`STRUCTURE`]), which nobody updates, do not count against every field.
     pub(crate) fn decide_all(
         &self,
         ps: &PolicySet,
@@ -605,18 +607,16 @@ impl Cedar {
         slot: Slot,
         resource: &AgentId,
     ) -> bool {
-        let (i, key) = match slot {
-            Slot::Verb => (0, "verb"),
-            Slot::Field => (1, "field"),
-        };
-        let Ok(ctx) =
-            Context::from_pairs([(key.to_string(), RestrictedExpression::new_unknown(key))])
-        else {
+        if slot == Slot::Field {
+            return self.decide(ps, es, principal, &Act::Update("*".to_string()), resource);
+        }
+        let verb = RestrictedExpression::new_unknown("verb");
+        let Ok(ctx) = Context::from_pairs([("verb".to_string(), verb)]) else {
             return false;
         };
         let Ok(req) = Request::new(
             self.uid(principal.as_str()),
-            self.actions[i].clone(),
+            self.actions[0].clone(),
             self.uid(resource.as_str()),
             ctx,
             None,

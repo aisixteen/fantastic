@@ -25,6 +25,8 @@ pub struct Record {
         )
     ))]
     pub allow: Option<Vec<String>>,
+    /// `file` or `folder`: the record is a VIEW, which shows the one `path` of its `bridge`. Absent, the record is a bridge.
+    pub view: Option<String>,
     /// A view's bridge: the agent id of the file bridge it shows.
     pub bridge: Option<String>,
     /// A view's path, relative to its bridge's root.

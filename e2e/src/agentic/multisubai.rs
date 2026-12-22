@@ -38,7 +38,7 @@ use crate::ai::wire::{self, HOME};
 use crate::fixtures;
 use crate::host::{Faces, HostKernel};
 use crate::kernel_fx::content_text;
-use crate::lines::{self, is_unknown};
+use crate::lines::{self, is_unknown, is_unknown_to_agent};
 use crate::stores::{CREDS, MEMORY};
 use crate::verdict::Outcome;
 use crate::Result;
@@ -392,7 +392,7 @@ async fn build(rig: &Rig, bk: &Backend, p: &Puzzle, ctx: u64) -> Result<()> {
     notes_agent(rig).await?;
     oracle_agents(k, p).await?;
     for (i, sid) in SOLVERS.iter().enumerate() {
-        make_chat(k, bk, &solver_chat(sid, i, ctx), None, None).await?;
+        make_chat(k, bk, &solver_chat(sid, i, ctx), None).await?;
     }
     peer_lines(k).await
 }
@@ -436,7 +436,7 @@ async fn peer_lines(k: &HostKernel) -> Result<()> {
             json!({"type": "ask", "question": "clue"}),
         )
         .await?;
-        if !is_unknown(&r, oid) {
+        if !is_unknown_to_agent(&r, oid) {
             return Err(format!(
                 "solver_1's lines reached {oid}: {}",
                 crate::value::cut(&r.to_string(), 200)
@@ -816,11 +816,13 @@ fn record_split(bk: &Backend) -> (Map<String, Value>, Map<String, Value>) {
 /// solver's PROVIDER (copied from `brain_prov`).
 fn copy_fields(bk: &Backend) -> (Vec<String>, Vec<String>) {
     let (prov, chat) = record_split(bk);
-    let mut copy: Vec<String> = Vec::new();
-    if chat.contains_key("model") {
-        copy.push("model".into());
+    // every field the plug puts on a chat (its call form among them, #1149)
+    let mut copy: Vec<String> = chat.keys().cloned().collect();
+    for k in ["provider_id", "memory_store_id", "context_window"] {
+        if !copy.iter().any(|c| c == k) {
+            copy.push(k.into());
+        }
     }
-    copy.extend(["provider_id", "memory_store_id", "context_window"].map(String::from));
     let mut prov_copy: Vec<String> = prov.keys().cloned().collect();
     prov_copy.push("memory_store_id".into());
     (copy, prov_copy)
@@ -1064,7 +1066,7 @@ async fn wire_builder(k: &HostKernel, bk: &Backend, aid: &str, b: &mut Build) ->
         json!({"type": "update_agent", "id": SOLVERS[0], "can": {CREDS: lines::all()}}),
     )
     .await?;
-    if !((r["reason"] == "not_allowed" && r["arg"] == "can") || is_unknown(&r, CREDS)) {
+    if !((r["reason"] == "not_allowed" && r["arg"] == "can") || is_unknown_to_agent(&r, CREDS)) {
         return Err(format!("a line the writer lacks was handed out: {r}").into());
     }
     let shell = wire::record(k, SOLVERS[0]).await?;
@@ -1148,10 +1150,11 @@ fn keep_snapshot(snaps: &mut BTreeMap<String, Value>, id: &str, rec: Value) {
 /// line naming a missing id is refused, so it cannot be written in advance); then it
 /// snapshots each solver's record while it lives (the creator deletes the fleet last).
 async fn operator_loop(
-    k: &HostKernel,
+    rig: &Rig,
     seen: &std::sync::Mutex<BTreeMap<String, Value>>,
     mut phases: tokio::sync::watch::Receiver<u64>,
 ) -> Result<()> {
+    let k = &rig.k;
     let mut pending: Vec<&str> = SOLVERS.to_vec();
     loop {
         phases.borrow_and_update();
@@ -1174,6 +1177,8 @@ async fn operator_loop(
                 pending.retain(|p| *p != sid);
             }
         }
+        // the creator deletes the fleet, and its rows with it, as its last step
+        memstore::keep(k, &rig.work).await;
         // EVENT-DRIVEN: a create's answer wakes the creator's next pass, so the fleet is
         // re-read on each of its pass phases; 2 s guards a create no pass follows
         let _ = tokio::time::timeout(Duration::from_secs(2), phases.changed()).await;
@@ -1218,7 +1223,7 @@ async fn build_on(rig: &Rig, bk: &Backend, kn: &Knobs, limits: &Limits) -> Resul
         bcan.remove(*t);
     }
     brain.extend(memstore::ai_memory_meta(&bcan));
-    make_chat(k, bk, &brain, None, None).await?;
+    make_chat(k, bk, &brain, None).await?;
     // The BUILDER — the pass that walks away.
     let present: BTreeSet<String> = wire::agent_ids(k).await?.into_iter().collect();
     // the creator's window is its own (`BUILDER_CTX`), the brain's is `limits.ctx` (`CTX`)
@@ -1276,7 +1281,7 @@ async fn build_on(rig: &Rig, bk: &Backend, kn: &Knobs, limits: &Limits) -> Resul
         score(rig, bk, kn, limits, &puzzle, &mut b, &seen, &mut conn).await
     };
     let operator = async {
-        operator_loop(k, &seen, phases).await?;
+        operator_loop(rig, &seen, phases).await?;
         Ok::<_, crate::Error>(())
     };
     let out = tokio::select! {

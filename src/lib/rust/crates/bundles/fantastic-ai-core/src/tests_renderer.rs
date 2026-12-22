@@ -91,10 +91,10 @@ fn chat_ratatui_view_draws_rows_and_subscribes() {
     }
 }
 
-/// A row's text on several lines is drawn on one line of the list, and the composer sends
+/// A row's text on several lines is drawn on as many lines of the list, and the composer sends
 /// the typed text as `send {text, client_id}`.
 #[test]
-fn chat_ratatui_view_flattens_a_row_and_sends_the_composer_text() {
+fn chat_ratatui_view_draws_every_line_of_a_row_and_sends_the_composer_text() {
     let source = AiChatBundle
         .ratatui(&Map::new())
         .expect("the chat ships a ratatui view");
@@ -104,8 +104,11 @@ fn chat_ratatui_view_flattens_a_row_and_sends_the_composer_text() {
         "rows".into(),
         serde_json::json!({"rows": [{"role": "assistant", "content": "one\ntwo"}]}),
     );
-    let text = fantastic_ratatui::render_lines(&view, &replies, 40, 12).join("\n");
-    assert!(text.contains("assistant  one two"), "{text}");
+    let lines = fantastic_ratatui::render_lines(&view, &replies, 40, 13);
+    assert!(
+        lines[1].contains("assistant  one") && lines[2].contains("two"),
+        "{lines:?}"
+    );
     let input = view
         .block("say")
         .and_then(|b| b.input.as_ref())

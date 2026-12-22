@@ -35,6 +35,23 @@ fn resolve_refuses_absolute_path() {
     );
 }
 
+/// `escapes` says the clamp refused the PATH itself (#1287): absolute, `..` out of
+/// the root, a symlink pointing out — never a path inside it.
+#[test]
+fn escapes_names_the_paths_the_clamp_refuses() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let root = tmp.path().join("root");
+    std::fs::create_dir_all(&root).unwrap();
+    symlink(tmp.path(), root.join("out")).unwrap();
+    assert!(escapes(&root, "/etc/passwd"));
+    assert!(escapes(&root, "../escape"));
+    assert!(escapes(&root, "a/../../escape"));
+    assert!(escapes(&root, "out/x"));
+    assert!(!escapes(&root, "sub/inner.txt"));
+    assert!(!escapes(&root, "sub/../inner.txt"));
+    assert!(!escapes(&root, ""));
+}
+
 #[test]
 fn an_atomic_write_with_a_mode_creates_exactly_those_bits() {
     let tmp = tempfile::TempDir::new().unwrap();
@@ -277,4 +294,138 @@ fn an_atomic_write_replaces_the_target_and_leaves_no_tmp() {
         .map(|e| e.unwrap().file_name())
         .collect();
     assert_eq!(names.len(), 1, "{names:?}");
+}
+
+/// #1325: a rewrite replaces the file under its name, and the new file keeps the
+/// permission bits of the one it replaces.
+#[cfg(unix)]
+#[test]
+fn an_atomic_rewrite_keeps_the_permissions_of_the_file() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let root = tmp.path();
+    for (name, mode) in [("run.sh", 0o755), ("private", 0o600)] {
+        write_bytes(root, name, b"old", true, None).unwrap();
+        set_mode(root.join(name), mode).unwrap();
+        write_bytes(root, name, b"new", true, None).unwrap();
+        assert_eq!(std::fs::read(root.join(name)).unwrap(), b"new");
+        assert_eq!(mode_of(root.join(name)).unwrap(), mode, "{name}");
+    }
+}
+
+/// #1325: `rename` acts on a link itself at both ends, as `remove` does: the file behind it
+/// stays where it is.
+#[test]
+fn rename_moves_and_replaces_a_link_never_the_file_behind_it() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let root = tmp.path();
+    std::fs::write(root.join("release-1"), b"one").unwrap();
+    symlink("release-1", root.join("current")).unwrap();
+    rename(root, "current", "previous").unwrap();
+    assert_eq!(std::fs::read(root.join("release-1")).unwrap(), b"one");
+    assert!(is_symlink(root, "previous").unwrap());
+    assert!(!is_symlink(root, "current").unwrap());
+    // onto its own target: one file, and it keeps its bytes
+    rename(root, "previous", "release-1").unwrap();
+    assert_eq!(std::fs::read(root.join("release-1")).unwrap(), b"one");
+    // onto a link: the link is replaced, its target is not
+    std::fs::write(root.join("new"), b"two").unwrap();
+    rename(root, "new", "previous").unwrap();
+    assert_eq!(std::fs::read(root.join("release-1")).unwrap(), b"one");
+    assert!(!is_symlink(root, "previous").unwrap());
+    assert_eq!(std::fs::read(root.join("previous")).unwrap(), b"two");
+}
+
+/// A chunk goes in at its offset or at the end, `truncate` starts fresh, and a read gives the
+/// bytes that exist with the file's whole size.
+#[test]
+fn chunks_are_written_and_read_at_their_offset() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let root = tmp.path();
+    assert_eq!(write_chunk(root, "d/a", b"abcd", None, false), Ok((0, 4)));
+    assert_eq!(write_chunk(root, "d/a", b"ef", None, false), Ok((4, 6)));
+    assert_eq!(write_chunk(root, "d/a", b"XY", Some(1), false), Ok((1, 6)));
+    assert_eq!(read_bytes(root, "d/a"), Ok(b"aXYdef".to_vec()));
+    assert_eq!(read_chunk(root, "d/a", 4, 100), Ok((b"ef".to_vec(), 6)));
+    assert_eq!(read_chunk(root, "d/a", 9, 1), Ok((Vec::new(), 6)));
+    assert_eq!(write_chunk(root, "d/a", b"z", None, true), Ok((0, 1)));
+    assert_eq!(read_text(root, "d/a").as_deref(), Ok("z"));
+    assert!(read_chunk(root, "none", 0, 1).is_err());
+}
+
+#[test]
+fn read_text_refuses_bytes_that_are_not_utf_8() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    std::fs::write(tmp.path().join("b"), b"a\xff").unwrap();
+    let err = read_text(tmp.path(), "b").unwrap_err();
+    assert!(err.contains("utf-8"), "{err}");
+    assert_eq!(read_bytes(tmp.path(), "b"), Ok(b"a\xff".to_vec()));
+}
+
+/// `mkdir` makes the parents and accepts a directory that is there, but not a file; a listing is
+/// sorted by name.
+#[test]
+fn mkdir_accepts_a_directory_only_and_a_listing_is_sorted() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let root = tmp.path();
+    assert_eq!(mkdir(root, "a/b"), Ok(()));
+    assert_eq!(mkdir(root, "a/b"), Ok(()));
+    for name in ["z", "c"] {
+        std::fs::write(root.join("a").join(name), b"").unwrap();
+    }
+    assert!(mkdir(root, "a/c").is_err());
+    assert!(mkdir(root, "a/c/under").is_err());
+    let names: Vec<String> = list_dir(root, "a")
+        .unwrap()
+        .iter()
+        .map(|p| file_name(p))
+        .collect();
+    assert_eq!(names, ["b", "c", "z"]);
+    assert!(list_dir(root, "none").is_err());
+}
+
+/// `exists`, `is_dir` and `is_file` follow a link; `is_symlink` says the name itself is one.
+#[test]
+fn the_kind_of_a_name_is_said_through_a_link_and_a_dangling_one() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let root = tmp.path();
+    std::fs::create_dir(root.join("d")).unwrap();
+    std::fs::write(root.join("f"), b"").unwrap();
+    symlink(root.join("f"), root.join("to_f")).unwrap();
+    symlink(root.join("gone"), root.join("dangling")).unwrap();
+    let kind = |p: &str| {
+        (
+            exists(root, p).unwrap(),
+            is_dir(root, p).unwrap(),
+            is_file(root, p).unwrap(),
+            is_symlink(root, p).unwrap(),
+        )
+    };
+    assert_eq!(kind("d"), (true, true, false, false));
+    assert_eq!(kind("f"), (true, false, true, false));
+    assert_eq!(kind("to_f"), (true, false, true, true));
+    assert_eq!(kind("dangling"), (false, false, false, true));
+    assert_eq!(kind("none"), (false, false, false, false));
+}
+
+/// A full directory goes only with `recursive`; a link in it, or the name itself, is unlinked and
+/// what it points to stays.
+#[test]
+fn remove_never_follows_a_link_and_keeps_a_full_directory() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let root = tmp.path();
+    for d in ["keep", "full/sub"] {
+        std::fs::create_dir_all(root.join(d)).unwrap();
+        std::fs::write(root.join(d).join("f"), b"x").unwrap();
+    }
+    symlink(root.join("keep"), root.join("link")).unwrap();
+    symlink(root.join("keep"), root.join("full/link")).unwrap();
+    assert_eq!(remove(root, "link", true), Ok(()));
+    assert!(remove(root, "full", false).is_err());
+    assert!(root.join("full/sub/f").exists());
+    assert_eq!(remove(root, "full/sub/f", false), Ok(()));
+    assert_eq!(remove(root, "full/sub", false), Ok(()));
+    assert_eq!(remove(root, "full", true), Ok(()));
+    assert!(!root.join("full").exists());
+    assert_eq!(std::fs::read(root.join("keep/f")).unwrap(), b"x");
+    assert!(remove(root, "none", false).is_err());
 }

@@ -15,7 +15,7 @@ pub mod client;
 pub mod disk;
 pub mod session;
 
-use crate::lines::{is_not_allowed, is_unknown};
+use crate::lines::{is_not_allowed, is_unknown_to_agent};
 use crate::oslayer;
 use crate::probe::Ctx;
 use crate::value::cut;
@@ -276,7 +276,7 @@ pub fn check(step: &Value, reply: &Value) -> Vec<String> {
             }
             "body_unknown" => {
                 // a reflect refused: the kernel's unknown answer, no side, no ids
-                if !is_unknown(&body_or_null, want.as_str().unwrap_or("")) {
+                if !is_unknown_to_agent(&body_or_null, want.as_str().unwrap_or("")) {
                     bad.push(format!(
                         "reflect is not the unknown answer for {want}: {t160}"
                     ));
@@ -284,7 +284,7 @@ pub fn check(step: &Value, reply: &Value) -> Vec<String> {
             }
             "item0_unknown" => {
                 let item = item0(&body);
-                if !is_unknown(&item["result"], want.as_str().unwrap_or("")) {
+                if !is_unknown_to_agent(&item["result"], want.as_str().unwrap_or("")) {
                     bad.push(format!(
                         "item0 is not the unknown answer for {want}: {t160}"
                     ));

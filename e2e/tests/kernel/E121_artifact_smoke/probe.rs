@@ -76,7 +76,7 @@ const EXPECTED: &[(&str, &[&str], &[&str])] = &[
     ("exec_bridge", &["ack", "clear", "connector", "declare_verbs", "grep", "interrupt", "monitor", "monitors", "output", "paste_image", "reflect", "resize", "run", "shutdown", "start", "status", "stop", "tail", "unmonitor", "write"],
      &["allowed", "cwd", "env", "inherit_env", "last_cmd", "shell"]),
     ("file_bridge", &["append", "delete", "edit", "list", "mkdir", "open_view", "pump", "read", "read_stream", "reflect", "rename", "undo", "unwatch_path", "watch_path", "write", "write_stream"],
-     &["allow", "bridge", "path", "readonly", "root"]),
+     &["allow", "bridge", "path", "readonly", "root", "view"]),
     ("mail", &["answer_inquiry", "fetch", "inquiries", "list", "mark", "reflect", "send"],
      &["credentials", "imap", "mailboxes", "open_inquiries", "send_allow", "smtp"]),
     ("mcp_client", &["boot", "reflect"],
@@ -262,8 +262,9 @@ async fn steps(hk: &mut HostKernel, spec: &KernelSpec, work: &Path, name: &str, 
     let rk = hk.send("kernel", json!({"type": "reflect", "part": "docs"})).await?;
     let rkv = keys(&rk["verbs"]);
     let seen: BTreeSet<&str> = KERNEL_VERBS.iter().copied().filter(|k| rkv.contains(*k)).collect();
-    let want: BTreeSet<&str> = TREE_VERBS.iter().copied().collect();
-    c.need(seen == want, format!("rest's reflect kernel part=docs lists exactly the tree verbs its `create` line gives: {seen:?} of {rkv:?}, want {want:?}"));
+    // the tree verbs its `create` line gives, and `ps`, which its line on the root holds (#1295)
+    let want: BTreeSet<&str> = TREE_VERBS.iter().copied().chain(["ps"]).collect();
+    c.need(seen == want, format!("rest's reflect kernel part=docs lists exactly the tree verbs its `create` line gives and the `ps` its root line holds: {seen:?} of {rkv:?}, want {want:?}"));
 
     // 6 · the shipped catalog, and every kind's docs on an instance
     let r = hk.send("rest", json!({"type": "reflect", "bundles": "all", "tree": "none"})).await?;

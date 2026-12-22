@@ -88,8 +88,18 @@ _watchers: dict = {}
 _events: queue.Queue = queue.Queue()
 
 
+def _int64(digits: str) -> int:
+    n = int(digits)
+    if not -(2**63) <= n < 2**63:
+        raise ValueError(f"integer {digits} is outside int64")
+    return n
+
+
 def _write(obj: dict) -> None:
-    data = b"T" + json.dumps(obj).encode("utf-8")
+    # raises here for what the kernel cannot read: it skips such a frame without a word
+    text = json.dumps(obj, allow_nan=False, ensure_ascii=False)
+    json.loads(text, parse_int=_int64)
+    data = b"T" + text.encode("utf-8")
     if len(data) > MAX_FRAME:
         raise ValueError("fantastic_agent: frame exceeds 16 MiB — stream it in chunks")
     with _wlock:
@@ -177,17 +187,18 @@ def serve(handlers: dict, concurrency: int = 1) -> None:
             payload = m.get("payload") or {}
             fn = handlers.get(payload.get("type"))
             missing = f"no verb {payload.get('type')!r}"
+            answer = {"op": "result", "rid": m.get("rid")}
             if fn is None:
-                result = {"error": missing, "reason": "unhandled"}
-            else:
-                try:
-                    result = fn(payload)
-                except Exception as e:  # noqa: BLE001 — the raise is the answer
-                    traceback.print_exc()
-                    result = {
-                        "error": f"{payload.get('type')} raised {type(e).__name__}: {e}"
-                    }
-            _write({"op": "result", "rid": m.get("rid"), "result": result})
+                _write({**answer, "result": {"error": missing, "reason": "unhandled"}})
+                continue
+            try:
+                _write({**answer, "result": fn(payload)})
+            except Exception as e:  # noqa: BLE001 — the raise is the answer
+                traceback.print_exc()
+                error = f"{payload.get('type')} raised {type(e).__name__}: {e}"
+                # a file name that is not UTF-8 in it is no text
+                error = error.encode("utf-8", "replace").decode("utf-8")
+                _write({**answer, "result": {"error": error}})
 
     for _ in range(concurrency):
         threading.Thread(target=_worker, daemon=True).start()

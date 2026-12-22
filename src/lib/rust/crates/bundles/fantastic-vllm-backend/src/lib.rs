@@ -42,6 +42,7 @@
 
 use async_trait::async_trait;
 use fantastic_ai::constants::default_max_tokens;
+use fantastic_ai::context::prompt_bound;
 use fantastic_ai::credentials::KeySource;
 use fantastic_ai::provider::{
     Provider, ProviderError, ProviderEvent, ProviderReport, ProviderStream, ReportCell, Stalled,
@@ -274,33 +275,6 @@ pub fn conversation_key(messages: &[Value]) -> String {
         .map(|b| format!("{b:02x}"))
         .collect::<String>()[..16]
         .to_string()
-}
-
-/// Tokens a chat template adds around one message (role markers, separators) — a
-/// generous bound (Qwen's ChatML adds ~5).
-pub const MESSAGE_OVERHEAD: i64 = 16;
-
-/// An UPPER bound on the prompt's tokens: every byte of each message's role and
-/// content (a byte-level BPE token is at least one byte) plus
-/// [`MESSAGE_OVERHEAD`] per message. Never below the server's count, so a pass it
-/// lets keep its `max_tokens` fits the window.
-#[must_use]
-pub fn prompt_bound(messages: &[Value]) -> i64 {
-    messages
-        .iter()
-        .map(|m| {
-            let role = m
-                .get("role")
-                .map(fantastic_ai::helpers::shown)
-                .unwrap_or_default();
-            let content = match m.get("content") {
-                Some(Value::String(s)) => s.len(),
-                Some(v) => serde_json::to_string(v).map_or(0, |s| s.len()),
-                None => "null".len(),
-            };
-            i64::try_from(role.len() + content).unwrap_or(i64::MAX) + MESSAGE_OVERHEAD
-        })
-        .sum()
 }
 
 /// Every system message merged into ONE at index 0 (Qwen's template refuses a
@@ -691,6 +665,7 @@ impl Provider for VllmProvider {
             ))
             .for_status(status.as_u16()));
         }
+        self.usage.request();
         Ok(consume_sse(
             resp,
             Arc::clone(&self.report),

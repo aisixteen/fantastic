@@ -136,6 +136,7 @@ impl RatatuiPanel {
             out.push(Cmd::Send {
                 target: self.agent.clone(),
                 payload: req.payload.clone(),
+                panel: true,
             });
             self.inflight = Some(req);
         }
@@ -320,10 +321,10 @@ impl Panel for RatatuiPanel {
             K::PageDown if moves => self.state.borrow_mut().move_selection(&b.id, 10, rows),
             K::PageUp if moves => self.state.borrow_mut().move_selection(&b.id, -10, rows),
             // back to the end, following new rows again (#1242)
-            K::End if moves => {
-                let last = isize::try_from(rows).unwrap_or(isize::MAX);
-                self.state.borrow_mut().move_selection(&b.id, last, rows)
-            }
+            K::End if moves => self
+                .state
+                .borrow_mut()
+                .move_selection(&b.id, isize::MAX, rows),
             K::Enter => self.enter(out),
             _ => return Handled::No,
         }
@@ -403,6 +404,15 @@ impl Panel for RatatuiPanel {
         }
         self.pump(out);
         true
+    }
+
+    fn reply_to(&self, verb: &str) -> Option<&Value> {
+        let b = self
+            .parsed()?
+            .blocks
+            .iter()
+            .find(|b| b.read.as_ref().is_some_and(|r| r.verb == verb))?;
+        self.replies.get(&b.id)
     }
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {

@@ -164,6 +164,33 @@ fn body_lines(text: &str) -> Vec<String> {
     })
 }
 
+/// The lines an answer is searched by when it holds a call: its prose, and each value of a
+/// call as the lines it is, never the JSON the row stores. `None`: it holds no call.
+fn call_row_lines(row: &Value) -> Option<Vec<String>> {
+    use crate::dialect::Seg;
+    if row.get("role").and_then(Value::as_str) != Some("assistant") {
+        return None;
+    }
+    let text = searched_text(row)?;
+    let segs = crate::dialect::split(Grammar::shipped(), &text);
+    if !segs.iter().any(|s| matches!(s, Seg::Calls(..))) {
+        return None;
+    }
+    let mut out = Vec::new();
+    for seg in segs {
+        match seg {
+            Seg::Text(t) => out.extend(py_splitlines(t).into_iter().map(str::to_string)),
+            Seg::Calls(calls, _) => out.extend(
+                calls
+                    .iter()
+                    .filter_map(|c| decoded_lines(&c.arguments.to_string()))
+                    .flatten(),
+            ),
+        }
+    }
+    Some(out)
+}
+
 /// The lines a row is searched by when it holds a reply with a JSON body: its title and
 /// content lines, each reply body decoded ([`decoded_lines`]). `None`: no such reply, the
 /// store's own line hits stand.
@@ -478,7 +505,7 @@ async fn search(
                 }
                 // a reply row with a JSON body is searched by its decoded lines, not the store's
                 // (its escaped text is one line there)
-                if let Some(lines) = reply_row_lines(row, &me) {
+                if let Some(lines) = reply_row_lines(row, &me).or_else(|| call_row_lines(row)) {
                     by_row.remove(&i);
                     for (n, line) in lines.iter().enumerate() {
                         if line.to_lowercase().contains(&q) {
@@ -508,6 +535,8 @@ async fn search(
                 &found.matches,
                 inline_cap(&agent_meta(&me, &k), model_window),
                 Some(found.limit as i64),
+                crate::model_format::dialect_of(&me, &k),
+                "grep",
             );
             let more = cut || found.total > kept.len();
             // KEY ORDER: matches, total, truncated, next.
@@ -548,30 +577,13 @@ fn shown_id(id: i64) -> String {
     }
 }
 
-/// The first balanced `{…}` object in `text`, parsed.
-#[must_use]
-pub fn first_json(text: &str) -> Option<Map<String, Value>> {
-    let i = text.find('{')?;
-    let mut depth = 0i32;
-    for (off, ch) in text[i..].char_indices() {
-        depth += i32::from(ch == '{') - i32::from(ch == '}');
-        if depth == 0 {
-            return match serde_json::from_str(&text[i..i + off + ch.len_utf8()]) {
-                Ok(Value::Object(m)) => Some(m),
-                _ => None,
-            };
-        }
-    }
-    None
-}
-
 /// One plain completion, reasoning stripped. A TASK PASS (#766): the
 /// prompt is rendered for the pass's model type, and the answer is never parsed; read
 /// from the pass's book (#795), [`Pending`] until it came.
 fn compose(pass: &Pass, prompt: &str) -> Result<String, Pending> {
     Ok(pass
         .task(&[json!({"role": "user", "content": prompt})], None)?
-        .map_or_else(String::new, |done| done.text))
+        .map_or_else(|_| String::new(), |done| done.text))
 }
 
 /// `context_clear`: a NEW THREAD on the same store — a CLEAR-FOLD: one row whose
@@ -579,9 +591,33 @@ fn compose(pass: &Pass, prompt: &str) -> Result<String, Pending> {
 /// view begins at its `[cleared <id> · N rows]` line. Nothing is deleted or
 /// forgotten: grep, recall and `history {fold: <id>}` reach every member.
 ///
+/// The pass in flight ends first, its rows with the old thread; what its calls bring is
+/// `late` ([`crate::route::Born`]).
+///
 /// args: `why?` (a sentence, whitespace-collapsed and capped at 200). Returns
 /// `{cleared, rows}`.
 pub(crate) async fn context_clear(
+    agent_id: &AgentId,
+    why: Option<String>,
+    kernel: &Arc<Kernel>,
+    model_window: i64,
+    settle: crate::steps::Settle,
+) {
+    let (me, k) = (agent_id.clone(), Arc::clone(kernel));
+    crate::verbs::stop_by(
+        agent_id,
+        None,
+        crate::verbs::stopper(),
+        crate::life::supersede,
+        kernel,
+        settle,
+        move |settle, _| async move { new_thread(&me, why, &k, model_window, settle).await },
+    )
+    .await;
+}
+
+/// [`context_clear`] once no pass runs: the clear row and the emptied view.
+async fn new_thread(
     agent_id: &AgentId,
     why: Option<String>,
     kernel: &Arc<Kernel>,
@@ -595,17 +631,23 @@ pub(crate) async fn context_clear(
         kernel,
         (why, settle),
         move |(why, settle), head| async move {
-            let members: Vec<i64> = match head {
-                Ok(h) => h
-                    .iter()
-                    .filter(|r| {
-                        !r.get("kind")
-                            .and_then(Value::as_str)
-                            .is_some_and(|k| crate::memory::BOOKKEEPING.contains(&k))
-                    })
-                    .filter_map(|r| r.get("id").and_then(Value::as_i64))
-                    .collect(),
-                Err(e) => return settle.with(Err::<Value, _>(e)),
+            let (members, paused): (Vec<i64>, _) = match head {
+                Ok(h) => (
+                    h.iter()
+                        .filter(|r| {
+                            !r.get("kind")
+                                .and_then(Value::as_str)
+                                .is_some_and(|k| crate::memory::BOOKKEEPING.contains(&k))
+                        })
+                        .filter_map(|r| r.get("id").and_then(Value::as_i64))
+                        .collect(),
+                    crate::pause::held(&k, &me).then(|| crate::pause::again(&h)),
+                ),
+                Err(e) => {
+                    // no new thread: what the ended pass left unread is still to be read
+                    crate::life::wake(&k, &me);
+                    return settle.with(Err::<Value, _>(e));
+                }
             };
             let why: String = py_split_whitespace(why.as_deref().unwrap_or(""))
                 .join(" ")
@@ -633,9 +675,17 @@ pub(crate) async fn context_clear(
                 ),
             });
             let (me2, k2) = (me.clone(), Arc::clone(&k));
-            crate::steps::append(&me, &k, &[row], settle, move |settle, r| async move {
+            let rows: Vec<Value> = std::iter::once(row).chain(paused).collect();
+            crate::steps::append(&me, &k, &rows, settle, move |settle, r| async move {
                 if let Err(e) = r {
+                    crate::life::wake(&k2, &me2);
                     return settle.with(Err::<Value, _>(e));
+                }
+                // A NEW THREAD: what the old one left ends with it, the jobs its calls started
+                // included (#961)
+                if let Some(old) = crate::life::new_thread(&k2, &me2) {
+                    crate::verbs::end_request(&old, &k2).await;
+                    crate::life::wake(&k2, &me2);
                 }
                 // The persisted view names rows behind the clear — empty it, so the view is the
                 // store from the clear on. RAM is scratch; the store is never cleared.
@@ -659,14 +709,6 @@ pub(crate) async fn context_clear(
                         crate::strategies::strip::forget(&k3, me3.as_str());
                         *st.folds_since.lock().expect("folds_since poisoned") = 0;
                         *st.recall_due.lock().expect("recall_due poisoned") = false;
-                        // A NEW THREAD: the messages not read yet belong to the old one, and wake nothing.
-                        // The jobs its calls started end with it (#961).
-                        {
-                            let mut life = st.life.lock().expect("life poisoned");
-                            life.unread.clear();
-                            life.clears += 1;
-                        }
-                        st.changed();
                         *st.view_source.lock().expect("view_source poisoned") = None;
                         settle.with(Ok::<_, crate::memory::MemoryStoreError>(
                             json!({"cleared": rid, "rows": members.len()}),
@@ -690,6 +732,26 @@ pub(crate) fn kept_entry(row: &Value, msg: &Value, res: &str) -> Value {
         e["content"] = msg["content"].clone();
     }
     e
+}
+
+/// The refusal of a `verb` that rewrites the view while a pass runs: a pass in flight reads
+/// the view, it must not move under it.
+pub(crate) fn under_a_pass(agent_id: &AgentId, kernel: &Kernel, verb: &str) -> Option<Value> {
+    let state = crate::state::state_for(kernel, agent_id);
+    let running = state.life.lock().expect("life poisoned").running;
+    running.then(|| pass_runs(agent_id, verb))
+}
+
+/// The refusal itself of [`under_a_pass`].
+fn pass_runs(agent_id: &AgentId, verb: &str) -> Value {
+    fantastic_kernel::refusal::refusal_hint(
+        fantastic_kernel::refusal::LOCKED,
+        crate::REFUSALS.render(
+            "recall.running",
+            &[("verb", verb), ("agent_id", agent_id.as_str())],
+        ),
+        crate::REFUSALS.text("recall.running_hint"),
+    )
 }
 
 /// `context_fold` (operator only — not in the model's howto): fold a chosen
@@ -720,23 +782,10 @@ pub(crate) async fn context_fold(
     model_window: i64,
     settle: crate::steps::Settle,
 ) {
-    use fantastic_kernel::refusal::{bad, refusal_hint, with, BAD_ARG, LOCKED};
+    use fantastic_kernel::refusal::{bad, refusal_hint, with, BAD_ARG};
     let verb = "context_fold";
-    // A pass in flight reads the view: it must not move under it.
-    if crate::state::state_for(kernel, agent_id)
-        .life
-        .lock()
-        .expect("life poisoned")
-        .running
-    {
-        return settle.with(Ok::<_, crate::assembly::BlockFail>(refusal_hint(
-            LOCKED,
-            crate::REFUSALS.render(
-                "recall.running",
-                &[("verb", verb), ("agent_id", &agent_id.to_string())],
-            ),
-            crate::REFUSALS.text("recall.running_hint"),
-        )));
+    if let Some(refused) = under_a_pass(agent_id, kernel, verb) {
+        return settle.with(Ok::<_, crate::assembly::BlockFail>(refused));
     }
     // The view is rendered as the next pass renders it, so the fold
     // persists exactly the view the next pass will send. A primer pins its prefix.
@@ -767,12 +816,24 @@ pub(crate) async fn context_fold(
             )))
         }
     };
+    // WHAT ARRIVES FROM HERE WAITS FOR THE FOLD (#1319): its pass reads the folded view
+    let Some(epoch) = crate::life::hold(kernel, agent_id) else {
+        return settle.with(Ok::<_, crate::assembly::BlockFail>(pass_runs(
+            agent_id, verb,
+        )));
+    };
+    let (me, k) = (agent_id.clone(), Arc::clone(kernel));
+    let ended = move |settle: crate::steps::Settle,
+                      r: Result<Value, crate::assembly::BlockFail>| {
+        crate::life::end(&k, &me, epoch);
+        settle.with(r);
+    };
     // the history (a step: the head brought up to the store), then the fold reckoned
     let (me, k) = (agent_id.clone(), Arc::clone(kernel));
     crate::steps::history(agent_id, kernel, (pass, settle), move |(pass, settle), rows| async move {
         let rows = match rows {
             Ok(r) => r,
-            Err(e) => return settle.with(Err::<Value, _>(crate::assembly::BlockFail::Store(e))),
+            Err(e) => return ended(settle, Err(crate::assembly::BlockFail::Store(e))),
         };
         let view_doc = crate::memory::cached_view(&me, &k);
         let (k2, me2) = (Arc::clone(&k), me.clone());
@@ -785,12 +846,12 @@ pub(crate) async fn context_fold(
         let (k3, me3) = (Arc::clone(&k), me.clone());
         crate::model_format::pass::drive(k, me, pass, settle, helper, move |settle, _pass, plan| async move {
             match plan {
-                Err(e) => settle.with(Err::<Value, _>(e)),
-                Ok(FoldPlan::Answer(v)) => settle.with(Ok::<_, crate::assembly::BlockFail>(v)),
+                Err(e) => ended(settle, Err(e)),
+                Ok(FoldPlan::Answer(v)) => ended(settle, Ok(v)),
                 Ok(FoldPlan::Write { fold, ids, budget, rows, summarized }) => {
                     let fid = row_id(&fold).unwrap_or_default();
                     crate::steps::save_view(&me3, &k3, std::slice::from_ref(&fold), &ids, budget, verb, settle, move |settle, minted| async move {
-                        settle.with(minted.map_err(crate::assembly::BlockFail::Store).map(|minted| {
+                        ended(settle, minted.map_err(crate::assembly::BlockFail::Store).map(|minted| {
                             let fid = minted.get(&fid).copied().unwrap_or(fid);
                             json!({"folded": fid, "rows": rows, "summarized": summarized})
                         }));
@@ -1318,12 +1379,31 @@ fn reckon_recall(
     let mut rows = rows_in;
     // the thread as it is: its first row dates the environment section
     let thread = rows.clone();
+    // A COMPACTED VIEW IS REBUILT FROM ITSELF: its notice stands for every row it left out, so
+    // the notice, the rows it lists and the rows after them are the history, not the store
+    let is_notice = |r: &Value| r.get("kind").and_then(Value::as_str) == Some("compaction");
+    let mut notice: Option<Value> = None;
+    let stored = crate::memory::cached_view(agent_id, kernel);
+    if let Some(listed) =
+        listed_entries(&rows, stored.as_ref()).filter(|l| is_notice(&rows[l[0].idx]))
+    {
+        rows = render_history(&rows, Some(&listed))
+            .iter()
+            .map(|r| rows[r.idx].clone())
+            .collect();
+        notice = Some(rows.remove(0));
+    }
     // the history BEFORE the pass's messages: they, and whatever landed after them
     // (another message meanwhile), follow the view
     // A FOLD stored after them (written while they waited) summarises rows before
     // them: it stays, or its members come back unfolded
+    let mut after: Vec<i64> = Vec::new();
     if let Some(first) = unread.iter().copied().min() {
-        rows.retain(|r| crate::folds::is_fold(r) || row_id(r).is_none_or(|id| id < first));
+        rows.retain(|r| {
+            let later = row_id(r).filter(|id| !crate::folds::is_fold(r) && *id >= first);
+            after.extend(later);
+            later.is_none()
+        });
     }
     if rows.is_empty() {
         return Ok(RecallPlan::Answer(
@@ -1365,7 +1445,7 @@ fn reckon_recall(
             folds = f;
         }
     }
-    let view: Vec<Value> = recalls_first(
+    let mut view: Vec<Value> = recalls_first(
         fold_render(&rows)
             .into_iter()
             .filter(|r| row_id(r).is_some())
@@ -1375,6 +1455,11 @@ fn reckon_recall(
         return Ok(RecallPlan::Answer(
             json!({"kept": 0, "expanded": 0, "dropped": 0, "folded": 0, "why": crate::REFUSALS.text("recall.no_addressable"), "degraded": false}),
         ));
+    }
+    // the goal message is the first after the notice, and as always in
+    let goal = usize::from(notice.is_some());
+    if let Some(n) = notice {
+        view.insert(0, n);
     }
     let digest = |r: &Value| -> Value {
         if res_of(r) == "full" && row_content(r).starts_with(Grammar::shipped().header("reply")) {
@@ -1401,10 +1486,10 @@ fn reckon_recall(
     // rows (#218) — the message that set the task, the live one, the newest fold, the
     // other roots — within PIN_SHARE of the target, so a reboot after a long run of
     // polling still sees why it is running; then newest first.
-    let mut picked: HashSet<usize> = HashSet::from([0]);
-    let mut used = cost(&digest(&view[0]));
+    let mut picked: HashSet<usize> = HashSet::from_iter(0..=goal);
+    let mut used: i64 = view[..=goal].iter().map(|r| cost(&digest(r))).sum();
     let pin_cap = (target as f64 * PIN_SHARE) as i64;
-    for i in standing(&view) {
+    for i in standing(&view).into_iter().filter(|i| *i > goal) {
         let c = cost(&digest(&view[i]));
         if used + c <= pin_cap {
             picked.insert(i);
@@ -1496,10 +1581,21 @@ fn reckon_recall(
             .replace("{budget}", &body_budget.to_string())
             .replace("{used}", &used.to_string())
             .replace("{done}", &done_text)
-            .replace("{lines}", &lines.join("\n"));
+            .replace("{lines}", &lines.join("\n"))
+            .replace(
+                "{answer}",
+                &pass
+                    .decl
+                    .dialect
+                    .value(&json!({"expand": ["<id>", "<id>"], "why": crate::REFUSALS.text("recall.why_place")})),
+            );
         // `if ans:` — an EMPTY object is no answer at all, so `degraded`
         // stays true and `why` stays `mechanical fit`.
-        let answered = first_json(&compose(pass, &prompt)?).filter(|a| !a.is_empty());
+        let answered = pass
+            .decl
+            .dialect
+            .value_in(&compose(pass, &prompt)?)
+            .filter(|a| !a.is_empty());
         if let Some(ans) = answered {
             let head_ids: HashSet<i64> = head.iter().filter_map(|&i| row_id(&view[i])).collect();
             // `_as_list(ans.get("expand"))`: a list as is, a scalar
@@ -1512,7 +1608,8 @@ fn reckon_recall(
             };
             let want: Vec<i64> = items
                 .iter()
-                .filter_map(as_id)
+                // a form that marks no types gives the id as its text
+                .filter_map(|x| as_id(x).or_else(|| x.as_str().and_then(|s| s.trim().parse().ok())))
                 .filter(|x| head_ids.contains(x))
                 .collect();
             // the model's own words, at most 300 characters; none is `chosen`
@@ -1555,10 +1652,11 @@ fn reckon_recall(
             json!({"id": id, "res": res})
         })
         .collect();
-    // THE MESSAGES THE PASS READS stay in the view, whole and last (#795): a row stored
-    // after them (a resume row, a late reply) must not leave them before its place
+    // THE MESSAGES THE PASS READS stay in the view, whole and last (#795), and every row
+    // that stands among or after them in its place: an ack or a late reply stored between
+    // two of them, the answer they arrived under, a resume row
     let kept = ids.len();
-    ids.extend(unread.iter().map(|id| json!({"id": id, "res": "full"})));
+    ids.extend(after.iter().map(|id| json!({"id": id, "res": "full"})));
     // THE LIVE TASK IS NAMED. The view keeps the first root (the goal) at the top,
     // and after a recall a model with several roots can re-answer the FIRST one
     // and call done. The newest root is

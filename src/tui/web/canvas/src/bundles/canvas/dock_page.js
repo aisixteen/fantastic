@@ -61,7 +61,7 @@ export function createDocking(o) {
 
   // ─── a group's own view (`ctx.page.dock`) ───
   const service = (ctx) => {
-    const group = new GroupVM({ agent: ctx.agent, reflect: ctx.reflect });
+    const group = new GroupVM({ agent: ctx.agent, reflect: ctx.reflect, onReconnect: ctx.page.onReconnect });
     const backend = backendOf(group.tree, (t) => group.edit(t), (id, el) => ctx.page.mount(id, el), (d) => void vm.out(d));
     const unmount = mountDock({ host: ctx.body, root: ctx.root, backend, dnd, id: ctx.id });
     return () => {
@@ -105,6 +105,7 @@ export function createDocking(o) {
   return {
     dnd,
     track: (cells) => vm.track(cells),
+    reread: () => vm.reread(),
     columns: (ids) => vm.columns(ids),
     register,
     dragCell,

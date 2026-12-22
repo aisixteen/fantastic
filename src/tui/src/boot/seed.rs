@@ -373,7 +373,7 @@ fn set_fields(
         .map(|(p, _)| p.clone())
         .ok_or_else(|| format!("blueprint: `{id}` is not written"))?;
     let mut rec = record_at(&here)?;
-    bundle
+    let fields = bundle
         .check_write("update_agent", fields, &rec, Some(id))
         .map_err(|r| {
             format!(
@@ -381,7 +381,7 @@ fn set_fields(
                 fantastic_kernel::error_text(&r).unwrap_or_else(|| r.to_string())
             )
         })?;
-    rec.extend(fields.clone());
+    rec.extend(fields);
     atomic::write_yaml(&here.join("agent.yaml"), &Value::Object(rec))
 }
 
@@ -527,9 +527,8 @@ fn add_lines(
 
 /// Init: write every record the blueprint names.
 ///
-/// A partial tree is left in place on failure, and the error says so: silently
-/// removing a directory the user may have had other files in would be worse than
-/// a clear message.
+/// A partial tree is left in place on failure; [`seed_dir_with`] writes it beside the state
+/// folder and takes it away.
 #[cfg(test)]
 pub fn write_all(paths: &Paths) -> Result<(), String> {
     write_from(&paths.store, &[BLUEPRINT])
@@ -558,8 +557,8 @@ pub fn seed_dir(state: &std::path::Path) -> Result<bool, String> {
 /// `agents:` at the top. Refused, naming what is wrong: a top entry naming an earlier agent's
 /// id, an entry naming both `id` and `bundle`, a `bundle:` matching no agent, a field its
 /// bundle's own record does not declare or its bundle refuses, any other key on `id: '@root'`,
-/// and any other reuse of an id, naming both writers ([`write_blueprint`]). On a refusal the
-/// tree written so far stays on disk.
+/// and any other reuse of an id, naming both writers ([`write_blueprint`]). On a refusal
+/// nothing is left on disk.
 ///
 /// An embedder's blueprint may carry `root:`, fields of the kernel's root (never one the
 /// stock blueprint sets): they are kept in [`PRODUCT_ROOT_FIELDS`] and the first boot sets
@@ -575,7 +574,21 @@ pub fn seed_dir_with(state: &std::path::Path, blueprints: &[&str]) -> Result<boo
     .map_err(|e| e.to_string())?;
     let mut texts = vec![BLUEPRINT];
     texts.extend_from_slice(blueprints);
-    write_from(state, &texts)?;
+    // WHOLE OR NOT THERE: written beside the state folder and renamed onto it, so a start
+    // cut part way leaves no part of a tree a later one would take as complete.
+    let mut name = state.file_name().unwrap_or_default().to_os_string();
+    name.push(".tmp");
+    let part = state.with_file_name(name);
+    let failed = |e: std::io::Error| format!("could not write {}: {e}", state.display());
+    if part.exists() {
+        std::fs::remove_dir_all(&part).map_err(failed)?;
+    }
+    let written =
+        write_from(&part, &texts).and_then(|()| std::fs::rename(&part, state).map_err(failed));
+    if written.is_err() {
+        let _ = std::fs::remove_dir_all(&part);
+    }
+    written?;
     Ok(true)
 }
 
@@ -1065,6 +1078,30 @@ mod tests {
         assert_eq!(seed_dir(&p.store), Ok(false));
         assert_eq!(snapshot(&p.store), before);
         assert!(std::fs::read_to_string(&f).unwrap().contains("# marker"));
+        let _ = std::fs::remove_dir_all(&p.work);
+    }
+
+    /// #1323: a first start cut part way leaves no state folder, so the next one writes the
+    /// whole tree and does not take a part of it as complete.
+    #[test]
+    fn a_seed_cut_part_way_is_written_whole_by_the_next_start() {
+        let p = sandbox("seed_cut");
+        let (good, bad) = (
+            "agents:\n  - id: probe\n",
+            "agents:\n  - id: probe\n  - id: probe\n",
+        );
+        // refused on its last entry, after the stock tree is written
+        assert!(seed_dir_with(&p.store, &[bad]).is_err());
+        assert!(!p.store.exists(), "a part of a tree is no state folder");
+        // what a killed start leaves beside it
+        let cut = p.work.join(".fantastic.tmp/agents/half");
+        std::fs::create_dir_all(&cut).unwrap();
+        std::fs::write(cut.join("agent.yaml"), "id: half\n").unwrap();
+        assert_eq!(seed_dir_with(&p.store, &[good]), Ok(true));
+        assert!(p.store.join("agents/probe/agent.yaml").exists());
+        assert!(!p.store.join("agents/half").exists());
+        let beside = std::fs::read_dir(&p.work).unwrap().count();
+        assert_eq!(beside, 1, "the state folder alone is left");
         let _ = std::fs::remove_dir_all(&p.work);
     }
 

@@ -518,3 +518,100 @@ async fn a_stopped_pass_with_no_jobs_leaves_the_next_message_to_wake() {
         "a message was kept late"
     );
 }
+
+/// A PAUSE IS NO STOP (#1318): a job of a pass the pause ended is held when it ends, and the
+/// resume wakes one pass that reads its end.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_job_that_ends_while_its_agent_is_paused_is_read_after_the_resume() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend, _, started) = with_jobs(&tmp, "jobpause").await;
+    let s = script(
+        &backend,
+        vec![pass(start("self")), pass(DONE), pass(DONE)],
+        Duration::ZERO,
+    );
+    let first = s.hold_next();
+    let go = json!({"type": "send", "text": "build it", "client_id": "o"});
+    let _ = op(&kernel, &backend, go).await;
+    assert!(until_passes(&s, 1).await, "the first pass never started");
+    let _second = s.hold_next();
+    first.notify_one();
+    assert!(until_passes(&s, 2).await, "the start's reply woke no pass");
+    let r = op(&kernel, &backend, json!({"type": "pause"})).await;
+    assert_eq!(r["paused"], json!(true), "{r}");
+    let id = job(&started, 0);
+    let r = op(
+        &kernel,
+        &AgentId::from(JOBS),
+        json!({"type": "end", "job_id": id}),
+    )
+    .await;
+    assert_eq!(r["taken"]["paused"], json!(true), "{r}");
+    assert_eq!(s.passes_served(), 2, "a paused agent runs no pass");
+    let r = op(&kernel, &backend, json!({"type": "resume"})).await;
+    assert_eq!(r, json!({"resumed": true, "released": 1}));
+    assert!(settle(&kernel).await, "the agents never went quiet");
+    assert_eq!(s.passes_served(), 3, "one pass reads the end");
+    assert!(s.request(2).contains(&ended(id)));
+    assert!(late_rows(&kernel, &backend).await.is_empty());
+}
+
+/// A reply to a call made before `context_clear` is the old thread's (#1319): `late`, no pass.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reply_that_crosses_a_clear_is_late() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = with_sleeper(&tmp, "replyclear").await;
+    let call = call_envelope(
+        "sleeper",
+        json!({"type": "send", "text": "nap", "ms": 1000}),
+        Some("self"),
+    );
+    let s = script(
+        &backend,
+        vec![pass(format!("{call}\n{DONE}")), pass(DONE)],
+        Duration::ZERO,
+    );
+    let _ = op(
+        &kernel,
+        &backend,
+        json!({"type": "send", "client_id": "cli", "text": "call it"}),
+    )
+    .await;
+    until_life(&kernel, "the call is out", &backend, |l| {
+        !l.running && l.open > 0
+    })
+    .await;
+    let r = op(
+        &kernel,
+        &backend,
+        json!({"type": "context_clear", "why": "next task"}),
+    )
+    .await;
+    assert!(r.get("cleared").is_some(), "{r}");
+    assert!(settle(&kernel).await, "the agent never went quiet");
+    assert_eq!(s.passes_served(), 1, "the old thread's reply woke a pass");
+    let late = late_rows(&kernel, &backend).await;
+    assert!(late.iter().any(|c| c.contains("slept")), "{late:?}");
+}
+
+/// The agent's own `context_clear`: its reply is read in the new thread.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_reply_to_an_agents_own_clear_wakes_it() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel(&tmp, "ownclear").await;
+    let clear = call_envelope(
+        backend.as_str(),
+        json!({"type": "context_clear", "why": "next task"}),
+        Some("self"),
+    );
+    let s = script(&backend, vec![pass(clear), pass(DONE)], Duration::ZERO);
+    let _ = op(
+        &kernel,
+        &backend,
+        json!({"type": "send", "client_id": "cli", "text": "clear yourself"}),
+    )
+    .await;
+    assert!(settle(&kernel).await, "the agent never went quiet");
+    assert_eq!(s.passes_served(), 2, "the clear's reply woke nothing");
+    assert!(late_rows(&kernel, &backend).await.is_empty());
+}

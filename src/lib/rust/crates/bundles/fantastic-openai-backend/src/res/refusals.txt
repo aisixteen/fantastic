@@ -13,5 +13,8 @@ openai: stream error: {e}
 @@ stream_error
 openai: stream error
 
+@@ no_finish_reason
+openai: the stream from {endpoint} ended without a finish_reason — the connection was cut mid-answer; this pass is NOT complete
+
 @@ cut_at_max_tokens
 {backend}: the pass was cut at max_tokens={bound} (finish_reason=length) — it did not finish; raise the chat's max_tokens, or lower its effort

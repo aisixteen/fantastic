@@ -4,7 +4,8 @@
 //!
 //! Nothing here is kept in RAM or pushed into the system block: each figure is read when
 //! asked, from what the rows hold.
-//! - the thread's totals: the newest assistant row's `used.running.total`;
+//! - the thread's totals: `used.running.total` of the newest assistant row the chat wrote
+//!   that carries it;
 //! - the last pass's request: the newest assistant row's `window`
 //!   (`{prompt, cache_read, cache_write}`); a part the endpoint did not report is
 //!   absent from the window and `null` here (unknown, not zero);
@@ -15,7 +16,8 @@
 //!   a miss. A miss is counted, never explained.
 //!
 //! Hit ratio = `cache_read / (prompt + cache_read + cache_write)` over the totals, the
-//! three being disjoint ([`crate::used::Counts`]); `null` when no prompt was counted.
+//! three being disjoint ([`crate::used::Counts`]); `null` when no prompt was counted or no
+//! request named what its cache served. A cache total no request named is `null` too.
 
 use std::sync::{Arc, Mutex};
 
@@ -26,16 +28,20 @@ use serde_json::{json, Value};
 use crate::projection::round3;
 use crate::used::Counts;
 
-/// The share of the prompt tokens the endpoint's cache served; `null` when none counted.
+/// The share of the prompt tokens the endpoint's cache served; `null` when none counted, or
+/// the endpoint does not say.
 fn hit_ratio(c: &Counts) -> Value {
+    let Some(read) = c.cache_read else {
+        return Value::Null;
+    };
     let all = c
         .prompt
-        .saturating_add(c.cache_read)
-        .saturating_add(c.cache_write);
+        .saturating_add(read)
+        .saturating_add(c.cache_write.unwrap_or(0));
     if all <= 0 {
         return Value::Null;
     }
-    json!(round3(c.cache_read as f64 / all as f64))
+    json!(round3(read as f64 / all as f64))
 }
 
 fn counts_json(c: &Counts) -> Value {
@@ -56,16 +62,18 @@ fn is_trace(r: &Value, event: &str) -> bool {
         && r.get("event").and_then(Value::as_str) == Some(event)
 }
 
-/// The thread's totals and hit ratio over `rows`: `{totals, hit_ratio}`.
-fn thread_of(rows: &[Value]) -> (Counts, Value) {
-    let totals = crate::row_attrs::seed_used(rows).unwrap_or_default().total;
+/// The totals and hit ratio of the chat `own` over `rows`: `{totals, hit_ratio}`.
+fn thread_of(own: &str, rows: &[Value]) -> (Counts, Value) {
+    let totals = crate::row_attrs::seed_used(rows, own)
+        .unwrap_or_default()
+        .total;
     let ratio = hit_ratio(&totals);
     (totals, ratio)
 }
 
-/// The `cache` part of one chat over its stored `rows`.
-pub(crate) fn cache_of(rows: &[Value]) -> Value {
-    let (totals, ratio) = thread_of(rows);
+/// The `cache` part of the chat `own` over its stored `rows`.
+pub(crate) fn cache_of(own: &str, rows: &[Value]) -> Value {
+    let (totals, ratio) = thread_of(own, rows);
     let window = rows
         .iter()
         .rev()
@@ -115,8 +123,9 @@ fn usage_of(found: Vec<(String, Value)>) -> Value {
         grand = grand.plus(Counts {
             prompt: int(t, "prompt"),
             completion: int(t, "completion"),
-            cache_read: int(t, "cache_read"),
-            cache_write: int(t, "cache_write"),
+            cache_read: t["cache_read"].as_i64(),
+            cache_write: t["cache_write"].as_i64(),
+            ..Counts::default()
         });
         chats.push(json!({"id": id, "totals": t, "hit_ratio": cache["hit_ratio"]}));
     }
@@ -126,8 +135,7 @@ fn usage_of(found: Vec<(String, Value)>) -> Value {
     })
 }
 
-/// The agents whose bundle answers `cache_usage`: the chat bundle, a meta bundle on it
-/// included.
+/// The agents of the chat bundle, a meta bundle on it included.
 fn chats(kernel: &Kernel) -> Vec<fantastic_kernel::AgentId> {
     kernel
         .agent_ids()
@@ -137,7 +145,7 @@ fn chats(kernel: &Kernel) -> Vec<fantastic_kernel::AgentId> {
                 .resolve_target(id.as_str())
                 .and_then(|a| a.handler_module.clone())
                 .and_then(|hm| kernel.bundles.get(&hm))
-                .is_some_and(|b| b.verbs().iter().any(|v| v.name == "cache_usage"))
+                .is_some_and(|b| b.name() == crate::chat::NAME)
         })
         .collect()
 }

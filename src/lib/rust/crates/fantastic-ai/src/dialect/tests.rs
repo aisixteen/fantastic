@@ -1,8 +1,10 @@
 use super::*;
 use crate::dialect::written::{
-    call as written_call, closer, opener, xml_block, xml_open_of, xml_param_open, NATIVE_ID,
+    call as written_call, closer, opener, read_in, xml_block, xml_open_of, xml_param_open,
+    NATIVE_ID,
 };
 use crate::grammar::Grammar;
+use serde_json::json;
 
 /// A real source file: quotes, escapes, raw strings, generics, unicode, comments.
 const RUST_FILE: &str = r##"//! Decimal — «exact» arithmetic ✓
@@ -340,50 +342,16 @@ fn corpus() -> Vec<(String, Vec<Call>)> {
     v
 }
 
-/// Markup of the native formats. A value inside `routing` or `payload` holds it freely:
-/// a native dialect writes `<`, `>` and `&` there as JSON escapes (`\u003c`). A top-level
-/// string argument (a `stop`'s `reason`) travels as the format's own text, which cannot
-/// carry its markup.
-fn native_markup() -> Vec<String> {
-    let (open, close) = gemma_markers();
-    vec![
-        "docs/calls.md".into(),
-        Grammar::shipped().argument_close().into(),
-        "<arg_value>".into(),
-        opener(NATIVE_ID),
-        open,
-        close,
-    ]
-}
+/// Calls a native parser does not read: it is told the tools of the grammar, so a call of
+/// any other name (an MCP tool) is none.
+const OUR_FORM_ONLY: [&str; 1] = ["odd-name"];
 
-/// Whether `c` holds native markup in an argument that is no JSON string of ours.
-fn plain_markup(c: &Call) -> bool {
-    let mut a = c.arguments.clone();
-    if let Some(m) = a.as_object_mut() {
-        m.remove("routing");
-        m.remove("payload");
-    }
-    native_markup()
-        .iter()
-        .any(|m| a.to_string().contains(m.as_str()))
-}
-
-/// Calls a native format cannot carry by design: the layer declares the tools `send`,
-/// `stop`, `done` and the rest of [`crate::tool_parse::TOOLS`] to the crate's parser, so a
-/// call of any other name (an MCP tool) is not read, and `done` takes no arguments.
-const OUR_FORM_ONLY: [&str; 2] = ["odd-name", "done-with-args"];
-
-/// The corpus a dialect must carry. A native format cannot carry a value holding its own
-/// call markup (Qwen's `</parameter>`, GLM's `<arg_value>`, …): the model's trained format
-/// cannot either, so that case is ignored there (owner, 2026-12-03). Our own form carries it.
+/// The corpus a dialect must carry.
 fn corpus_for(id: &str) -> Vec<(String, Vec<Call>)> {
+    let ours = id == "json" || id == XML_ID;
     corpus()
         .into_iter()
-        .filter(|(label, calls)| {
-            id == "json"
-                || id == XML_ID
-                || (!OUR_FORM_ONLY.contains(&label.as_str()) && !calls.iter().any(plain_markup))
-        })
+        .filter(|(label, _)| ours || !OUR_FORM_ONLY.contains(&label.as_str()))
         .collect()
 }
 
@@ -395,10 +363,10 @@ fn every_dialect_round_trips_our_calls() {
     for id in ids() {
         let d = by_id(id);
         for (label, calls) in corpus_for(d.id) {
-            let out =
-                (d.render)(&calls).and_then(|text| (d.parse)(&text).map(|(_, got)| (text, got)));
+            let out = crate::dialect::written::calls_in(d, &calls)
+                .and_then(|text| read_in(d, &text).map(|(_, got)| (text, got)));
             match out {
-                Ok((_, got)) if got == calls => {}
+                Ok((_, got)) if got == crate::dialect::written::calls_said(d.id, &calls) => {}
                 Ok((text, got)) => bad.push(format!(
                     "{} [{label}]: got {got:?}\n  text: {}",
                     d.id,
@@ -474,6 +442,8 @@ const REAL_IDS: &[(&str, &str)] = &[
     ("google/gemma-4-27b-it", "gemma4"),
     ("gemma-4-27b-it", "gemma4"),
     ("gemma4:12b", "gemma4"),
+    ("global.amazon.ergo-1.0", "ergo"),
+    ("Amazon-FMR/Ergo", "ergo"),
     ("ibm-granite/granite-3.3-8b-instruct", "granite"),
     ("deepseek-ai/DeepSeek-V3.1", "deepseek_v31"),
     ("deepseek-v3.1", "deepseek_v31"),
@@ -527,9 +497,11 @@ fn every_dialect_round_trips_its_own_text() {
     for id in ids() {
         let d = by_id(id);
         for (label, calls) in corpus_for(d.id) {
-            let r = (d.render)(&calls).and_then(|t1| {
-                let (_, back) = (d.parse)(&t1)?;
-                let t2 = (d.render)(&back)?;
+            // what the form does not mark is a text from the first reading on
+            let calls = crate::dialect::written::calls_said(d.id, &calls);
+            let r = crate::dialect::written::calls_in(d, &calls).and_then(|t1| {
+                let (_, back) = read_in(d, &t1)?;
+                let t2 = crate::dialect::written::calls_in(d, &back)?;
                 Ok((t1, t2))
             });
             match r {
@@ -565,7 +537,10 @@ fn context(model: &str, turns: &[Turn]) -> String {
         .iter()
         .map(|t| match t {
             Turn::User(s) => format!("[user]{s}"),
-            Turn::Model(calls) => format!("[model]{}", (d.render)(calls).expect("renders")),
+            Turn::Model(calls) => format!(
+                "[model]{}",
+                crate::dialect::written::calls_in(d, calls).expect("renders")
+            ),
         })
         .collect()
 }
@@ -574,10 +549,11 @@ fn context(model: &str, turns: &[Turn]) -> String {
 /// parsed, and history stores what came back.
 fn answer(model: &str, calls: &[Call]) -> Turn {
     let d = for_model(model, None);
-    let text = (d.render)(calls).expect("renders");
-    let (_, got) = (d.parse)(&text).expect("parses");
+    let text = crate::dialect::written::calls_in(d, calls).expect("renders");
+    let (_, got) = read_in(d, &text).expect("parses");
     assert_eq!(
-        got, calls,
+        got,
+        crate::dialect::written::calls_said(d.id, calls),
         "{model}: the reply parses to the calls it was written from"
     );
     Turn::Model(got)
@@ -778,8 +754,9 @@ fn control_strings_with_markup_round_trip_everywhere() {
         }
         let d = by_id(id);
         for c in &cases {
-            let text = (d.render)(std::slice::from_ref(c)).unwrap_or_else(|e| panic!("{id}: {e}"));
-            let (_, got) = (d.parse)(&text).unwrap_or_else(|e| panic!("{id}: {e}\n{text}"));
+            let text = crate::dialect::written::calls_in(d, std::slice::from_ref(c))
+                .unwrap_or_else(|e| panic!("{id}: {e}"));
+            let (_, got) = read_in(d, &text).unwrap_or_else(|e| panic!("{id}: {e}\n{text}"));
             assert_eq!(got, vec![c.clone()], "{id}\n{text}");
         }
     }
@@ -795,12 +772,15 @@ fn a_render_does_not_depend_on_what_was_rendered_before() {
             continue;
         }
         let d = by_id(id);
-        let forward: Vec<String> = all.iter().map(|c| (d.render)(c).unwrap()).collect();
+        let forward: Vec<String> = all
+            .iter()
+            .map(|c| crate::dialect::written::calls_in(d, c).unwrap())
+            .collect();
         let fresh = crate_dialect_for_test(id);
         let backward: Vec<String> = all
             .iter()
             .rev()
-            .map(|c| (fresh.render)(c).unwrap())
+            .map(|c| crate::dialect::written::calls_in(&fresh, c).unwrap())
             .collect();
         let backward: Vec<String> = backward.into_iter().rev().collect();
         assert_eq!(forward, backward, "{id}");
@@ -828,36 +808,54 @@ fn a_call_form_picks_one_of_our_own_forms() {
     );
 }
 
-/// THE XML TWIN'S TEXT: each argument one parameter, its value the JSON text with markup
-/// escaped; calls one per block, joined by a newline.
+/// OUR XML'S TEXT: every value an element of its own, a member of an object by its name, one
+/// of a list an item, null an empty element; a text stands as it is but for the form's own
+/// tags. Calls one per block, joined by a newline.
 #[test]
-fn xml_writes_each_argument_as_one_parameter() {
+fn xml_writes_every_value_as_an_element() {
     let d = by_id(XML_ID);
+    let close = Grammar::shipped().argument_close();
     let calls = vec![
         Call {
             name: "send".into(),
-            arguments: json!({"routing": {"target_id": "files"}, "payload": {"type": "read", "path": "a<b>.rs"}}),
+            arguments: json!({
+                "routing": {"target_id": "files"},
+                "payload": {"type": "read", "path": "a<b>.rs & \"c\"", "n": 7, "on": true,
+                    "none": null, "list": ["x", null, {"k": format!("a {close} b")}], "empty": []},
+            }),
         },
         Call {
             name: "done".into(),
             arguments: json!({}),
         },
     ];
-    let text = (d.render)(&calls).unwrap();
-    let want = format!(
-        "{}\n{}",
-        xml_block(
-            "send",
-            &[
-                ("routing", r#"{"target_id":"files"}"#),
-                ("payload", r#"{"type":"read","path":"a\u003cb\u003e.rs"}"#)
-            ]
-        ),
-        xml_block("done", &[])
-    );
+    let want = r#"<invoke name="send">
+<parameter name="routing">
+<parameter name="target_id">files</parameter>
+</parameter>
+<parameter name="payload">
+<parameter name="type">read</parameter>
+<parameter name="path">a<b>.rs & "c"</parameter>
+<parameter name="n">7</parameter>
+<parameter name="on">true</parameter>
+<parameter name="none"/>
+<parameter name="list">
+<item>x</item>
+<item/>
+<item>
+<parameter name="k">a &lt;/parameter> b</parameter>
+</item>
+</parameter>
+<parameter name="empty"></parameter>
+</parameter>
+</invoke>
+<invoke name="done">
+</invoke>"#; // [markup]
+    let text = crate::dialect::written::calls_in(d, &calls).unwrap();
     assert_eq!(text, want);
-    let (prose, back) = (d.parse)(&format!("Reading it.\n{text}")).unwrap();
-    assert_eq!((prose.as_str(), back), ("Reading it.\n\n", calls));
+    let (prose, back) = read_in(d, &format!("Reading it.\n{text}")).unwrap();
+    assert_eq!(prose, "Reading it.\n\n");
+    assert_eq!(back, crate::dialect::written::calls_said(XML_ID, &calls));
 }
 
 /// A JSON-bodied dialect writes `routing` and `payload` as the objects they are (no JSON text
@@ -868,9 +866,10 @@ fn a_json_bodied_dialect_writes_nested_arguments_as_objects() {
         name: "send".into(),
         arguments: json!({"routing": {"target_id": "notes"}, "payload": {"type": "write", "path": "a.md", "bytes": format!("x {} y\n", closer(NATIVE_ID))}}),
     }];
-    for id in ["granite", "qwen3", "qwen25"] {
+    for id in ["granite", "qwen3", "qwen25", "ergo"] {
         let d = by_id(id);
-        let text = (d.render)(&calls).unwrap_or_else(|e| panic!("{id}: {e}"));
+        let text =
+            crate::dialect::written::calls_in(d, &calls).unwrap_or_else(|e| panic!("{id}: {e}"));
         assert!(
             text.contains(r#""routing": {"target_id": "notes"}"#)
                 || text.contains(r#""routing":{"target_id":"notes"}"#),
@@ -885,7 +884,7 @@ fn a_json_bodied_dialect_writes_nested_arguments_as_objects() {
             1,
             "{id}: {text}"
         );
-        let (_, back) = (d.parse)(&text).unwrap_or_else(|e| panic!("{id}: {e}\n{text}"));
+        let (_, back) = read_in(d, &text).unwrap_or_else(|e| panic!("{id}: {e}\n{text}"));
         assert_eq!(back, calls, "{id}\n{text}");
     }
 }
@@ -894,7 +893,7 @@ fn a_json_bodied_dialect_writes_nested_arguments_as_objects() {
 #[test]
 fn xml_keeps_a_raw_string_as_written() {
     let d = by_id(XML_ID);
-    let (_, got) = (d.parse)(&xml_block("stop", &[("reason", "the file is gone")])).unwrap();
+    let (_, got) = read_in(d, &xml_block("stop", &[("reason", "the file is gone")])).unwrap();
     assert_eq!(
         got,
         vec![Call {
@@ -912,9 +911,9 @@ fn xml_reads_a_self_closing_call_as_one_with_no_arguments() {
     let self_closing = format!("{}/>", xml_open_of("done").trim_end_matches('>'));
     let text = format!(
         "Waiting.\n{}\n{self_closing}",
-        xml_block("stop", &[("reason", r#""a \"/> b""#)])
+        xml_block("stop", &[("reason", r#"a "/> b"#)])
     );
-    let (prose, got) = (d.parse)(&text).unwrap();
+    let (prose, got) = read_in(d, &text).unwrap();
     assert_eq!(
         got,
         vec![
@@ -945,24 +944,30 @@ fn xml_reads_a_self_closing_call_as_one_with_no_arguments() {
 #[test]
 fn xml_faults_an_unread_or_cut_block() {
     let d = by_id(XML_ID);
-    let unread = (d.parse)(&format!(
-        "{}\nrouting: files\n{}",
-        xml_open_of("send"),
-        Grammar::shipped().call_close()
-    ))
+    let unread = read_in(
+        d,
+        &format!(
+            "{}\nrouting: files\n{}",
+            xml_open_of("send"),
+            Grammar::shipped().call_close()
+        ),
+    )
     .unwrap_err();
-    assert!(unread.contains("only 0 of 1 call blocks"), "{unread}");
-    let twice = (d.parse)(&xml_block(
-        "stop",
-        &[("reason", "\"a\""), ("reason", "\"b\"")],
-    ))
+    assert!(unread.contains("`arguments`: `routing: files`"), "{unread}");
+    let twice = read_in(
+        d,
+        &xml_block("stop", &[("reason", "\"a\""), ("reason", "\"b\"")]),
+    )
     .unwrap_err();
-    assert!(twice.contains("only 0 of 1 call blocks"), "{twice}");
-    let cut = (d.parse)(&format!(
-        "{}\n{}{{\"target_id\":\"files\"}}",
-        xml_open_of("send"),
-        xml_param_open("routing")
-    ))
+    assert!(twice.contains("`reason`"), "{twice}");
+    let cut = read_in(
+        d,
+        &format!(
+            "{}\n{}files",
+            xml_open_of("send"),
+            xml_param_open("routing")
+        ),
+    )
     .unwrap_err();
     assert_eq!(cut, crate::model_format::texts::FAULT_CUT);
 }
@@ -1001,4 +1006,279 @@ fn a_json_call_in_an_xml_answer_is_reported_in_xml() {
     );
     let bad = r.bad.expect("reported");
     assert!(bad.contains(&xml_open_of("done")), "{bad}");
+}
+
+/// Texts and names that try every form's markup, entities and guesses.
+fn hostile() -> Vec<String> {
+    let mut out: Vec<String> = [
+        "",
+        " ",
+        "\n",
+        "\n\nx\n\n",
+        "\r\nx\r\n",
+        "\tx",
+        "007",
+        "1.0",
+        "1e3",
+        "+5",
+        "True",
+        "true",
+        "None",
+        "null",
+        "&#110;ull",
+        "&amp;#110;ull",
+        "123456789012345678901234567890",
+        "\"q\"",
+        "\"",
+        "'",
+        "{",
+        "{\"a\":1}",
+        "[1, 2]",
+        "{\"name\":\"send\",\"arguments\":{}}",
+        "```json\n{}\n```",
+        "`",
+        "``` a",
+        "<think>",
+        "a </think> b",
+        "&",
+        "&lt;",
+        "&amp;lt;",
+        "&amp;amp;",
+        "&#60;",
+        "&quot;",
+        "$x",
+        "a:b",
+        "a,b",
+        "a;b",
+        "item",
+        "\u{2063}ARGS0.0\u{2063}",
+        "Привіт ї",
+        "日本",
+        "🙂",
+        "\\n \\u003c",
+        "a\u{0}b",
+        "\u{2028}",
+    ]
+    .map(String::from)
+    .to_vec();
+    // the markup every form writes around a call and a reply, whole and in its tags
+    for id in ids() {
+        let d = by_id(id);
+        let call = written_call(
+            id,
+            "send",
+            json!({"routing": {"target_id": "a"}, "payload": {"k": ["v", null]}}),
+        );
+        let reply = d
+            .write(Say::Reply(&json!({"a": [null, "x"]})))
+            .expect("a reply");
+        for text in [call, reply] {
+            out.extend(text.split_inclusive('>').map(str::to_string));
+            out.push(text);
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// THERE AND BACK, EVERY FORM: hostile texts as values, as names and as the plain arguments
+/// of a control tool, all in one call each, come back as the same calls but for the types
+/// the form does not mark.
+#[test]
+fn every_dialect_carries_any_text() {
+    let texts = hostile();
+    let named: serde_json::Map<String, Value> = texts
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (t.clone(), json!(i)))
+        .collect();
+    let payload = json!({"type": "write", "texts": texts, "named": named,
+        "n": [7, -1.5, true, false, null, {}, []], "deep": {"a": [{"b": [[null, "x"], {}]}]}});
+    let mut calls = vec![Call {
+        name: "send".into(),
+        arguments: json!({"routing": {"target_id": "files"}, "payload": payload}),
+    }];
+    calls.extend(texts.iter().map(|t| Call {
+        name: "stop".into(),
+        arguments: json!({"reason": t}),
+    }));
+    std::thread::scope(|s| {
+        let runs: Vec<_> = ids()
+            .into_iter()
+            .map(|id| {
+                let calls = &calls;
+                s.spawn(move || {
+                    let d = by_id(id);
+                    let text = crate::dialect::written::calls_in(d, calls).expect("written");
+                    let got = read_in(d, &text).map(|(_, c)| c);
+                    let want = crate::dialect::written::calls_said(id, calls);
+                    let got = got.unwrap_or_else(|e| panic!("{id}: {e}"));
+                    assert_eq!(got.len(), want.len(), "{id}: calls read");
+                    let bad: Vec<String> = got
+                        .iter()
+                        .zip(&want)
+                        .flat_map(|(g, w)| differences("", &w.arguments, &g.arguments))
+                        .take(12)
+                        .collect();
+                    assert!(bad.is_empty(), "{id}:\n{}", bad.join("\n"));
+                })
+            })
+            .collect();
+        let failed: Vec<String> = runs
+            .into_iter()
+            .filter_map(|r| r.join().err())
+            .map(|e| e.downcast_ref::<String>().cloned().unwrap_or_default())
+            .collect();
+        assert!(failed.is_empty(), "{}", failed.join("\n"));
+    });
+}
+
+/// Where `got` is not `want`, by path.
+fn differences(path: &str, want: &Value, got: &Value) -> Vec<String> {
+    match (want, got) {
+        (Value::Object(w), Value::Object(g)) => w
+            .iter()
+            .flat_map(|(k, v)| match g.get(k) {
+                Some(got) => differences(&format!("{path}.{k:?}"), v, got),
+                None => vec![format!("{path}: no name {k:?}")],
+            })
+            .chain(
+                g.keys()
+                    .filter(|k| !w.contains_key(*k))
+                    .map(|k| format!("{path}: name {k:?} from nowhere")),
+            )
+            .collect(),
+        (Value::Array(w), Value::Array(g)) if w.len() == g.len() => w
+            .iter()
+            .zip(g)
+            .enumerate()
+            .flat_map(|(i, (w, g))| differences(&format!("{path}[{i}]"), w, g))
+            .collect(),
+        (w, g) if w == g => Vec::new(),
+        (w, g) => vec![format!("{path}: want {w} got {g}")],
+    }
+}
+
+/// WHAT A MODEL WROTE IS NOT GUESSED: numbers and words that are no text of the form, as a
+/// model writes them, arrive as that text where the form marks no type.
+#[test]
+fn a_value_with_no_type_is_the_text_written() {
+    for id in ids() {
+        let d = by_id(id);
+        for raw in [
+            "007",
+            "1.0",
+            "1e3",
+            "+5",
+            "True",
+            "123456789012345678901234567890",
+        ] {
+            // the value put where the form writes a number
+            let at = written_call(
+                id,
+                "send",
+                json!({"routing": {"target_id": "a"}, "payload": {"n": 777_777}}),
+            );
+            let text = at.replace("777777", raw);
+            let got = d.read(&text);
+            let n = got.iter().find_map(|p| match &p.what {
+                What::Calls(c) => Some(c[0].arguments["payload"]["n"].clone()),
+                _ => None,
+            });
+            match d.holds {
+                Holds::Notation | Holds::Elements => {
+                    assert_eq!(n, Some(json!(raw)), "{id}: {text}")
+                }
+                // JSON marks a number; anything else there is told as broken
+                _ => assert!(n.is_none_or(|n| n.is_number()), "{id}: {text}"),
+            }
+        }
+    }
+}
+
+/// A REPLY IN EVERY FORM: the value stands in the form's own frame, whole; its own markup in
+/// a text cannot end it. For `json` the bytes are the value's.
+#[test]
+fn every_dialect_writes_a_reply_in_its_frame() {
+    let texts = hostile();
+    let bare: Vec<_> = ids()
+        .into_iter()
+        .filter(|id| {
+            let v = json!({"\u{1}": 1});
+            by_id(id).write(Say::Reply(&v)).expect("writes") == v.to_string()
+        })
+        .collect();
+    assert_eq!(
+        bare,
+        ["json", "ergo"],
+        "only these show a reply as its JSON alone, under our header"
+    );
+    for id in ids() {
+        let d = by_id(id);
+        let write = |v: &Value| {
+            d.write(Say::Reply(v))
+                .unwrap_or_else(|e| panic!("{id}: {e}"))
+        };
+        let v = json!({"texts": texts, "n": 7, "none": null, "empty": []});
+        let text = write(&v);
+        let small = write(&json!({"\u{1}": 1}));
+        match d.holds {
+            Holds::Json if id == "json" => assert_eq!(text, v.to_string()),
+            Holds::Json if bare.contains(&id) => {
+                assert_eq!(
+                    serde_json::from_str::<Value>(&text).expect("JSON"),
+                    v,
+                    "{id}"
+                );
+                // no text in it opens or ends a block of the form
+                let parts = d.read(&text);
+                assert!(
+                    !parts.iter().any(|p| matches!(
+                        p.what,
+                        What::Calls(_) | What::Fault(..) | What::Open(..)
+                    )),
+                    "{id}: {parts:?}"
+                );
+            }
+            Holds::Json | Holds::Texts => {
+                let (open, close) = small
+                    .split_once(&json!({"\u{1}": 1}).to_string())
+                    .unwrap_or_else(|| panic!("{id}: {small}"));
+                assert!(!open.is_empty(), "{id}: a frame");
+                let body = text
+                    .strip_prefix(open)
+                    .and_then(|t| t.strip_suffix(close))
+                    .expect("framed");
+                assert_eq!(
+                    serde_json::from_str::<Value>(body).expect("JSON"),
+                    v,
+                    "{id}"
+                );
+                for tag in [open.trim(), close.trim()]
+                    .into_iter()
+                    .filter(|t| t.contains('<'))
+                {
+                    assert!(!body.contains(tag), "{id}: {tag} in a text");
+                }
+            }
+            Holds::Notation | Holds::Elements => {}
+        }
+        for v in [
+            json!([]),
+            json!({}),
+            json!([1, "two"]),
+            json!("a text"),
+            Value::Null,
+        ] {
+            write(&v);
+        }
+        // a value it is asked for, and the answer read back
+        let asked = json!({"expand": ["1", "2"], "why": "a <b> {c}"});
+        let shown = d.value(&asked);
+        let got = d
+            .value_in(&format!("Here:\n{shown}\nDone."))
+            .map(Value::Object);
+        assert_eq!(got, Some(asked), "{id}: {shown}");
+    }
 }

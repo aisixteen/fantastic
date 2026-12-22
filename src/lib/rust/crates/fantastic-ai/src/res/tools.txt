@@ -1,0 +1,53 @@
+@@ verb.send
+Where a call goes, where its reply goes, and how it is run.
+
+@@ verb.send.target_id
+The agent called.
+
+@@ verb.send.to
+Several agents, each called with the same payload.
+
+@@ verb.send.re
+The id of the message this one answers.
+
+@@ verb.send.reply_to
+Who gets the reply: absent, the caller; null, nobody.
+
+@@ verb.send.title
+What the call is for, in one line.
+
+@@ verb.send.timeout
+How long the call may take, in seconds.
+
+@@ verb.send.retries
+How often a failed call is run again.
+
+@@ verb.send.id
+The name of the execution.
+
+@@ verb.keep
+Keep something of a reply that will fold.
+
+@@ verb.keep.of
+The id of the reply.
+
+@@ verb.keep.summary
+What to keep of it.
+
+@@ verb.inquiry_answer
+Answer the inquiry this agent was sent.
+
+@@ verb.inquiry_answer.answer
+The answer.
+
+@@ verb.line_summary
+Say in one line what is done now.
+
+@@ verb.line_summary.text
+The line.
+
+@@ verb.stop
+End the work as one that cannot be done.
+
+@@ verb.stop.reason
+Why.

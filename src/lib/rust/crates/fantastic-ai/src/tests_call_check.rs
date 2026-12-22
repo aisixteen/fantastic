@@ -151,26 +151,31 @@ fn a_malformed_call_inside_a_wrapper_names_its_fault() {
 #[test]
 fn a_native_models_call_in_our_form_is_reported_and_not_stored() {
     let qwen = by_id("qwen3");
-    let (kept, reports) = super::other_form(qwen, &format!("Doing it.\n{SEND}\nThanks."));
-    assert_eq!(kept, "Doing it.\n\nThanks.");
+    let decl = crate::model_format::of("qwen3");
+    let r = crate::model_format::read::read(&format!("Doing it.\n{SEND}\nThanks."), decl);
+    assert_eq!(r.text.trim_end(), "Doing it.\n\nThanks.");
+    assert!(crate::tool_parse::calls_of(Grammar::shipped(), &r.text).is_empty());
+    let reports = check(&format!("Doing it.\n{SEND}\nThanks."), 0, qwen);
     assert_eq!(reports.len(), 1, "{reports:?}");
     assert!(
         reports[0].contains("write it as:") && !reports[0].contains("write it as:\n{\"name\""),
         "{}",
         reports[0]
     );
-    let (kept, reports) = super::other_form(qwen, "no call here");
-    assert!(reports.is_empty() && kept == "no call here");
+    assert!(check("no call here", 0, qwen).is_empty());
 }
 
 #[test]
 fn the_rewrite_is_in_the_models_own_dialect() {
     let qwen = by_id("qwen3");
     let r = &check(&wrap(SEND), 0, qwen)[0];
-    let own = (qwen.render)(&[crate::dialect::Call {
-        name: "send".into(),
-        arguments: json!({"routing": {"target_id": "files"}, "payload": {"type": "reflect"}}),
-    }])
+    let own = crate::dialect::written::calls_in(
+        qwen,
+        &[crate::dialect::Call {
+            name: "send".into(),
+            arguments: json!({"routing": {"target_id": "files"}, "payload": {"type": "reflect"}}),
+        }],
+    )
     .unwrap();
     assert!(r.contains(&format!("write it as:\n{own}")), "{r}");
     assert!(!r.contains("write it as:\n{\"name\""), "{r}");

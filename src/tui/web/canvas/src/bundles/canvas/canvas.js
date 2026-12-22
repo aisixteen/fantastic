@@ -5,7 +5,7 @@ import { onMac } from "./viewer.js";
 import { CELL_MENU, closeIntent } from "./cell_menu.js";
 import { trackDrag } from "./frame_controls.js";
 import { SIDEBAR_TOPIC, VIEW_MODES, effectiveMode, fitSelect } from "./view_mode.js";
-import { DROP_SLOT, headOf, landSteps, makeOf, mcpMake, menuAt, presetsOf, groupPresetOf, pressedOf, remade, sideHidden, titleOf } from "./canvas_state.js";
+import { DROP_SLOT, headOf, landSteps, makeOf, mcpMake, menuAt, presetsOf, groupPresetOf, pressedOf, remade, sideHidden, sideOverlayOf, titleOf, wentWith } from "./canvas_state.js";
 import { CanvasVM } from "./canvas_vm.js";
 import { createDocking } from "./dock_page.js";
 import { DRAG_MIME, boxCentre, decodeDrag, dropPlan, openedItems, worldAt } from "../files/drag.js";
@@ -38,6 +38,7 @@ export const PARTS = [
   "world",
   "view-switch",
   "view:",
+  "side-open",
   "full-hint",
   "frame",
   "frame-head",
@@ -191,10 +192,25 @@ export async function mountCanvas(o) {
       box: () => canvas.getBoundingClientRect(),
     });
   };
-  // the sidebar is drawn once it is mounted, and not in the phone-wide column (a tab under 768px draws the canvas edge to edge)
+  // the sidebar is drawn once it is mounted; in the phone-wide column (a tab under 768px draws the canvas edge to
+  // edge) only when its button opened it, over the column (#1288)
   let sideMounted = false;
+  const sideBtn = document.createElement("button");
+  sideBtn.type = "button";
+  sideBtn.className = "side-open";
+  sideBtn.dataset["part"] = "side-open";
+  sideBtn.textContent = "lists";
+  sideBtn.setAttribute("aria-label", "kernels and agents");
+  sideBtn.addEventListener("click", () => vm.toggleSide());
+  canvas.appendChild(sideBtn);
   const showSide = () => {
-    side.hidden = sideHidden(sideMounted, vm.width.value);
+    const width = vm.width.value;
+    const open = vm.sideOpen.value;
+    const o = sideOverlayOf(sideMounted, width, open);
+    side.hidden = sideHidden(sideMounted, width, open);
+    side.classList.toggle("over", o.over);
+    sideBtn.hidden = o.button.hidden;
+    sideBtn.setAttribute("aria-expanded", String(o.button.pressed));
   };
   effect(showSide);
   const refit = () => {
@@ -284,8 +300,9 @@ export async function mountCanvas(o) {
   const placedNow = new Map();
   const reconnects = new Set();
   ws.onOpen(() => {
-    // the socket came back: the state again, then whoever re-attaches
+    // the socket came back: the state again, the docks' layouts, then whoever re-attaches
     vm.reload();
+    dock.reread();
     for (const fn of [...reconnects]) fn();
   });
   const services = {
@@ -578,7 +595,7 @@ export async function mountCanvas(o) {
         makeShell(v.cell, v.key, v.rect);
       }
     }
-    for (const id of [...frames.keys()]) if (!members.includes(id)) removeFrame(id, true);
+    for (const id of [...frames.keys()]) if (!members.includes(id)) removeFrame(id, wentWith(vm.model.value, id, frames.get(id).key));
     // DOM order follows the canvas's order (later on top) — moved only when it differs:
     // a moved node reloads what it holds (a renderer's <iframe>)
     const want = members.map((id) => frames.get(id)?.el).filter((el) => el !== undefined);

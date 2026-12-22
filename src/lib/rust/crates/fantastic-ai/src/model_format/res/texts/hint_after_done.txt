@@ -1,1 +1,1 @@
-Your answer ends at its first `{name}`: the {n} call(s) written after it did not run. If you still mean them, write them now, before any `{name}`.
+Your answer ends at its first `{name}`: what is written after it did not run. If you still mean a call there, write it now, before any `{name}`.

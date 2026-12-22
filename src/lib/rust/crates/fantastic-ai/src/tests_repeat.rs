@@ -150,3 +150,34 @@ async fn without_a_check_nothing_is_cut() {
     assert!(settle(&kernel).await, "the agent never went quiet");
     assert_eq!(s.passes_served(), 1);
 }
+
+/// Loops are no malformed answers (#1322): after two of them a pass still has its retries,
+/// and the harness's reason counts the malformed answers alone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn loops_take_no_retry_of_a_malformed_answer() {
+    let n = 1 + crate::constants::CALL_RETRIES;
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a) = mk_kernel(&tmp, "repeat_then_bad").await;
+    set_check(&kernel, &a, json!({"all_models": {}})).await;
+    let passes = (0..2)
+        .map(|_| looping())
+        .chain((0..n).map(|_| pass("<tool_call>\n{broken\n</tool_call>")))
+        .chain([pass(DONE)])
+        .collect();
+    let s = script(&a, passes, Duration::ZERO);
+    say(&kernel, &a, "go").await;
+    assert!(settle(&kernel).await, "the agent never went quiet");
+    assert_eq!(s.passes_served(), 2 + n, "every retry was asked");
+    let rows = fantastic_kernel::test_support::as_agent(
+        a.clone(),
+        crate::memory::store_call(&a, &kernel, json!({"type": "read"})),
+    )
+    .await
+    .unwrap();
+    let all = Value::Object(rows).to_string();
+    let reason = crate::model_format::fill(
+        crate::model_format::texts::texts(crate::model_format::Section::StopReason),
+        &[("n", &n.to_string())],
+    );
+    assert!(all.contains(reason.trim()), "{all}");
+}

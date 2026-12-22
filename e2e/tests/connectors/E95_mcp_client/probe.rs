@@ -24,7 +24,7 @@
 //!      gets the unknown answer from `creds` and from `mcp`.
 
 use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel};
-use fantastic_e2e::lines::is_unknown;
+use fantastic_e2e::lines::is_unknown_to_agent;
 use fantastic_e2e::mocks::mcp::{hdr, Fake, PNG, PROTOCOL};
 use fantastic_e2e::fixtures::{get, token_hex};
 use fantastic_e2e::probe::{Ctx, Probe};
@@ -89,10 +89,10 @@ async fn steps(hk: &mut HostKernel, fake: &Fake, work: &std::path::Path, c: &mut
     let sr = hk.send(STRANGER, json!({"type": "reflect"})).await?;
     c.need(rec["id"] == STRANGER && !truthy(&sr["can"]), format!("create {STRANGER} (no line): {}", short(&rec, 200)));
     let got = via(hk, STRANGER, "creds", json!({"type": "get", "ref": "mcp"})).await?;
-    c.need(is_unknown(&got, "creds") && !got.to_string().contains(&key),
+    c.need(is_unknown_to_agent(&got, "creds") && !got.to_string().contains(&key),
            format!("no `creds` line: the store answers unknown: {}", short(&got, 200)));
     let got = via(hk, STRANGER, "mcp", json!({"type": "boot"})).await?;
-    c.need(is_unknown(&got, "mcp"), format!("no `mcp` line: the connector answers unknown: {}", short(&got, 200)));
+    c.need(is_unknown_to_agent(&got, "mcp"), format!("no `mcp` line: the connector answers unknown: {}", short(&got, 200)));
 
     // 1 · boot = discover + every page of tools/list. The kernel boots `mcp` itself at its
     // create (a lifecycle `boot`, deferred): that listing ends first, so the pages counted

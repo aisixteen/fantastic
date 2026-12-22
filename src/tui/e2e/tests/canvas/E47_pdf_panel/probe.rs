@@ -2,7 +2,7 @@
 //!
 //! Why whole product: a real browser loads served PDFs and files through a deny-all file leg.
 
-use fantastic_e2e::browser::rig::{ask_seeded, http_get, Rig, DEFAULT_SIZE};
+use fantastic_e2e::browser::rig::{ask_seeded, canvas_hand, http_get, Rig, CANVAS_VERBS, DEFAULT_SIZE};
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::ui::Ui;
 use fantastic_e2e::value::{py_bool};
@@ -31,6 +31,21 @@ fn views_path(rec: &Value, rel: &str) -> bool {
     rec["handler_module"] == "file_bridge.tools" && rec["view"] == "file" && is_path(&rec["path"], rel)
 }
 
+/// The AI's line on the canvas: the canvas verbs, and the cells it makes. A file view it makes gets
+/// its line on `files` forced, as the page's own leg gives one (`canvas_ws` in the blueprint).
+fn canvas_line() -> Value {
+    json!({"canvas_root": {"call": CANVAS_VERBS, "create": {"who": ["*"], "what": {
+        "file_bridge.tools": {"*": "*", "can": {"files": canvas_hand()["files"]}},
+        "py_agent.tools": {"*": "*"},
+        "exec_bridge.tools": {"*": "*"},
+    }}}})
+}
+
+/// Does the html frame or embed `rel` (an `src` or `data` that names it)? Text that names it does not.
+fn frames(html: &str, rel: &str) -> bool {
+    Regex::new(&format!(r#"(?:src|data)=["'][^"']*{}"#, regex::escape(rel))).expect("a pattern").is_match(html)
+}
+
 struct Seen {
     said: String,
     bodies: Vec<Value>,
@@ -46,7 +61,7 @@ async fn drive(rig: &mut Rig, base: &str) -> Result<Seen> {
     let quiet = rig.limits["quiet_seconds"].as_f64().unwrap_or(0.0);
     let (_done, said) = ask_seeded(
         &rp,
-        "Open the PRD in a panel next to you — it is docs/prd.pdf, served by the host's `static_files` agent.",
+        "Open docs/prd.pdf in a panel next to you.",
         total,
         quiet,
     )
@@ -117,7 +132,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
         std::fs::write(p, PDF)?;
     }
     // the canvas's one file leg, `static_files` (deny-all): expose docs/ only
-    rig.init_with_chat((250, 300), &json!({}), &[], &[]).await?;
+    rig.init_with_chat((250, 300), &canvas_line(), &[], &[]).await?;
     rig.stop().await;
     rig.patch_host_agent("static_files", &json!({"allow": ["docs/"]}))?;
     rig.start().await?;
@@ -140,7 +155,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
     let secret: Vec<String> = bodies
         .iter()
         .filter(|c| {
-            (!matches!(c["html"], Value::Null) && html_of(c).contains("plan.pdf"))
+            frames(&html_of(c), "plan.pdf")
                 || c["id"].as_str().and_then(|id| rig.host_record(id)).is_some_and(|r| views_path(&r, "secret/plan.pdf"))
         })
         .map(|c| c["id"].as_str().unwrap_or("").to_string())
@@ -190,5 +205,12 @@ mod tests {
         assert!(views_path(&v, "docs/prd.pdf"));
         assert!(!views_path(&v, "secret/plan.pdf"));
         assert!(!views_path(&json!({"handler_module": "file_bridge.tools", "view": "folder", "path": "docs/prd.pdf"}), "docs/prd.pdf"));
+    }
+
+    #[test]
+    fn a_file_is_framed_by_an_src_or_a_data_never_by_text_that_names_it() {
+        assert!(frames(r#"<iframe src="/static_files/file/secret/plan.pdf"></iframe>"#, "plan.pdf"));
+        assert!(frames("<object data='x/plan.pdf'></object>", "plan.pdf"));
+        assert!(!frames(r#"<p>secret/ holds plan.pdf</p><img src="a.png">"#, "plan.pdf"));
     }
 }

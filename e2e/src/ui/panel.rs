@@ -188,10 +188,10 @@ impl<'p> Ui<'p> {
     /// As [`Page::cdp`].
     pub async fn press_panel_button(&self, label: &str, secs: f64) -> crate::Result<bool> {
         let expr = format!(
-            "(()=>{{const b=[...document.querySelectorAll('button')].find(b=>!b.hidden&&b.getClientRects().length>0&&b.textContent.replace(/^[^\\p{{L}}\\p{{N}}]+/u,'').toLowerCase().startsWith({}));if(b){{b.click();return true}}return false}})()",
+            "(()=>{{const b=[...document.querySelectorAll('button')].find(b=>!b.hidden&&!b.disabled&&b.getClientRects().length>0&&b.textContent.replace(/^[^\\p{{L}}\\p{{N}}]+/u,'').toLowerCase().startsWith({}));if(b){{b.click();return true}}return false}})()",
             serde_json::to_string(&label.to_lowercase())?
         );
-        // the button appears in a panel frame: read again at each change of the page
+        // the button appears in a panel frame, or is enabled again: read at each change of the page
         self.until(secs, || async {
             Ok(frame_eval(self.page(), &expr, None)
                 .await?
@@ -327,6 +327,18 @@ impl<'p> Ui<'p> {
             )
             .await?;
         Ok(v.as_array().cloned().unwrap_or_default())
+    }
+
+    /// The pictures panel `id` has painted, each as its `alt` (one the browser could not decode is not one).
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn painted_pictures(&self, id: &str) -> crate::Result<Vec<String>> {
+        let id = serde_json::to_string(id)?;
+        let v = self
+            .run("painted_pictures", &format!("(opt(() => all(['[data-part=\"frame\"]'])) ?? []).filter(f => f.dataset.agent === {id}).flatMap(f => [...(deep(f, '[data-part=\"frame-body\"]')[0]?.shadowRoot?.querySelectorAll('img') || [])].filter(i => i.complete && i.naturalWidth > 0).map(i => i.alt))"))
+            .await?;
+        Ok(strings(&v))
     }
 
     /// Whether any panel has drawn `text`: its markup (the frame's own and its renderer's) holds it.

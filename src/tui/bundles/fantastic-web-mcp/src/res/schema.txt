@@ -11,7 +11,7 @@ The config's path on that bridge (e.g. `.mcp.json`); required when `file_bridge_
 Make the project's MCP config right (when the record names `file_bridge_id`): `mcpServers.fantastic` is this process's binary with `mcp`, written only when it changed. Answers nothing, or {error, reason: "invalid_meta"} when the config could not be made right.
 
 @@ verb.inbound_send
-Dispatch a batch to agents: items [{target, payload:{type:<verb>, ...args}, timeout?}], one dispatch each, answered with one outcome per item {pid, status: completed|failed|cancelled|timed_out, result}. Discover verbs with reflect on the target; `kernel` is the alias for the root. A `timeout` (seconds) on an item CANCELS it when it expires. The call answers when it ends; each call is a kernel task, listed by send [{target:"kernel", payload:{type:"ps"}}]. A refusal (no grant) comes back as a result with an `error`, and a ledger row, like any other call.
+Dispatch a batch to agents: items [{target, payload:{type:<verb>, ...args}, timeout?}], one dispatch each, answered with one outcome per item {pid, status: completed|failed|cancelled|timed_out, result}. Discover verbs with reflect on the target; `kernel` is the alias for the root. A `timeout` (seconds) on an item CANCELS it when it expires. The call answers when it ends; each call is a kernel task, listed by send [{target:"kernel", payload:{type:"ps"}}] when the leg holds a line on the root that calls `ps`. A refusal (no grant) comes back as a result with an `error`, and a ledger row, like any other call.
 
 @@ verb.inbound_send.items
 The batch. One item is one dispatch.
@@ -29,4 +29,31 @@ The call: `type` is the verb, beside its arguments.
 The verb.
 
 @@ verb.inbound_send.items.[].timeout
+Seconds; the item is cancelled when it expires.
+
+@@ verb.reflect
+Ask the kernel what exists. With no arguments: the kernel's own primer, every agent id and the bundles it can run. With `target`: that agent describes itself, its verbs and their arguments. Any other argument is passed through to the reflect. The answer is only an acknowledgement, the call's pid; the description arrives later as the server notification `notifications/settle` whose `re` is that pid. Reflect an agent before you send to it: verbs are discovered here, never guessed.
+
+@@ verb.reflect.target
+Agent id to reflect. Omit for the kernel's own primer.
+
+@@ verb.send
+Send a batch of calls to agents, one dispatch per item. The answer is only an acknowledgement, the batch's pid; when every item has ended, the outcomes arrive as the server notification `notifications/settle` whose `re` is that pid: its `data` holds `outcomes`, one row per item in item order, with the item's pid, its status (completed, failed, cancelled or timed_out) and its result. A refusal is a result with an `error`. Discover verbs with reflect on the target.
+
+@@ verb.send.items
+The batch. One item is one dispatch.
+
+@@ verb.send.items.[]
+One call of the batch.
+
+@@ verb.send.items.[].target
+The agent the call goes to, or `kernel` for the root.
+
+@@ verb.send.items.[].payload
+The call: `type` is the verb, beside its arguments.
+
+@@ verb.send.items.[].payload.type
+The verb.
+
+@@ verb.send.items.[].timeout
 Seconds; the item is cancelled when it expires.

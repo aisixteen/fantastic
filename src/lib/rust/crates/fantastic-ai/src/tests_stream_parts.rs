@@ -160,6 +160,8 @@ struct SlowScript {
     progress: tokio::sync::Notify,
     /// How many chunks the provider has streamed, all passes.
     chunks: std::sync::atomic::AtomicUsize,
+    /// The endpoint reports that it stopped at its output bound.
+    bound: std::sync::atomic::AtomicBool,
 }
 
 impl SlowScript {
@@ -170,6 +172,7 @@ impl SlowScript {
             requests: std::sync::Mutex::new(Vec::new()),
             progress: tokio::sync::Notify::new(),
             chunks: std::sync::atomic::AtomicUsize::new(0),
+            bound: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -242,6 +245,13 @@ impl Provider for SlowProvider {
     }
     fn model(&self) -> String {
         "stub".into()
+    }
+    fn report(&self) -> crate::provider::ProviderReport {
+        let bound = self.0.bound.load(std::sync::atomic::Ordering::SeqCst);
+        crate::provider::ProviderReport {
+            stop_reason: bound.then(|| "max_tokens".to_string()),
+            ..Default::default()
+        }
     }
 }
 
@@ -434,11 +444,11 @@ fn last_assistant(s: &Arc<SlowScript>, n: usize) -> String {
         .to_string()
 }
 
-/// The model stops generating mid-call: the call is NOT dispatched, and the
+/// The model is stopped at its output bound mid-call: the call is NOT dispatched, and the
 /// conversation's newest assistant row is the cut marker, which the next message's
 /// pass sees.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_model_that_stops_with_a_block_open_leaves_the_marker_on_top() {
+async fn a_model_stopped_at_its_bound_in_a_block_leaves_the_marker_on_top() {
     let tmp = TempDir::new().unwrap();
     let kernel = slow_kernel(&tmp).await;
     let ai = make_ai(&kernel, &id_for(&tmp, "sp_cut")).await;
@@ -448,6 +458,7 @@ async fn a_model_that_stops_with_a_block_open_leaves_the_marker_on_top() {
     let open_call =
         "going\n{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{\"type\":\"refl";
     let fp = slow(&ai, &[open_call, DONE], Duration::ZERO);
+    fp.bound.store(true, std::sync::atomic::Ordering::SeqCst);
     call(
         &kernel,
         ai.as_str(),
@@ -931,8 +942,8 @@ async fn stop_with_nothing_in_flight_says_so() {
     assert_eq!(out, json!({"stopped": false}));
 }
 
-/// `rows` is the agent's in-memory head, as held — no store read, no transform:
-/// nothing loaded → loaded:false; after a pass → its rows, paged by row id.
+/// `rows` is the agent's in-memory head, as held, no transform: its rows, paged by row
+/// id; a head not in memory yet is loaded by the first read.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rows_is_a_view_of_what_the_agent_holds() {
     let tmp = TempDir::new().unwrap();
@@ -956,7 +967,7 @@ async fn rows_is_a_view_of_what_the_agent_holds() {
     let cold = rows(json!({"type": "rows"})).await;
     assert_eq!(
         cold,
-        json!({"rows": [], "next": null, "total": 0, "loaded": false}),
+        json!({"rows": [], "next": null, "total": 0}),
         "{cold}"
     );
     let fp = slow(&ai, &["hello there", DONE], Duration::ZERO);
@@ -980,7 +991,6 @@ async fn rows_is_a_view_of_what_the_agent_holds() {
     assert_eq!(settled["total"], json!(4), "{settled}");
     let page = rows(json!({"type": "rows", "limit": 1})).await;
     let rest = rows(json!({"type": "rows", "after": page["next"]})).await;
-    assert_eq!(page["loaded"], json!(true), "{page}");
     let total = page["total"].as_u64().expect("a total");
     assert!(total >= 2, "{page}");
     assert_eq!(page["rows"][0]["role"], json!("user"), "{page}");
@@ -993,6 +1003,14 @@ async fn rows_is_a_view_of_what_the_agent_holds() {
     let n = |v: &Value| v["rows"].as_array().map_or(0, Vec::len) as u64;
     assert_eq!(n(&page) + n(&rest), total, "{page} {rest}");
     assert_eq!(rest["next"], Value::Null, "{rest}");
+    // a new process holds no head before its first pass: the first read loads it
+    crate::memory::mem(&kernel)
+        .heads
+        .lock()
+        .unwrap()
+        .remove(ai.as_str());
+    let loaded = rows(json!({"type": "rows"})).await;
+    assert_eq!(loaded, settled, "the stored conversation");
     // an ungranted caller is refused by the gate: the unknown answer
     ram_store(&kernel, "stranger").await;
     let out = as_agent(
@@ -1006,7 +1024,7 @@ async fn rows_is_a_view_of_what_the_agent_holds() {
     .remove(0);
     assert_eq!(
         out.result,
-        fantastic_kernel::refusal::unknown_agent(ai.as_str()),
+        fantastic_kernel::test_support::unknown_to(&kernel, "stranger", ai.as_str()),
         "{:?}",
         out.result
     );
@@ -1054,7 +1072,7 @@ async fn status_during_a_stream_is_json() {
 }
 
 /// Only a successful generation dispatches: a pass that wrote
-/// a complete call and then stopped with another block open sends NEITHER, and the
+/// a complete call and was then stopped at its bound with another open sends NEITHER, and the
 /// marker names both as not sent.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cut_pass_sends_nothing_not_even_its_closed_calls() {
@@ -1068,6 +1086,7 @@ async fn a_cut_pass_sends_nothing_not_even_its_closed_calls() {
         "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{\"type\":\"refl";
     let pass = format!("{done_one} then {open_two}");
     let fp = slow(&ai, &[&pass, DONE], Duration::ZERO);
+    fp.bound.store(true, std::sync::atomic::Ordering::SeqCst);
     call(
         &kernel,
         ai.as_str(),

@@ -836,3 +836,45 @@ async fn kernel_stop_acks() {
         .result;
     assert_eq!(out, json!({"type": "kernel_stop", "ok": true}));
 }
+
+/// #1325: a dead letter nobody acked stays, and holds back no other row: the task rows made
+/// after it go with the calls of their time, and so do the kernel's own roster reads.
+#[tokio::test]
+async fn an_unacked_dead_letter_holds_back_no_task_row_and_no_internal_call() {
+    let (k, _) = seeded();
+    mk(&k, "probe", json!({})).await;
+    with_store(&k, true).await;
+    let dead = call(&k, "probe", json!({"type": "fail"})).await;
+    for _ in 0..40 {
+        k.spawn_task(&AgentId::from("probe"), "job", async {});
+        call(&k, "probe", json!({"type": "work"})).await;
+        call(&k, "kernel", json!({"type": "reflect"})).await;
+    }
+    k.flush_executions().await;
+    let count = |rows: &[Value], f: &dyn Fn(&Value) -> bool| rows.iter().filter(|r| f(r)).count();
+    let task = |r: &Value| r["kind"] == json!("task") && r["verb"] == json!("job");
+    let internal = |r: &Value| r["internal"] == json!(true);
+    let before = kernel_rows(&k).await;
+    assert_eq!(count(&before, &task), 40);
+    assert!(
+        count(&before, &internal) >= 40,
+        "the reflects read the roster"
+    );
+    k.set_ledger_cap(Some(20));
+    assert!(k.prune_executions().await > 0, "the window pruned");
+    let after = kernel_rows(&k).await;
+    assert!(
+        after.iter().any(|r| r["id"] == json!(pid(&dead))),
+        "the dead letter waits for a person"
+    );
+    assert!(
+        count(&after, &task) <= 20,
+        "{} task rows",
+        count(&after, &task)
+    );
+    assert!(
+        count(&after, &internal) <= 20,
+        "{} internal calls",
+        count(&after, &internal)
+    );
+}

@@ -54,9 +54,28 @@ pub struct CurrentEntry {
     pub notice: bool,
     /// The row the pass answers: the newest it reads, its answer row's parent.
     pub(crate) answers: i64,
+    /// The messages the pass took to read: unread again when a pause or a forced message
+    /// ends it before its first request.
+    pub(crate) tail: Vec<Arrival>,
+    /// The pass's wrong answers and the notes that asked again, as sent: every request of the
+    /// pass ends with them, and however the pass ends they are stored ([`attempt_rows`]).
+    pub(crate) reask: Vec<Value>,
+    /// The row of the pass's finished answer, from the moment it is written: a stop then
+    /// keeps that row and only its calls do not go out.
+    pub(crate) answer: Option<i64>,
     /// The number of the pass's request in flight: a request id recorded late is not
     /// taken for a newer one's.
     pub(crate) request: u64,
+}
+
+/// THE ATTEMPTS STAY (owner, 2026-12-03): each wrong answer and its re-ask (`reask`) were sent
+/// to the model, so they are kept as rows, in the order sent and before the row that ends the
+/// pass. Their ids are minted here, before that row's.
+pub(crate) fn attempt_rows(kernel: &Kernel, reask: &[Value], parent: i64) -> Vec<Value> {
+    reask
+        .iter()
+        .map(|m| json!({"role": m["role"], "content": m["content"], "kind": "attempt", "id": kernel.mint_id(), "parent": parent}))
+        .collect()
 }
 
 /// Per-agent coordination state. Cloning the `Arc` is cheap.
@@ -199,8 +218,8 @@ pub(crate) struct Life {
     /// How many times a `stop`, a pause or a boot ended the agent's work: a reply its
     /// earlier answers routed, landing after, is recorded `late` and wakes nothing.
     pub(crate) stops: u64,
-    /// How many times a `context_clear` started a new thread: a job a call of the old
-    /// thread started ends as a `late` row and wakes nothing ([`crate::route::job_ended`]).
+    /// How many times a `context_clear` started a new thread: a reply to a call of the old
+    /// thread, or the end of a job it started, is a `late` row and wakes nothing.
     pub(crate) clears: u64,
 }
 
@@ -386,14 +405,6 @@ pub fn drop_state(kernel: &Kernel, agent_id: &AgentId) {
     }
 }
 
-/// Take the in-flight entry of the pass whatever its request: a pass a cancel or a
-/// stop closes.
-pub(crate) fn take_current(kernel: &Kernel, agent_id: &AgentId) -> Option<CurrentEntry> {
-    let state = existing(kernel, agent_id)?;
-    let taken = state.current_meta.lock().expect("current poisoned").take();
-    taken
-}
-
 // ── status snapshot ─────────────────────────────────────────────────
 
 /// The `current` block of a status snapshot — the two
@@ -427,7 +438,8 @@ fn current_out(c: &CurrentEntry, requesting: Option<&str>) -> Value {
     });
     if is_mine {
         let obj = out.as_object_mut().expect("object literal");
-        obj.insert("text".to_string(), json!(c.text));
+        // its head, as `history` shows a row's: the message itself is a stored row (#1310)
+        obj.insert("text".to_string(), json!(crate::verbs::head_of(&c.text)));
         obj.insert("text_so_far".to_string(), json!(c.text_so_far));
         if let Some(t) = &c.last_tool {
             obj.insert("last_tool".to_string(), t.clone());

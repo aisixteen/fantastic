@@ -84,7 +84,7 @@ fn body_tokens(body: &str) -> usize {
 }
 
 /// The text of a block after its first line (the tag line).
-fn body_of(block: &str) -> &str {
+pub(crate) fn body_of(block: &str) -> &str {
     block.split_once('\n').map_or("", |(_, b)| b)
 }
 
@@ -126,7 +126,7 @@ fn block_folds(block: &str) -> bool {
 }
 
 /// The large reply blocks of `rows` that carry no summary yet (no `keep` for their pid) and
-/// were never sent: `(pid, body)`, each to be summarised before its first send (#868). A
+/// were never sent: `(pid, block)`, each to be summarised before its first send (#868). A
 /// block already sent keeps the form it was sent in, so it is never asked again.
 #[must_use]
 pub fn unsummarised_large(rows: &[Value], own: &str) -> Vec<(i64, String)> {
@@ -149,7 +149,7 @@ pub fn unsummarised_large(rows: &[Value], own: &str) -> Vec<(i64, String)> {
             if kept_summary(row, Some(pid)).is_some() {
                 continue;
             }
-            out.push((pid, body_of(b).to_string()));
+            out.push((pid, b.to_string()));
         }
     }
     out
@@ -198,12 +198,21 @@ pub(crate) fn says_something(text: &str) -> bool {
         .is_empty()
 }
 
-/// Each pass of `rows` as `(parent, id)` of one of its rows: the request that pass sent
-/// read every row up to its parent ([`crate::memory::pass_parent`]).
+/// Each pass row of `rows` as `(parent, id)`, by parent: the request that pass sent read
+/// every row up to its parent ([`crate::memory::pass_parent`]). The id is the smallest of
+/// the row's own and those after it: what [`first_send`] looks up.
 fn pass_spans(rows: &[Value]) -> Vec<(i64, i64)> {
-    rows.iter()
+    let mut passes: Vec<(i64, i64)> = rows
+        .iter()
         .filter_map(|r| Some((crate::memory::pass_parent(r)?, r.get("id")?.as_i64()?)))
-        .collect()
+        .collect();
+    passes.sort_unstable();
+    let mut least = i64::MAX;
+    for p in passes.iter_mut().rev() {
+        least = least.min(p.1);
+        p.1 = least;
+    }
+    passes
 }
 
 /// THE FIRST SEND of `row` (#868, #960): the oldest pass row whose request read it (its
@@ -211,10 +220,8 @@ fn pass_spans(rows: &[Value]) -> Vec<(i64, i64)> {
 fn first_send(passes: &[(i64, i64)], row: &Value) -> Option<i64> {
     let me = row.get("id")?.as_i64()?;
     passes
-        .iter()
-        .filter(|(parent, _)| *parent >= me)
+        .get(passes.partition_point(|(parent, _)| *parent < me))
         .map(|(_, id)| *id)
-        .min()
 }
 
 /// The `keep` rows `keeps` (`(row id, block pid, summary)`) onto the rows that carry those
@@ -228,6 +235,10 @@ pub fn attach_kept(rows: &mut [Value], keeps: &[(i64, i64, Value)], own: &str) {
         return;
     }
     let passes = pass_spans(rows);
+    let mut by_pid: std::collections::HashMap<i64, Vec<(i64, &Value)>> = Default::default();
+    for (id, of, s) in keeps {
+        by_pid.entry(*of).or_default().push((*id, s));
+    }
     for row in rows
         .iter_mut()
         .filter(|r| r.get("role").and_then(Value::as_str) == Some("user") && chat_wrote(r, own))
@@ -238,11 +249,12 @@ pub fn attach_kept(rows: &mut [Value], keeps: &[(i64, i64, Value)], own: &str) {
                 .into_iter()
                 .filter_map(|b| reply(Grammar::shipped(), b).and_then(|t| t.pid))
                 .filter_map(|pid| {
-                    keeps
+                    by_pid
+                        .get(&pid)?
                         .iter()
-                        .filter(|(id, of, _)| *of == pid && sent.is_none_or(|s| *id < s))
-                        .max_by_key(|(id, _, _)| *id)
-                        .map(|(_, _, s)| (pid.to_string(), s.clone()))
+                        .filter(|(id, _)| sent.is_none_or(|s| *id < s))
+                        .max_by_key(|(id, _)| *id)
+                        .map(|(_, s)| (pid.to_string(), (*s).clone()))
                 })
                 .collect();
         if mine.is_empty() {
@@ -253,6 +265,19 @@ pub fn attach_kept(rows: &mut [Value], keeps: &[(i64, i64, Value)], own: &str) {
             None => row["attributes"]["keep"] = Value::Object(mine),
         }
     }
+}
+
+/// A started job's end message whose result is over [`AUTOFOLD_AT`] tokens, as its head
+/// line and a marker: the size rule of a reply, of which it is the `start`'s late one. No
+/// call's pid is on it, so it carries no summary.
+pub(crate) fn large_job_end(content: &str, id: i64) -> Option<Piece> {
+    crate::route::ended_job_id(content)?;
+    let (head, result) = content.split_once("] ")?;
+    (body_tokens(result) > AUTOFOLD_AT).then(|| Piece::Stub {
+        tag_line: format!("{head}]"),
+        bytes: result.chars().count(),
+        id,
+    })
 }
 
 /// What [`autofold`] made of a row: the message as the view shows it, the form it took,
@@ -303,7 +328,17 @@ pub(crate) fn autofold(store: &[Value], idx: usize, msg: &Value, own: &str) -> A
             // reply is folded from its first send (the model recalls it when it needs the body);
             // a recall reply is never folded: it is sent whole and stays whole.
             // read only on a row the chat wrote: a person's typed `[reply to …]` is plain text (#1243)
-            if !chat_wrote(row, own) || reply(Grammar::shipped(), content).is_none() {
+            if !chat_wrote(row, own) {
+                return unchanged();
+            }
+            if let Some(stub) = large_job_end(content, id) {
+                return Autofolded {
+                    msg: with_pieces(msg.clone(), &[stub]),
+                    form: "anchor",
+                    thought: None,
+                };
+            }
+            if reply(Grammar::shipped(), content).is_none() {
                 return unchanged();
             }
             let mut changed = false;
@@ -483,6 +518,37 @@ mod tests {
                 ..
             }]
         ));
+    }
+
+    /// A started job's end message folds by the size rule of a reply: over
+    /// [`AUTOFOLD_AT`] only its head line is sent, with the row's id to `recall` it by;
+    /// a smaller one, and one a person typed, stay whole.
+    #[test]
+    fn a_large_exec_end_message_is_folded_from_its_first_send() {
+        let head = "[exec job 7 ended]";
+        let over = format!("{head} {}", "x".repeat(AUTOFOLD_AT * 4 + 4));
+        let mut end = row(8, "user", &over);
+        end["attributes"] = json!({"source": "ai"});
+        assert_eq!(
+            folded(&[end.clone()], 0),
+            vec![Piece::Stub {
+                tag_line: head.into(),
+                bytes: AUTOFOLD_AT * 4 + 4,
+                id: 8
+            }]
+        );
+        // a view array that lists the row at `stub` shows it the same
+        assert_eq!(
+            pieces_of(&crate::view::apply_res(&end, "stub")),
+            folded(&[end.clone()], 0)
+        );
+        end["attributes"] = json!({"source": "client-1"});
+        assert_eq!(folded(&[end], 0), vec![Piece::text(over.as_str())]);
+        let at = format!("{head} {}", "x".repeat(AUTOFOLD_AT * 4));
+        assert_eq!(
+            folded(&[row(8, "user", &at)], 0),
+            vec![Piece::text(at.as_str())]
+        );
     }
 
     #[test]
@@ -674,7 +740,7 @@ mod tests {
         let pointed = point_to_docs("files", "write", &path).expect("pointed");
         assert_eq!(
             pointed["hint"],
-            json!("how to call it: send files {type: reflect, verb: 'write', tier: detailed}")
+            json!("how to call it: send files the verb `reflect` with `write` as `verb` and the `tier` `detailed`")
         );
         let own = json!({"error": "x", "reason": "missing_arg", "arg": "path", "hint": "h"});
         assert!(point_to_docs("files", "write", &own).is_none());
@@ -804,7 +870,7 @@ mod tests {
     fn only_an_unsent_large_reply_with_no_summary_is_asked() {
         assert_eq!(
             unsummarised_large(&sent_or_not(3, false), "ai"),
-            vec![(3, big(3)[big(3).find('\n').unwrap() + 1..].to_string())]
+            vec![(3, big(3))]
         );
         assert!(
             unsummarised_large(&sent_or_not(3, true), "ai").is_empty(),

@@ -1,5 +1,5 @@
-//! THE USER'S HOME (the `user_store.tools` agent, the blueprint's `home`; owner 2026-10-12): the keys'
-//! refs and stored fantastic locations kept in the user's home
+//! THE USER'S HOME (the `user_store.tools` agent, the blueprint's `home`; owner 2026-10-12): the
+//! stored fantastic locations kept in the user's home
 //! (`fantastic_user_home_store::user_store`). Its html view is its `reflect`'s.
 
 use serde_json::{json, Value};

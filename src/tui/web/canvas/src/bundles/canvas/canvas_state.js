@@ -119,18 +119,23 @@ export function heard(m, p) {
   }
 }
 
-/** The agents list picked `id` for fit: the next model, drawn again when it changed and fit shows. */
-export function fitPicked(m, id, mode) {
+/** A pick col draws under 768px (#1288): an agent that is no cell of this canvas (a guest) opens as the column. */
+const colGuest = (m, id) => id !== null && !m.cells.has(id);
+
+/** The agents list picked `id` for fit: the next model, drawn again when it changed and fit shows it,
+ *  or, under 768px (`narrow`), col shows it or showed the pick before (a guest opens as the column, #1288). */
+export function fitPicked(m, id, mode, narrow = false) {
   if (m.picked === id) return { model: m, draw: false };
-  return { model: { ...m, picked: id }, draw: mode === "fit" };
+  const col = mode === "col" && narrow && (colGuest(m, id) || colGuest(m, m.picked));
+  return { model: { ...m, picked: id }, draw: mode === "fit" || col };
 }
 
 /** What a delete of `id` (Shift+✕, the head's menu) does: a locked cell is refused with the toast's
  *  text; otherwise the delete is sent, and a deleted guest that fit picked is picked no more. */
-export function deleted(m, id, mode) {
+export function deleted(m, id, mode, narrow = false) {
   if (m.cells.get(id)?.delete_lock === true) return { refuse: `✕ ${id} is locked — unlock it to delete` };
   if (m.cells.has(id) || m.picked !== id) return { model: m, draw: false };
-  return { model: { ...m, picked: null }, draw: mode === "fit" };
+  return { model: { ...m, picked: null }, draw: mode === "fit" || (mode === "col" && narrow) };
 }
 
 /** The cell viewed full (maximized and shown), if any: the first in the cells' own order. */
@@ -164,11 +169,15 @@ export function headOf(c) {
   };
 }
 
-/** An agent the list selected that is no cell of this canvas: drawn for fit only. */
+/** An agent the list selected that is no cell of this canvas: drawn in fit, and under 768px in col as the column (#1288). */
 export const guestOf = (id) => ({ id, display_name: "", handler_module: "", has_renderer: true, delete_lock: false, place: { x: 0, y: 0, w: 480, h: 320, hidden: false, min: false, max: false } });
 
 /** The key `id`'s renderer is mounted under: its own id for a cell, `guest:<id>` for a guest. */
 export const keyOf = (m, id) => (m.cells.has(id) ? id : guestKey(id));
+
+/** The frame of `id`, mounted under `key`, leaves the drawing because its agent went: its cell is no
+ *  longer the canvas's. A cell fit does not show, a hidden one or a guest only leaves the page (#1327). */
+export const wentWith = (m, id, key) => key === id && !m.cells.has(id);
 
 /** A drawn frame is made again: its key changed, its renderer came or went, or the name a name-only frame shows changed. */
 export const remade = (was, wasKey, now, key) =>
@@ -183,13 +192,16 @@ export const pressedOf = (v) => [
 ];
 
 /** The drawing of `m` in `mode`, the pane `pane` px. */
-export function planOf(m, mode, pane) {
+export function planOf(m, mode, pane, narrow = false) {
   const ids = ordered(m.order, m.cells.keys());
   const cell = (id) => m.cells.get(id);
   // a docked cell is drawn by its group (#1099), never as a frame of its own
   const shown = ids.filter((id) => cell(id).place.hidden !== true && !m.docked.has(id));
   // FIT (#905): the picked agent (else the first shown cell) alone, sized to the pane; no cell here: a guest. A docked pick is its group.
-  const fitId = mode === "fit" ? fitTarget(m.picked === null ? null : (m.docked.get(m.picked) ?? m.picked), shown) : null;
+  // COL UNDER 768PX (#1288, `narrow`): a picked guest (a team agent that is no cell of this canvas) opens as the
+  // column, drawn as fit draws it; a picked cell, or none, or a wide tab, leaves col its dock of the shown cells.
+  const pick = m.picked === null ? null : (m.docked.get(m.picked) ?? m.picked);
+  const fitId = mode === "fit" ? fitTarget(pick, shown) : mode === "col" && narrow && colGuest(m, pick) ? pick : null;
   const known = new Map(m.cells);
   if (fitId !== null && !known.has(fitId)) known.set(fitId, guestOf(fitId));
   // VIEWED FULL: one maximized shown cell fills the page (not in fit)
@@ -240,8 +252,17 @@ export function switchOf(chosen, width) {
   return { pressed, hidden: layoutFor(width) === "column", view: effectiveMode(chosen, width) };
 }
 
-/** The sidebar is hidden until mounted, and under 768px (the canvas edge to edge). */
-export const sideHidden = (mounted, width) => !mounted || layoutFor(width) === "column";
+/** The sidebar is hidden until mounted, and under 768px (the canvas edge to edge) unless the person
+ *  opened it there (`open`, #1288): then it is drawn over the column, never beside it. */
+export const sideHidden = (mounted, width, open = false) => !mounted || (layoutFor(width) === "column" && !open);
+
+/** THE SIDEBAR UNDER 768PX (#1288): the page draws it over the column (`over`), opened and closed by its own
+ *  button (shown only there, once the sidebar is mounted, `pressed` while it is open), so its lists stay
+ *  reachable at any width, on any pointer, while the canvas stays edge to edge. */
+export function sideOverlayOf(mounted, width, open) {
+  const over = layoutFor(width) === "column";
+  return { over, button: { hidden: !mounted || !over, pressed: over && open } };
+}
 
 // ─── the camera ───────────────────────────────────────────────────
 

@@ -72,7 +72,13 @@ pub struct ViewState {
     /// Index into the view's blocks of the block that takes keys.
     pub focus: usize,
     pub(crate) tables: HashMap<String, ratatui::widgets::TableState>,
+    /// Each list's drawn line under the selection, and its scroll offset (the selected item
+    /// is in `tables`, a list's as a table's).
     pub(crate) lists: HashMap<String, ratatui::widgets::ListState>,
+    /// How many lines each item of a list took at its last draw.
+    heights: HashMap<String, Vec<usize>>,
+    /// The line of a list's selected item the selection is on; absent, its last one.
+    line: HashMap<String, usize>,
     pub(crate) inputs: HashMap<String, String>,
     /// Blocks whose rows were scrolled back from the end: they stay where they are. Every
     /// other table and list sits on its last row and moves with new rows.
@@ -138,20 +144,35 @@ impl ViewState {
         self.tables
             .get(id)
             .and_then(ratatui::widgets::TableState::selected)
-            .or_else(|| {
-                self.lists
-                    .get(id)
-                    .and_then(ratatui::widgets::ListState::selected)
-            })
     }
 
     /// Move the selection of the table or list `id` by `delta` over `len` rows, clamped; a
-    /// block that follows its end starts from the last row. A move off the last row is a
-    /// scroll back: the block stays there until the selection is moved to the last row again.
+    /// drawn list moves by line, through the lines of each item. A block that follows its
+    /// end starts from the last row. A move off the end is a scroll back: the block stays
+    /// there until the selection is moved to the end again.
     pub fn move_selection(&mut self, id: &str, delta: isize, len: usize) {
         if len == 0 {
-            self.tables.remove(id);
-            self.lists.remove(id);
+            self.empty(id);
+            return;
+        }
+        if let Some(heights) = self.heights.get(id).filter(|h| h.len() == len) {
+            let last = heights.iter().sum::<usize>().saturating_sub(1);
+            let mut line = self
+                .drawn_line(id)
+                .unwrap_or(last)
+                .saturating_add_signed(delta)
+                .min(last);
+            let mut at = 0;
+            while line >= heights[at] {
+                line -= heights[at];
+                at += 1;
+            }
+            if line + 1 < heights[at] {
+                self.line.insert(id.to_string(), line);
+            } else {
+                self.line.remove(id);
+            }
+            self.select_at(id, at, len);
             return;
         }
         let at = self
@@ -162,17 +183,36 @@ impl ViewState {
         self.select_at(id, at, len);
     }
 
+    /// The selected line of list `id` among all its drawn lines.
+    fn drawn_line(&self, id: &str) -> Option<usize> {
+        let (heights, at) = (self.heights.get(id)?, self.selected(id)?);
+        let last = heights.get(at)?.saturating_sub(1);
+        let line = self.line.get(id).map_or(last, |l| (*l).min(last));
+        Some(heights[..at].iter().sum::<usize>() + line)
+    }
+
+    /// The draw's step for a list: its items take `heights` lines; the widget selects the
+    /// selected one of them.
+    pub(crate) fn lay_lines(&mut self, id: &str, heights: Vec<usize>) {
+        self.heights.insert(id.to_string(), heights);
+        let line = self.drawn_line(id);
+        self.lists.entry(id.to_string()).or_default().select(line);
+    }
+
+    /// The table or list `id` has no rows: nothing is selected.
+    fn empty(&mut self, id: &str) {
+        self.tables.remove(id);
+        self.lists.remove(id);
+        self.line.remove(id);
+    }
+
     fn select_at(&mut self, id: &str, at: usize, len: usize) {
-        if at + 1 >= len {
+        if at + 1 >= len && !self.line.contains_key(id) {
             self.scrolled.remove(id);
         } else {
             self.scrolled.insert(id.to_string());
         }
         self.tables
-            .entry(id.to_string())
-            .or_default()
-            .select(Some(at));
-        self.lists
             .entry(id.to_string())
             .or_default()
             .select(Some(at));
@@ -183,14 +223,15 @@ impl ViewState {
     /// keeps its row, held inside the rows.
     pub(crate) fn follow(&mut self, id: &str, len: usize) {
         if len == 0 {
-            self.tables.remove(id);
-            self.lists.remove(id);
+            self.empty(id);
             return;
         }
-        let at = if self.scrolled.contains(id) {
-            self.selected(id).map_or(len - 1, |i| i.min(len - 1))
-        } else {
-            len - 1
+        let at = match self.selected(id).filter(|_| self.scrolled.contains(id)) {
+            Some(i) if i < len => i,
+            _ => {
+                self.line.remove(id);
+                len - 1
+            }
         };
         self.select_at(id, at, len);
     }

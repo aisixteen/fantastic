@@ -97,7 +97,7 @@ async fn drive(rig: &mut Rig, mock: &Mock, r: &mut Map<String, Value>, info: &mu
     r.insert("ai_names_file".into(), json!(rec["file_bridge_id"] == "prompt_file" && rec["system_prompt_file"] == "prompt.md"));
     let klog = std::fs::read(rig.proj.join(".fantastic").join("cli").join("kernel.log"))?;
     r.insert("records_persist".into(), json!(!String::from_utf8_lossy(&klog).contains("persist through 'prompt_file' failed")));
-    // c) an edit is the block after a restart: the pass that answers "again"
+    // c) an edit is the block after a restart: the pass that answers the second message
     // the first pass's chain is over when the chat's header leaves its working phases
     let chat = Ui::new(&rp).chat(0);
     chat.wait_drawn(30.0).await?;
@@ -111,8 +111,8 @@ async fn drive(rig: &mut Rig, mock: &Mock, r: &mut Map<String, Value>, info: &mu
     let chat = Ui::new(&rp).chat(0);
     let back = chat.wait_drawn(30.0).await?;
     r.insert("chat_back".into(), json!(back));
-    chat.say("again").await?;
-    let at = pass_of(mock, secs, "again", before).await;
+    chat.say("second-message").await?;
+    let at = pass_of(mock, secs, "second-message", before).await;
     r.insert("pass2".into(), json!(at.is_some()));
     let s2 = at.map(|i| seen(mock)[i].0.clone()).unwrap_or_default();
     info.insert("pass2".into(), json!(head(&s2, 300)));

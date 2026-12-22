@@ -52,6 +52,9 @@ pub enum TransportError {
     /// treats this as a terminal signal — emits `bridge_down`,
     /// fails every pending forward.
     ConnectionClosed(String),
+    /// The socket dropped and the transport dials again by itself (a relay leg): the
+    /// link is not over, but the answers to what went out on that socket may be lost.
+    Dropped,
     /// Serialization / network error that isn't a clean close.
     /// Treated equivalently — the bridge can't distinguish, and
     /// the caller's reply is already lost either way.
@@ -62,6 +65,7 @@ impl fmt::Display for TransportError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::ConnectionClosed(m) => write!(f, "ConnectionClosed: {m}"),
+            Self::Dropped => write!(f, "{}", crate::REFUSALS.text("transport_closed")),
             Self::Other(m) => write!(
                 f,
                 "{}",
@@ -124,9 +128,21 @@ pub trait BridgeTransport: Send + Sync {
         ))
     }
 
+    /// Push a frame nothing would send again: a served call's answer, a watched
+    /// agent's event. A transport that dials again by itself keeps it while there is no
+    /// socket and sends it on the next one. It is written ONCE: an `Err` is that write's
+    /// failure, or the link's end. Default: one send.
+    async fn send_held(&self, frame: Frame) -> Result<(), TransportError> {
+        match frame {
+            Frame::Text(v) => self.send_frame(v).await,
+            Frame::Binary(h, b) => self.send_binary(h, b).await,
+        }
+    }
+
     /// Pull the next inbound frame (text or binary). Blocks until one arrives.
     /// Returns [`TransportError::ConnectionClosed`] on peer hang-up — the
-    /// bridge's read-loop watches for this as the signal to wind down.
+    /// bridge's read-loop watches for this as the signal to wind down — and
+    /// [`TransportError::Dropped`] when the transport is dialling again by itself.
     async fn recv_frame(&self) -> Result<Frame, TransportError>;
 
     /// Idempotent close. Subsequent `recv_frame` resolves with
@@ -137,6 +153,12 @@ pub trait BridgeTransport: Send + Sync {
     /// idempotency and every forward/watch pre-check read it. Every transport
     /// answers it itself.
     fn closed(&self) -> bool;
+
+    /// Whether the FAR side ended the link because a newer connection of this kernel
+    /// replaced it: not a drop, so not dialled again.
+    fn retired(&self) -> bool {
+        false
+    }
 
     /// The relay leg's `is_live` — a usable socket exists RIGHT NOW (not closed,
     /// not mid-reconnect). Only `relay_connector`'s reflect reads it.
@@ -163,5 +185,31 @@ pub trait BridgeTransport: Send + Sync {
     /// transport.
     async fn set_identity(&self, _attrs: Value) -> Value {
         serde_json::json!({"error": crate::REFUSALS.text("no_directory")})
+    }
+}
+
+/// The link of a leg whose first dial failed: none, until the redial brings one up.
+pub(crate) struct NoLink;
+
+impl NoLink {
+    fn closed_error() -> TransportError {
+        TransportError::ConnectionClosed(crate::REFUSALS.text("transport_closed").into())
+    }
+}
+
+#[async_trait]
+impl BridgeTransport for NoLink {
+    async fn send_frame(&self, _frame: Value) -> Result<(), TransportError> {
+        Err(Self::closed_error())
+    }
+
+    async fn recv_frame(&self) -> Result<Frame, TransportError> {
+        Err(Self::closed_error())
+    }
+
+    async fn close(&self) {}
+
+    fn closed(&self) -> bool {
+        true
     }
 }

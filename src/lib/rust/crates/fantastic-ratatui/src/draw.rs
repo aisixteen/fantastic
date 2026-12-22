@@ -77,7 +77,8 @@ fn marked(block: Block<'static>, state: &ViewState, id: &str) -> Block<'static> 
     }
 }
 
-fn span<'a>(s: &RatatuiSpan, root: &Value) -> Span<'a> {
+/// A span's text as the value has it, and its style.
+fn styled(s: &RatatuiSpan, root: &Value) -> (String, Style) {
     let text = match (&s.text, &s.path) {
         (Some(t), _) => t.clone(),
         (None, Some(p)) => text_at(root, p),
@@ -87,6 +88,11 @@ fn span<'a>(s: &RatatuiSpan, root: &Value) -> Span<'a> {
     if let Some(of) = s.style_of.as_ref().and_then(|m| m.get(&text)) {
         style = style.patch(*of);
     }
+    (text, style)
+}
+
+fn span<'a>(s: &RatatuiSpan, root: &Value) -> Span<'a> {
+    let (text, style) = styled(s, root);
     Span::styled(one_line(&text), style)
 }
 
@@ -98,33 +104,42 @@ fn one_line(text: &str) -> String {
         .replace('\t', "    ")
 }
 
-/// `text` cut into rows of at most `width` cells: a line break starts a row, a tab is four
-/// spaces, and any other control character is dropped, so none reaches a buffer cell.
-fn wrapped(text: &str, width: u16) -> Vec<String> {
+/// The texts of `pieces`, one after the other, cut into lines of at most `width` cells: a
+/// line break starts a line, a tab is four spaces, and any other control character is
+/// dropped, so none reaches a buffer cell. No text is no line.
+fn wrapped(pieces: &[(String, Style)], width: u16) -> Vec<Line<'static>> {
     let width = usize::from(width.max(1));
-    let mut rows = Vec::new();
-    if text.is_empty() {
-        return rows;
+    let mut lines = Vec::new();
+    if pieces.iter().all(|(t, _)| t.is_empty()) {
+        return lines;
     }
-    for src in text.split('\n') {
-        let mut row = String::new();
-        let mut used = 0;
-        for c in src
-            .replace('\t', "    ")
-            .chars()
-            .filter(|c| !c.is_control())
-        {
-            let w = Span::raw(c.to_string()).width();
-            if used + w > width && !row.is_empty() {
-                rows.push(std::mem::take(&mut row));
+    let mut line = Line::default();
+    let mut used = 0;
+    for (text, style) in pieces {
+        let mut run = String::new();
+        for c in text.replace('\t', "    ").chars() {
+            if c != '\n' && c.is_control() {
+                continue;
+            }
+            let w = match c {
+                '\n' => 0,
+                c if c.is_ascii() => 1,
+                c => Span::raw(c.to_string()).width(),
+            };
+            if c == '\n' || (used + w > width && used > 0) {
+                line.push_span(Span::styled(std::mem::take(&mut run), *style));
+                lines.push(std::mem::take(&mut line));
                 used = 0;
             }
-            row.push(c);
-            used += w;
+            if c != '\n' {
+                run.push(c);
+                used += w;
+            }
         }
-        rows.push(row);
+        line.push_span(Span::styled(run, *style));
     }
-    rows
+    lines.push(line);
+    lines
 }
 
 fn line<'a>(spans: &[RatatuiSpan], root: &Value) -> Line<'a> {
@@ -172,9 +187,10 @@ fn draw_block(
                     .map(|l| l.width().div_ceil(width).max(1))
                     .sum();
                 let room = usize::from(inner.height).saturating_sub(taken);
-                let rows = wrapped(state.appended_text(&b.id), inner.width);
+                let text = state.appended_text(&b.id).to_string();
+                let rows = wrapped(&[(text, Style::default())], inner.width);
                 let from = rows.len().saturating_sub(room);
-                lines.extend(rows.into_iter().skip(from).map(Line::from));
+                lines.extend(rows.into_iter().skip(from));
             }
             lines.extend(input);
             Paragraph::new(Text::from(lines))
@@ -234,10 +250,21 @@ fn draw_block(
             let data = array(reply, b.items.as_deref());
             state.follow(&b.id, data.len());
             let block = marked(block, state, &b.id);
-            let items: Vec<ListItem> = data
-                .iter()
-                .map(|it| ListItem::new(line(spans, it)))
-                .collect();
+            // an item's text is whole, on as many lines as it needs; each line is a row of
+            // the widget, so an item taller than the block scrolls through it
+            let width = block.inner(area).width;
+            let mut heights = Vec::with_capacity(data.len());
+            let mut items: Vec<ListItem> = Vec::with_capacity(data.len());
+            for it in data {
+                let pieces: Vec<_> = spans.iter().map(|s| styled(s, it)).collect();
+                let mut lines = wrapped(&pieces, width);
+                if lines.is_empty() {
+                    lines.push(Line::default());
+                }
+                heights.push(lines.len());
+                items.extend(lines.into_iter().map(ListItem::new));
+            }
+            state.lay_lines(&b.id, heights);
             let list = List::new(items)
                 .block(block)
                 .highlight_style(Style::default().add_modifier(Modifier::REVERSED));

@@ -367,7 +367,8 @@ pub async fn subagent(
 
 /// THE CARD of a subagent: the `create_agent` that makes it, or the reply that refuses
 /// it. The call's `fields` win, then (another bundle named) that bundle's record, then
-/// the record of this agent (`agent_id`, the source). Its `can`: the source's lines, the
+/// the record of this agent (`agent_id`, the source): of another compiled bundle, only the
+/// fields that bundle's record declares. Its `can`: the source's lines, the
 /// bundle's over them, and `send` on the child's own parent (`$parent`: the source, or
 /// `parent_id`) unless the bundle names that line.
 fn card(
@@ -419,6 +420,17 @@ fn card(
     if hm != mine {
         let declared = kernel.bundles.defaults(&hm);
         meta.retain(|k, _| !declared.contains_key(k));
+        // another compiled bundle's record: only the fields it declares are copied to it
+        if kernel.bundles.base_of(&hm) != kernel.bundles.base_of(&mine) {
+            if let Some(b) = kernel.bundles.get(&hm) {
+                let has = |d: &fantastic_kernel::RecordDecl, k: &str| {
+                    d.schema().get("properties").is_some_and(|p| p.get(k).is_some())
+                };
+                meta.retain(|k, _| {
+                    has(&fantastic_kernel::declared::record::RECORD, k) || has(b.record(), k)
+                });
+            }
+        }
         if let Some(Value::Object(theirs)) = declared.get("can") {
             for (target, line) in theirs {
                 can.insert(target.clone(), line.clone());

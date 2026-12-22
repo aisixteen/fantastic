@@ -372,7 +372,7 @@ mod tests {
                 (OWN, VERB),
                 None,
                 Some(40),
-                Some((k, 2, "40")),
+                Some((k, 2, "40", 0)),
             );
             format!(
                 "{tag}\n{}",

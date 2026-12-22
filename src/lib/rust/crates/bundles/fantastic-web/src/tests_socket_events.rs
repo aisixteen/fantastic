@@ -52,3 +52,42 @@ async fn the_leg_emits_socket_open_and_socket_closed() {
     assert_eq!(closed["client_id"], json!(client), "{closed}");
     assert_eq!(closed["guid"], json!("g-peer"), "{closed}");
 }
+
+/// A dead connection is said to be closed when the server gives up on it, also while a
+/// write to it is stuck: the far side stopped reading with a frame half sent (#1329).
+#[tokio::test]
+async fn a_stuck_write_does_not_hold_back_socket_closed() {
+    let tmp = TempDir::new().unwrap();
+    let web_id = "web_stuck_write";
+    let leg = AgentId::from(format!("{web_id}_ws").as_str());
+    let (kernel, port) = stage_web_with_ws(&tmp, web_id).await;
+    let watcher = AgentId::from("leg_watcher");
+    let mut rx = kernel.ensure_inbox(&watcher);
+    fantastic_kernel::send::as_operator(kernel.watch(&leg, watcher.clone())).await;
+    let sock = tokio::net::TcpSocket::new_v4().unwrap();
+    sock.set_recv_buffer_size(4096).unwrap();
+    let tcp = sock
+        .connect(([127, 0, 0, 1], port).into())
+        .await
+        .expect("tcp connect");
+    let (mut ws, _) = tokio_tungstenite::client_async(
+        format!("ws://127.0.0.1:{port}/{web_id}/ws"),
+        tokio_tungstenite::MaybeTlsStream::Plain(tcp),
+    )
+    .await
+    .expect("ws connect");
+    // answered: the connect-time watch of the host before it is in place
+    let call = json!({"type": "call", "id": "c", "target": web_id, "payload": {"type": "reflect"}});
+    ws.send(TMessage::Text(call.to_string())).await.unwrap();
+    ws_answer(&mut ws, &json!("c")).await;
+
+    // more than the socket's buffers hold, and nobody reads it
+    let big = json!({"type": "blob", "pad": "x".repeat(16 * 1024 * 1024)});
+    fantastic_kernel::send::as_operator(kernel.emit(&AgentId::from(web_id), big)).await;
+    hold_clock();
+    // the ping, then the tick that finds it unanswered
+    pass_time(Duration::from_secs(21)).await;
+    pass_time(Duration::from_secs(21)).await;
+    next_held(&mut rx, "socket_closed").await;
+    drop(ws);
+}

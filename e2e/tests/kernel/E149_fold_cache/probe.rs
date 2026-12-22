@@ -246,7 +246,7 @@ async fn steps(hk: &HostKernel, m_a: &Mock, m_b: &Mock, c: &mut Checks, needle: 
     let passes = run(hk, m_a, c, AI_A, "A0", "read the key", 2).await?;
     let reply = passes.get(1).map(last_user).unwrap_or_default();
     // the reply as the model reads it: one JSON object, a key per field (tool_parse/render.rs)
-    c.need(reply.contains(" creds get") && reply.contains("\"error\":\"no agent 'creds'\"")
+    c.need(reply.contains(" creds get") && reply.contains("\"error\":\"no agent 'creds'; you reach: ")
                && reply.contains("\"reason\":\"unknown_agent\"")
                && !["side", "hint", "ids"].iter().any(|k| reply.contains(&format!("\"{k}\":")))
                && !reply.contains(key),

@@ -94,14 +94,35 @@ async fn leaf_point(ui: &Ui<'_>, id: &str, fx: f64, fy: f64) -> Result<(f64, f64
     Ok((r.x + r.w * fx, r.y + r.h * fy))
 }
 
-/// The second tab of the first tab strip, clicked; whether it is then selected.
-async fn second_tab(pg: &Page, ui: &Ui<'_>) -> Result<bool> {
+/// Tab `n` of the first tab strip, clicked; whether it is then selected.
+async fn pick_tab(pg: &Page, ui: &Ui<'_>, n: usize) -> Result<bool> {
     let tab = ui.at(&[Q::keyed("tab")]);
-    let at = tab.eval("(e) => { const r = e.parentNode.children[1].getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }").await?;
+    let at = tab.eval(&format!("(e) => {{ const r = e.parentNode.children[{n}].getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }}")).await?;
     if let (Some(x), Some(y)) = (at[0].as_f64(), at[1].as_f64()) {
         pg.click_at(x, y).await?;
     }
-    ui.until(10.0, || async { Ok(tab.eval("(e) => e.parentNode.children[1].getAttribute('aria-selected')").await? == json!("true")) }).await
+    let selected = format!("(e) => e.parentNode.children[{n}].getAttribute('aria-selected')");
+    ui.until(10.0, || async { Ok(tab.eval(&selected).await? == json!("true")) }).await
+}
+
+/// The second tab picked from the first (the drop left the second shown); whether it is then selected.
+async fn second_tab(pg: &Page, ui: &Ui<'_>) -> Result<bool> {
+    Ok(pick_tab(pg, ui, 0).await? && pick_tab(pg, ui, 1).await?)
+}
+
+/// The last tick on the screen of `id`, a terminal shown in a dock (0: none).
+async fn last_tick(ui: &Ui<'_>, id: &str) -> Result<i64> {
+    let text = ui.column_terminal(id).text(None).await?.unwrap_or_default();
+    Ok(text.lines().filter_map(|l| l.trim().strip_prefix("TICK ")?.parse().ok()).max().unwrap_or(0))
+}
+
+/// Whether the terminal of `id` draws ticks, then later ones.
+async fn ticks_on(ui: &Ui<'_>, id: &str) -> Result<bool> {
+    if !ui.until(10.0, || async { Ok(last_tick(ui, id).await? > 0) }).await? {
+        return Ok(false);
+    }
+    let from = last_tick(ui, id).await?;
+    ui.until(10.0, || async { Ok(last_tick(ui, id).await? > from) }).await
 }
 
 async fn wide(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, ids: &[String; 3]) -> Result<()> {
@@ -133,6 +154,7 @@ async fn wide(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
     r.set(&format!("{tag}: b1 an edge drop makes a split"), split);
     // c) a click on the second tab shows it
     r.set(&format!("{tag}: c1 a click on the second tab selects it"), second_tab(pg, &ui).await?);
+    r.set(&format!("{tag}: c2 the terminal in it goes on ticking"), ticks_on(&ui, gb).await?);
     // d) drag g_c out of the dock onto empty canvas: it is a cell with a frame again
     let head = ui.at(&[Q::of(gc, "leaf"), Q::part("leaf-head")]);
     let h = head.rect().await?.ok_or("no leaf head")?;
@@ -176,6 +198,7 @@ async fn narrow(pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, ids: &
     info.insert(format!("{tag} b_rects"), json!([ui.leaf(gb).rect().await?.map(|x| [x.x, x.y, x.w, x.h]), ui.leaf(gc).rect().await?.map(|x| [x.x, x.y, x.w, x.h])]));
     // c) a click on the second tab shows it
     r.set(&format!("{tag}: c1 a click on the second tab selects it"), second_tab(pg, &ui).await?);
+    r.set(&format!("{tag}: c2 the terminal in it goes on ticking"), ticks_on(&ui, gb).await?);
     // d) does not apply in the column view
     info.insert(format!("{tag} d1"), json!("not here: the column view has no free canvas to drag a cell out onto (its dock takes no drag out, dock_page.js)"));
     // e) reload: the column tree is the browser's own, kept in its storage

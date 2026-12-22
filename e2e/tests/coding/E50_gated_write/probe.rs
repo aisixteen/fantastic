@@ -18,7 +18,7 @@ use fantastic_e2e::ai::wire;
 use fantastic_e2e::coding::arm::store_rows;
 use fantastic_e2e::agentic::common::{map, Rig};
 use fantastic_e2e::coding::{check, verdict_of, DONE};
-use fantastic_e2e::lines::{self, is_not_allowed, is_unknown};
+use fantastic_e2e::lines::{self, is_not_allowed, is_unknown_to_agent};
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::value::truthy;
 use fantastic_e2e::verdict::Outcome;
@@ -91,7 +91,7 @@ async fn steps(rig: &Rig, bk: &Backend) -> Result<Outcome> {
     let mut handed = writer_can.as_object().cloned().unwrap_or_default();
     handed.insert("vault".into(), granted_vault.clone());
     let r = relay(k, "ai_third", "kernel", json!({"type": "update_agent", "id": "ai", "can": handed})).await?;
-    if !((r["reason"] == "not_allowed" && r["arg"] == "can") || is_unknown(&r, "vault")) {
+    if !((r["reason"] == "not_allowed" && r["arg"] == "can") || is_unknown_to_agent(&r, "vault")) {
         return Err(format!("a writer without a vault line handed one out: {r}").into());
     }
     if wire::record(k, "ai").await?["can"] != writer_can {

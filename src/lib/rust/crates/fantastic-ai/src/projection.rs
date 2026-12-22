@@ -43,8 +43,8 @@ pub fn round3(x: f64) -> f64 {
 /// Why a projection produced no view.
 #[derive(Debug)]
 pub enum ProjectFail {
-    /// The `too_small` failsafe or an unknown-strategy config error — the dict IS
-    /// the reply.
+    /// An unknown-strategy config error, or a request `none` does not shrink — the dict
+    /// IS the reply.
     Refusal(Value),
     /// The memory store refused a read or a write the projection needed.
     Store(MemoryStoreError),
@@ -54,6 +54,9 @@ pub enum ProjectFail {
     /// A fold's anchor cannot be known — the pass fails loud
     /// (the anchor lookup's `ValueError`).
     FoldAnchor(crate::folds::FoldAnchorError),
+    /// The request for a compaction's summary failed: no view is made without one. Or the
+    /// `too_small` failsafe.
+    Provider(crate::provider::ProviderError),
     /// A summary's task answer has not come yet (#795): the projection's step sends
     /// its request and runs the projection again ([`project_context`]).
     Pending,
@@ -87,7 +90,7 @@ impl From<crate::strategies::fold::FoldFail> for ProjectFail {
 /// whose view row is written next.
 enum Fitted {
     Unfired(Vec<Value>),
-    TooSmall { event: Value, refusal: Value },
+    TooSmall { event: Value, refusal: String },
     Shaped(Shaped),
 }
 
@@ -263,7 +266,9 @@ async fn ended<R, F, Fut>(
         Ok(Fitted::Unfired(m)) => return next(rec, pass, Ok(m)).await,
         Ok(Fitted::TooSmall { event, refusal }) => {
             to_caller(&who.kernel, &who.self_id, &who.client_id, event).await;
-            return next(rec, pass, Err(ProjectFail::Refusal(refusal))).await;
+            // the pass fails as one whose request failed: its error row says why
+            let e = crate::provider::ProviderError::raised(refusal);
+            return next(rec, pass, Err(ProjectFail::Provider(e))).await;
         }
         Ok(Fitted::Shaped(sh)) => sh,
     };
@@ -360,13 +365,16 @@ fn fit(pass: &Pass, who: &For, messages: &[Value]) -> Result<Fitted, ProjectFail
         .map(|a| a.len() as i64)
         .sum();
     let images_over = max_images.is_some_and(|n| image_count > n);
-    if !images_over && total(&messages) <= (b as f64 * TRIGGER) as i64 {
+    let unfired = |messages: Vec<Value>| {
         *state.projection.lock().expect("projection poisoned") = Some(json!({
             "fired": false,
             "trigger": TRIGGER,
             "calibration": round3(calib),
         }));
-        return Ok(Fitted::Unfired(messages));
+        Fitted::Unfired(messages)
+    };
+    if !images_over && total(&messages) <= (b as f64 * TRIGGER) as i64 {
+        return Ok(unfired(messages));
     }
     let system_block: Vec<Value> = messages.iter().take(1).cloned().collect();
     // THE EARLIER COMPACTION'S NOTICE is a stored row (#868) the new one replaces: it is no
@@ -403,6 +411,7 @@ fn fit(pass: &Pass, who: &For, messages: &[Value]) -> Result<Fitted, ProjectFail
         let hint = crate::REFUSALS.render(
             "projection.too_small",
             &[
+                ("last_tokens", &last_cost.to_string()),
                 ("sys_tokens", &sys_tokens.to_string()),
                 ("window", &window.to_string()),
             ],
@@ -429,7 +438,7 @@ fn fit(pass: &Pass, who: &For, messages: &[Value]) -> Result<Fitted, ProjectFail
         });
         return Ok(Fitted::TooSmall {
             event,
-            refusal: json!({"error": format!("{name}: context_insufficient — {hint}")}),
+            refusal: format!("{name}: context_insufficient — {hint}"),
         });
     }
     // RAW, as `rec.get("context_strategy", DEFAULT_STRATEGY)` reads it: only an
@@ -499,8 +508,19 @@ fn fit(pass: &Pass, who: &For, messages: &[Value]) -> Result<Fitted, ProjectFail
         "truncate" => truncate(&body, low, &size),
         "strip" => strip(&body, &pctx),
         "fold" => fold(&body, &pctx)?,
-        _ => compact(&body, &earlier, recent, low, pass)?,
+        _ => compact(&body, &earlier, recent, low, pass)?.map_err(ProjectFail::Provider)?,
     };
+    // A STRATEGY THAT CHANGED NOTHING is no compaction (`strip` and `fold` act above the
+    // trigger): the request goes as it is, with no notice and no view row. A summary is a
+    // change even when every row stays: it replaces the earlier one
+    if !images_over
+        && proj.summary.is_none()
+        && proj.folds.is_empty()
+        && proj.body == body
+        && total(&messages) <= b
+    {
+        return Ok(unfired(messages));
+    }
     let dropped_pre = body.len().saturating_sub(proj.body.len());
     let notice = context_notice(
         &strat_name,

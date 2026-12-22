@@ -134,7 +134,7 @@ The agent to delete.
 Optional; passed to the parent; see the parent's docs.
 
 @@ verb.ps
-The live kernel-wide TASK TABLE — {tasks:[{id, agent, parent, verb, started_at}]}, one row per in-flight dispatch. Paged.
+The live kernel-wide TASK TABLE — {tasks:[{id, agent, parent, verb, started_at}]}, one row per in-flight dispatch. An agent sees its own tree's rows, and needs a line on the root that calls `ps`. Paged.
 
 @@ verb.ps.limit
 A page size: absent, everything.
@@ -161,7 +161,7 @@ An execution id, or its name.
 The numeric id.
 
 @@ verb.ack_deadletter.id.anyOf1
-The name the caller gave its own execution (text is never read as a number).
+The name the caller gave its own execution; digits that name none are the numeric id.
 
 @@ verb.kernel_start
 THE START SEQUENCE — the root must name `memory_store_id` (fail loud otherwise): boots the root, then that store, starts flushing the kernel's execution rows into it, then boots every other agent in registration order. Idempotent. Returns {started, store, booted:[ids]}.
@@ -170,13 +170,13 @@ THE START SEQUENCE — the root must name `memory_store_id` (fail loud otherwise
 Kills that task AND ITS SUBTREE — the id names its own agent. Returns {cancelled:bool, killed:[…]}; the blocked caller's batch item settles as status:'cancelled'. Unknown id ⇒ {cancelled:false}.
 
 @@ verb.cancel.task_id
-The task's id (`ps` lists them), or the name the caller gave its own execution.
+The task's id (`ps` lists them, to a caller that holds `ps`), or the name the caller gave its own execution.
 
 @@ verb.cancel.task_id.anyOf0
 The numeric id.
 
 @@ verb.cancel.task_id.anyOf1
-The name the caller gave its own execution (text is never read as a number).
+The name the caller gave its own execution; digits that name none are the numeric id.
 
 @@ verb.shutdown_agents
 Stops the AGENTS, not the process: drains (new roots refused), sends `shutdown` to every agent advertising it, waits for in-flight work, cancels the rest. Returns {drained, shut:[ids], cancelled:[ids]}.

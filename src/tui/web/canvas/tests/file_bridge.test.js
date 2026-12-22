@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { WatchHub, readAll } from "../src/bundles/files/file_bridge.js";
+import { WatchHub, agentChanges, readAll, readBytes } from "../src/bundles/files/file_bridge.js";
 import { FakeBridge, settle } from "./fake_bridge.js";
+import { fakePage } from "./testkit.js";
 
 test("readAll pages a long file, keeps a trailing newline and the last line's absence of one", async () => {
   const b = new FakeBridge();
@@ -37,6 +38,21 @@ test("readAll: a refusal is returned as it is; a file that changes under the rea
   assert.ok(!x.ok);
   assert.equal(x.refusal["reason"], "changing");
   assert.match(x.refusal.error, /kept changing/);
+});
+
+test("readBytes joins the chunks; a file over the cap is refused with its size after one call; a refusal comes back as it is", async () => {
+  const b = new FakeBridge();
+  b.put("doc.pdf", "%PDF-1.1 0123456789");
+  b.chunk = 7;
+  const r = await readBytes(b, "doc.pdf", 1024);
+  assert.ok(r.ok);
+  assert.equal(new TextDecoder().decode(r.bytes), "%PDF-1.1 0123456789");
+  assert.deepEqual(b.calls.map((c) => [c["type"], c["path"], c["offset"]]), [["read_stream", "doc.pdf", 0], ["read_stream", "doc.pdf", 7], ["read_stream", "doc.pdf", 14]]);
+  b.calls.length = 0;
+  const big = await readBytes(b, "doc.pdf", 10);
+  assert.deepEqual([big.ok, big.refusal.reason, big.refusal.size, b.calls.length], [false, "too_large", 19, 1]);
+  const nf = await readBytes(b, "nope.pdf", 10);
+  assert.deepEqual([nf.ok, nf.refusal.reason], [false, "not_found"]);
 });
 
 test("the hub: one watch for two holders, events reach the holders of the path or its folder, coalesced per tick", async () => {
@@ -131,4 +147,37 @@ test("the hub: a path held again while its unwatch waits keeps its watch", async
   await settle();
   assert.deepEqual(order, ["watch_path", "watch_path"], "no unwatch: the path is held again");
   assert.deepEqual(hub.held(), ["src"]);
+});
+
+// #1327: the kernel keeps its watches in memory only
+test("the hub: a reconnect watches every held path again, then its holders read it again", async () => {
+  const b = new FakeBridge();
+  const page = fakePage();
+  const hub = new WatchHub(b, b.subscribe, page.onReconnect);
+  const seen = [];
+  await hub.hold("src", "tree", (c) => seen.push([c.path, c.kind, b.watched.has("src")]));
+  b.watched.clear(); // the kernel started again
+  page.reconnect();
+  await settle();
+  assert.deepEqual(seen, [["src", "watched", true]]);
+  hub.dropAll("tree");
+  await settle();
+  assert.deepEqual([[...b.watched], page.listening()], [[], 0]);
+});
+
+// #1327: the bridge holds one watch per view agent, whatever pages show it; a watcher of the agent hears its calls
+test("the hub: a path another page let go is watched again while it is held here, and read again", async () => {
+  const b = new FakeBridge();
+  const ears = new Set();
+  const agent = { on: (fn) => (ears.add(fn), () => ears.delete(fn)), call: (p) => (setImmediate(() => [...ears].forEach((fn) => fn(p))), b.call(p)) };
+  const here = new WatchHub(agent, agentChanges(agent)), there = new WatchHub(agent, agentChanges(agent));
+  const seen = [];
+  await here.hold("src", "tree", (c) => seen.push([c.path, c.kind]));
+  await there.hold("src", "tree", () => {});
+  there.drop("src", "tree");
+  await settle();
+  assert.deepEqual([[...b.watched], seen], [["src"], [["src", "watched"]]]);
+  here.drop("src", "tree");
+  await settle();
+  assert.deepEqual([...b.watched], [], "the last page lets go of it");
 });

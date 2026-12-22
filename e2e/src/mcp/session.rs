@@ -46,20 +46,13 @@ pub fn channel(state: &Path, name: &str) -> std::path::PathBuf {
     }
 }
 
-/// This user's channel folder: `fantastic-<uid>` under `$XDG_RUNTIME_DIR`, else
-/// `$TMPDIR`, else `/tmp`, as the host's `local` picks it.
+/// This user's channel folder: `/tmp/fantastic-<uid>`, as the host's `local` names it.
 #[cfg(unix)]
 #[must_use]
 pub fn channel_folder() -> std::path::PathBuf {
-    let base = ["XDG_RUNTIME_DIR", "TMPDIR"]
-        .iter()
-        .filter_map(std::env::var_os)
-        .map(std::path::PathBuf::from)
-        .find(|p| p.is_absolute() && p.is_dir())
-        .unwrap_or_else(|| std::path::PathBuf::from("/tmp"));
     // SAFETY: getuid has no preconditions and cannot fail
     let uid = unsafe { libc::getuid() };
-    base.join(format!("fantastic-{uid}"))
+    std::path::PathBuf::from(format!("/tmp/fantastic-{uid}"))
 }
 
 /// Where a channel of `state` appears, to watch for it: this user's channel folder

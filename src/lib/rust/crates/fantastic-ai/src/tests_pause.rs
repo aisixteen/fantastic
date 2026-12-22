@@ -535,8 +535,7 @@ async fn a_boot_says_paused_when_the_store_says_paused_and_loads_no_head() {
     assert!(b.get("error").is_none(), "{b}");
     assert_eq!(phases(&mut rx), ["paused"]);
     // the boot read only the pause rows: the conversation is not loaded
-    let rows = send(&kernel, &id, json!({"type": "rows"})).await;
-    assert_eq!(rows["loaded"], json!(false), "{rows}");
+    assert!(crate::memory::cached_head(&id, &kernel).is_none());
     // resumed: a boot says nothing again
     send(&kernel, &id, json!({"type": "resume"})).await;
     let _ = phases(&mut rx);

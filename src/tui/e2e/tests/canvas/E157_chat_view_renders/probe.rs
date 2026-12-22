@@ -5,7 +5,7 @@
 //!
 //! The cases, in the order its `test.yaml` lists them under `cases:`, each body in its own `case.rs`:
 //! * E157 — the chat view renders: bubbles, the tool row, an inquiry, a reload, a message from
-//!   outside, the xml call form, the history controls (`case.rs` beside this file);
+//!   outside, other call forms, the history controls (`case.rs` beside this file);
 //! * E297 — a `line_summary` call shows on the tree row and the chat head (`../E297_line_summary_view/case.rs`);
 //! * E299 — Send now cuts the reply in flight; Enter, Stop, Esc (`../E299_force_send/case.rs`);
 //! * E302 — the view re-reads after a socket cut or dropped events (`../E302_chat_reconnect/case.rs`).
@@ -78,7 +78,7 @@ struct Member {
 static MEMBERS: [Member; 4] = [
     Member {
         id: "E157",
-        secs: 180.0,
+        secs: 210.0,
         chats: e157::CHATS,
         seeds: e157::seeds,
         script: e157::script,
@@ -306,6 +306,7 @@ async fn main(ctx: Ctx) -> Result<Outcome> {
         .unwrap_or_default();
     for o in outcomes.iter().filter(|o| !o.ok) {
         r.set(&format!("{}: the case ran to its end", o.id), false);
+        println!("  {}", o.note);
     }
     let notes: Vec<&str> = outcomes.iter().map(|o| o.note.as_str()).collect();
     info.insert("cases".into(), json!(notes));

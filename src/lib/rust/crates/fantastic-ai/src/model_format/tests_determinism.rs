@@ -691,7 +691,7 @@ use serde_json::Map;
 const CHILD_OUTPUT: &str = "FANTASTIC_D_CHILD_OUTPUT";
 
 /// Every declared dialect, as a test renders with it.
-struct Of(&'static super::Decl);
+pub(super) struct Of(pub(super) &'static super::Decl);
 
 impl Renderer for Of {
     fn decl(&self) -> &'static super::Decl {
@@ -855,20 +855,20 @@ fn repeated_passes() {
 }
 
 // D2
-/// Two processes: a child run of this binary renders `history.json`, and its bytes equal
-/// the parent's and the checked-in prefix files'; the same render on 8 threads, each
+/// Two processes: a child run of this binary renders `history.json` in every declared
+/// dialect, and its bytes equal the parent's and the checked-in prefix files'; the same render on 8 threads, each
 /// with maps built under its own hash seed, is byte-equal.
 #[test]
 fn other_process_same_bytes() {
     let d = rendered_history(&Tags);
     let h = rendered_history(&QWEN);
+    let all: Map<String, Value> = adapters()
+        .iter()
+        .map(|(r, decl)| (decl.dialect.id.to_string(), json!(rendered_history(r))))
+        .collect();
     if child_role().as_deref() == Some("d2") {
         let out = std::env::var(CHILD_OUTPUT).expect("an output file");
-        std::fs::write(
-            out,
-            serde_json::to_string(&json!({"d": d, "h": h})).unwrap(),
-        )
-        .expect("written");
+        std::fs::write(out, serde_json::to_string(&all).unwrap()).expect("written");
         return;
     }
     let tmp = tempfile::TempDir::new().unwrap();
@@ -881,9 +881,12 @@ fn other_process_same_bytes() {
         None,
         None,
     );
-    let got: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
-    assert_eq!(got["d"], json!(d), "D: the child's bytes");
-    assert_eq!(got["h"], json!(h), "H: the child's bytes");
+    let got: Map<String, Value> =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(got.len(), all.len(), "every dialect");
+    for (id, bytes) in &all {
+        assert_eq!(&got[id], bytes, "{id}: the child's bytes");
+    }
     // the checked-in recordings
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/model_format/res/test");
     let (body, file) = (&d, "prefix_d.txt");
@@ -1789,13 +1792,13 @@ per_dialect!(
     minimax_m2,
     gemma4,
     inkling,
-    granite
+    granite,
+    ergo
 );
 
 /// A row the chat wrote as the map writes it for the dialect `id`: its calls of our form in
-/// the dialect's own form (#944), as every row's.
+/// the dialect's own form (#944), as every row's, and its replies.
 fn user_row(id: &str, text: &str) -> String {
-    crate::dialect::by_id(id)
-        .render_text(text)
+    super::stored::written(crate::dialect::by_id(id), text, super::stored::Whose::Chat)
         .expect("renders")
 }

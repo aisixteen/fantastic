@@ -24,13 +24,18 @@
 //! execution stays open (its `ps` row, its deadline, `cancel`) until
 //! [`Kernel::settle_deferred`] gives the outcome. One that comes after the
 //! execution already ended (its deadline, a cancel) is late and wakes nothing.
+//!
+//! A CONTINUATION IS A STEP of the execution that made its call, while that one is
+//! open ([`Kernel::as_step`]): its calls are that execution's children, and a killed
+//! execution's continuations start nothing. A kernel that is stopping takes a
+//! continuation's calls: the settle they carry on is work it already took in.
 
 use super::{current_sender, origin_scope, CURRENT_ORIGIN, CURRENT_SENDER};
 use crate::agent::AgentId;
 use crate::kernel::Kernel;
 use crate::outcome::{Item, Outcome, Status};
 use crate::rows::Row;
-use crate::tasks::{current_task, TaskId};
+use crate::tasks::{current_task, TaskId, CURRENT_KILLED, CURRENT_TASK};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -112,6 +117,11 @@ impl DeferTable {
     /// `None` when the handler did not defer.
     pub(crate) fn waiting(&self, pid: TaskId) -> Option<tokio::sync::oneshot::Receiver<Outcome>> {
         self.lock().get_mut(&pid.0).and_then(|s| s.rx.take())
+    }
+
+    /// Does `pid` still wait for the settle its handler deferred?
+    fn open(&self, pid: TaskId) -> bool {
+        self.lock().get(&pid.0).is_some_and(|s| s.tx.is_some())
     }
 
     /// The execution ended: a settle for it from now on is late.
@@ -249,6 +259,34 @@ impl Kernel {
                 || b.dynamic_verbs(&agent, self)
                     .iter()
                     .any(|v| v.name == "reply")
+        })
+    }
+
+    /// `then`, run as a STEP of the dispatch that registers it here: in its task while
+    /// its execution is open (deferred, not settled), with its killed flag, so a cancel or
+    /// a deadline reaches every call of a chain and not only the first. An execution that
+    /// ended leaves the continuation on its own, and a fork's is on its own always. Its
+    /// calls pass the drain gate: they finish work the kernel already took in.
+    pub(crate) fn as_step(self: &Arc<Self>, then: Then) -> Then {
+        let step = current_task()
+            .filter(|t| self.tasks.is_dispatch(t))
+            .zip(CURRENT_KILLED.try_with(Arc::clone).ok());
+        let kernel = Arc::clone(self);
+        Box::new(move |out| {
+            Box::pin(super::with_shutdown(async move {
+                match step {
+                    Some((pid, killed))
+                        if killed.load(std::sync::atomic::Ordering::SeqCst)
+                            || kernel.defers.open(pid) =>
+                    {
+                        let run = async move { then(out).await };
+                        CURRENT_TASK
+                            .scope(pid, CURRENT_KILLED.scope(killed, run))
+                            .await;
+                    }
+                    _ => then(out).await,
+                }
+            }))
         })
     }
 
@@ -441,12 +479,14 @@ impl Kernel {
     /// `delivered` row names it as `parent`) is not delivered again, whichever settle row
     /// it was: a replacement settle the store took for a refused one, or the outcome-unknown
     /// settle a recall wrote for a call that had delivered, is a record, not a second reply.
+    ///
+    /// The store is read over the window `settle_cut` reads, not whole: the rows a start
+    /// reads do not grow with it. A settle inside the window may close a call older than it,
+    /// whose `delivered` row may be as old: that call's own rows are read by its id.
     pub(crate) async fn redeliver(self: &Arc<Self>) {
         let mut rows: Vec<Row> = Vec::new();
         if self.store_id().is_some() {
-            let mut q = Map::new();
-            q.insert("kinds".to_string(), json!(["settle", "delivered"]));
-            match self.store_read(q).await {
+            match self.ledger_window(&["settle", "delivered"]).await {
                 Ok(r) => rows = r,
                 Err(e) => {
                     crate::elog!("  [kernel] the undelivered settles could not be read: {e}");
@@ -467,24 +507,29 @@ impl Kernel {
             .filter_map(|r| r.get("parent").and_then(Value::as_i64))
             .collect();
         let mut seen = std::collections::HashSet::new();
-        let pending: Vec<Row> = rows
-            .into_iter()
-            .filter(|r| kind(r).as_deref() == Some("settle"))
-            .filter(|r| {
-                r.get("parent")
+        // the calls the settles close: who receives each, and its verb
+        let mut calls: HashMap<i64, Row> = HashMap::new();
+        let mut pending: Vec<Row> = Vec::new();
+        for r in rows {
+            if kind(&r).as_deref() == Some("call") {
+                if let Some(id) = r.get("id").and_then(Value::as_i64) {
+                    calls.insert(id, r);
+                }
+            } else if kind(&r).as_deref() == Some("settle")
+                && r.get("parent")
                     .and_then(Value::as_i64)
                     .is_some_and(|exec| !done.contains(&exec) && seen.insert(exec))
-            })
-            .collect();
+            {
+                pending.push(r);
+            }
+        }
         if pending.is_empty() {
             return;
         }
-        // the calls they settle: who receives each, and its verb
         let parents: Vec<i64> = pending
             .iter()
             .filter_map(|r| r.get("parent").and_then(Value::as_i64))
             .collect();
-        let mut calls: HashMap<i64, Row> = HashMap::new();
         for p in &parents {
             if let Some(c) = self.rows.get_one(*p) {
                 calls.insert(*p, c);
@@ -501,8 +546,21 @@ impl Kernel {
             q.insert("ids".to_string(), json!(missing));
             if let Ok(found) = self.store_read(q).await {
                 for c in found {
-                    if let Some(id) = c.get("id").and_then(Value::as_i64) {
-                        calls.insert(id, c);
+                    let Some(id) = c.get("id").and_then(Value::as_i64) else {
+                        continue;
+                    };
+                    let mut q = Map::new();
+                    q.insert("kinds".to_string(), json!(["delivered"]));
+                    q.insert("match".to_string(), json!({"parent": id}));
+                    match self.store_read(q).await {
+                        Ok(d) if d.is_empty() => {
+                            calls.insert(id, c);
+                        }
+                        // delivered before the window: done
+                        Ok(_) => {}
+                        Err(e) => crate::elog!(
+                            "  [kernel] whether {id} was delivered could not be read: {e}"
+                        ),
                     }
                 }
             }

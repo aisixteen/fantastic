@@ -20,7 +20,7 @@
 //!   4. the master's prompt stayed bounded — its largest pass input (system prompt plus
 //!      conversation, in characters) is under MASTER_INPUT_CHARS_MAX.
 //!
-//! Reported: the model per role (`Backend::roles_used`), wall time, each group's
+//! Reported: the model per agent (`Backend::models_used`), wall time, each group's
 //! lifetime and passes per agent. Run it twice, MAX_GROUPS=1 and MAX_GROUPS=3, to
 //! compare.
 
@@ -52,6 +52,8 @@ pub const MASTER: &str = "ai";
 pub const QUEUE: &str = "queue";
 /// The group id prefix.
 pub const PREFIX: &str = "g";
+/// Every group's worker chat, `<k>` its group: the id its model is asked for by.
+pub const WORKER: &str = "g<k>_worker";
 
 /// What the master's prompt names itself (ids, position, the provider the chat names, the
 /// model it sets on the chat), and the `can` its `create` line forces.
@@ -142,10 +144,10 @@ pub fn skip_reason(bk: &Backend, practice: &std::path::Path) -> Option<String> {
 /// A pair the plug cannot make.
 pub fn worker_pair(bk: &Backend, ctx: u64) -> Result<(Map<String, Value>, Map<String, Value>)> {
     let mut chat = Map::new();
-    chat.insert("id".into(), json!(format!("{PREFIX}<k>_worker")));
+    chat.insert("id".into(), json!(WORKER));
     chat.insert("context_window".into(), json!(ctx));
     chat.insert("memory_store_id".into(), json!(MEMORY));
-    chat_pair(bk, &chat, Some("worker"), None, MASTER)
+    chat_pair(bk, &chat, None, MASTER)
 }
 
 /// `(chat fields, provider fields)` each worker half gets verbatim: [`worker_pair`] minus
@@ -219,7 +221,7 @@ pub fn provider_can(bk: &Backend, ctx: u64) -> Result<Value> {
 /// As [`worker_pair`].
 pub fn master_lines(bk: &Backend, ctx: u64) -> Result<Map<String, Value>> {
     let prov = bk
-        .record(Some("worker"), &Map::new())
+        .record(Some(WORKER), &Map::new())
         .get("handler_module")
         .and_then(Value::as_str)
         .unwrap_or_default()
@@ -358,8 +360,8 @@ pub async fn play(env: &Env, bk: &Backend, o: &Opts) -> Result<Played> {
         )
         .into());
     }
-    let wmodel = bk.model_for(Some("worker"));
-    let _ = bk.model_for(Some("master"));
+    let wmodel = bk.model_for(Some(WORKER));
+    let _ = bk.model_for(Some(MASTER));
     let bar = "=".repeat(W + 4);
     println!("{bar}");
     println!(
@@ -368,8 +370,8 @@ pub async fn play(env: &Env, bk: &Backend, o: &Opts) -> Result<Played> {
         o.max_groups,
         quote_str(&json!(o.tasks))
     );
-    for (role, model) in bk.roles_used() {
-        println!("    role {role:<8} -> {model}");
+    for (id, model) in bk.models_used() {
+        println!("    {id:<12} -> {model}");
     }
     println!("{bar}");
     let rig = env.rig("groups_", reach(&[QUEUE, MASTER])).await?;
@@ -427,7 +429,7 @@ async fn steps(rig: &Rig, bk: &Backend, o: &Opts, wmodel: &str) -> Result<Played
             can,
             agent_id: None,
             limits: Some(o.limits.clone()),
-            record: bk.record(Some("master"), &overrides),
+            record: bk.record(Some(MASTER), &overrides),
         },
     )
     .await?;
@@ -484,6 +486,8 @@ async fn steps(rig: &Rig, bk: &Backend, o: &Opts, wmodel: &str) -> Result<Played
                     .expect("ledger")
                     .observe(t0.elapsed().as_secs_f64(), ids);
             }
+            // the master deletes each group, and its rows with it, once its task is checked
+            memstore::keep(k, &rig.work).await;
             // NO EVENT: the group ledger SAMPLES the live ids over time (main pushes no
             // create/delete to a watcher); `sample_every` is its grain
             tokio::time::sleep(Duration::from_secs_f64(o.sample_every)).await;

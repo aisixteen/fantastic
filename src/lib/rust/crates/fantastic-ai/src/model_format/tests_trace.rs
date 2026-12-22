@@ -1227,7 +1227,7 @@ async fn retry_and_stop_rows() {
             &retries[1]["cache_read"],
             &retries[1]["cache_write"]
         ),
-        (&json!(800), &json!(30), &json!(200), &json!(0))
+        (&json!(800), &json!(30), &json!(200), &Value::Null)
     );
 
     // the harness's stop

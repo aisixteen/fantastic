@@ -7,7 +7,7 @@
 use crate::grammar::Grammar;
 use serde_json::{json, Value};
 
-use super::read::{answer_of, read};
+use super::read::{answer_of, read, read_at};
 use super::{of, DEFAULT};
 use crate::dialect::written::{closer, opener, xml_block, xml_param, NATIVE_ID};
 use crate::dialect::{self, Call};
@@ -50,7 +50,7 @@ fn round_trip(calls: &[Call]) {
         assert_eq!(g.name, want.name, "{text}");
     }
     // the very arguments: the call as the layer reads it back
-    let (_, back) = (of(DEFAULT).dialect.parse)(&text).expect("parses");
+    let (_, back) = crate::dialect::written::read_in(of(DEFAULT).dialect, &text).expect("parses");
     assert_eq!(back, calls, "{text}");
 }
 
@@ -240,7 +240,7 @@ fn an_opener_in_code_is_a_mention() {
         let r = read(&text, of(DEFAULT));
         assert_eq!(r.bad, None, "{text}");
         assert!(
-            calls_of(Grammar::shipped(), &answer_of(Grammar::shipped(), &r.text)).is_empty(),
+            calls_of(Grammar::shipped(), &answer_of(crate::dialect::by_id(crate::dialect::DEFAULT_ID), &r.text)).is_empty(),
             "a call in code is a mention: {text}"
         );
     }
@@ -319,7 +319,7 @@ fn marker_in_bytes() {
         let r = read(&text, of(DEFAULT));
         assert_eq!(r.bad, None, "{body}");
         assert_eq!(r.text, text, "{body}");
-        let got = calls_of(Grammar::shipped(), &answer_of(Grammar::shipped(), &text));
+        let got = calls_of(Grammar::shipped(), &answer_of(crate::dialect::by_id(crate::dialect::DEFAULT_ID), &text));
         assert_eq!(got.len(), 1, "{body}");
         assert_eq!(got[0].arguments["payload"]["bytes"], json!(body));
     }
@@ -401,7 +401,8 @@ fn verbatim_texts() {
     );
 }
 
-// S7 (our form's half): a call cut at the stream's end is open, and names what was whole
+// S7 (our form's half): a call cut at the output bound is open, and names what was whole;
+// below the bound it is a malformed call (#1306)
 #[test]
 fn open_call_names_its_head() {
     for (text, want) in [
@@ -422,7 +423,9 @@ fn open_call_names_its_head() {
             "[a done call to the caller was not sent]",
         ),
     ] {
-        let r = read(text, of(DEFAULT));
+        let below = read(text, of(DEFAULT));
+        assert!(!below.open && below.bad.is_some(), "{text}");
+        let r = read_at(text, of(DEFAULT), true);
         assert!(r.open, "{text}");
         assert_eq!(r.bad, None, "{text}");
         assert!(calls_of(Grammar::shipped(), &r.text).is_empty(), "{text}");
@@ -431,7 +434,7 @@ fn open_call_names_its_head() {
     }
     // a call inside reasoning that never closed is reasoning, not a cut call
     let r = "<think>maybe {\"name\":\"done\"";
-    assert!(!read(r, of(DEFAULT)).open);
+    assert!(!read_at(r, of(DEFAULT), true).open);
 }
 
 // R9: the goldens, as JSON-form recordings: each text is one answer, with what the layer
@@ -480,7 +483,8 @@ fn golden_corpus() {
             vec!["done"],
             false,
         ),
-        ("{\"name\":\"done\"".into(), vec![], false),
+        // a call that never closes, the provider not at its bound (#1306)
+        ("{\"name\":\"done\"".into(), vec![], true),
         // a call without arguments is malformed (no default of {}, owner 2026-12-03)
         ("{\"name\":\"done\"}".into(), vec![], true),
         (
@@ -504,7 +508,7 @@ fn golden_corpus() {
         assert_eq!(r.text, text, "{text:?}");
         assert_eq!(r.bad.is_some(), bad, "{text:?}: {:?}", r.bad);
         let got: Vec<String> =
-            calls_of(Grammar::shipped(), &answer_of(Grammar::shipped(), &r.text))
+            calls_of(Grammar::shipped(), &answer_of(crate::dialect::by_id(crate::dialect::DEFAULT_ID), &r.text))
                 .into_iter()
                 .map(|c| c.name)
                 .collect();
@@ -694,72 +698,57 @@ fn bare_send_arguments_are_reported_with_the_call_written_out() {
     );
 }
 
-// An xml parameter whose value opens as JSON but does not parse (an unescaped quote in a
-// script) is that parse error, named with its key — not a string that later fails as
-// "payload is an object", which names neither what broke nor where
+// `routing` or `payload` written as JSON text in an xml call is refused, each named; the call
+// is written out in the form when the text reads as JSON. A text elsewhere stays a text
 #[test]
-fn an_xml_parameter_that_opens_as_json_but_is_not_json_names_its_error() {
-    let text = format!(
-        "Writing it.\n{}",
-        xml_block(
-            "send",
-            &[
-                ("routing", r#"{"target_id":"notes"}"#),
-                (
-                    "payload",
-                    r#"{"type":"write","path":"a.py","bytes":"print("hi")"}"#
-                )
-            ]
-        )
-    );
-    let bad = read(&text, of(crate::dialect::XML_ID))
-        .bad
-        .expect("re-asked");
+fn json_in_an_xml_routing_or_payload_is_refused_and_written_out() {
+    let xml = |routing: &str, payload: &str| {
+        let text = xml_block("send", &[("routing", routing), ("payload", payload)]);
+        read(&text, of(crate::dialect::XML_ID)).bad.expect("re-asked")
+    };
+    let routing = r#"{"target_id":"notes"}"#;
+    let whole = xml(routing, r#"{"type":"list"}"#);
     assert!(
-        bad.contains("parameter \"payload\" opens as JSON but is not JSON"),
-        "{bad}"
+        whole.contains("`routing` holds JSON") && whole.contains("`payload` holds JSON"),
+        "{whole}"
     );
-    assert!(!bad.contains("\"payload\" is an object"), "{bad}");
-    // a plain-text value stays a string, as written
-    let plain = xml_block("stop", &[("reason", "done here")]);
+    let own = crate::dialect::written::send(
+        crate::dialect::XML_ID,
+        "notes",
+        serde_json::json!({"type": "list"}),
+    );
+    assert!(whole.contains(&format!("write it as:\n{own}")), "{whole}");
+    for broken in [
+        r#"{"type":"write","path":"a.py","bytes":"print("hi")"}"#,
+        r#"{"type":"list"}}"#,
+    ] {
+        let bad = xml(routing, broken);
+        assert!(bad.contains("`payload` holds JSON"), "{bad}");
+        assert!(!bad.contains("write it as:"), "{bad}");
+    }
+    let plain = xml_block("stop", &[("reason", r#"{"a":1}"#)]);
     assert_eq!(read(&plain, of(crate::dialect::XML_ID)).bad, None);
 }
 
-// A call written in the model's own token-marked form (`<|open|>call tool="send"…`) is a
-// call: it is reported as not the chat's form and shown rewritten — not "no call was
-// dispatched", which tells the model it wrote none
+// A call written in a token-marked form no dialect reads is meant as a call: it is reported as
+// not the chat's form, with the form to write — not as an answer with no call, which tells the
+// model it wrote none. Nothing in it is read
 #[test]
-fn a_token_marked_call_is_reported_with_the_call_written_out() {
-    let text = "I'll look.\n<|open|>tools<|sep|><|open|>call tool=\"send\" index=\"1\"<|sep|><|open|>argument key=\"routing\" type=\"object\"<|sep|><|open|>argument key=\"target_id\" type=\"string\"<|sep|>kernel<|close|>argument<|sep|><|close|>object<|sep|><|close|>argument<|sep|><|open|>argument key=\"payload\" type=\"object\"<|sep|><|open|>argument key=\"type\" type=\"string\"<|sep|>reflect<|close|>argument<|sep|><|open|>argument key=\"depth\" type=\"integer\"<|sep|>2<|close|>argument<|sep|><|close|>object<|sep|><|close|>argument<|sep|><|close|>call<|sep|><|close|>tools<|sep|>";
-    let xml = read(text, of(crate::dialect::XML_ID))
-        .bad
-        .expect("re-asked");
-    assert!(xml.contains("this is not your call form"), "{xml}");
-    assert!(xml.contains(&opener(crate::dialect::XML_ID)), "{xml}");
-    assert!(xml.contains("\"target_id\":\"kernel\""), "{xml}");
-    assert!(xml.contains("\"depth\":2"), "{xml}");
-    let json = read(text, of(DEFAULT)).bad.expect("re-asked");
-    assert!(json.contains("\"name\":\"send\""), "{json}");
-}
-
-// A whole JSON value with a closer too many after it (`{"type":"list"}}`) names that text
-// to remove — not only a column, which a model cannot act on
-#[test]
-fn an_xml_parameter_with_a_closer_too_many_names_it() {
-    let text = xml_block(
-        "send",
-        &[
-            ("routing", r#"{"target_id":"notes"}"#),
-            ("payload", r#"{"type":"list"}}"#),
-        ],
+fn a_token_marked_call_is_reported_as_not_the_chats_form() {
+    let arg = |k: &str, v: &str| {
+        format!("<|open|>argument key=\"{k}\" type=\"string\"<|sep|>{v}<|close|>argument<|sep|>")
+    };
+    let text = format!(
+        "I'll look.\n<|open|>tools<|sep|><|open|>call tool=\"send\"<|sep|>{}{}<|close|>call<|sep|><|close|>tools<|sep|>",
+        arg("target_id", "kernel"),
+        arg("type", "reflect"),
     );
-    let bad = read(&text, of(crate::dialect::XML_ID))
-        .bad
-        .expect("re-asked");
-    assert!(
-        bad.contains("parameter \"payload\" is one JSON value and then `}`"),
-        "{bad}"
-    );
+    let xml = crate::dialect::XML_ID;
+    for (id, form) in [(xml, opener(xml)), (DEFAULT, "\"name\":\"send\"".to_string())] {
+        let bad = read(&text, of(id)).bad.expect("re-asked");
+        assert!(bad.contains("this is not your call form"), "{id}: {bad}");
+        assert!(bad.contains(&form), "{id}: {bad}");
+    }
 }
 
 // Parameters and a closer with the opening line left out are a call that
@@ -768,8 +757,11 @@ fn an_xml_parameter_with_a_closer_too_many_names_it() {
 fn parameters_with_no_opener_are_reported_with_the_call_written_out() {
     let text = format!(
         "Now the schema.\n{}\n{}\n{}",
-        xml_param("routing", r#"{"target_id":"ai"}"#),
-        xml_param("payload", r#"{"type":"reflect","tree":"none"}"#),
+        xml_param("routing", &xml_param("target_id", "ai")),
+        xml_param(
+            "payload",
+            &format!("{}{}", xml_param("type", "reflect"), xml_param("tree", "none"))
+        ),
         Grammar::shipped().call_close()
     );
     let bad = read(&text, of(crate::dialect::XML_ID))
@@ -781,12 +773,10 @@ fn parameters_with_no_opener_are_reported_with_the_call_written_out() {
     );
     assert!(bad.contains(&opener(crate::dialect::XML_ID)), "{bad}");
     // a whole call is not reported
-    let whole = xml_block(
-        "send",
-        &[
-            ("routing", r#"{"target_id":"ai"}"#),
-            ("payload", r#"{"type":"reflect"}"#),
-        ],
+    let whole = crate::dialect::written::send(
+        crate::dialect::XML_ID,
+        "ai",
+        serde_json::json!({"type": "reflect"}),
     );
     assert_eq!(read(&whole, of(crate::dialect::XML_ID)).bad, None);
 }
@@ -807,18 +797,4 @@ fn parameters_in_code_are_not_a_headless_call() {
         "{:?}",
         r.bad
     );
-}
-
-// the token-marked form as a model also writes it: `<|sep>` for `<|sep|>`, and an object
-// argument closed by its argument's closer alone — still read, still shown rewritten
-#[test]
-fn a_loosely_token_marked_call_is_still_written_out() {
-    let text = "I'll look.<|open|>tools<|sep><|open|>call tool=\"send\" index=\"1\"<|sep><|open|>argument key=\"routing\" type=\"object\"<|sep><|open|>argument key=\"target_id\" type=\"string\"<|sep>vault<|close|>argument<|close|>argument<|sep><|open|>argument key=\"payload\" type=\"object\"<|sep><|open|>argument key=\"type\" type=\"string\"<|sep>reflect<|close|>argument<|sep><|open|>argument key=\"verb\" type=\"string\"<|sep>write<|close|>argument<|close|>argument<|close|>call<|sep><|close|>tools<|sep><|close|>message<|sep>";
-    let bad = read(text, of(crate::dialect::XML_ID))
-        .bad
-        .expect("re-asked");
-    assert!(bad.contains("this is not your call form"), "{bad}");
-    assert!(bad.contains(&opener(crate::dialect::XML_ID)), "{bad}");
-    assert!(bad.contains("\"target_id\":\"vault\""), "{bad}");
-    assert!(bad.contains("\"verb\":\"write\""), "{bad}");
 }

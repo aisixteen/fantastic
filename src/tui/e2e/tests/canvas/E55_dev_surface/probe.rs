@@ -39,6 +39,8 @@ async fn drive(rig: &mut Rig, ask_text: &str, port: u16) -> Result<(String, Vec<
     // the made cells are in the canvas's state once it has applied them: read again at the page's changes
     rp.until_fn(10.0, || async { Ok(!made_cells(&rig.canvas_state("canvas_root").await?).is_empty()) }).await?;
     let made = made_cells(&rig.canvas_state("canvas_root").await?);
+    // the AI may leave the app running after its own check: Run is pressed on a stopped app
+    Ui::new(&rp).press_panel_button("stop", 2.0).await?;
     let checks = Ui::new(&rp).reactive_check(&rig.proj, port).await?;
     rig.close_page(rp).await?;
     Ok((said, made, checks))

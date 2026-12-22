@@ -48,6 +48,7 @@ mod presence;
 mod readme;
 mod recipe;
 mod run;
+mod runs;
 mod send;
 mod share;
 #[cfg(test)]
@@ -133,6 +134,8 @@ pub async fn boot_kernel(
             };
             // every process that owns a kernel serves its MCP channel (`fantastic send`, `fantastic mcp`)
             if let Err(e) = mcp::listen(mcp::Served::new(std::sync::Arc::clone(&host)), &cli) {
+                // the caller gets no kernel to stop
+                kern::host::stop(&host.kernel, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
                 return started(Err(e)).await;
             }
             started(Ok(std::sync::Arc::clone(&host.kernel))).await;
@@ -275,24 +278,33 @@ pub fn main_with(args: Vec<String>, extras: &[Extra], readme_sections: &[&str]) 
     }
 }
 
+/// `work` on a runtime of its own, which ends WITH it: the kernel's stop is bounded, and a
+/// store call still stuck on a blocking thread must not hold the process after it (a dropped
+/// runtime waits for such a thread, however long it runs).
+pub(crate) fn run_to_end<T>(work: impl std::future::Future<Output = T>) -> std::io::Result<T> {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    let out = rt.block_on(work);
+    rt.shutdown_background();
+    Ok(out)
+}
+
 /// The interactive shell.
 fn shell(opts: recipe::Opts) -> Result<()> {
-    tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()?
-        .block_on(async {
-            // Tracing goes to stderr, which `tty::open` has pointed at the kernel's
-            // log file — the same place the kernel's own prints land. One log, one
-            // screen.
-            tracing_subscriber::fmt()
-                .with_writer(std::io::stderr)
-                .with_env_filter(
-                    tracing_subscriber::EnvFilter::try_from_default_env()
-                        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn")),
-                )
-                .init();
-            run::main_loop(opts).await
-        })
+    run_to_end(async {
+        // Tracing goes to stderr, which `tty::open` has pointed at the kernel's
+        // log file — the same place the kernel's own prints land. One log, one
+        // screen.
+        tracing_subscriber::fmt()
+            .with_writer(std::io::stderr)
+            .with_env_filter(
+                tracing_subscriber::EnvFilter::try_from_default_env()
+                    .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn")),
+            )
+            .init();
+        run::main_loop(opts).await
+    })?
 }
 
 #[cfg(test)]
@@ -301,6 +313,29 @@ mod tests {
 
     fn a(s: &str) -> Vec<String> {
         s.split_whitespace().map(String::from).collect()
+    }
+
+    /// #1318: a blocking call that never returns (a store read of minutes) does not hold the
+    /// process once its work is over.
+    #[test]
+    fn a_stuck_blocking_call_does_not_hold_the_end() {
+        let (release, stuck) = std::sync::mpsc::channel::<()>();
+        let (ended, end) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let out = super::run_to_end(async {
+                let (up, is_up) = tokio::sync::oneshot::channel();
+                tokio::task::spawn_blocking(move || {
+                    let _ = up.send(());
+                    let _ = stuck.recv();
+                });
+                is_up.await.unwrap();
+                7
+            });
+            let _ = ended.send(out.unwrap());
+        });
+        let out = end.recv_timeout(std::time::Duration::from_secs(10));
+        drop(release);
+        assert_eq!(out, Ok(7), "the end waited for the stuck call");
     }
 
     #[test]

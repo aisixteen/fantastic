@@ -918,3 +918,48 @@ async fn a_view_group_left_with_one_member_is_deleted_by_its_canvas() {
     until("g1 deleted", || (!h.kernel.exists("g1")).then_some(())).await;
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// #1325: a deleted canvas takes its document out of the store, so one made again under the
+/// same id starts empty; `keep_memory` leaves it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_deleted_canvas_takes_its_document_out_of_the_store() {
+    let (h, dir) = world("purged").await;
+    for (canvas, cell) in [(MAIN, "p1"), (OTHER, "p2")] {
+        make(&h, canvas, cell, "plain.tools", json!({})).await;
+        stored_until(&h, canvas, "the cell saved", |d| d.cells.contains_key(cell)).await;
+    }
+    for (canvas, keep) in [(OTHER, true), (MAIN, false)] {
+        let r = op(
+            &h,
+            "kernel",
+            json!({"type": "delete_agent", "id": canvas, "keep_memory": keep}),
+        )
+        .await;
+        assert!(r.get("error").is_none(), "{r}");
+    }
+    let held = |canvas: &'static str| {
+        let kernel = Arc::clone(&h.kernel);
+        async move {
+            fantastic_kernel::test_support::bookkeeping_for_with_body(
+                &kernel,
+                &AgentId::from("memory"),
+                &AgentId::from(canvas),
+                json!({"type": "get_bytes", "ref": state::REF}),
+                fantastic_kernel::Blob::key("data", Vec::new()),
+            )
+            .await
+            .expect("the store is up")
+            .body_bytes()
+            .is_some()
+        }
+    };
+    // the purge is its own task: the delete does not wait for it
+    let mut left = 500;
+    while held(MAIN).await {
+        left -= 1;
+        assert!(left > 0, "the deleted canvas's document is still stored");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(held(OTHER).await, "`keep_memory` keeps it");
+    let _ = std::fs::remove_dir_all(&dir);
+}

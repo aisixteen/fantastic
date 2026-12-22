@@ -134,6 +134,189 @@ async fn a_dropped_link_is_redialled_by_the_leg_with_its_watches_and_answers_aga
     assert_eq!(fwd.await.unwrap(), json!({"ok": true}));
 }
 
+/// A `ws` leg `<tag>` on `near-g`, its address set to `port`, and its own inbox.
+async fn ws_leg(
+    tmp: &TempDir,
+    tag: &str,
+    port: u16,
+) -> (Arc<Kernel>, String, fantastic_kernel::inbox::InboxReceiver) {
+    let kernel = mk_kernel_guid(tmp, "near-g").await;
+    let bid = id_for(tag, tmp);
+    create_bridge(&kernel, &bid, "far", "ws").await;
+    patch(&kernel, &bid, "host", json!("127.0.0.1"));
+    patch(&kernel, &bid, "port", json!(port));
+    let rx = kernel.ensure_inbox(&AgentId::from(bid.as_str()));
+    (kernel, bid, rx)
+}
+
+/// A LINK THE FAR SIDE REPLACED IS NOT DIALLED AGAIN (#1329): the far kernel keeps one
+/// connection per calling kernel and closes the older one when a newer says hello. A redial of the closed one would close the newer in turn, without end. `boot`
+/// still dials it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_link_the_far_side_replaced_is_not_redialled() {
+    use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+    use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+    let tmp = TempDir::new().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (kernel, bid, mut rx) = ws_leg(&tmp, "rd_replaced", port).await;
+    let boot = json!({"type": "boot"});
+    let (booted, mut far) = tokio::join!(ask(&kernel, &bid, boot.clone()), accept(&listener));
+    assert_eq!(booted["booted"], true, "{booted}");
+    far.close(Some(CloseFrame {
+        code: CloseCode::Policy,
+        reason: "replaced by a newer hello for near-g".into(),
+    }))
+    .await
+    .unwrap();
+    while let Some(Ok(_)) = far.next().await {}
+    drop(far);
+    until(&mut rx, "bridge_down", None).await;
+    let again =
+        tokio::time::timeout(std::time::Duration::from_millis(500), listener.accept()).await;
+    assert!(again.is_err(), "the replaced link was dialled again");
+    let r = ask(&kernel, &bid, json!({"type": "reflect"})).await;
+    assert_eq!(r["connected"], false, "{r}");
+    let (booted, _far) = tokio::join!(ask(&kernel, &bid, boot), accept(&listener));
+    assert_eq!(booted["booted"], true, "{booted}");
+}
+
+/// A LEG WHOSE FIRST DIAL FAILS KEEPS DIALLING (#1329), as one whose link dropped: the
+/// boot answers the failure, and the far end coming up later finds the leg dialling in.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_leg_whose_first_dial_fails_is_redialled_until_the_far_end_is_up() {
+    let tmp = TempDir::new().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    drop(listener);
+    let (kernel, bid, mut rx) = ws_leg(&tmp, "rd_first", addr.port()).await;
+    let failed = ask(&kernel, &bid, json!({"type": "boot"})).await;
+    assert!(
+        failed["error"]
+            .as_str()
+            .is_some_and(|e| e.starts_with("bridge: ws boot failed: ")),
+        "{failed}"
+    );
+    let r = ask(&kernel, &bid, json!({"type": "reflect"})).await;
+    assert_eq!(r["connected"], false, "{r}");
+
+    let listener = TcpListener::bind(addr).await.unwrap();
+    let mut far = accept(&listener).await;
+    assert_eq!(frame(&mut far).await["type"], "hello");
+    until(&mut rx, "bridge_up", None).await;
+    let r = ask(&kernel, &bid, json!({"type": "reflect"})).await;
+    assert_eq!(r["connected"], true, "{r}");
+}
+
+/// ONE DIAL AT A TIME PER LEG (#1329): a `boot` sent while the leg's own redial is dialling
+/// waits for that dial and finds its link, it does not dial beside it. Two connections of
+/// one leg say hello with one guid, and the far side ends one of them for good.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_boot_during_the_legs_redial_makes_no_second_connection() {
+    let tmp = TempDir::new().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    drop(listener);
+    let (kernel, bid, mut rx) = ws_leg(&tmp, "rd_one", addr.port()).await;
+    let failed = ask(&kernel, &bid, json!({"type": "boot"})).await;
+    assert!(failed["error"].is_string(), "{failed}");
+    // the redial's dial is under way: its socket is taken, its handshake not answered yet
+    let listener = TcpListener::bind(addr).await.unwrap();
+    let (stream, _) = tokio::time::timeout(BOUND, listener.accept())
+        .await
+        .expect("the leg redialled in time")
+        .unwrap();
+    let (k, id) = (Arc::clone(&kernel), bid.clone());
+    let boot = tokio::spawn(async move { ask(&k, &id, json!({"type": "boot"})).await });
+    let second =
+        tokio::time::timeout(std::time::Duration::from_millis(500), listener.accept()).await;
+    assert!(second.is_err(), "the boot dialled beside the redial");
+    let mut far = tokio_tungstenite::accept_async(stream).await.unwrap();
+    assert_eq!(frame(&mut far).await["type"], "hello");
+    until(&mut rx, "bridge_up", None).await;
+    let booted = tokio::time::timeout(BOUND, boot).await.unwrap().unwrap();
+    assert_eq!(booted, json!({"already": true, "transport": "ws"}));
+    let r = ask(&kernel, &bid, json!({"type": "reflect"})).await;
+    assert_eq!(r["connected"], true, "{r}");
+}
+
+/// A REFUSED `watch_remote` IS SAID (#1329): the far side's `error` frame naming the
+/// watched agent reaches the leg's inbox, and the leg forgets the watch, so a redial does
+/// not ask for it again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_remote_watch_is_told_and_forgotten() {
+    let tmp = TempDir::new().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (kernel, bid, mut rx) = ws_leg(&tmp, "rd_refused", port).await;
+    let (booted, mut far) = tokio::join!(
+        ask(&kernel, &bid, json!({"type": "boot"})),
+        accept(&listener)
+    );
+    assert_eq!(booted["booted"], true, "{booted}");
+    frame(&mut far).await; // hello
+    for target in ["nobody", "somebody"] {
+        ask(
+            &kernel,
+            &bid,
+            json!({"type": "watch_remote", "target": target}),
+        )
+        .await;
+        frame(&mut far).await;
+    }
+    far.send(Message::Text(
+        json!({"type": "error", "id": "", "error": "watch: no agent 'nobody'",
+               "reason": "unknown_agent", "src": "nobody"})
+        .to_string(),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(
+        until(&mut rx, "error", Some("nobody")).await,
+        json!({"type": "error", "error": "watch: no agent 'nobody'",
+               "reason": "unknown_agent", "src": "nobody"})
+    );
+    drop(far);
+    let mut far = accept(&listener).await;
+    assert_eq!(frame(&mut far).await["type"], "hello");
+    // the one watch still held is the only one asked for again
+    assert_eq!(
+        frame(&mut far).await,
+        json!({"type": "watch", "src": "somebody"})
+    );
+    until(&mut rx, "bridge_up", None).await;
+    let watching = bridges(&kernel).lock()[&AgentId::from(bid.as_str())]
+        .watching
+        .lock()
+        .unwrap()
+        .clone();
+    assert_eq!(watching, HashSet::from(["somebody".to_string()]));
+}
+
+/// THE FAR SIDE'S NOTICE THAT IT DROPPED EVENTS IS SAID (#1329): it names no agent and
+/// comes on the leg's inbox, where the watched agents' events do.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_far_sides_events_dropped_reaches_the_legs_inbox() {
+    let tmp = TempDir::new().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (kernel, bid, mut rx) = ws_leg(&tmp, "rd_dropped", port).await;
+    let (booted, mut far) = tokio::join!(
+        ask(&kernel, &bid, json!({"type": "boot"})),
+        accept(&listener)
+    );
+    assert_eq!(booted["booted"], true, "{booted}");
+    far.send(Message::Text(
+        json!({"type": "event", "payload": {"type": "events_dropped"}}).to_string(),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(
+        until(&mut rx, "events_dropped", None).await,
+        json!({"type": "events_dropped"})
+    );
+}
+
 /// The wait before each redial attempt: at once, then one second, doubling to
 /// thirty.
 #[test]

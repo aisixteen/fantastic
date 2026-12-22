@@ -426,23 +426,6 @@ pub fn xml_close() -> &'static str {
     &xml_tags()["call_close"]
 }
 
-/// One call as our `xml` form writes it: the tool's name, then one block per argument
-/// (a string as written, anything else as its JSON), the tags from the shipped grammar.
-#[must_use]
-pub fn render_xml(name: &str, arguments: &Value) -> String {
-    let t = xml_tags();
-    let mut out = format!("{}{name}{}\n", t["call_open"], t["name_close"]);
-    for (k, v) in arguments.as_object().into_iter().flatten() {
-        let body = v.as_str().map_or_else(|| v.to_string(), str::to_string);
-        out.push_str(&format!(
-            "{}{k}{}{body}{}\n",
-            t["argument_open"], t["name_close"], t["argument_close"]
-        ));
-    }
-    out.push_str(&t["call_close"]);
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

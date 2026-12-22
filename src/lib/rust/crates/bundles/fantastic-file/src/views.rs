@@ -1036,18 +1036,22 @@ pub(crate) async fn open_view_verb(
         verbs::ViewKind::Folder => FOLDER,
     };
     let path = a.path.as_str();
+    let Some(bridge) = kernel.resolve_target(agent_id.as_str()) else {
+        return json!({"error": crate::REFUSALS.render("no_agent_id", &[("agent_id", &agent_id.to_string())])});
+    };
+    let root = clamp_root(meta, kernel, &bridge.root_path);
     let Some(norm_path) = norm(path) else {
-        return rf::bad("open_view", "path", crate::REFUSALS.text("root_relative"));
+        // absolute, or climbing out: the text names the root (#1293)
+        return match super::clamped(&root) {
+            Ok(r) => super::path_refusal("open_view", "path", r, path),
+            Err(_) => rf::bad("open_view", "path", crate::REFUSALS.text("root_relative")),
+        };
     };
     if kind == FILE && norm_path == "." {
         return rf::bad("open_view", "path", crate::REFUSALS.text("file_path"));
     }
     let allow = super::allow_list(meta);
-    let Some(bridge) = kernel.resolve_target(agent_id.as_str()) else {
-        return json!({"error": crate::REFUSALS.render("no_agent_id", &[("agent_id", &agent_id.to_string())])});
-    };
-    let root = clamp_root(meta, kernel, &bridge.root_path);
-    if let Some(err) = gate_path("open_view", &root, &allow, &norm_path) {
+    if let Some(err) = gate_path("open_view", "path", &root, &allow, &norm_path) {
         return err;
     }
     let chosen = a.id.as_deref();

@@ -237,8 +237,9 @@ agents:
       sidebar: {call: ["*"]}
       # the cap of canvas_ws's one line on the coding agents' finder
       programs: {call: [run, status, watch]}
-      # the job counts and the exec head read these exec agents' `status` and follow their events (#1002)
-      exec: {call: [status, watch]}
+      # the job counts and the exec head read these exec agents' `status` and follow their events (#1002);
+      # a chat's view reads the jobs and monitors its own calls run there: `status`, `monitors` (#1290)
+      exec: {call: [status, monitors, watch]}
       # the cap of canvas_ws's lines on the page's skin and background
       skin: {update: [skin]}
       background: {update: [background]}
@@ -268,7 +269,7 @@ agents:
                   bridge: "*"
                   display_name: "*"
                   delete_lock: "*"
-                  can: {files: {call: [list, read, watch_path, unwatch_path, watch]}}
+                  can: {files: {call: [list, read, watch_path, unwatch_path, watch, read_stream]}}
                 ai_chat.tools: *ai_chat
                 anthropic_backend.tools: *anthropic_backend
                 vllm_backend.tools: *vllm_backend
@@ -286,7 +287,7 @@ agents:
           sidebar: {call: ["*"]}
           # the '+' popup's coding agents: the one line the `programs` agent runs
           programs: {call: [run, status, watch]}
-          exec: {call: [status, watch]}
+          exec: {call: [status, monitors, watch]}
           # the page's skin and background: read, followed, and picked by name (#845)
           skin: {update: [skin]}
           background: {update: [background]}
@@ -400,8 +401,8 @@ agents:
       # the one line that finds the coding agents on the person's login PATH
       programs: {call: [run]}
       # the project's files: the line its file views (a file tree, a previewer) get from
-      # it: read, list and watch
-      files: {call: [list, read, watch_path, unwatch_path, watch]}
+      # it: read (`read_stream`: a picture's and a PDF's bytes), list and watch
+      files: {call: [list, read, watch_path, unwatch_path, watch, read_stream]}
       # the kernel tree, read only: held to hand it down to a team instantiated in this
       # canvas (non-elevating: it grants only what it holds). The file lines above are the
       # read-only set a team gets too.
@@ -426,7 +427,11 @@ agents:
           # the line follows `web_id`: its own `reflect` of the web host that serves it, its URL
           web: {call: [reflect]}
           page_credentials: {call: [get]}
-          memory: {call: [append, read, copy, search]}
+          # the canvas keeps its own state row in this store (`fantastic_canvas::state`): it writes it
+          # with `put_bytes` and reads it back with `get_bytes`, as canvas_root's line does. Without
+          # them every boot logged "holds no call 'get_bytes' on 'memory'" and no save landed (#1294);
+          # `the_booted_tree_equals_the_initial_tree` checks every canvas of this file for both
+          memory: {call: [append, read, copy, search, put_bytes, get_bytes]}
           canvas_garage:
             create:
               who: ["*"]

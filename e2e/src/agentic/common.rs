@@ -164,6 +164,7 @@ impl Rig {
 
     /// Stop the kernel and remove its tree.
     pub async fn close(mut self) {
+        memstore::keep(&self.k, &self.work).await;
         self.k.close().await;
         crate::system_blocks::keep(&self.work);
         let _ = std::fs::remove_dir_all(&self.work);
@@ -174,6 +175,7 @@ impl Rig {
     /// # Errors
     /// What `out` carried.
     pub async fn finish(mut self, out: Result<Outcome>) -> Result<Outcome> {
+        memstore::keep(&self.k, &self.work).await;
         self.k.close().await;
         crate::system_blocks::keep(&self.work);
         let _ = std::fs::remove_dir_all(&self.work);
