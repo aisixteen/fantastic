@@ -581,3 +581,32 @@ async fn a_boot_does_not_wake_on_a_notice_of_the_ended_pass() {
     assert!(settle(&kernel).await, "the agent never went quiet");
     assert_eq!(s.passes_served(), 1, "the boot woke the stopped agent");
 }
+
+/// A read of the rows after the newest one that crosses a drop of the cached history does
+/// not leave the agent with those rows alone (#1319).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_read_that_crosses_a_forgotten_head_loses_no_history() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a, holds) = world(&tmp, "sw_head").await;
+    let s = script(&a, vec![pass(DONE), pass(DONE)], Duration::ZERO);
+    say(&kernel, &a, "FIRST WORDS").await;
+    assert!(settle(&kernel).await, "the agent never went quiet");
+    let read = holds.next(a_read);
+    let (k, me) = (Arc::clone(&kernel), a.clone());
+    let reading = tokio::spawn(async move { history_of(&k, &me).await });
+    read.reached().await;
+    crate::memory::forget_head(&a, &kernel);
+    read.open.notify_one();
+    let rows = reading.await.unwrap().unwrap();
+    assert!(
+        rows.iter().any(|r| r["content"] == "FIRST WORDS"),
+        "the read itself is short: {rows:?}"
+    );
+    say(&kernel, &a, "and then").await;
+    assert!(settle(&kernel).await, "the agent never went quiet");
+    assert!(
+        s.request(1).contains("FIRST WORDS"),
+        "the history is gone: {}",
+        s.request(1)
+    );
+}

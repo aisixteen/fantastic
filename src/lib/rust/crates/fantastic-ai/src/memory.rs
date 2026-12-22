@@ -284,7 +284,7 @@ pub async fn head(self_id: &AgentId, kernel: &Arc<Kernel>) -> MemResult<Vec<Valu
     }
     let read = HeadRead::Whole;
     let res = store_call(self_id, kernel, read.payload()).await?;
-    Ok(read.merge(self_id, kernel, &res))
+    Ok(read.merge(self_id, kernel, &res).unwrap_or_default())
 }
 
 /// The head cache as it is, when it is loaded (no store read).
@@ -337,13 +337,15 @@ impl HeadRead {
         }
     }
 
-    /// The store's answer `res` taken into the head cache: the head as it is now.
+    /// The store's answer `res` taken into the head cache: the head as it is now. `None`: the
+    /// cache was dropped while the rows after its newest were read ([`forget_head`]), so they
+    /// are no head: nothing is cached, and the head is to be read whole.
     pub(crate) fn merge(
         &self,
         self_id: &AgentId,
         kernel: &Kernel,
         res: &Map<String, Value>,
-    ) -> Vec<Value> {
+    ) -> Option<Vec<Value>> {
         let m = mem(kernel);
         match self {
             Self::Whole => {
@@ -357,12 +359,12 @@ impl HeadRead {
                     .expect("heads poisoned")
                     .entry(self_id.0.clone())
                     .or_insert_with(|| h.clone());
-                h
+                Some(h)
             }
             Self::After { ids, .. } => {
                 let fresh = rows_of(res, self_id);
                 let mut heads = m.heads.lock().expect("heads poisoned");
-                let h = heads.entry(self_id.0.clone()).or_default();
+                let h = heads.get_mut(&self_id.0)?;
                 // THE HEAD AS IT IS NOW, not as it was before the read: a row appended while
                 // the read was out (a message arriving during a pass, #795) is in both, and
                 // is kept once
@@ -381,7 +383,7 @@ impl HeadRead {
                     }
                     h.push(r);
                 }
-                h.clone()
+                Some(h.clone())
             }
         }
     }
@@ -396,9 +398,13 @@ impl HeadRead {
 /// TESTS: a pass reads it as a step ([`crate::steps`]).
 #[cfg(any(test, feature = "test-support"))]
 pub async fn refresh_head(self_id: &AgentId, kernel: &Arc<Kernel>) -> MemResult<Vec<Value>> {
-    let read = head_read(self_id, kernel);
-    let res = store_call(self_id, kernel, read.payload()).await?;
-    Ok(read.merge(self_id, kernel, &res))
+    loop {
+        let read = head_read(self_id, kernel);
+        let res = store_call(self_id, kernel, read.payload()).await?;
+        if let Some(h) = read.merge(self_id, kernel, &res) {
+            return Ok(h);
+        }
+    }
 }
 
 /// The agent's conversation, in order. AGENT ID IS CONVERSATION ID: a second
