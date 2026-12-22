@@ -671,9 +671,10 @@ impl std::fmt::Display for FloodEvidence {
     }
 }
 
-/// Like `FLOOD`, but the child is silent for 8 s first: the Windows (ConPTY) stall
+/// Like `GATED_FLOOD`, but the child is silent for 8 s before its flood: the Windows (ConPTY) stall
 /// seen in #93, where a started child can print nothing for several seconds.
 const SLOW_FLOOD: &str = "import sys, time
+sys.stdin.readline()
 time.sleep(8)
 sys.stdout.write('x' * 150000 + '\\nDONE\\n')
 sys.stdout.flush()
@@ -685,7 +686,7 @@ sys.stdin.readline()
 /// so far, so it zeroes the count and resumes the reader.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_replay_clears_the_backlog_a_gone_viewer_left() {
-    replay_clears_the_backlog("term_f", FLOOD).await;
+    replay_clears_the_backlog("term_f", GATED_FLOOD).await;
 }
 
 /// The same replay, when the child stays silent for a while before its flood
@@ -734,6 +735,10 @@ async fn replay_clears_the_backlog(id: &str, program: &str) {
         states: Vec::new(),
     };
     let probe = json!({"type": "ack", "job_id": jid, "chars": 0});
+    // a job pauses only for a viewer that acks: the first ack is in before the flood starts
+    call(&k, id, probe.clone()).await;
+    let line = json!({"type": "write", "job_id": jid, "data": ENTER});
+    call(&k, id, line).await;
     // Wait on the observable state, not a fixed window: a child on a slow start
     // (ConPTY, #93) may print nothing for a long while before its flood lands.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(15);

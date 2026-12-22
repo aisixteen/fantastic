@@ -31,3 +31,4 @@ lib.rs: INSERT OR REPLACE INTO blobs (owner, ref, media_type, data) VALUES (?1, 
 lib.rs: SELECT media_type, data FROM blobs WHERE owner = ?1 AND ref = ?2
 lib.rs: DELETE FROM blobs WHERE owner = ?1
 lib.rs: INSERT OR REPLACE INTO blobs (owner, ref, media_type, data)\n                     SELECT ?1, ref, media_type, data FROM blobs WHERE owner = ?2 AND ref = ?3
+lib.rs: SELECT EXISTS (SELECT 1 FROM rows WHERE owner = ?1)
