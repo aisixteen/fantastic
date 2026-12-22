@@ -522,6 +522,13 @@ mod tests {
             let text = format!("{left_open}\n</think>\n\nthe `answer`");
             assert_eq!(without_thinking(g(), &text), "the `answer`");
         }
+        assert_eq!(
+            without_thinking(g(), "a ` tick </think> the `x`"),
+            "the `x`"
+        );
+        let fenced = "Here:\n```\nx\n```";
+        let text = format!("```\nlet x\n</think>\n\n{fenced}");
+        assert_eq!(without_thinking(g(), &text), fenced);
         // no stray: unchanged
         assert_eq!(without_thinking(g(), "<think>a</think>b"), "b");
     }

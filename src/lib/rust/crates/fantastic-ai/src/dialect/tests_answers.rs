@@ -453,3 +453,39 @@ fn a_think_closer_in_code_cancels_no_call() {
         }
     });
 }
+
+/// Code the thought left open pairs with none of the answer's: its closer is a real one, so
+/// the call before it is thinking and the one after it runs.
+#[test]
+fn code_a_thought_left_open_hides_no_closer() {
+    of_each(|id| {
+        let read_of = |path: &str| send(id, "files", json!({"type": "read", "path": path}));
+        let shut = Grammar::shipped().think_close();
+        let (one, two) = (read_of("one"), read_of("two"));
+        for (thought, said) in [
+            ("```\nlet x\n", "\n\nHere:\n```\nx\n```"),
+            ("```\nlet x\n", "\n\nHere:\n```rust\nx\n```"),
+            ("no, a ` tick ", " the `x`"),
+        ] {
+            let r = answer(id, &format!("I could {one}\n{thought}{shut}{said}\n{two}"));
+            // the JSON form may ask for a call after an open fence again: told, never lost
+            if id == "json" && r.bad.is_some() {
+                continue;
+            }
+            // a call before a real closer runs in inkling, with or without code
+            let ran = runs(&r);
+            let ran = &ran[usize::from(id == "inkling" && ran.len() == 2)..];
+            assert_eq!(ran, [json!("two")], "{thought}{said}: {r:?}");
+            assert!(r.bad.is_none() && r.slips.is_none(), "{thought}: {r:?}");
+        }
+        // a mention stays one, whatever marks the call after it holds
+        let ticks = read_of("a ` tick\n```\nopen");
+        for shown in [
+            format!("how `{shut}` is read"),
+            format!("this:\n```\n{shut}\n```\nas\n```rust\nx\n```"),
+        ] {
+            let r = answer(id, &format!("{one}\nNow {shown}\n{ticks}"));
+            assert_eq!(runs(&r).len(), 2, "{shown}: {r:?}");
+        }
+    });
+}

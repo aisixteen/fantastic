@@ -339,25 +339,104 @@ fn call_json_end(text: &str, at: usize) -> Option<usize> {
     }
 }
 
-/// Where the code that shows what stands at `at` ends: a fence that closes, or a span on one
-/// line, opened at or after `from`. `None` when it stands in none: a thought cut early may
-/// leave a fence or a backtick open before its closer.
-fn code_over(text: &str, from: usize, at: usize) -> Option<usize> {
+/// `text` with every call from `from` on blanked, as a mark in a call's value is no mark of
+/// the prose. An opener written again before its closer, or never closed, is a mention.
+fn calls_blanked(g: &Grammar, text: &str, from: usize) -> String {
+    let mut out = String::with_capacity(text.len());
+    let (mut at, mut i) = (0usize, from);
+    loop {
+        let native = native_blocks(g)
+            .into_iter()
+            .filter_map(|(o, c)| text[i..].find(o).map(|r| (i + r, Some((o, c)))));
+        let ours = next_call(g, text, i).map(|k| (k, None));
+        let Some((k, marks)) = native.chain(ours).min_by_key(|(k, _)| *k) else {
+            break;
+        };
+        let end = match marks {
+            Some((open, close)) => {
+                let body = k + open.len();
+                text[body..]
+                    .find(close)
+                    .map(|c| body + c)
+                    .filter(|c| !text[body..*c].contains(open))
+                    .map(|c| c + close.len())
+            }
+            None => call_json_end(text, k),
+        };
+        i = end.unwrap_or(k + marks.map_or(1, |(open, _)| open.len()));
+        if end.is_some() {
+            out.push_str(&text[at..k]);
+            out.push_str(&blank(&text[k..i]));
+            at = i;
+        }
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
+/// Where the fence that opens at `at` ends, when a line of its mark closes it.
+fn closed_fence(text: &str, at: usize) -> Option<usize> {
+    let end = fence_end(text, at)?;
+    let mark = text[at..].chars().next()?;
+    let run = text[at..].chars().take_while(|c| *c == mark).count();
+    let (_, last) = text[at..end].trim_end().rsplit_once('\n')?;
+    let last = last.trim_start_matches(' ');
+    (last.len() >= run && last.chars().all(|c| c == mark)).then_some(end)
+}
+
+/// Whether every fence that opens in `text` from `from`, the start of a line, closes.
+fn fences_pair(text: &str, from: usize) -> bool {
+    let mut i = from;
+    while i < text.len() {
+        let mark = i + text[i..].len() - text[i..].trim_start_matches(' ').len();
+        let opens = text[mark..].starts_with(['`', '~']) && fence_end(text, mark).is_some();
+        i = match closed_fence(text, mark).filter(|_| opens) {
+            Some(end) => end,
+            None if opens => return false,
+            None => text[i..].find('\n').map_or(text.len(), |n| i + n + 1),
+        };
+    }
+    true
+}
+
+/// Where the code that shows the think closer at `at` ends: a fence, or a span on one line,
+/// opened at or after `from`. `None` when it stands in none. A thought cut early may leave a
+/// fence or a backtick open, which then meets the answer's own: a mark is left over after
+/// it, or a fence opens inside it, and the closer is a real one.
+fn code_over(g: &Grammar, text: &str, from: usize, at: usize) -> Option<usize> {
+    text[from..at].find(['`', '~'])?;
+    let text = &calls_blanked(g, text, at);
     let mut i = from;
     while let Some(open) = text[i..at].find(['`', '~']).map(|o| i + o) {
-        let mark = text.as_bytes()[open];
-        let run = text[open..].bytes().take_while(|b| *b == mark).count();
+        let mark = text[open..].chars().next()?;
+        let run = text[open..].chars().take_while(|c| *c == mark).count();
         let body = open + run;
-        let fence = fence_end(text, open)
-            .filter(|end| text[body..*end].trim_end().ends_with(&text[open..open + 3]));
-        let end = fence.or_else(|| {
-            closer(text, body, run).filter(|end| mark == b'`' && !text[body..*end].contains('\n'))
-        });
-        match end {
-            Some(end) if end > at => return Some(end),
-            Some(end) => i = end,
-            None => i = body,
+        if let Some(end) = closed_fence(text, open) {
+            if end > at {
+                let opens = |line: &str| {
+                    let t = line.trim_start_matches(' ');
+                    let n = t.chars().take_while(|c| *c == mark).count();
+                    n >= run && !t[n..].trim().is_empty()
+                };
+                let whole = !text[at..end].lines().skip(1).any(opens) && fences_pair(text, end);
+                return whole.then_some(end);
+            }
+            i = end;
+            continue;
         }
+        let span =
+            closer(text, body, run).filter(|end| mark == '`' && !text[body..*end].contains('\n'));
+        if let Some(end) = span.filter(|end| *end > at) {
+            let mut left = text[end..].lines().next().unwrap_or("");
+            let mut pairs = true;
+            while let Some(tick) = left.find('`') {
+                let n = backticks_at(left, tick);
+                pairs ^= n == run;
+                left = &left[tick + n..];
+            }
+            return pairs.then_some(end);
+        }
+        i = span.unwrap_or(body);
     }
     None
 }
@@ -408,7 +487,7 @@ pub(crate) fn stray_end(g: &Grammar, text: &str) -> usize {
                     None => return start,
                 }
             }
-            (_, Some(c)) => match code_over(text, i, c) {
+            (_, Some(c)) => match code_over(g, text, i, c) {
                 Some(end) => i = end,
                 None => {
                     i = c + think_close.len();
