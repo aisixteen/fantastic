@@ -1947,3 +1947,26 @@ async fn a_slow_summary_leaves_the_pass_its_whole_ceiling() {
     let errors = crate::tests::error_rows(&rig.kernel, &rig.agent).await;
     assert!(errors.is_empty(), "{errors:?}");
 }
+
+/// A restart keeps the compacted view: its summary, and none of the rows it covers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restart_after_a_compaction_keeps_its_view() {
+    let rig = Rig::new("mc_boot_view", Some(10_000), done_answer()).await;
+    some_turns(&rig).await;
+    rig.say(&long_paste()).await;
+    let reqs = rig.chats();
+    let had = serde_json::to_string(reqs.last().unwrap()).unwrap();
+    assert!(had.contains("SUMMARY-1") && !had.contains("TURN-1 "));
+    rig.verb(json!({"type": "boot"})).await;
+    rig.say("after the restart").await;
+    let reqs = rig.chats();
+    let last = reqs.last().unwrap();
+    let text = serde_json::to_string(last).unwrap();
+    assert!(text.contains("SUMMARY-1"), "the summary is gone");
+    assert_eq!(notices(last), 1);
+    assert!(
+        !text.contains("TURN-1 ") && !text.contains("TURN-2 "),
+        "covered rows came back"
+    );
+    assert!(text.contains("a long paste") && text.contains("after the restart"));
+}

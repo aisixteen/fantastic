@@ -1363,6 +1363,20 @@ fn reckon_recall(
     let mut rows = rows_in;
     // the thread as it is: its first row dates the environment section
     let thread = rows.clone();
+    // A COMPACTED VIEW IS REBUILT FROM ITSELF: its notice stands for every row it left out, so
+    // the notice, the rows it lists and the rows after them are the history, not the store
+    let is_notice = |r: &Value| r.get("kind").and_then(Value::as_str) == Some("compaction");
+    let mut notice: Option<Value> = None;
+    let stored = crate::memory::cached_view(agent_id, kernel);
+    if let Some(listed) =
+        listed_entries(&rows, stored.as_ref()).filter(|l| is_notice(&rows[l[0].idx]))
+    {
+        rows = render_history(&rows, Some(&listed))
+            .iter()
+            .map(|r| rows[r.idx].clone())
+            .collect();
+        notice = Some(rows.remove(0));
+    }
     // the history BEFORE the pass's messages: they, and whatever landed after them
     // (another message meanwhile), follow the view
     // A FOLD stored after them (written while they waited) summarises rows before
@@ -1415,7 +1429,7 @@ fn reckon_recall(
             folds = f;
         }
     }
-    let view: Vec<Value> = recalls_first(
+    let mut view: Vec<Value> = recalls_first(
         fold_render(&rows)
             .into_iter()
             .filter(|r| row_id(r).is_some())
@@ -1425,6 +1439,11 @@ fn reckon_recall(
         return Ok(RecallPlan::Answer(
             json!({"kept": 0, "expanded": 0, "dropped": 0, "folded": 0, "why": crate::REFUSALS.text("recall.no_addressable"), "degraded": false}),
         ));
+    }
+    // the goal message is the first after the notice, and as always in
+    let goal = usize::from(notice.is_some());
+    if let Some(n) = notice {
+        view.insert(0, n);
     }
     let digest = |r: &Value| -> Value {
         if res_of(r) == "full" && row_content(r).starts_with(Grammar::shipped().header("reply")) {
@@ -1451,10 +1470,10 @@ fn reckon_recall(
     // rows (#218) — the message that set the task, the live one, the newest fold, the
     // other roots — within PIN_SHARE of the target, so a reboot after a long run of
     // polling still sees why it is running; then newest first.
-    let mut picked: HashSet<usize> = HashSet::from([0]);
-    let mut used = cost(&digest(&view[0]));
+    let mut picked: HashSet<usize> = HashSet::from_iter(0..=goal);
+    let mut used: i64 = view[..=goal].iter().map(|r| cost(&digest(r))).sum();
     let pin_cap = (target as f64 * PIN_SHARE) as i64;
-    for i in standing(&view) {
+    for i in standing(&view).into_iter().filter(|i| *i > goal) {
         let c = cost(&digest(&view[i]));
         if used + c <= pin_cap {
             picked.insert(i);
