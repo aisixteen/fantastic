@@ -10,7 +10,6 @@ use fantastic_e2e::ui::Ui;
 use fantastic_e2e::verdict::Outcome;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
-use std::collections::BTreeSet;
 use std::time::SystemTime;
 
 pub const PROBE: Probe = Probe { id: "prototype", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
@@ -57,54 +56,58 @@ fn names_a_job(before: &[char]) -> bool {
     ["job", "job_id", "job id", "pid"].iter().any(|w| near.strip_suffix(w).is_some_and(|r| !r.chars().last().is_some_and(word)))
 }
 
-async fn top(pg: &Page) -> Result<i64> {
-    Ok(numbers(&Ui::new(pg).panel_text().await?).into_iter().max().unwrap_or(0))
+/// What one panel's text says its count is: its largest, its first and its last number (a log
+/// kept from an earlier run holds a high one; a log may put its newest line first or last).
+type Shown = [Option<i64>; 3];
+
+fn shown(text: &str) -> Shown {
+    let ns = numbers(text);
+    [ns.iter().max().copied(), ns.first().copied(), ns.last().copied()]
 }
 
-/// Did the tops seen so far, in order, hold three successive counts (n, then n+1, then n+2)?
-/// A log kept from an earlier run holds a high number still, and one cleared and drawn again
-/// jumps: neither is a count going up.
-fn counted_up(tops: &[i64]) -> bool {
-    tops.windows(3).any(|w| w[1] == w[0] + 1 && w[2] == w[1] + 1)
+/// Every panel's [`Shown`], in page order. The chat is a panel too and its text has numbers of
+/// its own, so each panel is followed by itself, never the page as a whole.
+async fn panels(pg: &Page) -> Result<Vec<Shown>> {
+    Ok(Ui::new(pg).panel_texts().await?.iter().map(|t| shown(t)).collect())
 }
 
-/// The page's largest number counts up, one by one, within `secs`.
-async fn grows(pg: &Page, secs: f64) -> Result<bool> {
-    let tops = std::sync::Mutex::new(Vec::<i64>::new());
+/// Over these reads, did one panel's count go up twice in a row by `step` (or a few steps, for
+/// a panel that draws less often than the count moves), on multiples of `step`?
+fn counted_up(reads: &[Vec<Shown>], step: i64) -> bool {
+    let most = reads.iter().map(Vec::len).max().unwrap_or(0);
+    (0..most).any(|panel| {
+        (0..3).any(|k| {
+            let mut seen: Vec<i64> = reads.iter().filter_map(|r| r.get(panel).and_then(|p| p[k])).collect();
+            seen.dedup();
+            let up = |a: i64, b: i64| b % step == 0 && (step..=5 * step).contains(&(b - a));
+            seen.windows(3).any(|w| w[0] % step == 0 && up(w[0], w[1]) && up(w[1], w[2]))
+        })
+    })
+}
+
+/// One panel's count goes up by `step` within `secs`, from now on.
+async fn grows(pg: &Page, step: i64, secs: f64) -> Result<bool> {
+    let reads = std::sync::Mutex::new(Vec::<Vec<Shown>>::new());
     // the page's own changes (DOM, else its frames) wake each read; `secs` is the guard
     pg.until_fn(secs, || async {
-        let now = top(pg).await?;
-        let mut tops = tops.lock().expect("lock");
-        if tops.last() != Some(&now) {
-            tops.push(now);
+        let now = panels(pg).await?;
+        let mut reads = reads.lock().expect("lock");
+        if reads.last() != Some(&now) {
+            reads.push(now);
         }
-        Ok(counted_up(&tops))
+        Ok(counted_up(&reads, step))
     })
     .await
 }
 
-/// After a 3 s grace, the largest number holds for 5 s.
+/// After a 3 s grace, every panel's count holds for 5 s.
 async fn still(pg: &Page) -> Result<bool> {
     // an ABSENCE window: the grace before a hold that must NOT change, counted in the page's own frames (about 3 s)
     pg.frames(180).await?;
-    let a = top(pg).await?;
-    // an ABSENCE window: the number must not change; no event says it did not (about 5 s of the page's frames)
+    let a = panels(pg).await?;
+    // an ABSENCE window: the counts must not change; no event says they did not (about 5 s of the page's frames)
     pg.frames(300).await?;
-    Ok(top(pg).await? == a)
-}
-
-/// Three successive multiples of 10 seen OVER TIME (a panel may show only the latest
-/// value, so they need not be on the page at once).
-async fn by_ten(pg: &Page, secs: f64) -> Result<bool> {
-    let seen = std::sync::Mutex::new(BTreeSet::<i64>::new());
-    // the page's own changes (DOM, else its frames) wake each read; `secs` is the guard
-    pg.until_fn(secs, || async {
-        let now = numbers(&Ui::new(pg).panel_text().await?);
-        let mut seen = seen.lock().expect("lock");
-        seen.extend(now.into_iter().filter(|n| *n > 0 && n % 10 == 0));
-        Ok(seen.iter().any(|n| seen.contains(&(n + 10)) && seen.contains(&(n + 20))))
-    })
-    .await
+    Ok(panels(pg).await? == a)
 }
 
 /// A panel showing ONE number, a multiple of 10 (a label beside it is fine; a log has many).
@@ -168,7 +171,7 @@ async fn drive(rig: &mut Rig, t0: SystemTime) -> Result<(Map<String, Value>, Val
     let start = ui.press_panel_button("start", 8.0).await?;
     r.insert("start_clicked".into(), json!(start));
     // RAPID: an effect is waited for only when its click landed
-    let counts = start && grows(&rp, 20.0).await?;
+    let counts = start && grows(&rp, 1, 20.0).await?;
     r.insert("counts".into(), json!(counts));
     let stop = ui.press_panel_button("stop", 8.0).await?;
     r.insert("stop_clicked".into(), json!(stop));
@@ -179,7 +182,7 @@ async fn drive(rig: &mut Rig, t0: SystemTime) -> Result<(Map<String, Value>, Val
     rp.settled().await?; // the changed panel's frame has reloaded and drawn
     let start2 = ui.press_panel_button("start", 8.0).await?;
     r.insert("start2_clicked".into(), json!(start2));
-    r.insert("counts_by_10".into(), json!(start2 && by_ten(&rp, 30.0).await?));
+    r.insert("counts_by_10".into(), json!(start2 && grows(&rp, 10, 30.0).await?));
     r.insert("big_value".into(), json!(big(&rp).await?));
     ui.press_panel_button("stop", 8.0).await?;
     rig.close_page(rp).await?;
@@ -222,13 +225,28 @@ mod tests {
         assert_eq!(numbers("7"), vec![7]);
     }
 
+    fn reads(panels: &[&[&str]]) -> Vec<Vec<Shown>> {
+        panels.iter().map(|r| r.iter().map(|t| shown(t)).collect()).collect()
+    }
+
     #[test]
-    fn a_count_goes_up_one_by_one() {
-        assert!(counted_up(&[21, 0, 1, 2]), "a new run under an old log's last number");
-        assert!(counted_up(&[5, 6, 7]), "a log that goes on");
-        assert!(!counted_up(&[21]), "an old log that holds still");
-        assert!(!counted_up(&[0, 21, 0, 21]), "a log cleared and drawn again");
-        assert!(!counted_up(&[0, 10, 20]));
+    fn a_count_goes_up_in_one_panel_whatever_the_others_show() {
+        let chat = "The panel is visible at 640×440; jobs 9636 and 11223 ran 10, 20, 30.";
+        assert!(counted_up(&reads(&[&[chat, "tick 1"], &[chat, "tick 1\ntick 2"], &[chat, "tick 1\ntick 2\ntick 3"]]), 1));
+        assert!(!counted_up(&reads(&[&[chat, "tick 1"], &[chat, "tick 1"]]), 1), "nothing moves");
+        assert!(!counted_up(&reads(&[&[chat, "10\n20\n30"]]), 10), "text already there is no count");
+    }
+
+    #[test]
+    fn a_count_goes_up_by_its_step() {
+        let run = |ns: &[&str]| reads(&ns.iter().map(std::slice::from_ref).collect::<Vec<_>>());
+        assert!(counted_up(&run(&["21", "0", "1", "2"]), 1), "a cleared log");
+        assert!(counted_up(&run(&["0\n21\n0", "0\n21\n0\n1", "0\n21\n0\n1\n2"]), 1), "a log that goes on");
+        assert!(counted_up(&run(&["0", "2", "4"]), 1), "drawn every other count");
+        assert!(!counted_up(&run(&["0", "21", "0", "21"]), 1), "cleared and drawn again");
+        assert!(counted_up(&run(&["10", "20", "30"]), 10));
+        assert!(!counted_up(&run(&["10", "20", "30"]), 1));
+        assert!(!counted_up(&run(&["8", "9", "10", "11", "12"]), 10), "still by one");
     }
 
     #[test]
