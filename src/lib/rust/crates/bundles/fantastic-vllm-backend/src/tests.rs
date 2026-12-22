@@ -1946,6 +1946,7 @@ fn an_in_stream_server_error_line_is_transient() {
     for error in [
         r#"{"message":"overloaded","type":"server_error"}"#,
         r#"{"message":"overloaded","code":"server_error"}"#,
+        r#"{"message":"overloaded","type":"InternalServerError","param":null,"code":500}"#,
     ] {
         let e = error_after_tokens(error);
         assert!(e.is_transient(), "{e}");
