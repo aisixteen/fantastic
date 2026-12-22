@@ -561,10 +561,23 @@ impl McpCore {
             .iter()
             .map(|i| json!({"target": i.target.as_str(), "payload": i.payload, "timeout": i.timeout}))
             .collect();
+        // what each target's bundle calls secret in its item is secret in the leg's own
+        // call too: its row and the state stream hold the whole batch
+        let marks: Vec<String> = items
+            .iter()
+            .enumerate()
+            .flat_map(|(n, i)| {
+                self.kernel
+                    .secret_paths(i.target.as_str(), &i.payload)
+                    .into_iter()
+                    .map(move |m| format!("items.{n}.payload.{m}"))
+            })
+            .collect();
         let hand_in = Item::new(
             self.leg.clone(),
             json!({"type": "inbound_send", "items": batch}),
-        );
+        )
+        .with_secret(marks);
         let ack =
             fantastic_kernel::send::as_operator(self.kernel.call(hand_in, move |out| async move {
                 on_settle(settle_notification(&out)).await;

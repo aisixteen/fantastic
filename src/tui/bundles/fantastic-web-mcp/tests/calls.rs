@@ -219,3 +219,97 @@ async fn a_call_the_leg_was_not_granted_settles_its_refusal() {
     assert!(row["result"]["error"].is_string(), "{note}");
     assert!(k.exists("sleeper"), "nothing was deleted");
 }
+
+fantastic_kernel::stand_in_verbs!(vault_verbs { Put "put" { key: Option<String> } });
+
+/// Names its `put`'s key as secret, as a credential store does its `set`'s fields.
+struct Vault;
+
+#[async_trait]
+impl Handler for Vault {
+    type Call = vault_verbs::Call;
+    fn name(&self) -> &str {
+        "vault"
+    }
+    fn man(&self) -> &'static str {
+        "A test stand-in that keeps a key."
+    }
+    fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
+        vault_verbs::VERBS
+    }
+    fn record(&self) -> &'static fantastic_kernel::RecordDecl {
+        fantastic_kernel::fixture_record!()
+    }
+    fn payload_secret(&self, _payload: &Value) -> Vec<String> {
+        vec!["key".into()]
+    }
+    async fn handle(
+        &self,
+        _id: &AgentId,
+        call: Self::Call,
+        _k: &Arc<Kernel>,
+    ) -> Result<Reply, BundleError> {
+        Ok(Some(match call {
+            vault_verbs::Call::Put(p) => json!({"length": p.key.unwrap_or_default().len()}),
+            vault_verbs::Call::Reflect(_) => json!({"sentence": "a vault"}),
+        }))
+    }
+}
+
+/// A key the target's bundle calls secret is hidden in the leg's own call too, by either
+/// address of the target (its id, or this kernel's guid and its id): the call's row and the
+/// state stream never hold it, and the target still gets it whole (#1325).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_in_a_batch_is_hidden_in_the_legs_own_call() {
+    let mut reg = BundleRegistry::new();
+    reg.register(HANDLER_MODULE, WebMcpBundle);
+    reg.register("vault.tools", Vault);
+    let k = Arc::clone(
+        &bootstrap(reg, BootstrapOptions::in_memory())
+            .expect("boots")
+            .kernel,
+    );
+    let root = k.root().expect("root").id.0.clone();
+    for (id, hm) in [("vault", "vault.tools"), ("mcp", HANDLER_MODULE)] {
+        let r = op(
+            &k,
+            &root,
+            json!({"type": "create_agent", "parent_id": root, "id": id, "handler_module": hm,
+                   "can": {"vault": {"call": ["*"]}}}),
+        )
+        .await;
+        assert!(r.get("error").is_none(), "create {id}: {r}");
+    }
+    // set by hand: no root loader runs here to mint it
+    let guid = serde_json::Map::from_iter([("guid".to_string(), json!("h0"))]);
+    fantastic_kernel::test_support::update(&k, &AgentId::from(root.as_str()), guid);
+    let core = McpCore::new(Arc::clone(&k), AgentId::from("mcp"), "test");
+    let seen = Arc::new(std::sync::Mutex::new(String::new()));
+    let sink = Arc::clone(&seen);
+    let _t = k.add_state_subscriber(Arc::new(move |ev: &Value, _b| {
+        sink.lock().unwrap().push_str(&ev.to_string());
+    }));
+    let (push, mut notes) = session();
+    let send = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "send",
+        "arguments": {"items": [{"target": "h0|vault", "payload": {"type": "put", "key": "sk-REAL-2"}},
+                                {"target": "vault", "payload": {"type": "put", "key": "sk-REAL"}}]}}});
+    core.handle(&send, |_| {}, push).await.expect("a reply");
+    let note = notes.recv().await.expect("the settle notification");
+    let got = |n: usize| note["params"]["data"]["outcomes"][n]["result"]["length"].clone();
+    assert_eq!(
+        (got(0), got(1)),
+        (json!(9), json!(7)),
+        "the target got each key whole: {note}"
+    );
+    let rows = serde_json::to_string(&k.rows.all()).unwrap();
+    assert!(
+        !rows.contains("sk-REAL"),
+        "a call row holds the key: {rows}"
+    );
+    let seen = seen.lock().unwrap();
+    assert!(seen.contains("inbound_send"), "the stream was read");
+    assert!(
+        !seen.contains("sk-REAL"),
+        "the stream holds the key: {seen}"
+    );
+}

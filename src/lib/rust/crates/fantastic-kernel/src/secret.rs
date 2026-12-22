@@ -1,7 +1,7 @@
 //! SECRET MARKS on a send item.
 //!
 //! An item may carry `secret: ["<dotted path>", ...]` — paths INTO its payload
-//! (`"fields.api_key"`). The handler gets the payload as sent; everything the
+//! (`"fields.api_key"`; a step into a list is its position, `"items.0.key"`). The handler gets the payload as sent; everything the
 //! kernel keeps or shows of the call — the call row, the state stream's
 //! `payload`/`summary`, the inbox mirrors to watchers — carries it AS SHOWN:
 //! each marked value replaced by [`SHOWN`]. A path naming nothing is skipped;
@@ -108,7 +108,10 @@ pub fn shown_owned(mut out: Value, marks: &[String]) -> Value {
         let Some(leaf) = steps.pop() else { continue };
         let mut node = Some(&mut out);
         for key in steps {
-            node = node.and_then(|n| n.get_mut(key));
+            node = node.and_then(|n| match n {
+                Value::Array(a) => a.get_mut(key.parse::<usize>().ok()?),
+                n => n.get_mut(key),
+            });
         }
         if let Some(Value::Object(m)) = node {
             if let Some(v) = m.get_mut(leaf) {
@@ -127,7 +130,10 @@ fn hit(payload: &Value, mark: &str) -> bool {
     };
     let mut node = Some(payload);
     for key in steps {
-        node = node.and_then(|n| n.get(key));
+        node = node.and_then(|n| match n {
+            Value::Array(a) => a.get(key.parse::<usize>().ok()?),
+            n => n.get(key),
+        });
     }
     matches!(node, Some(Value::Object(m)) if m.contains_key(leaf))
 }
