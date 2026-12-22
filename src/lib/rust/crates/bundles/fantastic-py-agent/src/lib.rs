@@ -39,6 +39,7 @@ use serde_json::{json, Map, Value};
 use tokio::sync::{mpsc, oneshot, watch, Notify};
 
 pub mod record;
+mod redraw;
 mod starter;
 pub mod verbs;
 
@@ -350,6 +351,9 @@ impl PyAgentBundle {
     /// Spawn the instance's program (idempotent while it runs). A refusal is kept as the
     /// agent's last start error — [`PyAgentBundle::call`] answers with it — until a start succeeds.
     pub(crate) async fn start(&self, id: &AgentId, kernel: &Arc<Kernel>) -> Value {
+        if let Some(a) = kernel.resolve_target(id.as_str()) {
+            redraw::follow(id, kernel, &a.record().meta);
+        }
         let reply = self.try_start(id, kernel).await;
         let errors = start_errors(kernel);
         let mut errors = errors.lock().expect("start errors");
@@ -399,6 +403,13 @@ impl PyAgentBundle {
                 return v;
             }
             Err(e) => {
+                // a missing folder answers as a missing program does: the one that is
+                // missing is named
+                let culprit = if fantastic_exec::sys::cwd_failed(&e, &cwd) {
+                    Path::new(&cwd)
+                } else {
+                    Path::new(&spec.argv[0])
+                };
                 return refusal(
                     TRANSPORT_ERROR,
                     TEXTS.render(
@@ -407,7 +418,7 @@ impl PyAgentBundle {
                             ("name", &name.to_string()),
                             (
                                 "error",
-                                &fantastic_bundle::io_error_str(&e, Path::new(&spec.argv[0])),
+                                &fantastic_bundle::io_error_str(&e, culprit),
                             ),
                         ],
                     ),
@@ -731,6 +742,11 @@ impl Handler for PyAgentBundle {
     ) -> Option<String> {
         let mut next = record.clone();
         next.extend(meta.iter().map(|(k, v)| (k.clone(), v.clone())));
+        // a starter writes its files only where no program is named yet
+        let born = next.contains_key("starter") && !record.contains_key("starter");
+        if born && next.contains_key("command") {
+            return Some(TEXTS.text("starter_command").to_string());
+        }
         // born from a starter: its program settings come at its first boot
         if next.contains_key("starter") && !next.contains_key("command") {
             return starter::check(&next).err();
@@ -779,6 +795,7 @@ impl Handler for PyAgentBundle {
 
     async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
         stop_by_id(kernel, agent_id, format!("{}: deleted", agent_id.as_str()));
+        redraw::forget(agent_id, kernel);
         // an agent created again under this id starts with no run and no backoff
         runs(kernel)
             .lock()

@@ -670,6 +670,123 @@ async fn an_unknown_starter_or_no_folder_is_refused() {
     );
 }
 
+/// A starter with a `command` beside it would write no file and run a program that is not
+/// there: it is refused at the create, and the agent it made keeps its own `command` later.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_starter_with_a_command_is_refused_at_the_create() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    let folder = tmp.path().join("py_s4");
+    let born = json!({"starter": "python_agent", "folder": folder.to_string_lossy(), "inherit_env": ["PATH"]});
+    let mut both = born.clone();
+    both["command"] = json!("python3");
+    both["verbs"] = verbs();
+    let r = create(&kernel, "py_s4", both).await;
+    assert_eq!(r["reason"], "invalid_meta", "{r}");
+    assert!(
+        r["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("leave out `command`"),
+        "{r}"
+    );
+    assert!(!kernel.exists("py_s4") && !folder.exists());
+    create(&kernel, "py_s4", born).await;
+    wait_for(|| {
+        kernel
+            .resolve_target("py_s4")
+            .is_some_and(|a| a.record().meta.contains_key("command"))
+    })
+    .await;
+    let r = call(
+        &kernel,
+        "kernel_state",
+        json!({"type": "update_agent", "id": "py_s4", "command": "python3", "args": ["agent.py"]}),
+    )
+    .await;
+    assert!(r.get("error").is_none(), "{r}");
+    delete(&kernel, "py_s4").await;
+}
+
+/// A MISSING `folder` is named, not the program that is there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_missing_folder_is_named_not_the_command() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    let gone = tmp.path().join("no_such_dir");
+    create(&kernel, "py_gone", fields(&gone, verbs())).await;
+    let r = call(&kernel, "py_gone", json!({"type": "boot"})).await;
+    assert_eq!(r["reason"], "transport_error", "{r}");
+    let e = r["error"].as_str().unwrap_or_default();
+    assert!(e.contains("no_such_dir") && !e.contains("python3"), "{r}");
+}
+
+/// Waits until `held`; the test fails after 10 s.
+async fn wait_for(held: impl Fn() -> bool) {
+    for _ in 0..200 {
+        if held() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("not in 10 s");
+}
+
+/// A RENDERER WRITTEN AFTER THE AGENT IS THERE is announced as an update of its `renderer`,
+/// with its program running or not, its folder there or not: once for each new text, and
+/// never for a text it already had.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_changed_renderer_file_is_told_as_a_change_of_the_record() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    let told: Arc<Mutex<Vec<String>>> = Arc::default();
+    let seen = Arc::clone(&told);
+    kernel.add_state_subscriber(Arc::new(move |ev: &Value, _| {
+        if ev["kind"] == "updated" && ev["changed"] == json!(["renderer"]) {
+            let id = ev["agent_id"].as_str().unwrap_or_default();
+            seen.lock().unwrap().push(id.to_string());
+        }
+    }));
+    let of = |id: &str| told.lock().unwrap().iter().filter(|x| *x == id).count();
+    // one whose program cannot start (no such folder yet), one that runs
+    let late = tmp.path().join("deep").join("late");
+    let mut f = fields(&late, verbs());
+    f["renderer"] = json!("renderer.js");
+    create(&kernel, "py_late", f).await;
+    let runs = folder_of(&tmp, "py_runs", ECHO);
+    std::fs::write(runs.join("renderer.js"), "// 0\n").unwrap();
+    let mut f = fields(&runs, verbs());
+    f["renderer"] = json!("renderer.js");
+    create(&kernel, "py_runs", f).await;
+    call(&kernel, "py_runs", json!({"type": "echo", "text": "up"})).await;
+
+    std::fs::create_dir_all(&late).unwrap();
+    std::fs::write(late.join("renderer.js"), "// 1\n").unwrap();
+    std::fs::write(runs.join("renderer.js"), "// 1\n").unwrap();
+    wait_for(|| of("py_late") == 1 && of("py_runs") == 1).await;
+
+    // the same text again, and another file: nothing to draw
+    std::fs::write(runs.join("renderer.js"), "// 1\n").unwrap();
+    std::fs::write(runs.join("agent.py"), ECHO).unwrap();
+    // saved the way an editor does, a new file renamed over the old
+    std::fs::write(runs.join("new.js"), "// 2\n").unwrap();
+    std::fs::rename(runs.join("new.js"), runs.join("renderer.js")).unwrap();
+    wait_for(|| of("py_runs") == 2).await;
+
+    // a program started again follows the same file once
+    call(
+        &kernel,
+        "py_runs",
+        json!({"type": "shutdown", "reason": "again"}),
+    )
+    .await;
+    call(&kernel, "py_runs", json!({"type": "boot"})).await;
+    std::fs::write(runs.join("renderer.js"), "// 3\n").unwrap();
+    wait_for(|| of("py_runs") == 3).await;
+    delete(&kernel, "py_runs").await;
+    delete(&kernel, "py_late").await;
+}
+
 /// `restart: true`: a program that exits on its own is started again after the backoff
 /// (1 s, then 2 s), and answers again from a new process; deleting the agent while it
 /// waits starts nothing.

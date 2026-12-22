@@ -64,6 +64,9 @@ starter: a starter's name
 @@ starter_folder
 folder: required — the new folder the starter's program files go in
 
+@@ starter_command
+starter: leave out `command` — at the agent's first boot the starter writes its files into `folder` and sets `command`, `args`, `verbs` and `renderer` itself; change them after that
+
 @@ folder_exists
 {folder} already exists — a starter goes in a new folder
 
