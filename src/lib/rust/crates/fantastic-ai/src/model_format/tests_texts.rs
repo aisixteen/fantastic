@@ -96,8 +96,15 @@ fn a_call_in_thinking_is_thinking() {
         send("a", json!({"type": "status"}))
     );
     let r = read(&raw, of(DEFAULT));
-    assert!(calls_of(Grammar::shipped(), &answer_of(crate::dialect::by_id(crate::dialect::DEFAULT_ID), &raw)).is_empty());
-    assert_eq!(answer_of(crate::dialect::by_id(crate::dialect::DEFAULT_ID), &raw), "No call yet.");
+    assert!(calls_of(
+        Grammar::shipped(),
+        &answer_of(crate::dialect::by_id(crate::dialect::DEFAULT_ID), &raw)
+    )
+    .is_empty());
+    assert_eq!(
+        answer_of(crate::dialect::by_id(crate::dialect::DEFAULT_ID), &raw),
+        "No call yet."
+    );
     assert_eq!(r.text, raw);
 }
 
@@ -126,7 +133,10 @@ fn a_stray_think_close_inside_a_call_is_kept() {
         "files",
         json!({"type": "write", "path": "a.md", "bytes": "x </think> y"}),
     );
-    let calls = calls_of(Grammar::shipped(), &answer_of(crate::dialect::by_id(crate::dialect::DEFAULT_ID), &raw));
+    let calls = calls_of(
+        Grammar::shipped(),
+        &answer_of(crate::dialect::by_id(crate::dialect::DEFAULT_ID), &raw),
+    );
     assert_eq!(calls.len(), 1, "{raw}");
     assert_eq!(calls[0].arguments["payload"]["bytes"], "x </think> y");
 }
@@ -167,7 +177,10 @@ fn a_native_answer_is_stored_in_our_form() {
         name: "send".into(),
         arguments: json!({"routing": {"target_id": "files"}, "payload": {"type": "read", "path": "a \"q\".rs"}}),
     }];
-    let raw = format!("Looking.\n{}", crate::dialect::written::calls_in(d.dialect, &calls).expect("renders"));
+    let raw = format!(
+        "Looking.\n{}",
+        crate::dialect::written::calls_in(d.dialect, &calls).expect("renders")
+    );
     let r = read(&raw, d);
     assert_eq!(r.bad, None, "{raw}");
     assert!(!r.open);
@@ -218,7 +231,8 @@ fn a_how_to_shows_calls_in_the_chats_form_alone() {
     let g = Grammar::shipped();
     for s in Section::ALL {
         let shown = d.render_text(texts::texts(s)).expect("the section renders");
-        let (prose, _) = crate::dialect::written::read_in(d, &shown).expect("each call it shows reads back");
+        let (prose, _) =
+            crate::dialect::written::read_in(d, &shown).expect("each call it shows reads back");
         for key in ["arguments", "routing", "payload"] {
             let piece = format!("\"{}\":", g.key(key));
             assert!(
@@ -254,4 +268,31 @@ fn fill_is_one_pass() {
         "{b} x {b}"
     );
     assert_eq!(fill("{nope} {a}", &[("a", "1")]), "{nope} 1");
+}
+
+/// THE NEW LINES OF A FRAMED TEXT are told to the one form that drops them.
+#[test]
+fn the_new_line_after_an_opening_tag_is_told_where_it_is_dropped() {
+    use crate::dialect::{by_id, ids, Holds, XML_ID};
+    for id in ids() {
+        let d = by_id(id);
+        if d.holds != Holds::Elements {
+            continue;
+        }
+        let read = |value: &str| {
+            let text = d
+                .value(&serde_json::json!({"k": "VALUE"}))
+                .replace("VALUE", value);
+            d.value_in(&text).expect("read")["k"].clone()
+        };
+        let drops = read("\n") == "" && read("\none\n") == "one";
+        assert_eq!(drops, id == XML_ID, "{id}");
+        let told = super::texts::values(d);
+        assert_eq!(told.contains("new line right after"), drops, "{id}: {told}");
+        // as told: one more in front, or the line right after the tag
+        if drops {
+            assert_eq!(read("\n\n"), "\n");
+            assert_eq!(read("one\n"), "one\n");
+        }
+    }
 }
