@@ -392,6 +392,8 @@ enum Stop {
     End,
     /// Its tags cannot be followed any further.
     Lost,
+    /// Another call opens where a value or a closer of it belongs.
+    Next,
 }
 
 /// One walk over a call's elements.
@@ -634,7 +636,11 @@ impl<'t> Walk<'t> {
                 texts::FAULT_NOT_CLOSED,
                 &[("path", holder), ("close", close)],
             );
-            return Stop::Lost;
+            return if rest.starts_with(g.call_open) {
+                Stop::Next
+            } else {
+                Stop::Lost
+            };
         }
         if let Some(tag) = [g.close_stem(), g.item_close]
             .into_iter()
@@ -741,6 +747,37 @@ fn own_end(g: &Tags, text: &str, from: usize) -> Option<usize> {
     }
 }
 
+/// [`own_end`] for a call whose text names the opener of a call and closes none: the first
+/// closer of a call that stands after a closed value. `None` when a whole call comes first:
+/// it is quoted in a value still coming.
+fn end_past_mentions(g: &Tags, text: &str, from: usize) -> Option<usize> {
+    let mut at = from;
+    loop {
+        let shut = at + text[at..].find(g.call_close)?;
+        if let Some(open) = text[at..shut].find(g.call_open).map(|o| at + o) {
+            let mut w = Walk::new(g, &text[open..], g.call_open.len());
+            let read = match w.name(g.call_open) {
+                Ok((_, true)) => Ok(()),
+                Ok((_, false)) => {
+                    let (mut named, mut items) = (Map::new(), Vec::new());
+                    w.each("", g.call_close, Kind::Named, 0, &mut named, &mut items)
+                }
+                Err(stop) => Err(stop),
+            };
+            if matches!(read, Ok(()) | Err(Stop::End)) {
+                return None;
+            }
+            at = open + g.call_open.len();
+            continue;
+        }
+        let before = text[at..shut].trim_end();
+        at = shut + g.call_close.len();
+        if before.ends_with(g.close) {
+            return Some(at);
+        }
+    }
+}
+
 /// The call block `text` opens with: where it ends, and what it holds.
 pub(super) fn block(g: &Tags, text: &str) -> (usize, What) {
     let mut w = Walk::new(g, text, g.call_open.len());
@@ -783,10 +820,13 @@ pub(super) fn block(g: &Tags, text: &str) -> (usize, What) {
             let why = if faults.is_empty() { cut } else { faults };
             (text.len(), What::Open(why, begun()))
         }
-        Err(Stop::Lost) => match own_end(g, text, w.at) {
-            Some(end) => (end, What::Fault(faults, Vec::new())),
-            None => (text.len(), What::Open(faults, begun())),
-        },
+        Err(Stop::Next) => (w.at, What::Fault(faults, Vec::new())),
+        Err(Stop::Lost) => {
+            match own_end(g, text, w.at).or_else(|| end_past_mentions(g, text, w.at)) {
+                Some(end) => (end, What::Fault(faults, Vec::new())),
+                None => (text.len(), What::Open(faults, begun())),
+            }
+        }
     }
 }
 

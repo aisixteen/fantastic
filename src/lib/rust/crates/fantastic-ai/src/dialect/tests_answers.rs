@@ -372,6 +372,35 @@ fn a_marker_left_open_after_a_good_call_is_told() {
     );
 }
 
+/// A FORGOTTEN CLOSER SWALLOWS NO CALL: the broken one ends where the next opens, or at its
+/// own closer when a text of it names the opener of a call. A whole call in a text not yet
+/// closed is that text's.
+#[test]
+fn xml_a_call_that_never_closes_ends_before_the_next() {
+    let g = Grammar::shipped();
+    let read_of = |path: &str| send(XML_ID, "files", json!({"type": "read", "path": path}));
+    let (one, two, three) = (read_of("one"), read_of("two"), read_of("three"));
+    let unclosed = read_of("bad").trim_end_matches(g.call_close()).to_string();
+    let mention = read_of("bad").replace("bad", &format!("the tag {} opens one", g.call_open()));
+    for bad in [&unclosed, &mention] {
+        let r = answer(XML_ID, &format!("{one}\n{bad}\n{two}\n{three}\n"));
+        assert_eq!(
+            runs(&r),
+            [json!("one"), json!("two"), json!("three")],
+            "{bad}\n{r:?}"
+        );
+        let told = r.slips.clone().unwrap_or_else(|| panic!("not told: {r:?}"));
+        assert!(told.contains("never closes"), "{told}");
+        assert!(!told.contains("two"), "only the bad one is shown: {told}");
+    }
+    // still coming: what its text quotes is no call
+    let whole = read_of("bad").replace("bad", &format!("like {two}\nand {three}\n"));
+    let coming = &whole[..whole.find(&three).expect("the second one") + three.len()];
+    for text in [whole.as_str(), coming] {
+        assert!(runs(&answer(XML_ID, text)).is_empty(), "{text}");
+    }
+}
+
 /// AN ARGUMENT THAT NEVER CLOSES is told, never left out of the call; so are two calls in one
 /// block, never made one.
 #[test]
