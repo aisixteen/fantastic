@@ -1048,6 +1048,12 @@ export class ChatVM extends ViewModel {
       case "part_abort":
         if (this.#here(p)) this.#settle(str(p, "stream_id"), str(p, "reason") || "aborted");
         break;
+      // a copy of a message's call: its row is stored now, whatever runs (#1327)
+      case "send":
+      case "inquiry":
+        m.stale = true;
+        this.#rowsSoon();
+        break;
       case "done":
         this.#soon();
         if (this.#mine(p)) {

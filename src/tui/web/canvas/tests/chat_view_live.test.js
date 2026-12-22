@@ -1449,3 +1449,21 @@ test("a finished job's long result is cut as a tool's text is, with the same but
   assert.ok(bubbles(pg.root)[0].includes("line 199"));
   v.unmount();
 });
+
+// #1327: the watch hands the page a copy of each call to the agent
+test("a message another agent sends is drawn while a long request runs, not when the next one starts", async () => {
+  const pg = page();
+  const st = store();
+  const v = pg.mount(st.answer);
+  await drain();
+  pg.emit({ type: "status", source: "lead", client_id: "web_other", phase: "streaming", detail: { send_id: "a" } });
+  while (pg.t.fire() > 0) await drain();
+  for (const type of ["send", "inquiry"]) {
+    pg.emit({ type, text: `a ${type}` });
+    st.add("user", `[from planner · msg 4]\na ${type}`, "planner");
+    while (pg.t.fire() > 0) await drain();
+    await drain();
+    assert.equal(bubbles(pg.root).at(-1), `a ${type}`);
+  }
+  v.unmount();
+});
