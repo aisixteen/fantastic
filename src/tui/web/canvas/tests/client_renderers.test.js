@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EMBED_DEPTH, Renderers, embedRefusal, measure } from "../src/client/renderers.js";
 import { Bus } from "../src/client/bus.js";
+import { fakePage } from "./testkit.js";
 
 // THE RENDERER MOUNT (waves §1.5): the renderer gets a shadow root on the frame body and
 // its ctx; a `redraw` swaps the module in place (the old unmount runs, the root stays);
@@ -78,6 +79,8 @@ function rig(sources, modules, o = {}) {
   const calls = {
     call: async (target, payload) => {
       sent.push([target, payload]);
+      const cut = payload["type"] === "renderer" ? o.cut?.("renderer") : null;
+      if (cut) return cut;
       const no = o.refuse?.[String(payload["id"])];
       if (payload["type"] === "renderer" && no !== undefined) return { error: no, reason: "not_allowed" };
       if (payload["type"] === "renderer") return { id: payload["id"], source: sources[String(payload["id"])] ?? null };
@@ -98,6 +101,8 @@ function rig(sources, modules, o = {}) {
     },
     reflect: async (target, args) => {
       reflected.push([target, args]);
+      const cut = o.cut?.("reflect");
+      if (cut) return cut;
       return { id: target, ...(o.parent !== undefined ? { parent_id: o.parent } : {}), sentence: `${target} reflected`, n: reflected.length };
     },
     watch: (src, fn) => {
@@ -111,7 +116,7 @@ function rig(sources, modules, o = {}) {
     gl: o.gl ?? (() => () => {}),
     files: () => () => {},
     preview: () => () => {},
-    onReconnect: () => () => {},
+    onReconnect: o.onReconnect ?? (() => () => {}),
     skin: ":root{}",
   };
   const r = new Renderers({
@@ -427,4 +432,23 @@ test("a_card_of_a_deleted_agent_says_deleted_and_its_view_is_taken_down", async 
   assert.equal(card.shadowRoot.find("name-only")?.textContent, "panel");
   assert.equal(card.shadowRoot.find("refused-why")?.textContent, "deleted");
   assert.deepEqual(watching, [], "it watches nothing more");
+});
+
+// #1327: the reads of a view are cut when the socket closes under them
+test("a_view_whose_read_the_socket_cut_is_drawn_when_the_socket_is_back", async () => {
+  const page = fakePage(), cut = { error: "the page's socket closed", reason: "transport_error" };
+  const mounts = [], left = { renderer: 1, reflect: 1 };
+  const { r } = rig({ p: "A" }, { A: { mount: (c) => void mounts.push(c.reflect.id) } }, {
+    onReconnect: page.onReconnect,
+    cut: (read) => (left[read]-- > 0 ? cut : null),
+  });
+  const host = new El("div");
+  await r.mount("p", host, { name: "panel" });
+  assert.equal(host.shadowRoot.find("refused-why")?.textContent, cut.error);
+  page.reconnect(); // this time the agent's own reflect is cut
+  for (let i = 0; i < 4; i++) await flush();
+  assert.deepEqual(mounts, [], "a view is not handed a cut read");
+  page.reconnect();
+  for (let i = 0; i < 4; i++) await flush();
+  assert.deepEqual([mounts, page.listening()], [["p"], 0], "drawn once, and it waits for nothing more");
 });

@@ -56,6 +56,8 @@
 // runs, the new module mounts into the same body; the frame, its placement and
 // the bus objects stay. `window` globals stay shared on purpose.
 
+import { readAgain } from "./ws.js";
+
 /** The browser's loader: the source as a Blob URL, imported. */
 export const blobLoader = async (source) => {
   const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
@@ -198,6 +200,7 @@ export class Renderers {
     const source = r !== null && typeof r === "object" && typeof r["source"] === "string" ? (r["source"]) : null;
     const why = r !== null && typeof r === "object" && typeof r["error"] === "string" ? (r["error"]) : "";
     if (why !== "") console.error(`[renderer] ${m.agent}: ${why}`);
+    if (readAgain(r)) return this.cut(key, m, why);
     if (source === null) return this.nameOnly(m, why);
     // the agent's reflect (the kernel's own read) comes with the module: handed in as ctx.reflect
     const reflected = this.o.calls.reflect(m.agent);
@@ -221,6 +224,7 @@ export class Renderers {
     m.root.replaceChildren(style, body);
     const reflect = await reflected;
     if (my !== m.seq || this.mounted.get(key) !== m) return;
+    if (readAgain(reflect)) return this.cut(key, m, reflect["error"]);
     if (m.o.card === true) this.hearGone(m, reflect);
     const ctx = this.ctxOf(m, body, reflect);
     try {
@@ -233,6 +237,12 @@ export class Renderers {
     } catch (e) {
       console.error(`[renderer] ${m.agent}'s mount threw:`, e);
     }
+  }
+
+  /** A read of frame `m`'s view was cut: it says so, and is drawn when the socket is back. */
+  cut(key, m, why) {
+    this.nameOnly(m, why);
+    m.ears.add(this.o.services.onReconnect(() => void this.draw(key, m)));
   }
 
   /** Card `m` says its agent was deleted, once the kernel tells the agent's parent so (#339): a
