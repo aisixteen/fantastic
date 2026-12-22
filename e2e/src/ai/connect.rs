@@ -143,7 +143,6 @@ pub fn split_record(
 pub fn chat_pair(
     backend: &Backend,
     chat: &Map<String, Value>,
-    role: Option<&str>,
     provider_id: Option<&str>,
     parent: &str,
 ) -> Result<(Map<String, Value>, Map<String, Value>)> {
@@ -156,7 +155,7 @@ pub fn chat_pair(
         .to_string();
     let pid = provider_id.map_or_else(|| format!("{cid}_prov"), str::to_string);
     let (mut prov_fields, mut chat_fields) =
-        split_record(&backend.record(role, &Map::new()), &chat);
+        split_record(&backend.record(Some(&cid), &Map::new()), &chat);
     prov_fields.shift_remove("id");
     for k in ["can", "parent_id", "memory_store_id", "description"] {
         prov_fields.shift_remove(k);
@@ -210,10 +209,9 @@ pub async fn make_chat(
     k: &HostKernel,
     backend: &Backend,
     chat: &Map<String, Value>,
-    role: Option<&str>,
     provider_id: Option<&str>,
 ) -> Result<(String, String)> {
-    let (prov, payload) = chat_pair(backend, chat, role, provider_id, HOME)?;
+    let (prov, payload) = chat_pair(backend, chat, provider_id, HOME)?;
     let pid = prov["id"].as_str().unwrap_or_default().to_string();
     let live: std::collections::HashSet<String> = wire::agent_ids(k).await?.into_iter().collect();
     if provider_id.is_some() {
@@ -419,7 +417,7 @@ pub async fn connect(k: &HostKernel, backend: &Backend, opts: ConnectOpts) -> Re
     meta.extend(ai_memory_meta(&can));
     meta.extend(opts.record);
     // THE PAIR: the provider from the backend record, the chat from the rest.
-    let (aid, provider_id) = make_chat(k, backend, &meta, None, None).await?;
+    let (aid, provider_id) = make_chat(k, backend, &meta, None).await?;
 
     let pass_watch = Passes::new();
     register(&aid, &pass_watch);
@@ -663,7 +661,7 @@ mod tests {
             "id": "ai", "parent_id": "rest", "memory_store_id": "memory", "context_window": 32000, "num_ctx": 32000,
             "can": {"notes": {"call": ["*"]}, "creds": {"call": ["get"]}}, "max_tokens": 99, "context_strategy": "fold",
         }));
-        let (prov, c) = chat_pair(&b, &chat, None, None, "rest").unwrap();
+        let (prov, c) = chat_pair(&b, &chat, None, "rest").unwrap();
         assert_eq!(
             (prov["id"].as_str(), prov["parent_id"].as_str()),
             (Some("ai_prov"), Some("rest"))
@@ -705,16 +703,16 @@ mod tests {
         );
         assert_eq!(c["model"], "m");
         // a chat on a provider that is already there names it, makes no second
-        let (p2, c2) = chat_pair(&b, &chat, None, Some("shared"), "rest").unwrap();
+        let (p2, c2) = chat_pair(&b, &chat, Some("shared"), "rest").unwrap();
         assert_eq!(
             (p2["id"].as_str(), c2["provider_id"].as_str()),
             (Some("shared"), Some("shared"))
         );
         // a keyless run gives the provider no line on `creds`
         let keyless = plug(&[("FANTASTIC_AI_MODEL", "m")]);
-        let (p3, _) = chat_pair(&keyless, &chat, None, None, "rest").unwrap();
+        let (p3, _) = chat_pair(&keyless, &chat, None, "rest").unwrap();
         assert_eq!(p3["can"], json!({"memory": {"call": ["*"]}}));
-        assert!(chat_pair(&keyless, &obj(json!({})), None, None, "rest").is_err());
+        assert!(chat_pair(&keyless, &obj(json!({})), None, "rest").is_err());
     }
 
     #[test]
@@ -728,7 +726,6 @@ mod tests {
         let (prov, chat) = chat_pair(
             &b,
             &obj(json!({"id": "ai", "num_ctx": 4096, "context_window": 4096})),
-            None,
             None,
             "rest",
         )

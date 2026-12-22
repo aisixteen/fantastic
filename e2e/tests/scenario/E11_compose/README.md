@@ -9,14 +9,14 @@ Fabrication is not merely detected here, it is impossible.
 `scenario.yaml` holds the task, the roster, the grants and the assertions. It is
 the ONLY copy: a changed task is changed for every run, so results stay comparable.
 
-## Roles, not bundle names
+## The roster
 
-The roster names a ROLE; each runner supplies whatever its kernel has:
+Each entry names its bundle and its agent id:
 
-| role | rust |
+| bundle | what it is |
 |---|---|
-| `memory` | `file_bridge` data store |
-| `compute` | `exec_bridge` |
+| `file_bridge.tools` | the data store |
+| `exec_bridge.tools` | runs the interpreter |
 
 ## Running it
 

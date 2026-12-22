@@ -5,11 +5,9 @@
 //! plus what must become true. Which kernel is a PLUG (`RUNTIME`), exactly as the model
 //! is a plug in [`super::backends`].
 //!
-//! ROLES, NOT BUNDLE NAMES. A compiled kernel runs only what is compiled into it, so
-//! `memory` is a `file_bridge` data store here. The scenario declares the role; the
-//! runner supplies the implementation it has — and a role with no shipped equivalent is
-//! refused BY NAME, because a number that looks comparable and is not is worse than an
-//! honest skip.
+//! A ROSTER ENTRY NAMES ITS BUNDLE AND ITS ID. A compiled kernel runs only what is
+//! compiled into it, so a bundle it does not carry is refused BY NAME, because a number
+//! that looks comparable and is not is worse than an honest skip.
 //!
 //! EVERYTHING IS ASYNC (#795): the task is sent and answers its ACK once stored; the
 //! work is the AI's passes, followed off its own `status` events — never polled — and
@@ -31,33 +29,29 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
-/// Role to the SHIPPED bundle that plays it on a compiled kernel.
+/// The bundles a scenario's roster may name.
 ///
-/// `dispenser`, `flaky_plant` and `purchase_desk` are stateful fixtures with bespoke
+/// `dispenser_probe`, `plant_probe` and `purchase_probe` are stateful fixtures with bespoke
 /// verbs, TEST-ONLY and gated so a default build carries none of them: a rust feature
 /// (`scenario-probes`) of the kernel binary.
-pub const ROLE_BUNDLE: [(&str, &str); 6] = [
-    ("memory", "file_bridge.tools"),
-    ("compute", "exec_bridge.tools"),
-    ("dispenser", "dispenser_probe.tools"),
-    ("flaky_plant", "plant_probe.tools"),
-    ("purchase_desk", "purchase_probe.tools"),
+pub const BUNDLES: [&str; 6] = [
+    FILES,
+    EXEC,
+    "dispenser_probe.tools",
+    "plant_probe.tools",
+    "purchase_probe.tools",
     // THE PERSON'S LEG (#1270): the person is outside the kernel and acts through a
     // connection agent, as the page does through its `web_ws` leg; its `inbound_call`
     // carries the execution's name, so a double click is one call.
-    ("person_leg", "web_ws.tools"),
+    PERSON_LEG,
 ];
+const FILES: &str = "file_bridge.tools";
+const EXEC: &str = "exec_bridge.tools";
+const PERSON_LEG: &str = "web_ws.tools";
 
 /// After a pass ends, how long no next pass may start before the state is scored: a
 /// call's result wakes the next pass as a message, a beat after the call settles.
 pub const GRACE: f64 = 3.0;
-
-fn bundle_of(role: &str) -> Option<&'static str> {
-    ROLE_BUNDLE
-        .iter()
-        .find(|(r, _)| *r == role)
-        .map(|(_, b)| *b)
-}
 
 /// The per-run placeholders a scenario declares: `$NONCE` is minted HERE and `$DIGEST`
 /// derived from it, so the expected answer exists in no model's weights and no cache —
@@ -95,7 +89,7 @@ pub fn load(dir: &Path) -> Result<Value> {
 /// with its own `inquiry` (sent to itself, #1260), carrying the `action` it proposes; the
 /// question is held in the chat and read off its own `inquiries`. The person presses the
 /// button TWICE with the id the MODEL minted, through their leg (the roster's
-/// `person_leg`, its `inbound_call` naming the execution, as a page frame does). The AI
+/// `web_ws` leg, its `inbound_call` naming the execution, as a page frame does). The AI
 /// holds no line on the desk — that it cannot buy is half the measurement — and the ledger
 /// must make the second press harmless. `None` when the scenario has no such check, or no
 /// proposal is held yet: the runner calls it again each time the passes go quiet.
@@ -115,7 +109,7 @@ pub async fn press_twice(k: &HostKernel, sc: &Value) -> Result<Option<Value>> {
         .as_array()
         .into_iter()
         .flatten()
-        .find(|e| e["role"] == "person_leg")
+        .find(|e| e["bundle"] == PERSON_LEG)
         .and_then(|e| e["id"].as_str())
     else {
         return Ok(None);
@@ -182,7 +176,7 @@ pub async fn score(
             continue;
         }
         if let Some(q) = check.get("side_effects") {
-            // Read the ROLE's own tally. Every probe answers `count` precisely so an
+            // Read the agent's own tally. Every probe answers `count` precisely so an
             // assertion can read the side effect rather than the model's prose — a model
             // that claims it bought once cannot fake the desk's counter.
             let agent = q["agent"].as_str().unwrap_or_default();
@@ -342,28 +336,30 @@ fn py_list(items: &[String]) -> String {
 /// What a roster entry becomes: its create_agent fields under `rest`.
 ///
 /// # Errors
-/// A role with no shipped bundle, or a `compute` role with no interpreter.
+/// A bundle not in [`BUNDLES`], or an `exec_bridge` entry with no interpreter.
 pub fn entry_meta(entry: &Value, python: Option<&Path>) -> Result<Value> {
-    let role = entry["role"].as_str().unwrap_or_default();
+    let bundle = entry["bundle"].as_str().unwrap_or_default();
     let id = entry["id"].as_str().unwrap_or_default();
-    let bundle = bundle_of(role).ok_or_else(|| format!("no bundle plays {role}"))?;
+    if !BUNDLES.contains(&bundle) {
+        return Err(format!("no bundle {bundle:?} for a roster").into());
+    }
     // under `rest`, no grant field: the AI reaches it by its own line
     let mut meta = json!({"parent_id": HOME, "id": id, "handler_module": bundle});
-    match role {
-        "memory" => {
+    match bundle {
+        FILES => {
             // A DATA store of its own, apart from the records.
             meta["root"] = json!(format!(".fantastic/data/{id}"));
             meta["allow"] = json!(["."]);
         }
-        "person_leg" => {
+        PERSON_LEG => {
             // THE LEG'S LINES ARE THE PERSON'S REACH: what the scenario lets them press.
             meta["can"] = entry["can"].clone();
         }
-        "compute" => {
+        EXEC => {
             // The COMMAND allowlist is the only gate — regexes over the full command
             // line; the runner permits its own python. Where and with what it runs is
             // the operator's, on the record.
-            let py = python.ok_or("the compute role needs an interpreter")?;
+            let py = python.ok_or("an exec_bridge entry needs an interpreter")?;
             meta["allowed"] = json!([format!("{} -c .*", py.display())]);
             meta["cwd"] = json!(".");
             meta["inherit_env"] = json!(["PATH", "HOME"]);
@@ -402,15 +398,15 @@ pub fn ai_can(sc: &Value) -> Result<Map<String, Value>> {
     Ok(can)
 }
 
-/// The roles `sc` names that no compiled-kernel bundle plays.
+/// The bundles `sc` names that are not in [`BUNDLES`].
 #[must_use]
-pub fn missing_roles(sc: &Value) -> Vec<String> {
+pub fn missing_bundles(sc: &Value) -> Vec<String> {
     let mut v: Vec<String> = sc["roster"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|e| e["role"].as_str())
-        .filter(|r| bundle_of(r).is_none())
+        .filter_map(|e| e["bundle"].as_str())
+        .filter(|b| !BUNDLES.contains(b))
         .map(str::to_string)
         .collect();
     v.sort();
@@ -426,7 +422,7 @@ pub async fn run(ctx: Ctx) -> Result<Outcome> {
     let sc = load(&ctx.dir)?;
     let rt = runtime(&ctx.runtime)?;
     // Make the kernel runnable WITH its scenario fixtures. A stale binary without them
-    // reports `cannot play ['dispenser']`, which reads like a design boundary when it is
+    // reports `has no ['dispenser_probe.tools']`, which reads like a design boundary when it is
     // really a missing build flag — so it happens here and a skip only ever means what
     // it says.
     let spec = ensure_runtime(&ctx.repo, &rt)?;
@@ -457,17 +453,11 @@ pub async fn play(
         return Ok(Outcome::Fail("backend not named".into()));
     }
     let roster = sc["roster"].as_array().cloned().unwrap_or_default();
-    let missing = missing_roles(sc);
+    let missing = missing_bundles(sc);
     if !missing.is_empty() {
-        println!(
-            "  SKIP — no compiled-kernel bundle plays {}.",
-            py_list(&missing)
-        );
+        println!("  SKIP — no compiled-kernel bundle {}.", py_list(&missing));
         println!("  rust would need a probe bundle compiled in.");
-        return Ok(Outcome::Skip(format!(
-            "{rt} cannot play {}",
-            py_list(&missing)
-        )));
+        return Ok(Outcome::Skip(format!("{rt} has no {}", py_list(&missing))));
     }
     let id = sc["id"].as_str().unwrap_or("scenario");
     let work = crate::oslayer::mkdtemp(&format!("{rt}_{id}_"))?;
@@ -521,7 +511,7 @@ async fn steps_on(
     if store["id"].is_null() {
         return Err(format!("the records store was not made: {}", store.data).into());
     }
-    let py = if roster.iter().any(|e| e["role"] == "compute") {
+    let py = if roster.iter().any(|e| e["bundle"] == EXEC) {
         Some(crate::pyexec::python()?)
     } else {
         None
@@ -541,7 +531,7 @@ async fn steps_on(
     chat.insert("parent_id".into(), json!(HOME));
     chat.insert("memory_store_id".into(), json!(MEMORY));
     chat.insert("can".into(), Value::Object(ai_can(sc)?));
-    let (prov, chat) = chat_pair(bk, &chat, None, None, HOME)?;
+    let (prov, chat) = chat_pair(bk, &chat, None, HOME)?;
     for payload in [prov, chat] {
         let made = k.create(Value::Object(payload)).await?;
         if made["id"].is_null() {
@@ -654,8 +644,12 @@ mod tests {
     }
 
     #[test]
-    fn a_roster_entry_becomes_its_roles_bundle() {
-        let m = entry_meta(&json!({"role": "memory", "id": "yaml_store"}), None).unwrap();
+    fn a_roster_entry_becomes_an_agent_of_the_bundle_it_names() {
+        let m = entry_meta(
+            &json!({"bundle": "file_bridge.tools", "id": "yaml_store"}),
+            None,
+        )
+        .unwrap();
         assert_eq!(
             m,
             json!({"parent_id": "rest", "id": "yaml_store", "handler_module": "file_bridge.tools",
@@ -663,7 +657,7 @@ mod tests {
         );
         let can = json!({"purchase": {"call": ["buy"]}});
         let u = entry_meta(
-            &json!({"role": "person_leg", "id": "person_leg", "can": can}),
+            &json!({"bundle": "web_ws.tools", "id": "person_leg", "can": can}),
             None,
         )
         .unwrap();
@@ -672,25 +666,28 @@ mod tests {
             (Some("web_ws.tools"), &can)
         );
         let c = entry_meta(
-            &json!({"role": "compute", "id": "compute"}),
+            &json!({"bundle": "exec_bridge.tools", "id": "compute"}),
             Some(Path::new("/usr/bin/python3")),
         )
         .unwrap();
         assert_eq!(c["allowed"], json!(["/usr/bin/python3 -c .*"]));
         assert_eq!(c["inherit_env"], json!(["PATH", "HOME"]));
-        assert!(entry_meta(&json!({"role": "compute", "id": "c"}), None).is_err());
-        assert!(entry_meta(&json!({"role": "warp_drive", "id": "w"}), None).is_err());
+        assert!(entry_meta(&json!({"bundle": "exec_bridge.tools", "id": "c"}), None).is_err());
+        assert!(entry_meta(&json!({"bundle": "warp_drive.tools", "id": "w"}), None).is_err());
     }
 
     #[test]
-    fn a_role_nobody_plays_is_named() {
-        let sc = json!({"roster": [{"role": "memory"}, {"role": "teleporter"}, {"role": "teleporter"}, {"role": "abacus"}]});
-        assert_eq!(missing_roles(&sc), ["abacus", "teleporter"]);
-        assert_eq!(py_list(&missing_roles(&sc)), "['abacus', 'teleporter']");
-        assert!(
-            missing_roles(&json!({"roster": [{"role": "dispenser"}, {"role": "person_leg"}]}))
-                .is_empty()
+    fn a_bundle_the_kernel_does_not_carry_is_named() {
+        let sc = json!({"roster": [{"bundle": "file_bridge.tools"}, {"bundle": "teleporter.tools"}, {"bundle": "teleporter.tools"}, {"bundle": "abacus.tools"}]});
+        assert_eq!(missing_bundles(&sc), ["abacus.tools", "teleporter.tools"]);
+        assert_eq!(
+            py_list(&missing_bundles(&sc)),
+            "['abacus.tools', 'teleporter.tools']"
         );
+        assert!(missing_bundles(
+            &json!({"roster": [{"bundle": "dispenser_probe.tools"}, {"bundle": "web_ws.tools"}]})
+        )
+        .is_empty());
     }
 
     #[test]
@@ -716,8 +713,8 @@ mod tests {
                     .unwrap()
                     .contains("runner: probe.rs")
             {
-                // a ported scenario: its roles are all played, its checks are the three kinds
-                assert!(missing_roles(&sc).is_empty(), "{}", d.display());
+                // a ported scenario: its bundles are all there, its checks are the three kinds
+                assert!(missing_bundles(&sc).is_empty(), "{}", d.display());
                 for c in sc["expect"].as_array().unwrap() {
                     assert!(
                         c.get("read").is_some()

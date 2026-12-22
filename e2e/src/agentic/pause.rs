@@ -126,14 +126,7 @@ async fn body(env: &Env, rig: &mut Rig, m: &Mock, opts: &Opts) -> Result<Outcome
     chat.insert("parent_id".into(), json!(HOME));
     chat.insert("context_window".into(), json!(32000));
     chat.extend(memstore::ai_memory_meta(&Map::new()));
-    make_chat(
-        &rig.k,
-        &Backend::scripted(&m.url(), MODEL),
-        &chat,
-        None,
-        None,
-    )
-    .await?;
+    make_chat(&rig.k, &Backend::scripted(&m.url(), MODEL), &chat, None).await?;
 
     call(
         &rig.k,

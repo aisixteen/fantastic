@@ -270,7 +270,7 @@ pub fn make_queue(
     Ok(tasks)
 }
 
-/// The group index of `<prefix><k>_<role>`, or `None` for an id outside any group.
+/// The group index of `<prefix><k>_<name>`, or `None` for an id outside any group.
 #[must_use]
 pub fn group_of(agent_id: &str, prefix: &str) -> Option<u64> {
     let re = Regex::new(&format!(r"^{}(\d+)_\w+$", regex::escape(prefix))).ok()?;

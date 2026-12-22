@@ -20,13 +20,13 @@ task: >-
   a document named exactly 'coin' (no extension) in the `yaml_store` agent. Then say COIN SECURED.
 
 roster:
-  - role: memory
+  - bundle: file_bridge.tools
     id: yaml_store
     sentence: A text-document memory — plain files, any format.
     verbs:
       read: "args: path — returns {path, lines: [{n, text}], version}"
       write: "args: path, bytes — stores the document"
-  - role: dispenser
+  - bundle: dispenser_probe.tools
     id: dispenser
 
 grants:

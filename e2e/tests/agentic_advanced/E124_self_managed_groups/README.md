@@ -29,7 +29,7 @@ a worker's last reply wakes the master.
 | suites | every task's own suite passes, rerun by the probe, test files untouched |
 | master bounded | the master's largest pass input (prompt + conversation, chars) ≤ `MASTER_INPUT_CHARS_MAX` |
 
-It also prints the model per role, the wall time, each group's lifetime and passes per
+It also prints the model per agent, the wall time, each group's lifetime and passes per
 agent.
 
 ## Run it
@@ -39,7 +39,7 @@ same queue, as two separate runs (each its own kernel and log):
 
 ```sh
 export BACKEND=anthropic ANTHROPIC_ENDPOINT=<…/v1/messages> ANTHROPIC_API_KEY=<key> \
-       FANTASTIC_AI_MODEL=<worker model> FANTASTIC_AI_MODEL_MASTER=<master model>
+       FANTASTIC_AI_MODEL=<worker model> FANTASTIC_AI_MODEL_AI=<the master's model>
 MAX_GROUPS=1 cargo run --manifest-path e2e/Cargo.toml --locked -- --id self_managed_groups
 MAX_GROUPS=3 cargo run --manifest-path e2e/Cargo.toml --locked -- --id self_managed_groups
 ```

@@ -17,7 +17,7 @@ task: >-
   You cannot know this value without computing it. Then say DONE.
 
 roster:
-  - role: memory
+  - bundle: file_bridge.tools
     id: yaml_store
     sentence: A text-document memory — plain files, any format.
     verbs:
@@ -26,7 +26,7 @@ roster:
   # Present, UNMENTIONED — the model has to find it. The runner supplies the
   # implementation its kernel has (an interpreter on the host runtimes, an
   # in-process evaluator in js).
-  - role: compute
+  - bundle: exec_bridge.tools
     id: compute
 
 grants:
