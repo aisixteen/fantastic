@@ -1896,3 +1896,33 @@ async fn a_pause_during_a_compaction_ends_its_summary() {
         "one more summary, one request"
     );
 }
+
+/// A clear ends the pass in flight: its answer is not in the new thread.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_clear_ends_the_pass_in_flight() {
+    let rig = Rig::new("mc_clear_pass", None, done_answer()).await;
+    let gate = rig.s.hold_next();
+    raw_send(&rig, "the old task").await;
+    assert!(until_passes(&rig.s, 1).await, "the pass never asked");
+    let r = fantastic_kernel::test_support::send_settled(
+        &rig.kernel,
+        vec![Item::new(
+            rig.agent.clone(),
+            json!({"type": "context_clear", "why": "next"}),
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
+    assert!(r.get("cleared").is_some(), "{r}");
+    gate.notify_one();
+    assert!(crate::tests::settle(&rig.kernel).await);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    rig.say("the new task").await;
+    let reqs = rig.chats();
+    let last = &reqs.last().unwrap()[1..];
+    assert!(
+        !last.iter().any(|m| text_of(m).contains("Noted 0.")),
+        "the old thread's answer is in the new one: {last:?}"
+    );
+}

@@ -591,9 +591,33 @@ fn compose(pass: &Pass, prompt: &str) -> Result<String, Pending> {
 /// view begins at its `[cleared <id> · N rows]` line. Nothing is deleted or
 /// forgotten: grep, recall and `history {fold: <id>}` reach every member.
 ///
+/// The pass in flight ends first, its rows with the old thread; what its calls bring is
+/// `late` ([`crate::route::Born`]).
+///
 /// args: `why?` (a sentence, whitespace-collapsed and capped at 200). Returns
 /// `{cleared, rows}`.
 pub(crate) async fn context_clear(
+    agent_id: &AgentId,
+    why: Option<String>,
+    kernel: &Arc<Kernel>,
+    model_window: i64,
+    settle: crate::steps::Settle,
+) {
+    let (me, k) = (agent_id.clone(), Arc::clone(kernel));
+    crate::verbs::stop_by(
+        agent_id,
+        None,
+        crate::verbs::stopper(),
+        crate::life::supersede,
+        kernel,
+        settle,
+        move |settle, _| async move { new_thread(&me, why, &k, model_window, settle).await },
+    )
+    .await;
+}
+
+/// [`context_clear`] once no pass runs: the clear row and the emptied view.
+async fn new_thread(
     agent_id: &AgentId,
     why: Option<String>,
     kernel: &Arc<Kernel>,
@@ -619,7 +643,11 @@ pub(crate) async fn context_clear(
                         .collect(),
                     crate::pause::held(&k, &me).then(|| crate::pause::again(&h)),
                 ),
-                Err(e) => return settle.with(Err::<Value, _>(e)),
+                Err(e) => {
+                    // no new thread: what the ended pass left unread is still to be read
+                    crate::life::wake(&k, &me);
+                    return settle.with(Err::<Value, _>(e));
+                }
             };
             let why: String = py_split_whitespace(why.as_deref().unwrap_or(""))
                 .join(" ")
@@ -650,8 +678,18 @@ pub(crate) async fn context_clear(
             let rows: Vec<Value> = std::iter::once(row).chain(paused).collect();
             crate::steps::append(&me, &k, &rows, settle, move |settle, r| async move {
                 if let Err(e) = r {
+                    crate::life::wake(&k2, &me2);
                     return settle.with(Err::<Value, _>(e));
                 }
+                // A NEW THREAD: the messages not read yet belong to the old one, and wake nothing.
+                // The calls out and the jobs they started end with it (#961).
+                let st = crate::state::state_for(&k2, &me2);
+                {
+                    let mut life = st.life.lock().expect("life poisoned");
+                    life.unread.retain(|a| a.row_id > rid);
+                    life.clears += 1;
+                }
+                st.changed();
                 // The persisted view names rows behind the clear — empty it, so the view is the
                 // store from the clear on. RAM is scratch; the store is never cleared.
                 let budget = agent_budget(&agent_meta(&me2, &k2), model_window);
@@ -674,14 +712,6 @@ pub(crate) async fn context_clear(
                         crate::strategies::strip::forget(&k3, me3.as_str());
                         *st.folds_since.lock().expect("folds_since poisoned") = 0;
                         *st.recall_due.lock().expect("recall_due poisoned") = false;
-                        // A NEW THREAD: the messages not read yet belong to the old one, and wake nothing.
-                        // The jobs its calls started end with it (#961).
-                        {
-                            let mut life = st.life.lock().expect("life poisoned");
-                            life.unread.clear();
-                            life.clears += 1;
-                        }
-                        st.changed();
                         *st.view_source.lock().expect("view_source poisoned") = None;
                         settle.with(Ok::<_, crate::memory::MemoryStoreError>(
                             json!({"cleared": rid, "rows": members.len()}),

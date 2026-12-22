@@ -65,9 +65,9 @@ pub fn no_payload_error(target: &str) -> String {
 }
 
 /// HAND `text` TO `dest` as a message. `born` is `dest`'s incarnation (and, to the agent
-/// itself, how often its work was stopped) when the routing decided it: a reply that
-/// crosses its next boot answers a call the previous incarnation made, and one that
-/// crosses a `stop` answers work the stop ended; each is kept as a `late` row that
+/// itself, how often its work was stopped and cleared) when the routing decided it: a reply
+/// that crosses its next boot answers a call the previous incarnation made, and one that
+/// crosses a `stop` or a clear answers work it ended; each is kept as a `late` row that
 /// wakes nothing.
 ///
 /// To the agent itself the message is an arrival ([`crate::life::arrive`]); `wakes`
@@ -223,19 +223,17 @@ impl OwnReply {
     }
 }
 
-/// A destination's incarnation and how often its work was stopped, read when the
-/// routing decided a delivery.
+/// A destination's incarnation, how often its work was stopped and how often it started a new
+/// thread (a `context_clear`), read when the routing decided a delivery.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct Born(u64, u64);
+pub(crate) struct Born(u64, u64, u64);
 
 impl Born {
     /// `dest`'s, now.
     pub(crate) fn of(kernel: &Kernel, dest: &str) -> Self {
         let id = AgentId::from(dest);
-        Self(
-            crate::state::incarnation(kernel, &id),
-            crate::life::stops(kernel, &id),
-        )
+        let (stops, clears) = crate::life::ends(kernel, &id);
+        Self(crate::state::incarnation(kernel, &id), stops, clears)
     }
 }
 
@@ -670,7 +668,7 @@ async fn keep_note(
 /// THE JOBS THIS AGENT'S CALLS STARTED (#961), by `(agent, job_id)`: the chain of the
 /// call that started each: its incarnation, stops and clears when the routing decided). Kept on the kernel past a delete, as the
 /// incarnation is: a job of a deleted agent's chain is still that chain's.
-type JobChains = Mutex<HashMap<(String, i64), (Born, u64)>>;
+type JobChains = Mutex<HashMap<(String, i64), Born>>;
 
 fn jobs(kernel: &Kernel) -> Arc<JobChains> {
     kernel.extension::<JobChains>("ai_core.job_chains")
@@ -698,20 +696,14 @@ pub(crate) fn job_ended(kernel: &Kernel, self_id: &AgentId, text: &str) -> bool 
     let Some(job) = ended_job_id(text) else {
         return false;
     };
-    let Some((born, clears)) = jobs(kernel)
+    let Some(born) = jobs(kernel)
         .lock()
         .expect("jobs poisoned")
         .remove(&(self_id.as_str().to_string(), job))
     else {
         return false;
     };
-    let now = Born::of(kernel, self_id.as_str());
-    let cleared = state_for(kernel, self_id)
-        .life
-        .lock()
-        .expect("life poisoned")
-        .clears;
-    now.0 != born.0 || now.1 != born.1 || cleared != clears
+    born != Born::of(kernel, self_id.as_str())
 }
 
 /// Drop a deleted agent's open inquiries ([`crate::verbs::on_delete`]).
@@ -1240,14 +1232,7 @@ async fn route_typed(
         dialect,
         // this agent's own chain, read now: a job a call of it starts is this chain's,
         // even when a clear lands before the `start` replies
-        own: (
-            Born::of(&kernel, self_id.as_str()),
-            state_for(&kernel, &self_id)
-                .life
-                .lock()
-                .expect("life poisoned")
-                .clears,
-        ),
+        own: Born::of(&kernel, self_id.as_str()),
         left: tokio::sync::Mutex::new(units.iter().filter(|u| u.idx.is_some()).fold(
             HashMap::new(),
             |mut m, u| {
@@ -1369,7 +1354,7 @@ struct Batch {
     dialect: &'static crate::dialect::Dialect,
     /// This agent's own incarnation, stops and clears when the routing decided: the
     /// chain a job its calls start belongs to.
-    own: (Born, u64),
+    own: Born,
     /// The dispatched calls whose reply has not landed yet, by where the reply goes.
     /// Held from the count to the hand-over of the reply that says it, so the last reply
     /// handed over never says that one still runs.
@@ -1533,13 +1518,22 @@ impl Reply {
                 &body,
             );
             let ack = o.verb == "send" && out.status == Status::Completed && is_ack_text(&text);
+            // THE AGENT'S OWN CLEAR: its reply is the first the new thread reads
+            let mut born = self.born;
+            if o.verb == "context_clear"
+                && o.target == me.as_str()
+                && o.dest == me.as_str()
+                && out.status == Status::Completed
+            {
+                born.2 = crate::life::ends(kernel, me).1;
+            }
             deliver_with(
                 kernel,
                 me,
                 &o.dest,
                 &text,
                 &self.batch.client_id,
-                self.born,
+                born,
                 false,
                 !ack,
                 attached,

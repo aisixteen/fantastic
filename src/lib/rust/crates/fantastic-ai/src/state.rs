@@ -205,8 +205,8 @@ pub(crate) struct Life {
     /// How many times a `stop`, a pause or a boot ended the agent's work: a reply its
     /// earlier answers routed, landing after, is recorded `late` and wakes nothing.
     pub(crate) stops: u64,
-    /// How many times a `context_clear` started a new thread: a job a call of the old
-    /// thread started ends as a `late` row and wakes nothing ([`crate::route::job_ended`]).
+    /// How many times a `context_clear` started a new thread: a reply to a call of the old
+    /// thread, or the end of a job it started, is a `late` row and wakes nothing.
     pub(crate) clears: u64,
 }
 

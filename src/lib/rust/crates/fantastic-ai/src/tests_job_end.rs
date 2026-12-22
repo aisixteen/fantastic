@@ -555,3 +555,63 @@ async fn a_job_that_ends_while_its_agent_is_paused_is_read_after_the_resume() {
     assert!(s.request(2).contains(&ended(id)));
     assert!(late_rows(&kernel, &backend).await.is_empty());
 }
+
+/// A reply to a call made before `context_clear` is the old thread's (#1319): `late`, no pass.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reply_that_crosses_a_clear_is_late() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = with_sleeper(&tmp, "replyclear").await;
+    let call = call_envelope(
+        "sleeper",
+        json!({"type": "send", "text": "nap", "ms": 1000}),
+        Some("self"),
+    );
+    let s = script(
+        &backend,
+        vec![pass(format!("{call}\n{DONE}")), pass(DONE)],
+        Duration::ZERO,
+    );
+    let _ = op(
+        &kernel,
+        &backend,
+        json!({"type": "send", "client_id": "cli", "text": "call it"}),
+    )
+    .await;
+    until_life(&kernel, "the call is out", &backend, |l| {
+        !l.running && l.open > 0
+    })
+    .await;
+    let r = op(
+        &kernel,
+        &backend,
+        json!({"type": "context_clear", "why": "next task"}),
+    )
+    .await;
+    assert!(r.get("cleared").is_some(), "{r}");
+    assert!(settle(&kernel).await, "the agent never went quiet");
+    assert_eq!(s.passes_served(), 1, "the old thread's reply woke a pass");
+    let late = late_rows(&kernel, &backend).await;
+    assert!(late.iter().any(|c| c.contains("slept")), "{late:?}");
+}
+
+/// The agent's own `context_clear`: its reply is read in the new thread.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_reply_to_an_agents_own_clear_wakes_it() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel(&tmp, "ownclear").await;
+    let clear = call_envelope(
+        backend.as_str(),
+        json!({"type": "context_clear", "why": "next task"}),
+        Some("self"),
+    );
+    let s = script(&backend, vec![pass(clear), pass(DONE)], Duration::ZERO);
+    let _ = op(
+        &kernel,
+        &backend,
+        json!({"type": "send", "client_id": "cli", "text": "clear yourself"}),
+    )
+    .await;
+    assert!(settle(&kernel).await, "the agent never went quiet");
+    assert_eq!(s.passes_served(), 2, "the clear's reply woke nothing");
+    assert!(late_rows(&kernel, &backend).await.is_empty());
+}

@@ -381,12 +381,12 @@ pub(crate) fn forget_unread(kernel: &Kernel, self_id: &AgentId) {
     state.changed();
 }
 
-/// How many times the agent's work was stopped: a routed reply reads it when the routing
-/// decided, and one that lands after a later stop is `late`.
-pub(crate) fn stops(kernel: &Kernel, self_id: &AgentId) -> u64 {
+/// How many times the agent's work was stopped, and how many times it was cleared: a routed
+/// reply reads them when the routing decided, and one that lands after a later one is `late`.
+pub(crate) fn ends(kernel: &Kernel, self_id: &AgentId) -> (u64, u64) {
     let state = state_for(kernel, self_id);
-    let n = state.life.lock().expect("life poisoned").stops;
-    n
+    let life = state.life.lock().expect("life poisoned");
+    (life.stops, life.clears)
 }
 
 /// A call an answer sent is in flight (`+1`) or its reply was taken (`-1`).
