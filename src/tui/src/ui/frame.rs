@@ -768,7 +768,8 @@ pub(crate) mod tests {
         ];
         app.apply(Ev::Got(Got::Sent {
             target: "lead".into(),
-            reply: json!({"rows": rows, "loaded": true}),
+            reply: json!({"rows": rows}),
+            panel: true,
         }));
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -846,7 +847,8 @@ pub(crate) mod tests {
         app.select("lead".into(), crate::panel::PanelKind::Ratatui);
         app.apply(Ev::Got(Got::Sent {
             target: "lead".into(),
-            reply: json!({"rows": rows, "loaded": true}),
+            reply: json!({"rows": rows}),
+            panel: true,
         }));
         assert_eq!(count(&app, "lead").as_deref(), Some(""));
         let s = screen(&mut app, &mut t);

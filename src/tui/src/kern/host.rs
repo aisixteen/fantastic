@@ -1645,6 +1645,11 @@ mod tests {
                 .flat_map(|b| b.verbs().iter())
                 // a file view's own verbs (a record's dynamic verbs, #1125)
                 .chain(fantastic_file::VIEW_VERBS.iter())
+                // the MCP tools, declared like verbs
+                .chain([
+                    &fantastic_web_mcp::verbs::REFLECT_TOOL,
+                    &fantastic_web_mcp::verbs::SEND_TOOL,
+                ])
                 .chain(declared::kernel::VERBS)
                 .chain(declared::common::VERBS),
             bundles

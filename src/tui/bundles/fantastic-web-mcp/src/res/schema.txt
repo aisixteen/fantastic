@@ -30,3 +30,30 @@ The verb.
 
 @@ verb.inbound_send.items.[].timeout
 Seconds; the item is cancelled when it expires.
+
+@@ verb.reflect
+Ask the kernel what exists. With no arguments: the kernel's own primer, every agent id and the bundles it can run. With `target`: that agent describes itself, its verbs and their arguments. Any other argument is passed through to the reflect. The answer is only an acknowledgement, the call's pid; the description arrives later as the server notification `notifications/settle` whose `re` is that pid. Reflect an agent before you send to it: verbs are discovered here, never guessed.
+
+@@ verb.reflect.target
+Agent id to reflect. Omit for the kernel's own primer.
+
+@@ verb.send
+Send a batch of calls to agents, one dispatch per item. The answer is only an acknowledgement, the batch's pid; when every item has ended, the outcomes arrive as the server notification `notifications/settle` whose `re` is that pid: its `data` holds `outcomes`, one row per item in item order, with the item's pid, its status (completed, failed, cancelled or timed_out) and its result. A refusal is a result with an `error`. Discover verbs with reflect on the target.
+
+@@ verb.send.items
+The batch. One item is one dispatch.
+
+@@ verb.send.items.[]
+One call of the batch.
+
+@@ verb.send.items.[].target
+The agent the call goes to, or `kernel` for the root.
+
+@@ verb.send.items.[].payload
+The call: `type` is the verb, beside its arguments.
+
+@@ verb.send.items.[].payload.type
+The verb.
+
+@@ verb.send.items.[].timeout
+Seconds; the item is cancelled when it expires.

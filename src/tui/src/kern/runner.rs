@@ -115,7 +115,7 @@ impl Runner {
         let next = Arc::clone(&r);
         by_channel(&r.host, target, payload, move |out| async move {
             let key = to.to_string();
-            settled(host, tx, what, to, out).await;
+            settled(host, tx, what, to, false, out).await;
             Runner::typed(&next, &key);
         })
         .await;
@@ -186,7 +186,13 @@ impl Runner {
                 self.host
                     .operator_then(agent, payload.clone(), move |out| async move {
                         if let Err(err) = Host::read(out) {
-                            let _ = tx.send(Ev::Got(Got::Refused { what, err })).await;
+                            let _ = tx
+                                .send(Ev::Got(Got::Refused {
+                                    what,
+                                    err,
+                                    panel: None,
+                                }))
+                                .await;
                         }
                     })
                     .await;
@@ -294,7 +300,11 @@ impl Runner {
                             let _ = tx
                                 .send(Ev::Got(match Host::read(out) {
                                     Ok(reply) => Got::Reflect { agent: who, reply },
-                                    Err(err) => Got::Refused { what, err },
+                                    Err(err) => Got::Refused {
+                                        what,
+                                        err,
+                                        panel: None,
+                                    },
                                 }))
                                 .await;
                         },
@@ -320,7 +330,11 @@ impl Runner {
                                             .and_then(Value::as_str)
                                             .map(str::to_string),
                                     },
-                                    Err(err) => Got::Refused { what, err },
+                                    Err(err) => Got::Refused {
+                                        what,
+                                        err,
+                                        panel: None,
+                                    },
                                 }))
                                 .await;
                         },
@@ -343,7 +357,11 @@ impl Runner {
                     .await;
             }
 
-            Cmd::Send { target, payload } => self.act_send(&cmd, target, payload.clone()).await,
+            Cmd::Send {
+                target,
+                payload,
+                panel,
+            } => self.act_send(&cmd, target, payload.clone(), *panel).await,
             // typed writes are chained per agent ([`Runner::type_in`]), never run here
             Cmd::Typed { .. } => {}
         }
@@ -396,7 +414,13 @@ impl Runner {
     /// answer now. A message (`send`) is the person's: it goes through the channel
     /// ([`by_channel`]); any other verb (the raw verb console, a view's read) is the
     /// shell's, the operator's.
-    async fn act_send(&self, cmd: &Cmd, target: &fantastic_host::model::AgentId, payload: Value) {
+    async fn act_send(
+        &self,
+        cmd: &Cmd,
+        target: &fantastic_host::model::AgentId,
+        payload: Value,
+        panel: bool,
+    ) {
         let (host, tx, what, to) = (
             Arc::clone(&self.host),
             self.tx.clone(),
@@ -404,7 +428,7 @@ impl Runner {
             target.clone(),
         );
         let then = move |out| async move {
-            settled(host, tx, what, to, out).await;
+            settled(host, tx, what, to, panel, out).await;
         };
         if payload.get("type").and_then(Value::as_str) == Some(SAY) {
             by_channel(&self.host, target, payload, then).await;
@@ -448,6 +472,7 @@ async fn settled(
     tx: mpsc::Sender<Ev>,
     what: crate::ev::What,
     target: fantastic_host::model::AgentId,
+    panel: bool,
     out: fantastic_kernel::Outcome,
 ) {
     let failed = out.status != fantastic_kernel::Status::Completed;
@@ -457,6 +482,7 @@ async fn settled(
                 .send(Ev::Got(Got::Sent {
                     target: target.clone(),
                     reply,
+                    panel,
                 }))
                 .await;
             if failed {
@@ -484,7 +510,13 @@ async fn settled(
             .await;
         }
         Err(err) => {
-            let _ = tx.send(Ev::Got(Got::Refused { what, err })).await;
+            let _ = tx
+                .send(Ev::Got(Got::Refused {
+                    what,
+                    err,
+                    panel: panel.then_some(target),
+                }))
+                .await;
         }
     }
 }
@@ -805,6 +837,7 @@ mod channel_tests {
         cmds.send(Cmd::Send {
             target: CHAT.into(),
             payload,
+            panel: false,
         })
         .await
         .unwrap();

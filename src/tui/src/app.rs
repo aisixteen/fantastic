@@ -891,26 +891,38 @@ impl App {
                 self.reflect_asked.insert(agent);
                 self.dirty = true;
             }
-            Got::Sent { target, reply } => {
-                self.on_reply(&target, &reply);
+            Got::Sent {
+                target,
+                reply,
+                panel,
+            } => {
+                self.on_reply(&target, &reply, panel);
             }
-            Got::Refused { what, err } => self.on_refusal(what, err),
+            Got::Refused { what, err, panel } => self.on_refusal(what, err, panel),
         }
     }
 
-    /// A reply to something the human sent. Routed to the panel that asked, which
-    /// is why every panel parses its own replies.
-    fn on_reply(&mut self, target: &AgentId, reply: &Value) {
+    /// `reply` for the panel of `agent`: what its own call answered (`own`), or what the
+    /// person's did. An agent's view takes a reply for the one of the call it has out, so it
+    /// is given only its own; every other panel shows the person's.
+    fn tell_panel(&mut self, agent: &AgentId, reply: &Value, own: bool) {
+        let mut out = Vec::new();
+        if let Some(p) = self.panels.get_mut(agent) {
+            if own || p.kind() != PanelKind::Ratatui {
+                p.on_reply(reply, &mut out);
+            }
+        }
+        self.out.extend(out);
+    }
+
+    /// A reply to something the human sent (or, `own`, the target's pane itself). Routed to
+    /// the panel that asked, which is why every panel parses its own replies.
+    fn on_reply(&mut self, target: &AgentId, reply: &Value, own: bool) {
         // A refusal INSIDE a reply is still data and still belongs on screen.
         if let Some(e) = reply.get("error").and_then(Value::as_str) {
             self.note(format!("{target}: {e}"));
         }
-        let mut out = Vec::new();
-        if let Some(mut p) = self.panels.remove(target) {
-            p.on_reply(reply, &mut out);
-            self.panels.insert(target.clone(), p);
-        }
-        self.out.extend(out);
+        self.tell_panel(target, reply, own);
         self.last_rows.remove(target);
         self.ran(target);
         self.dirty = true;
@@ -937,18 +949,14 @@ impl App {
         }
     }
 
-    fn on_refusal(&mut self, _what: What, err: KernelErr) {
+    fn on_refusal(&mut self, _what: What, err: KernelErr, panel: Option<AgentId>) {
         // The pane that asked shows the answer. A refusal IS the answer, and the
         // statusline can only hold one truncated line of it.
         if let KernelErr::Refused(r) = &err {
             if let Ok(v) = serde_json::to_value(r.as_ref()) {
-                if let Some(agent) = self.selected().cloned() {
-                    if let Some(mut p) = self.panels.remove(&agent) {
-                        let mut out = Vec::new();
-                        p.on_reply(&v, &mut out);
-                        self.panels.insert(agent, p);
-                        self.out.extend(out);
-                    }
+                let own = panel.is_some();
+                if let Some(agent) = panel.or_else(|| self.selected().cloned()) {
+                    self.tell_panel(&agent, &v, own);
                 }
             }
         }
@@ -1108,7 +1116,11 @@ impl App {
 
         if verb_mode && !line.starts_with("/q ") {
             match Composer::parse_verb(&line) {
-                Ok(payload) => self.out.push(Cmd::Send { target, payload }),
+                Ok(payload) => self.out.push(Cmd::Send {
+                    target,
+                    payload,
+                    panel: false,
+                }),
                 Err(e) => self.note(format!("not a verb call: {e}")),
             }
             return;
@@ -1116,7 +1128,11 @@ impl App {
         let text = Composer::payload_text(&line).to_string();
         let client_id = self.cfg.client_id.clone();
         let payload = say_payload(&target, &text, &client_id, re);
-        self.out.push(Cmd::Send { target, payload });
+        self.out.push(Cmd::Send {
+            target,
+            payload,
+            panel: false,
+        });
     }
 }
 /// The payload a human's message becomes. `re` is what threads an answer onto the row that
@@ -1347,6 +1363,54 @@ mod tests {
         assert_eq!(asked(&app), 2, "a record whose view changed is asked again");
     }
 
+    /// The person's own message, and any other agent's refusal, may land while the view's
+    /// read is out: neither is taken for that read's reply.
+    #[test]
+    fn a_view_takes_only_the_replies_of_its_own_reads() {
+        let mut app = app_on("worker");
+        renderer(&mut app, "worker", Some(VIEW));
+        app.select("worker".into(), PanelKind::Ratatui);
+        let refused = || {
+            KernelErr::Refused(Box::new(
+                serde_json::from_value(serde_json::json!({"error": "not_allowed"})).unwrap(),
+            ))
+        };
+        let held = |app: &App| app.panels["worker"].reply_to("status").cloned();
+        app.on_got(Got::Sent {
+            target: "worker".into(),
+            reply: serde_json::json!({"accepted": true}),
+            panel: false,
+        });
+        app.on_got(Got::Refused {
+            what: What::Send,
+            err: refused(),
+            panel: None,
+        });
+        assert_eq!(held(&app), None);
+        let state = serde_json::json!({"state": "idle"});
+        app.on_got(Got::Sent {
+            target: "worker".into(),
+            reply: state.clone(),
+            panel: true,
+        });
+        assert_eq!(held(&app), Some(state));
+        // its own refused read ends that read, whichever agent is selected
+        app.out.clear();
+        app.select("worker".into(), PanelKind::Ratatui);
+        app.sel = 0;
+        app.on_got(Got::Refused {
+            what: What::Send,
+            err: refused(),
+            panel: Some("worker".into()),
+        });
+        app.out.clear();
+        app.select("worker".into(), PanelKind::Ratatui);
+        assert!(
+            app.out.iter().any(|c| matches!(c, Cmd::Send { .. })),
+            "the next read goes out"
+        );
+    }
+
     #[test]
     fn an_agent_that_ships_a_view_gets_the_ratatui_panel_when_selected() {
         let mut app = app_on("worker");
@@ -1359,7 +1423,7 @@ mod tests {
         assert!(
             app.out
                 .iter()
-                .any(|c| matches!(c, Cmd::Send { target, payload }
+                .any(|c| matches!(c, Cmd::Send { target, payload, .. }
                 if target == "worker" && payload["type"] == "status")),
             "{:?}",
             app.out.len()
@@ -1475,7 +1539,8 @@ mod tests {
         ];
         app.on_got(Got::Sent {
             target: "lead".into(),
-            reply: serde_json::json!({"rows": rows, "loaded": true}),
+            reply: serde_json::json!({"rows": rows}),
+            panel: true,
         });
         assert_eq!(app.runs.count("lead"), "1 job");
         let row_count = |app: &App| {
@@ -1522,7 +1587,8 @@ mod tests {
         app.select("lead".into(), PanelKind::Ratatui);
         app.on_got(Got::Sent {
             target: "lead".into(),
-            reply: serde_json::json!({"rows": rows, "loaded": true}),
+            reply: serde_json::json!({"rows": rows}),
+            panel: true,
         });
         assert_eq!(app.runs.count("lead"), "");
         assert!(runs(&mut app).is_empty());

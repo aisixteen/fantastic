@@ -86,6 +86,25 @@ async fn read_msg<R: AsyncRead + Unpin, T: for<'de> Deserialize<'de>>(
         .map_err(std::io::Error::other)
 }
 
+/// Every message `r` brings, read by a task of its own until the stream ends: a read
+/// dropped halfway (a key was pressed) would lose the bytes it took, and the next one
+/// would start in the middle of a message.
+fn messages<R, T>(mut r: R) -> mpsc::Receiver<T>
+where
+    R: AsyncRead + Unpin + Send + 'static,
+    T: for<'de> Deserialize<'de> + Send + 'static,
+{
+    let (tx, rx) = mpsc::channel(1);
+    tokio::spawn(async move {
+        while let Ok(Some(m)) = read_msg(&mut r).await {
+            if tx.send(m).await.is_err() {
+                break;
+            }
+        }
+    });
+    rx
+}
+
 /// What one frame costs on the wire, given what this client already has.
 pub fn delta(prev: Option<&Frame>, next: &Frame) -> Option<Down> {
     match prev {
@@ -272,7 +291,7 @@ pub async fn attach(paths: &Paths, pid: u32) -> Result<()> {
         other => anyhow::bail!("the TUI channel did not greet (got {other:?})"),
     }
     let mut screen = crate::tty::open(std::path::Path::new(crate::sys::NULL_DEVICE))?;
-    let why = run_client(&mut screen.term, &mut r, &mut w, pid).await;
+    let why = run_client(&mut screen.term, messages(r), &mut w, pid).await;
     crate::tty::restore();
     match why {
         Ok(reason) => crate::tty::say(&format!("fantastic: thin client — {reason}")),
@@ -283,7 +302,7 @@ pub async fn attach(paths: &Paths, pid: u32) -> Result<()> {
 
 async fn run_client(
     term: &mut ratatui::Terminal<ratatui::backend::CrosstermBackend<std::fs::File>>,
-    r: &mut tokio::io::ReadHalf<crate::local::Stream>,
+    mut down: mpsc::Receiver<Down>,
     w: &mut tokio::io::WriteHalf<crate::local::Stream>,
     pid: u32,
 ) -> Result<String> {
@@ -302,9 +321,9 @@ async fn run_client(
     let mut captured = false;
     let reason = loop {
         tokio::select! {
-            m = read_msg::<_, Down>(r) => match m {
-                Ok(Some(Down::Full { buf: b, cursor: c, mouse })) => { buf = Some(b); cursor = c; captured = mouse_to(term, captured, mouse)?; }
-                Ok(Some(Down::Diff { cells, cursor: c, mouse })) => {
+            m = down.recv() => match m {
+                Some(Down::Full { buf: b, cursor: c, mouse }) => { buf = Some(b); cursor = c; captured = mouse_to(term, captured, mouse)?; }
+                Some(Down::Diff { cells, cursor: c, mouse }) => {
                     if let Some(b) = buf.as_mut() {
                         for (x, y, cell) in cells {
                             if let Some(dst) = b.cell_mut((x, y)) {
@@ -315,9 +334,9 @@ async fn run_client(
                     cursor = c;
                     captured = mouse_to(term, captured, mouse)?;
                 }
-                Ok(Some(Down::Bye(why))) => break why,
-                Ok(Some(Down::Hello { .. })) => {}
-                Ok(None) | Err(_) => break format!("the kernel (pid {pid}) went away"),
+                Some(Down::Bye(why)) => break why,
+                Some(Down::Hello { .. }) => {}
+                None => break format!("the kernel (pid {pid}) went away"),
             },
             k = keys.next() => match k {
                 Some(Ok(crossterm::event::Event::Resize(cw, ch))) => write_msg(w, &Up::Size { w: cw, h: ch }).await?,
@@ -445,6 +464,31 @@ mod tests {
             drop(a);
             assert!(read_msg::<_, Up>(&mut b).await.unwrap().is_none(), "EOF is a clean end");
         });
+    }
+
+    /// A key pressed while a message is partly in does not lose what was read of it.
+    #[tokio::test]
+    async fn a_key_while_a_message_arrives_loses_no_bytes() {
+        let (mut a, b) = tokio::io::duplex(1 << 16);
+        let mut down = messages::<_, Down>(b);
+        let mut wire = Vec::new();
+        write_msg(&mut wire, &Down::Bye("whole".into()))
+            .await
+            .unwrap();
+        a.write_all(&wire[..6]).await.unwrap();
+        // the key: ready while the message is partly read
+        tokio::select! {
+            biased;
+            m = down.recv() => panic!("{m:?}"),
+            () = tokio::task::yield_now() => {}
+        }
+        a.write_all(&wire[6..]).await.unwrap();
+        drop(a);
+        match down.recv().await {
+            Some(Down::Bye(why)) => assert_eq!(why, "whole"),
+            other => panic!("{other:?}"),
+        }
+        assert!(down.recv().await.is_none(), "the stream ended");
     }
 
     #[test]

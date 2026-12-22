@@ -128,6 +128,8 @@ pub enum Got {
     Sent {
         target: AgentId,
         reply: Value,
+        /// The call was the pane's own ([`Cmd::Send`]).
+        panel: bool,
     },
     /// A REFUSAL IS DATA. The kernel's `{"error":…,"reason":…}` is not an
     /// exception to swallow — it is the answer, and it renders where the request
@@ -135,6 +137,8 @@ pub enum Got {
     Refused {
         what: What,
         err: KernelErr,
+        /// The agent whose pane made the call itself ([`Cmd::Send`]), when one did.
+        panel: Option<AgentId>,
     },
 }
 
@@ -194,6 +198,9 @@ pub enum Cmd {
     Send {
         target: AgentId,
         payload: Value,
+        /// The target's pane made this call itself (a view's read, its input): the reply is
+        /// what that pane waits for. False: the composer's.
+        panel: bool,
     },
     /// Keystrokes typed into a terminal job: a `write` act, the person's, through the
     /// TUI's channel (#1260), kept in order per agent by the runner.
@@ -281,6 +288,7 @@ mod tests {
         let send = Cmd::Send {
             target: "ai".into(),
             payload: json!({"type":"send","text":"hi"}),
+            panel: false,
         };
         assert!(send.is_act());
     }
@@ -292,6 +300,7 @@ mod tests {
         let answer = Cmd::Send {
             target: "ai".into(),
             payload: json!({"type":"send","text":"8080","re":425}),
+            panel: false,
         };
         assert_eq!(answer.what(), What::Send);
         assert!(answer.is_act());

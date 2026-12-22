@@ -9,9 +9,12 @@
 //!   payload, is replaced by THIS shell's `NAME` — the only place one is ever
 //!   resolved (the kernel never reads its own env for it). A missing variable
 //!   fails before anything is sent.
-//! - EVERYTHING ASYNC (#795, owner Q4): it prints the call's ACK —
-//!   `{pid, status: accepted}`, or the refusal — and the exit code is 0 when the call
-//!   was accepted, 1 otherwise. The result is a row: `ledger {id: <pid>}` reads it.
+//! - EVERYTHING ASYNC (#795, owner Q4): it prints the ACK of handing the item to the
+//!   leg — `{pid, status: accepted}`, exit code 0 — or, exit code 1, why it was not
+//!   taken (no kernel, an item of the wrong shape). ACCEPTED IS NOT DONE: what the
+//!   target answered, a refusal too, comes after the ACK as `notifications/settle`,
+//!   which this command does not read. A client that needs it keeps an MCP session open
+//!   (`fantastic mcp`).
 
 use std::io::Write as _;
 

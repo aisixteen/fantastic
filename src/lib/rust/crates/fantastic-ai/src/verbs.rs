@@ -420,28 +420,30 @@ fn asked_by_itself(agent_id: &AgentId) -> bool {
 }
 
 /// `rows` — a VIEW of this agent's conversation exactly as the agent HOLDS it in
-/// memory — its loaded head, in the order it lived it; no store read, no transform for
-/// a person or another agent, so what a UI draws is what the agent has. The chat's own
-/// model (#652) gets each row with only its visible attributes. Before the agent has
-/// loaded its head (a fresh boot, before its first pass) it holds nothing:
-/// `{rows:[], loaded:false}`.
-/// Returns `{rows, next, total, loaded}`.
+/// memory — its head, in the order it lived it; no transform for a person or another
+/// agent, so what a UI draws is what the agent has. The chat's own model (#652) gets
+/// each row with only its visible attributes. The boot does not load the head: before
+/// the first pass the first `rows` reads it from the store, a step (#795).
+/// Returns `{rows, next, total}`.
 ///
 /// THE HEAD IS THIS KERNEL'S CACHE (`Mem::heads`), never a store mirror (a mirror
 /// desyncs). `after` is a row id (an id not in the head pages nothing); `next` is the
 /// page's last row id only when more rows follow; `total` is the whole head.
-#[must_use]
-pub fn rows(agent_id: &AgentId, args: &Rows, kernel: &Kernel) -> Value {
+pub(crate) async fn rows(
+    agent_id: &AgentId,
+    args: Rows,
+    kernel: &Arc<Kernel>,
+    settle: crate::steps::Settle,
+) {
     let own = asked_by_itself(agent_id);
-    let head = crate::memory::mem(kernel)
-        .heads
-        .lock()
-        .expect("heads poisoned")
-        .get(&agent_id.0)
-        .cloned();
-    let Some(head) = head else {
-        return json!({"rows": [], "next": null, "total": 0, "loaded": false});
-    };
+    crate::steps::head(agent_id, kernel, settle, move |settle, r| async move {
+        settle.with(r.map(|head| rows_page(&args, head, own)));
+    })
+    .await;
+}
+
+/// The `rows` reply over `head`.
+fn rows_page(args: &Rows, head: Vec<Value>, own: bool) -> Value {
     let total = head.len();
     let mut rows = Arc::unwrap_or_clone(head);
     if let Some(after) = args.after {
@@ -467,7 +469,7 @@ pub fn rows(agent_id: &AgentId, args: &Rows, kernel: &Kernel) -> Value {
     } else {
         Value::Null
     };
-    json!({"rows": page, "next": next, "total": total, "loaded": true})
+    json!({"rows": page, "next": next, "total": total})
 }
 
 /// The head of a text: its first 120 code points, newlines flattened.
@@ -1494,8 +1496,11 @@ where
             .await;
             Value::Null
         }
-        // What the agent HOLDS in memory — its loaded head, never a store read.
-        Call::Rows(a) => rows(agent_id, &a, kernel),
+        // What the agent HOLDS in memory: its head.
+        Call::Rows(a) => {
+            rows(agent_id, a, kernel, crate::steps::deferred(kernel)).await;
+            Value::Null
+        }
         // ONE ASK VERB, WHOEVER IS ASKED: a person answers `inquiry` from a
         // record, this agent answers it by THINKING, and the asker writes the
         // same call either way.

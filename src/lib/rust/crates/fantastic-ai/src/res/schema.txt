@@ -350,7 +350,7 @@ Resume this agent: write one resumed row, then ONE pass reads every message held
 Text added to the resumed row.
 
 @@ verb.rows
-A view of this agent's conversation exactly as it HOLDS it in memory — its loaded head, no store read. OLDEST FIRST: a page starts at the oldest row, and `next` is the cursor for `after` (newer rows). For the newest rows ask `history`. Returns {rows, next, total, loaded}.
+A view of this agent's conversation exactly as it HOLDS it in memory: its head, read from the store when it holds none yet. OLDEST FIRST: a page starts at the oldest row, and `next` is the cursor for `after` (newer rows). For the newest rows ask `history`. Returns {rows, next, total}.
 
 @@ verb.rows.after
 A row id: the page starts with the rows newer than it.
