@@ -16,18 +16,48 @@ use serde_json::{json, Value};
 pub const LINE_RING: usize = 256 * 1024;
 
 /// Append one printed line to a pipe job's ring, dropping the oldest past
-/// [`LINE_RING`].
+/// [`LINE_RING`]. A long line that gives way to little else keeps its end: dropping it
+/// whole would empty the ring.
 pub fn line_ring_add(job: &mut Job, n: u64, stream: &str, line: &str) {
     job.line_ring
         .push_back((n, stream.to_string(), line.to_string()));
     job.line_ring_bytes += line.len() + 1;
     while job.line_ring_bytes > LINE_RING {
-        let Some((_, _, old)) = job.line_ring.pop_front() else {
+        let Some((_, _, old)) = job.line_ring.front_mut() else {
             break;
         };
         job.line_ring_bytes -= old.len() + 1;
-        job.line_ring_dropped += 1;
+        if job.line_ring_bytes < LINE_RING / 2 {
+            *old = keep_end(old, 0);
+            job.line_ring_bytes += old.len() + 1;
+        } else {
+            job.line_ring.pop_front();
+            job.line_ring_dropped += 1;
+        }
     }
+}
+
+/// A printed line as the job keeps it: whole when the ring can hold it, else its end,
+/// saying how much was cut. `lost`: the bytes of its start the read already let go.
+pub fn cut_line(line: String, lost: usize) -> String {
+    if lost == 0 && line.len() < LINE_RING {
+        return line;
+    }
+    keep_end(&line, lost)
+}
+
+/// The end of a long `line`, half the ring at most with its mark, so the lines beside
+/// it keep the other half.
+fn keep_end(line: &str, lost: usize) -> String {
+    let mark = |n: usize| {
+        let said = crate::REFUSALS.render("line_cut", &[("bytes", &n.to_string())]);
+        said + " "
+    };
+    let mut at = line.len().saturating_sub(LINE_RING / 2) + mark(lost + line.len()).len();
+    while !line.is_char_boundary(at) {
+        at += 1;
+    }
+    mark(lost + at) + &line[at..]
 }
 
 /// The output a job has printed so far, oldest first, and how many earlier lines

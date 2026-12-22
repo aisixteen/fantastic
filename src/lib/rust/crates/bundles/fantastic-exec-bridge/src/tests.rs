@@ -2606,8 +2606,8 @@ async fn output_is_collected_raw() {
     );
 }
 
-/// A line past asyncio's 64 KiB default is read whole: the reader limit is 16 MiB, so a program's long line does not end the pipe
-/// with `[pump error]`.
+/// A line past asyncio's 64 KiB default is read whole: the reader limit is 16 MiB, so a program's long line is
+/// not cut there.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_overlong_line_is_read_whole() {
     let Some(py) = find_real_python() else {
@@ -3625,4 +3625,215 @@ async fn a_job_that_ends_between_two_statuses_shows_its_end() {
         one["jobs"][0]["exit_code"], after["jobs"][0]["exit_code"],
         "{one}"
     );
+}
+
+/// A line longer than the ring keeps its END, said to be cut, and the lines beside it
+/// stay: neither a 300 KB line nor one past the 16 MiB read limit empties the reply.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_overlong_line_keeps_its_end_and_the_lines_beside_it() {
+    let Some(py) = find_real_python() else {
+        return;
+    };
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a) = mk_kernel(&tmp).await;
+    for size in [300_000, 17 * 1024 * 1024] {
+        let program =
+            format!("{LF_STDIO}print('before'); print('x' * {size} + 'END'); print('after')");
+        let r = send_as_root(
+            &kernel,
+            &a,
+            json!({"type": "run", "command": py.to_string_lossy(), "args": ["-c", program]}),
+        )
+        .await;
+        assert_eq!((&r["exit_code"], &r["printed"]), (&json!(0), &json!(3)));
+        assert_eq!(r["dropped"], 0, "{size}");
+        let lines = r["lines"].as_array().unwrap();
+        assert_eq!(lines.len(), 3, "{size}");
+        assert_eq!(lines[0]["line"], "before");
+        assert_eq!(lines[2]["line"], "after");
+        let long = lines[1]["line"].as_str().unwrap();
+        assert!(long.ends_with("xxEND") && long.len() < fantastic_exec::tail::LINE_RING);
+        let kept = long.matches('x').count();
+        assert!(
+            long.starts_with(&format!("[{} bytes cut", size - kept)),
+            "{}",
+            &long[..60]
+        );
+    }
+    // a line the ring holds whole is cut, not lost, when later output needs its room
+    let program = format!("{LF_STDIO}print('x' * 200000); print('y' * 100000)");
+    let r = send_as_root(
+        &kernel,
+        &a,
+        json!({"type": "run", "command": py.to_string_lossy(), "args": ["-c", program]}),
+    )
+    .await;
+    assert_eq!((&r["printed"], &r["dropped"]), (&json!(2), &json!(0)));
+    let first = r["lines"][0]["line"].as_str().unwrap();
+    assert!(first.starts_with('[') && first.ends_with("xxx"));
+    assert_eq!(r["lines"][1]["line"], "y".repeat(100_000));
+}
+
+/// `sh -c <line>` as `a`'s `verb`, by the operator, its settle within 6 s.
+#[cfg(unix)]
+async fn sh(
+    kernel: &Arc<Kernel>,
+    a: &AgentId,
+    verb: &str,
+    line: &str,
+) -> fantastic_kernel::Outcome {
+    fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(
+            a.clone(),
+            json!({"type": verb, "command": "/bin/sh", "args": ["-c", line]}),
+        )
+        .with_timeout(6.0)],
+    )
+    .await
+    .remove(0)
+}
+
+/// A command ends when IT exits, not when what it left running lets go of its pipes:
+/// `run` answers then, with every line the command printed (its last, unterminated
+/// one too), the background process lives on, and what that prints later is read.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_command_ends_at_its_exit_whatever_it_left_running() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a) = mk_kernel(&tmp).await;
+    let o = sh(
+        &kernel,
+        &a,
+        "run",
+        "(sleep 1; echo later; sleep 30) & echo started; printf end",
+    )
+    .await;
+    let r = &o.result;
+    assert_eq!(o.status, fantastic_kernel::Status::Completed, "{r}");
+    assert_eq!((&r["status"], &r["exit_code"]), (&json!("done"), &json!(0)));
+    let lines: Vec<&str> = r["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|l| l["line"].as_str())
+        .collect();
+    assert_eq!(lines, ["started", "end"], "{r}");
+    let tail = json!({"type": "tail", "job_id": r["job_id"]});
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let t = send_as_root(&kernel, &a, tail.clone()).await;
+        if t["lines"][2]["line"] == "later" {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "{t}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let pid = jobs::jobs(&kernel).lock()[0].pid;
+    assert!(!sys::job_members(pid).is_empty(), "the server was killed");
+    jobs::teardown(&mut jobs::jobs(&kernel).lock()[0]);
+}
+
+/// What a finished command left running is still its job's: `stop` and the agent's end
+/// (`delete_agent`, as shutdown) kill it, and the job stays `done`.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_and_delete_kill_what_a_finished_command_left_running() {
+    for end in ["stop", "delete_agent"] {
+        let tmp = TempDir::new().unwrap();
+        let (kernel, a) = mk_kernel(&tmp).await;
+        let o = sh(&kernel, &a, "run", "sleep 30 >/dev/null 2>&1 &").await;
+        assert_eq!(o.result["status"], "done", "{}", o.result);
+        let pid = jobs::jobs(&kernel).lock()[0].pid;
+        assert_eq!(sys::job_members(pid).len(), 1);
+        if end == "stop" {
+            let job = json!({"type": "stop", "job_id": o.result["job_id"]});
+            let r = send_as_root(&kernel, &a, job.clone()).await;
+            assert_eq!(r, json!({"killed": 1}));
+            assert_eq!(jobs::jobs(&kernel).lock()[0].status, "done");
+        } else {
+            let state = AgentId::from("kernel_state");
+            let r = send_as_root(&kernel, &state, json!({"type": end, "id": a.as_str()})).await;
+            assert!(r.get("error").is_none(), "{r}");
+        }
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        while !sys::job_members(pid).is_empty() {
+            assert!(tokio::time::Instant::now() < deadline, "{end}: it lives on");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+}
+
+/// The row of a finished job is the only handle on what its command left running:
+/// `clear`, named or bare, keeps it until `stop` has killed that.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_clear_keeps_the_job_whose_command_left_something_running() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a) = mk_kernel(&tmp).await;
+    let o = sh(&kernel, &a, "run", "sleep 30 & echo started").await;
+    assert_eq!(o.result["status"], "done", "{}", o.result);
+    let pid = jobs::jobs(&kernel).lock()[0].pid;
+    let bare = json!({"type": "clear"});
+    let named = json!({"type": "clear", "job_id": o.result["job_id"]});
+    let r = send_as_root(&kernel, &a, bare).await;
+    assert_eq!(r, json!({"cleared": 0}));
+    let r = send_as_root(&kernel, &a, named.clone()).await;
+    assert_eq!(
+        (&r["reason"], &r["arg"]),
+        (&json!("bad_arg"), &json!("job_id"))
+    );
+    let stop = json!({"type": "stop", "job_id": o.result["job_id"]});
+    let r = send_as_root(&kernel, &a, stop).await;
+    assert_eq!(r, json!({"killed": 1}));
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    while !sys::job_members(pid).is_empty() {
+        assert!(tokio::time::Instant::now() < deadline, "it lives on");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let r = send_as_root(&kernel, &a, named).await;
+    assert_eq!(r, json!({"cleared": 1}));
+}
+
+/// A shared exec agent: `interrupt` and `stop` with no `job_id` reach the jobs their
+/// caller started, never another agent's; a `job_id` still names any job.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_bare_stop_or_interrupt_reaches_only_the_callers_jobs() {
+    let Some(py) = find_real_python() else {
+        return;
+    };
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a) = mk_kernel(&tmp).await;
+    callers(&kernel, &a);
+    fantastic_kernel::test_support::grant(&kernel, "stranger", a.as_str(), json!({"call": ["*"]}));
+    let sleep = py_start(&py, "import time; time.sleep(30)", false);
+    let mine = send_as(&kernel, "holder", &a, sleep.clone()).await;
+    let other = send_as(&kernel, "stranger", &a, sleep).await;
+    let (mine, other) = (mine["job_id"].clone(), other["job_id"].clone());
+    let stop = json!({"type": "stop"});
+    let r = send_as(&kernel, "holder", &a, stop.clone()).await;
+    assert_eq!(r, json!({"killed": 1}));
+    let st = send_as_root(&kernel, &a, json!({"type": "status"})).await;
+    let of = |id: &Value| {
+        let rows = st["jobs"].as_array().unwrap();
+        rows.iter().find(|j| j["job_id"] == *id).unwrap()["status"].clone()
+    };
+    assert_ne!(of(&mine), "running", "{st}");
+    assert_eq!(of(&other), "running", "{st}");
+    // the caller's own killed job is still signalled until it is reaped
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while jobs::alive(&jobs::jobs(&kernel).lock()[0]) {
+        assert!(tokio::time::Instant::now() < deadline, "never reaped");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let r = send_as(&kernel, "holder", &a, json!({"type": "interrupt"})).await;
+    assert_eq!(r, json!({"interrupted": 0}), "another agent's job");
+    let r = send_as(
+        &kernel,
+        "holder",
+        &a,
+        json!({"type": "stop", "job_id": other}),
+    )
+    .await;
+    assert_eq!(r, json!({"killed": 1}));
 }

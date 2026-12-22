@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use nix::sys::signal::Signal;
+use nix::unistd::Pid;
 use tokio::io::unix::AsyncFd;
 
 /// One end of the control socket pair, before it is handed to tokio (the
@@ -121,9 +122,9 @@ pub fn is_executable(full: &Path) -> bool {
 
 /// Start `program` (argv[0] `arg0`, then `args`) in `cwd` with EXACTLY `env`
 /// (later pairs win), keeping the control socket end `ctrl` open at its own
-/// number, leading a new session. A pipe job's stdout/stderr are piped (stdin is
-/// the kernel's); a PTY job's
-/// three are the slave, its controlling terminal.
+/// number, leading a new session. A pipe job's stdout/stderr are piped and its stdin is
+/// empty (`/dev/null`): the kernel's own is a person's keyboard or a protocol stream. A
+/// PTY job's three are the slave, its controlling terminal.
 pub fn spawn(
     program: &Path,
     arg0: &str,
@@ -140,7 +141,9 @@ pub fn spawn(
     let is_pty = pty.is_some();
     match pty {
         None => {
-            cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+            cmd.stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
         }
         Some(PtySlave(slave)) => {
             cmd.stdin(Stdio::from(slave.try_clone()?))
@@ -230,10 +233,82 @@ pub fn kill_session(leader: i32) -> bool {
     unsafe { libc::kill(leader, libc::SIGKILL) == 0 }
 }
 
-/// Interrupt a job: SIGINT to its own process — a PTY job's too; its terminal is not involved.
-/// Returns whether it was delivered.
-pub fn interrupt(pid: u32, _pty: Option<&PtyMaster>) -> bool {
-    nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid as i32), Signal::SIGINT).is_ok()
+/// What is left of the session of `leader`, a job already ended and reaped. While a
+/// member lives the OS gives the number to no new process, so a live process of that id
+/// means the session is gone: nothing of it is left.
+fn rest(leader: i32) -> Vec<i32> {
+    // SAFETY: `getsid` on a plain pid; a vanished one returns -1.
+    if unsafe { libc::getsid(leader) } != -1 {
+        return Vec::new();
+    }
+    let mut pids = all_pids();
+    // SAFETY: as above.
+    pids.retain(|pid| unsafe { libc::getsid(*pid) } == leader && !exited(*pid));
+    pids
+}
+
+/// Whether `pid` has exited and only waits to be reaped: where nothing reaps orphans (a
+/// container with no init) it stays in its session for good.
+fn exited(pid: i32) -> bool {
+    // the state is the first field after the name, which may itself hold a `)`
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .is_ok_and(|s| s.rsplit(") ").next().is_some_and(|f| f.starts_with('Z')))
+}
+
+/// Whether the command of the ended job `leader` left anything running.
+pub fn left_running(leader: i32) -> bool {
+    !rest(leader).is_empty()
+}
+
+/// SIGKILL what the command of the ended job `leader` left running. Returns whether
+/// anything was.
+pub fn kill_rest(leader: i32) -> bool {
+    let mut any = false;
+    for pid in rest(leader) {
+        // SAFETY: `kill` on a plain pid; a vanished one returns -1.
+        any |= unsafe { libc::kill(pid, libc::SIGKILL) } == 0;
+    }
+    any
+}
+
+/// Interrupt a job — the Ctrl-C a user would type. Returns whether it was sent.
+///
+/// A PTY job: `\x03` typed at its terminal, whose line discipline sends SIGINT to the
+/// foreground group: the command an interactive shell runs, not the shell.
+///
+/// A pipe job: SIGINT to the process group it leads, a shell and what it waits for.
+pub fn interrupt(pid: u32, pty: Option<&PtyMaster>) -> bool {
+    match pty {
+        Some(m) => write_fd(m.0.get_ref(), b"\x03").is_ok_and(|n| n == 1),
+        None => nix::sys::signal::killpg(Pid::from_raw(pid as i32), Signal::SIGINT).is_ok(),
+    }
+}
+
+/// A pipe job's output pipe, asked how many bytes it holds unread. `None`: the OS
+/// cannot say, and only the pipe's end tells that all is read.
+pub trait Held {
+    /// The bytes written to the pipe and not read yet.
+    fn held(&self) -> Option<usize>;
+}
+
+impl Held for tokio::process::ChildStdout {
+    fn held(&self) -> Option<usize> {
+        unread(self.as_raw_fd())
+    }
+}
+
+impl Held for tokio::process::ChildStderr {
+    fn held(&self) -> Option<usize> {
+        unread(self.as_raw_fd())
+    }
+}
+
+/// `FIONREAD` on a pipe's read end.
+fn unread(fd: i32) -> Option<usize> {
+    let mut n: libc::c_int = 0;
+    // SAFETY: an open fd and a valid out-pointer.
+    let ok = unsafe { libc::ioctl(fd, libc::FIONREAD as _, &mut n) } == 0;
+    ok.then(|| usize::try_from(n).unwrap_or(0))
 }
 
 /// The exit status, or `-N` when a signal killed it.
@@ -319,6 +394,18 @@ impl PtyMaster {
                 Err(_would_block) => continue,
             }
         }
+    }
+
+    /// Whether a read would answer now: something the job wrote is unread, or the
+    /// terminal has ended.
+    pub fn held(&self) -> bool {
+        let mut p = libc::pollfd {
+            fd: self.0.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: one valid pollfd on an fd we own; a zero timeout never blocks.
+        unsafe { libc::poll(&mut p, 1, 0) > 0 }
     }
 
     /// One write of `data` as typed input; may write short (a full tty buffer).

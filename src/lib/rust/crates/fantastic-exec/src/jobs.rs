@@ -12,8 +12,8 @@ use indexmap::IndexMap;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
-/// The longest line a pipe is read as. A line longer than this is not truncated: the
-/// read RAISES, and the pump reports the raise as the job's stderr.
+/// The longest line a pipe is read as whole. Of a longer one only its end is kept, so
+/// an unterminated stream is never buffered without bound.
 const LINE_LIMIT: usize = 16 * 1024 * 1024;
 
 /// How often a pipe job's live `progress` goes out, per stream. A program can print
@@ -34,6 +34,9 @@ pub struct Job {
     /// The agent that owns it. Every verb filters on this, so a known job_id from
     /// another agent is still "no job".
     pub owner: AgentId,
+    /// The agent that started it; `None`: the operator. Several agents may run their
+    /// commands here: a `stop` or `interrupt` that names no job is for its caller's own.
+    pub starter: Option<AgentId>,
     /// OS pid — what `stop` kills the job's session (Job Object) by and
     /// `interrupt` addresses.
     pub pid: u32,
@@ -266,18 +269,6 @@ pub fn snap(job_id: TaskId, j: &Job, full: bool) -> Value {
     v
 }
 
-/// Read the rest of a pipe and throw it away — see the overrun branch in
-/// [`read_stream`].
-async fn drain_to_eof<R: tokio::io::AsyncRead + Unpin>(rd: &mut BufReader<R>) {
-    loop {
-        let n = match rd.fill_buf().await {
-            Ok(c) if !c.is_empty() => c.len(),
-            _ => return,
-        };
-        rd.consume(n);
-    }
-}
-
 /// The pump's own line counter, shared by the job's two pipes.
 ///
 /// It lives HERE and not on the job row because the counter belongs to the pump that
@@ -293,21 +284,29 @@ struct Counter {
 /// appended verbatim to the collected text, a lone `\r` is data (only `\n` is
 /// stripped for `line`/`last_line`), and a final line with no newline is collected
 /// with no newline added. Invalid UTF-8 is REPLACED, not dropped, and the pipe keeps
-/// draining past it.
+/// draining past it. A line too long to keep is cut to its end
+/// ([`crate::tail::cut_line`]): the monitors match it before that.
 ///
-/// The buffer is [`LINE_LIMIT`]-sized on purpose: the buffer is re-scanned for the separator
-/// once per transport read and the read raises only when a scan finds MORE than the
-/// limit buffered with no separator — so the read granularity is part of where the raise
-/// falls, and a 64 KiB granularity is what a pipe gives. `Err(())` is that
-/// raise, which the pump turns into the `[pump error]` stderr.
-async fn read_stream<R: tokio::io::AsyncRead + Unpin>(
+/// THE COMMAND'S EXIT IS NOT THE PIPE'S END: what it left running holds the pipe open.
+/// Told of the exit (`exited`), it reads what the pipe holds then, all the command
+/// printed, says so by dropping `drained`, and reads on until the pipe closes: a server
+/// left running can go on printing, and its lines are read too.
+async fn read_stream<R: tokio::io::AsyncRead + crate::sys::Held + Unpin>(
     reader: R,
     owner: AgentId,
     job_id: TaskId,
     stream: &'static str,
     kernel: Arc<Kernel>,
     counter: Arc<Mutex<Counter>>,
-) -> Result<(), ()> {
+    (mut exited, drained): (
+        tokio::sync::oneshot::Receiver<()>,
+        tokio::sync::oneshot::Sender<()>,
+    ),
+) {
+    let mut drained = Some(drained);
+    let mut told = false;
+    // once told: the bytes still to read of what the pipe held at the exit
+    let mut left: Option<usize> = None;
     let mut rd = BufReader::with_capacity(LINE_LIMIT, reader);
     let mut pace = Pace::default();
     loop {
@@ -315,19 +314,43 @@ async fn read_stream<R: tokio::io::AsyncRead + Unpin>(
         // the data arrives — the whole point of it is that an unterminated stream is
         // never buffered without bound.
         let mut raw: Vec<u8> = Vec::new();
+        // the bytes of its start already let go
+        let mut lost = 0;
         let mut eof = false;
         loop {
+            if left == Some(0) {
+                // the command's last line, unterminated, goes out as a line first
+                if !raw.is_empty() {
+                    break;
+                }
+                left = None;
+                pace.flush(&kernel, &owner).await;
+                drop(drained.take());
+            }
             // a held line goes out when its window closes, even while the program
             // prints nothing more (`fill_buf` is cancel safe: a lost race reads nothing)
-            let read = match pace.due() {
-                Some(at) => tokio::select! {
-                    r = rd.fill_buf() => Some(r),
-                    () = tokio::time::sleep_until(at) => None,
-                },
-                None => Some(rd.fill_buf().await),
+            let due = pace.due();
+            let window = async {
+                match due {
+                    Some(at) => tokio::time::sleep_until(at).await,
+                    None => std::future::pending().await,
+                }
+            };
+            let known = told;
+            let read = tokio::select! {
+                r = rd.fill_buf() => Some(r),
+                () = window => None,
+                _ = &mut exited, if !told => {
+                    told = true;
+                    None
+                }
             };
             let Some(read) = read else {
-                pace.flush(&kernel, &owner).await;
+                if told && !known {
+                    left = rd.get_ref().held().map(|n| n + rd.buffer().len());
+                } else {
+                    pace.flush(&kernel, &owner).await;
+                }
                 continue;
             };
             let chunk = match read {
@@ -342,26 +365,24 @@ async fn read_stream<R: tokio::io::AsyncRead + Unpin>(
             let take = sep.map_or(chunk.len(), |i| i + 1);
             raw.extend_from_slice(&chunk[..take]);
             rd.consume(take);
+            left = left.map(|n| n.saturating_sub(take));
+            if raw.len() > LINE_LIMIT {
+                let over = raw.len() - crate::tail::LINE_RING;
+                raw.drain(..over);
+                lost += over;
+            }
             if sep.is_some() {
                 break;
-            }
-            if raw.len() > LINE_LIMIT {
-                // The raise. KEEP DRAINING the pipe, discarding: a read that stops
-                // while the child goes on writing blocks it: nobody
-                // reads, and a pipe left unread blocks the child's next write, so
-                // the process never exits and `wait()` never returns.
-                pace.flush(&kernel, &owner).await;
-                drain_to_eof(&mut rd).await;
-                return Err(());
             }
         }
         if raw.is_empty() {
             pace.flush(&kernel, &owner).await;
-            return Ok(());
+            return;
         }
         let text = String::from_utf8_lossy(&raw).into_owned();
         let line = text.trim_end_matches('\n').to_string();
         crate::monitor::feed_line(&kernel, &owner, job_id, &line);
+        let line = crate::tail::cut_line(line, lost);
         let n = {
             let mut c = counter.lock().expect("line counter poisoned");
             c.n += 1;
@@ -388,7 +409,7 @@ async fn read_stream<R: tokio::io::AsyncRead + Unpin>(
         .await;
         if eof {
             pace.flush(&kernel, &owner).await;
-            return Ok(());
+            return;
         }
     }
 }
@@ -550,7 +571,8 @@ impl Drop for Ready {
     }
 }
 
-/// The job's task-table body: drain both pipes, await exit, emit `job_done`.
+/// The job's task-table body: read both pipes, and at the command's exit settle the job
+/// and emit `job_done`. It reads on while a process the command left holds a pipe.
 pub async fn pump(
     owner: AgentId,
     mut ready: Ready,
@@ -565,74 +587,72 @@ pub async fn pump(
     // ONE counter across both pipes, held by the PUMP: `n` is a single monotonic
     // sequence over stdout and stderr.
     let counter = Arc::new(Mutex::new(Counter::default()));
-    let (ro, re) = tokio::join!(
-        async {
-            match stdout {
-                Some(s) => {
-                    read_stream(
-                        s,
-                        owner.clone(),
-                        job_id,
-                        "stdout",
-                        Arc::clone(&kernel),
-                        Arc::clone(&counter),
-                    )
-                    .await
+    let (out_exited, out_told) = tokio::sync::oneshot::channel();
+    let (err_exited, err_told) = tokio::sync::oneshot::channel();
+    let (out_drained, out_read) = tokio::sync::oneshot::channel();
+    let (err_drained, err_read) = tokio::sync::oneshot::channel();
+    let end = async {
+        // the end guard goes with the job's end, not with the pipes'
+        let mut ready = ready;
+        // a signal death is `-signal`, not `None`.
+        let code = child.wait().await.ok().and_then(exit_code);
+        let _ = (out_exited.send(()), err_exited.send(()));
+        let _ = (out_read.await, err_read.await);
+        ready.disarm();
+        let (lines, last_line) = {
+            let table = jobs(&kernel);
+            let mut g = table.lock();
+            match g.get_mut(&(owner.clone(), job_id)) {
+                None => (0, String::new()),
+                Some(j) => {
+                    j.exit_code = code;
+                    j.status = if j.status == "stopping" {
+                        "stopped".to_string()
+                    } else if code == Some(0) {
+                        "done".to_string()
+                    } else {
+                        "failed".to_string()
+                    };
+                    (j.lines, j.last_line.clone())
                 }
-                None => Ok(()),
+            }
+        };
+        settle_run(&kernel, &owner, job_id);
+        let done = json!({"type": "job_done", "job_id": job_id.get(), "exit_code": code,
+                          "ok": code == Some(0), "lines": lines, "last_line": last_line});
+        kernel.emit(&owner, done).await;
+    };
+    tokio::join!(
+        end,
+        async {
+            if let Some(s) = stdout {
+                read_stream(
+                    s,
+                    owner.clone(),
+                    job_id,
+                    "stdout",
+                    Arc::clone(&kernel),
+                    Arc::clone(&counter),
+                    (out_told, out_drained),
+                )
+                .await;
             }
         },
         async {
-            match stderr {
-                Some(s) => {
-                    read_stream(
-                        s,
-                        owner.clone(),
-                        job_id,
-                        "stderr",
-                        Arc::clone(&kernel),
-                        Arc::clone(&counter),
-                    )
-                    .await
-                }
-                None => Ok(()),
+            if let Some(s) = stderr {
+                read_stream(
+                    s,
+                    owner.clone(),
+                    job_id,
+                    "stderr",
+                    Arc::clone(&kernel),
+                    Arc::clone(&counter),
+                    (err_told, err_drained),
+                )
+                .await;
             }
         }
     );
-    // a raise from EITHER
-    // pipe is the job's `error`.
-    let fault = match (ro, re) {
-        (Ok(()), Ok(())) => None,
-        _ => Some(crate::REFUSALS.text("pump_error").to_string()),
-    };
-    // a signal death is `-signal`, not `None`.
-    let code = child.wait().await.ok().and_then(exit_code);
-    ready.disarm();
-    let (lines, last_line) = {
-        let table = jobs(&kernel);
-        let mut g = table.lock();
-        match g.get_mut(&(owner.clone(), job_id)) {
-            None => (0, String::new()),
-            Some(j) => {
-                j.exit_code = code;
-                j.status = if j.status == "stopping" {
-                    "stopped".to_string()
-                } else if code == Some(0) {
-                    "done".to_string()
-                } else {
-                    "failed".to_string()
-                };
-                (j.lines, j.last_line.clone())
-            }
-        }
-    };
-    settle_run(&kernel, &owner, job_id);
-    let mut done = json!({"type": "job_done", "job_id": job_id.get(), "exit_code": code,
-                          "ok": code == Some(0), "lines": lines, "last_line": last_line});
-    if let Some(f) = fault {
-        done["error"] = json!(f);
-    }
-    kernel.emit(&owner, done).await;
 }
 
 /// The exit status, or `-N` when a signal killed it.
@@ -646,15 +666,19 @@ pub fn exit_code(s: std::process::ExitStatus) -> Option<i32> {
 
 /// SIGKILL one job: its whole SESSION — the command and everything it launched
 /// (a pipe job's `server &`, a PTY shell's background jobs). Every job leads its
-/// own session (`spawn`), so this never reaches the kernel. Returns whether the
-/// job's own process was signalled.
+/// own session (`spawn`), so this never reaches the kernel. Of a job already ended it
+/// kills what the command left running. Returns whether the job's own process, or
+/// anything an ended one left, was signalled.
 pub fn kill(j: &Job) -> bool {
-    crate::spawn::kill_session(j.pid as i32)
+    if alive(j) {
+        crate::spawn::kill_session(j.pid as i32)
+    } else {
+        crate::sys::kill_rest(j.pid as i32)
+    }
 }
 
-/// Interrupt one job — its Ctrl-C: SIGINT to
-/// its process on unix; on Windows a Ctrl-C typed at a PTY job's console, a
-/// CTRL_BREAK to a pipe job's process group. Returns whether it was delivered.
+/// Interrupt one job — its Ctrl-C: typed at a PTY job's terminal; to a pipe job's
+/// process group, a SIGINT (on Windows a CTRL_BREAK). Returns whether it was delivered.
 pub fn interrupt(j: &Job) -> bool {
     crate::sys::interrupt(j.pid, j.pty.as_deref().map(crate::pty::Pty::master))
 }
@@ -664,9 +688,9 @@ pub fn interrupt(j: &Job) -> bool {
 pub fn teardown(j: &mut Job) {
     if alive(j) {
         j.status = "stopping".to_string();
-        // Best effort: an already-reaped pid is not an error.
-        kill(j);
     }
+    // Best effort: an already-reaped pid is not an error.
+    kill(j);
     // SIGNAL, never `ctrl.abort()`. Aborting drops `serve` at its await point, so
     // the proxy/watcher release that runs after its read loop is skipped and every
     // `_xbw_*`/`_xbself_*` id the job held leaks — watcher rows, live mpsc senders

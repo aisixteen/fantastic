@@ -162,23 +162,23 @@ pub struct Status {
     pub job_id: Option<i64>,
 }
 
-/// SIGKILL one job (its whole session: the command and everything it launched) or ALL running jobs on this agent. Returns {killed}.
+/// SIGKILL one job (its whole session: the command and everything it launched, what an ended command left running too) or, with no job_id, every job YOU started on this agent. Returns {killed}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Stop {
-    /// The job; absent, every running job.
+    /// The job; absent, every job you started.
     pub job_id: Option<i64>,
 }
 
-/// SIGINT one job or ALL running jobs on this agent. Returns {interrupted}.
+/// Ctrl-C one running job or, with no job_id, every running job YOU started on this agent. Returns {interrupted}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Interrupt {
-    /// The job; absent, every running job.
+    /// The job; absent, every running job you started.
     pub job_id: Option<i64>,
 }
 
-/// Drop finished jobs (one, or all non-running) from the RAM. Returns {cleared}.
+/// Drop finished jobs (one, or all) from the RAM; one whose command left something running is kept until `stop` kills that. Returns {cleared}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Clear {
@@ -212,7 +212,7 @@ pub struct Resize {
     pub rows: u16,
 }
 
-/// Flow control from a streaming consumer (an xterm acks each `output` chunk after parsing it): the reader pauses past 100K unacked chars and resumes under 5K. After an `output` replay the reader does not pause for the backlog until this viewer's first ack or its stream ends. Returns {unacked, paused}.
+/// Flow control from a streaming consumer (an xterm acks each `output` chunk after parsing it): from a job's first ack on, the reader pauses past 100K unacked chars and resumes under 5K; with nothing watching this agent it does not pause. After an `output` replay it does not pause until the next ack. Returns {unacked, paused}.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Ack {

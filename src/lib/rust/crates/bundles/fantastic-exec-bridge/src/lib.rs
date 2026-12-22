@@ -521,27 +521,30 @@ enum Signal {
     Kill,
 }
 
-/// `interrupt` / `stop` — signal this agent's jobs, or one named job.
+/// `interrupt` / `stop` — signal one named job, or every job the caller started.
 ///
 /// Both now address the JOB TABLE. There is exactly one registry: a private pid set
 /// alongside it would be a second truth, and `start`'s jobs would be invisible to it.
 fn signal_jobs(agent_id: &AgentId, want: Option<&JobRef>, sig: Signal, kernel: &Kernel) -> u64 {
+    let caller = fantastic_kernel::current_origin();
     let table = jobs::jobs(kernel);
     let mut g = table.lock();
     let mut n = 0u64;
     for ((_, id), j) in g.iter_mut() {
-        if &j.owner != agent_id || want.is_some_and(|w| w.id != *id) {
+        if &j.owner != agent_id || want.map_or(j.starter != caller, |w| w.id != *id) {
             continue;
         }
-        if !jobs::alive(j) {
-            continue; // already gone — never pretend
-        }
+        let live = jobs::alive(j);
         let signalled = match sig {
             Signal::Kill => {
-                j.status = "stopping".to_string();
+                if live {
+                    j.status = "stopping".to_string();
+                }
+                // an ended job: what its command left running
                 jobs::kill(j)
             }
-            Signal::Interrupt => jobs::interrupt(j),
+            // already gone — never pretend
+            Signal::Interrupt => live && jobs::interrupt(j),
         };
         if signalled {
             n += 1;
@@ -831,6 +834,7 @@ async fn start_job(
         (agent_id.clone(), job_id),
         jobs::Job {
             owner: agent_id.clone(),
+            starter: fantastic_kernel::current_origin(),
             pid,
             ctrl: ctrl_task,
             stop,
@@ -1057,7 +1061,8 @@ fn reply_at_exit(
 /// still `running` or `stopping` is refused. That row is the only handle `stop`,
 /// `cancel`, `delete` and shutdown kill its process through — dropped, the process
 /// would outlive all four. `clear` is also the one caller that wants the label rather
-/// than process liveness — it is deciding what is finished enough to forget.
+/// than process liveness — it is deciding what is finished enough to forget. For the
+/// same reason the row of a finished job stays while anything its command left lives.
 fn clear_reply(agent_id: &AgentId, want: Option<&JobRef>, kernel: &Kernel) -> Value {
     let table = jobs::jobs(kernel);
     let mut g = table.lock();
@@ -1076,6 +1081,13 @@ fn clear_reply(agent_id: &AgentId, want: Option<&JobRef>, kernel: &Kernel) -> Va
                     ),
                 );
             }
+            if sys::left_running(j.pid as i32) {
+                return bad(
+                    "clear",
+                    "job_id",
+                    &REFUSALS.render("clear_left_running", &[("job", &jid.id.0.to_string())]),
+                );
+            }
         }
     }
     let doomed: Vec<jobs::JobKey> = g
@@ -1085,6 +1097,7 @@ fn clear_reply(agent_id: &AgentId, want: Option<&JobRef>, kernel: &Kernel) -> Va
                 && want.is_none_or(|w| w.id == *id)
                 && j.status != "running"
                 && j.status != "stopping"
+                && !sys::left_running(j.pid as i32)
         })
         .map(|(key, _)| key.clone())
         .collect();
