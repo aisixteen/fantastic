@@ -473,6 +473,78 @@ fn a_closer_that_closes_nothing_is_told() {
     });
 }
 
+/// A CALL WITH NO OPENER runs when its own closer follows it, alone, beside others and as the
+/// answer's end, and the missing opener is told; with no closer either it is text of another
+/// form, told and not run.
+#[test]
+fn a_whole_call_with_no_opener_runs_and_the_opener_is_told() {
+    let mut held = 0;
+    for id in ids() {
+        let ours = |name: &str, arguments: Value| {
+            let call = Call {
+                name: name.into(),
+                arguments,
+            };
+            super::render_one(Grammar::shipped(), &call)
+        };
+        let to = |p: &str| json!({"type": "read", "path": p});
+        let one = ours(
+            "send",
+            json!({"routing": {"target_id": "files"}, "payload": to("one")}),
+        );
+        let good = send(id, "files", to("one"));
+        let Some((open, close)) = good.split_once(&one) else {
+            continue;
+        };
+        if open.trim().is_empty() || close.trim().is_empty() {
+            continue;
+        }
+        held += 1;
+        let two = send(id, "files", to("two"));
+        // the opener left out whole, or begun
+        let begun = open.trim_end();
+        for head in ["", &begun[..begun.len() - 1]] {
+            let bad = format!("{head}{one}{close}");
+            for (text, want) in [
+                (bad.clone(), vec!["one"]),
+                (format!("Look first.{bad}"), vec!["one"]),
+                (
+                    format!("Look first.\n{bad}\nThen.\n{two}"),
+                    vec!["one", "two"],
+                ),
+                (format!("{two}\n{bad}"), vec!["two", "one"]),
+            ] {
+                let r = answer(id, &text);
+                assert_eq!(runs(&r), want, "{id}: {text}\n{r:?}");
+                assert!(r.bad.is_none(), "{id}: {text}\n{r:?}");
+                let told = r.slips.clone().unwrap_or_else(|| panic!("{id}: not told"));
+                let why = crate::model_format::fill(
+                    crate::model_format::texts::FAULT_NO_OPENER,
+                    &[("tag", begun)],
+                );
+                assert!(told.contains(&why), "{id}: {told}");
+                assert!(!r.text.contains(close), "{id}: kept: {}", r.text);
+                assert!(
+                    !r.text.contains(&begun[..begun.len() - 1]),
+                    "{id}: {}",
+                    r.text
+                );
+            }
+        }
+        // it ends the answer as one with its opener does
+        let text = format!("Done.\n{}{close}\nmore", ours("done", json!({})));
+        let (kept, _) = crate::model_format::end::settle(&text, crate::model_format::of(id));
+        assert!(kept.ends_with(close), "{id}: {kept}");
+        let r = answer(id, kept);
+        assert!(r.bad.is_none() && r.slips.is_some(), "{id}: {r:?}");
+        // shown in code it is code; with no closer it is no block of this form
+        let r = answer(id, &format!("```\n{one}{close}\n```\n{two}"));
+        assert_eq!((runs(&r), r.slips), (vec![json!("two")], None), "{id}");
+        assert!(answer(id, &one).bad.is_some(), "{id}");
+    }
+    assert!(held > 0);
+}
+
 /// AN ARGUMENT THAT NEVER CLOSES is told, never left out of the call; so are two calls in one
 /// block, never made one.
 #[test]

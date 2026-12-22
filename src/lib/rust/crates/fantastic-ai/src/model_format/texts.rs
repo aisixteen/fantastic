@@ -210,6 +210,8 @@ pub(crate) const FAULT_MIXED_VALUES: &str = include_str!("res/texts/fault_mixed_
 pub(crate) const FAULT_TAG: &str = include_str!("res/texts/fault_tag.txt");
 /// A closer with nothing open: `{tag}`.
 pub(crate) const FAULT_STRAY_CLOSER: &str = include_str!("res/texts/fault_stray_closer.txt");
+/// A call whose opener is not there: `{tag}`.
+pub(crate) const FAULT_NO_OPENER: &str = include_str!("res/texts/fault_no_opener.txt");
 /// An object written as JSON text: `{path}`.
 pub(crate) const FAULT_JSON_VALUE: &str = include_str!("res/texts/fault_json_value.txt");
 /// The line before an error reply whose `reason` is the caller's own mistake: `{reason}`.

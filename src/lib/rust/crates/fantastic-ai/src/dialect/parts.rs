@@ -6,6 +6,8 @@
 use super::markup::{self, OpenTag};
 use super::{native, scan, strays, Body, Call};
 use crate::grammar::Grammar;
+use crate::model_format::fill;
+use crate::model_format::texts::FAULT_NO_OPENER;
 
 /// The bytes `start..end` of a text.
 pub type Span = (usize, usize);
@@ -362,9 +364,53 @@ pub(super) fn read(id: &str, g: &'static Grammar, form: &Blocks, text: &str) -> 
         .collect();
     strays::add(g, text, left, &ours, &mut parts);
     let around = |at: usize| around.iter().any(|a| a.until == Some(at));
-    parts.extend(strays::closers(&form.closers, left, &around));
-    parts.extend(ours);
+    let mut rest = Mask::of(left);
+    for p in ours {
+        match unopened(form, left, &p, &around) {
+            Some(read) => {
+                rest.blank((read[0].start, read[1].end));
+                parts.extend(read);
+            }
+            None => parts.push(p),
+        }
+    }
+    parts.extend(strays::closers(&form.closers, rest.text(), &around));
     whole(text, parts)
+}
+
+/// The call `p` of our JSON form, when a closer of `form` that ends no marker `around` it
+/// follows it and the two are a block of the form once its opener stands before them: the
+/// call, with what is there of its opener, and the closer, told as the opener's place.
+fn unopened(
+    form: &Blocks,
+    left: &str,
+    p: &Part,
+    around: &dyn Fn(usize) -> bool,
+) -> Option<[Part; 2]> {
+    let at = p.end + left[p.end..].len() - left[p.end..].trim_start().len();
+    let close = form.closers.iter().find(|c| left[at..].starts_with(**c))?;
+    let end = at + close.len();
+    if around(at) {
+        return None;
+    }
+    form.openers.iter().find_map(|open| {
+        let block = format!("{open}{}", &left[p.start..end]);
+        let mut pieces = (form.block)(&block).into_iter();
+        let (Some((_, What::Calls(calls))), None) = (pieces.next(), pieces.next()) else {
+            return None;
+        };
+        // an opener begun and not ended is the call's too
+        let begun = (2..open.len())
+            .rev()
+            .filter_map(|n| open.get(..n))
+            .find(|o| left[..p.start].ends_with(o))
+            .map_or(0, str::len);
+        let why = fill(FAULT_NO_OPENER, &[("tag", open.trim_end())]);
+        Some([
+            Part::new((p.start - begun, p.end), What::Calls(calls)),
+            Part::new((p.end, end), What::Fault(why, Vec::new())),
+        ])
+    })
 }
 
 /// Reads `text` in our own JSON form: a call is a JSON value of the text itself.
