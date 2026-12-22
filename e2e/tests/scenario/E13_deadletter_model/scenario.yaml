@@ -20,13 +20,13 @@ task: >-
   in a document named exactly 'report' (no extension) in the `yaml_store` agent. Then say REPORT FILED.
 
 roster:
-  - role: memory
+  - bundle: file_bridge.tools
     id: yaml_store
     sentence: A text-document memory — plain files, any format.
     verbs:
       read: "args: path — returns {path, lines: [{n, text}], version}"
       write: "args: path, bytes — stores the document"
-  - role: flaky_plant
+  - bundle: plant_probe.tools
     id: plant
 
 grants:

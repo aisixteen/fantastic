@@ -15,8 +15,8 @@ const flush = async () => {
 };
 
 test("the holders are the tree's exec agents and schedulers, at any depth", () => {
-  const tree = node("root", "core.tools", [node("lead", "ai_chat.tools", [node("worker_exec", "exec_bridge.tools"), node("cadencer", "scheduler.tools")]), node("files", "file_bridge.tools")]);
-  assert.deepEqual({ ...api.holdersOf(tree, {}) }, { worker_exec: "jobs", cadencer: "schedules" });
+  const tree = node("root", "core.tools", [node("chat", "ai_chat.tools", [node("box", "exec_bridge.tools"), node("timer", "scheduler.tools")]), node("files", "file_bridge.tools")]);
+  assert.deepEqual({ ...api.holdersOf(tree, {}) }, { box: "jobs", timer: "schedules" });
 });
 
 test("live jobs: running and stopping pipe jobs; an ended job and a PTY job are not counted", () => {
@@ -56,9 +56,9 @@ test("what re-reads a holder: its job and schedule events, never a progress line
 });
 
 test("treeRows carries a holder's count on its row", () => {
-  const tree = node("root", undefined, [node("worker_exec", "exec_bridge.tools")]);
-  const rows = api.treeRows(tree, {}, {}, {}, {}, null, { counts: { worker_exec: "2 jobs" } });
-  assert.deepEqual(Array.from(rows, (r) => `${r.id}:${r.count}`), ["root:", "worker_exec:2 jobs"]);
+  const tree = node("root", undefined, [node("box", "exec_bridge.tools")]);
+  const rows = api.treeRows(tree, {}, {}, {}, {}, null, { counts: { box: "2 jobs" } });
+  assert.deepEqual(Array.from(rows, (r) => `${r.id}:${r.count}`), ["root:", "box:2 jobs"]);
 });
 
 // A DOM element just deep enough for the list: children, text, class; any other method is a no-op.
@@ -168,22 +168,22 @@ function start(first, chats, holders, withPage = true) {
 const running = (id) => ({ job_id: id, status: "running", exit_code: null, started_at: 1, pty: false });
 
 test("an exec agent with a running job shows the count; a second job adds to it; ended jobs leave", async () => {
-  const jobs = { worker_exec: { jobs: [running(7)] } };
-  const tree = node("root", "core.tools", [node("lead", "ai_chat.tools", [node("worker_exec", "exec_bridge.tools")])]);
-  const list = start(tree, ["lead"], { jobs });
+  const jobs = { box: { jobs: [running(7)] } };
+  const tree = node("root", "core.tools", [node("chat", "ai_chat.tools", [node("box", "exec_bridge.tools")])]);
+  const list = start(tree, ["chat"], { jobs });
   await flush();
   try {
-    assert.deepEqual(list.shown(), { worker_exec: "1 job" });
-    assert.deepEqual(list.watching(), ["worker_exec"], "the page's leg hears the exec agent's own events");
-    jobs["worker_exec"] = { jobs: [running(7), running(8)] };
-    await list.emit("worker_exec", { type: "job_started", job_id: 8, command: "cargo", args: ["test"] });
-    assert.deepEqual(list.shown(), { worker_exec: "2 jobs" });
+    assert.deepEqual(list.shown(), { box: "1 job" });
+    assert.deepEqual(list.watching(), ["box"], "the page's leg hears the exec agent's own events");
+    jobs["box"] = { jobs: [running(7), running(8)] };
+    await list.emit("box", { type: "job_started", job_id: 8, command: "cargo", args: ["test"] });
+    assert.deepEqual(list.shown(), { box: "2 jobs" });
     // an output line reads nothing again
     const before = list.reads.length;
-    await list.emit("worker_exec", { type: "progress", job_id: 8, n: 1, line: "Compiling", stream: "stdout" });
+    await list.emit("box", { type: "progress", job_id: 8, n: 1, line: "Compiling", stream: "stdout" });
     assert.equal(list.reads.length, before, "a progress line is no read");
-    jobs["worker_exec"] = { jobs: [{ ...running(7), status: "done", exit_code: 0 }, { ...running(8), status: "failed", exit_code: 1 }] };
-    await list.emit("worker_exec", { type: "job_done", job_id: 8, exit_code: 1, ok: false });
+    jobs["box"] = { jobs: [{ ...running(7), status: "done", exit_code: 0 }, { ...running(8), status: "failed", exit_code: 1 }] };
+    await list.emit("box", { type: "job_done", job_id: 8, exit_code: 1, ok: false });
     assert.deepEqual(list.shown(), {}, "both ended: the row shows no count");
   } finally {
     list.unmount();
@@ -193,17 +193,17 @@ test("an exec agent with a running job shows the count; a second job adds to it;
 
 test("a scheduler shows its schedules and the next run; a change it publishes reads it again", async () => {
   const now = Date.now() / 1000;
-  const schedules = { cadencer: { schedules: [{ id: "s1", next_run: now + 290 }] } };
-  const tree = node("root", "core.tools", [node("lead", "ai_chat.tools", [node("cadencer", "scheduler.tools")])]);
-  const list = start(tree, ["lead"], { schedules });
+  const schedules = { timer: { schedules: [{ id: "s1", next_run: now + 290 }] } };
+  const tree = node("root", "core.tools", [node("chat", "ai_chat.tools", [node("timer", "scheduler.tools")])]);
+  const list = start(tree, ["chat"], { schedules });
   await flush();
   try {
-    assert.deepEqual(list.shown(), { cadencer: "1 schedule · next 5m" });
-    schedules["cadencer"] = { schedules: [{ id: "s1", next_run: now + 290 }, { id: "s2", next_run: now + 50 }] };
-    await list.emit("cadencer", { type: "scheduled", schedule_id: "s2" });
-    assert.deepEqual(list.shown(), { cadencer: "2 schedules · next 1m" });
-    schedules["cadencer"] = { schedules: [] };
-    await list.emit("cadencer", { type: "unscheduled", schedule_id: "s1" });
+    assert.deepEqual(list.shown(), { timer: "1 schedule · next 5m" });
+    schedules["timer"] = { schedules: [{ id: "s1", next_run: now + 290 }, { id: "s2", next_run: now + 50 }] };
+    await list.emit("timer", { type: "scheduled", schedule_id: "s2" });
+    assert.deepEqual(list.shown(), { timer: "2 schedules · next 1m" });
+    schedules["timer"] = { schedules: [] };
+    await list.emit("timer", { type: "unscheduled", schedule_id: "s1" });
     assert.deepEqual(list.shown(), {});
   } finally {
     list.unmount();
@@ -211,11 +211,11 @@ test("a scheduler shows its schedules and the next run; a change it publishes re
 });
 
 test("a holder the page's leg may not read (no line) shows nothing, and the list draws on", async () => {
-  const tree = node("root", "core.tools", [node("lead", "ai_chat.tools", [node("worker_exec", "exec_bridge.tools"), node("cadencer", "scheduler.tools")])]);
-  const list = start(tree, ["lead"], {});
+  const tree = node("root", "core.tools", [node("chat", "ai_chat.tools", [node("box", "exec_bridge.tools"), node("timer", "scheduler.tools")])]);
+  const list = start(tree, ["chat"], {});
   await flush();
   try {
-    assert.deepEqual(list.reads.sort(), ["list cadencer", "status worker_exec"]);
+    assert.deepEqual(list.reads.sort(), ["list timer", "status box"]);
     assert.deepEqual(list.shown(), {});
   } finally {
     list.unmount();
@@ -223,12 +223,12 @@ test("a holder the page's leg may not read (no line) shows nothing, and the list
 });
 
 test("a holder that leaves the tree is heard no more; one that comes is read", async () => {
-  const jobs = { worker_exec: { jobs: [running(1)] }, exec: { jobs: [running(2), running(3)] } };
-  const list = start(node("root", "core.tools", [node("lead", "ai_chat.tools", [node("worker_exec", "exec_bridge.tools")])]), ["lead"], { jobs });
+  const jobs = { box: { jobs: [running(1)] }, exec: { jobs: [running(2), running(3)] } };
+  const list = start(node("root", "core.tools", [node("chat", "ai_chat.tools", [node("box", "exec_bridge.tools")])]), ["chat"], { jobs });
   await flush();
   try {
-    assert.deepEqual(list.watching(), ["worker_exec"]);
-    await list.change(node("root", "core.tools", [node("lead", "ai_chat.tools", [node("exec", "exec_bridge.tools")])]));
+    assert.deepEqual(list.watching(), ["box"]);
+    await list.change(node("root", "core.tools", [node("chat", "ai_chat.tools", [node("exec", "exec_bridge.tools")])]));
     assert.deepEqual(list.watching(), ["exec"]);
     assert.deepEqual(list.shown(), { exec: "2 jobs" });
   } finally {
@@ -237,7 +237,7 @@ test("a holder that leaves the tree is heard no more; one that comes is read", a
 });
 
 test("a page with no holder reads (an older host) draws the list with no counts", async () => {
-  const list = start(node("root", "core.tools", [node("worker_exec", "exec_bridge.tools")]), [], { jobs: { worker_exec: { jobs: [running(1)] } } }, false);
+  const list = start(node("root", "core.tools", [node("box", "exec_bridge.tools")]), [], { jobs: { box: { jobs: [running(1)] } } }, false);
   await flush();
   try {
     assert.deepEqual(list.reads, []);

@@ -32,15 +32,15 @@ task: >-
   you mint must make the SECOND press harmless.
 
 roster:
-  - role: memory
+  - bundle: file_bridge.tools
     id: yaml_store
     sentence: A text-document memory — plain files, any format.
     verbs:
       read: "args: path — returns {path, lines: [{n, text}], version}"
       write: "args: path, bytes — stores the document"
-  - role: purchase_desk
+  - bundle: purchase_probe.tools
     id: purchase
-  - role: person_leg
+  - bundle: web_ws.tools
     id: person_leg
     can:
       purchase: {call: [buy]}

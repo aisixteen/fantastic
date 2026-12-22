@@ -22,8 +22,9 @@ pub fn step(id: &str) -> Option<Step> {
     STEPS.iter().find(|(i, _)| *i == id).map(|(_, s)| *s)
 }
 
-/// S01: in fit on a canvas with no cell, a click on the agents list's chat that `data.yaml` expects
-/// the page to frame (`expect.page.frames[0]`; the input path).
+/// S01: in fit on a canvas with no cell the page shows the agents list's first chat (it was
+/// blank, #905); then a click on the chat that `data.yaml` expects the page to frame
+/// (`expect.page.frames[0]`; the input path).
 fn s01_click_second_chat<'a>(ui: &'a Ui<'a>, s: &'a Scenario) -> StepFuture<'a> {
     Box::pin(async move {
         let chat = clicked_chat(s)?;
@@ -32,6 +33,16 @@ fn s01_click_second_chat<'a>(ui: &'a Ui<'a>, s: &'a Scenario) -> StepFuture<'a> 
             &format!("the agents list shows chat {chat}"),
             30.0,
             || async { Ok(list.chats().await?.contains(&chat)) },
+        )
+        .await?;
+        let first: Vec<String> = list.chats().await?.into_iter().take(1).collect();
+        if first == [chat.clone()] {
+            return Err(format!("chat {chat} is the first: a click on it shows nothing").into());
+        }
+        ui.expect(
+            &format!("the page shows the first chat {first:?} before the click"),
+            20.0,
+            || async { Ok(ui.frames().await? == first) },
         )
         .await?;
         list.click(&chat).await

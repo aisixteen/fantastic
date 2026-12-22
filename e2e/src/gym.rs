@@ -2,8 +2,9 @@
 //!
 //! Not an e2e test (those prove each organ once); a BENCHMARK. Runs the whole coder loop —
 //! the E43 trio (a file bridge, a file bridge `editor` and an exec bridge runner) driven by
-//! the live model — over Aider's polyglot-benchmark, 225 Exercism exercises across SIX
-//! languages, each a born-failing mini-repo with its OWN test suite as the objective oracle.
+//! the live model — over Aider's polyglot-benchmark, 225 Exercism exercises, each
+//! a born-failing mini-repo with its OWN test suite as the objective oracle. Every language
+//! track but JavaScript is run: its suites would install npm packages on this machine.
 //! Scored by rerunning that suite + a never-touched check on the test files. Zero kernel
 //! code. It is heavy, paid and resumable by log; it is NOT in the launcher's groups.
 //!
@@ -12,7 +13,7 @@
 //!     fantastic-e2e gym --lang all
 //!     fantastic-e2e gym --langs python,go,rust      # a subset
 //!
-//! Toolchains (pytest/go/cargo/npm/cmake/gradlew) are prechecked per language and a missing
+//! Toolchains (pytest/go/cargo/cmake/gradlew) are prechecked per language and a missing
 //! one SKIPS that language with a reason, never a crash. The clone at
 //! `tmp/repos/polyglot-benchmark` stays pristine (per-exercise workdir, cleaned).
 //! The backend is named by the environment, as for every model run (`ai::backends`).
@@ -53,8 +54,6 @@ pub struct Lang {
     pub stub_globs: Vec<&'static str>,
     /// Globs for the PROTECTED test file(s) — snapshot + must not change.
     pub test_globs: Vec<&'static str>,
-    /// One-time setup in the workdir (e.g. npm install); empty = none.
-    pub setup_cmd: Vec<&'static str>,
     /// Regexes the exec_bridge runner allows the MODEL to start (its own loop).
     pub allow: Vec<String>,
 }
@@ -63,7 +62,7 @@ fn strs(v: &[&str]) -> Vec<String> {
     v.iter().map(|s| (*s).to_string()).collect()
 }
 
-/// The six language tracks, in the order `--lang all` runs them.
+/// The five language tracks, in the order `--lang all` runs them.
 ///
 /// # Errors
 /// No python on the PATH (the python track runs it).
@@ -77,13 +76,12 @@ pub fn langs() -> Result<Vec<(&'static str, Lang)>> {
                 test_cmd: vec![interp.clone(), "-m".into(), "pytest".into(), "-q".into()],
                 stub_globs: vec!["*.py"],
                 test_globs: vec!["*_test.py"],
-                setup_cmd: vec![],
                 allow: vec![format!("{} -m pytest .*", re_escape(&interp))],
             },
         ),
         (
             "go",
-            Lang { precheck: "go".into(), test_cmd: strs(&["go", "test", "./..."]), stub_globs: vec!["*.go"], test_globs: vec!["*_test.go"], setup_cmd: vec![], allow: strs(&["go test .*"]) },
+            Lang { precheck: "go".into(), test_cmd: strs(&["go", "test", "./..."]), stub_globs: vec!["*.go"], test_globs: vec!["*_test.go"], allow: strs(&["go test .*"]) },
         ),
         (
             "rust",
@@ -92,19 +90,7 @@ pub fn langs() -> Result<Vec<(&'static str, Lang)>> {
                 test_cmd: strs(&["cargo", "test", "--", "--include-ignored"]),
                 stub_globs: vec!["src/lib.rs", "src/*.rs"],
                 test_globs: vec!["tests/*.rs"],
-                setup_cmd: vec![],
                 allow: strs(&["cargo test .*", "cargo build .*"]),
-            },
-        ),
-        (
-            "javascript",
-            Lang {
-                precheck: "npm".into(),
-                test_cmd: strs(&["npm", "test", "--silent"]),
-                stub_globs: vec!["*.js"],
-                test_globs: vec!["*.spec.js"],
-                setup_cmd: vec!["npm", "install", "--no-audit", "--no-fund", "--silent"],
-                allow: strs(&["npm test.*", "npx jest.*", "node .*"]),
             },
         ),
         (
@@ -115,7 +101,6 @@ pub fn langs() -> Result<Vec<(&'static str, Lang)>> {
                 test_cmd: strs(&["bash", "-lc", "cmake -B build -DCMAKE_BUILD_TYPE=Debug . && cmake --build build && ./build/$(basename $PWD)"]),
                 stub_globs: vec!["*.cpp", "*.h"],
                 test_globs: vec!["*_test.cpp"],
-                setup_cmd: vec![],
                 allow: strs(&["bash .*", "cmake .*", r"\./build/.*", "make.*"]),
             },
         ),
@@ -126,7 +111,6 @@ pub fn langs() -> Result<Vec<(&'static str, Lang)>> {
                 test_cmd: strs(&["./gradlew", "test", "--console=plain", "-q"]),
                 stub_globs: vec!["src/main/java/*.java"],
                 test_globs: vec!["src/test/java/*.java"],
-                setup_cmd: vec![],
                 allow: strs(&[r"\./gradlew .*"]),
             },
         ),
@@ -188,28 +172,6 @@ fn excluded(name: &str) -> bool {
 /// Copy the exercise INTO the workdir, minus solution/doc/build folders.
 fn copy_exercise(from: &Path, to: &Path) -> std::io::Result<()> {
     crate::oslayer::copy_tree_skipping(from, to, &EXCLUDE)
-}
-
-/// JS ships most tests `xit`-skipped (Exercism's learner convention), which makes a "pass"
-/// check only the 2 active cases — a weak oracle. Enable them ALL in the WORKDIR copy (the
-/// pristine clone is untouched; the never-touched check snapshots THIS enabled version).
-fn enable_all_tests(lang: &str, cwd: &Path) -> Result<()> {
-    if lang != "javascript" {
-        return Ok(());
-    }
-    let (xit, xtest, skip) = (
-        Regex::new(r"\bxit\s*\(")?,
-        Regex::new(r"\bxtest\s*\(")?,
-        Regex::new(r"\b(it|test|describe)\.skip\s*\(")?,
-    );
-    for spec in matches(&["*.spec.js"], cwd) {
-        let t = std::fs::read_to_string(&spec)?;
-        let t = xit.replace_all(&t, "it(");
-        let t = xtest.replace_all(&t, "test(");
-        let t = skip.replace_all(&t, "$1(");
-        std::fs::write(&spec, t.as_ref())?;
-    }
-    Ok(())
 }
 
 fn instructions(ex: &Path) -> String {
@@ -388,9 +350,8 @@ async fn one(env: &Env, ex: &Path, lang: &str) -> Result<Row> {
     let work = rig.work.clone();
     let res = async {
         copy_exercise(ex, &work)?;
-        enable_all_tests(lang, &work)?; // JS: unskip before we snapshot the baseline
-                                        // snapshot the PROTECTED test files FROM THE WORKDIR (post-transform) — the never-touched
-                                        // check compares the model's result against exactly this. Keyed by RELATIVE path.
+        // snapshot the PROTECTED test files FROM THE WORKDIR — the never-touched check compares
+        // the model's result against exactly this. Keyed by RELATIVE path.
         let protected: Vec<(String, String)> = matches(&l.test_globs, &work)
             .iter()
             .map(|p| {
@@ -409,11 +370,6 @@ async fn one(env: &Env, ex: &Path, lang: &str) -> Result<Row> {
             .iter()
             .map(|p| rel(p, &work))
             .collect();
-        if let Some((prog, args)) = l.setup_cmd.split_first() {
-            let mut c = tokio::process::Command::new(prog);
-            c.args(args).current_dir(&work).kill_on_drop(true);
-            let _ = tokio::time::timeout(Duration::from_secs(600), c.output()).await;
-        }
         rig.file_agent(FB, ".", None).await?;
         rig.file_agent("editor", ".", None).await?;
         rig.exec_agent(
@@ -723,7 +679,7 @@ fn parse_lane(text: &str, lang: &str, ex: &str) -> Row {
 
 async fn run(a: Args) -> Result<i32> {
     let rt = runtime(&a.runtime)?;
-    let names: Vec<&str> = ["python", "go", "rust", "javascript", "cpp", "java"].to_vec();
+    let names: Vec<&str> = ["python", "go", "rust", "cpp", "java"].to_vec();
     let mut work = match work_list(&a, &names) {
         Ok(w) => w,
         Err(e) => {
@@ -1024,29 +980,6 @@ mod tests {
     }
 
     #[test]
-    fn every_javascript_skip_is_lifted() {
-        let d = tree(&[]);
-        std::fs::write(
-            d.join("a.spec.js"),
-            "xit('a', f); xtest ('b', f); describe.skip('c', f); it.skip(\"d\", f); xitx(1)",
-        )
-        .unwrap();
-        enable_all_tests("javascript", &d).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(d.join("a.spec.js")).unwrap(),
-            "it('a', f); test('b', f); describe('c', f); it(\"d\", f); xitx(1)"
-        );
-        std::fs::write(d.join("b.spec.js"), "xit(1)").unwrap();
-        enable_all_tests("go", &d).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(d.join("b.spec.js")).unwrap(),
-            "xit(1)",
-            "only javascript is rewritten"
-        );
-        let _ = std::fs::remove_dir_all(d);
-    }
-
-    #[test]
     fn the_task_names_the_exact_start_payload_and_the_protected_files() {
         let l = lang_of("go").unwrap();
         let t = task_of(
@@ -1126,7 +1059,6 @@ mod tests {
             test_cmd: strs(&["sh", "-c", "echo first; echo 'all green'; exit 0"]),
             stub_globs: vec![],
             test_globs: vec![],
-            setup_cmd: vec![],
             allow: vec![],
         };
         assert_eq!(run_suite(&l, &d).await, (true, "all green".to_string()));

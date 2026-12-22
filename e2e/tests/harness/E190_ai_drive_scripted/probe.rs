@@ -23,7 +23,7 @@
 //!      the one that only SAYS it did fails (its refusal, which echoes the run's random
 //!      temp dir, is not a document that could hold the answer); `user_actions` (the
 //!      chat's proposal to the person pressed twice, the desk sells once), `ledger` (one named
-//!      dispense repeated is one coin) and `compose` (the compute role boots, no digest
+//!      dispense repeated is one coin) and `compose` (its exec_bridge boots, no digest
 //!      no pass) ride the same scripted model.
 
 use fantastic_e2e::ai::backends::Backend;
@@ -298,18 +298,18 @@ async fn scenarios(spec: &KernelSpec, ctx: &Ctx, rt: &str, c: &mut Checks) -> Re
     let out = scenario::play(&dl, rt, spec, &Backend::scripted(&m.url(), MODEL), 40.0).await?;
     c.need(out == Outcome::Pass(format!("{rt} kernel")), format!("5e: three pump runs from one call, the report filed: {out:?}"));
 
-    // 5f · compose: its roster (a compute role with the runner's interpreter) boots, and a
+    // 5f · compose: its roster (an exec_bridge with the runner's interpreter) boots, and a
     // model that computes nothing fails on the digest it cannot know
-    println!("\n── 5f · compose: the compute role boots; a model that computes nothing fails ──");
+    println!("\n── 5f · compose: its exec_bridge boots; a model that computes nothing fails ──");
     let cp = scenario::load(&ctx.repo.join("e2e/tests/scenario/E11_compose"))?;
     let m = model(|_| format!("DONE\n{DONE_CALL}")).await?;
     let out = scenario::play(&cp, rt, spec, &Backend::scripted(&m.url(), MODEL), 5.0).await?;
     c.need(out == Outcome::Fail(format!("{rt} kernel")), format!("5f: no digest, no pass: {out:?}"));
 
-    // 5g · a scenario's role no compiled kernel plays is named, not guessed
+    // 5g · a scenario's bundle no compiled kernel carries is named, not guessed
     let mut odd = sc.clone();
-    odd["roster"] = json!([{"role": "teleporter", "id": "t"}]);
+    odd["roster"] = json!([{"bundle": "teleporter.tools", "id": "t"}]);
     let out = scenario::play(&odd, rt, spec, &Backend::scripted("http://127.0.0.1:9/v1", MODEL), 1.0).await?;
-    c.need(out == Outcome::Skip(format!("{rt} cannot play ['teleporter']")), format!("5g: an unplayable role is a named skip: {out:?}"));
+    c.need(out == Outcome::Skip(format!("{rt} has no ['teleporter.tools']")), format!("5g: a bundle that is not there is a named skip: {out:?}"));
     Ok(())
 }

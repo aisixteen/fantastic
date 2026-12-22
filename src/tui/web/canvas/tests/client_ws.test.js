@@ -36,11 +36,11 @@ test("status_and_schedules_are_plain_verbs_on_the_holder", async () => {
   const ws = new Ws({ url: "ws://h/c/ws", canvas: "c", socket: f.factory });
   const s = f.last();
   s.open();
-  const a = ws.status("worker_exec");
-  const b = ws.schedules("cadencer");
+  const a = ws.status("box");
+  const b = ws.schedules("timer");
   const calls = s.frames("call");
-  assert.deepEqual(calls[0], { type: "call", target: "worker_exec", payload: { type: "status" }, id: calls[0]["id"] });
-  assert.deepEqual(calls[1], { type: "call", target: "cadencer", payload: { type: "list" }, id: calls[1]["id"] });
+  assert.deepEqual(calls[0], { type: "call", target: "box", payload: { type: "status" }, id: calls[0]["id"] });
+  assert.deepEqual(calls[1], { type: "call", target: "timer", payload: { type: "list" }, id: calls[1]["id"] });
   s.push({ type: "reply", id: calls[0]["id"], data: ACK });
   s.push({ type: "event", payload: { type: "settle", re: calls[0]["id"], status: "ok", data: { jobs: [] } } });
   const refusal = { error: "no line", reason: "unauthorized" };
@@ -48,10 +48,10 @@ test("status_and_schedules_are_plain_verbs_on_the_holder", async () => {
   assert.deepEqual(await a, { jobs: [] });
   assert.deepEqual(await b, refusal, "a leg with no line on the scheduler: the refusal is the answer");
   // #1290: one job's full row, and the agent's monitors
-  ws.status("worker_exec", 7);
-  ws.monitors("worker_exec");
+  ws.status("box", 7);
+  ws.monitors("box");
   const more = s.frames("call").slice(2);
-  assert.deepEqual(more.map((c) => [c.target, c.payload]), [["worker_exec", { type: "status", job_id: 7 }], ["worker_exec", { type: "monitors" }]]);
+  assert.deepEqual(more.map((c) => [c.target, c.payload]), [["box", { type: "status", job_id: 7 }], ["box", { type: "monitors" }]]);
   ws.close();
 });
 
@@ -79,7 +79,7 @@ test("a_call_made_with_no_socket_waits_over_a_failed_attempt_and_goes_once", asy
   f.last().open();
   f.last().drop();
   let answer = null;
-  const p = ws.call("lead", { type: "send", text: "do it" }).then((r) => (answer = r));
+  const p = ws.call("chat", { type: "send", text: "do it" }).then((r) => (answer = r));
   const none = f.sockets.length;
   await tick(5);
   assert.equal(f.sockets.length, none + 1);
@@ -94,7 +94,7 @@ test("a_call_made_with_no_socket_waits_over_a_failed_attempt_and_goes_once", asy
   assert.deepEqual(answer, { re: 4 });
   // the socket ended for good: what still waits never hangs
   f.last().drop();
-  const q = ws.call("lead", { type: "stop" });
+  const q = ws.call("chat", { type: "stop" });
   ws.close();
   assert.equal((await q).reason, "transport_error");
 });

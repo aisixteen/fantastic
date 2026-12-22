@@ -53,14 +53,14 @@ pub struct Backend {
     /// The ref this plug's key is read from in the run's `creds` store, or `None` for
     /// a keyless plug. The backend never reads the environment: the STORE does.
     pub key_ref: Option<String>,
-    roles: Mutex<BTreeMap<String, String>>,
-    /// First-asked order of `roles`.
+    models: Mutex<BTreeMap<String, String>>,
+    /// First-asked order of `models`.
     order: Mutex<Vec<String>>,
 }
 
-/// The same name as a role key: any non-alphanumeric char becomes `_`, upper-cased.
-fn role_key(role: &str) -> String {
-    role.chars()
+/// An agent id in a variable's name: any non-alphanumeric char becomes `_`, upper-cased.
+fn id_key(id: &str) -> String {
+    id.chars()
         .map(|c| {
             if c.is_alphanumeric() || c == '_' {
                 c
@@ -83,7 +83,7 @@ impl Backend {
             extra: Map::new(),
             requires: Vec::new(),
             key_ref: None,
-            roles: Mutex::new(BTreeMap::new()),
+            models: Mutex::new(BTreeMap::new()),
             order: Mutex::new(Vec::new()),
         }
     }
@@ -106,59 +106,58 @@ impl Backend {
         b
     }
 
-    /// The model a ROLE gets. `FANTASTIC_AI_MODEL` is the default for every AI;
-    /// `FANTASTIC_AI_MODEL_<ROLE>` overrides it for that role only. Roles are plain
-    /// strings, none is hard-coded, and an unknown role or an empty override gets the
-    /// default. A plug that names no model names none for any role.
+    /// The model the agent `id` gets. `FANTASTIC_AI_MODEL` is the default for every AI;
+    /// `FANTASTIC_AI_MODEL_<ID>` overrides it for that agent only. An id with no override,
+    /// or an empty one, gets the default. A plug that names no model names none for any.
     #[must_use]
-    pub fn model_for_with(&self, role: Option<&str>, env: Env<'_>) -> String {
-        let Some(role) = role.filter(|r| !r.is_empty()) else {
+    pub fn model_for_with(&self, id: Option<&str>, env: Env<'_>) -> String {
+        let Some(id) = id.filter(|i| !i.is_empty()) else {
             return self.model.clone();
         };
         if self.model.is_empty() {
             return self.model.clone();
         }
-        let model = env(&format!("FANTASTIC_AI_MODEL_{}", role_key(role)))
+        let model = env(&format!("FANTASTIC_AI_MODEL_{}", id_key(id)))
             .filter(|m| !m.is_empty())
             .unwrap_or_else(|| self.model.clone());
         if self
-            .roles
+            .models
             .lock()
-            .expect("roles")
-            .insert(role.to_string(), model.clone())
+            .expect("models")
+            .insert(id.to_string(), model.clone())
             .is_none()
         {
-            self.order.lock().expect("roles").push(role.to_string());
+            self.order.lock().expect("models").push(id.to_string());
         }
         model
     }
 
     /// [`Backend::model_for_with`] over this process's environment.
     #[must_use]
-    pub fn model_for(&self, role: Option<&str>) -> String {
-        self.model_for_with(role, &|k| std::env::var(k).ok())
+    pub fn model_for(&self, id: Option<&str>) -> String {
+        self.model_for_with(id, &|k| std::env::var(k).ok())
     }
 
-    /// `(role, model)` for each role asked about so far, in first-asked order — a probe
-    /// prints it as its "role -> model" header.
+    /// `(id, model)` for each agent asked about so far, in first-asked order — a probe
+    /// prints it as its "id -> model" header.
     #[must_use]
-    pub fn roles_used(&self) -> Vec<(String, String)> {
-        let roles = self.roles.lock().expect("roles");
+    pub fn models_used(&self) -> Vec<(String, String)> {
+        let models = self.models.lock().expect("models");
         self.order
             .lock()
-            .expect("roles")
+            .expect("models")
             .iter()
-            .map(|r| (r.clone(), roles[r].clone()))
+            .map(|i| (i.clone(), models[i].clone()))
             .collect()
     }
 
     /// The record fields for `create_agent`. Merged over by the probe's own wiring
-    /// (grants, ids), never the reverse. With a `role`, `model` is that role's.
+    /// (grants, ids), never the reverse. With an `id`, `model` is that agent's.
     #[must_use]
-    pub fn record(&self, role: Option<&str>, overrides: &Map<String, Value>) -> Map<String, Value> {
+    pub fn record(&self, id: Option<&str>, overrides: &Map<String, Value>) -> Map<String, Value> {
         let mut meta = Map::new();
         meta.insert("handler_module".into(), json!(self.handler_module));
-        meta.insert("model".into(), json!(self.model_for(role)));
+        meta.insert("model".into(), json!(self.model_for(id)));
         meta.extend(self.extra.clone());
         if let Some(r) = &self.key_ref {
             // THE KEY, by reference: the backend reads it from `creds` per request.
@@ -693,20 +692,20 @@ mod tests {
     }
 
     #[test]
-    fn a_role_gets_its_own_model_when_one_is_named() {
+    fn an_agent_gets_its_own_model_when_one_is_named() {
         let e = env_of(&[
             ("FANTASTIC_AI_MODEL", "base"),
             ("FANTASTIC_AI_MODEL_SUB_AI", "small"),
         ]);
         let b = backend_in("ollama", &e, &dir()).unwrap();
         assert_eq!(b.model_for_with(Some("sub-ai"), &e), "small");
-        assert_eq!(b.model_for_with(Some("lead"), &e), "base");
+        assert_eq!(b.model_for_with(Some("ai"), &e), "base");
         assert_eq!(b.model_for_with(None, &e), "base");
         assert_eq!(
-            b.roles_used(),
+            b.models_used(),
             [
                 ("sub-ai".to_string(), "small".to_string()),
-                ("lead".to_string(), "base".to_string())
+                ("ai".to_string(), "base".to_string())
             ]
         );
     }

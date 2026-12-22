@@ -51,6 +51,15 @@ impl Record {
         }
     }
 
+    /// Why it was not captured; `None` for a kept state.
+    #[must_use]
+    pub fn missed(&self) -> Option<&str> {
+        match self {
+            Self::Captured { .. } => None,
+            Self::NotCaptured { reason, .. } => Some(reason),
+        }
+    }
+
     /// Its `run.json` entry.
     #[must_use]
     pub fn json(&self) -> Value {
@@ -66,7 +75,8 @@ impl Record {
 }
 
 /// The run's one verdict: `(ok, note)`. It fails on any spec problem and when nothing was
-/// captured; a state NOT CAPTURED is reported, not failed. The note counts and lists.
+/// captured; a state NOT CAPTURED is reported here and judged by its case. The note counts and
+/// lists.
 #[must_use]
 pub fn verdict(records: &[Record]) -> (bool, String) {
     let kept = records

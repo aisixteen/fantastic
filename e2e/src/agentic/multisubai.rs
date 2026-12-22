@@ -392,7 +392,7 @@ async fn build(rig: &Rig, bk: &Backend, p: &Puzzle, ctx: u64) -> Result<()> {
     notes_agent(rig).await?;
     oracle_agents(k, p).await?;
     for (i, sid) in SOLVERS.iter().enumerate() {
-        make_chat(k, bk, &solver_chat(sid, i, ctx), None, None).await?;
+        make_chat(k, bk, &solver_chat(sid, i, ctx), None).await?;
     }
     peer_lines(k).await
 }
@@ -1221,7 +1221,7 @@ async fn build_on(rig: &Rig, bk: &Backend, kn: &Knobs, limits: &Limits) -> Resul
         bcan.remove(*t);
     }
     brain.extend(memstore::ai_memory_meta(&bcan));
-    make_chat(k, bk, &brain, None, None).await?;
+    make_chat(k, bk, &brain, None).await?;
     // The BUILDER — the pass that walks away.
     let present: BTreeSet<String> = wire::agent_ids(k).await?.into_iter().collect();
     // the creator's window is its own (`BUILDER_CTX`), the brain's is `limits.ctx` (`CTX`)

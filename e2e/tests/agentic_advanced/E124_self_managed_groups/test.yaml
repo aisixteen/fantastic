@@ -3,9 +3,9 @@
 #
 # REQUIRED FROM THE OPERATOR, never set here (an `env:` value below would win over
 # the operator's): MAX_GROUPS (how many groups the master may run at once — run it
-# twice, 1 and 3), and FANTASTIC_AI_MODEL with FANTASTIC_AI_MODEL_MASTER /
-# FANTASTIC_AI_MODEL_WORKER for a model per role (unset role variables fall back to
-# FANTASTIC_AI_MODEL). The exercises come from the gym's polyglot-benchmark clone.
+# twice, 1 and 3), and FANTASTIC_AI_MODEL with FANTASTIC_AI_MODEL_AI (the
+# master, `ai`) / FANTASTIC_AI_MODEL_G_K__WORKER (every `g<k>_worker`) for a model per
+# agent (unset, each falls back to FANTASTIC_AI_MODEL). The exercises come from the gym's polyglot-benchmark clone.
 id: self_managed_groups
 group: agentic_advanced
 title: a master AI runs up to MAX_GROUPS worker groups from its prompt alone — no group code, no harness-built group — within the bound, no orphans, every suite green, its prompt bounded

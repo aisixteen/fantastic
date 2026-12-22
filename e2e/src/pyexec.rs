@@ -1,7 +1,7 @@
 //! THE PYTHON THE HARNESS RUNS — one owner.
 //!
 //! The exec bridge runs `python -m pytest` on the coding exercises, and a scenario's
-//! `compute` role permits the runner's own interpreter: both need an absolute path to
+//! `exec_bridge.tools` agent permits the runner's own interpreter: both need an absolute path to
 //! one. It is found on the `PATH` (`python3`, then `python`), never guessed.
 
 use std::path::PathBuf;

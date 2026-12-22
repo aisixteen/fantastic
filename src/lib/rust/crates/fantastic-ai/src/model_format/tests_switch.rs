@@ -12,6 +12,7 @@ use tempfile::TempDir;
 use super::cache::RenderCache;
 use super::model_id::{model_of, note_seen};
 use super::tests_cache::{plain, run, type_of, Done, Opts, Renderer, Tags, QWEN as QWEN_TYPE};
+use super::tests_determinism::Of;
 use super::tests_trace::{
     answered, chat_on, names, set_model, traces_of, Scripted, Step, PLAIN, QWEN,
 };
@@ -242,6 +243,26 @@ fn back_gives_identical_bytes() {
     assert_eq!(h2.messages, h1.messages);
     assert_eq!(h2.rows, 0, "the return renders nothing");
     assert_eq!(h2.kept, m.len(), "H's chain was kept across the D pass");
+}
+
+/// Every declared dialect: away to another type and back, and over a new, empty cache (what
+/// a restart leaves), the view's bytes are the first view's.
+#[test]
+fn every_dialect_gives_identical_bytes_back_and_after_a_restart() {
+    let m = view(&stored(), &arriving());
+    for id in crate::dialect::ids() {
+        let r = Of(super::of(id));
+        let away = Of(super::of(if id == "qwen3" { DEFAULT } else { "qwen3" }));
+        let c = <RenderCache>::new();
+        let first = run(&c, &r, &m, &model(id));
+        run(&c, &away, &m, &model("away"));
+        let back = run(&c, &r, &m, &model(id));
+        assert_eq!(back.messages, first.messages, "{id}: back");
+        assert_eq!(back.rows, 0, "{id}: the return renders nothing");
+        let restarted = run(&<RenderCache>::new(), &r, &m, &model(id));
+        assert_eq!(restarted.messages, first.messages, "{id}: a restart");
+        assert_eq!(restarted.links, first.links, "{id}: a restart's links");
+    }
 }
 
 // M8

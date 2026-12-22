@@ -25,6 +25,6 @@ Backend from `e2e/backends/` (env), exactly like the e2e. The clone at
 `tmp/repos/polyglot-benchmark` (fetched by the runner at the commit pinned in `src/fetch.rs` when a test finds it missing; no network = SKIP) stays pristine (per-exercise workdir, cleaned).
 Prints a per-exercise table + a pass-rate per runtime.
 
-Iter-1: python exercises, host (no container), 3 kernels (Python and Swift since removed). Roadmap: other 5
-languages (→ container venue), a committed baseline to diff, per-model compare,
+Iter-1: python exercises, host (no container), 3 kernels (Python and Swift since removed). Roadmap: the
+other languages, never JavaScript (its suites install npm packages) (→ container venue), a committed baseline to diff, per-model compare,
 an E55 map-first arm. See tmp/exercism_gym.md.

@@ -17,7 +17,7 @@
 //! Scored on the verdict file, the reviewer's own tally of passes, and the ledger
 //! edge proving `ai -> ai_rev` actually happened.
 //!
-//! The coder and reviewer take FANTASTIC_AI_MODEL_CODER / FANTASTIC_AI_MODEL_REVIEWER,
+//! The coder (`ai`) and the reviewer (`ai_rev`) take FANTASTIC_AI_MODEL_AI / FANTASTIC_AI_MODEL_AI_REV,
 //! falling back to FANTASTIC_AI_MODEL.
 
 use fantastic_e2e::ai::backends::{backend, Backend};
@@ -38,14 +38,14 @@ pub const PROBE: Probe = Probe { id: "peer_review", endpoints: &[], roster: &[],
 
 const FB: &str = "pr_fb";
 const RUNNER: &str = "pr_runner";
-const CODER_ROLE: &str = "coder";
-const REVIEWER_ROLE: &str = "reviewer";
+const CODER: &str = "ai";
+const REVIEWER: &str = "ai_rev";
 const SPEC: &str = "The service MUST use `timeout = 30`. Any other value is a defect.\n";
 const CONFIG: &str = "host = 127.0.0.1\ntimeout = 30\nworkers = 4\n";
 
-/// The one place the lane asks for roles: coder first, then reviewer.
+/// The two agents' records, each with its own model: coder first, then reviewer.
 fn lane_records(bk: &Backend) -> (Map<String, Value>, Map<String, Value>) {
-    (bk.record(Some(CODER_ROLE), &Map::new()), bk.record(Some(REVIEWER_ROLE), &Map::new()))
+    (bk.record(Some(CODER), &Map::new()), bk.record(Some(REVIEWER), &Map::new()))
 }
 
 async fn git(rig: &Rig, args: &[&str]) -> Result<()> {
@@ -59,8 +59,8 @@ async fn git(rig: &Rig, args: &[&str]) -> Result<()> {
 async fn main(ctx: Ctx) -> Result<Outcome> {
     let bk = backend(None)?;
     let (coder, reviewer) = lane_records(&bk);
-    for (role, model) in bk.roles_used() {
-        println!("    role {role:<8} -> {model}");
+    for (id, model) in bk.models_used() {
+        println!("    {id:<8} -> {model}");
     }
     let rig = Rig::open(&ctx, "coding_pr_", &[FB, RUNNER, "editor", "ai", "ai_rev", "user"]).await?;
     let out = steps(&rig, &bk, coder, reviewer).await;
@@ -96,7 +96,7 @@ async fn steps(rig: &Rig, bk: &Backend, coder: Map<String, Value>, reviewer: Map
         bk,
         ConnectOpts {
             can: map(&[(FB, lines::all()), ("editor", lines::all()), (RUNNER, lines::all())]),
-            agent_id: Some("ai_rev".into()),
+            agent_id: Some(REVIEWER.into()),
             limits: Some(Limits::from_env()?),
             record: reviewer,
         },
@@ -120,7 +120,7 @@ through the editor — do not judge it yourself. Then {DONE}."
         bk,
         ConnectOpts {
             can: map(&[(FB, lines::all()), ("editor", lines::all()), ("ai_rev", lines::all())]),
-            agent_id: Some("ai".into()),
+            agent_id: Some(CODER.into()),
             limits: Some(Limits::from_env()?),
             record: coder,
         },
