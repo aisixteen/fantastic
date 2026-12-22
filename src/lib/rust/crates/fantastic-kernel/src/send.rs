@@ -1952,18 +1952,27 @@ impl Kernel {
                 .filter(|a| a.is_remote())?;
             return self.watch_peer(&remote, watcher_id).await;
         };
-        if let Some(orig) = current_sender() {
-            if let Some(denial) = self.gate(&orig, "watch", &src) {
+        let by = current_sender();
+        if let Some(orig) = &by {
+            if let Some(denial) = self.gate(orig, "watch", &src) {
                 return Some(denial);
             }
         }
         if let Some(r) = self.no_consumer(&watcher_id, src_id) {
             return Some(r);
         }
-        {
-            src.add_watcher(&watcher_id);
-        }
+        src.add_watcher(&watcher_id, by.as_ref());
         None
+    }
+
+    /// Does the watch `w` on `target` still stand: its asker's lines allow `watch` now, as
+    /// they did when it asked? Asked at each delivery, so a line taken away anywhere above
+    /// the asker ends it at once.
+    fn still_watches(&self, w: &crate::agent::Watcher, target: &Agent) -> bool {
+        w.by.as_ref().is_none_or(|by| {
+            let act = crate::authz::solver::Act::Call("watch".to_string());
+            self.allowed(by, &act, target)
+        })
     }
 
     /// A WATCHER MUST ALREADY BE A READER: a lazily created inbox would be a
@@ -2157,7 +2166,8 @@ impl Kernel {
             );
         }
         let watchers = target.watchers();
-        for w in watchers.iter() {
+        for w in watchers.iter().filter(|w| self.still_watches(w, target)) {
+            let w = &w.id;
             let Some(tx) = self.inboxes.get(w).map(|e| e.clone()) else {
                 continue;
             };
@@ -2211,7 +2221,8 @@ impl Kernel {
             );
         }
         let watchers = target.watchers();
-        for w in watchers.iter() {
+        for w in watchers.iter().filter(|w| self.still_watches(w, target)) {
+            let w = &w.id;
             // the sender is taken out of the map first: no map guard is held
             // across the delivery
             let Some(tx) = self.inboxes.get(w).map(|e| e.clone()) else {

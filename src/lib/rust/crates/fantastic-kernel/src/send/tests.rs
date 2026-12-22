@@ -149,6 +149,36 @@ async fn unwatch_stops_fanout() {
     );
 }
 
+/// #1324: a watch lasts as long as its asker's line: once the line is gone nothing more is
+/// mirrored to the reader it registered; the operator's own watch goes on.
+#[tokio::test]
+async fn a_watch_ends_with_the_line_it_was_asked_under() {
+    let kernel = Arc::new(Kernel::new());
+    let root = make_agent("kernel_state");
+    kernel.register(Arc::clone(&root));
+    kernel.set_root(root);
+    let src = AgentId::from("src");
+    kernel.register(granted("src", Some("kernel_state"), json!({})));
+    let line = json!({"src": {"call": ["watch"]}});
+    kernel.register(granted("spy", Some("kernel_state"), line));
+    let mut spy = kernel.ensure_inbox(&AgentId::from("spy_reader"));
+    let mut op = kernel.ensure_inbox(&AgentId::from("op_reader"));
+    let asked = kernel.watch(&src, AgentId::from("spy_reader"));
+    let refused = crate::test_support::as_agent(AgentId::from("spy"), asked).await;
+    assert!(refused.is_none(), "{refused:?}");
+    crate::send::as_operator(kernel.watch(&src, AgentId::from("op_reader"))).await;
+    let say = |n: i64| crate::send::as_operator(kernel.emit(&src, json!({"type": "say", "n": n})));
+    say(1).await;
+    assert_eq!(spy.try_recv().expect("mirrored").payload["n"], 1);
+    kernel
+        .edit_can(&AgentId::from("spy"), |c, _| Ok(c.remove("src").is_some()))
+        .expect("edited");
+    say(2).await;
+    assert!(spy.try_recv().is_none(), "mirrored without a line");
+    assert_eq!(op.try_recv().expect("mirrored").payload["n"], 1);
+    assert_eq!(op.try_recv().expect("mirrored").payload["n"], 2);
+}
+
 /// An emit onto ANOTHER agent's inbox needs an `emit` line in the emitter's
 /// `can`; a denied emit is dropped. Emitting on your own inbox is position, so
 /// every bundle publishes with no line.
@@ -608,7 +638,7 @@ async fn an_ungranted_agent_cannot_watch_another() {
         "the unknown answer"
     );
     // ...and nothing was registered, so no payload can ever reach it.
-    assert!(!secret.watchers().contains(&AgentId::from("nosy")));
+    assert!(!secret.watchers().iter().any(|w| w.id.as_str() == "nosy"));
 }
 
 #[tokio::test]
@@ -628,7 +658,7 @@ async fn an_operator_watch_stays_ungated() {
             .await
             .is_none()
     );
-    assert!(src.watchers().contains(&AgentId::from("cli")));
+    assert!(src.watchers().iter().any(|w| w.id.as_str() == "cli"));
 }
 
 #[tokio::test]
@@ -725,7 +755,7 @@ async fn no_origin_scope_neither_watches_nor_emits() {
     .await
     .unwrap();
     assert_eq!(watched, Some(crate::refusal::unknown_agent("src")));
-    assert!(!src.watchers().contains(&AgentId::from("cli")));
+    assert!(!src.watchers().iter().any(|w| w.id.as_str() == "cli"));
     assert!(
         rx.try_recv().is_none(),
         "an emit with no origin scope landed"
@@ -741,7 +771,7 @@ async fn no_origin_scope_neither_watches_nor_emits() {
     }))
     .await
     .unwrap();
-    assert!(src.watchers().contains(&AgentId::from("cli")));
+    assert!(src.watchers().iter().any(|w| w.id.as_str() == "cli"));
     assert_eq!(
         rx.try_recv().expect("the shell's emit").payload["type"],
         "shell"
@@ -1281,7 +1311,8 @@ async fn a_registered_agent_without_a_reader_cannot_be_a_watcher() {
             .get(&AgentId::from("src"))
             .expect("src")
             .watchers()
-            .contains(&AgentId::from("ghost")),
+            .iter()
+            .any(|w| w.id.as_str() == "ghost"),
         "a refused watch registered the mirror anyway"
     );
 }
