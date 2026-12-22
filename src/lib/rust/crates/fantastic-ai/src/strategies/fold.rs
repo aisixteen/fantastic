@@ -147,7 +147,38 @@ fn named_in(rows: &[Value], chain: &[usize]) -> (Vec<String>, Vec<String>) {
         })
         .collect::<Vec<_>>()
         .join("\n");
-    named(&text)
+    let (files, idents) = named(&text);
+    // AN AGENT'S OR A TASK'S ID IS A NAME, of no fixed shape: it is read where a row holds one
+    // as an id, in a reply or a call, and where a call was sent
+    let targets = chain
+        .iter()
+        .filter(|&&i| rows[i].get("role").and_then(Value::as_str) == Some("assistant"))
+        .flat_map(|&i| {
+            crate::tool_parse::calls_of(
+                crate::grammar::Grammar::shipped(),
+                crate::folds::row_content(&rows[i]),
+            )
+        })
+        .filter_map(|c| Some(c.arguments.get("target_id")?.as_str()?.to_string()));
+    let idents: BTreeSet<String> = id_re()
+        .captures_iter(&text)
+        .map(|c| c[1].to_string())
+        .chain(targets)
+        .filter(|id| is_state_id(id))
+        .chain(idents)
+        .collect();
+    (files, idents.into_iter().collect())
+}
+
+/// The value of a JSON object's `id`.
+fn id_re() -> &'static regex::Regex {
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    RE.get_or_init(|| regex::Regex::new(r#""id"\s*:\s*"([^"\\]+)""#).expect("id pattern"))
+}
+
+/// An id counts as state only with a letter AND a digit: a bare number or a word is not.
+fn is_state_id(s: &str) -> bool {
+    s.chars().any(|c| c.is_ascii_digit()) && s.chars().any(|c| c.is_ascii_alphabetic())
 }
 
 /// The files and identifiers `text` names, each once, sorted.
@@ -176,9 +207,6 @@ const IDENTS: usize = 20;
 fn dropped_state(rows: &[Value], chain: &[usize], seen: &str, summary: &str) -> Vec<String> {
     let (files, idents) = named_in(rows, chain);
     let shown = |item: &String| seen.contains(item.as_str());
-    let state_id = |s: &String| {
-        s.chars().any(|c| c.is_ascii_digit()) && s.chars().any(|c| c.is_ascii_alphabetic())
-    };
     files
         .into_iter()
         .filter(|f| f.contains('/') && shown(f))
@@ -186,7 +214,7 @@ fn dropped_state(rows: &[Value], chain: &[usize], seen: &str, summary: &str) -> 
         .chain(
             idents
                 .into_iter()
-                .filter(|i| state_id(i) && shown(i))
+                .filter(|i| is_state_id(i) && shown(i))
                 .take(IDENTS),
         )
         .filter(|item| !summary.contains(item.as_str()))
@@ -1145,5 +1173,33 @@ mod tests {
         let dp = Pass::for_test(p.clone());
         summarize(&dp, &rows, &[0], None).await.unwrap();
         assert_eq!(p.asked.lock().unwrap().len(), 1, "asked for a false path");
+    }
+
+    /// The ids of agents and tasks as the kernel mints them and the chat names them (#1319):
+    /// one the summary drops is asked for, and the index names it.
+    #[tokio::test]
+    async fn an_agent_and_a_task_the_summary_drops_are_asked_for() {
+        let call = crate::tests::call_text(
+            "send",
+            json!({"target_id": "helper_0d4e5f", "payload": {"type": "reflect"}})
+                .as_object()
+                .unwrap(),
+        );
+        let rows = vec![
+            json!({"role": "user", "id": 1, "content": "[reply to 7 · kernel create_agent]\n{\"id\":\"worker_1a2b3c\",\"handler_module\":\"w.tools\"}"}),
+            json!({"role": "user", "id": 2, "content": "[reply to 8 · tasks add]\n{\"id\": \"fix-12\", \"state\": \"open\"}"}),
+            json!({"role": "assistant", "id": 3, "content": call}),
+        ];
+        let full = "T\n\nSTATE: worker_1a2b3c, helper_0d4e5f awaited, fix-12 open";
+        let p = Scripted::new(&["T\n\nDONE: all\nSTATE: none", full], 0);
+        let dp = Pass::for_test(p.clone());
+        summarize(&dp, &rows, &[0, 1, 2], None).await.unwrap();
+        let asked = p.asked.lock().unwrap();
+        assert_eq!(asked.len(), 2, "one re-summarise");
+        let index = mechanical_index(&rows, &[0, 1, 2]);
+        for id in ["worker_1a2b3c", "helper_0d4e5f", "fix-12"] {
+            assert!(asked[1].1.contains(id), "{id}: {}", asked[1].1);
+            assert!(index.contains(id), "{id}: {index}");
+        }
     }
 }
