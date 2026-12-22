@@ -73,11 +73,16 @@ impl Handler for ReadmeBundle {
     }
 }
 
+/// The marker that makes a [`FakeStore`] a full disk.
+const NO_SPACE: &str = "no_space";
+
 /// A minimal stand-in for the real `file_bridge` provider — answers
 /// `read_stream`/`write_stream` (raw bytes via the binary channel) and `delete`
 /// over a real directory (`root`). Registered under `file_bridge.tools` so
 /// `persistence::find_store` discovers it. NOT gated (a fake) — the real
 /// bundle's gate is tested in `fantastic-file`.
+///
+/// While its root holds a file named [`NO_SPACE`], a write makes an empty file and fails.
 struct FakeStore {
     root: PathBuf,
 }
@@ -164,6 +169,11 @@ impl Handler for FakeStore {
             "write_stream" => {
                 if let Some(parent) = target.parent() {
                     std::fs::create_dir_all(parent).ok();
+                }
+                // out of space, a file can still be made, only not filled
+                if self.root.join(NO_SPACE).exists() {
+                    std::fs::write(&target, b"").ok();
+                    return Ok((Some(json!({"error": "FakeStore: no space left"})), None));
                 }
                 std::fs::write(&target, &blob).ok();
                 Ok((Some(json!({"written": blob.len()})), None))
@@ -720,6 +730,53 @@ async fn a_record_commits_via_tmp_and_rename() {
         tmp_debris.is_empty(),
         "no tmp sibling survives a successful commit: {tmp_debris:?}"
     );
+}
+
+/// A record write that fails, at the write or at the rename, leaves no staging file
+/// behind: each try takes a new name, so they would pile up (#1325).
+#[tokio::test]
+async fn a_failed_record_write_leaves_no_tmp_file() {
+    let tmp = fresh_workdir();
+    let store_root = tmp.path();
+    let kernel = kernel_at(store_root);
+    fantastic_kernel::test_support::boot_root(&kernel).await;
+    wire_store(&kernel, store_root).await;
+    kernel.flush_records().await;
+    std::fs::write(store_root.join(NO_SPACE), "").unwrap();
+    // a folder where the second record goes: its write lands, its rename cannot
+    std::fs::create_dir_all(store_root.join("agents/blocked/agent.yaml/x")).unwrap();
+    for id in ["full", "blocked"] {
+        let made = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
+                AgentId::from("kernel_state"),
+                json!({"type": "create_agent", "parent_id": "kernel",
+                       "handler_module": "noop.tools", "id": id}),
+            )],
+        )
+        .await
+        .remove(0)
+        .result;
+        assert_eq!(made["id"], id, "{made}");
+        kernel.flush_records().await;
+        let _ = std::fs::remove_file(store_root.join(NO_SPACE));
+    }
+    assert!(
+        fantastic_kernel::persistence::persist_error(&kernel).is_some(),
+        "a write failed"
+    );
+    let mut left = Vec::new();
+    let mut dirs = vec![store_root.to_path_buf()];
+    while let Some(d) = dirs.pop() {
+        for e in std::fs::read_dir(&d).unwrap().flatten() {
+            if e.path().is_dir() {
+                dirs.push(e.path());
+            } else if e.file_name().to_string_lossy().contains(".tmp.") {
+                left.push(e.path());
+            }
+        }
+    }
+    assert!(left.is_empty(), "staging files left: {left:?}");
 }
 
 /// A provider whose `read_stream` pages like the real one: it answers at most

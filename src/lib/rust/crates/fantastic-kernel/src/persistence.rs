@@ -155,8 +155,8 @@ pub fn parse_record(raw: &str) -> Option<Map<String, Value>> {
 }
 
 /// BOOT SWEEP: removes the leftovers of writes a crash cut short — every regular
-/// file under `dir` (symlinks never followed) named `agent.yaml.tmp.<hex>`, a
-/// record's staging file. Any other name (user files, a staged `lock.yaml` that
+/// file under `dir` (symlinks never followed) named `agent.yaml.tmp.<hex>` or
+/// `children.yaml.tmp.<hex>`, a record's or an order's staging file. Any other name (user files, a staged `lock.yaml` that
 /// another booting process may be mid-acquire) is left alone. Returns how many files
 /// went; an entry that cannot be removed is skipped (it is only debris).
 pub fn sweep_tmp(dir: &Path) -> usize {
@@ -173,9 +173,10 @@ pub fn sweep_tmp(dir: &Path) -> usize {
         if kind.is_dir() {
             removed += sweep_tmp(&entry.path());
         } else if kind.is_file()
-            && name
-                .strip_prefix(&format!("{RECORD_FILE}.tmp."))
-                .is_some_and(|h| !h.is_empty() && h.bytes().all(|b| b.is_ascii_hexdigit()))
+            && [RECORD_FILE, ORDER_FILE].iter().any(|f| {
+                name.strip_prefix(&format!("{f}.tmp."))
+                    .is_some_and(|h| !h.is_empty() && h.bytes().all(|b| b.is_ascii_hexdigit()))
+            })
             && fs::remove_file(entry.path()).is_ok()
         {
             removed += 1;
@@ -666,8 +667,9 @@ async fn replace_via_store(
     )
     .await;
     if write_failed(&write_meta) {
-        // Leave the previous file untouched; a debris tmp is visible in `list`.
+        // Leave the previous file untouched.
         persist_failed(kernel, loader, store_id, path, &write_meta);
+        drop_tmp(kernel, store_id, tmp).await;
         return false;
     }
     // `rename` is a TEXT-channel verb (`fantastic-file`'s stream verbs live on
@@ -683,9 +685,24 @@ async fn replace_via_store(
     .0;
     if write_failed(&moved) {
         persist_failed(kernel, loader, store_id, path, &moved);
+        drop_tmp(kernel, store_id, tmp).await;
         return false;
     }
     true
+}
+
+/// The staging file of a write that failed goes: the next try takes a new name, so on a
+/// full disk they would pile up. The write's own refusal is already said; a store that
+/// refuses this too (or never made the file) adds nothing to it.
+async fn drop_tmp(kernel: &Arc<Kernel>, store_id: &AgentId, tmp: String) {
+    let _ = store_send(
+        kernel,
+        Item::new(
+            store_id.clone(),
+            serde_json::json!({"type": "delete", "path": tmp}),
+        ),
+    )
+    .await;
 }
 
 /// The store-relative order file of the agent at `reldir` ([`ORDER_FILE`]).
