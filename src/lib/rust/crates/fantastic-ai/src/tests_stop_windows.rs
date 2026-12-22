@@ -636,3 +636,44 @@ async fn a_pass_woken_while_a_clear_is_written_ends_with_the_old_thread() {
         "the old thread's answer is in the new one: {rows:?}"
     );
 }
+
+/// A message that arrives while a forced one still cuts the reply starts no pass of its own:
+/// one pass reads both once the cut is written (#1318).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_during_a_cut_is_read_with_the_forced_one() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a, holds) = world(&tmp, "sw_cut").await;
+    let going = vec![ScriptEvent::Token("half".to_string()), ScriptEvent::Hang];
+    let s = script(&a, vec![going, pass(DONE), pass(DONE)], Duration::ZERO);
+    say(&kernel, &a, "one").await;
+    let st = crate::state::state_for(&kernel, &a);
+    let written = || {
+        let cur = st.current_meta.lock().unwrap();
+        cur.as_ref().is_some_and(|c| c.text_so_far == "half")
+    };
+    while !written() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let cut = holds.next(an_answer);
+    let (k, me) = (Arc::clone(&kernel), a.clone());
+    let forced = json!({"type": "send", "text": "forced", "client_id": "t", "force": true});
+    let forcing = tokio::spawn(async move { op(&k, &me, forced).await });
+    cut.reached().await;
+    say(&kernel, &a, "meanwhile").await;
+    // time for a pass that must not start to ask the model
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    cut.open.notify_one();
+    let r = forcing.await.unwrap();
+    assert_eq!(r["accepted"], json!(true), "{r}");
+    assert!(settle(&kernel).await, "the agent never went quiet");
+    assert_eq!(
+        s.passes_served(),
+        2,
+        "the forced message was answered twice"
+    );
+    let next = s.request(1);
+    assert!(
+        next.contains("forced") && next.contains("meanwhile"),
+        "{next}"
+    );
+}

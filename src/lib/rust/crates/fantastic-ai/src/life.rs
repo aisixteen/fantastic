@@ -135,68 +135,91 @@ pub(crate) async fn arrive_with<R, F, Fut>(
                 owed.release();
                 return next(rec, r).await;
             }
+            let arrival = Arrival {
+                row_id: id,
+                client_id: m.client_id,
+                origin: m.origin,
+                text: m.text,
+                send_id: mint_send_id(),
+                at: now_secs(),
+                notice: m.notice,
+            };
             let (k2, me2) = (Arc::clone(&k), me.clone());
-            let land = move |(rec, m, owed): (R, Incoming, Owed)| async move {
-                let state = state_for(&k2, &me2);
-                state
-                    .life
-                    .lock()
-                    .expect("life poisoned")
-                    .unread
-                    .push(Arrival {
-                        row_id: id,
-                        client_id: m.client_id,
-                        origin: m.origin,
-                        text: m.text,
-                        send_id: mint_send_id(),
-                        at: now_secs(),
-                        notice: m.notice,
-                    });
-                state.changed();
+            let landed = move || async move {
                 wake(&k2, &me2);
                 owed.release();
                 next(rec, r).await;
             };
             if wake_mode == Wake::Force {
-                crate::force::cut(&k, &me, Box::new(move || Box::pin(land((rec, m, owed))))).await;
+                crate::force::cut(&k, &me, arrival, Box::new(move || Box::pin(landed()))).await;
             } else {
-                land((rec, m, owed)).await;
+                let state = state_for(&k, &me);
+                state
+                    .life
+                    .lock()
+                    .expect("life poisoned")
+                    .unread
+                    .push(arrival);
+                state.changed();
+                landed().await;
             }
         },
     )
     .await;
 }
 
-/// The pass in flight, ended without a stop (a pause, a forced message): its request's
+/// The pass in flight, ended without a stop (a pause, a clear): its request's
 /// settle acts on nothing, the messages not read yet stay on the unread list, and no stop is
 /// counted (a reply to a call an earlier pass made is still read). A pass no request of which
 /// went out has read nothing: its messages are unread again. The entry of the pass it ended.
 pub(crate) fn supersede(kernel: &Kernel, self_id: &AgentId) -> Option<CurrentEntry> {
-    supersede_if(kernel, self_id, |_| true)
-}
-
-/// [`supersede`], when `ends` says so of the pass in flight.
-pub(crate) fn supersede_if(
-    kernel: &Kernel,
-    self_id: &AgentId,
-    ends: fn(&CurrentEntry) -> bool,
-) -> Option<CurrentEntry> {
     let state = state_for(kernel, self_id);
     let entry = {
         let mut life = state.life.lock().expect("life poisoned");
-        let entry = state
-            .current_meta
-            .lock()
-            .expect("current poisoned")
-            .take_if(|c| ends(c))?;
+        let entry = superseded(&state, &mut life, |_| true)?;
         life.running = false;
-        life.epoch += 1;
-        if entry.request == 0 {
-            life.unread.splice(0..0, entry.tail.iter().cloned());
-        }
         entry
     };
     state.changed();
+    Some(entry)
+}
+
+/// [`supersede`] for a forced message, `arrival`, unread from this same moment. Nothing when no
+/// pass runs or its answer is finished: the message is read by the next pass. The agent runs
+/// until the cut is over, [`end`] of the number given here: what arrives meanwhile is read
+/// with the forced message, by one pass.
+pub(crate) fn force(
+    kernel: &Kernel,
+    self_id: &AgentId,
+    arrival: Arrival,
+) -> Option<(CurrentEntry, u64)> {
+    let state = state_for(kernel, self_id);
+    let cut = {
+        let mut life = state.life.lock().expect("life poisoned");
+        let entry = superseded(&state, &mut life, |c| c.answer.is_none());
+        life.unread.push(arrival);
+        entry.map(|e| (e, life.epoch))
+    };
+    state.changed();
+    cut
+}
+
+/// The entry of the pass in flight, when `ends` says so of it: that pass is not the current
+/// one any more, and what it took without asking is unread again.
+fn superseded(
+    state: &crate::state::BackendState,
+    life: &mut crate::state::Life,
+    ends: fn(&CurrentEntry) -> bool,
+) -> Option<CurrentEntry> {
+    let entry = state
+        .current_meta
+        .lock()
+        .expect("current poisoned")
+        .take_if(|c| ends(c))?;
+    life.epoch += 1;
+    if entry.request == 0 {
+        life.unread.splice(0..0, entry.tail.iter().cloned());
+    }
     Some(entry)
 }
 
