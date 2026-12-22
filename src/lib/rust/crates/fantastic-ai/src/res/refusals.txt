@@ -136,6 +136,9 @@ complete: image ref {ref} of this request did not arrive on the binary path
 @@ remote.no_model
 complete: no model — the chat names none, this provider has no {default_field}, and its server names none ({why})
 
+@@ remote.no_models
+models: this provider's record names no `models` and no `model`, and no default is set
+
 @@ remote.not_a_model
 set_default_model: `{m}` is not one of this provider's models {names}
 

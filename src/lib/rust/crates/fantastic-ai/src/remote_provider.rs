@@ -619,7 +619,9 @@ where
 }
 
 /// `models`: the record's list, or the API's through `live` (given the key read for the
-/// record's endpoint, its own I/O) when the record names none, and the default — as
+/// record's endpoint, its own I/O) when the record names none, and the default. With no
+/// API to ask: the record's own `model`, else the default, else it is refused, naming
+/// what the record lacks — as
 /// STEPS (#795): the key and the default are reads; `settle` settles it.
 pub async fn models_verb<L, Fut>(
     agent_id: &AgentId,
@@ -633,11 +635,21 @@ pub async fn models_verb<L, Fut>(
 {
     let meta = crate::helpers::agent_meta(agent_id, kernel);
     let names = listed_models(&meta);
+    let own = meta
+        .get("model")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let asked = live.is_some();
     let (me, k) = (agent_id.clone(), Arc::clone(kernel));
     // the default, then the answer
     let answer = move |settle: crate::steps::Settle, listed: Result<Vec<String>, String>| async move {
         default_model(&me, &k, settle, move |settle, default| async move {
             settle.reply(match listed {
+                Ok(names) if names.is_empty() && !asked => match own.or_else(|| default.clone()) {
+                    Some(m) => json!({"models": [m], "default": default}),
+                    None => refusal(NOT_FOUND, crate::REFUSALS.text("remote.no_models")),
+                },
                 Ok(names) => json!({"models": names, "default": default}),
                 Err(e) => {
                     let mut r = refusal(TRANSPORT_ERROR, e);

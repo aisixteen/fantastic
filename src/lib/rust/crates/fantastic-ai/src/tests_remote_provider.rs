@@ -931,3 +931,44 @@ async fn the_chat_keeps_one_watch_on_its_provider_across_requests() {
         "the watch ends with the chat"
     );
 }
+
+/// `models` with no list on the record and no API to ask (#1320): the record's own `model`;
+/// a record that names none is told so, never answered with an empty list.
+#[tokio::test]
+async fn models_answers_the_records_model_and_says_when_there_is_none() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let mut k = Kernel::new();
+    k.bundles.register("echo.tools", Echo);
+    let k = Arc::new(k);
+    let root = fantastic_kernel::Agent::new(
+        AgentId::from("kernel_state"),
+        None,
+        None,
+        Map::new(),
+        tmp.path().join(".fantastic"),
+        false,
+    );
+    fantastic_kernel::test_support::register(&k, Arc::clone(&root));
+    k.set_root(Arc::clone(&root));
+    agent(&k, &root, "named", json!({"model": "m-own"}), tmp.path());
+    agent(&k, &root, "bare", json!({}), tmp.path());
+    let mut got = Vec::new();
+    for id in ["named", "bare"] {
+        let item = Item::new(AgentId::from(id), json!({"type": "models"}));
+        got.push(
+            fantastic_kernel::test_support::send_settled(&k, vec![item])
+                .await
+                .remove(0)
+                .result,
+        );
+    }
+    assert_eq!(got[0], json!({"models": ["m-own"], "default": null}));
+    assert_eq!(got[1]["reason"], json!("not_found"), "{}", got[1]);
+    assert!(
+        got[1]["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("`model`")),
+        "{}",
+        got[1]
+    );
+}
