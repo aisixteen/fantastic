@@ -33,7 +33,9 @@ impl Store {
     pub fn apply_page(&mut self, agent: &AgentId, rows: Vec<Row>) {
         let kept = self.rows.entry(agent.clone()).or_default();
         kept.count += rows.len();
-        kept.newest.extend(rows);
+        // Only the page's own newest go in: the buffer never grows to the size of the page.
+        let older = rows.len().saturating_sub(DRAWN);
+        kept.newest.extend(rows.into_iter().skip(older));
         let old = kept.newest.len().saturating_sub(DRAWN);
         kept.newest.drain(..old);
     }
@@ -76,5 +78,10 @@ mod tests {
         assert_eq!(kept(&s), (5, vec![3, 4, 5]));
         s.apply_full(&a, page(5..7));
         assert_eq!(kept(&s), (2, vec![5, 6]));
+        // #1328: a first read brings every row the kernel has; its buffer is not kept either.
+        s.apply_full(&a, page(0..10_000));
+        assert_eq!(kept(&s), (10_000, vec![9_997, 9_998, 9_999]));
+        let held = s.rows_of(&a).expect("read").newest.capacity();
+        assert!(held < 100, "room for {held} rows is held");
     }
 }
