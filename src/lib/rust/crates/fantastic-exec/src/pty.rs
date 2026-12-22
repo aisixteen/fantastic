@@ -111,12 +111,14 @@ impl Pty {
 /// HERE, never in a verb's dispatch, keeps every `output` emit in the job's own
 /// context — pauses it past a viewer's high-water mark until an `ack` wakes it, and
 /// settles the job at the command's exit with `job_done`. It reads on while a process
-/// the command left holds the terminal.
+/// the command left holds the terminal. Each read is marked on `printed`, which closes
+/// with this task.
 pub async fn pump(
     owner: AgentId,
     mut ready: jobs::Ready,
     mut child: sys::Child,
     pty: Arc<Pty>,
+    printed: tokio::sync::watch::Sender<()>,
     kernel: Arc<Kernel>,
 ) {
     // The job's id is this task's own id, sent once `start` has filed the row.
@@ -182,6 +184,7 @@ pub async fn pump(
                 g.paused = true;
             }
         }
+        printed.send_replace(());
         crate::monitor::feed_text(&kernel, &owner, job_id, &text);
         kernel
             .emit(

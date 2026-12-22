@@ -801,6 +801,7 @@ async fn start_job(
     let (filed, ready) = jobs::hand_off(kernel, agent_id);
     let owner = agent_id.clone();
     let k = Arc::clone(kernel);
+    let (print, printed) = tokio::sync::watch::channel(());
     let job_id = match &pty_state {
         None => kernel.spawn_task(agent_id, "start", async move {
             jobs::pump(owner, ready, child, k).await;
@@ -808,7 +809,7 @@ async fn start_job(
         Some(p) => {
             let p = Arc::clone(p);
             kernel.spawn_task(agent_id, "start", async move {
-                pty::pump(owner, ready, child, p, k).await;
+                pty::pump(owner, ready, child, p, print, k).await;
             })
         }
     };
@@ -871,39 +872,43 @@ async fn start_job(
         .await;
     filed.go();
     if pty_state.is_some() && args == sys::LOGIN_ARGS {
-        watch_last_cmd(kernel, agent_id, job_id);
+        watch_last_cmd(kernel, agent_id, job_id, printed, sys::process_table);
     }
     Ok((job_id, pty_state.is_some()))
 }
 
-/// How often a login terminal's foreground is looked at.
-const LAST_CMD_TICK: std::time::Duration = std::time::Duration::from_secs(1);
+/// How long after a login terminal printed its foreground is looked at: the typed line is
+/// echoed before its command runs.
+const LAST_CMD_DELAY: std::time::Duration = std::time::Duration::from_secs(1);
 
-/// THE LAST LAUNCHED COMMAND of a login-shell terminal (`$SHELL -l` on a PTY): once a
-/// second, while the job lives, the command its shell runs in the foreground
-/// ([`fantastic_exec::last_cmd`]). A new one is written on this agent's own record
+/// THE LAST LAUNCHED COMMAND of a login-shell terminal (`$SHELL -l` on a PTY): after the
+/// terminal printed (`printed`, a typed line's echo included), the command its shell runs
+/// in the foreground ([`fantastic_exec::last_cmd`]); an idle terminal is not looked at.
+/// A new one is written on this agent's own record
 /// (`last_cmd`, it survives a restart) and emitted on it (`{type: "last_cmd", cmd}`): the
 /// terminal cell shows it, and after a restart offers to run it again. The watch is the
 /// agent's own task, so the write is its own; it ends with the job, or at once where the
 /// OS has no process table.
-fn watch_last_cmd(kernel: &Arc<Kernel>, agent_id: &AgentId, job_id: TaskId) {
+fn watch_last_cmd(
+    kernel: &Arc<Kernel>,
+    agent_id: &AgentId,
+    job_id: TaskId,
+    mut printed: tokio::sync::watch::Receiver<()>,
+    table: fn() -> Option<String>,
+) {
     let (k, me) = (Arc::clone(kernel), agent_id.clone());
     kernel.spawn_task(agent_id, "last_cmd", async move {
         // the pid of the last command seen, so one long run is one launch
         let mut seen: Option<u32> = None;
-        loop {
-            tokio::time::sleep(LAST_CMD_TICK).await;
+        while printed.changed().await.is_ok() {
+            tokio::time::sleep(LAST_CMD_DELAY).await;
             let shell = jobs::jobs(&k)
                 .lock()
                 .get(&(me.clone(), job_id))
                 .filter(|j| jobs::alive(j))
                 .map(|j| j.pid);
             let Some(shell) = shell else { return };
-            let Some(out) = tokio::task::spawn_blocking(sys::process_table)
-                .await
-                .ok()
-                .flatten()
-            else {
+            let Some(out) = tokio::task::spawn_blocking(table).await.ok().flatten() else {
                 return;
             };
             let procs = fantastic_exec::last_cmd::parse_ps(&out);
