@@ -26,7 +26,7 @@ fn the_inject_refusals_read_as_before() {
     let cases = [
         (
             json!({"rows": [{"row": {"id": 1}}]}),
-            "inject: every row needs {owner, row}",
+            "inject: every row needs its `owner` and its `row`",
         ),
         (
             json!({"rows": [{"owner": "a", "row": {"id": "x"}}]}),

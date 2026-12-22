@@ -1245,7 +1245,7 @@ async fn a_refused_key_says_to_name_credentials() {
         err.message,
         format!(
             "vllm_backend: {} answered HTTP 401 — the door wants a key: name it in \
-             `credentials` ({{store, ref}}): unauthorized",
+             `credentials` (its `store` and `ref`): unauthorized",
             ep.trim_end_matches('/')
         )
     );

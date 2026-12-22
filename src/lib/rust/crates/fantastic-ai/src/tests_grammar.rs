@@ -527,7 +527,9 @@ fn no_tag_or_delimiter_literal_is_left_in_the_readers_code() {
 
 /// NO PIECE OF A CALL in a text a model reads (#1313): a text shows a whole call, which the
 /// chat's dialect writes, or says it in words. How JSON holds a value is said to those who
-/// write JSON alone.
+/// write JSON alone. The texts of every other crate are read too (#1322): what an agent answers
+/// is read by a chat of any dialect. Not a schema's own words, which name the fields a reply
+/// has, nor the scenario agents', which are such words.
 #[test]
 fn no_text_holds_a_piece_of_a_call() {
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -542,9 +544,28 @@ fn no_text_holds_a_piece_of_a_call() {
         );
     }
     assert!(files.len() > 60, "{} texts", files.len());
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let ours = files.len();
+    for dir in [crates.clone(), crates.join("bundles")] {
+        for e in std::fs::read_dir(dir).expect("a folder").flatten() {
+            if ["fantastic-ai", "fantastic-scenario-probes"].contains(&&*e.file_name().to_string_lossy())
+            {
+                continue;
+            }
+            for res in ["src/res", "src/refusal/res"] {
+                let texts = std::fs::read_dir(e.path().join(res)).into_iter().flatten().flatten();
+                files.extend(texts.map(|t| t.path()).filter(|p| {
+                    p.extension().is_some_and(|e| e == "txt")
+                        && !p.ends_with("schema.txt")
+                        && !p.ends_with("man.txt")
+                }));
+            }
+        }
+    }
+    assert!(files.len() > ours + 15, "{} texts of other crates", files.len() - ours);
     let place = regex::Regex::new(r"\{[a-z_]+\}").expect("a place to fill");
     let piece =
-        regex::Regex::new(r#""[a-z_]+"\s*:|\{[a-z_]+(, [a-z_]+)+\}|\{[a-z_]+: "#).expect("a piece");
+        regex::Regex::new(r#""[a-z_]+"\s*:|\{[a-z_]+\??(, [a-z_]+\??)+\}|\{[a-z_]+: "#).expect("a piece");
     let mut found = Vec::new();
     for f in files {
         let text = std::fs::read_to_string(&f).expect("a text");
@@ -554,7 +575,9 @@ fn no_text_holds_a_piece_of_a_call() {
             let crate::dialect::Seg::Text(t) = seg else {
                 continue;
             };
-            for line in t.lines().filter(|l| piece.is_match(l)) {
+            // a line that is JSON whole is a value, no piece
+            let whole = |l: &&str| serde_json::from_str::<Value>(l).is_ok();
+            for line in t.lines().filter(|l| piece.is_match(l) && !whole(l)) {
                 found.push(format!("{}: {line}", f.display()));
             }
         }

@@ -48,7 +48,7 @@ exec_bridge: resize failed: {e}
 a PTY job (a pipe job's output is in `status`)
 
 @@ output_origin
-{owner} output {{job_id: {shown}}} — the ring NOW; re-send, it moves
+{owner} `output` with `job_id` {shown} — the ring NOW; re-send, it moves
 
 @@ raw_bytes
 raw bytes
@@ -66,7 +66,7 @@ no PATH in the child environment
 empty argv
 
 @@ tail_origin
-{owner} tail {{job_id: {shown}}} — the output NOW; re-send, it moves
+{owner} `tail` with `job_id` {shown} — the output NOW; re-send, it moves
 
 @@ grep_origin
-{owner} grep {{job_id: {shown}, match: {pattern}}} — the output NOW; re-send, it moves
+{owner} `grep` with `job_id` {shown} and `match` {pattern} — the output NOW; re-send, it moves

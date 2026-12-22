@@ -47,7 +47,7 @@ exec_bridge: spawn failed: {error}
 exec_bridge: child exited before it could be tracked
 
 @@ status_job_origin
-{agent_id} status {{job_id: {job_id}}} — a live job; re-send for its output NOW, which may differ
+{agent_id} `status` with `job_id` {job_id} — a live job; re-send for its output NOW, which may differ
 
 @@ status_table_origin
 {agent_id} status — the job table NOW, short (a job's detail: status job_id=); re-send, it changes
