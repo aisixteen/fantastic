@@ -23,7 +23,8 @@ fn word(c: char) -> bool {
 }
 
 /// `[int(n) for n in re.findall(r"(?<![\w.])(\d{1,7})(?![\w.])", text)]`: each maximal run of
-/// 1-7 digits with no word character or dot on either side.
+/// 1-7 digits with no word character or dot on either side. A job's number (`#15`, `job 15`,
+/// `job_id: 15`) is no count: the runner's own cell shows one while its job runs.
 fn numbers(text: &str) -> Vec<i64> {
     let cs: Vec<char> = text.chars().collect();
     let mut out = Vec::new();
@@ -39,11 +40,21 @@ fn numbers(text: &str) -> Vec<i64> {
         }
         let before_ok = start == 0 || !(word(cs[start - 1]) || cs[start - 1] == '.');
         let after_ok = i >= cs.len() || !(word(cs[i]) || cs[i] == '.');
-        if i - start <= 7 && before_ok && after_ok {
+        if i - start <= 7 && before_ok && after_ok && !names_a_job(&cs[..start]) {
             out.push(cs[start..i].iter().collect::<String>().parse().unwrap_or(0));
         }
     }
     out
+}
+
+/// Does the text before a number say it is a job's?
+fn names_a_job(before: &[char]) -> bool {
+    if before.last() == Some(&'#') {
+        return true;
+    }
+    let near: String = before[before.len().saturating_sub(16)..].iter().collect::<String>().to_lowercase();
+    let near = near.trim_end_matches(|c: char| c.is_whitespace() || ":=`'\"#".contains(c));
+    ["job", "job_id", "job id", "pid"].iter().any(|w| near.strip_suffix(w).is_some_and(|r| !r.chars().last().is_some_and(word)))
 }
 
 async fn top(pg: &Page) -> Result<i64> {
@@ -194,6 +205,14 @@ mod tests {
         assert_eq!(numbers("v1.2 x5 a_7 12345678 1234567 (8)"), vec![1_234_567, 8]);
         assert_eq!(numbers("3.5"), Vec::<i64>::new());
         assert_eq!(numbers("7"), vec![7]);
+    }
+
+    #[test]
+    fn a_jobs_number_is_no_count() {
+        assert_eq!(numbers("#15351 python3 ticker.py 3s running 5"), vec![5]);
+        assert_eq!(numbers("Job 7444\n1\n2"), vec![1, 2]);
+        assert_eq!(numbers("server job: `12`, job_id=13, pid 14, 15 jobs"), vec![15]);
+        assert_eq!(numbers("jobs 3\nsubjob 4"), vec![3, 4]);
     }
 
     #[test]
