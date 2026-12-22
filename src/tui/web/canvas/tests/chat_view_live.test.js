@@ -1304,6 +1304,28 @@ test("a pass that ends badly after its first words shows its stored error or sto
   v.unmount();
 });
 
+// #1327: the event carries the running pass's `send_id` and the other agent's `client_id`
+test("another agent's refused reply leaves the answer this page's own pass is streaming on the screen", async () => {
+  const pg = page();
+  const st = store();
+  const v = pg.mount(st.answer);
+  await drain();
+  const me = String(pg.calls.find((c) => c["type"] === "status")?.["client_id"]);
+  const ev = (p) => pg.emit({ source: "lead", client_id: me, ...p });
+  ev({ type: "status", phase: "thinking", detail: { send_id: "a" } });
+  while (pg.t.fire() > 0) await drain();
+  ev({ type: "status", phase: "streaming", detail: { send_id: "a" } });
+  ev({ type: "part_start", kind: "text", stream_id: "a" });
+  ev({ type: "part_delta", stream_id: "a", text: "one " });
+  ev({ client_id: "worker", type: "status", phase: "failed", detail: { send_id: "a", reason: "error", error: "no" } });
+  st.add("user", "[reply to 2 · files read] contents", "lead");
+  while (pg.t.fire() > 0) await drain();
+  await drain();
+  ev({ type: "part_delta", stream_id: "a", text: "two" });
+  assert.ok(bubbles(pg.root).some((t) => t.includes("one two")), bubbles(pg.root).join(" | "));
+  v.unmount();
+});
+
 // #1327: the end of the pass was in the gap: its stored answer takes the live copy's place
 test("a reconnect after the answer ended drops the half-written live copy; one while it still runs keeps it", async () => {
   const pg = page();
