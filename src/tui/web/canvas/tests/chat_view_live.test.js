@@ -1103,6 +1103,22 @@ test("the head shows the running total of the newest priced row, and an assistan
   m.unmount();
 });
 
+test("the line of a run of tool calls shows its cost, and moves when a later call joins the run", async () => {
+  const pg = page();
+  const st = store();
+  const call = (id, usd) => ({ id, role: "assistant", kind: "msg", head: JSON.stringify({ name: "send", arguments: { routing: { target_id: "files" }, payload: { type: "read" } } }), attributes: { cost: { usd, running: { usd } } } });
+  st.add("user", "hello");
+  st.rows.push(call(2, 0.012));
+  const m = pg.mount(st.answer);
+  await drain();
+  assert.ok(dialogText(pg.root).includes("$0.012"), dialogText(pg.root));
+  st.rows.push(call(3, 0.03));
+  pg.emit({ type: "done", source: "lead" });
+  while (pg.t.fire() > 0) await drain();
+  assert.ok(dialogText(pg.root).includes("$0.042"), dialogText(pg.root));
+  m.unmount();
+});
+
 // #1310: the message a running call answers is a stored row: a view opened meanwhile draws it once, whole.
 test("a view opened while its call runs draws the message once, from its row", async () => {
   const pg = page();

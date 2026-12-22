@@ -44,7 +44,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 .runs-list{flex:none;max-height:30%;overflow-y:auto;padding:6px var(--pad);border-bottom:1px solid var(--fc-color-line-button);font:12px/1.6 var(--fc-font-family-mono);color:var(--fc-color-text-muted)}
 .runs-list[hidden]{display:none}
 .runs-line{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.who .pass-cost{font-size:10px;color:var(--fc-color-text-subtle);font-variant-numeric:tabular-nums}
+.who .pass-cost,details.tools .pass-cost{flex:none;font-size:10px;color:var(--fc-color-text-subtle);font-variant-numeric:tabular-nums}
 .state[data-state=asks]{color:var(--fc-color-status-warn);background:var(--fc-color-status-warn-surface);box-shadow:inset 0 0 0 1px var(--fc-color-status-warn-line)}
 .state[data-state=failed]{color:var(--fc-color-status-error);background:var(--fc-color-status-error-surface);box-shadow:inset 0 0 0 1px var(--fc-color-status-error-line)}
 .head .stop{height:36px;padding:0 14px;border:1px solid var(--fc-color-status-error-line);border-radius:var(--fc-radius-card);background:var(--fc-color-status-error-surface);color:var(--fc-color-status-error);font-weight:600}
@@ -485,13 +485,14 @@ export function bodyOf(m, texts) {
 }
 // history rows (+ the thoughts kept on their rows: id -> {text, cut}; + the whole texts: id -> text) -> what the transcript shows, in order,
 // each with the `id` of the row it is drawn from;
-// `costOf(row)`: the small cost an assistant row shows (chat_state.js `passCost`)
+// `costOf(...rows)`: the small cost those assistant rows show (chat_state.js `passCost`)
 export function shapeRows(rows, thoughts, texts, agent, costOf) {
   var out = [];
-  var group = null, asked = [];
+  // the open run of calls, and the answers in it that were only calls: their cost is on its line
+  var group = null, only = [], asked = [];
   var shown = cardRows(rows);
   function inGroup(c) {
-    if (!group) { group = { id: c.row, kind: "tools", calls: [] }; out.push(group); }
+    if (!group) { group = { id: c.row, kind: "tools", calls: [], cost: "" }; only = []; out.push(group); }
     group.calls.push(c);
   }
   // the calls of row `id`, waiting for their replies (an answer asked again sent none of its own)
@@ -512,7 +513,12 @@ export function shapeRows(rows, thoughts, texts, agent, costOf) {
     var t = thoughts && typeof m.id === "number" ? thoughts.get(m.id) : undefined;
     var writer = writerOf(m, agent);
     var tool = kind === "notice" ? null : toolOf(role, head, writer === agent, agent);
-    if (tool && tool.calls) { called(tool.calls, m.id, kind !== "attempt"); return; }
+    if (tool && tool.calls) {
+      called(tool.calls, m.id, kind !== "attempt");
+      only.push(m);
+      group.cost = costOf(...only);
+      return;
+    }
     if (tool) {
       tool.replies.forEach(function (rp) {
         var c = askedOf(asked, rp);
@@ -671,7 +677,7 @@ export function headOf(m, nowMs, st) {
 // THE TRANSCRIPT is a list of entries, in order (the view draws one node per entry):
 //   {kind: "msg", role, text, meta, muted, cost}     a bubble (`live`: text and notSent are signals)
 //   {kind: "think", text, cut}                       a kept thought (`live`: text, busy, summary signals)
-//   {kind: "tools", calls, rev}                      a run of tool calls (`rev` moves when one changes)
+//   {kind: "tools", calls, cost, rev}                a run of tool calls (`rev` moves when one changes)
 //   {kind: "card", agent}                            an embedded agent, drawn by its own renderer
 //   {kind: "notice", text, cls}                      a notice, a report
 //   {kind: "inquiry", q, state, status}              a question for the person (state: open, sending, answered)
@@ -834,6 +840,7 @@ export class ChatVM extends ViewModel {
         if (at === e) e.rev = signal(0);
         else if (had.says !== says) {
           at.calls = e.calls;
+          at.cost = e.cost;
           at.rev.value++;
         }
       }
@@ -843,7 +850,7 @@ export class ChatVM extends ViewModel {
   }
   // a shaped row as its entry; a message from another agent carries its meta line
   #entryOf(it) {
-    if (it.kind === "tools") return { kind: "tools", calls: it.calls };
+    if (it.kind === "tools") return { kind: "tools", calls: it.calls, cost: it.cost };
     if (it.kind === "think") return { kind: "think", text: it.text, cut: it.cut };
     if (it.kind === "card") return { kind: "card", agent: it.agent };
     if (it.kind === "report") return { kind: "notice", text: it.text, cls: "report warn" };
@@ -1502,17 +1509,18 @@ export function render(root, vm) {
       node.append(c);
     });
   };
+  const passCostNode = (tag, cost) => {
+    const pc = el(tag, "pass-cost", cost);
+    pc.dataset.part = "pass-cost";
+    return pc;
+  };
   const bubble = (role, txt, meta, muted, cost) => {
     const w = el("div", "who " + role + (muted ? " muted" : "")), m = el("div", "msg");
     m.dataset.part = "msg:" + role;
     if (meta) w.appendChild(el("div", "meta", meta));
     fill(m, txt, role);
     w.appendChild(m);
-    if (cost) {
-      const pc = el("div", "pass-cost", cost);
-      pc.dataset.part = "pass-cost";
-      w.appendChild(pc);
-    }
+    if (cost) w.appendChild(passCostNode("div", cost));
     return w;
   };
 
@@ -1562,6 +1570,7 @@ export function render(root, vm) {
       tn.dataset.part = "tools-name";
       tv.dataset.part = "tools-verbs";
       sum.append(tn, tv);
+      if (e.cost) sum.appendChild(passCostNode("span", e.cost));
       const had = rows;
       rows = e.calls.map((c, i) => {
         const says = JSON.stringify(c);
