@@ -1435,3 +1435,17 @@ test("the earlier control pages back while a call runs, and keeps what streams",
   assert.equal(earlier.hidden, true);
   v.unmount();
 });
+
+test("a finished job's long result is cut as a tool's text is, with the same button", async () => {
+  const pg = page();
+  const st = store();
+  st.add("user", `[exec job 7 ended] ${JSON.stringify({ job_id: 7, output: Array.from({ length: 200 }, (_, i) => `line ${i}`) })}`);
+  const v = pg.mount(st.answer);
+  await drain();
+  const who = pg.root.getElementById("dialog").querySelector(".who.muted"), more = who.querySelector(".more");
+  assert.equal(bubbles(pg.root)[0].split("\n").length, 20);
+  assert.match(more.textContent, /^show \d+ more lines$/);
+  more.onclick();
+  assert.ok(bubbles(pg.root)[0].includes("line 199"));
+  v.unmount();
+});

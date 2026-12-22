@@ -471,3 +471,19 @@ test("the report of a malformed call beside calls that ran is a report, not a ca
   assert.deepEqual(out.map((e) => [e.kind, e.text]), [["tools", undefined], ["report", report]]);
   assert.match(out[0].calls[0].reply, /in a file$/, "a reply that quotes one is the call's reply");
 });
+
+// #1327: a call and its reply are JSON on one line: what counts is the rows they take on the screen
+test("one-line JSON is laid out and a long line counts as the rows it wraps to, so both are cut", () => {
+  const files = Array.from({ length: 40 }, (_, i) => `f${i}`);
+  const [pre, more] = api.toolText(mk, `[reply to 8 · files list]\n${JSON.stringify({ files })}`);
+  assert.deepEqual(pre.textContent.split("\n").slice(0, 4), ["[reply to 8 · files list]", "{", '  "files": [', '    "f0",']);
+  assert.equal(shown(pre), 20);
+  assert.match(more.textContent, /^show 25 more lines$/);
+  const content = "0123456789".repeat(1000);
+  const call = JSON.stringify({ name: "send", arguments: { payload: { type: "write", content } } });
+  const [args, rest] = api.toolText(mk, call);
+  assert.ok(args.textContent.length < 2000, `cut: ${args.textContent.length}`);
+  assert.match(rest.textContent, /^show \d+ more lines$/);
+  rest.onclick();
+  assert.equal(args.textContent, JSON.stringify(JSON.parse(call), null, 2), "a press shows it whole");
+});

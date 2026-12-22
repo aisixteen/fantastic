@@ -88,7 +88,7 @@ details.think.live>summary{animation:pulse var(--fc-duration-think) var(--fc-eas
 .call .ct{font:12px var(--fc-font-family-mono);color:var(--fc-color-text-cool)}
 .call .ct.run::after{content:" …";animation:pulse var(--fc-duration-pulse) var(--fc-easing-in-out) infinite}
 .call pre{margin:4px 0 0;padding:6px 8px;border-radius:var(--fc-radius-chip);background:var(--fc-color-surface-well);font:11.5px/1.45 var(--fc-font-family-mono);color:var(--fc-color-text-code);white-space:pre-wrap;word-break:break-all}
-.call .more{margin:4px 0 0;height:24px;padding:0 10px;border:0;border-radius:var(--fc-radius-pill);background:var(--fc-color-surface-button);color:var(--fc-color-text-subtle);font-size:11.5px}
+.call .more,.who .more{margin:4px 0 0;height:24px;padding:0 10px;border:0;border-radius:var(--fc-radius-pill);background:var(--fc-color-surface-button);color:var(--fc-color-text-subtle);font-size:11.5px}
 .card{align-self:stretch;display:flex;flex-direction:column;gap:8px;padding:8px 12px;border-radius:var(--fc-radius-card);background:var(--fc-color-surface-raised);box-shadow:inset 0 0 0 1px var(--fc-color-line-faint)}
 .card .ch{display:flex;align-items:center;gap:8px}
 .card .cb{max-height:1200px;overflow:auto}
@@ -285,12 +285,17 @@ export function answersIn(rows, own) {
 // an exec job's end message ("[exec job <id> ended] {result}"): the head stays, the JSON result is pretty-printed; text that does not parse stays as it is
 var EXEC_END = /^\[exec job \d+ ended\]/;
 export function execEndText(text) {
-  var m = EXEC_END.exec(text);
-  if (!m) return null;
-  try {
-    var v = JSON.parse(text.slice(m[0].length).trim());
-    if (v !== null && typeof v === "object") return m[0] + "\n" + JSON.stringify(v, null, 2);
-  } catch (e) { /* not JSON: shown as it is */ }
+  return EXEC_END.test(text) ? laidOut(text) : null;
+}
+// a text that is one JSON value, or one under a `[…]` head: the value pretty-printed; any other stays as it is
+function laidOut(text) {
+  var m = /^\[[^\]]*\]/.exec(text), heads = m ? ["", m[0]] : [""];
+  for (var i = 0; i < heads.length; i++) {
+    try {
+      var v = JSON.parse(text.slice(heads[i].length));
+      if (v !== null && typeof v === "object") return (heads[i] ? heads[i] + "\n" : "") + JSON.stringify(v, null, 2);
+    } catch (e) { /* not JSON: shown as it is */ }
+  }
   return text;
 }
 // WHAT THE CHAT'S OWN CALLS RUN (#1290), as its rows say it, in order (chat_state's `cmRan` takes
@@ -620,14 +625,27 @@ export function textsOf(rows) {
   rows.forEach(function (x) { if (typeof x.id === "number" && typeof x.content === "string") out.set(x.id, x.content); });
   return out;
 }
-// the text a tool call or reply shows: its first TOOL_LINES lines and, when there are more, a button that shows the rest.
+// the text a tool call or reply shows: its first TOOL_LINES lines and, when there are more, a button that shows the rest;
+// a line longer than LINE_CHARS, about a row of the box, counts as the rows it wraps to.
 // `mk` makes an element, as `el` does (tag, class, text); the result is the nodes to put in the call's row.
-var TOOL_LINES = 20;
+var TOOL_LINES = 20, LINE_CHARS = 90;
 export function toolText(mk, text) {
-  var lines = text.replace(/\n+$/, "").split("\n"), pre = mk("pre", "", text);
+  var pre = mk("pre", "", "");
   pre.dataset.part = "tool-text";
-  if (lines.length <= TOOL_LINES) return [pre];
-  var head = lines.slice(0, TOOL_LINES).join("\n"), rest = lines.length - TOOL_LINES, open = false, more = mk("button", "more");
+  return [pre].concat(folded(mk, pre, laidOut(text)));
+}
+// `text` in node `pre`, cut as above; the button, when there is one
+function folded(mk, pre, text) {
+  var rows = 0, at = 0, cut = -1;
+  text.replace(/\n+$/, "").split("\n").forEach(function (line) {
+    var n = Math.max(1, Math.ceil(line.length / LINE_CHARS));
+    if (cut < 0 && rows + n > TOOL_LINES) cut = at + (TOOL_LINES - rows) * LINE_CHARS;
+    rows += n;
+    at += line.length + 1;
+  });
+  pre.textContent = text;
+  if (cut < 0) return [];
+  var head = text.slice(0, cut).replace(/\n$/, ""), rest = rows - TOOL_LINES, open = false, more = mk("button", "more");
   more.type = "button"; more.dataset.part = "tool-more";
   function paint() {
     pre.textContent = open ? text : head;
@@ -635,7 +653,7 @@ export function toolText(mk, text) {
   }
   more.onclick = function () { open = !open; paint(); };
   paint();
-  return [pre, more];
+  return [more];
 }
 
 // a string field of `d`, or ""; an object field of `d`, or {}
@@ -1511,8 +1529,10 @@ export function render(root, vm) {
     const w = el("div", "who " + role + (muted ? " muted" : "")), m = el("div", "msg");
     m.dataset.part = "msg:" + role;
     if (meta) w.appendChild(el("div", "meta", meta));
-    fill(m, txt, role);
     w.appendChild(m);
+    // a job's end or a late reply is as long as its output: cut as a tool's text is
+    if (muted) folded(el, m, txt).forEach((n) => w.appendChild(n));
+    else fill(m, txt, role);
     if (cost) {
       const pc = el("div", "pass-cost", cost);
       pc.dataset.part = "pass-cost";
