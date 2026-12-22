@@ -3436,12 +3436,12 @@ async fn a_narrowed_line_trims_a_grandchild_and_keeps_a_line_that_fits() {
     .await;
     assert_eq!(r["updated"], true, "{r}");
     assert!(
-        meta_of(&k, "kid").get("can").is_none(),
+        meta_of(&k, "kid")["can"] == json!({}),
         "the kid's line went: {:?}",
         meta_of(&k, "kid")
     );
     assert!(
-        meta_of(&k, "grand").get("can").is_none(),
+        meta_of(&k, "grand")["can"] == json!({}),
         "the grandchild's line went: {:?}",
         meta_of(&k, "grand")
     );

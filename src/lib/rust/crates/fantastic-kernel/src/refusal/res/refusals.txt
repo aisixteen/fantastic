@@ -423,11 +423,17 @@ create of {bundle} with field {field}
 @@ bootstrap.unreadable_root
 {path} is unreadable — fix or remove it; the root is not re-seeded over it
 
+@@ bootstrap.unread_records
+{why}; records that could not be read, skipped with the agents under them: {records}
+
 @@ bootstrap.root_bundle_missing
 the root's bundle {bundle} is not installed in this runtime
 
 @@ declared.bare_agent
 bare agent
+
+@@ executions.no_record_store
+the root's `store_id` names no live store that holds its record, so the id counter cannot be written
 
 @@ executions.store_names_no_agent
 the root's `memory_store_id` names no agent in this tree

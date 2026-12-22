@@ -652,7 +652,7 @@ fn stage(
         } else {
             meta.insert(
                 "can".to_string(),
-                crate::authz::glue::within_cap(kernel, &id, Some(&parent.id), &can),
+                crate::authz::glue::within_cap(kernel, &id, Some(&parent.id), &can, None),
             );
         }
     }
@@ -1141,6 +1141,9 @@ pub(crate) async fn delete_agent(
         .lock()
         .expect("deleted poisoned")
         .extend(gone.iter().cloned());
+    // THE LINES GO FIRST, so the records that held them are queued for the disk before any
+    // folder of the subtree is; and once more after, for a line written while the hooks ran
+    drop_lines_on(kernel, &gone);
     cascade_delete(kernel, &target).await;
     drop_lines_on(kernel, &gone);
     if keep {

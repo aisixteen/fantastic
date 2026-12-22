@@ -291,8 +291,9 @@ impl Agent {
 
     /// The `can` field under ONE write lock: `edit` gets `can` (empty when
     /// absent) and the record, and says whether it changed it (or refuses).
-    /// Nothing is written unless `edit` returns `Ok(true)`; an emptied `can` is
-    /// removed from the record.
+    /// Nothing is written unless `edit` returns `Ok(true)`; an emptied `can` stays
+    /// in the record as an empty one, since a record write adds and replaces fields
+    /// and never takes one off the file ([`crate::persistence::persist`]).
     pub(crate) fn edit_can(
         &self,
         edit: impl FnOnce(&mut Map<String, Value>, &Map<String, Value>) -> Result<bool, String>,
@@ -305,11 +306,7 @@ impl Agent {
             .unwrap_or_default();
         let changed = edit(&mut can, &m)?;
         if changed {
-            if can.is_empty() {
-                m.remove("can");
-            } else {
-                m.insert("can".to_string(), Value::Object(can));
-            }
+            m.insert("can".to_string(), Value::Object(can));
         }
         Ok(changed)
     }

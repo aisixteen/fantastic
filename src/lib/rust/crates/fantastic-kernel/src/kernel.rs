@@ -519,6 +519,15 @@ impl Kernel {
         w.and_then(|w| w.landed_next_id(id))
     }
 
+    /// Wake the record writer when a record's last write did not land: it is queued, and
+    /// nothing else wakes the writer before the next change.
+    pub(crate) fn retry_records(&self) {
+        let w = self.record_writer.lock().expect("writer poisoned").clone();
+        if let Some(w) = w {
+            w.retry_failed();
+        }
+    }
+
     /// Drain the record writer's dirty set NOW. A no-op
     /// when no loader has booted (nothing is queued and nothing would land). A
     /// write that did not land is said in the log and stays queued for the next drain.
@@ -1334,9 +1343,12 @@ impl Kernel {
                 let parent_id = rec.parent_id.clone();
                 if let Some(pid) = parent_id.as_ref() {
                     if skip_ids.contains(pid) {
-                        // Cascade skip — parent was dropped (weak-load).
-                        // SILENT: no line is printed
-                        // for the skipped subtree.
+                        // Cascade skip — parent was dropped (weak-load). SAID for each
+                        // one: an agent missing from a run is never missing from its log.
+                        crate::elog!(
+                            "[kernel] skipping agent {}: the agent it is under, {pid}, was skipped",
+                            rec.id,
+                        );
                         skip_ids.insert(rec.id.clone());
                         made_progress = true;
                         continue;
