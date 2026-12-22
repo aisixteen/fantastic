@@ -157,3 +157,19 @@ async fn an_unnamed_execution_still_mints_a_pid() {
         "a pid is the kernel counter's number, got {pid:?}"
     );
 }
+
+/// A new call named with digits is that name, not the execution with that number.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_call_named_with_digits_is_a_new_call() {
+    let (_t, kernel) = mk();
+    seed(&kernel, "w").await;
+    let ping = || Item::new(AgentId::from("w"), json!({"type": "ping"}));
+    let send = |item| fantastic_kernel::test_support::send_settled(&kernel, vec![item]);
+    let old = send(ping()).await.remove(0).pid.expect("a pid");
+    let name = old.0.to_string();
+    let named = send(ping().with_id(name.clone())).await.remove(0);
+    assert_eq!(named.status, Status::Completed, "{:?}", named.result);
+    assert_ne!(named.pid, Some(old), "it joined an older call");
+    let again = send(ping().with_id(name)).await.remove(0);
+    assert_eq!(again.pid, named.pid, "the name is the new call's");
+}

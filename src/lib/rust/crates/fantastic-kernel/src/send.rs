@@ -549,13 +549,8 @@ impl Kernel {
                 Ok((Some(*n), None, raw))
             }
             IdOrName::Name(s) if !s.is_empty() => {
-                let joined = self.ledger.resolve_name(s);
-                // digits no execution has as its name: the id of one, when there is one
-                let by_id = crate::declared::id_of(s).filter(|n| self.ledger.has(*n));
-                match (joined, by_id) {
-                    (None, Some(n)) => Ok((Some(n), None, raw)),
-                    _ => Ok((joined, Some(s.clone()), raw)),
-                }
+                // a text names the new call, digits too: no older execution's number
+                Ok((self.ledger.resolve_name(s), Some(s.clone()), raw))
             }
             IdOrName::Name(_) => Err(crate::refusal::bad(
                 "send",
