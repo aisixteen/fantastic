@@ -50,19 +50,19 @@ A row id: the row that ends the stable prefix; it and every row before it are pi
 How many times a pass whose link dropped is retried before it fails, with a 2 s, 4 s, 8 s backoff; 0 = off.
 
 @@ record.AiRecord.system_prompt
-A system block that REPLACES the whole default one on every pass, including the how-to that teaches calls: write `{howto}` in it to keep the call grammar, `{self}` for this agent's identity, `{store}` for its memory store id; null = the default.
+A system block that REPLACES the whole default one, including the how-to that teaches calls: write `{howto}` in it to keep the call grammar, `{self}` for this agent's identity, `{store}` for its memory store id; null = the default. An edit applies when the chat restarts.
 
 @@ record.AiRecord.file_bridge_id
 The file_bridge this agent reads files THROUGH; null = none.
 
 @@ record.AiRecord.system_prompt_file
-The path of the file view `file_bridge_id` names, read through that view as the system block (it REPLACES the default one: write `{howto}` in it to keep the call grammar); null = none.
+The path of the file view `file_bridge_id` names, read through that view as the system block (it REPLACES the default one: write `{howto}` in it to keep the call grammar); null = none. An edit of the file applies when the chat restarts.
 
 @@ record.AiRecord.pre_system_prompt
-Text placed BEFORE the system block on every pass; null = nothing.
+Text placed BEFORE the system block; null = nothing. An edit applies when the chat restarts.
 
 @@ record.AiRecord.post_system_prompt
-Text placed AFTER the system block on every pass; null = nothing.
+Text placed AFTER the system block; null = nothing. An edit applies when the chat restarts.
 
 @@ record.AiRecord.image_max_bytes
 Bytes of one image, lowering what the model takes; null = the model's.
@@ -170,19 +170,19 @@ A row id: the row that ends the stable prefix; it and every row before it are pi
 How many times a pass whose link dropped is retried before it fails, with a 2 s, 4 s, 8 s backoff; 0 = off.
 
 @@ record.ChatRecord.system_prompt
-A system block that REPLACES the whole default one on every pass, including the how-to that teaches calls: write `{howto}` in it to keep the call grammar, `{self}` for this agent's identity, `{store}` for its memory store id; null = the default.
+A system block that REPLACES the whole default one, including the how-to that teaches calls: write `{howto}` in it to keep the call grammar, `{self}` for this agent's identity, `{store}` for its memory store id; null = the default. An edit applies when the chat restarts.
 
 @@ record.ChatRecord.file_bridge_id
 The file_bridge this agent reads files THROUGH; null = none.
 
 @@ record.ChatRecord.system_prompt_file
-The path of the file view `file_bridge_id` names, read through that view as the system block (it REPLACES the default one: write `{howto}` in it to keep the call grammar); null = none.
+The path of the file view `file_bridge_id` names, read through that view as the system block (it REPLACES the default one: write `{howto}` in it to keep the call grammar); null = none. An edit of the file applies when the chat restarts.
 
 @@ record.ChatRecord.pre_system_prompt
-Text placed BEFORE the system block on every pass; null = nothing.
+Text placed BEFORE the system block; null = nothing. An edit applies when the chat restarts.
 
 @@ record.ChatRecord.post_system_prompt
-Text placed AFTER the system block on every pass; null = nothing.
+Text placed AFTER the system block; null = nothing. An edit applies when the chat restarts.
 
 @@ record.ChatRecord.image_max_bytes
 Bytes of one image, lowering what the model takes; null = the model's.

@@ -484,6 +484,8 @@ async fn steps(rig: &Rig, bk: &Backend, o: &Opts, wmodel: &str) -> Result<Played
                     .expect("ledger")
                     .observe(t0.elapsed().as_secs_f64(), ids);
             }
+            // the master deletes each group, and its rows with it, once its task is checked
+            memstore::keep(k, &rig.work).await;
             // NO EVENT: the group ledger SAMPLES the live ids over time (main pushes no
             // create/delete to a watcher); `sample_every` is its grain
             tokio::time::sleep(Duration::from_secs_f64(o.sample_every)).await;
