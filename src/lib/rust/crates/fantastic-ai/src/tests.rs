@@ -9517,6 +9517,33 @@ async fn delete_agent_removes_its_rows_and_index() {
     assert_eq!(hit["total"], json!(0), "{hit}");
 }
 
+/// #1324: the purge takes the deleted agent's rows and no row of an agent made again under
+/// its id, even one stored before the purge reached the store. One thread: the purge's own
+/// task runs only once this test waits, after the new row is in.
+#[tokio::test]
+async fn a_purge_leaves_the_rows_written_after_the_delete() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel(&tmp, "purge_late").await;
+    plant_memory(&kernel, &backend, "zq-old-token-5").await;
+    crate::memory::purge(&backend, &kernel).await;
+    let late = json!({"type": "append", "rows": [{"role": "user", "content": "the new brief"}]});
+    let out = kernel
+        .bookkeeping_for(&AgentId::from(MEMORY), &backend, late)
+        .await
+        .expect("the store is up")
+        .result;
+    assert_eq!(out["appended"], json!(1), "{out}");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let rows = loop {
+        let (rows, _) = rows_of_owner(&kernel, backend.as_str()).await;
+        if rows.len() < 4 || std::time::Instant::now() >= deadline {
+            break rows;
+        }
+        tokio::task::yield_now().await;
+    };
+    assert_eq!(rows.len(), 1, "only the new row is left: {rows:?}");
+}
+
 /// #1240: the purge is kernel bookkeeping, so an agent whose line on the store is
 /// the default `append, read, search` (no `prune`) still has its rows removed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

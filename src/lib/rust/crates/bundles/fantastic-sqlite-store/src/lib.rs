@@ -56,7 +56,7 @@ use fantastic_kernel::refusal::{
 };
 use fantastic_kernel::{AgentId, Kernel};
 use fantastic_memory_rows::{
-    as_id, image_refs, may_copy, may_write, prunes_everything, row_refs, stage_rows, stage_tables,
+    as_id, image_refs, may_copy, may_write, prunes_all_below, row_refs, stage_rows, stage_tables,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
@@ -156,6 +156,15 @@ impl Db<'_> {
             )
             .optional()
             .map(|o| o.is_some())
+    }
+
+    /// Has the owner any row?
+    fn any(&self, owner: &str) -> rusqlite::Result<bool> {
+        self.0.query_row(
+            "SELECT EXISTS (SELECT 1 FROM rows WHERE owner = ?1)",
+            params![owner],
+            |r| r.get(0),
+        )
     }
 
     /// The owner's ids, ascending (ram_store keeps `order` sorted by id).
@@ -1406,7 +1415,7 @@ impl SqliteStoreBundle {
         let wanted: HashSet<i64> = a.ids.iter().flatten().copied().collect();
         let keep: Vec<Value> = a.keep.clone().unwrap_or_default();
         let before = a.before_id;
-        let everything = prunes_everything(&a);
+        let all_below = prunes_all_below(&a);
         // The WAL still holds the old frames: the commit is followed by a checkpoint that
         // folds them into the file and truncates it.
         self.tx_folding(
@@ -1416,7 +1425,7 @@ impl SqliteStoreBundle {
                 // the doomed ids are chosen in SQL: no document is loaded to test its `kind`
                 let doomed = db.doomed(&owner, before, &wanted, &keep).map_err(db_err)?;
                 let n = db.delete(&owner, &doomed).map_err(db_err)?;
-                if everything {
+                if all_below && !db.any(&owner).map_err(db_err)? {
                     db.0.execute("DELETE FROM blobs WHERE owner = ?1", params![owner])
                         .map_err(db_err)?;
                 }
@@ -1780,6 +1789,9 @@ impl Handler for SqliteStoreBundle {
             .lock()
             .expect("sqlite_store poisoned")
             .remove(&agent_id.0);
+        if fantastic_kernel::lifecycle::keep_memory(kernel, agent_id) {
+            return Ok(());
+        }
         let path = resolve_path(
             &record(kernel, agent_id),
             kernel,

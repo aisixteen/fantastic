@@ -1498,3 +1498,68 @@ async fn callers_that_come_together_rebuild_an_old_index_once() {
         .unwrap();
     assert_eq!(built, ROWS, "each row was indexed once");
 }
+
+/// #1324: `keep_memory` leaves the file of a store inside the deleted subtree.
+#[tokio::test]
+async fn keep_memory_leaves_the_file_of_a_store_in_the_deleted_subtree() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = kernel(tmp.path());
+    for (top, store, file) in [("a", "a_mem", "a.db"), ("b", "b_mem", "b.db")] {
+        fantastic_kernel::test_support::adopt(
+            &k,
+            agent(top, None, Some("kernel_state"), json!({})),
+        );
+        fantastic_kernel::test_support::adopt(
+            &k,
+            agent(
+                store,
+                Some(HANDLER_MODULE),
+                Some(top),
+                json!({"path": file}),
+            ),
+        );
+        let rows = json!({"type": "append", "rows": [{"content": "kept"}]});
+        let r = call(&k, store, rows, None).await;
+        assert_eq!(r["appended"], json!(1), "{r}");
+    }
+    for (id, keep) in [("a", true), ("b", false)] {
+        let del = json!({"type": "delete_agent", "id": id, "keep_memory": keep});
+        let r = call(&k, "kernel", del, None).await;
+        assert_eq!(r["deleted"], json!(true), "{r}");
+    }
+    assert!(tmp.path().join("a.db").exists(), "kept");
+    assert!(
+        !tmp.path().join("b.db").exists(),
+        "a plain delete removes it"
+    );
+}
+
+/// #1324: a prune that leaves its caller no row takes the caller's bytes, whatever its bound.
+#[tokio::test]
+async fn a_prune_that_leaves_no_row_takes_the_bytes() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = kernel(tmp.path());
+    add_store(&k, "mem.db");
+    let (mem, alice) = (AgentId::from("mem"), AgentId::from("alice"));
+    let bytes = |payload: Value, data: Vec<u8>| {
+        fantastic_kernel::test_support::bookkeeping_for_with_body(
+            &k,
+            &mem,
+            &alice,
+            payload,
+            fantastic_kernel::Blob::key("data", data),
+        )
+    };
+    let rows =
+        json!({"type": "append", "rows": [{"id": 1, "content": "x"}, {"id": 2, "content": "y"}]});
+    call(&k, "mem", rows, Some("alice")).await;
+    let put = json!({"type": "put_bytes", "ref": "img-1", "media_type": "image/png"});
+    bytes(put, vec![1, 0, 2]).await.expect("the store is up");
+    for (before, held) in [(2, true), (3, false)] {
+        let prune = json!({"type": "prune", "before_id": before});
+        call(&k, "mem", prune, Some("alice")).await;
+        let got = bytes(json!({"type": "get_bytes", "ref": "img-1"}), Vec::new()).await;
+        let got = got.expect("the store is up").body_bytes().is_some();
+        assert_eq!(got, held, "below {before}");
+    }
+}
