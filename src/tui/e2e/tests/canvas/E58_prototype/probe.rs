@@ -61,11 +61,26 @@ async fn top(pg: &Page) -> Result<i64> {
     Ok(numbers(&Ui::new(pg).panel_text().await?).into_iter().max().unwrap_or(0))
 }
 
-/// The page's largest number grows by ≥ 2 within `secs`.
+/// Did the tops seen so far, in order, hold three successive counts (n, then n+1, then n+2)?
+/// A log kept from an earlier run holds a high number still, and one cleared and drawn again
+/// jumps: neither is a count going up.
+fn counted_up(tops: &[i64]) -> bool {
+    tops.windows(3).any(|w| w[1] == w[0] + 1 && w[2] == w[1] + 1)
+}
+
+/// The page's largest number counts up, one by one, within `secs`.
 async fn grows(pg: &Page, secs: f64) -> Result<bool> {
-    let start = top(pg).await?;
+    let tops = std::sync::Mutex::new(Vec::<i64>::new());
     // the page's own changes (DOM, else its frames) wake each read; `secs` is the guard
-    pg.until_fn(secs, || async { Ok(top(pg).await? >= start + 2) }).await
+    pg.until_fn(secs, || async {
+        let now = top(pg).await?;
+        let mut tops = tops.lock().expect("lock");
+        if tops.last() != Some(&now) {
+            tops.push(now);
+        }
+        Ok(counted_up(&tops))
+    })
+    .await
 }
 
 /// After a 3 s grace, the largest number holds for 5 s.
@@ -205,6 +220,15 @@ mod tests {
         assert_eq!(numbers("v1.2 x5 a_7 12345678 1234567 (8)"), vec![1_234_567, 8]);
         assert_eq!(numbers("3.5"), Vec::<i64>::new());
         assert_eq!(numbers("7"), vec![7]);
+    }
+
+    #[test]
+    fn a_count_goes_up_one_by_one() {
+        assert!(counted_up(&[21, 0, 1, 2]), "a new run under an old log's last number");
+        assert!(counted_up(&[5, 6, 7]), "a log that goes on");
+        assert!(!counted_up(&[21]), "an old log that holds still");
+        assert!(!counted_up(&[0, 21, 0, 21]), "a log cleared and drawn again");
+        assert!(!counted_up(&[0, 10, 20]));
     }
 
     #[test]
