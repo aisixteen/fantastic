@@ -35,6 +35,8 @@ pub(crate) const HOWTO_TITLES: &str = include_str!("res/texts/howto_titles.txt")
 pub(crate) const HOWTO_ASYNC: &str = include_str!("res/texts/howto_async.txt");
 /// The digest of a reply held in RAM instead of inlined: `{size}`, `{cap_mb}`, `{origin}`, `{pid}`.
 pub(crate) const BODY_HELD: &str = include_str!("res/texts/body_held.txt");
+/// What stands for a reply too large to inline and to hold: `{size}`, `{cap_mb}`, `{origin}`.
+pub(crate) const BODY_NOT_HELD: &str = include_str!("res/texts/body_not_held.txt");
 /// What a grep answers for a held body dropped past the cap: `{pid}`, `{cap_mb}`.
 pub(crate) const BODY_GONE: &str = include_str!("res/texts/body_gone.txt");
 /// The markers, in the reply notation: each names its row's id and the `recall` call.

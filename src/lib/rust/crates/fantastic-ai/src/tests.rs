@@ -3683,6 +3683,25 @@ async fn the_inline_cap_bounds_each_reply() {
     }
 }
 
+/// A REPLY TOO BIG TO HOLD is not put in the message either: over
+/// [`crate::memory::HELD_BODIES_CAP`] alone, its size and its origin line stand for it (#1319).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reply_over_the_held_cap_is_told_by_its_origin() {
+    let cap = crate::context::inline_cap(
+        json!({"context_window": 4500, "output_reserve": 0})
+            .as_object()
+            .unwrap(),
+        crate::constants::DEFAULT_CONTEXT_WINDOW,
+    );
+    let frac = (crate::memory::HELD_BODIES_CAP + 1024) as f64 / (cap as f64 * 4.0);
+    let (replies, cap) = two_reads_pass("rt_overheld", frac).await;
+    for r in &replies {
+        assert!(r.len() < 4 * cap as usize, "{} bytes in the message", r.len());
+        assert!(r.contains("NOT inlined and NOT held"), "{r}");
+        assert!(r.contains("alpha.txt") || r.contains("beta.txt"), "{r}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn replies_that_fit_together_are_all_inline() {
     let (replies, _) = two_reads_pass("rt_batchfit", 0.3).await;
