@@ -1164,7 +1164,7 @@ fn list_entries(root: &Path, path: &str) -> Result<Listing, String> {
 /// `delete path recursive?` — a file, an EMPTY dir, or (`recursive:true`) a
 /// dir tree. A symlink is UNLINKED, never followed (so a dangling one is still
 /// a deletable name). A bare delete on a populated dir refuses like
-/// `rmdir`.
+/// `rmdir`, naming `recursive`.
 fn delete_reply(root: &Result<PathBuf, String>, a: &verbs::Delete, readonly: bool) -> Value {
     if readonly {
         return readonly_refusal();
@@ -1195,8 +1195,20 @@ fn delete_reply(root: &Result<PathBuf, String>, a: &verbs::Delete, readonly: boo
     }
     match fantastic_fs::remove(root, path_str, a.recursive) {
         Ok(()) => json!({"path": path_str, "deleted": true}),
+        // the argument left out, not the disk, is why: a resend would fail the same
+        Err(e) if !a.recursive && is_populated_dir(root, path_str) => {
+            let mut v = rf::refusal_hint(rf::BAD_ARG, e, REFUSALS.text("delete_populated_hint"));
+            rf::with(&mut v, "arg", json!("recursive"));
+            v
+        }
         Err(e) => rf::refusal(rf::TRANSPORT_ERROR, e),
     }
+}
+
+/// A directory itself (not a link to one) with something in it.
+fn is_populated_dir(root: &Path, path: &str) -> bool {
+    matches!(fantastic_fs::is_symlink(root, path), Ok(false))
+        && fantastic_fs::list_dir(root, path).is_ok_and(|e| !e.is_empty())
 }
 
 fn rename_reply(root: &Result<PathBuf, String>, a: &verbs::Rename, readonly: bool) -> Value {
@@ -1247,6 +1259,12 @@ fn mkdir_reply(root: &Result<PathBuf, String>, a: &verbs::Mkdir, readonly: bool)
     };
     match fantastic_fs::mkdir(root, path_str) {
         Ok(()) => json!({"path": path_str, "created": true}),
+        // a file has the name: a resend would fail the same
+        Err(e) if matches!(fantastic_fs::is_file(root, path_str), Ok(true)) => {
+            let mut v = rf::refusal(rf::EXISTS, e);
+            rf::with(&mut v, "path", json!(path_str));
+            v
+        }
         Err(e) => rf::refusal(rf::TRANSPORT_ERROR, e),
     }
 }

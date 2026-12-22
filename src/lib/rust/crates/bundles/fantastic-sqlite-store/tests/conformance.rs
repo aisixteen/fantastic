@@ -945,7 +945,7 @@ async fn s_bytes_round_trip_and_stay_out_of_the_rows(t: &mut T) {
         .call_bytes(json!({"type": "get_bytes", "ref": "b1"}), None, "alice")
         .await;
     assert_eq!(got["media_type"], json!("image/png"));
-    assert_eq!(body, Some(raw));
+    assert_eq!(body, Some(raw.clone()));
     // another caller's space is empty; a missing ref and a missing body are refused
     let (r, _) = t
         .call_bytes(json!({"type": "get_bytes", "ref": "b1"}), None, "bob")
@@ -966,16 +966,17 @@ async fn s_bytes_round_trip_and_stay_out_of_the_rows(t: &mut T) {
     // rows, search and dump do not move
     assert_eq!(t.call(json!({"type": "read"}), Some("alice")).await, rows);
     assert_eq!(t.call(json!({"type": "dump"}), None).await, dump);
-    // inject replaces the whole store, bytes included
+    // the dump does not show the bytes, so its inject leaves them
     t.call(
         json!({"type": "inject", "tables": dump["tables"].clone()}),
         None,
     )
     .await;
-    let (r, _) = t
+    let (got, body) = t
         .call_bytes(json!({"type": "get_bytes", "ref": "b1"}), None, "alice")
         .await;
-    assert_eq!(r["reason"], json!("not_found"));
+    assert_eq!(got["media_type"], json!("image/png"));
+    assert_eq!(body, Some(raw));
 }
 conform!(
     bytes_round_trip_and_stay_out_of_the_rows,

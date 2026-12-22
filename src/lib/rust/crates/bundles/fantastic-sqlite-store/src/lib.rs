@@ -45,6 +45,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -604,8 +605,26 @@ fn finish_read(
     Ok(json!({"rows": out, "next": next, "total": total}))
 }
 
+/// Says, when its call's future is dropped (a cancel, a timeout), that nobody waits any more:
+/// a blocking task cannot be aborted, so the statement in it looks at this.
+struct CallGone(Arc<AtomicBool>);
+
+impl Drop for CallGone {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// How many steps of a `query`'s statement run between two looks at [`CallGone`].
+const QUERY_STEPS: i32 = 10_000;
+
 /// `query`, run: one read-only statement over a file of `allowed` (the record's `query_allow`, resolved).
-fn query_run(allowed: Vec<(String, Result<PathBuf, String>)>, a: &verbs::Query) -> Value {
+/// It stops once `gone` says its call is.
+fn query_run(
+    allowed: Vec<(String, Result<PathBuf, String>)>,
+    a: &verbs::Query,
+    gone: Arc<AtomicBool>,
+) -> Value {
     let bad = |arg: &str, msg: String| {
         let mut r = refusal(BAD_ARG, REFUSALS.render("query_bad", &[("msg", &msg)]));
         with(&mut r, "arg", json!(arg));
@@ -677,6 +696,7 @@ fn query_run(allowed: Vec<(String, Result<PathBuf, String>)>, a: &verbs::Query) 
         return db_err(e);
     }
     let _ = conn.busy_timeout(std::time::Duration::from_secs(5));
+    conn.progress_handler(QUERY_STEPS, Some(move || gone.load(Ordering::Relaxed)));
     // Only reads: a select's own reads and functions. Anything else (a write, ATTACH, a pragma) is refused as the statement is prepared.
     conn.authorizer(Some(|ctx: rusqlite::hooks::AuthContext<'_>| {
         use rusqlite::hooks::{AuthAction, Authorization};
@@ -1072,7 +1092,9 @@ impl SqliteStoreBundle {
     /// `query` opens its own read-only connection and may run long: on the blocking pool.
     async fn query(&self, id: &AgentId, a: verbs::Query, kernel: &Arc<Kernel>) -> Value {
         let allowed = self.allowed(id, kernel);
-        blocking(move || query_run(allowed, &a)).await
+        let gone = Arc::new(AtomicBool::new(false));
+        let _call = CallGone(Arc::clone(&gone));
+        blocking(move || query_run(allowed, &a, gone)).await
     }
 
     async fn reflect(&self, id: &AgentId, kernel: &Arc<Kernel>) -> Value {
@@ -1496,8 +1518,9 @@ impl SqliteStoreBundle {
             Err(e) => return e,
         };
         self.tx(id, kernel, move |db| {
-            // The WHOLE store is replaced, in this one transaction.
-            db.0.execute_batch(STORE_TEXTS.text("wipe_all"))
+            // Every row and fold is replaced, in this one transaction. The raw bytes stay: a
+            // dump never shows them, so the tables say nothing of them.
+            db.0.execute_batch(STORE_TEXTS.text("wipe_tables"))
                 .map_err(db_err)?;
             let mut rows = 0usize;
             for (owner, rs) in &staged.rows {

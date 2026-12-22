@@ -597,6 +597,22 @@ impl Kernel {
         }
     }
 
+    /// The agent a send's target names: `"kernel"`, a literal id, or a qualified
+    /// `<guid>|<agent id>`.
+    fn addressed(&self, target: &str) -> Option<Arc<Agent>> {
+        self.resolve_target(target)
+            .or_else(|| self.qualified_target(target))
+    }
+
+    /// The paths of `payload` that `target`'s bundle calls secret, `target` read as a
+    /// send reads it: for an agent whose own call carries that send inside.
+    #[must_use]
+    pub fn secret_paths(&self, target: &str, payload: &Value) -> Vec<String> {
+        self.addressed(target)
+            .map(|t| Arc::unwrap_or_clone(self.with_bundle_marks(&t, payload, Arc::default())))
+            .unwrap_or_default()
+    }
+
     /// One item's SYNCHRONOUS half: validate, resolve, gate.
     /// The check order:
     /// target → payload dict → timeout → payload.type → id → retries → killed
@@ -731,10 +747,7 @@ impl Kernel {
         // 9. resolve — `"kernel"` names the root, else a literal id, else a
         // QUALIFIED `<guid>|<agent id>`: this kernel's own guid names a local
         // agent, a connected peer's guid an agent there (cross-kernel addressing).
-        let Some(target) = self
-            .resolve_target(item.target.as_str())
-            .or_else(|| self.qualified_target(item.target.as_str()))
-        else {
+        let Some(target) = self.addressed(item.target.as_str()) else {
             return Launched::Settled(Outcome::refused(
                 self.unknown_to(caller.as_ref(), item.target.as_str()),
             ));

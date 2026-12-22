@@ -42,7 +42,7 @@ LABEL org.opencontainers.image.title="fantastic server" \
       org.opencontainers.image.version="${FANTASTIC_VERSION}"
 
 # The user the server runs as, and where it keeps its state: the home
-# (`FANTASTIC_HOME`, the key refs and the shared stores) and the canvas
+# (`FANTASTIC_HOME`, the keys and the shared stores) and the canvas
 # folder /work (its `.fantastic`, the canvas's records). Both are volumes, so a
 # new container on the same volumes keeps the state.
 ENV SHELL=/bin/bash \

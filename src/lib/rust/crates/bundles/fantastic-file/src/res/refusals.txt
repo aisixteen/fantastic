@@ -49,6 +49,9 @@ expose it first — `allow {path}` (whoever holds that grant)
 @@ path_missing
 path {path} does not exist
 
+@@ delete_populated_hint
+the directory is not empty; `recursive: true` deletes it with everything in it
+
 @@ not_a_dir
 a directory; {path} is not one
 
@@ -59,7 +62,7 @@ a directory; {path} is not one
 at least one `<<<<<<< SEARCH` / `=======` / `>>>>>>> REPLACE` block
 
 @@ edit_grammar
-one or more blocks: `<<<<<<< SEARCH` / <old lines> / `=======` / <new lines> / `>>>>>>> REPLACE`; each SEARCH must match its document EXACTLY ONCE. `edit` is a TRANSACTION over `edits`, a list with one object for each file (its `path`, `hunks` and, if wanted, `if_match`) — even one file rides the list; the blob holds every edit's hunks concatenated in `edits` order, split by the per-edit `hunks` count — with ONE file, `hunks` may be left out and every block applies to it; with several files, a block may name its file on its first line (`<<<<<<< SEARCH path`), and then no hunks are needed; any failure anywhere writes nothing. Text that holds conflict markers takes the 8-character fence instead: `<<<<<<<< SEARCH` / `========` / `>>>>>>>> REPLACE` (N `<`, `=`, `>` with N ≥ 8).
+one or more blocks: `<<<<<<< SEARCH` / <old lines> / `=======` / <new lines> / `>>>>>>> REPLACE`; each SEARCH must match its document EXACTLY ONCE; with no new lines the old lines are deleted. `edit` is a TRANSACTION over `edits`, a list with one object for each file (its `path`, `hunks` and, if wanted, `if_match`) — even one file rides the list; the blob holds every edit's hunks concatenated in `edits` order, split by the per-edit `hunks` count — with ONE file, `hunks` may be left out and every block applies to it; with several files, a block may name its file on its first line (`<<<<<<< SEARCH path`), and then no hunks are needed; any failure anywhere writes nothing. Text that holds conflict markers takes the 8-character fence instead: `<<<<<<<< SEARCH` / `========` / `>>>>>>>> REPLACE` (N `<`, `=`, `>` with N ≥ 8).
 
 @@ compose
 every content-carrying verb (`write`, `edit`, `append`) takes its document in `bytes`, one text: the document exactly as it should land, written as your calls write any text, with nothing escaped beyond that and no fence. An edit names its files in `edits`, a list of one object for each file: its `path`, and in `hunks` how many of the blocks are its own.

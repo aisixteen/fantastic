@@ -1449,3 +1449,80 @@ fn every_refusal_key_is_used_and_renders_with_its_parameters() {
         assert!(src.contains(&format!("\"{key}\"")), "{key} is never used");
     }
 }
+
+/// `dump` never shows raw bytes, so `inject` of a dump keeps the ones there (#1325).
+#[tokio::test]
+async fn a_store_restored_from_its_own_dump_keeps_its_bytes() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = kernel(tmp.path());
+    add_store(&k, "mem.db");
+    let rows = json!({"type": "append", "rows": [{"id": 1, "content": "a"}]});
+    call(&k, "mem", rows, Some("alice")).await;
+    let as_alice = |item| {
+        as_agent(
+            AgentId::from("alice"),
+            fantastic_kernel::test_support::send_settled(&k, vec![item]),
+        )
+    };
+    let put = json!({"type": "put_bytes", "ref": "img-1", "media_type": "image/png"});
+    as_alice(Item::new(AgentId::from("mem"), put).with_binary_key("data", vec![1, 2])).await;
+    let tables = call(&k, "mem", json!({"type": "dump"}), None).await["tables"].clone();
+    let out = call(&k, "mem", json!({"type": "inject", "tables": tables}), None).await;
+    assert_eq!(out, json!({"rows": 1}));
+    let get = json!({"type": "get_bytes", "ref": "img-1"});
+    let got = as_alice(Item::new(AgentId::from("mem"), get))
+        .await
+        .remove(0);
+    assert_eq!(got.body_bytes(), Some(&[1u8, 2][..]), "{}", got.result);
+}
+
+/// A `query` that never ends stops when its call is cancelled (#1325). While it runs it
+/// holds a read lock on the file, so another connection cannot take it whole.
+#[test]
+fn a_cancelled_query_stops_its_statement() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let (ran, stopped) = rt.block_on(async {
+        let k = query_kernel(tmp.path(), json!(["data.db"]));
+        let sql = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c) SELECT count(*) FROM c, t";
+        let ack = as_agent(
+            AgentId::from("alice"),
+            k.call(
+                Item::new(
+                    AgentId::from("mem"),
+                    json!({"type": "query", "db": "data.db", "sql": sql}),
+                ),
+                |_| async {},
+            ),
+        )
+        .await;
+        let pid = ack.pid.expect("accepted");
+        let other = Connection::open(tmp.path().join("data.db")).unwrap();
+        other.busy_timeout(std::time::Duration::ZERO).unwrap();
+        let free = || other.execute_batch("BEGIN EXCLUSIVE; COMMIT;").is_ok();
+        let until = |want: bool| {
+            let t = std::time::Instant::now();
+            while t.elapsed() < std::time::Duration::from_secs(5) {
+                if free() == want {
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            false
+        };
+        let ran = until(false);
+        k.cancel_task(&pid).await;
+        (ran, until(true))
+    });
+    // a statement still running would hold the runtime's drop for ever
+    rt.shutdown_background();
+    assert!(ran, "the statement was running");
+    assert!(
+        stopped,
+        "the statement still runs after its call was cancelled"
+    );
+}

@@ -284,7 +284,7 @@ fantastic canvas [--port N] [--host ADDR]  # the browser canvas, headless; the k
 fantastic --headless [--port N] [--host ADDR]  # no UI: the message stream; a recorded `web` host still serves its routes (the flags set it), and the canvas page's URL is printed at start
 fantastic [canvas] run CMD [ARGS] # your own program from $PATH in a terminal (with canvas: a terminal cell)
 fantastic mcp                     # MCP over stdio (tools `reflect`, `send`); attaches to a running kernel, or runs it
-fantastic send '<item json>'      # one call into the running kernel; `$env:NAME` values come from this shell, marked secret
+fantastic send '<item json>'      # one call into the running kernel; `$env:NAME` values come from this shell; those sent to a key store of this kernel are recorded as `[secret]`
 ```
 
 These words are **recipes**: each adds its agents only if they are missing, then
@@ -340,7 +340,7 @@ content (`html`, `gl`).
   `<provider>/<host>` that is bound to that host. Where it keeps them is the
   store's own record (`backend`): a 0600 file, the keychain, or the
   environment. Your home is `FANTASTIC_HOME`, or
-  `~/.fantastic`, and holds key refs and the list of your
+  `~/.fantastic`, and holds the list of your
   fantastics (see [Where fantastic keeps your files](#where-fantastic-keeps-your-files)).
 - **Coding CLIs** connect through `<state>/agents/web/agents/mcp/agents/mcp_config/.mcp.json`, which every start
   writes (`claude --mcp-config <state>/agents/web/agents/mcp/agents/mcp_config/.mcp.json`). The client is the `mcp`
@@ -357,7 +357,6 @@ Each project keeps its own state in its own `.fantastic/`.
 ~/.fantastic/                    <home>: FANTASTIC_HOME, else ~/.fantastic
 ├─ fantastics/<guid>/fantastic.yaml   the registry of your fantastics
 ├─ user/
-│   ├─ keys/…                    key mode + refs
 │   └─ credentials/<id>.yaml     a credential_store's `file` backend default
 └─ logs/<folder>-<hash8>.log     canvas launch logs, every OS
 

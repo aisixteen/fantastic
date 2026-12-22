@@ -371,10 +371,11 @@ async fn append(
 /// (`<<<<<<< SEARCH path/to/file`); then `file` is `Some`, otherwise `None`.
 /// A block is fenced by N `<` (N ≥ 7; use 8 when the text holds conflict
 /// markers): its divider is exactly N `=` and its close exactly N `>` + ` REPLACE`.
+/// `replace` is `None` when the block has no new lines at all, `Some("")` for one empty line.
 /// `Err` on a block that opens but does not close.
-fn parse_hunks(text: &str) -> Result<Vec<(Option<String>, String, String)>, String> {
+fn parse_hunks(text: &str) -> Result<Vec<(Option<String>, String, Option<String>)>, String> {
     let lines: Vec<&str> = text.split('\n').collect();
-    let mut hunks: Vec<(Option<String>, String, String)> = Vec::new();
+    let mut hunks: Vec<(Option<String>, String, Option<String>)> = Vec::new();
     let n = lines.len();
     let mut i = 0;
     while i < n {
@@ -405,7 +406,8 @@ fn parse_hunks(text: &str) -> Result<Vec<(Option<String>, String, String)>, Stri
         if j >= n {
             return Err(crate::REFUSALS.render("no_close", &[("close", &close)]));
         }
-        hunks.push((file, search.join("\n"), replace.join("\n")));
+        let new = (!replace.is_empty()).then(|| replace.join("\n"));
+        hunks.push((file, search.join("\n"), new));
         i = j + 1;
     }
     Ok(hunks)
@@ -435,10 +437,30 @@ fn count_occurrences(haystack: &str, needle: &str) -> usize {
     haystack.matches(needle).count()
 }
 
+/// `text` without the one place `old` matches. Whole lines go with their line break: the one
+/// after them, or, at the end of the text, the one before.
+fn delete_lines(text: &str, old: &str) -> String {
+    let Some((before, after)) = text.split_once(old) else {
+        return text.to_string();
+    };
+    let whole = before.is_empty() || before.ends_with('\n');
+    let next = after.strip_prefix("\r\n").or(after.strip_prefix('\n'));
+    let (before, after) = match next {
+        Some(rest) if whole => (before, rest),
+        // the last line, its own line break not in the match
+        None if whole && after.is_empty() && !old.ends_with('\n') => {
+            let kept = before.strip_suffix('\n').unwrap_or(before);
+            (kept.strip_suffix('\r').unwrap_or(kept), after)
+        }
+        _ => (before, after),
+    };
+    format!("{before}{after}")
+}
+
 /// One file of an edit transaction.
 struct Edit {
     path: String,
-    hunks: Vec<(String, String)>,
+    hunks: Vec<(String, Option<String>)>,
     if_match: Option<String>,
     before: Vec<u8>,
     new: Vec<u8>,
@@ -515,7 +537,7 @@ async fn edit(
         }
         if named {
             let want = norm(path);
-            let mine: Vec<(String, String)> = hunks
+            let mine: Vec<(String, Option<String>)> = hunks
                 .iter()
                 .filter(|(f, _, _)| f.as_deref().and_then(norm) == want)
                 .map(|(_, s, r)| (s.clone(), r.clone()))
@@ -663,7 +685,10 @@ fn edit_txn(
                     "failed": [{"path": e.path, "index": idx, "reason": detail}],
                 });
             }
-            working = working.replacen(search.as_str(), replace, 1);
+            working = match replace {
+                Some(new) => working.replacen(search.as_str(), new, 1),
+                None => delete_lines(&working, search),
+            };
         }
         e.before = raw;
         e.new = working.into_bytes();

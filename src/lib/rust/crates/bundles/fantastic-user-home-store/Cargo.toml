@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 license = "AGPL-3.0-or-later"
 publish = false
-description = "The user's home (`user_store.tools`): the keys' refs and the stored fantastic locations in the user's home dir (~/.fantastic), owned by the CLI — never pluggable into an agent, never located by a record."
+description = "The user's home (`user_store.tools`): the stored fantastic locations in the user's home dir (~/.fantastic), owned by the CLI — never pluggable into an agent, never located by a record."
 
 # A base bundle (#845): an ordinary agent bundle built against the kernel's public
 # API, next to the other base bundles, so every host depends on this crate.

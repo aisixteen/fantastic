@@ -1200,3 +1200,35 @@ async fn mixed_fence_lengths_in_one_edit() {
     assert!(r.get("reason").is_none(), "{r}");
     assert_eq!(text_of(&tmp, "g.txt"), "a = 2\nb = 3\n");
 }
+
+/// A block with no new lines deletes its old lines whole, line break included; one empty
+/// new line leaves an empty line; a match inside a line goes alone (#1325).
+#[tokio::test]
+async fn a_block_with_no_new_lines_deletes_the_old_lines() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = mk(&tmp, json!({})).await;
+    let gone = |old: &str| format!("<<<<<<< SEARCH\n{old}\n=======\n>>>>>>> REPLACE");
+    for (before, patch, after) in [
+        ("a\nb\nc\n", gone("b"), "a\nc\n"),
+        ("a\nb\nc\n", gone("a\nb"), "c\n"),
+        ("a\r\nb\r\nc\r\n", gone("b"), "a\r\nc\r\n"),
+        // the last line, with and without the file's final line break
+        ("a\nb\n", gone("b"), "a\n"),
+        ("a\nb", gone("b"), "a"),
+        ("b", gone("b"), ""),
+        // the old lines hold their own line break
+        ("a\nb\n\nc\n", gone("b\n"), "a\nc\n"),
+        ("a\nb\n", gone("b\n"), "a\n"),
+        ("a\nxby\nc\n", gone("b"), "a\nxy\nc\n"),
+        ("a\nb\nc\n", block("b", ""), "a\n\nc\n"),
+    ] {
+        seed(&k, "d.txt", before).await;
+        let r = call(
+            &k,
+            json!({"type": "edit", "edits": [{"path": "d.txt"}], "bytes": patch}),
+        )
+        .await;
+        assert_eq!(r["edited"], true, "{r}");
+        assert_eq!(text_of(&tmp, "d.txt"), after, "{before:?} {patch:?}");
+    }
+}

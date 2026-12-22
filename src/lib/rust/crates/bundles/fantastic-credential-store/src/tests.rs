@@ -1348,3 +1348,19 @@ fn credentials_ratatui_view_draws_names_only() {
     }
     assert!(!text.contains("TOP SECRET"), "{text}");
 }
+
+/// The folders a key file is the first to need are private, as the file is: under the
+/// user's home they are the home's own, which refuses one others can read (#1325).
+#[tokio::test]
+async fn the_folders_made_for_a_key_file_are_private() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let home = dir.path().join("home");
+    let file = home.join("user/credentials/creds.yaml");
+    let f = mk(json!({"file": file.to_string_lossy()})).await;
+    seed(&f.k).await;
+    assert!(file.is_file());
+    for d in ["", "user", "user/credentials"] {
+        let mode = mode_of(home.join(d)).unwrap();
+        assert_eq!(mode & 0o077, 0, "{d}: {mode:o}");
+    }
+}

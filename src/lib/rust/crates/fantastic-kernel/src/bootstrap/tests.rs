@@ -688,6 +688,7 @@ fn a_locked_boot_sweeps_leftover_tmp_files() {
     std::fs::write(fdir.join("agent.yaml"), body).unwrap();
     std::fs::write(fdir.join("agent.yaml.tmp.deadbeef"), "id: half").unwrap();
     std::fs::write(child.join("agent.yaml.tmp.0badf00d"), "").unwrap();
+    std::fs::write(fdir.join("children.yaml.tmp.0badf00d"), "").unwrap();
     std::fs::write(child.join("keep.txt"), "x").unwrap();
     std::fs::write(child.join("notes.tmp.md"), "mine").unwrap();
     let booted = bootstrap(
@@ -698,6 +699,7 @@ fn a_locked_boot_sweeps_leftover_tmp_files() {
     assert!(child.join("notes.tmp.md").exists());
     assert!(!fdir.join("agent.yaml.tmp.deadbeef").exists());
     assert!(!child.join("agent.yaml.tmp.0badf00d").exists());
+    assert!(!fdir.join("children.yaml.tmp.0badf00d").exists());
     assert!(child.join("keep.txt").exists());
     assert_eq!(
         std::fs::read_to_string(fdir.join("agent.yaml")).unwrap(),

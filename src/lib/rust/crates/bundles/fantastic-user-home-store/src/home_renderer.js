@@ -1,6 +1,5 @@
 // The home's renderer (`user_store.tools`, `export function mount(ctx)`): this
-// fantastic's folder switch and name, the stored locations and the keys (refs and hosts,
-// never values). It calls its own `list` only (the page holds no writer).
+// fantastic's folder switch and name, and the stored locations. It calls its own `list` only (the page holds no writer).
 // MVVM (#1100): `HomeVM` holds the last `list` reply (the reflect only; the agent publishes
 // no events) and the refusal text of the last call; `render` draws the parts by their ids.
 import { ViewModel, batch, computed, signal, view } from "@fantastic/client/vm.js";
@@ -32,8 +31,6 @@ const BODY = `
 <div id="folder" class="dim"></div>
 <h2>Stored locations</h2>
 <div id="locs"></div>
-<h2>Keys</h2>
-<div id="keys"></div>
 <div id="home" class="dim" style="margin-top:12px"></div>
 <div id="err" class="err"></div>
 `;
@@ -67,10 +64,6 @@ export function homeShape(r, now) {
                 `<span class="dim">${esc(ago(l.last_seen, now))}</span></div>`,
             )
             .join(""),
-    keys:
-      r.keys.length === 0
-        ? none("none stored")
-        : r.keys.map((k) => `<div class="row"><code class="grow">${esc(k.ref)}</code><span class="dim">${esc(k.host)} · ${esc(k.store)}</span></div>`).join(""),
     home: `kept in ${r.home}`,
   };
 }
@@ -117,7 +110,6 @@ export function render(root, vm) {
   $("name").textContent = s.name;
   $("folder").textContent = s.folder;
   $("locs").innerHTML = s.locs;
-  $("keys").innerHTML = s.keys;
   $("home").textContent = s.home;
 }
 
