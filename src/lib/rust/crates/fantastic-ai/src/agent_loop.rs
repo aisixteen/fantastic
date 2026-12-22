@@ -653,7 +653,9 @@ impl Prep {
             crate::memory::MemResult<Vec<Value>>,
         )| {
             need.iter()
-                .map(|(pid, body)| {
+                .map(|(pid, block)| {
+                    let block = crate::model_format::map::told(pass.decl, block);
+                    let body = crate::history_view::body_of(&block);
                     let msgs = [json!({"role": "user", "content": format!("{ask}{body}")})];
                     crate::strategies::summarize(pass, &msgs, None).map(|(text, _cut)| {
                         (

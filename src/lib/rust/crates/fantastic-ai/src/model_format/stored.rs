@@ -23,6 +23,9 @@ pub(crate) enum Whose {
     Chat,
     /// Another sender's: the replies passed on in it; every other byte is the sender's.
     Other,
+    /// A text put to a summary, its calls in words already: its replies, and a proposed
+    /// action as the value it is, for no call stands in a summary's prompt.
+    Told,
 }
 
 /// A reply found in a stored text.
@@ -174,7 +177,7 @@ pub(crate) fn written(d: &Dialect, text: &str, whose: Whose) -> Result<String, S
         return Ok(text.to_string());
     }
     let prose = |t: &str| match whose {
-        Whose::Other => d.write(Say::Text(t)),
+        Whose::Other | Whose::Told => d.write(Say::Text(t)),
         _ => d.render_text(t),
     };
     if whose == Whose::Calls {
@@ -185,7 +188,7 @@ pub(crate) fn written(d: &Dialect, text: &str, whose: Whose) -> Result<String, S
     for r in replies(Grammar::shipped(), text) {
         out.push_str(&prose(&text[at..r.start])?);
         at = r.end;
-        if r.action {
+        if r.action && whose != Whose::Told {
             // on lines of its own, as a call stands
             if let Some(call) = action_call(Grammar::shipped(), &r.value) {
                 out.truncate(out.trim_end().len());

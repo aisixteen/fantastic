@@ -605,6 +605,39 @@ async fn the_summary_request_has_no_output_cap_and_its_ask_names_the_bound() {
     );
 }
 
+/// The large reply is put to its summary as the chat's model reads a reply (#1322).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_summary_request_holds_the_reply_in_the_chats_form() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, agent) = mk_kernel(&tmp, "kp_form").await;
+    widen(&kernel, &agent).await;
+    let _ = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
+            AgentId::from("kernel_state"),
+            json!({"type": "update_agent", "id": agent.as_str(), "call_form": "xml"}),
+        )],
+    )
+    .await;
+    let s = script(
+        &agent,
+        vec![pass("THE-SUMMARY"), pass(DONE)],
+        Duration::ZERO,
+    );
+    let v = json!({"text": "x".repeat(AUTOFOLD_AT * 4 + 4), "n": 1});
+    say(&kernel, &agent, &format!("[reply to 9 · notes read]\n{v}")).await;
+    assert!(
+        crate::tests::settle(&kernel).await,
+        "the agents never went quiet"
+    );
+    assert_eq!(summary_requests(&s), 1);
+    let read = crate::dialect::by_id("xml")
+        .write(crate::dialect::Say::Reply(&v))
+        .unwrap();
+    let asked = last_message(&s, 0);
+    assert!(asked.ends_with(&read), "{}", &asked[..300]);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_summary_cut_at_max_tokens_with_text_is_kept() {
     let tmp = TempDir::new().unwrap();

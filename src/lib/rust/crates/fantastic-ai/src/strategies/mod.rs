@@ -13,6 +13,7 @@ pub mod fold;
 pub mod strip;
 
 use crate::constants::NOTICE_ENVELOPE_RESERVE;
+use crate::model_format::map::{told, Shown};
 use crate::model_format::pass::{Pass, Pending};
 use crate::provider::ProviderError;
 use fantastic_bundle::py_strip;
@@ -141,7 +142,12 @@ fn summary_of(
                 m.get("content")
                     .map_or_else(String::new, crate::helpers::shown)
             };
-            format!("{role}: {}", neutral_calls(&content))
+            let content = neutral_calls(&content);
+            if Shown::of(m).holds_replies(&pass.own) {
+                format!("{role}: {}", told(pass.decl, &content))
+            } else {
+                format!("{role}: {content}")
+            }
         })
         .collect::<Vec<_>>()
         .join("\n");

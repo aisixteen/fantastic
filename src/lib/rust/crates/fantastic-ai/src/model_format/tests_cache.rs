@@ -1815,6 +1815,54 @@ async fn task_pass_leaves_cache() {
     assert_eq!(b.messages, c.messages);
 }
 
+/// A SUMMARY PROMPT IS IN THE CHAT'S DIALECT (#1322): the calls of its rows are words, the
+/// replies are written as every request of the chat writes them, a proposed action as a value;
+/// what a person typed stays as it is.
+#[tokio::test]
+async fn a_summary_prompt_holds_its_replies_in_the_chats_dialect() {
+    let call = crate::dialect::render_one(
+        crate::grammar::Grammar::shipped(),
+        &crate::dialect::Call {
+            name: "send".into(),
+            arguments: json!({"routing": {"target_id": "files"}, "payload": {"type": "read"}}),
+        },
+    );
+    let (v, act) = (
+        json!({"text": "old", "n": 1}),
+        json!({"target": "files", "payload": {"type": "read"}}),
+    );
+    let tag = "[reply to 3 · files read]";
+    let words = crate::REFUSALS.text("verbs.proposed_action").trim_start();
+    let rows = [
+        json!({"role": "assistant", "id": 1, "content": call}),
+        json!({"role": "user", "id": 2, "content": format!("{tag}\n{v}\n{words}{act}"), "attributes": {"source": "ai"}}),
+        json!({"role": "user", "id": 3, "content": format!("{tag}\n{v}"), "attributes": {"source": "client-1"}}),
+    ];
+    for id in crate::dialect::ids() {
+        let provider = Canned::new("the summary");
+        let state = crate::state::BackendState::new();
+        let pass = super::pass::Pass::typed_for_test(provider.clone(), state, id, Some("m"));
+        crate::model_format::pass::settled(&pass, None, |p| {
+            crate::strategies::summarize(p, &rows, None)
+        })
+        .await;
+        let d = crate::dialect::by_id(id);
+        let reply = |v: &Value| match id {
+            super::DEFAULT => v.to_string(),
+            _ => d.write(crate::dialect::Say::Reply(v)).unwrap(),
+        };
+        assert_eq!(
+            provider.asked()[0][1]["content"],
+            format!(
+                "assistant: [call send → files: read]\nuser: {tag}\n{}\n{words}{}\nuser: {tag}\n{v}",
+                reply(&v),
+                reply(&act)
+            ),
+            "{id}"
+        );
+    }
+}
+
 // K35
 /// A chat runs one pass at a time (#795: the next pass starts once the one in flight
 /// ended): the second pass's view is built only after the first pass ended (its pins
