@@ -79,7 +79,8 @@ pub fn cache_defaults_of(handler_module: &str) -> Option<CacheDefaults> {
 }
 
 /// `model` is `id` or a dated form of it (`<id>-<suffix>`).
-fn dated_form(model: &str, id: &str) -> bool {
+#[must_use]
+pub fn dated_form(model: &str, id: &str) -> bool {
     model == id
         || model
             .strip_prefix(id)

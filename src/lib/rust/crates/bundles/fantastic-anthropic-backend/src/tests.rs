@@ -3127,6 +3127,8 @@ async fn the_capabilities_verb_answers_reflects_map_and_the_records_model() {
     let kernel = mk_with(
         &tmp,
         "http://unused.test/v1/messages",
+    // a listed model's dated snapshot is that model
+    assert_eq!(static_capability("claude-haiku-4-5-20251001"), sees);
         json!({"models": ["claude-opus-4-1", "mystery-1"]}),
     )
     .await;
