@@ -33,11 +33,7 @@ fn bare(id: &str) -> String {
         let at = whole.find("{\"routing\"").expect("the arguments");
         whole[at..whole.len() - 1].to_string()
     } else {
-        whole
-            .split_once('\n')
-            .expect("the opener's line")
-            .1
-            .to_string()
+        whole.split_once('\n').expect("the opener's line").1.to_string()
     }
 }
 
