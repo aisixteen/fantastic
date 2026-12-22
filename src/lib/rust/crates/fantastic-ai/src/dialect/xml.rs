@@ -628,7 +628,7 @@ impl<'t> Walk<'t> {
         if [g.item_open, g.item_close, g.call_open, g.call_close, close]
             .iter()
             .chain(&g.reserved)
-            .any(|t| t.starts_with(rest))
+            .any(|t| t.len() > rest.len() && t.starts_with(rest))
         {
             return Stop::End;
         }

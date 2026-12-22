@@ -429,6 +429,24 @@ fn xml_a_call_that_never_closes_ends_before_the_next() {
     }
 }
 
+/// WHAT STANDS AFTER A CALL CHANGES NOTHING OF WHAT IS TOLD OF IT: a call that ended is no cut
+/// call when its end is the answer's last text, whichever character of it was left out.
+#[test]
+fn a_broken_call_is_told_alike_at_the_end_of_an_answer() {
+    of_each(|id| {
+        let call = send(id, "files", json!({"type": "read", "path": "one"}));
+        let inside = opener(id).len()..call.len() - closer(id).len();
+        for (at, c) in call.char_indices().filter(|(i, _)| inside.contains(i)) {
+            let bad = format!("{}{}", &call[..at], &call[at + c.len_utf8()..]);
+            let told = |after: &str| {
+                let r = answer(id, &format!("{bad}{after}"));
+                (runs(&r), r.open, r.bad)
+            };
+            assert_eq!(told(""), told("\n"), "{bad}");
+        }
+    });
+}
+
 /// AN ARGUMENT THAT NEVER CLOSES is told, never left out of the call; so are two calls in one
 /// block, never made one.
 #[test]
