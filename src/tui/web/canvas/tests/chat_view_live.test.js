@@ -1411,3 +1411,27 @@ test("a retry says what it repeats and its count, until the next attempt writes"
   }
   v.unmount();
 });
+
+// #1327: an agent that is nearly always working is read back as any other
+test("the earlier control pages back while a call runs, and keeps what streams", async () => {
+  const pg = page();
+  const st = store();
+  for (let i = 1; i <= 320; i++) st.add("user", `m${i}`);
+  const v = pg.mount((p) => {
+    if (p["type"] !== "history" || p["after"] !== undefined) return st.answer(p);
+    const older = st.rows.filter((r) => p["before"] === undefined || r.id < p["before"]);
+    return { rows: older.slice(-p["limit"]), next: older.length > p["limit"] ? older[older.length - p["limit"]].id : null, total: st.rows.length };
+  });
+  await drain();
+  const earlier = pg.root.getElementById("earlier");
+  assert.equal(earlier.textContent, "Earlier: 20 messages");
+  pg.emit({ type: "status", source: "lead", client_id: "web_other", phase: "streaming", detail: { send_id: "a" } });
+  pg.emit({ type: "part_start", source: "lead", client_id: "web_other", kind: "text", stream_id: "s1" });
+  pg.emit({ type: "part_delta", source: "lead", client_id: "web_other", stream_id: "s1", text: "at it" });
+  earlier.onclick();
+  await drain();
+  const got = bubbles(pg.root);
+  assert.deepEqual([got[0], got.length, got.at(-1)], ["m1", 321, "at it"]);
+  assert.equal(earlier.hidden, true);
+  v.unmount();
+});

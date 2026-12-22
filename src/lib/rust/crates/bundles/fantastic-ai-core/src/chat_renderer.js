@@ -807,11 +807,6 @@ export class ChatVM extends ViewModel {
     this.#bump();
   }
 
-  #busy() {
-    const m = this.model;
-    return m.inflight !== null || m.queued.length > 0 || m.running;
-  }
-
   // ENTRIES: everything drawn goes in order (the view keeps the live status row last)
   #push(e) {
     const list = this.entries.peek().filter((x) => x !== e);
@@ -1430,9 +1425,8 @@ export class ChatVM extends ViewModel {
     if (!tl.failed) cut.filter((q) => m.queued.includes(q)).forEach((q) => this.#returned(q, q.cut));
     return true;
   }
-  /** The earlier control: 300 rows more (not while a call of this view runs). */
+  /** The earlier control: 300 rows more. */
   more() {
-    if (this.#busy()) return;
     this.earlier.value = { n: this.earlier.peek().n, disabled: true };
     this.#drawHistory(this.#keepRows + 300).catch((e) => {
       if (!this.disposed) this.#notice("✕ " + (e && e.message ? e.message : e), "error");
