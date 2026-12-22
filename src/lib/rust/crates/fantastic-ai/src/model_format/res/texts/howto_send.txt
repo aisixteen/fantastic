@@ -22,8 +22,9 @@ is only shown, never run: that is how to quote one. An answer with no call is as
 {"name":"done","arguments":{}}
 when you have nothing more to do now (a finished task checked as
 under Working): the next message wakes you (a reply to your calls, an answer you asked for,
-the reply of an `exec start` when its job exits); what you wait for is in flight, not lost. When the work
-cannot be done, end it with
+the reply of an `exec start` when its job exits); what you wait for is in flight, not lost.
+With no reply still in flight, nothing wakes you: `done` then ends the work, so send the next
+call instead if any step is left. When the work cannot be done, end it with
 {"name":"stop","arguments":{"reason":"WHY"}}
 and say why.
 
