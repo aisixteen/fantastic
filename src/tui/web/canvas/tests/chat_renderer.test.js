@@ -470,3 +470,41 @@ test("a reply stands under the call its header names, whatever the order it came
   );
   assert.deepEqual(plain(api.callsOut(listed)), [{ target: "w3", verb: "send" }]);
 });
+
+test("the report of a malformed call beside calls that ran is a report, not a call's reply or the person's bubble", () => {
+  const report = "[malformed call — the other calls ran] line 2, col 1:\n  {";
+  const out = plain(api.shapeRows([
+    row(1, "assistant", sendText("files", "read")),
+    row(2, "user", `[reply to - · - -]\n${report}`, "lead"),
+    row(3, "user", "[reply to 9 · files read · ↑1 · 1 of 1 in batch 1]\n[malformed call — the other calls ran] in a file", "lead"),
+  ], undefined, undefined, "lead"));
+  assert.deepEqual(out.map((e) => [e.kind, e.text]), [["tools", undefined], ["report", report]]);
+  assert.match(out[0].calls[0].reply, /in a file$/, "a reply that quotes one is the call's reply");
+});
+
+// #1327: a call and its reply are JSON on one line: what counts is the rows they take on the screen
+test("one-line JSON is laid out and a long line counts as the rows it wraps to, so both are cut", () => {
+  const files = Array.from({ length: 40 }, (_, i) => `f${i}`);
+  const [pre, more] = api.toolText(mk, `[reply to 8 · files list]\n${JSON.stringify({ files })}`);
+  assert.deepEqual(pre.textContent.split("\n").slice(0, 4), ["[reply to 8 · files list]", "{", '  "files": [', '    "f0",']);
+  assert.equal(shown(pre), 20);
+  assert.match(more.textContent, /^show 25 more lines$/);
+  const content = "0123456789".repeat(1000);
+  const call = JSON.stringify({ name: "send", arguments: { payload: { type: "write", content } } });
+  const [args, rest] = api.toolText(mk, call);
+  assert.ok(args.textContent.length < 2000, `cut: ${args.textContent.length}`);
+  assert.match(rest.textContent, /^show \d+ more lines$/);
+  rest.onclick();
+  assert.equal(args.textContent, JSON.stringify(JSON.parse(call), null, 2), "a press shows it whole");
+});
+
+test("a late row is muted, not the person's bubble, and the job's end or the reply it holds is laid out", () => {
+  const head = "[late reply — answered a call of a chain that has ended; recorded, not acted on]";
+  const late = (id, text) => ({ ...row(id, "user", `${head}\n${text}`, "lead"), kind: "late" });
+  const out = plain(api.shapeRows([late(1, '[exec job 7 ended] {"job_id":7}'), late(2, '[reply to 8 · files read]\n{"eof":true}'), late(3, "[reply to 9 · files read] gone")], undefined, undefined, "lead"));
+  assert.deepEqual(out.map((e) => [e.muted, e.text]), [
+    [true, `${head}\n[exec job 7 ended]\n{\n  "job_id": 7\n}`],
+    [true, `${head}\n[reply to 8 · files read]\n{\n  "eof": true\n}`],
+    [true, `${head}\n[reply to 9 · files read] gone`],
+  ]);
+});

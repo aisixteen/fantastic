@@ -9,9 +9,11 @@ import { WatchLedger } from "./watch_ledger.js";
 /** The bridge a renderer's file agent is: its own verbs. */
 export const agentBridge = (agent) => ({ call: (p) => agent.call(p), gone: () => agent.gone?.() === true });
 
-/** A renderer's file agent's change events (a folder view's too), as a hub's subscription. */
+/** A renderer's file agent's change events (a folder view's too), as a hub's subscription; with the
+ *  copies of its `unwatch_path` calls (a watcher hears every call to the agent): another page let go. */
 export const agentChanges = (agent) => (fn) =>
   agent.on((ev) => {
+    if (ev["type"] === "unwatch_path") fn(ev);
     if (ev["type"] === "changed" || ev["type"] === "added" || ev["type"] === "removed") fn(changeOf(ev));
   });
 
@@ -100,10 +102,13 @@ export class WatchHub {
 
   bridge;
   subscribe;
+  onReconnect;
 
-  constructor(bridge, subscribe) {
+  /** `onReconnect(fn) -> off`: the page's (a restarted kernel holds no watch any more). */
+  constructor(bridge, subscribe, onReconnect = () => () => {}) {
     this.bridge = bridge;
     this.subscribe = subscribe;
+    this.onReconnect = onReconnect;
   }
 
   /** Every path held on the bridge by this page. */
@@ -118,7 +123,10 @@ export class WatchHub {
     let mine = this.subs.get(owner);
     if (mine === undefined) this.subs.set(owner, (mine = new Map()));
     mine.set(p, fn);
-    this.off ??= this.subscribe((ev) => this.onEvent(ev));
+    if (this.off === null) {
+      const offs = [this.subscribe((ev) => this.onEvent(ev)), this.onReconnect(() => this.held().forEach((h) => void this.again(h)))];
+      this.off = () => offs.forEach((off) => off());
+    }
     const act = this.ledger.acquire(p, owner);
     try {
       if (act === "watch") {
@@ -139,6 +147,15 @@ export class WatchHub {
   async arm(p) {
     const r = await this.bridge.call({ type: "watch_path", path: wire(p) });
     if (isRefusal(r)) throw new Error(`watch ${p || "."}: ${said(r)}`);
+  }
+
+  /** The bridge let go of `p`, still held here: it is watched again, then its holders, told `watched`, read what they missed. */
+  async again(p) {
+    const arm = this.arm(p);
+    this.arming.set(p, arm);
+    await arm.catch((e) => console.error(`[files] ${e.message}`));
+    if (this.arming.get(p) === arm) this.arming.delete(p);
+    this.tell(p, { path: p, kind: "watched" });
   }
 
   /** Remove `owner`'s hold on `p` from the books; the bridge is told when it was the last. */
@@ -180,6 +197,11 @@ export class WatchHub {
   onEvent(ev) {
     if (typeof ev["path"] !== "string") return;
     const path = norm(ev["path"]);
+    // the bridge holds one watch for this view on every page: let go by another, it is this page's to send again
+    if (ev["type"] === "unwatch_path") {
+      if (this.ledger.held().includes(path)) void this.again(path);
+      return;
+    }
     // events for one path within a tick are one: the last kind stands
     const first = this.pending.size === 0;
     this.pending.set(path, { path, kind: String(ev["kind"] ?? "modified") });
@@ -191,15 +213,20 @@ export class WatchHub {
     this.pending.clear();
     for (const c of batch) {
       const parent = parentOf(c.path);
-      for (const mine of [...this.subs.values()]) {
-        for (const [held, fn] of mine) {
-          if (held !== c.path && held !== parent) continue;
-          try {
-            fn(c);
-          } catch (e) {
-            console.error("[files] a change handler threw:", e);
-          }
-        }
+      this.tell(c.path, c);
+      if (parent !== c.path) this.tell(parent, c);
+    }
+  }
+
+  /** The holders of `held` hear the change `c`. */
+  tell(held, c) {
+    for (const mine of [...this.subs.values()]) {
+      const fn = mine.get(held);
+      if (fn === undefined) continue;
+      try {
+        fn(c);
+      } catch (e) {
+        console.error("[files] a change handler threw:", e);
       }
     }
   }

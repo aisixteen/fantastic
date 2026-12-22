@@ -29,7 +29,7 @@ export function mountFiles(ctx, o = {}) {
   files.ensureRoster();
   const vm = new TreeVM({
     bridge,
-    hub: new WatchHub(bridge, agentChanges(ctx.agent)),
+    hub: new WatchHub(bridge, agentChanges(ctx.agent), ctx.page.onReconnect),
     selfId: ctx.id,
     persist,
     publish: (s) => files.select(s),

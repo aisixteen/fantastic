@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { WatchHub, readAll, readBytes } from "../src/bundles/files/file_bridge.js";
+import { WatchHub, agentChanges, readAll, readBytes } from "../src/bundles/files/file_bridge.js";
 import { FakeBridge, settle } from "./fake_bridge.js";
+import { fakePage } from "./testkit.js";
 
 test("readAll pages a long file, keeps a trailing newline and the last line's absence of one", async () => {
   const b = new FakeBridge();
@@ -146,4 +147,37 @@ test("the hub: a path held again while its unwatch waits keeps its watch", async
   await settle();
   assert.deepEqual(order, ["watch_path", "watch_path"], "no unwatch: the path is held again");
   assert.deepEqual(hub.held(), ["src"]);
+});
+
+// #1327: the kernel keeps its watches in memory only
+test("the hub: a reconnect watches every held path again, then its holders read it again", async () => {
+  const b = new FakeBridge();
+  const page = fakePage();
+  const hub = new WatchHub(b, b.subscribe, page.onReconnect);
+  const seen = [];
+  await hub.hold("src", "tree", (c) => seen.push([c.path, c.kind, b.watched.has("src")]));
+  b.watched.clear(); // the kernel started again
+  page.reconnect();
+  await settle();
+  assert.deepEqual(seen, [["src", "watched", true]]);
+  hub.dropAll("tree");
+  await settle();
+  assert.deepEqual([[...b.watched], page.listening()], [[], 0]);
+});
+
+// #1327: the bridge holds one watch per view agent, whatever pages show it; a watcher of the agent hears its calls
+test("the hub: a path another page let go is watched again while it is held here, and read again", async () => {
+  const b = new FakeBridge();
+  const ears = new Set();
+  const agent = { on: (fn) => (ears.add(fn), () => ears.delete(fn)), call: (p) => (setImmediate(() => [...ears].forEach((fn) => fn(p))), b.call(p)) };
+  const here = new WatchHub(agent, agentChanges(agent)), there = new WatchHub(agent, agentChanges(agent));
+  const seen = [];
+  await here.hold("src", "tree", (c) => seen.push([c.path, c.kind]));
+  await there.hold("src", "tree", () => {});
+  there.drop("src", "tree");
+  await settle();
+  assert.deepEqual([[...b.watched], seen], [["src"], [["src", "watched"]]]);
+  here.drop("src", "tree");
+  await settle();
+  assert.deepEqual([...b.watched], [], "the last page lets go of it");
 });

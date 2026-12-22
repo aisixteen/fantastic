@@ -7,7 +7,7 @@
 //! - `tree_changed {}` — an agent was created, deleted or updated (`update_agent`) (a
 //!   kernel that connected or left is the `kernels` agent's, `kern/kernels`);
 //! - `status_changed {agent, phase}` — a chat's call moved (its own `status` event). The
-//!   agent list keeps each chat's LAST phase — a call's end (`done`, `failed`, `stalled`,
+//!   agent list keeps each chat's LAST phase — a call's end (`done`, `failed`,
 //!   `awaiting`) and `paused` stay until the next call moves the chat; `idle` drops it;
 //! - `line_summary_changed {agent, text, ts}` — a chat wrote a new one-line summary of what
 //!   it does now (its own `line_summary_changed {text, ts}`, #709). The agent list keeps each
@@ -487,7 +487,7 @@ mod tests {
             assert_eq!(mine.get("c1").map(String::as_str), Some(p));
         }
         // the ends and a pause stay: the tree shows them until the next call
-        for p in ["done", "failed", "stalled", "paused"] {
+        for p in ["done", "failed", "paused"] {
             keep_phase(&mut mine, "c1", "thinking");
             keep_phase(&mut mine, "c1", p);
             assert_eq!(mine.get("c1").map(String::as_str), Some(p), "{p} is kept");

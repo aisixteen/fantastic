@@ -300,8 +300,9 @@ export async function mountCanvas(o) {
   const placedNow = new Map();
   const reconnects = new Set();
   ws.onOpen(() => {
-    // the socket came back: the state again, then whoever re-attaches
+    // the socket came back: the state again, the docks' layouts, then whoever re-attaches
     vm.reload();
+    dock.reread();
     for (const fn of [...reconnects]) fn();
   });
   const services = {

@@ -1372,3 +1372,114 @@ test("a reconnect after the answer ended drops the half-written live copy; one w
   assert.deepEqual(bubbles(pg.root), ["hi", "the answer"]);
   v.unmount();
 });
+
+// #1327: a refusal is the view's own line, in no stored row
+test("a refusal stays on the screen over a redraw, until the person sends again", async () => {
+  const pg = page();
+  const st = store();
+  let refuse = true;
+  const v = pg.mount((p) => (p["type"] === "send" && refuse ? { error: "no line", reason: "not_allowed" } : st.answer(p)));
+  await drain();
+  const say = async (t) => {
+    pg.root.getElementById("text").value = t;
+    pg.root.getElementById("send").onclick();
+    await drain();
+  };
+  const redraw = async (head) => {
+    st.add("user", head, "planner");
+    pg.emit({ type: "status", source: "lead", client_id: "web_other", phase: "thinking", detail: { send_id: "a" } });
+    while (pg.t.fire() > 0) await drain();
+    await drain();
+  };
+  const notices = () => pg.root.getElementById("dialog").querySelectorAll(".notice").map((n) => n.textContent);
+  await say("an order");
+  await redraw("one");
+  assert.ok(bubbles(pg.root).includes("one"), "drawn again");
+  assert.deepEqual(notices(), ["✕ no line"]);
+  refuse = false;
+  await say("an order");
+  await redraw("two");
+  assert.deepEqual(notices(), [], "sent again: the old refusal goes");
+  v.unmount();
+});
+
+// #1327: the kernel's `retrying {attempt, of, kind}` in the live status row, whoever woke the pass
+test("a retry says what it repeats and its count, until the next attempt writes", async () => {
+  const pg = page();
+  const st = store();
+  const v = pg.mount(st.answer);
+  await drain();
+  const me = String(pg.calls.find((c) => c["type"] === "status")?.["client_id"]);
+  const row = pg.root.getElementById("livestatus"), badge = pg.root.getElementById("badge");
+  for (const client_id of ["web_other", me]) {
+    const say = (phase, detail = {}) => pg.emit({ type: "status", source: "lead", client_id, phase, detail: { send_id: "a", ...detail } });
+    say("streaming");
+    say("retrying", { attempt: 1, of: 2, error: "line 1", kind: "call" });
+    assert.equal(row.textContent, "malformed, retry 1 of 2", client_id);
+    assert.equal(badge.dataset["state"], "working");
+    say("streaming");
+    assert.equal(row.textContent, "writing…");
+    say("retrying", { attempt: 2, of: 5, error: "the link broke" });
+    assert.equal(row.textContent, "retry 2 of 5");
+    say("done", { reason: "ok" });
+    while (pg.t.fire() > 0) await drain();
+    assert.equal(row.hidden, true);
+  }
+  v.unmount();
+});
+
+// #1327: an agent that is nearly always working is read back as any other
+test("the earlier control pages back while a call runs, and keeps what streams", async () => {
+  const pg = page();
+  const st = store();
+  for (let i = 1; i <= 320; i++) st.add("user", `m${i}`);
+  const v = pg.mount((p) => {
+    if (p["type"] !== "history" || p["after"] !== undefined) return st.answer(p);
+    const older = st.rows.filter((r) => p["before"] === undefined || r.id < p["before"]);
+    return { rows: older.slice(-p["limit"]), next: older.length > p["limit"] ? older[older.length - p["limit"]].id : null, total: st.rows.length };
+  });
+  await drain();
+  const earlier = pg.root.getElementById("earlier");
+  assert.equal(earlier.textContent, "Earlier: 20 messages");
+  pg.emit({ type: "status", source: "lead", client_id: "web_other", phase: "streaming", detail: { send_id: "a" } });
+  pg.emit({ type: "part_start", source: "lead", client_id: "web_other", kind: "text", stream_id: "s1" });
+  pg.emit({ type: "part_delta", source: "lead", client_id: "web_other", stream_id: "s1", text: "at it" });
+  earlier.onclick();
+  await drain();
+  const got = bubbles(pg.root);
+  assert.deepEqual([got[0], got.length, got.at(-1)], ["m1", 321, "at it"]);
+  assert.equal(earlier.hidden, true);
+  v.unmount();
+});
+
+test("a finished job's long result is cut as a tool's text is, with the same button", async () => {
+  const pg = page();
+  const st = store();
+  st.add("user", `[exec job 7 ended] ${JSON.stringify({ job_id: 7, output: Array.from({ length: 200 }, (_, i) => `line ${i}`) })}`);
+  const v = pg.mount(st.answer);
+  await drain();
+  const who = pg.root.getElementById("dialog").querySelector(".who.muted"), more = who.querySelector(".more");
+  assert.equal(bubbles(pg.root)[0].split("\n").length, 20);
+  assert.match(more.textContent, /^show \d+ more lines$/);
+  more.onclick();
+  assert.ok(bubbles(pg.root)[0].includes("line 199"));
+  v.unmount();
+});
+
+// #1327: the watch hands the page a copy of each call to the agent
+test("a message another agent sends is drawn while a long request runs, not when the next one starts", async () => {
+  const pg = page();
+  const st = store();
+  const v = pg.mount(st.answer);
+  await drain();
+  pg.emit({ type: "status", source: "lead", client_id: "web_other", phase: "streaming", detail: { send_id: "a" } });
+  while (pg.t.fire() > 0) await drain();
+  for (const type of ["send", "inquiry"]) {
+    pg.emit({ type, text: `a ${type}` });
+    st.add("user", `[from planner · msg 4]\na ${type}`, "planner");
+    while (pg.t.fire() > 0) await drain();
+    await drain();
+    assert.equal(bubbles(pg.root).at(-1), `a ${type}`);
+  }
+  v.unmount();
+});
