@@ -212,6 +212,8 @@ pub(crate) const FAULT_TAG: &str = include_str!("res/texts/fault_tag.txt");
 pub(crate) const FAULT_STRAY_CLOSER: &str = include_str!("res/texts/fault_stray_closer.txt");
 /// A call whose opener is not there: `{tag}`.
 pub(crate) const FAULT_NO_OPENER: &str = include_str!("res/texts/fault_no_opener.txt");
+/// A call's opener written wrong: what was written, and the opener.
+pub(crate) const FAULT_OPENER_WRONG: &str = include_str!("res/texts/fault_opener_wrong.txt");
 /// An object written as JSON text: `{path}`.
 pub(crate) const FAULT_JSON_VALUE: &str = include_str!("res/texts/fault_json_value.txt");
 /// The line before an error reply whose `reason` is the caller's own mistake: `{reason}`.

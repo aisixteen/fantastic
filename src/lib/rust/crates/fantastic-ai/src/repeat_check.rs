@@ -17,7 +17,8 @@
 //! assistant answers (21.6M characters).
 //!
 //! WHAT IS NOT PROSE: a code fence and what is inside it, a table row, a list item, a
-//! heading, a quote, a divider, and our own calls (a block of the XML twin, a JSON call line).
+//! heading, a quote, a divider, and calls (a block of the XML twin, a line that opens with a
+//! JSON call, bare or right behind a mark).
 //! Repeating them is normal; each one also restarts the tracking, so a repeat never spans
 //! across one.
 
@@ -279,7 +280,7 @@ pub fn settle(text: &str, cfg: &Config) -> Option<Hit> {
 }
 
 /// A line whose repeating is normal: a table row, a list item, a heading, a quote, a
-/// divider, a JSON call.
+/// divider, a JSON call, with or without the mark a model's own form opens it with.
 fn structural(t: &str) -> bool {
     let list = t.starts_with("- ")
         || t.starts_with("* ")
@@ -294,8 +295,12 @@ fn structural(t: &str) -> bool {
         || t.starts_with('#')
         || t.starts_with('>')
         || divider
-        || t.starts_with("{\"name\"")
+        || t.find("{\"name\"")
+            .is_some_and(|i| i <= MARK && !t[..i].contains(|c: char| c.is_whitespace() || c == '{'))
 }
+
+/// The longest mark read before a JSON call (bytes).
+const MARK: usize = 40;
 
 #[cfg(test)]
 mod tests {
@@ -318,6 +323,24 @@ mod tests {
             "I'll set up the scheduler first.\n\n".to_string() + &"I'll call.\n\n".repeat(40);
         let hit = run(&text).expect("a loop");
         assert!(hit.chunk.contains("I'll call."), "{hit:?}");
+    }
+
+    /// Many calls to one agent are work, behind whatever mark a model's form opens them with; the
+    /// mark alone, again and again, is a loop.
+    #[test]
+    fn marked_calls_are_no_loop_and_their_mark_alone_is_one() {
+        for mark in ["", "<call>", "<call=", "[CALLS]"] {
+            let calls: String = (0..40)
+                .map(|n| {
+                    format!(
+                        "{mark}{{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"files\"}},\"payload\":{{\"type\":\"read\",\"path\":\"{n}\"}}}}}}\n"
+                    )
+                })
+                .collect();
+            assert_eq!(run(&calls), None, "{mark}");
+            let bare = format!("{mark}\n").repeat(200);
+            assert_eq!(run(&bare).is_some(), !mark.is_empty(), "{mark}");
+        }
     }
 
     /// A sentence said again, worded a little differently each time, is a loop when long

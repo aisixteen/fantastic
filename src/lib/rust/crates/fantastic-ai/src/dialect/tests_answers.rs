@@ -518,10 +518,17 @@ fn a_whole_call_with_no_opener_runs_and_the_opener_is_told() {
                 assert_eq!(runs(&r), want, "{id}: {text}\n{r:?}");
                 assert!(r.bad.is_none(), "{id}: {text}\n{r:?}");
                 let told = r.slips.clone().unwrap_or_else(|| panic!("{id}: not told"));
-                let why = crate::model_format::fill(
-                    crate::model_format::texts::FAULT_NO_OPENER,
-                    &[("tag", begun)],
-                );
+                let why = if head.is_empty() {
+                    crate::model_format::fill(
+                        crate::model_format::texts::FAULT_NO_OPENER,
+                        &[("tag", begun)],
+                    )
+                } else {
+                    crate::model_format::fill(
+                        crate::model_format::texts::FAULT_OPENER_WRONG,
+                        &[("wrote", head), ("tag", begun)],
+                    )
+                };
                 assert!(told.contains(&why), "{id}: {told}");
                 assert!(!r.text.contains(close), "{id}: kept: {}", r.text);
                 assert!(
@@ -541,6 +548,67 @@ fn a_whole_call_with_no_opener_runs_and_the_opener_is_told() {
         let r = answer(id, &format!("```\n{one}{close}\n```\n{two}"));
         assert_eq!((runs(&r), r.slips), (vec![json!("two")], None), "{id}");
         assert!(answer(id, &one).bad.is_some(), "{id}");
+    }
+    assert!(held > 0);
+}
+
+/// AN OPENER WITH ANOTHER MARK FOR ITS LAST CHAR (`<call=`) is told as what it is, its call
+/// runs with every value as written, code in it too, and nothing of the mark is stored: a
+/// stored one is written again by the model that reads it.
+#[test]
+fn a_call_behind_a_wrong_opener_runs_whole_and_the_mark_is_not_stored() {
+    let mut held = 0;
+    for id in ids() {
+        let shown = "exact: `call` and\n```\ncode\n```\n~~~ `";
+        let ours = |path: &str| {
+            let call = Call {
+                name: "send".into(),
+                arguments: json!({"routing": {"target_id": "files"},
+                    "payload": {"type": "write", "path": path, "bytes": shown}}),
+            };
+            super::render_one(Grammar::shipped(), &call)
+        };
+        let payload = |p: &str| json!({"type": "write", "path": p, "bytes": shown});
+        let good = send(id, "files", payload("good"));
+        let Some((open, close)) = good.split_once(&ours("good")) else {
+            continue;
+        };
+        let (open, close) = (open.trim(), close.trim());
+        if open.len() < 4 || close.is_empty() {
+            continue;
+        }
+        held += 1;
+        let wrong = format!("{}=", &open[..open.len() - 1]);
+        let (one, two) = (ours("one"), ours("two"));
+        let texts = [
+            (
+                format!("Look.\n{wrong}{one}{close}\n{wrong}{two}{close}"),
+                vec!["one", "two"],
+            ),
+            (
+                format!("Look.\n{wrong}{one}{close}\n{good}"),
+                vec!["one", "good"],
+            ),
+            // the first never closes: it does not run, and its mark goes with it
+            (
+                format!("Look.\n{wrong}{one}\n{wrong}{two}{close}"),
+                vec!["two"],
+            ),
+        ];
+        for (text, want) in texts {
+            let r = answer(id, &text);
+            assert_eq!(runs(&r), want, "{id}: {text}\n{r:?}");
+            for c in crate::tool_parse::calls_of(Grammar::shipped(), &r.text) {
+                assert_eq!(c.arguments["payload"]["bytes"], shown, "{id}: {text}");
+            }
+            assert!(!r.text.contains(&wrong), "{id}: kept: {}", r.text);
+            let told = r.slips.unwrap_or_else(|| panic!("{id}: not told"));
+            let why = crate::model_format::fill(
+                crate::model_format::texts::FAULT_OPENER_WRONG,
+                &[("wrote", &wrong), ("tag", open)],
+            );
+            assert!(told.contains(&why), "{id}: {told}");
+        }
     }
     assert!(held > 0);
 }
