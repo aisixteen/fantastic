@@ -244,12 +244,7 @@ pub fn handle(app: &mut App, e: Event) {
         Event::Key(k) if k.kind == KeyEventKind::Press => key(app, k),
         // A paste is TEXT, never a trigger: it must not spring a palette or run a
         // binding, however it happens to start.
-        Event::Paste(s) => {
-            if app.focus == Focus::Composer {
-                app.composer.insert_str(&s);
-                app.dirty = true;
-            }
-        }
+        Event::Paste(s) => paste(app, &s),
         Event::Resize(_, _) => app.dirty = true,
         Event::Mouse(m)
             if app.mouse
@@ -277,6 +272,42 @@ pub fn handle(app: &mut App, e: Event) {
         }
         _ => {}
     }
+}
+
+/// A paste goes where a key would: the terminal that has the keyboard, a panel's open text
+/// field, the agent list's filter, the composer. The two fields are one line each, so they
+/// take its characters and none of its line breaks.
+fn paste(app: &mut App, s: &str) {
+    if app.focus == Focus::Term {
+        let mut out = Vec::new();
+        if let Some(t) = app
+            .named
+            .term
+            .as_ref()
+            .and_then(|id| app.panels.get_mut(id))
+            .and_then(|p| {
+                p.as_any_mut()
+                    .downcast_mut::<crate::panel::terminal::TerminalPanel>()
+            })
+        {
+            t.paste(s, &mut out);
+        }
+        app.out_extend(out);
+    } else if panel_typing(app) || app.filtering {
+        let into = if panel_typing(app) {
+            panel_key
+        } else {
+            crate::ui::left::agents::filter_key
+        };
+        for c in s.chars().filter(|c| !c.is_control()) {
+            into(app, KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+    } else if app.focus == Focus::Composer {
+        app.composer.insert_str(s);
+    } else {
+        return;
+    }
+    app.dirty = true;
 }
 
 fn key(app: &mut App, k: KeyEvent) {
@@ -632,8 +663,7 @@ fn composer_key(app: &mut App, k: KeyEvent) {
 }
 
 /// Put the palette's choice into the line. The agent palette retargets by writing
-/// the id; the verb palette switches the composer into verb mode with the verb
-/// already typed, because that is what the human meant by choosing it.
+/// the id; the verb palette writes `/` and the verb, which makes the line a verb call.
 fn commit_palette(app: &mut App) {
     let pick = match &app.composer.palette {
         Palette::Agents { query, sel } => {
@@ -662,7 +692,6 @@ fn commit_palette(app: &mut App) {
         app.composer.kill_word();
     } else {
         app.composer.kill_word();
-        app.composer.mode = Mode::Verb;
         app.composer.insert_str(&format!("/{name} "));
     }
 }
@@ -1157,6 +1186,104 @@ mod tests {
         let p = p.as_any_mut().downcast_mut::<Field>().unwrap();
         assert_eq!(p.0, typed, "every character reaches the field");
         assert!(!app.help && !app.stale, "no shortcut fired");
+    }
+
+    /// #1328: a verb picked in the `/` palette is that one line's: the next line is a message,
+    /// after a send as after the line was cleared.
+    #[test]
+    fn a_line_after_a_picked_verb_is_a_message() {
+        use crate::ev::Cmd;
+        let mut app = crate::ui::frame::tests::app();
+        app.reflow();
+        app.focus = Focus::Composer;
+        let to = app.selected().cloned().expect("a selected agent");
+        app.reflects
+            .insert(to, serde_json::json!({"verbs": {"stop": "ends the work"}}));
+        let line = |app: &mut App, s: &str| {
+            for c in s.chars() {
+                composer_key(app, key(KeyCode::Char(c)));
+            }
+            composer_key(app, key(KeyCode::Enter));
+        };
+        let sent = |app: &mut App| -> Vec<serde_json::Value> {
+            app.drain_cmds()
+                .into_iter()
+                .filter_map(|c| match c {
+                    Cmd::Send { payload, .. } => Some(payload),
+                    _ => None,
+                })
+                .collect()
+        };
+        sent(&mut app);
+        line(&mut app, "/st"); // Enter takes the palette's option
+        assert_eq!(app.composer.text, "/stop ");
+        line(&mut app, "");
+        assert_eq!(sent(&mut app), [serde_json::json!({"type": "stop"})]);
+        line(&mut app, "stop");
+        let got = sent(&mut app);
+        assert_eq!(got.len(), 1, "{:?}", app.notes);
+        assert_eq!(
+            (&got[0]["type"], &got[0]["text"]),
+            (&"send".into(), &"stop".into())
+        );
+        line(&mut app, "/st");
+        composer_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL),
+        );
+        line(&mut app, "please go on");
+        let got = sent(&mut app);
+        assert_eq!(got.len(), 1, "{:?}", app.notes);
+        assert_eq!(got[0]["text"], "please go on");
+    }
+
+    /// #1328: a paste goes where a key would: the terminal that has the keyboard (as one
+    /// write, marked when its program asked for that), a panel's open field, the list's filter.
+    #[test]
+    fn a_paste_goes_where_the_keys_go() {
+        use crate::ev::Cmd;
+        use crate::panel::terminal::TerminalPanel;
+        let paste = |app: &mut App, s: &str| handle(app, Event::Paste(s.into()));
+        let typed = |app: &mut App| -> Vec<String> {
+            app.drain_cmds()
+                .into_iter()
+                .filter_map(|c| match c {
+                    Cmd::Typed { data, .. } => Some(data),
+                    _ => None,
+                })
+                .collect()
+        };
+        let mut app = crate::ui::frame::tests::app();
+        app.reflow();
+        let mut t = TerminalPanel::new("term".into());
+        t.attach(11, "");
+        t.takeover = true;
+        app.named.term = Some("term".into());
+        app.panels.insert("term".into(), Box::new(t));
+        app.focus = Focus::Term;
+        paste(&mut app, "ls\necho é");
+        assert_eq!(typed(&mut app), ["ls\recho é"]);
+        app.panels
+            .get_mut("term")
+            .unwrap()
+            .as_any_mut()
+            .downcast_mut::<TerminalPanel>()
+            .unwrap()
+            .feed(b"\x1b[?2004h");
+        paste(&mut app, "a\r\nb");
+        assert_eq!(typed(&mut app), ["\x1b[200~a\rb\x1b[201~"]);
+
+        let to = app.selected().cloned().expect("a selected agent");
+        app.panels.insert(to.clone(), Box::new(Field::default()));
+        app.focus = Focus::Panel;
+        paste(&mut app, "aRq?\n");
+        let p = app.panels.get_mut(&to).unwrap();
+        assert_eq!(p.as_any_mut().downcast_mut::<Field>().unwrap().0, "aRq?");
+
+        app.focus = Focus::Tree;
+        app.filtering = true;
+        paste(&mut app, "wor\n");
+        assert_eq!(app.filter.as_deref(), Some("wor"));
     }
 
     /// #1318: the terminal that runs the kernel never says it outlives a quit, and its

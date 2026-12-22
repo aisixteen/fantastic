@@ -134,6 +134,8 @@ pub async fn boot_kernel(
             };
             // every process that owns a kernel serves its MCP channel (`fantastic send`, `fantastic mcp`)
             if let Err(e) = mcp::listen(mcp::Served::new(std::sync::Arc::clone(&host)), &cli) {
+                // the caller gets no kernel to stop
+                kern::host::stop(&host.kernel, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
                 return started(Err(e)).await;
             }
             started(Ok(std::sync::Arc::clone(&host.kernel))).await;

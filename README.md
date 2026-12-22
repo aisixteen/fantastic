@@ -147,7 +147,7 @@ Expand-Archive $A -DestinationPath .               # → .\fantastic.exe
 Then READ before running anything — **doc mode** starts nothing and writes nothing:
 
 ```sh
-./fantastic                  # stdout not a terminal (an agent's shell): the readme + every command
+./fantastic                  # stdout not a terminal (an agent's shell): what the kernel is and how to call its agents
 ```
 
 From there, run the mode the user asks for (see [Commands](#commands)): `fantastic mcp`

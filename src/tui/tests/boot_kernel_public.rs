@@ -168,6 +168,23 @@ async fn boot_kernel_boots_and_stops_a_folder_in_process() {
     );
     stop_kernel(&k, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
 
+    // 7. #1328: a boot whose MCP channel cannot open answers why and leaves no kernel behind:
+    // the next boot of the folder takes its lock
+    #[cfg(unix)]
+    {
+        let held = std::os::unix::net::UnixListener::bind(&channel).unwrap();
+        let state = a.join(".fantastic");
+        let boot = || {
+            let served = fantastic_tui::done(|()| async {});
+            booted(&state, &a, EXTRAS, None, None, served)
+        };
+        let why = boot().await.err().expect("the channel is taken");
+        assert!(why.contains("MCP channel"), "{why}");
+        drop(held);
+        let k = boot().await.expect("no kernel holds the folder");
+        stop_kernel(&k, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
+    }
+
     // 2. the stock `web` given a port listens on it; stop releases the port
     let b = seeded("b", STOCK);
     std::env::set_current_dir(&b).unwrap();
