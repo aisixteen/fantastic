@@ -8,11 +8,45 @@ use super::model::escape_tags;
 use super::parts::{Blocks, What};
 use super::{native, unread, Body, Call, Dialect, Holds, Reader, FORM_BLOCK};
 use crate::grammar::Grammar;
-use crate::model_format::texts::FAULT_CUT;
+use crate::model_format::fill;
+use crate::model_format::texts::{FAULT_CUT, FAULT_STRAY_CLOSER};
 use serde_json::Value;
 
-/// The block `text` opens with: where it ends, and what it holds.
-fn block(g: &Grammar, (open, close): (&str, &str), text: &str) -> (usize, What) {
+/// The block `text` opens with: where each piece of it ends, and what it holds. A whole call
+/// is read by its own end: what stands between it and the closer is told, and the call runs.
+fn block(g: &Grammar, marks: (&str, &str), text: &str) -> Vec<(usize, What)> {
+    let (open, close) = marks;
+    if let Some((call, at, until)) = whole(g, marks, text) {
+        let over = text[at..until].trim();
+        let end = until + close.len();
+        if over.is_empty() {
+            return vec![(end, What::Calls(vec![call]))];
+        }
+        let why = fill(FAULT_STRAY_CLOSER, &[("tag", over)]);
+        return vec![
+            (at, What::Calls(vec![call])),
+            (end, What::Fault(why, Vec::new())),
+        ];
+    }
+    vec![unreadable(g, (open, close), text)]
+}
+
+/// The call `text` opens with, when its object is whole and the block's closer follows it
+/// before another block or object opens: (the call, where its object ends, where the closer
+/// starts).
+fn whole(g: &Grammar, (open, close): (&str, &str), text: &str) -> Option<(Call, usize, usize)> {
+    let mut de = serde_json::Deserializer::from_str(&text[open.len()..]).into_iter::<Value>();
+    let Some(Body::Call(call)) = call_body(g, &de.next()?.ok()?) else {
+        return None;
+    };
+    let at = open.len() + de.byte_offset();
+    let until = at + text[at..].find(close)?;
+    let over = &text[at..until];
+    (!over.contains(open) && !over.contains('{')).then_some((call, at, until))
+}
+
+/// A block no whole call and closer were read of: where it ends, and what it is.
+fn unreadable(g: &Grammar, (open, close): (&str, &str), text: &str) -> (usize, What) {
     let body = open.len();
     let json = &text[body..];
     let cut = |calls| (text.len(), What::Open(FAULT_CUT.to_string(), calls));
@@ -39,12 +73,8 @@ fn block(g: &Grammar, (open, close): (&str, &str), text: &str) -> (usize, What) 
                 Some(Body::Bad(why)) => (Some(why), Vec::new()),
                 _ => (Some(unread()), Vec::new()),
             };
-            let rest = text[at..].trim_start();
-            if let (true, None) = (rest.starts_with(close), &why) {
-                return (text.len() - rest.len() + close.len(), What::Calls(calls));
-            }
             // its closer still to come
-            if close.starts_with(rest) {
+            if close.starts_with(text[at..].trim_start()) {
                 return cut(calls);
             }
             broken(at, why.unwrap_or_else(unread), calls)
@@ -69,7 +99,7 @@ pub(super) fn framed_dialect(id: &'static str, g: &'static Grammar) -> Dialect {
             openers: vec![marks.0],
             closers: vec![marks.1],
             ahead: String::new(),
-            block: Box::new(move |text| vec![block(g, marks, text)]),
+            block: Box::new(move |text| block(g, marks, text)),
         }),
         calls: Box::new(move |calls| {
             Ok(calls

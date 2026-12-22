@@ -561,3 +561,50 @@ fn code_a_thought_left_open_hides_no_closer() {
         }
     });
 }
+
+/// A CALL WHOLE BUT ENDED ONCE TOO OFTEN: where a block holds our object as it is, the object
+/// ends the call. It runs, what stands before the closer leaves the stored text, and the model
+/// is told.
+#[test]
+fn a_whole_call_with_a_piece_too_many_at_its_end_runs_and_is_told() {
+    let mut held = 0;
+    for id in ids() {
+        let args = |p: &str| json!({"routing": {"target_id": "files"}, "payload": {"type": "read", "path": p}});
+        let read_of = |p: &str| send(id, "files", json!({"type": "read", "path": p}));
+        let ours = |p: &str| {
+            let call = Call {
+                name: "send".into(),
+                arguments: args(p),
+            };
+            super::render_one(Grammar::shipped(), &call)
+        };
+        let one = read_of("one }");
+        let Some((open, close)) = one.split_once(&ours("one }")) else {
+            continue;
+        };
+        if open.is_empty() || close.trim().is_empty() {
+            continue;
+        }
+        held += 1;
+        for over in ["}", "}}", " }\n", ">", "]"] {
+            let bad = format!("{open}{}{over}{close}", ours("one }"));
+            let r = answer(id, &format!("First.\n{bad}\nThen.\n{}", read_of("two")));
+            assert_eq!(
+                runs(&r),
+                [json!("one }"), json!("two")],
+                "{id} {over}: {r:?}"
+            );
+            assert!(r.bad.is_none(), "{id} {over}: {r:?}");
+            let told = r.slips.clone().unwrap_or_else(|| panic!("{id}: not told"));
+            assert!(told.contains(over.trim()), "{id}: {told}");
+            // alone it runs too, and is told
+            let r = answer(id, &bad);
+            assert_eq!(runs(&r), [json!("one }")], "{id} {over}: {r:?}");
+            assert!(r.bad.is_none() && r.slips.is_some(), "{id} {over}: {r:?}");
+        }
+        // two objects in one block: neither is guessed at
+        let r = answer(id, &format!("{open}{}{}{close}", ours("a"), ours("b")));
+        assert!(r.bad.is_some() && runs(&r).is_empty(), "{id}: {r:?}");
+    }
+    assert!(held > 0, "no form holds our object as it is");
+}
