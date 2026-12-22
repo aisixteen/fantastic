@@ -1,6 +1,6 @@
 import { ViewModel, batch, computed, signal } from "../../client/vm.js";
 import { readAgain } from "../../client/ws.js";
-import { insert, members, normalize } from "./dock.js";
+import { insert, leaf, members, normalize } from "./dock.js";
 import { bookWith, columnsKey, columnsOf, columnsRead, dockedOf, dropSteps, isGroup, marksOf, onlyAgent, outSteps, releaseSteps, swept } from "./dock_state.js";
 
 // THE DOCK'S VIEW-MODEL (#1100, MVVM): the canvas's view groups, as what the page knows of them.
@@ -112,8 +112,8 @@ export class DockVM extends ViewModel {
       // members is deleted by its canvas on that update (the page deletes nothing itself)
       if (!this.#issued.has(key)) {
         this.#issued.add(key);
-        // no member left is no layout to write: one leaves, which says the group is alone
-        void this.ws.call(group, kept !== null ? { type: "layout", layout: kept } : { type: "undock", id: members(book.get(group))[0] });
+        // no member left is no tree, which `layout` refuses: one name stays, fewer than two at once
+        void this.ws.call(group, { type: "layout", layout: kept ?? leaf(members(book.get(group))[0]) });
       }
     }
     return this.docked.value;

@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { members } from "../src/bundles/canvas/dock.js";
 import { DockVM, GroupVM } from "../src/bundles/canvas/dock_vm.js";
 import { fakeAgent, fakeKernel, fakePage, flush, memoryStorage } from "./testkit.js";
 
@@ -62,13 +63,28 @@ test("a group gone from the cells is no longer watched; a member gone is swept o
   assert.deepEqual([...vm.docked.value], []);
 });
 
-// #1327: `layout` takes a tree, and nothing is left of this one
-test("a group whose members are all gone is left by one of them, so its canvas deletes it", async () => {
-  const { vm, kernel } = make();
+// #1327: `layout` takes a tree, and nothing is left of this one; the canvas deletes a group whose
+// layout names fewer than two members, alive or not
+test("a group whose members are all gone, however many, is left with one name, so its canvas deletes it", async () => {
+  let held = tabs(["a", "b", "d"]);
+  const now = (next) => {
+    held = next;
+    kernel.emit("g1", { type: "layout", layout: held });
+    return { layout: held };
+  };
+  const kernel = fakeKernel({
+    replies: {
+      reflect: () => ({ layout: held }),
+      layout: (_, p) => now(p.layout),
+      undock: (_, p) => now(tabs(members(held).filter((m) => m !== p.id))),
+    },
+  });
+  const { vm, setCells } = make({ kernel });
+  setCells(cellsOf("g1", "c"));
   vm.track(cellsOf("g1", "c"));
   await flush();
-  vm.track(cellsOf("g1", "c"));
-  assert.deepEqual(kernel.sent("g1").filter((p) => p.type !== "reflect"), [{ type: "undock", id: "a" }]);
+  assert.deepEqual(held, { kind: "leaf", id: "a" });
+  assert.equal(kernel.sent("g1").filter((p) => p.type !== "reflect").length, 1, "written once");
 });
 
 test("a drop on a cell of a group docks it there; a refusal is said", async () => {
