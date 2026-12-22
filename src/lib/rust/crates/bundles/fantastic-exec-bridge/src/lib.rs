@@ -5,7 +5,8 @@
 //! cap); the bridge itself is bound by a **regex command ALLOWLIST**:
 //! `allowed` on the record is a list of regexes, and `start {command, args}`
 //! refuses unless the shell-joined line fullmatches one. No per-call override,
-//! no default, no PATH fallback — an empty `allowed` runs nothing.
+//! no default, no PATH fallback — an empty `allowed` runs nothing. A `command` of
+//! several words with no `args` is a shell line: it is, and is matched as, `sh -c LINE`.
 //!
 //! A PTY `start` with no `command` runs the CHILD's own `$SHELL`, read from the
 //! environment the record passes down (`inherit_env` / `env`) — autodiscovery,
@@ -95,10 +96,30 @@ fn compile_pattern(pat: &str) -> Result<fancy_regex::Regex, fancy_regex::Error> 
     fancy_regex::Regex::new(pat)
 }
 
-/// Appended to an allowlist refusal when `command` holds several words and `args`
-/// is empty.
+/// Appended to the allowlist refusal of a shell line: how the program itself is named.
 pub fn command_one_program() -> &'static str {
     REFUSALS.text("command_one_program")
+}
+
+/// The argv a call names. A `command` of several words with no `args` is a shell LINE and runs
+/// as `sh -c LINE` (`cmd /C` on Windows), written out here so the allowlist reads exactly what
+/// runs. A file of that very name is that program.
+fn argv_of(command: &str, args: &[String]) -> Vec<String> {
+    let line = args.is_empty()
+        && command.trim().contains(char::is_whitespace)
+        && !std::path::Path::new(command).is_file();
+    if line {
+        let (sh, flag) = if cfg!(windows) {
+            ("cmd", "/C")
+        } else {
+            ("sh", "-c")
+        };
+        return vec![sh.to_string(), flag.to_string(), command.to_string()];
+    }
+    std::iter::once(command)
+        .map(str::to_string)
+        .chain(args.iter().cloned())
+        .collect()
 }
 
 /// `None` when `line` fullmatches an allowed pattern; else the refusal text.
@@ -650,9 +671,7 @@ async fn start_job(
     // A given `command` is never blank (the declared `pattern`) and a call naming
     // neither `command` nor `pty` is refused by the engine (the declared `anyOf`).
     // The FULL argv, shell-joined, matched against the allowlist BEFORE spawning.
-    let mut argv = Vec::with_capacity(args.len() + 1);
-    argv.push(command.clone());
-    argv.extend(args.iter().cloned());
+    let argv = argv_of(&command, &args);
     let line = shlex_join(&argv);
     // Two ways a line is permitted, both written on the RECORD: the shell line
     // its `shell` field names, or a fullmatch against `allowed`. Checked in that
@@ -691,9 +710,9 @@ async fn start_job(
                 ),
             );
         }
-        if args.is_empty() && command.split_whitespace().count() > 1 {
-            // A whole line in `command` is quoted as ONE word, so no pattern over
-            // `<program> <args>` can ever match it — say where the words go.
+        if args.is_empty() && argv.len() > 1 {
+            // The line is matched as `sh -c LINE`, so no pattern over `<program> <args>`
+            // can match it: say where the words go.
             why.push_str(command_one_program());
         }
         return Err(refusal_hint(
@@ -762,8 +781,8 @@ async fn start_job(
                 "spawn_failed",
                 &[("error", &io_error_str(&e, std::path::Path::new(culprit)))],
             );
-            // A whole shell line given as `command` is looked up as ONE file name.
-            // No shell reads it: say how a line is given instead.
+            // Several words as `command` beside `args` are looked up as ONE file name:
+            // say how a program, and how a line, is given instead.
             if !cwd_failed && command.trim().contains(char::is_whitespace) {
                 let mut v = refusal_hint(BAD_ARG, error, REFUSALS.text("command_alone_hint"));
                 with(&mut v, "arg", json!("command"));
