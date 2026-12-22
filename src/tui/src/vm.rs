@@ -727,7 +727,7 @@ fn dispatch(app: &mut App, cmds: &Option<mpsc::Sender<Cmd>>) {
 
 /// `--headless`: one line per row, as it lands. The kernel's execution rows come
 /// off its row tail; an agent's own rows come from its row event (the shell
-/// sends the `subscribe` of every agent's view at boot) — a digest, so the line names the row and
+/// sends the `subscribe` of every agent's view, at boot or when it is made) — a digest, so the line names the row and
 /// its size, never its content.
 fn spawn_stream(h: Arc<Host>, boot: Boot) {
     let tail_boot = boot.clone();
@@ -742,10 +742,24 @@ fn spawn_stream(h: Arc<Host>, boot: Boot) {
     });
     let w = fantastic_kernel::AgentId::from(format!("{}#stream", h.cfg.client_id).as_str());
     let mut rx = h.kernel.ensure_inbox(&w);
+    // the agents made from now on, taken before the ones there are listed, so none is missed
+    let (made, mut agents) = mpsc::unbounded_channel();
+    let later = made.clone();
+    h.kernel
+        .add_state_subscriber(Arc::new(move |ev: &serde_json::Value, _body| {
+            if ev["kind"] == "added" {
+                if let Some(id) = ev["agent_id"].as_str() {
+                    let _ = later.send(id.to_string());
+                }
+            }
+        }));
+    for agent in h.kernel.agent_ids() {
+        let _ = made.send(agent.0);
+    }
     tokio::spawn(async move {
-        for agent in h.kernel.agent_ids() {
-            let (h2, who, watcher) = (Arc::clone(&h), agent.0.clone(), w.0.clone());
-            h.subscribe_then(&agent.0, move |call| async move {
+        while let Some(agent) = agents.recv().await {
+            let (h2, who, watcher) = (Arc::clone(&h), agent.clone(), w.0.clone());
+            h.subscribe_then(&agent, move |call| async move {
                 if let Some(call) = call {
                     h2.operator_then(&who, call.payload(Some(&watcher)), |_| async {})
                         .await;
@@ -753,6 +767,8 @@ fn spawn_stream(h: Arc<Host>, boot: Boot) {
             })
             .await;
         }
+    });
+    tokio::spawn(async move {
         while let Some(item) = rx.recv().await {
             let p = &item.payload;
             if p.get("type").and_then(serde_json::Value::as_str) != Some("row") {
@@ -810,6 +826,58 @@ mod tests {
         assert_eq!(stream_line(&call), "[13] files call list");
         let by = json!({"id": 14, "agent": "canvas_root", "kind": "call", "verb": "move", "caller": "canvas_ws"});
         assert_eq!(stream_line(&by), "[14] canvas_root call move by canvas_ws");
+    }
+
+    /// #1328: an agent made while the stream runs has its own messages in it.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_stream_shows_the_messages_of_an_agent_made_after_its_start() {
+        use std::io::BufRead;
+        let (host, dir) = crate::kern::runner::channel_tests::world("stream").await;
+        let (theirs, ours) = std::os::unix::net::UnixStream::pair().unwrap();
+        let (tx, mut lines) = mpsc::unbounded_channel();
+        std::thread::spawn(move || {
+            for l in std::io::BufReader::new(theirs)
+                .lines()
+                .map_while(Result::ok)
+            {
+                let _ = tx.send(l);
+            }
+        });
+        let boot = Boot {
+            canvas: false,
+            port: None,
+            bind: None,
+            run: None,
+            tui: false,
+            announce: Some(Arc::new(std::os::fd::OwnedFd::from(ours).into())),
+        };
+        spawn_stream(Arc::clone(&host), boot);
+        let mut until = async |what: &str| {
+            let seen = async { while !lines.recv().await.expect("the stream").contains(what) {} };
+            tokio::time::timeout(Duration::from_secs(10), seen)
+                .await
+                .unwrap_or_else(|_| panic!("no line with `{what}`"));
+        };
+        let made = fantastic_host::cps::op(
+            &host,
+            "kernel",
+            json!({"type": "create_agent", "parent_id": "kernel", "id": "later",
+                   "handler_module": fantastic_ai_core::chat_bundle::HANDLER_MODULE,
+                   "memory_store_id": "memory", "can": {"memory": {"call": ["*"]}}}),
+        )
+        .await;
+        assert!(made.result.get("error").is_none(), "{:?}", made.result);
+        until(" later call watch").await;
+        let sent = fantastic_host::cps::op(
+            &host,
+            "later",
+            json!({"type": "send", "text": "hello", "client_id": "t", "to": ["later"]}),
+        )
+        .await;
+        assert_eq!(sent.result["accepted"], json!(true), "{:?}", sent.result);
+        until(" later user").await;
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
