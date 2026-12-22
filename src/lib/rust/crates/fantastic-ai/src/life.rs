@@ -383,6 +383,24 @@ pub(crate) fn wake(kernel: &Arc<Kernel>, self_id: &AgentId) {
     });
 }
 
+/// THE VIEW IS REWRITTEN BY A VERB that asks the model for a summary (`context_fold`): the
+/// agent runs as for a pass, so what arrives meanwhile waits unread until [`end`] of the
+/// number given here. `None` when a pass runs.
+pub(crate) fn hold(kernel: &Kernel, self_id: &AgentId) -> Option<u64> {
+    let state = state_for(kernel, self_id);
+    let epoch = {
+        let mut life = state.life.lock().expect("life poisoned");
+        if life.running {
+            return None;
+        }
+        life.running = true;
+        life.epoch += 1;
+        life.epoch
+    };
+    state.changed();
+    Some(epoch)
+}
+
 /// Whether `epoch` is still the pass in flight.
 pub(crate) fn is_current(kernel: &Kernel, self_id: &AgentId, epoch: u64) -> bool {
     let state = state_for(kernel, self_id);

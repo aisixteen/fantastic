@@ -739,16 +739,19 @@ pub(crate) fn kept_entry(row: &Value, msg: &Value, res: &str) -> Value {
 pub(crate) fn under_a_pass(agent_id: &AgentId, kernel: &Kernel, verb: &str) -> Option<Value> {
     let state = crate::state::state_for(kernel, agent_id);
     let running = state.life.lock().expect("life poisoned").running;
-    running.then(|| {
-        fantastic_kernel::refusal::refusal_hint(
-            fantastic_kernel::refusal::LOCKED,
-            crate::REFUSALS.render(
-                "recall.running",
-                &[("verb", verb), ("agent_id", agent_id.as_str())],
-            ),
-            crate::REFUSALS.text("recall.running_hint"),
-        )
-    })
+    running.then(|| pass_runs(agent_id, verb))
+}
+
+/// The refusal itself of [`under_a_pass`].
+fn pass_runs(agent_id: &AgentId, verb: &str) -> Value {
+    fantastic_kernel::refusal::refusal_hint(
+        fantastic_kernel::refusal::LOCKED,
+        crate::REFUSALS.render(
+            "recall.running",
+            &[("verb", verb), ("agent_id", agent_id.as_str())],
+        ),
+        crate::REFUSALS.text("recall.running_hint"),
+    )
 }
 
 /// `context_fold` (operator only — not in the model's howto): fold a chosen
@@ -813,12 +816,24 @@ pub(crate) async fn context_fold(
             )))
         }
     };
+    // WHAT ARRIVES FROM HERE WAITS FOR THE FOLD (#1319): its pass reads the folded view
+    let Some(epoch) = crate::life::hold(kernel, agent_id) else {
+        return settle.with(Ok::<_, crate::assembly::BlockFail>(pass_runs(
+            agent_id, verb,
+        )));
+    };
+    let (me, k) = (agent_id.clone(), Arc::clone(kernel));
+    let ended = move |settle: crate::steps::Settle,
+                      r: Result<Value, crate::assembly::BlockFail>| {
+        crate::life::end(&k, &me, epoch);
+        settle.with(r);
+    };
     // the history (a step: the head brought up to the store), then the fold reckoned
     let (me, k) = (agent_id.clone(), Arc::clone(kernel));
     crate::steps::history(agent_id, kernel, (pass, settle), move |(pass, settle), rows| async move {
         let rows = match rows {
             Ok(r) => r,
-            Err(e) => return settle.with(Err::<Value, _>(crate::assembly::BlockFail::Store(e))),
+            Err(e) => return ended(settle, Err(crate::assembly::BlockFail::Store(e))),
         };
         let view_doc = crate::memory::cached_view(&me, &k);
         let (k2, me2) = (Arc::clone(&k), me.clone());
@@ -831,12 +846,12 @@ pub(crate) async fn context_fold(
         let (k3, me3) = (Arc::clone(&k), me.clone());
         crate::model_format::pass::drive(k, me, pass, settle, helper, move |settle, _pass, plan| async move {
             match plan {
-                Err(e) => settle.with(Err::<Value, _>(e)),
-                Ok(FoldPlan::Answer(v)) => settle.with(Ok::<_, crate::assembly::BlockFail>(v)),
+                Err(e) => ended(settle, Err(e)),
+                Ok(FoldPlan::Answer(v)) => ended(settle, Ok(v)),
                 Ok(FoldPlan::Write { fold, ids, budget, rows, summarized }) => {
                     let fid = row_id(&fold).unwrap_or_default();
                     crate::steps::save_view(&me3, &k3, std::slice::from_ref(&fold), &ids, budget, verb, settle, move |settle, minted| async move {
-                        settle.with(minted.map_err(crate::assembly::BlockFail::Store).map(|minted| {
+                        ended(settle, minted.map_err(crate::assembly::BlockFail::Store).map(|minted| {
                             let fid = minted.get(&fid).copied().unwrap_or(fid);
                             json!({"folded": fid, "rows": rows, "summarized": summarized})
                         }));

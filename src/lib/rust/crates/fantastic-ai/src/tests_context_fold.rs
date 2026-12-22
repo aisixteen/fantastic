@@ -543,3 +543,49 @@ async fn a_view_array_naming_a_missing_row_is_no_view() {
     let fid = out["folded"].as_i64().unwrap();
     assert_eq!(refs(&fold_of(&store(&kernel, &backend).await, fid)), ids);
 }
+
+/// A message that arrives while the fold's summary is written waits for the fold: its pass
+/// reads the folded view, never the one the fold is about to replace (#1319).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_that_arrives_during_the_summary_is_read_over_the_fold() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel(&tmp, "cf_arrival").await;
+    send_all(&kernel, &backend, &SIX[..2]).await;
+    let s = script(
+        &backend,
+        vec![
+            pass("Summarised title\n\nDONE: read it"),
+            // the first pass after a boot asks what to recall
+            pass(r#"{"expand": [], "why": "fine"}"#),
+            pass(DONE),
+        ],
+        Duration::ZERO,
+    );
+    let release = s.hold_next();
+    let (k, b) = (Arc::clone(&kernel), backend.clone());
+    let folding = tokio::spawn(async move { verb(&k, &b, json!({"type": "context_fold"})).await });
+    assert!(crate::tests::until_passes(&s, 1).await, "the summary asked");
+
+    let sent = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
+            backend.clone(),
+            json!({"type": "send", "client_id": "cli", "text": "go"}),
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
+    assert_eq!(sent["accepted"], true, "{sent}");
+    let state = crate::state::state_for(&kernel, &backend);
+    let unread = state.life.lock().unwrap().unread.len();
+    assert_eq!(unread, 1, "the message waits unread");
+    release.notify_one();
+    let out = folding.await.unwrap();
+    assert!(out["folded"].is_i64(), "{out}");
+    assert!(crate::tests::settle(&kernel).await, "never quiet");
+    assert_eq!(s.passes_served(), 3, "the summary, then one pass");
+    let read = s.request(2);
+    assert!(read.contains("Summarised title"), "{read}");
+    assert!(!read.contains(SIX[1]), "{read}");
+}
