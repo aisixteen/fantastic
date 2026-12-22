@@ -35,6 +35,7 @@
 #![deny(missing_docs)]
 
 use async_trait::async_trait;
+use fantastic_ai::constants::DEFAULT_PASS_TOKENS;
 use fantastic_ai::context::prompt_bound;
 use fantastic_ai::credentials::KeySource;
 use fantastic_ai::declared::metered;
@@ -60,9 +61,6 @@ pub const HANDLER_MODULE: &str = "responses_backend.tools";
 
 /// The name a required-field refusal carries.
 const BACKEND: &str = "responses_backend";
-
-/// Per-pass output budget (`max_output_tokens`) for a chat that names no `max_tokens` (#632).
-pub const DEFAULT_MAX_TOKENS: i64 = 8192;
 
 /// EDGE TRANSPORT FAILURES. A 4xx, or any 5xx
 /// carrying a JSON body, is the endpoint deliberately answering and stays loud;
@@ -925,7 +923,7 @@ fn build_provider_with(
     let max_tokens = meta
         .get("max_tokens")
         .and_then(Value::as_i64)
-        .unwrap_or(DEFAULT_MAX_TOKENS);
+        .unwrap_or(DEFAULT_PASS_TOKENS);
     let raw_sampling = meta.get("sampling").and_then(Value::as_object);
     let mut owned: Vec<&str> = raw_sampling
         .map(|m| {

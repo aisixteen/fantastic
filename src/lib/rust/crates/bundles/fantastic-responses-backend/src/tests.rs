@@ -1710,3 +1710,13 @@ async fn the_records_temperature_and_top_p_are_sent() {
     );
 }
 
+/// A record with no `max_tokens` asks for the shared default budget (#1320).
+#[tokio::test]
+async fn a_record_with_no_max_tokens_asks_for_the_shared_default() {
+    let b = sent_with(json!({})).await;
+    assert_eq!(
+        b["max_output_tokens"],
+        json!(fantastic_ai::constants::DEFAULT_PASS_TOKENS),
+        "{b}"
+    );
+}
