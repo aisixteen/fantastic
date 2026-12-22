@@ -19,8 +19,8 @@ that fails once it is fixed.
 
 Then the runtime's bridge alone: a bridge to a dead port fails `boot` bounded and
 refuses `forward` `not_connected`; killing the peer flips `connected:false` and a
-`forward` is refused promptly; the peer back on the same port stays unconnected (the
-readme: no auto-reconnect) until `reconnect`, after which `forward` reaches it.
+`forward` is refused promptly; the peer back on the same port is redialled by the bridge
+itself, with no `reconnect` sent, and `forward` reaches it; `reconnect` then boots it anew.
 
 `relay_connector`: both kernels' connectors dial a stub relay
 (it routes the relay's `send`→`event`, text and binary frames kept) with the password read
