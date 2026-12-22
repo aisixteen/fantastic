@@ -64,13 +64,13 @@ fn keep_end(line: &str, lost: usize) -> String {
 /// the ring already dropped.
 fn job_lines(job: &Job, stream: &str) -> (Vec<(u64, String, String)>, u64) {
     if let Some(pty) = &job.pty {
-        let text = pty.ring_text();
+        let (text, dropped) = pty.ring_text();
         let rows = py_splitlines(&text)
             .into_iter()
             .enumerate()
-            .map(|(i, l)| ((i + 1) as u64, "pty".to_string(), l.to_string()))
+            .map(|(i, l)| (dropped + i as u64 + 1, "pty".to_string(), l.to_string()))
             .collect();
-        return (rows, 0);
+        return (rows, dropped);
     }
     let rows = job
         .line_ring
@@ -113,7 +113,7 @@ pub fn tail_reply(
     };
     let (rows, ring_dropped) = job_lines(job, stream);
     let printed = if job.pty.is_some() {
-        rows.len() as u64
+        ring_dropped + rows.len() as u64
     } else {
         job.lines
     };

@@ -15,6 +15,7 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use fantastic_bundle::py_splitlines;
 use fantastic_kernel::refusal::{bad, refusal, with, NOT_FOUND, TRANSPORT_ERROR};
 use fantastic_kernel::{AgentId, Kernel};
 use serde_json::{json, Value};
@@ -46,6 +47,8 @@ struct PtyInner {
     rows: u16,
     ring: VecDeque<String>,
     ring_bytes: usize,
+    /// Lines the ring already dropped from its front.
+    ring_dropped: u64,
     unacked: usize,
     paused: bool,
     /// No viewer has acked since the job started or was last replayed: until one does,
@@ -67,6 +70,7 @@ impl Pty {
                 rows,
                 ring: VecDeque::new(),
                 ring_bytes: 0,
+                ring_dropped: 0,
                 unacked: 0,
                 paused: false,
                 grace: true,
@@ -83,9 +87,11 @@ impl Pty {
         self.st.lock().expect("pty poisoned")
     }
 
-    /// The ring's text NOW — what `tail`/`grep` read on a PTY job.
-    pub fn ring_text(&self) -> String {
-        self.lock().ring.iter().map(String::as_str).collect()
+    /// The ring's text NOW and how many lines it lost before it — what `tail`/`grep`
+    /// read on a PTY job.
+    pub fn ring_text(&self) -> (String, u64) {
+        let g = self.lock();
+        (g.ring.iter().map(String::as_str).collect(), g.ring_dropped)
     }
 
     /// `(cols, rows)` — for `status`.
@@ -105,12 +111,14 @@ impl Pty {
 /// HERE, never in a verb's dispatch, keeps every `output` emit in the job's own
 /// context — pauses it past a viewer's high-water mark until an `ack` wakes it, and
 /// settles the job at the command's exit with `job_done`. It reads on while a process
-/// the command left holds the terminal.
+/// the command left holds the terminal. Each read is marked on `printed`, which closes
+/// with this task.
 pub async fn pump(
     owner: AgentId,
     mut ready: jobs::Ready,
     mut child: sys::Child,
     pty: Arc<Pty>,
+    printed: tokio::sync::watch::Sender<()>,
     kernel: Arc<Kernel>,
 ) {
     // The job's id is this task's own id, sent once `start` has filed the row.
@@ -176,6 +184,7 @@ pub async fn pump(
                 g.paused = true;
             }
         }
+        printed.send_replace(());
         crate::monitor::feed_text(&kernel, &owner, job_id, &text);
         kernel
             .emit(
@@ -236,7 +245,13 @@ fn ring_add(g: &mut PtyInner, text: &str) {
     g.ring_bytes += text.len();
     while g.ring_bytes > PTY_RING {
         match g.ring.pop_front() {
-            Some(old) => g.ring_bytes -= old.len(),
+            Some(mut old) => {
+                g.ring_bytes -= old.len();
+                // The line still held at the cut is not lost, and a `\r\n` cut in two ends
+                // one line: count the lines up to the next char, less the one it is on.
+                old.push(g.ring.front().and_then(|t| t.chars().next()).unwrap_or(' '));
+                g.ring_dropped += py_splitlines(&old).len() as u64 - 1;
+            }
             None => break,
         }
     }

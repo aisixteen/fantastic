@@ -386,7 +386,14 @@ async fn the_childs_lines_are_capped_by_the_given_parent() {
 #[test]
 fn the_model_is_told_about_subagent() {
     let told = crate::model_format::texts::HOWTO_REFLECT;
-    for word in ["`subagent`", "`fields`", "`fork: true`", "`can`"] {
+    for word in [
+        "`subagent`",
+        "`fields`",
+        "`fork: true`",
+        "`can`",
+        // the root may leave position no create: then even this one needs a line (#1326)
+        "`position_creates: false`",
+    ] {
         assert!(told.contains(word), "{word} is not told");
     }
 }
