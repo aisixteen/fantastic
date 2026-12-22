@@ -65,6 +65,19 @@ const CFG: BackendConfig = BackendConfig {
     model_window: fantastic_ai::constants::DEFAULT_CONTEXT_WINDOW,
 };
 
+/// The record's sampling knobs beside `temperature`, each with ollama's option name. ollama
+/// has no option for `no_repeat_ngram_size`.
+const SAMPLING: [(&str, &str); 8] = [
+    ("top_p", "top_p"),
+    ("top_k", "top_k"),
+    ("min_p", "min_p"),
+    ("presence_penalty", "presence_penalty"),
+    ("frequency_penalty", "frequency_penalty"),
+    ("repetition_penalty", "repeat_penalty"),
+    ("seed", "seed"),
+    ("stop", "stop"),
+];
+
 // ── ollama provider (NDJSON transport) ──────────────────────────────
 
 /// Provider for ollama's `/api/chat`. PURE RAW TEXT — decodes the NDJSON stream
@@ -75,6 +88,8 @@ struct OllamaProvider {
     model: String,
     /// The calling chat's `temperature` knob (#632); `None` sends none, so the server's own default applies.
     temperature: Option<f64>,
+    /// The record's other sampling knobs, under ollama's option names ([`SAMPLING`]).
+    sampling: serde_json::Map<String, Value>,
     /// ollama context window (`num_ctx`). ollama's RUNTIME default is a small
     /// 4096 regardless of what the model supports (gemma4:12b, e.g., supports
     /// 262144) — an agentic loop's context (docs + history) overflows that and
@@ -144,6 +159,7 @@ impl Provider for OllamaProvider {
         if let Some(t) = self.temperature {
             options.insert("temperature".to_string(), json!(t));
         }
+        options.extend(self.sampling.clone());
         if let Some(n) = self.num_ctx {
             options.insert("num_ctx".to_string(), json!(n));
         }
@@ -625,6 +641,13 @@ fn build_provider_with(
         endpoint,
         model,
         temperature: temperature_of(&meta),
+        sampling: SAMPLING
+            .iter()
+            .filter_map(|(k, option)| {
+                let v = meta.get(*k).filter(|v| !v.is_null())?;
+                Some(((*option).to_string(), v.clone()))
+            })
+            .collect(),
         num_ctx: meta.get("num_ctx").and_then(Value::as_u64),
         // a chat that names none is bounded (#495): ollama's own default is no
         // cap at all

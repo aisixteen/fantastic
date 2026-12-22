@@ -622,6 +622,7 @@ async fn an_unreachable_endpoint_is_a_transport_failure() {
         endpoint: "http://127.0.0.1:1/api/chat".to_string(),
         model: "test-model".to_string(),
         temperature: None,
+        sampling: Default::default(),
         num_ctx: None,
         num_predict: None,
         effort: None,
@@ -649,6 +650,7 @@ async fn an_empty_model_fails_loud_in_chat() {
             endpoint: "http://127.0.0.1:1/api/chat".to_string(),
             model: m,
             temperature: None,
+            sampling: Default::default(),
             num_ctx: None,
             num_predict: None,
             effort: None,
@@ -754,6 +756,7 @@ async fn each_effort_lands_as_the_think_toggle() {
             endpoint: server.uri(),
             model: "test-model".to_string(),
             temperature: None,
+            sampling: Default::default(),
             num_ctx: None,
             num_predict: None,
             effort,
@@ -1509,6 +1512,7 @@ async fn http_errors_are_classed_by_the_shared_classifier() {
             endpoint: server.uri(),
             model: "test-model".to_string(),
             temperature: None,
+            sampling: Default::default(),
             num_ctx: None,
             num_predict: None,
             effort: None,
@@ -1653,3 +1657,18 @@ async fn a_stream_closed_before_done_is_a_link_failure() {
     assert!(errs.is_empty(), "{errs:?}");
 }
 
+/// Every sampling knob ollama has an option for is in the request, under ollama's name (#1320).
+#[tokio::test]
+async fn every_sampling_knob_ollama_takes_is_sent() {
+    let knobs = json!({"temperature": 1.0, "top_p": 0.99, "top_k": 40, "min_p": 0.05,
+        "presence_penalty": 0.1, "frequency_penalty": 0.2, "repetition_penalty": 1.1,
+        "seed": 7, "stop": ["END"], "max_tokens": 64});
+    let (_, sent) = pass_over(ndjson_body(&[json!({"done": true})]), knobs).await;
+    assert_eq!(
+        sent["options"],
+        json!({"temperature": 1.0, "top_p": 0.99, "top_k": 40, "min_p": 0.05,
+            "presence_penalty": 0.1, "frequency_penalty": 0.2, "repeat_penalty": 1.1,
+            "seed": 7, "stop": ["END"], "num_predict": 64}),
+        "{sent}"
+    );
+}

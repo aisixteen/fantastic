@@ -186,6 +186,7 @@ async fn http_errors_are_classed_by_the_shared_classifier() {
             top_p: None,
             max_tokens: 16,
             window: None,
+            sampling: Map::new(),
             stop: None,
             effort: None,
             key: Arc::new(NoKey),
@@ -938,3 +939,14 @@ async fn a_stream_closed_before_its_end_is_a_link_failure() {
     }
 }
 
+/// Every sampling knob the record sets is in the request (#1320).
+#[tokio::test]
+async fn every_sampling_knob_the_record_sets_is_sent() {
+    let knobs = json!({"temperature": 1.0, "top_p": 0.99, "top_k": 40, "min_p": 0.05,
+        "presence_penalty": 0.1, "frequency_penalty": 0.2, "repetition_penalty": 1.1,
+        "no_repeat_ngram_size": 3, "seed": 7, "stop": ["END"]});
+    let (_, body) = pass_over("data: [DONE]\n\n", knobs.clone()).await;
+    for (k, v) in knobs.as_object().unwrap() {
+        assert_eq!(&body[k], v, "{k}: {body}");
+    }
+}

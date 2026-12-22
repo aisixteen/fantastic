@@ -146,6 +146,7 @@ fn provider_idle(
         key,
         max_tokens: 8000,
         temperature: None,
+        sampling: Map::new(),
         effort: None,
         thinking_display: None,
         usage: Arc::new(Mutex::new(Usage::default())),
@@ -4171,3 +4172,38 @@ async fn the_providers_usage_equals_the_rows_group_totals() {
         "{got}"
     );
 }
+
+/// The sampling knobs the Messages API takes are sent, `stop` under its name (#1320).
+#[tokio::test]
+async fn the_records_sampling_knobs_are_sent() {
+    let mut events = vec![start(), text("ok")];
+    events.extend(stop("end_turn"));
+    let (srv, ep) = api(200, sse(&events)).await;
+    let meta = json!({"endpoint": ep, "model": MODEL, "max_tokens": 100, "temperature": 1.0,
+        "top_p": 0.99, "top_k": 40, "stop": ["END"]});
+    let p = build_provider_with(
+        &AgentId::from("a_knobs"),
+        &Arc::new(Kernel::new()),
+        meta.as_object().cloned().unwrap(),
+        Arc::new(NoKey),
+        None,
+    );
+    let mut s = p
+        .chat(&[json!({"role": "user", "content": "hi"})], None)
+        .await
+        .expect("pass");
+    while s.next().await.is_some() {}
+    let sent = srv.received_requests().await.unwrap();
+    let b: Value = serde_json::from_slice(&sent[0].body).unwrap();
+    assert_eq!(
+        json!([
+            b["temperature"],
+            b["top_p"],
+            b["top_k"],
+            b["stop_sequences"]
+        ]),
+        json!([1.0, 0.99, 40, ["END"]]),
+        "{b}"
+    );
+}
+

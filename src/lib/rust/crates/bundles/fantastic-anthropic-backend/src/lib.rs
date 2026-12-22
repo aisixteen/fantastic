@@ -747,6 +747,14 @@ fn forget_counts(kernel: &Kernel, agent_id: &str) {
         .remove(agent_id);
 }
 
+/// The record's sampling knobs beside `temperature` that the Messages API takes, each with
+/// its name there; it has none for the others.
+const SAMPLING: [(&str, &str); 3] = [
+    ("top_p", "top_p"),
+    ("top_k", "top_k"),
+    ("stop", "stop_sequences"),
+];
+
 /// The Messages provider. PURE RAW TEXT.
 struct AnthropicProvider {
     endpoint: String,
@@ -754,6 +762,8 @@ struct AnthropicProvider {
     key: Arc<dyn KeySource>,
     max_tokens: i64,
     temperature: Option<f64>,
+    /// The record's other sampling knobs the API takes, under its names ([`SAMPLING`]).
+    sampling: Map<String, Value>,
     /// The pass's effort (#965); `None` sends none.
     effort: Option<Effort>,
     thinking_display: Option<String>,
@@ -803,6 +813,7 @@ impl AnthropicProvider {
         if let Some(t) = self.temperature {
             body.insert("temperature".into(), json!(t));
         }
+        body.extend(self.sampling.clone());
         // THE EFFORT (#965): ours maps one to one onto the API's levels
         if let Some(e) = self.effort {
             body.insert("output_config".into(), json!({"effort": e.name()}));
@@ -1424,6 +1435,13 @@ fn build_provider_with(
             key,
             max_tokens: pass_max_tokens(&meta)?,
             temperature: meta.get("temperature").and_then(Value::as_f64),
+            sampling: SAMPLING
+                .iter()
+                .filter_map(|(k, name)| {
+                    let v = meta.get(*k).filter(|v| !v.is_null())?;
+                    Some(((*name).to_string(), v.clone()))
+                })
+                .collect(),
             effort: effort_of(&meta),
             thinking_display: meta
                 .get("thinking_display")

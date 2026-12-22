@@ -42,7 +42,7 @@ use fantastic_ai::provider::{
     stream_idle_of, within, Provider, ProviderError, ProviderEvent, ProviderReport, ProviderStream,
     ReportCell, Unconfigured,
 };
-use fantastic_ai::record::{effort_of, Credentials, Effort, ProviderRecord};
+use fantastic_ai::record::{effort_of, knobs_of, Credentials, Effort, ProviderRecord};
 use fantastic_ai::{agent_loop::BackendConfig, helpers, verbs};
 use fantastic_bundle::py_repr_value;
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
@@ -235,8 +235,8 @@ struct ResponsesProvider {
     /// one window and refuse a cap the prompt leaves no room for: a pass whose `max_tokens`
     /// could overrun it ([`prompt_bound`]) sends none and gets the rest of the window.
     window: Option<i64>,
-    /// The record's `sampling` object, merged VERBATIM into the body after the
-    /// fixed fields; it may not name a
+    /// The record's `temperature` and `top_p`, then its `sampling` object, merged VERBATIM
+    /// into the body after the fixed fields; `sampling` may not name a
     /// key the provider sets itself ([`OWNED_KEYS`]).
     sampling: Map<String, Value>,
     /// The pass's effort (#965); `None` sends none.
@@ -941,14 +941,18 @@ fn build_provider_with(
             REFUSALS.render("sampling_owned", &[("keys", &owned.join(", "))]),
         )));
     }
-    let sampling: Map<String, Value> = raw_sampling
-        .map(|m| {
-            m.iter()
-                .filter(|(_, v)| !v.is_null())
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect()
-        })
-        .unwrap_or_default();
+    // the record's knobs the API takes, then `sampling`: a key it names too stands
+    let mut sampling: Map<String, Value> = knobs_of(&meta)
+        .into_iter()
+        .filter(|(k, _)| ["temperature", "top_p"].contains(&k.as_str()))
+        .collect();
+    sampling.extend(
+        raw_sampling
+            .into_iter()
+            .flatten()
+            .filter(|(_, v)| !v.is_null())
+            .map(|(k, v)| (k.clone(), v.clone())),
+    );
     let stream_idle = stream_idle_of(&meta);
     Arc::new(ResponsesProvider {
         kernel: Arc::clone(kernel),

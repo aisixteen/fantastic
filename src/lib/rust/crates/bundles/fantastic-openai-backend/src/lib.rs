@@ -8,7 +8,7 @@
 //!
 //! `POST {endpoint}/chat/completions` with `{model, messages, stream:true,
 //! stream_options:{include_usage:true}, max_tokens, temperature?, top_p?, stop?,
-//! reasoning_effort?}` (`stop`: the provider's knob, #632; `reasoning_effort`: the pass's effort,
+//! reasoning_effort?}` and the record's other sampling knobs (`stop`: the provider's knob, #632; `reasoning_effort`: the pass's effort,
 //! #965, `low|medium|high`, our `max` its `high`) → SSE; each
 //! `data:` line carries `{choices:[{delta:{content?, reasoning_content?}}]}`
 //! and the last one the `usage`. BOTH text channels are read (a reasoning model
@@ -33,7 +33,7 @@ use fantastic_ai::provider::{
     stream_idle_of, within, Provider, ProviderError, ProviderEvent, ProviderReport, ProviderStream,
     ReportCell, Unconfigured,
 };
-use fantastic_ai::record::{effort_of, Credentials, Effort, ProviderRecord};
+use fantastic_ai::record::{effort_of, knobs_of, Credentials, Effort, ProviderRecord};
 use fantastic_ai::think::ThinkWrap;
 use fantastic_ai::{agent_loop::BackendConfig, helpers, verbs};
 use fantastic_kernel::bundle::{BundleError, Handler, Reply};
@@ -57,6 +57,18 @@ const CFG: BackendConfig = BackendConfig {
     model_window: fantastic_ai::constants::DEFAULT_CONTEXT_WINDOW,
 };
 
+/// The sampling knobs sent under their own names when the record sets them, beside
+/// `temperature`, `top_p` and `stop`; one the server does not take is its refusal to say.
+const SAMPLING: [&str; 7] = [
+    "top_k",
+    "min_p",
+    "presence_penalty",
+    "frequency_penalty",
+    "repetition_penalty",
+    "no_repeat_ngram_size",
+    "seed",
+];
+
 // ── provider (SSE transport) ────────────────────────────────────────
 
 struct OpenAiProvider {
@@ -71,6 +83,8 @@ struct OpenAiProvider {
     /// one window and refuse a cap the prompt leaves no room for: a pass whose `max_tokens`
     /// could overrun it ([`prompt_bound`]) sends none and gets the rest of the window.
     window: Option<i64>,
+    /// The record's other sampling knobs ([`SAMPLING`]), sent as they are named.
+    sampling: Map<String, Value>,
     /// The chat's `stop` knob (fantastic#632): strings that end the completion, sent as is.
     stop: Option<Value>,
     /// The pass's effort (#965); `None` sends none.
@@ -149,6 +163,9 @@ impl Provider for OpenAiProvider {
         }
         if let (Some(p), Some(obj)) = (self.top_p, body.as_object_mut()) {
             obj.insert("top_p".into(), json!(p));
+        }
+        if let Some(obj) = body.as_object_mut() {
+            obj.extend(self.sampling.clone());
         }
         if let (Some(stop), Some(obj)) = (&self.stop, body.as_object_mut()) {
             obj.insert("stop".into(), stop.clone());
@@ -560,6 +577,10 @@ fn build_provider_with(
         top_p: meta.get("top_p").and_then(Value::as_f64),
         max_tokens: pass_tokens(&meta),
         window: meta.get("context_window").and_then(Value::as_i64),
+        sampling: knobs_of(&meta)
+            .into_iter()
+            .filter(|(k, _)| SAMPLING.contains(&k.as_str()))
+            .collect(),
         stop: stop_of(&meta),
         effort: effort_of(&meta),
         key,

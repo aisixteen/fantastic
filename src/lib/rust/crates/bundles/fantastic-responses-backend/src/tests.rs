@@ -1678,3 +1678,35 @@ async fn a_dropped_stream_is_a_link_failure_and_an_incomplete_answer_is_not() {
     );
 }
 
+/// The body one pass of a provider with the record fields `extra` sends.
+async fn sent_with(extra: Value) -> Value {
+    let (server, ep) = serve(text(&["ok"], "completed", None)).await;
+    let mut meta = json!({"endpoint": ep, "model": "m"});
+    for (k, v) in extra.as_object().cloned().unwrap() {
+        meta[k] = v;
+    }
+    let p = build_provider_with(
+        &Arc::new(Kernel::new()),
+        &AgentId::from("resp_sent"),
+        meta.as_object().cloned().unwrap(),
+        Arc::new(FixedKey("k")),
+        fantastic_ai::usage::Counter::default(),
+    );
+    let mut s = p.chat(&msgs(), None).await.map_err(|e| e.message).unwrap();
+    while s.next().await.is_some() {}
+    let sent = server.received_requests().await.unwrap();
+    serde_json::from_slice(&sent[0].body).unwrap()
+}
+
+/// The knobs the Responses API takes are sent (#1320); a key `sampling` names too is the
+/// runner's own spelling and stands.
+#[tokio::test]
+async fn the_records_temperature_and_top_p_are_sent() {
+    let b = sent_with(json!({"temperature": 1.0, "top_p": 0.99, "sampling": {"top_p": 0.5}})).await;
+    assert_eq!(
+        (&b["temperature"], &b["top_p"]),
+        (&json!(1.0), &json!(0.5)),
+        "{b}"
+    );
+}
+

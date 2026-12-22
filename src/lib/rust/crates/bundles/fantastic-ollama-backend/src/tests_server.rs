@@ -256,6 +256,7 @@ async fn the_key_rides_the_chat_only_when_set() {
             endpoint: srv.uri(),
             model: "m".into(),
             temperature: None,
+            sampling: Default::default(),
             num_ctx: None,
             num_predict: None,
             effort: None,
