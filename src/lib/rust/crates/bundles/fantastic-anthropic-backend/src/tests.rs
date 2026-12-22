@@ -3319,20 +3319,13 @@ async fn a_refused_key_on_the_read_is_permanent() {
         let e = server::read(&rec(json!({"endpoint": ep})), &NoKey)
             .await
             .unwrap_err();
-        assert_eq!(e.status, Some(code));
-        assert_eq!(
-            fantastic_ai::provider::read_reason(e.status),
-            fantastic_kernel::refusal::UNAUTHORIZED
-        );
+        assert_eq!(e.reason, fantastic_kernel::refusal::UNAUTHORIZED);
     }
     let (_srv, ep) = models(503, json!({})).await;
     let e = server::read(&rec(json!({"endpoint": ep})), &NoKey)
         .await
         .unwrap_err();
-    assert_eq!(
-        fantastic_ai::provider::read_reason(e.status),
-        fantastic_kernel::refusal::TRANSPORT_ERROR
-    );
+    assert_eq!(e.reason, fantastic_kernel::refusal::TRANSPORT_ERROR);
 }
 
 // ─── the chat's max_tokens and the model entry (#940) ────────────────────────
@@ -4207,3 +4200,43 @@ async fn the_records_sampling_knobs_are_sent() {
     );
 }
 
+/// THE READ BEFORE A PASS FAILS LIKE THE PASS (#1320): an API that cannot be reached is the
+/// link, so the chat's `transport_retries` ask again; a refused key is permanent, and the
+/// chat gives up.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_read_of_the_limits_reaches_the_chat_with_its_class() {
+    let (_refused, refused) = models(401, json!({})).await;
+    let dead = "http://127.0.0.1:1/v1/messages".to_string();
+    for (id, ep, want) in [
+        ("rd_dead", dead, "[retry 1/1]"),
+        ("rd_key", refused, "gave_up"),
+    ] {
+        let tmp = TempDir::new().unwrap();
+        let kernel = mk_unbounded_store(&tmp, &ep, id, json!({})).await;
+        let chat = pair_chat(&kernel, &AgentId::from(id)).await;
+        let r = call(
+            &kernel,
+            "kernel_state",
+            json!({"type": "update_agent", "id": chat.as_str(), "transport_retries": 1}),
+        )
+        .await;
+        assert!(r.get("error").is_none(), "{r}");
+        let mut rx = kernel.ensure_inbox(&chat);
+        call(
+            &kernel,
+            id,
+            json!({"type": "send", "text": "hi", "client_id": "t"}),
+        )
+        .await;
+        assert!(
+            fantastic_ai::state::settle(&kernel, Duration::from_secs(20)).await,
+            "{id}: the agents never went quiet"
+        );
+        let rows = call(&kernel, id, json!({"type": "rows"})).await;
+        let mut seen = rows.to_string();
+        while let Some(v) = rx.try_recv() {
+            seen.push_str(&v.payload.to_string());
+        }
+        assert!(seen.contains(want), "{id}: {seen}");
+    }
+}

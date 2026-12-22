@@ -285,12 +285,13 @@ async fn a_refused_key_on_the_model_read_is_permanent() {
         .respond_with(ResponseTemplate::new(401))
         .mount(&srv)
         .await;
-    let (status, _) = server::read_model_at(&srv.uri(), &NoKey).await.unwrap_err();
-    assert_eq!(status, Some(401));
-    assert_eq!(
-        fantastic_ai::provider::read_reason(status),
-        fantastic_kernel::refusal::UNAUTHORIZED
-    );
+    let (reason, _) = server::read_model_at(&srv.uri(), &NoKey).await.unwrap_err();
+    assert_eq!(reason, fantastic_kernel::refusal::UNAUTHORIZED);
+    // a server that cannot be reached is the link (#1320)
+    let (reason, _) = server::read_model_at("http://127.0.0.1:1", &NoKey)
+        .await
+        .unwrap_err();
+    assert_eq!(reason, fantastic_kernel::refusal::TRANSPORT_ERROR);
 }
 
 /// IMAGES (#622) on ollama's wire: a message whose image parts carry their bytes is sent

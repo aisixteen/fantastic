@@ -13,7 +13,7 @@
 
 use fantastic_ai::credentials::KeySource;
 use fantastic_ai::helpers;
-use fantastic_kernel::refusal::{refusal, with, BAD_ARG};
+use fantastic_kernel::refusal::{refusal, with, BAD_ARG, TRANSPORT_ERROR, UNAUTHORIZED};
 use fantastic_kernel::{AgentId, Kernel};
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
@@ -42,15 +42,15 @@ pub struct ServerReadError {
     pub field: String,
     /// The refusal text.
     pub message: String,
-    /// The API's HTTP status, when it answered one (`provider::read_reason`).
-    pub status: Option<u16>,
+    /// The refusal's reason: the link, a key refused, or the field's own fault.
+    pub reason: &'static str,
 }
 
 fn fail(field: &str, message: String) -> ServerReadError {
     ServerReadError {
         field: field.to_string(),
         message,
-        status: None,
+        reason: BAD_ARG,
     }
 }
 
@@ -197,7 +197,10 @@ async fn read_with(
     let secret = key
         .key(&endpoint)
         .await
-        .map_err(|e| fail(first, e.to_string()))?
+        .map_err(|e| ServerReadError {
+            reason: UNAUTHORIZED,
+            ..fail("credentials", e.to_string())
+        })?
         .filter(|k| !k.is_empty());
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs_f64(crate::CONNECT_TIMEOUT))
@@ -210,8 +213,9 @@ async fn read_with(
     if let Some(k) = &secret {
         req = req.header("x-api-key", k);
     }
-    let unreachable = || {
-        fail(
+    let unreachable = || ServerReadError {
+        reason: TRANSPORT_ERROR,
+        ..fail(
             first,
             crate::REFUSALS.render("field_unreachable", &[("first", first), ("url", &url)]),
         )
@@ -225,7 +229,7 @@ async fn read_with(
             ""
         };
         return Err(ServerReadError {
-            status: Some(code),
+            reason: fantastic_ai::provider::read_reason(code),
             ..fail(
                 first,
                 crate::REFUSALS.render(
@@ -334,13 +338,7 @@ pub async fn resolve(
             if chat_max.is_some() && context_known {
                 return Ok((chat_max, Map::new()));
             }
-            // a key the store refuses is permanent too: no retry mends it
-            let reason = if e.field == "credentials" {
-                fantastic_kernel::refusal::UNAUTHORIZED
-            } else {
-                fantastic_ai::provider::read_reason(e.status)
-            };
-            let mut r = refusal(reason, e.message);
+            let mut r = refusal(e.reason, e.message);
             with(&mut r, "arg", json!(e.field));
             return Err(r);
         }

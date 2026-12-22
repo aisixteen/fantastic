@@ -503,10 +503,16 @@ where
         let owner = me.clone();
         let again = forker.clone();
         forker.run(&owner, "complete", async move {
+            let rid = args.rid.clone();
             let (args, write, pass) = match prepare {
                 Some(p) => match p(Arc::clone(&key), args, chosen.clone()).await {
                     Ok(p) => (p.args, p.write, p.pass),
-                    Err(refused) => return settle.reply(refused),
+                    // a pass that failed, as any other: its `rid` makes the chat read its
+                    // reason
+                    Err(mut refused) => {
+                        with(&mut refused, "rid", json!(rid));
+                        return settle.reply(refused);
+                    }
                 },
                 None => (args, Map::new(), Map::new()),
             };

@@ -46,16 +46,16 @@ pub enum ErrorClass {
 }
 
 /// The refusal reason for a provider's READ of its endpoint before a pass (a record
-/// field left to the server: model, window, slots): the HTTP status through the one
-/// classifier — a permanent one (the key, the path) is its permanent code, so the chain
-/// gives up at once; a transient one is `transport_error`; any other answer, or no HTTP
-/// status at all (unreachable, an unreadable body), is `bad_arg` on the field.
+/// field left to the server: model, window, slots) that answered an error: the HTTP status
+/// through the one classifier — a permanent one (the key, the path) is its permanent code,
+/// so the chain gives up at once; a transient one is `transport_error`, as a server that
+/// cannot be reached is; any other answer is `bad_arg` on the field.
 #[must_use]
-pub fn read_reason(status: Option<u16>) -> &'static str {
-    match status.map(http_class) {
-        Some(ErrorClass::Permanent(code)) => code,
-        Some(ErrorClass::Transient) => fantastic_kernel::refusal::TRANSPORT_ERROR,
-        _ => fantastic_kernel::refusal::BAD_ARG,
+pub fn read_reason(status: u16) -> &'static str {
+    match http_class(status) {
+        ErrorClass::Permanent(code) => code,
+        ErrorClass::Transient => fantastic_kernel::refusal::TRANSPORT_ERROR,
+        ErrorClass::Pass => fantastic_kernel::refusal::BAD_ARG,
     }
 }
 

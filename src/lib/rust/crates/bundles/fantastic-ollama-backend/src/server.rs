@@ -12,7 +12,7 @@
 
 use fantastic_ai::credentials::KeySource;
 use fantastic_ai::helpers;
-use fantastic_kernel::refusal::{refusal, with};
+use fantastic_kernel::refusal::{refusal, with, BAD_ARG, TRANSPORT_ERROR, UNAUTHORIZED};
 use fantastic_kernel::{AgentId, Kernel};
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
@@ -63,34 +63,43 @@ pub async fn read_model(endpoint: &str, key: &dyn KeySource) -> Result<String, S
     read_model_at(endpoint, key).await.map_err(|(_, e)| e)
 }
 
-/// [`read_model`], with the server's HTTP status when it answered one
-/// (`provider::read_reason`).
+/// [`read_model`], with the refusal's reason: the link, a key refused, or the field's own
+/// fault.
 pub(crate) async fn read_model_at(
     endpoint: &str,
     key: &dyn KeySource,
-) -> Result<String, (Option<u16>, String)> {
+) -> Result<String, (&'static str, String)> {
     let url = format!("{}/api/tags", endpoint.trim_end_matches('/'));
-    let secret = key.key(endpoint).await.map_err(|e| (None, e.to_string()))?;
+    let secret = key
+        .key(endpoint)
+        .await
+        .map_err(|e| (UNAUTHORIZED, e.to_string()))?;
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs_f64(CONNECT_TIMEOUT))
         .timeout(Duration::from_secs_f64(READ_TIMEOUT))
         .build()
-        .map_err(|e| (None, e.to_string()))?;
+        .map_err(|e| (BAD_ARG, e.to_string()))?;
     let mut req = client.get(&url);
     if let Some(k) = secret.as_deref().filter(|k| !k.is_empty()) {
         req = req.bearer_auth(k);
     }
     let unreachable = || crate::REFUSALS.render("unreachable", &[("url", &url)]);
-    let resp = req.send().await.map_err(|_| (None, unreachable()))?;
+    let resp = req
+        .send()
+        .await
+        .map_err(|_| (TRANSPORT_ERROR, unreachable()))?;
     let code = resp.status().as_u16();
     if code != 200 {
         return Err((
-            Some(code),
+            fantastic_ai::provider::read_reason(code),
             crate::REFUSALS.render("http_status", &[("url", &url), ("code", &code.to_string())]),
         ));
     }
-    let body = resp.text().await.map_err(|_| (None, unreachable()))?;
-    served_model(&body, &url).map_err(|e| (None, e))
+    let body = resp
+        .text()
+        .await
+        .map_err(|_| (TRANSPORT_ERROR, unreachable()))?;
+    served_model(&body, &url).map_err(|e| (BAD_ARG, e))
 }
 
 /// Read an absent `model` from the server with `key` (read for the record's endpoint
@@ -121,8 +130,8 @@ pub async fn resolve(
             patch.insert("model".into(), json!(model));
             Ok(patch)
         }
-        Err((status, e)) => {
-            let mut r = refusal(fantastic_ai::provider::read_reason(status), e);
+        Err((reason, e)) => {
+            let mut r = refusal(reason, e);
             with(&mut r, "arg", json!("model"));
             Err(r)
         }
