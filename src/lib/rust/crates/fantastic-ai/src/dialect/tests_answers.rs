@@ -434,3 +434,22 @@ fn a_family_of_texts_drops_no_argument_and_joins_no_calls() {
         }
     });
 }
+
+/// A THINK CLOSER SHOWN IN CODE ends no thought: the calls before it run.
+#[test]
+fn a_think_closer_in_code_cancels_no_call() {
+    of_each(|id| {
+        let read_of = |path: &str| send(id, "files", json!({"type": "read", "path": path}));
+        let shut = Grammar::shipped().think_close();
+        for shown in [
+            format!("how `{shut}` is read"),
+            format!("this:\n```\n{shut}\n```"),
+        ] {
+            let r = answer(
+                id,
+                &format!("{}\nNow {shown}\n{}", read_of("one"), read_of("two")),
+            );
+            assert_eq!(runs(&r), [json!("one"), json!("two")], "{shown}: {r:?}");
+        }
+    });
+}

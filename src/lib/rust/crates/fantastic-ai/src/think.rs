@@ -514,6 +514,14 @@ mod tests {
         assert_eq!(without_thinking(g(), "a</think>b</think>c"), "c");
         // a span after the stray is still dropped
         assert_eq!(without_thinking(g(), "a</think>b<think>t</think>c"), "bc");
+        // one shown in code is a mention; code the thought left open hides no real one
+        for shown in ["see `</think>` here", "see\n```\n</think>\n```\nhere"] {
+            assert_eq!(without_thinking(g(), shown), shown);
+        }
+        for left_open in ["a ` tick", "```\nlet x"] {
+            let text = format!("{left_open}\n</think>\n\nthe `answer`");
+            assert_eq!(without_thinking(g(), &text), "the `answer`");
+        }
         // no stray: unchanged
         assert_eq!(without_thinking(g(), "<think>a</think>b"), "b");
     }

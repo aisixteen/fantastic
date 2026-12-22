@@ -339,10 +339,33 @@ fn call_json_end(text: &str, at: usize) -> Option<usize> {
     }
 }
 
+/// Where the code that shows what stands at `at` ends: a fence that closes, or a span on one
+/// line, opened at or after `from`. `None` when it stands in none: a thought cut early may
+/// leave a fence or a backtick open before its closer.
+fn code_over(text: &str, from: usize, at: usize) -> Option<usize> {
+    let mut i = from;
+    while let Some(open) = text[i..at].find(['`', '~']).map(|o| i + o) {
+        let mark = text.as_bytes()[open];
+        let run = text[open..].bytes().take_while(|b| *b == mark).count();
+        let body = open + run;
+        let fence = fence_end(text, open)
+            .filter(|end| text[body..*end].trim_end().ends_with(&text[open..open + 3]));
+        let end = fence.or_else(|| {
+            closer(text, body, run).filter(|end| mark == b'`' && !text[body..*end].contains('\n'))
+        });
+        match end {
+            Some(end) if end > at => return Some(end),
+            Some(end) => i = end,
+            None => i = body,
+        }
+    }
+    None
+}
+
 /// Where the answer may start: just past the LAST stray `</think>` — a closer no
 /// `<think>` opened, which ends a deliberation the provider did not mark as one (a
 /// reasoning channel split early sends the rest of the thought, and its closer, as
-/// content) — or 0 when there is none.
+/// content) — or 0 when there is none. One shown in code ([`code_over`]) is a mention.
 pub(crate) fn stray_end(g: &Grammar, text: &str) -> usize {
     let (think_open, think_close) = (g.think_open(), g.think_close());
     let (mut i, mut start) = (0usize, 0usize);
@@ -385,10 +408,13 @@ pub(crate) fn stray_end(g: &Grammar, text: &str) -> usize {
                     None => return start,
                 }
             }
-            (_, Some(c)) => {
-                i = c + think_close.len();
-                start = i;
-            }
+            (_, Some(c)) => match code_over(text, i, c) {
+                Some(end) => i = end,
+                None => {
+                    i = c + think_close.len();
+                    start = i;
+                }
+            },
             _ => return start,
         }
     }
