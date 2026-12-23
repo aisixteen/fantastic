@@ -8,6 +8,11 @@
 //! editor's atomic save (a temp file renamed over) is seen. Each path is held per
 //! caller; the disk watch stops when no caller holds any path. RAM only.
 //!
+//! THE BRIDGE'S OWN RECORD MOVES THE WATCH: while a path is held, the watch hears the
+//! kernel's `updated` of this bridge. Another `root` arms the held paths in the new folder,
+//! and another `allow` judges them again; what is no longer shown is `deleted`, what is
+//! shown now is `added`, so whoever follows the bridge reads its folders again.
+//!
 //! A path that does not exist yet is held as pending. Its nearest existing
 //! folder is watched (non-recursively) and the watch moves down the tree as each
 //! folder appears. After every batch of events, and after every re-arm, the
@@ -23,7 +28,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use fantastic_bundle::quote_str;
-use fantastic_kernel::{refusal as rf, Agent, AgentId, Kernel};
+use fantastic_kernel::{refusal as rf, Agent, AgentId, Kernel, SubscriberToken};
 use notify::event::{EventKind, ModifyKind};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use serde_json::{json, Value};
@@ -44,6 +49,50 @@ struct Stamp {
     ctime_ns: i128,
     mtime_ns: i128,
     size: u64,
+}
+
+/// What a watch hears: an event of the disk, or a write to its bridge's own record.
+enum Heard {
+    Disk(notify::Event),
+    Record,
+}
+
+/// Does the lifecycle event `ev` change what bridge `id` shows: its `root` or its `allow`?
+fn moves(ev: &Value, id: &str) -> bool {
+    let is = |k: &str, v: &str| ev.get(k).and_then(Value::as_str) == Some(v);
+    is("agent_id", id)
+        && is("kind", "updated")
+        && ev
+            .get("changed")
+            .and_then(Value::as_array)
+            .is_some_and(|c| c.iter().any(|k| k == "root" || k == "allow"))
+}
+
+/// The kernel's lifecycle tap of one watch: it goes with the watch's task.
+struct Tap {
+    kernel: Weak<Kernel>,
+    token: SubscriberToken,
+}
+
+impl Drop for Tap {
+    fn drop(&mut self) {
+        if let Some(k) = self.kernel.upgrade() {
+            k.remove_state_subscriber(self.token);
+        }
+    }
+}
+
+/// What bridge `me` shows now, by its record: its folder (`None` when it names none it may
+/// serve) and its `allow`.
+fn shows(kernel: &Kernel, me: &AgentId) -> (Option<PathBuf>, Vec<String>) {
+    let Some(a) = kernel.resolve_target(me.as_str()) else {
+        return (None, Vec::new());
+    };
+    let meta = a.record().meta;
+    (
+        crate::clamp_root(&meta, kernel, &a.root_path).ok(),
+        crate::allow_list(&meta),
+    )
 }
 
 /// The stamp of the path now, or `None` when nothing is there.
@@ -465,10 +514,12 @@ fn rewatch(
         return Ok(BTreeSet::new());
     }
     let norms: Vec<String> = held.paths.keys().cloned().collect();
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<notify::Event>();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Heard>();
+    // the watcher alone keeps the channel open: dropped, it ends the task
+    let record = tx.downgrade();
     let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
         if let Ok(ev) = res {
-            let _ = tx.send(ev);
+            let _ = tx.send(Heard::Disk(ev));
         }
     })
     .map_err(|e| crate::REFUSALS.render("watcher_no_start", &[("e", &e.to_string())]))?;
@@ -482,31 +533,83 @@ fn rewatch(
     held.watcher = Some(watcher);
     let me = agent_id.clone();
     let k = Arc::clone(kernel);
+    let bridge = agent_id.0.clone();
+    let tap = Tap {
+        kernel: Arc::downgrade(kernel),
+        token: kernel.add_lifecycle_subscriber(Arc::new(move |ev: &Value, _body| {
+            if moves(ev, &bridge) {
+                if let Some(tx) = record.upgrade() {
+                    let _ = tx.send(Heard::Record);
+                }
+            }
+        })),
+    };
     // The holders as they stand now: every watch change re-arms this task, so the
     // snapshot is the holders of this watcher's life.
     let holders = held.paths.clone();
-    let root = root.to_path_buf();
+    // what this watch shows: the folder it was armed in, and the bridge's `allow`
+    let mut shown = (Some(root.to_path_buf()), shows(kernel, agent_id).1);
     kernel.spawn_task(agent_id, "watch_path", async move {
+        let _tap = tap;
         let mut batch: Vec<notify::Event> = Vec::new();
-        // the first pass has no events: it judges the pending paths as armed
+        // the first pass has no events: it judges the pending paths as armed, and the
+        // record, which may have been written between its read for the arm and the tap
         let mut first_pass = true;
         loop {
             let mut closed = false;
+            let mut written = first_pass;
             if !first_pass {
-                let Some(e) = rx.recv().await else { return };
-                batch.push(e);
+                let mut heard = rx.recv().await;
                 loop {
-                    match tokio::time::timeout(DEBOUNCE, rx.recv()).await {
-                        Ok(Some(e)) => batch.push(e),
-                        Ok(None) => {
+                    match heard {
+                        Some(Heard::Disk(e)) => batch.push(e),
+                        Some(Heard::Record) => written = true,
+                        None => {
                             closed = true;
                             break;
                         }
+                    }
+                    match tokio::time::timeout(DEBOUNCE, rx.recv()).await {
+                        Ok(next) => heard = next,
                         Err(_) => break,
                     }
                 }
+                if closed && batch.is_empty() && !written {
+                    return;
+                }
             }
             first_pass = false;
+            // the record names another folder, or shows other paths: every path is judged
+            // again there, what was shown against what is
+            let now = written.then(|| shows(&k, &me)).filter(|n| *n != shown);
+            if let Some(now) = now {
+                let was = visible(&stamps, &shown.1);
+                shown = now;
+                batch.clear();
+                leave(&weak, &mut armed);
+                (lay, stamps) = (Layout::default(), HashMap::new());
+                if let Some(root) = &shown.0 {
+                    if let Ok(l) = settle(root, &norms, &weak, &mut armed) {
+                        lay = l;
+                    }
+                    stamps = seed(root, &norms, &BTreeSet::new());
+                }
+                let is = visible(&stamps, &shown.1);
+                let paths: BTreeSet<&String> = was.keys().chain(is.keys()).collect();
+                for rel in paths {
+                    if let Some(kind) = judge(was.get(rel), is.get(rel)) {
+                        tell(&k, &me, &holders, rel, kind).await;
+                    }
+                }
+            }
+            // no folder it may serve: nothing to judge until its record names one
+            let Some(root) = shown.0.clone() else {
+                batch.clear();
+                if closed {
+                    return;
+                }
+                continue;
+            };
             // a held folder replaced within the batch is judged itself, and so is a held
             // file in a replaced folder: no event names them
             let replaced = disarm(&batch, &lay, &mut armed);
@@ -563,17 +666,15 @@ fn rewatch(
                 }
             }
             batch.clear();
-            // `allow` is read LIVE: a path the bridge stopped exposing after the
+            // `allow` is read LIVE: a path the bridge stopped showing after the
             // watch was armed reports nothing more.
             let allow = k
                 .resolve_target(me.as_str())
                 .map(|a| crate::allow_list(&a.record().meta))
                 .unwrap_or_default();
             for (rel, kind) in changes {
-                if crate::exposed(&allow, &rel) {
-                    k.emit(&me, json!({"type": "changed", "path": rel, "kind": kind}))
-                        .await;
-                    relay_to_views(&k, &me, &holders, &rel, kind);
+                if crate::listed(&allow, &rel) {
+                    tell(&k, &me, &holders, &rel, kind).await;
                 }
             }
             if closed {
@@ -582,6 +683,44 @@ fn rewatch(
         }
     });
     Ok(missing)
+}
+
+/// The stamps of the paths the bridge shows with this `allow`.
+fn visible(stamps: &HashMap<String, Stamp>, allow: &[String]) -> HashMap<String, Stamp> {
+    stamps
+        .iter()
+        .filter(|(rel, _)| crate::listed(allow, rel))
+        .map(|(rel, s)| (rel.clone(), s.clone()))
+        .collect()
+}
+
+/// Every directory this watch armed is watched no more (one that is gone was let go of).
+fn leave(watcher: &Weak<Mutex<RecommendedWatcher>>, armed: &mut BTreeSet<PathBuf>) {
+    let left = std::mem::take(armed);
+    if let Some(w) = watcher.upgrade() {
+        if let Ok(mut w) = w.lock() {
+            for d in left {
+                let _ = w.unwatch(&d);
+            }
+        }
+    }
+}
+
+/// One change of a shown path: the bridge's own `changed`, and each view's copy.
+async fn tell(
+    kernel: &Arc<Kernel>,
+    bridge: &AgentId,
+    holders: &BTreeMap<String, BTreeSet<String>>,
+    rel: &str,
+    kind: &str,
+) {
+    kernel
+        .emit(
+            bridge,
+            json!({"type": "changed", "path": rel, "kind": kind}),
+        )
+        .await;
+    relay_to_views(kernel, bridge, holders, rel, kind);
 }
 
 /// Push one change to each VIEW caller whose watch

@@ -259,20 +259,17 @@ async fn run(rig: &mut Rig, r: &mut Pre<'_>, info: &mut Map<String, Value>) -> R
             Ok(framed && ui.picture_widths(PIC).await? == [70])
         };
         r.set("p3 the PDF and the picture changed on disk are drawn again", pg.until_fn(20.0, again).await?);
-        // a touchpad's pinch zooms the picture, not the page: [its width on the screen, the page's own zoom]
+        // a touchpad's pinch zooms the picture, not the page
         let body = ui.cell(PIC).body();
-        let looks = || async { body.eval("(b) => [b.shadowRoot.querySelector('img').getBoundingClientRect().width, visualViewport.scale]").await };
-        let was = looks().await?[0].as_f64().unwrap_or_default();
+        let looks = || ui.picture_looks(PIC);
+        let was = looks().await?.0;
         body.pinch(2.0).await?;
-        let twice = || async { Ok(looks().await.is_ok_and(|v| v[0].as_f64().is_some_and(|w| (w / was - 2.0).abs() < 0.02) && v[1] == 1)) };
+        let twice = || async { Ok(looks().await.is_ok_and(|(w, page)| (w / was - 2.0).abs() < 0.02 && (page - 1.0).abs() < 1e-9)) };
         r.set("p4 a touchpad's pinch over the picture zooms it, not the page", pg.until_fn(10.0, twice).await?);
         info.insert("p4".into(), json!([was, looks().await?]));
         // further by the wheel with Ctrl that Chrome makes of a pinch: in the middle until the picture is larger than the pane, which
-        // scrolls then, and at a point off it. [the picture's width, how far into it that point is, the pane's scroll, the pane]
-        let place = || async {
-            let v = body.eval("(b) => { const i = b.shadowRoot.querySelector('img'); const q = i.getBoundingClientRect(); const s = i.parentElement; const p = s.getBoundingClientRect(); return [q.width, (p.x + 0.3 * p.width - q.x) / q.width, (p.y + 0.3 * p.height - q.y) / q.height, s.scrollLeft, s.scrollTop, p.x, p.y, p.width, p.height]; }").await?;
-            Ok::<_, fantastic_e2e::Error>(v.as_array().into_iter().flatten().filter_map(Value::as_f64).collect::<Vec<_>>())
-        };
+        // scrolls then, and at a point off it
+        let place = || ui.picture_place(PIC, 0.3);
         let near = |a: f64, b: f64, by: f64| (a - b).abs() < by;
         let mut held = place().await?;
         let mut spot = false;
@@ -291,10 +288,8 @@ async fn run(rig: &mut Rig, r: &mut Pre<'_>, info: &mut Map<String, Value>) -> R
         let kept = || async { Ok(matches!((&held[..5], &place().await?[..5]), (&[w, _, _, left, top], &[now, _, _, l, t]) if near(now / w, 1.2, 0.01) && near(l, left, 1.5) && near(t, top, 1.5))) };
         r.set("p6 the picture changed on disk is drawn at the zoom and the place it has", pg.until_fn(10.0, kept).await?);
         info.insert("p6".into(), json!(place().await?));
-        // Safari says a pinch as gesture events, which this browser does not have: made here, to twice, then to half the size it opens
-        // at. Each: [all taken, how many times as large the viewer is drawn, the width of its sheet and of all there is to scroll, in panes]
-        let safari = "(b) => { const o = b.shadowRoot.querySelector('object'); const pane = b.shadowRoot.querySelector('.pv-pages'); const pinch = (...scales) => { const p = pane.getBoundingClientRect(); const say = (type, scale) => !o.dispatchEvent(Object.assign(new Event(type, {bubbles: true, cancelable: true, composed: true}), {scale, clientX: p.x + 9, clientY: p.y + 9})); const taken = [say('gesturestart', 1), ...scales.map((s) => say('gesturechange', s)), say('gestureend', scales.at(-1))].every(Boolean); const q = o.getBoundingClientRect(); const two = (v) => Math.round(v * 100) / 100; return [taken, two(q.width / p.width * pane.offsetWidth / o.offsetWidth), two(o.parentElement.offsetWidth / pane.clientWidth), two(pane.scrollWidth / pane.clientWidth)]; }; return [pinch(1.5, 2), pinch(0.5, 0.25)]; }";
-        let pinched = ui.cell(PDF).body().eval(safari).await?;
+        // to twice, then to half the size it opens at
+        let pinched = json!([ui.safari_pinch(PDF, &[1.5, 2.0]).await?, ui.safari_pinch(PDF, &[0.5, 0.25]).await?]);
         r.set("p7 Safari's pinch over the PDF draws its viewer larger, or smaller with the room to fill the pane, and is not the page's", pinched == json!([[true, 2, 2, 2], [true, 0.5, 1, 1]]));
         info.insert("p7".into(), pinched);
         for id in [PDF, PIC] {

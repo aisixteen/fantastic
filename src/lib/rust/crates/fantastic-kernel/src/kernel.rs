@@ -1104,7 +1104,7 @@ impl Kernel {
     /// A tap of the tree's own changes alone: the `added`, `updated` and `removed`
     /// events ([`LIFECYCLE_KINDS`]). The root loader's record writer reads nothing
     /// else, so traffic is never built for it.
-    pub(crate) fn add_lifecycle_subscriber(&self, cb: StateSubscriber) -> SubscriberToken {
+    pub fn add_lifecycle_subscriber(&self, cb: StateSubscriber) -> SubscriberToken {
         self.subscribe_state(cb, false)
     }
 

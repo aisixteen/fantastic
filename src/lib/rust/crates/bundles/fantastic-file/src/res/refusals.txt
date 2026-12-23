@@ -4,6 +4,9 @@ agent is readonly
 @@ readonly_hint
 this leg accepts reads only; an operator may clear `readonly`
 
+@@ root_outside
+root {root} is outside {base}, and a file bridge serves only what is inside it: name a folder there. The work folder is chosen when the kernel starts: to serve a folder elsewhere, the person stops this kernel and starts it once with `--workdir` on a folder that holds both and `--statedir` {state}
+
 @@ no_agent
 no agent {agent_id}
 

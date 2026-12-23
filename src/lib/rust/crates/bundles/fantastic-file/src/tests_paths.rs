@@ -103,8 +103,54 @@ async fn state_self_and_work_roots_resolve_by_the_rule() {
 #[tokio::test]
 async fn a_state_root_cannot_escape_the_state_folder() {
     let tmp = tempfile::TempDir::new().unwrap();
-    let kernel = two_folder_kernel(&tmp, &[("out", "@state/../w")]).await;
+    let kernel = two_folder_kernel(&tmp, &[("out", "@state")]).await;
+    // a write of such a root is refused; a record on disk may still hold one
+    let mut patch = Map::new();
+    patch.insert("root".into(), json!("@state/../w"));
+    fantastic_kernel::test_support::update(&kernel, &AgentId::from("out"), patch);
     let reflect = ask(&kernel, "out", json!({"type": "reflect"})).await;
     let why = reflect["root_error"].as_str().unwrap_or_default();
     assert!(why.contains("escapes"), "{reflect}");
+}
+
+/// A `root` outside the work folder is refused where it is written, naming the folder it must
+/// be in and how a start chooses another one; the record keeps the root it had, and an agent
+/// of such a root is not made. A folder inside, written absolute or relative, is taken.
+#[tokio::test]
+async fn a_root_outside_the_work_folder_is_refused_at_the_write() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let kernel = two_folder_kernel(&tmp, &[("fb", "a")]).await;
+    let outside = tmp.path().join("elsewhere");
+    std::fs::create_dir_all(&outside).unwrap();
+    let send = |payload: Value| {
+        let kernel = Arc::clone(&kernel);
+        async move { ask(&kernel, "kernel_state", payload).await }
+    };
+    let real = |p: &str| {
+        fantastic_bundle::realpath(&tmp.path().join(p))
+            .unwrap()
+            .display()
+            .to_string()
+    };
+    for root in [outside.display().to_string(), "../elsewhere".to_string()] {
+        let r = send(json!({"type": "update_agent", "id": "fb", "root": root})).await;
+        assert_eq!(r["reason"], "invalid_meta", "{r}");
+        let why = r["error"].as_str().unwrap_or_default();
+        for part in [
+            real("w"),
+            real("s"),
+            "--workdir".into(),
+            "--statedir".into(),
+        ] {
+            assert!(why.contains(&part), "{part} in {why}");
+        }
+        let r = send(json!({"type": "create_agent", "parent_id": "kernel", "handler_module": HANDLER_MODULE, "id": "other", "root": root})).await;
+        assert_eq!(r["reason"], "invalid_meta", "{r}");
+    }
+    let kept = kernel.resolve_target("fb").expect("fb").record().meta;
+    assert_eq!(kept["root"], "a", "a refused write changes nothing");
+    for root in [tmp.path().join("w/b").display().to_string(), "b".into()] {
+        let r = send(json!({"type": "update_agent", "id": "fb", "root": root})).await;
+        assert_eq!(r["updated"], true, "{r}");
+    }
 }

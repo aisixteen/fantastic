@@ -417,7 +417,16 @@ async fn update_agent(kernel: &Arc<Kernel>, args: crate::declared::kernel::Updat
         .as_deref()
         .and_then(|hm| kernel.bundles.get(hm))
     {
-        Some(bundle) => bundle.check_write("update_agent", &patch, &current, Some(&id.0)),
+        Some(bundle) => bundle
+            .check_write("update_agent", &patch, &current, Some(&id.0))
+            .and_then(|read| match bundle.validate_in(kernel, &read) {
+                None => Ok(read),
+                Some(why) => {
+                    let mut r = crate::refusal::refusal(crate::refusal::INVALID_META, why);
+                    crate::refusal::with(&mut r, "id", json!(id));
+                    Err(r)
+                }
+            }),
         None => crate::declared::bare_record::check("update_agent", &patch),
     };
     match judged {

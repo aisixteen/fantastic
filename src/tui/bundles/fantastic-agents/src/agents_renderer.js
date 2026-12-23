@@ -641,6 +641,7 @@ export class AgentsVM extends ViewModel {
   #due = nothingDue();
   #reading = false;
   #watching = {};
+  #filesRead = false;
   // THE HOLDERS (#1002): {id: {kind, seq, off}}, one per exec agent and scheduler in the tree
   #holders = {};
   #reads = false;
@@ -680,7 +681,7 @@ export class AgentsVM extends ViewModel {
    *  again first: a restarted kernel holds no watch) and each holder's count (the page's socket came back, and what changed meanwhile is read). */
   read() {
     Object.keys(this.#holders).forEach((id) => this.#readHolder(id));
-    return Promise.all([this.#refreshTree(), this.#readPhases(), this.#readInquiries()].concat(Object.keys(this.#watching).map((p) => this.#watchDir(p).then(() => this.#readDir(p)))));
+    return Promise.all([this.#refreshTree(), this.#readPhases(), this.#readInquiries(), this.#rereadDirs()]);
   }
 
   /** Say to the host that the list is here (it answers with `restore`). */
@@ -807,11 +808,26 @@ export class AgentsVM extends ViewModel {
       batch(() => {
         if (r.phases && typeof r.phases === "object") this.status.value = r.phases;
         if (r.line_summaries && typeof r.line_summaries === "object") this.lines.value = r.line_summaries;
-        if (typeof r.files_root === "string") this.filesRoot.value = r.files_root;
-        this.filesId.value = typeof r.files_id === "string" ? r.files_id : "";
       });
+      this.#takeFiles(r);
     }, function () {});
   }
+
+  // the files agent the agent list names now and the folder it serves (another agent changes both with
+  // `update_agent`, which the agent list hears as a change of the tree)
+  #readFiles() {
+    return this.agent.reflect().then((r) => { if (!this.disposed && !failed(r)) this.#takeFiles(r); }, function () {});
+  }
+  // another agent or folder than the one shown: every folder held is watched there, then read
+  #takeFiles(r) {
+    var root = typeof r.files_root === "string" ? r.files_root : this.filesRoot.peek();
+    var id = typeof r.files_id === "string" ? r.files_id : "";
+    var moved = this.#filesRead && (root !== this.filesRoot.peek() || id !== this.filesId.peek());
+    this.#filesRead = true;
+    batch(() => { this.filesRoot.value = root; this.filesId.value = id; });
+    if (moved) this.#rereadDirs();
+  }
+  #rereadDirs() { return Promise.all(Object.keys(this.#watching).map((p) => this.#watchDir(p).then(() => this.#readDir(p)))); }
 
   #readInquiries() {
     return this.#call({ type: "inquiries" }).then((r) => {
@@ -823,6 +839,9 @@ export class AgentsVM extends ViewModel {
     return this.#call({ type: "list", path: path }).then((r) => {
       if (this.disposed) return;
       if (failed(r)) {
+        // an open folder that is not there now (deleted, or of a project folder left) is no error; it stays
+        // open, for when it is back
+        if (path !== ROOT && r && r.reason === "not_found") return;
         this.error.value = "files: " + ((r && r.error) || "no answer");
         return;
       }
@@ -857,7 +876,7 @@ export class AgentsVM extends ViewModel {
       this.#reading = false;
       if (!this.disposed && isDue(this.#due)) this.#readDue();
     };
-    var reads = [d.tree ? this.#refreshTree() : null, d.inquiries ? this.#readInquiries() : null];
+    var reads = [d.tree ? this.#refreshTree() : null, d.tree ? this.#readFiles() : null, d.inquiries ? this.#readInquiries() : null];
     Promise.all(reads.concat(Object.keys(d.dirs).map((p) => this.#readDir(p)))).then(after, after);
   }
 

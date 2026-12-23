@@ -1019,7 +1019,11 @@ async fn readonly_wins_over_root_escape() {
     // The check order is arguments (the entry) → readonly → root clamp → path clamp.
     let tmp = tempfile::TempDir::new().unwrap();
     served(&tmp);
-    let kernel = mk_kernel_with(&tmp, json!({"readonly": true, "root": "../outside"})).await;
+    let kernel = mk_kernel_with(&tmp, json!({"readonly": true})).await;
+    // a write of such a root is refused; a record on disk may still hold one
+    let mut patch = Map::new();
+    patch.insert("root".into(), json!("../outside"));
+    fantastic_kernel::test_support::update(&kernel, &AgentId::from("fb"), patch);
     for payload in [
         json!({"type": "delete", "path": "a"}),
         json!({"type": "rename", "old_path": "a", "new_path": "b"}),

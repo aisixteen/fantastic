@@ -165,7 +165,7 @@ fn one_shot_create_agent_persists_record() {
             "handler_module=file_bridge.tools",
             r#"allow=["."]"#,
             "id=ff",
-            "root=/tmp",
+            "root=notes",
         ])
         .current_dir(tmp.path())
         .output()
@@ -182,7 +182,7 @@ fn one_shot_create_agent_persists_record() {
     );
     let content = std::fs::read_to_string(&path).unwrap();
     assert!(content.contains("file_bridge.tools"));
-    assert!(content.contains("/tmp"));
+    assert!(content.contains("notes"));
 }
 
 /// A one-shot `<id> <verb>` sends
@@ -202,7 +202,7 @@ fn one_shot_boots_the_root_before_the_call() {
             "handler_module=file_bridge.tools",
             r#"allow=["."]"#,
             "id=second",
-            "root=/tmp",
+            "root=notes",
         ])
         .current_dir(tmp.path())
         .output()
@@ -234,7 +234,7 @@ fn one_shot_dispatch_returns_json_reply() {
             "handler_module=file_bridge.tools",
             r#"allow=["."]"#,
             "id=ff",
-            "root=/tmp",
+            "root=notes",
         ])
         .current_dir(tmp.path())
         .output()
@@ -1751,7 +1751,7 @@ fn sqlite_store_is_in_the_headless_catalog_and_survives_a_stop() {
 fn workdir_and_statedir_flags_place_the_state_folder() {
     let elsewhere = tempfile::TempDir::new().unwrap();
     let run = |flags: &[&str], store_root: &str| {
-        for (id, root) in [("store", store_root), ("ff", "/tmp")] {
+        for (id, root) in [("store", store_root), ("ff", "notes")] {
             let mut args: Vec<&str> = flags.to_vec();
             args.extend([
                 "kernel_state",

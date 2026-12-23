@@ -170,8 +170,8 @@ async fn what_is_not_exposed_or_not_there_is_refused() {
     assert_eq!(r["arg"], "path", "{r}");
 }
 
-/// `allow` is read live: narrowed after the watch was armed, the path's changes
-/// stop reaching watchers.
+/// `allow` is read live: narrowed after the watch was armed, the path is `deleted` for its
+/// watchers (it is shown no more) and its later changes do not reach them.
 ///
 /// THE FIRST WRITE CAN BE REPORTED LATE. macOS FSEvents may deliver the event of a
 /// write made before the watch was armed (its stream latency), and that event
@@ -195,6 +195,10 @@ async fn a_path_the_bridge_stops_exposing_reports_nothing() {
     let mut patch = serde_json::Map::new();
     patch.insert("allow".into(), json!(["other.md"]));
     fantastic_kernel::test_support::update(&k, &AgentId::from("fb"), patch);
+    let ev = next_changed(&mut rx, "notes/a.md", 5)
+        .await
+        .expect("it is shown no more");
+    assert_eq!(ev["kind"], "deleted", "{ev}");
     std::fs::write(served(&tmp).join("notes/a.md"), "y").unwrap();
     assert!(next_changed(&mut rx, "notes/a.md", 1).await.is_none());
 }
@@ -338,4 +342,102 @@ async fn a_dropped_dir_goes_quiet_while_a_still_exposed_one_keeps_reporting() {
         "a watched dir dropped from `allow` reports nothing more: {seen:?}"
     );
     assert!(next_changed(&mut rx, "pub/w2.txt", 1).await.is_none());
+}
+
+/// The changes reported within `secs`, until every path of `want` was named: `{path: kind}`.
+async fn told(
+    rx: &mut fantastic_kernel::inbox::InboxReceiver,
+    want: &[&str],
+    secs: u64,
+) -> std::collections::BTreeMap<String, String> {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(secs);
+    let mut out = std::collections::BTreeMap::new();
+    while !want.iter().all(|p| out.contains_key(*p)) {
+        let Some(left) = deadline.checked_duration_since(tokio::time::Instant::now()) else {
+            break;
+        };
+        let Ok(Some(item)) = tokio::time::timeout(left, rx.recv()).await else {
+            break;
+        };
+        if item.payload["type"] == "changed" {
+            let s = |k: &str| item.payload[k].as_str().unwrap_or_default().to_string();
+            out.insert(s("path"), s("kind"));
+        }
+    }
+    out
+}
+
+/// The operator's `update_agent` of the bridge: the fields as given.
+async fn update(kernel: &Arc<Kernel>, mut fields: Value) -> Value {
+    fields["type"] = json!("update_agent");
+    fields["id"] = json!("fb");
+    fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(AgentId::from("kernel_state"), fields)],
+    )
+    .await
+    .remove(0)
+    .result
+}
+
+/// THE BRIDGE'S OWN RECORD NAMES ANOTHER FOLDER: the paths held go on there. What the old
+/// folder showed is `deleted`, what the new one holds is `added`; a later write in the new
+/// folder is reported, and one in the old folder is not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_moved_root_takes_the_held_paths_with_it() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = kernel(&tmp, json!(["."])).await;
+    let other = tmp.path().join("other");
+    std::fs::create_dir_all(other.join("src")).unwrap();
+    std::fs::write(served(&tmp).join("old.md"), "x").unwrap();
+    std::fs::write(other.join("new.md"), "x").unwrap();
+    std::fs::write(other.join("src/deep.md"), "x").unwrap();
+    let mut rx = inbox(&k).await;
+    for p in [".", "src"] {
+        assert_eq!(
+            call(&k, json!({"type": "watch_path", "path": p})).await["watching"],
+            p
+        );
+    }
+    let r = update(&k, json!({"root": "other"})).await;
+    assert_eq!(r["updated"], true, "{r}");
+    let seen = told(&mut rx, &["old.md", "new.md", "src/deep.md"], 5).await;
+    assert_eq!(seen.get("old.md").map(String::as_str), Some("deleted"));
+    assert_eq!(seen.get("new.md").map(String::as_str), Some("added"));
+    assert_eq!(seen.get("src/deep.md").map(String::as_str), Some("added"));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    std::fs::write(served(&tmp).join("late_old.md"), "x").unwrap();
+    std::fs::write(other.join("late_new.md"), "x").unwrap();
+    let seen = told(&mut rx, &["late_new.md"], 5).await;
+    assert_eq!(seen.get("late_new.md").map(String::as_str), Some("added"));
+    assert!(!seen.contains_key("late_old.md"), "{seen:?}");
+}
+
+/// A WIDENED `allow` reports what it now shows, a narrowed one what it hides, and a folder on
+/// the way to an exposed path is watched as it is listed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_changed_allow_reports_what_it_shows_and_hides() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = kernel(&tmp, json!(["a"])).await;
+    for d in ["a", "b", "c/deep"] {
+        std::fs::create_dir_all(served(&tmp).join(d)).unwrap();
+    }
+    let mut rx = inbox(&k).await;
+    let r = call(&k, json!({"type": "watch_path", "path": "."})).await;
+    assert_eq!(r["watching"], ".", "{r}");
+    let r = update(&k, json!({"allow": ["b", "c/deep"]})).await;
+    assert_eq!(r["updated"], true, "{r}");
+    let seen = told(&mut rx, &["a", "b", "c"], 5).await;
+    assert_eq!(seen.get("a").map(String::as_str), Some("deleted"));
+    assert_eq!(seen.get("b").map(String::as_str), Some("added"));
+    assert_eq!(seen.get("c").map(String::as_str), Some("added"));
+    // what is neither shown nor on the way stays unsaid
+    std::fs::write(served(&tmp).join("hidden.md"), "x").unwrap();
+    std::fs::create_dir_all(served(&tmp).join("b/late")).unwrap();
+    call(&k, json!({"type": "watch_path", "path": "b"})).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    std::fs::write(served(&tmp).join("b/new.md"), "x").unwrap();
+    let seen = told(&mut rx, &["b/new.md"], 5).await;
+    assert_eq!(seen.get("b/new.md").map(String::as_str), Some("added"));
+    assert!(!seen.contains_key("hidden.md"), "{seen:?}");
 }

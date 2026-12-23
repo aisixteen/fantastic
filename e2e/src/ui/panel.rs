@@ -350,7 +350,62 @@ impl<'p> Ui<'p> {
         let v = self
             .run("picture_widths", &format!("(opt(() => all(['[data-part=\"frame\"]'])) ?? []).filter(f => f.dataset.agent === {id}).flatMap(f => [...(deep(f, '[data-part=\"frame-body\"]')[0]?.shadowRoot?.querySelectorAll('img') || [])].filter(i => i.complete && i.naturalWidth > 0).map(i => i.naturalWidth))"))
             .await?;
-        Ok(v.as_array().into_iter().flatten().filter_map(Value::as_u64).collect())
+        Ok(v.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_u64)
+            .collect())
+    }
+
+    /// The width on the screen of the picture in agent `id`'s file view, and the page's own zoom.
+    ///
+    /// # Errors
+    /// The page's; no picture there.
+    pub async fn picture_looks(&self, id: &str) -> crate::Result<(f64, f64)> {
+        let v = self
+            .cell(id)
+            .body()
+            .eval("(b) => [b.shadowRoot.querySelector('img').getBoundingClientRect().width, visualViewport.scale]")
+            .await?;
+        match (v[0].as_f64(), v[1].as_f64()) {
+            (Some(w), Some(page)) => Ok((w, page)),
+            _ => Err(format!("ui step `picture_looks {id}` failed: {v}").into()),
+        }
+    }
+
+    /// Where the picture in agent `id`'s file view stands: its width on the screen, how far into it
+    /// (across, down) the point `part` of its pane is, the pane's scroll (left, top), the pane
+    /// (x, y, width, height).
+    ///
+    /// # Errors
+    /// The page's; no picture there.
+    pub async fn picture_place(&self, id: &str, part: f64) -> crate::Result<Vec<f64>> {
+        let js = format!("(b) => {{ const i = b.shadowRoot.querySelector('img'); const q = i.getBoundingClientRect(); const s = i.parentElement; const p = s.getBoundingClientRect(); return [q.width, (p.x + {part} * p.width - q.x) / q.width, (p.y + {part} * p.height - q.y) / q.height, s.scrollLeft, s.scrollTop, p.x, p.y, p.width, p.height]; }}");
+        let v = self.cell(id).body().eval(&js).await?;
+        let at: Vec<f64> = v
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_f64)
+            .collect();
+        if at.len() == 9 {
+            Ok(at)
+        } else {
+            Err(format!("ui step `picture_place {id}` failed: {v}").into())
+        }
+    }
+
+    /// Safari's pinch over the PDF in agent `id`'s file view, through `scales`: Safari says one as
+    /// gesture events, which this browser does not have. What came of it: whether the view took
+    /// every event, how many times as large its viewer is drawn, and the width of its sheet and of
+    /// all there is to scroll, in panes.
+    ///
+    /// # Errors
+    /// The page's; no PDF there.
+    pub async fn safari_pinch(&self, id: &str, scales: &[f64]) -> crate::Result<Value> {
+        let js = r#"(b) => { const o = b.shadowRoot.querySelector('object'); const pane = b.shadowRoot.querySelector('.pv-pages'); const pinch = (...scales) => { const p = pane.getBoundingClientRect(); const say = (type, scale) => !o.dispatchEvent(Object.assign(new Event(type, {bubbles: true, cancelable: true, composed: true}), {scale, clientX: p.x + 9, clientY: p.y + 9})); const taken = [say('gesturestart', 1), ...scales.map((s) => say('gesturechange', s)), say('gestureend', scales.at(-1))].every(Boolean); const q = o.getBoundingClientRect(); const two = (v) => Math.round(v * 100) / 100; return [taken, two(q.width / p.width * pane.offsetWidth / o.offsetWidth), two(o.parentElement.offsetWidth / pane.clientWidth), two(pane.scrollWidth / pane.clientWidth)]; }; return pinch(...SCALES); }"#;
+        let js = js.replace("SCALES", &serde_json::to_string(scales)?);
+        self.cell(id).body().eval(&js).await
     }
 
     /// Whether any panel has drawn `text`: its markup (the frame's own and its renderer's) holds it.
