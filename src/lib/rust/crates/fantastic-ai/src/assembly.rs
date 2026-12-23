@@ -569,7 +569,7 @@ pub(crate) fn assemble_read(
     // one, the body is exactly what it chose — each listed row at its recorded
     // resolution — plus only the rows that landed AFTER it, trimmed.
     // the head the pass's history step read is cached: its view row is there
-    let view = crate::memory::cached_view(self_id, kernel);
+    let (store, view) = crate::machine::history_of(store, self_id, kernel);
     let listed = listed_entries(&store, view.as_ref());
     // An EMPTY ids list is a `context_clear`'s view, not a stale one: the body is
     // the store from the clear on.

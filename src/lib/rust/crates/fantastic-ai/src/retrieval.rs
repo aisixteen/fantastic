@@ -835,7 +835,7 @@ pub(crate) async fn context_fold(
             Ok(r) => r,
             Err(e) => return ended(settle, Err(crate::assembly::BlockFail::Store(e))),
         };
-        let view_doc = crate::memory::cached_view(&me, &k);
+        let (rows, view_doc) = crate::machine::history_of(rows, &me, &k);
         let (k2, me2) = (Arc::clone(&k), me.clone());
         let helper = move |pass: &Pass, _: &mut crate::steps::Settle| {
             match plan_fold(pass, &me2, &k2, &rows, view_doc.as_ref(), (from, to), summary.as_deref(), primer, &meta, model_window) {
@@ -1376,14 +1376,13 @@ fn reckon_recall(
         &at.me,
     );
     let meta = agent_meta(agent_id, kernel);
-    let mut rows = rows_in;
     // the thread as it is: its first row dates the environment section
-    let thread = rows.clone();
+    let thread = rows_in.clone();
+    let (mut rows, stored) = crate::machine::history_of(rows_in, agent_id, kernel);
     // A COMPACTED VIEW IS REBUILT FROM ITSELF: its notice stands for every row it left out, so
     // the notice, the rows it lists and the rows after them are the history, not the store
     let is_notice = |r: &Value| r.get("kind").and_then(Value::as_str) == Some("compaction");
     let mut notice: Option<Value> = None;
-    let stored = crate::memory::cached_view(agent_id, kernel);
     if let Some(listed) =
         listed_entries(&rows, stored.as_ref()).filter(|l| is_notice(&rows[l[0].idx]))
     {
