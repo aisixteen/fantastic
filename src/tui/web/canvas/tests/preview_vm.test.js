@@ -104,6 +104,21 @@ test("a picture and a PDF are drawn from their bytes, again when they change on 
   vm.dispose();
 });
 
+test("a pinch zooms the picture shown; changed on disk it keeps the zoom, another file opens at its own size", async () => {
+  const b = disk();
+  const { vm, files } = preview(b);
+  files.select({ path: "pic.png", agent: null });
+  await settle();
+  assert.deepEqual([vm.zoom, vm.zoomBy(2), vm.zoomBy(1.5)], [1, 2, 3]);
+  b.put("pic.png", "y");
+  await settle();
+  assert.deepEqual([said(vm.body.value).bytes, vm.zoom], ["y", 3]);
+  files.select({ path: "docs/prd.pdf", agent: null });
+  await settle();
+  assert.deepEqual([vm.zoom, vm.zoomBy(0.5)], [1, 0.5]);
+  vm.dispose();
+});
+
 test("a file view that reaches only its own path draws its PDF: `read` refuses it as not text, its bytes come from `read_stream`", async () => {
   const b = disk();
   b.binary.add("docs/prd.pdf");

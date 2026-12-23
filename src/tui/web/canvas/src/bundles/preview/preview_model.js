@@ -48,6 +48,15 @@ export function refine(mode, reply) {
   return { mode: "error", error: String(reply["error"]) };
 }
 
+/** How far a pinch takes a picture or a PDF, in times the size it opens at: a picture no smaller, a PDF down to where whole pages show. */
+const ZOOM = { image: [1, 32], pdf: [0.25, 5] };
+
+/** The zoom of a `mode` (image or pdf) taken `by` times from `zoom`. */
+export const zoomed = (mode, zoom, by) => Math.max(ZOOM[mode][0], Math.min(ZOOM[mode][1], zoom * by));
+
+/** The times one `wheel` event of a pinch asks for (its `deltaY` is 100 times a logarithm; a mouse's notch, far larger, is held to a quarter). */
+export const wheelBy = (deltaY) => Math.max(0.75, Math.min(1.25, Math.exp(-deltaY / 100)));
+
 export function targetOf(b, selection) {
   return "pinned" in b ? b.pinned : selection;
 }

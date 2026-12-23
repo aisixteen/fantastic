@@ -7,12 +7,13 @@ import { renderMarkdown } from "./markdown.js";
 import { human } from "./preview_model.js";
 import { PreviewVM } from "./preview_vm.js";
 import { ensurePreviewStyle } from "./styles.js";
+import { onPinch, zoomAbout } from "./zoom.js";
 
 // THE PREVIEWER as a page service (`ctx.page.preview(ctx, o)`, waves §7): a file
 // agent's renderer (`file_bridge.tools`, `view: file`) gets a file or the live agent
 // drawn in its shadow root. It follows the file tree's selection or is pinned to
 // one path, shows text highlighted (and live from disk), Markdown rendered, a picture
-// and a PDF drawn from their bytes. It is READ ONLY; a large file is shown a page of lines
+// and a PDF drawn from their bytes, zoomed by a pinch (`zoom.js`). It is READ ONLY; a large file is shown a page of lines
 // at a time. Every read and watch is a verb of the renderer's own agent. `preview_vm.js` holds the
 // state (the ONE shared preview: the file renderer and the tree's selection reach it through
 // `ctx.page.preview`); this draws it and calls its commands.
@@ -151,19 +152,46 @@ function largeBody(body, vm, b) {
   body.replaceChildren(pager, scroll);
 }
 
+/** The scrolling box `cls` whose content a pinch zooms: `size(item, zoom)` sizes it. The box of the file drawn already
+ *  stays when that file changed on disk, and its place with it. */
+function zoomBox(h, vm, cls, size) {
+  if (h.box?.isConnected && h.box.className === cls && h.boxPath === vm.path) return h.box;
+  const box = document.createElement("div");
+  box.className = cls;
+  onPinch(box, (by, e) => zoomAbout(box, e, (item) => size(item, vm.zoomBy(by))));
+  h.box = box;
+  h.boxPath = vm.path;
+  h.body.replaceChildren(box);
+  return box;
+}
+
+/** `zoom` times the size the style fits it to. Its box is put back where it was scrolled: at the fitted size there is nothing to scroll. */
+function imageSize(img, zoom) {
+  const box = img.parentElement;
+  const { scrollLeft, scrollTop } = box;
+  img.style.cssText = "";
+  if (zoom !== 1) img.style.cssText = `width: ${img.offsetWidth * zoom}px; height: ${img.offsetHeight * zoom}px; max-width: none; max-height: none`;
+  box.scrollTo(scrollLeft, scrollTop);
+}
+
+/** The viewer a `sheet` holds, drawn `zoom` times as large. The sheet is never smaller than the pane: drawn smaller, the viewer has the room to fill it. */
+function pdfSize(sheet, zoom) {
+  sheet.style.cssText = zoom > 1 ? `width: ${100 * zoom}%; height: ${100 * zoom}%` : "";
+  sheet.firstElementChild.style.cssText = zoom === 1 ? "" : `width: ${100 / zoom}%; height: ${100 / zoom}%; transform: scale(${zoom})`;
+}
+
 /** A picture, drawn by `<img>` (an svg's scripts do not run there). */
-function imageBody(h, b) {
-  const wrap = document.createElement("div");
-  wrap.className = "pv-img";
-  const img = document.createElement("img");
+function imageBody(h, vm, b) {
+  const box = zoomBox(h, vm, "pv-img", imageSize);
+  const img = box.firstElementChild ?? box.appendChild(document.createElement("img"));
   img.alt = b.name;
+  // the picture now in the file may be of another size
+  img.onload = () => imageSize(img, vm.zoom);
   img.src = h.blobUrl(b.bytes, b.mime);
-  wrap.appendChild(img);
-  h.body.replaceChildren(wrap);
 }
 
 /** A PDF, drawn by the browser's own viewer. */
-function pdfBody(h, b) {
+function pdfBody(h, vm, b) {
   const o = document.createElement("object");
   o.className = "pv-pdf";
   o.type = b.mime;
@@ -172,7 +200,11 @@ function pdfBody(h, b) {
   none.className = "pv-card";
   none.textContent = `This browser cannot show the PDF inline (${human(b.bytes.length)}).`;
   o.appendChild(none);
-  h.body.replaceChildren(o);
+  const sheet = document.createElement("div");
+  sheet.className = "pv-sheet";
+  sheet.appendChild(o);
+  pdfSize(sheet, vm.zoom);
+  zoomBox(h, vm, "pv-pages", pdfSize).replaceChildren(sheet);
 }
 
 function dirBody(body, b) {
@@ -234,9 +266,9 @@ function drawBody(h, vm, b) {
     case "text":
       return textBody(h.body, b);
     case "image":
-      return imageBody(h, b);
+      return imageBody(h, vm, b);
     case "pdf":
-      return pdfBody(h, b);
+      return pdfBody(h, vm, b);
     case "large":
       return largeBody(h.body, vm, b);
     case "agent":
@@ -288,6 +320,8 @@ export function mountPreview(ctx, o = {}) {
     note: el.querySelector(".pv-note"),
     body: el.querySelector(".pv-body"),
     drawn: null,
+    box: null,
+    boxPath: null,
     id: ctx.id,
     mountAgentView: files.need("preview_view").mountAgentView,
     keep: (m) => {
