@@ -839,8 +839,9 @@ export class AgentsVM extends ViewModel {
     return this.#call({ type: "list", path: path }).then((r) => {
       if (this.disposed) return;
       if (failed(r)) {
-        // an open folder that is gone or shown no more (deleted, or of a project folder left) is closed
-        if (path !== ROOT && r && r.reason === "not_found") { if (this.open.peek()[path]) this.toggleDir(path); return; }
+        // an open folder that is not there now (deleted, or of a project folder left) is no error; it stays
+        // open, for when it is back
+        if (path !== ROOT && r && r.reason === "not_found") return;
         this.error.value = "files: " + ((r && r.error) || "no answer");
         return;
       }
