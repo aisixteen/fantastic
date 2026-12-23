@@ -1753,17 +1753,17 @@ impl Kernel {
     /// Stop the flusher (the graceful stop's last act on the store, right after
     /// its final flush).
     ///
-    /// Taken BETWEEN BATCHES (under the flush lock), so no batch is half
+    /// Ended BETWEEN BATCHES (under the flush lock), so no batch is half
     /// written. Rows put since the final flush get ONE more write; what the store
     /// still does not take is said in the log (a restart cuts a call whose settle
     /// row is missing, D2). Nothing ever waited on the flusher.
     pub(crate) async fn stop_flusher(self: &Arc<Self>) {
-        let tid = {
+        {
             let _batch = self.exec.lock.lock().await;
-            self.exec.lock().flusher_task.take()
-        };
-        if let Some(tid) = tid {
-            let _ = self.cancel_task(&tid).await;
+            let flusher = self.exec.lock().flusher_task.take();
+            if let Some(tid) = flusher {
+                self.tasks.stop_service(&tid);
+            }
         }
         if !self.rows.is_empty() {
             let out = crate::send::with_shutdown(self.flush_held()).await;

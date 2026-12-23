@@ -520,7 +520,7 @@ pub(crate) fn wire(
         .machine
         .lock()
         .unwrap() = Some(crate::state::Machine {
-        provider: Arc::new(move || Arc::clone(&provider)),
+        provider: Arc::new(move |_| Arc::clone(&provider)),
         cfg,
     });
 }
@@ -642,7 +642,7 @@ impl Handler for MockBundle {
             self.cfg,
             // the script registered for the agent WHEN THE PASS STARTS: a pass may start
             // outside a call to the bundle, after a test scripted it anew
-            move || {
+            move |_| {
                 Arc::new(MockProvider {
                     script: script_for(&me),
                 }) as Arc<dyn Provider>

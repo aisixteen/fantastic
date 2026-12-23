@@ -83,8 +83,8 @@ pub async fn handle(
     call: Call,
     kernel: &Arc<Kernel>,
 ) -> Result<Value, BundleError> {
-    let (me, k) = (agent_id.clone(), Arc::clone(kernel));
-    let provider = move || chat_provider(&me, &k);
+    let me = agent_id.clone();
+    let provider = move |k: &Arc<Kernel>| chat_provider(&me, k);
     let reflect = || {
         let mut out = verbs::reflect_base(agent_id, kernel, MAN, CFG.model_window);
         let meta = crate::helpers::agent_meta(agent_id, kernel);

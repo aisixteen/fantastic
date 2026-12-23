@@ -12,6 +12,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use fantastic_ai::provider::{Provider, ProviderError, ProviderEvent, ProviderStream};
@@ -75,9 +76,18 @@ impl Handler for Probe {
 
 struct Canned;
 
+/// A message with this in it is answered by a stream that never ends.
+const HOLD: &str = "hold the line";
+/// Told once such an answer streams.
+static HELD: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
 #[async_trait]
 impl Provider for Canned {
-    async fn chat(&self, _m: &[Value], _max: Option<i64>) -> Result<ProviderStream, ProviderError> {
+    async fn chat(&self, m: &[Value], _max: Option<i64>) -> Result<ProviderStream, ProviderError> {
+        if m.last().is_some_and(|l| l.to_string().contains(HOLD)) {
+            HELD.notify_one();
+            return Ok(Box::pin(futures_util::stream::pending()));
+        }
         let ev = Ok(ProviderEvent::Token(
             "noted {\"name\":\"done\",\"arguments\":{}}".into(),
         ));
@@ -628,6 +638,45 @@ async fn in_dir(dir: &Path, probes: &[&str]) -> Arc<Kernel> {
     let k = boot(dir);
     wire(&k, dir, probes).await;
     k
+}
+
+/// A STOPPED KERNEL IS FREED once its host lets go of it: its own loops (the record
+/// writer, the flusher) end at the stop, and a chat's state does not hold the kernel it
+/// lives in. Stopped after an answer, and in the middle of one.
+#[tokio::test]
+async fn a_stopped_kernel_is_freed() {
+    async fn holds_after_stop(text: &str) -> usize {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let k = in_dir(tmp.path(), &["probe"]).await;
+        let (ai, limit) = (AgentId::from("ai"), Duration::from_secs(20));
+        let said = json!({"type": "send", "client_id": "cli", "text": text});
+        let sent = call(&k, "ai", said).await.result;
+        assert!(sent.get("error").is_none(), "{sent}");
+        if text.contains(HOLD) {
+            let streams = tokio::time::timeout(limit, HELD.notified()).await;
+            assert!(streams.is_ok(), "the held answer never streamed");
+            assert!(fantastic_ai::state::is_generating(&k, &ai));
+        } else {
+            assert!(fantastic_ai::state::until_quiet(&k, &ai, limit).await);
+        }
+        k.shutdown_within(Duration::from_millis(50)).await;
+        assert!(fantastic_sqlite_store::close_all(&k).is_empty());
+        let freed = Arc::downgrade(&k);
+        drop(k);
+        // what still held it ends at its next step
+        for _ in 0..300 {
+            if freed.strong_count() == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        freed.strong_count()
+    }
+    let held = tokio::join!(
+        holds_after_stop("remember the lighthouse"),
+        holds_after_stop(HOLD)
+    );
+    assert_eq!(held, (0, 0), "still held: after an answer, in one");
 }
 
 // ── the file's life: a stop keeps it, `delete_agent` removes it ─────────────

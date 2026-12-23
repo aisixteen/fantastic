@@ -286,7 +286,7 @@ impl Handler for SlowBundle {
             call,
             kernel,
             CFG,
-            move || Arc::new(SlowProvider(script_now())) as Arc<dyn Provider>,
+            move |_| Arc::new(SlowProvider(script_now())) as Arc<dyn Provider>,
             || json!({"id": "slow_backend"}),
         )
         .await?;
