@@ -231,14 +231,14 @@ test("a reconnect watches the open folders again, then reads them", async () => 
   vm.dispose();
 });
 
-// an open folder is remembered over a reload and a change of the project folder: one that is not there
-// (any more) is closed, in what the host keeps too, and no error stays under the list; a folder the disk
-// refuses to read is still told
-test("an open folder that is gone is closed and leaves no error; any other refusal is shown", async () => {
+// an open folder is remembered over a reload and a change of the project folder: while it is not there
+// no error stays under the list, and it is open when it is back; a folder the disk refuses to read is
+// still told
+test("an open folder that is not there leaves no error and stays open; any other refusal is shown", async () => {
   const gone = { error: "path 'src' does not exist", reason: "not_found", path: "src" };
   let src = { files: [] };
   const list = (_, p) => structuredClone(p.path === "src" ? src : { files: [{ name: "docs", path: "docs", type: "dir" }] });
-  const { kernel, bus: b, vm } = make({ ...REPLIES, list, watch_path: {}, unwatch_path: {} });
+  const { bus: b, vm } = make({ ...REPLIES, list, watch_path: {}, unwatch_path: {} });
   vm.setFiles(true);
   await flush();
   src = { error: "src: permission denied", reason: "transport_error" };
@@ -250,9 +250,7 @@ test("an open folder that is gone is closed and leaves no error; any other refus
   src = gone;
   b.say({ type: "restore", state: { folded: {}, open: { src: true }, filesOn: true } });
   await flush();
-  assert.deepEqual([!!vm.open.value.src, vm.error.value], [false, ""]);
-  assert.equal(!!b.posts.at(-1)[1].state.open.src, false, "the host keeps it closed");
-  assert.deepEqual(kernel.sent("agents").filter((p) => p.path === "src").at(-1), { type: "unwatch_path", path: "src" });
+  assert.deepEqual([vm.open.value.src, vm.error.value], [true, ""]);
   vm.dispose();
 });
 
