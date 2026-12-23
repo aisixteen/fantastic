@@ -399,11 +399,12 @@ export function parentOf(path) {
   var i = String(path).lastIndexOf("/");
   return i < 0 ? ROOT : path.slice(0, i);
 }
-// the folder to read again when an entry came or went (`files_changed {path, change}`): the
-// one that holds it, when the view lists it
-export function changedDirs(ev, lists) {
+// the folders to read again when an entry came or went (`files_changed {path, change}`): the
+// one that holds it, when the view lists it, and the entry itself, when it is an open folder that came
+export function changedDirs(ev, lists, open) {
   if (!ev || ev.type !== "files_changed" || typeof ev.path !== "string") return [];
-  return [parentOf(ev.path)].filter(function (p) { return lists[p] !== undefined; });
+  var dirs = [parentOf(ev.path)].filter(function (p) { return lists[p] !== undefined; });
+  return ev.change === "added" && open[ev.path] ? dirs.concat(ev.path) : dirs;
 }
 // THE ONE AGENT THE VIEW WATCHES is its own (the agent list): it follows the kernel and
 // publishes what the tree shows changed. What an event of it asks the view to do: "tree"
@@ -495,7 +496,7 @@ export function heardInto(st, due, ev) {
   if (what === "") return null;
   var next = { tree: due.tree, inquiries: due.inquiries, dirs: {} };
   Object.keys(due.dirs).forEach(function (p) { next.dirs[p] = true; });
-  if (what === "files") changedDirs(ev, st.lists).forEach(function (p) { next.dirs[p] = true; });
+  if (what === "files") changedDirs(ev, st.lists, st.open).forEach(function (p) { next.dirs[p] = true; });
   else next[what] = true;
   return { due: next };
 }
@@ -732,7 +733,7 @@ export class AgentsVM extends ViewModel {
 
   /** An event of its agent: a phase or a line now, or what is due to be read. */
   heard(ev) {
-    var st = { status: this.status.peek(), lines: this.lines.peek(), lists: this.lists.peek() };
+    var st = { status: this.status.peek(), lines: this.lines.peek(), lists: this.lists.peek(), open: this.open.peek() };
     var r = heardInto(st, this.#due, ev);
     if (!r) return;
     batch(() => {
