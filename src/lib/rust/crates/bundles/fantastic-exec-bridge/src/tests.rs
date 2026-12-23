@@ -2911,7 +2911,6 @@ async fn relay_coerces_falsy_payload_and_target() {
     // non-object is `send: payload required`, an empty OBJECT `send: payload.type
     // required`. The second one is the proof that `null` became `{}`.
     assert_eq!(reply["data"]["arg"], "payload.type", "{reply}");
-
     // An emit lands on the OWNER; a falsy payload is `{}`.
     wire_write(&mut child, &json!({"op": "emit"})).await;
     let ev = until(&mut owner_rx, |_| true, 5)
@@ -2928,6 +2927,19 @@ async fn relay_coerces_falsy_payload_and_target() {
         .await
         .expect("the emit did not land on the owner");
     assert_eq!(ev["type"], "ping");
+
+    // A payload written as its JSON text (a program that wrote its JSON twice) is the call.
+    let mut answers = Vec::new();
+    for payload in [json!({"type": "status"}), json!("{\"type\": \"status\"}")] {
+        wire_write(
+            &mut child,
+            &json!({"op": "send", "rid": 2, "target": a.as_str(), "payload": payload}),
+        )
+        .await;
+        answers.push(wire_read(&mut child).await);
+    }
+    assert!(answers[0]["data"]["error"].is_null(), "{answers:?}");
+    assert_eq!(answers[0], answers[1]);
 
     stop.notify_one();
     tokio::time::timeout(Duration::from_secs(5), relay)

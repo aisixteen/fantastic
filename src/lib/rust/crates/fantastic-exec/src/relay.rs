@@ -25,6 +25,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use fantastic_io_bridge::codec::{decode_binary_frame, encode_binary_frame};
+use fantastic_kernel::typing::object_from_text;
 use fantastic_kernel::{AgentId, Blob, Item, Kernel, TaskId};
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -294,12 +295,14 @@ pub async fn serve(
         match m.get("op").and_then(Value::as_str) {
             Some("send") => {
                 let target = m.get("target").and_then(Value::as_str).unwrap_or("");
-                // an absent or null payload is an empty one
-                let payload = m
+                // an absent or null payload is an empty one, one written as its JSON text
+                // is what the text holds
+                let mut payload = m
                     .get("payload")
                     .filter(|v| !v.is_null())
                     .cloned()
                     .unwrap_or_else(|| json!({}));
+                object_from_text(&mut payload);
                 // RELAYED UNTOUCHED: one
                 // `kernel.send([{target, payload}])`, no tag added, nothing refused
                 // here — the kernel's gate is the only judge. This loop is a task

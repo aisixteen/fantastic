@@ -44,11 +44,16 @@ pub fn note_reply_secret(marks: impl IntoIterator<Item = String>) {
     });
 }
 
+/// Whether `mark` names the verb, or a path into it: a call's verb is always shown.
+fn marks_type(mark: &str) -> bool {
+    mark.split('.').next() == Some("type")
+}
+
 /// The well-formed marks among `noted` (non-empty steps, never `type`), each
 /// once, after `base`.
 pub(crate) fn well_formed(mut base: Vec<String>, noted: &[String]) -> Vec<String> {
     for m in noted {
-        if m != "type" && !m.is_empty() && !m.split('.').any(str::is_empty) && !base.contains(m) {
+        if !marks_type(m) && !m.split('.').any(str::is_empty) && !base.contains(m) {
             base.push(m.clone());
         }
     }
@@ -80,7 +85,7 @@ pub fn check(marks: &[String]) -> Result<Vec<String>, Value> {
             &crate::refusal::text("secret.want", &[("got", &fantastic_bundle::quote_str(m))]),
         ));
     }
-    if marks.iter().any(|m| m == "type") {
+    if marks.iter().any(|m| marks_type(m)) {
         return Err(crate::refusal::bad(
             "send",
             "secret",
@@ -145,6 +150,26 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::borrow::Cow;
+
+    #[test]
+    fn no_mark_names_the_verb_or_a_path_into_it() {
+        let marks = |all: &[&str]| all.iter().map(|m| (*m).to_string()).collect::<Vec<_>>();
+        for bad in ["type", "type.x", "type.x.y", "", "a..b"] {
+            assert_eq!(
+                check(&marks(&["k", bad])).unwrap_err()["arg"],
+                "secret",
+                "{bad}"
+            );
+            assert_eq!(
+                well_formed(marks(&["k"]), &marks(&[bad])),
+                marks(&["k"]),
+                "{bad}"
+            );
+        }
+        let fine = marks(&["types", "a.type", "a.b"]);
+        assert_eq!(check(&fine).unwrap(), fine);
+        assert_eq!(well_formed(Vec::new(), &fine), fine);
+    }
 
     #[test]
     fn shown_borrows_unless_a_mark_hits() {

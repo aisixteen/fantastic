@@ -160,6 +160,14 @@ async fn an_inbound_watch_is_gated_then_streams_until_unwatch() {
         (&json!("settle"), &json!("after-ping")),
         "{reply}"
     );
+    // a call written as its JSON text is that call
+    peer.send_frame(json!({"type": "call", "id": "as-text", "target": notes,
+                           "payload": "{\"type\": \"reflect\"}"}))
+        .await
+        .unwrap();
+    let text = next(&peer).await;
+    assert_eq!(text["id"], "as-text", "{text}");
+    assert_eq!(text["data"], reply["data"]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

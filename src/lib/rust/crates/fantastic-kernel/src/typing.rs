@@ -172,14 +172,39 @@ pub(crate) fn takes_text(leaf: &Value, s: &str) -> bool {
     }
 }
 
-/// The JSON text `t` as the `array` or `object` (`kind`) it holds; `None` when it holds none.
+/// Every integer of `v` must fit int64 and every other number must be finite: what every
+/// runtime can hold.
+///
+/// # Errors
+/// The number that no runtime holds, by its digits.
+pub fn strict_numbers(v: &Value) -> Result<(), String> {
+    match v {
+        Value::Number(n) => {
+            let digits = n.as_str();
+            if digits.contains(['.', 'e', 'E']) {
+                if !digits.parse::<f64>().is_ok_and(f64::is_finite) {
+                    return Err(format!("number {digits} overflows a double"));
+                }
+            } else if n.as_i64().is_none() {
+                return Err(format!("integer {digits} is outside int64"));
+            }
+            Ok(())
+        }
+        Value::Array(items) => items.iter().try_for_each(strict_numbers),
+        Value::Object(m) => m.values().try_for_each(strict_numbers),
+        _ => Ok(()),
+    }
+}
+
+/// The JSON text `t` as the `array` or `object` (`kind`) it holds; `None` when it holds none,
+/// or a number no runtime holds ([`strict_numbers`], as for JSON off the wire).
 fn from_json(kind: &str, t: &str) -> Option<Value> {
     let v: Value = serde_json::from_str(t).ok()?;
     let held = match kind {
         "array" => v.is_array(),
         _ => v.is_object(),
     };
-    held.then_some(v)
+    (held && strict_numbers(&v).is_ok()).then_some(v)
 }
 
 /// An object that came as its JSON text, made the object; any other value stays as it is.
@@ -629,7 +654,17 @@ mod tests {
                     // each item by its own declaration
                     (" [\"3\", 4]\n", json!([3, 4])),
                 ],
-                vec!["one", "7", "[1,2", "[1] [2]", "{}", "[object Object]"],
+                vec![
+                    "one",
+                    "7",
+                    "[1,2",
+                    "[1] [2]",
+                    "{}",
+                    "[object Object]",
+                    // a number no runtime holds, as for JSON off the wire
+                    "[9223372036854775808]",
+                    "[[1e400]]",
+                ],
             ),
             (
                 json!({"type": "object", "properties": {"n": {"type": "integer"}, "t": {"type": "string"}, "l": {"type": "array"}}}),
