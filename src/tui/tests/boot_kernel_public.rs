@@ -96,6 +96,24 @@ fn recorded_port(k: &Arc<Kernel>) -> Option<u64> {
         .filter(|p| *p > 0)
 }
 
+/// #1335: STOP AND LET GO: once `stop_kernel` has returned and the caller drops the kernel,
+/// nothing in this process holds it.
+async fn stopped(k: Arc<Kernel>) {
+    stop_kernel(&k, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
+    let held = Arc::downgrade(&k);
+    drop(k);
+    for _ in 0..250 {
+        if held.strong_count() == 0 {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!(
+        "a stopped kernel is still held {} times",
+        held.strong_count()
+    );
+}
+
 /// Nothing beside the stock tree, whose `web` carries no port.
 const STOCK: &str = "agents: []\n";
 
@@ -147,10 +165,32 @@ async fn boot_kernel_boots_and_stops_a_folder_in_process() {
         channel.display()
     );
 
-    // 3. stop releases the lock and the channel; boot, stop, boot again works
-    stop_kernel(&k, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
+    // 3. stop releases the lock and the channel; boot, stop, boot again works. A client still
+    // connected to the channel sees its connection end, as at the process's end
     #[cfg(unix)]
-    assert!(!channel.exists(), "stop removed the MCP channel's socket");
+    let mut client = {
+        use std::io::{BufRead, Write};
+        let mut c = std::os::unix::net::UnixStream::connect(&channel).unwrap();
+        c.set_read_timeout(Some(std::time::Duration::from_secs(60)))
+            .unwrap();
+        c.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n")
+            .unwrap();
+        let mut c = std::io::BufReader::new(c);
+        let mut line = String::new();
+        c.read_line(&mut line).unwrap();
+        assert!(line.contains("\"id\":1"), "the channel answers: {line}");
+        c
+    };
+    stopped(k).await;
+    #[cfg(unix)]
+    {
+        use std::io::Read;
+        let mut rest = String::new();
+        client
+            .read_to_string(&mut rest)
+            .expect("the connection ended");
+        assert!(!channel.exists(), "stop removed the MCP channel's socket");
+    }
     let k = booted(
         &a.join(".fantastic"),
         &a,
@@ -166,7 +206,7 @@ async fn boot_kernel_boots_and_stops_a_folder_in_process() {
         std::os::unix::net::UnixStream::connect(&channel).is_ok(),
         "the second boot serves the channel again"
     );
-    stop_kernel(&k, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
+    stopped(k).await;
 
     // 7. #1328: a boot whose MCP channel cannot open answers why and leaves no kernel behind:
     // the next boot of the folder takes its lock
@@ -182,7 +222,7 @@ async fn boot_kernel_boots_and_stops_a_folder_in_process() {
         assert!(why.contains("MCP channel"), "{why}");
         drop(held);
         let k = boot().await.expect("no kernel holds the folder");
-        stop_kernel(&k, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
+        stopped(k).await;
     }
 
     // 2. the stock `web` given a port listens on it; stop releases the port
@@ -203,7 +243,7 @@ async fn boot_kernel_boots_and_stops_a_folder_in_process() {
         accepts(port).await,
         "the web host listens on the given port"
     );
-    stop_kernel(&k, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
+    stopped(k).await;
     assert!(
         std::net::TcpListener::bind(("127.0.0.1", port)).is_ok(),
         "stop released the port"
@@ -230,7 +270,7 @@ async fn boot_kernel_boots_and_stops_a_folder_in_process() {
         accepts(picked as u16).await,
         "it listens on the picked port"
     );
-    stop_kernel(&k, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
+    stopped(k).await;
     let k = booted(
         &c.join(".fantastic"),
         &c,
@@ -243,7 +283,7 @@ async fn boot_kernel_boots_and_stops_a_folder_in_process() {
     .expect("boots again");
     assert_eq!(recorded_port(&k), Some(picked), "a later run reuses it");
     assert!(accepts(picked as u16).await);
-    stop_kernel(&k, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
+    stopped(k).await;
 
     std::env::set_current_dir(std::env::temp_dir()).unwrap();
     for p in [&a, &b, &c, &home] {
