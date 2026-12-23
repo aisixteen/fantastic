@@ -392,7 +392,7 @@ async fn forward_round_trip_over_memory() {
                 "type": "create_agent", "parent_id": "kernel",
                 "handler_module": "file_bridge.tools", "allow": ["."],
                 "id": file_id,
-                "root": tmp.path().to_string_lossy(),
+                "root": tmp_b.path().to_string_lossy(),
             }),
         )],
     )
