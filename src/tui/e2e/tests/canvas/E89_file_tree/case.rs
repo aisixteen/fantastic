@@ -267,11 +267,35 @@ async fn run(rig: &mut Rig, r: &mut Pre<'_>, info: &mut Map<String, Value>) -> R
         let twice = || async { Ok(looks().await.is_ok_and(|v| v[0].as_f64().is_some_and(|w| (w / was - 2.0).abs() < 0.02) && v[1] == 1)) };
         r.set("p4 a touchpad's pinch over the picture zooms it, not the page", pg.until_fn(10.0, twice).await?);
         info.insert("p4".into(), json!([was, looks().await?]));
+        // further by the wheel with Ctrl that Chrome makes of a pinch: in the middle until the picture is larger than the pane, which
+        // scrolls then, and at a point off it. [the picture's width, how far into it that point is, the pane's scroll, the pane]
+        let place = || async {
+            let v = body.eval("(b) => { const i = b.shadowRoot.querySelector('img'); const q = i.getBoundingClientRect(); const s = i.parentElement; const p = s.getBoundingClientRect(); return [q.width, (p.x + 0.3 * p.width - q.x) / q.width, (p.y + 0.3 * p.height - q.y) / q.height, s.scrollLeft, s.scrollTop, p.x, p.y, p.width, p.height]; }").await?;
+            Ok::<_, fantastic_e2e::Error>(v.as_array().into_iter().flatten().filter_map(Value::as_f64).collect::<Vec<_>>())
+        };
+        let near = |a: f64, b: f64, by: f64| (a - b).abs() < by;
+        let mut held = place().await?;
+        let mut spot = false;
+        for (part, turns) in [(0.5, 8), (0.3, 4)] {
+            let was = held;
+            for _ in 0..turns {
+                pg.cdp("Input.dispatchMouseEvent", json!({"type": "mouseWheel", "x": was[5] + part * was[7], "y": was[6] + part * was[8], "deltaX": 0, "deltaY": -22, "modifiers": 2})).await?;
+            }
+            held = place().await?;
+            spot = held[0] > 2.0 * was[0] && near(held[1], was[1], 0.01) && near(held[2], was[2], 0.01) && held[3] > 100.0 && held[4] > 100.0;
+            info.insert(format!("p5 {part}"), json!([was, held]));
+        }
+        r.set("p5 pinched past the pane, the spot of the picture under the pointer stays there", spot);
+        // a wider picture written over it
+        std::fs::write(rig.proj.join(PIC_PATH), PIC_BYTES.replace(r#"width="40""#, r#"width="84""#))?;
+        let kept = || async { Ok(matches!((&held[..5], &place().await?[..5]), (&[w, _, _, left, top], &[now, _, _, l, t]) if near(now / w, 1.2, 0.01) && near(l, left, 1.5) && near(t, top, 1.5))) };
+        r.set("p6 the picture changed on disk is drawn at the zoom and the place it has", pg.until_fn(10.0, kept).await?);
+        info.insert("p6".into(), json!(place().await?));
         // Safari says a pinch as gesture events, which this browser does not have: made here. [all taken, the viewer's width in panes]
         let safari = "(b) => { const o = b.shadowRoot.querySelector('object'); const q = o.getBoundingClientRect(); const say = (type, scale) => !o.dispatchEvent(Object.assign(new Event(type, {bubbles: true, cancelable: true, composed: true}), {scale, clientX: q.x + 9, clientY: q.y + 9})); return [[say('gesturestart', 1), say('gesturechange', 1.5), say('gesturechange', 2), say('gestureend', 2)].every(Boolean), o.offsetWidth / o.parentElement.clientWidth]; }";
         let pinched = ui.cell(PDF).body().eval(safari).await?;
-        r.set("p5 Safari's pinch over the PDF makes its viewer twice as wide as the pane, and is not the page's", pinched == json!([true, 2]));
-        info.insert("p5".into(), pinched);
+        r.set("p7 Safari's pinch over the PDF makes its viewer twice as wide as the pane, and is not the page's", pinched == json!([true, 2]));
+        info.insert("p7".into(), pinched);
         for id in [PDF, PIC] {
             rig.page_call(CANVAS, CANVAS, json!({"type": "hide", "id": id})).await?;
         }

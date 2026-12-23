@@ -165,10 +165,13 @@ function zoomBox(h, vm, cls, size) {
   return box;
 }
 
-/** `zoom` times the size the style fits it to. */
+/** `zoom` times the size the style fits it to. Its box is put back where it was scrolled: at the fitted size there is nothing to scroll. */
 function imageSize(img, zoom) {
+  const box = img.parentElement;
+  const { scrollLeft, scrollTop } = box;
   img.style.cssText = "";
   if (zoom !== 1) img.style.cssText = `width: ${img.offsetWidth * zoom}px; height: ${img.offsetHeight * zoom}px; max-width: none; max-height: none`;
+  box.scrollTo(scrollLeft, scrollTop);
 }
 
 /** A PDF's viewer fits its pages to its width; it is never less high than the pane. */
