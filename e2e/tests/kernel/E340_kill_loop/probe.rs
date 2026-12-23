@@ -33,7 +33,7 @@
 use fantastic_e2e::ai::toolparse::send_text;
 use fantastic_e2e::fixtures::provider;
 use fantastic_e2e::host::{ensure_runtime, is_ack, runtime, Call, HostKernel, KernelSpec};
-use fantastic_e2e::kernel_fx::last_user;
+use fantastic_e2e::kernel_fx::content_text;
 use fantastic_e2e::kernel_fx::pyexec::allowed_dash_c;
 use fantastic_e2e::kernel_fx::sqlite_kill::{kill_group_and_wait, make_memory_durable, DB};
 use fantastic_e2e::lines::all;
@@ -55,6 +55,8 @@ const EX: &str = "ex";
 const MODEL: &str = "mock-kill-loop";
 const RECALL_MARK: &str = "rebuilding your own working context";
 const HEAD_OK: &str = "The head is fine as it is.";
+/// The chat's own note under messages that came while it was working: they stand above it.
+const LATE_NOTE: &str = "arrived while you were working";
 const POINTS: [&str; 5] = [
     "the send acked",
     "the job's request at the model",
@@ -111,16 +113,22 @@ fn index_after(text: &str, prefix: &str) -> Option<usize> {
     text[at..].chars().take_while(char::is_ascii_digit).collect::<String>().parse().ok()
 }
 
-/// The scripted model: the newest user message decides.
-fn respond(tk: &str, py: &str, req: &Value) -> String {
-    let u = req["messages"]
+/// The newest user message of a request, past the note that messages came late.
+fn newest(req: &Value) -> String {
+    req["messages"]
         .as_array()
         .into_iter()
         .flatten()
         .rev()
-        .find(|m| m["role"] == "user")
-        .map(|m| m["content"].as_str().map_or_else(|| m["content"].to_string(), str::to_string))
-        .unwrap_or_default();
+        .filter(|m| m["role"] == "user")
+        .map(|m| content_text(&m["content"]))
+        .find(|t| !t.contains(LATE_NOTE))
+        .unwrap_or_default()
+}
+
+/// The scripted model: the newest user message decides.
+fn respond(tk: &str, py: &str, req: &Value) -> String {
+    let u = newest(req);
     if u.contains(RECALL_MARK) {
         return HEAD_OK.into();
     }
@@ -213,7 +221,7 @@ async fn clean_boot(hk: &HostKernel, work: &Path, life: usize, c: &mut Checks) -
 async fn reach(point: usize, hk: &HostKernel, m: &Mock, job: &str, out: &str) -> Result<bool> {
     let at = |m: &Mock, needle: &str, answered: bool| {
         m.passes().iter().any(|p| {
-            let u = last_user(p);
+            let u = p.body.as_ref().map(newest).unwrap_or_default();
             u.contains(needle) && !u.contains(RECALL_MARK) && (!answered || p.answered != 0)
         })
     };
