@@ -2485,9 +2485,9 @@ async fn a_call_with_no_target_is_reported_not_swallowed() {
 async fn a_send_with_no_verb_names_what_is_missing() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "rt_nopl").await;
-    // with no `type`, with one that is no name, and one whose answer nobody was to get
+    // with no `type`, with an empty one, and one whose answer nobody was to get
     let bad = r#"{"name":"send","arguments":{"routing":{"target_id":"totals"}}}
-{"name":"send","arguments":{"routing":{"target_id":"counts"},"type":5}}
+{"name":"send","arguments":{"routing":{"target_id":"counts"},"type":""}}
 {"name":"send","arguments":{"routing":{"target_id":"sums","reply_to":null},"path":"a.md"}}"#;
     let s = script(&backend, vec![pass(bad), pass("ok")], Duration::ZERO);
     let _ = crate::tests::settled(
