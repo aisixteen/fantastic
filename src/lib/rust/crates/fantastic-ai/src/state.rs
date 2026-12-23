@@ -224,8 +224,10 @@ pub(crate) struct Life {
     pub(crate) clears: u64,
 }
 
-/// Builds the provider of a pass.
-pub(crate) type ProviderFor = Arc<dyn Fn() -> Arc<dyn crate::provider::Provider> + Send + Sync>;
+/// Builds the provider of a pass over the kernel it is given. It keeps none: the state
+/// lives in the kernel's own extension, and a kernel its own state holds is never freed.
+pub(crate) type ProviderFor =
+    Arc<dyn Fn(&Arc<Kernel>) -> Arc<dyn crate::provider::Provider> + Send + Sync>;
 
 /// What a pass needs that only a call to the bundle hands over: the provider, and the
 /// backend's knobs.
@@ -388,7 +390,7 @@ pub async fn settle(kernel: &Arc<fantastic_kernel::Kernel>, within: std::time::D
     }
 }
 
-/// Drop the agent's state slot (delete / shutdown). An in-flight `send` is a
+/// Drop the agent's state slot (its delete). An in-flight `send` is a
 /// KERNEL task — it dies with the agent's dispatches, not through a bundle-held
 /// handle.
 pub fn drop_state(kernel: &Kernel, agent_id: &AgentId) {

@@ -685,11 +685,11 @@ async fn run(
         .await
         {
             crate::kern::host::Stopped::Clean => {
-                crate::mcp::close_socket(&paths.cli);
+                crate::mcp::close(&h.kernel, &paths.cli).await;
                 crate::share::close(&paths.cli);
             }
             crate::kern::host::Stopped::Cut => {
-                crate::mcp::close_socket(&paths.cli);
+                crate::mcp::close(&h.kernel, &paths.cli).await;
                 crate::share::close(&paths.cli);
                 app.note(format!(
                     "the stop was cut (a hang past {:?})",

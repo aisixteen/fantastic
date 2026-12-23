@@ -1236,14 +1236,15 @@ impl PersistWriter {
     /// mid-teardown, when the store may already be down — a `create_agent` +
     /// `update_agent` followed straight away by a shutdown reached this flush with
     /// the provider gone and the update never landed. The last write happens in
-    /// the root's `flush_pending`, before the walk.
+    /// the root's `flush_pending`, before the walk. The task ends between two drains,
+    /// so no record is half written.
     pub async fn stop(self, kernel: &Arc<Kernel>) {
         if kernel.root().is_some_and(|r| r.id == self.loader) {
             kernel.clear_record_writer();
         }
         kernel.remove_state_subscriber(self.token);
-        self.wake.notify_waiters();
-        kernel.tasks.forget(&self.task);
+        let _drain = self.drain.lock().await;
+        kernel.tasks.stop_service(&self.task);
     }
 }
 

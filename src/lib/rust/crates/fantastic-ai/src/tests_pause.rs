@@ -88,7 +88,7 @@ impl Handler for PauseBundle {
             call,
             kernel,
             CFG,
-            move || {
+            move |_| {
                 Arc::new(Mock {
                     served: Arc::clone(&served),
                 }) as Arc<dyn Provider>

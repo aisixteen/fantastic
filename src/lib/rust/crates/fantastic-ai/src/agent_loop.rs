@@ -212,7 +212,7 @@ pub(crate) async fn run_generation(
     };
     let p = Arc::clone(provider);
     *state.machine.lock().expect("machine poisoned") = Some(crate::state::Machine {
-        provider: Arc::new(move || Arc::clone(&p)),
+        provider: Arc::new(move |_| Arc::clone(&p)),
         cfg,
     });
     let (tx, rx) = tokio::sync::oneshot::channel();
@@ -382,7 +382,7 @@ impl Begin {
         if current.is_none() {
             return;
         }
-        let provider = (machine.provider)();
+        let provider = (machine.provider)(&kernel);
         let run = Run {
             kernel,
             self_id,

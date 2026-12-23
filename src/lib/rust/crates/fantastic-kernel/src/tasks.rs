@@ -515,7 +515,7 @@ impl TaskTable {
     /// `cancel` never kills one: killing it would stop ledger durability and
     /// record persistence until the process restarted, and nothing would
     /// restart it. It stays listed in `ps`; the
-    /// kernel's own stop ends it.
+    /// kernel's own stop ends it ([`Self::stop_service`]).
     fn service_verb(&self, id: &TaskId, root: &AgentId) -> Option<String> {
         let inner = self.inner.lock().expect("task table poisoned");
         inner
@@ -572,6 +572,13 @@ impl TaskTable {
             }
         }
         killed
+    }
+
+    /// THE KERNEL'S OWN END OF A SERVICE TASK ([`Self::service_verb`]), at its stop: the
+    /// loop ends where it waits and lets go of the kernel, and its row goes. Called while
+    /// the caller holds what the loop takes for a write, so no write is cut.
+    pub(crate) fn stop_service(&self, id: &TaskId) {
+        self.abort_subtree(std::slice::from_ref(id));
     }
 }
 

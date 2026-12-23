@@ -132,7 +132,7 @@ impl fantastic_kernel::Handler for CannedAi {
             call,
             k,
             CFG,
-            || Arc::new(Canned) as Arc<dyn Provider>,
+            |_| Arc::new(Canned) as Arc<dyn Provider>,
             reflect,
         )
         .await?;

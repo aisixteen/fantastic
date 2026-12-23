@@ -42,7 +42,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use fantastic_kernel::TaskId;
+use fantastic_kernel::{Kernel, TaskId};
 use fantastic_web_mcp::{McpCore, HANDLER_MODULE, INSTRUCTIONS, SHAPE};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
@@ -268,7 +268,7 @@ async fn serve(paths: Paths, std_out: std::fs::File, err_out: &mut std::fs::File
 
     // ── shutdown, in the kernel's order ──────────────────────────────────────
     crate::kern::host::stop(&host.kernel, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
-    close_socket(&paths.cli);
+    close(&host.kernel, &paths.cli).await;
     0
 }
 
@@ -302,8 +302,13 @@ impl Served {
     }
 }
 
-/// Serve the kernel's MCP channel: every process that owns a kernel calls this
-/// once it has booted. The caller holds the state folder's lock, so a socket
+/// The loop that serves a kernel's MCP channel, kept on that kernel: [`close`] ends it.
+fn accepting(kernel: &Kernel) -> Arc<Mutex<Option<tokio::task::JoinHandle<()>>>> {
+    kernel.extension("mcp.channel")
+}
+
+/// Serve the kernel's MCP channel until [`close`]: every process that owns a kernel calls
+/// this once it has booted. The caller holds the state folder's lock, so a socket
 /// file already there is stale (`local::bind` replaces it).
 pub fn listen(served: Arc<Served>, cli: &Path) -> Result<(), String> {
     let l = crate::local::bind(cli, crate::local::MCP).map_err(|e| {
@@ -312,25 +317,44 @@ pub fn listen(served: Arc<Served>, cli: &Path) -> Result<(), String> {
             crate::local::address(cli, crate::local::MCP).display()
         )
     })?;
-    tokio::spawn(async move {
+    let slot = accepting(&served.host.kernel);
+    let task = tokio::spawn(async move {
+        // the connections are the loop's own: they end with it
+        let mut conns = tokio::task::JoinSet::new();
         loop {
-            match l.accept().await {
-                Ok(s) => {
-                    let (r, w) = s.into_split();
-                    tokio::spawn(serve_conn(Arc::clone(&served), r, w));
-                }
-                Err(e) => {
-                    tracing::warn!("mcp channel: {e}");
-                    break;
-                }
+            tokio::select! {
+                next = l.accept() => match next {
+                    Ok(s) => {
+                        let (r, w) = s.into_split();
+                        conns.spawn(serve_conn(Arc::clone(&served), r, w));
+                    }
+                    Err(e) => {
+                        tracing::warn!("mcp channel: {e}");
+                        break;
+                    }
+                },
+                Some(_) = conns.join_next() => {}
             }
         }
+        while conns.join_next().await.is_some() {}
     });
+    *slot.lock().expect("mcp channel poisoned") = Some(task);
     Ok(())
 }
 
-/// Remove the channel's socket file, after the kernel has shut down.
-pub fn close_socket(cli: &Path) {
+/// End the channel, after the kernel has shut down: its loop and every connection (they
+/// hold the kernel), then its socket file. As at the process's end, a client sees its
+/// connection closed.
+pub async fn close(kernel: &Kernel, cli: &Path) {
+    let task = accepting(kernel)
+        .lock()
+        .expect("mcp channel poisoned")
+        .take();
+    if let Some(task) = task {
+        task.abort();
+        // the abort's own JoinError (cancelled) is the expected end
+        let _ = task.await;
+    }
     crate::local::close(cli, crate::local::MCP);
 }
 
