@@ -8,6 +8,7 @@ use super::parts::{Blocks, What};
 use super::{xml, Call, Dialect, Holds, Reader, FORM_BLOCK};
 use crate::grammar::Grammar;
 use crate::tool_parse::from_call::payload_of;
+use fantastic_kernel::typing::object_from_text;
 use futures_util::FutureExt;
 use minijinja::{context, Environment, Error, ErrorKind};
 use serde_json::{json, Map, Value};
@@ -1026,9 +1027,22 @@ impl Family {
         items
             .into_iter()
             .map(|c| {
-                let arguments = serde_json::from_str(&c.function.arguments).map_err(|e| {
-                    format!("{}{e}", crate::model_format::texts::FAULT_ARGS_NOT_JSON)
-                })?;
+                let mut arguments: Value =
+                    serde_json::from_str(&c.function.arguments).map_err(|e| {
+                        format!("{}{e}", crate::model_format::texts::FAULT_ARGS_NOT_JSON)
+                    })?;
+                // some of the crate's parsers hand over what is no object as `{"value": it}`
+                let wrapped = arguments
+                    .as_object()
+                    .filter(|m| m.len() == 1)
+                    .and_then(|m| m.get("value"))
+                    .filter(|v| v.is_string());
+                if let Some(mut held) = wrapped.cloned() {
+                    object_from_text(&mut held);
+                    if held.is_object() {
+                        arguments = held;
+                    }
+                }
                 Ok(Call::of_json(self.g, &c.function.name, arguments))
             })
             .collect()

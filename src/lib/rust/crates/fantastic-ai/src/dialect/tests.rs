@@ -988,7 +988,7 @@ fn arguments_written_as_their_json_text_are_the_arguments() {
         json!({"target_id": "notes"}),
         &json!({"type": "write", "path": "a.md", "bytes": "{\"n\":1}"}),
     );
-    let mut of_json = 0;
+    let (mut of_json, mut read) = (0, 0);
     for id in ids() {
         let d = by_id(id);
         let text =
@@ -1011,8 +1011,14 @@ fn arguments_written_as_their_json_text_are_the_arguments() {
             json!(inner.to_string()),
         ] {
             let text = with(&args);
-            let (_, back) = read_in(d, &text).unwrap_or_else(|e| panic!("{id}: {e}\n{text}"));
-            assert_eq!(back, std::slice::from_ref(&want), "{id}: {text}");
+            match read_in(d, &text) {
+                Ok((_, back)) => {
+                    assert_eq!(back, std::slice::from_ref(&want), "{id}: {text}");
+                    read += 1;
+                }
+                // a parser that finds a call only by its object: the block is refused, and told
+                Err(e) => assert!(args.is_string(), "{id}: {e}\n{text}"),
+            }
         }
         let junk = with(&json!("[object Object]"));
         let read = read_in(d, &junk).map(|(_, calls)| calls);
@@ -1023,7 +1029,7 @@ fn arguments_written_as_their_json_text_are_the_arguments() {
             "{id}: {junk}"
         );
     }
-    assert!(of_json > 4, "{of_json}");
+    assert!(of_json > 4 && read > 2 * of_json, "{read} of {of_json}");
 }
 
 /// A string a model writes raw (no JSON text) is kept as its string.

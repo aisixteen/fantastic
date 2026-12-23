@@ -153,7 +153,7 @@ mod tests {
         for marks in [
             vec![],
             vec!["x".to_string()],
-            vec!["a.c".to_string(), "k.z".to_string()],
+            vec!["a.c".to_string(), "a.b.z".to_string()],
         ] {
             match shown(&p, &marks) {
                 Cow::Borrowed(v) => assert!(std::ptr::eq(v, &p)),
