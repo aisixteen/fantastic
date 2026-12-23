@@ -250,6 +250,15 @@ async fn run(rig: &mut Rig, r: &mut Pre<'_>, info: &mut Map<String, Value>) -> R
         r.set("p1 a PDF's file view frames the file's own bytes", pg.until_fn(20.0, framed).await?);
         let painted = || async { Ok(ui.painted_pictures(PIC).await? == [PIC_PATH]) };
         r.set("p2 a picture's file view paints it", pg.until_fn(20.0, painted).await?);
+        // both rewritten on disk: drawn again from the new bytes, with no reload
+        let (pdf, pic) = (PDF_BYTES.replace("300 144", "200 100"), PIC_BYTES.replace(r#"width="40""#, r#"width="70""#));
+        std::fs::write(rig.proj.join(PDF_PATH), &pdf)?;
+        std::fs::write(rig.proj.join(PIC_PATH), pic)?;
+        let again = || async {
+            let framed = ui.framed_pdfs().await?.iter().any(|f| f["cell"] == PDF && f["b64"].as_str().and_then(fantastic_e2e::value::b64_decode).is_some_and(|b| b == pdf.as_bytes()));
+            Ok(framed && ui.picture_widths(PIC).await? == [70])
+        };
+        r.set("p3 the PDF and the picture changed on disk are drawn again", pg.until_fn(20.0, again).await?);
         for id in [PDF, PIC] {
             rig.page_call(CANVAS, CANVAS, json!({"type": "hide", "id": id})).await?;
         }

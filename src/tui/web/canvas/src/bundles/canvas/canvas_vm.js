@@ -13,7 +13,9 @@ import {
   listTold,
   modelOf,
   moveToOf,
+  namedAs,
   planOf,
+  showsItem,
   stateOf,
   switchOf,
   viewOf,
@@ -35,9 +37,9 @@ import { zoomAbout } from "../files/drag.js";
 //              viewed (the agent the page shows)
 //   commands   took(state), heard(event), select(id), remove(id), setMode(mode), resized(...), toggleSide(),
 //              wheel(deltaY), zoomTick(centre), panTo(ox, oy), reveal(r), moveTo(id),
-//              view(id, focus), escape(popupOpen, typing), listReady(from), toast(text), and the
+//              view(id, focus), open(item, make), escape(popupOpen, typing), listReady(from), toast(text), and the
 //              frame controls (`controls`: move, lock, hide, show, min, max, delete)
-//   services   kernel (the page's socket: call, watch), canvas (its id), bus, storage, clock
+//   services   kernel (the page's socket: call, reflect, watch), canvas (its id), bus, storage, clock
 //
 // What a reply or an event leaves for the page to do beyond drawing (a renderer to mount again)
 // is `remount` ({id, n}: n counts them, so the same id twice is two).
@@ -69,6 +71,9 @@ export class CanvasVM extends ViewModel {
   #beforeCol = null;
   #told = "";
   #listId = null;
+  // the file or folder the agents list opened last and that is not shown yet ({key, id}), and all still opening
+  #coming = null;
+  #opening = new Set();
   #toastSeq = 0;
 
   constructor({ kernel, canvas, bus = null, storage = null, clock = globalThis, width = 1280, pane = { width: 1280, height: 800 } }) {
@@ -103,6 +108,7 @@ export class CanvasVM extends ViewModel {
     batch(() => {
       this.model.value = modelOf(s, this.model.value.picked, this.model.value.docked);
       this.title.value = s.display_name;
+      this.#showComing();
     });
   }
 
@@ -112,6 +118,7 @@ export class CanvasVM extends ViewModel {
     batch(() => {
       if (r.model !== this.model.value) this.model.value = r.model;
       if (r.remount !== null) this.remount.value = { id: r.remount, n: (this.remount.value?.n ?? 0) + 1 };
+      this.#showComing();
     });
   }
 
@@ -146,6 +153,7 @@ export class CanvasVM extends ViewModel {
 
   /** The agents list picked `id`: fit shows it. */
   select(id) {
+    this.#coming = null;
     this.model.value = fitPicked(this.model.value, id, this.shownMode.value, this.narrow.value).model;
     // a guest picked under 768px opens as the column (#1288): the lists opened over it close, so it shows
     if (this.sideOpen.value && this.plan.value.fitId === id) this.sideOpen.value = false;
@@ -228,6 +236,24 @@ export class CanvasVM extends ViewModel {
     return this.reveal(viewOf({ ...this.model.value, docked: this.docked.value }, this.shownMode.value, id, focus, this.plan.value.rects));
   }
 
+  /** The agents list opens the file or folder `it`: the view of it this canvas has, else the one `make(it)` makes,
+   *  is shown (`moveTo`) once its cell is here, unless the person picked something else meanwhile. Asked for again
+   *  while it opens, it is the same one. Returns the id to flash, or null. */
+  async open(it, make) {
+    const key = `${it.kind}:${it.path}`;
+    this.#coming = { key, id: null };
+    if (this.#opening.has(key)) return null;
+    this.#opening.add(key);
+    try {
+      const id = (await this.#viewOf(it)) ?? (await make(it));
+      if (this.#coming?.key !== key) return null;
+      this.#coming.id = id;
+      return this.#showComing();
+    } finally {
+      this.#opening.delete(key);
+    }
+  }
+
   /** Esc: the cell viewed full goes back (none while the popup is open or the keyboard types). */
   escape(popupOpen, typing) {
     const id = escapes(this.model.value, this.shownMode.value, popupOpen, typing);
@@ -252,6 +278,18 @@ export class CanvasVM extends ViewModel {
   }
 
   // ─── inside ───
+
+  async #viewOf(it) {
+    for (const id of namedAs(this.model.value, it.path)) if (showsItem(await this.kernel.reflect(id, { tree: "none" }), it)) return id;
+    return null;
+  }
+
+  #showComing() {
+    const id = this.#coming?.id;
+    if (!this.model.value.cells.has(id)) return null;
+    this.#coming = null;
+    return this.moveTo(id);
+  }
 
   #layoutTo(layout) {
     const cam = layoutCamera(this.#layoutShown, layout, { ...this.camera.value }, this.#beforeCol);

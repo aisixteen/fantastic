@@ -439,10 +439,8 @@ export async function mountCanvas(o) {
   // THE AGENTS LIST SELECTS (bus topic `sidebar`, `select {id}`): fit shows it — the list's
   // `select` of THIS page, never another tab's, and never the canvas itself or an agent the page mounts
   bus.on(SIDEBAR_TOPIC, (msg, from, remote) => {
-    // the list's open button (or its drag out of the panel): the file or folder lands as a
-    // tree drop at the canvas's centre (nothing lands for any other message)
-    const r = canvas.getBoundingClientRect();
-    land(openedItems(msg, remote), r.left + r.width / 2, r.top + r.height / 2);
+    // a click on a file's name, a row's open button or its drag out of the panel (none for any other message)
+    for (const it of openedItems(msg, remote)) void vm.open(it, makeView).then(flash);
     const id = fitSelect(msg, from, remote, sidebar === null ? [CANVAS] : [CANVAS, sidebar]);
     if (id !== null) vm.select(id);
     // the list said `ready`: it is told the agent fit shows
@@ -654,9 +652,11 @@ export async function mountCanvas(o) {
     const p = ask(payload).then((r) => {
       const id = r?.["id"];
       if (typeof id === "string" && argv !== null) placedNow.set(id, argv);
+      return id;
     });
     placing.add(p);
     void p.finally(() => placing.delete(p));
+    return p;
   };
   // the records a pick makes come from the presets the popup was opened with
   const onPick = (p, w, records) => {
@@ -693,19 +693,25 @@ export async function mountCanvas(o) {
     void openPopup(e.clientX, e.clientY);
   });
 
-  // items landing at a screen point: several sit around it, one slot each (no two overlap)
-  const land = (items, x, y) => {
+  // items landing at a screen point: several sit around it, one slot each (no two overlap); the agents made for them
+  const land = async (items, x, y) => {
     const plan = dropPlan(items, x, y, canvas.getBoundingClientRect(), vm.camera.value, DROP_SLOT);
-    void (async () => {
-      for (const step of await landSteps(vm.model.value, plan, presets)) {
-        if (step.kind === "say" || step.kind === "stop") toast(step.text);
-        else if (step.kind === "make") make(step.payload, null);
-        else {
-          if (step.show) controls.show(step.id);
-          controls.moved(step.id, step.box);
-        }
+    const made = [];
+    for (const step of await landSteps(vm.model.value, plan, presets)) {
+      if (step.kind === "say" || step.kind === "stop") toast(step.text);
+      else if (step.kind === "make") made.push(make(step.payload, null));
+      else {
+        if (step.show) controls.show(step.id);
+        controls.moved(step.id, step.box);
       }
-    })();
+    }
+    return Promise.all(made);
+  };
+
+  // the view of a file or folder the agents list opens (`vm.open`): a tree drop at the canvas's centre
+  const makeView = async (it) => {
+    const at = boxCentre(canvas.getBoundingClientRect());
+    return (await land([it], at.x, at.y))[0];
   };
 
   // VIEW GROUPS (#1099): the docks' layouts, the drops on a cell and the column view as a dock (`dock_page.js`)

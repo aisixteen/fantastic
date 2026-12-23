@@ -38,6 +38,17 @@ fn looping() -> String {
     "I'll call.\n\n".repeat(LOOP_LINES)
 }
 
+/// A few short sentences in an ever new order: too short for any 50-char stretch to come 10 times.
+fn shuffled() -> String {
+    const SAID: [&str; 12] = ["Okay.", "I'll call.", "Calling now.", "Let me go.", "Right.", "I'll proceed.", "Yes.", "Now the call.", "Go.", "I'm on it.", "Sending.", "Next."];
+    let mut x = 7usize;
+    let next = |_| {
+        x = (x * 1_103_515_245 + 12_345) % (1 << 31);
+        format!("{}\n\n", SAID[(x >> 16) % SAID.len()])
+    };
+    (0..90).map(next).collect()
+}
+
 /// Prose that never repeats a 50-char stretch.
 fn prose(lines: usize, tag: &str) -> String {
     (0..lines).map(|i| format!("{tag} {i} {}.\n", token_hex(24))).collect()
@@ -146,6 +157,12 @@ async fn steps(hk: &HostKernel, mock: &Mock, c: &mut Checks) -> Result<()> {
     let back = reqs.get(1).map(answer_back).unwrap_or_default();
     c.need(back.contains("I'll call.") && back.len() < 10_000, format!("repeat: its answer goes back, as a wrong call's ({} chars)", back.len()));
     c.need(reqs.get(1).is_some_and(|r| last_user(r).contains(REPEAT_NOTE)), "repeat: then the note says what is wrong");
+
+    let (reqs, _, out) = case(hk, mock, "sw_repeat", vec![shuffled() + DONE, DONE.to_string()]).await?;
+    let back = reqs.get(1).map(answer_back).unwrap_or_default();
+    c.need(!out.failed() && reqs.len() == 2 && !back.is_empty() && back.len() < shuffled().len(),
+           format!("repeat: short sentences said again in an ever new order are dropped before their end too: {} requests, {} of {} chars", reqs.len(), back.len(), shuffled().len()));
+    c.need(reqs.get(1).is_some_and(|r| last_user(r).contains("Your answer repeated \"")), "repeat: with the same note");
 
     // ── alone: off, and a model entry overriding all_models ───────────────
     let short_loop = "I'll call.\n\n".repeat(300) + DONE;

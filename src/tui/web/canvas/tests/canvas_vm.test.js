@@ -137,6 +137,41 @@ test("the tree's moveTo centres the cell in spatial and picks it in fit", () => 
   assert.deepEqual(vm.camera.value, { z: 1, ox: 340, oy: 180 });
 });
 
+test("a file the list opens: its view made once, shown once its cell is here, and not past a later pick", async () => {
+  // a view's own reflect: here each is named by the path it shows
+  const { kernel, vm } = make({ kernel: fakeKernel({ replies: { reflect: (id) => ({ kind: "file", path: id.slice(5) }) } }) });
+  vm.took(STATE);
+  const came = (id, name) => kernel.emit("c", { type: "frame", cell: { id, display_name: name, handler_module: "h", has_renderer: true, place: {} } });
+  const made = [];
+  const file = (path) => vm.open({ kind: "file", path }, async (it) => (made.push(it.path), `view:${it.path}`));
+  // the reply before the canvas's event; asked for twice (a double click)
+  await Promise.all([file("d/a.md"), file("d/a.md")]);
+  assert.deepEqual([made, vm.plan.value.fitId], [["d/a.md"], "a"]);
+  came("view:d/a.md", "a.md");
+  assert.equal(vm.plan.value.fitId, "view:d/a.md");
+  // the event before the reply
+  const b = file("b.md");
+  came("view:b.md", "b.md");
+  assert.equal(vm.plan.value.fitId, "view:d/a.md", "a cell that comes picks nothing by itself");
+  await b;
+  assert.equal(vm.plan.value.fitId, "view:b.md");
+  // an agent picked while a file opens stays
+  const c = file("c.md");
+  vm.select("b");
+  await c;
+  came("view:c.md", "c.md");
+  assert.equal(vm.plan.value.fitId, "b");
+  // the view the canvas has is shown again; a file of the same name in another folder gets its own
+  await file("d/a.md");
+  assert.equal(vm.plan.value.fitId, "view:d/a.md");
+  await file("e/a.md");
+  assert.deepEqual(made, ["d/a.md", "b.md", "c.md", "e/a.md"]);
+  // spatial: the camera goes to it and it flashes; a refused create shows nothing
+  vm.setMode("spatial");
+  assert.equal(await file("b.md"), "view:b.md");
+  assert.equal(await vm.open({ kind: "dir", path: "src" }, async () => undefined), null);
+});
+
 test("the list is told what fit shows once it is ready, and again when that changes", () => {
   const b = bus();
   const { kernel, vm } = make({ bus: b });

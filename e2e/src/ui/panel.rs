@@ -341,6 +341,18 @@ impl<'p> Ui<'p> {
         Ok(strings(&v))
     }
 
+    /// The own widths (px) of the pictures panel `id` has painted.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn picture_widths(&self, id: &str) -> crate::Result<Vec<u64>> {
+        let id = serde_json::to_string(id)?;
+        let v = self
+            .run("picture_widths", &format!("(opt(() => all(['[data-part=\"frame\"]'])) ?? []).filter(f => f.dataset.agent === {id}).flatMap(f => [...(deep(f, '[data-part=\"frame-body\"]')[0]?.shadowRoot?.querySelectorAll('img') || [])].filter(i => i.complete && i.naturalWidth > 0).map(i => i.naturalWidth))"))
+            .await?;
+        Ok(v.as_array().into_iter().flatten().filter_map(Value::as_u64).collect())
+    }
+
     /// Whether any panel has drawn `text`: its markup (the frame's own and its renderer's) holds it.
     ///
     /// # Errors

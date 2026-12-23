@@ -53,6 +53,8 @@ do not depend on the page's width.
 3. the Files switch on: the project's `docs`, `notes.txt` (and the other root entries) are rows
    INSIDE the tree, one level below the `files` agent; opening `docs` shows `docs/a.md`;
 4. a click on a chat's row opens its view on the canvas (a cell is drawn for it, not full screen);
+   4d a click on a file's name opens it: in fit a previewer of it fills the pane and its row is the
+   one selected; 4e after a chat was picked, its open button shows that same view (one view of it);
    5e a file's open button opens it on the canvas (a previewer of it is a cell, drawn); 5f (#923)
    a folder's open button (`docs`) does the same with a folder view of it, a new cell;
 5. a reload: the switch is still on and `docs/a.md` is drawn again without a click (the open

@@ -25,11 +25,13 @@ import {
   menuAt,
   modelOf,
   moveToOf,
+  namedAs,
   planOf,
   pressedOf,
   presetsOf,
   groupPresetOf,
   remade,
+  showsItem,
   sideHidden,
   sideOverlayOf,
   stateOf,
@@ -602,14 +604,22 @@ test("every place flag both ways changes the plan and back", () => {
   }
 });
 
-test("the agents list's open button asks for a file or folder; anything else, or another tab's, is no ask", async () => {
+test("the agents list asks for a file or folder to open; anything else, or another tab's, is no ask", async () => {
   const { openedItems } = await import("../src/bundles/files/drag.js");
   assert.deepEqual(openedItems({ type: "open_file", path: "notes.md" }, false), [{ kind: "file", path: "notes.md" }]);
   assert.deepEqual(openedItems({ type: "open_dir", path: "docs" }, false), [{ kind: "dir", path: "docs" }]);
   assert.deepEqual(openedItems({ type: "open_file", path: "notes.md" }, true), [], "another tab's list opens nothing here");
-  for (const m of [null, {}, { type: "open_file" }, { type: "open_file", path: "" }, { type: "select_file", path: "a" }, { type: "open_dir", path: 3 }]) {
+  for (const m of [null, {}, { type: "open_file" }, { type: "open_file", path: "" }, { type: "select", id: "a" }, { type: "open_dir", path: 3 }]) {
     assert.deepEqual(openedItems(m, false), [], JSON.stringify(m));
   }
+});
+
+test("the view of a file or folder: a cell with its name, whose own reflect names its kind and path", () => {
+  const m = model([cell("v", {}, { display_name: "a.md" }), cell("w", {}, { display_name: "a.md" }), cell("p", {}, { display_name: "project" }), cell("x")]);
+  assert.deepEqual([namedAs(m, "docs/a.md"), namedAs(m, ""), namedAs(m, "b.md")], [["v", "w"], ["p"], []]);
+  const shows = (r) => showsItem(r, { kind: "file", path: "docs/a.md" });
+  assert.deepEqual([{ kind: "file", path: "docs/a.md" }, { kind: "file", path: "a.md" }, { kind: "folder", path: "docs/a.md" }, { error: "gone" }, null].map(shows), [true, false, false, false, false]);
+  assert.ok(showsItem({ kind: "folder", path: "." }, { kind: "dir", path: "" }));
 });
 
 test("a landing with nothing in it asks the canvas for no presets; one with an item does", async () => {

@@ -353,6 +353,15 @@ export const fileRecord = (preset, kind, path) => ({
   display_name: path === "" ? "project" : nameOf(path),
 });
 
+/** The cells named as the view of project path `path` is: their own `reflect` says which shows it. */
+export const namedAs = (m, path) => [...m.cells.values()].filter((c) => c.display_name === fileRecord({}, "", path).display_name).map((c) => c.id);
+
+/** A file agent whose `reflect` is `r` shows the file or folder `it`. */
+export const showsItem = (r, it) => {
+  const want = fileRecord({}, it.kind, it.path);
+  return r?.["kind"] === want.view && r?.["path"] === want.path;
+};
+
 /** The slot a dropped item takes around the drop point (#134): the largest cell the tree opens. */
 export const DROP_SLOT = { width: 520, height: 560 };
 

@@ -7,7 +7,7 @@ import { ViewModel, batch, computed, signal, untracked, view } from "@fantastic/
 // itself: `tree` and `chats` (the kernel's reflect), `inquiries` (the questions the chats asked
 // the person and hold open, #1260),
 // `list`, `watch_path` and `unwatch_path` (the project's files). It hears its own agent's events
-// and talks to its host on the page bus, topic `sidebar`: `select {id}`, `select_file {path}`,
+// and talks to its host on the page bus, topic `sidebar`: `select {id}`,
 // `open_file`/`open_dir {path}`, `ready`, `state {state}` out; `restore {state, to?}` and
 // `groups {marks}` in. `render` draws it; its handlers call the view-model's commands.
 // THE HOLDERS' COUNTS (#1002): each exec agent in the tree shows its live jobs on its row ("2 jobs"),
@@ -571,7 +571,7 @@ var RESTORED = ["selected", "selPath", "first", "folded", "open", "filesOn", "fu
 //              person picked: folded, open, selected, selPath, filesOn, full, filter, first (pick
 //              the first chat row); what the canvas said: inGroup; tick (the clock's minute)
 //   outputs    title, waiting, rows (the tree), pins, counts, searching, treeNote, pinsNote
-//   commands   select, selectPath, fold, toggleDir, setFiles, toggleFull, setFilter, open, ready,
+//   commands   select, openOnCanvas, fold, toggleDir, setFiles, toggleFull, setFilter, ready,
 //              heard (an event of its agent), told (a message on the bus), read (all again: on
 //              each reconnect of the page's socket)
 //   services   agent (ctx.agent: call, reflect, on), bus (ctx.bus: post, on), id, page (ctx.page:
@@ -693,12 +693,6 @@ export class AgentsVM extends ViewModel {
     this.#post({ type: "select", id: id });
   }
 
-  /** The person picked the file `path`. */
-  selectPath(path) {
-    batch(() => { this.selPath.value = path; this.selected.value = ""; });
-    this.#post({ type: "select_file", path: path });
-  }
-
   /** Fold or unfold the branch of agent `id`. */
   fold(id) {
     this.folded.value = flipped(this.folded.peek(), id);
@@ -727,9 +721,13 @@ export class AgentsVM extends ViewModel {
 
   setFilter(q) { this.filter.value = String(q == null ? "" : q); }
 
-  /** Open `path` on the canvas (its ↗, or a drag out of the panel). Not `open`: that is the open
-   *  folders' signal, an own field that would hide a method of that name. */
-  openOnCanvas(path, dir) { this.#post({ type: dir ? "open_dir" : "open_file", path: path }); }
+  /** Open `path` on the canvas (a click on a file's name, its ↗, a drag out of the panel): its row is
+   *  the one selected. Not `open`: that is the open folders' signal, an own field that would hide a
+   *  method of that name. */
+  openOnCanvas(path, dir) {
+    batch(() => { this.selPath.value = path; this.selected.value = ""; });
+    this.#post({ type: dir ? "open_dir" : "open_file", path: path });
+  }
 
   /** An event of its agent: a phase or a line now, or what is due to be read. */
   heard(ev) {
@@ -1020,7 +1018,7 @@ function fileRow(vm, row, base, body) {
   var b = el("button", "main hov"); b.type = "button"; b.title = row.path; b.dataset.part = "row-main";
   b.appendChild(glyph(row.dir ? FOLDER : FILE));
   b.appendChild(el("span", "name", row.name));
-  b.addEventListener("click", function () { if (row.dir) vm.toggleDir(row.path); else vm.selectPath(row.path); });
+  b.addEventListener("click", function () { if (row.dir) vm.toggleDir(row.path); else vm.openOnCanvas(row.path, false); });
   w.appendChild(b);
   var go = el("button", "go hov", "↗"); go.type = "button"; go.dataset.part = "row-open"; go.title = "Open " + row.name + " on the canvas"; go.setAttribute("aria-label", "Open " + row.name + " on the canvas");
   go.addEventListener("click", function (e) { e.stopPropagation(); vm.openOnCanvas(row.path, row.dir); });
