@@ -489,6 +489,12 @@ records not written: {ids}
 @@ persistence.not_a_mapping
 not a YAML mapping
 
+@@ number.overflows
+number {digits} overflows a double
+
+@@ number.outside_int64
+integer {digits} is outside int64
+
 @@ rows.put_id
 rows_put: id must be absent or a pre-minted unused id, got {got}
 

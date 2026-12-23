@@ -183,10 +183,16 @@ pub fn strict_numbers(v: &Value) -> Result<(), String> {
             let digits = n.as_str();
             if digits.contains(['.', 'e', 'E']) {
                 if !digits.parse::<f64>().is_ok_and(f64::is_finite) {
-                    return Err(format!("number {digits} overflows a double"));
+                    return Err(crate::refusal::text(
+                        "number.overflows",
+                        &[("digits", digits)],
+                    ));
                 }
             } else if n.as_i64().is_none() {
-                return Err(format!("integer {digits} is outside int64"));
+                return Err(crate::refusal::text(
+                    "number.outside_int64",
+                    &[("digits", digits)],
+                ));
             }
             Ok(())
         }
