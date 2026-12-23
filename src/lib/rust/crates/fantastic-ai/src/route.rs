@@ -1050,24 +1050,24 @@ async fn route_typed(
                 continue;
             }
         }
-        // what stands beside the routing is the payload, and its `type` the verb: a name
+        // what stands beside the routing is the payload, and its `type` the verb: a name. A
+        // call with none is no call to anyone: the chat that wrote it is told, wherever its
+        // answer was to go.
         let named = |p: &&Value| p["type"].as_str().is_some_and(|t| !t.is_empty());
         let Some(Value::Object(payload)) = args.get("payload").filter(named) else {
-            if let Some(rt) = reply_to {
-                let body = json!({
-                    "error": no_verb_error(target),
-                    "target": target,
-                    "you_sent": you_sent(args),
-                });
-                units.push(Unit {
-                    dest: rt,
-                    target: target.to_string(),
-                    verb: "-".to_string(),
-                    idx: None,
-                    body: Some(crate::tool_parse::render_reply(&body)),
-                    title: None,
-                });
-            }
+            let body = json!({
+                "error": no_verb_error(target),
+                "target": target,
+                "you_sent": you_sent(args),
+            });
+            units.push(Unit {
+                dest: self_id.as_str().to_string(),
+                target: target.to_string(),
+                verb: "-".to_string(),
+                idx: None,
+                body: Some(crate::tool_parse::render_reply(&body)),
+                title: None,
+            });
             continue;
         };
 

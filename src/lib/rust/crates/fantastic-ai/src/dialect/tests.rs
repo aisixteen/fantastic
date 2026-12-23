@@ -902,6 +902,14 @@ fn a_form_of_texts_holds_a_sends_arguments_in_one_object() {
             json!({"routing": {"target_id": "a"}, "type": "read", "path": "x.md"}),
         );
         let object = r#"{"type":"read","path":"x.md"}"#;
+        // the held object cannot send the call elsewhere
+        let astray = r#"{"type":"read","path":"x.md","routing":{"target_id":"b"}}"#;
+        let (_, back) = read_in(d, &whole.replace(object, astray)).expect("read");
+        assert_eq!(
+            back[0].arguments["routing"],
+            json!({"target_id": "a"}),
+            "{id}"
+        );
         let (head, tail) = whole.split_once(object).expect("the held object");
         let one = |name: &str, v: &str| {
             let at = head.rfind(super::native::held()).expect("its name");

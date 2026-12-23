@@ -666,7 +666,7 @@ fn every_dialect_renders_the_same_on_and_off() {
     }
 }
 
-// `send`'s arguments written bare, with no call around them (`{"routing":…,"payload":…}`):
+// `send`'s arguments written bare, with no call around them (`{"routing":…,"type":…}`):
 // nothing runs, and the re-ask shows that call written in the chat's own form — not the
 // bare "no call was dispatched", which names neither the fault nor the form
 #[test]
@@ -683,6 +683,24 @@ fn bare_send_arguments_are_reported_with_the_call_written_out() {
     assert!(
         bad.contains("\"name\":\"send\"") && bad.contains("\"path\":\"a.md\""),
         "{bad}"
+    );
+    // a verb's own argument is no tool's name, and arguments that name no verb are told too,
+    // beside a call that runs as well, with no call to copy
+    let names = r#"{"routing":{"target_id":"kernel"},"type":"create","name":"Foo"}"#;
+    let bad = read(names, of(DEFAULT)).bad.expect("re-asked");
+    assert!(
+        bad.contains("no tool named around them") && bad.contains("\"name\":\"send\""),
+        "{bad}"
+    );
+    let beside = format!(
+        "{}\n{{\"routing\":{{\"target_id\":\"notes\"}},\"path\":\"a.md\"}}",
+        crate::dialect::written::send(DEFAULT, "notes", serde_json::json!({"type": "list"}))
+    );
+    let both = read(&beside, of(DEFAULT));
+    let told = both.bad.or(both.slips).expect("told");
+    assert!(
+        told.contains("no tool named around them") && !told.contains("write it as:"),
+        "{told}"
     );
     // a JSON value with only one of the two keys is prose, not a call
     assert_eq!(

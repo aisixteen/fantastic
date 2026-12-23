@@ -96,12 +96,13 @@ fn shaped(g: &Grammar, left: &str, taken: &dyn Fn(usize) -> bool) -> Vec<Part> {
         let Some(Value::Object(obj)) = parsed else {
             continue;
         };
+        // an object that says where a call goes and holds more is `send`'s arguments with no
+        // call around them, whatever that more is
+        let bare = obj.len() > 1 && obj.contains_key(g.key("routing"));
         let name = name_keys
             .iter()
             .find_map(|k| obj.get(*k).and_then(Value::as_str));
-        // `send`'s arguments with no call around them: the call they are is `send`
-        let bare = name.is_none() && send_args(g, &obj);
-        let Some(name) = name.or(bare.then_some(g.tool("send"))) else {
+        let Some(name) = bare.then_some(g.tool("send")).or(name) else {
             continue;
         };
         let arguments = if bare {
@@ -112,12 +113,16 @@ fn shaped(g: &Grammar, left: &str, taken: &dyn Fn(usize) -> bool) -> Vec<Part> {
                 .find_map(|k| obj.get(*k).cloned())
                 .unwrap_or_else(|| Value::Object(Map::new()))
         };
-        let call = Call {
+        // arguments with no verb are no call to write again
+        let calls = (!bare || send_args(g, &obj)).then(|| Call {
             name: name.to_string(),
             arguments,
-        };
+        });
         let how = if bare { Foreign::Bare } else { Foreign::Shape };
-        out.push(Part::new((m.start(), end), What::Foreign(how, vec![call])));
+        out.push(Part::new(
+            (m.start(), end),
+            What::Foreign(how, calls.into_iter().collect()),
+        ));
     }
     out
 }

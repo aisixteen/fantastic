@@ -33,8 +33,9 @@ fn hold(g: &Grammar, c: &Call) -> Call {
     }
 }
 
-/// The inverse of [`hold`]: the held object's members stand where it stood. A call written
-/// with its verb beside the routing is taken as it is.
+/// The inverse of [`hold`]: the held object's members stand where it stood; none of them
+/// replaces the call's own routing. A call written with its verb beside the routing is
+/// taken as it is.
 fn lay_out(c: Call) -> Call {
     let Value::Object(args) = c.arguments else {
         return c;
@@ -48,7 +49,11 @@ fn lay_out(c: Call) -> Call {
     let mut out = Map::new();
     for (k, v) in args {
         match v {
-            Value::Object(members) if k == held() => out.extend(members),
+            Value::Object(members) if k == held() => {
+                for (k, v) in members {
+                    out.entry(k).or_insert(v);
+                }
+            }
             // an empty object, in a form that marks no types
             Value::String(s) if k == held() && s.is_empty() => {}
             v => {
