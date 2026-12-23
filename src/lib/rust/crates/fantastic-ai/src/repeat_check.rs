@@ -16,6 +16,12 @@
 //! here, 500 and 9, catch it in its first 2.7k characters and flagged none of 18,805 real
 //! assistant answers (21.6M characters).
 //!
+//! SAID AGAIN: a loop too are `repeats` sentences in a row that were each already said in
+//! the prose kept. A few short sentences in an ever new order make no stretch that comes
+//! back often enough (seen: 21 sentences of 4 to 60 characters, 67 lines, the most repeated
+//! stretch there 4 times); this cuts them at line 51 and flagged none of 9,109 answers,
+//! whose longest such row was 4.
+//!
 //! WHAT IS NOT PROSE: a code fence and what is inside it, a table row, a list item, a
 //! heading, a quote, a divider, and calls (a block of the XML twin, a line that opens with a
 //! JSON call, bare or right behind a mark).
@@ -33,7 +39,8 @@ use serde_json::{Map, Value};
 pub struct Config {
     /// The length of the stretch compared (characters).
     pub chunk_chars: usize,
-    /// How many times one stretch is seen before it is a loop.
+    /// How many times one stretch is seen before it is a loop; as many sentences in a row,
+    /// each already said, are one too.
     pub repeats: usize,
     /// The largest average distance between its occurrences (characters).
     pub max_gap_chars: usize,
@@ -113,6 +120,10 @@ pub struct Check {
     base: usize,
     /// Every chunk's absolute positions.
     seen: HashMap<String, Vec<usize>>,
+    /// Every sentence's absolute positions.
+    said: HashMap<String, Vec<usize>>,
+    /// How many of the last sentences, in a row, were already said.
+    again: usize,
     /// The next absolute position to read a chunk at.
     next: usize,
 }
@@ -129,6 +140,8 @@ impl Check {
             prose: Vec::new(),
             base: 0,
             seen: HashMap::new(),
+            said: HashMap::new(),
+            again: 0,
             next: 0,
         }
     }
@@ -204,9 +217,10 @@ impl Check {
             self.reset();
             return None;
         }
+        let from = self.base + self.prose.len();
         self.prose.extend(line.chars());
         self.trim();
-        self.scan()
+        self.scan().or_else(|| self.said_again(line, from))
     }
 
     /// Restart the tracking: what came before is not compared with what follows.
@@ -214,6 +228,8 @@ impl Check {
         self.base += self.prose.len();
         self.prose.clear();
         self.seen.clear();
+        self.said.clear();
+        self.again = 0;
         self.next = self.base;
     }
 
@@ -225,10 +241,12 @@ impl Check {
         self.prose.drain(..over);
         self.base += over;
         let base = self.base;
-        self.seen.retain(|_, at| {
-            at.retain(|&p| p >= base);
-            !at.is_empty()
-        });
+        for map in [&mut self.seen, &mut self.said] {
+            map.retain(|_, at| {
+                at.retain(|&p| p >= base);
+                !at.is_empty()
+            });
+        }
         self.next = self.next.max(base);
     }
 
@@ -270,6 +288,39 @@ impl Check {
         }
         None
     }
+
+    /// The sentences of `line`, which starts at the absolute position `at`: the loop they
+    /// complete, named by the one of the row said most.
+    fn said_again(&mut self, line: &str, at: usize) -> Option<Hit> {
+        for s in sentences(line) {
+            let times = self.said.entry(s.to_string()).or_default();
+            self.again = if times.is_empty() { 0 } else { self.again + 1 };
+            times.push(at);
+            if self.again >= self.cfg.repeats {
+                let (chunk, times) = self.said.iter().max_by_key(|(s, at)| (at.len(), *s))?;
+                return Some(Hit {
+                    chunk: chunk.clone(),
+                    seen: times.len(),
+                });
+            }
+        }
+        None
+    }
+}
+
+/// The sentences of a line: one ends at `.` `!` `?` `…` or `:` with white space behind it.
+fn sentences(line: &str) -> Vec<&str> {
+    let (mut out, mut from, mut last) = (Vec::new(), 0, ' ');
+    for (i, c) in line.char_indices() {
+        if c.is_whitespace() && ".!?…:".contains(last) {
+            out.push(line[from..i].trim());
+            from = i;
+        }
+        last = c;
+    }
+    out.push(line[from..].trim());
+    out.retain(|s| !s.is_empty());
+    out
 }
 
 /// The check of a whole answer: the loop it holds, if any.
@@ -350,6 +401,75 @@ mod tests {
         let a = "I'll create the scheduler first, then fix `muler.py`, delegate `adder.py`, and verify the committed tree is clean.\n";
         let b = "I'm creating the scheduler now, then fix `muler.py`, delegate `adder.py`, and verify the committed tree is clean.\n";
         assert!(run(&[a, b].repeat(12).concat()).is_some());
+    }
+
+    /// A few short sentences in an ever new order, no stretch of them said often enough: a
+    /// loop once ten in a row were each already said.
+    #[test]
+    fn short_sentences_said_again_in_any_order_are_caught() {
+        let said = [
+            "I'll send a short note and the calls.",
+            "I have enough to respond and will proceed now.",
+            "I'll do it.",
+            "I'll respond now.",
+            "Yes.",
+            "I'll make the call.",
+            "I'm done.",
+            "I'll now output.",
+            "I'll proceed.",
+            "I'm ready.",
+            "Okay.",
+            "I'm calling.",
+            "I'll finalize.",
+            "I'll call.",
+            "I'm now responding.",
+            "Done.",
+            "I'll output.",
+            "I'll now call.",
+            "I'll do it now.",
+            "I'll respond.",
+            "I'm now calling.",
+        ];
+        // each letter is one of them, `A` the first
+        let order = "ABCDEFGHIJCKLMHJNGEIKOLPBEQKRPILSJTMEQKPUJIBNEHPKLSJBEPNBJIHLKPEBMJ";
+        let text = |lines: usize| -> String {
+            order[..lines]
+                .bytes()
+                .map(|c| format!("{}\n", said[usize::from(c - b'A')]))
+                .collect()
+        };
+        assert_eq!(run(&text(50)), None);
+        let hit = run(&text(51)).expect("a loop");
+        assert!(
+            said.contains(&hit.chunk.as_str()) && hit.seen > 2,
+            "{hit:?}"
+        );
+        assert_eq!(settle(&text(order.len()), &Config::default()), Some(hit));
+    }
+
+    /// A sentence not said before breaks the row; what stands on the two sides of a call is
+    /// not compared.
+    #[test]
+    fn a_new_sentence_or_a_call_starts_the_row_again() {
+        let points =
+            |n: usize| -> String { (0..n).map(|i| format!("Point {i} holds.\n")).collect() };
+        let twice = points(9) + &points(9) + "One more is new.\n" + &points(9);
+        assert_eq!(run(&twice), None);
+        assert!(run(&(twice + "One more is new.\n")).is_some());
+        let call = crate::dialect::written::send(crate::dialect::XML_ID, "x", json!({}));
+        assert_eq!(
+            run(&format!("I'll read the next one.\n{call}\n").repeat(20)),
+            None
+        );
+    }
+
+    #[test]
+    fn a_sentence_ends_at_its_mark_with_white_space_behind_it() {
+        assert_eq!(
+            sentences("v1.2 is out: yes… and no! Really?\tSee a.rs\n"),
+            ["v1.2 is out:", "yes…", "and no!", "Really?", "See a.rs"]
+        );
+        assert!(sentences(" \n").is_empty());
     }
 
     /// Ordinary prose, a list whose items share a prefix, code and our calls are not loops.
