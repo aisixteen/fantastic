@@ -1,16 +1,18 @@
 //! THE CONTEXT MACHINE'S RULES (#868, #916), in one module: what a stored row is to the
-//! machine (row state: `NOT_ARRIVALS`, `PASS_ENDS`, `is_task_root`), which rows a fold may not
-//! span (`is_boundary`), the order a view lists its rows in (recall order: `listed_entries`,
-//! `render_history`, `standing`, `recalls_first`), what a compaction writes
-//! (`context_notice`, `anchor_old_images`) and the form an image row takes in a request
-//! (`Form`, `fits`, `render`). `assembly`, `life`, `retrieval` and `projection` call these
-//! rules; `assembly` and `retrieval` re-export what they exported before.
+//! machine (row state: `NOT_ARRIVALS`, `PASS_ENDS`, `is_task_root`), which rows a view is made
+//! of once the model corrected itself (`history_of`), which rows a fold may not span
+//! (`is_boundary`), the order a view lists its rows in (recall order: `listed_entries`,
+//! `render_history`, `standing`, `recalls_first`), what a compaction writes (`context_notice`,
+//! `anchor_old_images`) and the form an image row takes in a request (`Form`, `fits`,
+//! `render`). `assembly`, `life`, `retrieval` and `projection` call these rules; `assembly` and
+//! `retrieval` re-export what they exported before.
 
-use crate::folds::row_content;
+use crate::dialect::{Dialect, What};
+use crate::folds::{row_content, row_id};
 use crate::images::{parts_of, tokens, Limits};
 use crate::route::header::reply;
 use serde_json::{json, Map, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 // ─── recall order: the rows a view lists, in the order a request carries them ─────────
 
@@ -164,6 +166,128 @@ pub(crate) fn is_task_root(r: &Value) -> bool {
             Some(_) => false,
         }
         && reply(crate::grammar::Grammar::shipped(), row_content(r)).is_none()
+}
+
+// ─── corrected answers: the rows a view is made of ───────────────────────────────────
+
+/// The record field that turns [`without_corrected`] on.
+const DROP_CORRECTED: &str = "drop_corrected";
+
+/// THE HISTORY A VIEW IS MADE OF: the chat's stored `rows` and its stored view, as every reader
+/// of the view takes them. On a record with `drop_corrected` the corrected answers are out of
+/// both ([`without_corrected`], #1333).
+pub(crate) fn history_of(
+    rows: Vec<Value>,
+    agent: &fantastic_kernel::AgentId,
+    kernel: &fantastic_kernel::Kernel,
+) -> (Vec<Value>, Option<Map<String, Value>>) {
+    let view = crate::memory::cached_view(agent, kernel);
+    let meta = crate::helpers::agent_meta(agent, kernel);
+    if meta.get(DROP_CORRECTED).and_then(Value::as_bool) != Some(true) {
+        return (rows, view);
+    }
+    let (rows, gone) = without_corrected(rows, crate::model_format::dialect_of(agent, kernel));
+    let view = view.map(|mut v| {
+        // a view written before the correction lists them: it is not stale
+        if let Some(ids) = v.get_mut("ids").and_then(Value::as_array_mut) {
+            ids.retain(|e| row_id(e).is_none_or(|id| !gone.contains(&id)));
+        }
+        v
+    });
+    (rows, view)
+}
+
+/// THE CORRECTED ANSWERS LEAVE THE VIEW (#1333): `rows` without the wrong answers and the notes
+/// that asked again (`kind: attempt`) stored before the newest right answer, and the ids that
+/// left. What a wrong answer SAID stays, on top of the answer after it, as if that answer had
+/// said it: a report written with no call is one, and it is never written again. A pure
+/// function of the rows, so a restart shows the same view.
+///
+/// A RIGHT ANSWER is an answer row with a call that went out. A `stop` (the harness writes one
+/// when it gives up), a cut answer and a stopped one hold no such call: what is not corrected
+/// stays as it is.
+///
+/// THE CACHE: a pass's wrong answers end its requests, so without them the next request begins
+/// with the pass's first one, byte for byte, which the server has cached.
+pub(crate) fn without_corrected(rows: Vec<Value>, d: &Dialect) -> (Vec<Value>, HashSet<i64>) {
+    let wrong = |r: &Value| r.get("kind").and_then(Value::as_str) == Some("attempt");
+    let answer = |r: &Value| r.get("role").and_then(Value::as_str) == Some("assistant");
+    let g = crate::grammar::Grammar::shipped();
+    let calls = |text: &str| -> Vec<(String, Map<String, Value>)> {
+        let of = crate::tool_parse::calls_of(g, text).into_iter();
+        of.map(|c| (c.name, c.arguments)).collect()
+    };
+    let right = rows.iter().rposition(|r| {
+        answer(r)
+            && !wrong(r)
+            && calls(row_content(r))
+                .iter()
+                .any(|(name, _)| name != g.tool("stop"))
+    });
+    let mut gone: HashSet<i64> = HashSet::new();
+    let mut out: Vec<Value> = Vec::with_capacity(rows.len());
+    // the newest wrong answer that said something, and what it and the ones before it said
+    let mut said: Option<(Value, String)> = None;
+    let mut rest = rows.into_iter().enumerate().peekable();
+    while let Some((i, mut r)) = rest.next() {
+        if right.is_some_and(|n| i < n) && wrong(&r) {
+            gone.extend(row_id(&r));
+            let note = rest.peek().map_or("", |(_, n)| row_content(n));
+            let words = if answer(&r) {
+                words_of(d, row_content(&r), note).to_string()
+            } else {
+                String::new()
+            };
+            if !words.is_empty() {
+                let all = match said.take() {
+                    Some((_, before)) if before.contains(&words) => before,
+                    Some((_, before)) if !words.contains(&before) => {
+                        format!("{before}\n\n{words}")
+                    }
+                    _ => words,
+                };
+                said = Some((r, all));
+            }
+            continue;
+        }
+        if let Some((mut from, words)) = said.take() {
+            let text = row_content(&r);
+            let whole = format!("{words}\n\n{text}");
+            if answer(&r) && text.contains(&words) {
+                // said again: it stands there already
+            } else if answer(&r) && calls(&whole) == calls(text) {
+                r["content"] = Value::from(whole);
+            } else {
+                // no answer follows (the pass failed), or the words would hide its calls: they
+                // stay the row they were
+                gone.retain(|id| row_id(&from) != Some(*id));
+                from["content"] = Value::from(words);
+                out.push(from);
+            }
+        }
+        out.push(r);
+    }
+    (out, gone)
+}
+
+/// What the wrong answer `text` said before its first call, in the call form it was written in
+/// (markup that touches the call is the call's); nothing when `note`, the one that asked again,
+/// is the one on an answer that repeated itself.
+fn words_of<'t>(d: &Dialect, text: &'t str, note: &str) -> &'t str {
+    let looped = crate::model_format::texts::REPEAT_NOTICE
+        .split_once('{')
+        .is_some_and(|(head, _)| note.starts_with(head));
+    if looped {
+        return "";
+    }
+    let call = d.read(text).into_iter().find(|p| p.what != What::Text);
+    let Some(call) = call else { return text.trim() };
+    let said = &text[..call.start];
+    let touching = said.trim_end_matches(|c: char| !c.is_whitespace()).len();
+    let end = said[touching..]
+        .find('<')
+        .map_or(said.len(), |i| touching + i);
+    said[..end].trim()
 }
 
 // ─── fold: the rows a span may not cross ───────────────────────────────────────────

@@ -25,6 +25,9 @@ relative to the root, not absolute: {path}{hint}
 @@ path_out_of_root
 inside the root: {path} leads out of it{hint}
 
+@@ elsewhere_hint
+no path reaches a file outside this root here; to read one, run a command that prints it (`cat FILE`) on an exec agent you reach
+
 @@ one_raw_chunk
 bytes (one raw chunk)
 

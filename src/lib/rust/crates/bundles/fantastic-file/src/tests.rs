@@ -33,6 +33,7 @@ fn an_absolute_path_is_the_callers_bad_arg_at_the_agent_layer() {
             ),
             "reason": "bad_arg",
             "arg": "path",
+            "hint": REFUSALS.text("elsewhere_hint"),
         }),
         "{r}"
     );
@@ -47,6 +48,7 @@ fn an_absolute_path_is_the_callers_bad_arg_at_the_agent_layer() {
         )),
         "{r}"
     );
+    assert!(r.get("hint").is_none(), "the file is reached here: {r}");
 }
 
 /// A path that climbs out of the root (#1287) is the caller's argument too — not
@@ -64,6 +66,7 @@ fn a_path_leading_out_of_the_root_is_the_callers_bad_arg() {
             ),
             "reason": "bad_arg",
             "arg": arg,
+            "hint": REFUSALS.text("elsewhere_hint"),
         })
     };
     let p = "../repo/test_calc.py";
@@ -668,6 +671,7 @@ async fn absolute_path_is_refused_with_bad_arg_naming_the_root() {
                 ),
                 "reason": "bad_arg",
                 "arg": arg,
+                "hint": REFUSALS.text("elsewhere_hint"),
             }),
             "{payload}"
         );

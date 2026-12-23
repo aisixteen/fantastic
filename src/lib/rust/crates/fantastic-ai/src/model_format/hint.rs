@@ -17,6 +17,8 @@ use serde_json::{Map, Value};
 pub(crate) enum Fault {
     /// The body of the call is not readable: its syntax or its parameters.
     BrokenBody,
+    /// The call reads and its opener is missing or written wrong.
+    Opener,
     /// The call is cut off before its end.
     Unclosed,
     /// The call names a tool and holds no arguments, or holds arguments and no tool.
@@ -35,7 +37,7 @@ pub(crate) enum Fault {
     WrapperOnly,
     /// The answer holds no call.
     NoCall,
-    /// The answer wrote the same call several times in a row.
+    /// The answer wrote the same call several times.
     Repeat,
     /// The answer's thinking passed its budget and was cut.
     ThinkingCut,
@@ -46,8 +48,9 @@ pub(crate) enum Fault {
 impl Fault {
     /// Every fault, in declaration order.
     #[cfg(test)]
-    pub(crate) const ALL: [Fault; 13] = [
+    pub(crate) const ALL: [Fault; 14] = [
         Fault::BrokenBody,
+        Fault::Opener,
         Fault::Unclosed,
         Fault::NoArguments,
         Fault::OtherForm,
@@ -76,6 +79,7 @@ impl Fault {
     pub(crate) fn id(self) -> &'static str {
         match self {
             Self::BrokenBody => "broken_body",
+            Self::Opener => "opener",
             Self::Unclosed => "unclosed",
             Self::NoArguments => "no_arguments",
             Self::OtherForm => "other_form",
@@ -95,6 +99,7 @@ impl Fault {
     pub(crate) fn text(self) -> &'static str {
         match self {
             Self::BrokenBody => include_str!("res/texts/hint_broken_body.txt"),
+            Self::Opener => include_str!("res/texts/hint_opener.txt"),
             Self::Unclosed => include_str!("res/texts/hint_unclosed.txt"),
             Self::NoArguments => include_str!("res/texts/hint_no_arguments.txt"),
             Self::OtherForm => include_str!("res/texts/hint_other_form.txt"),
@@ -123,11 +128,20 @@ impl Fault {
     /// The fault a parser's reason is: its own texts name the unclosed call and the call
     /// with no arguments.
     pub(crate) fn of_reason(reason: &str) -> Self {
-        use super::texts::{FAULT_CUT, FAULT_NO_ARGUMENTS, FAULT_NO_TOOL};
+        use super::texts::{
+            FAULT_CUT, FAULT_NO_ARGUMENTS, FAULT_NO_OPENER, FAULT_NO_TOOL, FAULT_OPENER_WRONG,
+        };
+        // a filled text is known by what stands after its last hole
+        let filled = |text: &str| {
+            text.rsplit_once('}')
+                .is_some_and(|(_, tail)| reason.ends_with(tail))
+        };
         if reason == FAULT_CUT {
             Self::Unclosed
         } else if reason == FAULT_NO_ARGUMENTS || reason == FAULT_NO_TOOL {
             Self::NoArguments
+        } else if filled(FAULT_NO_OPENER) || filled(FAULT_OPENER_WRONG) {
+            Self::Opener
         } else {
             Self::BrokenBody
         }

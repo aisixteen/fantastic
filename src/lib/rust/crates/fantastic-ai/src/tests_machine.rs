@@ -568,6 +568,373 @@ async fn s5c_foreign_answers_to_the_end_stop_the_pass_and_the_next_runs() {
     assert_eq!(rows[1], done(give_up), "the next pass is not refused");
 }
 
+// ─── corrected answers leave the view (`drop_corrected`, #1333) ─────────────────────
+
+/// The ids of the stored wrong answers and the notes that asked again.
+async fn attempts(rig: &Rig) -> Vec<i64> {
+    rig.rows()
+        .await
+        .iter()
+        .filter(|r| r["kind"] == json!("attempt"))
+        .filter_map(|r| r["id"].as_i64())
+        .collect()
+}
+
+/// Whether a request holds a broken call of the script, or a note that asked again.
+fn holds_wrong(req: &[Value]) -> bool {
+    req.iter()
+        .any(|m| text_of(m).contains(&foreign_call()) || text_of(m).starts_with("[malformed call"))
+}
+
+/// A chat with `drop_corrected` on; its n-th answer is a wrong one where `wrong` says so.
+async fn dropping(tag: &str, window: Option<i64>, wrong: fn(usize) -> bool) -> Rig {
+    let rig = Rig::new(
+        tag,
+        window,
+        Box::new(move |n, _| {
+            if wrong(n) {
+                format!("Said {n}.\n{}", foreign_call())
+            } else {
+                done(n)
+            }
+        }),
+    )
+    .await;
+    rig.update(json!({"drop_corrected": true})).await;
+    rig
+}
+
+/// S5d a corrected answer leaves the view: the next request is the one from BEFORE the wrong
+/// answer, byte for byte, and what came after; what it said stands on top of the right answer;
+/// the store keeps the rows; a restart sends the same bytes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s5d_a_corrected_answer_leaves_the_view_and_the_request_before_it_is_extended() {
+    // turn 1: right; turn 2: wrong, wrong, right; turn 3: wrong, right; turns 4 and 5: right
+    let rig = dropping("mc_drop", None, |n| [1, 2, 4].contains(&n)).await;
+    for t in ["one", "two", "three", "four"] {
+        rig.say(t).await;
+    }
+    crate::state::drop_state(&rig.kernel, &rig.agent);
+    rig.say("five").await;
+    let reqs = rig.chats();
+    assert_eq!(reqs.len(), 8, "every wrong answer is asked again once");
+    // inside a pass each request extends the one before; after it, the pass's FIRST request
+    for (k, before) in [(1, 0), (2, 1), (3, 2), (4, 1), (5, 4), (6, 4), (7, 6)] {
+        assert_eq!(
+            first_difference(&reqs[before], &reqs[k]),
+            None,
+            "request {k} extends request {before}"
+        );
+    }
+    let wrong: Vec<usize> = (0..reqs.len()).filter(|k| holds_wrong(&reqs[*k])).collect();
+    assert_eq!(wrong, [2, 3, 5], "only the re-asks hold a wrong answer");
+    let texts: Vec<&str> = reqs[7][1..].iter().map(text_of).collect();
+    assert_eq!(
+        texts,
+        [
+            "one",
+            &done(0),
+            "two",
+            &format!("Said 1.\n\nSaid 2.\n\n{}", done(3)),
+            "three",
+            &format!("Said 4.\n\n{}", done(5)),
+            "four",
+            &done(6),
+            "five"
+        ],
+        "the conversation reads as if every answer had been right"
+    );
+    assert_eq!(attempts(&rig).await.len(), 6, "the store keeps them");
+}
+
+/// S5e what is not corrected stays: a pass the harness stopped keeps its wrong answers in view,
+/// so the next request extends the last one, until the next right answer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s5e_wrong_answers_never_corrected_stay_until_the_next_right_one() {
+    let rig = dropping("mc_drop_stop", None, |n| {
+        n <= crate::constants::CALL_RETRIES
+    })
+    .await;
+    for t in ["one", "two", "three"] {
+        rig.say(t).await;
+    }
+    let reqs = rig.chats();
+    let last = crate::constants::CALL_RETRIES;
+    assert_eq!(reqs.len(), last + 3, "the harness stopped the first pass");
+    assert_eq!(first_difference(&reqs[last], &reqs[last + 1]), None);
+    assert!(holds_wrong(&reqs[last + 1]), "nothing corrected them yet");
+    assert_eq!(first_difference(&reqs[0], &reqs[last + 2]), None);
+    assert!(!holds_wrong(&reqs[last + 2]), "the right answer did");
+}
+
+/// The rows the newest stored view lists.
+async fn viewed(rig: &Rig) -> Vec<i64> {
+    let rows = rig.rows().await;
+    let view = rows.iter().rfind(|r| r["kind"] == json!("view"));
+    let ids = view.and_then(|v| v["ids"].as_array()).cloned();
+    ids.unwrap_or_default()
+        .iter()
+        .filter_map(|e| e["id"].as_i64())
+        .collect()
+}
+
+/// Folds the first exchange of the chat, by hand.
+async fn fold_first(rig: &Rig) -> Value {
+    let rows = rig.rows().await;
+    let plain: Vec<&Value> = rows
+        .iter()
+        .filter(|r| r["kind"].is_null() && r["role"] != json!("system"))
+        .collect();
+    rig.verb(json!({
+        "type": "context_fold", "from": plain[0]["id"], "to": plain[1]["id"], "summary": "THE FOLD"
+    }))
+    .await
+}
+
+/// S5f a view written while a wrong answer was in it still holds once the answer is corrected:
+/// it is no stale view, and only the wrong answers leave it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s5f_a_view_that_lists_a_wrong_answer_is_not_stale_once_it_is_corrected() {
+    // turn 3 is wrong until the harness stops it; the fold is written before turn 4
+    let rig = dropping("mc_drop_view", None, |n| {
+        (2..=2 + crate::constants::CALL_RETRIES).contains(&n)
+    })
+    .await;
+    for t in ["one", "two", "three"] {
+        rig.say(t).await;
+    }
+    let r = fold_first(&rig).await;
+    assert_eq!(r["rows"], json!(2), "{r}");
+    let (wrong, view) = (attempts(&rig).await, viewed(&rig).await);
+    assert!(!wrong.is_empty() && wrong.iter().all(|id| view.contains(id)));
+    for t in ["four", "five", "six"] {
+        rig.say(t).await;
+    }
+    let reqs = rig.chats();
+    let [four, five, six] = &reqs[reqs.len() - 3..] else {
+        panic!("three requests after the fold")
+    };
+    assert!(holds_wrong(four), "not corrected yet");
+    assert!(!holds_wrong(five) && !holds_wrong(six), "corrected");
+    for r in [four, five, six] {
+        assert!(text_of(&r[1]).contains("THE FOLD"), "the view still holds");
+        assert!(r.iter().all(|m| text_of(m) != "one"), "nothing unfolded");
+    }
+    assert_eq!(first_difference(five, six), None);
+}
+
+/// S5g a fold and a recall list none of the corrected answers, and the requests after each
+/// extend each other.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s5g_a_fold_and_a_recall_leave_the_corrected_answers_out() {
+    // turns 1 and 2 are wrong once, then right
+    let rig = dropping("mc_drop_fold", None, |n| [0, 2].contains(&n)).await;
+    for t in ["one", "two", "three"] {
+        rig.say(t).await;
+    }
+    let wrong = attempts(&rig).await;
+    assert_eq!(wrong.len(), 4);
+    let r = fold_first(&rig).await;
+    assert_eq!(r["rows"], json!(2), "the message and its right answer: {r}");
+    let folded = viewed(&rig).await;
+    rig.say("four").await;
+    rig.say("five").await;
+    let r = rig.verb(json!({"type": "context_recall"})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    let recalled = viewed(&rig).await;
+    rig.say("six").await;
+    rig.say("seven").await;
+    let reqs = rig.chats();
+    let last = &reqs[reqs.len() - 4..];
+    assert!(last.iter().all(|r| !holds_wrong(r)));
+    assert_eq!(first_difference(&last[0], &last[1]), None);
+    assert_eq!(first_difference(&last[2], &last[3]), None);
+    for view in [folded, recalled] {
+        assert!(!view.is_empty(), "a view was written");
+        assert!(
+            view.iter().all(|id| !wrong.contains(id)),
+            "{view:?} {wrong:?}"
+        );
+    }
+}
+
+/// What stays of a wrong answer, case by case: `(rows, the rows of the view)`, a row as its
+/// role, its kind and its text.
+#[test]
+fn a_corrected_answer_leaves_its_words_and_nothing_else() {
+    type Row<'a> = (&'a str, &'a str, &'a str);
+    const STOP: &str = r#"{"name":"stop","arguments":{"reason":"r"}}"#;
+    let bad = foreign_call();
+    let looped = crate::model_format::fill(
+        crate::model_format::texts::REPEAT_NOTICE,
+        &[("text", "again"), ("seen", "9")],
+    );
+    let broken = |said: &str| format!("{said}\n{bad}");
+    let on_top = |said: &str| format!("{said}\n\n{DONE}");
+    let (one, two, fence) = (broken("One."), broken("Two."), "```\ncode");
+    let again = on_top("One.");
+    let wrapped = format!("A <b> tag. One.<calls>{bad}");
+    let (a, u) = ("assistant", "user");
+    let (wrong, note) = ("attempt", "[malformed call]");
+    let cases: Vec<(&str, Vec<Row>, Vec<(&str, &str, String)>)> = vec![
+        (
+            "a broken call goes, the words before it stay on the right answer",
+            vec![(a, wrong, &one), (u, wrong, note), (a, "", DONE)],
+            vec![(a, "", on_top("One."))],
+        ),
+        (
+            "markup that touches the broken call goes with it, other markup stays",
+            vec![(a, wrong, &wrapped), (u, wrong, note), (a, "", DONE)],
+            vec![(a, "", on_top("A <b> tag. One."))],
+        ),
+        (
+            "a report with no call is what the answer after it says",
+            vec![
+                (a, wrong, "The report."),
+                (u, wrong, "[no call]"),
+                (a, "", DONE),
+            ],
+            vec![(a, "", on_top("The report."))],
+        ),
+        (
+            "two wrong answers: both are kept, in order",
+            vec![
+                (a, wrong, &one),
+                (u, wrong, note),
+                (a, wrong, &two),
+                (u, wrong, note),
+                (a, "", DONE),
+            ],
+            vec![(a, "", on_top("One.\n\nTwo."))],
+        ),
+        (
+            "what is said again stands once",
+            vec![
+                (a, wrong, &one),
+                (u, wrong, note),
+                (a, wrong, &one),
+                (u, wrong, note),
+                (a, "", &again),
+            ],
+            vec![(a, "", on_top("One."))],
+        ),
+        (
+            "an answer that repeated itself leaves nothing",
+            vec![
+                (a, wrong, "again again"),
+                (u, wrong, &looped),
+                (a, "", DONE),
+            ],
+            vec![(a, "", DONE.to_string())],
+        ),
+        (
+            "a broken call with no word leaves nothing",
+            vec![(a, wrong, &bad), (u, wrong, note), (a, "", DONE)],
+            vec![(a, "", DONE.to_string())],
+        ),
+        (
+            "no answer follows (the pass failed): the words stay where they were",
+            vec![
+                (a, wrong, &one),
+                (u, wrong, note),
+                (u, "error", "failed"),
+                (u, "", "next"),
+                (a, "", DONE),
+            ],
+            vec![
+                (a, wrong, "One.".into()),
+                (u, "error", "failed".into()),
+                (u, "", "next".into()),
+                (a, "", DONE.into()),
+            ],
+        ),
+        (
+            "words that would hide the call of the answer stay a row of their own",
+            vec![(a, wrong, fence), (u, wrong, "[no call]"), (a, "", DONE)],
+            vec![(a, wrong, fence.into()), (a, "", DONE.into())],
+        ),
+        (
+            "a stop corrects nothing",
+            vec![
+                (a, wrong, &one),
+                (u, wrong, note),
+                (a, "", STOP),
+                (u, "", "next"),
+            ],
+            vec![
+                (a, wrong, one.clone()),
+                (u, wrong, note.into()),
+                (a, "", STOP.into()),
+                (u, "", "next".into()),
+            ],
+        ),
+        (
+            "nor does a stopped answer, or prose",
+            vec![
+                (a, wrong, &one),
+                (u, wrong, note),
+                (a, "", "[stopped by x]\nhalf a"),
+                (a, "", "prose"),
+            ],
+            vec![
+                (a, wrong, one.clone()),
+                (u, wrong, note.into()),
+                (a, "", "[stopped by x]\nhalf a".into()),
+                (a, "", "prose".into()),
+            ],
+        ),
+        (
+            "the right answer after a stop does, and a later wrong answer waits for its own",
+            vec![
+                (a, wrong, &one),
+                (u, wrong, note),
+                (a, "", STOP),
+                (u, "", "next"),
+                (a, "", DONE),
+                (a, wrong, &two),
+                (u, wrong, note),
+            ],
+            vec![
+                (a, "", format!("One.\n\n{STOP}")),
+                (u, "", "next".into()),
+                (a, "", DONE.into()),
+                (a, wrong, two.clone()),
+                (u, wrong, note.into()),
+            ],
+        ),
+    ];
+    let d = crate::dialect::for_model("", None);
+    for (what, rows, view) in cases {
+        let stored: Vec<Value> = (1..)
+            .zip(&rows)
+            .map(|(id, (role, kind, text))| {
+                let mut r = json!({"id": id, "role": role, "content": text});
+                if !kind.is_empty() {
+                    r["kind"] = json!(kind);
+                }
+                r
+            })
+            .collect();
+        let (left, gone) = crate::machine::without_corrected(stored.clone(), d);
+        let got: Vec<(&str, &str, String)> = left
+            .iter()
+            .map(|r| {
+                let field = |k: &str| r[k].as_str().unwrap_or("");
+                (field("role"), field("kind"), text_of(r).to_string())
+            })
+            .collect();
+        assert_eq!(got, view, "{what}");
+        let kept: Vec<i64> = left.iter().filter_map(|r| r["id"].as_i64()).collect();
+        assert!(
+            stored
+                .iter()
+                .filter_map(|r| r["id"].as_i64())
+                .all(|id| kept.contains(&id) != gone.contains(&id)),
+            "{what}: every row stays or is told gone"
+        );
+    }
+}
+
 /// A send that does not wait for the chat to go quiet (a held pass would never).
 async fn raw_send(rig: &Rig, text: &str) -> Value {
     fantastic_kernel::test_support::send_settled(

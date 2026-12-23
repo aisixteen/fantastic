@@ -124,7 +124,7 @@ fn fold(
     Box::pin(async move {
         crate::steps::history(&a, &kk, (), move |(), rows| async move {
             let Ok(rows) = rows else { return next().await };
-            let view_doc = crate::memory::cached_view(&me, &k);
+            let (rows, view_doc) = crate::machine::history_of(rows, &me, &k);
             let listed = crate::machine::listed_entries(&rows, view_doc.as_ref());
             let view = crate::machine::render_history(&rows, listed.as_deref());
             let Some(at) = view

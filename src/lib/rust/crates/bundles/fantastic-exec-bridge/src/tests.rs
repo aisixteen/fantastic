@@ -2748,17 +2748,68 @@ async fn spawn_failure_text_names_errno_and_command() {
     assert_eq!(r["reason"], "transport_error");
 }
 
-/// A whole shell line given as `command` fails as one file name: the caller's own
-/// wrong argument (`bad_arg`, `arg: command`), and the refusal says how a line is
-/// given: the executable alone, or `sh` with `-c`.
+/// A whole shell line as `command`, with no `args`, runs: quotes, pipes and `&&` are the
+/// shell's. The allowlist reads it as the `sh -c LINE` it is, so a leg that permits one
+/// program runs no line that only begins with it.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_shell_line_as_command_is_told_how_to_run() {
+async fn a_shell_line_as_command_runs_and_is_matched_as_sh_c() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a) = mk_kernel(&tmp).await;
+    let line = "printf '%s\\n' 'a b' c | wc -l && echo \"x  y\"";
+    let r = started(&kernel, &a, json!({"type": "run", "command": line})).await;
+    assert_eq!(r["exit_code"], json!(0), "{r}");
+    let lines = &r["announced"]["lines"];
+    assert_eq!(
+        (&lines[0]["line"], &lines[1]["line"]),
+        (&json!("2"), &json!("x  y")),
+        "{r}"
+    );
+
+    let tmp = TempDir::new().unwrap();
+    let mut meta = Map::new();
+    meta.insert("allowed".to_string(), json!(["echo( .*)?"]));
+    let (kernel, a) = mk_kernel_with(&tmp, meta).await;
+    let r = started(
+        &kernel,
+        &a,
+        json!({"type": "run", "command": "echo x; touch made"}),
+    )
+    .await;
+    assert_eq!(r["reason"], json!("unauthorized"), "{r}");
+    let said = r["error"].as_str().unwrap_or_default();
+    assert!(said.contains("sh -c 'echo x; touch made'"), "{r}");
+    assert!(said.contains("`args`"), "{r}");
+}
+
+/// A program whose own path holds a space is that program, not a line.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_program_with_a_space_in_its_path_is_no_line() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a) = mk_kernel(&tmp).await;
+    let prog = tmp.path().join("my echo");
+    std::os::unix::fs::symlink("/bin/echo", &prog).unwrap();
+    let r = started(
+        &kernel,
+        &a,
+        json!({"type": "run", "command": prog.to_string_lossy()}),
+    )
+    .await;
+    assert_eq!(r["exit_code"], json!(0), "{r}");
+}
+
+/// Several words as `command` beside `args` fail as one file name: the caller's own
+/// wrong argument (`bad_arg`, `arg: command`), and the refusal says how a program and
+/// how a line is given.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn several_words_as_command_beside_args_are_told_how_to_run() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
     let r = started(
         &kernel,
         &a.clone(),
-        json!({"type": "run", "command": "ls; git status"}),
+        json!({"type": "run", "command": "git status", "args": ["-s"]}),
     )
     .await;
     assert_eq!(
@@ -2768,7 +2819,7 @@ async fn a_shell_line_as_command_is_told_how_to_run() {
     );
     let hint = r["hint"].as_str().unwrap_or_default();
     assert!(
-        hint.contains("executable alone") && hint.contains("[\"-c\", LINE]"),
+        hint.contains("executable alone") && hint.contains("whole into `command`"),
         "{r}"
     );
 }

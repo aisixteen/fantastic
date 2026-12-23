@@ -1,0 +1,10 @@
+# WHAT to measure and HOW LONG to allow. NO MODEL: a scripted OpenAI-compatible server plays the
+# model of the kernel's own ai_chat.tools chat over a vllm_backend provider, driven over web_rest.
+id: drop_corrected
+group: kernel
+title: "`drop_corrected` (#1333): once a wrong answer is corrected, its broken call and the note leave the requests, what it said opens the next answer, and the next request is the one before it plus the new messages, byte for byte, over a restart too; the store keeps the wrong answer"
+runner: probe.rs
+runtimes: [rust]
+costs: free
+limits:
+  idle_seconds: 120

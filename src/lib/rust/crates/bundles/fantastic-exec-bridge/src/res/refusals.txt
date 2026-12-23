@@ -1,5 +1,5 @@
 @@ command_one_program
- — `command` is ONE program and is quoted as one word; put its arguments in `args` (a list), e.g. command=python3 args=["-c", "print(1)"]
+ — a line in `command` runs as `sh -c LINE`; to run one program, name it alone in `command` and put its arguments in `args` (a list), e.g. command=python3 args=["-u", "x.py"]
 
 @@ none_allowed
 exec_bridge: no commands are allowed on this leg — an operator must set `allowed=[<regex>, ...]` naming what may run
@@ -41,7 +41,7 @@ update_agent {agent_id} inherit_env=["PATH"] (or env={{"PATH": …}}), or start 
 exec_bridge: spawn failed: {error}
 
 @@ command_alone_hint
-`command` is the executable alone and each argument one item of `args`; no shell reads it. A shell line runs as `command` "sh", `args` ["-c", LINE], where `allowed` permits it
+beside `args`, `command` is the executable alone and each argument one item of `args`. A shell line goes whole into `command`, with no `args`
 
 @@ child_exited
 exec_bridge: child exited before it could be tracked

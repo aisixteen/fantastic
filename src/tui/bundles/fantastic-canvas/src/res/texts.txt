@@ -1,0 +1,2 @@
+@@ create.line_hint
+the canvas does not hold that line, you may: call `subagent` on {asker} with parent_id={canvas}, the id, and the rest of this record (handler_module, can and its own fields) in `fields`

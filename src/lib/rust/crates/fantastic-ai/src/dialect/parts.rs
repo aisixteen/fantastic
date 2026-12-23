@@ -7,7 +7,7 @@ use super::markup::{self, OpenTag};
 use super::{native, scan, strays, Body, Call};
 use crate::grammar::Grammar;
 use crate::model_format::fill;
-use crate::model_format::texts::FAULT_NO_OPENER;
+use crate::model_format::texts::{FAULT_NO_OPENER, FAULT_OPENER_WRONG};
 
 /// The bytes `start..end` of a text.
 pub type Span = (usize, usize);
@@ -222,7 +222,14 @@ pub(super) fn read(id: &str, g: &'static Grammar, form: &Blocks, text: &str) -> 
     let (mut tick, mut tilde) = (Next::of("`"), Next::of("~~~"));
     let mut think = Next::of(g.think_open());
     let mut around: Vec<Around<'_>> = Vec::new();
-    let (mut i, mut m) = (from, 0usize);
+    // a whole call of our JSON form with no opener of `form` before it: what its values hold
+    // is no code, no thought and no marker
+    let bare: Vec<Span> = scan(g, text)
+        .into_iter()
+        .filter(|f| matches!(f.body, Body::Call(_)))
+        .map(|f| (f.start, f.end))
+        .collect();
+    let (mut i, mut m, mut b) = (from, 0usize, 0usize);
     loop {
         while marks.get(m).is_some_and(|k| k.at < i) {
             m += 1;
@@ -238,6 +245,13 @@ pub(super) fn read(id: &str, g: &'static Grammar, form: &Blocks, text: &str) -> 
         .flatten()
         .min();
         let Some(at) = first else { break };
+        while bare.get(b).is_some_and(|c| c.1 <= at) {
+            b += 1;
+        }
+        if let Some((_, end)) = bare.get(b).filter(|c| c.0 >= i && c.0 <= at) {
+            i = *end;
+            continue;
+        }
         if text[at..].starts_with(g.think_open()) {
             let body = at + g.think_open().len();
             let end = text[body..]
@@ -371,16 +385,43 @@ pub(super) fn read(id: &str, g: &'static Grammar, form: &Blocks, text: &str) -> 
                 rest.blank((read[0].start, read[1].end));
                 parts.extend(read);
             }
-            None => parts.push(p),
+            // an opener written wrong before it is the call's too
+            None => parts.push(Part {
+                start: p.start - begun(form, &left[..p.start]).map_or(0, |(n, _)| n),
+                ..p
+            }),
         }
     }
     parts.extend(strays::closers(&form.closers, rest.text(), &around));
     whole(text, parts)
 }
 
+/// The opener of `form` that `before`, the text ahead of a call, ends with begun and not ended
+/// (`<call`) or with another mark in its last char's place (`<call=`): how many bytes of
+/// `before` are its, and the opener it was meant as.
+fn begun<'f>(form: &'f Blocks, before: &str) -> Option<(usize, &'f str)> {
+    form.openers.iter().find_map(|open| {
+        let cut = (2..open.len())
+            .rev()
+            .filter_map(|n| open.get(..n))
+            .find(|o| before.ends_with(o))
+            .map(str::len);
+        let wrong = || {
+            let head = before.trim_end();
+            let last = head.chars().next_back().filter(|c| !c.is_alphanumeric())?;
+            let mut stem = open.trim_end().chars();
+            stem.next_back()?;
+            let stem = stem.as_str();
+            let at = head.len() - last.len_utf8();
+            (stem.len() > 2 && head[..at].ends_with(stem)).then(|| before.len() - at + stem.len())
+        };
+        cut.or_else(wrong).map(|n| (n, *open))
+    })
+}
+
 /// The call `p` of our JSON form, when a closer of `form` that ends no marker `around` it
 /// follows it and the two are a block of the form once its opener stands before them: the
-/// call, with what is there of its opener, and the closer, told as the opener's place.
+/// call, and what is told of its opener, at what is there of it or else at the closer.
 fn unopened(
     form: &Blocks,
     left: &str,
@@ -399,15 +440,21 @@ fn unopened(
         let (Some((_, What::Calls(calls))), None) = (pieces.next(), pieces.next()) else {
             return None;
         };
-        // an opener begun and not ended is the call's too
-        let begun = (2..open.len())
-            .rev()
-            .filter_map(|n| open.get(..n))
-            .find(|o| left[..p.start].ends_with(o))
-            .map_or(0, str::len);
+        if let Some((n, meant)) = begun(form, &left[..p.start]) {
+            let start = p.start - n;
+            let wrote = left[start..p.start].trim_end();
+            let tags = [("wrote", wrote), ("tag", meant.trim_end())];
+            return Some([
+                Part::new(
+                    (start, p.start),
+                    What::Fault(fill(FAULT_OPENER_WRONG, &tags), Vec::new()),
+                ),
+                Part::new((p.start, end), What::Calls(calls)),
+            ]);
+        }
         let why = fill(FAULT_NO_OPENER, &[("tag", open.trim_end())]);
         Some([
-            Part::new((p.start - begun, p.end), What::Calls(calls)),
+            Part::new((p.start, p.end), What::Calls(calls)),
             Part::new((p.end, end), What::Fault(why, Vec::new())),
         ])
     })

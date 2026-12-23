@@ -26,10 +26,10 @@ Tear down every job of this agent before the kernel stops; sent by the kernel at
 Spawn a command in the BACKGROUND and ack at once with {job_id, status: running, pty}. When the job EXITS the caller gets ONE message, `[exec job N ended]` and run's result {job_id, status, exit_code, lines}, the last 200 lines; a caller with no `send` verb, or the operator, gets none. While it runs, use its job_id with status, tail, grep, write, stop, or cancel. The FULL line (command + args) must fullmatch one of the record's `allowed` regexes, or be the shell line the record's `shell` permits. Where it runs and with what environment are the record's, never the call's.
 
 @@ verb.start.command
-The executable ALONE (e.g. `grep`). On a PTY start, absent = the child's $SHELL, and with no `args` the record's whole shell line (`$SHELL -l` under shell="login").
+A whole shell line (`cd src && ls -la | head`), with no `args`: it runs as `sh -c LINE`. Or one executable alone, its arguments in `args`. On a PTY start, absent = the child's $SHELL, and with no `args` the record's whole shell line (`$SHELL -l` under shell="login").
 
 @@ verb.start.args
-Its arguments, one item each.
+The arguments of one executable, one item each; absent with a shell line.
 
 @@ verb.start.pty
 Run it on a terminal of this size.
@@ -44,10 +44,10 @@ Height in rows.
 Start a command; its reply comes when it EXITS: {job_id, status, exit_code, lines, printed, dropped}, the last `tail` lines; `dropped` counts the printed lines the reply leaves out, those before the last `tail` and those older than the 256 KiB ring. The call's own deadline bounds it. For a long or interactive job use start. Read files with files.read, not run.
 
 @@ verb.run.command
-The executable ALONE.
+A whole shell line (`cd src && ls -la | head`), with no `args`: it runs as `sh -c LINE`. Or one executable alone, its arguments in `args`.
 
 @@ verb.run.args
-Its arguments, one item each.
+The arguments of one executable, one item each; absent with a shell line.
 
 @@ verb.run.tail
 How many of its last lines come back.

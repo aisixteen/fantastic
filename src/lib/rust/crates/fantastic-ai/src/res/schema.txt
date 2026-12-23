@@ -121,6 +121,9 @@ Every stored row, in order: no autofold, no cache marks.
 @@ record.ChatRecord.caching.anyOf0.oneOf1
 Every stored row, in order, autofolded, with the provider's cache marks where the backend places them.
 
+@@ record.ChatRecord.drop_corrected
+`true` leaves a wrong answer's broken calls and the note that asked again out of the model's view once it has answered right; what it said stays, on top of the answer after it, and their rows stay in the store.
+
 @@ record.ChatRecord.context_titles
 `true` teaches the titles how-to: a stripped body keeps its title.
 

@@ -408,14 +408,15 @@ pub(crate) fn fs_refusal(verb: &str, arg: &str, root: &Path, path: &str, e: Stri
 }
 
 /// The caller's path `arg` refused as absolute or leading out of the clamped `root`:
-/// `bad_arg`, its text saying paths are relative to the root and naming it.
+/// `bad_arg`, its text saying paths are relative to the root and naming it; for a file that
+/// is elsewhere, the hint says what reads one.
 pub(crate) fn path_refusal(verb: &str, arg: &str, root: &Path, path: &str) -> Value {
     let key = if is_absolute(path) {
         "path_absolute"
     } else {
         "path_out_of_root"
     };
-    rf::bad(
+    let mut v = rf::bad(
         verb,
         arg,
         &REFUSALS.render(
@@ -425,7 +426,11 @@ pub(crate) fn path_refusal(verb: &str, arg: &str, root: &Path, path: &str) -> Va
                 ("hint", &fantastic_fs::not_found_hint(root, path)),
             ],
         ),
-    )
+    );
+    if !Path::new(path).starts_with(root) {
+        rf::with(&mut v, "hint", json!(REFUSALS.text("elsewhere_hint")));
+    }
+    v
 }
 
 /// The record's `readonly` flag (declared a boolean with its default).

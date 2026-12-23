@@ -1,7 +1,7 @@
 //! THE END OF AN ANSWER (#947, owner 2026-12-08): an answer ends at the FIRST of
 //! - the first `done` or `stop` call: nothing after it is read;
-//! - the same call (name and arguments) finished [`REPEATS`] times in a row: nothing of
-//!   the answer runs, it is re-asked once with a note naming the call;
+//! - the same call (name and arguments) finished [`REPEATS`] times, in a row or with others
+//!   between: nothing of the answer runs, it is re-asked once with a note naming the call;
 //! - the same call block that cannot run (malformed) finished [`REPEATS`] times in a row:
 //!   nothing after it is read; the read tells the bad blocks.
 //!
@@ -26,7 +26,7 @@ use crate::dialect::{Part, What};
 use crate::tool_parse::from_call::tool_call;
 use crate::tool_parse::ToolCall;
 
-/// The same call this many times in a row ends the answer.
+/// The same call this many times in one answer ends it.
 pub(crate) const REPEATS: usize = 3;
 /// The tail of the stream never read live: a marker may still be forming there.
 pub(crate) const HOLD: usize = 32;
@@ -40,7 +40,7 @@ pub(crate) enum End {
     Terminal,
     /// The same finished block that cannot run, [`REPEATS`] times in a row.
     Malformed,
-    /// The named call, [`REPEATS`] times in a row.
+    /// The named call, [`REPEATS`] times.
     Repeat(String),
 }
 
@@ -74,7 +74,7 @@ fn first_end(calls: &[ToolCall]) -> Option<(usize, End)> {
         if TERMINAL.contains(&c.name.as_str()) {
             return Some((i, End::Terminal));
         }
-        if i + 1 >= REPEATS && calls[i + 1 - REPEATS..i].iter().all(|p| same(p, c)) {
+        if calls[..i].iter().filter(|p| same(p, c)).count() + 1 >= REPEATS {
             return Some((i, End::Repeat(c.name.clone())));
         }
     }

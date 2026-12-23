@@ -43,6 +43,9 @@ pub struct ChatRecord {
     pub model: Option<String>,
     /// How the conversation is kept in the model's view; `provider_cache` asks the provider for its cache markers.
     pub caching: Option<crate::record::CachingMode>,
+    /// `true` leaves a wrong answer's broken calls and the note that asked again out of the model's view once it has answered right; what it said stays, on top of the answer after it, and their rows stay in the store.
+    #[schemars(default = "default_off")]
+    pub drop_corrected: Option<bool>,
     /// `true` teaches the titles how-to: a stripped body keeps its title.
     #[schemars(default = "default_off")]
     pub context_titles: Option<bool>,

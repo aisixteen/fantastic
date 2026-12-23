@@ -528,7 +528,7 @@ async fn two_writers_same_outcome() {
     assert!(model.stops[0].get("errors").is_none(), "{}", model.stops[0]);
 }
 
-/// THE REPEAT (#947): an answer writing the same call three times in a row runs none of
+/// THE REPEAT (#947): an answer writing the same call three times runs none of
 /// it; the model is re-asked once with the note naming the call.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_repeated_call_runs_nothing_and_is_re_asked() {
