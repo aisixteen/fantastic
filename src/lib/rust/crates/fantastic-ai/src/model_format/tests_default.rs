@@ -678,6 +678,16 @@ fn bare_send_arguments_are_reported_with_the_call_written_out() {
         bad.contains(&opener(crate::dialect::XML_ID)) && bad.contains("\"path\":\"a.md\""),
         "{bad}"
     );
+    // the tool named beside its arguments is no argument of the call shown
+    for (from, to) in [
+        ("{\"routing\"", "{\"tool\":\"send\",\"routing\""),
+        (",\"type\"", ",\"name\":\"send\",\"type\""),
+    ] {
+        let named = bare.replace(from, to);
+        let shown = read(&named, of(crate::dialect::XML_ID)).bad.expect("re-asked");
+        let call = |told: &str| told.split("your block:").next().map(str::to_string);
+        assert_eq!(call(&shown), call(&bad), "{named}");
+    }
     let ours = read(bare, of(DEFAULT));
     let bad = ours.bad.expect("json: re-asked");
     assert!(
@@ -702,18 +712,23 @@ fn bare_send_arguments_are_reported_with_the_call_written_out() {
         told.contains("no tool named around them") && !told.contains("write it as:"),
         "{told}"
     );
-    // a JSON value with only one of the two keys is prose, not a call
-    assert_eq!(
-        read(
-            "The routing was {\"routing\":{\"target_id\":\"notes\"}} as planned.",
-            of(DEFAULT)
-        )
-        .bad
-        .is_some(),
-        read("The routing was as planned.", of(DEFAULT))
-            .bad
-            .is_some()
-    );
+    // a JSON value with only one of the two keys, or a `routing` that names no target, is
+    // prose, not a call
+    for prose in [
+        r#"{"routing":{"target_id":"notes"}}"#,
+        r#"{"routing":"ospf","area":0}"#,
+        r#"{"routing":{"protocol":"ospf"},"area":0}"#,
+    ] {
+        assert_eq!(
+            read(&format!("The routing was {prose} as planned."), of(DEFAULT))
+                .bad
+                .is_some(),
+            read("The routing was as planned.", of(DEFAULT))
+                .bad
+                .is_some(),
+            "{prose}"
+        );
+    }
 }
 
 // `routing` written as JSON text in an xml call is refused by its name; the call is written out
