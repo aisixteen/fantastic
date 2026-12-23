@@ -49,8 +49,8 @@ select is the AI's `update_agent {id: prev_follow, path}`.
     p4-p7: a touchpad's pinch zooms what the view shows and leaves the page as it is. The picture by
     Chrome's own pinch, past the pane too: the pane scrolls, the spot under the pointer stays there,
     and a picture written over it is drawn at that zoom and that place. The PDF by the gesture events
-    Safari sends, made by the test (its viewer gets twice the width; Chrome's viewer takes a pinch
-    itself). Then both are hidden again.
+    Safari sends, made by the test: its viewer is drawn twice as large, then half as large with the
+    room to fill the pane (Chrome's viewer takes a pinch itself). Then both are hidden again.
 12. the three views the probe placed (tree, pinned preview, follower) deleted by the canvas's
     `delete`, as the page deletes a cell (no restart), and their records gone from the disk: the
     bridge's holds name none of

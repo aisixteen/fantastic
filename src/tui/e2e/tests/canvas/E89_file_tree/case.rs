@@ -291,10 +291,11 @@ async fn run(rig: &mut Rig, r: &mut Pre<'_>, info: &mut Map<String, Value>) -> R
         let kept = || async { Ok(matches!((&held[..5], &place().await?[..5]), (&[w, _, _, left, top], &[now, _, _, l, t]) if near(now / w, 1.2, 0.01) && near(l, left, 1.5) && near(t, top, 1.5))) };
         r.set("p6 the picture changed on disk is drawn at the zoom and the place it has", pg.until_fn(10.0, kept).await?);
         info.insert("p6".into(), json!(place().await?));
-        // Safari says a pinch as gesture events, which this browser does not have: made here. [all taken, the viewer's width in panes]
-        let safari = "(b) => { const o = b.shadowRoot.querySelector('object'); const q = o.getBoundingClientRect(); const say = (type, scale) => !o.dispatchEvent(Object.assign(new Event(type, {bubbles: true, cancelable: true, composed: true}), {scale, clientX: q.x + 9, clientY: q.y + 9})); return [[say('gesturestart', 1), say('gesturechange', 1.5), say('gesturechange', 2), say('gestureend', 2)].every(Boolean), o.offsetWidth / o.parentElement.clientWidth]; }";
+        // Safari says a pinch as gesture events, which this browser does not have: made here, to twice, then to half the size it opens
+        // at. Each: [all taken, how many times as large the viewer is drawn, the width of its sheet and of all there is to scroll, in panes]
+        let safari = "(b) => { const o = b.shadowRoot.querySelector('object'); const pane = b.shadowRoot.querySelector('.pv-pages'); const pinch = (...scales) => { const p = pane.getBoundingClientRect(); const say = (type, scale) => !o.dispatchEvent(Object.assign(new Event(type, {bubbles: true, cancelable: true, composed: true}), {scale, clientX: p.x + 9, clientY: p.y + 9})); const taken = [say('gesturestart', 1), ...scales.map((s) => say('gesturechange', s)), say('gestureend', scales.at(-1))].every(Boolean); const q = o.getBoundingClientRect(); const two = (v) => Math.round(v * 100) / 100; return [taken, two(q.width / p.width * pane.offsetWidth / o.offsetWidth), two(o.parentElement.offsetWidth / pane.clientWidth), two(pane.scrollWidth / pane.clientWidth)]; }; return [pinch(1.5, 2), pinch(0.5, 0.25)]; }";
         let pinched = ui.cell(PDF).body().eval(safari).await?;
-        r.set("p7 Safari's pinch over the PDF makes its viewer twice as wide as the pane, and is not the page's", pinched == json!([true, 2]));
+        r.set("p7 Safari's pinch over the PDF draws its viewer larger, or smaller with the room to fill the pane, and is not the page's", pinched == json!([[true, 2, 2, 2], [true, 0.5, 1, 1]]));
         info.insert("p7".into(), pinched);
         for id in [PDF, PIC] {
             rig.page_call(CANVAS, CANVAS, json!({"type": "hide", "id": id})).await?;

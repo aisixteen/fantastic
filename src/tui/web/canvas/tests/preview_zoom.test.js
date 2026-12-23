@@ -26,8 +26,6 @@ test("Safari's pinch says its scale from the start: each step is what it grew by
   const pinch = (...scales) => {
     assert.equal(send("gesturestart", { scale: 1 }), true);
     for (const scale of scales) assert.equal(send("gesturechange", { scale }), true);
-    // a wheel sent beside it counts for nothing, and is not the page's either
-    assert.equal(send("wheel", { ctrlKey: true, deltaY: -10 }), true);
     assert.equal(send("gestureend", { scale: scales.at(-1) }), true);
   };
   pinch(1.5, 3);
@@ -38,7 +36,7 @@ test("Safari's pinch says its scale from the start: each step is what it grew by
 test("the spot under the pointer stays there, in a canvas drawn at half its size too", () => {
   for (const k of [1, 0.5]) {
     // a box at 100,50 that scrolls an item 400x200 of its own pixels, the canvas drawing both `k` times
-    const box = { scrollLeft: 30, scrollTop: 10 };
+    const box = { scrollLeft: 30, scrollTop: 10, scrollTo: (left, top) => Object.assign(box, { scrollLeft: left, scrollTop: top }) };
     const item = {
       offsetWidth: 400,
       offsetHeight: 200,

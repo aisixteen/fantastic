@@ -44,7 +44,8 @@ const CSS = `
   .preview-view .pv-img, .preview-view .pv-pages { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
   .preview-view .pv-img { display: grid; place-items: center; padding: 8px; }
   .preview-view .pv-img img { max-width: 100%; max-height: 100%; object-fit: contain; }
-  .preview-view object.pv-pdf { display: block; margin: 0 auto; border: 0; }
+  .preview-view .pv-sheet { width: 100%; height: 100%; overflow: clip; }
+  .preview-view object.pv-pdf { display: block; width: 100%; height: 100%; transform-origin: 0 0; border: 0; }
   /* a folder's entries */
   .preview-view .pv-dir { flex: 1; overflow: auto; padding: 6px 0; }
   .preview-view .pv-dir .e { display: flex; gap: 10px; padding: 2px 12px; }

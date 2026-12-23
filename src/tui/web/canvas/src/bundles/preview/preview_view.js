@@ -174,10 +174,10 @@ function imageSize(img, zoom) {
   box.scrollTo(scrollLeft, scrollTop);
 }
 
-/** A PDF's viewer fits its pages to its width; it is never less high than the pane. */
-function pdfSize(o, zoom) {
-  o.style.width = `${100 * zoom}%`;
-  o.style.height = `${100 * Math.max(1, zoom)}%`;
+/** The viewer a `sheet` holds, drawn `zoom` times as large. The sheet is never smaller than the pane: drawn smaller, the viewer has the room to fill it. */
+function pdfSize(sheet, zoom) {
+  sheet.style.cssText = zoom > 1 ? `width: ${100 * zoom}%; height: ${100 * zoom}%` : "";
+  sheet.firstElementChild.style.cssText = zoom === 1 ? "" : `width: ${100 / zoom}%; height: ${100 / zoom}%; transform: scale(${zoom})`;
 }
 
 /** A picture, drawn by `<img>` (an svg's scripts do not run there). */
@@ -196,12 +196,15 @@ function pdfBody(h, vm, b) {
   o.className = "pv-pdf";
   o.type = b.mime;
   o.data = h.blobUrl(b.bytes, b.mime);
-  pdfSize(o, vm.zoom);
   const none = document.createElement("div");
   none.className = "pv-card";
   none.textContent = `This browser cannot show the PDF inline (${human(b.bytes.length)}).`;
   o.appendChild(none);
-  zoomBox(h, vm, "pv-pages", pdfSize).replaceChildren(o);
+  const sheet = document.createElement("div");
+  sheet.className = "pv-sheet";
+  sheet.appendChild(o);
+  pdfSize(sheet, vm.zoom);
+  zoomBox(h, vm, "pv-pages", pdfSize).replaceChildren(sheet);
 }
 
 function dirBody(body, b) {
