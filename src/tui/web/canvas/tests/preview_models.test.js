@@ -1,12 +1,24 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { HIGHLIGHT_MAX, PAGE_LINES, TEXT_MAX, extOf, human, modeFor, refine, refused, targetOf } from "../src/bundles/preview/preview_model.js";
+import { HIGHLIGHT_MAX, PAGE_LINES, TEXT_MAX, extOf, human, modeFor, refine, refused, targetOf, wheelBy, zoomed } from "../src/bundles/preview/preview_model.js";
 import { parseInline, parseMarkdown, renderMarkdown, linkKind, resolveRel, dirOf } from "../src/bundles/preview/markdown.js";
 import { langOf, tokens } from "../src/bundles/preview/highlight.js";
 
 // THE PREVIEWER'S PURE MODELS (read only): the mode of a path, the
 // markdown parser and renderer (through a tiny DOM that records what was made)
 // and the highlighter.
+
+test("preview model: a pinch zooms a picture from the size it opens at up, a PDF down too, each to an end", () => {
+  assert.deepEqual([zoomed("image", 1, 2), zoomed("image", 1, 0.5), zoomed("image", 20, 4)], [2, 1, 32]);
+  assert.deepEqual([zoomed("pdf", 1, 2), zoomed("pdf", 1, 0.5), zoomed("pdf", 0.3, 0.5), zoomed("pdf", 4, 4)], [2, 0.5, 0.25, 5]);
+});
+
+test("preview model: the wheel events of a pinch multiply to its scale; a mouse's notch is a quarter at most", () => {
+  const by = (deltas) => deltas.reduce((z, d) => z * wheelBy(d), 1);
+  const times = (n) => Array(10).fill((-100 * Math.log(n)) / 10);
+  assert.ok(Math.abs(by(times(2)) - 2) < 1e-9 && Math.abs(by(times(0.5)) - 0.5) < 1e-9);
+  assert.deepEqual([wheelBy(-120), wheelBy(120), wheelBy(0)], [1.25, 0.75, 1]);
+});
 
 test("preview model: extOf is the lower-cased extension, none for a dot file or no dot", () => {
   assert.equal(extOf("Photo.PNG"), "png");

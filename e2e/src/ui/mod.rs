@@ -781,6 +781,26 @@ impl<'p> Part<'p> {
         Ok(())
     }
 
+    /// A touchpad's pinch over its middle: `times` 2 spreads the fingers to twice, 0.5 closes them to
+    /// half. A page that does not take it is zoomed as a whole (`visualViewport.scale`).
+    ///
+    /// # Errors
+    /// Absent, or the page's.
+    pub async fn pinch(&self, times: f64) -> crate::Result<()> {
+        let r = self
+            .rect()
+            .await?
+            .ok_or_else(|| format!("ui step `pinch {}` failed: it is absent", self.name))?;
+        self.ui
+            .pg
+            .cdp(
+                "Input.synthesizePinchGesture",
+                json!({"x": r.x + r.w / 2.0, "y": r.y + r.h / 2.0, "scaleFactor": times, "gestureSourceType": "mouse"}),
+            )
+            .await?;
+        Ok(())
+    }
+
     /// Where a pointer action `act` on it lands: its centre, once [`js::PRELUDE`]'s `hit` says
     /// the action lands on it.
     async fn point(&self, act: &str) -> crate::Result<(f64, f64)> {

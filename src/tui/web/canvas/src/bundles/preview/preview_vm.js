@@ -3,7 +3,7 @@ import { isRefusal, readAll, readBytes, said } from "../files/file_bridge.js";
 import { inRoot, nameOf, norm, parentOf, wire } from "../files/paths.js";
 import { crumbs, kindOf, metaOf, noViewHandler } from "./header_model.js";
 import { parseMarkdown, dirOf } from "./markdown.js";
-import { HIGHLIGHT_MAX, IMAGE_MAX, PAGE_LINES, PDF_MAX, extOf, human, mimeOf, modeFor, refine, targetOf } from "./preview_model.js";
+import { HIGHLIGHT_MAX, IMAGE_MAX, PAGE_LINES, PDF_MAX, extOf, human, mimeOf, modeFor, refine, targetOf, zoomed } from "./preview_model.js";
 
 // THE PREVIEWER'S VIEW-MODEL (#1100): what the preview cell is bound to and the file it loads and
 // holds live. READ ONLY: the canvas holds `list`, `read`, `read_stream`, `watch_path`, `unwatch_path` and
@@ -14,7 +14,7 @@ import { HIGHLIGHT_MAX, IMAGE_MAX, PAGE_LINES, PDF_MAX, extOf, human, mimeOf, mo
 //              (markdown as its source), local (a note the person's own action left), version (the
 //              loaded thing changed: path, agent, mode, content, text), files.selection
 //   outputs    header, note, body
-//   commands   refresh, pin, unpin, setFileMode, toggleMode, togglePin, setSource, page, say
+//   commands   refresh, pin, unpin, setFileMode, toggleMode, togglePin, setSource, zoomBy, page, say
 //   services   bridge + hub (the file agent's list/read/read_stream/watch), selfId, persist, files (the page's FilesVM)
 
 const dirRows = (entries) =>
@@ -39,6 +39,8 @@ export class PreviewVM extends ViewModel {
   /** the text shown, and the version `read` answered it at */
   text = "";
   textVersion = "";
+  /** how far a pinch took the picture or the PDF shown (1: the size it opens at); kept when the file changes on disk */
+  zoom = 1;
   /** the file was removed on disk (it is held, so it shows again if it comes back) */
   gone = false;
   /** a one-line note for the person: a watch refused, ... */
@@ -199,6 +201,7 @@ export class PreviewVM extends ViewModel {
     }
     if (t.path !== this.path) {
       this.source.value = false;
+      this.zoom = 1;
       this.gone = false;
     }
     this.path = t.path;
@@ -377,6 +380,12 @@ export class PreviewVM extends ViewModel {
 
   setSource(on) {
     this.source.value = on;
+  }
+
+  /** A pinch over the picture or the PDF: `by` times what it is. The zoom it has now. */
+  zoomBy(by) {
+    this.zoom = zoomed(this.mode, this.zoom, by);
+    return this.zoom;
   }
 
   /** A note of the person's own action (null: none); a new body clears it. */

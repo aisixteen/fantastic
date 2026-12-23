@@ -259,6 +259,19 @@ async fn run(rig: &mut Rig, r: &mut Pre<'_>, info: &mut Map<String, Value>) -> R
             Ok(framed && ui.picture_widths(PIC).await? == [70])
         };
         r.set("p3 the PDF and the picture changed on disk are drawn again", pg.until_fn(20.0, again).await?);
+        // a touchpad's pinch zooms the picture, not the page: [its width on the screen, the page's own zoom]
+        let body = ui.cell(PIC).body();
+        let looks = || async { body.eval("(b) => [b.shadowRoot.querySelector('img').getBoundingClientRect().width, visualViewport.scale]").await };
+        let was = looks().await?[0].as_f64().unwrap_or_default();
+        body.pinch(2.0).await?;
+        let twice = || async { Ok(looks().await.is_ok_and(|v| v[0].as_f64().is_some_and(|w| (w / was - 2.0).abs() < 0.02) && v[1] == 1)) };
+        r.set("p4 a touchpad's pinch over the picture zooms it, not the page", pg.until_fn(10.0, twice).await?);
+        info.insert("p4".into(), json!([was, looks().await?]));
+        // Safari says a pinch as gesture events, which this browser does not have: made here. [all taken, the viewer's width in panes]
+        let safari = "(b) => { const o = b.shadowRoot.querySelector('object'); const q = o.getBoundingClientRect(); const say = (type, scale) => !o.dispatchEvent(Object.assign(new Event(type, {bubbles: true, cancelable: true, composed: true}), {scale, clientX: q.x + 9, clientY: q.y + 9})); return [[say('gesturestart', 1), say('gesturechange', 1.5), say('gesturechange', 2), say('gestureend', 2)].every(Boolean), o.offsetWidth / o.parentElement.clientWidth]; }";
+        let pinched = ui.cell(PDF).body().eval(safari).await?;
+        r.set("p5 Safari's pinch over the PDF makes its viewer twice as wide as the pane, and is not the page's", pinched == json!([true, 2]));
+        info.insert("p5".into(), pinched);
         for id in [PDF, PIC] {
             rig.page_call(CANVAS, CANVAS, json!({"type": "hide", "id": id})).await?;
         }
