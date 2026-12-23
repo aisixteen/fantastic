@@ -130,6 +130,9 @@ pub trait Bundle: sealed::Sealed + Send + Sync {
         record: &Map<String, Value>,
     ) -> Option<String>;
 
+    /// Refuse fields this kernel cannot honour (see [`Handler::validate_in`]).
+    fn validate_in(&self, kernel: &Kernel, meta: &Map<String, Value>) -> Option<String>;
+
     /// THE RENDERER of an agent of this bundle ([`Handler::renderer`]).
     fn renderer(&self, record: &Map<String, Value>) -> Option<String>;
 
@@ -228,6 +231,9 @@ impl<T: Handler> Bundle for T {
         record: &Map<String, Value>,
     ) -> Option<String> {
         Handler::validate_meta(self, meta, record)
+    }
+    fn validate_in(&self, kernel: &Kernel, meta: &Map<String, Value>) -> Option<String> {
+        Handler::validate_in(self, kernel, meta)
     }
     fn renderer(&self, record: &Map<String, Value>) -> Option<String> {
         Handler::renderer(self, record)
@@ -382,6 +388,15 @@ pub trait Handler: Send + Sync + 'static {
         _meta: &Map<String, Value>,
         _record: &Map<String, Value>,
     ) -> Option<String> {
+        None
+    }
+
+    /// [`Self::validate_meta`] for what takes the running kernel to judge: a folder outside
+    /// its work folder. `meta` is the fields the write names, as the record types them.
+    /// Called at create and update, after [`Self::validate_meta`]; a seed written with no
+    /// kernel and a record loaded from disk are not asked, so an agent still refuses such a
+    /// value at use. Default: accept everything.
+    fn validate_in(&self, _kernel: &Kernel, _meta: &Map<String, Value>) -> Option<String> {
         None
     }
 

@@ -86,6 +86,12 @@ do not depend on the page's width.
    - a job (#1002): A (its record holds a `start` line on the seeded exec agent `c1002_exec`, which allows `sleep 15`) starts it; the exec agent's row in the list shows `1 job` while it runs and no job once it ended (9a-9c);
      A's head shows `1 job` too (#1290: from the reply to A's own `start`), and a press on it lists the job (`on c1002_exec · sleep 15`, its own row read on `c1002_exec`); once its end message is in A's rows, the head shows none (9d, 9e);
 
+10. a chat that holds `update` of the files agent's `root` and `allow` changes what it serves
+   (`update_agent`), as a lead does, with the page open: the list shows the folder it serves now
+   (10a) and follows it, a file made there and one removed (10b); a folder outside the work folder
+   is refused, the chat told and the list as it was (10c); one folder of the project served, that
+   folder alone is shown, open as it was (10d); `allow` widened again, the rest comes (10e); no reload.
+
    With `E158_SHOTS=<dir>` the probe saves the tree cell (`tree-<state>.png`) and A's and B's rows
    at 3x (`rows-<state>.png`; some also in the light view skin, `-light`) per state, and the
    mock's "Agent state" section light and dark (`mock-agent-state-<theme>.png`; the mock path is

@@ -146,6 +146,28 @@ impl Handler for FileBundle {
         views::view_refusal(meta)
     }
 
+    /// A `root` outside the folder its base names (the work folder, the state folder) is
+    /// refused at the write, where the writer reads why; a root under the bridge's own
+    /// folder (`@self`) is judged at use.
+    fn validate_in(&self, kernel: &Kernel, meta: &Map<String, Value>) -> Option<String> {
+        let raw = meta.get("root").and_then(Value::as_str)?;
+        let (base, rel) = kernel.record_root(raw, Path::new("")).ok()?;
+        fantastic_fs::resolve_root(&rel, &base).err()?;
+        let shown = |p: Result<PathBuf, String>| {
+            let p = p.unwrap_or_default();
+            let real = fantastic_bundle::realpath(&p).unwrap_or(p);
+            quote_str(&real.to_string_lossy())
+        };
+        Some(REFUSALS.render(
+            "root_outside",
+            &[
+                ("root", &quote_str(raw)),
+                ("base", &shown(Ok(base))),
+                ("state", &shown(kernel.state_dir())),
+            ],
+        ))
+    }
+
     fn name(&self) -> &str {
         "file_bridge"
     }
@@ -916,6 +938,12 @@ fn leads_to(allow: &[String], path: &str) -> bool {
         && (p == "." || allow.iter().any(|s| s.starts_with(&format!("{p}/"))))
 }
 
+/// Does the bridge show `path`: exposed, or on the way to an exposed one? What `list` shows,
+/// a watch reports.
+pub(crate) fn listed(allow: &[String], path: &str) -> bool {
+    exposed(allow, path) || leads_to(allow, path)
+}
+
 /// Where `path` actually LANDS (symlinks followed) must be under the RESOLVED
 /// form of an allow entry — entries resolved now, because the disk changes. With
 /// [`exposed`] (the path as asked) this is the both-ends rule: a link inside an
@@ -1000,8 +1028,12 @@ fn exposure(
             let p = a.path.as_str();
             gate_path("read_stream", "path", root, &allow, p)
         }
+        // a folder on the way to an exposed path is watched as it is listed
         Call::WatchPath(a) => {
             let p = a.path.as_str();
+            if leads_to(&allow, p) {
+                return None;
+            }
             gate_path("watch_path", "path", root, &allow, p)
         }
         Call::WriteStream(a) => {

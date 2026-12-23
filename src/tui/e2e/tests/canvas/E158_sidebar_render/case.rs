@@ -36,6 +36,8 @@ pub const A: &str = "c714a";
 pub const B: &str = "c714b";
 /// The exec agent A may start one job on (#1002): its row shows the live job, then drops it.
 pub const EXEC: &str = "c1002_exec";
+/// A message that has the chat change the files agent's record: the fields follow it.
+const SET_FILES: &str = "S_FILES ";
 /// The canvas: the agent that heads the two chats' group in the compact list.
 const CANVAS: &str = "canvas_root";
 /// The one line it allows, and the seconds that job runs (long enough for the chat's head to be
@@ -72,6 +74,10 @@ pub fn responder(req: &Value) -> (String, Plan) {
     }
     if last.contains("S_JOB") {
         return (format!(r#"{{"name":"send","arguments":{{"routing":{{"target_id":"{EXEC}"}},"payload":{{"type":"start","command":"sleep","args":["{JOB_SECS}"]}}}}}}{DONE}"#), Plan::default());
+    }
+    if let Some((_, fields)) = last.split_once(SET_FILES) {
+        let fields = fields.lines().next().unwrap_or_default().trim_start_matches('{');
+        return (format!(r#"{{"name":"send","arguments":{{"routing":{{"target_id":"{ROOT}"}},"payload":{{"type":"update_agent","id":"files",{fields}}}}}{DONE}"#), Plan::default());
     }
     if last.contains("S_HANDOFF") {
         return (handoff().to_string(), Plan::default());
@@ -492,7 +498,67 @@ async fn drive(rig: &mut Rig, pg: &Page, r: &mut Pre<'_>, info: &mut Map<String,
     );
 
     states(rig, pg, r, info, tag).await?;
-    job_row(rig, pg, r, info, tag).await
+    job_row(rig, pg, r, info, tag).await?;
+    served(rig, pg, r, info, tag).await
+}
+
+/// Part 10: a chat that holds `update` of the files agent's `root` and `allow` changes what it
+/// serves (`update_agent`), as a lead does, while the page is open, the Files switch on and `docs`
+/// open: the list shows the new folder and follows it, with no reload; a folder outside the work
+/// folder is refused with the way to serve it, and changes nothing. Ends with the files agent as
+/// it was.
+async fn served(rig: &Rig, pg: &Page, r: &mut Pre<'_>, info: &mut Map<String, Value>, tag: &str) -> Result<()> {
+    let ui = Ui::new(pg);
+    let (list, files) = (ui.agents_list(), ui.files());
+    // the scripted chat reads the last message: each change is sent to a chat at rest
+    let set = |fields: Value| async move {
+        let rests = || async { Ok(rig.cell_call(A, json!({"type": "status"})).await?["generating"] == json!(false)) };
+        let _ = pg.until_fn(30.0, rests).await;
+        joined(spawn_send(rig.port, &format!("{SET_FILES}{fields}"))).await
+    };
+    let has = |there: &'static [&'static str], gone: &'static [&'static str]| {
+        let files = &files;
+        async move {
+            for p in there {
+                if !files.row(p).present().await? {
+                    return Ok(false);
+                }
+            }
+            for p in gone {
+                if files.row(p).present().await? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        }
+    };
+    list.set_files(true).await?;
+    pg.until_fn(20.0, || has(&["docs"], &[])).await?;
+    if !files.row("docs/a.md").present().await? {
+        list.wheel_to(&files.row("docs")).await?;
+        files.row("docs").part("row-main").click().await?;
+    }
+    let before = pg.until_fn(20.0, || has(&["docs/a.md", "notes.txt"], &[])).await?;
+    info.insert("served: moved".into(), set(json!({"root": "docs"})).await);
+    let shown = pg.until_fn(20.0, || has(&["a.md"], &["docs", "notes.txt"])).await?;
+    info.insert("served: rows of docs".into(), json!(files.rows().await?));
+    r.set(&format!("{tag}: 10a a chat has the files agent serve another folder: the list shows that one, with no reload"), before && shown);
+    std::fs::write(rig.proj.join("docs").join("late.md"), "x")?;
+    let came = pg.until_fn(20.0, || has(&["a.md", "late.md"], &[])).await?;
+    std::fs::remove_file(rig.proj.join("docs").join("late.md"))?;
+    let went = pg.until_fn(20.0, || has(&["a.md"], &["late.md"])).await?;
+    r.set(&format!("{tag}: 10b and follows it: a file made there comes, one removed goes"), came && went);
+    info.insert("served: outside".into(), set(json!({"root": "/"})).await);
+    let told = pg.until_fn(20.0, || async { Ok(rig.cell_call(A, json!({"type": "grep", "query": "root '/' is outside"})).await?["matches"].as_array().is_some_and(|m| !m.is_empty())) }).await?;
+    r.set(&format!("{tag}: 10c a folder outside the work folder is refused, the chat told, and the list stays as it is"), told && has(&["a.md"], &["docs"]).await?);
+    info.insert("served: one folder".into(), set(json!({"root": ".", "allow": ["docs"]})).await);
+    let one = pg.until_fn(20.0, || has(&["docs", "docs/a.md"], &["a.md", "notes.txt"])).await?;
+    r.set(&format!("{tag}: 10d back on the project, showing one folder of it: that folder alone, open as it was"), one);
+    info.insert("served: all".into(), set(json!({"allow": ["."]})).await);
+    let all = pg.until_fn(20.0, || has(&["docs", "docs/a.md", "notes.txt"], &[])).await?;
+    info.insert("served: rows".into(), json!(files.rows().await?));
+    r.set(&format!("{tag}: 10e its `allow` widened: what it shows now comes, with no reload"), all);
+    Ok(())
 }
 
 /// The narrow run (#904): under 768px the page draws the column view and no sidebar
@@ -550,7 +616,7 @@ async fn make_chats(rig: &mut Rig, stub_url: &str, info: &mut Map<String, Value>
         let chat = json!({"id": id, "handler_module": "ai_chat.tools", "model": "stub", "context_window": 32768,
             "transport_retries": 1, "memory_store_id": "memory", "file_bridge_id": "prompt_file", "system_prompt_file": "prompt.md",
             "provider_id": provider,
-            "can": {"memory": mem, "prompt_file": {"call": ["read", "watch"]}, provider.as_str(): {"call": ["complete", "watch", "capabilities"]}, peer: {"call": ["send"]}, EXEC: {"call": ["start"]}}});
+            "can": {"memory": mem, "prompt_file": {"call": ["read", "watch"]}, provider.as_str(): {"call": ["complete", "watch", "capabilities"]}, peer: {"call": ["send"]}, EXEC: {"call": ["start"]}, "files": {"update": ["root", "allow"]}}});
         let backend = json!({"id": provider, "handler_module": "vllm_backend.tools", "endpoint": stub_url, "model": "stub", "context_window": 32768, "max_tokens": 4096,
             "kv_slots": 4, "kv_overflow": "evict", "memory_store_id": "memory", "can": {"memory": mem}});
         rig.seed_host_agent(FOLDER, &chat)?;
@@ -642,6 +708,7 @@ mod tests {
         assert!(pick("S_HANDOFF").0.contains(B) && pick("S_HANDOFF").0.contains("S_SLOWB"));
         assert_eq!(pick("S_ASK").0, ASK);
         assert!(pick("S_JOB").0.contains(EXEC) && pick("S_JOB").0.contains(r#""start""#));
+        assert!(pick(r#"S_FILES {"root":"docs"}"#).0.contains(r#""id":"files","root":"docs"}}}"#));
         assert_eq!(pick("anything").0, format!("ok {DONE}"));
     }
 

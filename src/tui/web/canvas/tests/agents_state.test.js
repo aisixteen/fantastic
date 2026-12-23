@@ -230,3 +230,30 @@ test("a reconnect watches the open folders again, then reads them", async () => 
   assert.deepEqual(kernel.sent("list").filter((p) => p.path !== undefined), [{ type: "watch_path", path: "." }, { type: "list", path: "." }]);
   vm.dispose();
 });
+
+// the files agent's record names another folder (`update_agent {id, root}`): its parent hears
+// `agent_updated`, so the agent list publishes `tree_changed`
+test("the files agent serves another folder: the list takes its name, and watches and reads every open folder again", async () => {
+  const replies = { ...REPLIES, watch_path: {}, unwatch_path: {} };
+  const { kernel, vm } = make(replies);
+  vm.setFiles(true);
+  vm.toggleDir("src");
+  await flush();
+  assert.deepEqual(vm.pins.value.filter((r) => r.kind === "project").map((r) => r.name), ["proj"]);
+  kernel.calls.length = 0;
+  vm.heard({ type: "tree_changed" });
+  await flush();
+  assert.deepEqual(kernel.sent("agents").filter((p) => p.path !== undefined), [], "the same folder: no file list is read again");
+  replies.reflect = { ...REPLIES.reflect, files_root: "/w/other" };
+  replies.list = { files: [{ name: "b.txt", path: "b.txt", type: "file" }] };
+  kernel.calls.length = 0;
+  vm.heard({ type: "tree_changed" });
+  await flush();
+  assert.deepEqual(vm.pins.value.filter((r) => r.kind === "project").map((r) => r.name), ["other"]);
+  assert.deepEqual(vm.lists.value["."], [{ name: "b.txt", path: "b.txt", type: "file" }]);
+  for (const path of [".", "src"]) {
+    const sent = kernel.sent("agents").filter((p) => p.path === path).map((p) => p.type);
+    assert.deepEqual(sent, ["watch_path", "list"], `${path}: watched on the new folder, then read`);
+  }
+  vm.dispose();
+});

@@ -621,6 +621,9 @@ fn stage(
     // shared entry (the declared shape of `can` included); the kernel only routes
     // the refusal. Then the `can` lines against the legal shape.
     let mut meta = bundle.check_write("create_agent", &meta, &Map::new(), None)?;
+    if let Some(why) = bundle.validate_in(kernel, &meta) {
+        return Err(crate::refusal::refusal(crate::refusal::INVALID_META, why));
+    }
     if let Some(why) = bad_can(&meta) {
         return Err(crate::refusal::refusal(crate::refusal::INVALID_META, &why));
     }
