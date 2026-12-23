@@ -138,22 +138,11 @@ fn is_text(k: &str) -> bool {
 }
 
 /// The types of a form whose arguments are texts, `args` being what a block holds: the
-/// objects of a `send`, an object or a list where one stands, else a text.
+/// objects of a `send`, else a text, which the agent called reads by its own declaration.
 fn text_types(g: &Grammar, args: &Map<String, Value>) -> Value {
     let mut props = Map::new();
-    for (k, v) in args {
-        let ty = match v {
-            Value::Object(_) => "object",
-            Value::Array(_) => "array",
-            // a parser that guesses no object leaves its JSON
-            Value::String(s) => match serde_json::from_str(s) {
-                Ok(Value::Object(_)) => "object",
-                Ok(Value::Array(_)) => "array",
-                _ => "string",
-            },
-            _ => "string",
-        };
-        props.insert(k.clone(), json!({"type": ty}));
+    for k in args.keys() {
+        props.insert(k.clone(), json!({"type": "string"}));
     }
     for k in objects(g) {
         props.insert(k.to_string(), json!({"type": "object"}));
@@ -1037,12 +1026,10 @@ impl Family {
         items
             .into_iter()
             .map(|c| {
-                Ok(Call {
-                    name: c.function.name,
-                    arguments: serde_json::from_str(&c.function.arguments).map_err(|e| {
-                        format!("{}{e}", crate::model_format::texts::FAULT_ARGS_NOT_JSON)
-                    })?,
-                })
+                let arguments = serde_json::from_str(&c.function.arguments).map_err(|e| {
+                    format!("{}{e}", crate::model_format::texts::FAULT_ARGS_NOT_JSON)
+                })?;
+                Ok(Call::of_json(self.g, &c.function.name, arguments))
             })
             .collect()
     }

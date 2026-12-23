@@ -10,5 +10,7 @@ agent's id), and `id` is also a routing name (the call's label).
   is missing, and nothing is created. (The unit twins are `fantastic-ai`
   `tests.rs` `a_routing_name_beside_the_routing_is_delivered` and
   `an_inline_send_is_refused_and_nothing_reaches_the_target`.)
+- The routing form with its `arguments` written as their JSON text (#1345): the call runs, and
+  the agent exists.
 
 Run (when the owner runs e2e): `--no-model --id payload_routing_name`.

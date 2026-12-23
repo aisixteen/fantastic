@@ -1241,6 +1241,18 @@ async fn a_record_given_as_text_is_stored_typed() {
     .await;
     assert_eq!(r["updated"], json!(true), "{r}");
     assert_eq!(meta_of(&k, "kid")["delete_lock"], json!(true));
+    // an object as its JSON text, what stands in it read by its own declaration
+    let r = op_send(
+        &k,
+        json!({"type": "update_agent", "id": "kid",
+               "can": "{\"maker\": {\"call\": \"[\\\"reflect\\\"]\"}}"}),
+    )
+    .await;
+    assert_eq!(r["updated"], json!(true), "{r}");
+    assert_eq!(
+        meta_of(&k, "kid")["can"],
+        json!({"maker": {"call": ["reflect"]}})
+    );
     let r = op_send(
         &k,
         json!({"type": "update_agent", "id": "kid", "delete_lock": "yes",

@@ -4,7 +4,8 @@
 //! (`"fields.api_key"`; a step into a list is its position, `"items.0.key"`). The handler gets the payload as sent; everything the
 //! kernel keeps or shows of the call — the call row, the state stream's
 //! `payload`/`summary`, the inbox mirrors to watchers — carries it AS SHOWN:
-//! each marked value replaced by [`SHOWN`]. A path naming nothing is skipped;
+//! each marked value replaced by [`SHOWN`]. A path that runs into a text (an object
+//! that came as its JSON text) hides that text whole; one naming nothing is skipped;
 //! `type` cannot be marked (the verb is routing, not data). A handler reads the
 //! marks as [`current_secret`] and marks its own onward send the same way.
 //! A BUNDLE may name such paths too — of a call (`Bundle::payload_secret`, added
@@ -94,7 +95,7 @@ pub fn check(marks: &[String]) -> Result<Vec<String>, Value> {
 /// one does.
 #[must_use]
 pub fn shown<'a>(payload: &'a Value, marks: &[String]) -> std::borrow::Cow<'a, Value> {
-    if !marks.iter().any(|m| hit(payload, m)) {
+    if !marks.iter().any(|m| named(payload, m).is_some()) {
         return std::borrow::Cow::Borrowed(payload);
     }
     std::borrow::Cow::Owned(shown_owned(payload.clone(), marks))
@@ -104,38 +105,39 @@ pub fn shown<'a>(payload: &'a Value, marks: &[String]) -> std::borrow::Cow<'a, V
 #[must_use]
 pub fn shown_owned(mut out: Value, marks: &[String]) -> Value {
     for mark in marks {
-        let mut steps: Vec<&str> = mark.split('.').collect();
-        let Some(leaf) = steps.pop() else { continue };
-        let mut node = Some(&mut out);
-        for key in steps {
-            node = node.and_then(|n| match n {
-                Value::Array(a) => a.get_mut(key.parse::<usize>().ok()?),
-                n => n.get_mut(key),
-            });
-        }
-        if let Some(Value::Object(m)) = node {
-            if let Some(v) = m.get_mut(leaf) {
-                *v = Value::from(SHOWN);
-            }
+        let Some(path) = named(&out, mark) else {
+            continue;
+        };
+        let slot = path.split('.').try_fold(&mut out, |n, key| match n {
+            Value::Array(a) => a.get_mut(key.parse::<usize>().ok()?),
+            n => n.get_mut(key),
+        });
+        if let Some(slot) = slot {
+            *slot = Value::from(SHOWN);
         }
     }
     out
 }
 
-/// Does `mark` name a value `payload` holds — the slot [`shown`] would replace?
-fn hit(payload: &Value, mark: &str) -> bool {
-    let mut steps: Vec<&str> = mark.split('.').collect();
-    let Some(leaf) = steps.pop() else {
-        return false;
-    };
-    let mut node = Some(payload);
-    for key in steps {
-        node = node.and_then(|n| match n {
-            Value::Array(a) => a.get(key.parse::<usize>().ok()?),
-            n => n.get(key),
-        });
+/// The path of the value [`shown`] replaces for `mark`: the whole mark when `payload` holds
+/// that field, the part of it that ends at a text when it runs into one; `None` when it
+/// names nothing.
+fn named<'m>(payload: &Value, mark: &'m str) -> Option<&'m str> {
+    let (mut node, mut end) = (payload, 0);
+    for key in mark.split('.') {
+        end += key.len();
+        let last = end == mark.len();
+        node = match node {
+            Value::Object(m) => m.get(key)?,
+            Value::Array(a) if !last => a.get(key.parse::<usize>().ok()?)?,
+            _ => return None,
+        };
+        if last || node.is_string() {
+            return Some(&mark[..end]);
+        }
+        end += 1;
     }
-    matches!(node, Some(Value::Object(m)) if m.contains_key(leaf))
+    None
 }
 
 #[cfg(test)]
@@ -164,6 +166,14 @@ mod tests {
             Cow::Borrowed(_) => panic!("a hit must cut"),
         }
         assert_eq!(p["k"], "v");
+        // a path that runs into a text hides the text, one that ends at a list's place or
+        // runs into any other value names nothing
+        let t = json!({"a": "{\"b\":1}", "l": [{"k": "v"}, "x"], "n": 7});
+        let marks = ["a.b", "a.c.d", "l.0.k", "l.1", "n.z"].map(String::from);
+        assert_eq!(
+            shown(&t, &marks).into_owned(),
+            json!({"a": SHOWN, "l": [{"k": SHOWN}, "x"], "n": 7})
+        );
         // a null value is a value: it is shown too
         let n = json!({"k": null});
         assert_eq!(

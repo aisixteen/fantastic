@@ -911,6 +911,7 @@ fn a_form_of_texts_holds_a_sends_arguments_in_one_object() {
             "{id}"
         );
         let (head, tail) = whole.split_once(object).expect("the held object");
+        // the verb's own arguments as this form writes each: a text, whatever stands in it
         let one = |name: &str, v: &str| {
             let at = head.rfind(super::native::held()).expect("its name");
             let open = head[..at].rfind('<').expect("its opener");
@@ -928,16 +929,18 @@ fn a_form_of_texts_holds_a_sends_arguments_in_one_object() {
         let shut = tail.find('<').expect("its closer");
         let end = shut + tail[shut..].find('>').expect("the closer's end") + 1;
         let flat = format!(
-            "{}{}\n{}{}",
+            "{}{}\n{}\n{}{}",
             &head[..at],
-            one("type", "read"),
-            one("path", "x.md"),
+            one("type", "write"),
+            one("path", "x.json"),
+            one("bytes", r#"{"n": [1, 2]}"#),
             &tail[end..]
         );
         let (_, back) = read_in(d, &flat).unwrap_or_else(|e| panic!("{id}: {e}\n{flat}"));
         assert_eq!(
             back[0].arguments,
-            json!({"routing": {"target_id": "a"}, "type": "read", "path": "x.md"}),
+            json!({"routing": {"target_id": "a"}, "type": "write", "path": "x.json",
+                   "bytes": r#"{"n": [1, 2]}"#}),
             "{id}: {flat}"
         );
     }
@@ -973,6 +976,54 @@ fn a_json_bodied_dialect_writes_nested_arguments_as_objects() {
         let (_, back) = read_in(d, &text).unwrap_or_else(|e| panic!("{id}: {e}\n{text}"));
         assert_eq!(back, calls, "{id}\n{text}");
     }
+}
+
+/// A call whose `arguments`, or the `routing` in them, a model writes as the JSON text of the
+/// object is that call, in every form that holds them as JSON; a text that holds no object
+/// is the fault it was.
+#[test]
+fn arguments_written_as_their_json_text_are_the_arguments() {
+    let g = Grammar::shipped();
+    let want = send_call(
+        json!({"target_id": "notes"}),
+        &json!({"type": "write", "path": "a.md", "bytes": "{\"n\":1}"}),
+    );
+    let mut of_json = 0;
+    for id in ids() {
+        let d = by_id(id);
+        let text =
+            crate::dialect::written::calls_in(d, std::slice::from_ref(&want)).expect("written");
+        // where the form writes the arguments as one JSON object
+        let object = text.match_indices('{').map(|(i, _)| i).find_map(|i| {
+            let mut de = serde_json::Deserializer::from_str(&text[i..]).into_iter::<Value>();
+            let v = de.next()?.ok()?;
+            (v == want.arguments).then(|| (i, i + de.byte_offset()))
+        });
+        let Some((at, end)) = object else { continue };
+        of_json += 1;
+        let with = |args: &Value| format!("{}{args}{}", &text[..at], &text[end..]);
+        let routing = want.arguments["routing"].to_string();
+        let mut inner = want.arguments.clone();
+        inner["routing"] = json!(routing);
+        for args in [
+            json!(want.arguments.to_string()),
+            inner.clone(),
+            json!(inner.to_string()),
+        ] {
+            let text = with(&args);
+            let (_, back) = read_in(d, &text).unwrap_or_else(|e| panic!("{id}: {e}\n{text}"));
+            assert_eq!(back, std::slice::from_ref(&want), "{id}: {text}");
+        }
+        let junk = with(&json!("[object Object]"));
+        let read = read_in(d, &junk).map(|(_, calls)| calls);
+        assert!(
+            !read.is_ok_and(|calls| calls
+                .iter()
+                .any(|c| crate::tool_parse::from_call::tool_call(g, c).is_ok())),
+            "{id}: {junk}"
+        );
+    }
+    assert!(of_json > 4, "{of_json}");
 }
 
 /// A string a model writes raw (no JSON text) is kept as its string.

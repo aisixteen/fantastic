@@ -18,6 +18,7 @@
 
 use std::io::Write as _;
 
+use fantastic_kernel::typing::object_from_text;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
@@ -95,6 +96,11 @@ pub fn main(argv: &[String]) -> ! {
 pub fn prepare(raw: &str, env: impl Fn(&str) -> Option<String>) -> Result<Value, String> {
     let mut item: Value =
         serde_json::from_str(raw).map_err(|e| format!("the item is not JSON: {e}"))?;
+    // the item or its payload written as JSON text is what that text holds
+    object_from_text(&mut item);
+    if let Some(payload) = item.get_mut("payload") {
+        object_from_text(payload);
+    }
     let obj = item
         .as_object_mut()
         .ok_or("the item must be one object {target, payload}")?;
@@ -244,6 +250,31 @@ mod tests {
         .unwrap();
         assert_eq!(item["payload"]["fields"]["api_key"], "sk-123");
         assert_eq!(item["payload"]["a"][0], "sk-123");
+    }
+
+    /// The item, or its payload, written as JSON text (a client that wrote its JSON
+    /// twice) is what the text holds; a text that holds no object is refused.
+    #[test]
+    fn an_item_written_as_text_is_the_item() {
+        let payload = json!({"type": "set", "fields": {"api_key": "$env:KEY"}});
+        let item = json!({"target": "t", "payload": payload});
+        let want = prepare(&item.to_string(), env).unwrap();
+        assert_eq!(want["payload"]["fields"]["api_key"], "sk-123");
+        let inner = json!({"target": "t", "payload": payload.to_string()});
+        for twice in [
+            json!(item.to_string()),
+            inner.clone(),
+            json!(inner.to_string()),
+        ] {
+            assert_eq!(prepare(&twice.to_string(), env).unwrap(), want, "{twice}");
+        }
+        for bad in [
+            "[object Object]",
+            "\"[1]\"",
+            r#"{"target":"t","payload":"list"}"#,
+        ] {
+            assert!(prepare(bad, env).is_err(), "{bad}");
+        }
     }
 
     #[test]

@@ -1279,6 +1279,25 @@ async fn a_gate_refused_set_leaves_no_value_in_any_row() {
     assert!(!std::fs::read_to_string(f.file()).unwrap().contains(KEY2));
 }
 
+/// `fields` that came as their JSON text are stored as the object they are, and the value
+/// is in no row: the text is hidden whole.
+#[tokio::test]
+async fn fields_given_as_json_text_are_stored_and_stay_hidden() {
+    use fantastic_kernel::test_support::rows_about;
+    let f = mk(json!({})).await;
+    declare(&f.k, json!({"openai/main": {"host": "api.openai.com"}})).await;
+    let fields = json!({"api_key": KEY2}).to_string();
+    let set = json!({"type": "set", "ref": "openai/main", "fields": fields});
+    let out = call(&f.k, set, Some("alice")).await;
+    assert_eq!(out.result["stored"], json!(true), "{}", out.result);
+    let kept = std::fs::read_to_string(f.file()).unwrap();
+    assert!(kept.contains(&format!("api_key: {KEY2}")), "{kept}");
+    for who in ["creds", "alice", "kernel"] {
+        let rows = format!("{:?}", rows_about(&f.k, &AgentId::from(who)));
+        assert!(!rows.contains(KEY2), "{who}: {rows}");
+    }
+}
+
 fn root_of(k: &Arc<Kernel>) -> String {
     k.root().expect("root").id.0.clone()
 }

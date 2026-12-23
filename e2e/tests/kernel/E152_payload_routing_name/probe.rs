@@ -16,7 +16,9 @@
 //!   2. the same call in the INLINE form (`target_id` directly among the verb's arguments, no
 //!      `routing`): the reader refuses it (one call form, #528), the refusal names what is
 //!      missing, and `made2` is never created;
-//!   3. a plain answer + `done`.
+//!   3. the routing form again, its `arguments` written as their JSON text (#1345): the call
+//!      runs, `made3` exists;
+//!   4. a plain answer + `done`.
 
 use fantastic_e2e::ai::grammar::render as grammar_call;
 use fantastic_e2e::ai::toolparse::send_routed;
@@ -38,6 +40,7 @@ const AI: &str = "ai";
 const PROV: &str = "ai_prov";
 const MADE: &str = "made";
 const MADE2: &str = "made2";
+const MADE3: &str = "made3";
 const MODEL: &str = "mock-scripted";
 
 fn made(aid: &str, extra: serde_json::Value) -> serde_json::Value {
@@ -68,7 +71,9 @@ async fn steps(hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result<()> {
     let mut inline_args = made(MADE2, json!({}));
     inline_args["target_id"] = json!("kernel");
     let inline = grammar_call("send", &inline_args);
-    let script = [routed, inline, format!("Saw both. {DONE}")];
+    let mut twice: serde_json::Value = serde_json::from_str(&send_routed(&json!({"target_id": "kernel"}), &made(MADE3, json!({}))))?;
+    twice["arguments"] = json!(twice["arguments"].to_string());
+    let script = [routed, inline, twice.to_string(), format!("Saw them. {DONE}")];
     let rec = hk
         .create(json!({"parent_id": "rest", "handler_module": "vllm_backend.tools", "max_tokens": 8192, "id": PROV, "endpoint": m.url(),
                        "model": MODEL, "context_window": 262144, "kv_slots": 4, "kv_overflow": "evict",
@@ -78,9 +83,9 @@ async fn steps(hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result<()> {
     let rec = hk
         .create(json!({"parent_id": "rest", "handler_module": "ai_chat.tools", "id": AI, "provider_id": PROV, "model": MODEL,
                        "context_window": 262144, "memory_store_id": "memory",
-                       // the AI may create exactly these two ids under `rest`, as ram stores;
+                       // the AI may create exactly these three ids under `rest`, as ram stores;
                        // `rest` hands the line out from its own `create *` on itself
-                       "can": {"rest": create(&[MADE, MADE2], json!({"ram_store.tools": {"*": "*"}})),
+                       "can": {"rest": create(&[MADE, MADE2, MADE3], json!({"ram_store.tools": {"*": "*"}})),
                                "memory": all(), PROV: provider()}}))
         .await?;
     c.need(rec["id"] == AI, format!("create {AI}: {}", short(&rec, 200)));
@@ -112,5 +117,9 @@ async fn steps(hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result<()> {
            && !fantastic_e2e::value::truthy(&rec2),
            format!("the inline call is refused, told what it lacks, and creates nothing: {:?} {rec2}",
                    fantastic_e2e::value::cut(&u[2], 300)));
+    // 3 · arguments written as their JSON text are the arguments
+    let rec3 = record(hk, MADE3).await?;
+    c.need(rec3["id"] == MADE3 && u[3].contains(MADE3) && !u[3].to_lowercase().contains("error"),
+           format!("the call whose arguments came as a JSON text ran: {:?} {rec3}", fantastic_e2e::value::cut(&u[3], 300)));
     Ok(())
 }
