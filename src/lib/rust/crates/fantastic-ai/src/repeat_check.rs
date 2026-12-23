@@ -384,7 +384,7 @@ mod tests {
             let calls: String = (0..40)
                 .map(|n| {
                     format!(
-                        "{mark}{{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"files\"}},\"payload\":{{\"type\":\"read\",\"path\":\"{n}\"}}}}}}\n"
+                        "{mark}{{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"files\"}},\"type\":\"read\",\"path\":\"{n}\"}}}}\n"
                     )
                 })
                 .collect();

@@ -1332,7 +1332,7 @@ mod tests {
         let c = call("kernel", "create_agent", &[("id", json!("x"))]);
         assert_eq!(
             c,
-            "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"kernel\"},\"payload\":{\"type\":\"create_agent\",\"id\":\"x\"}}}"
+            "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"kernel\"},\"type\":\"create_agent\",\"id\":\"x\"}}"
         );
         let parsed = calls_of(&[c]);
         assert_eq!(parsed.len(), 1);

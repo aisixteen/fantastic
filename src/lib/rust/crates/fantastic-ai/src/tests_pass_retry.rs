@@ -813,7 +813,7 @@ async fn failed_attempt_dispatches_nothing() {
         PLAIN,
         vec![
             pass(format!(
-                "{call_b}\n{{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"kernel\"}},\"payload\":{{\"type\":\"ps\"}},\"extra\":1}}}}"
+                "{call_b}\n{{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"kernel\"}},\"type\":\"ps\",\"extra\":1}}}}"
             )),
             pass(reflect()),
             pass(DONE),
@@ -1172,7 +1172,7 @@ async fn held_call_emits_once() {
 async fn open_call_is_cut() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "tr_s7").await;
-    let open = r#"{"name":"send","arguments":{"routing":{"target_id":"kernel"},"payload":"#;
+    let open = r#"{"name":"send","arguments":{"routing":{"target_id":"kernel"},"type":"#;
     let steps = Steps::new(vec![Step::cut(open, PLAIN)]);
     let (_, cut) = answered(generate(&kernel, &backend, &steps).await);
     assert!(cut);
@@ -1194,8 +1194,8 @@ async fn open_call_is_cut() {
 /// not run from the first answer.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_call_left_open_below_the_limit_is_asked_again() {
-    let whole = r#"{"name":"send","arguments":{"routing":{"target_id":"notes"},"payload":{"type":"read"}}}"#;
-    let open = r#"{"name":"send","arguments":{"routing":{"target_id":"kernel"},"payload":"#;
+    let whole = r#"{"name":"send","arguments":{"routing":{"target_id":"notes"},"type":"read"}}"#;
+    let open = r#"{"name":"send","arguments":{"routing":{"target_id":"kernel"},"type":"#;
     for (i, first) in [open.to_string(), format!("{whole}\n{open}")]
         .iter()
         .enumerate()
@@ -1229,7 +1229,7 @@ async fn qwen_cut_no_retry() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_qwen(&tmp, "tr_t15").await;
     let whole = native_send("kernel", json!({"type": "reflect"}));
-    let cut_at = whole.find("\"payload\"").expect("a payload");
+    let cut_at = whole.find("\"type\"").expect("its verb");
     let steps = Steps::new(vec![Step::cut(&whole[..cut_at], QWEN)]);
     let (_, cut) = answered(generate(&kernel, &backend, &steps).await);
     assert!(cut);
@@ -1253,7 +1253,7 @@ async fn cut_lists_every_call() {
     let (kernel, backend) = mk_qwen(&tmp, "tr_s18").await;
     let first = native_send("notes", json!({"type": "read"}));
     let second = native_send("kernel", json!({"type": "reflect"}));
-    let cut_at = second.find("\"payload\"").expect("a payload");
+    let cut_at = second.find("\"type\"").expect("its verb");
     let text = format!("{first}\n{}", &second[..cut_at]);
     let steps = Steps::new(vec![Step::cut(&text, QWEN)]);
     let (_, cut) = answered(generate(&kernel, &backend, &steps).await);
@@ -1323,7 +1323,7 @@ async fn streamed_then_bad_is_marked() {
     let b = add_peer(&kernel, &tmp, &a).await;
     let fb = script(&b, vec![pass(DONE)], Duration::ZERO);
     // a terminated envelope that does not parse: known only at the stream's end
-    let bad = "Working.\n{\"name\":\"send\",\"arguments\":{\"routing\":{\"reply_to\":\"self\"},\"payload\":{\"type\":\"reflect\"}}}\nmore";
+    let bad = "Working.\n{\"name\":\"send\",\"arguments\":{\"routing\":{\"reply_to\":\"self\"},\"type\":\"reflect\"}}\nmore";
     assert!(default_report(bad).is_some());
     let _s = script_as(&a, PLAIN, vec![chars(bad), chars(DONE)]);
     let mut rx = watch(&kernel, &a).await;
@@ -1786,7 +1786,7 @@ async fn a_correct_call_stream_is_not_cut() {
 async fn a_quoted_call_in_an_argument_is_not_cut() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "rt_cut_quoted").await;
-    let text = "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"probe\"},\"payload\":{\"type\":\"say\",\"text\":{\"call\":\"\"}}}}";
+    let text = "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"probe\"},\"type\":\"say\",\"text\":{\"call\":\"\"}}}";
     let s = script(
         &backend,
         vec![chars(text), pass(r#"{"name":"done","arguments":{}}"#)],

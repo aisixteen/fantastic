@@ -14,10 +14,7 @@ fn stored_call(target: &str, payload: Value) -> String {
 }
 
 fn send(target: &str, payload: Value) -> Call {
-    Call {
-        name: "send".into(),
-        arguments: json!({"routing": {"target_id": target}, "payload": payload}),
-    }
+    crate::dialect::written::send_call(json!({"target_id": target}), &payload)
 }
 
 fn reply(d: &Dialect, v: &Value) -> String {
@@ -79,7 +76,9 @@ fn text_of(
 /// The row as it is stored: JSON, the action after the words that propose it.
 fn stored_row() -> String {
     text_of(&parts(), Value::to_string, |c| {
-        let action = json!({"target": c.arguments["routing"]["target_id"], "payload": c.arguments["payload"]});
+        let args = c.arguments.as_object().expect("arguments");
+        let payload = crate::tool_parse::from_call::payload_of(Grammar::shipped(), args);
+        let action = json!({"target": args["routing"]["target_id"], "payload": payload});
         format!(
             "{}{action}",
             crate::REFUSALS.text("verbs.proposed_action").trim_start()

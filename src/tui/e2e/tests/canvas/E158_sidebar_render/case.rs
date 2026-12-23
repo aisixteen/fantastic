@@ -30,7 +30,7 @@ use serde_json::{json, Map, Value};
 const TEST: &str = "E158_sidebar_render";
 
 /// A's question to the person: its own `inquiry`, sent to itself (#1260).
-const ASK: &str = r#"{"name":"send","arguments":{"routing":{"target_id":"c714a"},"payload":{"type":"inquiry","text":"Which colour?","kind":"single","options":["red","blue"]}}}"#;
+const ASK: &str = r#"{"name":"send","arguments":{"routing":{"target_id":"c714a"},"type":"inquiry","text":"Which colour?","kind":"single","options":["red","blue"]}}"#;
 /// The two chats: A drives the states, B is the work A waits on.
 pub const A: &str = "c714a";
 pub const B: &str = "c714b";
@@ -46,7 +46,7 @@ const JOB_SECS: u32 = 15;
 /// A hands B a slow message and ends its answer (#795: `done`); B's answer to it is a message to A,
 /// which wakes A (an ack of a message to another AI wakes nothing, so B hands its answer back).
 fn handoff() -> String {
-    format!(r#"{{"name":"send","arguments":{{"routing":{{"target_id":"{B}"}},"payload":{{"type":"send","text":"S_SLOWB"}}}}}}{{"name":"done","arguments":{{}}}}"#)
+    format!(r#"{{"name":"send","arguments":{{"routing":{{"target_id":"{B}"}},"type":"send","text":"S_SLOWB"}}}}{{"name":"done","arguments":{{}}}}"#)
 }
 
 /// The scripted model: the newest message's marker picks the answer.
@@ -56,7 +56,7 @@ pub fn responder(req: &Value) -> (String, Plan) {
         return (format!("noted {DONE}"), Plan::default());
     }
     if last.contains("S_SLOWB") {
-        return (format!(r#"slow b {{"name":"send","arguments":{{"routing":{{"target_id":"{A}"}},"payload":{{"type":"send","text":"S_BACK"}}}}}}{DONE}"#), Plan::stalled(8.0));
+        return (format!(r#"slow b {{"name":"send","arguments":{{"routing":{{"target_id":"{A}"}},"type":"send","text":"S_BACK"}}}}{DONE}"#), Plan::stalled(8.0));
     }
     if last.contains("S_SLOW") {
         return (format!("slow {DONE}"), Plan::stalled(6.0));
@@ -73,11 +73,11 @@ pub fn responder(req: &Value) -> (String, Plan) {
         return ("".to_string(), Plan::default());
     }
     if last.contains("S_JOB") {
-        return (format!(r#"{{"name":"send","arguments":{{"routing":{{"target_id":"{EXEC}"}},"payload":{{"type":"start","command":"sleep","args":["{JOB_SECS}"]}}}}}}{DONE}"#), Plan::default());
+        return (format!(r#"{{"name":"send","arguments":{{"routing":{{"target_id":"{EXEC}"}},"type":"start","command":"sleep","args":["{JOB_SECS}"]}}}}{DONE}"#), Plan::default());
     }
     if let Some((_, fields)) = last.split_once(SET_FILES) {
         let fields = fields.lines().next().unwrap_or_default().trim_start_matches('{');
-        return (format!(r#"{{"name":"send","arguments":{{"routing":{{"target_id":"{ROOT}"}},"payload":{{"type":"update_agent","id":"files",{fields}}}}}{DONE}"#), Plan::default());
+        return (format!(r#"{{"name":"send","arguments":{{"routing":{{"target_id":"{ROOT}"}},"type":"update_agent","id":"files",{fields}}}{DONE}"#), Plan::default());
     }
     if last.contains("S_HANDOFF") {
         return (handoff().to_string(), Plan::default());
@@ -708,7 +708,7 @@ mod tests {
         assert!(pick("S_HANDOFF").0.contains(B) && pick("S_HANDOFF").0.contains("S_SLOWB"));
         assert_eq!(pick("S_ASK").0, ASK);
         assert!(pick("S_JOB").0.contains(EXEC) && pick("S_JOB").0.contains(r#""start""#));
-        assert!(pick(r#"S_FILES {"root":"docs"}"#).0.contains(r#""id":"files","root":"docs"}}}"#));
+        assert!(pick(r#"S_FILES {"root":"docs"}"#).0.contains(r#""id":"files","root":"docs"}}"#));
         assert_eq!(pick("anything").0, format!("ok {DONE}"));
     }
 

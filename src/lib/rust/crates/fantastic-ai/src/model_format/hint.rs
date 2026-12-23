@@ -10,7 +10,7 @@
 use super::fill;
 use crate::dialect::{Call, Dialect, Say};
 use crate::tool_parse::defang;
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 
 /// A call that cannot run, by what is wrong with it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -155,17 +155,11 @@ pub(crate) fn skeleton_call(d: &Dialect) -> Call {
     let holes: Value = serde_json::from_str(include_str!("res/texts/hint_skeleton.json"))
         .expect("the skeleton resource is JSON");
     let hole = |k: &str| holes.get(k).cloned().unwrap_or(Value::Null);
-    let mut routing = Map::new();
-    routing.insert(g.route("target_id").into(), hole("target"));
-    let mut payload = Map::new();
-    payload.insert("type".into(), hole("verb"));
-    let mut args = Map::new();
-    args.insert(g.key("routing").into(), Value::Object(routing));
-    args.insert(g.key("payload").into(), Value::Object(payload));
-    Call {
-        name: g.tool("send").into(),
-        arguments: Value::Object(args),
-    }
+    Call::send(
+        g,
+        json!({g.route("target_id"): hole("target")}),
+        &json!({"type": hole("verb")}),
+    )
 }
 
 /// The shape a refused call is told to write instead, when it is not a send: a `stop` is

@@ -1,13 +1,14 @@
-//! OUR CALL AS THE ROUTER'S CALL (#854): a [`Call`] (`{name, arguments: {routing,
-//! payload}}`, pure JSON) read into the flat [`ToolCall`] the router, the folds and the
+//! OUR CALL AS THE ROUTER'S CALL (#854): a [`Call`] (`{name, arguments: {routing, type,
+//! …}}`, pure JSON) read into the flat [`ToolCall`] the router, the folds and the
 //! projection work on — or refused, by name, with the fault the model is told.
 //!
 //! The call is read in the grammar it was written in ([`Grammar`]): the [`ToolCall`] holds
-//! the ids ([`super::TOOLS`], [`ROUTING`], `payload`), whatever the set spells them.
+//! the ids ([`super::TOOLS`], [`ROUTING`]), whatever the set spells them.
 //!
 //! A `send`'s `routing` is lifted flat (`target_id`, `to`, `re`, `reply_to`, `title`,
-//! `timeout`, `retries`, `id`) beside its `payload`; every other tool's arguments stay
-//! as they are. Values keep the JSON type the model wrote.
+//! `timeout`, `retries`, `id`); what stands beside it, the verb and its arguments, is the
+//! `payload`, taken whole. Every other tool's arguments stay as they are. Values keep the
+//! JSON type the model wrote.
 
 use serde_json::{Map, Value};
 
@@ -16,17 +17,16 @@ use crate::dialect::Call;
 use crate::grammar::Grammar;
 use crate::model_format::fill;
 use crate::model_format::texts::{
-    FAULT_ARGS_SHAPE, FAULT_NOT_A_TOOL, FAULT_NO_TARGET, FAULT_PAYLOAD, FAULT_ROUTING,
-    FAULT_ROUTING_KEY, FAULT_SEND_ARGS, FAULT_STOP_REASON,
+    FAULT_ARGS_SHAPE, FAULT_NOT_A_TOOL, FAULT_NO_TARGET, FAULT_ROUTING, FAULT_ROUTING_KEY,
+    FAULT_STOP_REASON,
 };
 
-/// A refusal's text with the key names of `g` filled in (`{routing}`, `{payload}`, `{type}`,
+/// A refusal's text with the key names of `g` filled in (`{routing}`, `{type}`,
 /// `{target_id}`, `{to}`) and `extra`: the texts spell no key of their own (#1159).
 pub(crate) fn keyed(g: &Grammar, text: &str, extra: &[(&str, &str)]) -> String {
     let mut values: Vec<(&str, &str)> = extra.to_vec();
     values.extend([
         ("routing", g.key("routing")),
-        ("payload", g.key("payload")),
         ("type", "type"),
         ("target_id", g.route("target_id")),
         ("to", g.route("to")),
@@ -56,19 +56,14 @@ pub fn tool_call(g: &Grammar, call: &Call) -> Result<ToolCall, String> {
     send(g, args)
 }
 
-/// A send's arguments, `routing` flat in [`ROUTING`] order, then `payload`, under their ids.
+/// A send's arguments: `routing` flat in [`ROUTING`] order, then every other one as the
+/// payload, under their ids.
 fn send(g: &Grammar, args: &Map<String, Value>) -> Result<ToolCall, String> {
-    let (routing_key, payload_key) = (g.key("routing"), g.key("payload"));
-    if let Some(k) = args.keys().find(|k| *k != routing_key && *k != payload_key) {
-        return Err(keyed(g, FAULT_SEND_ARGS, &[("key", k.as_str())]));
-    }
-    // a form that marks no types writes an empty object as an empty text
-    let object = |key: &str| match args.get(key) {
-        Some(Value::String(s)) if s.is_empty() => Some(Value::Object(Map::new())),
-        given => given.cloned(),
-    };
-    let Some(Value::Object(written)) = object(routing_key) else {
-        return Err(keyed(g, FAULT_ROUTING, &[]));
+    let written = match args.get(g.key("routing")) {
+        Some(Value::Object(m)) => m.clone(),
+        // a form that marks no types writes an empty object as an empty text
+        Some(Value::String(s)) if s.is_empty() => Map::new(),
+        _ => return Err(keyed(g, FAULT_ROUTING, &[])),
     };
     if let Some(k) = written.keys().find(|k| g.route_id(k).is_none()) {
         return Err(keyed(
@@ -85,11 +80,6 @@ fn send(g: &Grammar, args: &Map<String, Value>) -> Result<ToolCall, String> {
         .iter()
         .filter_map(|(k, v)| g.route_id(k).map(|id| (id.to_string(), v.clone())))
         .collect();
-    let payload = match object(payload_key) {
-        None => Map::new(),
-        Some(Value::Object(p)) => p,
-        Some(_) => return Err(keyed(g, FAULT_PAYLOAD, &[])),
-    };
     let target = match routing.get("target_id") {
         Some(Value::String(s)) => {
             (!s.trim().is_empty()).then(|| Value::String(s.trim().to_string()))
@@ -114,8 +104,17 @@ fn send(g: &Grammar, args: &Map<String, Value>) -> Result<ToolCall, String> {
             out.insert((*key).to_string(), v.clone());
         }
     }
-    out.insert("payload".to_string(), Value::Object(payload));
+    out.insert("payload".to_string(), Value::Object(payload_of(g, args)));
     Ok(ToolCall::new("send", out))
+}
+
+/// What a call's arguments hold beside its routing: the payload of a `send` (the verb and
+/// its arguments), or every argument of another tool.
+pub(crate) fn payload_of(g: &Grammar, args: &Map<String, Value>) -> Map<String, Value> {
+    args.iter()
+        .filter(|(k, _)| *k != g.key("routing"))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect()
 }
 
 /// A value that is text with more than spaces in it.

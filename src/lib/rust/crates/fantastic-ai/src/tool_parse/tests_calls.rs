@@ -23,7 +23,7 @@ fn c(g: &Grammar, name: &str, arguments: Value) -> Call {
 }
 
 fn send(g: &Grammar, routing: Value, payload: Value) -> Call {
-    c(g, "send", json!({"routing": routing, "payload": payload}))
+    call_in(g, &crate::dialect::written::send_call(routing, &payload))
 }
 
 #[test]
@@ -56,6 +56,29 @@ fn a_send_is_lifted_flat_in_routing_order() {
         assert_eq!(
             t.arguments["payload"]["id"], "inner",
             "a payload id reaches the target"
+        );
+    }
+}
+
+/// What stands beside `routing` is the payload, whole and in its order; a name of the routing
+/// there is the verb's own.
+#[test]
+fn what_stands_beside_the_routing_is_the_payload() {
+    for g in sets() {
+        let t = tool_call(
+            g,
+            &c(
+                g,
+                "send",
+                json!({"type": "schedule", "title": "T", "routing": {"target_id": "a", "title": "why"},
+                    "payload": {"type": "send"}, "id": 3}),
+            ),
+        )
+        .unwrap();
+        assert_eq!(t.arguments["title"], "why");
+        assert_eq!(
+            t.arguments["payload"].to_string(),
+            r#"{"type":"schedule","title":"T","payload":{"type":"send"},"id":3}"#
         );
     }
 }
@@ -103,26 +126,14 @@ fn every_refusal_is_by_name() {
             !refused(c(g, "send", json!([1]))).is_empty(),
             "arguments must be an object"
         );
-        assert!(refused(c(
-            g,
-            "send",
-            json!({"routing": {"target_id": "a"}, "extra": 1})
-        ))
-        .contains("extra"));
         assert!(
-            !refused(c(g, "send", json!({"payload": {}}))).is_empty(),
+            !refused(c(g, "send", json!({"type": "read"}))).is_empty(),
             "no routing"
         );
-        assert!(!refused(c(g, "send", json!({"routing": "a", "payload": {}}))).is_empty());
+        assert!(!refused(c(g, "send", json!({"routing": "a"}))).is_empty());
         assert!(
             refused(send(g, json!({"target_id": "a", "bogus": 1}), json!({}))).contains("bogus")
         );
-        assert!(!refused(c(
-            g,
-            "send",
-            json!({"routing": {"target_id": "a"}, "payload": "text"})
-        ))
-        .is_empty());
         assert!(
             !refused(send(g, json!({}), json!({"type": "read"}))).is_empty(),
             "no target"

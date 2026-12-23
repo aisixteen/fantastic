@@ -39,9 +39,9 @@ use crate::tool_parse::{ROUTING, TOOLS};
 /// The shipped set's resource file.
 pub const SHIPPED: &str = include_str!("res/grammar.json");
 
-/// The ids of the call object's keys: the tool's name, its arguments, and a `send`'s
-/// two arguments.
-pub const KEYS: [&str; 4] = ["name", "arguments", "routing", "payload"];
+/// The ids of the call object's keys: the tool's name, its arguments, and the one of a
+/// `send`'s that says where it goes. The others are the payload: the verb and its arguments.
+pub const KEYS: [&str; 3] = ["name", "arguments", "routing"];
 
 /// The ids of the think markers.
 pub const THINK: [&str; 2] = ["open", "close"];
@@ -183,7 +183,7 @@ pub struct Grammar {
     /// The XML twin's markup, in [`XML`] order.
     xml: [String; 9],
     /// The call object's keys, in [`KEYS`] order.
-    keys: [String; 4],
+    keys: [String; 3],
     /// The tool names, in [`TOOLS`] order.
     tools: [String; 6],
     /// Whether each tool is offered, in [`TOOLS`] order: an unoffered tool is spelled

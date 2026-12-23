@@ -258,10 +258,10 @@ mechanical fit
 [recall {rid} · kept {kept} rows, {expanded} in full] {why}{live_txt}
 
 @@ route.no_target
-no target_id, so nothing was dispatched — a send must name the AGENT it goes to, as `target_id` in `routing`, and its verb, as `type` in `payload`. Send `kernel` the verb `reflect` for the list of agent ids.
+no target_id, so nothing was dispatched — a send must name the AGENT it goes to, as `target_id` in `routing`, and its verb, as `type` beside `routing`. Send `kernel` the verb `reflect` for the list of agent ids.
 
-@@ route.no_payload
-send to {target} carried no payload, so nothing was dispatched. A call names its verb as `type` in `payload`, `reflect` for one.
+@@ route.no_verb
+send to {target} named no verb, so nothing was dispatched. A call names its verb as `type`, beside `routing`: `reflect` for one.
 
 @@ route.resend
 {call} — send it again; the output may differ

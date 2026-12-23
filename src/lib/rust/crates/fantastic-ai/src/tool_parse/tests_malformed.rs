@@ -31,7 +31,7 @@ fn send(arguments: serde_json::Value) -> String {
 }
 
 fn reflect_to(target: &str) -> String {
-    send(json!({"routing": {"target_id": target}, "payload": {"type": "reflect"}}))
+    send(json!({"routing": {"target_id": target}, "type": "reflect"}))
 }
 
 /// A call that is not JSON: the composed sentence is the reader's, with the hint, and
@@ -57,7 +57,7 @@ fn the_report_is_one_composed_sentence_and_the_block() {
 #[test]
 fn the_body_delivered_to_the_model_is_plain_text() {
     let bad = bad_of(&send(
-        json!({"routing": {"reply_to": "self"}, "payload": {"type": "reflect"}}),
+        json!({"routing": {"reply_to": "self"}, "type": "reflect"}),
     ))
     .expect("reported");
     assert!(
@@ -74,7 +74,7 @@ fn the_body_delivered_to_the_model_is_plain_text() {
 fn every_broken_call_gets_its_own_report() {
     let text = format!(
         "{}\n{}",
-        send(json!({"routing": {"reply_to": "self"}, "payload": {"type": "reflect"}})),
+        send(json!({"routing": {"reply_to": "self"}, "type": "reflect"})),
         render_call(
             Grammar::shipped(),
             &Call {
@@ -104,7 +104,7 @@ fn a_good_pass_reports_nothing() {
 #[test]
 fn the_reader_words_reach_the_model_verbatim() {
     let no_target = bad_of(&send(
-        json!({"routing": {"reply_to": "self"}, "payload": {"type": "reflect"}}),
+        json!({"routing": {"reply_to": "self"}, "type": "reflect"}),
     ))
     .expect("reported");
     assert!(
@@ -135,7 +135,7 @@ fn the_reader_words_reach_the_model_verbatim() {
 fn a_trailing_fence_after_the_calls_leaves_them_dispatchable() {
     let text = format!(
         "{}\n{}\n```\n",
-        send(json!({"routing": {"target_id": "exec"}, "payload": {"type": "tail", "text": "go"}})),
+        send(json!({"routing": {"target_id": "exec"}, "type": "tail", "text": "go"})),
         render_call(
             Grammar::shipped(),
             &Call {
@@ -165,7 +165,7 @@ fn a_leading_invoke_block_fails_the_valid_calls_after_it() {
     let text = format!(
         "{}\n{}\n{}",
         xml_block(),
-        send(json!({"routing": {"target_id": "exec"}, "payload": {"type": "tail", "text": "go"}})),
+        send(json!({"routing": {"target_id": "exec"}, "type": "tail", "text": "go"})),
         render_call(
             Grammar::shipped(),
             &Call {
@@ -197,7 +197,7 @@ fn a_leading_invoke_block_and_a_trailing_fence_together() {
     let text = format!(
         "{}\n{}\n{}\n```\n",
         xml_block(),
-        send(json!({"routing": {"target_id": "exec"}, "payload": {"type": "tail", "text": "go"}})),
+        send(json!({"routing": {"target_id": "exec"}, "type": "tail", "text": "go"})),
         render_call(
             Grammar::shipped(),
             &Call {
@@ -249,7 +249,7 @@ fn a_good_native_pass_reports_nothing() {
     for id in NATIVE {
         let want = call_of(
             "send",
-            json!({"routing": {"target_id": "n"}, "payload": {"type": "reflect"}}),
+            json!({"routing": {"target_id": "n"}, "type": "reflect"}),
         );
         let raw = format!("Looking.\n{}", native(id, std::slice::from_ref(&want)));
         let r = read(&raw, of(id));
@@ -266,7 +266,7 @@ fn a_native_call_with_no_target_gets_the_readers_sentence() {
             id,
             &[call_of(
                 "send",
-                json!({"routing": {"reply_to": "self"}, "payload": {"type": "reflect"}}),
+                json!({"routing": {"reply_to": "self"}, "type": "reflect"}),
             )],
         );
         let bad = native_bad(id, &raw).unwrap_or_default();
@@ -305,7 +305,7 @@ fn every_broken_native_call_gets_its_own_report() {
             &[
                 call_of(
                     "send",
-                    json!({"routing": {"reply_to": "self"}, "payload": {"type": "reflect"}}),
+                    json!({"routing": {"reply_to": "self"}, "type": "reflect"}),
                 ),
                 call_of("nope", json!({})),
             ],
@@ -368,7 +368,7 @@ fn a_cut_section_format_dispatches_its_whole_calls() {
             call_of("done", json!({})),
             call_of(
                 "send",
-                json!({"routing": {"target_id": "notes"}, "payload": {"type": "read"}}),
+                json!({"routing": {"target_id": "notes"}, "type": "read"}),
             ),
         ];
         let full = native(id, &three);
@@ -412,12 +412,12 @@ fn xml_send(target: &str) -> String {
         XML_ID,
         &[call_of(
             "send",
-            json!({"routing": {"target_id": target}, "payload": {"type": "reflect"}}),
+            json!({"routing": {"target_id": target}, "type": "reflect"}),
         )],
     )
 }
 
-/// `xml_send(target)` with a stray `}` after the last value of its payload.
+/// `xml_send(target)` with a stray `}` after its last value.
 fn xml_send_stray(target: &str) -> String {
     let t = xml_send(target);
     let p = format!("reflect{}", Grammar::shipped().argument_close());
@@ -431,8 +431,8 @@ fn first_close(t: &str) -> &str {
     &t[at..at + t[at..].find('>').expect("tag end") + 1]
 }
 
-/// Two XML calls, the second with a stray `}` after its `payload`: the first runs, and the
-/// re-ask names the key and the extra text, and says one other call ran.
+/// Two XML calls, the second with a stray `}` after its last value: the first runs, and the
+/// re-ask names where it stands and the extra text, and says one other call ran.
 #[test]
 fn an_xml_call_with_a_stray_brace_is_told_alone_and_the_other_runs() {
     let good = xml_send("a");
@@ -454,7 +454,7 @@ fn an_xml_call_with_a_stray_brace_is_told_alone_and_the_other_runs() {
     let slips = r.slips.expect("the bad block is told");
     assert_eq!(slips.matches("[malformed call").count(), 1, "{slips}");
     assert!(
-        slips.contains("`payload`") && slips.contains("`}`"),
+        slips.contains("`arguments`") && slips.contains("`}`"),
         "{slips}"
     );
     assert!(slips.ends_with("The other call of this answer ran — its reply is in this batch; do not write it again."), "{slips}");
@@ -491,7 +491,7 @@ fn the_good_calls_run_in_their_written_order_around_a_bad_one() {
     let slips = r.slips.expect("the bad block is told");
     assert_eq!(slips.matches("[malformed call").count(), 1, "{slips}");
     assert!(
-        slips.contains("`payload`") && slips.contains("`}`"),
+        slips.contains("`arguments`") && slips.contains("`}`"),
         "{slips}"
     );
     assert!(
@@ -509,7 +509,7 @@ fn every_form_runs_the_good_calls_around_a_bad_one() {
     let to = |t: &str| {
         call_of(
             "send",
-            json!({"routing": {"target_id": t}, "payload": {"type": "reflect"}}),
+            json!({"routing": {"target_id": t}, "type": "reflect"}),
         )
     };
     for id in crate::dialect::ids() {
@@ -540,7 +540,7 @@ fn every_form_runs_the_good_calls_around_a_bad_one() {
     }
 }
 
-/// Our form, five calls, the fifth with a payload that is not JSON: four run, one is told.
+/// Our form, five calls, the fifth with arguments that are no JSON: four run, one is told.
 #[test]
 fn four_of_five_calls_of_our_form_run_and_the_bad_one_is_told() {
     let mut text = String::new();
@@ -623,7 +623,7 @@ fn a_bad_block_beside_only_a_note_is_told_and_nothing_runs() {
     assert_eq!(r.slips, None, "{r:?}");
     let bad = r.bad.expect("re-asked whole");
     assert!(
-        bad.starts_with("[malformed call — nothing ran]") && bad.contains("`payload`"),
+        bad.starts_with("[malformed call — nothing ran]") && bad.contains("`arguments`"),
         "{bad}"
     );
 }

@@ -266,19 +266,19 @@ pub(crate) fn script(
 pub(crate) fn h_done() -> String {
     crate::dialect::written::done(crate::dialect::written::NATIVE_ID)
 }
-/// A call of that form no tool takes: an extra argument beside `routing` and `payload`.
+/// A call of that form no tool takes: a name in its `routing` that is no routing field.
 pub(crate) fn h_bad() -> String {
     crate::dialect::written::call(
         crate::dialect::written::NATIVE_ID,
         "send",
-        json!({"routing": {"target_id": "notes"}, "payload": {"type": "read"}, "extra": 1}),
+        json!({"routing": {"target_id": "notes", "extra": 1}, "type": "read"}),
     )
 }
 
-/// A call in our form from the old flat arguments: for a `send`, the routing names beside
+/// A call in our form, the arguments of a `send` in the router's flat shape: the names beside
 /// `payload` are its `routing`.
 pub(crate) fn call_text(name: &str, args: &Map<String, Value>) -> String {
-    let arguments = if name == "send" {
+    let call = if name == "send" {
         let mut routing = Map::new();
         for k in [
             "target_id",
@@ -294,17 +294,15 @@ pub(crate) fn call_text(name: &str, args: &Map<String, Value>) -> String {
                 routing.insert(k.to_string(), v.clone());
             }
         }
-        json!({"routing": routing, "payload": args.get("payload").cloned().unwrap_or_else(|| json!({}))})
+        let payload = args.get("payload").unwrap_or(&Value::Null);
+        crate::dialect::written::send_call(Value::Object(routing), payload)
     } else {
-        Value::Object(args.clone())
-    };
-    crate::dialect::render_one(
-        Grammar::shipped(),
-        &crate::dialect::Call {
+        crate::dialect::Call {
             name: name.into(),
-            arguments,
-        },
-    )
+            arguments: Value::Object(args.clone()),
+        }
+    };
+    crate::dialect::render_one(Grammar::shipped(), &call)
 }
 
 /// `text` (prose and our calls, as stored) written for a Qwen 3 model: its own call form.
@@ -330,7 +328,7 @@ pub(crate) fn json_text(text: &str) -> String {
 /// the type ends with.
 pub(crate) fn default_unfold(own: &str, id: impl std::fmt::Display) -> String {
     format!(
-        "unfold: {{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"{own}\"}},\"payload\":{{\"type\":\"recall\",\"id\":{id}}}}}}}"
+        "unfold: {{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"{own}\"}},\"type\":\"recall\",\"id\":{id}}}}}"
     )
 }
 
@@ -2457,7 +2455,7 @@ async fn a_call_with_no_target_is_reported_not_swallowed() {
     // THE PARSER owns this refusal now: a `send` that names neither
     // `<target_id>` nor `<to>` never becomes a call at all, so what reaches the
     // model is the grammar's sentence, naming BOTH ways to address one.
-    let bad = r#"{"name":"send","arguments":{"routing":{"reply_to":"self"},"payload":{"type":"reflect"}}}"#;
+    let bad = r#"{"name":"send","arguments":{"routing":{"reply_to":"self"},"type":"reflect"}}"#;
     let s = script(&backend, vec![pass(bad), pass("ok")], Duration::ZERO);
     let _ = crate::tests::settled(
         &kernel,
@@ -2481,15 +2479,15 @@ async fn a_call_with_no_target_is_reported_not_swallowed() {
     );
 }
 
-/// A payload-less send must not reach the handler as nothing and come back
-/// `'NoneType' object has no attribute 'get'` — an error about OUR internals,
-/// naming neither the omitted verb nor the agent. It must say what was missing
-/// instead, and must never dispatch.
+/// A send that names no verb must not be dispatched and come back as an error about OUR
+/// shape, naming neither the omitted verb nor the agent. It says what is missing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_send_with_no_payload_names_what_is_missing() {
+async fn a_send_with_no_verb_names_what_is_missing() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "rt_nopl").await;
-    let bad = r#"{"name":"send","arguments":{"routing":{"target_id":"totals"},"payload":{}}}"#;
+    // with no `type`, and with one that is no name
+    let bad = r#"{"name":"send","arguments":{"routing":{"target_id":"totals"}}}
+{"name":"send","arguments":{"routing":{"target_id":"counts"},"type":5}}"#;
     let s = script(&backend, vec![pass(bad), pass("ok")], Duration::ZERO);
     let _ = crate::tests::settled(
         &kernel,
@@ -2506,14 +2504,16 @@ async fn a_send_with_no_payload_names_what_is_missing() {
     .result;
     assert!(
         until_passes(&s, 2).await,
-        "the payload-less send was swallowed"
+        "the send with no verb was swallowed"
     );
     let pass2 = s.request(1);
-    assert!(pass2.contains("no payload"), "{pass2}");
-    assert!(
-        pass2.contains("totals"),
-        "it must name the agent it was addressed to: {pass2}"
-    );
+    for agent in ["totals", "counts"] {
+        let told = crate::route::no_verb_error(agent);
+        assert!(
+            pass2.contains(told.split('.').next().unwrap()),
+            "it must name the agent it was addressed to: {pass2}"
+        );
+    }
 }
 
 /// END TO END, which the parser-level tests do not cover: a correct
@@ -2523,7 +2523,7 @@ async fn a_send_with_no_payload_names_what_is_missing() {
 async fn an_unparseable_call_reaches_the_model_as_an_error() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "rt_broken").await;
-    let broken = r#"{"name":"send","arguments":{"routing":{"target_id":"kernel"},"payload":{"type":"create_agent","path":}}}"#;
+    let broken = r#"{"name":"send","arguments":{"routing":{"target_id":"kernel"},"type":"create_agent","path":}}"#;
     let s = script(&backend, vec![pass(broken), pass("ok")], Duration::ZERO);
     let _ = crate::tests::settled(
         &kernel,
@@ -2559,7 +2559,7 @@ async fn a_broken_call_beside_a_good_one_is_still_reported() {
         "{}{}",
         call_envelope("kernel_state", json!({"type": "list_agents"}), Some("null")),
         // TERMINATED: a block with no `</call>` is a cut, not a malformed call.
-        r#"{"name":"send","arguments":{"routing":{"target_id":"n"},"payload":{"code":oops}}}"#
+        r#"{"name":"send","arguments":{"routing":{"target_id":"n"},"code":oops}}"#
     );
     let s = script(&backend, vec![pass(text), pass("ok")], Duration::ZERO);
     let _ = crate::tests::settled(
@@ -2614,7 +2614,7 @@ async fn a_verb_in_the_tool_slot_is_refused_by_name() {
     let pass2 = s.request(1);
     assert!(pass2.contains("`reflect` is not a tool"), "{pass2}");
     assert!(
-        pass2.contains("goes in `type` inside `payload`"),
+        pass2.contains("goes in `type`, beside `routing`"),
         "it must show where the verb goes: {pass2}"
     );
     assert!(
@@ -4679,7 +4679,7 @@ async fn a_pass_whose_calls_reply_elsewhere_leaves_the_agent_idle() {
     let (kernel, backend) = mk_kernel(&tmp, "elsewhere").await;
     let peer = add_peer(&kernel, &tmp, &backend).await;
     let elsewhere = format!(
-        r#"{{"name":"send","arguments":{{"routing":{{"target_id":"{peer}","reply_to":null}},"payload":{{"type":"send","text":"hi"}}}}}}"#
+        r#"{{"name":"send","arguments":{{"routing":{{"target_id":"{peer}","reply_to":null}},"type":"send","text":"hi"}}}}"#
     );
     let s = script(
         &backend,
@@ -5073,7 +5073,7 @@ async fn a_to_list_fans_out_one_copy_per_recipient_carrying_the_list() {
     let (kernel, a) = mk_kernel(&tmp, "fan").await;
     let b = add_peer(&kernel, &tmp, &a).await;
     let call = format!(
-        r#"{{"name":"send","arguments":{{"routing":{{"to":["{b}","{a}"],"re":412,"reply_to":null}},"payload":{{"type":"send","text":"CANDIDATE 586"}}}}}}"#
+        r#"{{"name":"send","arguments":{{"routing":{{"to":["{b}","{a}"],"re":412,"reply_to":null}},"type":"send","text":"CANDIDATE 586"}}}}"#
     );
     let fa = script(
         &a,
@@ -5438,7 +5438,7 @@ async fn the_heads_of_its_own_history_are_in_the_chats_form() {
         crate::grammar::Grammar::shipped(),
         &crate::dialect::Call {
             name: "send".into(),
-            arguments: json!({"routing": {"target_id": "files"}, "payload": {"type": "read", "path": "a.md"}}),
+            arguments: json!({"routing": {"target_id": "files"}, "type": "read", "path": "a.md"}),
         },
     );
     let reply = "[reply to 3 · files read]\n{\"text\":\"old\",\"n\":1}";
@@ -5847,7 +5847,7 @@ async fn long_head(kernel: &Arc<Kernel>, backend: &AgentId, strategy: &str) -> i
             kernel,
             backend,
             json!({"role": "assistant", "parent": prev,
-            "content": format!("Reading filler_{i}. {{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"notes\",\"title\":\"survey filler_{i}\"}},\"payload\":{{\"type\":\"read\",\"path\":\"filler_{i}.txt\"}}}}}}")}),
+            "content": format!("Reading filler_{i}. {{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"notes\",\"title\":\"survey filler_{i}\"}},\"type\":\"read\",\"path\":\"filler_{i}.txt\"}}}}")}),
         ).await;
         let pid = kernel.mint_id();
         prev = put_row(
@@ -6213,7 +6213,7 @@ async fn a_fold_projection_over_budget_writes_folds() {
             &kernel,
             &backend,
             json!({"role": "assistant", "parent": prev,
-            "content": format!("Reading filler_{i}. {{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"notes\",\"title\":\"survey filler_{i}\"}},\"payload\":{{\"type\":\"read\",\"path\":\"filler_{i}.txt\"}}}}}}")}),
+            "content": format!("Reading filler_{i}. {{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"notes\",\"title\":\"survey filler_{i}\"}},\"type\":\"read\",\"path\":\"filler_{i}.txt\"}}}}")}),
         ).await;
         let pid = kernel.mint_id();
         prev = put_row(
@@ -6408,7 +6408,7 @@ async fn successive_fold_projections_do_not_nest_into_a_chain() {
             let call = put_row(
                 &kernel,
                 &backend,
-                json!({"role": "assistant", "parent": prev, "content": format!("Reading f{step}_{i}. {{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"notes\",\"title\":\"survey f{step}_{i}\"}},\"payload\":{{\"type\":\"read\",\"path\":\"f.txt\"}}}}}}")}),
+                json!({"role": "assistant", "parent": prev, "content": format!("Reading f{step}_{i}. {{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"notes\",\"title\":\"survey f{step}_{i}\"}},\"type\":\"read\",\"path\":\"f.txt\"}}}}")}),
             ).await;
             let pid = kernel.mint_id();
             prev = put_row(
@@ -6834,7 +6834,7 @@ async fn an_inquiry_is_accepted_and_answered_later_under_its_pid() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_receiver_may_work_for_several_passes_before_answering() {
     let look =
-        "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"kernel\"},\"payload\":{\"type\":\"reflect\",\"tier\":\"oneliners\"}}}";
+        "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"kernel\"},\"type\":\"reflect\",\"tier\":\"oneliners\"}}";
     let (_tmp, a, r) =
         inquiry_round("inq_work", vec![look.to_string(), answer_call("ship it")]).await;
     assert!(
@@ -7770,7 +7770,7 @@ fn two_batch_tokens_differ_and_are_four_hex() {
     assert!(a.iter().collect::<std::collections::HashSet<_>>().len() > 1);
 }
 
-/// The peer payload's KEY ORDER is source order: `<payload>` keeps its tags in source
+/// The peer payload's KEY ORDER is source order: a send keeps its arguments in source
 /// order (`type`, `text`), then `setdefault("msg", …)` appends. A
 /// `serde_json::Map::remove` (`swap_remove` under `preserve_order`) on the way would
 /// drag `text` into a hole and read `["text","type","msg"]` where the order is
@@ -7778,14 +7778,14 @@ fn two_batch_tokens_differ_and_are_four_hex() {
 #[test]
 fn a_peer_sends_payload_keeps_key_order() {
     let calls = crate::tool_parse::calls_of(Grammar::shipped(),
-        "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"ai2\"},\"payload\":{\"type\":\"send\",\"text\":\"CASE=noop#1 hello from ai\"}}}",
+        "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"ai2\"},\"type\":\"send\",\"text\":\"CASE=noop#1 hello from ai\"}}",
     );
     assert_eq!(calls.len(), 1, "{calls:?}");
     let payload = calls[0]
         .arguments
         .get("payload")
         .and_then(Value::as_object)
-        .expect("a send carries its `payload`");
+        .expect("a send carries its payload");
     assert_eq!(
         payload.keys().collect::<Vec<_>>(),
         vec!["type", "text"],
@@ -8838,7 +8838,7 @@ async fn broken_only_passes_count_toward_giving_up() {
         &backend,
         // Broken, but no foreign tag: a stream-cut pass gives up sooner (#499).
         (0..cap + 5)
-            .map(|_| pass("{\"name\":\"send\",\"arguments\":{\"routing\":{},\"payload\":{}}}"))
+            .map(|_| pass("{\"name\":\"send\",\"arguments\":{\"routing\":{}}}"))
             .collect(),
         Duration::ZERO,
     );
@@ -9129,13 +9129,9 @@ async fn an_inline_send_is_refused_and_nothing_reaches_the_target() {
     );
     let pass_req = s.request(1);
     assert!(
-        crate::tests::has(&pass_req, "`target_id` stands directly in the arguments"),
-        "{pass_req}"
-    );
-    assert!(
         crate::tests::has(
             &pass_req,
-            "a send has `routing` (where it goes) and `payload` (the verb and its arguments)"
+            "a send needs `routing`, an object naming where it goes"
         ),
         "the refusal shows the routing form: {pass_req}"
     );
@@ -9146,10 +9142,10 @@ async fn an_inline_send_is_refused_and_nothing_reaches_the_target() {
     );
 }
 
-/// `<payload>` is taken whole, so its `title` reaches the target, and the routing
-/// `title` labels the call.
+/// What stands beside `routing` is taken whole, so a `title` there reaches the target, and the
+/// routing `title` labels the call.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_routing_name_in_the_payload_of_a_routed_call_is_delivered() {
+async fn a_routing_name_beside_the_routing_is_delivered() {
     struct Store(Arc<std::sync::Mutex<Vec<Value>>>);
     fantastic_kernel::stand_in_verbs!(clash2_verbs {
         CreateV "create" { title: String, body: String }
@@ -9197,7 +9193,7 @@ async fn a_routing_name_in_the_payload_of_a_routed_call_is_delivered() {
     let _ = fantastic_kernel::test_support::send_settled(&kernel, vec![Item::new(AgentId::from("kernel_state"), json!({"type": "update_agent", "id": backend_id.as_str(), "can": {"$parent": {"call": ["*"]}, file_id.as_str(): {"call": ["*"]}, "cli": {"call": ["*"]}, MEMORY: {"call": ["*"]}, kb.as_str(): {"call": ["*"]}}}))])
         .await;
     let call = format!(
-        "{{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"{kb}\",\"title\":\"make notes\"}},\"payload\":{{\"type\":\"create\",\"title\":\"Notes\",\"body\":\"b\"}}}}}}"
+        "{{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"{kb}\",\"title\":\"make notes\"}},\"type\":\"create\",\"title\":\"Notes\",\"body\":\"b\"}}}}"
     );
     let s = script(
         &backend,
@@ -9327,7 +9323,7 @@ async fn driver_store(
     let mut prev = ack;
     for i in 0..60 {
         let content = format!(
-            "Polling job {i}. {} {{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"exec\",\"title\":\"poll {i}\"}},\"payload\":{{\"type\":\"status\",\"job_id\":1}}}}}}",
+            "Polling job {i}. {} {{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"exec\",\"title\":\"poll {i}\"}},\"type\":\"status\",\"job_id\":1}}}}",
             "still waiting on the workers. ".repeat(120)
         );
         let a = put_row(
@@ -9803,7 +9799,7 @@ impl Provider for EchoWords {
             let text = if replied {
                 "{\"name\":\"done\",\"arguments\":{}}".to_string()
             } else {
-                "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"vault\"},\"payload\":{\"type\":\"reflect\"}}}".to_string()
+                "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"vault\"},\"type\":\"reflect\"}}".to_string()
             };
             return Ok(Box::pin(futures_util::stream::iter(vec![Ok(
                 ProviderEvent::Token(text),

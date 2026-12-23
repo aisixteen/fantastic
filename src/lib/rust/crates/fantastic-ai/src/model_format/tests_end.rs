@@ -46,7 +46,7 @@ fn xml_send(target: &str) -> String {
 }
 
 fn json_send(target: &str) -> String {
-    format!("{{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"{target}\"}},\"payload\":{{\"type\":\"reflect\"}}}}}}\n")
+    format!("{{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"{target}\"}},\"type\":\"reflect\"}}}}\n")
 }
 
 const JSON_DONE: &str = "{\"name\":\"done\",\"arguments\":{}}\n";
@@ -237,7 +237,7 @@ fn send_to(id: &str, target: &str) -> String {
         id,
         &[(
             "send",
-            serde_json::json!({"routing": {"target_id": target}, "payload": {"type": "reflect"}}),
+            serde_json::json!({"routing": {"target_id": target}, "type": "reflect"}),
         )],
     )
 }
@@ -445,8 +445,8 @@ fn a_block_without_its_end_is_still_forming_in_every_form() {
         &xml("send", &[("routing", "{\"target_id\":\"a\"}")]),
     );
     let t = format!(
-        "{open}\n{}{{\"type\":\"write\",\"bytes\":\"\n{}",
-        param_open("payload"),
+        "{open}\n{}\n{}",
+        param_open("bytes"),
         "é a line of a file\n".repeat(300)
     );
     assert_eq!(live("claude-sonnet-5-5", Some(XML_ID), &t), None);

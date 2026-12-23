@@ -73,8 +73,8 @@ fn row(i: i64) -> Value {
             &Call {
                 name: "send".into(),
                 arguments: json!({"routing": {"target_id": "notes"},
-                "payload": {"type": "write", "path": format!("f{i}.rs"),
-                   "bytes": format!("fn f{i}() {{\n    let x = \"ї й {i}\";\n}}\n").repeat(12)}}),
+                "type": "write", "path": format!("f{i}.rs"),
+               "bytes": format!("fn f{i}() {{\n    let x = \"ї й {i}\";\n}}\n").repeat(12)}),
             },
         );
         let line = render_one(

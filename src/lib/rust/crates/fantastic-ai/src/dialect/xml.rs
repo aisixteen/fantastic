@@ -28,8 +28,8 @@ pub(super) struct Tags<'g> {
     pub call_close: &'g str,
     /// What ends a call's name.
     pub call_name_close: &'g str,
-    /// The arguments that are objects, never JSON text.
-    pub objects: [&'g str; 2],
+    /// The argument that is an object, never JSON text.
+    pub object: &'g str,
     /// What opens a named value, before its name.
     pub name_open: &'g str,
     pub name_close: &'g str,
@@ -56,7 +56,7 @@ impl<'g> Tags<'g> {
             call_open: g.call_open(),
             call_close: g.call_close(),
             call_name_close: g.name_close(),
-            objects: [g.key("routing"), g.key("payload")],
+            object: g.key("routing"),
             name_open: g.argument_open(),
             name_close: g.name_close(),
             name_empty: g.name_empty(),
@@ -702,40 +702,34 @@ pub(super) fn bare(g: &Tags, text: &str) -> (Map<String, Value>, usize) {
     (args, end)
 }
 
-/// `routing` and `payload` of `call` when one is written as JSON text: the fault that says
-/// so, and the call with what the text holds.
+/// `routing` of `call` written as JSON text: the fault that says so, and the call with what
+/// the text holds.
 fn json_inside(g: &Tags, call: &Call) -> Option<(String, Vec<Call>)> {
     let args = call.arguments.as_object()?;
-    let mut fixed = args.clone();
-    let mut why = Vec::new();
-    let mut whole = true;
-    for key in g.objects {
-        let Some(Value::String(s)) = args.get(key) else {
-            continue;
-        };
-        if !s.trim_start().starts_with(['{', '[']) {
-            continue;
-        }
-        why.push(fill(
-            texts::FAULT_JSON_VALUE,
-            &[
-                ("path", key),
-                ("argument_open", g.name_open),
-                ("name_close", g.name_close),
-            ],
-        ));
-        match serde_json::from_str::<Value>(s) {
-            Ok(v @ Value::Object(_)) => {
-                fixed.insert(key.to_string(), v);
-            }
-            _ => whole = false,
-        }
+    let text = args.get(g.object).and_then(Value::as_str)?;
+    if !text.trim_start().starts_with(['{', '[']) {
+        return None;
     }
-    let calls = whole.then(|| Call {
-        name: call.name.clone(),
-        arguments: Value::Object(fixed),
+    let why = fill(
+        texts::FAULT_JSON_VALUE,
+        &[
+            ("path", g.object),
+            ("argument_open", g.name_open),
+            ("name_close", g.name_close),
+        ],
+    );
+    let read = serde_json::from_str::<Value>(text)
+        .ok()
+        .filter(Value::is_object);
+    let calls = read.map(|v| {
+        let mut args = args.clone();
+        args.insert(g.object.to_string(), v);
+        Call {
+            name: call.name.clone(),
+            arguments: Value::Object(args),
+        }
     });
-    (!why.is_empty()).then(|| (why.join("; "), calls.into_iter().collect()))
+    Some((why, calls.into_iter().collect()))
 }
 
 /// Where a call that cannot be followed past `from` ends: at its own closer. A call quoted

@@ -1,13 +1,13 @@
 # recorded by model_format::tests_determinism::record_prefix (#766): res/test/history.json, each row's stored text through the dialect
 # dialect: json
-# fingerprint: d357acce98d82de4ba8ded2c5af43d956ee32a1c05362dfb0525b7f220f4d67b
-# commit: 52166416a60faad1347d575ea9e57b14e9655b2a
+# fingerprint: 2850acde182682b8c3932fa14098b88e9e950a2b16d01546e5aa04dbb4e289de
+# commit: 729da327d6f8c6165e8c24ec6a934759abc63566
 == row 1 user ==
 Привіт! Склади, будь ласка, план для нотаток.
 == row 2 assistant ==
 Почну зі сховища.
-{"name":"send","arguments":{"routing":{"target_id":"notes","title":"Огляд сховища"},"payload":{"type":"write","path":"plan.md","bytes":"fn main() {\n    println!(\"Привіт, ї й \\\"лапки\\\"\");\n}\n  trailing spaces  \n\tтаб"}}}
-{"name":"send","arguments":{"routing":{"target_id":"kernel"},"payload":{"type":"reflect","tier":"oneliners"}}}
+{"name":"send","arguments":{"routing":{"target_id":"notes","title":"Огляд сховища"},"type":"write","path":"plan.md","bytes":"fn main() {\n    println!(\"Привіт, ї й \\\"лапки\\\"\");\n}\n  trailing spaces  \n\tтаб"}}
+{"name":"send","arguments":{"routing":{"target_id":"kernel"},"type":"reflect","tier":"oneliners"}}
 == row 3 user ==
 [reply to 11 · notes write · "Огляд сховища" · ↑2 · 1 of 2 in batch 2]
 {"ok": true, "bytes": 96}
@@ -24,7 +24,7 @@ Your next answer must START with a call — the very first characters of the ans
 Then continue with your current step.
 == row 6 assistant ==
 {"name":"line_summary","arguments":{"text":"Пишу план нотаток"}}
-{"name":"send","arguments":{"routing":{"target_id":"notes","reply_to":"self"},"payload":{"type":"read","path":"plan.md","lines":[1,3]}}}
+{"name":"send","arguments":{"routing":{"target_id":"notes","reply_to":"self"},"type":"read","path":"plan.md","lines":[1,3]}}
 == row 7 user ==
 [reply to 13 · notes read · ↑6]
 План:
@@ -41,7 +41,7 @@ Then continue with your current step.
   <tool_call>
   ^~~~~~~~~~~ not a call tag
 write it as:
-{"name":"send","arguments":{"routing":{"target_id":"notes"},"payload":{"type":"reflect"}}}
+{"name":"send","arguments":{"routing":{"target_id":"notes"},"type":"reflect"}}
 A call is {"name":"done","arguments":{}}: the tool's `name` and its `arguments`, written exactly so.
 == row 10 assistant ==
 Готово.

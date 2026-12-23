@@ -14,7 +14,7 @@ const DONE: &str = r#"{"name":"done","arguments":{}}"#;
 /// The asker's `inquiry` to `target`, in the routing form.
 fn ask(target: &AgentId) -> String {
     format!(
-        "{{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"{}\"}},\"payload\":{{\"type\":\"inquiry\",\"text\":\"go\"}}}}}}",
+        "{{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"{}\"}},\"type\":\"inquiry\",\"text\":\"go\"}}}}",
         target.as_str()
     )
 }
@@ -202,7 +202,7 @@ async fn closed_chain(kernel: &Arc<Kernel>, a: &AgentId, tag: &str) {
         json!({"role": "user", "parent": null, "content": format!("task {tag}")}),
     )
     .await;
-    let call = "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{\"type\":\"read\"}}}";
+    let call = "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"type\":\"read\"}}";
     let c = put_row(
         kernel,
         a,

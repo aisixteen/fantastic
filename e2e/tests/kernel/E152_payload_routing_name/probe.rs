@@ -1,6 +1,6 @@
-//! kernel/payload_routing_name — a routing name inside `<payload>` reaches its target. NO MODEL.
+//! kernel/payload_routing_name — a routing name beside `routing` reaches its target. NO MODEL.
 //!
-//! Why whole product: the name `id` inside a model's call payload is routed through the packaged host's `create_agent` and the result is read in the tree; the routing happens on the whole send path.
+//! Why whole product: the name `id` among the arguments a model's call gives its verb is routed through the packaged host's `create_agent` and the result is read in the tree; the routing happens on the whole send path.
 //!
 //! A local OpenAI-compatible server (`mocks`) plays the model; the kernel's own
 //! `ai_chat.tools` chat completes through a `vllm_backend` provider on the PACKAGED Rust host,
@@ -10,12 +10,12 @@
 //!
 //! SCRIPT, one model answer per request:
 //!   1. the routing form: `routing` names the target and a routing `id` that labels the
-//!      call; `payload` carries `type` create_agent and its own `id`. The payload
-//!      is delivered WHOLE: the new agent `made` exists under the payload's id and the label
-//!      appears nowhere in its record;
-//!   2. the same call in the INLINE form (`target_id` and the verb's arguments directly in the
-//!      arguments, no `routing`, no `payload`): the reader refuses it (one call form, #528), the
-//!      refusal shows the routing form, and `made2` is never created;
+//!      call; beside it stand `type` create_agent and the verb's own `id`. They are delivered
+//!      WHOLE: the new agent `made` exists under the verb's id and the label appears nowhere in
+//!      its record;
+//!   2. the same call in the INLINE form (`target_id` directly among the verb's arguments, no
+//!      `routing`): the reader refuses it (one call form, #528), the refusal names what is
+//!      missing, and `made2` is never created;
 //!   3. a plain answer + `done`.
 
 use fantastic_e2e::ai::grammar::render as grammar_call;
@@ -99,19 +99,18 @@ async fn steps(hk: &HostKernel, m: &Mock, c: &mut Checks) -> Result<()> {
     let mut u: Vec<String> = passes.iter().map(last_user).collect();
     u.resize(script.len().max(u.len()), String::new());
 
-    // 1 · the routing form: the payload is delivered whole, its own `id` makes the agent
+    // 1 · the routing form: the verb's arguments are delivered whole, their own `id` makes the agent
     let rec = record(hk, MADE).await?;
     c.need(rec["id"] == MADE && rec["handler_module"] == "ram_store.tools",
-           format!("the new agent exists under the payload's own id: {rec}"));
+           format!("the new agent exists under the verb's own id: {rec}"));
     c.need(!rec.to_string().contains(&label), "the routing id labels the call, it was not delivered");
     c.need(u[1].contains(MADE) && !u[1].to_lowercase().contains("error"),
            format!("request 2 carries the create reply: {:?}", fantastic_e2e::value::cut(&u[1], 300)));
-    // 2 · the inline form: refused by the parser with the routing form, nothing made
+    // 2 · the inline form: refused by the parser, which names the routing, nothing made
     let rec2 = record(hk, MADE2).await?;
-    c.need(u[2].contains("directly in the arguments")
-           && u[2].contains("routing` (where it goes)")
+    c.need(u[2].contains("a send needs `routing`")
            && !fantastic_e2e::value::truthy(&rec2),
-           format!("the inline call is refused with the routing form and creates nothing: {:?} {rec2}",
+           format!("the inline call is refused, told what it lacks, and creates nothing: {:?} {rec2}",
                    fantastic_e2e::value::cut(&u[2], 300)));
     Ok(())
 }

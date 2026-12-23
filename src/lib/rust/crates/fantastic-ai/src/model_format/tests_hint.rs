@@ -121,8 +121,8 @@ fn cases() -> Vec<Case> {
         },
         Case {
             fault: Fault::Arguments,
-            json: written::call(DEFAULT_ID, "send", json!({"payload": {"type": "reflect"}})),
-            xml: written::call(XML_ID, "send", json!({"payload": {"type": "reflect"}})),
+            json: written::call(DEFAULT_ID, "send", json!({"type": "reflect"})),
+            xml: written::call(XML_ID, "send", json!({"type": "reflect"})),
             says: lead(Fault::Arguments),
         },
     ]

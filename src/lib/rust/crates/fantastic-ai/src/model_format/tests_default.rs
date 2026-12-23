@@ -59,7 +59,7 @@ fn round_trip(calls: &[Call]) {
 fn roundtrip_routing() {
     round_trip(&[send(json!({
         "routing": {"target_id": "notes", "to": ["x", "y"], "re": 4, "reply_to": "self", "title": "write the report", "timeout": 30, "retries": 2, "id": "c1"},
-        "payload": {"type": "read", "path": "a.md"},
+        "type": "read", "path": "a.md",
     }))]);
 }
 
@@ -72,7 +72,7 @@ fn roundtrip_reply_to() {
             routing["reply_to"] = r;
         }
         round_trip(&[send(
-            json!({"routing": routing, "payload": {"type": "read"}}),
+            json!({"routing": routing, "type": "read"}),
         )]);
     }
 }
@@ -88,7 +88,7 @@ fn roundtrip_bytes() {
         String::new(),
         "Привіт, світе: ї й\n".to_string(),
     ] {
-        let c = send(json!({"routing": {"target_id": "notes"}, "payload": {"type": "write", "path": "a.md", "bytes": body}}));
+        let c = send(json!({"routing": {"target_id": "notes"}, "type": "write", "path": "a.md", "bytes": body}));
         round_trip(std::slice::from_ref(&c));
         let got = calls_of(Grammar::shipped(), &render_call(Grammar::shipped(), &c));
         assert_eq!(got[0].arguments["payload"]["bytes"], json!(body));
@@ -100,7 +100,7 @@ fn roundtrip_bytes() {
 fn roundtrip_odd_keys() {
     round_trip(&[send(json!({
         "routing": {"target_id": "lead|7*"},
-        "payload": {"type": "update_agent", "can": {"$parent": {"call": ["send"]}}, "id": "a|b*c"},
+        "type": "update_agent", "can": {"$parent": {"call": ["send"]}}, "id": "a|b*c",
     }))]);
 }
 
@@ -109,7 +109,7 @@ fn roundtrip_odd_keys() {
 fn roundtrip_nested() {
     round_trip(&[send(json!({
         "routing": {"target_id": "notes"},
-        "payload": {"type": "patch", "edits": [{"path": "a.py", "hunks": 2}, {"path": "b.py", "hunks": 1}], "ids": [1, 2, 3], "opts": {"deep": {"deeper": "x"}}, "empty": ""},
+        "type": "patch", "edits": [{"path": "a.py", "hunks": 2}, {"path": "b.py", "hunks": 1}], "ids": [1, 2, 3], "opts": {"deep": {"deeper": "x"}}, "empty": "",
     }))]);
 }
 
@@ -118,15 +118,15 @@ fn roundtrip_nested() {
 fn roundtrip_scalars() {
     round_trip(&[send(json!({
         "routing": {"target_id": "notes"},
-        "payload": {"type": "read", "offset": 12, "length": 1.5, "all": true, "none": null, "text": "12"},
+        "type": "read", "offset": 12, "length": 1.5, "all": true, "none": null, "text": "12",
     }))]);
 }
 
 // R7
 #[test]
 fn roundtrip_several_calls() {
-    let a = send(json!({"routing": {"target_id": "a"}, "payload": {"type": "read"}}));
-    let b = send(json!({"routing": {"target_id": "b"}, "payload": {"type": "list"}}));
+    let a = send(json!({"routing": {"target_id": "a"}, "type": "read"}));
+    let b = send(json!({"routing": {"target_id": "b"}, "type": "list"}));
     round_trip(&[a.clone(), b, a]);
 }
 
@@ -216,12 +216,12 @@ fn a_native_block_is_foreign() {
 fn bad_calls_are_reported_and_none_runs() {
     let good = render_call(
         Grammar::shipped(),
-        &send(json!({"routing": {"target_id": "n"}, "payload": {"type": "reflect"}})),
+        &send(json!({"routing": {"target_id": "n"}, "type": "reflect"})),
     );
     for bad in [
         "{\"name\": \"send\", \"arguments\": {oops}".to_string(),
         format!("{}\n{good}\n{}", opener(NATIVE_ID), closer(NATIVE_ID)),
-        "{\"tool\": \"send\", \"parameters\": {\"routing\": {\"target_id\": \"n\"}, \"payload\": {\"type\": \"reflect\"}}}".to_string(),
+        "{\"tool\": \"send\", \"parameters\": {\"routing\": {\"target_id\": \"n\"}, \"type\": \"reflect\"}}".to_string(),
     ] {
         let r = read(&bad, of(DEFAULT));
         assert!(r.bad.is_some(), "{bad}");
@@ -278,7 +278,7 @@ fn a_destructive_command_is_left_out_of_the_rewrite() {
             Grammar::shipped(),
             &send(json!({
                 "routing": {"target_id": "sh"},
-                "payload": {"type": "run", "command": "git reset --hard origin/main"},
+                "type": "run", "command": "git reset --hard origin/main",
             }))
         ),
         closer(NATIVE_ID)
@@ -310,7 +310,7 @@ fn marker_in_bytes() {
     ] {
         let call = send(json!({
             "routing": {"target_id": "notes"},
-            "payload": {"type": "write", "path": "a.md", "bytes": body},
+            "type": "write", "path": "a.md", "bytes": body,
         }));
         let text = format!(
             "<think>plan</think>{}",
@@ -382,7 +382,7 @@ fn howto_teaches_stop() {
 #[test]
 fn verbatim_texts() {
     let broken = "[reply to - · - -]\nyour block:\n‹call›{\"name\":\"send\"}‹/call›\nand \
-                  {\"name\":\"send\",\"arguments\":{\"payload\":{\"type\":\"x\"}}} quoted";
+                  {\"name\":\"send\",\"arguments\":{\"type\":\"x\"}} quoted";
     assert_eq!(
         of(DEFAULT).dialect.render_text(broken).expect("renders"),
         broken
@@ -415,7 +415,7 @@ fn open_call_names_its_head() {
             "[a send call to the caller was not sent]",
         ),
         (
-            "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{",
+            "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"type\":\"re",
             "[a send call to notes was not sent]",
         ),
         (
@@ -444,11 +444,11 @@ fn open_call_names_its_head() {
 #[test]
 fn golden_corpus() {
     let read_a = send(
-        json!({"routing": {"target_id": "notes"}, "payload": {"type": "read", "path": "a.md"}}),
+        json!({"routing": {"target_id": "notes"}, "type": "read", "path": "a.md"}),
     );
     let write = send(json!({
         "routing": {"target_id": "notes"},
-        "payload": {"type": "write", "path": "b.md", "bytes": "x </call> y <call> z\n```\n"},
+        "type": "write", "path": "b.md", "bytes": "x </call> y <call> z\n```\n",
     }));
     let done = call("done", json!({}));
     let cases: Vec<(String, Vec<&str>, bool)> = vec![
@@ -564,7 +564,7 @@ fn a_native_block_fails_an_answer_of_our_form() {
     let write = render_call(
         Grammar::shipped(),
         &send(
-            json!({"routing": {"target_id": "notes"}, "payload": {"type": "write", "path": "a.md", "bytes": format!("{}x{}", opener(NATIVE_ID), closer(NATIVE_ID))}}),
+            json!({"routing": {"target_id": "notes"}, "type": "write", "path": "a.md", "bytes": format!("{}x{}", opener(NATIVE_ID), closer(NATIVE_ID))}),
         ),
     );
     let text = format!("{write}\n{done}");
@@ -671,7 +671,7 @@ fn every_dialect_renders_the_same_on_and_off() {
 // bare "no call was dispatched", which names neither the fault nor the form
 #[test]
 fn bare_send_arguments_are_reported_with_the_call_written_out() {
-    let bare = "Reading it.\n{\"routing\":{\"target_id\":\"notes\"},\"payload\":{\"type\":\"read\",\"path\":\"a.md\"}}";
+    let bare = "Reading it.\n{\"routing\":{\"target_id\":\"notes\"},\"type\":\"read\",\"path\":\"a.md\"}";
     let xml = read(bare, of(crate::dialect::XML_ID));
     let bad = xml.bad.expect("xml: re-asked");
     assert!(
@@ -698,20 +698,16 @@ fn bare_send_arguments_are_reported_with_the_call_written_out() {
     );
 }
 
-// `routing` or `payload` written as JSON text in an xml call is refused, each named; the call
-// is written out in the form when the text reads as JSON. A text elsewhere stays a text
+// `routing` written as JSON text in an xml call is refused by its name; the call is written out
+// in the form when the text reads as JSON. A text elsewhere stays a text
 #[test]
-fn json_in_an_xml_routing_or_payload_is_refused_and_written_out() {
-    let xml = |routing: &str, payload: &str| {
-        let text = xml_block("send", &[("routing", routing), ("payload", payload)]);
+fn json_in_an_xml_routing_is_refused_and_written_out() {
+    let xml = |routing: &str| {
+        let text = xml_block("send", &[("routing", routing), ("type", "list")]);
         read(&text, of(crate::dialect::XML_ID)).bad.expect("re-asked")
     };
-    let routing = r#"{"target_id":"notes"}"#;
-    let whole = xml(routing, r#"{"type":"list"}"#);
-    assert!(
-        whole.contains("`routing` holds JSON") && whole.contains("`payload` holds JSON"),
-        "{whole}"
-    );
+    let whole = xml(r#"{"target_id":"notes"}"#);
+    assert!(whole.contains("`routing` holds JSON"), "{whole}");
     let own = crate::dialect::written::send(
         crate::dialect::XML_ID,
         "notes",
@@ -719,11 +715,11 @@ fn json_in_an_xml_routing_or_payload_is_refused_and_written_out() {
     );
     assert!(whole.contains(&format!("write it as:\n{own}")), "{whole}");
     for broken in [
-        r#"{"type":"write","path":"a.py","bytes":"print("hi")"}"#,
-        r#"{"type":"list"}}"#,
+        r#"{"target_id":"notes","title":"print("hi")"}"#,
+        r#"{"target_id":"notes"}}"#,
     ] {
-        let bad = xml(routing, broken);
-        assert!(bad.contains("`payload` holds JSON"), "{bad}");
+        let bad = xml(broken);
+        assert!(bad.contains("`routing` holds JSON"), "{bad}");
         assert!(!bad.contains("write it as:"), "{bad}");
     }
     let plain = xml_block("stop", &[("reason", r#"{"a":1}"#)]);
@@ -756,12 +752,10 @@ fn a_token_marked_call_is_reported_as_not_the_chats_form() {
 #[test]
 fn parameters_with_no_opener_are_reported_with_the_call_written_out() {
     let text = format!(
-        "Now the schema.\n{}\n{}\n{}",
+        "Now the schema.\n{}\n{}\n{}\n{}",
         xml_param("routing", &xml_param("target_id", "ai")),
-        xml_param(
-            "payload",
-            &format!("{}{}", xml_param("type", "reflect"), xml_param("tree", "none"))
-        ),
+        xml_param("type", "reflect"),
+        xml_param("tree", "none"),
         Grammar::shipped().call_close()
     );
     let bad = read(&text, of(crate::dialect::XML_ID))

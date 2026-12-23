@@ -1,5 +1,5 @@
 //! THE CALL FORM, as the kernel reads a model's text: `{json}`, pure JSON
-//! (`{"name": …, "arguments": {"routing": …, "payload": …}}`), and the thinking that is
+//! (`{"name": …, "arguments": {"routing": …, "type": …, …}}`), and the thinking that is
 //! not an answer. A reader of its own: the harness never links the product (a copy of
 //! the dialect layer's default form, `fantastic-ai/src/dialect`).
 //!
@@ -434,10 +434,7 @@ mod tests {
     fn a_call_ends_at_its_json_and_a_brace_inside_a_string_does_not_end_it() {
         let t = format!(
             "{} tail",
-            render(
-                "send",
-                &json!({"payload": {"bytes": "a } b {\"name\":\"done\"}"}})
-            )
+            render("send", &json!({"bytes": "a } b {\"name\":\"done\"}"}))
         );
         let f = scan(&t);
         assert_eq!(f.len(), 1);

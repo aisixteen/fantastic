@@ -43,9 +43,9 @@ use fantastic_e2e::value::truthy;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
 
-const LIST: &str = r#"{"name":"send","arguments":{"routing":{"target_id":"chat_e157"},"payload":{"type":"inquiries"}}}"#;
+const LIST: &str = r#"{"name":"send","arguments":{"routing":{"target_id":"chat_e157"},"type":"inquiries"}}"#;
 /// The question to the person: the chat's own `inquiry`, sent to itself (#1260).
-const ASK: &str = r#"{"name":"send","arguments":{"routing":{"target_id":"chat_e157"},"payload":{"type":"inquiry","text":"Which colour?","kind":"single","options":["red","blue"]}}}"#;
+const ASK: &str = r#"{"name":"send","arguments":{"routing":{"target_id":"chat_e157"},"type":"inquiry","text":"Which colour?","kind":"single","options":["red","blue"]}}"#;
 /// The message sent to the chat from outside the page, and how long the stub holds its answer.
 const OUTSIDE: &str = "a note from outside the page";
 const HOLD: f64 = 6.0;

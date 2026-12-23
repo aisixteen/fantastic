@@ -83,14 +83,10 @@ pub(crate) const REPORT_NO_CALL: &str = include_str!("res/texts/report_no_call.t
 pub(crate) const FAULT_ARGS_SHAPE: &str = include_str!("res/texts/fault_args_shape.txt");
 /// A tool name that is not one of ours: `{name}`, `{tools}`.
 pub(crate) const FAULT_NOT_A_TOOL: &str = include_str!("res/texts/fault_not_a_tool.txt");
-/// A key beside `routing` and `payload` in a send: `{key}`.
-pub(crate) const FAULT_SEND_ARGS: &str = include_str!("res/texts/fault_send_args.txt");
 /// A send with no `routing` object.
 pub(crate) const FAULT_ROUTING: &str = include_str!("res/texts/fault_routing.txt");
 /// A key that is not a routing field: `{key}`, `{fields}`.
 pub(crate) const FAULT_ROUTING_KEY: &str = include_str!("res/texts/fault_routing_key.txt");
-/// A `payload` that is not an object.
-pub(crate) const FAULT_PAYLOAD: &str = include_str!("res/texts/fault_payload.txt");
 /// A send that names no target.
 pub(crate) const FAULT_NO_TARGET: &str = include_str!("res/texts/fault_no_target.txt");
 /// A `stop` with no non-empty `reason` (S25).

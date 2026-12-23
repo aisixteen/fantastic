@@ -235,7 +235,7 @@ async fn an_envelope_dispatches_and_streams_verbatim() {
     // Address the backend's OWN file agent: its write is observable on disk, which
     // is proof the dispatch happened and not just that nothing crashed.
     let envelope = format!(
-        "{{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"ff_{backend}\",\"reply_to\":null}},\"payload\":{{\"type\":\"mkdir\",\"path\":\"routed\"}}}}}}"
+        "{{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"ff_{backend}\",\"reply_to\":null}},\"type\":\"mkdir\",\"path\":\"routed\"}}}}"
     );
     let body = ndjson_body(&[json!({"message": {"content": envelope}, "done": true})]);
     Mock::given(method("POST"))

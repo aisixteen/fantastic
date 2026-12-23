@@ -17,6 +17,8 @@ struct Table {
     framed: std::collections::BTreeMap<String, (String, String)>,
     /// What opens each call inside a section of them, by dialect family.
     per_call: std::collections::BTreeMap<String, String>,
+    /// The argument a form whose arguments are texts holds a `send`'s verb and arguments in.
+    held: String,
     /// The quote mark of a family that writes values in a notation of its own.
     quote: std::collections::BTreeMap<String, String>,
     /// The tags of a family that writes values as elements.
@@ -76,6 +78,12 @@ pub(super) fn framed(id: &str) -> (&'static str, &'static str) {
         .unwrap_or_else(|| panic!("res/dialect.json has no framed {id:?}"))
 }
 
+/// The argument a form whose arguments are texts holds what stands beside a `send`'s routing
+/// in: one JSON object, so the types in it stay marked.
+pub(super) fn held() -> &'static str {
+    &table().held
+}
+
 /// The quote mark of the dialect `id`'s notation.
 pub(super) fn quote(id: &str) -> &'static str {
     table()
@@ -95,7 +103,7 @@ pub(super) fn tags(id: &str, g: &'static Grammar) -> super::xml::Tags<'static> {
         call_open: &e.call[0],
         call_name_close: &e.call[1],
         call_close: &e.call[2],
-        objects: [g.key("routing"), g.key("payload")],
+        object: g.key("routing"),
         name_open: &e.value[0],
         name_close: &e.value[1],
         name_empty: &e.value[2],

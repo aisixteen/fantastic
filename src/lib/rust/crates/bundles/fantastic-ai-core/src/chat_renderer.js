@@ -358,7 +358,7 @@ export function callsOf(text, own) {
         name = typeof o.name === "string" ? o.name : "";
         targets = recipients(g.to);
         if (targets.length === 0) targets = [typeof g.target_id === "string" ? g.target_id : ""];
-        verb = a.payload && typeof a.payload.type === "string" ? a.payload.type : "";
+        verb = typeof a.type === "string" ? a.type : "";
         waits = name === "send" && (g.reply_to === undefined || g.reply_to === "self" || g.reply_to === own);
       } catch (e) { /* not JSON: counts as no call */ }
     } else {

@@ -959,7 +959,7 @@ fn key_order() {
         assert_eq!(QWEN.render(b), hb);
     }
     // routing stored in another order than `ROUTING` is shown as stored
-    let routed = "{\"name\":\"send\",\"arguments\":{\"routing\":{\"title\":\"T\",\"reply_to\":\"self\",\"target_id\":\"notes\"},\"payload\":{\"type\":\"read\"}}}";
+    let routed = "{\"name\":\"send\",\"arguments\":{\"routing\":{\"title\":\"T\",\"reply_to\":\"self\",\"target_id\":\"notes\"},\"type\":\"read\"}}";
     assert_eq!(Tags.render(routed), routed, "our form shows it as stored");
     let shown = QWEN.render(routed);
     assert_eq!(shown, QWEN.render(routed));

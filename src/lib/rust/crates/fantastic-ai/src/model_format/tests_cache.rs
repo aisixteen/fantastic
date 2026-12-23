@@ -69,11 +69,11 @@ pub(super) fn type_of(model: &str) -> &'static str {
     crate::dialect::for_model(model, None).id
 }
 
-/// A call in our form, the arguments in the old flat shape: for a `send`, the routing
-/// names beside `payload` are its `routing`.
+/// A call in our form, the arguments of a `send` in the router's flat shape: the names
+/// beside `payload` are its `routing`.
 pub(super) fn call_of(name: &str, args: Value) -> String {
     let o = args.as_object().cloned().unwrap_or_default();
-    let arguments = if name == "send" {
+    let call = if name == "send" {
         let mut routing = Map::new();
         for k in [
             "target_id",
@@ -89,17 +89,14 @@ pub(super) fn call_of(name: &str, args: Value) -> String {
                 routing.insert(k.to_string(), v.clone());
             }
         }
-        json!({"routing": routing, "payload": o.get("payload").cloned().unwrap_or_else(|| json!({}))})
+        crate::dialect::written::send_call(Value::Object(routing), &o["payload"])
     } else {
-        Value::Object(o)
-    };
-    crate::dialect::render_one(
-        Grammar::shipped(),
-        &Call {
+        Call {
             name: name.into(),
-            arguments,
-        },
-    )
+            arguments: Value::Object(o),
+        }
+    };
+    crate::dialect::render_one(Grammar::shipped(), &call)
 }
 
 /// A dialect (leaked: a test's own) writing each `x` call as `f(its text)`.
@@ -380,7 +377,7 @@ fn two_types_do_not_share() {
     let rows = [
         (
             1,
-            r#"{"name":"send","arguments":{"routing":{"target_id":"kernel"},"payload":{"type":"reflect"}}}"#,
+            r#"{"name":"send","arguments":{"routing":{"target_id":"kernel"},"type":"reflect"}}"#,
         ),
         (2, "plain"),
     ];
@@ -1824,7 +1821,7 @@ async fn a_summary_prompt_holds_its_replies_in_the_chats_dialect() {
         crate::grammar::Grammar::shipped(),
         &crate::dialect::Call {
             name: "send".into(),
-            arguments: json!({"routing": {"target_id": "files"}, "payload": {"type": "read"}}),
+            arguments: json!({"routing": {"target_id": "files"}, "type": "read"}),
         },
     );
     let (v, act) = (

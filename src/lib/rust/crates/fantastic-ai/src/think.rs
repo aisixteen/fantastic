@@ -468,7 +468,7 @@ mod tests {
         let native = crate::dialect::written::call(
             crate::dialect::written::NATIVE_ID,
             "send",
-            serde_json::json!({"payload": "a </think> b"}),
+            serde_json::json!({"text": "a </think> b"}),
         );
         let t = &format!("<think>plan</think>do it {native}");
         assert_eq!(without_thinking(g(), t), &t["<think>plan</think>".len()..]);
@@ -476,7 +476,7 @@ mod tests {
         let gemma = &crate::dialect::written::call(
             "gemma4",
             "send",
-            serde_json::json!({"payload": "</think>"}),
+            serde_json::json!({"text": "</think>"}),
         );
         assert_eq!(without_thinking(g(), gemma), *gemma);
     }
@@ -485,7 +485,8 @@ mod tests {
     fn a_call_written_inside_a_span_is_neither_dispatched_nor_stored() {
         // ONLY THE ANSWER ACTS: dispatch and history both read
         // the answer, so a call inside a thought does neither.
-        let envelope = r#"{"name":"send","arguments":{"routing":{"target_id":"self"},"payload":{"type":"recall"}}}"#;
+        let envelope =
+            r#"{"name":"send","arguments":{"routing":{"target_id":"self"},"type":"recall"}}"#;
         let kept = without_thinking(g(), &format!("<think>I should {envelope}</think>done"));
         assert_eq!(kept, "done");
         assert!(crate::tool_parse::calls_of(g(), &kept).is_empty());

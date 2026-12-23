@@ -887,11 +887,12 @@ mod tests {
             let written: Vec<Call> = calls
                 .iter()
                 .map(|(verb, sample)| {
-                    let mut payload = sample.clone();
-                    payload["type"] = json!(verb.name);
+                    let mut arguments = sample.clone();
+                    arguments["type"] = json!(verb.name);
+                    arguments["routing"] = json!({"target_id": "a"});
                     Call {
                         name: "send".into(),
-                        arguments: json!({"routing": {"target_id": "a"}, "payload": payload}),
+                        arguments,
                     }
                 })
                 .collect();
@@ -910,9 +911,10 @@ mod tests {
                 .iter()
                 .zip(read)
                 .filter_map(|((verb, sample), call)| {
-                    let mut payload = call.arguments["payload"].clone();
-                    let kind = payload.as_object_mut().and_then(|p| p.remove("type"));
-                    assert_eq!(kind, Some(json!(verb.name)), "{id}");
+                    let mut payload = call.arguments;
+                    let args = payload.as_object_mut().expect("named values");
+                    assert!(args.remove("routing").is_some(), "{id}");
+                    assert_eq!(args.remove("type"), Some(json!(verb.name)), "{id}");
                     let got = validate(verb.name, verb.schema(), &payload);
                     let want = validate(verb.name, verb.schema(), sample);
                     (got != want).then(|| format!("{id} {}:\n  {want:?}\n  {got:?}", verb.name))

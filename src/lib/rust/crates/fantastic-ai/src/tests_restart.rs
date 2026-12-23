@@ -19,10 +19,10 @@ fn send_call(target: &str, text: &str, ms: Option<u64>) -> String {
     }
     crate::dialect::render_one(
         Grammar::shipped(),
-        &crate::dialect::Call {
-            name: "send".into(),
-            arguments: json!({"routing": {"target_id": target, "reply_to": "self"}, "payload": payload}),
-        },
+        &crate::dialect::written::send_call(
+            json!({"target_id": target, "reply_to": "self"}),
+            &payload,
+        ),
     )
 }
 

@@ -435,7 +435,7 @@ test("a chain of calls this view started keeps drawing the stored rows while its
   ev({ type: "status", phase: "done", detail: { send_id: "a", reason: "ok" } });
   // the call's row (a send to the planner) and its reply are stored; the reply wakes the
   // next call AT ONCE, before this view reads the rows
-  st.add("assistant", '{"name":"send","arguments":{"routing":{"target_id":"planner"},"payload":{"type":"send","text":"plan"}}}');
+  st.add("assistant", '{"name":"send","arguments":{"routing":{"target_id":"planner"},"type":"send","text":"plan"}}');
   st.add("user", "[reply to 2 · planner send] ok", "lead");
   st.add("user", "[from planner · msg 4] the plan is ready", "planner");
   ev({ type: "status", phase: "thinking", detail: { send_id: "b" } });
@@ -558,7 +558,7 @@ test("the view registers for the page's reconnect and drops it at unmount; a rec
   assert.equal(pg.back.size, 1, "the view registered for the reconnect hook");
   // rows stored while the socket was down: no event reached the view
   st.add("user", "hello");
-  st.add("assistant", '{"name":"send","arguments":{"routing":{"target_id":"files"},"payload":{"type":"read"}}}');
+  st.add("assistant", '{"name":"send","arguments":{"routing":{"target_id":"files"},"type":"read"}}');
   st.add("user", "[reply to 2 · files read] contents", "lead");
   st.add("assistant", "all done");
   assert.deepEqual(bubbles(pg.root), [], "nothing drawn without an event");
@@ -676,7 +676,7 @@ test("the live status row: thinking, calling a target's verb while its reply is 
     while (pg.t.fire() > 0) await drain();
     await drain();
   };
-  const call = (target, type) => JSON.stringify({ name: "send", arguments: { routing: { target_id: target }, payload: { type } } });
+  const call = (target, type) => JSON.stringify({ name: "send", arguments: { routing: { target_id: target }, type } });
   const state = () => pg.root.getElementById("state").dataset["state"];
   ev({ type: "status", phase: "done", detail: { send_id: "a", reason: "ok" } });
   st.add("assistant", `${call("files", "read")}\n${call("shell", "run")}\n${call("web", "fetch")}`);
@@ -990,7 +990,7 @@ test("a chat's own job and monitor show in its head, from its own calls' replies
     monitors: (id) => (reads.push(`monitors ${id}`), Promise.resolve(id === "shell" ? { monitors: shell.monitors } : { error: "no line", reason: "unauthorized" })),
   };
   st.add("user", "run the build");
-  st.add("assistant", '{"name":"send","arguments":{"routing":{"target_id":"shell"},"payload":{"type":"start","command":"sleep","args":["30"]}}}');
+  st.add("assistant", '{"name":"send","arguments":{"routing":{"target_id":"shell"},"type":"start","command":"sleep","args":["30"]}}');
   st.add("user", '[reply to 3 · shell start]\n{"job_id":7,"status":"running","pty":false}');
   st.add("user", '[reply to 4 · shell monitor]\n{"monitor_id":9,"job_id":7,"notify":"lead","match":"ERROR","every":null,"tail":null,"label":null}');
   // a person's typed reply is plain text, never a call of the chat's own
@@ -1106,7 +1106,7 @@ test("the head shows the running total of the newest priced row, and an assistan
 test("the line of a run of tool calls shows its cost, and moves when a later call joins the run", async () => {
   const pg = page();
   const st = store();
-  const call = (id, usd) => ({ id, role: "assistant", kind: "msg", head: JSON.stringify({ name: "send", arguments: { routing: { target_id: "files" }, payload: { type: "read" } } }), attributes: { cost: { usd, running: { usd } } } });
+  const call = (id, usd) => ({ id, role: "assistant", kind: "msg", head: JSON.stringify({ name: "send", arguments: { routing: { target_id: "files" }, type: "read" } }), attributes: { cost: { usd, running: { usd } } } });
   st.add("user", "hello");
   st.rows.push(call(2, 0.012));
   const m = pg.mount(st.answer);
@@ -1181,7 +1181,7 @@ test("a refused send puts its text back in the composer", async () => {
 test("a redraw while the agent works keeps an opened call and thought, and an embedded view stays mounted", async () => {
   const pg = page();
   const st = store();
-  const call = (target, type) => JSON.stringify({ name: "send", arguments: { routing: { target_id: target }, payload: { type } } });
+  const call = (target, type) => JSON.stringify({ name: "send", arguments: { routing: { target_id: target }, type } });
   const long = Array.from({ length: 30 }, (_, i) => `line ${i}`).join(" ");
   st.add("user", "go");
   st.add("assistant", `${call("files", "read")}\n${call("shell", "run")}`);

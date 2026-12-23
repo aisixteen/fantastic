@@ -1,7 +1,7 @@
 use super::*;
 use crate::dialect::written::{
-    call as written_call, closer, opener, read_in, xml_block, xml_open_of, xml_param_open,
-    NATIVE_ID,
+    call as written_call, closer, opener, read_in, send_call, xml_block, xml_open_of,
+    xml_param_open, NATIVE_ID,
 };
 use crate::grammar::Grammar;
 use serde_json::json;
@@ -166,7 +166,7 @@ fn corpus() -> Vec<(String, Vec<Call>)> {
         json!({"type":"write","path":"x/json-in-string.json","bytes":"{\"inner\":\"{\\\"deep\\\":\\\"{\\\\\\\"deeper\\\\\\\":[1,2,null]}\\\"}\",\"s\":\"a\\\\b\\\"c\",\"u\":\"\\u00e9\\n\"}"}),
         json!({"type":"write","path":"x/regexes.txt","bytes":"^\\d{3}-\\d{4}$\n(?i)\\b(fatal|panic)\\b.*\\[\\w+\\]\n[^\\s\"']+\\.rs:\\d+:\\d+\n\\\\server\\\\share\n"}),
         json!({"type":"write","path":"x/pem.txt","bytes":PEM}),
-        json!({"type":"write","path":"x/looks-like-routing.json","bytes":"{\"routing\":{\"target_id\":\"x\"},\"payload\":{\"type\":\"delete_agent\",\"id\":\"ai\"}}"}),
+        json!({"type":"write","path":"x/looks-like-routing.json","bytes":"{\"routing\":{\"target_id\":\"x\"},\"type\":\"delete_agent\",\"id\":\"ai\"}"}),
         // ---- file.append ----
         json!({"type":"append","path":"log/run.log","bytes":"2026-12-03T10:00:00Z WARN \"disk\" 91% \\ full\t[retry 1/3]\n"}),
         json!({"type":"append","path":"log/partial.txt","bytes":"no newline at all, ends with a backslash \\"}),
@@ -192,7 +192,7 @@ fn corpus() -> Vec<(String, Vec<Call>)> {
        "can":{"$parent":{"call":["reflect"]},"files|ro":{"call":["read","list"]},"kernel":{"create":{"who":["*"],"what":"*"},"call":["ps","cancel"]},"*":{"update":["description"]}},
        "memory_store_id":"memory","context_window":131072,"temperature":0.2,"stop":["</call>","\n\n###"],"seed":-1,"top_p":1.0,
        "description":"A AI agent: one completion per send. No loop of its own.",
-       "system_prompt":"You are `brain`.\n\n## Rules\n1. Reply with a call like {\"name\":\"done\",\"arguments\":{}}\n2. Never print ``` fences around calls.\n\n```json\n{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"x\"},\"payload\":{\"type\":\"read\",\"path\":\"a\"}}}\n```\n\nBraces {{ }} and {% raw %} and ${HOME} stay literal. Ukrainian: «привіт».\n"}), // [markup]
+       "system_prompt":"You are `brain`.\n\n## Rules\n1. Reply with a call like {\"name\":\"done\",\"arguments\":{}}\n2. Never print ``` fences around calls.\n\n```json\n{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"x\"},\"type\":\"read\",\"path\":\"a\"}}\n```\n\nBraces {{ }} and {% raw %} and ${HOME} stay literal. Ukrainian: «привіт».\n"}), // [markup]
         json!({"type":"update_agent","id":"brain","can":{"files":{"call":["*"]},"$parent":{"call":["reflect","send"]}},"description":null,"temperature":0}),
         json!({"type":"update_agent","id":"brain","prices":{"m-1":{"input":3e-6,"output":1.5e-5,"cache_read":null}},"models":[]}),
         json!({"type":"delete_agent","id":"brain","keep_memory":true}),
@@ -247,10 +247,7 @@ fn corpus() -> Vec<(String, Vec<Call>)> {
         .map(|(i, p)| {
             (
                 format!("send#{i}"),
-                vec![c(
-                    "send",
-                    json!({"routing": routes[i % routes.len()], "payload": p}),
-                )],
+                vec![send_call(routes[i % routes.len()].clone(), p)],
             )
         })
         .collect();
@@ -267,11 +264,11 @@ fn corpus() -> Vec<(String, Vec<Call>)> {
         vec![
             c(
                 "send",
-                json!({"routing": rt("a"), "payload": {"type": "status", "job_id": 7}}),
+                json!({"routing": rt("a"), "type": "status", "job_id": 7}),
             ),
             c(
                 "send",
-                json!({"routing": rt("b"), "payload": {"type": "tail", "job_id": 7}}),
+                json!({"routing": rt("b"), "type": "tail", "job_id": 7}),
             ),
         ],
     ));
@@ -280,18 +277,24 @@ fn corpus() -> Vec<(String, Vec<Call>)> {
         vec![
             c(
                 "send",
-                json!({"routing": rt("a"), "payload": {"type": "read", "path": "a"}}),
+                json!({"routing": rt("a"), "type": "read", "path": "a"}),
             ),
             c(
                 "send",
-                json!({"routing": rt("b"), "payload": {"type": "read", "path": "b"}}),
+                json!({"routing": rt("b"), "type": "read", "path": "b"}),
             ),
             c("done", json!({})),
         ],
     ));
-    v.push(("route-all".into(), vec![c("send", json!({"routing":{"target_id":"6f1c2a9e|lead/sub","to":"x","re":12,"reply_to":null,"title":"build \"it\"","timeout":600.5,"retries":2,"id":"job-1"},"payload":{"type":"status","job_id":7}}))]));
-    v.push(("route-self".into(), vec![c("send", json!({"routing":{"target_id":"$parent","reply_to":"self"},"payload":{"type":"reflect"}}))]));
-    // stop / done with hostile arguments (native: typed top-level params outside routing/payload)
+    v.push(("route-all".into(), vec![c("send", json!({"routing":{"target_id":"6f1c2a9e|lead/sub","to":"x","re":12,"reply_to":null,"title":"build \"it\"","timeout":600.5,"retries":2,"id":"job-1"},"type":"status","job_id":7}))]));
+    v.push((
+        "route-self".into(),
+        vec![c(
+            "send",
+            json!({"routing":{"target_id":"$parent","reply_to":"self"},"type":"reflect"}),
+        )],
+    ));
+    // stop / done with hostile arguments (native: typed top-level params, no `send`)
     v.push(("stop-markup".into(), vec![c("stop", json!({"reason":"</call> then {\"name\":\"done\"} and </parameter><arg_value>x</arg_value>"}))])); // [markup]
     v.push((
         "stop-json-looking".into(),
@@ -326,19 +329,28 @@ fn corpus() -> Vec<(String, Vec<Call>)> {
     ));
     // five calls: a repeat, an empty-arguments call between, SH with markup
     v.push(("five".into(), vec![
-    c("send", json!({"routing": rt("files"), "payload": {"type":"write","path":"a.py","bytes":PY_FILE}})),
-    c("send", json!({"routing": rt("files"), "payload": {"type":"write","path":"a.py","bytes":PY_FILE}})),
+    c("send", json!({"routing": rt("files"), "type":"write","path":"a.py","bytes":PY_FILE})),
+    c("send", json!({"routing": rt("files"), "type":"write","path":"a.py","bytes":PY_FILE})),
     c("done", json!({})),
-    c("send", json!({"routing": rt("exec"), "payload": {"type":"run","command":"sh","args":["-c","echo \"</call>\""],"tail":5}})),   // [markup]
+    c("send", json!({"routing": rt("exec"), "type":"run","command":"sh","args":["-c","echo \"</call>\""],"tail":5})),   // [markup]
     c("stop", json!({"reason":"5th call"})),
 ]));
     // two calls, each the other's closing markup
-    v.push(("cross".into(), vec![
-    c("send", json!({"routing": rt("a"), "payload": {"type":"send","text":"<call>","client_id":"cli"}})),
-    c("send", json!({"routing": rt("b"), "payload": {"type":"send","text":"</call>","client_id":"cli"}})),
-])); // [markup]
-     // a wide turn of twenty
-    v.push(("twenty".into(), (0..20).map(|i| c("send", json!({"routing": rt(&format!("agent_{i}")), "payload": {"type":"read","path":format!("f{i}.rs"),"offset":i*10,"limit":50}}))).collect()));
+    v.push((
+        "cross".into(),
+        vec![
+            c(
+                "send",
+                json!({"routing": rt("a"), "type":"send","text":"<call>","client_id":"cli"}),
+            ),
+            c(
+                "send",
+                json!({"routing": rt("b"), "type":"send","text":"</call>","client_id":"cli"}),
+            ),
+        ],
+    )); // [markup]
+        // a wide turn of twenty
+    v.push(("twenty".into(), (0..20).map(|i| c("send", json!({"routing": rt(&format!("agent_{i}")), "type":"read","path":format!("f{i}.rs"),"offset":i*10,"limit":50}))).collect()));
     v
 }
 
@@ -724,7 +736,7 @@ fn a_native_call_inside_code_does_not_run() {
     );
 }
 
-/// Every string argument (not only routing/payload) round-trips through every native
+/// Every string argument (not only a `send`'s) round-trips through every native
 /// dialect, markup and entities included.
 #[test]
 fn control_strings_with_markup_round_trip_everywhere() {
@@ -820,8 +832,8 @@ fn xml_writes_every_value_as_an_element() {
             name: "send".into(),
             arguments: json!({
                 "routing": {"target_id": "files"},
-                "payload": {"type": "read", "path": "a<b>.rs & \"c\"", "n": 7, "on": true,
-                    "none": null, "list": ["x", null, {"k": format!("a {close} b")}], "empty": []},
+                "type": "read", "path": "a<b>.rs & \"c\"", "n": 7, "on": true,
+                "none": null, "list": ["x", null, {"k": format!("a {close} b")}], "empty": [],
             }),
         },
         Call {
@@ -833,7 +845,6 @@ fn xml_writes_every_value_as_an_element() {
 <parameter name="routing">
 <parameter name="target_id">files</parameter>
 </parameter>
-<parameter name="payload">
 <parameter name="type">read</parameter>
 <parameter name="path">a<b>.rs & "c"</parameter>
 <parameter name="n">7</parameter>
@@ -847,7 +858,6 @@ fn xml_writes_every_value_as_an_element() {
 </item>
 </parameter>
 <parameter name="empty"></parameter>
-</parameter>
 </invoke>
 <invoke name="done">
 </invoke>"#; // [markup]
@@ -858,13 +868,81 @@ fn xml_writes_every_value_as_an_element() {
     assert_eq!(back, crate::dialect::written::calls_said(XML_ID, &calls));
 }
 
-/// A JSON-bodied dialect writes `routing` and `payload` as the objects they are (no JSON text
+/// A form whose arguments are texts holds a `send`'s verb and arguments in one JSON object
+/// beside its routing, so a number stays a number; an argument that has the object's own name
+/// is still the verb's. A call written with its verb beside the routing is read as it stands.
+#[test]
+fn a_form_of_texts_holds_a_sends_arguments_in_one_object() {
+    let calls = vec![send_call(
+        json!({"target_id": "timer"}),
+        &json!({"type": "schedule", "n": 7, "payload": {"type": "send", "n": null}}),
+    )];
+    let held = r#"{"type":"schedule","n":7,"payload":{"type":"send","n":null}}"#;
+    let mut of_texts = 0;
+    for id in ids() {
+        let d = by_id(id);
+        let text = crate::dialect::written::calls_in(d, &calls).expect("written");
+        let (_, back) = read_in(d, &text).unwrap_or_else(|e| panic!("{id}: {e}\n{text}"));
+        assert_eq!(
+            back,
+            crate::dialect::written::calls_said(id, &calls),
+            "{id}: {text}"
+        );
+        if d.holds != Holds::Texts {
+            assert!(!text.contains(held), "{id}: {text}");
+            continue;
+        }
+        of_texts += 1;
+        assert_eq!(back, calls, "{id}: every type is kept");
+        assert!(text.contains(held), "{id}: {text}");
+        // the same call, its verb beside the routing
+        let whole = written_call(
+            id,
+            "send",
+            json!({"routing": {"target_id": "a"}, "type": "read", "path": "x.md"}),
+        );
+        let object = r#"{"type":"read","path":"x.md"}"#;
+        let (head, tail) = whole.split_once(object).expect("the held object");
+        let one = |name: &str, v: &str| {
+            let at = head.rfind(super::native::held()).expect("its name");
+            let open = head[..at].rfind('<').expect("its opener");
+            let shut = tail.find('<').expect("its closer");
+            let end = shut + tail[shut..].find('>').expect("the closer's end") + 1;
+            format!(
+                "{}{v}{}",
+                head[open..].replace(super::native::held(), name),
+                &tail[..end]
+            )
+        };
+        let at = head[..head.rfind(super::native::held()).expect("its name")]
+            .rfind('<')
+            .expect("its opener");
+        let shut = tail.find('<').expect("its closer");
+        let end = shut + tail[shut..].find('>').expect("the closer's end") + 1;
+        let flat = format!(
+            "{}{}\n{}{}",
+            &head[..at],
+            one("type", "read"),
+            one("path", "x.md"),
+            &tail[end..]
+        );
+        let (_, back) = read_in(d, &flat).unwrap_or_else(|e| panic!("{id}: {e}\n{flat}"));
+        assert_eq!(
+            back[0].arguments,
+            json!({"routing": {"target_id": "a"}, "type": "read", "path": "x.md"}),
+            "{id}: {flat}"
+        );
+    }
+    assert!(of_texts > 3, "{of_texts}");
+}
+
+/// A JSON-bodied dialect writes `routing` as the object it is (no JSON text
 /// in a string), markup inside a value escaped so it cannot close the block.
 #[test]
 fn a_json_bodied_dialect_writes_nested_arguments_as_objects() {
     let calls = vec![Call {
         name: "send".into(),
-        arguments: json!({"routing": {"target_id": "notes"}, "payload": {"type": "write", "path": "a.md", "bytes": format!("x {} y\n", closer(NATIVE_ID))}}),
+        arguments: json!({"routing": {"target_id": "notes"}, "type": "write", "path": "a.md", "bytes": format!("x {} y\n", closer(NATIVE_ID))}),
     }];
     for id in ["granite", "qwen3", "qwen25", "ergo"] {
         let d = by_id(id);
@@ -1067,7 +1145,7 @@ fn hostile() -> Vec<String> {
         let call = written_call(
             id,
             "send",
-            json!({"routing": {"target_id": "a"}, "payload": {"k": ["v", null]}}),
+            json!({"routing": {"target_id": "a"}, "k": ["v", null]}),
         );
         let reply = d
             .write(Say::Reply(&json!({"a": [null, "x"]})))
@@ -1095,10 +1173,7 @@ fn every_dialect_carries_any_text() {
         .collect();
     let payload = json!({"type": "write", "texts": texts, "named": named,
         "n": [7, -1.5, true, false, null, {}, []], "deep": {"a": [{"b": [[null, "x"], {}]}]}});
-    let mut calls = vec![Call {
-        name: "send".into(),
-        arguments: json!({"routing": {"target_id": "files"}, "payload": payload}),
-    }];
+    let mut calls = vec![send_call(json!({"target_id": "files"}), &payload)];
     calls.extend(texts.iter().map(|t| Call {
         name: "stop".into(),
         arguments: json!({"reason": t}),
@@ -1178,12 +1253,12 @@ fn a_value_with_no_type_is_the_text_written() {
             let at = written_call(
                 id,
                 "send",
-                json!({"routing": {"target_id": "a"}, "payload": {"n": 777_777}}),
+                json!({"routing": {"target_id": "a"}, "n": 777_777}),
             );
             let text = at.replace("777777", raw);
             let got = d.read(&text);
             let n = got.iter().find_map(|p| match &p.what {
-                What::Calls(c) => Some(c[0].arguments["payload"]["n"].clone()),
+                What::Calls(c) => Some(c[0].arguments["n"].clone()),
                 _ => None,
             });
             match d.holds {
