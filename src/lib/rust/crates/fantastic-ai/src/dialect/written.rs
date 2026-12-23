@@ -68,7 +68,7 @@ pub(crate) fn said(id: &str, v: &Value) -> Value {
         .map(|(k, v)| {
             let said = match (d.holds, v) {
                 (Holds::Json, _) => v.clone(),
-                (Holds::Texts, Value::Object(_) | Value::Array(_) | Value::String(_)) => v.clone(),
+                (Holds::Texts, Value::String(_)) => v.clone(),
                 (Holds::Texts, v) => Value::String(v.to_string()),
                 (holds, v) => texts(v, holds == Holds::Notation),
             };

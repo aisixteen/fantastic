@@ -90,7 +90,8 @@ do not depend on the page's width.
    (`update_agent`), as a lead does, with the page open: the list shows the folder it serves now
    (10a) and follows it, a file made there and one removed (10b); a folder outside the work folder
    is refused, the chat told and the list as it was (10c); one folder of the project served, that
-   folder alone is shown, open as it was (10d); `allow` widened again, the rest comes (10e); no reload.
+   folder alone is shown, open as it was (10d); `allow` widened again, the rest comes (10e); the open
+   folder moved away and back with one file more shows what it holds now (10f); no reload.
 
    With `E158_SHOTS=<dir>` the probe saves the tree cell (`tree-<state>.png`) and A's and B's rows
    at 3x (`rows-<state>.png`; some also in the light view skin, `-light`) per state, and the

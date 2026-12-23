@@ -28,6 +28,7 @@
 //! and uses the WS frame type; the relay forwards the frame kind end-to-end.
 
 use fantastic_bundle::path::{set_path, steps_value, Step};
+use fantastic_kernel::typing::strict_numbers;
 use serde_json::Value;
 
 /// THE ONE FRAME CAP every wire leg holds: 16 MiB — a WS frame (`ws_bridge`'s
@@ -84,26 +85,6 @@ pub fn loads(text: &str) -> Result<Value, String> {
 pub fn loads_slice(data: &[u8]) -> Result<Value, String> {
     let text = std::str::from_utf8(data).map_err(|e| e.to_string())?;
     loads(text)
-}
-
-/// Every integer must fit int64 and every float must be finite, over a parsed tree.
-fn strict_numbers(v: &Value) -> Result<(), String> {
-    match v {
-        Value::Number(n) => {
-            let digits = n.as_str();
-            if digits.contains(['.', 'e', 'E']) {
-                if !digits.parse::<f64>().is_ok_and(f64::is_finite) {
-                    return Err(format!("number {digits} overflows a double"));
-                }
-            } else if n.as_i64().is_none() {
-                return Err(format!("integer {digits} is outside int64"));
-            }
-            Ok(())
-        }
-        Value::Array(items) => items.iter().try_for_each(strict_numbers),
-        Value::Object(m) => m.values().try_for_each(strict_numbers),
-        _ => Ok(()),
-    }
 }
 
 /// One decoded binary frame, split the way a

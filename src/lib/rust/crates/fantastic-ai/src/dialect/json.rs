@@ -30,20 +30,17 @@ pub(super) fn call_body(g: &Grammar, v: &Value) -> Option<Body> {
         return None;
     }
     let args = obj.get(args_key);
-    match obj.get(name_key).and_then(Value::as_str) {
-        Some(n) if args.is_some() => Some(Body::Call(Call {
-            name: n.to_string(),
-            arguments: args.cloned().expect("checked"),
-        })),
+    match (obj.get(name_key).and_then(Value::as_str), args) {
+        (Some(n), Some(args)) => Some(Body::Call(Call::of_json(g, n, args.clone()))),
         // one of our tools with no arguments is a call written wrong, not one with `{}` (no fallback)
-        Some(n) if g.tool_id(n).is_some() => Some(Body::Bad(
+        (Some(n), None) if g.tool_id(n).is_some() => Some(Body::Bad(
             crate::model_format::texts::FAULT_NO_ARGUMENTS.to_string(),
         )),
-        Some(_) => None,
-        None if args.is_some() => Some(Body::Bad(
+        (Some(_), None) => None,
+        (None, Some(_)) => Some(Body::Bad(
             crate::model_format::texts::FAULT_NO_TOOL.to_string(),
         )),
-        None => None,
+        (None, None) => None,
     }
 }
 

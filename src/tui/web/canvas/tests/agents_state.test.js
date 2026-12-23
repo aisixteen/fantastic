@@ -60,7 +60,7 @@ test("the watches: the folders wanted and not held start, those held and not wan
   assert.deepEqual(plain(api.watchPlan(["."], { ".": true })), { add: [], drop: [] });
 });
 
-const ST = { selected: "", status: { a: "thinking" }, lines: {}, lists: { ".": [], src: [] } };
+const ST = { selected: "", status: { a: "thinking" }, lines: {}, lists: { ".": [], src: [] }, open: { lib: true, docs: false } };
 const NONE = { tree: false, inquiries: false, dirs: {} };
 
 test("an event: a new phase or line is drawn at once; a repeated phase or an unknown event is nothing", () => {
@@ -80,6 +80,9 @@ test("an event that needs a read: the tree, the inquiries, or the folder that ho
   assert.deepEqual(plain(files), { due: { tree: true, inquiries: false, dirs: { ".": true, src: true } } });
   const unlisted = api.heardInto(ST, NONE, { type: "files_changed", path: "lib/a.ts", change: "removed" });
   assert.deepEqual(plain(unlisted), { due: { tree: false, inquiries: false, dirs: {} } }, "a folder the view does not list is not read");
+  const came = (path, change) => Object.keys(plain(api.heardInto(ST, NONE, { type: "files_changed", path, change })).due.dirs);
+  assert.deepEqual(came("lib", "added"), [".", "lib"], "an open folder that came is read too");
+  assert.deepEqual([came("lib", "removed"), came("docs", "added")], [["."], ["."]], "one that went, or is closed, is not");
   const held = { tree: false, inquiries: false, dirs: {} };
   api.heardInto(ST, held, { type: "tree_changed" });
   assert.deepEqual(held, NONE, "what is due is not changed in place");
@@ -251,6 +254,10 @@ test("an open folder that is not there leaves no error and stays open; any other
   b.say({ type: "restore", state: { folded: {}, open: { src: true }, filesOn: true } });
   await flush();
   assert.deepEqual([vm.open.value.src, vm.error.value], [true, ""]);
+  src = { files: [{ name: "a.ts", path: "src/a.ts", type: "file" }] };
+  vm.heard({ type: "files_changed", path: "src", change: "added" });
+  await flush();
+  assert.deepEqual(vm.lists.value.src.map((f) => f.name), ["a.ts"], "it came: its entries are read");
   vm.dispose();
 });
 

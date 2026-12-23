@@ -21,6 +21,7 @@
 use std::sync::Arc;
 
 use fantastic_kernel::declared::HandIn;
+use fantastic_kernel::typing::object_from_text;
 use fantastic_kernel::{AgentId, Blob, Item, Kernel, Outcome, Status};
 use serde_json::{json, Value};
 
@@ -34,7 +35,7 @@ use serde_json::{json, Value};
 pub async fn hand_in<F, Fut>(
     kernel: &Arc<Kernel>,
     leg: &AgentId,
-    payload: Value,
+    mut payload: Value,
     body: Option<Blob>,
     then: F,
 ) -> Outcome
@@ -42,6 +43,10 @@ where
     F: FnOnce(Outcome) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
+    // A call that came as its JSON text is read before anything of it is marked or recorded.
+    if let Some(call) = payload.pointer_mut("/item/payload") {
+        object_from_text(call);
+    }
     // An inbound call's `secret` marks (paths into ITS payload) mark the hand-in
     // too: the leg's own call row holds the item, so its values are shown as the
     // onward call's are (`fantastic_kernel::secret`). An `inbound_call` of another

@@ -1361,10 +1361,14 @@ async fn watch_remote_reply(
 async fn serve_inbound_call(
     state: Arc<BridgeState>,
     kernel: Arc<Kernel>,
-    frame: Value,
+    mut frame: Value,
     body: Option<Blob>,
     open: Arc<Mutex<HashSet<String>>>,
 ) {
+    // a call written as its JSON text is that call
+    if let Some(call) = frame.get_mut("payload") {
+        fantastic_kernel::typing::object_from_text(call);
+    }
     // The frame is typed once: its id, target and the call's verb come from the
     // declaration, not from reads of the raw value. A frame that is not a call of
     // that shape is answered with the refusal.

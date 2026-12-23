@@ -11,6 +11,7 @@ use axum::extract::FromRequestParts;
 use axum::http::{header, HeaderMap, HeaderValue, Request, StatusCode};
 use axum::response::{IntoResponse, Response};
 use fantastic_bundle::py_json_dumps;
+use fantastic_kernel::typing::object_from_text;
 use fantastic_kernel::{AgentId, Blob, Item};
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -363,7 +364,7 @@ async fn rest_post(
         // An EMPTY header value
         // is an empty envelope, not a parse error.
         let raw = header_str(PAYLOAD_HEADER).filter(|v| !v.is_empty());
-        let payload: Value = match raw {
+        let mut payload: Value = match raw {
             // STRICT: what not every runtime can
             // hold is "not valid JSON".
             Some(s) => match fantastic_io_bridge::codec::loads(&s) {
@@ -377,6 +378,7 @@ async fn rest_post(
             },
             None => json!({}),
         };
+        object_from_text(&mut payload);
         let Some(mut obj) = payload.as_object().cloned() else {
             return json_error(
                 StatusCode::BAD_REQUEST,
@@ -423,7 +425,7 @@ async fn rest_post(
     }
 
     // ── JSON leg ────────────────────────────────────────────────────
-    let payload: Value = if body.is_empty() {
+    let mut payload: Value = if body.is_empty() {
         json!({})
     } else {
         // The JSON text's encoding is DETECTED first, so a
@@ -449,6 +451,8 @@ async fn rest_post(
             }
         }
     };
+    // an object sent as its JSON text is that object
+    object_from_text(&mut payload);
     if !payload.is_object() {
         return json_error(
             StatusCode::BAD_REQUEST,

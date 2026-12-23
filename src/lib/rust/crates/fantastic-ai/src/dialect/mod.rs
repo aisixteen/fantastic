@@ -21,6 +21,7 @@ use std::sync::{Arc, OnceLock};
 use serde_json::Value;
 
 use crate::grammar::Grammar;
+use fantastic_kernel::typing::object_from_text;
 
 mod framed;
 pub(crate) mod json;
@@ -48,6 +49,19 @@ pub struct Call {
 }
 
 impl Call {
+    /// The call `name` as a form that is JSON holds it: `arguments`, or the `routing` in
+    /// them, written as its JSON text is the object the text holds.
+    pub(crate) fn of_json(g: &Grammar, name: &str, mut arguments: Value) -> Self {
+        object_from_text(&mut arguments);
+        if let Some(routing) = arguments.get_mut(g.key("routing")) {
+            object_from_text(routing);
+        }
+        Self {
+            name: name.to_string(),
+            arguments,
+        }
+    }
+
     /// The `send` of `payload` (a verb, and its arguments) along `routing`, in the grammar `g`.
     pub(crate) fn send(g: &Grammar, routing: Value, payload: &Value) -> Self {
         let mut arguments = serde_json::Map::new();

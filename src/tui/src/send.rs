@@ -7,8 +7,8 @@
 //!   kernel's state folder, else it is `<current dir>/.fantastic`.
 //! - `$env:NAME`: a string value that is exactly `$env:NAME`, anywhere in the
 //!   payload, is replaced by THIS shell's `NAME` — the only place one is ever
-//!   resolved (the kernel never reads its own env for it). A missing variable
-//!   fails before anything is sent.
+//!   resolved (the kernel never reads its own env for it). A missing variable, or one
+//!   named inside a text of JSON, fails before anything is sent.
 //! - EVERYTHING ASYNC (#795, owner Q4): it prints the ACK of handing the item to the
 //!   leg — `{pid, status: accepted}`, exit code 0 — or, exit code 1, why it was not
 //!   taken (no kernel, an item of the wrong shape). ACCEPTED IS NOT DONE: what the
@@ -18,6 +18,7 @@
 
 use std::io::Write as _;
 
+use fantastic_kernel::typing::object_from_text;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
@@ -95,6 +96,11 @@ pub fn main(argv: &[String]) -> ! {
 pub fn prepare(raw: &str, env: impl Fn(&str) -> Option<String>) -> Result<Value, String> {
     let mut item: Value =
         serde_json::from_str(raw).map_err(|e| format!("the item is not JSON: {e}"))?;
+    // the item or its payload written as JSON text is what that text holds
+    object_from_text(&mut item);
+    if let Some(payload) = item.get_mut("payload") {
+        object_from_text(payload);
+    }
     let obj = item
         .as_object_mut()
         .ok_or("the item must be one object {target, payload}")?;
@@ -124,6 +130,11 @@ fn resolve(v: &mut Value, env: &impl Fn(&str) -> Option<String>) -> Result<(), S
                     format!("${name} is not set in this shell — nothing was sent")
                 })?;
                 *v = Value::String(val);
+            } else if names_a_variable(s) {
+                return Err(format!(
+                    "a text of JSON names a variable (`{PREFIX}…`): it is filled in only in the \
+                     object itself, so write that in the place of its text — nothing was sent"
+                ));
             }
         }
         Value::Object(m) => {
@@ -139,6 +150,21 @@ fn resolve(v: &mut Value, env: &impl Fn(&str) -> Option<String>) -> Result<(), S
         _ => {}
     }
     Ok(())
+}
+
+/// Whether `s` is the JSON text of an object or a list that names a variable: what takes it
+/// reads it as that object, with the name in the place of the value.
+fn names_a_variable(s: &str) -> bool {
+    fn within(v: &Value) -> bool {
+        match v {
+            Value::String(s) => s.starts_with(PREFIX) || names_a_variable(s),
+            Value::Object(m) => m.values().any(within),
+            Value::Array(a) => a.iter().any(within),
+            _ => false,
+        }
+    }
+    s.contains(PREFIX)
+        && serde_json::from_str::<Value>(s).is_ok_and(|v| !v.is_string() && within(&v))
 }
 
 /// One MCP session over the kernel's channel in `cli`: initialize, then the `send`
@@ -246,6 +272,31 @@ mod tests {
         assert_eq!(item["payload"]["a"][0], "sk-123");
     }
 
+    /// The item, or its payload, written as JSON text (a client that wrote its JSON
+    /// twice) is what the text holds; a text that holds no object is refused.
+    #[test]
+    fn an_item_written_as_text_is_the_item() {
+        let payload = json!({"type": "set", "fields": {"api_key": "$env:KEY"}});
+        let item = json!({"target": "t", "payload": payload});
+        let want = prepare(&item.to_string(), env).unwrap();
+        assert_eq!(want["payload"]["fields"]["api_key"], "sk-123");
+        let inner = json!({"target": "t", "payload": payload.to_string()});
+        for twice in [
+            json!(item.to_string()),
+            inner.clone(),
+            json!(inner.to_string()),
+        ] {
+            assert_eq!(prepare(&twice.to_string(), env).unwrap(), want, "{twice}");
+        }
+        for bad in [
+            "[object Object]",
+            "\"[1]\"",
+            r#"{"target":"t","payload":"list"}"#,
+        ] {
+            assert!(prepare(bad, env).is_err(), "{bad}");
+        }
+    }
+
     #[test]
     fn a_missing_variable_fails_before_sending() {
         let e = prepare(
@@ -254,6 +305,31 @@ mod tests {
         )
         .unwrap_err();
         assert!(e.contains("$NOPE is not set"), "{e}");
+    }
+
+    /// A variable named inside a text of JSON is refused: what takes the text would read the
+    /// object in it and keep the name as the value. Any other text goes as it is.
+    #[test]
+    fn a_variable_in_a_text_of_json_fails_before_sending() {
+        let fields = json!({"api_key": "$env:KEY"}).to_string();
+        let set = |k: &Value| json!({"target": "t", "payload": {"type": "set", "k": k}});
+        for text in [
+            fields.clone(),
+            json!([fields]).to_string(),
+            json!([1, {"a": ["$env:KEY"]}]).to_string(),
+        ] {
+            let e = prepare(&set(&json!(text)).to_string(), env).unwrap_err();
+            assert!(e.contains("a text of JSON names a variable"), "{text}: {e}");
+        }
+        for text in [
+            "{\"a\":\"x $env:KEY\"}",
+            "see $env:KEY",
+            "\"$env:KEY\"",
+            "{\"a\":\"$env:KEY\"",
+        ] {
+            let item = prepare(&set(&json!(text)).to_string(), env).unwrap();
+            assert_eq!(item["payload"]["k"], text);
+        }
     }
 
     #[test]

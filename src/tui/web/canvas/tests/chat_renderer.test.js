@@ -405,6 +405,16 @@ test("the chat's own calls in its rows: each reply with the agent and verb, a jo
   assert.deepEqual([{ ...m.jobs }, { ...m.monitors }, chatState.runsText(m)], [{}, {}, ""], "job 7 started and ended, its monitor with it");
 });
 
+// a model may write `arguments`, or the `routing` in it, as a JSON text: the call shows its target and verb
+test("a call whose arguments or routing came as JSON text shows the same target and verb", () => {
+  const args = { routing: { target_id: "shell", title: "t" }, type: "start" };
+  const inner = { ...args, routing: JSON.stringify(args.routing) };
+  const shown = (a) => plain(api.shapeRows([row(1, "assistant", JSON.stringify({ name: "send", arguments: a }))]))
+    .flatMap((r) => r.calls ?? []).map((c) => [c.target, c.verb]);
+  for (const a of [args, JSON.stringify(args), inner, JSON.stringify(inner)]) assert.deepEqual(shown(a), [["shell", "start"]], JSON.stringify(a));
+  assert.equal(shown("[object Object]").length, 1, "a text that holds no object: the call is still drawn");
+});
+
 // #1290: a job's end on a later line of a row that is no reply (a late row: the chat's chain had
 // ended); a reply's own lines are never read as an end
 test("the job's end on any line of a row that is no reply; a reply's body is never an end", () => {

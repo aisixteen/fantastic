@@ -309,6 +309,35 @@ async fn b_web_rest_custom_verb_json_call_settles_with_its_bytes() {
     stop(&o.kernel, &o.web).await;
 }
 
+/// A payload sent as its JSON text, in a frame or as a posted body, is that payload; a text
+/// that holds no object is refused as before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_payload_sent_as_its_json_text_is_the_payload() {
+    let o = one().await;
+    let text = |v: Value| Value::String(v.to_string());
+    let mut settles = super::RestSettles::new(&o.kernel, &o.rest).await;
+    let r = rest_post(&o, text(json!({"type": "idle"}))).await;
+    assert_eq!(r.status().as_u16(), 200);
+    let (data, _) = settles.of(&r.json::<Value>().await.unwrap()).await;
+    assert_eq!(data, json!({"seq": 3}));
+    for bad in [json!("[object Object]"), text(json!([1])), json!([1])] {
+        assert_eq!(
+            rest_post(&o, bad.clone()).await.status().as_u16(),
+            400,
+            "{bad}"
+        );
+    }
+    let mut ws = ws_open(&o).await;
+    let TMessage::Text(settle) = ws_call(&mut ws, "n1", text(json!({"type": "idle"}))).await else {
+        panic!("a text settle");
+    };
+    let settle: Value = serde_json::from_str(&settle).unwrap();
+    assert_eq!(settle["payload"]["status"], "completed", "{settle}");
+    assert_eq!(settle["payload"]["data"], json!({"seq": 3}), "{settle}");
+    assert_eq!(asked(&o.calls), ["idle", "idle"]);
+    stop(&o.kernel, &o.web).await;
+}
+
 /// (e) over web_rest: the settle carries bytes at ANY depth of the reply (a nested
 /// key, a list item) — the slot's full path — after dispatching the verb once.
 async fn rest_settles_bytes_below_the_top_level(verb: &str, path: Vec<fantastic_kernel::Step>) {

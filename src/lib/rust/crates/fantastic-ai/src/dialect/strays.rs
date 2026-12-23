@@ -6,6 +6,7 @@
 use super::parts::{Foreign, Part, Span, What};
 use super::Call;
 use crate::grammar::Grammar;
+use fantastic_kernel::typing::object_from_text;
 use regex::Regex;
 use serde_json::{Map, Value};
 
@@ -98,7 +99,7 @@ fn shaped(g: &Grammar, left: &str, taken: &dyn Fn(usize) -> bool) -> Vec<Part> {
         };
         // an object that says where a call goes and holds more is `send`'s arguments with no
         // call around them, whatever that more is
-        let bare = obj.len() > 1 && obj.contains_key(g.key("routing"));
+        let bare = obj.len() > 1 && aimed(g, &obj);
         let name = name_keys
             .iter()
             .find_map(|k| obj.get(*k).and_then(Value::as_str));
@@ -106,7 +107,12 @@ fn shaped(g: &Grammar, left: &str, taken: &dyn Fn(usize) -> bool) -> Vec<Part> {
             continue;
         };
         let arguments = if bare {
-            Value::Object(obj.clone())
+            // the tool's own name beside them is no argument
+            let named = |k: &String, v: &Value| {
+                name_keys.contains(&k.as_str()) && v.as_str() == Some(g.tool("send"))
+            };
+            let args = obj.iter().filter(|(k, v)| !named(k, v));
+            Value::Object(args.map(|(k, v)| (k.clone(), v.clone())).collect())
         } else {
             args_keys
                 .iter()
@@ -125,6 +131,14 @@ fn shaped(g: &Grammar, left: &str, taken: &dyn Fn(usize) -> bool) -> Vec<Part> {
         ));
     }
     out
+}
+
+/// Whether `args` say where a call goes: a `routing` with a verb beside it, or one that names
+/// a target (as an object or as its JSON text). Any other `routing` is a word of the prose.
+fn aimed(g: &Grammar, args: &Map<String, Value>) -> bool {
+    let mut routing = args.get(g.key("routing")).cloned().unwrap_or_default();
+    object_from_text(&mut routing);
+    send_args(g, args) || routing.get(g.route("target_id")).is_some()
 }
 
 /// Whether `args` are those of a `send`: where it goes, and the verb.

@@ -1274,7 +1274,18 @@ impl Kernel {
     /// built ([`crate::authz::glue::check_live`]); a dead line, or one naming no
     /// record, refuses the load. Crate-private: only the kernel's own bring-up
     /// ([`crate::bootstrap`]) and the tests' `load` call it.
-    pub(crate) fn load_records(&self, records: Vec<Map<String, Value>>) -> KernelResult<()> {
+    pub(crate) fn load_records(&self, mut records: Vec<Map<String, Value>>) -> KernelResult<()> {
+        // the texts of a record are read as at a write, before anything judges it
+        for r in &mut records {
+            let own = match r.get("handler_module").and_then(Value::as_str) {
+                None => Some(&crate::declared::bare_record::RECORD),
+                Some(hm) => self.bundles.get(hm).map(|b| b.record()),
+            };
+            let common = &crate::declared::record::RECORD;
+            if let Some(read) = own.and_then(|own| crate::verbs::read_record(r, common, own)) {
+                *r = read;
+            }
+        }
         validate_records(&records)?;
         let mut agents: Vec<crate::agent::AgentRecord> = Vec::with_capacity(records.len());
         for r in records {

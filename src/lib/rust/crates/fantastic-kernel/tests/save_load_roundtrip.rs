@@ -168,6 +168,32 @@ async fn load_weak_loads_unknown_handler_modules() {
     assert!(!kernel.exists("ghost"), "ghost dropped — bundle unknown");
 }
 
+/// A record whose values are texts loads as a write would store it.
+#[tokio::test]
+async fn a_record_of_texts_loads_typed() {
+    let snapshot = json!({
+        "agents": [
+            {"id": "kernel_state", "parent_id": null},
+            {"id": "held", "parent_id": "kernel_state", "handler_module": "noop.tools",
+             "delete_lock": "true", "can": "{\"kernel_state\": {\"call\": \"[\\\"reflect\\\"]\"}}"},
+        ],
+    })
+    .to_string();
+    let mut kernel = Kernel::with_storage(StorageMode::InMemory);
+    kernel.bundles = registry_with_noop();
+    let kernel = Arc::new(kernel);
+    kernel.load_json(&snapshot).unwrap();
+    let state: serde_json::Value = serde_json::from_str(&kernel.save_json()).unwrap();
+    let held = state["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["id"] == "held")
+        .unwrap();
+    assert_eq!(held["delete_lock"], json!(true), "{held}");
+    assert_eq!(held["can"], json!({"kernel_state": {"call": ["reflect"]}}));
+}
+
 #[tokio::test]
 async fn load_rejects_missing_root() {
     let snapshot = json!({

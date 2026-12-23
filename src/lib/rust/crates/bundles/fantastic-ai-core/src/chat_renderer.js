@@ -346,6 +346,11 @@ function recipients(to) {
     .map(function (t) { return String(t).trim(); })
     .filter(function (t) { return t !== ""; });
 }
+// an object, or the object its JSON text holds: a model may write `arguments` or `routing` as a text
+function objectOf(v) {
+  if (typeof v === "string") { try { v = JSON.parse(v); } catch (e) { v = null; } }
+  return v !== null && typeof v === "object" ? v : {};
+}
 // the calls a text makes: one entry each (a cut-off call head still counts one); `waits`: its reply
 // comes to the chat (`own`), so a `send` that hands it to nobody else, never `done`, `keep` and the like
 export function callsOf(text, own) {
@@ -354,7 +359,7 @@ export function callsOf(text, own) {
     var targets = [""], verb = "", name = "", waits = false;
     if (sp.whole) {
       try {
-        var o = JSON.parse(sp.json), a = o.arguments || {}, g = a.routing || {};
+        var o = JSON.parse(sp.json), a = objectOf(o.arguments), g = objectOf(a.routing);
         name = typeof o.name === "string" ? o.name : "";
         targets = recipients(g.to);
         if (targets.length === 0) targets = [typeof g.target_id === "string" ? g.target_id : ""];

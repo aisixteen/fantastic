@@ -4,9 +4,10 @@
 //! through ([`crate::verbs::check`], [`crate::verbs::check_record`]), so every agent has
 //! it and none has its own. A value that fits its declaration is not touched; a text
 //! where the declaration takes no such text is read as the declared type: a `limit` of
-//! `7` is the integer 7, a `path` of `007` is the text `007`. A text that does not read
-//! stays as it is, and the check that follows refuses it by its path. There is no
-//! guessing and no second try.
+//! `7` is the integer 7, a `path` of `007` is the text `007`, a list or an object that
+//! came as its JSON text is that list or object. A text that does not read stays as it
+//! is, and the check that follows refuses it by its path. There is no guessing and no
+//! second try.
 
 use crate::kernel::Kernel;
 use crate::verbs::{rows, Verb};
@@ -171,9 +172,59 @@ pub(crate) fn takes_text(leaf: &Value, s: &str) -> bool {
     }
 }
 
+/// Every integer of `v` must fit int64 and every other number must be finite: what every
+/// runtime can hold.
+///
+/// # Errors
+/// The number that no runtime holds, by its digits.
+pub fn strict_numbers(v: &Value) -> Result<(), String> {
+    match v {
+        Value::Number(n) => {
+            let digits = n.as_str();
+            if digits.contains(['.', 'e', 'E']) {
+                if !digits.parse::<f64>().is_ok_and(f64::is_finite) {
+                    return Err(crate::refusal::text(
+                        "number.overflows",
+                        &[("digits", digits)],
+                    ));
+                }
+            } else if n.as_i64().is_none() {
+                return Err(crate::refusal::text(
+                    "number.outside_int64",
+                    &[("digits", digits)],
+                ));
+            }
+            Ok(())
+        }
+        Value::Array(items) => items.iter().try_for_each(strict_numbers),
+        Value::Object(m) => m.values().try_for_each(strict_numbers),
+        _ => Ok(()),
+    }
+}
+
+/// The JSON text `t` as the `array` or `object` (`kind`) it holds; `None` when it holds none,
+/// or a number no runtime holds ([`strict_numbers`], as for JSON off the wire).
+fn from_json(kind: &str, t: &str) -> Option<Value> {
+    let v: Value = serde_json::from_str(t).ok()?;
+    let held = match kind {
+        "array" => v.is_array(),
+        _ => v.is_object(),
+    };
+    (held && strict_numbers(&v).is_ok()).then_some(v)
+}
+
+/// An object that came as its JSON text, made the object; any other value stays as it is.
+/// For what takes a whole call before a declaration reads it (a frame, a model's answer,
+/// the command line): a client that wrote its JSON twice is read as one that did not.
+pub fn object_from_text(v: &mut Value) {
+    if let Some(read) = v.as_str().and_then(|t| from_json("object", t.trim())) {
+        *v = read;
+    }
+}
+
 /// The text `t` (outer white space off) as a value of the alternative, when it reads as
-/// one: a listed word, `true`/`false`, a number; the empty text as the empty list or
-/// object.
+/// one: a listed word, `true`/`false`, a number, the JSON text of a list or an object;
+/// the empty text as the empty list or object.
 pub(crate) fn from_text(leaf: &Value, t: &str) -> Option<Value> {
     if let Some(words) = words(leaf) {
         return words
@@ -200,6 +251,7 @@ pub(crate) fn from_text(leaf: &Value, t: &str) -> Option<Value> {
         }),
         "array" if t.is_empty() => Some(Value::Array(Vec::new())),
         "object" if t.is_empty() => Some(Value::Object(Map::new())),
+        "array" | "object" => from_json(kind, t),
         _ => None,
     })
 }
@@ -226,10 +278,11 @@ fn read_text(schema: &Value, root: &Value, s: &str) -> Option<Value> {
         return None;
     }
     let t = s.trim();
-    leaves
-        .iter()
-        .find_map(|l| from_text(l, t))
-        .or_else(|| (t.is_empty() && leaves.iter().any(|l| takes_null(l))).then_some(Value::Null))
+    let got = leaves.iter().find_map(|l| from_text(l, t)).or_else(|| {
+        (t.is_empty() && leaves.iter().any(|l| takes_null(l))).then_some(Value::Null)
+    })?;
+    // what stands in a list or an object is read by its own declaration
+    Some(read(schema, root, &got).unwrap_or(got))
 }
 
 /// `v` read by `schema`, a part of `root`; `None` when nothing in it changes.
@@ -600,13 +653,42 @@ mod tests {
             (json!({"const": 4}), vec![("4", json!(4))], vec!["5"]),
             (
                 json!({"type": "array", "items": {"type": "integer"}}),
-                vec![("", json!([])), ("\n", json!([]))],
-                vec!["[1,2]", "one"],
+                vec![
+                    ("", json!([])),
+                    ("\n", json!([])),
+                    ("[1,2]", json!([1, 2])),
+                    // each item by its own declaration
+                    (" [\"3\", 4]\n", json!([3, 4])),
+                ],
+                vec![
+                    "one",
+                    "7",
+                    "[1,2",
+                    "[1] [2]",
+                    "{}",
+                    "[object Object]",
+                    // a number no runtime holds, as for JSON off the wire
+                    "[9223372036854775808]",
+                    "[[1e400]]",
+                ],
             ),
             (
-                json!({"type": "object"}),
-                vec![("", json!({}))],
-                vec!["{}", "x"],
+                json!({"type": "object", "properties": {"n": {"type": "integer"}, "t": {"type": "string"}, "l": {"type": "array"}}}),
+                vec![
+                    ("", json!({})),
+                    ("{}", json!({})),
+                    (
+                        r#"{"n": "7", "t": "7", "l": "[\"a\"]", "x": "[1]"}"#,
+                        json!({"n": 7, "t": "7", "l": ["a"], "x": "[1]"}),
+                    ),
+                ],
+                vec!["x", "[]", r#"{"n": 7"#, r#""{}""#, "[object Object]"],
+            ),
+            // JSON in what takes a text is that text
+            (
+                json!({"type": ["string", "object", "array"]}),
+                vec![],
+                vec!["{}", "[1]", r#"{"n": 7}"#],
             ),
             (Value::Null, vec![], vec!["42", ""]),
             (json!({"description": "anything"}), vec![], vec!["42", ""]),

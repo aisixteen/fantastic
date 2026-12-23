@@ -8,6 +8,7 @@ use super::parts::{Blocks, What};
 use super::{xml, Call, Dialect, Holds, Reader, FORM_BLOCK};
 use crate::grammar::Grammar;
 use crate::tool_parse::from_call::payload_of;
+use fantastic_kernel::typing::object_from_text;
 use futures_util::FutureExt;
 use minijinja::{context, Environment, Error, ErrorKind};
 use serde_json::{json, Map, Value};
@@ -138,22 +139,11 @@ fn is_text(k: &str) -> bool {
 }
 
 /// The types of a form whose arguments are texts, `args` being what a block holds: the
-/// objects of a `send`, an object or a list where one stands, else a text.
+/// objects of a `send`, else a text, which the agent called reads by its own declaration.
 fn text_types(g: &Grammar, args: &Map<String, Value>) -> Value {
     let mut props = Map::new();
-    for (k, v) in args {
-        let ty = match v {
-            Value::Object(_) => "object",
-            Value::Array(_) => "array",
-            // a parser that guesses no object leaves its JSON
-            Value::String(s) => match serde_json::from_str(s) {
-                Ok(Value::Object(_)) => "object",
-                Ok(Value::Array(_)) => "array",
-                _ => "string",
-            },
-            _ => "string",
-        };
-        props.insert(k.clone(), json!({"type": ty}));
+    for k in args.keys() {
+        props.insert(k.clone(), json!({"type": "string"}));
     }
     for k in objects(g) {
         props.insert(k.to_string(), json!({"type": "object"}));
@@ -1037,12 +1027,23 @@ impl Family {
         items
             .into_iter()
             .map(|c| {
-                Ok(Call {
-                    name: c.function.name,
-                    arguments: serde_json::from_str(&c.function.arguments).map_err(|e| {
+                let mut arguments: Value =
+                    serde_json::from_str(&c.function.arguments).map_err(|e| {
                         format!("{}{e}", crate::model_format::texts::FAULT_ARGS_NOT_JSON)
-                    })?,
-                })
+                    })?;
+                // some of the crate's parsers hand over what is no object as `{"value": it}`
+                let wrapped = arguments
+                    .as_object()
+                    .filter(|m| m.len() == 1)
+                    .and_then(|m| m.get("value"))
+                    .filter(|v| v.is_string());
+                if let Some(mut held) = wrapped.cloned() {
+                    object_from_text(&mut held);
+                    if held.is_object() {
+                        arguments = held;
+                    }
+                }
+                Ok(Call::of_json(self.g, &c.function.name, arguments))
             })
             .collect()
     }

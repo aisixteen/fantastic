@@ -558,6 +558,16 @@ async fn served(rig: &Rig, pg: &Page, r: &mut Pre<'_>, info: &mut Map<String, Va
     let all = pg.until_fn(20.0, || has(&["docs", "docs/a.md", "notes.txt"], &[])).await?;
     info.insert("served: rows".into(), json!(files.rows().await?));
     r.set(&format!("{tag}: 10e its `allow` widened: what it shows now comes, with no reload"), all);
+    let (docs, aside) = (rig.proj.join("docs"), rig.proj.with_extension("aside"));
+    std::fs::rename(&docs, &aside)?;
+    let went = pg.until_fn(20.0, || has(&["notes.txt"], &["docs", "docs/a.md"])).await?;
+    std::fs::write(aside.join("late.md"), "x")?;
+    std::fs::rename(&aside, &docs)?;
+    let back = pg.until_fn(20.0, || has(&["docs", "docs/a.md", "docs/late.md"], &[])).await?;
+    info.insert("served: back".into(), json!(files.rows().await?));
+    r.set(&format!("{tag}: 10f an open folder that went and came back with one file more shows what it holds now, with no reload"), went && back);
+    std::fs::remove_file(docs.join("late.md"))?;
+    pg.until_fn(20.0, || has(&["docs/a.md"], &["docs/late.md"])).await?;
     Ok(())
 }
 
