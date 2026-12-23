@@ -43,9 +43,10 @@ select is the AI's `update_agent {id: prev_follow, path}`.
     The previewer's pager (a file too large to read whole) is covered by its unit test only
     (`preview_vm.test.js`): a file view cannot list its folder, so the page never learns a
     file's size and never reaches the pager.
-    p1-p2: two more file views kept hidden until now, `brief.pdf` (`prev_pdf`) and `dot.svg`
+    p1-p3: two more file views kept hidden until now, `brief.pdf` (`prev_pdf`) and `dot.svg`
     (`prev_pic`): the first frames a PDF object holding the file's own bytes, the second paints the
-    picture; then both are hidden again.
+    picture; both files rewritten on disk, each view draws the new one with no reload; then both are
+    hidden again.
 12. the three views the probe placed (tree, pinned preview, follower) deleted by the canvas's
     `delete`, as the page deletes a cell (no restart), and their records gone from the disk: the
     bridge's holds name none of

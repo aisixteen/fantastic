@@ -38,7 +38,7 @@ test("fit shows the first agent at the start, then the one the list selects", ()
   assert.equal(fitTarget("b", ["a", "b"]), "b");
   assert.equal(fitTarget("elsewhere", ["a"]), "elsewhere", "an agent that is no cell still shows");
   assert.equal(selectedBy({ type: "select", id: "chat1", from: "agents" }), "chat1");
-  for (const m of [null, "x", {}, { type: "select" }, { type: "select", id: "" }, { type: "select_file", path: "a" }, { type: "ready" }]) assert.equal(selectedBy(m), null);
+  for (const m of [null, "x", {}, { type: "select" }, { type: "select", id: "" }, { type: "open_file", path: "a" }, { type: "ready" }]) assert.equal(selectedBy(m), null);
 });
 
 test("a guest is mounted under its own key; a select of the canvas, the sidebar or the list itself is ignored", () => {

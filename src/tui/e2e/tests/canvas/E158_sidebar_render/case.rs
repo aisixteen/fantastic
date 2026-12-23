@@ -429,6 +429,26 @@ async fn drive(rig: &mut Rig, pg: &Page, r: &mut Pre<'_>, info: &mut Map<String,
     );
     r.set(&format!("{tag}: 4b2 as a cell, not full screen"), !canvas.full_view().await?);
     r.set(&format!("{tag}: 4c and the row is selected"), pg.until_fn(10.0, || async { Ok(list.selected().await?.as_deref() == Some(B)) }).await?);
+    // a file is opened by a click on its name, as an agent is; its open button and a second click show the same view
+    let file = "notes.txt";
+    let in_pane = || async {
+        let st = ui.state().await?;
+        Ok::<_, fantastic_e2e::Error>(st.open_files.into_iter().find(|f| f.path.as_deref() == Some(file) && st.frames == [f.cell.clone()]).map(|f| f.cell))
+    };
+    list.wheel_to(&files.row(file)).await?;
+    files.row(file).part("row-main").click().await?;
+    let shown = pg.until_fn(20.0, || async { Ok(in_pane().await?.is_some()) }).await?;
+    let first = in_pane().await?;
+    r.set(&format!("{tag}: 4d a click on a file's name opens it: fit shows a previewer of it, alone, and its row is the one selected"), shown && files.row(file).attr("aria-selected").await?.as_deref() == Some("true") && list.selected().await?.is_none());
+    list.wheel_to(&list.row(B)).await?;
+    list.click(B).await?;
+    let away = pg.until_fn(20.0, || async { Ok(ui.state().await?.frames == [B]) }).await?;
+    list.wheel_to(&files.row(file)).await?;
+    files.open(file).await?;
+    let back = pg.until_fn(20.0, || async { Ok(in_pane().await?.is_some()) }).await?;
+    let views = ui.state().await?.cells.iter().filter(|c| c.display_name == file).count();
+    r.set(&format!("{tag}: 4e opened again by its open button, the canvas shows the view it has"), away && back && in_pane().await? == first && views == 1);
+    info.insert("file_in_fit".into(), json!({"first": first, "again": in_pane().await?, "views": views}));
     canvas.set_view_mode("spatial").await?;
 
     list.wheel_to(&files.row("docs/a.md")).await?;

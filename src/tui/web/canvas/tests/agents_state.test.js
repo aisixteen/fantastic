@@ -131,30 +131,29 @@ test("the view-model says ready, reads its tree, chats, questions and phases, an
   assert.deepEqual(vm.waiting.value, [{ asker: "lead", who: "lead", text: "go?", age: "now", re: "q1" }]);
 });
 
-test("the host's restore selects what it shows; a pick says select or select_file", async () => {
+test("the host's restore selects what it shows; a pick says select", async () => {
   const { bus: b, vm } = make();
   await flush();
   b.say({ type: "restore", state: { selected: "lead" } });
   assert.equal(vm.selected.value, "lead");
   assert.equal(b.posts.length, 1, "a restore says nothing back");
   vm.select("mem");
-  vm.selectPath("a.txt");
-  assert.deepEqual(b.posts.slice(1).map(([, m]) => m), [
-    { from: "agents", type: "select", id: "mem" },
-    { from: "agents", type: "select_file", path: "a.txt" },
-  ]);
-  assert.deepEqual([vm.selected.value, vm.selPath.value], ["", "a.txt"]);
+  assert.deepEqual(b.posts.slice(1).map(([, m]) => m), [{ from: "agents", type: "select", id: "mem" }]);
 });
 
-test("a file's open on the canvas says open_file, a folder's open_dir (#1100)", async () => {
+test("a file opened on the canvas says open_file, a folder open_dir, and is the row selected until an agent is picked (#1100)", async () => {
   const { bus: b, vm } = make();
   await flush();
+  vm.select("mem");
   vm.openOnCanvas("docs/a.md", false);
+  assert.deepEqual([vm.selected.value, vm.selPath.value], ["", "docs/a.md"]);
   vm.openOnCanvas("docs", true);
-  assert.deepEqual(b.posts.slice(1).map(([, m]) => m), [
+  assert.deepEqual(b.posts.slice(2).map(([, m]) => m), [
     { from: "agents", type: "open_file", path: "docs/a.md" },
     { from: "agents", type: "open_dir", path: "docs" },
   ]);
+  vm.select("mem");
+  assert.deepEqual([vm.selected.value, vm.selPath.value], ["mem", ""]);
 });
 
 test("a host showing nothing: the first chat row is selected, as a click would", async () => {
