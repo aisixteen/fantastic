@@ -1050,10 +1050,10 @@ async fn route_typed(
                 continue;
             }
         }
-        // what stands beside the routing is the payload, and its `type` the verb: a name. A
-        // call with none is no call to anyone: the chat that wrote it is told, wherever its
-        // answer was to go.
-        let named = |p: &&Value| p["type"].as_str().is_some_and(|t| !t.is_empty());
+        // what stands beside the routing is the payload, and its `type` the verb. A call with
+        // none is no call to anyone: the chat that wrote it is told, wherever its answer was
+        // to go. (A `type` that is no text is the target's to refuse.)
+        let named = |p: &&Value| !p["type"].is_null() && p["type"] != "";
         let Some(Value::Object(payload)) = args.get("payload").filter(named) else {
             let body = json!({
                 "error": no_verb_error(target),
