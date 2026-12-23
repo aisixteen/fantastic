@@ -11,8 +11,8 @@
 //!  - [`crate::projection::reaction_from`], the folds, the line summaries — read the
 //!    DURABLE transcript with the same function.
 //!
-//! A call is `{"name": …, "arguments": …}`; a `send`'s arguments are `{"routing": …,
-//! "payload": …}`. [`from_call`] turns it into the flat [`ToolCall`] the router works on,
+//! A call is `{"name": …, "arguments": …}`; a `send`'s arguments are its `routing`, and
+//! beside it the verb (`type`) and the verb's own. [`from_call`] turns it into the flat [`ToolCall`] the router works on,
 //! or refuses it by name.
 //!
 //! There is NO agentic loop here and NO native provider tool API: the provider streams
@@ -40,7 +40,7 @@ pub use shape::{mint_call_id, ToolCall};
 pub const BODY: &str = "bytes";
 
 /// The tools' ids (the grammar spells each, [`Grammar::tool`]). Any other `name` is refused
-/// with the shape — a verb is `type` in the payload of a `send`, never the tool name. `stop`
+/// with the shape — a verb is `type` beside the `routing` of a `send`, never the tool name. `stop`
 /// ends the chain as failed, with its `reason` (#766, 1.8).
 pub const TOOLS: [&str; 6] = [
     "send",
@@ -53,8 +53,8 @@ pub const TOOLS: [&str; 6] = [
 
 /// The ids of the names `routing` holds (the grammar spells each, [`Grammar::route`]): where a `send` goes, where the answer goes, what it is
 /// for, and the kernel's per-item bounds. `id` is the kernel item's caller-chosen
-/// execution name. The verb's arguments are in `payload`, taken whole, so a payload `id`
-/// (`delete_agent`, `update_agent`, …) reaches the target.
+/// execution name. The verb's arguments stand beside `routing` and are taken whole, so an `id`
+/// there (`delete_agent`, `update_agent`, …) reaches the target.
 pub const ROUTING: [&str; 8] = [
     "target_id",
     "to",

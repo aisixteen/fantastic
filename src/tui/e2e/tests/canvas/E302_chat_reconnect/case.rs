@@ -51,7 +51,7 @@ fn responder(_req: &Value) -> (String, Plan) {
     let plan = Plan::stalled(STALL);
     if n <= CALLS {
         let chat = CHAT.lock().expect("lock").clone();
-        return (format!(r#"{{"name":"send","arguments":{{"routing":{{"target_id":"{chat}"}},"payload":{{"type":"nope_{n}"}}}}}}"#), plan);
+        return (format!(r#"{{"name":"send","arguments":{{"routing":{{"target_id":"{chat}"}},"type":"nope_{n}"}}}}"#), plan);
     }
     (format!("{ANSWER} {DONE}"), plan)
 }

@@ -24,6 +24,7 @@
     "minimax": "\n<invoke name=\"",
     "minimax_m3": "]<]minimax[>[<invoke name=\""
   },
+  "held": "payload",
   "quote": {
     "gemma4": "<|\"|>"
   },

@@ -671,7 +671,7 @@ fn a_context_never_mixes_call_forms() {
 fn every_dialect_context_holds_one_call_form() {
     use serde_json::json;
     let calls = [
-        "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{\"type\":\"read\",\"path\":\"a.md\"}}}",
+        "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"type\":\"read\",\"path\":\"a.md\"}}",
         "{\"name\":\"done\",\"arguments\":{}}",
         "{\"name\":\"stop\",\"arguments\":{\"reason\":\"x <y> & z\"}}",
     ];

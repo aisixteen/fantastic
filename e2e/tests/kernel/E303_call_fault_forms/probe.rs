@@ -28,13 +28,13 @@ const HEAD: &str = "[malformed call — nothing ran]";
 /// What the arguments of a `send` can be written as wrongly in the `xml` form, and the words
 /// that tell it.
 const WRONG: [(&str, &str); 7] = [
-    ("<parameter name=\"payload\">\n<parameter name=\"type\">read\n</parameter>", "never closes"),
-    ("<parameter name=\"payload\"><parameter name=\"type\">read</parameter>words between<parameter name=\"path\">a</parameter></parameter>", "stands between the values"),
-    ("<parameter name=\"payload\"><parameter name=\"type\">read</parameter><parameter name=\"type\">list</parameter></parameter>", "written twice"),
-    ("<parameter name=\"payload\"><parameter name=\"type\">read</parameter><item>a</item></parameter>", "both named values and items"),
-    ("<parameter name='payload'>x</parameter>", "cannot be read"),
-    ("<parameter name=\"payload\"><parameter name=\"type\">read</parameter></parameter></item>", "closes nothing"),
-    ("<parameter name=\"payload\">{\"type\":\"read\"}</parameter>", "holds JSON"),
+    ("<parameter name=\"type\">read", "never closes"),
+    ("<parameter name=\"type\">read</parameter>words between<parameter name=\"path\">a</parameter>", "stands between the values"),
+    ("<parameter name=\"type\">read</parameter><parameter name=\"type\">list</parameter>", "written twice"),
+    ("<parameter name=\"type\">read</parameter><item>a</item>", "both named values and items"),
+    ("<parameter name='type'>x</parameter>", "cannot be read"),
+    ("<parameter name=\"type\">read</parameter></item>", "closes nothing"),
+    ("<parameter name=\"type\">read</parameter><parameter name=\"routing\">{\"target_id\":\"files\"}</parameter>", "holds JSON"),
 ];
 
 async fn main(ctx: Ctx) -> Result<Outcome> {
@@ -72,7 +72,11 @@ async fn steps(hk: &HostKernel, f: Form) -> Result<Vec<(bool, String)>> {
         return Ok(out);
     }
     let target = "<parameter name=\"routing\"><parameter name=\"target_id\">files</parameter></parameter>";
-    let calls = WRONG.map(|(payload, _)| format!("<invoke name=\"send\">\n{target}\n{payload}\n</invoke>"));
+    let calls = WRONG.map(|(given, words)| {
+        // the call whose routing itself is wrong holds no other
+        let target = if words == "holds JSON" { "" } else { target };
+        format!("<invoke name=\"send\">\n{target}\n{given}\n</invoke>")
+    });
     for (call, (_, words)) in calls.iter().zip(WRONG) {
         let had = chat.model.pass_count();
         chat.step(hk, format!("Trying.\n{call}"), 0).await?;

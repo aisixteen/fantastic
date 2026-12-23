@@ -1,1 +1,1 @@
-The body is `bytes` in the payload: the whole document, written as your instructions show a value.
+The body is `bytes`, beside `type`: the whole document, written as your instructions show a value.

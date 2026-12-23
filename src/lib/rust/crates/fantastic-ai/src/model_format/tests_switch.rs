@@ -82,7 +82,7 @@ fn stored() -> Vec<(i64, &'static str, String)> {
         ),
         call(
             "send",
-            json!({"routing": {"target_id": "agent id"}, "payload": {"type": "verb"}})
+            json!({"target_id": "agent id", "payload": {"type": "verb"}})
         )
     );
     vec![

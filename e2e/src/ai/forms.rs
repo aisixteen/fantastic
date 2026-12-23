@@ -214,10 +214,15 @@ impl Form {
         self.send_routed(&json!({ "target_id": target }), payload)
     }
 
-    /// A `send` with these routing fields.
+    /// A `send` with these routing fields. A form whose arguments are texts holds the verb
+    /// and its arguments in one JSON object.
     #[must_use]
     pub fn send_routed(self, routing: &Value, payload: &Value) -> String {
-        self.write("send", &json!({"routing": routing, "payload": payload}))
+        let args = match self.id {
+            "qwen35" => json!({"routing": routing, "payload": payload}),
+            _ => super::toolparse::send_args(routing, payload),
+        };
+        self.write("send", &args)
     }
 
     /// The `done` call.

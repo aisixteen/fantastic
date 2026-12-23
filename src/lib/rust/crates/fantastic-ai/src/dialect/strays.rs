@@ -63,7 +63,7 @@ fn json_re(g: &Grammar) -> Regex {
             .collect::<Vec<_>>()
             .join("|")
     };
-    // a named call, or `send`'s arguments written bare (`{"routing": …, "payload": …}`)
+    // a named call, or `send`'s arguments written bare (`{"routing": …, "type": …}`)
     Regex::new(&format!(
         r#"\{{\s*(?:"(?:{})"\s*:\s*"({})"|"{}"\s*:)"#,
         quote(keys(g.key("name"), &NAME_KEYS)),
@@ -96,14 +96,13 @@ fn shaped(g: &Grammar, left: &str, taken: &dyn Fn(usize) -> bool) -> Vec<Part> {
         let Some(Value::Object(obj)) = parsed else {
             continue;
         };
+        // an object that says where a call goes and holds more is `send`'s arguments with no
+        // call around them, whatever that more is
+        let bare = obj.len() > 1 && obj.contains_key(g.key("routing"));
         let name = name_keys
             .iter()
             .find_map(|k| obj.get(*k).and_then(Value::as_str));
-        // `send`'s arguments with no call around them: the call they are is `send`
-        let bare = name.is_none()
-            && obj.contains_key(g.key("routing"))
-            && obj.contains_key(g.key("payload"));
-        let Some(name) = name.or(bare.then_some(g.tool("send"))) else {
+        let Some(name) = bare.then_some(g.tool("send")).or(name) else {
             continue;
         };
         let arguments = if bare {
@@ -114,18 +113,27 @@ fn shaped(g: &Grammar, left: &str, taken: &dyn Fn(usize) -> bool) -> Vec<Part> {
                 .find_map(|k| obj.get(*k).cloned())
                 .unwrap_or_else(|| Value::Object(Map::new()))
         };
-        let call = Call {
+        // arguments with no verb are no call to write again
+        let calls = (!bare || send_args(g, &obj)).then(|| Call {
             name: name.to_string(),
             arguments,
-        };
+        });
         let how = if bare { Foreign::Bare } else { Foreign::Shape };
-        out.push(Part::new((m.start(), end), What::Foreign(how, vec![call])));
+        out.push(Part::new(
+            (m.start(), end),
+            What::Foreign(how, calls.into_iter().collect()),
+        ));
     }
     out
 }
 
+/// Whether `args` are those of a `send`: where it goes, and the verb.
+fn send_args(g: &Grammar, args: &Map<String, Value>) -> bool {
+    args.contains_key(g.key("routing")) && args.contains_key("type")
+}
+
 /// Parameters of our `xml` form written with no call opener before them: each run of them;
-/// `send`'s two arguments are the whole call.
+/// `send`'s own are the whole call.
 fn headless(g: &Grammar, text: &str, left: &str, taken: &dyn Fn(usize) -> bool) -> Vec<Part> {
     let mut out = Vec::new();
     let mut at = 0usize;
@@ -136,7 +144,7 @@ fn headless(g: &Grammar, text: &str, left: &str, taken: &dyn Fn(usize) -> bool) 
         if taken(i) {
             continue;
         }
-        let calls = (args.contains_key(g.key("routing")) && args.contains_key(g.key("payload")))
+        let calls = send_args(g, &args)
             .then(|| Call {
                 name: g.tool("send").into(),
                 arguments: Value::Object(args),

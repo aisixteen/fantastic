@@ -783,11 +783,9 @@ mod tests {
         // A CALL CUT INSIDE ITS JSON IS NOT A CALL: dispatch
         // skips it, and the reaction reader must see the same thing dispatch saw.
         let rows = [
+            message(r#"{"name":"send","arguments":{"routing":{"target_id":"me"},"type":"recall"}"#),
             message(
-                r#"{"name":"send","arguments":{"routing":{"target_id":"me"},"payload":{"type":"recall"}}"#,
-            ),
-            message(
-                r#"{"name":"send","arguments":{"routing":{"target_id":"notes"},"payload":{"type":"write","path":"facts.md","bytes":"x"}}}"#,
+                r#"{"name":"send","arguments":{"routing":{"target_id":"notes"},"type":"write","path":"facts.md","bytes":"x"}}"#,
             ),
         ];
         let r = reaction_from("me", &rows);
@@ -814,7 +812,7 @@ mod tests {
     #[test]
     fn a_recall_addressed_elsewhere_is_not_this_agents_reaction() {
         let rows = [message(
-            r#"{"name":"send","arguments":{"routing":{"target_id":"other"},"payload":{"type":"recall"}}}"#,
+            r#"{"name":"send","arguments":{"routing":{"target_id":"other"},"type":"recall"}}"#,
         )];
         let r = reaction_from("me", &rows);
         assert_eq!(r["recalled"], false, "{r}");

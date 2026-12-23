@@ -1,10 +1,10 @@
 ## Reaching other agents
 Everything is an agent with a string id; `send` reaches any of them. A call carries the tool's name
 and its arguments; write it exactly as this example shows:
-{"name":"send","arguments":{"routing":{"target_id":"AGENT"},"payload":{"type":"VERB","path":"PATH","bytes":"FIRST LINE\nSECOND LINE, with \"quotes\"\n"}}}
+{"name":"send","arguments":{"routing":{"target_id":"AGENT"},"type":"VERB","path":"PATH","bytes":"FIRST LINE\nSECOND LINE, with \"quotes\"\n"}}
 There is no separate tool channel: a call is this text in your answer, and writing it is the call.
-`routing` is how the call travels: `target_id` names the agent. `payload` is delivered whole:
-`type` the verb, every other key an argument.
+`routing` is how the call travels: `target_id` names the agent. `type` names the verb,
+and every other key is an argument of that verb.
 {values}
 `reply_to` in `routing` picks where the
 reply goes: you by default (your next message), another id hands it to them, `null` discards it.
@@ -46,7 +46,7 @@ the verb `ack_deadletter`.
 ## How to call an agent — `reflect` with a `tier`
 Send `reflect` to the agent you ask about (`kernel` for create_agent, update_agent, ps, …)
 with a tier:
-{"name":"send","arguments":{"routing":{"target_id":"AGENT"},"payload":{"type":"reflect","tier":"oneliners"}}}
+{"name":"send","arguments":{"routing":{"target_id":"AGENT"},"type":"reflect","tier":"oneliners"}}
 It answers one signature per verb you may call; for one verb's full text name it in `verb`, with
 the `tier` `detailed`.
 

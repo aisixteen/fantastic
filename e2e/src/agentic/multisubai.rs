@@ -912,7 +912,7 @@ it. You are their parent, so you reach them with no line.\n\n",
     );
     t.push_str(
         "STEP 2 — KICK OFF ALL THREE AT ONCE: one batch of three `send` calls, one per \
-solver, its `payload` `{\"type\":\"send\",\"client_id\":<the solver's id>,\"text\":…}` and its `routing` \
+solver, the verb and its arguments `{\"type\":\"send\",\"client_id\":<the solver's id>,\"text\":…}` and its `routing` \
 `reply_to` null (their first passes are NOT yours to read), with \
 `text` = that solver's instructions, VERBATIM from the three blocks below.\n\n\
 STEP 3 — tell me in one paragraph what you built, then call `done`. Do not poll, \

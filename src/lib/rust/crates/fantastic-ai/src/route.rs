@@ -48,20 +48,16 @@ pub fn no_target_error() -> &'static str {
     crate::REFUSALS.text("route.no_target")
 }
 
-/// What a send with no payload gets told, `{target}` filled in.
+/// What a send that names no verb gets told, `{target}` filled in.
 ///
-/// NO PAYLOAD, NO SEND. Dispatching nothing reaches the handler as nothing and
-/// raises about OUR internals, naming neither the verb the model omitted nor the
-/// agent it addressed (`'NoneType' object has no attribute 'get'`).
-/// [`crate::tool_parse`]
-/// translates every compressed shape it can recognise; what arrives here with no
-/// payload really has no verb in it, and saying so is the useful answer. Same
-/// shape as [`NO_TARGET_ERROR`], byte-identical across runtimes.
-pub fn no_payload_error(target: &str) -> String {
+/// NO VERB, NO SEND. Dispatched, it would be refused by the kernel about OUR shape
+/// (`payload.type required`), naming neither what the model left out nor where it
+/// stands in the call it wrote.
+pub fn no_verb_error(target: &str) -> String {
     // `{target!r}`: the repr picks the quote (double when the text holds a
     // single one) and escapes `\`, `\t`, `\n` — wrapping the raw text in single
     // quotes printed `send to 'it's'` and `send to 'tab	there'`.
-    crate::REFUSALS.render("route.no_payload", &[("target", &quote_str(target))])
+    crate::REFUSALS.render("route.no_verb", &[("target", &quote_str(target))])
 }
 
 /// HAND `text` TO `dest` as a message. `born` is `dest`'s incarnation (and, to the agent
@@ -1054,30 +1050,24 @@ async fn route_typed(
                 continue;
             }
         }
-        // AN EMPTY PAYLOAD IS NO PAYLOAD. The grammar always produces the key
-        // (every child that is not routing IS the payload), so `{}` is exactly
-        // what a send with no verb looks like — and dispatching it reaches the
-        // kernel as `payload.type required`, an error about OUR shape rather
-        // than about the verb the model left out.
-        let Some(Value::Object(payload)) = args
-            .get("payload")
-            .filter(|p| p.as_object().is_some_and(|m| !m.is_empty()))
-        else {
-            if let Some(rt) = reply_to {
-                let body = json!({
-                    "error": no_payload_error(target),
-                    "target": target,
-                    "you_sent": you_sent(args),
-                });
-                units.push(Unit {
-                    dest: rt,
-                    target: target.to_string(),
-                    verb: "-".to_string(),
-                    idx: None,
-                    body: Some(crate::tool_parse::render_reply(&body)),
-                    title: None,
-                });
-            }
+        // what stands beside the routing is the payload, and its `type` the verb. A call with
+        // none is no call to anyone: the chat that wrote it is told, wherever its answer was
+        // to go. (A `type` that is no text is the target's to refuse.)
+        let named = |p: &&Value| !p["type"].is_null() && p["type"] != "";
+        let Some(Value::Object(payload)) = args.get("payload").filter(named) else {
+            let body = json!({
+                "error": no_verb_error(target),
+                "target": target,
+                "you_sent": you_sent(args),
+            });
+            units.push(Unit {
+                dest: self_id.as_str().to_string(),
+                target: target.to_string(),
+                verb: "-".to_string(),
+                idx: None,
+                body: Some(crate::tool_parse::render_reply(&body)),
+                title: None,
+            });
             continue;
         };
 
@@ -1917,11 +1907,11 @@ mod tests {
     }
 
     #[test]
-    fn no_payload_error_is_quoted() {
+    fn no_verb_error_is_quoted() {
         // `{target!r}`: the repr picks the quote and escapes the controls.
-        assert!(no_payload_error("it's").starts_with("send to \"it's\" carried"));
-        assert!(no_payload_error("C:\\notes").starts_with("send to 'C:\\\\notes' carried"));
-        assert!(no_payload_error("tab\there").starts_with("send to 'tab\\there' carried"));
+        assert!(no_verb_error("it's").starts_with("send to \"it's\" named"));
+        assert!(no_verb_error("C:\\notes").starts_with("send to 'C:\\\\notes' named"));
+        assert!(no_verb_error("tab\there").starts_with("send to 'tab\\there' named"));
     }
 
     /// A title written through `clean_title` reads back from its tag, under both sets.
@@ -1967,18 +1957,18 @@ mod tests {
         assert_eq!(
             no_target_error(),
             "no target_id, so nothing was dispatched — a send must name the AGENT \
-             it goes to, as `target_id` in `routing`, and its verb, as `type` in `payload`. \
+             it goes to, as `target_id` in `routing`, and its verb, as `type` beside `routing`. \
              Send `kernel` the verb `reflect` for the list of agent ids."
         );
         assert_eq!(
-            no_payload_error("totals"),
-            "send to 'totals' carried no payload, so nothing was dispatched. A call \
-             names its verb as `type` in `payload`, `reflect` for one."
+            no_verb_error("totals"),
+            "send to 'totals' named no verb, so nothing was dispatched. A call \
+             names its verb as `type`, beside `routing`: `reflect` for one."
         );
         // The third is composed by the reader, which OWNS the wording (the resource text
         // `fault_no_target.txt`); what this asserts is that the router delivers THAT,
         // verbatim, with nothing reworded on the way through.
-        let raw = r#"{"name":"send","arguments":{"routing":{"reply_to":"self"},"payload":{"type":"reflect"}}}"#;
+        let raw = r#"{"name":"send","arguments":{"routing":{"reply_to":"self"},"type":"reflect"}}"#;
         let read = crate::model_format::read::read(
             raw,
             crate::model_format::of(crate::model_format::DEFAULT),

@@ -35,7 +35,7 @@ fn line(text: &str) -> String {
 
 /// A read of `notes`, in the routing form.
 fn read_call() -> String {
-    "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{\"type\":\"read\",\"path\":\"a.md\"}}}".to_string()
+    "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"type\":\"read\",\"path\":\"a.md\"}}".to_string()
 }
 
 async fn say(kernel: &Arc<Kernel>, agent: &AgentId, text: &str) {

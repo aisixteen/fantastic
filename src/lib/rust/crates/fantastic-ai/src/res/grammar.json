@@ -33,8 +33,7 @@
   "keys": {
     "name": "name",
     "arguments": "arguments",
-    "routing": "routing",
-    "payload": "payload"
+    "routing": "routing"
   },
   "tools": {
     "send": "send",

@@ -10,6 +10,7 @@ use super::written::{
 use super::{by_id, ids, Call, Dialect, Holds, Say, What, DEFAULT_ID, XML_ID};
 use crate::grammar::Grammar;
 use crate::model_format::read::{read, Read};
+use crate::tool_parse::from_call::payload_of;
 
 /// `check` of every declared id, each on a thread of its own; every failure is told.
 fn of_each(check: impl Fn(&'static str) + Sync) {
@@ -57,7 +58,7 @@ fn every_prefix_of_a_call_is_open() {
     let call = Call {
         name: "send".into(),
         arguments: json!({"routing": {"target_id": "files"},
-            "payload": {"type": "edit", "path": "a <b>", "edits": [{"old": "x\n", "new": null}]}}),
+            "type": "edit", "path": "a <b>", "edits": [{"old": "x\n", "new": null}]}),
     };
     of_each(|id| {
         let d = by_id(id);
@@ -152,7 +153,7 @@ fn a_body_with_odd_marks_hides_no_call_and_code_shows_one() {
 fn a_call_in_another_dialect_is_told_in_the_chats() {
     let call = Call {
         name: "send".into(),
-        arguments: json!({"routing": {"target_id": "files"}, "payload": {"type": "read", "path": "a.md"}}),
+        arguments: json!({"routing": {"target_id": "files"}, "type": "read", "path": "a.md"}),
     };
     of_each(|id| {
         let d = by_id(id);
@@ -193,7 +194,7 @@ fn a_risky_command_is_hidden_in_a_report() {
         let call = Call {
             name: "send".into(),
             arguments: json!({"routing": {"title": "clean"},
-                "payload": {"type": "run", "command": "rm", "args": ["-rf", "/tmp/x"]}}),
+                "type": "run", "command": "rm", "args": ["-rf", "/tmp/x"]}),
         };
         let r = answer(id, &calls_in(d, &[call]).expect("written"));
         let told = r.bad.clone().unwrap_or_else(|| panic!("not told: {r:?}"));
@@ -229,10 +230,12 @@ fn xml_tells_each_fault_by_its_path() {
     let g = Grammar::shipped();
     let p = |k: &str, v: &str| xml_param(k, v);
     let routing = p("routing", &p("target_id", "files"));
-    let payload = |inner: &str| {
-        xml_block(
-            "send",
-            &[("routing", &p("target_id", "files")), ("payload", inner)],
+    // a `send` with `inner` beside its routing
+    let holding = |inner: &str| {
+        format!(
+            "{}\n{routing}\n{inner}\n{}",
+            xml_open_of("send"),
+            g.call_close()
         )
     };
     let close = g.argument_close();
@@ -243,48 +246,45 @@ fn xml_tells_each_fault_by_its_path() {
     let cases: Vec<(&str, String, Vec<String>)> = vec![
         (
             "F1",
-            format!(
-                "{}\n{routing}\n{}{}\n{}",
-                xml_open_of("send"),
-                open_of("payload"),
-                open_of("path"),
-                g.call_close()
-            ),
-            vec!["payload.path".into(), "never closes".into()],
+            holding(&open_of("path")),
+            vec!["`path`".into(), "never closes".into()],
         ),
         (
             "F2",
-            payload(&format!(
+            holding(&format!(
                 "{}\nloose words\n{}",
                 p("type", "read"),
                 p("path", "a")
             )),
-            vec!["payload".into(), "loose words".into()],
+            vec!["`arguments`".into(), "loose words".into()],
         ),
         (
             "F3",
-            payload(&format!("{}{}", p("path", "a"), p("path", "b"))),
-            vec!["payload.path".into(), "twice".into()],
+            holding(&format!("{}{}", p("path", "a"), p("path", "b"))),
+            vec!["`path`".into(), "twice".into()],
         ),
         (
             "F4",
-            payload(&format!("{}{}", p("path", "a"), item("b"))),
-            vec!["payload".into(), "both".into()],
+            holding(&format!("{}{}", p("path", "a"), item("b"))),
+            vec!["`arguments`".into(), "both".into()],
         ),
         (
             "F5",
-            payload(&format!("{single}a{close}")),
+            holding(&format!("{single}a{close}")),
             vec!["cannot be read".into()],
         ),
         (
             "F6",
-            payload(&format!("{}{close}", p("path", "a"))),
+            holding(&format!("{}{close}", p("path", "a"))),
             vec!["closes nothing".into()],
         ),
         (
             "F7",
-            payload("{\"type\": \"read\", \"path\": \"a\"}"),
-            vec!["payload".into(), "holds JSON".into()],
+            xml_block(
+                "send",
+                &[("routing", "{\"target_id\": \"files\"}"), ("type", "read")],
+            ),
+            vec!["`routing`".into(), "holds JSON".into()],
         ),
     ];
     for (name, bad, words) in cases {
@@ -318,21 +318,14 @@ fn xml_empty_and_null_reach_the_entry_as_declared() {
             .collect();
         let text = send(XML_ID, "a", payload);
         let (_, calls) = read_in(by_id(XML_ID), &text).expect("read");
-        fantastic_kernel::verbs::validate("v", &schema, &calls[0].arguments["payload"])
+        let args = calls[0].arguments.as_object().expect("named values");
+        let payload = payload_of(Grammar::shipped(), args);
+        fantastic_kernel::verbs::validate("v", &schema, &Value::Object(payload))
     };
     let nulls = json!({"text": null, "list": null, "object": null, "number": null, "yes": null});
     assert_eq!(given(&Value::Null), Ok(nulls));
     let empties = json!({"text": "", "list": [], "object": {}, "number": null, "yes": null});
     assert_eq!(given(&json!("")), Ok(empties));
-    // a payload with nothing in it is an empty object
-    let none = answer(
-        XML_ID,
-        &xml_block(
-            "send",
-            &[("routing", &xml_param("target_id", "a")), ("payload", "")],
-        ),
-    );
-    assert_eq!((none.bad, none.slips), (None, None));
 }
 
 /// ONE PASS over a big body: twice the size takes about twice the time, a megabyte of the
@@ -349,7 +342,7 @@ fn xml_reads_a_megabyte_in_one_pass() {
                 let t = std::time::Instant::now();
                 let got = read_in(d, &text).expect("read").1;
                 let took = t.elapsed();
-                assert_eq!(got[0].arguments["payload"]["bytes"], json!(body));
+                assert_eq!(got[0].arguments["bytes"], json!(body));
                 took
             })
             .min()
@@ -490,7 +483,7 @@ fn a_whole_call_with_no_opener_runs_and_the_opener_is_told() {
         let to = |p: &str| json!({"type": "read", "path": p});
         let one = ours(
             "send",
-            json!({"routing": {"target_id": "files"}, "payload": to("one")}),
+            json!({"routing": {"target_id": "files"}, "type": "read", "path": "one"}),
         );
         let good = send(id, "files", to("one"));
         let Some((open, close)) = good.split_once(&one) else {
@@ -564,7 +557,7 @@ fn a_call_behind_a_wrong_opener_runs_whole_and_the_mark_is_not_stored() {
             let call = Call {
                 name: "send".into(),
                 arguments: json!({"routing": {"target_id": "files"},
-                    "payload": {"type": "write", "path": path, "bytes": shown}}),
+                    "type": "write", "path": path, "bytes": shown}),
             };
             super::render_one(Grammar::shipped(), &call)
         };
@@ -709,7 +702,7 @@ fn code_a_thought_left_open_hides_no_closer() {
 fn a_whole_call_with_a_piece_too_many_at_its_end_runs_and_is_told() {
     let mut held = 0;
     for id in ids() {
-        let args = |p: &str| json!({"routing": {"target_id": "files"}, "payload": {"type": "read", "path": p}});
+        let args = |p: &str| json!({"routing": {"target_id": "files"}, "type": "read", "path": p});
         let read_of = |p: &str| send(id, "files", json!({"type": "read", "path": p}));
         let ours = |p: &str| {
             let call = Call {

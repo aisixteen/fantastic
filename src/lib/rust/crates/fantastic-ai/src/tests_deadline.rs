@@ -215,7 +215,7 @@ fn send_call(target: &str, text: &str, timeout: Option<&str>) -> String {
         Grammar::shipped(),
         &crate::dialect::Call {
             name: "send".into(),
-            arguments: json!({"routing": routing, "payload": {"type": "send", "text": text}}),
+            arguments: json!({"routing": routing, "type": "send", "text": text}),
         },
     )
 }

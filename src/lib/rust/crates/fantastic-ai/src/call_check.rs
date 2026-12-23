@@ -30,7 +30,7 @@ use crate::model_format::texts::{
     REPORT_WRAPPER_ONLY,
 };
 use crate::tool_parse::defang;
-use crate::tool_parse::from_call::tool_call;
+use crate::tool_parse::from_call::{payload_of, tool_call};
 use regex::Regex;
 use serde_json::Value;
 use std::sync::OnceLock;
@@ -171,18 +171,6 @@ fn written(d: &Dialect, call: &Call) -> Option<String> {
     }
 }
 
-/// The payload of `c`: a `send`'s payload, or any other call's arguments.
-fn payload_of(g: &Grammar, c: &Call) -> Args {
-    let obj = match &c.arguments {
-        Value::Object(a) if c.name == g.tool("send") => {
-            a.get(g.key("payload")).and_then(Value::as_object).cloned()
-        }
-        Value::Object(a) => Some(a.clone()),
-        _ => None,
-    };
-    obj.map(|o| o.into_iter().collect()).unwrap_or_default()
-}
-
 /// The lines for one call's rewrite: the form to write, or, for a destructive exec
 /// call, a `careful:` line with its command left out (#255).
 pub(crate) fn rewrite(d: &Dialect, call: &Call) -> Vec<String> {
@@ -236,21 +224,13 @@ fn shown_block(d: &Dialect, block: &str, calls: &[Call]) -> String {
 /// `call` with its destructive command left out, and the line that says so; `None` when it
 /// holds none.
 fn careful(g: &Grammar, call: &Call) -> Option<(String, Call)> {
-    let (line, shown) = left_out(&payload_of(g, call))?;
+    let payload: Args = payload_of(g, call.arguments.as_object()?)
+        .into_iter()
+        .collect();
+    let (line, shown) = left_out(&payload)?;
     let mut c = call.clone();
     if let Value::Object(a) = &mut c.arguments {
-        let target = if c.name == g.tool("send") {
-            a.get_mut(g.key("payload")).and_then(Value::as_object_mut)
-        } else {
-            Some(a)
-        };
-        if let Some(t) = target {
-            for (k, v) in shown {
-                if t.contains_key(&k) {
-                    t.insert(k, v);
-                }
-            }
-        }
+        a.extend(shown);
     }
     Some((line, c))
 }

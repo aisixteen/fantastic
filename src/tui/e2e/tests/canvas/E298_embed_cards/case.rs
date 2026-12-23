@@ -38,9 +38,10 @@ const OTHER: &str = "other_e298";
 const TERM: &str = "term_e298";
 
 fn call(name: &str, args: &Value) -> String {
-    let mut payload = args.clone();
-    payload["type"] = json!(name);
-    json!({"name": "send", "arguments": {"routing": {"target_id": CHAT}, "payload": payload}}).to_string()
+    let mut arguments = args.clone();
+    arguments["type"] = json!(name);
+    arguments["routing"] = json!({"target_id": CHAT});
+    json!({"name": "send", "arguments": arguments}).to_string()
 }
 
 /// The two chats as records the group's launch seeds, each with its provider at the stub, at their cells.

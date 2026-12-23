@@ -1,13 +1,14 @@
 //! THE DIALECT LAYER: our messages ↔ the text a model writes and reads.
 //!
-//! A call is PURE JSON: `{"name": …, "arguments": {"routing": …, "payload": …}}` ([`Call`]).
+//! A call is PURE JSON: `{"name": …, "arguments": {"routing": {…}, "type": …, …}}` ([`Call`]):
+//! two levels, so what closes it is short.
 //! [`for_model`] picks the chat's [`Dialect`] — two functions, `read` (what the model wrote,
 //! finished or still coming → its parts, the calls as our JSON) and `write` (our text and
 //! calls → what the model reads) — declared once in [`DIALECTS`], first match wins:
 //! - MODEL ([`model`]): the `tool-parser` crate reads; the model's OWN chat template (bundled
-//!   under `templates/`, rendered with minijinja) writes. `routing`/`payload` travel as JSON
-//!   strings, so a format that writes nested values untyped (Gemma) keeps their types; a
-//!   JSON-bodied format (the `qwen` parser: granite, qwen3, qwen25) gets them as objects.
+//!   under `templates/`, rendered with minijinja) writes. A format whose arguments are texts
+//!   ([`Holds::Texts`]) holds the verb and its arguments in one JSON object, so their types
+//!   stay marked ([`native::held`]).
 //! - OUR OWN, for every model not declared (hosted Claude, Gemini, GPT included: they are
 //!   taught it): `json` ([`json`]) and `xml` ([`xml`]), picked by the CHAT's record's
 //!   `call_form` ([`CALL_FORM`], #1149); absent: `json`.
@@ -41,8 +42,24 @@ pub use parts::{Foreign, Part, Say, What};
 pub struct Call {
     /// The tool's name as written (the grammar's `tools`).
     pub name: String,
-    /// Its arguments: a `send`'s carry the grammar's `routing` and `payload` keys.
+    /// Its arguments: a `send`'s are the grammar's `routing`, and beside it the verb (`type`)
+    /// and the verb's own arguments.
     pub arguments: Value,
+}
+
+impl Call {
+    /// The `send` of `payload` (a verb, and its arguments) along `routing`, in the grammar `g`.
+    pub(crate) fn send(g: &Grammar, routing: Value, payload: &Value) -> Self {
+        let mut arguments = serde_json::Map::new();
+        arguments.insert(g.key("routing").to_string(), routing);
+        if let Value::Object(payload) = payload {
+            arguments.extend(crate::tool_parse::from_call::payload_of(g, payload));
+        }
+        Self {
+            name: g.tool("send").to_string(),
+            arguments: Value::Object(arguments),
+        }
+    }
 }
 
 type CallsFn = dyn Fn(&[Call]) -> Result<String, String> + Send + Sync;

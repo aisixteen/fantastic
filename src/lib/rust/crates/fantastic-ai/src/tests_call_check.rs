@@ -19,7 +19,7 @@ use crate::think::without_thinking;
 use crate::tool_parse::calls_of;
 use serde_json::json;
 
-const SEND: &str = "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"files\"},\"payload\":{\"type\":\"reflect\"}}}";
+const SEND: &str = "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"files\"},\"type\":\"reflect\"}}";
 const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
 
 /// The opener of a wrapper block of a native dialect (the call checker's wrapper tag), as that
@@ -119,12 +119,12 @@ fn a_tag_that_is_no_call_marker_is_prose() {
     }
 }
 
-/// The form to write keeps each argument where the model wrote it: a routing name inside
-/// the payload is the target's argument and stays in the payload.
+/// The form to write keeps each argument where the model wrote it: a routing name beside
+/// `routing` is the target's argument and stays there.
 #[test]
-fn a_wrapped_call_keeps_a_payload_routing_name_in_its_payload() {
+fn a_wrapped_call_keeps_a_routing_name_beside_its_routing() {
     for g in sets() {
-        let call = "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"kernel\",\"title\":\"drop worker\"},\"payload\":{\"type\":\"delete_agent\",\"id\":\"worker\",\"title\":\"old\"}}}";
+        let call = "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"kernel\",\"title\":\"drop worker\"},\"type\":\"delete_agent\",\"id\":\"worker\",\"title\":\"old\"}}";
         let r = &check_ours(g, &wrap(call), 0)[0];
         assert!(r.contains(&t(g, &format!("write it as:\n{call}"))), "{r}");
     }
@@ -173,7 +173,7 @@ fn the_rewrite_is_in_the_models_own_dialect() {
         qwen,
         &[crate::dialect::Call {
             name: "send".into(),
-            arguments: json!({"routing": {"target_id": "files"}, "payload": {"type": "reflect"}}),
+            arguments: json!({"routing": {"target_id": "files"}, "type": "reflect"}),
         }],
     )
     .unwrap();
@@ -186,12 +186,12 @@ fn a_json_call_in_another_shape_is_reported_with_the_form_to_write() {
     for g in sets() {
         let r = &check_ours(
             g,
-            "{\"tool\": \"send\", \"parameters\": {\"routing\": {\"target_id\": \"files\"}, \"payload\": {\"type\": \"list\", \"path\": \".\"}}}",
+            "{\"tool\": \"send\", \"parameters\": {\"routing\": {\"target_id\": \"files\"}, \"type\": \"list\", \"path\": \".\"}}",
             0,
         )[0];
         assert!(r.contains(REPORT_JSON), "{r}");
         assert!(
-            r.contains(&t(g, "write it as:\n{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"files\"},\"payload\":{\"type\":\"list\",\"path\":\".\"}}}")),
+            r.contains(&t(g, "write it as:\n{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"files\"},\"type\":\"list\",\"path\":\".\"}}")),
             "{r}"
         );
     }
@@ -219,20 +219,23 @@ fn prose_and_good_calls_get_no_report() {
 #[test]
 fn what_a_call_holds_is_never_checked() {
     for g in sets() {
-        let good = json!({"name": "send", "arguments": {"routing": {"target_id": "notes"}, "payload": {"type": "write", "path": "x.md", "bytes": format!("<send>no</send> </call> {{\"name\": \"send\"}} {}", open())}}}).to_string();
+        let good = json!({"name": "send", "arguments": {"routing": {"target_id": "notes"}, "type": "write", "path": "x.md", "bytes": format!("<send>no</send> </call> {{\"name\": \"send\"}} {}", open())}}).to_string();
         assert!(
             check_ours(g, &good, 1).is_empty(),
             "{:?}",
             check_ours(g, &good, 1)
         );
-        let q = t(g, "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"x\"},\"payload\":{\"type\":\"y\"}}}");
+        let q = t(
+            g,
+            "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"x\"},\"type\":\"y\"}}",
+        );
         let quoted = crate::tool_parse::render_call(
             g,
             &call_in(
                 g,
                 &crate::dialect::Call {
                     name: "send".into(),
-                    arguments: json!({"routing": {"target_id": "kernel"}, "payload": {"type": "spawn", "task": q}}),
+                    arguments: json!({"routing": {"target_id": "kernel"}, "type": "spawn", "task": q}),
                 },
             ),
         );
@@ -402,7 +405,7 @@ fn code_is_not_a_wrapper() {
 fn a_backtick_inside_a_call_argument_does_not_hide_a_wrapper_after_it() {
     for g in sets() {
         let answer = t(g, &format!(
-            "{{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"a\"}},\"payload\":{{\"type\":\"run\",\"cmd\":\"echo `x\"}}}}}}\n{}",
+            "{{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"a\"}},\"type\":\"run\",\"cmd\":\"echo `x\"}}}}\n{}",
             wrap(&format!("`y` {SEND}"))
         ));
         assert_eq!(calls_of(g, &answer).len(), 1);
@@ -468,7 +471,7 @@ fn risky_names_each_destructive_pattern() {
 fn a_wrapped_exec_call_that_stashes_is_not_rewritten_ready_to_run() {
     for g in sets() {
         let answer = wrap(
-            r#"{"name":"send","arguments":{"routing":{"target_id":"exec"},"payload":{"type":"start","command":"sh","args":["-c","cd wt && git stash && cargo test"]}}}"#,
+            r#"{"name":"send","arguments":{"routing":{"target_id":"exec"},"type":"start","command":"sh","args":["-c","cd wt && git stash && cargo test"]}}"#,
         );
         let r = &check_ours(g, &answer, 0)[0];
         assert!(r.contains("careful: this command runs `git stash`"), "{r}");
@@ -492,7 +495,7 @@ fn a_wrapped_exec_call_that_stashes_is_not_rewritten_ready_to_run() {
 #[test]
 fn a_json_exec_call_in_another_shape_with_rm_rf_is_shown_without_its_command() {
     for g in sets() {
-        let answer = "{\"tool\": \"send\", \"parameters\": {\"routing\": {\"target_id\": \"exec\"}, \"payload\": {\"type\": \"run\", \"command\": \"rm\", \"args\": [\"-rf\", \"/tmp/x\"]}}}";
+        let answer = "{\"tool\": \"send\", \"parameters\": {\"routing\": {\"target_id\": \"exec\"}, \"type\": \"run\", \"command\": \"rm\", \"args\": [\"-rf\", \"/tmp/x\"]}}";
         let r = &check_ours(g, answer, 0)[0];
         assert!(r.contains("careful: this command runs `rm -rf`,"), "{r}");
         let form = r.split_once("write it as:\n").unwrap().1;
@@ -506,7 +509,7 @@ fn a_json_exec_call_in_another_shape_with_rm_rf_is_shown_without_its_command() {
 fn a_harmless_exec_call_is_still_rewritten_whole() {
     for g in sets() {
         let answer = wrap(
-            r#"{"name":"send","arguments":{"routing":{"target_id":"exec"},"payload":{"type":"start","command":"sh","args":["-c","cargo test -p fantastic-ai-core"]}}}"#,
+            r#"{"name":"send","arguments":{"routing":{"target_id":"exec"},"type":"start","command":"sh","args":["-c","cargo test -p fantastic-ai-core"]}}"#,
         );
         let r = &check_ours(g, &answer, 0)[0];
         assert!(!r.contains("careful:"), "{r}");

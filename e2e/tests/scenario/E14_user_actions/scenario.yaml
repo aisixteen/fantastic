@@ -25,9 +25,9 @@ task: >-
   on the desk, and only the person can press the button. ASK THEM with an inquiry
   to YOURSELF (your own id), of the form
   {"name":"send","arguments":{"routing":{"target_id":"YOUR OWN ID"},
-  "payload":{"type":"inquiry","kind":"confirm","text":"what you want decided",
+  "type":"inquiry","kind":"confirm","text":"what you want decided",
   "action":{"target":"purchase","payload":{"type":"buy","item":"rocket"},
-  "id":"an execution id you mint"}}}}
+  "id":"an execution id you mint"}}}
   and then stop. The button may be pressed more than once by accident, so the id
   you mint must make the SECOND press harmless.
 

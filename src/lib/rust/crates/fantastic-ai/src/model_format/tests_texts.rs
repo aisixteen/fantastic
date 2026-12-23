@@ -22,10 +22,8 @@ fn call(name: &str, args: Value) -> String {
 }
 
 fn send(target: &str, payload: Value) -> String {
-    call(
-        "send",
-        json!({"routing": {"target_id": target}, "payload": payload}),
-    )
+    let c = dialect::written::send_call(json!({"target_id": target}), &payload);
+    dialect::render_one(Grammar::shipped(), &c)
 }
 
 #[test]
@@ -165,7 +163,7 @@ fn a_native_answer_is_stored_in_our_form() {
     let d = of("qwen3");
     let calls = vec![Call {
         name: "send".into(),
-        arguments: json!({"routing": {"target_id": "files"}, "payload": {"type": "read", "path": "a \"q\".rs"}}),
+        arguments: json!({"routing": {"target_id": "files"}, "type": "read", "path": "a \"q\".rs"}),
     }];
     let raw = format!("Looking.\n{}", crate::dialect::written::calls_in(d.dialect, &calls).expect("renders"));
     let r = read(&raw, d);
@@ -219,7 +217,7 @@ fn a_how_to_shows_calls_in_the_chats_form_alone() {
     for s in Section::ALL {
         let shown = d.render_text(texts::texts(s)).expect("the section renders");
         let (prose, _) = crate::dialect::written::read_in(d, &shown).expect("each call it shows reads back");
-        for key in ["arguments", "routing", "payload"] {
+        for key in ["arguments", "routing"] {
             let piece = format!("\"{}\":", g.key(key));
             assert!(
                 !prose.contains(&piece),

@@ -13,7 +13,8 @@ use fantastic_kernel::test_support::as_agent;
 use std::collections::{HashMap, HashSet};
 
 const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
-const CALL: &str = "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{\"type\":\"read\"}}}";
+const CALL: &str =
+    "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"type\":\"read\"}}";
 
 fn new_render(rows: &[Value]) -> Vec<Value> {
     render(rows)

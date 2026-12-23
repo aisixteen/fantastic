@@ -63,7 +63,7 @@ fn render_call_is_what_calls_of_reads() {
             g,
             &Call {
                 name: "send".into(),
-                arguments: json!({"routing": {"target_id": "notes", "reply_to": null}, "payload": {"type": "read", "path": "a.md"}}),
+                arguments: json!({"routing": {"target_id": "notes", "reply_to": null}, "type": "read", "path": "a.md"}),
             },
         );
         let text = render_call(g, &call);

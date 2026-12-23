@@ -2,20 +2,69 @@
 //! block of it; the family's own chat template (bundled under `templates/`, rendered with
 //! minijinja) writes calls.
 
-use super::native::{hermes_open, native_blocks, quote, tags, thought_tags};
+use super::native::{held, hermes_open, native_blocks, quote, tags, thought_tags};
 use super::notation::{nulls_only, Notation};
 use super::parts::{Blocks, What};
 use super::{xml, Call, Dialect, Holds, Reader, FORM_BLOCK};
 use crate::grammar::Grammar;
+use crate::tool_parse::from_call::payload_of;
 use futures_util::FutureExt;
 use minijinja::{context, Environment, Error, ErrorKind};
 use serde_json::{json, Map, Value};
 use std::sync::{Arc, LazyLock};
 use tool_parser::ParserFactory;
 
-/// The arguments of a `send` that are objects, as the grammar `g` writes them.
+/// The arguments of a `send` that are objects where the arguments are texts: where it goes,
+/// and what stands beside that ([`held`]).
 pub(super) fn objects(g: &Grammar) -> [&str; 2] {
-    [g.key("routing"), g.key("payload")]
+    [g.key("routing"), held()]
+}
+
+/// `c` as a form whose arguments are texts writes it: what stands beside a `send`'s routing
+/// held in one object.
+fn hold(g: &Grammar, c: &Call) -> Call {
+    let routing = c.arguments.get(g.key("routing"));
+    let (Some(routing), Some(args)) = (routing, c.arguments.as_object()) else {
+        return c.clone();
+    };
+    Call {
+        name: c.name.clone(),
+        arguments: json!({g.key("routing"): routing, held(): payload_of(g, args)}),
+    }
+}
+
+/// The inverse of [`hold`]: the held object's members stand where it stood; none of them
+/// replaces the call's own routing. A call written with its verb beside the routing is
+/// taken as it is.
+fn lay_out(c: Call) -> Call {
+    let Value::Object(args) = c.arguments else {
+        return c;
+    };
+    if args.contains_key("type") {
+        return Call {
+            name: c.name,
+            arguments: Value::Object(args),
+        };
+    }
+    let mut out = Map::new();
+    for (k, v) in args {
+        match v {
+            Value::Object(members) if k == held() => {
+                for (k, v) in members {
+                    out.entry(k).or_insert(v);
+                }
+            }
+            // an empty object, in a form that marks no types
+            Value::String(s) if k == held() && s.is_empty() => {}
+            v => {
+                out.insert(k, v);
+            }
+        }
+    }
+    Call {
+        name: c.name,
+        arguments: Value::Object(out),
+    }
 }
 
 /// `text` as a JSON string, its markup escaped.
@@ -321,7 +370,7 @@ impl Form {
         // the tags are read off a call it writes
         let sample = Call {
             name: g.tool("send").to_string(),
-            arguments: json!({g.key("routing"): {}, g.key("payload"): {}}),
+            arguments: json!({g.key("routing"): {}}),
         };
         let written = form
             .write(std::slice::from_ref(&sample))
@@ -507,6 +556,10 @@ impl Form {
                 .iter()
                 .enumerate()
                 .map(|(i, c)| {
+                    let c = match self.holds {
+                        Holds::Texts => std::borrow::Cow::Owned(hold(self.g, c)),
+                        _ => std::borrow::Cow::Borrowed(c),
+                    };
                     let args = c.arguments.as_object().ok_or_else(|| {
                         crate::REFUSALS.text("dialect.args_not_object").to_string()
                     })?;
@@ -873,6 +926,7 @@ impl Family {
                             other => other,
                         },
                     })
+                    .map(lay_out)
                     .collect()
             }
             Holds::Notation => {

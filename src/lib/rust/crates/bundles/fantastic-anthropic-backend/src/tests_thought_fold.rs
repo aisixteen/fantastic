@@ -247,7 +247,7 @@ async fn a_signed_thought_goes_out_as_its_marker_and_recall_returns_it_whole() {
     );
     assert!(
         after.1.contains(&format!(
-            "\"payload\":{{\"type\":\"recall\",\"id\":{row_id}}}"
+            "\"type\":\"recall\",\"id\":{row_id}}}"
         )),
         "the marker names the recall that returns the thought: {after:?}"
     );

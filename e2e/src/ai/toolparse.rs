@@ -6,7 +6,7 @@
 //!
 //! ```text
 //! {"name":"send","arguments":{"routing":{"target_id":"notes"},
-//!   "payload":{"type":"write","path":"a.txt","bytes":"file text, escaped"}}}
+//!   "type":"write","path":"a.txt","bytes":"file text, escaped"}}
 //! ```
 //!
 //! File text rides INSIDE the JSON as an escaped string. A value keeps the JSON type it
@@ -91,8 +91,8 @@ fn recipients(to: Value) -> Option<Vec<Value>> {
     (!list.is_empty()).then_some(list)
 }
 
-/// A call's JSON as the harness's [`Call`]: a `send`'s `routing` lifted flat beside its
-/// `payload`.
+/// A call's JSON as the harness's [`Call`]: a `send`'s `routing` lifted flat, and what
+/// stands beside it as its `payload`.
 ///
 /// # Errors
 /// [`Malformed`], with the fault named.
@@ -102,11 +102,11 @@ pub fn call_of(v: &Value) -> Result<Call, Malformed> {
     };
     if !TOOLS.contains(&name) {
         return mal(format!(
-            "`{name}` is not a tool — the tools are {}. A VERB goes in `payload.type` of a `send`",
+            "`{name}` is not a tool — the tools are {}. A VERB goes in `type`, beside `routing`, of a `send`",
             TOOLS.join(", ")
         ));
     }
-    let args = match v.get("arguments") {
+    let mut args = match v.get("arguments") {
         None | Some(Value::Null) => Map::new(),
         Some(Value::Object(m)) => m.clone(),
         Some(_) => return mal("`arguments` is an object"),
@@ -117,27 +117,16 @@ pub fn call_of(v: &Value) -> Result<Call, Malformed> {
             arguments: Value::Object(args),
         });
     }
-    if let Some(k) = args.keys().find(|k| *k != "routing" && *k != "payload") {
-        return mal(format!(
-            "`{k}` beside `routing` — every argument of the verb goes inside `payload`"
-        ));
-    }
-    let Some(Value::Object(routing)) = args.get("routing") else {
+    let Some(Value::Object(routing)) = args.shift_remove("routing") else {
         return mal("a send holds `routing` (an object such as {\"target_id\": \"agent id\"})");
     };
     if let Some(k) = routing.keys().find(|k| !ROUTING.contains(&k.as_str())) {
         return mal(format!(
-            "`{k}` is not a routing field — the routing fields are {}; an argument of the verb goes inside `payload`",
+            "`{k}` is not a routing field — the routing fields are {}; an argument of the verb goes beside `routing`",
             ROUTING.join(", ")
         ));
     }
-    let payload = match args.get("payload") {
-        None => Value::Object(Map::new()),
-        Some(p @ Value::Object(_)) => p.clone(),
-        Some(_) => {
-            return mal("`payload` holds the message as an object (`{\"type\": \"verb\", …}`)")
-        }
-    };
+    let payload = Value::Object(args);
     let target = nonblank(routing.get("target_id"));
     let to = routing.get("to").cloned().and_then(recipients);
     if target.is_none() && to.is_none() {
@@ -209,23 +198,31 @@ pub fn render_call(name: &str, arguments: &Value) -> String {
         .iter()
         .filter_map(|k| args.get(*k).map(|v| ((*k).to_string(), v.clone())))
         .collect();
-    let payload = args.get("payload").cloned().unwrap_or_else(|| json!({}));
-    grammar::render("send", &json!({"routing": routing, "payload": payload}))
+    send_routed(
+        &Value::Object(routing),
+        args.get("payload").unwrap_or(&Value::Null),
+    )
 }
 
 /// A `send` to `target` carrying `payload`, as a scripted model writes it.
 #[must_use]
 pub fn send_text(target: &str, payload: &Value) -> String {
-    grammar::render(
-        "send",
-        &json!({"routing": {"target_id": target}, "payload": payload}),
-    )
+    send_routed(&json!({"target_id": target}), payload)
 }
 
 /// A `send` with its whole `routing` object (`target_id`, `reply_to`, `title`, …).
 #[must_use]
 pub fn send_routed(routing: &Value, payload: &Value) -> String {
-    grammar::render("send", &json!({"routing": routing, "payload": payload}))
+    grammar::render("send", &send_args(routing, payload))
+}
+
+/// The arguments of a `send`: `routing`, and beside it the members of `payload`.
+#[must_use]
+pub fn send_args(routing: &Value, payload: &Value) -> Value {
+    let mut args = Map::new();
+    args.insert("routing".to_string(), routing.clone());
+    args.extend(payload.as_object().cloned().unwrap_or_default());
+    Value::Object(args)
 }
 
 /// The `done` call.
@@ -353,31 +350,24 @@ mod tests {
             &["`write` is not a tool", "the tools are send, done"],
         );
         refused(
-            &raw("send", &json!({"payload": {"type": "reflect"}})),
+            &raw("send", &json!({"type": "reflect"})),
             &["a send holds `routing`"],
         );
         refused(
             &raw(
                 "send",
-                &json!({"routing": {"reply_to": "self"}, "payload": {"type": "reflect"}}),
+                &json!({"routing": {"reply_to": "self"}, "type": "reflect"}),
             ),
             &["a send names its target"],
         );
         refused(
-            &raw("send", &json!({"routing": {"oops": 1}, "payload": {}})),
+            &raw("send", &json!({"routing": {"oops": 1}})),
             &["not a routing field"],
-        );
-        refused(
-            &raw("send", &json!({"routing": {"target_id": "n"}, "extra": 1})),
-            &["beside `routing`"],
         );
         // two broken calls are two faults, in order
         let two = format!(
             "{}\n{}",
-            raw(
-                "send",
-                &json!({"routing": {"reply_to": "self"}, "payload": {}})
-            ),
+            raw("send", &json!({"routing": {"reply_to": "self"}})),
             raw("nope", &json!({}))
         );
         let faults = malformed_faults(&two);
@@ -395,7 +385,7 @@ mod tests {
         ));
         assert_eq!(
             render_call(&c.name, &c.arguments),
-            "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"payload\":{\"type\":\"read\",\"path\":\"a.txt\"}}}"
+            "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"type\":\"read\",\"path\":\"a.txt\"}}"
         );
     }
 }

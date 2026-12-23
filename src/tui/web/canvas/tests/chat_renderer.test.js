@@ -240,7 +240,7 @@ test("an assistant message carries its pass's cost; an unpriced pass carries non
 
 test("a run of tool calls carries the cost of the answers that were only calls", () => {
   const cost = (usd) => ({ attributes: { source: "a", cost: { usd, running: { usd, priced_passes: 1, unpriced_passes: 0 } } } });
-  const call = (id, words) => ({ id, role: "assistant", kind: "msg", head: words + JSON.stringify({ name: "send", arguments: { routing: { target_id: "files" }, payload: { type: "read" } } }) });
+  const call = (id, words) => ({ id, role: "assistant", kind: "msg", head: words + JSON.stringify({ name: "send", arguments: { routing: { target_id: "files" }, type: "read" } }) });
   const free = { ...call(4, ""), attributes: { source: "a", cost: { unpriced: true, running: { priced_passes: 2, unpriced_passes: 1 } } } };
   const rows = [{ ...call(2, ""), ...cost(0.012) }, { ...call(3, ""), ...cost(0.03) }, free, { ...call(5, "Looking. "), ...cost(0.5) }];
   const out = plain(api.shapeRows(rows, undefined, undefined, "a"));
@@ -385,7 +385,7 @@ test("the chat's own calls in its rows: each reply with the agent and verb, a jo
     row(1, "user", start),
     row(2, "user", batch.replace(/\n/g, " ").slice(0, 60), "lead"),
     row(3, "user", '[reply to 1 · shell start]\n{"job_id":8,"status":"running"}', "web_x"),
-    row(4, "assistant", '{"name":"send","arguments":{"routing":{"target_id":"shell"},"payload":{"type":"start"}}}'),
+    row(4, "assistant", '{"name":"send","arguments":{"routing":{"target_id":"shell"},"type":"start"}}'),
     row(5, "user", '[exec job 7 ended] {"job_id":7,"status":"done","exit_code":0}'),
     { ...row(6, "user", "[reply to 8 · shell start] {}"), kind: "notice" },
   ];
@@ -434,7 +434,7 @@ test("the re-ask of an answer with no call is not shown; the answer is", () => {
 
 // #1327: which call a reply answers, and which calls none comes to
 const callText = (name, args) => JSON.stringify({ name, arguments: args });
-const sendText = (target_id, type, more = {}) => callText("send", { routing: { target_id, ...more }, payload: { type } });
+const sendText = (target_id, type, more = {}) => callText("send", { routing: { target_id, ...more }, type });
 
 test("a reply stands under the call its header names, whatever the order it came in; a call no reply comes to does not wait", () => {
   const rows = [
@@ -490,7 +490,7 @@ test("one-line JSON is laid out and a long line counts as the rows it wraps to, 
   assert.equal(shown(pre), 20);
   assert.match(more.textContent, /^show 25 more lines$/);
   const content = "0123456789".repeat(1000);
-  const call = JSON.stringify({ name: "send", arguments: { payload: { type: "write", content } } });
+  const call = JSON.stringify({ name: "send", arguments: { type: "write", content } });
   const [args, rest] = api.toolText(mk, call);
   assert.ok(args.textContent.length < 2000, `cut: ${args.textContent.length}`);
   assert.match(rest.textContent, /^show \d+ more lines$/);

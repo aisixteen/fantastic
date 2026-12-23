@@ -2,6 +2,7 @@
 //! form. What a dialect does not recognise is shown by writing it in another dialect.
 
 use super::{by_id, Call, Dialect, Say, What};
+use crate::grammar::Grammar;
 use serde_json::Value;
 
 /// `calls` written in the dialect `d`.
@@ -59,14 +60,15 @@ pub(crate) fn said(id: &str, v: &Value) -> Value {
     let Value::Object(m) = v else {
         return v.clone();
     };
+    // a `send`'s verb and arguments stand in one JSON object there, their types marked
+    if d.holds == Holds::Texts && m.contains_key(d.grammar.key("routing")) {
+        return v.clone();
+    }
     m.iter()
         .map(|(k, v)| {
             let said = match (d.holds, v) {
                 (Holds::Json, _) => v.clone(),
                 (Holds::Texts, Value::Object(_) | Value::Array(_) | Value::String(_)) => v.clone(),
-                (Holds::Texts, _) if super::model::objects(d.grammar).contains(&k.as_str()) => {
-                    v.clone()
-                }
                 (Holds::Texts, v) => Value::String(v.to_string()),
                 (holds, v) => texts(v, holds == Holds::Notation),
             };
@@ -112,13 +114,15 @@ pub(crate) fn call(id: &str, name: &str, arguments: Value) -> String {
     .expect("the dialect writes the call")
 }
 
-/// A `send` to `target` with `payload`, written in the dialect `id`.
+/// A `send` of `payload` to `target`, written in the dialect `id`.
 pub(crate) fn send(id: &str, target: &str, payload: Value) -> String {
-    call(
-        id,
-        "send",
-        serde_json::json!({"routing": {"target_id": target}, "payload": payload}),
-    )
+    let c = send_call(serde_json::json!({"target_id": target}), &payload);
+    call(id, &c.name, c.arguments)
+}
+
+/// The `send` of `payload` along `routing`, as our JSON.
+pub(crate) fn send_call(routing: Value, payload: &Value) -> Call {
+    Call::send(Grammar::shipped(), routing, payload)
 }
 
 /// The `done` call, written in the dialect `id`.

@@ -74,13 +74,12 @@ fn after_head(line: &str) -> Option<(usize, bool)> {
 
 /// The call an `action` is: a `send` of its payload to its target.
 fn action_call(g: &Grammar, action: &Value) -> Option<crate::dialect::Call> {
-    Some(crate::dialect::Call {
-        name: g.tool("send").to_string(),
-        arguments: serde_json::json!({
-            g.key("routing"): {"target_id": action.get("target")?},
-            g.key("payload"): action.get("payload")?,
-        }),
-    })
+    let routing = serde_json::json!({g.route("target_id"): action.get("target")?});
+    Some(crate::dialect::Call::send(
+        g,
+        routing,
+        action.get("payload")?,
+    ))
 }
 
 /// Whether `line` is one the kernel writes between a reply's header and its value.
@@ -282,12 +281,7 @@ pub(crate) fn resend(target: &str, payload: &Value) -> String {
         p.shift_remove("_call_stack");
     }
     let g = Grammar::shipped();
-    let call = crate::dialect::Call {
-        name: g.tool("send").to_string(),
-        arguments: serde_json::json!({
-            g.key("routing"): {"target_id": target},
-            g.key("payload"): payload,
-        }),
-    };
+    let routing = serde_json::json!({g.route("target_id"): target});
+    let call = crate::dialect::Call::send(g, routing, &payload);
     fill(text, &[("call", &crate::dialect::render_one(g, &call))])
 }

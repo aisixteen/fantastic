@@ -5,7 +5,7 @@ Where a call goes, where its reply goes, and how it is run.
 The agent called.
 
 @@ verb.send.to
-Several agents, each called with the same payload.
+Several agents, each called with the same verb and arguments.
 
 @@ verb.send.re
 The id of the message this one answers.

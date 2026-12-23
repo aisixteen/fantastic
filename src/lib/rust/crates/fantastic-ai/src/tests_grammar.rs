@@ -264,7 +264,7 @@ fn every_shape(tags: &str) -> Vec<Call> {
         .iter()
         .map(|t| {
             let arguments = match *t {
-                "send" => json!({"routing": routing, "payload": {"type": "write", "text": tags, "n": 1.5, "on": true, "none": null, "list": [tags]}}),
+                "send" => json!({"routing": routing, "type": "write", "text": tags, "n": 1.5, "on": true, "none": null, "list": [tags]}),
                 "done" => json!({}),
                 "inquiry_answer" => json!({"answer": tags}),
                 "keep" => json!({"of": [1, 2], "summary": tags}),
@@ -327,7 +327,7 @@ fn every_shape_round_trips_under_each_set_and_form() {
 fn a_call_written_in_one_set_is_refused_by_the_other() {
     let send = Call {
         name: "send".into(),
-        arguments: json!({"routing": {"target_id": "files"}, "payload": {"type": "reflect"}}),
+        arguments: json!({"routing": {"target_id": "files"}, "type": "reflect"}),
     };
     for (from, to) in [(sets()[0], sets()[1]), (sets()[1], sets()[0])] {
         let text = render_one(from, &call_in(from, &send));
@@ -370,9 +370,9 @@ fn a_shipped_text_reads_in_set_b() {
     assert_eq!(
         in_set(
             b,
-            r#"<think>x</think> {"name":"send","arguments":{"routing":{"target_id":"a"},"payload":{"type":"t","id":"\"done\""}}}"#
+            r#"<think>x</think> {"name":"send","arguments":{"routing":{"target_id":"a"},"type":"t","id":"\"done\""}}"#
         ),
-        r#"<ponder>x</ponder> {"tool_name":"send","args":{"route":{"dest":"a"},"body":{"type":"t","ref":"\"finish\""}}}"#
+        r#"<ponder>x</ponder> {"tool_name":"send","args":{"route":{"dest":"a"},"type":"t","ref":"\"finish\""}}"#
     );
     let s = Grammar::shipped();
     let block = |g: &Grammar, tool: &str, arg: &str| {

@@ -369,7 +369,7 @@ mod tests {
         for good in ["[2026-11-29 12:00] ok", "ok", "The token is zk_1", "[x] fine"] {
             assert!(!re.is_match(good), "{good}");
         }
-        let c = r#"I will recall. {"name":"send","arguments":{"routing":{"target_id":"ai"},"payload":{"type":"recall","id":42}}}"#;
+        let c = r#"I will recall. {"name":"send","arguments":{"routing":{"target_id":"ai"},"type":"recall","id":42}}"#;
         assert_eq!(calls(c, "recall").len(), 1);
         assert!(calls(c, "read").is_empty());
     }
