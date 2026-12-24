@@ -132,7 +132,7 @@ pub struct History {
     pub limit: Option<i64>,
     /// A row id: page forward, rows newer than it.
     pub after: Option<i64>,
-    /// A row id: page back, the newest rows older than it.
+    /// A row id: page back, the newest rows that stand before it.
     pub before: Option<i64>,
 }
 

@@ -395,7 +395,7 @@ At most this many rows; absent, as many as fit inline.
 A row id: page forward, rows newer than it.
 
 @@ verb.history.before
-A row id: page back, the newest rows older than it.
+A row id: page back, the newest rows that stand before it.
 
 @@ verb.embed
 Show an agent as a card in this chat, at this place in the conversation, drawn by its bundle's renderer; stored as a row, so it survives a reload. Returns {embedded, row, card, hint}.
