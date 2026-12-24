@@ -164,6 +164,8 @@ pub async fn pump(
             let mut out =
                 String::with_capacity(g.decoder.max_utf8_buffer_length(n).unwrap_or(n * 3 + 4));
             let _ = g.decoder.decode_to_string(&buf[..n], &mut out, false);
+            let returned = g.ring.back().is_some_and(|t| t.ends_with('\r'));
+            one_return(&mut out, returned);
             if out.is_empty() {
                 continue;
             }
@@ -238,6 +240,18 @@ async fn end(
                    "ok": code == Some(0)}),
         )
         .await;
+}
+
+/// A terminal sends `\r\n` for a program's `\n`. A program that writes `\r\n` itself gets
+/// `\r\r\n`, and so does any on macOS now and then, where the buffer fills at the return. A
+/// return right after a return moves nothing, but the split into lines takes it for an empty
+/// line: it is left out. `returned`: the text before this one ended in a return.
+fn one_return(text: &mut String, mut returned: bool) {
+    text.retain(|c| {
+        let again = returned && c == '\r';
+        returned = c == '\r';
+        !again
+    });
 }
 
 fn ring_add(g: &mut PtyInner, text: &str) {

@@ -1,7 +1,8 @@
 //! The record's `caching` mode, and the cache flags it asks ai-core to set.
 //!
 //! `caching` picks how the model view is kept:
-//! - `none`: the stored rows, in order. Append-only, no autofold, no marks.
+//! - `none`: the stored rows, in order. Append-only, no autofold (so no summary of a large
+//!   reply is asked for), no marks.
 //! - `provider_cache` (the default): append-only, AUTOFOLDED (a thought, a cut answer
 //!   and a large or recalled reply show as an anchor, never stored), plus the cache
 //!   marks the agent places on four messages: its own system message, the PRIMER END

@@ -27,11 +27,15 @@ async fn say(kernel: &Arc<Kernel>, agent: &AgentId, text: &str) {
 }
 
 async fn widen(kernel: &Arc<Kernel>, agent: &AgentId) {
+    set(kernel, agent, "context_window", json!(1_000_000)).await;
+}
+
+async fn set(kernel: &Arc<Kernel>, agent: &AgentId, field: &str, value: Value) {
     let r = fantastic_kernel::test_support::send_settled(
         kernel,
         vec![Item::new(
             AgentId::from("kernel_state"),
-            json!({"type": "update_agent", "id": agent.as_str(), "context_window": 1_000_000}),
+            json!({"type": "update_agent", "id": agent.as_str(), field: value}),
         )],
     )
     .await
@@ -122,6 +126,24 @@ async fn a_large_reply_is_summarised_and_kept_before_its_first_send() {
         "one summary, of the large reply only: {keeps:?}"
     );
     assert_eq!(keeps[0]["summary"], json!("THE-SUMMARY"));
+}
+
+/// A summary is for the fold: with `caching: none` a large reply is sent whole in the
+/// chat's first request, and nothing asks for one before it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_chat_that_folds_nothing_asks_for_no_summary() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, agent) = mk_kernel(&tmp, "kp_none").await;
+    widen(&kernel, &agent).await;
+    set(&kernel, &agent, "caching", json!("none")).await;
+    let s = script(&agent, vec![pass(DONE), pass(DONE)], Duration::ZERO);
+    say(&kernel, &agent, &large_reply()).await;
+    assert!(
+        crate::tests::settle(&kernel).await,
+        "the agents never went quiet"
+    );
+    assert_eq!((summary_requests(&s), s.passes_served()), (0, 1));
+    assert_eq!(last_message(&s, 0), large_reply());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

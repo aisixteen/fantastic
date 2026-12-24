@@ -39,7 +39,7 @@ whose models write calls in the `xml` form and in a model family's own.
 | 10c | an agent the chat makes on the canvas stands at the `x`, `y`, `w`, `h` its call gave (#1313) |
 | 11 | no page error |
 | 12 | Earlier (#923): messages from outside fill the history past the 300 rows the view keeps; the control says how many more the history holds, and a press draws the first message again |
-| 12b | A known bug (#1277): the history's pages skip and repeat rows, so Earlier never reaches 0 after the press; the check fails once the pages give every row once and no Earlier is left |
+| 12b | the history's pages give every row once, so no Earlier is left after the press (#1277) |
 | 13 | Down (#923): the view scrolled up by the wheel offers it; a press brings the last message back |
 | 13b | Following (#1289): a small wheel scroll up (30 px) while a pass streams leaves the end, and the view stays off it through the pass's head changes, the text it adds below and its end; Down then brings the last message back |
 | 14 | Clear (#923): a press stores a clear row in the history |

@@ -208,6 +208,26 @@ fn every_text_that_shows_a_call_shows_a_whole_one() {
     }
 }
 
+/// The note after an answer with no call: a text that is to reach somebody by a call is asked
+/// for in one, whole, unless a call carried it before; `done` alone ends a task only where
+/// nothing of it is left to send. What stood in the thinking is not told as kept.
+#[test]
+fn the_no_call_note_asks_for_a_text_that_was_to_be_handed_over() {
+    let mut from = 0;
+    for part in [
+        "Only what you wrote outside your thinking is kept",
+        "nobody else got it",
+        "to reach somebody by a call",
+        "no call has carried it yet",
+        "with the whole text in it",
+        "nothing is left to send",
+        "the `done` call alone",
+    ] {
+        let at = REPORT_NO_CALL[from..].find(part);
+        from += at.unwrap_or_else(|| panic!("{part:?} does not follow in: {REPORT_NO_CALL}"));
+    }
+}
+
 /// A chat reads its how-to in one call form: every call a section shows is a whole call, so the
 /// chat's own form writes it, and no piece of another form is left in the prose around them.
 #[test]

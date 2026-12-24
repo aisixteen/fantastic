@@ -5199,7 +5199,7 @@ async fn history_limit_below_one_is_refused_by_name() {
 }
 
 /// Paging: no cursor is the NEWEST page, `before` pages back, `after` pages
-/// forward, a cursor is a bound (an id past every row pages nothing, never the
+/// forward and is a bound (an id past every row pages nothing, never the
 /// head again), and both cursors at once are refused by name.
 #[tokio::test]
 async fn the_history_digest_pages_back_from_the_newest() {
@@ -5265,8 +5265,93 @@ async fn the_history_digest_pages_back_from_the_newest() {
     assert_eq!(both["arg"], json!("before"), "{both:#?}");
 }
 
-/// A fold's members page by id whatever order its `refs` hold: the cursors are id
-/// bounds, so paging back one member at a time gives each member exactly once.
+/// Messages that came while a reply was written stand behind it, so the ids go back along the
+/// conversation (#1277). At every page size, paging back gives every row once, a card among
+/// them, in the order one page shows them, from the newest row or from an id no row has.
+/// Paging forward gives every row once: the next ids, each page in the order sent.
+#[tokio::test]
+async fn a_history_with_messages_that_came_during_a_reply_pages_every_row_once() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel(&tmp, "hsent").await;
+    let (mut sent, mut n) = (Vec::new(), 0);
+    let row = |r: Value| {
+        let (kernel, backend) = (Arc::clone(&kernel), backend.clone());
+        async move { store_append(&kernel, &backend, json!([r])).await[0] }
+    };
+    for turn in 0..12 {
+        let asked = row(json!({"role": "user", "content": format!("ask {turn}")})).await;
+        let mut came = Vec::new();
+        for _ in 0..turn % 3 {
+            n += 1;
+            came.push(row(json!({"role": "user", "content": format!("came {n}")})).await);
+        }
+        sent.push(asked);
+        if turn == 5 {
+            sent.push(row(json!({"kind": "embed", "head": "some_agent"})).await);
+        }
+        let answer =
+            json!({"role": "assistant", "content": format!("said {turn}"), "parent": asked});
+        sent.push(row(answer).await);
+        sent.extend(came);
+    }
+    let page = |args: Value| {
+        let (kernel, backend) = (Arc::clone(&kernel), backend.clone());
+        async move {
+            let item = Item::new(backend, args);
+            let p = fantastic_kernel::test_support::send_settled(&kernel, vec![item])
+                .await
+                .remove(0)
+                .result;
+            let ids: Vec<i64> = p["rows"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{p:#?}"))
+                .iter()
+                .filter_map(|r| r["id"].as_i64())
+                .collect();
+            assert_eq!(p["total"], json!(12 + 12 + 12 + 1), "{p:#?}");
+            (ids, p["next"].as_i64())
+        }
+    };
+    let mut by_id = sent.clone();
+    by_id.sort_unstable();
+    assert_ne!(by_id, sent, "the ids go back along the conversation");
+    let place = |id: &i64| sent.iter().position(|s| s == id);
+    // an id no row has, where a newer row stands before an older one
+    let turn = sent.windows(2).position(|w| w[1] < w[0]).unwrap();
+    let no_row = sent[turn + 1] + 1;
+    assert!(no_row < sent[turn] && !sent.contains(&no_row), "{sent:?}");
+    for limit in [1, 2, 3, 5, 8, 36, 100] {
+        for (from, want) in [(None, &sent[..]), (Some(no_row), &sent[..turn + 2])] {
+            let (mut back, mut before) = (Vec::new(), from);
+            loop {
+                let mut args = json!({"type": "history", "limit": limit});
+                if let Some(id) = before {
+                    args["before"] = json!(id);
+                }
+                let (ids, next) = page(args).await;
+                back = [ids, back].concat();
+                before = next;
+                if before.is_none() || back.len() >= sent.len() {
+                    break;
+                }
+            }
+            assert_eq!(back, want, "back from {from:?}, limit {limit}");
+        }
+        let (mut on, mut after) = (Vec::new(), Some(0));
+        while let Some(from) = after {
+            let (ids, next) = page(json!({"type": "history", "limit": limit, "after": from})).await;
+            assert!(ids.is_sorted_by_key(place), "limit {limit}: {ids:?}");
+            on.push(ids);
+            assert!(on.len() <= sent.len(), "limit {limit}: {on:?}");
+            after = next;
+        }
+        on.iter_mut().for_each(|ids| ids.sort_unstable());
+        assert_eq!(on.concat(), by_id, "forward, limit {limit}");
+    }
+}
+
+/// A fold's members page by id whatever order its `refs` hold, so paging back one member at a
+/// time gives each member exactly once.
 #[tokio::test]
 async fn fold_members_page_back_in_id_order() {
     let tmp = TempDir::new().unwrap();

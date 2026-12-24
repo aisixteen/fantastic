@@ -18,7 +18,7 @@ carries it, the marker in the next, the store row whole; a recall is a new row, 
   instead: its reply is a digest cut to what fits inline (about 25,000 tokens), so 16,000 tokens
   need about 450 rows; the rule is verb-blind (`fantastic-ai` `tests_autofold.rs`).
 - N (`caching: none`): nothing folds, no `<folded`/`<thought` marker and no unfold call, no cache mark; the read reply and a recall
-  reply stay whole in every later request.
+  reply stay whole in every later request, and no summary of them is asked for.
 - U: the person's `context_fold` over the two rows of one pass (a given summary): a fold row, a
   `[fold ID · 2 refs · L1] "title"` line in place of them in the next request, a large read reply
   after it is folded, with its summary, from its first send, the folded rows stay in the store (`recall`, `history {fold}`).

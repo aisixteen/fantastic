@@ -12,11 +12,16 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
+use tokio::sync::Semaphore;
 
 /// Records every message it is sent. Its `send` takes `client_id` as an AI agent's
-/// does (#920: required) — the exec agent names itself as the client.
+/// does (#920: required) — the exec agent names itself as the client. With a gate set, a
+/// message waits until the gate is closed, and is then refused.
 #[derive(Default, Clone)]
-struct Ear(Arc<Mutex<Vec<(Instant, String)>>>);
+struct Ear(
+    Arc<Mutex<Vec<(Instant, String)>>>,
+    Arc<Mutex<Option<Arc<Semaphore>>>>,
+);
 
 fantastic_kernel::stand_in_verbs!(ear_verbs {
     SendV "send" { text: Option<String>, client_id: String },
@@ -45,6 +50,11 @@ impl Handler for Ear {
     ) -> Result<Reply, BundleError> {
         match call {
             ear_verbs::Call::SendV(a) => {
+                let gate = self.1.lock().unwrap().clone();
+                if let Some(gate) = gate {
+                    let _ = gate.acquire().await;
+                    return Ok(Some(json!({"error": "not taken", "reason": "unhandled"})));
+                }
                 self.0
                     .lock()
                     .unwrap()
@@ -184,6 +194,19 @@ async fn until(pred: impl Fn() -> bool, secs: f64, what: &str) {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     panic!("{what} never held within {secs}s");
+}
+
+/// The runner's first monitor, once it is as `want` says, or as it is after 6 seconds.
+async fn until_monitor(k: &Arc<Kernel>, rn: &str, want: impl Fn(&Value) -> bool) -> Value {
+    let mut m = Value::Null;
+    for _ in 0..300 {
+        m = call(k, rn, json!({"type": "monitors"})).await["monitors"][0].clone();
+        if want(&m) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    m
 }
 
 async fn stop_all(k: &Arc<Kernel>, rn: &str) {
@@ -593,16 +616,11 @@ async fn a_refused_delivery_ends_the_monitor_and_monitors_says_why() {
     .await;
     let mid = r["monitor_id"].as_i64().unwrap_or_else(|| panic!("{r}"));
     go(&tmp);
+    // a second delivery may have been out when the first was refused: its refusal comes too
+    let refused = |m: &Value| m["status"] == json!("dead") && m["delivered"] == json!(0);
+    let m = until_monitor(&k, &rn, refused).await;
     let listed = || async { call(&k, &rn, json!({"type": "monitors"})).await["monitors"].clone() };
-    let mut rows = Value::Null;
-    for _ in 0..300 {
-        rows = listed().await;
-        if rows[0]["status"] == json!("dead") {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    let m = &rows[0];
+    let rows = listed().await;
     assert_eq!(rows.as_array().map(Vec::len), Some(1), "{rows}");
     assert_eq!(m["monitor_id"], json!(mid), "{m}");
     assert_eq!(m["status"], json!("dead"), "{m}");
@@ -665,6 +683,29 @@ async fn a_refused_delivery_ends_the_monitor_and_monitors_says_why() {
     let r = call(&k, &rn, json!({"type": "unmonitor", "monitor_id": mid})).await;
     assert_eq!(r, json!({"unmonitored": true, "monitor_id": mid}));
     assert_eq!(listed().await, json!([]));
+    stop_all(&k, &rn).await;
+}
+
+/// Deliveries that were out together and are all refused count as none delivered.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refused_deliveries_that_were_out_together_count_as_none() {
+    let tmp = TempDir::new().unwrap();
+    let (k, ear) = setup(&tmp).await;
+    let (rn, en) = ids(&tmp);
+    let gate = Arc::new(Semaphore::new(0));
+    *ear.1.lock().unwrap() = Some(Arc::clone(&gate));
+    let jid = printer(&k, &tmp, 30, 0.02, "", 5.0).await;
+    let monitor = json!({"type": "monitor", "job_id": jid, "notify": en, "match": "INFO"});
+    let r = call(&k, &rn, monitor).await;
+    assert!(r["monitor_id"].is_i64(), "{r}");
+    go(&tmp);
+    let m = until_monitor(&k, &rn, |m| m["delivered"].as_u64() >= Some(2)).await;
+    assert!(m["delivered"].as_u64() >= Some(2), "{m}");
+    assert_eq!(m["status"], json!("running"), "{m}");
+    gate.close();
+    let refused = |m: &Value| m["status"] == json!("dead") && m["delivered"] == json!(0);
+    let m = until_monitor(&k, &rn, refused).await;
+    assert!(refused(&m), "{m}");
     stop_all(&k, &rn).await;
 }
 

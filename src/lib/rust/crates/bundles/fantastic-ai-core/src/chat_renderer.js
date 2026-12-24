@@ -621,10 +621,10 @@ export async function readHead(call, pageSize, from) {
   }
   return out;
 }
-// the id just before the first drawn row: where the full rows of the drawn ones start
+// the id just before the smallest one drawn (a message that came during a reply is drawn behind it): where the full rows of the drawn ones start
 export function firstId(rows) {
-  for (var i = 0; i < rows.length; i++) if (typeof rows[i].id === "number") return rows[i].id - 1;
-  return undefined;
+  var ids = rows.map(function (r) { return r.id; }).filter(function (id) { return typeof id === "number"; });
+  return ids.length ? Math.min.apply(null, ids) - 1 : undefined;
 }
 // the thoughts kept on rows: id -> {text, cut}
 export function thoughtsOf(rows) {

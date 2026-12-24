@@ -131,7 +131,7 @@ test("readHead pages the rows verb from the head, follows next, stops on a null 
   assert.deepEqual(plain([m.get(3)])[0], { text: "third", cut: 40 });
 });
 
-test("readHead starts at the drawn rows: `from` is the id before the first one (firstId)", async () => {
+test("readHead starts before the smallest id drawn (firstId)", async () => {
   const asked = [];
   const call = async (args) => {
     asked.push(args);
@@ -141,6 +141,7 @@ test("readHead starts at the drawn rows: `from` is the id before the first one (
   assert.equal(from, 40, "the first row WITH an id, less one");
   assert.deepEqual(plain(await api.readHead(call, 200, from)).map((r) => r["id"]), [41, 42]);
   assert.deepEqual(plain(asked), [{ type: "rows", limit: 200, after: 40 }], "never from the head's first row");
+  assert.equal(api.firstId([{ id: 45 }, { id: 44 }, { id: 46 }]), 43, "a message that came during a reply is drawn behind it (#1277)");
   assert.equal(api.firstId([]), undefined);
 });
 

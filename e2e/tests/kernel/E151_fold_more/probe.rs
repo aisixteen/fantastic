@@ -36,8 +36,8 @@
 //!      over 200 scripted exchanges; the rule is verb-blind, held by the `fantastic-ai` units
 //!      (`tests_autofold.rs`, `tests_machine.rs`).
 //!   N  `caching: none`, the raw mode: no fold, no anchor, no cache mark. The large read reply,
-//!      and a recall reply after it, stay whole in every later request, and the store is as it
-//!      was.
+//!      and a recall reply after it, stay whole in every later request, no summary of them is
+//!      asked for, and the store is as it was.
 //!   U  a person's fold, the free twin of E72_user_fold: after three passes the person (the test,
 //!      over `web_rest`) sends `context_fold` for the two rows of the second pass with a given
 //!      summary. A fold row lands (`[fold ID · 2 refs · L1] "title"`), the next request has it in
@@ -51,7 +51,7 @@ use fantastic_e2e::kernel_fx::pyexec::allowed_dash_c;
 use fantastic_e2e::kernel_fx::{idle, passes_at_least};
 use fantastic_e2e::lines::{all};
 use fantastic_e2e::fixtures::{get, provider};
-use fantastic_e2e::mocks::{Mock, Request, DONE};
+use fantastic_e2e::mocks::{Kind, Mock, Request, DONE};
 use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::value::{cut, truthy};
 use fantastic_e2e::verdict::{Checks, Outcome};
@@ -409,6 +409,8 @@ async fn steps(hk: &HostKernel, mocks: &HashMap<&'static str, Mock>, work: &std:
         .await?;
     allnone.extend(passes.iter().cloned());
     c.need(passes.len() > 1 && last_user(&passes[1]).contains("L100 "), "N1: request 2 carries the whole read reply");
+    let asked = rig.mocks[AI_N].requests().iter().filter(|r| r.kind == Kind::Task).count();
+    c.need(asked == 0, format!("N1: nothing folds, so no summary of it is asked for: {asked} asked"));
     let Some(b) = rig.new_big(c, AI_N, &mut known_n, "N1").await? else { return Ok(Some("N1: no large row to fold".into())) };
     let passes = rig.run(c, AI_N, "N2", "next", 2, &[recall(AI_N, &b), format!("Noted.\n{done}")]).await?;
     allnone.extend(passes.iter().cloned());

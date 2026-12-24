@@ -213,7 +213,10 @@ async fn steps(hk: &HostKernel, m: &Mock, work: &std::path::Path, root: &str, to
         format!("request 6 carries the reflect reply of the accepted attempt: {:?}", cut(&u[5], 160)),
     );
     // 6 → 7
-    c.need(u[6].starts_with("[no call was dispatched]"), format!("request 7 carries the no-call report: {:?}", cut(&u[6], 160)));
+    c.need(
+        u[6].starts_with("[no call was dispatched]") && u[6].contains("make that call now, with the whole text in it"),
+        format!("request 7 carries the no-call report, which asks for a text to hand over in its call: {:?}", cut(&u[6], 160)),
+    );
     c.need(
         msgs[6].len() == msgs[5].len() + 2
             && msgs[6][..msgs[6].len() - 2] == msgs[5][..]

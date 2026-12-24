@@ -1132,6 +1132,32 @@ async fn interrupt_reaches_the_command_a_shell_runs() {
     }
 }
 
+/// A program that ends its lines with `\r\n` itself: the terminal sends the return twice, in
+/// one read or in two, and each line is one line in the count, the numbers and the text (#1350).
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_return_sent_twice_is_no_empty_line() {
+    let tmp = TempDir::new().unwrap();
+    let k = kernel_with(&tmp, "term_crlf", json!({"inherit_env": ["PATH"]})).await;
+    let line = "printf 'a\\r'; sleep 0.2; printf '\\r\\nb\\r\\n'";
+    let r = start_call(
+        &k,
+        "term_crlf",
+        json!({"type": "start", "command": "sh", "args": ["-c", line],
+               "pty": {"cols": 80, "rows": 24}}),
+    )
+    .await;
+    let jid = r["job_id"].as_i64().unwrap();
+    ended(&k, "term_crlf", jid).await;
+    let t = call(&k, "term_crlf", json!({"type": "tail", "job_id": jid})).await;
+    assert_eq!(t["printed"], 2, "{t}");
+    assert_eq!(
+        t["lines"],
+        json!([{"n": 1, "stream": "pty", "line": "a"}, {"n": 2, "stream": "pty", "line": "b"}]),
+        "{t}"
+    );
+}
+
 /// A terminal job that printed more than its ring holds: `printed` counts every line,
 /// `dropped` the lost ones too, and a line keeps the number it was printed under (#1317).
 #[cfg(unix)]

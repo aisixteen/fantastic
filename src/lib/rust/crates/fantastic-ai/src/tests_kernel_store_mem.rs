@@ -64,6 +64,17 @@ fn live_kb() -> isize {
         / 1024
 }
 
+/// The lowest reading of a short while: a pass that settled holds its request (some MB) for a
+/// few more milliseconds, and a reading in them says nothing of what stays.
+async fn standing_kb() -> isize {
+    let mut low = live_kb();
+    for _ in 0..8 {
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        low = low.min(live_kb());
+    }
+    low
+}
+
 const PASSES: usize = 200;
 const WARMUP: usize = 20;
 
@@ -161,10 +172,10 @@ async fn heap_over(handler_module: &'static str) -> (isize, isize) {
         assert!(crate::tests::settle(&kernel).await);
         let _ = kernel.flush_executions().await;
         if i + 1 == WARMUP {
-            warm = live_kb();
+            warm = standing_kb().await;
         }
     }
-    let end = live_kb();
+    let end = standing_kb().await;
     eprintln!("kernel store {handler_module}: live heap {warm} KiB after {WARMUP} passes, {end} KiB after {PASSES}");
     (warm, end)
 }

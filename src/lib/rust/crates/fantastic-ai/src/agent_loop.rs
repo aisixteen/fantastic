@@ -625,9 +625,11 @@ impl Prep {
         // no keep row, the fold goes without a summary and stays so, and no later pass of this
         // run asks for that reply again. The request is built from the history read before
         // the summary request: what arrives meanwhile joins the next pass.
+        // ONLY WHERE IT FOLDS: `caching: none` shows every reply whole, a summary would
+        // stand nowhere.
         let tried = Arc::clone(&run.state);
         let need: Vec<(i64, String)> = match &store {
-            Ok(rows) => {
+            Ok(rows) if caching.0.folds() => {
                 let asked = tried
                     .summaries_asked
                     .lock()
@@ -637,7 +639,7 @@ impl Prep {
                     .filter(|(pid, _)| !asked.contains(pid))
                     .collect()
             }
-            Err(_) => Vec::new(),
+            _ => Vec::new(),
         };
         if need.is_empty() {
             return Self::assemble_now(run, caching, pass, store).await;

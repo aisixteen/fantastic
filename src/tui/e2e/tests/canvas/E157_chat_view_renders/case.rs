@@ -464,7 +464,7 @@ async fn history_controls(
         "history_pages".into(),
         json!({"total": said, "rows": ids.len(), "distinct": distinct}),
     );
-    // #1277: the pages lose and repeat rows (an id bound over the sent order); fixed, they give every row once
+    // the ids go back along the sent order, and the pages give every row once all the same (#1277)
     let every_row_once = said > 0 && ids.len() as i64 == said && distinct as i64 == said;
     let first_hidden = !strings(&chat.rows().await?["user"])
         .iter()
@@ -501,12 +501,9 @@ async fn history_controls(
         "E157: 12 Earlier offers the rows the history holds past the newest 300, and a press draws the first message again",
         offered && first_hidden && drew_first,
     );
-    // a known bug (#1277): the history's pages skip and repeat rows, so Earlier never reaches 0;
-    // the bug is gone once the pages give every row once and no Earlier is left after the press
-    r.known_bug(
-        1277,
+    r.set(
+        "E157: 12b the history's pages give every row once, so no Earlier is left after the press (#1277)",
         every_row_once && none_left,
-        "E157: 12b the history's pages give every row once, so no Earlier is left after the press (history paging, #1277)",
     );
     // h) scrolled up by the wheel, the view offers Down; a press brings the last message back
     let down = chat.part("down")?;

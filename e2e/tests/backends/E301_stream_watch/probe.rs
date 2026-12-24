@@ -9,6 +9,7 @@
 //! `openai_backend` provider, and one `ai_chat.tools` chat per case. See README.md.
 
 use fantastic_e2e::ai::grammar::{think_close, think_open};
+use fantastic_e2e::ai::toolparse::send_text;
 use fantastic_e2e::fixtures::passes::run_pass;
 use fantastic_e2e::fixtures::{provider as provider_line, token_hex};
 use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel};
@@ -163,6 +164,15 @@ async fn steps(hk: &HostKernel, mock: &Mock, c: &mut Checks) -> Result<()> {
     c.need(!out.failed() && reqs.len() == 2 && !back.is_empty() && back.len() < shuffled().len(),
            format!("repeat: short sentences said again in an ever new order are dropped before their end too: {} requests, {} of {} chars", reqs.len(), back.len(), shuffled().len()));
     c.need(reqs.get(1).is_some_and(|r| last_user(r).contains("Your answer repeated \"")), "repeat: with the same note");
+
+    // a call's text is no prose, however long its one line is: it runs, and is not asked again
+    let table: String = (0..250).map(|n| format!("| Step {n} | {n} files | [docs/the_one_report_of_the_project.pdf] |\n")).collect();
+    let long_call = send_text("memory", &json!({"type": "search", "query": table}));
+    c.need(!long_call.contains('\n') && long_call.len() > 15_000, format!("repeat: the call is one line of {} chars", long_call.len()));
+    let (reqs, _, out) = case(hk, mock, "sw_repeat", vec![format!("I'll write it.\n{long_call}\n"), DONE.to_string()]).await?;
+    let next = reqs.get(1).map(last_user).unwrap_or_default();
+    c.need(!out.failed() && reqs.len() == 2 && next.starts_with("[reply to") && next.contains("matches"),
+           format!("repeat: a long call on one line, a table in it, runs: {} requests, then {:?}", reqs.len(), next.chars().take(120).collect::<String>()));
 
     // ── alone: off, and a model entry overriding all_models ───────────────
     let short_loop = "I'll call.\n\n".repeat(300) + DONE;

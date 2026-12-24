@@ -21,6 +21,7 @@ use fantastic_kernel::refusal::{
 };
 use fantastic_kernel::{AgentId, Kernel, TaskId};
 use serde_json::{json, Map, Value};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// The reflect body EVERY ai_core backend answers with — `_make_reflect`, key for key and in its order: `id, sentence, model,
@@ -592,7 +593,7 @@ fn history_page(
     let rows: Vec<Value> = match args.fold {
         Some(fold_id) => {
             let everything = rows;
-            let by_id: std::collections::HashMap<i64, &Value> = everything
+            let by_id: HashMap<i64, &Value> = everything
                 .iter()
                 .filter_map(|r| r.get("id").and_then(Value::as_i64).map(|i| (i, r)))
                 .collect();
@@ -623,8 +624,6 @@ fn history_page(
                 "summary": f.get("body").filter(|b| !b.is_null()).cloned().unwrap_or(json!("")),
                 "members": refs.len(),
             }));
-            // in id order (the conversation's order): the cursors are id bounds, so a
-            // page boundary must be one
             let mut members: Vec<Value> = refs
                 .iter()
                 .filter_map(|m| by_id.get(m).map(|r| (*r).clone()))
@@ -636,26 +635,20 @@ fn history_page(
     };
     let dialect = crate::model_format::dialect_of(agent_id, kernel);
     let own = own.then_some(dialect);
-    let mut digests: Vec<Value> = rows
-        .iter()
-        .filter(|r| r.get("id").and_then(Value::as_i64).is_some())
-        .map(|r| digest(r, own))
-        .collect();
+    let has_id = |r: &Value| r.get("id").and_then(Value::as_i64).is_some();
+    let mut total = rows.len();
+    let mut rows: Vec<Value> = rows.into_iter().filter(has_id).collect();
     // CHAT CARDS (#339): embed / unembed rows have no role, so `load_history` drops
     // them; the page redraws them from here, in their place among the rows.
-    let mut card_count = 0;
     if args.fold.is_none() {
-        let cards: Vec<Value> = cards
-            .iter()
-            .filter(|r| r.get("id").and_then(Value::as_i64).is_some())
-            .map(|r| digest(r, own))
-            .collect();
-        card_count = cards.len();
-        if !cards.is_empty() {
-            digests.extend(cards);
-            digests.sort_by_key(|d| d["id"].as_i64().unwrap_or(0));
+        let before = rows.len();
+        rows.extend(cards.into_iter().filter(has_id));
+        if rows.len() > before {
+            total += rows.len() - before;
+            rows = crate::memory::sent_order(rows);
         }
     }
+    let mut digests: Vec<Value> = rows.iter().map(|r| digest(r, own)).collect();
     if args.after.is_some() && args.before.is_some() {
         let mut r = refusal(
             BAD_ARG,
@@ -664,26 +657,36 @@ fn history_page(
         with(&mut r, "arg", json!("before"));
         return r;
     }
-    // A CURSOR IS A BOUND, not a position: an id past every row pages nothing,
-    // rather than starting over.
+    // THE CURSORS (#1277). The rows stand as they were sent, and a message that came while a
+    // reply was written stands behind it: along them the ids go back at times.
+    // `before` goes back along the conversation: the rows that stand before the one it names,
+    // or, where no row has that id, up to the last older one. `after` asks for what is NEWER,
+    // by id: a page takes the next ids, and its rows stand as sent. An id past every row
+    // pages nothing forward, rather than starting over.
+    let id = |d: &Value| d["id"].as_i64().unwrap_or_default();
+    let place: HashMap<i64, usize> = digests.iter().map(id).zip(0..).collect();
     if let Some(after) = args.after {
-        digests.retain(|d| d["id"].as_i64().is_some_and(|i| i > after));
+        digests.retain(|d| id(d) > after);
+        digests.sort_by_key(id);
     }
     if let Some(before) = args.before {
-        digests.retain(|d| d["id"].as_i64().is_some_and(|i| i < before));
+        let older = |d: &Value| id(d) < before;
+        let at = place.get(&before).copied();
+        let at = at.or_else(|| digests.iter().rposition(older).map(|i| i + 1));
+        digests.truncate(at.unwrap_or(0));
     }
-    let total = rows.len() + card_count;
     // THE CAP INVARIANT: a digest page must answer UNDER the inline cap.
     let meta = agent_meta(agent_id, kernel);
     let cap = crate::context::inline_cap(&meta, model_window);
     // FORWARD only from `after`; otherwise the NEWEST page, so a long chat is
     // opened with one call, never by walking every page from its first row.
     let (kept, next) = if args.after.is_some() {
-        let (kept, truncated) =
+        let (mut kept, truncated) =
             crate::context::fit_reply(&digests, cap, args.limit, dialect, "history");
         let next = truncated
             .then(|| kept.last().map(|d| d["id"].clone()))
             .flatten();
+        kept.sort_by_key(|d| place.get(&id(d)).copied());
         (kept, next)
     } else {
         digests.reverse();

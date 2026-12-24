@@ -28,7 +28,7 @@ export function cmNew(me) {
     // (monitor id -> {target, job, row}: its agent, its job, the reply that filed it) and the ids
     // known ended, never counted again
     calls: [], jobs: {}, monitors: {}, ended: {},
-    // the cursors: the first and the last stored row drawn
+    // the cursors: the smallest and the largest id drawn
     firstRow: 0, lastRow: 0,
     // rows may have been missed (a reconnect, dropped events): the next read draws the stored rows again
     stale: false,
