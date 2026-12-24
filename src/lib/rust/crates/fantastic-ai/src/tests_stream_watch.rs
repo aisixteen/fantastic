@@ -135,6 +135,24 @@ fn repeat_off_or_on_prose_cuts_nothing() {
     assert_eq!(feed(watch(None, true), &prose(2000), 7).0, None, "prose");
 }
 
+/// REPEAT: a long call on one line, a table in it that names one file in each row, runs to
+/// the answer's end, whatever the token sizes.
+#[test]
+fn repeat_leaves_a_long_call_alone() {
+    let table: String = (0..200)
+        .map(|n| format!("| Step {n} | {n} files | [docs/the_one_report_of_the_project.pdf] |\n"))
+        .collect();
+    let write = serde_json::json!({"type": "write", "path": "table.md", "bytes": table});
+    let call = crate::dialect::written::send(crate::model_format::DEFAULT, "files", write);
+    let text = format!("{}{call}\n{DONE}{}", prose(2), prose(40));
+    for n in SIZES {
+        let (why, kept) = feed(watch(None, true), &text, n);
+        assert_eq!(why, Some(Why::End), "chunk {n}");
+        assert!(kept.contains(&call), "chunk {n}");
+        assert_eq!(crate::repeat_check::settle(&kept, &Config::default()), None);
+    }
+}
+
 // ---- the checks together ----
 
 /// A `done` before the loop: the answer ended there, the loop is never read.

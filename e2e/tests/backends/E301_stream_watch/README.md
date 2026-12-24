@@ -12,7 +12,8 @@ Alone:
 - **repeat**: a looping answer (`repeat_check: {all_models: {}}`) is dropped early (far
   sooner than its whole stream) and asked again as a wrong call is: its answer, then the
   note naming the repeat. So is one of a few short sentences in an ever new order (90 of them,
-  946 characters: no stretch of `chunk_chars` comes `repeats` times).
+  946 characters: no stretch of `chunk_chars` comes `repeats` times). A call on one line of
+  15,000 characters, a table in it that names one file in each row, runs and is not asked again.
 - **off / override**: no `repeat_check`, or `repeats: 0` on the model: the loop runs to its end.
 - **max_loops**: `max_loops: 2`, two loops in a row: the pass fails with the
   `repeat_check` error.

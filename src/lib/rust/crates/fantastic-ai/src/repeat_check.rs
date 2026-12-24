@@ -26,7 +26,8 @@
 //! heading, a quote, a divider, and calls (a block of the XML twin, a line that opens with a
 //! JSON call, bare or right behind a mark).
 //! Repeating them is normal; each one also restarts the tracking, so a repeat never spans
-//! across one.
+//! across one. What a call that opens its line carries (a table, a file) is the call's to its
+//! own end, however long the line is.
 
 use std::collections::HashMap;
 
@@ -111,6 +112,8 @@ pub struct Check {
     cfg: Config,
     /// The partial line still to come whole.
     line: String,
+    /// The start of that line was read: the rest of it is no new line.
+    inside: bool,
     /// Inside a code fence.
     in_fence: bool,
     /// Inside one of our XML twin's calls.
@@ -135,6 +138,7 @@ impl Check {
         Self {
             cfg,
             line: String::new(),
+            inside: false,
             in_fence: false,
             in_call: false,
             prose: Vec::new(),
@@ -148,35 +152,20 @@ impl Check {
 
     /// Feed a piece of the answer: a loop it completes, if any.
     pub fn feed(&mut self, text: &str) -> Option<Hit> {
+        // no line end stands in what is kept
+        let mut from = self.line.len();
         self.line.push_str(text);
-        while let Some(i) = self.line.find('\n') {
-            let whole: String = self.line.drain(..=i).collect();
-            if let Some(hit) = self.take_long(whole) {
+        while let Some(i) = self.line[from..].find('\n') {
+            let whole: String = self.line.drain(..=from + i).collect();
+            from = 0;
+            if let Some(hit) = self.take_whole(whole) {
                 return Some(hit);
             }
         }
-        // a line still coming, longer than the window: its whole pieces are read now
-        let n = self.cfg.window_chars;
-        while let Some((at, _)) = self.line.char_indices().nth(n) {
-            let piece: String = self.line.drain(..at).collect();
-            if let Some(hit) = self.take_line(&piece) {
-                return Some(hit);
-            }
-        }
-        None
-    }
-
-    /// A line read in pieces of exactly `window_chars` from its start, the rest last: the
-    /// same pieces whether it came whole or a token at a time.
-    fn take_long(&mut self, mut line: String) -> Option<Hit> {
-        let n = self.cfg.window_chars;
-        while let Some((at, _)) = line.char_indices().nth(n) {
-            let piece: String = line.drain(..at).collect();
-            if let Some(hit) = self.take_line(&piece) {
-                return Some(hit);
-            }
-        }
-        self.take_line(&line)
+        let mut coming = std::mem::take(&mut self.line);
+        let hit = self.take_pieces(&mut coming);
+        self.line = coming;
+        hit
     }
 
     /// The answer ended: its last line, unfinished, is read too.
@@ -185,42 +174,114 @@ impl Check {
         if rest.is_empty() {
             return None;
         }
-        self.take_long(rest)
+        self.take_whole(rest)
     }
 
-    fn take_line(&mut self, line: &str) -> Option<Hit> {
-        let t = line.trim();
-        if t.starts_with("```") {
-            self.in_fence = !self.in_fence;
-            self.reset();
-            return None;
-        }
-        if self.in_fence {
-            return None;
-        }
-        let g = crate::grammar::Grammar::shipped();
-        let close = g.call_close();
-        // the opener without its attribute: the first word of the grammar's call opener
-        let open = g.call_open().split_whitespace().next().unwrap_or_default();
-        if t.starts_with(open) {
-            self.in_call = !t.contains(close);
-            self.reset();
-            return None;
-        }
-        if self.in_call {
-            if t.contains(close) {
-                self.in_call = false;
+    /// A line that came to its end: its whole pieces, then the rest of it.
+    fn take_whole(&mut self, mut line: String) -> Option<Hit> {
+        let hit = self
+            .take_pieces(&mut line)
+            .or_else(|| self.take_line(&line));
+        self.inside = false;
+        hit
+    }
+
+    /// A line longer than the window is read in pieces of exactly `window_chars` from its first
+    /// word, taken off `line`: the same pieces whether it came whole or a token at a time. A
+    /// call it opens with that is longer than a piece is taken off whole, to its own end; one
+    /// whose end is still to come stays until the line ends.
+    fn take_pieces(&mut self, line: &mut String) -> Option<Hit> {
+        while let Some((at, _)) = line.char_indices().nth(self.cfg.window_chars) {
+            if !self.inside {
+                let blank = line.len() - line.trim_start().len();
+                if blank > 0 {
+                    line.drain(..blank);
+                    continue;
+                }
+                let end = self.call_end(line)?;
+                if end > at {
+                    line.drain(..end);
+                    self.reset();
+                    (self.in_call, self.inside) = (false, true);
+                    continue;
+                }
             }
-            return None;
+            let piece: String = line.drain(..at).collect();
+            let hit = self.take_line(&piece);
+            self.inside = true;
+            if hit.is_some() {
+                return hit;
+            }
         }
-        if structural(t) {
-            self.reset();
+        None
+    }
+
+    /// Where the call ends that `line` opens with, or goes on with: 0 when there is none or it is
+    /// broken, `None` while its end is still to come.
+    fn call_end(&self, line: &str) -> Option<usize> {
+        if self.in_fence || (!self.in_call && line.starts_with(FENCE)) {
+            return Some(0);
+        }
+        if self.in_call || line.starts_with(call_opener()) {
+            let close = crate::grammar::Grammar::shipped().call_close();
+            return line.find(close).map(|i| i + close.len());
+        }
+        if !is_json_call(line) {
+            return Some(0);
+        }
+        let from = line.find('{')?;
+        let json = &line[from..];
+        let mut read =
+            serde_json::Deserializer::from_str(json).into_iter::<serde::de::IgnoredAny>();
+        match read.next()? {
+            Ok(_) => Some(from + read.byte_offset()),
+            // what is wrong at the very end may be a value still coming
+            Err(e) if e.is_eof() || e.column() >= json.len() => None,
+            Err(_) => Some(0),
+        }
+    }
+
+    /// A line, or a piece of a longer one: only its first piece tells what the line is.
+    fn take_line(&mut self, line: &str) -> Option<Hit> {
+        let skipped = if self.inside {
+            self.in_fence
+        } else {
+            self.skips(line.trim())
+        };
+        if skipped {
             return None;
         }
         let from = self.base + self.prose.len();
         self.prose.extend(line.chars());
         self.trim();
         self.scan().or_else(|| self.said_again(line, from))
+    }
+
+    /// Whether the line `t` is no prose; a fence or a call it opens or closes is noted.
+    fn skips(&mut self, t: &str) -> bool {
+        let close = crate::grammar::Grammar::shipped().call_close();
+        if self.in_call {
+            self.in_call = !t.contains(close);
+            return true;
+        }
+        if t.starts_with(FENCE) {
+            self.in_fence = !self.in_fence;
+            self.reset();
+            return true;
+        }
+        if self.in_fence {
+            return true;
+        }
+        if t.starts_with(call_opener()) {
+            self.in_call = !t.contains(close);
+            self.reset();
+            return true;
+        }
+        if is_structural(t) {
+            self.reset();
+            return true;
+        }
+        false
     }
 
     /// Restart the tracking: what came before is not compared with what follows.
@@ -330,9 +391,18 @@ pub fn settle(text: &str, cfg: &Config) -> Option<Hit> {
     c.feed(text).or_else(|| c.finish())
 }
 
+/// What opens and closes a code fence.
+const FENCE: &str = "```";
+
+/// What opens a call of the XML twin, without its attribute: the opener's first word.
+fn call_opener() -> &'static str {
+    let open = crate::grammar::Grammar::shipped().call_open();
+    open.split_whitespace().next().unwrap_or_default()
+}
+
 /// A line whose repeating is normal: a table row, a list item, a heading, a quote, a
-/// divider, a JSON call, with or without the mark a model's own form opens it with.
-fn structural(t: &str) -> bool {
+/// divider, a JSON call.
+fn is_structural(t: &str) -> bool {
     let list = t.starts_with("- ")
         || t.starts_with("* ")
         || t.starts_with("+ ")
@@ -346,8 +416,14 @@ fn structural(t: &str) -> bool {
         || t.starts_with('#')
         || t.starts_with('>')
         || divider
-        || t.find("{\"name\"")
-            .is_some_and(|i| i <= MARK && !t[..i].contains(|c: char| c.is_whitespace() || c == '{'))
+        || is_json_call(t)
+}
+
+/// A line that opens with a JSON call, with or without the mark a model's own form opens it
+/// with.
+fn is_json_call(t: &str) -> bool {
+    t.find("{\"name\"")
+        .is_some_and(|i| i <= MARK && !t[..i].contains(|c: char| c.is_whitespace() || c == '{'))
 }
 
 /// The longest mark read before a JSON call (bytes).
@@ -514,6 +590,160 @@ mod tests {
     #[test]
     fn a_loop_with_no_new_line_is_caught() {
         assert!(run(&"I'll call now. ".repeat(500)).is_some());
+    }
+
+    /// `text` streamed in blocks, and read whole: one verdict.
+    fn both(text: &str) -> Option<Hit> {
+        let whole = settle(text, &Config::default());
+        let mut c = Check::new(Config::default());
+        let chars: Vec<char> = text.chars().collect();
+        let streamed = chars
+            .chunks(700)
+            .find_map(|p| c.feed(&p.iter().collect::<String>()))
+            .or_else(|| c.finish());
+        assert_eq!(
+            whole.is_some(),
+            streamed.is_some(),
+            "{whole:?} {streamed:?}"
+        );
+        whole
+    }
+
+    /// The answer's line in every form that opens it with our JSON, bare or behind a mark.
+    fn one_line_calls(payload: &serde_json::Value) -> Vec<String> {
+        let calls: Vec<String> = crate::dialect::ids()
+            .into_iter()
+            .map(|id| crate::dialect::written::send(id, "files", payload.clone()))
+            .filter(|call| !call.contains('\n') && is_json_call(call))
+            .collect();
+        assert!(calls.len() > 1, "our own form and one behind a mark");
+        calls
+    }
+
+    fn table(rows: usize) -> String {
+        (0..rows)
+            .map(|n| {
+                format!(
+                    "| Step {n} | {} files | [docs/the_one_report_of_the_project.pdf] |\n",
+                    n * 13
+                )
+            })
+            .collect()
+    }
+
+    /// A table that names one file in each row, three windows long, in a call that opens its
+    /// line: the call's text is no loop. A loop behind the call is one, on its line or below it.
+    #[test]
+    fn what_a_call_on_one_long_line_carries_is_no_loop() {
+        for call in one_line_calls(&json!({"type": "write", "path": "t.md", "bytes": table(300)})) {
+            assert!(call.len() > 3 * Config::default().window_chars);
+            for end in ["", "\n", "\nIt is written.\n"] {
+                let text = format!("I'll write it.\n{call}{end}");
+                assert_eq!(both(&text), None, "{}", &call[..60]);
+            }
+            for between in [" ", "\n"] {
+                let looping = format!("{call}{between}{}", "I'll call now. ".repeat(800));
+                assert!(both(&looping).is_some(), "{between:?} {}", &call[..60]);
+            }
+        }
+    }
+
+    /// Only a whole call longer than the window is taken off its line. Behind a broken one, and
+    /// behind a short one, a line is read on as any is: what repeats there is a loop.
+    #[test]
+    fn behind_a_broken_or_a_short_call_a_long_line_is_read_on() {
+        let small = one_line_calls(&json!({"type": "read", "path": "a.md"}));
+        let write = one_line_calls(&json!({"type": "write", "path": "t.md", "bytes": table(74)}));
+        let n = Config::default().window_chars;
+        for (small, write) in small.iter().zip(&write) {
+            let two = format!("{small} {write}\n");
+            assert!(two.len() > n, "{}", two.len());
+            assert_eq!(both(&two), None, "two calls: {}", &small[..40]);
+            let looping = "I'll call now. ".repeat(1500);
+            for call in [
+                small.clone(),
+                small.replacen("}}", "}", 1),
+                small.replacen("a.md", "\\.", 1),
+            ] {
+                assert!(both(&format!("{call} {looping}")).is_some(), "{call}");
+            }
+            assert!(
+                both(&format!("{small} ").repeat(400)).is_some(),
+                "one call without end"
+            );
+        }
+    }
+
+    /// A call that is still coming is no broken one, wherever its text stands cut.
+    #[test]
+    fn a_call_cut_anywhere_is_still_coming() {
+        let c = Check::new(Config::default());
+        let call =
+            "{\"name\":\"send\",\"arguments\":{\"n\":[-1.5e-3,true,null],\"t\":\"a\\u00e9\\\"b\"}}";
+        let from = "{\"name\"".len();
+        for cut in from..call.len() {
+            assert_eq!(c.call_end(&call[..cut]), None, "{}", &call[..cut]);
+        }
+        assert_eq!(c.call_end(call), Some(call.len()));
+        assert_eq!(c.call_end(&call.replace("true", "yes")), Some(0));
+    }
+
+    /// A call of our XML twin on one long line ends at its closer, wherever a piece of the line
+    /// would end: a loop below it is caught.
+    #[test]
+    fn a_loop_below_a_long_call_of_the_twin_is_caught() {
+        let n = Config::default().window_chars;
+        for size in n - 200..n {
+            let text = json!({"type": "write", "bytes": "x".repeat(size)});
+            let call = crate::dialect::written::send(crate::dialect::XML_ID, "x", text);
+            let call = call.replace('\n', "");
+            assert!(
+                both(&format!("{call}\n{}", "I'll call.\n".repeat(40))).is_some(),
+                "{size}"
+            );
+        }
+    }
+
+    /// What a line is, is told by its start alone: in the middle of a long line a fence's
+    /// mark or a list's is prose, and a loop in one long list item is a loop.
+    #[test]
+    fn only_a_line_start_tells_what_a_line_is() {
+        let n = Config::default().window_chars;
+        let mut x = 7u32;
+        let first: String = (0..n)
+            .map(|_| {
+                x = x.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                char::from(b'a' + (x >> 16) as u8 % 26)
+            })
+            .collect();
+        assert_eq!(both(&first), None);
+        for mark in ["```", "- ", "| ", "> "] {
+            let line = format!("{first}{mark}{}", "I'll call now. ".repeat(30));
+            assert!(both(&line).is_some(), "{mark}");
+        }
+        for start in ["- ", "```\nmake\n``` "] {
+            let line = format!("{start}{}", "I'll call now. ".repeat(800));
+            assert!(both(&line).is_some(), "{start}");
+        }
+        let code = format!("```\n{}\n```\n", "make | ``` make ".repeat(800));
+        assert_eq!(both(&code), None);
+        // a fence opens code whatever stands behind it on its line, a long call too
+        for call in one_line_calls(&json!({"type": "write", "path": "t.md", "bytes": table(250)})) {
+            let text = format!("```{call}\n```\n{}", "I'll call now.\n".repeat(400));
+            assert!(both(&text).is_some(), "{}", &call[..40]);
+        }
+        let call = &one_line_calls(&json!({"type": "write", "bytes": table(300)}))[0];
+        assert_eq!(both(&format!("{}{call}\n", " ".repeat(n + 1))), None);
+    }
+
+    /// A line in a call of our XML twin that opens a fence is the call's: a loop below the call
+    /// is caught.
+    #[test]
+    fn a_fence_in_a_call_opens_no_code() {
+        let text = json!({"type": "write", "bytes": "Run it:\n```\nmake\n"});
+        let call = crate::dialect::written::send(crate::dialect::XML_ID, "x", text);
+        assert!(call.contains("\n```\n"), "{call}");
+        assert!(both(&format!("{call}\n{}", "I'll call.\n".repeat(40))).is_some());
     }
 
     /// The check is off unless the provider's record names the model; its keys default.
