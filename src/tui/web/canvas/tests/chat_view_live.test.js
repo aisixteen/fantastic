@@ -700,6 +700,19 @@ test("the live status row: thinking, calling a target's verb while its reply is 
   ev({ type: "status", phase: "done", detail: { send_id: "c", reason: "ok" } });
   await fire();
   assert.deepEqual([row().hidden, state()], [true, "done"], "nothing it called is out");
+  // two calls refused with the answer that ended the work: the report says that none runs (#1358)
+  st.rows.push({ id: 7, role: "assistant", kind: "msg", head: `${call("shell", "run")}\n${call("shell", "run")}\n{"name":"done","arguments":{}}` });
+  ev({ type: "status", phase: "thinking", detail: { send_id: "r" } });
+  await fire();
+  ev({ type: "status", phase: "done", detail: { send_id: "r", reason: "ok" } });
+  await fire();
+  assert.equal(row().text, "calling shell run… (+1)", "no word of them yet");
+  st.rows.push({ id: 8, role: "user", kind: "notice", head: "[reply to - · - - · ↑7]\n[malformed call — the other calls ran] line 1", attributes: { source: "lead" } });
+  ev({ type: "status", phase: "thinking", detail: { send_id: "s" } });
+  await fire();
+  ev({ type: "status", phase: "done", detail: { send_id: "s", reason: "ok" } });
+  await fire();
+  assert.deepEqual([row().hidden, state()], [true, "done"], "refused calls are not waited for");
   ev({ type: "status", phase: "thinking", detail: { send_id: "d" } });
   // a stored reply row arrives, the pass ends: the row is gone
   ev({ type: "part_start", kind: "text", stream_id: "t1" });
@@ -722,7 +735,7 @@ test("the live status row: thinking, calling a target's verb while its reply is 
   theirs({ type: "status", phase: "thinking", detail: { send_id: "f" } });
   await fire();
   theirs({ type: "status", phase: "done", detail: { send_id: "f", reason: "ok" } });
-  st.rows.push({ id: 9, role: "assistant", kind: "msg", head: call("shell", "run") });
+  st.rows.push({ id: 10, role: "assistant", kind: "msg", head: call("shell", "run") });
   await fire();
   assert.deepEqual([row().text, state()], ["calling shell run…", "working"]);
   // another agent's reply to this chat was refused: no pass of its own
@@ -815,11 +828,13 @@ test("a small scroll up during a pass holds: head changes move nothing, the view
   dialog.scrollTop = 1600;
   dialog.fire("scroll");
   assert.equal(model.following, true);
+  assert.equal(dialog.style.overflowAnchor, "none", "rows that leave the top do not move the view off its end");
   // the reader scrolls up 10 px, inside the old 48 px zone
   dialog.scrollTop = 1590;
   dialog.fire("scroll");
   assert.equal(model.following, false, "any scroll up stops following");
   assert.equal(down.hidden, false);
+  assert.equal(dialog.style.overflowAnchor, "", "the rows on the reader's screen keep their place");
   // the pass's head changes (phase, the live status row) move nothing
   ev({ type: "status", phase: "thinking", detail: { send_id: "a" } });
   ev({ type: "status", phase: "streaming", detail: { send_id: "a" } });

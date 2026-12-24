@@ -16,16 +16,19 @@
 //! f) two more chats, one in our `xml` form, one of a model family with a form of its own
 //!    (#1313): the person's message is answered in words and a raw call in the chat's form; once
 //!    the pass settles the bubble shows the words alone, with no reload (#951); two calls in that
-//!    form are ONE row `2 tool calls`, as in a).
+//!    form are ONE row `2 tool calls`, as in a);
+//! j) in the `xml` chat of f), an answer with a call that runs and two the chat refuses: once the
+//!    reply of the one and the report of the others are answered, the view waits for no call (#1358).
 //!
 //! Then the view's history controls (#923, one wiring check each), read back from the chat's history:
 //! g) Earlier: messages from outside fill the history past the rows the view keeps; the control
 //!    offers the rows past them, as many as the history holds, and a press draws the first message again;
+//!    the view nobody scrolled is still at its end then;
 //! h) Down: the view scrolled up by the wheel offers it; a press brings the last message back;
 //!    a small scroll up while a pass streams holds through the pass's head changes and new text (#1289);
 //! i) Clear: the history stores a clear row.
 //!
-//! The model is the parity chat stub: each request's newest message picks the pass.
+//! The model is the parity chat stub: the newest message that came to the chat picks the pass.
 //!
 //! Runs as a case of E157's group (#925): the group's host (`probe.rs` beside this file)
 //! seeds both chats at its one launch and calls [`case`]; each check is named `E157: <its name>`.
@@ -43,7 +46,8 @@ use fantastic_e2e::value::truthy;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
 
-const LIST: &str = r#"{"name":"send","arguments":{"routing":{"target_id":"chat_e157"},"type":"inquiries"}}"#;
+const LIST: &str =
+    r#"{"name":"send","arguments":{"routing":{"target_id":"chat_e157"},"type":"inquiries"}}"#;
 /// The question to the person: the chat's own `inquiry`, sent to itself (#1260).
 const ASK: &str = r#"{"name":"send","arguments":{"routing":{"target_id":"chat_e157"},"type":"inquiry","text":"Which colour?","kind":"single","options":["red","blue"]}}"#;
 /// The message sent to the chat from outside the page, and how long the stub holds its answer.
@@ -54,6 +58,8 @@ const READ_ON: &str = "keep writing while I read";
 const READ_FIRST: &str = "Writing the first line.";
 const READ_REST: &str = "And the rest of it.";
 const READ_HOLD: f64 = 6.0;
+/// The answer of j): one call that runs, then two in another form than the chat's, which are refused.
+const REFUSED: &str = "write two calls the wrong way";
 /// The chats of f): each with its form and the model its provider names.
 const FORMED: [(&str, &str, &str); 2] = [
     ("chat_e157x", "xml", "stub-xml"),
@@ -75,20 +81,33 @@ fn settled(form: Form, words: &str) -> String {
 
 /// What the model says to the answer of its question.
 const ANSWERED: &str = "Red it is.";
+/// What it says to the replies of its calls.
+const BACK: &str = "Both calls are back.";
 
-/// The scripted model: the newest message picks the pass.
+/// The newest message that came to the chat. What came during a pass is followed by the harness's
+/// own notice of it, the last message of the request.
+fn asked(req: &Value) -> String {
+    let mut all = req["messages"].as_array().cloned().unwrap_or_default();
+    let is_notice = |m: &Value| {
+        let text = m["content"].as_str().unwrap_or("");
+        text.starts_with('[') && text.contains("message(s) arrived while you were working")
+    };
+    while all.last().is_some_and(is_notice) {
+        all.pop();
+    }
+    newest_message(&json!({ "messages": all }))
+}
+
+/// The scripted model: the newest message that came picks the pass.
 fn responder(req: &Value) -> (String, Plan) {
-    let last = newest_message(req);
+    let last = asked(req);
     let form = form_of(req);
     let first_line = last.split('\n').next().unwrap_or("");
     if last.starts_with("[reply to") && first_line.contains("inquiry") {
         return (format!("Thanks, noted. {DONE}"), Plan::default());
     }
     if last.starts_with("[reply to") {
-        return (
-            format!("Both calls are back. {}", form.done()),
-            Plan::default(),
-        );
+        return (format!("{BACK} {}", form.done()), Plan::default());
     }
     // the person's answer to the card: a message with the question's `re`
     if first_line.starts_with("[from") && first_line.contains("· re ") {
@@ -112,6 +131,11 @@ fn responder(req: &Value) -> (String, Plan) {
             Plan::stalled_mid(READ_HOLD),
         );
     }
+    if last.contains(REFUSED) {
+        let foreign = Form::of("qwen3").send(MAIN, &json!({"type": "inquiries"}));
+        let list = form.send(MAIN, &json!({"type": "inquiries"}));
+        return (format!("{list}\n{foreign}\n{foreign}"), Plan::default());
+    }
     if last.contains("settle first") {
         return (settled(form, "Warmed up."), Plan::default());
     }
@@ -126,7 +150,7 @@ fn responder(req: &Value) -> (String, Plan) {
         let list = form.send(MAIN, &json!({"type": "inquiries"}));
         return (format!("Listing now.\n{list}\n{list}"), Plan::default());
     }
-    (format!("ok {DONE}"), Plan::default())
+    (format!("ok {}", form.done()), Plan::default())
 }
 
 fn strings(v: &Value) -> Vec<&str> {
@@ -325,9 +349,7 @@ async fn in_its_form(
         .map(|x| json!([x["id"], x["role"], x["kind"], x["head"]]))
         .collect();
     r.set(
-        &format!(
-            "E157: 10 a settled {form} answer shows its words, no raw call, with no reload"
-        ),
+        &format!("E157: 10 a settled {form} answer shows its words, no raw call, with no reload"),
         first
             && ended
             && strings(&got["user"])
@@ -389,10 +411,92 @@ async fn total(rig: &Rig) -> Result<i64> {
     )
 }
 
-/// Whether the chat runs no pass now (its `status` has no current call).
-async fn idle(rig: &Rig) -> Result<bool> {
-    let st = rig.cell_call(MAIN, json!({"type": "status"})).await?;
+/// Every row the chat stores, oldest first: its id, its role and its text (a page of the history
+/// holds only as many as fit).
+async fn stored(rig: &Rig, id: &str) -> Result<Vec<(i64, String, String)>> {
+    let got = rig.cell_call(id, json!({"type": "rows"})).await?;
+    let text = |v: &Value| v.as_str().unwrap_or("").to_string();
+    let rows = got["rows"].as_array().into_iter().flatten();
+    Ok(rows
+        .map(|m| {
+            (
+                m["id"].as_i64().unwrap_or(0),
+                text(&m["role"]),
+                text(&m["content"]),
+            )
+        })
+        .collect())
+}
+
+/// Whether the chat `id` runs no pass now (its `status` has no current call).
+async fn idle(rig: &Rig, id: &str) -> Result<bool> {
+    let st = rig.cell_call(id, json!({"type": "status"})).await?;
     Ok(!st["current"].as_object().is_some_and(|c| !c.is_empty()))
+}
+
+/// j) in a chat of f), calls refused beside one that ran have no reply: once the reply of the one
+/// and the report of the others are answered and the view has drawn that, it calls nothing.
+async fn refused(
+    rig: &Rig,
+    pg: &Page,
+    r: &mut Checks,
+    info: &mut Map<String, Value>,
+) -> Result<()> {
+    let id = FORMED[0].0;
+    let chat = Ui::new(pg).chat_of(id);
+    chat.say(REFUSED).await?;
+    let got = std::sync::Mutex::new(json!({}));
+    let ended = pg
+        .until_fn(45.0, || async {
+            let rows = stored(rig, id).await?;
+            let asked = rows.iter().rposition(|(_, _, text)| text.contains(REFUSED));
+            let since = asked.map_or(&[][..], |at| &rows[at..]);
+            let reply = |none: bool| {
+                since.iter().any(|(_, _, text)| {
+                    text.starts_with("[reply to ") && text.contains("[malformed call") == none
+                })
+            };
+            let back = |(_, role, text): &&(i64, String, String)| {
+                role == "assistant" && text.starts_with(BACK)
+            };
+            let drawn = chat.rows().await?;
+            let drawn = strings(&drawn["agent"]);
+            let now = json!({
+                "reply": reply(false),
+                "report": reply(true),
+                "idle": idle(rig, id).await?,
+                "newest": rows.last().map(|(_, role, _)| role),
+                "said": rows.iter().filter(back).count(),
+                "drawn": drawn.iter().filter(|m| m.contains(BACK)).count(),
+            });
+            let hit = now["reply"] == true
+                && now["report"] == true
+                && now["idle"] == true
+                && now["newest"] == "assistant"
+                && now["said"] == now["drawn"];
+            *got.lock().expect("lock") = now;
+            Ok(hit)
+        })
+        .await?;
+    let (line, state) = (chat.part("live-status")?, chat.part("state")?);
+    let quiet = pg
+        .until_fn(5.0, || async {
+            Ok(!line.shown().await? && state.attr("data-state").await?.as_deref() == Some("done"))
+        })
+        .await?;
+    let mut seen = got.into_inner().expect("lock");
+    let first = |(id, role, text): (i64, String, String)| {
+        json!([id, role, text.chars().take(70).collect::<String>()])
+    };
+    seen["rows"] = stored(rig, id).await?.into_iter().map(first).collect();
+    seen["view"] = json!({"line": line.text().await?, "line_shown": line.shown().await?,
+        "state": state.attr("data-state").await?, "phase": chat.phase().await?});
+    info.insert("refused".into(), seen);
+    r.set(
+        "E157: 15 calls refused beside one that ran are not waited for: the view says done",
+        ended && quiet,
+    );
+    Ok(())
 }
 
 /// g) to i): Earlier, Down and Clear, each pressed and read back.
@@ -418,7 +522,7 @@ async fn history_controls(
     let offered = ui
         .until(60.0, || async {
             let (n, text) = (total(rig).await?, earlier.text().await?.unwrap_or_default());
-            let hit = idle(rig).await?
+            let hit = idle(rig, MAIN).await?
                 && earlier.shown().await?
                 && !stop.shown().await?
                 && text == format!("Earlier: {} messages", n - KEEP);
@@ -426,6 +530,13 @@ async fn history_controls(
             Ok(hit)
         })
         .await?;
+    // nobody scrolled: past the rows it keeps too, each new one at the end took the view along
+    let at_end = json!({"at_end": chat.at_end().await?, "down": chat.part("down")?.shown().await?});
+    r.set(
+        "E157: 12c a view nobody scrolled is at its end, with more rows in the chat than it keeps",
+        offered && at_end == json!({"at_end": true, "down": false}),
+    );
+    info.insert("unscrolled".into(), at_end);
     // what the view draws: its person bubbles (how many, the first and the last)
     let drawn = || async {
         let rows = chat.rows().await?;
@@ -554,7 +665,7 @@ async fn history_controls(
         .iter()
         .any(|m| m.contains(READ_REST));
     let settled = rest
-        && ui.until(30.0, || async { idle(rig).await }).await?
+        && ui.until(30.0, || async { idle(rig, MAIN).await }).await?
         && chat.wait_quiet(10.0, 1.5).await?;
     let stayed = settled && !chat.at_end().await? && down.shown().await?;
     let mut returned = false;
@@ -715,6 +826,7 @@ async fn drive(
     for chat in FORMED {
         in_its_form(rig, pg, r, info, chat).await?;
     }
+    refused(rig, pg, r, info).await?;
     history_controls(rig, pg, r, info).await?;
     let errs = page_errors(&pg.logs());
     r.set("E157: 11 no page error", errs.is_empty());
@@ -727,7 +839,7 @@ pub fn script(stub: &Mock) {
     stub.set_script(responder);
 }
 
-/// THE CASE: its page, a) to i) on it, then the page closed with its storage cleared.
+/// THE CASE: its page, a) to j) on it, then the page closed with its storage cleared.
 ///
 /// # Errors
 /// The page could not be opened or driven.
@@ -774,19 +886,23 @@ mod tests {
             format!("{ANSWERED} {DONE}")
         );
         assert_eq!(pick("something"), format!("ok {DONE}"));
+        // what came during a pass is picked past the harness's own notice of it
+        let notice = "[1 message(s) arrived while you were working — they are above.]";
+        let during = json!({"messages": [{"content": "hello"}, {"content": notice}]});
+        assert!(responder(&during).0.starts_with("Listing"));
         assert_eq!(
             pick(&format!("[from x]\n{OUTSIDE}")),
             format!("Outside answered. {DONE}")
         );
         for (_, form, model) in FORMED {
             let form = Form::of(form);
-            let ask = |text: &str| {
-                responder(&json!({"model": model, "messages": [{"content": text}]})).0
-            };
+            let ask =
+                |text: &str| responder(&json!({"model": model, "messages": [{"content": text}]})).0;
             assert_eq!(ask("please settle now"), settled(form, "All set."));
             assert_eq!(ask("please settle first"), settled(form, "Warmed up."));
             assert_eq!(ask("list twice").matches(form.opener()).count(), 2);
             assert!(ask("[reply to 3]\nx").ends_with(&form.done()));
+            assert_eq!(ask("something"), format!("ok {}", form.done()));
         }
         assert_eq!(pick(READ_ON), format!("{READ_FIRST}\n{READ_REST} {DONE}"));
     }

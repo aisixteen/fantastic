@@ -493,6 +493,25 @@ test("the report of a malformed call beside calls that ran is a report, not a ca
   assert.match(out[0].calls[0].reply, /in a file$/, "a reply that quotes one is the call's reply");
 });
 
+// #1358: a call refused with its answer has no reply; the header of a reply says how many still run
+test("no call of an answer is waited for once a reply or the report says that none of them runs", () => {
+  const answer = (...calls) => row(1, "assistant", calls.join("\n"));
+  const run = sendText("shell", "run"), read = sendText("files", "read");
+  const report = (id, left) => ({ ...row(id, "user", `[reply to - · - - · ↑1${left}]\n[malformed call — the other calls ran] line 2`, "lead"), kind: "notice" });
+  const reply = (id, left) => row(id, "user", `[reply to 7 · files read · ↑1${left}]\na file`, "lead");
+  const waiting = (...rows) => api.callsOut(api.shapeRows(rows, undefined, undefined, "lead")).map((c) => `${c.target} ${c.verb}`);
+  assert.deepEqual(waiting(answer(run, run)), ["shell run", "shell run"], "stored, no word of them yet");
+  assert.deepEqual(waiting(answer(run, callText("done", {}), run), report(2, "")), [], "the harness ran the other call, refused these two");
+  const still = [answer(run, read, run), report(2, " · 1 still running")];
+  assert.deepEqual(waiting(...still), ["shell run", "files read", "shell run"], "one runs, and which is not told");
+  assert.deepEqual(waiting(...still, reply(3, "")), [], "the last reply is in");
+  // another answer's calls go on
+  const other = row(4, "assistant", run);
+  assert.deepEqual(waiting(...still, other, reply(5, "")), ["shell run"]);
+  // a report in the same row as a reply, the way both come in one message
+  assert.deepEqual(waiting(answer(run, read), row(2, "user", "[reply to - · - - · ↑1]\n[malformed call — the other calls ran] x\n\n[reply to 7 · files read · ↑1]\na file", "lead")), []);
+});
+
 // #1327: a call and its reply are JSON on one line: what counts is the rows they take on the screen
 test("one-line JSON is laid out and a long line counts as the rows it wraps to, so both are cut", () => {
   const files = Array.from({ length: 40 }, (_, i) => `f${i}`);

@@ -177,8 +177,9 @@ var SPOT = /\n?\[at (-?\d+),(-?\d+)\]$/;
 var SETUP_BLOCK = /\n\[canvas setup\][\s\S]*$/;
 var THINK = /<think>[\s\S]*?(?:<\/think>|$)/g;
 var REPLY_HEAD = /^\[reply to (?:\d+|-) · ([^\]·]+?)(?: · [^\]]*)?\]/;
-// the answer whose call a reply's header names (its row id), and the reply's place among its replies
-var REPLY_AT = / · ↑(\d+)(?: · (\d+) of (\d+) in batch [^\]·]*)?(?: · \d+ still running)?\]$/;
+// the answer whose call a reply's header names (its row id), the reply's place among its replies,
+// and how many calls of the answer still run
+var REPLY_AT = / · ↑(\d+)(?: · (\d+) of (\d+) in batch [^\]·]*)?(?: · (\d+) still running)?\]$/;
 var MONITOR_HEAD = /^\[monitor (\d+) · job (\d+) · from (.+?) call (\S+?)(?: · "([^"]*)")?( · job ended)?\]\s*/;
 // the harness's report of a call written wrong: nothing of its answer ran, or the other calls did
 var MALFORMED = /\[malformed call — (?:nothing|the other calls) ran\]/;
@@ -394,7 +395,7 @@ function repliesIn(text) {
     var r = REPLY_HEAD.exec(part);
     if (!r) return;
     var at = REPLY_AT.exec(r[0]) || [];
-    replies.push({ label: r[1], text: part.replace(/\s+$/, ""), up: Number(at[1] || 0), k: Number(at[2] || 0), m: Number(at[3] || 0) });
+    replies.push({ label: r[1], text: part.replace(/\s+$/, ""), up: Number(at[1] || 0), k: Number(at[2] || 0), m: Number(at[3] || 0), runs: Number(at[4] || 0) });
   });
   return replies;
 }
@@ -519,6 +520,11 @@ export function shapeRows(rows, thoughts, texts, agent, costOf) {
       if (x.waits) asked.push(x);
     });
   }
+  // a reply or a report by which no call of its answer runs any more: a call of it with no reply
+  // was refused with the answer, and none comes to it (#1358)
+  function settled(rp) {
+    if (rp.up && !rp.runs) asked.forEach(function (c) { if (c.row === rp.up && c.reply === null) c.waits = false; });
+  }
   collapseReports(rows).forEach(function (m) {
     var role = String(m.role || ""), head = bodyOf(m, texts), kind = m.kind || "";
     if (kind === "embed" || kind === "unembed") {
@@ -539,10 +545,11 @@ export function shapeRows(rows, thoughts, texts, agent, costOf) {
       tool.replies.forEach(function (rp) {
         // the report beside calls that ran comes as a reply to no call
         var body = rp.text.replace(REPLY_HEAD, "").trim();
-        if (rp.label === "- -" && body.search(MALFORMED) === 0) { group = null; out.push({ id: m.id, kind: "report", text: body }); return; }
+        if (rp.label === "- -" && body.search(MALFORMED) === 0) { group = null; out.push({ id: m.id, kind: "report", text: body }); settled(rp); return; }
         var c = askedOf(asked, rp);
         if (c) c.reply = rp.text;
         else inGroup({ target: "", verb: rp.label, args: "", reply: rp.text, waits: false, row: m.id });
+        settled(rp);
       });
       return;
     }
@@ -551,6 +558,7 @@ export function shapeRows(rows, thoughts, texts, agent, costOf) {
       repliesIn(head).forEach(function (rp) {
         var c = askedOf(asked, rp);
         if (c) c.reply = rp.text;
+        settled(rp);
       });
       if (head.indexOf(RESTART) === 0) asked.forEach(function (c) { c.waits = false; });
     }
@@ -1772,6 +1780,9 @@ export function render(root, vm) {
       statusEl.textContent = h.status;
       statusEl.hidden = h.status === "";
       down.hidden = !h.down;
+      // following, the view's place is its end (#1360): a browser that holds the rows on the screen in
+      // theirs, as older ones leave the top, moves it off the end, and that reads as the reader's scroll
+      dialog.style.overflowAnchor = h.down ? "" : "none";
     }),
     effect(() => {
       $("name").textContent = vm.name.value;
