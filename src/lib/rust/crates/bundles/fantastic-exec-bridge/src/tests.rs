@@ -2756,7 +2756,7 @@ async fn spawn_failure_text_names_errno_and_command() {
 async fn a_shell_line_as_command_runs_and_is_matched_as_sh_c() {
     let tmp = TempDir::new().unwrap();
     let (kernel, a) = mk_kernel(&tmp).await;
-    let line = "printf '%s\\n' 'a b' c | wc -l && echo \"x  y\"";
+    let line = "printf '%s\\n' 'a b' c | wc -l | tr -d ' ' && echo \"x  y\"";
     let r = started(&kernel, &a, json!({"type": "run", "command": line})).await;
     assert_eq!(r["exit_code"], json!(0), "{r}");
     let lines = &r["announced"]["lines"];
