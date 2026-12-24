@@ -842,7 +842,7 @@ fn the_running_cost_sums_priced_passes_and_is_seeded_from_the_newest_row() {
         json!({"role": "user", "content": "x"}),
     ];
     assert_eq!(seed_cost(&rows, "c"), Some(r));
-    assert_eq!(seed_cost(&[], "c"), None);
+    assert_eq!(seed_cost::<Value>(&[], "c"), None);
 }
 
 #[tokio::test]

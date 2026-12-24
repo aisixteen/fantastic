@@ -1228,16 +1228,16 @@ impl Kernel {
     ) -> Result<Vec<Map<String, Value>>, String> {
         let mut entries: BTreeMap<i64, Map<String, Value>> = BTreeMap::new();
         let mut acked: HashSet<i64> = HashSet::new();
+        // RAM IS READ FIRST (#1356): a flush stores a row before it leaves RAM, so a row gone from
+        // RAM now is in the store by the read after, and one a flush takes during that read is here
+        let mut held = self.rows.all();
+        held.retain(|r| matches!(kind_of(r), Some("call" | "settle" | "ack")));
+        let live = self.ledger.entries();
         let mut rows: Vec<Row> = Vec::new();
         if self.store_id().is_some() {
             rows = self.ledger_window(&["settle", "ack"]).await?;
         }
-        rows.extend(
-            self.rows
-                .all()
-                .into_iter()
-                .filter(|r| matches!(kind_of(r), Some("call" | "settle" | "ack"))),
-        );
+        rows.extend(held);
         let mut settles: HashMap<i64, Row> = HashMap::new();
         for r in &rows {
             let parent = r.get("parent").and_then(Value::as_i64);
@@ -1314,7 +1314,7 @@ impl Kernel {
             }
             entries.insert(eid, e);
         }
-        for (eid, e, was_acked) in self.ledger.entries() {
+        for (eid, e, was_acked) in live {
             if was_acked {
                 acked.insert(eid);
             }
@@ -2595,8 +2595,8 @@ mod a_restart_reads_a_window_tests {
     use crate::{AgentId, BundleError, BundleRegistry, Handler, Item, Kernel, Reply};
     use serde_json::{json, Value};
     use std::collections::BTreeMap;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
 
     crate::stand_in_verbs!(counting_store_verbs {
         Read "read" {
@@ -2613,8 +2613,10 @@ mod a_restart_reads_a_window_tests {
     /// A store holding seeded rows that answers `read` as the real stores do (kinds, ids,
     /// the `after` cursor, `order`, `limit`, `next`) and counts every row it hands out.
     struct Counting {
-        held: Arc<BTreeMap<i64, Value>>,
+        held: Mutex<BTreeMap<i64, Value>>,
         served: Arc<AtomicUsize>,
+        /// Set: a flush lands between the next read of settles and its answer.
+        flush: Arc<AtomicBool>,
     }
 
     #[async_trait::async_trait]
@@ -2636,10 +2638,24 @@ mod a_restart_reads_a_window_tests {
             &self,
             _id: &AgentId,
             call: Self::Call,
-            _k: &Arc<Kernel>,
+            k: &Arc<Kernel>,
         ) -> Result<Reply, BundleError> {
             use counting_store_verbs::Call;
-            Ok(Some(match call {
+            let settles = matches!(&call, Call::Read(a) if a.kinds.as_ref().is_some_and(|k| k.to_string().contains("settle")));
+            let out = self.answer(call);
+            if settles && self.flush.swap(false, Ordering::SeqCst) {
+                let flushed = k.flush_executions().await;
+                assert!(flushed["flushed"].as_u64() > Some(0), "{flushed}");
+            }
+            Ok(Some(out))
+        }
+    }
+
+    impl Counting {
+        fn answer(&self, call: counting_store_verbs::Call) -> Value {
+            use counting_store_verbs::Call;
+            let mut held = self.held.lock().unwrap();
+            match call {
                 Call::Read(a) => {
                     let desc = a.order.as_deref() == Some("desc");
                     let after = a.after.as_ref().and_then(Value::as_i64);
@@ -2657,7 +2673,7 @@ mod a_restart_reads_a_window_tests {
                                 .is_none_or(|k| k.contains(&r["kind"].as_str().unwrap_or("")))
                             && after.is_none_or(|x| if desc { **id < x } else { **id > x })
                     };
-                    let mut all: Vec<(&i64, &Value)> = self.held.iter().collect();
+                    let mut all: Vec<(&i64, &Value)> = held.iter().collect();
                     if desc {
                         all.reverse();
                     }
@@ -2674,10 +2690,18 @@ mod a_restart_reads_a_window_tests {
                     };
                     json!({"rows": page, "next": next, "total": all.len()})
                 }
-                Call::Append(a) => json!({"appended": a.rows.len()}),
+                Call::Append(a) => {
+                    let n = a.rows.len();
+                    held.extend(
+                        a.rows
+                            .into_iter()
+                            .filter_map(|r| Some((r["id"].as_i64()?, r))),
+                    );
+                    json!({"appended": n})
+                }
                 Call::Prune(a) => json!({"pruned": a.ids.len()}),
                 Call::Reflect(_) => json!({"sentence": "store"}),
-            }))
+            }
         }
     }
 
@@ -2700,13 +2724,23 @@ mod a_restart_reads_a_window_tests {
     }
 
     async fn kernel_over(held: BTreeMap<i64, Value>) -> (Arc<Kernel>, Arc<AtomicUsize>) {
+        kernel_flushing(held, Arc::default()).await
+    }
+
+    /// [`kernel_over`], a flush landing beside a read of its store once `flush` is set.
+    async fn kernel_flushing(
+        held: BTreeMap<i64, Value>,
+        flush: Arc<AtomicBool>,
+    ) -> (Arc<Kernel>, Arc<AtomicUsize>) {
         let served = Arc::new(AtomicUsize::new(0));
         let mut reg = BundleRegistry::new();
+        reg.register("told", Told::default());
         reg.register(
             "counting.store",
             Counting {
-                held: Arc::new(held),
+                held: Mutex::new(held),
                 served: Arc::clone(&served),
+                flush,
             },
         );
         crate::test_support::register_root_loader(&mut reg);
@@ -2715,15 +2749,95 @@ mod a_restart_reads_a_window_tests {
                 .expect("boot")
                 .kernel,
         );
+        made(&k, "memory", "counting.store").await;
+        crate::test_support::use_memory_store(&k, &AgentId::from("memory"));
+        (k, served)
+    }
+
+    async fn made(k: &Arc<Kernel>, id: &str, module: &str) {
         let made = crate::test_support::send_settled(
-            &k,
-            vec![Item::new("kernel", json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "counting.store", "id": "memory"}))],
+            k,
+            vec![Item::new("kernel", json!({"type": "create_agent", "parent_id": "kernel", "handler_module": module, "id": id}))],
         )
         .await
         .remove(0);
         assert!(made.result.get("error").is_none(), "{}", made.result);
-        crate::test_support::use_memory_store(&k, &AgentId::from("memory"));
-        (k, served)
+    }
+
+    crate::stand_in_verbs!(told_verbs {
+        Told "reply" { re: Option<i64>, target: Option<String>, verb: Option<String>, status: Option<String>, result: Option<serde_json::Value> },
+    });
+
+    /// A receiver of replies, which keeps what it is told on the kernel.
+    #[derive(Default)]
+    struct Told;
+
+    /// `(re, status)` of each reply told.
+    #[derive(Default)]
+    struct Replies(Mutex<Vec<(Option<i64>, Option<String>)>>);
+
+    #[async_trait::async_trait]
+    impl Handler for Told {
+        type Call = told_verbs::Call;
+        fn name(&self) -> &str {
+            "told"
+        }
+        fn man(&self) -> &'static str {
+            "A test receiver."
+        }
+        fn verbs(&self) -> &'static [crate::Verb] {
+            told_verbs::VERBS
+        }
+        fn record(&self) -> &'static crate::RecordDecl {
+            crate::fixture_record!()
+        }
+        async fn handle(
+            &self,
+            _id: &AgentId,
+            call: Self::Call,
+            k: &Arc<Kernel>,
+        ) -> Result<Reply, BundleError> {
+            if let told_verbs::Call::Told(a) = call {
+                let told = k.extension::<Replies>("told");
+                told.0.lock().unwrap().push((a.re, a.status));
+            }
+            Ok(Some(Value::Null))
+        }
+    }
+
+    /// #1356: the store answers a read with the rows as they were when it began, and a flush
+    /// lands beside it. A settle that flush takes out of RAM is in neither place for a reader
+    /// that asks the store first: the ledger lists its outcome, a start delivers it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_settle_flushed_beside_a_read_is_read() {
+        let flush = Arc::new(AtomicBool::new(false));
+        for reads_the_ledger in [true, false] {
+            // past the ids this kernel mints itself
+            let (mut held, first) = seeded(50);
+            held.get_mut(&first).unwrap()["reply_to"] = json!("told");
+            let (k, _) = kernel_flushing(held, Arc::clone(&flush)).await;
+            made(&k, "told", "told").await;
+            // the settle a restart's cut writes for the call, in RAM until the flush
+            k.settle_cut().await;
+            flush.store(true, Ordering::SeqCst);
+            if reads_the_ledger {
+                let entries = k.ledger_entries().await.expect("the ledger reads");
+                let call = entries.iter().find(|e| e["id"] == json!(first)).unwrap();
+                assert_eq!(call["status"], json!("failed"), "{call:?}");
+            } else {
+                k.redeliver().await;
+                let told = k.extension::<Replies>("told");
+                let told = || told.0.lock().unwrap().clone();
+                for _ in 0..400 {
+                    if !told().is_empty() {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                }
+                assert_eq!(told(), [(Some(first), Some("failed".to_string()))]);
+            }
+            assert!(!flush.load(Ordering::SeqCst), "a flush landed");
+        }
     }
 
     /// A restart over a store of many settled calls with large results reads a window of its

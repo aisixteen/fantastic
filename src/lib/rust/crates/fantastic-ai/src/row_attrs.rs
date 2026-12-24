@@ -8,6 +8,7 @@
 //! ([`crate::model_format::map`]). The date is said once, in the system block's
 //! environment section, from the first row of the thread ([`day_of`]).
 
+use crate::row::{values, AsRow};
 use fantastic_kernel::AgentId;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -425,22 +426,22 @@ pub(crate) fn build(
 
 /// The `attributes` of the newest assistant row among `rows` (the history a pass read),
 /// if it has one.
-fn newest_attributes(rows: &[Value]) -> Option<&Value> {
-    rows.iter()
+fn newest_attributes<R: AsRow>(rows: &[R]) -> Option<&Value> {
+    values(rows)
         .rev()
         .find(|r| r.get("role").and_then(Value::as_str) == Some("assistant"))?
         .get("attributes")
 }
 
 /// The totals of the newest assistant row among `rows`, if it has one.
-pub(crate) fn seed_totals(rows: &[Value]) -> Option<Value> {
+pub(crate) fn seed_totals<R: AsRow>(rows: &[R]) -> Option<Value> {
     newest_attributes(rows)?.get("totals").cloned()
 }
 
 /// The `attributes` of the assistant rows the chat `own` wrote, newest first. A fork's
 /// copied rows are its parent's: the totals they carry are the parent's spend.
-fn own_answers<'a>(rows: &'a [Value], own: &'a str) -> impl Iterator<Item = &'a Value> {
-    rows.iter()
+fn own_answers<'a, R: AsRow>(rows: &'a [R], own: &'a str) -> impl Iterator<Item = &'a Value> {
+    values(rows)
         .rev()
         .filter(move |r| {
             r.get("role").and_then(Value::as_str) == Some("assistant") && chat_wrote(r, own)
@@ -451,7 +452,7 @@ fn own_answers<'a>(rows: &'a [Value], own: &'a str) -> impl Iterator<Item = &'a 
 /// The token counts since the first pass of the chat `own`, as its newest assistant row
 /// among `rows` that carries them keeps them (`used.running`, #766 1.7; the row of a stopped
 /// reply carries none): a restart keeps counting.
-pub(crate) fn seed_used(rows: &[Value], own: &str) -> Option<crate::used::Used> {
+pub(crate) fn seed_used<R: AsRow>(rows: &[R], own: &str) -> Option<crate::used::Used> {
     own_answers(rows, own)
         .find_map(|a| crate::used::Used::from_value(a.get("used")?.get("running")?))
 }
@@ -575,7 +576,7 @@ pub(crate) fn cost_value(pass: &PassCost, running: Running) -> Value {
 
 /// The cost totals of the chat `own` as its newest assistant row among `rows` that carries
 /// `cost.running` keeps them: a restart keeps counting.
-pub(crate) fn seed_cost(rows: &[Value], own: &str) -> Option<Running> {
+pub(crate) fn seed_cost<R: AsRow>(rows: &[R], own: &str) -> Option<Running> {
     own_answers(rows, own).find_map(|a| Running::from_value(a.get("cost")?.get("running")?))
 }
 

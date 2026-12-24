@@ -117,6 +117,7 @@ pub mod remote_provider;
 pub mod repeat_check;
 pub mod retrieval;
 pub mod route;
+pub mod row;
 mod row_attrs;
 pub mod state;
 pub mod steps;

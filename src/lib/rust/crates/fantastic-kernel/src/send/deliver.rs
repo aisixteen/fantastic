@@ -484,6 +484,15 @@ impl Kernel {
     /// reads do not grow with it. A settle inside the window may close a call older than it,
     /// whose `delivered` row may be as old: that call's own rows are read by its id.
     pub(crate) async fn redeliver(self: &Arc<Self>) {
+        let held = |kinds: &[&str]| {
+            let mut rows = self.rows.all();
+            rows.retain(
+                |r| matches!(r.get("kind").and_then(Value::as_str), Some(k) if kinds.contains(&k)),
+            );
+            rows
+        };
+        // RAM is read first, as the ledger reads it ([`Self::ledger_entries`])
+        let owed = held(&["settle", "delivered"]);
         let mut rows: Vec<Row> = Vec::new();
         if self.store_id().is_some() {
             match self.ledger_window(&["settle", "delivered"]).await {
@@ -494,12 +503,9 @@ impl Kernel {
                 }
             }
         }
-        rows.extend(self.rows.all().into_iter().filter(|r| {
-            matches!(
-                r.get("kind").and_then(Value::as_str),
-                Some("settle" | "delivered")
-            )
-        }));
+        rows.extend(owed);
+        // and what was delivered during the store's read
+        rows.extend(held(&["delivered"]));
         let kind = |r: &Row| r.get("kind").and_then(Value::as_str).map(str::to_string);
         let done: std::collections::HashSet<i64> = rows
             .iter()

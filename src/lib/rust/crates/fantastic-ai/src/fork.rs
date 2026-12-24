@@ -340,24 +340,32 @@ pub async fn subagent(
             let under_me = k2.resolve_target(new_id.as_str()).and_then(|r| r.parent_id.clone()).as_ref() == Some(&me2);
             let by = (!under_me).then(|| asker.clone());
             let k3 = Arc::clone(&k2);
-            crate::steps::store_as(&me2, &k2, by.as_ref(), payload, settle, move |settle, wrote| async move {
-                let Err(e) = wrote else {
-                    return settle.with(Ok::<_, MemoryStoreError>(done));
-                };
-                let refused = refuse(
-                    verb,
-                    "store_refused",
-                    &crate::REFUSALS.render("fork.copy_refused", &[("e", &e.to_string())]),
-                    crate::REFUSALS.text("fork.copy_refused_hint"),
-                    at,
-                );
-                let undo = Item::new(AgentId::from("kernel"), json!({"type": "delete_agent", "id": new_id.0}));
-                crate::steps::call_for(&k3, &asker, undo, settle, move |settle, _| async move {
-                    settle.with(Ok::<_, MemoryStoreError>(refused));
+            // the copied rows keep their older ids: those of an agent deleted under this id go
+            // first, or theirs would go with them (#1356)
+            let purged = crate::memory::purging(&new_id, &k2);
+            let copied = async move {
+                crate::steps::store_as(&me2, &k2, by.as_ref(), payload, settle, move |settle, wrote| async move {
+                    let Err(e) = wrote else {
+                        // a page that read the child meanwhile left a head without them (#1356)
+                        crate::memory::forget_head(&new_id, &k3);
+                        return settle.with(Ok::<_, MemoryStoreError>(done));
+                    };
+                    let refused = refuse(
+                        verb,
+                        "store_refused",
+                        &crate::REFUSALS.render("fork.copy_refused", &[("e", &e.to_string())]),
+                        crate::REFUSALS.text("fork.copy_refused_hint"),
+                        at,
+                    );
+                    let undo = Item::new(AgentId::from("kernel"), json!({"type": "delete_agent", "id": new_id.0}));
+                    crate::steps::call_for(&k3, &asker, undo, settle, move |settle, _| async move {
+                        settle.with(Ok::<_, MemoryStoreError>(refused));
+                    })
+                    .await;
                 })
                 .await;
-            })
-            .await;
+            };
+            crate::steps::once_purged(purged, Box::pin(copied)).await;
         })
         .await;
     })

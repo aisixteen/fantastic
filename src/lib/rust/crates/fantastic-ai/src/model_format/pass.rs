@@ -148,7 +148,7 @@ impl Pass {
         self_id: &AgentId,
         state: &Arc<BackendState>,
         kernel: &Arc<Kernel>,
-        rows: Vec<Value>,
+        rows: Vec<crate::row::Row>,
         rec: R,
         next: F,
     ) where
@@ -183,7 +183,10 @@ impl Pass {
     ) -> Self {
         let rows = crate::memory::load_history(self_id, kernel, false)
             .await
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .into_iter()
+            .map(crate::row::Row::from)
+            .collect();
         let (tx, rx) = tokio::sync::oneshot::channel();
         Self::begin(
             provider,

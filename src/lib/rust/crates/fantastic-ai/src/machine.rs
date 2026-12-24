@@ -11,6 +11,7 @@ use crate::dialect::{Dialect, What};
 use crate::folds::{row_content, row_id};
 use crate::images::{parts_of, tokens, Limits};
 use crate::route::header::reply;
+use crate::row::{values, AsRow, Row};
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 
@@ -39,12 +40,11 @@ pub struct Rendered {
 /// The persisted view array's entries that name a row the store still has, in
 /// array order. `None` when there is no usable array: none, an empty one, or a
 /// stale one that names a row the store no longer has.
-pub fn listed_entries(
-    store: &[Value],
+pub fn listed_entries<R: AsRow>(
+    store: &[R],
     view: Option<&Map<String, Value>>,
 ) -> Option<Vec<ViewEntry>> {
-    let idx: HashMap<i64, usize> = store
-        .iter()
+    let idx: HashMap<i64, usize> = values(store)
         .enumerate()
         .filter_map(|(i, r)| r.get("id").and_then(Value::as_i64).map(|id| (id, i)))
         .collect();
@@ -72,7 +72,7 @@ pub fn listed_entries(
 /// array, the whole store as stored. Shared with `context_fold`, which persists
 /// exactly what this renders. A `context_clear` starts a new thread, and the old
 /// rows leave the view with it.
-pub fn render_history(store: &[Value], listed: Option<&[ViewEntry]>) -> Vec<Rendered> {
+pub fn render_history<R: AsRow>(store: &[R], listed: Option<&[ViewEntry]>) -> Vec<Rendered> {
     let Some(entries) = listed else {
         return rows_from(store, 0);
     };
@@ -81,7 +81,7 @@ pub fn render_history(store: &[Value], listed: Option<&[ViewEntry]>) -> Vec<Rend
         .map(|e| Rendered {
             idx: e.idx,
             res: e.res.clone(),
-            msg: crate::view::apply_res(&store[e.idx], &e.res),
+            msg: crate::view::apply_res(&store[e.idx].shown(), &e.res),
         })
         .collect();
     // THE NEWEST ROW THE VIEW KEPT is the newest of the ORIGINAL rows it lists: the notice, the
@@ -90,19 +90,18 @@ pub fn render_history(store: &[Value], listed: Option<&[ViewEntry]>) -> Vec<Rend
     // dropped. Every row after that newest and not listed follows the listed ones.
     let view_made = |i: usize| {
         matches!(
-            store[i].get("kind").and_then(Value::as_str),
+            store[i].stored().get("kind").and_then(Value::as_str),
             Some("compaction" | "fold" | "recall")
         )
     };
     // a listed fold stands for its members: they are no rows the view dropped either
-    let by_id: HashMap<i64, usize> = store
-        .iter()
+    let by_id: HashMap<i64, usize> = values(store)
         .enumerate()
         .filter_map(|(i, r)| r.get("id").and_then(Value::as_i64).map(|id| (id, i)))
         .collect();
     let members = entries
         .iter()
-        .filter_map(|e| store[e.idx].get("refs").and_then(Value::as_array))
+        .filter_map(|e| store[e.idx].stored().get("refs").and_then(Value::as_array))
         .flatten()
         .filter_map(|id| by_id.get(&id.as_i64()?).copied());
     let newest = entries
@@ -123,15 +122,15 @@ pub fn render_history(store: &[Value], listed: Option<&[ViewEntry]>) -> Vec<Rend
 }
 
 /// The rows of `store` from `from` on, each with its store index, as stored.
-fn rows_from(store: &[Value], from: usize) -> Vec<Rendered> {
+fn rows_from<R: AsRow>(store: &[R], from: usize) -> Vec<Rendered> {
     store
         .iter()
         .enumerate()
         .skip(from)
         .map(|(idx, row)| Rendered {
             idx,
-            res: crate::view::res_of(row).to_string(),
-            msg: row.clone(),
+            res: crate::view::res_of(row.stored()).to_string(),
+            msg: row.shown().into_owned(),
         })
         .collect()
 }
@@ -177,10 +176,10 @@ const DROP_CORRECTED: &str = "drop_corrected";
 /// of the view takes them. On a record with `drop_corrected` the corrected answers are out of
 /// both ([`without_corrected`], #1333).
 pub(crate) fn history_of(
-    rows: Vec<Value>,
+    rows: Vec<Row>,
     agent: &fantastic_kernel::AgentId,
     kernel: &fantastic_kernel::Kernel,
-) -> (Vec<Value>, Option<Map<String, Value>>) {
+) -> (Vec<Row>, Option<Map<String, Value>>) {
     let view = crate::memory::cached_view(agent, kernel);
     let meta = crate::helpers::agent_meta(agent, kernel);
     if meta.get(DROP_CORRECTED).and_then(Value::as_bool) != Some(true) {
@@ -209,7 +208,7 @@ pub(crate) fn history_of(
 ///
 /// THE CACHE: a pass's wrong answers end its requests, so without them the next request begins
 /// with the pass's first one, byte for byte, which the server has cached.
-pub(crate) fn without_corrected(rows: Vec<Value>, d: &Dialect) -> (Vec<Value>, HashSet<i64>) {
+pub(crate) fn without_corrected(rows: Vec<Row>, d: &Dialect) -> (Vec<Row>, HashSet<i64>) {
     let wrong = |r: &Value| r.get("kind").and_then(Value::as_str) == Some("attempt");
     let answer = |r: &Value| r.get("role").and_then(Value::as_str) == Some("assistant");
     let g = crate::grammar::Grammar::shipped();
@@ -225,9 +224,9 @@ pub(crate) fn without_corrected(rows: Vec<Value>, d: &Dialect) -> (Vec<Value>, H
                 .any(|(name, _)| name != g.tool("stop"))
     });
     let mut gone: HashSet<i64> = HashSet::new();
-    let mut out: Vec<Value> = Vec::with_capacity(rows.len());
+    let mut out: Vec<Row> = Vec::with_capacity(rows.len());
     // the newest wrong answer that said something, and what it and the ones before it said
-    let mut said: Option<(Value, String)> = None;
+    let mut said: Option<(Row, String)> = None;
     let mut rest = rows.into_iter().enumerate().peekable();
     while let Some((i, mut r)) = rest.next() {
         if right.is_some_and(|n| i < n) && wrong(&r) {
@@ -256,12 +255,12 @@ pub(crate) fn without_corrected(rows: Vec<Value>, d: &Dialect) -> (Vec<Value>, H
             if answer(&r) && text.contains(&words) {
                 // said again: it stands there already
             } else if answer(&r) && calls(&whole) == calls(text) {
-                r["content"] = Value::from(whole);
+                r.set("content", Value::from(whole));
             } else {
                 // no answer follows (the pass failed), or the words would hide its calls: they
                 // stay the row they were
                 gone.retain(|id| row_id(&from) != Some(*id));
-                from["content"] = Value::from(words);
+                from.set("content", Value::from(words));
                 out.push(from);
             }
         }
@@ -313,9 +312,9 @@ fn push_new(out: &mut Vec<usize>, i: usize) {
 /// unique, never `0` (the goal message is always kept): the FIRST task root (the message
 /// that set this thread's task), the LAST task root (the live one), the newest fold,
 /// then every other task root, newest first.
-pub(crate) fn standing(view: &[Value]) -> Vec<usize> {
+pub(crate) fn standing<R: AsRow>(view: &[R]) -> Vec<usize> {
     let roots: Vec<usize> = (1..view.len())
-        .filter(|&i| is_task_root(&view[i]))
+        .filter(|&i| is_task_root(view[i].stored()))
         .collect();
     let mut out = Vec::new();
     if let Some(&first) = roots.first() {
@@ -326,7 +325,7 @@ pub(crate) fn standing(view: &[Value]) -> Vec<usize> {
     }
     if let Some(i) = (1..view.len())
         .rev()
-        .find(|&i| crate::folds::is_fold(&view[i]))
+        .find(|&i| crate::folds::is_fold(view[i].stored()))
     {
         push_new(&mut out, i);
     }
@@ -340,13 +339,13 @@ pub(crate) fn standing(view: &[Value]) -> Vec<usize> {
 /// 2026-12-07: the order is written once, here, never re-sorted per request): a `recall`
 /// row is stored after the messages its pass reads, and the view lists it before them, so a
 /// request ends with the messages and its prefix stays the same from pass to pass.
-pub(crate) fn recalls_first(rows: Vec<Value>) -> Vec<Value> {
+pub(crate) fn recalls_first(rows: Vec<Row>) -> Vec<Row> {
     let is_recall = |r: &Value| r.get("kind").and_then(Value::as_str) == Some("recall");
     let mut out = Vec::with_capacity(rows.len());
-    let mut span: Vec<Value> = Vec::new();
-    let flush = |span: &mut Vec<Value>, out: &mut Vec<Value>| {
-        let (recalls, rest): (Vec<Value>, Vec<Value>) =
-            std::mem::take(span).into_iter().partition(is_recall);
+    let mut span: Vec<Row> = Vec::new();
+    let flush = |span: &mut Vec<Row>, out: &mut Vec<Row>| {
+        let (recalls, rest): (Vec<Row>, Vec<Row>) =
+            std::mem::take(span).into_iter().partition(|r| is_recall(r));
         out.extend(recalls);
         out.extend(rest);
     };

@@ -130,10 +130,12 @@ pub fn reply_tokens(dialect: &Dialect, verb: &str, reply: &Value) -> i64 {
 /// already met (a negative one) is still the empty page.
 ///
 /// A FEW RENDERINGS, NOT ONE PER ITEM (#1327): the page is doubled until it is over the cap,
-/// then the cut is halved in between, so its cost grows with what it holds.
+/// then the cut is halved in between, so its cost grows with what it holds. `entry` writes an
+/// item as the page shows it, and only the items a page is tried with are written (#1357).
 #[must_use]
-pub fn fit_reply(
-    items: &[Value],
+pub fn fit_reply<T>(
+    items: &[T],
+    entry: impl Fn(&T) -> Value,
     cap_tokens: i64,
     limit: Option<i64>,
     dialect: &Dialect,
@@ -143,7 +145,15 @@ pub fn fit_reply(
     // SIGNED: a NEGATIVE limit is already satisfied by the empty page, so it returns one;
     // `as usize` alone turned `-1` into "no limit" and served every row that fit.
     let max = limit.map_or(items.len(), |l| items.len().min(l.max(0) as usize));
-    let fits = |n: usize| reply_tokens(dialect, verb, &Value::Array(items[..n].to_vec())) <= cap;
+    let mut written: Vec<Value> = Vec::new();
+    let write = |written: &mut Vec<Value>, n: usize| {
+        let from = written.len().min(n);
+        written.extend(items[from..n].iter().map(&entry));
+    };
+    let mut fits = |n: usize| {
+        write(&mut written, n);
+        reply_tokens(dialect, verb, &Value::Array(written[..n].to_vec())) <= cap
+    };
     // the longest page known to fit, the shortest known not to
     let (mut fit, mut over) = (0usize, max + 1);
     while fit + 1 < over {
@@ -159,7 +169,9 @@ pub fn fit_reply(
         }
     }
     let kept = if fit == 0 { max.min(1) } else { fit };
-    (items[..kept].to_vec(), kept < items.len())
+    write(&mut written, kept);
+    written.truncate(kept);
+    (written, kept < items.len())
 }
 
 #[cfg(test)]
@@ -172,7 +184,7 @@ mod tests {
     }
 
     fn fit_reply(items: &[Value], cap: i64, limit: Option<i64>) -> (Vec<Value>, bool) {
-        super::fit_reply(items, cap, limit, json_form(), "history")
+        super::fit_reply(items, Value::clone, cap, limit, json_form(), "history")
     }
 
     /// Ids of every item, paged through with `fit_reply` the way `history` pages:

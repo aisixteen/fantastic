@@ -272,7 +272,7 @@ impl Writing {
         crate::steps::store(&me, &k, ask, None, self, move |w, r| async move {
             let ids: Vec<i64> = r
                 .map(|(res, _)| {
-                    rows_of(&res, &w.me)
+                    rows_of(res, &w.me)
                         .iter()
                         .filter_map(|r| r.get("id").and_then(Value::as_i64))
                         .collect()

@@ -776,3 +776,150 @@ async fn a_pass_that_ends_early_keeps_its_wrong_answers() {
         }
     }
 }
+
+/// #1356: an agent made again under a deleted id starts clean while the store still removes the
+/// old one's rows: what its boot reads, and what a page asks of it, come after them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_made_again_while_its_old_rows_go_starts_clean() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a, holds) = world(&tmp, "again").await;
+    say(&kernel, &a, "old words").await;
+    until_idle(&kernel, &a).await;
+    op(&kernel, &a, json!({"type": "pause"})).await;
+    say(&kernel, &a, "never read").await;
+    assert!(crate::pause::held(&kernel, &a) && crate::life::has_unread(&kernel, &a));
+    let prune = holds.next(|c| matches!(c, StoreCall::Prune(_)));
+    let gone = json!({"type": "delete_agent", "id": a.as_str()});
+    let out = op(&kernel, &AgentId::from("kernel"), gone).await;
+    assert_eq!(out["deleted"], true, "{out}");
+    prune.reached().await;
+    let made = tokio::spawn({
+        let (kernel, a) = (Arc::clone(&kernel), a.clone());
+        async move {
+            add_backend(&kernel, a.as_str(), &format!("ff_{a}")).await;
+            let history = op(&kernel, &a, json!({"type": "history"})).await;
+            let found = op(&kernel, &a, json!({"type": "grep", "query": "old words"})).await;
+            (history, found)
+        }
+    });
+    // what would not wait has its answer by now
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    prune.open.notify_one();
+    let (history, found) = made.await.unwrap();
+    assert_eq!(history["total"], 0, "{history}");
+    assert_eq!(found["total"], 0, "{found}");
+    assert!(!crate::pause::held(&kernel, &a), "it is not paused");
+    assert!(!crate::life::has_unread(&kernel, &a), "nothing is unread");
+    say(&kernel, &a, "new words").await;
+    until_idle(&kernel, &a).await;
+    let read = op(&kernel, &a, json!({"type": "history"})).await;
+    assert!(!read.to_string().contains("old words"), "{read}");
+    assert!(read.to_string().contains("new words"), "{read}");
+}
+
+/// `subagent {fork: true}` of `a` under the id `to`, sent on a task of its own.
+fn a_fork(kernel: &Arc<Kernel>, a: &AgentId, to: &AgentId) -> tokio::task::JoinHandle<Value> {
+    let ask = json!({"type": "subagent", "fork": true, "id": to.as_str()});
+    let (kernel, a) = (Arc::clone(kernel), a.clone());
+    tokio::spawn(async move { op(&kernel, &a, ask).await })
+}
+
+/// #1356: a page reads a fork before the store has its copied rows: the fork's conversation has
+/// them all the same.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fork_read_before_its_copy_is_stored_has_the_copied_rows() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a, holds) = world(&tmp, "forked").await;
+    say(&kernel, &a, "old words").await;
+    until_idle(&kernel, &a).await;
+    let copy = holds.next(|c| matches!(c, StoreCall::CopyRows(_)));
+    let fork = AgentId::from(id_for(&tmp, "early").as_str());
+    let made = a_fork(&kernel, &a, &fork);
+    copy.reached().await;
+    let page = op(&kernel, &fork, json!({"type": "history"})).await;
+    assert_eq!(page["total"], 0, "{page}");
+    copy.open.notify_one();
+    let made = made.await.unwrap();
+    assert!(made["copied"].as_i64().unwrap_or(0) > 0, "{made}");
+    say(&kernel, &fork, "new words").await;
+    until_idle(&kernel, &fork).await;
+    let read = op(&kernel, &fork, json!({"type": "history"})).await;
+    assert!(read.to_string().contains("new words"), "{read}");
+    assert!(read.to_string().contains("old words"), "{read}");
+}
+
+/// #1356: a fork placed under an id deleted a moment ago keeps the rows it copied: those of the
+/// agent before it go first.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fork_under_a_deleted_id_keeps_the_copied_rows() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a, holds) = world(&tmp, "origin").await;
+    let id = id_for(&tmp, "reused");
+    let reused = add_backend(&kernel, &id, &format!("ff_{a}")).await;
+    for (agent, text) in [(&a, "old words"), (&reused, "their words")] {
+        say(&kernel, agent, text).await;
+        until_idle(&kernel, agent).await;
+    }
+    let prune = holds.next(|c| matches!(c, StoreCall::Prune(_)));
+    let gone = json!({"type": "delete_agent", "id": id});
+    let out = op(&kernel, &AgentId::from("kernel"), gone).await;
+    assert_eq!(out["deleted"], true, "{out}");
+    prune.reached().await;
+    let made = a_fork(&kernel, &a, &reused);
+    // what would not wait is stored by now
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    prune.open.notify_one();
+    let made = made.await.unwrap();
+    assert!(made["copied"].as_i64().unwrap_or(0) > 0, "{made}");
+    if let Some(purged) = crate::memory::purging(&reused, &kernel) {
+        purged.await;
+    }
+    crate::memory::forget_head(&reused, &kernel);
+    let read = op(&kernel, &reused, json!({"type": "history"})).await;
+    assert!(read.to_string().contains("old words"), "{read}");
+    assert!(!read.to_string().contains("their words"), "{read}");
+}
+
+/// #1356: a provider made again under a deleted id reads no setting the one before kept.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_provider_made_again_reads_no_setting_of_the_one_before() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, p, holds) = world(&tmp, "provider").await;
+    let kept = |kernel: &Arc<Kernel>| {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let (kernel, p) = (Arc::clone(kernel), p.clone());
+        tokio::spawn(async move {
+            let read = crate::remote_provider::kept_usage(&p, &kernel, tx, |tx, v| async move {
+                let _ = tx.send(v);
+            });
+            fantastic_kernel::test_support::as_agent(p.clone(), read).await;
+            rx.await.expect("the read ran its next step")
+        })
+    };
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let usage = json!({"total": {"requests": 7}});
+    let keep = crate::remote_provider::keep_usage(&p, &kernel, &usage, tx, |tx, r| async move {
+        let _ = tx.send(r);
+    });
+    fantastic_kernel::test_support::as_agent(p.clone(), keep).await;
+    rx.await.unwrap().unwrap();
+    assert_eq!(kept(&kernel).await.unwrap(), Some(usage));
+    let prune = holds.next(|c| matches!(c, StoreCall::Prune(_)));
+    let gone = json!({"type": "delete_agent", "id": p.as_str()});
+    let out = op(&kernel, &AgentId::from("kernel"), gone).await;
+    assert_eq!(out["deleted"], true, "{out}");
+    prune.reached().await;
+    let made = tokio::spawn({
+        let (kernel, p) = (Arc::clone(&kernel), p.clone());
+        async move { add_backend(&kernel, p.as_str(), &format!("ff_{p}")).await }
+    });
+    while kernel.resolve_target(p.as_str()).is_none() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let read = kept(&kernel);
+    // what would not wait has its answer by now
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    prune.open.notify_one();
+    assert_eq!(read.await.unwrap(), None);
+    made.await.unwrap();
+}

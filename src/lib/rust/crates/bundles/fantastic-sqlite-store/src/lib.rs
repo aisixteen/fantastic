@@ -33,9 +33,11 @@
 //! query of any length gives the same answer and one of three chars or more is
 //! answered by the index.
 //!
-//! EVERY TABLE ACCESS GOES THROUGH ONE LOCK per store. Tables raced under
-//! concurrent agents + the flusher crash the kernel;
-//! here a connection is never shared unlocked, and every verb is one transaction.
+//! ONE WRITER, MANY READERS (#1356); every verb is one transaction. A write runs on the
+//! store's one writing connection, under its lock: tables raced under concurrent agents and
+//! the flusher crash the kernel. A read (`read`, `search`, `dump`, `get_bytes`, the counts of
+//! `reflect`) runs on a read-only connection of its own: it waits for no one and no one waits
+//! for it. It sees every row saved before it began, and stops when its caller is gone.
 //!
 //! The file: `path` on the record, REQUIRED (no default), relative to the directory
 //! the kernel runs in, never absolute and never climbing out (`..`).
@@ -143,7 +145,7 @@ fn to_text(v: &Row) -> String {
     serde_json::to_string(&Value::Object(v.clone())).expect("a row serialises")
 }
 
-// ─── the tables, over one connection (always under the store's lock) ─────────
+// ─── the tables, over one connection (the writer's, under its lock, or a reader's own) ─────
 
 struct Db<'a>(&'a Connection);
 
@@ -600,6 +602,7 @@ fn finish_read(
     page: Vec<i64>,
     total: usize,
     limit: Option<usize>,
+    gone: &AtomicBool,
 ) -> Result<Value, Value> {
     let next = match (limit, page.last()) {
         (Some(_), Some(last)) if total > page.len() => Value::from(*last),
@@ -607,6 +610,7 @@ fn finish_read(
     };
     let mut out = Vec::with_capacity(page.len());
     for i in &page {
+        going_on(gone)?;
         if let Some(r) = db.get(owner, *i).map_err(db_err)? {
             out.push(Value::Object(r));
         }
@@ -624,8 +628,16 @@ impl Drop for CallGone {
     }
 }
 
-/// How many steps of a `query`'s statement run between two looks at [`CallGone`].
+/// How many steps of a reading statement run between two looks at [`CallGone`].
 const QUERY_STEPS: i32 = 10_000;
+
+/// What a read looks at between two of its statements: once its call is `gone` it ends there.
+fn going_on(gone: &AtomicBool) -> Result<(), Value> {
+    if gone.load(Ordering::Relaxed) {
+        return Err(refusal(UNHANDLED, STORE_TEXTS.text("call_gone")));
+    }
+    Ok(())
+}
 
 /// `query`, run: one read-only statement over a file of `allowed` (the record's `query_allow`, resolved).
 /// It stops once `gone` says its call is.
@@ -871,20 +883,123 @@ pub fn resolve_path(
 #[derive(Default)]
 pub struct SqliteStoreBundle;
 
-/// One connection per store agent, each behind its own lock, kept on the kernel; and per
-/// store the lock its file is opened under, so callers that come together open it once.
+/// How long a statement waits for a lock another connection holds on the file.
+const BUSY: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The most read-only connections a store keeps open while no one reads.
+const IDLE_READERS: usize = 8;
+
+/// The most calls of one kernel that read at once: each has a connection of its own, which is three
+/// open files, and a process may be allowed no more than 256.
+const READERS: usize = 32;
+
+/// One store's file, open.
+struct Store {
+    path: PathBuf,
+    /// The read-only connections no read uses now. Dropped before the writer (fields are, in this
+    /// order): only the writer, closed last, folds the WAL into the file and removes it.
+    readers: Mutex<Vec<Connection>>,
+    /// The one connection that writes.
+    writer: Mutex<Connection>,
+    /// A prune's text may still stand in the WAL ([`Self::fold`]). Set and cleared by the holder
+    /// of `writer`.
+    unfolded: AtomicBool,
+    /// A task waits for `writer` to make the fold ([`Self::pages_left`]).
+    fold_waits: AtomicBool,
+}
+
+impl Store {
+    /// A read-only connection for one read, open already or opened now.
+    fn reader(&self) -> rusqlite::Result<Connection> {
+        let idle = self.readers.lock().expect("sqlite_store poisoned").pop();
+        if let Some(c) = idle {
+            return Ok(c);
+        }
+        let c = Connection::open_with_flags(
+            &self.path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        c.busy_timeout(BUSY)?;
+        Ok(c)
+    }
+
+    /// The read on `c` is over: it is kept for the next one.
+    fn read_ended(self: &Arc<Self>, c: Connection) {
+        let mut idle = self.readers.lock().expect("sqlite_store poisoned");
+        if idle.len() < IDLE_READERS {
+            idle.push(c);
+        }
+        drop(idle);
+        self.pages_left();
+    }
+
+    /// A read has left the pages it held: a fold it was in the way of is made, as a task of its
+    /// own, for the writing connection may be in use and the read's answer waits for no write.
+    /// One such task waits, however many reads end meanwhile.
+    fn pages_left(self: &Arc<Self>) {
+        if self.unfolded.load(Ordering::Acquire) && !self.fold_waits.swap(true, Ordering::AcqRel) {
+            let store = Arc::clone(self);
+            tokio::task::spawn_blocking(move || {
+                let writer = store.writer.lock();
+                // a read that ends from here on has a task of its own: this fold may meet it
+                store.fold_waits.swap(false, Ordering::AcqRel);
+                if let Ok(writer) = writer {
+                    store.fold(&writer);
+                }
+            });
+        }
+    }
+
+    /// What a prune removed (text, or an image alone) leaves the disk too, not only the tables:
+    /// the WAL is folded into the file and truncated. A read under way still needs the old
+    /// pages: then nothing waits, and that read's end has it made ([`Self::pages_left`]).
+    fn fold(&self, writer: &Connection) {
+        if !self.unfolded.load(Ordering::Acquire) {
+            return;
+        }
+        let _ = writer.busy_timeout(std::time::Duration::ZERO);
+        let busy = writer.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
+            r.get::<_, i64>(0)
+        });
+        let _ = writer.busy_timeout(BUSY);
+        // said only once it is made: a read that ends before this finds it still to be made
+        if matches!(busy, Ok(0)) {
+            self.unfolded.store(false, Ordering::Release);
+        }
+    }
+}
+
+/// The open stores by their agent, kept on the kernel; and per store the lock its file is
+/// opened under, so callers that come together open it once.
 #[derive(Default)]
 struct Conns(
-    Mutex<HashMap<String, Arc<Mutex<Connection>>>>,
+    Mutex<HashMap<String, Arc<Store>>>,
     Mutex<HashMap<String, Arc<Mutex<()>>>>,
 );
 
 impl Conns {
-    fn get(&self, id: &AgentId) -> Option<Arc<Mutex<Connection>>> {
+    fn get(&self, id: &AgentId) -> Option<Arc<Store>> {
         let open = self.0.lock().expect("sqlite_store poisoned");
         open.get(&id.0).map(Arc::clone)
     }
+
+    /// Every open store.
+    fn open(&self) -> Vec<Arc<Store>> {
+        let open = self.0.lock().expect("sqlite_store poisoned");
+        open.values().map(Arc::clone).collect()
+    }
 }
+
+/// The turns of the calls that read, for all stores of one kernel ([`READERS`]).
+struct Turns(Arc<tokio::sync::Semaphore>);
+
+impl Default for Turns {
+    fn default() -> Self {
+        Self(Arc::new(tokio::sync::Semaphore::new(READERS)))
+    }
+}
+
+const TURNS: &str = "sqlite_store.turns";
 
 const CONNS: &str = "sqlite_store.conns";
 
@@ -904,7 +1019,7 @@ async fn blocking(f: impl FnOnce() -> Value + Send + 'static) -> Value {
 }
 
 /// Close every store `kernel` opened: checkpoint its WAL into the file
-/// (`TRUNCATE`) and drop the connection, so a stopped kernel leaves only the
+/// (`TRUNCATE`) and drop its connections, so a stopped kernel leaves only the
 /// `.db`. For AFTER `Kernel::shutdown` — its teardown walk ([`Bundle::on_shutdown`])
 /// runs before the final flush, which still writes rows. Returns one line per
 /// store that could not checkpoint.
@@ -915,11 +1030,11 @@ pub fn close_all(kernel: &Kernel) -> Vec<String> {
     )
 }
 
-/// [`close_all`], giving a store `wait` to free its connection: a store a read or a prune still
-/// holds past that is left open, and named in the lines returned (SQLite recovers its WAL on the
+/// [`close_all`], giving a store `wait` to end its calls: a store a read or a prune still
+/// uses past that is left open, and named in the lines returned (SQLite recovers its WAL on the
 /// next open).
 fn close_all_within(kernel: &Kernel, wait: std::time::Duration) -> Vec<String> {
-    let all: Vec<(String, Arc<Mutex<Connection>>)> = conns(kernel)
+    let all: Vec<(String, Arc<Store>)> = conns(kernel)
         .0
         .lock()
         .expect("sqlite_store poisoned")
@@ -927,24 +1042,31 @@ fn close_all_within(kernel: &Kernel, wait: std::time::Duration) -> Vec<String> {
         .collect();
     let until = std::time::Instant::now() + wait;
     let mut errs = Vec::new();
-    for (id, c) in all {
-        let held = loop {
-            match c.try_lock() {
-                Ok(g) => break Some(g),
-                Err(std::sync::TryLockError::Poisoned(p)) => break Some(p.into_inner()),
-                Err(std::sync::TryLockError::WouldBlock) if std::time::Instant::now() < until => {
+    for (id, mut store) in all {
+        // each call that runs holds the store: with the last of them ended, it is this one's
+        let ended = loop {
+            match Arc::try_unwrap(store) {
+                Ok(s) => break Some(s),
+                Err(used) if std::time::Instant::now() < until => {
+                    store = used;
                     std::thread::sleep(std::time::Duration::from_millis(10));
                 }
-                Err(std::sync::TryLockError::WouldBlock) => break None,
+                Err(_) => break None,
             }
         };
-        let Some(c) = held else {
+        let Some(store) = ended else {
             errs.push(STORE_TEXTS.render(
                 "close_busy",
                 &[("id", &id), ("secs", &format!("{:.0}", wait.as_secs_f64()))],
             ));
             continue;
         };
+        // the readers first: the last connection to close takes the WAL's file with it
+        drop(store.readers);
+        let c = store
+            .writer
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Err(e) = c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(())) {
             errs.push(format!("sqlite_store {id}: checkpoint: {e}"));
         }
@@ -953,11 +1075,11 @@ fn close_all_within(kernel: &Kernel, wait: std::time::Duration) -> Vec<String> {
 }
 
 impl SqliteStoreBundle {
-    /// The store's connection, opened (and the schema ensured) on first use.
-    fn conn(&self, id: &AgentId, kernel: &Arc<Kernel>) -> Result<Arc<Mutex<Connection>>, Value> {
+    /// The store, its file opened (and the schema ensured) on first use.
+    fn store(&self, id: &AgentId, kernel: &Arc<Kernel>) -> Result<Arc<Store>, Value> {
         let all = conns(kernel);
-        if let Some(c) = all.get(id) {
-            return Ok(c);
+        if let Some(s) = all.get(id) {
+            return Ok(s);
         }
         let opening = Arc::clone(
             all.1
@@ -970,8 +1092,8 @@ impl SqliteStoreBundle {
         let _one = opening
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(c) = all.get(id) {
-            return Ok(c);
+        if let Some(s) = all.get(id) {
+            return Ok(s);
         }
         let path =
             resolve_path(&record(kernel, id), kernel, &own_root(kernel, id)).map_err(|e| {
@@ -984,8 +1106,7 @@ impl SqliteStoreBundle {
         }
         let c = Connection::open(&path).map_err(db_err)?;
         // first: switching to WAL takes a lock another opener may hold for a moment
-        c.busy_timeout(std::time::Duration::from_secs(5))
-            .map_err(db_err)?;
+        c.busy_timeout(BUSY).map_err(db_err)?;
         c.pragma_update(None, "journal_mode", "WAL")
             .map_err(db_err)?;
         let sync = match serde_json::from_value::<record::Record>(Value::Object(record(kernel, id)))
@@ -1029,17 +1150,26 @@ impl SqliteStoreBundle {
             c.execute_batch(STORE_TEXTS.text("schema"))
                 .map_err(db_err)?;
         }
-        let c = Arc::new(Mutex::new(c));
+        let store = Store {
+            path,
+            readers: Mutex::default(),
+            writer: Mutex::new(c),
+            // a run that was killed, or stopped beside a read, may have left it to be made
+            unfolded: AtomicBool::new(true),
+            fold_waits: AtomicBool::new(false),
+        };
+        store.fold(&store.writer.lock().expect("sqlite_store poisoned"));
+        let store = Arc::new(store);
         all.0
             .lock()
             .expect("sqlite_store poisoned")
-            .insert(id.0.clone(), Arc::clone(&c));
-        Ok(c)
+            .insert(id.0.clone(), Arc::clone(&store));
+        Ok(store)
     }
 
-    /// Run `f` in ONE transaction under the store's lock, on the BLOCKING pool: a slow
-    /// statement holds a pool thread and the caller's task yields, so no runtime worker is
-    /// parked behind the store. A refusal rolls back.
+    /// A WRITE: run `f` in ONE transaction on the writing connection, under its lock, on the
+    /// BLOCKING pool: a slow statement holds a pool thread and the caller's task yields, so no
+    /// runtime worker is parked behind the store. A refusal rolls back.
     async fn tx<F>(&self, id: &AgentId, kernel: &Arc<Kernel>, f: F) -> Value
     where
         F: FnOnce(&Db<'_>) -> Result<Value, Value> + Send + 'static,
@@ -1048,19 +1178,21 @@ impl SqliteStoreBundle {
     }
 
     /// [`Self::tx`]; with `fold_wal`, a commit is followed, under the same hold of the connection,
-    /// by a checkpoint into the file that truncates the WAL, so what a prune removed (text, or an
-    /// image alone) is gone from the disk and not only from the tables.
+    /// by [`Store::fold`].
     async fn tx_folding<F>(&self, id: &AgentId, kernel: &Arc<Kernel>, f: F, fold_wal: bool) -> Value
     where
         F: FnOnce(&Db<'_>) -> Result<Value, Value> + Send + 'static,
     {
         let (id, kernel) = (id.clone(), Arc::clone(kernel));
         blocking(move || {
-            let c = match SqliteStoreBundle.conn(&id, &kernel) {
-                Ok(c) => c,
+            let store = match SqliteStoreBundle.store(&id, &kernel) {
+                Ok(s) => s,
                 Err(e) => return e,
             };
-            let mut c = c.lock().expect("sqlite_store connection poisoned");
+            let mut c = store
+                .writer
+                .lock()
+                .expect("sqlite_store connection poisoned");
             let tx = match c.transaction() {
                 Ok(t) => t,
                 Err(e) => return db_err(e),
@@ -1070,8 +1202,9 @@ impl SqliteStoreBundle {
                 Ok(v) => match tx.commit() {
                     Ok(()) => {
                         if fold_wal {
-                            let _ = c.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+                            store.unfolded.store(true, Ordering::Release);
                         }
+                        store.fold(&c);
                         v
                     }
                     Err(e) => db_err(e),
@@ -1081,6 +1214,42 @@ impl SqliteStoreBundle {
                     refused
                 }
             }
+        })
+        .await
+    }
+
+    /// A READ: run `f` in ONE transaction on a read-only connection of its own, on the BLOCKING
+    /// pool. No write waits for it and it waits for none, only for its turn when [`READERS`] others
+    /// read; it sees every row saved before it began.
+    /// With its caller gone its statement stops, and `f` stops between two ([`going_on`]).
+    async fn reading<F>(&self, id: &AgentId, kernel: &Arc<Kernel>, f: F) -> Value
+    where
+        F: FnOnce(&Db<'_>, &AtomicBool) -> Result<Value, Value> + Send + 'static,
+    {
+        let (id, kernel) = (id.clone(), Arc::clone(kernel));
+        let gone = Arc::new(AtomicBool::new(false));
+        let _call = CallGone(Arc::clone(&gone));
+        let turns = Arc::clone(&kernel.extension::<Turns>(TURNS).0);
+        let turn = turns.acquire_owned().await;
+        blocking(move || {
+            let _turn = turn;
+            let store = match SqliteStoreBundle.store(&id, &kernel) {
+                Ok(s) => s,
+                Err(e) => return e,
+            };
+            let mut c = match store.reader() {
+                Ok(c) => c,
+                Err(e) => return db_err(e),
+            };
+            let over = Arc::clone(&gone);
+            c.progress_handler(QUERY_STEPS, Some(move || over.load(Ordering::Relaxed)));
+            let out = match c.transaction() {
+                Ok(tx) => f(&Db(&tx), &gone).unwrap_or_else(|refused| refused),
+                Err(e) => db_err(e),
+            };
+            c.progress_handler(0, None::<fn() -> bool>);
+            store.read_ended(c);
+            out
         })
         .await
     }
@@ -1122,13 +1291,20 @@ impl SqliteStoreBundle {
         let allowed = self.allowed(id, kernel);
         let gone = Arc::new(AtomicBool::new(false));
         let _call = CallGone(Arc::clone(&gone));
-        blocking(move || query_run(allowed, &a, gone)).await
+        let all = conns(kernel);
+        blocking(move || {
+            let out = query_run(allowed, &a, gone);
+            // the file may be an open store's own
+            all.open().iter().for_each(Store::pages_left);
+            out
+        })
+        .await
     }
 
     async fn reflect(&self, id: &AgentId, kernel: &Arc<Kernel>) -> Value {
         let rec = record(kernel, id);
         let counts = self
-            .tx(id, kernel, |db| {
+            .reading(id, kernel, |db, _| {
                 let q = |sql: &str| {
                     db.0.query_row(sql, [], |r| r.get::<_, i64>(0))
                         .map_err(db_err)
@@ -1243,7 +1419,7 @@ impl SqliteStoreBundle {
             Ok(o) => o,
             Err(r) => return r,
         };
-        self.tx(id, kernel, move |db| {
+        self.reading(id, kernel, move |db, gone| {
             let flk = a.from_last_kind.as_deref();
             let after = a.after;
             let before = a.before;
@@ -1294,7 +1470,7 @@ impl SqliteStoreBundle {
                         limit,
                     )
                     .map_err(db_err)?;
-                return finish_read(db, &owner, page, total, limit);
+                return finish_read(db, &owner, page, total, limit, gone);
             }
             let (mut ids, rows) = if !needs_rows {
                 (
@@ -1351,7 +1527,7 @@ impl SqliteStoreBundle {
                 Some(l) => ids.iter().take(l).copied().collect(),
                 None => ids,
             };
-            finish_read(db, &owner, page, total, limit)
+            finish_read(db, &owner, page, total, limit, gone)
         })
         .await
     }
@@ -1362,7 +1538,7 @@ impl SqliteStoreBundle {
             Ok(o) => o,
             Err(r) => return r,
         };
-        self.tx(id, kernel, move |db| {
+        self.reading(id, kernel, move |db, gone| {
             let mut ids = db.ids(&owner).map_err(db_err)?;
             if let Some(want) = a.ids.as_ref() {
                 let mut scope: HashSet<i64> = HashSet::new();
@@ -1409,6 +1585,7 @@ impl SqliteStoreBundle {
                 if !hits.contains(i) {
                     continue;
                 }
+                going_on(gone)?;
                 let Some(row) = db.row(&owner, *i).map_err(db_err)? else {
                     continue;
                 };
@@ -1438,8 +1615,7 @@ impl SqliteStoreBundle {
         let keep: Vec<Value> = a.keep.clone().unwrap_or_default();
         let before = a.before_id;
         let all_below = prunes_all_below(&a);
-        // The WAL still holds the old frames: the commit is followed by a checkpoint that
-        // folds them into the file and truncates it.
+        // the WAL still holds the old frames: the commit is followed by a fold
         self.tx_folding(
             id,
             kernel,
@@ -1606,7 +1782,7 @@ impl SqliteStoreBundle {
         let found: Arc<Mutex<Option<Vec<u8>>>> = Arc::default();
         let stash = Arc::clone(&found);
         let out = self
-            .tx(id, kernel, move |db| {
+            .reading(id, kernel, move |db, _| {
                 let row =
                     db.0.query_row(
                         "SELECT media_type, data FROM blobs WHERE owner = ?1 AND ref = ?2",
@@ -1637,7 +1813,7 @@ impl SqliteStoreBundle {
     }
 
     async fn dump(&self, id: &AgentId, kernel: &Arc<Kernel>) -> Value {
-        self.tx(id, kernel, |db| {
+        self.reading(id, kernel, |db, _| {
             Ok(json!({"tables": db.dump().map_err(db_err)?}))
         })
         .await
@@ -1692,7 +1868,7 @@ impl Handler for SqliteStoreBundle {
             // at boot, not on the first pass.
             Call::Boot(_) => {
                 let (id, k) = (agent_id.clone(), Arc::clone(kernel));
-                let opened = blocking(move || match SqliteStoreBundle.conn(&id, &k) {
+                let opened = blocking(move || match SqliteStoreBundle.store(&id, &k) {
                     Ok(_) => Value::Null,
                     Err(e) => e,
                 })

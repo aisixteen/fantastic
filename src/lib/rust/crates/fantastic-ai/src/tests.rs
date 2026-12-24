@@ -8398,6 +8398,9 @@ mod tests_fork;
 /// A flushed call row keeps a digest, so the kernel's ram_store stays small (#1000).
 #[path = "tests_kernel_store_mem.rs"]
 mod tests_kernel_store_mem;
+/// What a read of a long chat takes (#1357).
+#[path = "tests_page_reads.rs"]
+mod tests_page_reads;
 #[path = "tests_retries.rs"]
 mod tests_retries;
 

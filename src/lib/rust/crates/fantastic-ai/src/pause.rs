@@ -21,6 +21,7 @@ use serde_json::{json, Value};
 use crate::events::emit_status;
 use crate::helpers::now_secs;
 use crate::memory::MemResult;
+use crate::row::Row;
 use crate::state::state_for;
 
 const PAUSE: &str = "pause";
@@ -28,7 +29,7 @@ const RESUME: &str = "resume";
 
 /// The last `pause` row of `rows`, as a new row: a clear writes it again behind itself, so
 /// the new thread says the agent is paused, since when and why.
-pub(crate) fn again(rows: &[Value]) -> Value {
+pub(crate) fn again(rows: &[Row]) -> Value {
     let was = rows
         .iter()
         .rev()
@@ -51,7 +52,7 @@ pub struct PauseView {
 
 /// The pause state off the store head's `rows`: the last `pause`/`resume` row decides
 /// whether the agent is paused.
-fn view_of(rows: &[Value]) -> PauseView {
+fn view_of(rows: &[Row]) -> PauseView {
     let mut out = PauseView {
         paused: false,
         since: None,

@@ -22,6 +22,7 @@ use crate::memory::MemoryStoreError;
 use crate::model_format::map::{Env, Howto, Piece, SysBody, SysPiece};
 use crate::model_format::{Decl, Section};
 use crate::prompt_file::PromptFileError;
+use crate::row::Row;
 use crate::state::BackendState;
 use fantastic_bundle::{py_split_whitespace, py_strip};
 use fantastic_kernel::{AgentId, Kernel};
@@ -350,7 +351,7 @@ pub(crate) fn system_content(
     kernel: &Arc<Kernel>,
     decl: &Decl,
     me: &Value,
-    store: &[Value],
+    store: &[Row],
 ) -> Result<String, BlockFail> {
     // the block the run fixed at its first request, when there is one (#868): what a pass is
     // sent is what a recall sizes against
@@ -362,7 +363,7 @@ pub(crate) fn system_content(
     if let Some(pieces) = fixed {
         return Ok(crate::model_format::map::system(decl, &pieces));
     }
-    let env = store.first().and_then(Env::of);
+    let env = store.first().and_then(|r| Env::of(r));
     Ok(crate::model_format::map::system(
         decl,
         &system_pieces(self_id, kernel, env, me)?,
@@ -517,6 +518,7 @@ pub(crate) async fn assemble_messages(
 ) -> Result<(Vec<Value>, usize), BlockFail> {
     let _ = client_id;
     let store = load_history(self_id, kernel, false).await?;
+    let store = store.into_iter().map(Row::from).collect();
     let me = self_reflect(self_id, kernel).await;
     refreshed(self_id, kernel).await;
     assemble_read(self_id, state, kernel, caching, store, &me)
@@ -532,7 +534,7 @@ pub(crate) fn assemble_read(
     state: &Arc<BackendState>,
     kernel: &Arc<Kernel>,
     caching: Caching,
-    store: Vec<Value>,
+    store: Vec<Row>,
     me: &Value,
 ) -> Result<(Vec<Value>, usize, Vec<i64>), BlockFail> {
     // A trimmed VIEW, not a rewrite of the store: stale whole-state reads deduped,
@@ -549,7 +551,7 @@ pub(crate) fn assemble_read(
     let env = if store.is_empty() {
         crate::row_attrs::Stamp::now().env()
     } else {
-        store.first().and_then(Env::of)
+        store.first().and_then(|r| Env::of(r))
     };
     // THE SYSTEM BLOCK IS FIXED FOR THE RUN (#868, owner 2026-12-06): built once, at the first
     // request, and replayed byte for byte; a record edit lands when the chat restarts
@@ -653,7 +655,7 @@ struct Pictures {
 }
 
 impl Pictures {
-    fn of(self_id: &AgentId, kernel: &Arc<Kernel>, store: &[Value], rendered: &[Rendered]) -> Self {
+    fn of(self_id: &AgentId, kernel: &Arc<Kernel>, store: &[Row], rendered: &[Rendered]) -> Self {
         let meta = crate::helpers::agent_meta(self_id, kernel);
         let sees = crate::images::can(&meta, crate::images::NEEDS);
         let limits = crate::images::limits(&meta);
