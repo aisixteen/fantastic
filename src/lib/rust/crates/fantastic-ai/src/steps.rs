@@ -114,9 +114,18 @@ pub(crate) async fn store<R, F, Fut>(
         })
         .await;
     };
-    match crate::memory::purging(self_id, kernel) {
+    once_purged(crate::memory::purging(self_id, kernel), Box::pin(sent)).await;
+}
+
+/// `sent` goes out: now, or once `purged` ([`crate::memory::purging`]) has ended. The step ends
+/// here either way; the wait is a task of its own. `sent` is boxed: it holds the steps after it,
+/// and each caller holds this one.
+pub(crate) async fn once_purged(
+    purged: Option<impl Future<Output = ()> + Send + 'static>,
+    sent: std::pin::Pin<Box<dyn Future<Output = ()> + Send>>,
+) {
+    match purged {
         None => sent.await,
-        // the step ends here; the wait is a task of its own
         Some(purged) => {
             fantastic_kernel::spawn_inherit(async move {
                 purged.await;

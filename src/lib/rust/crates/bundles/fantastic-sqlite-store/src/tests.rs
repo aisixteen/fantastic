@@ -7,6 +7,7 @@ use super::*;
 use fantastic_kernel::agent::Agent;
 use fantastic_kernel::test_support::as_agent;
 use fantastic_kernel::Item;
+use std::sync::atomic::AtomicUsize;
 
 fn agent(id: &str, hm: Option<&str>, parent: Option<&str>, meta: Value) -> Arc<Agent> {
     Agent::new(
@@ -1338,6 +1339,85 @@ async fn a_query_of_the_stores_own_file_has_the_fold_made_when_it_ends() {
     assert!(on_disk(tmp.path(), &text));
     running.abort();
     off_the_disk(tmp.path(), &text).await;
+}
+
+/// #1356: a prune beside a read, and the process is killed before the read ends: the next one takes
+/// the text off the disk when it opens the store.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_store_opened_after_a_kill_takes_a_prunes_text_off_the_disk() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = a_store_in_use(tmp.path()).await;
+    let (read, end) = a_long_read(&k).await;
+    let prune = json!({"type": "prune", "ids": [1]});
+    let out = soon("a prune", call(&k, "mem", prune, Some("alice"))).await;
+    assert_eq!(out["pruned"], json!(1), "{out}");
+    // the files as a kill now would leave them
+    let left = tempfile::TempDir::new().unwrap();
+    for f in ["mem.db", "mem.db-wal"] {
+        std::fs::copy(tmp.path().join(f), left.path().join(f)).unwrap();
+    }
+    end.send(()).unwrap();
+    read.await.unwrap();
+    assert!(on_disk(left.path(), "old news"));
+    let k = kernel(left.path());
+    add_store(&k, "mem.db");
+    let out = call(&k, "mem", json!({"type": "read"}), Some("alice")).await;
+    assert_eq!(out["total"], json!(1), "{out}");
+    assert!(!on_disk(left.path(), "old news"));
+}
+
+/// #1356: reads that end while a write holds the store and a fold is still to be made leave one
+/// task waiting for it, not one each: the reads after them have a thread.
+#[test]
+fn reads_that_end_beside_a_write_leave_one_fold_waiting() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .max_blocking_threads(4)
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let k = a_store_in_use(tmp.path()).await;
+        let mem = conns(&k).get(&AgentId::from("mem")).unwrap();
+        let end = writing(&k);
+        mem.unfolded.store(true, Ordering::Release);
+        for _ in 0..8 {
+            let read = call(&k, "mem", json!({"type": "read"}), Some("alice"));
+            let out = soon("a read", read).await;
+            assert_eq!(out["total"], json!(2), "{out}");
+        }
+        end();
+    });
+}
+
+/// #1356: however many calls read at once, a store has no more files open than its share of what
+/// the process may open: the rest wait their turn, and each has its answer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn many_reads_at_once_take_turns() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = a_store_in_use(tmp.path()).await;
+    let (now, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let reads = (0..300).map(|_| {
+        let (k, now, most) = (Arc::clone(&k), Arc::clone(&now), Arc::clone(&most));
+        tokio::spawn(async move {
+            SqliteStoreBundle
+                .reading(&AgentId::from("mem"), &k, move |db, _| {
+                    most.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    let ids = db.ids("g1|alice").map_err(db_err);
+                    now.fetch_sub(1, Ordering::SeqCst);
+                    Ok(json!(ids?))
+                })
+                .await
+        })
+    });
+    let reads: Vec<_> = reads.collect();
+    for read in reads {
+        assert_eq!(soon("a read", read).await.unwrap(), json!([1, 2]));
+    }
+    let most = most.load(Ordering::SeqCst);
+    assert!(most <= READERS, "{most} at once");
 }
 
 /// #1356: a read whose caller is gone ends, in a statement and between two: nothing holds the

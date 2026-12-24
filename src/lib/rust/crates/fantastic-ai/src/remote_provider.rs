@@ -75,23 +75,21 @@ pub async fn setting<R, F, Fut>(
     F: FnOnce(R, Option<Value>) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
-    let Some(store) = store_of(agent_id, kernel) else {
-        return next(rec, None).await;
-    };
-    let item = Item::new(
-        store,
-        json!({"type": "read", "kinds": [SETTING], "match": {"name": name}, "order": "desc", "limit": 1}),
-    );
-    crate::steps::call(kernel, item, rec, move |rec, out| async move {
-        let v = out
-            .result
-            .get("rows")
-            .and_then(Value::as_array)
-            .and_then(|r| r.first())
-            .and_then(|r| r.get("value"))
-            .cloned();
-        next(rec, v).await;
-    })
+    let read = json!({"type": "read", "kinds": [SETTING], "match": {"name": name}, "order": "desc", "limit": 1});
+    crate::steps::store(
+        agent_id,
+        kernel,
+        read,
+        None,
+        rec,
+        move |rec, out| async move {
+            let v = out.ok().and_then(|(reply, _)| {
+                let newest = reply.get("rows")?.as_array()?.first()?;
+                newest.get("value").cloned()
+            });
+            next(rec, v).await;
+        },
+    )
     .await;
 }
 

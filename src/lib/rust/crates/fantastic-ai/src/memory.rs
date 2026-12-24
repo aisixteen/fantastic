@@ -403,11 +403,13 @@ impl HeadRead {
     pub(crate) fn whole(self_id: &AgentId, kernel: &Kernel) -> Self {
         let mem = mem(kernel);
         let number = mem.whole_reads.fetch_add(1, Ordering::Relaxed);
+        let mut reading = mem.reading.lock().expect("reading poisoned");
+        // looked at under the lock: a delete that comes after this forgets the read
         if !fantastic_kernel::lifecycle::deleted(kernel, self_id) {
-            let mut reading = mem.reading.lock().expect("reading poisoned");
             let r = reading.entry(self_id.0.clone()).or_default();
             r.out.push(number);
         }
+        drop(reading);
         Self::Whole(WholeRead {
             mem,
             chat: self_id.0.clone(),
@@ -450,8 +452,11 @@ impl HeadRead {
                     .get_mut(&self_id.0)
                     .filter(|r| r.out.contains(&read.number));
                 if let (Some(r), false) = (out, heads.contains_key(&self_id.0)) {
-                    for row in std::mem::take(&mut r.late) {
-                        take_in(&mut h, &row);
+                    let late = std::mem::take(&mut r.late);
+                    // what came before the last clear among them is behind it
+                    let clear = late.iter().rposition(|r| kind_of(r) == Some("clear"));
+                    for row in &late[clear.unwrap_or(0)..] {
+                        take_in(&mut h, row);
                     }
                     heads.insert(self_id.0.clone(), Arc::clone(&h));
                 }

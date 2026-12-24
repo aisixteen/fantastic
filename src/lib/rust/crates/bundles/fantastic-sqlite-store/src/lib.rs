@@ -889,6 +889,10 @@ const BUSY: std::time::Duration = std::time::Duration::from_secs(5);
 /// The most read-only connections a store keeps open while no one reads.
 const IDLE_READERS: usize = 8;
 
+/// The most calls of one kernel that read at once: each has a connection of its own, which is three
+/// open files, and a process may be allowed no more than 256.
+const READERS: usize = 32;
+
 /// One store's file, open.
 struct Store {
     path: PathBuf,
@@ -900,6 +904,8 @@ struct Store {
     /// A prune's text may still stand in the WAL ([`Self::fold`]). Set and cleared by the holder
     /// of `writer`.
     unfolded: AtomicBool,
+    /// A task waits for `writer` to make the fold ([`Self::pages_left`]).
+    fold_waits: AtomicBool,
 }
 
 impl Store {
@@ -929,11 +935,15 @@ impl Store {
 
     /// A read has left the pages it held: a fold it was in the way of is made, as a task of its
     /// own, for the writing connection may be in use and the read's answer waits for no write.
+    /// One such task waits, however many reads end meanwhile.
     fn pages_left(self: &Arc<Self>) {
-        if self.unfolded.load(Ordering::Acquire) {
+        if self.unfolded.load(Ordering::Acquire) && !self.fold_waits.swap(true, Ordering::AcqRel) {
             let store = Arc::clone(self);
             tokio::task::spawn_blocking(move || {
-                if let Ok(writer) = store.writer.lock() {
+                let writer = store.writer.lock();
+                // a read that ends from here on has a task of its own: this fold may meet it
+                store.fold_waits.swap(false, Ordering::AcqRel);
+                if let Ok(writer) = writer {
                     store.fold(&writer);
                 }
             });
@@ -979,6 +989,17 @@ impl Conns {
         open.values().map(Arc::clone).collect()
     }
 }
+
+/// The turns of the calls that read, for all stores of one kernel ([`READERS`]).
+struct Turns(Arc<tokio::sync::Semaphore>);
+
+impl Default for Turns {
+    fn default() -> Self {
+        Self(Arc::new(tokio::sync::Semaphore::new(READERS)))
+    }
+}
+
+const TURNS: &str = "sqlite_store.turns";
 
 const CONNS: &str = "sqlite_store.conns";
 
@@ -1129,12 +1150,16 @@ impl SqliteStoreBundle {
             c.execute_batch(STORE_TEXTS.text("schema"))
                 .map_err(db_err)?;
         }
-        let store = Arc::new(Store {
+        let store = Store {
             path,
             readers: Mutex::default(),
             writer: Mutex::new(c),
-            unfolded: AtomicBool::new(false),
-        });
+            // a run that was killed, or stopped beside a read, may have left it to be made
+            unfolded: AtomicBool::new(true),
+            fold_waits: AtomicBool::new(false),
+        };
+        store.fold(&store.writer.lock().expect("sqlite_store poisoned"));
+        let store = Arc::new(store);
         all.0
             .lock()
             .expect("sqlite_store poisoned")
@@ -1194,7 +1219,8 @@ impl SqliteStoreBundle {
     }
 
     /// A READ: run `f` in ONE transaction on a read-only connection of its own, on the BLOCKING
-    /// pool. No call waits for it and it waits for none; it sees every row saved before it began.
+    /// pool. No write waits for it and it waits for none, only for its turn when [`READERS`] others
+    /// read; it sees every row saved before it began.
     /// With its caller gone its statement stops, and `f` stops between two ([`going_on`]).
     async fn reading<F>(&self, id: &AgentId, kernel: &Arc<Kernel>, f: F) -> Value
     where
@@ -1203,7 +1229,10 @@ impl SqliteStoreBundle {
         let (id, kernel) = (id.clone(), Arc::clone(kernel));
         let gone = Arc::new(AtomicBool::new(false));
         let _call = CallGone(Arc::clone(&gone));
+        let turns = Arc::clone(&kernel.extension::<Turns>(TURNS).0);
+        let turn = turns.acquire_owned().await;
         blocking(move || {
+            let _turn = turn;
             let store = match SqliteStoreBundle.store(&id, &kernel) {
                 Ok(s) => s,
                 Err(e) => return e,

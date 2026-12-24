@@ -311,6 +311,14 @@ async fn a_row_stored_while_the_head_is_read_is_in_it() {
     say(text("anew")).await;
     page.merge(&alice, &kernel, page_rows).unwrap();
     assert_eq!(head().await, ["cleared", "anew"]);
+    // a message and a clear after it, both stored before the store takes its answer
+    crate::memory::forget_head(&alice, &kernel);
+    let page = crate::memory::head_read(&alice, &kernel);
+    say(text("before it")).await;
+    say(json!({"role": "system", "kind": "clear", "content": "again"})).await;
+    let page_rows = answer(&page).await;
+    page.merge(&alice, &kernel, page_rows).unwrap();
+    assert_eq!(head().await, ["again"]);
 }
 
 /// A provider that writes a row to its agent's store MID-PASS — what the
