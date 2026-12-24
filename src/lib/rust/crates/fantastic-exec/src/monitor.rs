@@ -344,16 +344,20 @@ impl Judge {
         let why = {
             let table = monitors(&self.kernel);
             let mut g = table.lock();
-            let Some(m) = g.get_mut(&self.key).filter(|m| m.error.is_none()) else {
+            let Some(m) = g.get_mut(&self.key) else {
                 return;
             };
+            // each refused delivery is taken back, one that was out with an earlier one too
+            m.delivered = m.delivered.saturating_sub(1);
+            if m.error.is_some() {
+                return;
+            }
             let why = got
                 .get("error")
                 .and_then(Value::as_str)
                 .unwrap_or(reason)
                 .to_string();
             m.error = Some(why.clone());
-            m.delivered = m.delivered.saturating_sub(1);
             let _ = m.tx.send(Msg::Dead);
             why
         };
