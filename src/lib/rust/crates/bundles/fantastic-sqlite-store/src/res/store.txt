@@ -33,6 +33,9 @@ SELECT id, json_type(doc, '$."kind"') FROM rows WHERE owner = ?1 AND id = ?2
 @@ store_task_failed
 sqlite_store: the store call did not finish: {why}
 
+@@ call_gone
+sqlite_store: the call is over, its read stopped
+
 @@ close_busy
 sqlite_store {id}: still in use after {secs} s, left open and not checkpointed (the next open recovers its WAL)
 
@@ -58,7 +61,7 @@ SELECT sql FROM sqlite_master WHERE name = 'text_idx'
 BEGIN; DROP TRIGGER IF EXISTS rows_text_gone; DROP TABLE text_idx;
 
 @@ text_match
-SELECT t.id FROM text_ids t JOIN text_idx x ON x.rowid = t.rowid WHERE t.owner = ?1 AND x.text MATCH ?2
+SELECT t.id FROM text_idx x CROSS JOIN text_ids t ON t.rowid = x.rowid WHERE x.text MATCH ?2 AND t.owner = ?1
 
 @@ text_ids_of
 SELECT id FROM text_ids WHERE owner = ?1

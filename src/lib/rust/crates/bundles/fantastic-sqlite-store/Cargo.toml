@@ -27,3 +27,5 @@ fantastic-ai = { path = "../../fantastic-ai" }
 fantastic-ram-store = { path = "../fantastic-ram-store" }
 futures-util = "0.3"
 tempfile = "3"
+# a test looks at a statement's end
+rusqlite = { version = "0.32", features = ["trace"] }

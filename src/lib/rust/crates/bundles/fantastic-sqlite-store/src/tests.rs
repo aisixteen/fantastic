@@ -191,8 +191,8 @@ async fn boot_opens_the_file_with_its_pragmas() {
         .unwrap()
         .get("mem")
         .cloned()
-        .expect("the open connection");
-    let c = c.lock().unwrap();
+        .expect("the open store");
+    let c = c.writer.lock().unwrap();
     let pragma = |name: &str| -> rusqlite::types::Value {
         c.query_row(&format!("PRAGMA {name}"), [], |r| r.get(0))
             .unwrap()
@@ -239,8 +239,8 @@ async fn synchronous_option_sets_the_pragma() {
             .unwrap()
             .get("mem")
             .cloned()
-            .expect("the open connection");
-        let c = c.lock().unwrap();
+            .expect("the open store");
+        let c = c.writer.lock().unwrap();
         let sync: i64 = c.query_row("PRAGMA synchronous", [], |r| r.get(0)).unwrap();
         let wal: String = c
             .query_row("PRAGMA journal_mode", [], |r| r.get(0))
@@ -1072,6 +1072,25 @@ async fn from_last_kind_reads_from_the_newest_marker() {
     assert_eq!(out["total"], json!(6), "no marker: every row");
 }
 
+/// A write under way on the store `mem` of `k`, until the function returned is called.
+fn writing(k: &Arc<Kernel>) -> impl FnOnce() {
+    let held = conns(k)
+        .get(&AgentId::from("mem"))
+        .expect("the store is open");
+    let (locked_tx, locked_rx) = std::sync::mpsc::channel::<()>();
+    let (free_tx, free_rx) = std::sync::mpsc::channel::<()>();
+    let holder = std::thread::spawn(move || {
+        let _guard = held.writer.lock().unwrap();
+        locked_tx.send(()).unwrap();
+        let _ = free_rx.recv();
+    });
+    locked_rx.recv().unwrap();
+    move || {
+        free_tx.send(()).unwrap();
+        holder.join().unwrap();
+    }
+}
+
 /// A store call that takes a long time on the connection holds a blocking-pool thread, not the
 /// runtime's only worker: another task on that runtime keeps running meanwhile.
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
@@ -1083,39 +1102,266 @@ async fn a_slow_store_call_leaves_the_one_worker_free() {
         .await
         .get("error")
         .is_none());
-    let held = conns(&k)
-        .0
-        .lock()
-        .unwrap()
-        .get("mem")
-        .cloned()
-        .expect("the store is open");
-    let (locked_tx, locked_rx) = std::sync::mpsc::channel::<()>();
-    let (free_tx, free_rx) = std::sync::mpsc::channel::<()>();
-    let holder = std::thread::spawn(move || {
-        let _guard = held.lock().unwrap();
-        locked_tx.send(()).unwrap();
-        let _ = free_rx.recv();
-    });
-    locked_rx.recv().unwrap();
+    let end = writing(&k);
     let k2 = Arc::clone(&k);
-    let read = tokio::spawn(async move { call(&k2, "mem", json!({"type": "read"}), None).await });
+    let row = json!({"type": "append", "rows": [{"content": "x"}]});
+    let append = tokio::spawn(async move { call(&k2, "mem", row, Some("alice")).await });
     let started = std::time::Instant::now();
     for _ in 0..10 {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
     assert!(
         started.elapsed() < std::time::Duration::from_secs(2),
-        "a timer ran on time while the read waited"
+        "a timer ran on time while the write waited"
     );
     assert!(
-        !read.is_finished(),
-        "the read is still waiting for the connection"
+        !append.is_finished(),
+        "the write is still waiting for the connection"
     );
-    free_tx.send(()).unwrap();
-    holder.join().unwrap();
-    let out = read.await.unwrap();
+    end();
+    let out = append.await.unwrap();
     assert!(out.get("error").is_none(), "{out}");
+}
+
+/// #1356: the search asks the text index ONCE and narrows its hits to the owner. Asked per row
+/// of the owner, a chat of 37,000 rows took minutes.
+#[test]
+fn a_search_asks_the_index_once() {
+    let c = Connection::open_in_memory().unwrap();
+    c.execute_batch(STORE_TEXTS.text("schema")).unwrap();
+    let mut st = c
+        .prepare(&format!(
+            "EXPLAIN QUERY PLAN {}",
+            STORE_TEXTS.text("text_match")
+        ))
+        .unwrap();
+    let steps: Vec<String> = st
+        .query_map(params!["g1|alice", "\"abc\""], |r| r.get(3))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(steps.len(), 2, "{steps:?}");
+    assert!(steps[0].contains("VIRTUAL TABLE"), "{steps:?}");
+    assert!(steps[1].contains("INTEGER PRIMARY KEY"), "{steps:?}");
+}
+
+/// `f` within a time no waiting call would keep.
+async fn soon<T>(what: &str, f: impl std::future::Future<Output = T>) -> T {
+    tokio::time::timeout(std::time::Duration::from_secs(20), f)
+        .await
+        .unwrap_or_else(|_| panic!("{what} waits"))
+}
+
+/// A store `mem` with two rows and the bytes `img-1` of `alice`.
+async fn a_store_in_use(dir: &Path) -> Arc<Kernel> {
+    let k = kernel(dir);
+    add_store(&k, "mem.db");
+    let rows = json!({"type": "append", "rows": [{"id": 1, "content": "old news"}, {"id": 2, "content": "a second"}]});
+    let out = call(&k, "mem", rows, Some("alice")).await;
+    assert!(out.get("error").is_none(), "{out}");
+    let put = json!({"type": "put_bytes", "ref": "img-1", "media_type": "image/png"});
+    bytes(&k, put, vec![1, 0, 2]).await;
+    k
+}
+
+/// `payload` sent to `mem` by `alice` with `data` as its body.
+async fn bytes(k: &Arc<Kernel>, payload: Value, data: Vec<u8>) -> fantastic_kernel::Outcome {
+    fantastic_kernel::test_support::bookkeeping_for_with_body(
+        k,
+        &AgentId::from("mem"),
+        &AgentId::from("alice"),
+        payload,
+        fantastic_kernel::Blob::key("data", data),
+    )
+    .await
+    .expect("the store is up")
+}
+
+/// A read under way on `mem`, its rows as they were when this returns; the sender ends it.
+async fn a_long_read(
+    k: &Arc<Kernel>,
+) -> (tokio::task::JoinHandle<Value>, std::sync::mpsc::Sender<()>) {
+    let (began_tx, began_rx) = tokio::sync::oneshot::channel::<()>();
+    let (free_tx, free_rx) = std::sync::mpsc::channel::<()>();
+    let k = Arc::clone(k);
+    let read = tokio::spawn(async move {
+        SqliteStoreBundle
+            .reading(&AgentId::from("mem"), &k, move |db, _| {
+                db.ids("g1|alice").map_err(db_err)?;
+                began_tx.send(()).unwrap();
+                let _ = free_rx.recv();
+                Ok(json!(db.ids("g1|alice").map_err(db_err)?))
+            })
+            .await
+    });
+    began_rx.await.unwrap();
+    (read, free_tx)
+}
+
+/// #1356: every verb that only reads answers while a write holds the store.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_read_waits_for_no_write() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = a_store_in_use(tmp.path()).await;
+    let end = writing(&k);
+    let read = |p: Value| call(&k, "mem", p, Some("alice"));
+    let out = soon("a read", read(json!({"type": "read"}))).await;
+    assert_eq!(out["total"], json!(2), "{out}");
+    let out = soon("a search", read(json!({"type": "search", "query": "news"}))).await;
+    assert_eq!(out["matches"][0]["id"], json!(1), "{out}");
+    let out = soon("a reflect", read(json!({"type": "reflect"}))).await;
+    assert_eq!(out["rows"], json!(2), "{out}");
+    let out = soon("a dump", read(json!({"type": "dump"}))).await;
+    assert_eq!(out["tables"]["rows"].as_array().map(Vec::len), Some(2));
+    let got = bytes(&k, json!({"type": "get_bytes", "ref": "img-1"}), Vec::new());
+    assert!(soon("get_bytes", got).await.body_bytes().is_some());
+    end();
+}
+
+/// #1356: a write waits for no read. The read under way keeps the rows it began with; one that
+/// begins after the write has the new row.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_write_waits_for_no_read_and_the_next_read_has_its_row() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = a_store_in_use(tmp.path()).await;
+    let (read, end) = a_long_read(&k).await;
+    let row = json!({"type": "append", "rows": [{"id": 3, "content": "fresh news"}]});
+    let out = soon("an append", call(&k, "mem", row, Some("alice"))).await;
+    assert_eq!(out["ids"], json!([3]), "{out}");
+    let found = soon("a search", search_ids(&k, "news")).await;
+    assert_eq!(found, [json!(1), json!(3)]);
+    end.send(()).unwrap();
+    assert_eq!(read.await.unwrap(), json!([1, 2]));
+}
+
+/// Whether the store's file or its WAL holds `text`.
+fn on_disk(dir: &Path, text: &str) -> bool {
+    ["mem.db", "mem.db-wal"].iter().any(|f| {
+        let held = std::fs::read(dir.join(f)).unwrap_or_default();
+        held.windows(text.len()).any(|w| w == text.as_bytes())
+    })
+}
+
+/// `text` leaves the disk, and nothing calls the store meanwhile.
+async fn off_the_disk(dir: &Path, text: &str) {
+    soon("the fold", async {
+        while on_disk(dir, text) {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+}
+
+/// #1356: what a prune removed leaves the disk once the read that began before it ends; with no
+/// read under way it is gone when the prune answers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_prune_beside_a_read_leaves_the_disk_when_the_read_ends() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = a_store_in_use(tmp.path()).await;
+    let on_disk = |text: &str| on_disk(tmp.path(), text);
+    assert!(on_disk("old news"));
+    let prune = |id: i64| json!({"type": "prune", "ids": [id]});
+    let (read, end) = a_long_read(&k).await;
+    let out = soon("a prune", call(&k, "mem", prune(1), Some("alice"))).await;
+    assert_eq!(out["pruned"], json!(1), "{out}");
+    end.send(()).unwrap();
+    assert_eq!(read.await.unwrap(), json!([1, 2]));
+    off_the_disk(tmp.path(), "old news").await;
+    call(&k, "mem", prune(2), Some("alice")).await;
+    assert!(!on_disk("a second"), "no read was under way");
+}
+
+/// What the test below runs at the end of the prune's fold, before the prune knows how it went.
+static AT_THE_FOLDS_END: Mutex<Option<Box<dyn FnOnce() + Send>>> = Mutex::new(None);
+
+/// #1356: the fold meets a read, and that read ends before the prune has heard so: the text
+/// leaves the disk all the same.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_read_that_ends_as_the_fold_meets_it_has_it_made() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = a_store_in_use(tmp.path()).await;
+    let (read, end) = a_long_read(&k).await;
+    let (over_tx, over_rx) = std::sync::mpsc::channel();
+    tokio::spawn(async move { over_tx.send(read.await.unwrap()) });
+    *AT_THE_FOLDS_END.lock().unwrap() = Some(Box::new(move || {
+        end.send(()).unwrap();
+        assert_eq!(over_rx.recv().unwrap(), json!([1, 2]));
+    }));
+    let mem = conns(&k).get(&AgentId::from("mem")).unwrap();
+    mem.writer.lock().unwrap().profile(Some(|sql, _| {
+        if sql.contains("wal_checkpoint") {
+            if let Some(f) = AT_THE_FOLDS_END.lock().unwrap().take() {
+                f();
+            }
+        }
+    }));
+    let prune = json!({"type": "prune", "ids": [1]});
+    let out = soon("a prune", call(&k, "mem", prune, Some("alice"))).await;
+    assert_eq!(out["pruned"], json!(1), "{out}");
+    assert!(AT_THE_FOLDS_END.lock().unwrap().is_none(), "the fold ran");
+    off_the_disk(tmp.path(), "old news").await;
+}
+
+/// #1356: a `query` of the store's own file holds its pages too: a fold it was in the way of is
+/// made when it ends, here with its caller gone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_query_of_the_stores_own_file_has_the_fold_made_when_it_ends() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = query_kernel(tmp.path(), json!(["mem.db"]));
+    let append = |id: i64| json!({"type": "append", "rows": [{"id": id, "content": format!("old news {id}.")}]});
+    call(&k, "mem", append(1), Some("alice")).await;
+    let endless = "WITH RECURSIVE c(x) AS (SELECT count(*) FROM rows UNION ALL SELECT x+1 FROM c) SELECT count(*) FROM c";
+    let asked = serde_json::from_value(json!({"db": "mem.db", "sql": endless})).unwrap();
+    let running = tokio::spawn({
+        let k = Arc::clone(&k);
+        async move {
+            SqliteStoreBundle
+                .query(&AgentId::from("mem"), asked, &k)
+                .await
+        }
+    });
+    let mem = conns(&k).get(&AgentId::from("mem")).unwrap();
+    // until the query is under way and a prune's fold meets it
+    let met = soon("the query", async {
+        for id in 2.. {
+            call(&k, "mem", append(id), Some("alice")).await;
+            let prune = json!({"type": "prune", "ids": [id]});
+            call(&k, "mem", prune, Some("alice")).await;
+            if mem.unfolded.load(Ordering::Acquire) {
+                return id;
+            }
+        }
+        unreachable!()
+    })
+    .await;
+    let text = format!("old news {met}.");
+    assert!(on_disk(tmp.path(), &text));
+    running.abort();
+    off_the_disk(tmp.path(), &text).await;
+}
+
+/// #1356: a read whose caller is gone ends, in a statement and between two: nothing holds the
+/// store when it is closed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_read_ends_with_its_caller() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = a_store_in_use(tmp.path()).await;
+    let mem = AgentId::from("mem");
+    let brief = std::time::Duration::from_millis(100);
+    let endless =
+        "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c) SELECT count(*) FROM c";
+    let statement = SqliteStoreBundle.reading(&mem, &k, move |db, _| {
+        let n: i64 = db.0.query_row(endless, [], |r| r.get(0)).map_err(db_err)?;
+        Ok(json!(n))
+    });
+    assert!(tokio::time::timeout(brief, statement).await.is_err());
+    let between = SqliteStoreBundle.reading(&mem, &k, |db, gone| loop {
+        going_on(gone)?;
+        db.any("g1|alice").map_err(db_err)?;
+    });
+    assert!(tokio::time::timeout(brief, between).await.is_err());
+    let busy = close_all_within(&k, std::time::Duration::from_secs(20));
+    assert!(busy.is_empty(), "{busy:?}");
 }
 
 /// A store a read still holds is not waited on for ever: `close_all` gives it its time, leaves it
@@ -1140,21 +1386,7 @@ async fn close_all_names_a_store_that_stays_busy_and_closes_the_rest() {
             .get("error")
             .is_none());
     }
-    let held = conns(&k)
-        .0
-        .lock()
-        .unwrap()
-        .get("mem")
-        .cloned()
-        .expect("the store is open");
-    let (locked_tx, locked_rx) = std::sync::mpsc::channel::<()>();
-    let (free_tx, free_rx) = std::sync::mpsc::channel::<()>();
-    let holder = std::thread::spawn(move || {
-        let _guard = held.lock().unwrap();
-        locked_tx.send(()).unwrap();
-        let _ = free_rx.recv();
-    });
-    locked_rx.recv().unwrap();
+    let end = writing(&k);
     let started = std::time::Instant::now();
     let lines = close_all_within(&k, std::time::Duration::from_millis(150));
     assert!(
@@ -1163,8 +1395,7 @@ async fn close_all_names_a_store_that_stays_busy_and_closes_the_rest() {
     );
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(lines[0].starts_with("sqlite_store mem: "), "{lines:?}");
-    free_tx.send(()).unwrap();
-    holder.join().unwrap();
+    end();
 }
 
 /// The search answers for `q` as the ids of the matching rows.
@@ -1598,6 +1829,8 @@ async fn keep_memory_leaves_the_file_of_a_store_in_the_deleted_subtree() {
         let rows = json!({"type": "append", "rows": [{"content": "kept"}]});
         let r = call(&k, store, rows, None).await;
         assert_eq!(r["appended"], json!(1), "{r}");
+        let r = call(&k, store, json!({"type": "read"}), None).await;
+        assert_eq!(r["total"], json!(1), "{r}");
     }
     for (id, keep) in [("a", true), ("b", false)] {
         let del = json!({"type": "delete_agent", "id": id, "keep_memory": keep});
@@ -1605,6 +1838,10 @@ async fn keep_memory_leaves_the_file_of_a_store_in_the_deleted_subtree() {
         assert_eq!(r["deleted"], json!(true), "{r}");
     }
     assert!(tmp.path().join("a.db").exists(), "kept");
+    // #1356: with every row in it, its WAL folded by the connection that closed last
+    for beside in ["a.db-wal", "a.db-shm"] {
+        assert!(!tmp.path().join(beside).exists(), "{beside}");
+    }
     assert!(
         !tmp.path().join("b.db").exists(),
         "a plain delete removes it"
@@ -1617,26 +1854,16 @@ async fn a_prune_that_leaves_no_row_takes_the_bytes() {
     let tmp = tempfile::TempDir::new().unwrap();
     let k = kernel(tmp.path());
     add_store(&k, "mem.db");
-    let (mem, alice) = (AgentId::from("mem"), AgentId::from("alice"));
-    let bytes = |payload: Value, data: Vec<u8>| {
-        fantastic_kernel::test_support::bookkeeping_for_with_body(
-            &k,
-            &mem,
-            &alice,
-            payload,
-            fantastic_kernel::Blob::key("data", data),
-        )
-    };
     let rows =
         json!({"type": "append", "rows": [{"id": 1, "content": "x"}, {"id": 2, "content": "y"}]});
     call(&k, "mem", rows, Some("alice")).await;
     let put = json!({"type": "put_bytes", "ref": "img-1", "media_type": "image/png"});
-    bytes(put, vec![1, 0, 2]).await.expect("the store is up");
+    bytes(&k, put, vec![1, 0, 2]).await;
     for (before, held) in [(2, true), (3, false)] {
         let prune = json!({"type": "prune", "before_id": before});
         call(&k, "mem", prune, Some("alice")).await;
-        let got = bytes(json!({"type": "get_bytes", "ref": "img-1"}), Vec::new()).await;
-        let got = got.expect("the store is up").body_bytes().is_some();
+        let get = json!({"type": "get_bytes", "ref": "img-1"});
+        let got = bytes(&k, get, Vec::new()).await.body_bytes().is_some();
         assert_eq!(got, held, "below {before}");
     }
 }
