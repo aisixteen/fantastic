@@ -725,9 +725,12 @@ async fn folds_at_a_small_window_and_every_pass_answers() {
     // how-to moves the window with the block.
     let block = as_agent(backend.clone(), async {
         let me = crate::assembly::self_reflect(&backend, &kernel).await;
-        let rows = crate::memory::load_history(&backend, &kernel, false)
+        let rows: Vec<crate::row::Row> = crate::memory::load_history(&backend, &kernel, false)
             .await
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .into_iter()
+            .map(Into::into)
+            .collect();
         crate::assembly::refreshed(&backend, &kernel).await;
         crate::assembly::system_content(
             &backend,

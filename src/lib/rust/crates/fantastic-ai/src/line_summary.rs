@@ -74,10 +74,10 @@ pub fn last_in(text: &str) -> Option<String> {
 /// `context_forget`) adds no line. `None` when the record does not offer the call, or
 /// no answer the stretch covers writes a line.
 #[must_use]
-pub fn of_span(
+pub fn of_span<R: crate::row::AsRow>(
     agent_id: &AgentId,
     kernel: &Kernel,
-    rows: &[Value],
+    rows: &[R],
     idxs: &[usize],
 ) -> Option<String> {
     if !offered(&crate::helpers::agent_meta(agent_id, kernel)) {
@@ -85,7 +85,7 @@ pub fn of_span(
     }
     covered_leaves(rows, idxs)
         .into_iter()
-        .map(|i| &rows[i])
+        .map(|i| rows[i].stored())
         .filter(|r| crate::folds::row_role(r) == "assistant")
         .filter_map(|r| last_in(crate::folds::row_content(r)))
         .next_back()
@@ -94,9 +94,8 @@ pub fn of_span(
 /// The non-fold rows `rows[idxs]` covers, as indices into `rows`, in order: a fold
 /// member is replaced by the rows its `refs` name, recursively. A ref not in `rows` is
 /// skipped; a row reached twice is read once.
-fn covered_leaves(rows: &[Value], idxs: &[usize]) -> Vec<usize> {
-    let by_id: std::collections::HashMap<i64, usize> = rows
-        .iter()
+fn covered_leaves<R: crate::row::AsRow>(rows: &[R], idxs: &[usize]) -> Vec<usize> {
+    let by_id: std::collections::HashMap<i64, usize> = crate::row::values(rows)
         .enumerate()
         .filter_map(|(i, r)| crate::folds::row_id(r).map(|id| (id, i)))
         .collect();
@@ -107,8 +106,9 @@ fn covered_leaves(rows: &[Value], idxs: &[usize]) -> Vec<usize> {
         if !seen.insert(i) {
             continue;
         }
-        if crate::folds::is_fold(&rows[i]) {
-            let refs = crate::folds::refs_of(&rows[i]);
+        let row = rows[i].stored();
+        if crate::folds::is_fold(row) {
+            let refs = crate::folds::refs_of(row);
             stack.extend(refs.iter().rev().filter_map(|id| by_id.get(id).copied()));
         } else {
             out.push(i);

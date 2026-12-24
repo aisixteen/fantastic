@@ -36,9 +36,9 @@ pub const UNEMBED_KIND: &str = "unembed";
 /// ids that are on show, oldest first: an embed adds its agent once, an unembed
 /// removes it. The id is the row's `content` (a digest's `head`).
 #[must_use]
-pub fn cards(rows: &[Value]) -> Vec<String> {
+pub fn cards<R: crate::row::AsRow>(rows: &[R]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for r in rows {
+    for r in crate::row::values(rows) {
         let kind = r.get("kind").and_then(Value::as_str);
         if kind != Some(EMBED_KIND) && kind != Some(UNEMBED_KIND) {
             continue;
@@ -87,7 +87,7 @@ where
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
     crate::steps::refreshed(agent_id, kernel, rec, move |rec, head| async move {
-        let live = head.map(|h| cards(&h.into_iter().filter(is_card_row).collect::<Vec<_>>()));
+        let live = head.map(|h| cards(&h));
         next(rec, live).await;
     })
     .await;

@@ -76,8 +76,8 @@ pub(crate) fn model_of<N: FnOnce() -> Option<String>>(
 }
 
 /// The `attributes.model` of the newest assistant row among `rows`.
-pub(crate) fn newest_model_in(rows: &[Value]) -> Option<String> {
-    rows.iter()
+pub(crate) fn newest_model_in<R: crate::row::AsRow>(rows: &[R]) -> Option<String> {
+    crate::row::values(rows)
         .rev()
         .find(|r| r.get("role").and_then(Value::as_str) == Some("assistant"))?
         .get("attributes")?

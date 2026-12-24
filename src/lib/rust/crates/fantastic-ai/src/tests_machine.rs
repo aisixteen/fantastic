@@ -915,7 +915,8 @@ fn a_corrected_answer_leaves_its_words_and_nothing_else() {
                 r
             })
             .collect();
-        let (left, gone) = crate::machine::without_corrected(stored.clone(), d);
+        let read = stored.iter().cloned().map(Into::into).collect();
+        let (left, gone) = crate::machine::without_corrected(read, d);
         let got: Vec<(&str, &str, String)> = left
             .iter()
             .map(|r| {

@@ -23,6 +23,7 @@ use fantastic_kernel::{AgentId, Item, Kernel, Outcome, Status};
 use serde_json::{json, Value};
 
 use crate::memory::MemResult;
+use crate::row::Row;
 
 /// ONE PLUMBING CALL, as a step: `item` goes out through [`Kernel::call`], and its
 /// settle runs `next` with `rec`, the record the step hands on. A call refused at its
@@ -88,7 +89,8 @@ pub(crate) async fn call_for<R, F, Fut>(
 /// ONE CALL TO THE AGENT'S OWN MEMORY STORE, as a step: `payload` (and the request
 /// body at `data`, for the byte verbs) to the store the record names, as the agent; the
 /// next step gets the reply checked — a missing store, a refusal or a failed dispatch is
-/// the `Err` — and the reply body beside it.
+/// the `Err` — and the reply body beside it. It goes out once the rows of an agent deleted
+/// under this id are gone ([`crate::memory::purging`]).
 pub(crate) async fn store<R, F, Fut>(
     self_id: &AgentId,
     kernel: &Arc<Kernel>,
@@ -105,11 +107,23 @@ pub(crate) async fn store<R, F, Fut>(
         Ok(r) => r,
         Err(e) => return next(rec, Err(e)).await,
     };
-    let me = self_id.clone();
-    call(kernel, item, rec, move |rec, out| async move {
-        next(rec, crate::memory::checked(&me, &sid, &verb, out)).await;
-    })
-    .await;
+    let (me, k) = (self_id.clone(), Arc::clone(kernel));
+    let sent = async move {
+        call(&k, item, rec, move |rec, out| async move {
+            next(rec, crate::memory::checked(&me, &sid, &verb, out)).await;
+        })
+        .await;
+    };
+    match crate::memory::purging(self_id, kernel) {
+        None => sent.await,
+        // the step ends here; the wait is a task of its own
+        Some(purged) => {
+            fantastic_kernel::spawn_inherit(async move {
+                purged.await;
+                sent.await;
+            });
+        }
+    }
 }
 
 /// [`store`], or — `by` an asker — the same call sent FOR that asker ([`call_for`]): sent
@@ -212,7 +226,7 @@ pub(crate) async fn append_kept<R, F, Fut>(
 pub(crate) async fn history<R, F, Fut>(self_id: &AgentId, kernel: &Arc<Kernel>, rec: R, next: F)
 where
     R: Send + 'static,
-    F: FnOnce(R, MemResult<Vec<Value>>) -> Fut + Send + 'static,
+    F: FnOnce(R, MemResult<Vec<Row>>) -> Fut + Send + 'static,
     Fut: Future<Output = ()> + Send + 'static,
 {
     let own = self_id.as_str().to_string();
@@ -233,7 +247,7 @@ pub(crate) fn refreshed<R, F, Fut>(
 ) -> futures_util::future::BoxFuture<'static, ()>
 where
     R: Send + 'static,
-    F: FnOnce(R, MemResult<Vec<Value>>) -> Fut + Send + 'static,
+    F: FnOnce(R, MemResult<Vec<Row>>) -> Fut + Send + 'static,
     Fut: Future<Output = ()> + Send + 'static,
 {
     let (me, k) = (self_id.clone(), Arc::clone(kernel));
@@ -247,7 +261,7 @@ where
             None,
             rec,
             move |rec, r| async move {
-                match r.map(|(res, _)| read.merge(&me2, &k2, &res)) {
+                match r.map(|(res, _)| read.merge(&me2, &k2, res)) {
                     Ok(Some(head)) => next(rec, Ok(head)).await,
                     // the cache was dropped meanwhile: read again, whole
                     Ok(None) => refreshed(&me2, &k2, rec, next).await,
@@ -277,7 +291,7 @@ where
 pub(crate) async fn whole<R, F, Fut>(self_id: &AgentId, kernel: &Arc<Kernel>, rec: R, next: F)
 where
     R: Send + 'static,
-    F: FnOnce(R, MemResult<Vec<Value>>) -> Fut + Send + 'static,
+    F: FnOnce(R, MemResult<Vec<Row>>) -> Fut + Send + 'static,
     Fut: Future<Output = ()> + Send + 'static,
 {
     let own = self_id.as_str().to_string();
@@ -286,7 +300,13 @@ where
         kernel,
         json!({"type": "read"}),
         rec,
-        move |rec, r| next(rec, r.map(|rows| crate::memory::chat_rows(rows, &own))),
+        move |rec, r| {
+            let shared = |rows: Vec<Value>| rows.into_iter().map(Row::from).collect();
+            next(
+                rec,
+                r.map(|rows| crate::memory::chat_rows(shared(rows), &own)),
+            )
+        },
     )
     .await;
 }
@@ -312,7 +332,7 @@ pub(crate) async fn rows<R, F, Fut>(
         None,
         rec,
         move |rec, r| async move {
-            next(rec, r.map(|(res, _)| crate::memory::rows_of(&res, &me))).await;
+            next(rec, r.map(|(res, _)| crate::memory::rows_of(res, &me))).await;
         },
     )
     .await;
@@ -323,13 +343,13 @@ pub(crate) async fn rows<R, F, Fut>(
 pub(crate) async fn head<R, F, Fut>(self_id: &AgentId, kernel: &Arc<Kernel>, rec: R, next: F)
 where
     R: Send + 'static,
-    F: FnOnce(R, MemResult<Vec<Value>>) -> Fut + Send + 'static,
+    F: FnOnce(R, MemResult<Vec<Row>>) -> Fut + Send + 'static,
     Fut: Future<Output = ()> + Send + 'static,
 {
     if let Some(h) = crate::memory::cached_head(self_id, kernel) {
         return next(rec, Ok(h)).await;
     }
-    let read = crate::memory::HeadRead::Whole;
+    let read = crate::memory::HeadRead::whole(self_id, kernel);
     let (me, k) = (self_id.clone(), Arc::clone(kernel));
     store(
         self_id,
@@ -338,7 +358,7 @@ where
         None,
         rec,
         move |rec, r| async move {
-            let head = r.map(|(res, _)| read.merge(&me, &k, &res).unwrap_or_default());
+            let head = r.map(|(res, _)| read.merge(&me, &k, res).unwrap_or_default());
             next(rec, head).await;
         },
     )

@@ -122,9 +122,9 @@ fn re_of(q: &Value) -> i64 {
 
 /// THE PARSER: the questions `rows` (oldest first) leave open — asked, and no answer after.
 #[must_use]
-pub fn open_in(rows: &[Value], own: &str) -> BTreeMap<i64, Value> {
+pub fn open_in<R: crate::row::AsRow>(rows: &[R], own: &str) -> BTreeMap<i64, Value> {
     let mut open = BTreeMap::new();
-    for r in rows {
+    for r in crate::row::values(rows) {
         for q in asks_in(r, own) {
             open.insert(re_of(&q), q);
         }
@@ -138,9 +138,9 @@ pub fn open_in(rows: &[Value], own: &str) -> BTreeMap<i64, Value> {
 /// The ids of the rows of `rows` that hold a question still open: what a fold, a strip and
 /// a cut leave in place.
 #[must_use]
-pub fn held_rows(rows: &[Value], own: &str) -> HashSet<i64> {
+pub fn held_rows<R: crate::row::AsRow>(rows: &[R], own: &str) -> HashSet<i64> {
     let open = open_in(rows, own);
-    rows.iter()
+    crate::row::values(rows)
         .filter(|r| asks_in(r, own).iter().any(|q| open.contains_key(&re_of(q))))
         .filter_map(crate::folds::row_id)
         .collect()

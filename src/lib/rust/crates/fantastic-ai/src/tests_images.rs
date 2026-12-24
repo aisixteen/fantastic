@@ -716,7 +716,7 @@ fn the_failed_image_recall_text_names_the_row_and_the_error_and_not_the_message(
 #[test]
 fn a_row_without_images_attaches_nothing() {
     let kernel = Arc::new(Kernel::new());
-    let rows = vec![json!({"id": 7, "role": "user", "content": "plain"})];
+    let rows = vec![json!({"id": 7, "role": "user", "content": "plain"}).into()];
     assert!(
         crate::route::images_of_row(&AgentId::from("no_img_probe"), &kernel, &rows, 7).is_none()
     );

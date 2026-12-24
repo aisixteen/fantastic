@@ -721,11 +721,11 @@ pub async fn derive_reaction<R, F, Fut>(
 /// Pure, so the SHAPES it recognizes can be pinned. It reads exactly what
 /// dispatch reads: an UNTERMINATED envelope is no call, so it
 /// is no reaction either.
-pub fn reaction_from(self_id: &str, rows: &[Value]) -> Value {
+pub fn reaction_from<R: crate::row::AsRow>(self_id: &str, rows: &[R]) -> Value {
     let mut recalled = false;
     let mut persisted = false;
     let mut recall_count: u64 = 0;
-    for m in rows {
+    for m in crate::row::values(rows) {
         if m.get("role").and_then(Value::as_str) != Some("assistant")
             || m.get("kind").and_then(Value::as_str) == Some("attempt")
         {

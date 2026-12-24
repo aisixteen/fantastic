@@ -24,6 +24,7 @@ use crate::machine::{
 };
 use crate::model_format::pass::{Pass, Pending};
 use crate::route::header::{blocks as reply_blocks, reply};
+use crate::row::{AsRow, Row};
 use crate::strategies::fold::{fold_down, fold_row, summarize_span, summary_title};
 use crate::strategies::strip::LOW;
 use crate::strategies::ProjectionCtx;
@@ -82,7 +83,10 @@ pub(crate) async fn grep(
         (args, settle),
         move |(args, settle), r| async move {
             match r {
-                Ok(rows) => search(&me, &k, args, model_window, rows, settle).await,
+                Ok(rows) => {
+                    let rows = rows.into_iter().map(Row::from).collect();
+                    search(&me, &k, args, model_window, rows, settle).await;
+                }
                 Err(e) => settle.with(Err::<Value, _>(e)),
             }
         },
@@ -302,7 +306,7 @@ async fn search(
     kernel: &Arc<Kernel>,
     args: crate::declared::Grep,
     model_window: i64,
-    rows: Vec<Value>,
+    rows: Vec<Row>,
     settle: crate::steps::Settle,
 ) {
     let q = args.query.to_lowercase();
@@ -371,7 +375,7 @@ async fn search(
         }
         let held = holder.get(pid);
         let mut lab = labels(
-            held.map(|(i, _, _)| &rows[*i]),
+            held.map(|(i, _, _)| &*rows[*i]),
             agent_id,
             false,
             held.map(|(_, a, v)| (a.clone(), v.clone())),
@@ -395,7 +399,7 @@ async fn search(
                 );
             let held = holder.get(&pid);
             let mut lab = labels(
-                held.map(|(i, _, _)| &rows[*i]),
+                held.map(|(i, _, _)| &*rows[*i]),
                 agent_id,
                 false,
                 held.map(|(_, a, v)| (a.clone(), v.clone())),
@@ -493,7 +497,7 @@ async fn search(
             order.sort_unstable_by(|a, b| b.cmp(a));
             order.dedup();
             for i in order {
-                let row = &rows[i];
+                let row: &Value = &rows[i];
                 let rid = row.get("id").cloned().unwrap_or(Value::Null);
                 for (n, line) in thought.remove(&i).unwrap_or_default() {
                     hits.push((
@@ -533,6 +537,7 @@ async fn search(
             }
             let (kept, cut) = fit_reply(
                 &found.matches,
+                Value::clone,
                 inline_cap(&agent_meta(&me, &k), model_window),
                 Some(found.limit as i64),
                 crate::model_format::dialect_of(&me, &k),
@@ -726,9 +731,9 @@ async fn new_thread(
 /// The persisted view entry for a row the view keeps: its id and resolution, and
 /// its body when a trimmer changed it, so the next pass renders the same message
 /// the model saw before the fold.
-pub(crate) fn kept_entry(row: &Value, msg: &Value, res: &str) -> Value {
+pub(crate) fn kept_entry(row: &Row, msg: &Value, res: &str) -> Value {
     let mut e = json!({"id": row_id(row), "res": res});
-    if msg != &crate::view::apply_res(row, res) {
+    if msg != &apply_res(&row.shown(), res) {
         e["content"] = msg["content"].clone();
     }
     e
@@ -887,7 +892,7 @@ fn plan_fold(
     pass: &Pass,
     agent_id: &AgentId,
     kernel: &Arc<Kernel>,
-    rows: &[Value],
+    rows: &[Row],
     view_doc: Option<&Map<String, Value>>,
     (from, to): (Option<i64>, Option<i64>),
     summary: Option<&str>,
@@ -1081,7 +1086,7 @@ pub(crate) async fn context_forget(
                         crate::steps::head(&me3, &k3, settle, move |settle, fresh| async move {
                             settle.with(fresh.map(|fresh| {
                         use crate::folds::{is_fold, own_anchor};
-                        let left: Vec<&Value> = fresh.iter().filter(|r| is_fold(r)).collect();
+                        let left: Vec<&Row> = fresh.iter().filter(|r| is_fold(r)).collect();
                         let lost = left.iter().filter(|f| own_anchor(f).is_none()).count();
                         json!({"pruned": pruned, "kept_folds": left.len(), "unanchored": lost})
                     }));
@@ -1122,19 +1127,19 @@ pub(crate) async fn context_forget(
 /// already summarise, every view row but the one in force, and (on request) the rows
 /// behind the last clear.
 fn forgettable(
-    head_rows: &[Value],
+    head_rows: &[Row],
     everything: &[Value],
     include_cleared: bool,
 ) -> std::collections::BTreeSet<i64> {
     use crate::folds::{chains, is_fold, is_open, own_anchor, refs_of};
     use crate::memory::{BOOKKEEPING, CHAT_ROLES};
     let kind = |r: &Value| r.get("kind").and_then(Value::as_str).map(str::to_string);
-    let by_id: std::collections::HashMap<i64, &Value> = head_rows
+    let by_id: std::collections::HashMap<i64, &Row> = head_rows
         .iter()
         .filter_map(|r| row_id(r).map(|id| (id, r)))
         .collect();
-    let head_folds: Vec<&Value> = head_rows.iter().filter(|r| is_fold(r)).collect();
-    let rows: Vec<Value> = head_rows
+    let head_folds: Vec<&Row> = head_rows.iter().filter(|r| is_fold(r)).collect();
+    let rows: Vec<Row> = head_rows
         .iter()
         .filter(|r| !kind(r).is_some_and(|k| BOOKKEEPING.contains(&k.as_str())))
         .filter(|r| {
@@ -1180,7 +1185,7 @@ fn forgettable(
         .iter()
         .rev()
         .find(|r| kind(r).as_deref() == Some("view"))
-        .and_then(row_id);
+        .and_then(|r| row_id(r));
     doomed.extend(
         everything
             .iter()
@@ -1364,7 +1369,7 @@ enum RecallPlan {
 fn reckon_recall(
     pass: Option<&Pass>,
     at: &Recall,
-    rows_in: Vec<Value>,
+    rows_in: Vec<Row>,
 ) -> Result<RecallPlan, crate::assembly::BlockFail> {
     let (agent_id, kernel, decl, model_window, client_id, unread, me) = (
         &at.agent_id,
@@ -1382,7 +1387,7 @@ fn reckon_recall(
     // A COMPACTED VIEW IS REBUILT FROM ITSELF: its notice stands for every row it left out, so
     // the notice, the rows it lists and the rows after them are the history, not the store
     let is_notice = |r: &Value| r.get("kind").and_then(Value::as_str) == Some("compaction");
-    let mut notice: Option<Value> = None;
+    let mut notice: Option<Row> = None;
     if let Some(listed) =
         listed_entries(&rows, stored.as_ref()).filter(|l| is_notice(&rows[l[0].idx]))
     {
@@ -1444,7 +1449,7 @@ fn reckon_recall(
             folds = f;
         }
     }
-    let mut view: Vec<Value> = recalls_first(
+    let mut view: Vec<Row> = recalls_first(
         fold_render(&rows)
             .into_iter()
             .filter(|r| row_id(r).is_some())

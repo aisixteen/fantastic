@@ -31,6 +31,7 @@ use crate::memory::MemoryStoreError;
 use crate::model_format::cache::View;
 use crate::model_format::pass::{Mode, Pass};
 use crate::provider::{Provider, ProviderError};
+use crate::row::Row;
 use crate::state::{state_for, Arrival, BackendState, CurrentEntry};
 use crate::stream_parts::{cut_marker, PartSplitter};
 use crate::think::THINKING_CUT;
@@ -158,7 +159,7 @@ pub(crate) struct Run {
     /// Link failures retried so far (`transport_retries`).
     retried: u32,
     /// The conversation the pass reads, as its history step read it ([`gather`]).
-    history: crate::memory::MemResult<Vec<Value>>,
+    history: crate::memory::MemResult<Vec<Row>>,
     /// The agent's own `reflect`, as its reflect step read it: the system block's self.
     me: Value,
     /// A test that drives one pass reads how it ended here, and its answer is not routed.
@@ -311,7 +312,7 @@ impl Begin {
     /// The history read: a tail that arrived while the previous pass worked (stored before
     /// its answer row; in the sent order it follows that answer) gets the wake notice after
     /// it (a step), then the run is built.
-    async fn read(self, rows: crate::memory::MemResult<Vec<Value>>) {
+    async fn read(self, rows: crate::memory::MemResult<Vec<Row>>) {
         // a `stop` meanwhile ended the pass: nothing of it goes on
         if !crate::life::is_current(&self.kernel, &self.self_id, self.epoch) {
             return;
@@ -596,7 +597,7 @@ impl Prep {
     /// THE ASSEMBLY over `store`, the history the pass read: the view over it (the tail
     /// is its newest rows), the projection that fits it to the window, and the cache
     /// marks; then the first request.
-    async fn assemble(self, store: crate::memory::MemResult<Vec<Value>>) {
+    async fn assemble(self, store: crate::memory::MemResult<Vec<Row>>) {
         if !crate::life::is_current(&self.run.kernel, &self.run.self_id, self.run.epoch) {
             return;
         }
@@ -652,7 +653,7 @@ impl Prep {
                            _: &mut (
             Run,
             (crate::caching::Caching, Option<i64>),
-            crate::memory::MemResult<Vec<Value>>,
+            crate::memory::MemResult<Vec<Row>>,
         )| {
             need.iter()
                 .map(|(pid, block)| {
@@ -732,7 +733,7 @@ impl Prep {
         run: Run,
         caching: (crate::caching::Caching, Option<i64>),
         pass: Pass,
-        store: crate::memory::MemResult<Vec<Value>>,
+        store: crate::memory::MemResult<Vec<Row>>,
     ) {
         let (messages, store_len, newest) = match assembled(&run, caching.0, store) {
             Ok(a) => a,
@@ -861,7 +862,7 @@ impl PassRec {
 fn assembled(
     run: &Run,
     caching: crate::caching::Caching,
-    store: crate::memory::MemResult<Vec<Value>>,
+    store: crate::memory::MemResult<Vec<Row>>,
 ) -> Result<(Vec<Value>, usize, Option<Value>), GenFailure> {
     let (kernel, self_id, state) = (&run.kernel, &run.self_id, &run.state);
     let store = store?;

@@ -12,7 +12,8 @@
 //! the first pass after boot, and then kept in RAM WRITE-THROUGH: every row is
 //! appended to the store FIRST and enters the cache only when the store took it, so
 //! the cache never holds what the store does not. Reads that reach behind the head
-//! (recall, grep, `history {fold}`) go to the store.
+//! (recall, grep, `history {fold}`) go to the store. The rows are SHARED ([`crate::row`]): who
+//! reads the head takes pointers, never a copy of the conversation (#1357).
 //!
 //! BODIES ARE NEVER PERSISTED. A reply too large to inline is kept in RAM under its
 //! pid for this incarnation only; what the store keeps is the reply's `origin`
@@ -20,6 +21,8 @@
 //! re-reads.
 
 use std::collections::{BTreeMap, HashMap};
+use std::future::Future;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use fantastic_bundle::{py_json_dumps, quote_str};
@@ -27,6 +30,7 @@ use fantastic_kernel::{AgentId, Item, Kernel};
 use serde_json::{json, Map, Value};
 
 use crate::helpers::agent_meta;
+use crate::row::{values, AsRow, Row};
 
 /// The memory store is missing, refused, or unreachable — fail fast. `MemoryStoreError(RuntimeError)`.
 #[derive(Debug, Clone)]
@@ -69,7 +73,13 @@ pub(crate) type StoreReply = (Map<String, Value>, Option<fantastic_kernel::Bytes
 #[derive(Default)]
 pub struct Mem {
     /// One lock for every chat of the kernel, so a head is copied outside it (#1319).
-    pub(crate) heads: Mutex<HashMap<String, Arc<Vec<Value>>>>,
+    pub(crate) heads: Mutex<HashMap<String, Arc<Vec<Row>>>>,
+    /// `agent → the whole reads of its head now out` ([`WholeRead`]). Locked under `heads`.
+    reading: Mutex<HashMap<String, Reading>>,
+    /// How many whole reads went out so far: the number of the next.
+    whole_reads: AtomicU64,
+    /// `agent → the purge of its rows`, while it is out ([`purge`]): it ends when its sender goes.
+    purges: Mutex<HashMap<String, tokio::sync::watch::Receiver<()>>>,
     /// `agent → [(pid, body)]`, in the order the bodies arrived.
     pub(crate) bodies: Mutex<HashMap<String, Vec<(i64, String)>>>,
     /// `agent → pids` whose body was dropped past [`HELD_BODIES_CAP`] (a grep names them gone).
@@ -119,6 +129,9 @@ pub(crate) async fn store_item(
     body: Option<Vec<u8>>,
 ) -> MemResult<StoreReply> {
     let (item, sid, verb) = store_request(self_id, kernel, payload, body)?;
+    if let Some(purged) = purging(self_id, kernel) {
+        purged.await;
+    }
     let out = fantastic_kernel::test_support::settled(kernel, vec![item])
         .await
         .remove(0);
@@ -245,19 +258,21 @@ impl Completed for fantastic_kernel::Status {
     }
 }
 
-pub(crate) fn rows_of(res: &Map<String, Value>, self_id: &AgentId) -> Vec<Value> {
-    res.get("rows")
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .map(|r| {
-                    let mut m = r.as_object().cloned().unwrap_or_default();
-                    m.insert("agent".to_string(), Value::from(self_id.0.clone()));
-                    Value::Object(m)
-                })
-                .collect()
+/// The rows of a store's answer, taken out of it, each tagged with the agent.
+pub(crate) fn rows_of(mut res: Map<String, Value>, self_id: &AgentId) -> Vec<Value> {
+    let Some(Value::Array(rows)) = res.remove("rows") else {
+        return Vec::new();
+    };
+    rows.into_iter()
+        .map(|r| {
+            let mut m = match r {
+                Value::Object(m) => m,
+                _ => Map::new(),
+            };
+            m.insert("agent".to_string(), Value::from(self_id.0.clone()));
+            Value::Object(m)
         })
-        .unwrap_or_default()
+        .collect()
 }
 
 /// The store holds this agent's conversation AND its view rows. The CONVERSATION
@@ -281,15 +296,22 @@ fn is_trace(r: &Value) -> bool {
 #[cfg(any(test, feature = "test-support"))]
 pub async fn head(self_id: &AgentId, kernel: &Arc<Kernel>) -> MemResult<Vec<Value>> {
     if let Some(h) = cached_head(self_id, kernel) {
-        return Ok(h);
+        return Ok(plain(&h));
     }
-    let read = HeadRead::Whole;
+    let read = HeadRead::whole(self_id, kernel);
     let res = store_call(self_id, kernel, read.payload()).await?;
-    Ok(read.merge(self_id, kernel, &res).unwrap_or_default())
+    let head = read.merge(self_id, kernel, res).unwrap_or_default();
+    Ok(plain(&head))
+}
+
+/// TESTS: `rows` as plain values, as their readers see them.
+#[cfg(any(test, feature = "test-support"))]
+fn plain(rows: &[Row]) -> Vec<Value> {
+    rows.iter().map(|r| r.shown().into_owned()).collect()
 }
 
 /// The head cache as it is, when it is loaded (no store read).
-pub(crate) fn cached_head(self_id: &AgentId, kernel: &Kernel) -> Option<Vec<Value>> {
+pub(crate) fn cached_head(self_id: &AgentId, kernel: &Kernel) -> Option<Vec<Row>> {
     let head = mem(kernel)
         .heads
         .lock()
@@ -299,12 +321,57 @@ pub(crate) fn cached_head(self_id: &AgentId, kernel: &Kernel) -> Option<Vec<Valu
     head.map(Arc::unwrap_or_clone)
 }
 
+/// The whole reads of one chat's head now out, by number, and the rows stored since the first
+/// of them went out: such a read may have begun before a row, and no head holds the row yet.
+#[derive(Default)]
+struct Reading {
+    out: Vec<u64>,
+    late: Vec<Row>,
+}
+
+/// ONE WHOLE READ of a chat's head, out from [`HeadRead::whole`] until it is dropped. What it
+/// reads becomes the head only while it is among the reads out: a chat's delete and the drop of
+/// its head ([`forget`], [`forget_head`]) take them all back.
+pub(crate) struct WholeRead {
+    mem: Arc<Mem>,
+    chat: String,
+    number: u64,
+}
+
+impl Drop for WholeRead {
+    fn drop(&mut self) {
+        let Ok(mut reading) = self.mem.reading.lock() else {
+            return;
+        };
+        if let Some(r) = reading.get_mut(&self.chat) {
+            r.out.retain(|n| *n != self.number);
+            if r.out.is_empty() {
+                reading.remove(&self.chat);
+            }
+        }
+    }
+}
+
+/// `row`, which the store holds, taken into the head `h`, once: a head read that went out while
+/// the row was stored may have it already (#795). A `clear` starts the head anew.
+fn take_in(h: &mut Arc<Vec<Row>>, row: &Row) {
+    let id = row.get("id").and_then(Value::as_i64);
+    if id.is_some() && h.iter().any(|x| x.get("id").and_then(Value::as_i64) == id) {
+        return;
+    }
+    let h = Arc::make_mut(h);
+    if kind_of(row) == Some("clear") {
+        h.clear();
+    }
+    h.push(row.clone());
+}
+
 /// The read that brings the head cache up to the store: the WHOLE head (from the last
 /// `clear`) when none is cached, else the rows AFTER its newest id
 /// ([`refresh_head`]).
 pub(crate) enum HeadRead {
     /// No head cached: it is read from the last `clear` on.
-    Whole,
+    Whole(WholeRead),
     /// The rows after `newest`, merged by id into the cached head (`ids`).
     After { newest: i64, ids: Vec<i64> },
 }
@@ -325,16 +392,33 @@ pub(crate) fn head_read(self_id: &AgentId, kernel: &Kernel) -> HeadRead {
         Some(newest) => HeadRead::After { newest, ids },
         None => {
             heads.remove(&self_id.0);
-            HeadRead::Whole
+            HeadRead::whole(self_id, kernel)
         }
     }
 }
 
 impl HeadRead {
+    /// A whole read, out from now on. Of a chat deleted already (a step of it that still runs)
+    /// nothing is taken into memory: nothing would drop it again (#1357).
+    pub(crate) fn whole(self_id: &AgentId, kernel: &Kernel) -> Self {
+        let mem = mem(kernel);
+        let number = mem.whole_reads.fetch_add(1, Ordering::Relaxed);
+        if !fantastic_kernel::lifecycle::deleted(kernel, self_id) {
+            let mut reading = mem.reading.lock().expect("reading poisoned");
+            let r = reading.entry(self_id.0.clone()).or_default();
+            r.out.push(number);
+        }
+        Self::Whole(WholeRead {
+            mem,
+            chat: self_id.0.clone(),
+            number,
+        })
+    }
+
     /// The store call that reads it.
     pub(crate) fn payload(&self) -> Value {
         match self {
-            Self::Whole => json!({"type": "read", "from_last_kind": "clear"}),
+            Self::Whole(_) => json!({"type": "read", "from_last_kind": "clear"}),
             Self::After { newest, .. } => json!({"type": "read", "after": newest}),
         }
     }
@@ -346,23 +430,33 @@ impl HeadRead {
         &self,
         self_id: &AgentId,
         kernel: &Kernel,
-        res: &Map<String, Value>,
-    ) -> Option<Vec<Value>> {
+        res: Map<String, Value>,
+    ) -> Option<Vec<Row>> {
         let m = mem(kernel);
         match self {
-            Self::Whole => {
+            Self::Whole(read) => {
                 // TRACE ROWS ARE NO PART OF THE HEAD (#766): the head does not grow by the cap
-                let h: Arc<Vec<Value>> = Arc::new(
+                let mut h: Arc<Vec<Row>> = Arc::new(
                     rows_of(res, self_id)
                         .into_iter()
                         .filter(|r| !is_trace(r))
+                        .map(Row::from)
                         .collect(),
                 );
-                m.heads
-                    .lock()
-                    .expect("heads poisoned")
-                    .entry(self_id.0.clone())
-                    .or_insert_with(|| Arc::clone(&h));
+                let mut heads = m.heads.lock().expect("heads poisoned");
+                let mut reading = m.reading.lock().expect("reading poisoned");
+                // not among the reads out any more: its rows stay with this reader
+                let out = reading
+                    .get_mut(&self_id.0)
+                    .filter(|r| r.out.contains(&read.number));
+                if let (Some(r), false) = (out, heads.contains_key(&self_id.0)) {
+                    for row in std::mem::take(&mut r.late) {
+                        take_in(&mut h, &row);
+                    }
+                    heads.insert(self_id.0.clone(), Arc::clone(&h));
+                }
+                drop(reading);
+                drop(heads);
                 Some(Arc::unwrap_or_clone(h))
             }
             Self::After { ids, .. } => {
@@ -386,7 +480,7 @@ impl HeadRead {
                     if let Some(i) = rid {
                         seen.insert(i);
                     }
-                    h.push(r);
+                    h.push(Row::from(r));
                 }
                 let h = Arc::clone(h);
                 drop(heads);
@@ -405,10 +499,16 @@ impl HeadRead {
 /// TESTS: a pass reads it as a step ([`crate::steps`]).
 #[cfg(any(test, feature = "test-support"))]
 pub async fn refresh_head(self_id: &AgentId, kernel: &Arc<Kernel>) -> MemResult<Vec<Value>> {
+    refreshed(self_id, kernel).await.map(|h| plain(&h))
+}
+
+/// TESTS: [`refresh_head`]'s rows, shared.
+#[cfg(any(test, feature = "test-support"))]
+async fn refreshed(self_id: &AgentId, kernel: &Arc<Kernel>) -> MemResult<Vec<Row>> {
     loop {
         let read = head_read(self_id, kernel);
         let res = store_call(self_id, kernel, read.payload()).await?;
-        if let Some(h) = read.merge(self_id, kernel, &res) {
+        if let Some(h) = read.merge(self_id, kernel, res) {
             return Ok(h);
         }
     }
@@ -429,23 +529,23 @@ pub async fn load_history(
 ) -> MemResult<Vec<Value>> {
     let rows = if behind {
         let res = store_call(self_id, kernel, json!({"type": "read"})).await?;
-        rows_of(&res, self_id)
+        rows_of(res, self_id).into_iter().map(Row::from).collect()
     } else {
-        refresh_head(self_id, kernel).await?
+        refreshed(self_id, kernel).await?
     };
-    Ok(chat_rows(rows, self_id.as_str()))
+    Ok(plain(&chat_rows(rows, self_id.as_str())))
 }
 
 /// The conversation among stored `rows`: its messages, in order, each reply block carrying
 /// what the model kept of it ([`load_history`]).
-pub(crate) fn chat_rows(rows: Vec<Value>, own: &str) -> Vec<Value> {
+pub(crate) fn chat_rows(rows: Vec<Row>, own: &str) -> Vec<Row> {
     // THE CONVERSATION IS ITS MESSAGES — rows with a chat `role`. The agent may also
     // `append` a row of its own straight to its store (a note to itself); that row
     // is memory, not a message: it stays in the store, `grep` finds it, the view never
     // renders it as a message it cannot be.
     // WHAT THE MODEL KEPT (#641): each `keep` row's summary rides on the reply block it
-    // names, in `attributes.keep` (the newest before the block's first send); never rendered
-    // but by the fold.
+    // names ([`Row::keep`]; the newest before the block's first send); never rendered but by
+    // the fold.
     // A FOLD KEEPS THE FORM IT WAS FIRST SENT IN (#960): only a keep stored before that send
     let kept: Vec<(i64, i64, Value)> = rows
         .iter()
@@ -458,7 +558,7 @@ pub(crate) fn chat_rows(rows: Vec<Value>, own: &str) -> Vec<Value> {
             ))
         })
         .collect();
-    let mut rows: Vec<Value> = rows
+    let mut rows: Vec<Row> = rows
         .into_iter()
         .filter(|r| !kind_of(r).is_some_and(|k| BOOKKEEPING.contains(&k)))
         .filter(|r| {
@@ -494,7 +594,7 @@ pub(crate) fn pass_parent(r: &Value) -> Option<i64> {
 /// arrived in the span (no kind, or a `notice`, `reply`, `message`, `late`) was in no
 /// request of the pass: it follows the pass's rows. A pure function of the stored rows, so
 /// every later read gives the same order.
-pub(crate) fn sent_order(rows: Vec<Value>) -> Vec<Value> {
+pub(crate) fn sent_order(rows: Vec<Row>) -> Vec<Row> {
     fn id(r: &Value) -> Option<i64> {
         r.get("id").and_then(Value::as_i64)
     }
@@ -536,7 +636,7 @@ pub(crate) fn sent_order(rows: Vec<Value>) -> Vec<Value> {
         }
         (me, 0, me)
     };
-    let mut keyed: Vec<((i64, u8, i64), Value)> = rows.into_iter().map(|r| (key(&r), r)).collect();
+    let mut keyed: Vec<((i64, u8, i64), Row)> = rows.into_iter().map(|r| (key(&r), r)).collect();
     keyed.sort_by_key(|a| a.0);
     keyed.into_iter().map(|(_, r)| r).collect()
 }
@@ -661,21 +761,17 @@ pub(crate) fn appended(
     for r in rows {
         let mut stored = r;
         stored.insert("agent".to_string(), Value::from(self_id.0.clone()));
-        let stored = Value::Object(stored);
+        let stored = Row::from(Value::Object(stored));
         {
             let mut heads = m.heads.lock().expect("heads poisoned");
-            if let Some(h) = heads.get_mut(&self_id.0) {
-                // a head refresh that read the store while this append was out took
-                // the row already (#795): it is kept once
-                let id = stored.get("id").and_then(Value::as_i64);
-                let have =
-                    id.is_some() && h.iter().any(|x| x.get("id").and_then(Value::as_i64) == id);
-                if !have {
-                    let h = Arc::make_mut(h);
-                    if kind_of(&stored) == Some("clear") {
-                        h.clear();
+            match heads.get_mut(&self_id.0) {
+                Some(h) => take_in(h, &stored),
+                // the read that makes the head may have begun before this row (#1356)
+                None => {
+                    let mut reading = m.reading.lock().expect("reading poisoned");
+                    if let Some(r) = reading.get_mut(&self_id.0) {
+                        r.late.push(stored.clone());
                     }
-                    h.push(stored.clone());
                 }
             }
         }
@@ -694,7 +790,8 @@ pub(crate) fn appended(
 /// the deleted agent (its key in the store), like the ledger prune: deleting is
 /// already granted, the purge is its consequence, and no agent holds `prune` on
 /// memory. Delete is not refusable: a store that is missing, already gone or
-/// refuses is logged and the cascade goes on.
+/// refuses is logged and the cascade goes on. The calls an agent made again under this id
+/// makes to its store go out once the purge has ended ([`purging`]).
 pub async fn purge(self_id: &AgentId, kernel: &Arc<Kernel>) {
     if fantastic_kernel::lifecycle::keep_memory(kernel, self_id) {
         return;
@@ -706,21 +803,49 @@ pub async fn purge(self_id: &AgentId, kernel: &Arc<Kernel>) {
     // answer is read when it comes
     let (me, k) = (self_id.clone(), kernel.clone());
     let payload = json!({"type": "prune", "before_id": kernel.mint_id()});
+    let (out, ended) = tokio::sync::watch::channel(());
+    let m = mem(kernel);
+    let mut purges = m.purges.lock().expect("purges poisoned");
+    purges.insert(self_id.0.clone(), ended);
+    drop(purges);
     tokio::spawn(async move {
-        let Some(out) = k.bookkeeping_for(&sid, &me, payload).await else {
-            return;
-        };
-        if let Err(e) = checked(&me, &sid, "prune", out) {
-            fantastic_kernel::elog!("  [cascade] {me} memory purge failed: {e}");
+        if let Some(out) = k.bookkeeping_for(&sid, &me, payload).await {
+            if let Err(e) = checked(&me, &sid, "prune", out) {
+                fantastic_kernel::elog!("  [cascade] {me} memory purge failed: {e}");
+            }
         }
+        drop(out);
+        // the ended ones go: this one, unless a later purge of the id took its place
+        let mut purges = m.purges.lock().expect("purges poisoned");
+        purges.retain(|_, p| p.has_changed().is_ok());
     });
+}
+
+/// THE PURGE OF THE ROWS AN AGENT DELETED UNDER THIS ID LEFT, while it is out ([`purge`]): its
+/// end. An agent made again under the id starts clean (#1356): the store answers a read beside
+/// the purge with the old rows, so the new agent's calls to it wait for this.
+pub(crate) fn purging(
+    self_id: &AgentId,
+    kernel: &Kernel,
+) -> Option<impl Future<Output = ()> + Send + 'static> {
+    let m = mem(kernel);
+    let mut purge = m
+        .purges
+        .lock()
+        .expect("purges poisoned")
+        .get(&self_id.0)
+        .cloned()?;
+    Some(async move {
+        // nothing is ever sent: it answers when the sender is gone
+        let _ = purge.changed().await;
+    })
 }
 
 /// Drop a deleted agent's head, bodies and watchers on this kernel
 /// ([`crate::verbs::on_delete`]).
 pub fn forget(self_id: &AgentId, kernel: &Kernel) {
+    forget_head(self_id, kernel);
     let m = mem(kernel);
-    m.heads.lock().expect("heads poisoned").remove(&self_id.0);
     m.bodies.lock().expect("bodies poisoned").remove(&self_id.0);
     m.dropped
         .lock()
@@ -733,10 +858,14 @@ pub fn forget(self_id: &AgentId, kernel: &Kernel) {
 }
 
 /// Drop this agent's head cache — a new incarnation reads its
-/// store afresh (`boot`). Bodies are this run's only and stay.
+/// store afresh (`boot`). What a whole read now out brings is no head either ([`WholeRead`]).
+/// Bodies are this run's only and stay.
 pub fn forget_head(self_id: &AgentId, kernel: &Kernel) {
     let m = mem(kernel);
-    m.heads.lock().expect("heads poisoned").remove(&self_id.0);
+    let mut heads = m.heads.lock().expect("heads poisoned");
+    heads.remove(&self_id.0);
+    let mut reading = m.reading.lock().expect("reading poisoned");
+    reading.remove(&self_id.0);
 }
 
 /// The most bytes of held reply bodies ONE agent keeps in RAM (the total length of the
@@ -862,8 +991,8 @@ pub async fn load_view(
 
 /// The current view doc among the head's `rows` ([`load_view`]): the newest `view` row,
 /// when it carries an `ids` list.
-pub(crate) fn view_in(rows: &[Value]) -> Option<Map<String, Value>> {
-    rows.iter()
+pub(crate) fn view_in<R: AsRow>(rows: &[R]) -> Option<Map<String, Value>> {
+    values(rows)
         .rev()
         .find(|r| kind_of(r) == Some("view"))?
         .as_object()

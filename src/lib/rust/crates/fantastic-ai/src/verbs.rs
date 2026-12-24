@@ -12,6 +12,7 @@ use crate::memory::MemResult;
 use crate::model_format::pass::Pass;
 use crate::projection::{round3, TRIGGER};
 use crate::provider::Provider;
+use crate::row::{AsRow, Row};
 use crate::state::{state_for, status_snapshot, CurrentEntry};
 use fantastic_bundle::{py_json_dumps, quote_str};
 use fantastic_kernel::bundle::BundleError;
@@ -438,28 +439,25 @@ pub(crate) async fn rows(
 ) {
     let own = asked_by_itself(agent_id);
     crate::steps::head(agent_id, kernel, settle, move |settle, r| async move {
-        settle.with(r.map(|head| rows_page(&args, head, own)));
+        settle.with(r.map(|head| rows_page(&args, &head, own)));
     })
     .await;
 }
 
-/// The `rows` reply over `head`.
-fn rows_page(args: &Rows, head: Vec<Value>, own: bool) -> Value {
+/// The `rows` reply over `head`: the page's rows, copied; the others stay the head's.
+fn rows_page(args: &Rows, head: &[Row], own: bool) -> Value {
     let total = head.len();
-    let mut rows = head;
-    if let Some(after) = args.after {
-        rows.retain(|r| {
-            r.get("id")
-                .and_then(Value::as_i64)
-                .is_some_and(|i| i > after)
-        });
-    }
-    let limit = args.limit.map(|l| usize::try_from(l).unwrap_or(usize::MAX));
-    let more = limit.is_some_and(|l| l < rows.len());
-    let mut page: Vec<Value> = match limit {
-        Some(l) => rows.into_iter().take(l).collect(),
-        None => rows,
-    };
+    let mut rows = head.iter().filter(|r| {
+        args.after
+            .is_none_or(|after| crate::folds::row_id(r).is_some_and(|i| i > after))
+    });
+    let limit = args.limit.and_then(|l| usize::try_from(l).ok());
+    let mut page: Vec<Value> = rows
+        .by_ref()
+        .take(limit.unwrap_or(usize::MAX))
+        .map(|r| Value::clone(r))
+        .collect();
+    let more = rows.next().is_some();
     if own {
         page.iter_mut().for_each(crate::row_attrs::keep_visible);
     }
@@ -557,7 +555,7 @@ pub(crate) async fn history(
             (args, settle),
             move |(args, settle), r| async move {
                 settle.with(r.map(|head| {
-                    let cards: Vec<Value> = head
+                    let cards: Vec<Row> = head
                         .iter()
                         .filter(|r| crate::embed::is_card_row(r))
                         .cloned()
@@ -585,15 +583,15 @@ fn history_page(
     args: &History,
     kernel: &Kernel,
     model_window: i64,
-    rows: Vec<Value>,
-    cards: Vec<Value>,
+    rows: Vec<Row>,
+    cards: Vec<Row>,
     own: bool,
 ) -> Value {
     let mut head: Option<Value> = None;
-    let rows: Vec<Value> = match args.fold {
+    let rows: Vec<Row> = match args.fold {
         Some(fold_id) => {
             let everything = rows;
-            let by_id: HashMap<i64, &Value> = everything
+            let by_id: HashMap<i64, &Row> = everything
                 .iter()
                 .filter_map(|r| r.get("id").and_then(Value::as_i64).map(|i| (i, r)))
                 .collect();
@@ -624,7 +622,7 @@ fn history_page(
                 "summary": f.get("body").filter(|b| !b.is_null()).cloned().unwrap_or(json!("")),
                 "members": refs.len(),
             }));
-            let mut members: Vec<Value> = refs
+            let mut members: Vec<Row> = refs
                 .iter()
                 .filter_map(|m| by_id.get(m).map(|r| (*r).clone()))
                 .collect();
@@ -635,9 +633,9 @@ fn history_page(
     };
     let dialect = crate::model_format::dialect_of(agent_id, kernel);
     let own = own.then_some(dialect);
-    let has_id = |r: &Value| r.get("id").and_then(Value::as_i64).is_some();
+    let has_id = |r: &Row| crate::folds::row_id(r).is_some();
     let mut total = rows.len();
-    let mut rows: Vec<Value> = rows.into_iter().filter(has_id).collect();
+    let mut rows: Vec<Row> = rows.into_iter().filter(has_id).collect();
     // CHAT CARDS (#339): embed / unembed rows have no role, so `load_history` drops
     // them; the page redraws them from here, in their place among the rows.
     if args.fold.is_none() {
@@ -648,7 +646,6 @@ fn history_page(
             rows = crate::memory::sent_order(rows);
         }
     }
-    let mut digests: Vec<Value> = rows.iter().map(|r| digest(r, own)).collect();
     if args.after.is_some() && args.before.is_some() {
         let mut r = refusal(
             BAD_ARG,
@@ -663,35 +660,38 @@ fn history_page(
     // or, where no row has that id, up to the last older one. `after` asks for what is NEWER,
     // by id: a page takes the next ids, and its rows stand as sent. An id past every row
     // pages nothing forward, rather than starting over.
-    let id = |d: &Value| d["id"].as_i64().unwrap_or_default();
-    let place: HashMap<i64, usize> = digests.iter().map(id).zip(0..).collect();
+    let id = |r: &Row| crate::folds::row_id(r).unwrap_or_default();
+    let place: HashMap<i64, usize> = rows.iter().map(id).zip(0..).collect();
     if let Some(after) = args.after {
-        digests.retain(|d| id(d) > after);
-        digests.sort_by_key(id);
+        rows.retain(|r| id(r) > after);
+        rows.sort_by_key(id);
     }
     if let Some(before) = args.before {
-        let older = |d: &Value| id(d) < before;
+        let older = |r: &Row| id(r) < before;
         let at = place.get(&before).copied();
-        let at = at.or_else(|| digests.iter().rposition(older).map(|i| i + 1));
-        digests.truncate(at.unwrap_or(0));
+        let at = at.or_else(|| rows.iter().rposition(older).map(|i| i + 1));
+        rows.truncate(at.unwrap_or(0));
     }
     // THE CAP INVARIANT: a digest page must answer UNDER the inline cap.
     let meta = agent_meta(agent_id, kernel);
     let cap = crate::context::inline_cap(&meta, model_window);
+    // a digest is written for the rows a page is tried with, never for the whole chat (#1357)
+    let page = |rows: &[Row]| {
+        let entry = |r: &Row| digest(&r.shown(), own);
+        crate::context::fit_reply(rows, entry, cap, args.limit, dialect, "history")
+    };
     // FORWARD only from `after`; otherwise the NEWEST page, so a long chat is
     // opened with one call, never by walking every page from its first row.
     let (kept, next) = if args.after.is_some() {
-        let (mut kept, truncated) =
-            crate::context::fit_reply(&digests, cap, args.limit, dialect, "history");
+        let (mut kept, truncated) = page(&rows);
         let next = truncated
             .then(|| kept.last().map(|d| d["id"].clone()))
             .flatten();
-        kept.sort_by_key(|d| place.get(&id(d)).copied());
+        kept.sort_by_key(|d| place.get(&d["id"].as_i64().unwrap_or_default()).copied());
         (kept, next)
     } else {
-        digests.reverse();
-        let (mut kept, truncated) =
-            crate::context::fit_reply(&digests, cap, args.limit, dialect, "history");
+        rows.reverse();
+        let (mut kept, truncated) = page(&rows);
         kept.reverse();
         let next = truncated
             .then(|| kept.first().map(|d| d["id"].clone()))
@@ -777,7 +777,7 @@ fn recall_page(
     args: &Recall,
     kernel: &Kernel,
     model_window: i64,
-    full: &[Value],
+    full: &[Row],
 ) -> Value {
     // BY ID: the row whole — its content and, when it had any, its thinking.
     if let Some(id) = args.id {
@@ -828,7 +828,7 @@ fn recall_page(
     let q = args.query.as_deref().map(str::to_lowercase);
     let limit = args.limit as usize;
     let before = args.before;
-    let mut indexed: Vec<(usize, &Value)> = full.iter().enumerate().collect();
+    let mut indexed: Vec<(usize, &Row)> = full.iter().enumerate().collect();
     if let Some(before) = before {
         indexed.retain(|(i, _)| (*i as i64) < before);
     }
@@ -837,14 +837,14 @@ fn recall_page(
         // agent's own `recall` or `grep` echoes what it found and is left out
         indexed.retain(|(_, m)| {
             !own_search_reply(agent_id, m)
-                && py_json_dumps(m, true, None)
+                && py_json_dumps(&m.shown(), true, None)
                     .to_lowercase()
                     .contains(q.as_str())
         });
     }
     let total = indexed.len();
     let truncated = total > limit;
-    let mut page: Vec<&(usize, &Value)> = indexed[total.saturating_sub(limit)..].iter().collect();
+    let mut page: Vec<&(usize, &Row)> = indexed[total.saturating_sub(limit)..].iter().collect();
     // A PAGE MUST FIT THE WINDOW IT IS GOING INTO: a default page of large reads
     // can exceed the window, `too_small` fires as a failfast and the chain dies.
     // The page is trimmed from the OLDEST end (the newest of what was
@@ -853,12 +853,12 @@ fn recall_page(
     // as one user message, which is the unit delivery measures.
     let cap = crate::context::inline_cap(&agent_meta(agent_id, kernel), model_window);
     let dialect = crate::model_format::dialect_of(agent_id, kernel);
-    let render_page = |pg: &[&(usize, &Value)]| -> Vec<Value> {
+    let render_page = |pg: &[&(usize, &Row)]| -> Vec<Value> {
         pg.iter()
             .map(|(i, m)| json!({"index": i, "role": m.get("role"), "content": recall_render(m)}))
             .collect()
     };
-    let serialized = |pg: &[&(usize, &Value)]| -> i64 {
+    let serialized = |pg: &[&(usize, &Row)]| -> i64 {
         let probe = json!({
             "messages": render_page(pg), "total": total, "truncated": true,
             "note": crate::REFUSALS.render("verbs.trimmed_probe", &[("cap", &cap.to_string())]),

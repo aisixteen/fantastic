@@ -223,6 +223,96 @@ async fn a_row_another_writer_appends_reaches_the_next_head_read() {
     );
 }
 
+/// A chat deleted while its rows are read (its boot's read, a page's) is not taken into
+/// memory by the answer that comes after the delete: nothing would drop it again (#1357).
+#[tokio::test]
+async fn a_read_that_ends_after_the_delete_keeps_nothing_of_the_chat() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, alice) = mk_kernel(&tmp, "gone").await;
+    let heads = &crate::memory::mem(&kernel).heads;
+    let held = || heads.lock().unwrap().contains_key(alice.as_str());
+    let answer = || {
+        let rows = json!([{"id": 1, "role": "user", "content": "hello"}]);
+        Map::from_iter([("rows".to_string(), rows)])
+    };
+    crate::memory::forget_head(&alice, &kernel);
+    let read = crate::memory::head_read(&alice, &kernel);
+    assert_eq!(read.merge(&alice, &kernel, answer()).unwrap().len(), 1);
+    assert!(held(), "read while it lives, it is kept");
+    crate::memory::forget_head(&alice, &kernel);
+    let read = crate::memory::head_read(&alice, &kernel);
+    let out = call(
+        &kernel,
+        "kernel",
+        json!({"type": "delete_agent", "id": alice.as_str()}),
+    )
+    .await;
+    assert_eq!(out["deleted"], true, "{out}");
+    let rows = read.merge(&alice, &kernel, answer()).unwrap();
+    assert_eq!(rows.len(), 1, "its reader has the rows");
+    assert!(!held());
+    // nor one begun after the delete, by what still runs of the chat
+    let read = crate::memory::head_read(&alice, &kernel);
+    read.merge(&alice, &kernel, answer()).unwrap();
+    assert!(!held());
+    // an agent made again under the id takes nothing of a read of the one before
+    let read = crate::memory::head_read(&alice, &kernel);
+    add_backend(&kernel, alice.as_str(), &format!("ff_{alice}")).await;
+    read.merge(&alice, &kernel, answer()).unwrap();
+    assert!(!held());
+}
+
+/// #1356: the store answers a read with the rows as they were when it began, and takes rows
+/// meanwhile. A row stored while a chat's head is read whole is in the head that read leaves,
+/// whatever is stored or read after it; a clear stored then starts it anew.
+#[tokio::test]
+async fn a_row_stored_while_the_head_is_read_is_in_it() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, alice) = mk_kernel(&tmp, "meanwhile").await;
+    let say = |row: Value| {
+        let (kernel, alice) = (Arc::clone(&kernel), alice.clone());
+        async move {
+            let rows = [row];
+            let saved = crate::memory::save_history(&alice, &kernel, &rows);
+            as_agent(alice.clone(), saved).await.unwrap();
+        }
+    };
+    let text = |t: &str| json!({"role": "user", "content": t});
+    let answer = |read: &crate::memory::HeadRead| {
+        let (kernel, alice, ask) = (Arc::clone(&kernel), alice.clone(), read.payload());
+        async move {
+            let rows = crate::memory::store_call(&alice, &kernel, ask);
+            as_agent(alice.clone(), rows).await.unwrap()
+        }
+    };
+    let head = || async {
+        let rows = crate::memory::refresh_head(&alice, &kernel);
+        contents(&as_agent(alice.clone(), rows).await.unwrap())
+    };
+    say(text("first")).await;
+    crate::memory::forget_head(&alice, &kernel);
+    // a page reads the chat whole; a message comes, and the pass it wakes reads it whole too
+    let page = crate::memory::head_read(&alice, &kernel);
+    let page_rows = answer(&page).await;
+    say(text("meanwhile")).await;
+    let pass = crate::memory::head_read(&alice, &kernel);
+    let pass_rows = answer(&pass).await;
+    let seen = page.merge(&alice, &kernel, page_rows).unwrap();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    say(text("after")).await;
+    pass.merge(&alice, &kernel, pass_rows).unwrap();
+    assert_eq!(head().await, ["first", "meanwhile", "after"]);
+    drop((page, pass));
+    // a clear stored during the read
+    crate::memory::forget_head(&alice, &kernel);
+    let page = crate::memory::head_read(&alice, &kernel);
+    let page_rows = answer(&page).await;
+    say(json!({"role": "system", "kind": "clear", "content": "cleared"})).await;
+    say(text("anew")).await;
+    page.merge(&alice, &kernel, page_rows).unwrap();
+    assert_eq!(head().await, ["cleared", "anew"]);
+}
+
 /// A provider that writes a row to its agent's store MID-PASS — what the
 /// projection's fold or view does — before answering.
 struct MidPassWriter {
@@ -433,7 +523,7 @@ fn the_memory_texts_read_as_the_code_built_them() {
 fn sent_order_moves_only_what_the_request_did_not_hold() {
     let u = |id: i64, c: &str| json!({"role": "user", "content": c, "id": id});
     let order = |rows: Vec<Value>| -> Vec<i64> {
-        crate::memory::sent_order(rows)
+        crate::memory::sent_order(rows.into_iter().map(Into::into).collect())
             .iter()
             .filter_map(|r| r["id"].as_i64())
             .collect()
@@ -554,7 +644,7 @@ fn a_long_history_is_read_without_comparing_every_answer_with_every_other() {
     }
     rows.push(json!({"kind": "keep", "id": 2 * n + 1, "of": 1, "summary": "late"}));
     let started = std::time::Instant::now();
-    let read = crate::memory::chat_rows(rows, "me");
+    let read = crate::memory::chat_rows(rows.into_iter().map(Into::into).collect(), "me");
     assert!(crate::history_view::unsummarised_large(&read, "me").is_empty());
     let took = started.elapsed();
     assert_eq!(read.len(), 2 * n);

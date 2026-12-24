@@ -21,6 +21,7 @@
 //! the field is not a fold row: it is counted, never placed by guessing.
 //!
 
+use crate::row::{values, AsRow};
 use crate::tool_parse::calls_of;
 use fantastic_bundle::py_json_dumps;
 use serde_json::{json, Value};
@@ -76,9 +77,8 @@ pub fn refs_of(row: &Value) -> Vec<i64> {
 /// Row indices grouped by root, in root arrival order. A row whose parent is
 /// unknown (absent, or pointing outside `rows`) is its own root.
 #[must_use]
-pub fn chains(rows: &[Value]) -> Vec<Vec<usize>> {
-    let by_id: HashMap<i64, usize> = rows
-        .iter()
+pub fn chains<R: AsRow>(rows: &[R]) -> Vec<Vec<usize>> {
+    let by_id: HashMap<i64, usize> = values(rows)
         .enumerate()
         .filter_map(|(i, r)| row_id(r).map(|id| (id, i)))
         .collect();
@@ -89,7 +89,7 @@ pub fn chains(rows: &[Value]) -> Vec<Vec<usize>> {
         }
         let mut seen = vec![i];
         let mut cur = i;
-        while let Some(&j) = row_parent(&rows[cur]).and_then(|par| by_id.get(&par)) {
+        while let Some(&j) = row_parent(rows[cur].stored()).and_then(|par| by_id.get(&par)) {
             if seen.contains(&j) {
                 break;
             }
@@ -114,11 +114,11 @@ pub fn chains(rows: &[Value]) -> Vec<Vec<usize>> {
 /// a reply is still owed. A cancelled or failed call settles as a reply row, so
 /// a cancel closes a chain the same way an answer does.
 #[must_use]
-pub fn is_open(rows: &[Value], chain: &[usize]) -> bool {
+pub fn is_open<R: AsRow>(rows: &[R], chain: &[usize]) -> bool {
     let Some(&last_i) = chain.last() else {
         return false;
     };
-    let last = &rows[last_i];
+    let last = rows[last_i].stored();
     // a kept failed attempt made no call
     if row_role(last) != "assistant" || last.get("kind").and_then(Value::as_str) == Some("attempt")
     {
@@ -131,9 +131,9 @@ pub fn is_open(rows: &[Value], chain: &[usize]) -> bool {
 
 /// Every id named by any fold's refs.
 #[must_use]
-pub fn covered(rows: &[Value]) -> HashSet<i64> {
+pub fn covered<R: AsRow>(rows: &[R]) -> HashSet<i64> {
     let mut out = HashSet::new();
-    for r in rows {
+    for r in values(rows) {
         if is_fold(r) {
             out.extend(refs_of(r));
         }
@@ -232,9 +232,8 @@ pub fn make_fold(
 /// folds with their view row (#766, fold id order), so a fold's id is above every row
 /// appended before it, a row appended while its summarizer ran included.
 #[must_use]
-pub fn provisional_id(rows: &[Value]) -> i64 {
-    let made = rows
-        .iter()
+pub fn provisional_id<R: AsRow>(rows: &[R]) -> i64 {
+    let made = values(rows)
         .filter(|r| row_id(r).is_some_and(|id| id < 0))
         .count();
     -1 - i64::try_from(made).unwrap_or(i64::MAX - 1)
@@ -313,10 +312,10 @@ impl std::error::Error for FoldAnchorError {}
 /// # Errors
 /// A member fold without an anchor, a member row without an int id, or no
 /// member — the fold cannot be written, and the pass says so.
-pub fn member_anchor(rows: &[Value], idxs: &[usize]) -> Result<i64, FoldAnchorError> {
+pub fn member_anchor<R: AsRow>(rows: &[R], idxs: &[usize]) -> Result<i64, FoldAnchorError> {
     let mut best: Option<i64> = None;
     for &i in idxs {
-        let r = &rows[i];
+        let r = rows[i].stored();
         let a = if is_fold(r) {
             own_anchor(r).ok_or_else(|| {
                 FoldAnchorError(
@@ -350,17 +349,16 @@ fn quoted_id(r: &Value) -> String {
 }
 
 /// Row index → the folds placed before that row, each with its anchor.
-type Placement<'a> = HashMap<usize, Vec<(i64, &'a Value)>>;
+type Placement<'a, R> = HashMap<usize, Vec<(i64, &'a R)>>;
 
 /// (placement, unanchored). Each fold not covered by another
 /// fold in `rows` sits immediately before the first non-fold row whose id is at
 /// or past its anchor, or at the end when there is none.
-fn placed(rows: &[Value]) -> (Placement<'_>, usize) {
+fn placed<R: AsRow>(rows: &[R]) -> (Placement<'_, R>, usize) {
     let cov = covered(rows);
     // first_at(a) = the smallest row index whose id is >= a: ids sorted
     // ascending, each paired with the smallest index among the ids at or above.
-    let mut eligible: Vec<(i64, usize)> = rows
-        .iter()
+    let mut eligible: Vec<(i64, usize)> = values(rows)
         .enumerate()
         .filter(|(_, x)| !is_fold(x))
         .filter_map(|(i, x)| row_id(x).map(|id| (id, i)))
@@ -370,13 +368,14 @@ fn placed(rows: &[Value]) -> (Placement<'_>, usize) {
     for j in (0..eligible.len()).rev() {
         least[j] = eligible[j].1.min(least[j + 1]);
     }
-    let mut place: Placement<'_> = HashMap::new();
+    let mut place: Placement<'_, R> = HashMap::new();
     let mut unanchored = 0;
     for r in rows {
-        if !is_fold(r) || row_id(r).is_some_and(|id| cov.contains(&id)) {
+        let row = r.stored();
+        if !is_fold(row) || row_id(row).is_some_and(|id| cov.contains(&id)) {
             continue;
         }
-        let Some(a) = own_anchor(r) else {
+        let Some(a) = own_anchor(row) else {
             unanchored += 1;
             continue;
         };
@@ -394,15 +393,16 @@ fn placed(rows: &[Value]) -> (Placement<'_>, usize) {
 /// anchor is unknown is left out (`unanchored` counts it). Deterministic in
 /// `rows`, so a view renders the same bytes until a new fold lands.
 #[must_use]
-pub fn render(rows: &[Value]) -> Vec<Value> {
+pub fn render<R: AsRow>(rows: &[R]) -> Vec<R> {
     let cov = covered(rows);
     let (place, _) = placed(rows);
-    let mut out: Vec<Value> = Vec::new();
+    let mut out: Vec<R> = Vec::new();
     for (i, r) in rows.iter().enumerate() {
         if let Some(fs) = place.get(&i) {
             out.extend(fs.iter().map(|(_, f)| (*f).clone()));
         }
-        if row_id(r).is_some_and(|id| cov.contains(&id)) || is_fold(r) {
+        let row = r.stored();
+        if row_id(row).is_some_and(|id| cov.contains(&id)) || is_fold(row) {
             continue; // hidden, or a fold rendered at its anchor
         }
         out.push(r.clone());
@@ -415,15 +415,14 @@ pub fn render(rows: &[Value]) -> Vec<Value> {
 
 /// How many folds `render` leaves out because no anchor is known for them.
 #[must_use]
-pub fn unanchored(rows: &[Value]) -> usize {
+pub fn unanchored<R: AsRow>(rows: &[R]) -> usize {
     placed(rows).1
 }
 
 /// Replace fold ids with their refs, recursively — the descent path.
 #[must_use]
-pub fn expand_ids(rows: &[Value], ids: &[i64]) -> Vec<i64> {
-    let folds: HashMap<i64, Vec<i64>> = rows
-        .iter()
+pub fn expand_ids<R: AsRow>(rows: &[R], ids: &[i64]) -> Vec<i64> {
+    let folds: HashMap<i64, Vec<i64>> = values(rows)
         .filter(|r| is_fold(r))
         .filter_map(|r| row_id(r).map(|id| (id, refs_of(r))))
         .collect();
@@ -449,9 +448,8 @@ pub fn expand_ids(rows: &[Value], ids: &[i64]) -> Vec<i64> {
 
 /// 1 for a fold of rows, 2 for a fold of folds, and so on.
 #[must_use]
-pub fn level(rows: &[Value], fold_row: &Value) -> i64 {
-    let by_id: HashMap<i64, &Value> = rows
-        .iter()
+pub fn level<R: AsRow>(rows: &[R], fold_row: &Value) -> i64 {
+    let by_id: HashMap<i64, &Value> = values(rows)
         .filter_map(|r| row_id(r).map(|id| (id, r)))
         .collect();
     let mut best = 0;
@@ -469,12 +467,13 @@ pub fn level(rows: &[Value], fold_row: &Value) -> i64 {
 /// inline rows would otherwise make the fold call itself the reply that does
 /// not fit.
 #[must_use]
-pub fn chain_text(rows: &[Value], chain: &[usize]) -> String {
+pub fn chain_text<R: AsRow>(rows: &[R], chain: &[usize]) -> String {
     let per = (SUMMARY_INPUT_CAP / chain.len().max(1)).max(400);
     let items: Vec<Value> = chain
         .iter()
         .map(|&i| {
-            let c = row_content(&rows[i]);
+            let row = rows[i].stored();
+            let c = row_content(row);
             let chars: Vec<char> = c.chars().collect();
             let text = if chars.len() > per {
                 // `c[: per // 2] + … + c[-per // 2 :]`: `-per // 2` FLOORS,
@@ -495,7 +494,7 @@ pub fn chain_text(rows: &[Value], chain: &[usize]) -> String {
             } else {
                 c.to_string()
             };
-            json!({"role": row_role(&rows[i]), "id": row_id(&rows[i]), "content": text})
+            json!({"role": row_role(row), "id": row_id(row), "content": text})
         })
         .collect();
     // `json.dumps(items, ensure_ascii=False, default=str)[:CAP]` — the

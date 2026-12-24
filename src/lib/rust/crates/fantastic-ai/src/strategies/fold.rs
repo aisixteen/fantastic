@@ -31,6 +31,7 @@ use crate::folds::{
 };
 use crate::memory::MemoryStoreError;
 use crate::model_format::pass::{Pass, Pending};
+use crate::row::{values, AsRow};
 use fantastic_bundle::{py_split_whitespace, py_splitlines, py_strip};
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap};
@@ -44,11 +45,10 @@ pub use crate::constants::{
 
 /// The joined `· "title"` marks of a span — what a degraded fold carries instead
 /// of a summary.
-fn titles_of(rows: &[Value], chain: &[usize]) -> String {
+fn titles_of<R: AsRow>(rows: &[R], chain: &[usize]) -> String {
     let mut out: Vec<String> = Vec::new();
     for &i in chain {
-        if let Some(t) = quoted_title(rows[i].get("content").and_then(Value::as_str).unwrap_or(""))
-        {
+        if let Some(t) = quoted_title(crate::folds::row_content(rows[i].stored())) {
             if !out.contains(&t) {
                 out.push(t);
             }
@@ -136,11 +136,12 @@ fn ident_re() -> &'static regex::Regex {
 }
 
 /// The files and identifiers the members of `chain` name.
-fn named_in(rows: &[Value], chain: &[usize]) -> (Vec<String>, Vec<String>) {
+fn named_in<R: AsRow>(rows: &[R], chain: &[usize]) -> (Vec<String>, Vec<String>) {
     let text = chain
         .iter()
         .map(|&i| {
             rows[i]
+                .stored()
                 .get("content")
                 .map_or_else(String::new, crate::helpers::shown)
         })
@@ -153,11 +154,11 @@ fn named_in(rows: &[Value], chain: &[usize]) -> (Vec<String>, Vec<String>) {
     // as an id, in a reply or a call, and where a call was sent
     let targets = chain
         .iter()
-        .filter(|&&i| rows[i].get("role").and_then(Value::as_str) == Some("assistant"))
+        .filter(|&&i| row_role(rows[i].stored()) == "assistant")
         .flat_map(|&i| {
             crate::tool_parse::calls_of(
                 crate::grammar::Grammar::shipped(),
-                crate::folds::row_content(&rows[i]),
+                crate::folds::row_content(rows[i].stored()),
             )
         })
         .filter_map(|c| Some(c.arguments.get("target_id")?.as_str()?.to_string()));
@@ -247,8 +248,8 @@ const IDENTS: usize = 20;
 /// AND a digit — a bare number or a word is not state; a path only with a directory in it
 /// (`out/result.md`) — a bare name with an extension may be a word (`Node.js`). The chat's
 /// `own` id, which its calls to itself name, is no state.
-fn dropped_state(
-    rows: &[Value],
+fn dropped_state<R: AsRow>(
+    rows: &[R],
     chain: &[usize],
     own: &str,
     seen: &str,
@@ -275,7 +276,7 @@ fn dropped_state(
 /// first when over the cap). Appended to the summary — no summariser can drop it.
 /// The mechanical index of a span.
 #[must_use]
-pub fn mechanical_index(rows: &[Value], chain: &[usize]) -> String {
+pub fn mechanical_index<R: AsRow>(rows: &[R], chain: &[usize]) -> String {
     let content = |r: &Value| {
         r.get("content")
             .map_or_else(String::new, crate::helpers::shown)
@@ -286,7 +287,7 @@ pub fn mechanical_index(rows: &[Value], chain: &[usize]) -> String {
     let mut said: Vec<String> = Vec::new();
     let mut used = 0usize;
     for &i in chain.iter().rev() {
-        let r = &rows[i];
+        let r = rows[i].stored();
         let c = content(r);
         let c = py_strip(&c);
         let user = r.get("role").and_then(Value::as_str) == Some("user");
@@ -440,9 +441,9 @@ fn body_only(text: &str) -> Option<String> {
 /// # Errors
 /// The summary would not fit after every re-summarise ([`FoldFail::Summary`]); a task
 /// answer has not come yet ([`FoldFail::Pending`]).
-pub(crate) fn summarize(
+pub(crate) fn summarize<R: AsRow>(
     pass: &Pass,
-    rows: &[Value],
+    rows: &[R],
     chain: &[usize],
     line: Option<&str>,
 ) -> Result<(String, String, bool), FoldFail> {
@@ -480,7 +481,10 @@ pub(crate) fn summarize(
             break;
         }
         if retries == SUMMARY_RETRIES {
-            let ids: Vec<i64> = chain.iter().filter_map(|&i| row_id(&rows[i])).collect();
+            let ids: Vec<i64> = chain
+                .iter()
+                .filter_map(|&i| row_id(rows[i].stored()))
+                .collect();
             return Err(FoldFail::Summary(FoldSummaryError(crate::REFUSALS.render(
                 "fold.failed",
                 &[
@@ -545,9 +549,9 @@ pub(crate) fn summarize(
 /// member — that is how folds nest: the next fold over this stretch of the view
 /// takes the earlier fold as one of its rows, and its level is one above the
 /// deepest member.
-pub fn summarize_fold(
+pub fn summarize_fold<R: AsRow>(
     ctx: &ProjectionCtx<'_>,
-    rows: &[Value],
+    rows: &[R],
     idxs: &[usize],
 ) -> Result<Value, FoldFail> {
     let anchor = member_anchor(rows, idxs).map_err(FoldFail::Anchor)?;
@@ -562,9 +566,9 @@ pub fn summarize_fold(
 ///
 /// # Errors
 /// The summary would not fit after every re-summarise; a task answer has not come yet.
-pub(crate) fn summarize_span(
+pub(crate) fn summarize_span<R: AsRow>(
     pass: &Pass,
-    rows: &[Value],
+    rows: &[R],
     idxs: &[usize],
     line: Option<&str>,
 ) -> Result<(String, String, bool), FoldFail> {
@@ -586,23 +590,23 @@ pub(crate) fn summarize_span(
 /// provisional one: a crash leaves both or neither (#766 RS5), and the fold's id is
 /// above every row appended before that append (#766, fold id order).
 #[must_use]
-pub fn fold_row(
-    rows: &[Value],
+pub fn fold_row<R: AsRow>(
+    rows: &[R],
     idxs: &[usize],
     anchor: i64,
     title: &str,
     body: &str,
     degraded: bool,
 ) -> Value {
-    let ids: Vec<i64> = idxs.iter().filter_map(|&i| row_id(&rows[i])).collect();
-    let lvl = 1 + idxs
-        .iter()
-        .filter(|&&i| is_fold(&rows[i]))
-        .map(|&i| level(rows, &rows[i]))
+    let members = || idxs.iter().map(|&i| rows[i].stored());
+    let ids: Vec<i64> = members().filter_map(row_id).collect();
+    let lvl = 1 + members()
+        .filter(|r| is_fold(r))
+        .map(|r| level(rows, r))
         .max()
         .unwrap_or(0);
     let id = crate::folds::provisional_id(rows);
-    let parent = idxs.first().and_then(|&i| row_parent(&rows[i]));
+    let parent = members().next().and_then(row_parent);
     let mut fr = make_fold(&ids, title, body, degraded, id, anchor, lvl, parent);
     // stamped now: the view this request shows carries the `ts` its row keeps
     // (and its UTC offset, #766 1.13, set once here beside the `ts`)
@@ -625,21 +629,19 @@ pub fn fold_row(
 /// only when `FOLD_RUN` folds sit adjacent at the head do they become the span
 /// themselves. Depth then grows with the log of the history, not its length.
 #[must_use]
-pub fn next_span(
-    rows: &[Value],
-    view: &[Value],
+pub fn next_span<R: AsRow>(
+    rows: &[R],
+    view: &[R],
     keep_tail: usize,
     need: i64,
     size: &dyn Fn(&Value) -> i64,
 ) -> Vec<usize> {
-    let by_id: HashMap<i64, usize> = rows
-        .iter()
+    let by_id: HashMap<i64, usize> = values(rows)
         .enumerate()
         .filter_map(|(i, r)| row_id(r).map(|id| (id, i)))
         .collect();
     let head: Vec<&Value> = if view.len() > keep_tail + 1 {
-        view[1..view.len() - keep_tail]
-            .iter()
+        values(&view[1..view.len() - keep_tail])
             .filter(|r| row_id(r).is_some_and(|id| by_id.contains_key(&id)))
             .collect()
     } else {
@@ -684,7 +686,7 @@ pub fn next_span(
 /// (a store longer than the window, e.g. written under a larger one) share it.
 /// What [`fold_down`] gives: the rows with the fold rows added, the view, the fold rows
 /// made, and how many rows were lost.
-pub type FoldedDown = (Vec<Value>, Vec<Value>, Vec<Value>, usize);
+pub type FoldedDown<R> = (Vec<R>, Vec<R>, Vec<Value>, usize);
 
 /// Fold a span down.
 ///
@@ -694,22 +696,22 @@ pub type FoldedDown = (Vec<Value>, Vec<Value>, Vec<Value>, usize);
 /// # Errors
 /// A summary would not fit, or a span member has no known place; a summary's task
 /// answer has not come yet.
-pub fn fold_down(
-    rows: &[Value],
+pub fn fold_down<R: AsRow>(
+    rows: &[R],
     ctx: &ProjectionCtx<'_>,
     budget: i64,
-) -> Result<FoldedDown, FoldFail> {
-    let mut rows: Vec<Value> = rows.to_vec();
+) -> Result<FoldedDown<R>, FoldFail> {
+    let mut rows: Vec<R> = rows.to_vec();
     let size = |m: &Value| ctx.pass.tokens(m);
-    let total = |ms: &[Value]| ctx.pass.tokens_all(ms);
+    let total = |ms: &[R]| -> i64 { values(ms).map(size).sum() };
     let mut view = render(&rows);
     let mut folds: Vec<Value> = Vec::new();
     // A QUESTION TO THE PERSON STILL OPEN (#1260) is never folded: its row stays in the view
     // until the answer comes ([`crate::asked`])
     let held = crate::asked::held_rows(&rows, ctx.self_id.as_str());
-    let unheld = |span: Vec<usize>, rows: &[Value]| -> Vec<usize> {
+    let unheld = |span: Vec<usize>, rows: &[R]| -> Vec<usize> {
         span.into_iter()
-            .filter(|&i| !row_id(&rows[i]).is_some_and(|id| held.contains(&id)))
+            .filter(|&i| !row_id(rows[i].stored()).is_some_and(|id| held.contains(&id)))
             .collect()
     };
     if total(&view) > (budget as f64 * FOLD_AT) as i64 && rows.len() > 2 {
@@ -724,7 +726,7 @@ pub fn fold_down(
                 break;
             }
             let fr = summarize_fold(ctx, &rows, &span)?;
-            rows.push(fr.clone());
+            rows.push(R::from(fr.clone()));
             folds.push(fr);
             view = render(&rows);
         }
@@ -739,11 +741,11 @@ pub fn fold_down(
     // once fewer than `FOLD_RUN` remain.
     loop {
         let span = next_span(&rows, &view, KEEP_TAIL, 0, &size); // only a FOLD_RUN of folds qualifies here
-        if span.is_empty() || !span.iter().all(|&i| is_fold(&rows[i])) {
+        if span.is_empty() || !span.iter().all(|&i| is_fold(rows[i].stored())) {
             break;
         }
         let fr = summarize_fold(ctx, &rows, &span)?;
-        rows.push(fr.clone());
+        rows.push(R::from(fr.clone()));
         folds.push(fr);
         view = render(&rows);
     }

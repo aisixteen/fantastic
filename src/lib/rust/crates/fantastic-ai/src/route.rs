@@ -1659,7 +1659,7 @@ pub(crate) fn fault_line(reply: &Value) -> Option<String> {
 pub(crate) fn images_of_row(
     me: &AgentId,
     kernel: &Arc<Kernel>,
-    rows: &[Value],
+    rows: &[crate::row::Row],
     id: i64,
 ) -> Option<crate::images::Attached> {
     if !crate::images::can(

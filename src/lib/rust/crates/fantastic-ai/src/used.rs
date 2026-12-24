@@ -360,7 +360,7 @@ impl Landed {
 /// `running` seeded once per state, before the chat's first row of this process: the
 /// `used.running` of the newest assistant row the chat `own` wrote that carries it, else
 /// nothing yet. The cost totals likewise, from `cost.running` (#970).
-pub(crate) fn seed(state: &BackendState, own: &str, rows: &[Value]) {
+pub(crate) fn seed<R: crate::row::AsRow>(state: &BackendState, own: &str, rows: &[R]) {
     {
         let mut c = state.cost_running.lock().expect("cost_running poisoned");
         if c.is_none() {

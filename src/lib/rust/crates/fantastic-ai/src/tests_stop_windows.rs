@@ -776,3 +776,43 @@ async fn a_pass_that_ends_early_keeps_its_wrong_answers() {
         }
     }
 }
+
+/// #1356: an agent made again under a deleted id starts clean while the store still removes the
+/// old one's rows: what its boot reads, and what a page asks of it, come after them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_made_again_while_its_old_rows_go_starts_clean() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a, holds) = world(&tmp, "again").await;
+    say(&kernel, &a, "old words").await;
+    until_idle(&kernel, &a).await;
+    op(&kernel, &a, json!({"type": "pause"})).await;
+    say(&kernel, &a, "never read").await;
+    assert!(crate::pause::held(&kernel, &a) && crate::life::has_unread(&kernel, &a));
+    let prune = holds.next(|c| matches!(c, StoreCall::Prune(_)));
+    let gone = json!({"type": "delete_agent", "id": a.as_str()});
+    let out = op(&kernel, &AgentId::from("kernel"), gone).await;
+    assert_eq!(out["deleted"], true, "{out}");
+    prune.reached().await;
+    let made = tokio::spawn({
+        let (kernel, a) = (Arc::clone(&kernel), a.clone());
+        async move {
+            add_backend(&kernel, a.as_str(), &format!("ff_{a}")).await;
+            let history = op(&kernel, &a, json!({"type": "history"})).await;
+            let found = op(&kernel, &a, json!({"type": "grep", "query": "old words"})).await;
+            (history, found)
+        }
+    });
+    // what would not wait has its answer by now
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    prune.open.notify_one();
+    let (history, found) = made.await.unwrap();
+    assert_eq!(history["total"], 0, "{history}");
+    assert_eq!(found["total"], 0, "{found}");
+    assert!(!crate::pause::held(&kernel, &a), "it is not paused");
+    assert!(!crate::life::has_unread(&kernel, &a), "nothing is unread");
+    say(&kernel, &a, "new words").await;
+    until_idle(&kernel, &a).await;
+    let read = op(&kernel, &a, json!({"type": "history"})).await;
+    assert!(!read.to_string().contains("old words"), "{read}");
+    assert!(read.to_string().contains("new words"), "{read}");
+}
