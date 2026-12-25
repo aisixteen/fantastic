@@ -112,7 +112,9 @@ details.think.live>summary{animation:pulse var(--fc-duration-think) var(--fc-eas
 .input{flex:none;padding:0 var(--pad) 16px}
 .field{display:flex;align-items:flex-end;gap:8px;padding:4px;border-radius:var(--fc-radius-panel);background:var(--fc-color-surface-field);box-shadow:inset 0 0 0 1px var(--fc-color-line-button)}
 .field:focus-within{box-shadow:var(--fc-shadow-focus)}
-.field textarea{flex:1;min-width:0;min-height:36px;max-height:140px;resize:none;padding:8px 8px;border:0;outline:none;background:transparent;font:inherit;color:inherit}
+.field .grow{position:relative;flex:1;min-width:0;min-height:36px;max-height:140px;overflow:hidden}
+.field .grow::after{content:attr(data-text) "\\a";display:block;padding:8px 8px;visibility:hidden;white-space:pre-wrap;overflow-wrap:break-word}
+.field textarea{position:absolute;inset:0;box-sizing:border-box;width:100%;height:100%;resize:none;margin:0;padding:8px 8px;border:0;outline:none;background:transparent;font:inherit;color:inherit}
 .field .send{flex:none;height:36px;padding:0 16px;border:0;border-radius:var(--fc-radius-card);background:var(--fc-color-accent-deep);color:var(--fc-color-accent-on);font-weight:600}
 .field .sendnow{flex:none;height:36px;padding:0 12px;border:1px solid var(--fc-color-line-strong);border-radius:var(--fc-radius-card);background:var(--fc-color-surface-raised);font-weight:600}
 .field .sendnow[hidden]{display:none}
@@ -134,7 +136,7 @@ details.think.live>summary{animation:pulse var(--fc-duration-think) var(--fc-eas
 .head .stop{height:36px}
 .field .send{width:44px;height:44px;padding:0;font-size:0}
 .field .send::before{content:"↑";font-size:22px;line-height:1}
-.field textarea{min-height:44px;font-size:16px}
+.field .grow{min-height:44px;font-size:16px}
 details.tools>summary,details.think>summary{min-height:40px}
 .inq .q{font-size:16px}
 .inq .row{flex-direction:column;flex-wrap:nowrap;align-items:stretch}
@@ -168,7 +170,7 @@ var MARKUP = `
 <button class="down" id="down" data-part="down" type="button" hidden>↓ down</button>
 <div class="queue" id="queue"></div>
 <div class="foot"><span></span><button class="clear" id="clear" data-part="clear" type="button" title="start a new thread: nothing is deleted, the earlier one stays recallable">clear</button></div>
-<div class="input"><div class="field"><textarea id="text" data-part="text" rows="1" placeholder="Message" aria-label="Message"></textarea><button class="sendnow" id="sendnow" data-part="send-now" type="button" hidden>Send now</button><button class="send" id="send" data-part="send" type="button" aria-label="Send">Send</button></div></div>
+<div class="input"><div class="field"><div class="grow" id="grow"><textarea id="text" data-part="text" rows="1" placeholder="Message" aria-label="Message"></textarea></div><button class="sendnow" id="sendnow" data-part="send-now" type="button" hidden>Send now</button><button class="send" id="send" data-part="send" type="button" aria-label="Send">Send</button></div></div>
 `;
 
 // WHAT IS SHOWN: the rows and events shaped for the view (no DOM, no calls but the ones handed in)
@@ -1803,12 +1805,13 @@ export function render(root, vm) {
         }),
       );
     }),
-    // THE COMPOSER: the model's draft (a sent one empties it)
+    // THE COMPOSER: the model's draft (a sent one empties it). The field is as high as its text by the
+    // box around it, which holds the same text unseen (#1365): a field made one line high to be measured
+    // gives the dialog above its room for that moment, and the conversation slips off its end
     effect(() => {
       const d = vm.draft.value;
-      if (text.value === d) return;
-      text.value = d;
-      if (d === "") text.style.height = "";
+      $("grow").dataset.text = d;
+      if (text.value !== d) text.value = d;
     }),
     // MY QUEUED SENDS: one bubble each until its stored row is read
     (() => {
@@ -1865,11 +1868,7 @@ export function render(root, vm) {
     vm.typed(text.value);
     vm.submit();
   });
-  text.addEventListener("input", () => {
-    vm.typed(text.value);
-    text.style.height = "auto";
-    text.style.height = Math.min(text.scrollHeight, 140) + "px";
-  });
+  text.addEventListener("input", () => vm.typed(text.value));
   const onKey = (ev) => {
     if (ev.key === "Escape" && vm.escape()) ev.preventDefault();
   };
