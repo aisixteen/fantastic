@@ -2,7 +2,7 @@
 # host runtime, the scheduler firing at a probe agent, driven over web_rest.
 id: scheduler_restart
 group: kernel
-title: "the scheduler fires on its own, fire_timeout bounds a hung fire (tick_now and scheduled) without blocking the others, a refused fire is recorded; schedules, paused flags and history survive a restart and fire after it"
+title: "the scheduler fires on its own, fire_timeout bounds a hung fire (tick_now and scheduled) without blocking the others, a refused fire is recorded; schedules made at the same moment are all kept; schedules, paused flags and history survive a restart and fire after it"
 runner: probe.rs
 runtimes: [rust]
 costs: free
