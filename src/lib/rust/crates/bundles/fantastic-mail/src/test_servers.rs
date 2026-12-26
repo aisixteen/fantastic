@@ -23,6 +23,8 @@ pub struct ImapState {
     pub boxes: HashMap<String, Vec<Msg>>,
     /// Every command line received (the login's secret never appears here).
     pub commands: Vec<String>,
+    /// A message another client expunges right after its size was asked.
+    pub expunged_after_size: Option<u32>,
 }
 
 pub fn message(from: &str, subject: &str, id: &str, body: &str) -> Vec<u8> {
@@ -168,6 +170,14 @@ pub async fn imap(state: Arc<Mutex<ImapState>>) -> u16 {
                                         out.extend(b")\r\n");
                                     }
                                     out.extend(format!("{tag} OK done\r\n").bytes());
+                                    if items.contains("RFC822.SIZE") {
+                                        if let Some(uid) = st.expunged_after_size {
+                                            if want.contains(&uid) {
+                                                let b = st.boxes.get_mut(&name).unwrap();
+                                                b.retain(|m| m.uid != uid);
+                                            }
+                                        }
+                                    }
                                 }
                                 "STORE" => {
                                     let (set, spec) = a.split_once(' ').unwrap_or((a, ""));
