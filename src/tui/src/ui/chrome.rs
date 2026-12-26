@@ -108,4 +108,34 @@ mod tests {
         cell_at(&mut buf, area, 0, 9, 'x', Style::default());
         assert_eq!(buf.cell((0u16, 0u16)).unwrap().symbol(), " ");
     }
+
+    fn rows_of(buf: &Buffer) -> Vec<String> {
+        let a = buf.area;
+        (a.y..a.y + a.height)
+            .map(|y| {
+                (a.x..a.x + a.width)
+                    .map(|x| buf.cell((x, y)).unwrap().symbol())
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// The border alone is drawn, in its style: what is inside stays, and a box that runs
+    /// over the clip keeps the part that is in it.
+    #[test]
+    fn a_box_is_its_border_and_never_leaves_its_clip() {
+        let area = Rect::new(0, 0, 6, 4);
+        let style = Style::default().fg(theme::ACCENT);
+        let mut buf = Buffer::empty(area);
+        cell_at(&mut buf, area, 2, 1, 'x', Style::default());
+        draw_box(&mut buf, area, 1, 0, 4, 3, style);
+        assert_eq!(rows_of(&buf), [" ┌──┐ ", " │x │ ", " └──┘ ", "      "]);
+        assert_eq!(buf.cell((1u16, 0u16)).unwrap().fg, theme::ACCENT);
+        assert_ne!(buf.cell((2u16, 1u16)).unwrap().fg, theme::ACCENT);
+
+        let mut buf = Buffer::empty(area);
+        let clip = Rect::new(1, 1, 3, 2);
+        draw_box(&mut buf, clip, -1, 0, 4, 3, style);
+        assert_eq!(rows_of(&buf), ["      ", "  │   ", " ─┘   ", "      "]);
+    }
 }

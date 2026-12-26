@@ -583,4 +583,79 @@ mod tests {
             assert_eq!(c.text, "");
         }
     }
+
+    /// The caret walks whole characters and stops at both ends; what is typed goes in at it.
+    #[test]
+    fn the_caret_moves_by_characters_and_stops_at_the_ends() {
+        let mut c = Composer::default();
+        c.insert_str("né");
+        c.right();
+        assert_eq!(c.caret, 3, "nothing after the last character");
+        c.home();
+        assert_eq!(c.caret, 0);
+        c.left();
+        assert_eq!(c.caret, 0, "nor before the first");
+        c.right();
+        c.insert('-');
+        assert_eq!(c.text, "n-é");
+        c.right();
+        assert_eq!(c.caret, 4, "over the two bytes of é");
+        c.home();
+        c.insert('>');
+        assert_eq!((c.text.as_str(), c.caret), (">n-é", 1));
+    }
+
+    #[test]
+    fn a_killed_line_is_gone_and_is_not_history() {
+        let mut c = Composer::default();
+        c.insert_str("half a thought");
+        c.left();
+        c.kill_line();
+        assert_eq!((c.text.as_str(), c.caret), ("", 0));
+        assert!(c.history.is_empty());
+        c.insert_str("next");
+        assert_eq!(c.take().as_deref(), Some("next"));
+    }
+
+    /// The palette's cursor goes round the options it is given, and a list that just emptied
+    /// (or no palette at all) moves nothing.
+    #[test]
+    fn the_palette_cursor_goes_round_its_options() {
+        for trigger in ['@', '/'] {
+            let mut c = Composer::default();
+            c.insert(trigger);
+            let sel = |c: &Composer| match &c.palette {
+                Palette::Agents { sel, .. } | Palette::Verbs { sel, .. } => *sel,
+                Palette::None => panic!("the palette closed"),
+            };
+            for (d, at) in [(-1, 2), (-1, 1), (1, 2), (1, 0), (1, 1)] {
+                c.palette_move(d, 3);
+                assert_eq!(sel(&c), at, "{trigger} {d}");
+            }
+            c.palette_move(1, 0);
+            assert_eq!(sel(&c), 1, "no options: it stays");
+            c.insert('a');
+            assert_eq!(sel(&c), 0, "a narrowed list starts from its top");
+        }
+        let mut c = Composer::default();
+        c.palette_move(1, 3);
+        assert_eq!(c.palette, Palette::None);
+    }
+
+    /// A locked composer keeps its lock through a switch of agents: it gives no draft and
+    /// takes none.
+    #[test]
+    fn a_locked_composer_gives_no_draft_and_takes_none() {
+        let mut other = Composer::default();
+        other.insert_str("a held line");
+        let held = other.stash().expect("a draft");
+        assert_eq!(other.text, "");
+        let mut c = Composer {
+            mode: Mode::Locked,
+            ..Composer::default()
+        };
+        assert_eq!(c.stash(), None);
+        c.restore(held);
+        assert_eq!((c.mode, c.text.as_str()), (Mode::Locked, ""));
+    }
 }
