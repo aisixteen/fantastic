@@ -22,6 +22,12 @@ use tokio::process::Command;
 pub const ELEMENT: &str = "element-6066-11e4-a52f-4f8afdd6aa18";
 /// What a missing driver or display asks the operator to install.
 pub const INSTALL: &str = "install webkit2gtk-driver xvfb";
+/// The W3C code points of the keys a typed text can hold: Shift (held until [`RELEASE`]), Enter,
+/// Backspace, and the release of the held ones.
+pub const SHIFT: char = '\u{E008}';
+pub const ENTER: char = '\u{E007}';
+pub const BACKSPACE: char = '\u{E003}';
+pub const RELEASE: char = '\u{E000}';
 /// How long the window has to load the page.
 pub const READY_S: f64 = 60.0;
 /// How long a script may run in the page (the W3C `script` timeout).
@@ -384,6 +390,22 @@ impl Session {
         Ok(())
     }
 
+    /// Type `text` into the element reference `el` (the W3C element send keys: it takes the focus,
+    /// then each character is a key; [`SHIFT`], [`ENTER`], [`BACKSPACE`] and [`RELEASE`] are keys too).
+    ///
+    /// # Errors
+    /// The command failed (the element takes no keys).
+    pub async fn type_into(&self, el: &str, text: &str) -> crate::Result<()> {
+        self.call(
+            "POST",
+            &format!("/element/{el}/value"),
+            Some(&json!({"text": text})),
+            120,
+        )
+        .await?;
+        Ok(())
+    }
+
     /// The window's picture: the PNG bytes of the WebDriver screenshot endpoint (`GET /screenshot`,
     /// a base64 string).
     ///
@@ -549,24 +571,44 @@ impl WebKitGtk {
         self.session.eval(expr).await
     }
 
-    /// Click what `path` reaches (the UI driver's queries, searched through shadow roots as
-    /// `crate::ui` does), as a person does: it must be drawn, in the viewport and the top element
-    /// at its centre (the driver's `hit`), and then the driver's element click lands on it.
+    /// The element reference `path` reaches (the UI driver's queries, searched through shadow roots
+    /// as `crate::ui` does): it must be drawn, in the viewport and the top element at its centre
+    /// (the driver's `hit`).
+    async fn reach(&self, step: &str, path: &[crate::ui::Q]) -> crate::Result<String> {
+        let sels: Vec<String> = path.iter().map(crate::ui::Q::css).collect();
+        let p = crate::ui::js::path(&sels);
+        let body = format!("(hit(one({p})), one({p}))");
+        let v = crate::ui::js::answer(step, self.js(&crate::ui::js::wrap(&body)).await?)?;
+        Ok(v.get(ELEMENT)
+            .or_else(|| v.as_object().and_then(|o| o.values().next()))
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("ui step `{step}` failed: no element reference ({v})"))?
+            .to_string())
+    }
+
+    /// Click what `path` reaches, as a person does ([`Self::reach`]): the driver's element click
+    /// lands on it.
     ///
     /// # Errors
     /// Absent, not drawn, outside the viewport or covered (the error names `step` and why), or the
     /// click failed.
     pub async fn click(&self, step: &str, path: &[crate::ui::Q]) -> crate::Result<()> {
-        let sels: Vec<String> = path.iter().map(crate::ui::Q::css).collect();
-        let p = crate::ui::js::path(&sels);
-        let body = format!("(hit(one({p})), one({p}))");
-        let v = crate::ui::js::answer(step, self.js(&crate::ui::js::wrap(&body)).await?)?;
-        let el = v
-            .get(ELEMENT)
-            .or_else(|| v.as_object().and_then(|o| o.values().next()))
-            .and_then(Value::as_str)
-            .ok_or_else(|| format!("ui step `{step}` failed: no element reference ({v})"))?;
-        self.session.click_element(el).await
+        let el = self.reach(step, path).await?;
+        self.session.click_element(&el).await
+    }
+
+    /// Type `text` into what `path` reaches ([`Self::reach`], [`Session::type_into`]).
+    ///
+    /// # Errors
+    /// As [`Self::click`], or the element takes no keys.
+    pub async fn type_into(
+        &self,
+        step: &str,
+        path: &[crate::ui::Q],
+        text: &str,
+    ) -> crate::Result<()> {
+        let el = self.reach(step, path).await?;
+        self.session.type_into(&el, text).await
     }
 
     /// The window's picture (PNG bytes), through the WebDriver screenshot endpoint.

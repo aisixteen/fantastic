@@ -17,7 +17,7 @@
 //! | case | what it checks | its chats |
 //! |---|---|---|
 //! | E280 | an empty thinking block shows as thinking, then words (#973) | chat_e280 |
-//! | E281 | long text wraps in bubble and column; live rows after a remount (#1001, #994), per Chrome run | chat_e281_wide, chat_e281_narrow |
+//! | E281 | long text wraps in bubble and column; live rows after a remount (#1001, #994); the composer grows and moves nothing else (#1365), per run | chat_e281_wide, chat_e281_narrow, chat_e281_webkit |
 //! | E298 | a chat's embed cards for a terminal and a chat, live and after a socket drop (#515) | chat_e298, other_e298; term_e298 made by a page `create` |
 //! | E304 | each pass's cost and the head total; nothing for an unpriced chat (#970) | chat_e304, chat_e304u |
 
@@ -56,7 +56,7 @@ const LAUNCH: &str = "chats";
 /// The cases of this group, each with its budget: its old `limits.seconds`.
 const CASES: [(&str, f64); 4] = [
     ("E280", 90.0),
-    ("E281", 90.0),
+    ("E281", 180.0),
     ("E298", 150.0),
     ("E304", 120.0),
 ];
