@@ -10,7 +10,7 @@ runs the whole group. Each check keeps its old name, prefixed `<case id>: `.
 |---|---|---|
 | E157 | 210 s | `case.rs` here: the checks below |
 | E297 | 90 s | `../E297_line_summary_view/case.rs`: a `line_summary` call on the tree row and the chat head (#709) |
-| E299 | 180 s | `../E299_force_send/case.rs`: Send now cuts the reply in flight; Enter, Stop, Esc (#1103, #923) |
+| E299 | 180 s | `../E299_force_send/case.rs`: Send now cuts the reply in flight; Enter, Stop, Esc (#1103, #923); messages sent meanwhile wait below it as ghosts, with their own Send now (#1354) |
 | E302 | 300 s | `../E302_chat_reconnect/case.rs`: the view re-reads after a socket cut or dropped events (#1244) |
 
 The launch seeds every case's chats with their providers at one vLLM stub: `chat_e157`,

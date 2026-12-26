@@ -1527,3 +1527,111 @@ test("a message another agent sends is drawn while a long request runs, not when
   }
   v.unmount();
 });
+
+// #1354: a message no call has read yet stands below the answer still being written, as a ghost
+/** a chat whose call began at 100 s and writes `text`; `say(text, ts)` stores the person's message and tells of it */
+async function writing(text) {
+  const pg = page();
+  const st = store();
+  st.add("user", "tell me a story", "web");
+  st.rows[0].attributes.ts = 99;
+  const stops = [];
+  const said = { stopped: true };
+  const running = { current: null };
+  const v = pg.mount((p) => {
+    if (p["type"] === "stop") {
+      stops.push(p);
+      return { ...said };
+    }
+    return p["type"] === "status" ? running : st.answer(p);
+  });
+  await drain();
+  const settle = async () => {
+    while (pg.t.fire() > 0) await drain();
+    await drain();
+  };
+  const pass = (phase, at, detail = {}) => {
+    running.current = phase === "done" ? null : { phase, is_mine: false, send_id: `s${at}`, started_at: at };
+    pg.emit({ type: "status", source: "lead", client_id: "web_other", phase, detail: { send_id: `s${at}`, started_at: at, ...detail } });
+  };
+  const part = (id, words) => {
+    pg.emit({ type: "part_start", source: "lead", client_id: "web_other", stream_id: id, kind: "text" });
+    pg.emit({ type: "part_delta", source: "lead", client_id: "web_other", stream_id: id, text: words });
+  };
+  pass("thinking", 100);
+  await settle();
+  part("p1", text);
+  const say = async (words, ts) => {
+    st.add("user", words, "web");
+    st.rows.at(-1).attributes.ts = ts;
+    pg.emit({ type: "send" });
+    await settle();
+  };
+  const ghosts = () => pg.root.getElementById("dialog").querySelectorAll(".ghost").map((g) => g.querySelector(".msg").textContent);
+  return { pg, st, v, stops, said, settle, pass, part, say, ghosts };
+}
+
+test("messages sent while an answer is written stand below it as ghosts, in order, and become messages where they stand (#1354)", async () => {
+  const c = await writing("once upon");
+  await c.say("shorter please", 101);
+  await c.say("and in French", 102);
+  assert.deepEqual(bubbles(c.pg.root), ["tell me a story", "once upon", "shorter please", "and in French"]);
+  assert.deepEqual(c.ghosts(), ["shorter please", "and in French"]);
+  const nodes = c.pg.root.getElementById("dialog").querySelectorAll(".ghost");
+  assert.equal(nodes[0].querySelectorAll("button").length, 1, "each has its Send now");
+  // what the answer adds goes above them
+  c.part("p2", "a time");
+  assert.deepEqual(bubbles(c.pg.root), ["tell me a story", "once upon", "a time", "shorter please", "and in French"]);
+  // the answer ends and is stored; the next call reads both
+  c.st.rows.splice(1, 0, { id: 9, role: "assistant", head: "once upon a time", kind: "msg", attributes: { ts: 103 } });
+  c.pass("done", 100, { reason: "ok" });
+  c.pass("thinking", 104);
+  assert.deepEqual(c.ghosts(), [], "read: no ghost any more");
+  await c.settle();
+  assert.deepEqual(bubbles(c.pg.root), ["tell me a story", "once upon a time", "shorter please", "and in French"], "each once, in its place");
+  const dialog = c.pg.root.getElementById("dialog");
+  assert.ok(nodes.every((n) => dialog.contains(n)), "the same nodes: nothing was drawn anew");
+  assert.ok(!dialog.textContent.includes("waiting to be read"));
+  c.v.unmount();
+});
+
+test("Send now on a ghost stops the answer being written, once, naming the part it writes (#1354)", async () => {
+  const c = await writing("once upon");
+  await c.say("shorter please", 101);
+  const press = () => c.pg.root.getElementById("dialog").querySelector(".ghost").querySelector("button").onclick();
+  press();
+  press();
+  await drain();
+  assert.deepEqual(c.stops, [{ type: "stop", stream_id: "p1" }], "one stop, no second send");
+  c.v.unmount();
+});
+
+test("Send now is pressed again on the part the answer writes by then; a refused stop says why (#1354)", async () => {
+  const c = await writing("once upon");
+  await c.say("shorter please", 101);
+  c.said.stopped = false;
+  const button = c.pg.root.getElementById("dialog").querySelector(".ghost").querySelector("button");
+  button.onclick();
+  c.pg.emit({ type: "part_end", source: "lead", client_id: "web_other", stream_id: "p1", ok: true });
+  c.part("p2", "a time");
+  delete c.said.stopped;
+  c.said.error = "no line";
+  await drain();
+  assert.deepEqual(c.stops.map((s) => s.stream_id), ["p1", "p2"]);
+  assert.ok(dialogText(c.pg.root).includes("✕ no line"));
+  c.v.unmount();
+});
+
+test("a chat opened while an answer is written shows the message that waits (#1354)", async () => {
+  const pg = page();
+  const st = store();
+  st.add("user", "tell me a story", "web");
+  st.add("user", "shorter please", "web");
+  st.rows[0].attributes.ts = 99;
+  st.rows[1].attributes.ts = 101;
+  const v = pg.mount((p) => (p["type"] === "status" ? { current: { phase: "streaming", is_mine: true, send_id: "s", started_at: 100, text_so_far: "once upon" } } : st.answer(p)));
+  await drain();
+  assert.deepEqual(bubbles(pg.root), ["tell me a story", "once upon", "shorter please"]);
+  assert.equal(pg.root.getElementById("dialog").querySelectorAll(".ghost").length, 1);
+  v.unmount();
+});

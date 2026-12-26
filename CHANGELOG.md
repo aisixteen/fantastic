@@ -5,6 +5,7 @@ the wire protocol and on-disk `.fantastic/` format may change between releases.
 
 ## [Unreleased]
 
+- Canvas (#1354): a message sent to an AI chat while it writes an answer stays in sight below that answer, faded, until the agent reads it. Its "Send now" stops the answer (`stop`), and the agent reads everything that waits at once. The message is stored once.
 - Fixed (#1365): from the second line on, each key in the chat's input field pushed the conversation off its end, and the view stopped following: the field was made one line high to be measured. The field now grows and shrinks with its text (up to 140 px, then it scrolls) with no such moment, also when a refused message is put back into it.
 - Fixed (#1360): in a chat of more than 300 rows the chat view stopped following new messages though nobody scrolled: Chrome moved it as the oldest rows left the top, which read as the reader's scroll up.
 - Fixed (#1314): a message or a reply saved while a chat's history was first loading (after a start, or on the chat's first pass) never reached the model until the next restart. It is in what the model reads, once and in its place.

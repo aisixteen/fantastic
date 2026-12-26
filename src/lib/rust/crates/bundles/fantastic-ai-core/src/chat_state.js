@@ -23,6 +23,8 @@ export function cmNew(me) {
     retry: "",
     // a call of the agent runs (whoever made it); the send id of this page's own running call
     running: false, inflight: null,
+    // when the running call began (the kernel's clock, in seconds; 0: none runs), and the call a waiting message's "Send now" cut
+    since: 0, cut: 0,
     // the calls whose reply is still out ({target, verb}, in order), from the rows drawn; what the chat's own calls run (#1290): the exec jobs
     // started and not ended yet (job id -> the agent the call went to), the monitors filed
     // (monitor id -> {target, job, row}: its agent, its job, the reply that filed it) and the ids
@@ -132,8 +134,22 @@ export function cmLost(m) {
   m.stale = true;
   m.inflight = null;
   m.running = false;
+  m.since = 0;
   m.calls = [];
   m.retry = "";
+}
+
+// MESSAGES THAT WAIT (#1354): a call reads what was stored when it began; a message stored later waits
+// for the next one. `at`: when the running call began, as its events and the status read say it
+export function cmRuns(m, at) { m.since = typeof at === "number" ? at : 0; }
+// true while a call runs that began before the message stored at `ts`
+export function cmWaits(m, ts) { return m.since > 0 && typeof ts === "number" && ts > m.since; }
+// "Send now" on a waiting message cuts the running call once: a second press must not cut the call that
+// reads the message. True when this press may
+export function cmCuts(m) {
+  if (m.since === 0 || m.cut === m.since) return false;
+  m.cut = m.since;
+  return true;
 }
 
 // THE LIVE STATUS ROW (#1250): never stored, drawn at the bottom of the conversation from the model

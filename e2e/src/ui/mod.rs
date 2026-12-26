@@ -153,6 +153,8 @@ pub const PAGE_PARTS: &[(&str, &[&str])] = &[
             "send",
             "code",
             "send-now",
+            "waiting",
+            "waiting-send",
             "stop",
             "earlier",
             "clear",
