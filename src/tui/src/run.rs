@@ -185,4 +185,14 @@ mod tests {
         assert!(!changes_a_running_kernel(&opts("--statedir /s")));
         assert!(!changes_a_running_kernel(&opts("")));
     }
+
+    #[test]
+    fn a_recipe_or_a_web_flag_is_refused_while_a_kernel_runs() {
+        assert!(changes_a_running_kernel(&opts("run htop")));
+        for flag in ["--port 8123", "--host 127.0.0.1"] {
+            let mut o = opts(&format!("--headless {flag}"));
+            o.headless = false;
+            assert!(changes_a_running_kernel(&o), "{flag} alone");
+        }
+    }
 }

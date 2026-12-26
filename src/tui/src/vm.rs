@@ -913,4 +913,134 @@ mod tests {
             .lines()
             .all(|l| l == "[1] ai call write" || l == "fantastic: the canvas: http://x/"));
     }
+
+    #[test]
+    fn each_view_gets_the_frame_laid_out_for_it() {
+        let frame = |w| {
+            Arc::new(Frame {
+                buf: Buffer::empty(ratatui::layout::Rect::new(0, 0, w, 1)),
+                cursor: None,
+                mouse: false,
+            })
+        };
+        let f = Frames {
+            by_view: [(LOCAL, frame(120)), (3, frame(50))].into(),
+        };
+        let width = |v| f.for_view(v).map(|f| f.buf.area.width);
+        assert_eq!((width(LOCAL), width(3)), (Some(120), Some(50)));
+        assert_eq!(width(4), None, "a View not laid out yet has no frame");
+    }
+
+    /// A boot that announces into a file, and what it said there.
+    fn announcing(tag: &str) -> (Boot, impl Fn() -> String) {
+        let path = std::env::temp_dir().join(format!("fc-vm-{tag}-{}.log", std::process::id()));
+        let boot = Boot {
+            canvas: true,
+            port: None,
+            bind: None,
+            run: None,
+            tui: false,
+            announce: Some(Arc::new(std::fs::File::create(&path).unwrap())),
+        };
+        (boot, move || std::fs::read_to_string(&path).unwrap())
+    }
+
+    /// The boot's two later answers: what it did is said and the run goes on; what it could
+    /// not do is said on the announce line and in the notes, and the process ends as failed.
+    #[tokio::test]
+    async fn a_boot_step_that_cannot_be_done_is_said_and_stops_the_run() {
+        let (tx, _rx) = mpsc::channel(8);
+        let (boot, said) = announcing("steps");
+        let mut app = App::new();
+        booted(
+            &mut app,
+            &boot,
+            &Ev::Boot {
+                result: Ok("`htop` runs".into()),
+            },
+        );
+        let urls = crate::kern::web::Urls {
+            canvas: "http://127.0.0.1:1/c/".into(),
+        };
+        assert!(served(&mut app, &boot, None, &tx, &Ev::Served(Ok(Some(urls)))).await);
+        assert!(!served(&mut app, &boot, None, &tx, &Ev::Note("x".into())).await);
+        assert_eq!(
+            app.notes,
+            ["`htop` runs", "the canvas: http://127.0.0.1:1/c/"]
+        );
+        assert_eq!(
+            said(),
+            "fantastic: `htop` runs\nfantastic: the canvas: http://127.0.0.1:1/c/\n"
+        );
+        let failed = || FAILED.swap(false, std::sync::atomic::Ordering::SeqCst);
+        assert!(!app.quit && !failed());
+
+        let (boot, said) = announcing("refused");
+        let no = Ev::Boot {
+            result: Err("no canvas".into()),
+        };
+        booted(&mut app, &boot, &no);
+        assert!(app.quit && failed(), "a refused `run` stops the process");
+        let mut app = App::new();
+        assert!(
+            !served(
+                &mut app,
+                &boot,
+                None,
+                &tx,
+                &Ev::Served(Err("port taken".into()))
+            )
+            .await
+        );
+        assert!(app.quit && failed(), "so does a page that is not served");
+        assert_eq!(app.notes, ["port taken"]);
+        assert_eq!(said(), "fantastic: run: no canvas\nfantastic: port taken\n");
+    }
+
+    /// The canvas is served and `home` cannot be told: the refusal comes back as a note, and
+    /// the canvas stays served.
+    #[tokio::test]
+    async fn a_home_that_cannot_be_told_of_the_canvas_is_a_note_not_a_stop() {
+        let dir = std::env::temp_dir().join(format!("fc-vm-home-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let host = Arc::new(crate::kern::web::canvas_tree_tests::harness(&dir));
+        let (tx, mut rx) = mpsc::channel(8);
+        let (boot, _said) = announcing("home");
+        let mut app = App::new();
+        let up = Ev::Served(Ok(Some(crate::kern::web::Urls {
+            canvas: "http://127.0.0.1:1/c/".into(),
+        })));
+        assert!(served(&mut app, &boot, Some(&host), &tx, &up).await);
+        let Some(Ev::Note(n)) = rx.recv().await else {
+            panic!("no note")
+        };
+        assert_eq!(n, "the tree holds no `user_store.tools` agent");
+        assert!(!app.quit);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A full command queue: a person's act that was not sent is said; a read is not (it is
+    /// asked again).
+    #[test]
+    fn an_act_the_queue_has_no_room_for_is_said() {
+        let (tx, mut rx) = mpsc::channel(1);
+        let mut app = App::new();
+        for c in [
+            Cmd::Tree,
+            Cmd::Ps,
+            Cmd::Send {
+                target: "ai".into(),
+                payload: json!({"type": "send", "text": "hi"}),
+                panel: false,
+            },
+        ] {
+            app.push(c);
+        }
+        dispatch(&mut app, &Some(tx));
+        assert!(matches!(rx.try_recv(), Ok(Cmd::Tree)));
+        assert!(rx.try_recv().is_err(), "room for one");
+        assert_eq!(app.notes.len(), 1, "{:?}", app.notes);
+        assert!(app.notes[0].starts_with("Send was not sent: the command queue is full"));
+        assert!(app.drain_cmds().is_empty());
+    }
 }

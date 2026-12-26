@@ -285,6 +285,17 @@ async fn boot_kernel_boots_and_stops_a_folder_in_process() {
     assert!(accepts(picked as u16).await);
     stopped(k).await;
 
+    // 8. the fantastic home is never a kernel's folder: the boot is refused before it starts,
+    // and nothing is written there
+    let before = std::fs::read_dir(&home).unwrap().count();
+    let served = fantastic_tui::done(|()| async { panic!("nothing was served") });
+    let why = booted(&home, &c, &[], None, None, served)
+        .await
+        .err()
+        .expect("refused");
+    assert!(why.contains("is never a kernel's state folder"), "{why}");
+    assert_eq!(std::fs::read_dir(&home).unwrap().count(), before);
+
     std::env::set_current_dir(std::env::temp_dir()).unwrap();
     for p in [&a, &b, &c, &home] {
         let _ = std::fs::remove_dir_all(p);
