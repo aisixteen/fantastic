@@ -217,4 +217,26 @@ mod tests {
         assert!(p.parent().unwrap().is_dir());
         let _ = std::fs::remove_dir_all(&d);
     }
+
+    /// A log that cannot be kept is refused, named, before any descriptor is touched.
+    #[test]
+    fn a_log_that_cannot_be_written_is_refused_and_named() {
+        let d = std::env::temp_dir().join(format!("fc-tty4-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("folder")).unwrap();
+        std::fs::write(d.join("file"), "kept").unwrap();
+        let (under_a_file, a_folder) = (d.join("file"), d.join("folder"));
+        let e = redirect_std_to(&under_a_file.join("kernel.log")).unwrap_err();
+        assert_eq!(
+            e.to_string(),
+            format!("could not write {}", under_a_file.display())
+        );
+        assert_eq!(std::fs::read_to_string(&under_a_file).unwrap(), "kept");
+        let e = redirect_std_to(&a_folder).unwrap_err();
+        assert_eq!(
+            e.to_string(),
+            format!("could not read {}", a_folder.display())
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }
