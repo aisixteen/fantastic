@@ -84,11 +84,18 @@ struct Schedulers {
     /// persists, so the cache is what a failed write leaves behind; `delete_agent`
     /// evicts it.
     cache: Mutex<HashMap<AgentId, Vec<Value>>>,
+    /// One change of the schedules at a time per scheduler (#1316). A change copies the
+    /// list, edits the copy and puts it back, in RAM and in the file; two at the same
+    /// moment would each put back a list without the other's change.
+    changes: Mutex<HashMap<AgentId, Turn>>,
     /// One history append at a time per scheduler. An append reads the event file,
     /// adds one document and writes it back across awaits; two fires (a schedule's
     /// own and a `tick_now`) interleaving there would each write over the other's event.
-    history: Mutex<HashMap<AgentId, Arc<tokio::sync::Mutex<()>>>>,
+    history: Mutex<HashMap<AgentId, Turn>>,
 }
+
+/// What is taken for one read-edit-write of a file, across its awaits.
+type Turn = Arc<tokio::sync::Mutex<()>>;
 
 fn guard<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -104,7 +111,10 @@ impl Schedulers {
     fn cache(&self) -> std::sync::MutexGuard<'_, HashMap<AgentId, Vec<Value>>> {
         guard(&self.cache)
     }
-    fn history(&self) -> std::sync::MutexGuard<'_, HashMap<AgentId, Arc<tokio::sync::Mutex<()>>>> {
+    fn changes(&self) -> std::sync::MutexGuard<'_, HashMap<AgentId, Turn>> {
+        guard(&self.changes)
+    }
+    fn history(&self) -> std::sync::MutexGuard<'_, HashMap<AgentId, Turn>> {
         guard(&self.history)
     }
 }
@@ -268,6 +278,7 @@ impl Handler for SchedulerBundle {
         // never lists or fires the old schedules.
         let st = schedulers(kernel);
         st.cache().remove(agent_id);
+        st.changes().remove(agent_id);
         st.history().remove(agent_id);
         shutdown_tick(agent_id, kernel).await;
         let gone = st.wakes().remove(agent_id);
@@ -413,7 +424,19 @@ async fn load_schedules(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Vec<Value> 
         .clone()
 }
 
-/// Write the schedules out — RAM CACHE FIRST.
+/// THE TURN TO CHANGE THE SCHEDULES (#1316): held from before the list is loaded until it is
+/// saved (or rolled back), never across a fire. `list` takes none.
+async fn change_turn(agent_id: &AgentId, kernel: &Kernel) -> tokio::sync::OwnedMutexGuard<()> {
+    let turn = Arc::clone(
+        schedulers(kernel)
+            .changes()
+            .entry(agent_id.clone())
+            .or_default(),
+    );
+    turn.lock_owned().await
+}
+
+/// Write the schedules out — RAM CACHE FIRST. The caller holds the [`change_turn`].
 ///
 /// Loading hands back the cached LIST ITSELF and every verb mutates it in
 /// place, so by the time the save runs the cache already holds the change: a failed
@@ -501,6 +524,7 @@ async fn tick_loop(agent_id: AgentId, kernel: Arc<Kernel>) {
         }
         let mut delay: Option<f64> = None;
         if !meta_truthy(&agent_id, &kernel, "paused") {
+            let turn = change_turn(&agent_id, &kernel).await;
             let now = now_secs();
             let mut schedules = load_schedules(&agent_id, &kernel).await;
             let mut due: Vec<Value> = Vec::new();
@@ -547,6 +571,7 @@ async fn tick_loop(agent_id: AgentId, kernel: Arc<Kernel>) {
                         ],
                     ));
                 }
+                drop(turn);
                 // NEVER AWAITED (#722, #795): each fire is acked at once and its
                 // settle is recorded when it comes, so a busy target never holds
                 // the next tick. The loop is the scheduler's own task, so every
@@ -952,26 +977,19 @@ async fn schedule_reply(agent_id: &AgentId, a: verbs::Schedule, kernel: &Arc<Ker
     if let Some(c) = a.only_if {
         sch["only_if"] = json!({"target": c.target, "payload": c.payload});
     }
+    let turn = change_turn(agent_id, kernel).await;
     let mut schedules = load_schedules(agent_id, kernel).await;
     schedules.push(sch.clone());
     if let Err(e) = save_schedules(agent_id, kernel, &schedules).await {
         // ROLL THE CACHE BACK: `save_schedules` has already put the
         // new schedule there, and a failed persist must leave no phantom.
-        let st = schedulers(kernel);
-        let mut cache = st.cache();
-        let kept: Vec<Value> = cache
-            .get(agent_id)
-            .map(|v| {
-                v.iter()
-                    .filter(|s| s.get("id") != sch.get("id"))
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default();
-        cache.insert(agent_id.clone(), kept);
-        drop(cache);
+        schedules.pop();
+        schedulers(kernel)
+            .cache()
+            .insert(agent_id.clone(), schedules);
         return persist_err("schedule", &e);
     }
+    drop(turn);
     poke(kernel, agent_id);
     json!({"schedule_id": sch["id"], "schedule": sch})
 }
@@ -1024,6 +1042,7 @@ fn is_sched(s: &Value, sid: &Value) -> bool {
 
 async fn unschedule_reply(agent_id: &AgentId, sid: &str, kernel: &Arc<Kernel>) -> Value {
     let sid = json!(sid);
+    let _turn = change_turn(agent_id, kernel).await;
     let mut schedules = load_schedules(agent_id, kernel).await;
     let before = schedules.len();
     schedules.retain(|s| !is_sched(s, &sid));
@@ -1057,6 +1076,7 @@ async fn set_paused(
     paused: bool,
 ) -> Value {
     if let Some(sid) = schedule_id.map(Value::from) {
+        let _turn = change_turn(agent_id, kernel).await;
         let mut schedules = load_schedules(agent_id, kernel).await;
         let mut touched = 0;
         for s in schedules.iter_mut() {
@@ -1104,6 +1124,7 @@ async fn set_paused(
 
 async fn tick_now_reply(agent_id: &AgentId, sid: &str, kernel: &Arc<Kernel>) -> Value {
     let sid = json!(sid);
+    let turn = change_turn(agent_id, kernel).await;
     let mut schedules = load_schedules(agent_id, kernel).await;
     let Some(idx) = schedules.iter().position(|s| is_sched(s, &sid)) else {
         return json!({"error": TEXTS.render("not_found", &[("sid", &py_repr_value(&sid))])});
@@ -1123,6 +1144,7 @@ async fn tick_now_reply(agent_id: &AgentId, sid: &str, kernel: &Arc<Kernel>) -> 
             .insert(agent_id.clone(), schedules);
         return persist_err("tick_now", &e);
     }
+    drop(turn);
     // THE OUTCOME, not just the fact. `{fired:true}` alone hides a target that
     // refuses every fire (e.g. `{type:'tick'}` sent to an AI agent, which has no
     // such verb), and the model never learns the payload is wrong. The reply DEFERS until the fire settles (#795): nothing waits,

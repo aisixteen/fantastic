@@ -13,7 +13,10 @@ and keeps no list of callers:
 3. a schedule of a verb `sch`'s line does not cover (`started`): `tick_now`
    reports the gate's `not_allowed` naming the verb (`'sch' holds no call 'started' on 'tgt'`), and history
    records it;
-4. SIGTERM, boot the same directory: every schedule back with its target,
+4. three rounds of 24 `schedule` calls at the same moment, beside the 24 `unschedule`
+   calls of the round before and the 1 s schedule's own tick (#1316): every id answered is
+   in `list`, no removed one is back; 5 finds the same in the stored file;
+5. SIGTERM, boot the same directory: every schedule back with its target,
    payload, interval, fire_timeout and paused flag; run counts never go backwards;
    history from before the stop is kept; a schedule created just before the stop
    (never fired) fires after the boot; the 1 s one fires again; a paused one does
