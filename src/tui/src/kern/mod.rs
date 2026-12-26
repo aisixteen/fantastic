@@ -10,6 +10,8 @@ pub mod mcp_config;
 pub mod orient;
 pub mod prompt;
 pub mod runner;
+#[cfg(test)]
+pub(crate) mod scripted;
 pub mod terminal;
 pub mod user_store;
 pub mod web;

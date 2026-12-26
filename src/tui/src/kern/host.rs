@@ -1313,6 +1313,206 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
+    /// A bundle whose `boot` refuses.
+    struct NoBoot;
+
+    fantastic_kernel::stand_in_verbs!(no_boot_verbs { Boot "boot" {} });
+
+    #[async_trait::async_trait]
+    impl fantastic_kernel::bundle::Handler for NoBoot {
+        type Call = no_boot_verbs::Call;
+
+        fn name(&self) -> &str {
+            "no_boot"
+        }
+
+        fn man(&self) -> &'static str {
+            "A test stand-in whose `boot` is refused."
+        }
+
+        fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
+            no_boot_verbs::VERBS
+        }
+
+        fn record(&self) -> &'static fantastic_kernel::RecordDecl {
+            fantastic_kernel::fixture_record!()
+        }
+
+        async fn handle(
+            &self,
+            _id: &AgentId,
+            call: Self::Call,
+            _kernel: &Arc<Kernel>,
+        ) -> Result<Option<Value>, fantastic_kernel::bundle::BundleError> {
+            Ok(match call {
+                no_boot_verbs::Call::Boot(_) => Some(json!({"error": "nothing to boot from"})),
+                no_boot_verbs::Call::Reflect(_) => None,
+            })
+        }
+    }
+
+    fn no_boot_extra(reg: &mut BundleRegistry) {
+        reg.register("no_boot.tools", NoBoot);
+    }
+
+    /// A state folder holding `records` (path under it, text), and its [`Paths`].
+    fn recorded(tag: &str, records: &[(&str, String)]) -> Paths {
+        let tmp = std::env::temp_dir().join(format!("fc-boot-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let state = tmp.join(".fantastic");
+        for (at, text) in records {
+            let at = state.join(at);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::write(at, text).unwrap();
+        }
+        Paths::of(state, tmp)
+    }
+
+    const ROOT_REC: &str =
+        "id: kernel_state\nhandler_module: kernel_state.tools\nmemory_store_id: kernel_memory\n";
+    const STORE_REC: &str = "id: kernel_memory\nhandler_module: ram_store.tools\n";
+
+    type Served = Result<Option<String>, String>;
+
+    /// [`boot_all`] with no flag: what `started` got, and where what `served` got comes.
+    async fn boot_folder(
+        paths: &Paths,
+        extras: &[crate::Extra],
+        canvas: bool,
+    ) -> (
+        Result<Arc<Host>, String>,
+        tokio::sync::oneshot::Receiver<Served>,
+    ) {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let started = fantastic_host::cps::done(move |r: Result<Arc<Host>, String>| async move {
+            let _ = tx.send(r);
+        });
+        let (tx, served_rx) = tokio::sync::oneshot::channel();
+        let served = fantastic_host::cps::done(
+            move |r: Result<Option<crate::kern::web::Urls>, String>| async move {
+                let _ = tx.send(r.map(|u| u.map(|u| u.canvas)));
+            },
+        );
+        boot_all(paths, extras, None, None, canvas, started, served).await;
+        let r = tokio::time::timeout(Duration::from_secs(60), rx)
+            .await
+            .expect("started (hang guard)")
+            .expect("started once");
+        (r, served_rx)
+    }
+
+    /// One agent whose boot is refused is a note, and the ones after it still boot.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_agent_that_refuses_to_boot_does_not_stop_the_boot() {
+        let k = bootstrap::bootstrap(
+            registry_with(std::path::Path::new("."), &[no_boot_extra]),
+            BootstrapOptions::in_memory(),
+        )
+        .expect("boots")
+        .kernel;
+        let root = k.root().expect("root").id.0.clone();
+        for id in ["bad1", "bad2"] {
+            fantastic_kernel::test_support::register(
+                &k,
+                fantastic_kernel::Agent::new(
+                    AgentId::from(id),
+                    Some("no_boot.tools".to_string()),
+                    Some(AgentId::from(root.as_str())),
+                    serde_json::Map::new(),
+                    std::path::PathBuf::new(),
+                    false,
+                ),
+            );
+        }
+        let (notes, r) = boot_and_serve(&k, &[root], None).await;
+        assert_eq!(
+            notes,
+            [
+                "bad1: boot failed: nothing to boot from",
+                "bad2: boot failed: nothing to boot from"
+            ]
+        );
+        assert_eq!(r, Ok(()), "no web in the tree: nothing to follow");
+    }
+
+    /// The web host's port is another process's: the kernel starts all the same. With the
+    /// canvas asked for there is no page, said; without it nobody asked for one.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_web_that_cannot_listen_fails_the_canvas_alone() {
+        let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = taken.local_addr().unwrap().port();
+        for canvas in [true, false] {
+            // the web host table is keyed by agent id
+            let web = format!("web_taken_{canvas}");
+            let paths = recorded(
+                &web,
+                &[
+                    ("agent.yaml", ROOT_REC.to_string()),
+                    ("agents/kernel_memory/agent.yaml", STORE_REC.to_string()),
+                    (
+                        format!("agents/{web}/agent.yaml").as_str(),
+                        format!("id: {web}\nhandler_module: web.tools\nport: {port}\n"),
+                    ),
+                ],
+            );
+            let (host, served) = boot_folder(&paths, &[], canvas).await;
+            let host = host.expect("the kernel is up");
+            let served = tokio::time::timeout(Duration::from_secs(60), served)
+                .await
+                .expect("served (hang guard)")
+                .expect("served once");
+            if canvas {
+                let e = served.expect_err("no page");
+                assert!(e.starts_with(&format!("{web}: boot failed: ")), "{e}");
+            } else {
+                assert_eq!(served, Ok(None));
+            }
+            stop(&host.kernel, fantastic_kernel::kernel::INTERACTIVE_QUIET).await;
+            let _ = std::fs::remove_dir_all(&paths.work);
+        }
+    }
+
+    /// A folder the kernel cannot start on is refused with the reason, and nothing is served.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_folder_that_cannot_start_says_why_and_serves_nothing() {
+        let root = || ("agent.yaml", ROOT_REC.to_string());
+        let store = || ("agents/kernel_memory/agent.yaml", STORE_REC.to_string());
+        for (tag, records, says) in [
+            ("no-store", vec![root()], "kernel_memory"),
+            (
+                "bad-fields",
+                vec![
+                    root(),
+                    store(),
+                    (
+                        crate::boot::seed::PRODUCT_ROOT_FIELDS,
+                        "- a list\n".to_string(),
+                    ),
+                ],
+                crate::boot::seed::PRODUCT_ROOT_FIELDS,
+            ),
+            (
+                "refused-fields",
+                vec![
+                    root(),
+                    store(),
+                    (
+                        crate::boot::seed::PRODUCT_ROOT_FIELDS,
+                        "position_creates: [3]\n".to_string(),
+                    ),
+                ],
+                "could not set the root's fields: ",
+            ),
+        ] {
+            let paths = recorded(tag, &records);
+            let (host, served) = boot_folder(&paths, &[], false).await;
+            let e = host.err().unwrap_or_else(|| panic!("{tag}: it started"));
+            assert!(e.contains(says), "{tag}: {e}");
+            assert!(served.await.is_err(), "{tag}: `served` never ran");
+            let _ = std::fs::remove_dir_all(&paths.work);
+        }
+    }
+
     /// #469: a CLI host kernel makes a `ws_bridge` and `forward` reaches an agent on the
     /// other kernel (memory transport). Before the registry held `ws_bridge.tools`,
     /// `boot` and `forward` were refused: "cannot be imported in this runtime".
