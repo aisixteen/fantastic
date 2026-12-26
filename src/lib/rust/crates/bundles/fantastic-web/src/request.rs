@@ -1019,6 +1019,39 @@ mod tests {
         }
     }
 
+    /// The declaration refuses such a `timeout` first for a call that comes through the
+    /// kernel; the check here holds for any other caller.
+    #[test]
+    fn a_timeout_out_of_range_plans_no_call() {
+        let allow = vec!["https://api.example.com".to_string()];
+        let ask = |timeout: Option<f64>| Request {
+            method: "GET".into(),
+            url: "https://api.example.com/".into(),
+            headers: None,
+            query: None,
+            json: None,
+            body: None,
+            timeout,
+        };
+        for t in [0.0, -1.0, MAX_TIMEOUT + 0.5, f64::NAN] {
+            let Err(r) = plan(&ask(Some(t)), &allow) else {
+                panic!("{t} was planned");
+            };
+            assert_eq!(r["reason"], json!(BAD_ARG), "{t}: {r}");
+            assert_eq!(r["arg"], json!("timeout"), "{t}: {r}");
+        }
+        for (t, secs) in [
+            (None, DEFAULT_TIMEOUT),
+            (Some(MAX_TIMEOUT), MAX_TIMEOUT),
+            (Some(0.001), 0.001),
+        ] {
+            let Ok(p) = plan(&ask(t), &allow) else {
+                panic!("{t:?} was refused");
+            };
+            assert_eq!(p.timeout, Duration::from_secs_f64(secs));
+        }
+    }
+
     #[test]
     fn redaction_replaces_every_occurrence() {
         assert_eq!(
