@@ -112,8 +112,14 @@ fn publish(staged: &Path, path: &Path) -> KernelResult<bool> {
     }
     let mut cur = match File::open(path) {
         Ok(f) => f,
-        // its holder released it between the two calls
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
+        // Its holder released it between the two calls — or the name is a link
+        // that leads nowhere, which the next try would find the same: an error.
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            return match fs::symlink_metadata(path) {
+                Ok(m) if m.file_type().is_symlink() => Err(io(e)),
+                _ => Ok(false),
+            };
+        }
         Err(e) => return Err(io(e)),
     };
     if let Err(e) = sys::try_flock_exclusive(&cur) {

@@ -362,16 +362,31 @@ fn publishing_a_staged_file_that_is_gone_is_an_error_and_makes_no_lock() {
 }
 
 #[test]
-fn a_lock_released_between_the_link_and_the_open_is_tried_again() {
-    // The name is taken at the link and leads nowhere at the open, as when its
-    // holder releases it in between: not a refusal, the caller tries again.
+fn a_lock_that_is_a_link_to_nowhere_is_an_error_not_an_endless_retry() {
+    // The name is taken at the link and leads nowhere at the open, and the next try
+    // would find it the same: a refusal, with the link left as it was.
     let tmp = TempDir::new().unwrap();
-    let staged = tmp.path().join("lock.yaml.tmp.00");
-    std::fs::write(&staged, "pid: 1\n").unwrap();
-    let path = tmp.path().join("lock.yaml");
-    crate::test_support::symlink("gone", &path).unwrap();
-    assert!(!publish(&staged, &path).unwrap());
-    std::fs::remove_file(&path).unwrap();
-    assert!(publish(&staged, &path).unwrap());
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), "pid: 1\n");
+    let state = tmp.path().join(".fantastic");
+    std::fs::create_dir_all(&state).unwrap();
+    let lock_path = state.join("lock.yaml");
+    crate::test_support::symlink("gone", &lock_path).unwrap();
+    // on its own thread: an acquire that never returns fails here, and does not hang the run
+    let (tx, rx) = std::sync::mpsc::channel();
+    let dir = state.clone();
+    std::thread::spawn(move || tx.send(acquire(&dir)));
+    let got = rx
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("acquire returns");
+    let (path, source) = lock_io(got);
+    assert_eq!(path, lock_path);
+    assert_eq!(source.kind(), ErrorKind::NotFound);
+    assert_eq!(names(&state), ["lock.yaml"], "no staged file is left");
+    assert_eq!(std::fs::read_link(&lock_path).unwrap(), Path::new("gone"));
+    // the refusal took no lock, and once the link is gone the folder locks as any other
+    release(&state).unwrap();
+    std::fs::remove_file(&lock_path).unwrap();
+    assert_eq!(acquire(&state).unwrap(), lock_path);
+    assert_eq!(held(&state).unwrap(), Some(std::process::id()));
+    release(&state).unwrap();
+    assert!(names(&state).is_empty());
 }
