@@ -3586,3 +3586,129 @@ mod shared_payloads {
         );
     }
 }
+
+/// A root whose bundle answers its own reflect but whose root hook raises, with the kernel.
+fn root_with_a_raising_hook() -> Arc<Kernel> {
+    struct RaisingRoot;
+    #[async_trait::async_trait]
+    impl crate::bundle::Handler for RaisingRoot {
+        type Call = crate::test_support::NoCall;
+        fn man(&self) -> &'static str {
+            "A test stand-in."
+        }
+        fn name(&self) -> &str {
+            "raising_root"
+        }
+        fn verbs(&self) -> &'static [crate::Verb] {
+            crate::test_support::no_verbs()
+        }
+        fn record(&self) -> &'static crate::RecordDecl {
+            crate::fixture_record!()
+        }
+        async fn handle(
+            &self,
+            agent_id: &AgentId,
+            _call: Self::Call,
+            _kernel: &Arc<Kernel>,
+        ) -> Result<crate::bundle::Reply, crate::bundle::BundleError> {
+            Ok(Some(json!({"id": agent_id.0})))
+        }
+        fn reflect_root_extra(
+            &self,
+            _agent: &Arc<Agent>,
+            _full: bool,
+            _kernel: &Arc<Kernel>,
+        ) -> Result<Option<Map<String, Value>>, Value> {
+            Err(crate::executions::raised("OSError", "no guid"))
+        }
+    }
+    let mut kernel = Kernel::new();
+    kernel.bundles.register("raising_root.tools", RaisingRoot);
+    let kernel = Arc::new(kernel);
+    let root = Agent::new(
+        AgentId::from("kernel_state"),
+        Some("raising_root.tools".to_string()),
+        None,
+        Map::new(),
+        Path::new("/tmp/nowhere").join("kernel_state"),
+        true,
+    );
+    kernel.register(Arc::clone(&root));
+    kernel.set_root(root);
+    kernel
+}
+
+/// A caller-named `kernel` reflect runs outside the task table, and still ends as any
+/// call does: a bad argument settles `errored`, a hook that raises settles `failed` and
+/// is tried again while the budget lasts.
+#[tokio::test]
+async fn a_named_kernel_reflect_settles_its_refusal_and_its_raise() {
+    let kernel = root_and_child();
+    let bad = json!({"type": "reflect", "tree": "sideways"});
+    let named = |payload: &Value| Item::new("kernel", payload.clone()).with_id("bad-reflect");
+    let out = crate::test_support::send_settled(&kernel, vec![named(&bad)])
+        .await
+        .remove(0);
+    assert_eq!(out.status, Status::Errored, "{}", out.result);
+    assert_eq!(out.result["reason"], "bad_arg", "{}", out.result);
+    let again = crate::test_support::send_settled(&kernel, vec![named(&bad)])
+        .await
+        .remove(0);
+    assert_eq!(again.result, out.result, "the name keeps its outcome");
+    assert_eq!(again.pid, out.pid);
+
+    let kernel = root_with_a_raising_hook();
+    let item = Item::new("kernel", json!({"type": "reflect"}))
+        .with_id("raising-reflect")
+        .with_retries(1);
+    let out = crate::test_support::send_settled(&kernel, vec![item])
+        .await
+        .remove(0);
+    assert_eq!(out.status, Status::Failed);
+    assert_eq!(
+        out.result,
+        json!({"error": "OSError: no guid", "raised": true})
+    );
+    assert_eq!(out.attempts, 2, "a raise is retried");
+}
+
+#[tokio::test]
+async fn a_number_that_names_no_execution_is_refused_and_nothing_runs() {
+    let (kernel, worker) = c36_kernel();
+    let out = crate::test_support::send_settled(
+        &kernel,
+        vec![Item::new(worker.id.clone(), json!({"type": "work"})).with_id(987_654_i64)],
+    )
+    .await
+    .remove(0);
+    assert_eq!(out.pid, None);
+    assert_eq!(
+        out.result,
+        json!({
+            "error": "send: id 987654 names no known execution — ids are minted by the kernel \
+                      and can be joined, never created",
+            "reason": "bad_arg",
+            "arg": "id",
+        })
+    );
+    assert!(crate::test_support::rows_about(&kernel, &worker.id).is_empty());
+}
+
+/// A handler the kernel itself runs may panic: the kernel gets a failed outcome, and the
+/// next run finds the agent as it was.
+#[tokio::test]
+async fn a_panic_in_a_bookkeeping_run_is_a_failed_outcome_not_a_crash() {
+    let kernel = crate::tasks::tests::mk_kernel(Arc::default());
+    let id = crate::tasks::tests::mk_agent(&kernel, "panics").await;
+    let agent = kernel.resolve_target(id.as_str()).unwrap();
+    let out = kernel
+        .bookkeeping(&agent, json!({"type": "boom"}), None)
+        .await;
+    assert_eq!(out.status, Status::Failed);
+    assert_eq!(out.result, json!({"error": "panic: kaput", "raised": true}));
+    let out = kernel
+        .bookkeeping(&agent, json!({"type": "fast"}), None)
+        .await;
+    assert_eq!(out.status, Status::Completed);
+    assert_eq!(out.result, json!({"fast": true}));
+}

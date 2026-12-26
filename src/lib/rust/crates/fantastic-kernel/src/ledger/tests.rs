@@ -666,3 +666,17 @@ fn a_named_call_keeps_its_whole_result_only_up_to_the_size_bound() {
     let small = json!({"type": "write", "text": "y"});
     assert_eq!(stored_payload(&small, true, false), small);
 }
+
+#[test]
+fn joining_an_execution_the_ring_does_not_hold_hands_the_joiner_back() {
+    let l = Ledger::default();
+    let told = Arc::new(std::sync::Mutex::new(false));
+    let slot = Arc::clone(&told);
+    let joiner: Joined = Box::new(move |_| *slot.lock().unwrap() = true);
+    let Err((joiner, None)) = l.join(41, joiner) else {
+        panic!("nothing to join, and no outcome to give");
+    };
+    assert!(!*told.lock().unwrap(), "not told by the ledger");
+    joiner(done("the caller's own answer"));
+    assert!(*told.lock().unwrap(), "the joiner is whole");
+}
