@@ -1,0 +1,10 @@
+# WHAT to measure and HOW LONG to allow. NO MODEL: a scripted OpenAI-compatible
+# server plays the model for the kernel's own vllm_backend agents, driven over web_rest.
+id: delete_purges_memory
+group: kernel
+title: "a deleted chat's history is gone for good: two chats on one sqlite_store each run a scripted pass, one is deleted with a plain delete_agent, its rows leave the store while the other chat's stay, the stopped store's file no longer holds the deleted text, a NEW kernel on the same dir still has none of it, and a chat made again on the deleted id starts empty and its first request carries nothing of the old conversation"
+runner: probe.rs
+runtimes: [rust]
+costs: free
+limits:
+  idle_seconds: 120
