@@ -999,3 +999,107 @@ fn the_stop_limits_sum_to_the_budget() {
     assert_eq!(QUIET_TIMEOUT + SETTLE_TIMEOUT + steps, STOP_BUDGET);
     assert!(crate::kernel::INTERACTIVE_QUIET < QUIET_TIMEOUT);
 }
+
+/// An edit of the lines of an agent that is not there, or one its bundle refuses, changes
+/// no record and publishes nothing.
+#[test]
+fn a_can_edit_with_no_agent_or_a_bundles_no_changes_nothing() {
+    struct Closed;
+    #[async_trait::async_trait]
+    impl crate::Handler for Closed {
+        type Call = crate::test_support::NoCall;
+        fn man(&self) -> &'static str {
+            "A test stand-in."
+        }
+        fn name(&self) -> &str {
+            "closed"
+        }
+        fn verbs(&self) -> &'static [crate::Verb] {
+            crate::test_support::no_verbs()
+        }
+        fn record(&self) -> &'static crate::RecordDecl {
+            crate::fixture_record!()
+        }
+        fn validate_meta(
+            &self,
+            meta: &Map<String, Value>,
+            _record: &Map<String, Value>,
+        ) -> Option<String> {
+            meta.contains_key("can")
+                .then(|| "a closed agent takes no lines".to_string())
+        }
+        async fn handle(
+            &self,
+            _id: &AgentId,
+            _call: Self::Call,
+            _k: &Arc<Kernel>,
+        ) -> Result<crate::Reply, crate::BundleError> {
+            Ok(None)
+        }
+    }
+    let mut kernel = Kernel::new();
+    kernel.bundles.register("closed.tools", Closed);
+    let agent = Agent::new(
+        AgentId::from("shut"),
+        Some("closed.tools".to_string()),
+        None,
+        Map::new(),
+        std::path::PathBuf::new(),
+        true,
+    );
+    kernel.register(Arc::clone(&agent));
+    let seen: Arc<std::sync::Mutex<Vec<Value>>> = Arc::default();
+    let tap = Arc::clone(&seen);
+    kernel.add_state_subscriber(Arc::new(move |v: &Value, _| {
+        tap.lock().unwrap().push(v.clone());
+    }));
+    let add = |can: &mut Map<String, Value>, _: &Map<String, Value>| {
+        can.insert("x".to_string(), json!({"call": ["read"]}));
+        Ok(true)
+    };
+    assert_eq!(
+        kernel.edit_can(&AgentId::from("gone"), add),
+        Err("no such agent".to_string())
+    );
+    assert_eq!(
+        kernel.edit_can(&agent.id, add),
+        Err("a closed agent takes no lines".to_string())
+    );
+    assert!(!agent.meta.read().unwrap().contains_key("can"));
+    assert!(seen.lock().unwrap().is_empty());
+}
+
+/// An id no create would take is refused when a document carries it, and the live tree
+/// stays: an id becomes a folder name and an address.
+#[test]
+fn a_document_with_an_id_no_create_takes_is_refused_before_anything_is_torn_down() {
+    let record = |id: &str, parent: Option<&str>| AgentRecord {
+        id: id.into(),
+        handler_module: None,
+        parent_id: parent.map(str::to_string),
+        meta: Map::new(),
+    };
+    let kernel = Kernel::new();
+    kernel
+        .load(KernelState {
+            agents: vec![
+                record("kernel_state", None),
+                record("kept", Some("kernel_state")),
+            ],
+        })
+        .expect("a sound document loads");
+    for bad in ["../up", "a/b", "g1|desk", ".hidden", "42"] {
+        let err = kernel
+            .load(KernelState {
+                agents: vec![
+                    record("kernel_state", None),
+                    record(bad, Some("kernel_state")),
+                ],
+            })
+            .expect_err(bad)
+            .to_string();
+        let named = format!("invalid kernel snapshot: record '{bad}': load: argument 'id' must be");
+        assert!(err.starts_with(&named), "{err}");
+        assert!(kernel.exists("kept"), "{bad}: the live tree went");
+    }
+}

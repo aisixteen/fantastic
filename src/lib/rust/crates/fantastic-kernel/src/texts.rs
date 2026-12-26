@@ -195,4 +195,18 @@ mod tests {
         assert!(fill("lone }", &p).is_err());
         assert!(fill("open {", &p).is_err());
     }
+
+    #[test]
+    #[should_panic(expected = "resource file: text before the first entry: \"stray\"")]
+    fn a_malformed_file_stops_its_first_lookup_and_says_why() {
+        static BAD: Texts = Texts::new("stray\n@@ a\nx\n");
+        let _ = BAD.get("a");
+    }
+
+    #[test]
+    #[should_panic(expected = "resource template \"a\": no parameter \"who\"")]
+    fn a_text_rendered_without_its_parameter_names_the_text_and_the_parameter() {
+        static T: Texts = Texts::new("@@ a\nhello {who}\n");
+        let _ = T.render("a", &[("whom", "you")]);
+    }
 }
