@@ -572,3 +572,33 @@ async fn a_sidecar_that_is_not_utf8_is_refused_naming_the_byte() {
         })
     );
 }
+
+/// A read that fails past the first chunk: the part that was read is not the sidecar.
+#[tokio::test]
+async fn a_sidecar_whose_later_chunk_cannot_be_read_is_an_error_not_its_first_part() {
+    let got = loaded(|call| match call["offset"].as_u64() {
+        Some(0) => (
+            json!({"eof": false, "next_offset": 3}),
+            Some(b"one".to_vec()),
+        ),
+        _ => (json!({"error": "read_stream: the disk gave up"}), None),
+    })
+    .await;
+    assert_eq!(
+        got,
+        json!({"error": "load_blob: read_stream: the disk gave up"})
+    );
+    // gone between two chunks: still not the whole, and not "nothing saved yet"
+    let got = loaded(|call| match call["offset"].as_u64() {
+        Some(0) => (
+            json!({"eof": false, "next_offset": 3}),
+            Some(b"one".to_vec()),
+        ),
+        _ => (json!({"error": "no such path", "reason": "not_found"}), None),
+    })
+    .await;
+    assert_eq!(
+        got,
+        json!({"error": "load_blob: no such path", "reason": "not_found"})
+    );
+}

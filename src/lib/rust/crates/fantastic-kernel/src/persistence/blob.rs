@@ -177,7 +177,9 @@ fn decoded_blob(name: &Value, raw: Vec<u8>) -> Value {
 ///
 /// PUMPED TO EOF. `read_stream` is a CHUNK verb, so a single call returns a
 /// PREFIX of any larger sidecar; returning that prefix is data loss dressed as a
-/// successful load. A store that reports no forward progress is said, not spun on.
+/// successful load. A store that reports no forward progress is said, not spun on,
+/// and a read the store refuses past the first chunk is that refusal
+/// (`load_blob: <its error>`, with its `reason` and `hint`).
 ///
 /// # Errors
 /// The walk to a record that is not live RAISED ([`blob_reldir`]).
@@ -226,21 +228,22 @@ pub async fn load_blob(
             }
         }
     }
-    if !chunks.is_empty() {
-        return Ok(decoded_blob(&name, chunks));
-    }
-    if last.get("reason").and_then(Value::as_str) == Some("unauthorized") {
+    // The store refused a read (`last`). Past the first chunk the part that was read
+    // is not the sidecar: the refusal is the answer, never that part.
+    if !chunks.is_empty() || last.get("reason").and_then(Value::as_str) == Some("unauthorized") {
         let e = crate::refusal::error_text(&last)
             .unwrap_or_else(|| crate::refusal::text("load_blob.refused.default", &[]));
         let mut out = json!({
             "error": crate::refusal::text("load_blob.refused", &[("e", &e)]),
-            "reason": "unauthorized",
         });
-        if let Some(h) = last
-            .get("hint")
-            .filter(|v| !v.is_null() && v.as_str() != Some(""))
-        {
-            out["hint"] = h.clone();
+        // the store's own machine fields, each copied only when it says something
+        for k in ["reason", "hint"] {
+            if let Some(v) = last
+                .get(k)
+                .filter(|v| !v.is_null() && v.as_str() != Some(""))
+            {
+                out[k] = v.clone();
+            }
         }
         return Ok(out);
     }
