@@ -1322,4 +1322,86 @@ mod tests {
         assert!(all.contains("detach"), "so must detaching");
         assert!(all.contains("mouse"), "and the copy-breaking toggle");
     }
+
+    /// The palettes offer what the typed part names: the agents that can be called, by any
+    /// part of their id in any case, and the verbs the selected agent's own reflect lists.
+    #[test]
+    fn the_palettes_offer_the_agents_and_the_verbs_the_query_names() {
+        let mut app = crate::ui::frame::tests::app();
+        // a node with no handler can be shown (a root) but never called
+        app.tree.as_mut().unwrap().handler_module = None;
+        app.reflow();
+        assert!(app.trows.iter().any(|r| r.id == "kernel"));
+        assert_eq!(
+            agent_options(&app, ""),
+            ["sidebar", "kernels", "agents", "files"]
+        );
+        assert_eq!(agent_options(&app, "ERNE"), ["kernels"]);
+        assert!(agent_options(&app, "nobody").is_empty());
+
+        app.sel = app.trows.iter().position(|r| r.id == "files").unwrap();
+        assert!(verb_options(&app, "").is_empty(), "its reflect is not read");
+        app.reflects.insert(
+            "files".into(),
+            serde_json::json!({"verbs": {"read": "a", "list": "b", "Rename": "c"}}),
+        );
+        assert_eq!(verb_options(&app, ""), ["read", "list", "Rename"]);
+        assert_eq!(verb_options(&app, "RE"), ["read", "Rename"]);
+        app.sel = 1;
+        assert!(verb_options(&app, "").is_empty(), "another agent's verbs");
+        app.trows.clear();
+        assert!(verb_options(&app, "").is_empty(), "nobody selected");
+    }
+
+    #[test]
+    fn the_composers_hint_says_what_an_enter_would_do() {
+        let mut app = crate::ui::frame::tests::app();
+        app.reflow();
+        assert!(composer_hint(&app).contains("nothing can be sent"));
+        app.link = Link::Up;
+        assert!(composer_hint(&app).starts_with("Enter sends"));
+        app.composer.re = Some(425);
+        assert_eq!(composer_hint(&app), "answering row 425");
+        let to = app.selected().cloned().unwrap();
+        let task = |verb: &str| {
+            serde_json::from_value(serde_json::json!({"id": 1, "agent": to, "verb": verb})).unwrap()
+        };
+        app.tasks = vec![task("read_loop")];
+        assert_eq!(
+            composer_hint(&app),
+            "answering row 425",
+            "no work of its own"
+        );
+        app.tasks = vec![task("send")];
+        assert!(composer_hint(&app).contains("QUEUED behind it"));
+        app.composer.insert_str("/q later");
+        assert_eq!(
+            composer_hint(&app),
+            "answering row 425",
+            "the person said so themselves"
+        );
+        app.composer.mode = Mode::Locked;
+        assert!(composer_hint(&app).starts_with("acts are unavailable"));
+    }
+
+    /// Two quick Ctrl-C end the shell in the kernel's own terminal; in an attached one they
+    /// only detach it. A slow second one ends neither: it is said again.
+    #[test]
+    fn a_second_quick_ctrl_c_quits_the_owner_and_detaches_a_thin_client() {
+        let c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        for remote in [false, true] {
+            let mut app = App::new();
+            app.remote = remote;
+            let first = std::time::Instant::now();
+            let quick = std::time::Duration::from_millis(1);
+            let slow = std::time::Duration::from_secs(60);
+            assert!(quit_gesture(&mut app, c, first));
+            assert!(quit_gesture(&mut app, c, first + slow));
+            assert!(!app.quit && !app.detach, "remote {remote}: warned only");
+            let says = if remote { "to detach" } else { "to quit" };
+            assert!(app.notes[0].contains(says), "{:?}", app.notes);
+            assert!(quit_gesture(&mut app, c, first + slow + quick));
+            assert_eq!((app.quit, app.detach), (!remote, remote));
+        }
+    }
 }
