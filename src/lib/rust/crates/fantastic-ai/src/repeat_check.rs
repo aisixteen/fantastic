@@ -22,6 +22,10 @@
 //! stretch there 4 times); this cuts them at line 51 and flagged none of 9,109 answers,
 //! whose longest such row was 4.
 //!
+//! RIGHT AFTER ITSELF (#1363): a loop too is the same sentence [`IN_A_ROW`] times with nothing
+//! between (owner, 2026-12-25: in those 9,109 answers one came at most twice so). A sentence
+//! holds a letter: rows of numbers or of brackets are none.
+//!
 //! WHAT IS NOT PROSE: a code fence and what is inside it, a table row, a list item, a
 //! heading, a quote, a divider, and calls (a block of the XML twin, a line that opens with a
 //! JSON call, bare or right behind a mark).
@@ -41,7 +45,8 @@ pub struct Config {
     /// The length of the stretch compared (characters).
     pub chunk_chars: usize,
     /// How many times one stretch is seen before it is a loop; as many sentences in a row,
-    /// each already said, are one too.
+    /// each already said, are one too. The same sentence right after itself is one at the 4th
+    /// time, or here if this is less.
     pub repeats: usize,
     /// The largest average distance between its occurrences (characters).
     pub max_gap_chars: usize,
@@ -94,6 +99,9 @@ pub fn config_in(map: &Map<String, Value>, model: &str) -> Option<Config> {
     (c.chunk_chars > 0 && c.repeats > 1 && c.window_chars >= c.chunk_chars).then_some(c)
 }
 
+/// The same sentence this many times with nothing between is a loop.
+pub(crate) const IN_A_ROW: usize = 4;
+
 /// The `repeat_check` entry that holds the parameters for every model of the provider.
 pub const ALL_MODELS: &str = "all_models";
 
@@ -127,6 +135,8 @@ pub struct Check {
     said: HashMap<String, Vec<usize>>,
     /// How many of the last sentences, in a row, were already said.
     again: usize,
+    /// The last sentence, and how many times it came with nothing between.
+    row: (String, usize),
     /// The next absolute position to read a chunk at.
     next: usize,
 }
@@ -146,6 +156,7 @@ impl Check {
             seen: HashMap::new(),
             said: HashMap::new(),
             again: 0,
+            row: (String::new(), 0),
             next: 0,
         }
     }
@@ -291,6 +302,7 @@ impl Check {
         self.seen.clear();
         self.said.clear();
         self.again = 0;
+        self.row = (String::new(), 0);
         self.next = self.base;
     }
 
@@ -354,6 +366,17 @@ impl Check {
     /// complete, named by the one of the row said most.
     fn said_again(&mut self, line: &str, at: usize) -> Option<Hit> {
         for s in sentences(line) {
+            if self.row.0 == s {
+                self.row.1 += 1;
+            } else {
+                self.row = (s.to_string(), 1);
+            }
+            if self.row.1 >= IN_A_ROW.min(self.cfg.repeats) && has_letter(s) {
+                return Some(Hit {
+                    chunk: s.to_string(),
+                    seen: self.row.1,
+                });
+            }
             let times = self.said.entry(s.to_string()).or_default();
             self.again = if times.is_empty() { 0 } else { self.again + 1 };
             times.push(at);
@@ -382,6 +405,23 @@ fn sentences(line: &str) -> Vec<&str> {
     out.push(line[from..].trim());
     out.retain(|s| !s.is_empty());
     out
+}
+
+/// Whether `s` holds a letter: a line of numbers or of brackets alone says nothing.
+fn has_letter(s: &str) -> bool {
+    s.contains(char::is_alphabetic)
+}
+
+/// The sentences of `prose` (an answer's text, its calls taken out), as the check reads them:
+/// none from a code fence, a table, a list, a heading or a quote.
+pub(crate) fn said(prose: &str) -> Vec<&str> {
+    let mut c = Check::new(Config::default());
+    prose
+        .lines()
+        .filter(|line| !c.skips(line.trim()))
+        .flat_map(sentences)
+        .filter(|s| has_letter(s))
+        .collect()
 }
 
 /// The check of a whole answer: the loop it holds, if any.
@@ -468,6 +508,48 @@ mod tests {
             let bare = format!("{mark}\n").repeat(200);
             assert_eq!(run(&bare).is_some(), !mark.is_empty(), "{mark}");
         }
+    }
+
+    /// THE SAME SENTENCE RIGHT AFTER ITSELF (#1363) is a loop at the 4th time, on one line or on
+    /// its own lines, streamed or read whole; three times is none.
+    #[test]
+    fn a_sentence_right_after_itself_is_a_loop_at_the_fourth_time() {
+        let s = "I will read the notes and then write the report.";
+        for between in [" ", "\n", "\n\n"] {
+            let text = |n: usize| format!("First.{between}{}", vec![s; n].join(between));
+            assert_eq!(both(&text(3)), None, "{between:?}");
+            for n in [4, 7, 9] {
+                let hit = both(&text(n)).expect("a loop");
+                assert_eq!((hit.chunk.as_str(), hit.seen), (s, 4), "{n} {between:?}");
+            }
+        }
+    }
+
+    /// What stands between starts the count again: another sentence, a call, a list. Lines with no
+    /// letter (numbers, brackets) are no sentence; a smaller `repeats` is the count.
+    #[test]
+    fn what_stands_between_starts_the_count_again() {
+        let s = "It is ready.\n";
+        let call = crate::dialect::written::send(crate::dialect::XML_ID, "x", json!({}));
+        for between in ["The next one.\n", "- an item\n", &format!("{call}\n")] {
+            let text = format!("{}{between}{}", s.repeat(3), s.repeat(3));
+            assert_eq!(both(&text), None, "{between}");
+        }
+        for row in ["0 0 0 1\n", "}\n", "  )\n", "3.14\n"] {
+            assert_eq!(both(&row.repeat(9)), None, "{row}");
+        }
+        let twice = Config {
+            repeats: 2,
+            ..Config::default()
+        };
+        assert_eq!(settle(&s.repeat(2), &twice).map(|h| h.seen), Some(2));
+    }
+
+    /// The sentences an answer says, for the check from answer to answer.
+    #[test]
+    fn what_an_answer_says_is_its_prose() {
+        let text = "I'll look. Then I'll write.\n- a point\n```\ncode here\n```\n12 34\n| a | b |\nDone now.\n";
+        assert_eq!(said(text), ["I'll look.", "Then I'll write.", "Done now."]);
     }
 
     /// A sentence said again, worded a little differently each time, is a loop when long

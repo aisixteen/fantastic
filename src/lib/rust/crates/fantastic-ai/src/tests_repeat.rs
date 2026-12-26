@@ -181,3 +181,115 @@ async fn loops_take_no_retry_of_a_malformed_answer() {
     );
     assert!(all.contains(reason.trim()), "{all}");
 }
+
+/// A chat with a file agent it reads: the kernel, the chat, and its answer `n`: one same sentence
+/// and the same read of `note.md`.
+async fn reader(tmp: &TempDir, tag: &str) -> (Arc<Kernel>, AgentId, String) {
+    let (kernel, a) = mk_kernel(tmp, tag).await;
+    let dir = tmp.path().join(".fantastic");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("note.md"), "not yet\n").unwrap();
+    let call = json!({"name": "send", "arguments": {"routing": {"target_id": format!("ff_{a}")},
+        "type": "read", "path": "note.md"}});
+    (
+        kernel,
+        a,
+        format!("I'll look whether the build is ready.\n{call}"),
+    )
+}
+
+/// How the note of the check from answer to answer begins.
+const AGAIN: &str = "Your last 5 answers all said \"I'll look whether the build is ready.\"";
+
+/// The requests (from 0) of `s` that hold the note after their newest answer.
+fn told(s: &MockScript) -> Vec<usize> {
+    (0..s.passes_served())
+        .filter(|n| {
+            let m = s.request_messages(*n);
+            let newest = m.iter().rposition(|m| m["role"] == "assistant");
+            m[newest.map_or(0, |i| i + 1)..]
+                .iter()
+                .any(|m| m["content"].as_str().unwrap().contains(AGAIN))
+        })
+        .collect()
+}
+
+/// THE SAME ANSWER AGAIN AND AGAIN (#1363): the same sentence with the same call and the same
+/// reply is told with the fifth answer's reply, and every fifth after it. The chat goes on: each
+/// call runs, and nothing is asked again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_same_answer_with_the_same_reply_is_told_at_the_fifth() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a, same) = reader(&tmp, "repeat_same").await;
+    set_check(&kernel, &a, json!({"all_models": {}})).await;
+    let passes = (0..12).map(|_| pass(same.as_str())).chain([pass(DONE)]);
+    let s = script(&a, passes.collect(), Duration::ZERO);
+    say(&kernel, &a, "go").await;
+    assert!(settle(&kernel).await, "the agent never went quiet");
+    assert_eq!(s.passes_served(), 13, "all twelve run, then the done");
+    assert_eq!(told(&s), [5, 10], "{}", s.request(12));
+    let read = s.request_messages(5);
+    let text = read.last().unwrap()["content"].as_str().unwrap();
+    assert!(
+        text.contains(r#""text":"not yet""#),
+        "read with the reply: {text}"
+    );
+}
+
+/// A reply that changed is progress, and a chat with no check (or one turned off for its model)
+/// is told nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_changed_reply_or_no_check_tells_nothing() {
+    for (tag, check, changes) in [
+        ("changed", json!({"all_models": {}}), true),
+        (
+            "off",
+            json!({"all_models": {}, "test-model": {"repeats": 0}}),
+            false,
+        ),
+        ("none", Value::Null, false),
+    ] {
+        let tmp = TempDir::new().unwrap();
+        let (kernel, a, same) = reader(&tmp, &format!("repeat_{tag}")).await;
+        if !check.is_null() {
+            set_check(&kernel, &a, check).await;
+        }
+        let s = script(&a, Vec::new(), Duration::ZERO);
+        let note = tmp.path().join(".fantastic/note.md");
+        let asked = std::sync::atomic::AtomicUsize::new(0);
+        *s.responder.lock().unwrap() = Some(Box::new(move |_: &[Value]| {
+            let n = asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if changes {
+                std::fs::write(&note, format!("step {}\n", n / 3)).unwrap();
+            }
+            Some(if n < 9 {
+                same.clone()
+            } else {
+                DONE.to_string()
+            })
+        }));
+        say(&kernel, &a, "go").await;
+        assert!(settle(&kernel).await, "the agent never went quiet");
+        assert_eq!(s.passes_served(), 10, "{tag}");
+        assert_eq!(told(&s), Vec::<usize>::new(), "{tag}");
+    }
+}
+
+/// THE SAME SENTENCE SEVEN TIMES RIGHT AFTER ITSELF (#1363) is a loop: asked again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sentence_seven_times_right_after_itself_is_asked_again() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, a) = mk_kernel(&tmp, "repeat_seven").await;
+    set_check(&kernel, &a, json!({"all_models": {}})).await;
+    let said = |n: usize| pass("I'll read the notes now. ".repeat(n) + DONE);
+    let s = script(&a, vec![said(7), said(3)], Duration::ZERO);
+    say(&kernel, &a, "go").await;
+    assert!(settle(&kernel).await, "the agent never went quiet");
+    assert_eq!(s.passes_served(), 2, "seven are asked again, three are not");
+    assert!(
+        s.request(1)
+            .contains("repeated \\\"I'll read the notes now.\\\" 4 times"),
+        "{}",
+        s.request(1)
+    );
+}
