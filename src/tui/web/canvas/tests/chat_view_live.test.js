@@ -1192,6 +1192,35 @@ test("a refused send puts its text back in the composer", async () => {
   v.unmount();
 });
 
+// #1365: the field is as high as its text by the box around it, never set to a height to be measured
+test("the composer's box holds the field's text as it is typed, sent and handed back; a key sets no height", async () => {
+  const pg = page();
+  const st = store();
+  const refuse = { on: true };
+  const v = pg.mount((p) => (p["type"] === "send" && refuse.on ? { error: "no line", reason: "not_allowed" } : st.answer(p)));
+  await drain();
+  const text = pg.root.getElementById("text");
+  const grow = pg.root.getElementById("grow");
+  const heights = [];
+  Object.defineProperty(text.style, "height", { set: (h) => heights.push(h), get: () => "" });
+  assert.equal(grow.dataset["text"], "");
+  text.value = "one\ntwo";
+  text.fire("input");
+  assert.equal(grow.dataset["text"], "one\ntwo", "the box holds what the field holds");
+  text.value = "one";
+  text.fire("input");
+  assert.equal(grow.dataset["text"], "one", "and gives a removed line back");
+  text.value = "one\ntwo\nthree";
+  text.fire("input");
+  pg.root.getElementById("send").onclick();
+  assert.equal(grow.dataset["text"], "", "a sent text leaves one line");
+  await drain();
+  assert.equal(text.value, "one\ntwo\nthree", "the refused text is back");
+  assert.equal(grow.dataset["text"], "one\ntwo\nthree", "at its own height");
+  assert.deepEqual(heights, [], "no height was set on the field");
+  v.unmount();
+});
+
 // #1327: a redraw from the stored rows keeps the nodes of what did not change
 test("a redraw while the agent works keeps an opened call and thought, and an embedded view stays mounted", async () => {
   const pg = page();
