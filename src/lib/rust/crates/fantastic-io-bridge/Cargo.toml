@@ -20,3 +20,7 @@ serde_json = { workspace = true }
 tokio = { workspace = true }
 flate2 = { workspace = true }
 httparse = { workspace = true }
+
+[dev-dependencies]
+# the kernel's stand-ins the leg and hand-in tests build on
+fantastic-kernel = { path = "../fantastic-kernel", features = ["test-support"] }
