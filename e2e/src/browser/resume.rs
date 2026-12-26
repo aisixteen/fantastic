@@ -77,7 +77,8 @@ pub async fn down(pg: &Page) -> crate::Result<bool> {
 /// # Errors
 /// The page's.
 pub async fn back(pg: &Page, secs: f64) -> crate::Result<bool> {
-    pg.until_fn(secs, || async { pg.js_true(BACK_JS).await }).await
+    pg.until_fn(secs, || async { pg.js_true(BACK_JS).await })
+        .await
 }
 
 /// From here the page hears no agent's event, as when the server drops them.
@@ -179,7 +180,9 @@ where
     // closed: the frame goes, the view with it; shown again it is a view made anew
     let frame = Ui::new(pg).cell(cell);
     flag(rig, canvas, cell, "hide").await?;
-    let went = pg.until_fn(10.0, || async { Ok(!frame.present().await?) }).await?;
+    let went = pg
+        .until_fn(10.0, || async { Ok(!frame.present().await?) })
+        .await?;
     change(4).await?;
     flag(rig, canvas, cell, "show").await?;
     let shown_again = went && pg.until_fn(SHOW_S, || shown(4)).await?;

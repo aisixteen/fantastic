@@ -36,7 +36,14 @@ const TREE: &str = "e306_tree";
 const FILE: &str = "e306_file";
 /// The file the preview shows.
 const SHOWN: &str = "e306_shown.txt";
-const FILE_VERBS: [&str; 6] = ["list", "read", "watch_path", "unwatch_path", "watch", "read_stream"];
+const FILE_VERBS: [&str; 6] = [
+    "list",
+    "read",
+    "watch_path",
+    "unwatch_path",
+    "watch",
+    "read_stream",
+];
 
 /// A file_bridge view agent over the project's `files` (`view: folder|file`), as the page makes one.
 fn view(id: &str, kind: &str, path: &str, at: [i64; 4]) -> Value {
@@ -77,11 +84,22 @@ async fn shell_job(rig: &Rig) -> Result<Value> {
 }
 
 /// r1 and r2 of the agents list: a file view made far off on the canvas is the agent that comes.
-async fn agents_list(rig: &Rig, pg: &Page, made: &mut Vec<(String, String, String)>) -> Result<(bool, bool)> {
+async fn agents_list(
+    rig: &Rig,
+    pg: &Page,
+    made: &mut Vec<(String, String, String)>,
+) -> Result<(bool, bool)> {
     let ui = Ui::new(pg);
     let list = ui.agents_list();
     list.set_full(true).await?;
-    let come = |n: usize| view(&agent(n), "file", SHOWN, [4000 + 600 * n as i64, 4000, 480, 320]);
+    let come = |n: usize| {
+        view(
+            &agent(n),
+            "file",
+            SHOWN,
+            [4000 + 600 * n as i64, 4000, 480, 320],
+        )
+    };
     made.push(reset::create(rig, CANVAS, &come(1)).await?);
     if !pg.until_fn(30.0, || listed(pg, 1)).await? {
         return Err("the agents list never drew an agent made live".into());
@@ -104,13 +122,29 @@ async fn listed(pg: &Page, n: usize) -> Result<bool> {
     Ok(Ui::new(pg).agents_list().rows().await?.contains(&agent(n)))
 }
 
-async fn body(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, made: &mut Vec<(String, String, String)>) -> Result<()> {
+async fn body(
+    rig: &Rig,
+    pg: &Page,
+    r: &mut Checks,
+    info: &mut Map<String, Value>,
+    made: &mut Vec<(String, String, String)>,
+) -> Result<()> {
     let ui = Ui::new(pg);
     let (term, tree) = (ui.terminal(TERM), ui.tree(TREE));
     let drawn = ui
-        .until(40.0, || async { Ok(term.present().await? && tree.lists(SHOWN).await? && ui.preview_text(FILE).await?.is_some_and(|t| t.contains(&version(0)))) })
+        .until(40.0, || async {
+            Ok(term.present().await?
+                && tree.lists(SHOWN).await?
+                && ui
+                    .preview_text(FILE)
+                    .await?
+                    .is_some_and(|t| t.contains(&version(0))))
+        })
         .await?;
-    r.set("E306: 0 the terminal, the tree and the preview are drawn", drawn);
+    r.set(
+        "E306: 0 the terminal, the tree and the preview are drawn",
+        drawn,
+    );
     let job = shell_job(rig).await?;
     // the terminal: a line its shell prints
     let found = resume::resumes(
@@ -155,7 +189,12 @@ async fn body(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value
         CANVAS,
         FILE,
         |n| async move { Ok(std::fs::write(rig.proj.join(SHOWN), version(n))?) },
-        |n| async move { Ok(Ui::new(pg).preview_text(FILE).await?.is_some_and(|t| t.contains(&version(n)))) },
+        |n| async move {
+            Ok(Ui::new(pg)
+                .preview_text(FILE)
+                .await?
+                .is_some_and(|t| t.contains(&version(n))))
+        },
     )
     .await?;
     for (name, ok) in found.named("E306: preview r", "the file's preview") {
@@ -163,7 +202,10 @@ async fn body(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value
     }
     let (reconnect, dropped) = agents_list(rig, pg, made).await?;
     r.set("E306: agents list r1 the page's socket dropped and came back: the list shows the agent made while it was down", reconnect);
-    r.set("E306: agents list r2 the server dropped events: the list shows the agent made meanwhile", dropped);
+    r.set(
+        "E306: agents list r2 the server dropped events: the list shows the agent made meanwhile",
+        dropped,
+    );
     let errs = page_errors(&pg.logs());
     r.set("E306: 5 no page error", errs.is_empty());
     info.insert("page_errors".into(), json!(errs));
@@ -173,13 +215,27 @@ async fn body(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value
 /// The case: the preview's file written, the three cells made by the page's `create` (named in
 /// `made` for the group's reset), the shell started, then the page at 1700 x 1000, closed with
 /// its storage cleared ([`reset::clear_page`]).
-pub async fn case(rig: &mut Rig, r: &mut Checks, info: &mut Map<String, Value>, made: &mut Vec<(String, String, String)>) -> Result<()> {
+pub async fn case(
+    rig: &mut Rig,
+    r: &mut Checks,
+    info: &mut Map<String, Value>,
+    made: &mut Vec<(String, String, String)>,
+) -> Result<()> {
     std::fs::write(rig.proj.join(SHOWN), version(0))?;
     let term = json!({"id": TERM, "handler_module": "exec_bridge.tools", "cwd": ".", "inherit_env": ["*"], "shell": "login", "x": 40, "y": 40, "w": 560, "h": 360});
-    for rec in [term, view(TREE, "folder", ".", [640, 40, 320, 420]), view(FILE, "file", SHOWN, [1000, 40, 420, 300])] {
+    for rec in [
+        term,
+        view(TREE, "folder", ".", [640, 40, 320, 420]),
+        view(FILE, "file", SHOWN, [1000, 40, 420, 300]),
+    ] {
         made.push(reset::create(rig, CANVAS, &rec).await?);
     }
-    let st = rig.cell_call(TERM, json!({"type": "start", "pty": {"cols": 80, "rows": 24}})).await?;
+    let st = rig
+        .cell_call(
+            TERM,
+            json!({"type": "start", "pty": {"cols": 80, "rows": 24}}),
+        )
+        .await?;
     if let Some(e) = st.get("error") {
         return Err(format!("{TERM}: no shell: {e}").into());
     }
