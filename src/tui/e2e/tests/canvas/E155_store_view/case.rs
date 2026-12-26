@@ -6,9 +6,16 @@
 //! The store is a child of the canvas seeded at the group's launch ([`seed`]; the canvas places
 //! it); its frame draws the store bundle's renderer, which reads the empty store. The dump shape
 //! and the verbs are unit tests of fantastic-ram-store.
+//!
+//! r1 to r3 (#1251): the view's model reads the store again by itself. A row appended from
+//! outside the page is drawn live; one appended while the page's socket is down is drawn once
+//! the socket is back; one whose event the page never got is drawn when the page is told events
+//! were dropped; one appended while the cell is closed is drawn when the cell is shown again
+//! ([`resume::resumes`]).
 
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
 use fantastic_e2e::browser::reset;
+use fantastic_e2e::browser::resume;
 use fantastic_e2e::browser::host_view::{lines, shown, until_line};
 use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::cdp::Page;
@@ -30,6 +37,26 @@ async fn body(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value
     r.set("E155: 0b it is placed", placed.get("w").is_some());
     r.set("E155: 0c the view reads the empty store", until_line(pg, VIEW, |t| t == "no rows yet", 30.0).await?);
     shown(info, "view_rows", &lines(pg, VIEW).await?);
+    // r1 to r3: rows appended from outside the page; the view's head line counts them
+    let found = resume::resumes(
+        rig,
+        pg,
+        CANVAS,
+        ID,
+        |n| async move {
+            let got = rig.cell_call(ID, json!({"type": "append", "rows": [{"id": n, "content": format!("row {n}")}]})).await?;
+            match got.get("error") {
+                Some(e) => Err(format!("{ID} append: {e}").into()),
+                None => Ok(()),
+            }
+        },
+        |n| async move { Ok(lines(pg, VIEW).await?.contains(&format!("OWNERS · 1 · {n} rows"))) },
+    )
+    .await?;
+    for (name, ok) in found.named("E155: r", "the store view") {
+        r.set(&name, ok);
+    }
+    shown(info, "view_rows_resumed", &lines(pg, VIEW).await?);
     let errs = page_errors(&pg.logs());
     r.set("E155: 5 no page error", errs.is_empty());
     info.insert("page_errors".into(), json!(errs));
