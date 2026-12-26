@@ -737,6 +737,9 @@ pub(crate) struct Routed {
     /// The report of the answer's bad blocks, its other calls going out: told to the
     /// agent as its own text, beside their replies.
     pub(crate) slips: Option<String>,
+    /// The note that this answer is the same as the ones before it (#1363): stored before its
+    /// calls go out and waking nothing, so it is read with their reply.
+    pub(crate) again: Option<String>,
 }
 
 /// The schemas a pass's calls to agents on CONNECTED kernels are read by, asked of each
@@ -843,6 +846,7 @@ async fn route_typed(
         message_id,
         cut,
         slips,
+        again,
     } = routed;
     // ONLY THE ANSWER ACTS: calls written inside thinking are
     // read as thinking — dispatch reads the answer ([`calls_of`]).
@@ -1304,6 +1308,20 @@ async fn route_typed(
             b,
             notice,
             true,
+        )
+        .await;
+    }
+    if let Some(note) = again.filter(|_| !cut) {
+        let block = batch.block("-", "-", "-", None, (1, 1, 0), &note);
+        deliver(
+            &kernel,
+            &self_id,
+            self_id.as_str(),
+            &block,
+            &client_id,
+            own,
+            true,
+            false,
         )
         .await;
     }

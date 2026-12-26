@@ -1,0 +1,1 @@
+Your last {n} answers all said "{text}" and made the same call, and its reply never changed. The same call again will bring the same reply. Take another step, or end with done if there is nothing to do until a message comes.

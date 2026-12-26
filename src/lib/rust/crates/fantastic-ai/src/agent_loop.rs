@@ -1259,6 +1259,26 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
             None => note,
         });
     }
+    // THE SAME ANSWER AGAIN AND AGAIN (#1363), when the chat's record checks its model: its
+    // calls go out, and the note is read with their reply; it counts toward nothing
+    let mut again = None;
+    if read.bad.is_none() && !read.open && !read.cut {
+        let model = rec.cur().provider.model();
+        again = crate::repeat_check::config_for(&rec.meta, &model)
+            .and_then(|_| {
+                let rows = rec.run.history.as_deref().ok()?;
+                crate::same_answers::said_again(rows, &read.text)
+            })
+            .map(|said| {
+                crate::model_format::fill(
+                    crate::model_format::texts::REPEAT_ANSWERS,
+                    &[
+                        ("n", &crate::same_answers::ANSWERS.to_string()),
+                        ("text", &said),
+                    ],
+                )
+            });
+    }
     let Some(why) = read.bad.take() else {
         // THE ACCEPTED ATTEMPT: its view's chain is kept, its pins go
         if let Some(view) = rec.view.take() {
@@ -1272,7 +1292,10 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
             report,
             accepted,
             (read.open, read.cut),
-            read.slips,
+            Told {
+                slips: read.slips,
+                again,
+            },
         )
         .await;
     };
@@ -1513,7 +1536,7 @@ async fn answered(
     report: crate::provider::ProviderReport,
     accepted: crate::used::Accepted,
     (open, native_cut): (bool, bool),
-    slips: Option<String>,
+    told: Told,
 ) {
     let (window, sent, request_parts) = closing(&rec);
     let run = &rec.run;
@@ -1628,7 +1651,7 @@ async fn answered(
         message_id,
         cut,
         short,
-        slips,
+        told,
     };
     rows.push(row);
     crate::steps::append_kept(
@@ -1662,9 +1685,16 @@ struct Answered {
     /// The pass ended at its output bound inside a call (`cut`, or a native cut whose
     /// whole calls go out).
     short: bool,
+    told: Told,
+}
+
+/// What the model is told of an accepted answer.
+struct Told {
     /// The report of the answer's bad blocks, its other calls having gone out: told to
     /// the model beside their replies.
     slips: Option<String>,
+    /// The note that the answer is the same as the ones before it (#1363).
+    again: Option<String>,
 }
 
 /// THE ANSWER ROW IS STORED: the pass's trace rows (steps), then the route.
@@ -1698,7 +1728,7 @@ async fn traced(rec: Box<PassRec>, done: Answered) {
         message_id,
         cut,
         short,
-        slips,
+        told,
     } = done;
     #[cfg(not(test))]
     let _ = short;
@@ -1718,12 +1748,12 @@ async fn traced(rec: Box<PassRec>, done: Answered) {
         }
         rec
     };
-    route(rec, last_text, message_id, cut, slips)
+    route(rec, last_text, message_id, cut, told)
 }
 
 /// THE PASS ENDS with its row written, and its calls go out: the route is owed work
 /// until they are.
-fn route(rec: Box<PassRec>, last_text: String, message_id: i64, cut: bool, slips: Option<String>) {
+fn route(rec: Box<PassRec>, last_text: String, message_id: i64, cut: bool, told: Told) {
     let dialect = rec.cur().decl.dialect;
     let run = &rec.run;
     let mut clients: Vec<String> = run.tail.iter().map(|a| a.client_id.clone()).collect();
@@ -1747,7 +1777,8 @@ fn route(rec: Box<PassRec>, last_text: String, message_id: i64, cut: bool, slips
         dialect,
         message_id: Some(message_id),
         cut,
-        slips,
+        slips: told.slips,
+        again: told.again,
     };
     let (k, me) = (Arc::clone(&run.kernel), run.self_id.clone());
     // its row is stored, so nobody asks for this answer again: a stop lets its calls go out

@@ -125,6 +125,15 @@ fn answer_back(r: &Request) -> String {
         .unwrap_or_default()
 }
 
+/// The text of the messages after a request's newest answer.
+fn since_answer(r: &Request) -> String {
+    let body = r.body_or_empty();
+    let msgs = body["messages"].as_array().cloned().unwrap_or_default();
+    let from = msgs.iter().rposition(|m| m["role"] == "assistant").map_or(0, |i| i + 1);
+    msgs[from..].iter().filter_map(|m| m["content"].as_str()).collect::<Vec<_>>().join("\n")
+}
+
+const SAME_NOTE: &str = "Your last 5 answers all said \"I'll look whether it is there.\"";
 const REPEAT_NOTE: &str = "repeated \"I'll call.";
 const THINK_NOTE: &str = "Your thinking passed its budget";
 
@@ -165,6 +174,13 @@ async fn steps(hk: &HostKernel, mock: &Mock, c: &mut Checks) -> Result<()> {
            format!("repeat: short sentences said again in an ever new order are dropped before their end too: {} requests, {} of {} chars", reqs.len(), back.len(), shuffled().len()));
     c.need(reqs.get(1).is_some_and(|r| last_user(r).contains("Your answer repeated \"")), "repeat: with the same note");
 
+    // the same sentence right after itself (#1363): a loop at the fourth time, three times is none
+    let seven = "I'll read the notes now. ".repeat(7);
+    let three = "I'll read the notes now. ".repeat(3);
+    let (reqs, _, out) = case(hk, mock, "sw_repeat", vec![seven + DONE, three + DONE]).await?;
+    c.need(!out.failed() && reqs.len() == 2, format!("repeat: a sentence seven times right after itself is asked again, three times is taken: {} requests", reqs.len()));
+    c.need(reqs.get(1).is_some_and(|r| last_user(r).contains("repeated \"I'll read the notes now.\"")), "repeat: the note names the sentence");
+
     // a call's text is no prose, however long its one line is: it runs, and is not asked again
     let table: String = (0..250).map(|n| format!("| Step {n} | {n} files | [docs/the_one_report_of_the_project.pdf] |\n")).collect();
     let long_call = send_text("memory", &json!({"type": "search", "query": table}));
@@ -173,6 +189,27 @@ async fn steps(hk: &HostKernel, mock: &Mock, c: &mut Checks) -> Result<()> {
     let next = reqs.get(1).map(last_user).unwrap_or_default();
     c.need(!out.failed() && reqs.len() == 2 && next.starts_with("[reply to") && next.contains("matches"),
            format!("repeat: a long call on one line, a table in it, runs: {} requests, then {:?}", reqs.len(), next.chars().take(120).collect::<String>()));
+
+    // ── alone: from one answer to the next (#1363) ─────────────────────────
+    // the same sentence, the same call and the same reply: told with the reply to the fifth, and
+    // to the tenth; every call runs. With no check nothing is told. (`ids` keeps the search off the
+    // chat's own rows, where it would find itself once more each time.)
+    let same = format!("I'll look whether it is there.\n{}", send_text("memory", &json!({"type": "search", "query": "no such words", "ids": [1]})));
+    for (id, rec, want) in [("sw_same", on.clone(), vec![5, 10]), ("sw_same_off", json!({}), vec![])] {
+        chat(hk, mock, id, rec, c).await?;
+        let replies = std::iter::repeat_n(same.clone(), 12).chain([DONE.to_string()]).collect();
+        let before = mock.passes().len();
+        let (_, _, out) = case(hk, mock, id, replies).await?;
+        // a reply that lands after its answer wakes a pass of its own: wait for the last
+        let t0 = Instant::now();
+        while mock.passes().len() < before + 13 && t0.elapsed() < Duration::from_secs(30) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let reqs: Vec<Request> = mock.passes().into_iter().skip(before).collect();
+        let told: Vec<usize> = (0..reqs.len()).filter(|n| since_answer(&reqs[*n]).contains(SAME_NOTE)).collect();
+        c.need(!out.failed() && reqs.len() == 13, format!("{id}: twelve same answers all run: {} requests {}", reqs.len(), out.note(200)));
+        c.need(told == want, format!("{id}: the note stands in the requests {told:?}, expected {want:?}"));
+    }
 
     // ── alone: off, and a model entry overriding all_models ───────────────
     let short_loop = "I'll call.\n\n".repeat(300) + DONE;
