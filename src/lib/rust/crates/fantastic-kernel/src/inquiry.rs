@@ -595,7 +595,11 @@ mod tests {
             r["error"],
             "inq_operator: answer_inquiry: the inquiry has no asker to answer"
         );
-        assert_eq!(stored(&k, &who), before, "refused: still open, in its place");
+        assert_eq!(
+            stored(&k, &who),
+            before,
+            "refused: still open, in its place"
+        );
     }
 
     crate::stand_in_verbs!(party_verbs {

@@ -598,7 +598,10 @@ async fn a_sidecar_whose_later_chunk_cannot_be_read_is_an_error_not_its_first_pa
             json!({"eof": false, "next_offset": 3}),
             Some(b"one".to_vec()),
         ),
-        _ => (json!({"error": "no such path", "reason": "not_found"}), None),
+        _ => (
+            json!({"error": "no such path", "reason": "not_found"}),
+            None,
+        ),
     })
     .await;
     assert_eq!(
