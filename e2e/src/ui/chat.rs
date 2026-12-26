@@ -224,6 +224,22 @@ impl<'p> Chat<'p> {
             .collect())
     }
 
+    /// The person's messages no call has read yet (#1354), in the order the dialog draws them: the
+    /// bubbles with the word that they wait under them.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn waiting(&self) -> crate::Result<Vec<String>> {
+        Ok(strings(
+            &self
+                .read(
+                    "waiting",
+                    "deep(d, '[data-part=\"msg:user\"]').filter(m => P('waiting', m.parentNode).length > 0).map(T)",
+                )
+                .await?,
+        ))
+    }
+
     /// Type `text` into the chat's input and press Send, as a person does (the input and the button are the page's own).
     ///
     /// # Errors

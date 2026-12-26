@@ -64,6 +64,9 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 .who.muted .msg{background:var(--fc-color-surface-well);color:var(--fc-color-text-muted);box-shadow:none;font:12px/1.45 var(--fc-font-family-mono)}
 .msg.not-sent{opacity:.5;text-decoration:line-through}
 .who.queued{max-width:100%;opacity:.6;font-style:italic}
+.who.ghost .msg{opacity:.6;box-shadow:none}
+.waits{display:flex;align-items:center;gap:8px;font-size:12px;font-style:italic;color:var(--fc-color-text-muted)}
+.waits button{height:24px;padding:0 10px;border:1px solid var(--fc-color-line-strong);border-radius:var(--fc-radius-pill);background:var(--fc-color-surface-raised);color:var(--fc-color-text-primary);font-size:12px;font-weight:600;font-style:normal}
 .live-status{align-self:flex-start;max-width:100%;overflow-wrap:anywhere;font-size:12px;font-style:italic;color:var(--fc-color-text-muted);animation:pulse var(--fc-duration-think) var(--fc-easing-in-out) infinite}
 .live-status[hidden]{display:none}
 .down{flex:none;align-self:center;height:28px;margin:4px 0;padding:0 14px;border:0;border-radius:var(--fc-radius-pill);background:var(--fc-color-surface-button);color:var(--fc-color-text-subtle);font-size:12px}
@@ -142,6 +145,7 @@ details.tools>summary,details.think>summary{min-height:40px}
 .inq .row{flex-direction:column;flex-wrap:nowrap;align-items:stretch}
 .inq .free{flex:none}
 .inq button{min-height:44px;text-align:left}
+.waits button{height:36px;padding:0 14px}
 .inq .row>button{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .inq .row>button::after{content:"›";color:var(--fc-color-text-subtle);font-size:18px}
 .inq .row>button.primary::after{color:inherit}
@@ -158,7 +162,8 @@ details.tools>summary,details.think>summary{min-height:40px}
 // (`aria-busy` while open) with `think-body`; an inquiry card is `inquiry` (`data-state` open or
 // answered) with `inquiry-question`, `inquiry-option` and `inquiry-status`. The head's count of the
 // jobs and monitors the chat's own calls run is `jobs`, the list it opens `jobs-list`, one `jobs-line` each (#1290).
-var PARTS = ["card", "dialog", "msg:", "tools", "tools-name", "tools-verbs", "tool-call", "tool-text", "tool-more", "think", "think-body", "inquiry", "inquiry-question", "inquiry-option", "inquiry-answer", "inquiry-status", "code", "state", "cost", "pass-cost", "badge", "name", "stop", "earlier", "text", "send", "send-now", "clear", "live-status", "down", "jobs", "jobs-list", "jobs-line"];
+// Under a message no call has read yet stand `waiting`, the word, and `waiting-send`, its "Send now" (#1354).
+var PARTS = ["card", "dialog", "msg:", "tools", "tools-name", "tools-verbs", "tool-call", "tool-text", "tool-more", "think", "think-body", "inquiry", "inquiry-question", "inquiry-option", "inquiry-answer", "inquiry-status", "code", "state", "cost", "pass-cost", "badge", "name", "stop", "earlier", "text", "send", "send-now", "clear", "live-status", "down", "waiting", "waiting-send", "jobs", "jobs-list", "jobs-line"];
 var MARKUP = `
 <div class="head">
 <div class="avatar" aria-hidden="true"><img class="face" alt="" src="data:image/png;base64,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"><span class="badge" id="badge" data-part="badge" data-state="idle" hidden></span></div>
@@ -717,7 +722,8 @@ export function headOf(m, nowMs, st) {
 }
 
 // THE TRANSCRIPT is a list of entries, in order (the view draws one node per entry):
-//   {kind: "msg", role, text, meta, muted, cost}     a bubble (`live`: text and notSent are signals)
+//   {kind: "msg", role, text, meta, muted, cost}     a bubble (`live`: text and notSent are signals; a
+//                                                    person's: `waits`, a signal, while no call has read it, #1354)
 //   {kind: "think", text, cut}                       a kept thought (`live`: text, busy, summary signals)
 //   {kind: "tools", calls, cost, rev}                a run of tool calls (`rev` moves when one changes)
 //   {kind: "card", agent}                            an embedded agent, drawn by its own renderer
@@ -728,7 +734,7 @@ export function headOf(m, nowMs, st) {
 //              they take; `rev` moves on each step. now (the clock), name, entries, earlier, scrollTo
 //   outputs    head (`headOf`), draft, queue, placeholder; what its own calls run (#1290): its count
 //              (`runsCount`) and the list it opens (`runs`)
-//   commands   typed, press, submit, stop, escape, clear, more, scrolled, down, answer, answerTyped,
+//   commands   typed, press, submit, stop, sendWaiting, escape, clear, more, scrolled, down, answer, answerTyped,
 //              answerPicked, mountCard, toggleRuns; heard (an event), resync (the page's reconnect)
 //   services   agent (ctx.agent: call, reflect, on), id, page (keep, mount, onReconnect; jobs and
 //              monitors: an agent's rows of the jobs and monitors the chat's calls run there),
@@ -855,8 +861,29 @@ export class ChatVM extends ViewModel {
   #push(e) {
     const list = this.entries.peek().filter((x) => x !== e);
     list.push(e);
-    this.entries.value = list;
+    this.entries.value = this.#waitingLast(list);
     return e;
+  }
+  // `list` with the messages the running call has not read (#1354) marked, and last: below the answer
+  // still being written, in the order they were sent
+  #waitingLast(list) {
+    const waits = [];
+    const rest = list.filter((e) => {
+      if (e.waits === undefined) return true;
+      e.waits.value = this.st.cmWaits(this.model, e.ts);
+      if (e.waits.peek()) waits.push(e);
+      return !e.waits.peek();
+    });
+    return rest.concat(waits);
+  }
+  // the call the model knows of began at `at` (none: no call runs): the messages it has not read are drawn waiting
+  #runs(at) {
+    if (this.model.since === (typeof at === "number" ? at : 0)) return;
+    this.st.cmRuns(this.model, at);
+    batch(() => {
+      const list = this.entries.peek(), next = this.#waitingLast(list);
+      if (next.some((e, i) => e !== list[i])) this.entries.value = next;
+    });
   }
   #remove(e) {
     const list = this.entries.peek();
@@ -869,8 +896,9 @@ export class ChatVM extends ViewModel {
   }
 
   // the shaped rows as entries, the ones drawn already kept (#1327): the view keeps a node per
-  // entry, so what the person opened, selected or typed in it stays
-  #entriesOf(items) {
+  // entry, so what the person opened, selected or typed in it stays; `stamps`: when each row was
+  // stored, by its id
+  #entriesOf(items, stamps) {
     const before = this.#stored;
     this.#stored = new Map();
     return items.map((it) => {
@@ -884,6 +912,10 @@ export class ChatVM extends ViewModel {
           at.cost = e.cost;
           at.rev.value++;
         }
+      }
+      if (it.kind === "msg" && it.role === "user" && it.muted !== true && at.waits === undefined) {
+        at.waits = signal(false);
+        at.ts = stamps.get(it.id);
       }
       if (it.id !== undefined) this.#stored.set(key, { entry: at, says: says });
       return at;
@@ -918,6 +950,7 @@ export class ChatVM extends ViewModel {
         const m = this.model;
         const cur = snap.current && typeof snap.current === "object" ? snap.current : null;
         m.running = cur !== null;
+        this.#runs(cur ? cur.started_at : 0);
         if (!m.inflight && cur && cur.is_mine === true) m.inflight = { sendId: str(cur, "send_id") };
         if (!m.inflight) {
           if (cur && str(cur, "phase")) this.#phase(str(cur, "phase"));
@@ -993,6 +1026,9 @@ export class ChatVM extends ViewModel {
         if (endsCall(ph)) this.#soon();
         else if (ph !== "retrying") this.#pass = sid;
         else this.st.cmRetry(m, det);
+        // another agent's reply refused while a pass runs (`error`) ends no pass
+        if (!endsCall(ph)) this.#runs(det.started_at);
+        else if (str(det, "reason") !== "error") this.#runs(0);
         if (!this.#mine(p)) {
           // another client's call: Stop shows while it runs, its rows are drawn when it ends
           if (endsCall(ph)) {
@@ -1336,6 +1372,21 @@ export class ChatVM extends ViewModel {
   stop() {
     this.#call({ type: "stop" });
   }
+  /** "Send now" on a message that waits (#1354): the running answer is stopped, and the call after it
+   *  reads everything that waits. The part being written names that answer: one that ended meanwhile
+   *  is not stopped, nor is the next. */
+  sendWaiting() {
+    const m = this.model;
+    if (!this.st.cmCuts(m)) return;
+    const part = Object.keys(this.#drafts).pop(), since = m.since;
+    this.#call(part === undefined ? { type: "stop" } : { type: "stop", stream_id: part }).then((r) => {
+      if (this.disposed || !r || r.stopped === true) return;
+      // nothing was stopped: the same answer may write another part by now
+      m.cut = 0;
+      if (typeof r.error === "string") this.#notice("✕ " + r.error, "error");
+      else if (m.since === since && Object.keys(this.#drafts).some((k) => k !== part)) this.sendWaiting();
+    });
+  }
   /** Escape stops this view's running call; true when it did. */
   escape() {
     if (!this.model.inflight) return false;
@@ -1468,8 +1519,9 @@ export class ChatVM extends ViewModel {
     st.cmDrawn(m, first === undefined ? undefined : first + 1, tl.lastId);
     const items = shapeRows(tl.rows, thoughtsOf(head), texts, this.id, st.passCost);
     m.calls = callsOut(items);
+    const stamps = new Map(tl.rows.map((r) => [r.id, obj(r, "attributes").ts]));
     batch(() => {
-      this.entries.value = this.#entriesOf(items).concat(this.#answered, open, this.#told, kept);
+      this.entries.value = this.#waitingLast(this.#entriesOf(items, stamps).concat(this.#answered, open, this.#told, kept));
       this.earlier.value = { n: tl.earlier, disabled: false };
       this.#bump();
     });
@@ -1516,6 +1568,7 @@ export class ChatVM extends ViewModel {
     if (snap && typeof snap === "object") {
       const cur = obj(snap, "current");
       m.running = Object.keys(cur).length > 0;
+      this.#runs(cur.started_at);
       this.#pass = str(cur, "send_id");
       if (m.running && cur.is_mine !== true && str(cur, "phase")) this.#phase(str(cur, "phase"));
       if (cur.is_mine === true) {
@@ -1575,9 +1628,30 @@ export function render(root, vm) {
     return w;
   };
 
+  // a message that waits (#1354) is a ghost: faded, with a word and "Send now" under it, until a call reads it
+  const waiting = (w, e) => {
+    const foot = el("div", "waits"), word = el("span", "", "waiting to be read"), now = el("button", "", "Send now");
+    word.dataset.part = "waiting";
+    now.dataset.part = "waiting-send";
+    now.type = "button";
+    now.title = "stop the answer being written; the agent reads this message at once";
+    now.onclick = () => vm.sendWaiting();
+    foot.append(word, now);
+    return effect(() => {
+      if (e.waits.value) {
+        w.classList.add("ghost");
+        w.appendChild(foot);
+      } else {
+        w.classList.remove("ghost");
+        foot.remove();
+      }
+    });
+  };
+
   // one node per entry, and what ends with it (its effect, an embedded card's unmount)
   const msgNode = (e) => {
     const w = bubble(e.role, e.live ? "" : e.text, e.meta, e.muted === true, e.cost);
+    if (e.waits) return { node: w, off: waiting(w, e) };
     if (!e.live) return { node: w };
     const m = w.querySelector(".msg");
     const off = effect(() => {
@@ -1946,7 +2020,7 @@ var CLOCK = {
 export function mount(ctx) {
   // chat_state.js is in front of this text (`chat_bundle.rs`): its steps are the VM's rules
   return attach(ctx, {
-    state: { cmNew, cmQueue, cmReturned, cmAcked, cmSeen, cmDrawn, cmPhase, cmRetry, cmCalling, cmLost, cmStatus, cmScrolled, cmFollow, cmDownShown, cmSendAction, passCost, runningCost, cmRan, cmJobRow, cmMonitorRows, runsText, runsLines },
+    state: { cmNew, cmQueue, cmReturned, cmAcked, cmSeen, cmDrawn, cmPhase, cmRetry, cmCalling, cmLost, cmStatus, cmRuns, cmWaits, cmCuts, cmScrolled, cmFollow, cmDownShown, cmSendAction, passCost, runningCost, cmRan, cmJobRow, cmMonitorRows, runsText, runsLines },
     clock: CLOCK,
   });
 }
