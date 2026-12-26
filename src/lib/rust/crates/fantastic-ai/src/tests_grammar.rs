@@ -403,14 +403,13 @@ fn a_shipped_text_reads_in_set_b() {
 
 /// The reader's code: the files #760 lists, at today's paths, and the ones that took their
 /// literals over.
-const READER: [&str; 17] = [
+const READER: [&str; 16] = [
     "tool_parse/mod.rs",
-    "tool_parse/markup.rs",
     "tool_parse/from_call.rs",
     "tool_parse/render.rs",
     "tool_parse/shape.rs",
-    "tool_parse/typed.rs",
     "dialect/mod.rs",
+    "dialect/markup.rs",
     "call_check.rs",
     "think.rs",
     "assembly.rs",
