@@ -756,6 +756,45 @@ mod tests {
         assert_eq!(err, "send: missing argument 'items[0].payload.type'");
     }
 
+    /// The config sync of a leg that is gone reports it, and leaves nothing kept for its id.
+    #[tokio::test]
+    async fn the_config_sync_of_a_leg_that_is_gone_is_an_error() {
+        let kernel = Arc::new(Kernel::new());
+        let gone = AgentId::from("gone");
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        sync_config(
+            &gone,
+            &kernel,
+            Box::new(move |r| {
+                Box::pin(async move {
+                    let _ = tx.send(r);
+                })
+            }),
+        )
+        .await;
+        assert_eq!(
+            rx.await.expect("told"),
+            Err("gone: no such agent".to_string())
+        );
+        assert_eq!(config_error(&kernel, &gone), None);
+        assert!(legs(&kernel).locks.lock().unwrap().is_empty());
+    }
+
+    /// The batch settles later, so it needs an execution to defer: handed in outside one it
+    /// is refused at once, and no item is sent.
+    #[tokio::test]
+    async fn a_batch_that_cannot_defer_is_refused_and_sends_nothing() {
+        let kernel = Arc::new(Kernel::new());
+        let batch: verbs::SendBatch = serde_json::from_value(
+            json!({"items": [{"target": "kernel", "payload": {"type": "reflect"}}]}),
+        )
+        .unwrap();
+        let r = inbound_send(batch, &kernel).await;
+        assert_eq!(r["reason"], fantastic_kernel::refusal::BAD_ARG, "{r}");
+        assert!(r["error"].is_string(), "{r}");
+        assert!(kernel.rows.all().is_empty(), "an item left a call row");
+    }
+
     #[test]
     fn send_carries_the_item_timeout_through() {
         let items = send_items(
