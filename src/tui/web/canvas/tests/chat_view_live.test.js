@@ -208,7 +208,7 @@ function deferred() {
 function page() {
   const t = timers();
   // the page's globals the view reads (no DOM in node)
-  globalThis.document = { createElement: (tag) => new El(tag), createTextNode: (s) => new Text_(s) };
+  globalThis.document = { querySelector: () => null, createElement: (tag) => new El(tag), createTextNode: (s) => new Text_(s) };
   globalThis.window = { addEventListener() {}, removeEventListener() {} };
   // the view's observers of its dialog: `mutate` runs them, as the browser does after a change
   const watchers = new Set();

@@ -5,7 +5,9 @@
     "@xterm/addon-fit": "./vendor/addon-fit.js",
     "@xterm/addon-webgl": "./vendor/addon-webgl.js",
     "@preact/signals-core": "./vendor/signals-core.js",
+    "katex": "./vendor/katex.mjs",
     "@fantastic/client/": "./client/",
+    "@fantastic/markdown/": "./bundles/markdown/",
     "@fantastic/file_head.mjs": "./shared/file_head.mjs"
   }
 }
