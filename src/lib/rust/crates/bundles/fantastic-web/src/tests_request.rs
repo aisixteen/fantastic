@@ -444,6 +444,223 @@ async fn reflect_carries_the_allowlist_the_ref_name_the_recent_rows_and_the_view
     assert!(!r.to_string().contains(KEY), "{r}");
 }
 
+/// The key's ref is looked up by `host`, or `host:port` when the port is not the
+/// scheme's own (80 for http, 443 for https). A wildcard names no single host and gets
+/// no ref; a malformed entry is left out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_ref_is_named_for_the_host_on_its_schemes_own_port() {
+    let allow = [
+        "https://api.example.com",
+        "http://api.example.com",
+        "https://api.example.com:8443",
+        "http://api.example.com:443",
+        "https://*.example.com",
+        "api.example.com",
+    ]
+    .map(str::to_string);
+    let k = world(&allow, "api.example.com").await;
+    let r = op(&k, "w", json!({"type": "reflect"})).await.result;
+    assert_eq!(
+        r["request_credentials"],
+        json!({
+            "https://api.example.com": "creds/svc/main",
+            "http://api.example.com": "creds/svc/main",
+            "https://api.example.com:8443": null,
+            "http://api.example.com:443": null,
+            "https://*.example.com": null,
+        }),
+        "{r}"
+    );
+    let k = world(&allow, "api.example.com:8443").await;
+    let r = op(&k, "w", json!({"type": "reflect"})).await.result;
+    let refs = &r["request_credentials"];
+    assert_eq!(
+        refs["https://api.example.com:8443"],
+        json!("creds/svc/main")
+    );
+    assert_eq!(refs["https://api.example.com"], Value::Null, "{refs}");
+}
+
+/// A store that lists the host's ref and refuses to give it stops the call: the refusal
+/// names the ref and carries the store's own reason, and nothing reaches the host.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_store_that_refuses_the_key_stops_the_call_before_the_host() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    let k = world(&[base(port)], &format!("127.0.0.1:{port}")).await;
+    let narrowed = op(
+        &k,
+        "kernel",
+        json!({"type": "update_agent", "id": "w", "can": {"creds": {"call": ["list"]}}}),
+    )
+    .await
+    .result;
+    assert!(narrowed.get("error").is_none(), "{narrowed}");
+    let r = request(
+        &k,
+        json!({"method": "GET", "url": format!("{}/x", base(port))}),
+    )
+    .await;
+    assert_eq!(r["reason"], json!("store_refused"), "{r}");
+    let error = r["error"].as_str().unwrap();
+    assert!(
+        error.starts_with(&format!(
+            "request: credential creds/svc/main for 127.0.0.1:{port}: "
+        )),
+        "{r}"
+    );
+    assert!(error.ends_with(r["store_error"].as_str().unwrap()), "{r}");
+    assert!(r["store_reason"].is_string(), "{r}");
+    assert!(!r.to_string().contains(KEY), "{r}");
+    let row = &op(&k, "w", json!({"type": "reflect"})).await.result["recent_requests"][0];
+    assert_eq!(row["host"], json!(format!("127.0.0.1:{port}")));
+    assert_eq!(row["status"], Value::Null, "{row}");
+    // the call has settled: a connection it made would be waiting here
+    let std = listener.into_std().expect("std");
+    assert_eq!(
+        std.accept().map(|_| ()).unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock,
+        "the host was called without its key"
+    );
+}
+
+/// The caller's own mistakes are refused by the argument's name, before any host is
+/// called: a query value that is no scalar, a header name or value no HTTP message can
+/// carry.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_query_value_or_header_that_cannot_be_sent_is_refused() {
+    let port = server().await;
+    let k = world(&[base(port)], "other.example").await;
+    let url = format!("{}/method", base(port));
+    for (extra, arg, says) in [
+        (json!({"query": {"a": [1]}}), "query", "\"a\""),
+        (json!({"query": {"ok": 1, "b": null}}), "query", "\"b\""),
+        (
+            json!({"headers": {"bad name": "x"}}),
+            "headers",
+            "\"bad name\"",
+        ),
+        (
+            json!({"headers": {"x-a": "one\r\nx-b: two"}}),
+            "headers",
+            "\"x-a\"",
+        ),
+    ] {
+        let mut args = json!({"method": "GET", "url": url});
+        for (key, v) in extra.as_object().unwrap() {
+            args[key] = v.clone();
+        }
+        let r = request(&k, args).await;
+        assert_eq!(r["reason"], json!("bad_arg"), "{extra}: {r}");
+        assert_eq!(r["arg"], json!(arg), "{extra}: {r}");
+        assert!(r["error"].as_str().unwrap().contains(says), "{extra}: {r}");
+    }
+    let r = op(&k, "w", json!({"type": "reflect"})).await.result;
+    assert_eq!(r["recent_requests"], json!([]), "no call was made: {r}");
+}
+
+/// A redirect that names no usable address, and a host that redirects without end, are
+/// refused with the status the host answered.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unusable_or_endless_redirect_is_refused() {
+    let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = Arc::clone(&hits);
+    let app = Router::new()
+        .route(
+            "/nowhere",
+            get(|| async { (StatusCode::FOUND, [("location", "http://[")]) }),
+        )
+        .route(
+            "/again",
+            get(move || {
+                seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                async { (StatusCode::FOUND, [("location", "/again")]) }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.expect("serve");
+    });
+    let k = world(&[base(port)], "other.example").await;
+    let r = request(
+        &k,
+        json!({"method": "GET", "url": format!("{}/nowhere", base(port))}),
+    )
+    .await;
+    assert_eq!(r["reason"], json!("bad_arg"), "{r}");
+    assert_eq!(r["arg"], json!("url"), "{r}");
+    let r = request(
+        &k,
+        json!({"method": "GET", "url": format!("{}/again", base(port))}),
+    )
+    .await;
+    assert_eq!(r["reason"], json!("transport_error"), "{r}");
+    assert_eq!(r["error"], json!("request: too many redirects"), "{r}");
+    assert_eq!(
+        hits.load(std::sync::atomic::Ordering::SeqCst),
+        6,
+        "the first call and five redirects"
+    );
+    let r = op(&k, "w", json!({"type": "reflect"})).await.result;
+    for row in r["recent_requests"].as_array().unwrap() {
+        assert_eq!(row["status"], json!(302), "{row}");
+    }
+}
+
+/// A host that breaks off inside the body it announced: a refusal and no half reply. The
+/// recent row keeps the status the host did answer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_body_broken_off_is_a_transport_error_not_a_short_reply() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    tokio::spawn(async move {
+        let (mut sock, _) = listener.accept().await.expect("accept");
+        let mut head = Vec::new();
+        while !head.ends_with(b"\r\n\r\n") {
+            head.push(sock.read_u8().await.expect("request head"));
+        }
+        sock.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 100\r\n\r\nonly this")
+            .await
+            .expect("answer");
+    });
+    let k = world(&[base(port)], "other.example").await;
+    let r = request(
+        &k,
+        json!({"method": "GET", "url": format!("{}/x", base(port))}),
+    )
+    .await;
+    assert_eq!(r["reason"], json!("transport_error"), "{r}");
+    assert!(!r.to_string().contains("only this"), "{r}");
+    let r = op(&k, "w", json!({"type": "reflect"})).await.result;
+    assert_eq!(r["recent_requests"][0]["status"], json!(200), "{r}");
+}
+
+/// Outside an execution there is nothing to defer: `request` and a `reflect` that must
+/// read the store answer the refusal at once, and no host is called.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_that_cannot_defer_is_refused_and_calls_no_host() {
+    let port = server().await;
+    let k = world(&[base(port)], &format!("127.0.0.1:{port}")).await;
+    let web = AgentId::from("w");
+    let args: crate::verbs::Request =
+        serde_json::from_value(json!({"method": "GET", "url": format!("{}/text", base(port))}))
+            .expect("args");
+    let r = crate::request::serve(&web, &args, &read_rec(&web, &k), &k).await;
+    assert_eq!(r["reason"], json!("bad_arg"), "{r}");
+    assert_eq!(crate::request::recent(&k, &web), json!([]));
+    let r = reflect_reply(&web, &k).await;
+    assert_eq!(r["reason"], json!("bad_arg"), "{r}");
+    assert!(r.get("request_credentials").is_none(), "{r}");
+}
+
 /// THE WEB SIDE: the host declares its renderer, which reads the host's plain
 /// `reflect` (`ctx.agent.reflect`) and calls nothing else.
 #[test]
