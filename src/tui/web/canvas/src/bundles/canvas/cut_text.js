@@ -3,6 +3,10 @@
 // is on through the renderers' shadow roots, so every view that cuts a text with `text-overflow: ellipsis`
 // has this with nothing of its own. A text that fits shows nothing, and so does one whose own hover text
 // (`title`) says it whole already. A touch has no hover.
+//
+// AN ELEMENT THAT SAYS MORE THAN ITS NAME carries that in `data-whole` (a row of the agents list: the
+// agent's id, the file's path): resting on it longer shows that, cut or not, and one that is cut shows
+// it in the same box.
 
 import { tint, tok } from "../skin/css.js";
 
@@ -11,6 +15,10 @@ export const PARTS = ["cut-text"];
 
 /** How long the pointer rests on a cut text before the box shows, ms. */
 export const REST_MS = 300;
+
+/** The same on an element whose name is not cut but which says more (`data-whole`): long enough that a
+ *  pointer going down a list shows none. */
+export const WHOLE_MS = 900;
 
 export const CUT_TEXT_CSS = `
   .cut-text { position: fixed; z-index: 1200; box-sizing: border-box; max-width: min(560px, calc(100vw - 16px)); max-height: 50vh; overflow: hidden;
@@ -32,15 +40,20 @@ export function pathAt(doc, x, y) {
   return path;
 }
 
-/** The cut text the pointer is on: {el, text}, or null. `path` is what it is on (innermost first),
- *  `styleOf` the browser's `getComputedStyle`. */
+/** What the box shows for what the pointer is on: {el, text, rest}, or null. A cut text, what the
+ *  element says beside its name (`data-whole`), or both; `rest` is how long the pointer rests first.
+ *  `path` is what it is on (innermost first), `styleOf` the browser's `getComputedStyle`. */
 export function cutOn(path, styleOf) {
   const els = path.filter((n) => n.nodeType === 1);
   const at = els.findIndex((el) => el.scrollWidth > el.clientWidth && styleOf(el).textOverflow === "ellipsis");
-  if (at < 0) return null;
-  const text = els[at].textContent.trim();
-  if (text === "" || els.slice(at).some((el) => (el.title ?? "").includes(text))) return null;
-  return { el: els[at], text };
+  const text = at < 0 ? "" : els[at].textContent.trim();
+  const cut = text !== "" && !els.slice(at).some((el) => (el.title ?? "").includes(text));
+  const more = els.findIndex((el) => el.dataset?.whole);
+  // a mark on it with a hover text of its own is left to the browser
+  const whole = more < 0 || els.slice(0, more).some((el) => el.title) ? "" : els[more].dataset.whole;
+  if (whole === "") return cut ? { el: els[at], text, rest: REST_MS } : null;
+  if (!cut) return { el: els[more], text: whole, rest: WHOLE_MS };
+  return { el: els[at], text: whole.includes(text) ? whole : `${text}\n${whole}`, rest: REST_MS };
 }
 
 /** Where the box goes: under the text, over it when there is no room below, always inside the page. */
@@ -94,7 +107,7 @@ export function mountCutText(win) {
     hide();
     if (cut === null) return;
     shown = cut;
-    timer = win.setTimeout(show, REST_MS);
+    timer = win.setTimeout(show, cut.rest);
   };
   const left = () => {
     on = null;

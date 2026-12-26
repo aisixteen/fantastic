@@ -998,7 +998,8 @@ function agentRow(vm, row) {
   w.dataset.agent = row.id; w.dataset.part = "agent-row:" + (row.chat ? "chat" : "tool"); w.setAttribute("aria-selected", String(selected === row.id));
   w.style.paddingLeft = (row.depth * 14) + "px";
   w.appendChild(foldButton(row, row.foldable, row.folded, function () { vm.fold(row.id); }));
-  var b = el("button", "main hov"); b.type = "button"; b.dataset.part = "row-main";
+  // `data-whole`: what the page shows of the row when the pointer rests on it (#1364)
+  var b = el("button", "main hov"); b.type = "button"; b.dataset.part = "row-main"; if (row.name !== row.id) b.dataset.whole = row.name + "\n" + row.id;
   var ol = row.chat && row.state ? outlineOf(row.state.kind) : "";
   var g = glyph(row.chat ? ROBOT : filesId !== "" && row.id === filesId ? FOLDER : TOOL, row.chat ? "ai" + (ol ? " " + row.state.kind + " " + ol : "") : "");
   // ONE CLOCK for the animations: a rebuilt row carries on where every running spin is
@@ -1035,7 +1036,7 @@ function fileRow(vm, row, base, body) {
   w.style.paddingLeft = (row.depth * 14) + "px";
   for (var d = base + 1; d <= row.depth; d++) { var gd = el("span", "gd"); gd.style.left = (d * 14 - 1) + "px"; w.appendChild(gd); }
   w.appendChild(foldButton(row, row.dir, !row.open, function () { vm.toggleDir(row.path); }));
-  var b = el("button", "main hov"); b.type = "button"; b.dataset.part = "row-main";
+  var b = el("button", "main hov"); b.type = "button"; b.dataset.part = "row-main"; if (row.path !== row.name) b.dataset.whole = row.path;
   b.appendChild(glyph(row.dir ? FOLDER : FILE));
   b.appendChild(el("span", "name", row.name));
   b.addEventListener("click", function () { if (row.dir) vm.toggleDir(row.path); else vm.openOnCanvas(row.path, false); });
@@ -1058,7 +1059,7 @@ function projectRow(vm, row) {
   var w = el("div", "r f d");
   w.setAttribute("role", "treeitem"); w.style.paddingLeft = (row.depth * 14) + "px";
   w.appendChild(foldButton(row, true, !row.open, function () { vm.setFiles(!vm.filesOn.peek()); }));
-  var b = el("button", "main hov"); b.type = "button";
+  var b = el("button", "main hov"); b.type = "button"; b.dataset.whole = vm.filesRoot.value;
   b.appendChild(glyph(FOLDER));
   b.appendChild(el("span", "name", row.name));
   b.addEventListener("click", function () { vm.setFiles(!vm.filesOn.peek()); });

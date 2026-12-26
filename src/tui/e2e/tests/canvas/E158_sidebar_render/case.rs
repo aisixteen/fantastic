@@ -508,7 +508,7 @@ async fn drive(rig: &mut Rig, pg: &Page, r: &mut Pre<'_>, info: &mut Map<String,
 const LONG_NAME: &str = "a_file_whose_name_is_far_too_long_for_the_list_of_the_sidebar_to_show_whole_at_its_width.md";
 
 /// Part 11 (#1364): the pointer resting on a file's name that the list cuts shows it whole, and on
-/// one that fits shows nothing.
+/// one that fits shows nothing; a file in a folder shows its path.
 async fn cut_names(rig: &Rig, pg: &Page, r: &mut Pre<'_>, info: &mut Map<String, Value>, tag: &str) -> Result<()> {
     let ui = Ui::new(pg);
     let (list, files, whole) = (ui.agents_list(), ui.files(), ui.cut_text());
@@ -531,6 +531,16 @@ async fn cut_names(rig: &Rig, pg: &Page, r: &mut Pre<'_>, info: &mut Map<String,
     // NO EVENT: a box that never comes says nothing; this is twice the rest it would come after
     tokio::time::sleep(std::time::Duration::from_millis(700)).await;
     r.set(&format!("{tag}: 11b on a name that fits it shows nothing"), gone && !whole.shown().await?);
+    let deep = files.row("docs/a.md");
+    if !deep.present().await? {
+        list.wheel_to(&files.row("docs")).await?;
+        files.row("docs").part("row-main").click().await?;
+    }
+    pg.until_fn(20.0, || async { deep.present().await }).await?;
+    list.wheel_to(&deep).await?;
+    deep.hover().await?;
+    let path = pg.until_fn(10.0, || async { Ok(whole.shown().await? && whole.text().await?.as_deref() == Some("docs/a.md")) }).await?;
+    r.set(&format!("{tag}: 11c resting on a file in a folder shows its path"), path);
     std::fs::remove_file(rig.proj.join(LONG_NAME))?;
     Ok(())
 }

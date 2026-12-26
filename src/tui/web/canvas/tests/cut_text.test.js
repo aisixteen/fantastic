@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { REST_MS, cutOn, mountCutText, pathAt, placeAt } from "../src/bundles/canvas/cut_text.js";
+import { REST_MS, WHOLE_MS, cutOn, mountCutText, pathAt, placeAt } from "../src/bundles/canvas/cut_text.js";
 import { fakeClock } from "./testkit.js";
 
 // A CUT TEXT READ WHOLE (#1364): the pointer resting on a text that ends in "…" shows all of it;
@@ -14,7 +14,7 @@ const styleOf = (el) => el.css;
 
 test("the text the pointer is on is cut when it is wider than its place", () => {
   const name = cut();
-  assert.deepEqual(cutOn([name, text(), { nodeType: 11 }, text()], styleOf), { el: name, text: "a_very_long_file_name.md" });
+  assert.deepEqual(cutOn([name, text(), { nodeType: 11 }, text()], styleOf), { el: name, text: "a_very_long_file_name.md", rest: REST_MS });
   assert.deepEqual(cutOn([text(), name], styleOf)?.el, name, "a piece of it (a crumb) is on it too");
   assert.equal(cutOn([cut({ scrollWidth: 100 }), text()], styleOf), null, "it fits");
   assert.equal(cutOn([cut({ css: { textOverflow: "clip" } })], styleOf), null, "a box that scrolls is no cut text");
@@ -25,6 +25,18 @@ test("the text the pointer is on is cut when it is wider than its place", () => 
 test("a text whose own hover text says it whole is left to the browser; one that says something else is not", () => {
   assert.equal(cutOn([cut(), text({ title: "Open a_very_long_file_name.md" })], styleOf), null);
   assert.notEqual(cutOn([cut(), text({ title: "Hide agents" })], styleOf), null);
+});
+
+test("an element that says more than its name shows that: with the cut name at once, else when the pointer rests longer", () => {
+  const row = (whole) => text({ dataset: { whole } });
+  const file = row("docs/a_very_long_file_name.md");
+  const agent = row("worker_a1b2c3");
+  assert.deepEqual(cutOn([text(), file], styleOf), { el: file, text: "docs/a_very_long_file_name.md", rest: WHOLE_MS }, "a name that fits");
+  const name = cut();
+  assert.deepEqual(cutOn([name, file], styleOf), { el: name, text: "docs/a_very_long_file_name.md", rest: REST_MS }, "the path holds the name");
+  assert.equal(cutOn([name, agent], styleOf).text, "a_very_long_file_name.md\nworker_a1b2c3");
+  assert.equal(cutOn([text({ title: "shown in a group" }), agent], styleOf), null, "a mark with a hover text of its own");
+  assert.equal(cutOn([text(), row("")], styleOf), null, "nothing more to say");
 });
 
 test("what stands at a point is read through the shadow roots, innermost first", () => {

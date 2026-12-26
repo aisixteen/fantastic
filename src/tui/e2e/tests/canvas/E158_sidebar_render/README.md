@@ -93,7 +93,8 @@ do not depend on the page's width.
    folder alone is shown, open as it was (10d); `allow` widened again, the rest comes (10e); the open
    folder moved away and back with one file more shows what it holds now (10f); no reload.
 11. a cut name (#1364): the pointer on a file whose name the list cuts shows it whole, inside the
-   page (11a); on a name that fits it shows nothing (11b).
+   page (11a); on a name that fits it shows nothing (11b); resting on a
+   file in a folder shows its path (11c).
 12. the width (#1364): the sidebar's edge dragged right makes the list wider by as much and the
    canvas takes the rest (12a); a reload keeps it, from the browser's `localStorage` (12b); dragged
    left it is narrower (12c).
