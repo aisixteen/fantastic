@@ -190,3 +190,29 @@ mod notify_tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write as _;
+
+    /// The copy kept of stdout before it is redirected is a file of its own: it still writes
+    /// to the same place once the descriptor it was made from is closed.
+    #[test]
+    fn a_duplicate_outlives_the_descriptor_it_was_made_from() {
+        let p = std::env::temp_dir().join(format!("fc-dup-{}", std::process::id()));
+        let first = File::create(&p).unwrap();
+        let mut copy = dup(first.as_raw_fd()).unwrap();
+        assert_ne!(copy.as_raw_fd(), first.as_raw_fd());
+        drop(first);
+        copy.write_all(b"after").unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "after");
+        let _ = std::fs::remove_file(&p);
+    }
+
+    #[test]
+    fn a_descriptor_that_is_not_open_is_refused() {
+        let e = dup(-1).unwrap_err();
+        assert_eq!(e.raw_os_error(), Some(libc::EBADF), "{e}");
+    }
+}

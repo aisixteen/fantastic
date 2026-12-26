@@ -469,3 +469,282 @@ where
 pub(crate) fn check_leg(host: &Host) -> Result<String, String> {
     fantastic_host::find::one(&host.kernel, HANDLER_MODULE)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fantastic_host::ClientCfg;
+    use fantastic_kernel::bootstrap::{bootstrap, BootstrapOptions};
+    use fantastic_kernel::bundle::{BundleError, Handler};
+    use fantastic_kernel::{AgentId, BundleRegistry, Item, Reply};
+    use tokio::io::{Lines, ReadHalf, WriteHalf};
+
+    fantastic_kernel::stand_in_verbs!(held_verbs { Hold "hold" {} });
+
+    /// An agent whose `hold` never answers: a call that runs until it is cancelled.
+    struct Held;
+
+    #[async_trait::async_trait]
+    impl Handler for Held {
+        type Call = held_verbs::Call;
+        fn name(&self) -> &str {
+            "held"
+        }
+        fn man(&self) -> &'static str {
+            "A test stand-in that never answers `hold`."
+        }
+        fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
+            held_verbs::VERBS
+        }
+        fn record(&self) -> &'static fantastic_kernel::RecordDecl {
+            fantastic_kernel::fixture_record!()
+        }
+        async fn handle(
+            &self,
+            _id: &AgentId,
+            call: Self::Call,
+            _k: &Arc<Kernel>,
+        ) -> Result<Reply, BundleError> {
+            match call {
+                held_verbs::Call::Hold(_) => std::future::pending().await,
+                held_verbs::Call::Reflect(_) => Ok(Some(json!({"sentence": "held"}))),
+            }
+        }
+    }
+
+    /// Create an agent under the root, as the operator; `can`: its lines, if it gets any.
+    async fn create(host: &Host, id: &str, bundle: &str, can: Option<Value>) {
+        let mut spec = json!({"type": "create_agent", "parent_id": host.root, "id": id,
+            "handler_module": bundle});
+        if let Some(can) = can {
+            spec["can"] = can;
+        }
+        let item = Item::new(AgentId::from(host.root.as_str()), spec);
+        let out = fantastic_kernel::test_support::send_settled(&host.kernel, vec![item])
+            .await
+            .remove(0)
+            .result;
+        assert!(out.get("error").is_none(), "create {id}: {out}");
+    }
+
+    /// A host with an agent `held` and one MCP leg per id in `legs`.
+    async fn host(legs: &[&str]) -> Arc<Host> {
+        let mut reg = BundleRegistry::new();
+        reg.register(HANDLER_MODULE, fantastic_web_mcp::WebMcpBundle);
+        reg.register("held.tools", Held);
+        let booted = bootstrap(reg, BootstrapOptions::in_memory()).expect("boots");
+        let kernel = Arc::clone(&booted.kernel);
+        let root = kernel.root().expect("root").id.0.clone();
+        let host = Host {
+            kernel,
+            cfg: ClientCfg::here(),
+            root,
+        };
+        create(&host, "held", "held.tools", None).await;
+        for leg in legs {
+            leg_on(&host, leg).await;
+        }
+        Arc::new(host)
+    }
+
+    async fn leg_on(host: &Host, id: &str) {
+        let can = json!({"held": {"call": ["*"]}});
+        create(host, id, HANDLER_MODULE, Some(can)).await;
+    }
+
+    /// The client's end of one connection.
+    struct Client<S> {
+        lines: Lines<BufReader<ReadHalf<S>>>,
+        w: WriteHalf<S>,
+    }
+
+    impl<S: AsyncRead + AsyncWrite + Unpin> Client<S> {
+        fn on(stream: S) -> Self {
+            let (r, w) = tokio::io::split(stream);
+            Self {
+                lines: BufReader::new(r).lines(),
+                w,
+            }
+        }
+
+        async fn say(&mut self, line: &str) {
+            self.w
+                .write_all(format!("{line}\n").as_bytes())
+                .await
+                .expect("write");
+        }
+
+        /// The next line, or `None` at the end of the connection.
+        async fn hear(&mut self) -> Option<Value> {
+            tokio::time::timeout(Duration::from_secs(20), self.lines.next_line())
+                .await
+                .expect("a line, or the end (hang guard)")
+                .expect("read")
+                .map(|l| serde_json::from_str(&l).expect("a JSON line"))
+        }
+    }
+
+    /// A connection [`serve_conn`] serves on `host`.
+    fn connection(host: &Arc<Host>) -> Client<tokio::io::DuplexStream> {
+        let (client, server) = tokio::io::duplex(1 << 16);
+        let (r, w) = tokio::io::split(server);
+        tokio::spawn(serve_conn(Served::new(Arc::clone(host)), r, w));
+        Client::on(client)
+    }
+
+    fn ping(id: i64) -> String {
+        json!({"jsonrpc": "2.0", "id": id, "method": "ping"}).to_string()
+    }
+
+    fn pong(id: i64) -> Option<Value> {
+        Some(json!({"jsonrpc": "2.0", "id": id, "result": {}}))
+    }
+
+    #[test]
+    fn the_flags_are_two_folders_and_nothing_else() {
+        let f = |line: &[&str]| flags(&line.iter().map(ToString::to_string).collect::<Vec<_>>());
+        assert_eq!(f(&[]), Ok((None, None)));
+        assert_eq!(
+            f(&["--workdir", "w", "--statedir", "s"]),
+            Ok((Some("s".into()), Some("w".into())))
+        );
+        for (line, why) in [
+            (
+                &["--port", "1"][..],
+                "fantastic mcp: takes only --statedir and --workdir (got `--port`)",
+            ),
+            (
+                &["--statedir", "s", "--workdir"][..],
+                "fantastic mcp: --workdir needs a folder",
+            ),
+            (
+                &["--statedir", ""][..],
+                "fantastic mcp: --statedir needs a folder",
+            ),
+        ] {
+            assert_eq!(f(line), Err(why.to_string()), "{line:?}");
+        }
+    }
+
+    /// A line that is no JSON is answered with the protocol's parse error, an empty one not
+    /// at all, and the session goes on.
+    #[tokio::test]
+    async fn a_line_that_is_not_json_does_not_end_the_session() {
+        let host = host(&["mcp"]).await;
+        let mut c = connection(&host);
+        c.say("  ").await;
+        c.say("{nope").await;
+        let e = c.hear().await.expect("an answer");
+        assert_eq!(
+            (&e["id"], &e["error"]["code"]),
+            (&Value::Null, &json!(-32700))
+        );
+        let why = e["error"]["message"].as_str().unwrap();
+        assert!(why.starts_with("Parse error: key must be"), "{why}");
+        c.say(&ping(2)).await;
+        assert_eq!(c.hear().await, pong(2));
+    }
+
+    /// Without its one leg a kernel refuses every request with the reason, and takes them
+    /// once the leg is there.
+    #[tokio::test]
+    async fn requests_are_refused_until_the_kernel_has_its_one_leg() {
+        let two = host(&["a", "b"]).await;
+        assert_eq!(
+            check_leg(&two),
+            Err("the tree holds 2 `web_mcp.tools` agents (a, b): name one".to_string())
+        );
+        let host = host(&[]).await;
+        let mut c = connection(&host);
+        // a notification is never answered: the next line is the request's
+        c.say(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#)
+            .await;
+        c.say(&ping(1)).await;
+        assert_eq!(
+            c.hear().await,
+            Some(json!({"jsonrpc": "2.0", "id": 1, "error": {"code": -32603,
+                "message": "the tree holds no `web_mcp.tools` agent"}}))
+        );
+        leg_on(&host, "mcp").await;
+        assert_eq!(check_leg(&host), Ok("mcp".to_string()));
+        c.say(&ping(2)).await;
+        assert_eq!(c.hear().await, pong(2));
+    }
+
+    /// A client's `notifications/cancelled` ends the call its request started; one that
+    /// names no running request changes nothing.
+    #[tokio::test]
+    async fn a_client_cancels_its_running_call_by_its_request() {
+        let host = host(&["mcp"]).await;
+        let mut c = connection(&host);
+        let call = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "send",
+            "arguments": {"items": [{"target": "held", "payload": {"type": "hold"}}]}}});
+        let cancel = |id: i64| {
+            json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": id}})
+                .to_string()
+        };
+        c.say(&call.to_string()).await;
+        let ack = c.hear().await.expect("the ack");
+        let ack: Value =
+            serde_json::from_str(ack["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(ack["status"], "accepted", "{ack}");
+
+        c.say(&cancel(9)).await;
+        c.say(&ping(2)).await;
+        assert_eq!(
+            c.hear().await,
+            pong(2),
+            "another request's cancel is not this one's"
+        );
+
+        c.say(&cancel(1)).await;
+        let note = c.hear().await.expect("the settle");
+        assert_eq!(note["method"], fantastic_web_mcp::SETTLE_METHOD);
+        assert_eq!(
+            (&note["params"]["re"], &note["params"]["status"]),
+            (&ack["pid"], &json!("cancelled")),
+            "{note}"
+        );
+    }
+
+    /// When the client's side ends, what it asked is still answered, then the connection ends.
+    #[tokio::test]
+    async fn the_last_reply_is_written_before_the_connection_ends() {
+        let host = host(&["mcp"]).await;
+        let mut c = connection(&host);
+        c.say(&ping(1)).await;
+        c.w.shutdown().await.expect("end of input");
+        assert_eq!(c.hear().await, pong(1));
+        assert_eq!(c.hear().await, None);
+    }
+
+    /// The channel serves until [`close`], which ends its connections too; while it is
+    /// served no other kernel can take it.
+    #[tokio::test]
+    async fn the_channel_is_one_kernels_until_it_is_closed() {
+        let dir = std::env::temp_dir().join(format!("fc-mcp-channel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cli = dir.join("cli");
+        std::fs::create_dir_all(&cli).unwrap();
+        let connect = || crate::local::connect(&cli, crate::local::MCP);
+
+        let first = host(&["mcp"]).await;
+        listen(Served::new(Arc::clone(&first)), &cli).expect("listen");
+        let mut c = Client::on(connect().await.expect("connect"));
+        c.say(&ping(1)).await;
+        assert_eq!(c.hear().await, pong(1));
+
+        let second = host(&["mcp"]).await;
+        let e = listen(Served::new(Arc::clone(&second)), &cli).unwrap_err();
+        assert!(e.starts_with("could not open the MCP channel `"), "{e}");
+        c.say(&ping(2)).await;
+        assert_eq!(c.hear().await, pong(2), "the first one still serves");
+
+        close(&first.kernel, &cli).await;
+        assert_eq!(c.hear().await, None, "a client sees its connection closed");
+        assert!(connect().await.is_err(), "nothing listens any more");
+        listen(Served::new(Arc::clone(&second)), &cli).expect("free for the next kernel");
+        close(&second.kernel, &cli).await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

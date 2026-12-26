@@ -390,4 +390,113 @@ mod tests {
         assert!(prepare(r#"{"target":"t"}"#, env).is_err());
         assert!(prepare(r#"[1]"#, env).is_err());
     }
+
+    /// What is wrong with an item is said, and which part of it.
+    #[test]
+    fn a_refused_item_says_what_is_wrong() {
+        for (raw, why) in [
+            ("{target: t}", "the item is not JSON: "),
+            ("[1]", "the item must be one object {target, payload}"),
+            (r#"{"payload":{"type":"v"}}"#, "the item has no `target`"),
+            (
+                r#"{"target":"","payload":{"type":"v"}}"#,
+                "the item has no `target`",
+            ),
+            (r#"{"target":"t"}"#, "the item has no `payload` object"),
+            (
+                r#"{"target":"t","payload":[1]}"#,
+                "the item has no `payload` object",
+            ),
+            (
+                r#"{"target":"t","payload":{"k":["$env:"]}}"#,
+                "`$env:` names no variable",
+            ),
+        ] {
+            let e = prepare(raw, env).unwrap_err();
+            assert!(e.starts_with(why), "{raw}: {e}");
+        }
+    }
+
+    /// A kernel channel in `cli` that writes `lines` once the tool call came, then closes.
+    fn channel_saying(cli: &Path, lines: Vec<String>) {
+        let l = crate::local::bind(cli, MCP).unwrap();
+        tokio::spawn(async move {
+            let (r, mut w) = l.accept().await.unwrap().into_split();
+            let mut got = BufReader::new(r).lines();
+            while let Ok(Some(line)) = got.next_line().await {
+                let m: Value = serde_json::from_str(&line).unwrap();
+                if m["method"] == "tools/call" {
+                    break;
+                }
+            }
+            for line in lines {
+                w.write_all(format!("{line}\n").as_bytes()).await.unwrap();
+            }
+        });
+    }
+
+    /// `call` against a channel that says `lines`.
+    async fn answer_to(tag: &str, lines: Vec<String>) -> Result<Value, String> {
+        let cli = scratch(tag);
+        channel_saying(&cli, lines);
+        let item = json!({"target": "t", "payload": {"type": "v"}});
+        let out = call(item, &cli).await;
+        crate::local::close(&cli, MCP);
+        out
+    }
+
+    fn tool_text(id: i64, text: &str) -> String {
+        json!({"jsonrpc": "2.0", "id": id, "result": {"content": [{"type": "text", "text": text}]}})
+            .to_string()
+    }
+
+    /// The ack is the answer to THIS call: a line that is no JSON, a notification and the
+    /// answer to `initialize` are passed over.
+    #[tokio::test]
+    async fn only_the_answer_to_the_call_is_the_ack() {
+        let ack = json!({"pid": 7, "status": "accepted"});
+        let lines = vec![
+            "not json".to_string(),
+            tool_text(1, r#"{"pid":1}"#),
+            json!({"jsonrpc": "2.0", "method": "notifications/settle"}).to_string(),
+            tool_text(2, &ack.to_string()),
+        ];
+        assert_eq!(answer_to("own", lines).await, Ok(ack));
+    }
+
+    /// A call that was not taken is an error that says why.
+    #[tokio::test]
+    async fn a_call_that_is_not_taken_says_why() {
+        let refused =
+            json!({"jsonrpc": "2.0", "id": 2, "error": {"code": -32603, "message": "no leg"}});
+        let e = answer_to("refused", vec![refused.to_string()]).await;
+        let e = e.unwrap_err();
+        assert!(
+            e.starts_with("the kernel refused the call: ") && e.contains("no leg"),
+            "{e}"
+        );
+        // the tool's own message is said as it is
+        let said = "items.0: unknown field `x`";
+        let e = answer_to("shape", vec![tool_text(2, said)]).await;
+        assert_eq!(e, Err(said.to_string()));
+        let e = answer_to("silent", vec![]).await;
+        assert_eq!(
+            e,
+            Err("the kernel closed the channel without an answer".to_string())
+        );
+    }
+
+    #[tokio::test]
+    async fn a_kernel_with_no_channel_is_named() {
+        let cli = scratch("none");
+        let e = call(json!({"target": "t", "payload": {}}), &cli)
+            .await
+            .unwrap_err();
+        let at = crate::local::address(&cli, MCP);
+        let want = format!(
+            "the kernel's MCP channel `{}` does not answer: ",
+            at.display()
+        );
+        assert!(e.starts_with(&want), "{e}");
+    }
 }
