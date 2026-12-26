@@ -251,9 +251,11 @@ impl Composer {
         self.caret = self.text.len();
     }
 
+    /// Ctrl-U: the whole line goes, and the palette that was completing a word of it.
     pub fn kill_line(&mut self) {
         self.text.clear();
         self.caret = 0;
+        self.palette = Palette::None;
     }
 
     /// Ctrl-W: back over one word, whitespace-delimited.
@@ -266,6 +268,8 @@ impl Composer {
             .unwrap_or(0);
         self.text.replace_range(cut..self.caret, "");
         self.caret = cut;
+        // a palette completes the word being typed: with the word cut it has nothing left
+        self.palette = Palette::None;
     }
 
     /// Take the line and file it in history. An empty line is not history.
