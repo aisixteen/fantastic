@@ -30,7 +30,7 @@ folder's `test.yaml` lists the cases; a member keeps its folder with a `case.rs`
 | E87 `skins` | E87, E87_fit, E73, E71 |
 | E88 `terminal_renderer` | E88, E70 |
 | E138 `headless_web` | E138, E139 |
-| E155 `store_view` | E155, E156, E275, E93, E78, E56 |
+| E155 `store_view` | E155, E156, E275, E93, E78, E56, E306 |
 | E157 `chat_view_renders` | E157, E297, E299, E302 |
 | E158 `sidebar_render` | E158, E89, E90 |
 | E276 `canvas_layout` | E276, E277, E278 |
@@ -70,6 +70,7 @@ folder's `test.yaml` lists the cases; a member keeps its folder with a `case.rs`
 | E154 `headless_port` | scripted: `--headless --port N --host 127.0.0.1` moves the recorded `web` onto N and serves its page, a restart with no flags reuses N; a `web` with no port picks a free one once, records it and reuses it | #580: embedders boot through the lib | scripted |
 | E155 `store_view` | scripted, browser: a seeded `ram_store.tools` under the canvas is placed, its renderer shows `no rows yet`, and the page has no error (the `dump` shape and verbs are unit tests in fantastic-ram-store) | #505: the store view | scripted |
 | E156 `scheduler_view` | scripted, browser: a seeded `scheduler.tools` under the canvas is placed, its renderer shows `nothing scheduled`, and the page has no error (the `list` verb is a unit test in fantastic-scheduler) | #507: the scheduler view | scripted |
+| E306 `views_resume` | scripted, browser: a terminal, a file tree, a file's preview and the agents list show what changed while the page could not hear of it: after its socket dropped and came back, after the server dropped events, and (the three cells) after a close and a show; the change is made from outside the page each time (a line the shell prints, a file made, the file written, an agent made) | #1251: view-models that outlive the view | scripted |
 | E158 `sidebar_render` | scripted, browser: the tree cell (the agent list under the canvas) draws the agent list's renderer as the one tree widget: header, agent rows (root, user, files), the Waiting box hidden when empty, the Files switch shows the project's files inside the tree, a click on an agent row opens its view, the open folders survive a reload, the filter; two chats on a stub model driven through the agent states on their real paths, each row's badge checked (Working: thinking, queued, writing, retrying, waiting; Done ✓; Failed ×; Stalled !; Asks you ?; Paused II with the face greyed; resume → no badge) | #608: the one tree widget; #714: agent states | scripted |
 
 The Home page and its host are gone, and the Home twins E83–E86 with them. The canvas twins below

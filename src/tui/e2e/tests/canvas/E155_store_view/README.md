@@ -10,6 +10,7 @@ HOST of the Renderers group (#925): `probe.rs` runs, on ONE launch, the cases it
 | E93 | a panel's view drawn from its reflect | the page's `create` in the case |
 | E78 | a panel sizes its frame (`ctx.fit`), in each run of its registry entry | the page's `create` in the case |
 | E56 | a reference dev surface reacts to build / run / stop | `dev` and five panels with lines, seeded at the launch |
+| E306 | a terminal, a file tree, a file's preview and the agents list show what changed while the page could not hear of it | the page's `create` in the case |
 
 The reset before each case deletes what the last case's `create` calls made and hides every cell but the case's own (E155's, E156's and E275's cells all sit at 40,40); each case closes its last page with the origin's storage cleared, so the next case opens a fresh page. Every check keeps its member's name, prefixed `<case id>: `.
 
@@ -22,6 +23,11 @@ A `ram_store.tools` agent is seeded under the canvas (the canvas places it; its 
 | check | what |
 |---|---|
 | 0 | the store's cell is placed; the view reads the empty store: `no rows yet` |
+| r1 | #1251: a row appended while the page's socket is down is counted once the socket is back |
+| r2 | #1251: a row whose event the page never got is counted once the page is told events were dropped |
+| r3 | #1251: a row appended while the cell is closed is counted when the cell is shown again |
 | 5 | no page error |
+
+r1 to r3 start from a row appended with the page listening (drawn live); every row is appended from outside the page.
 
 The `dump` shape (`tables.rows`) is a unit test of fantastic-ram-store.

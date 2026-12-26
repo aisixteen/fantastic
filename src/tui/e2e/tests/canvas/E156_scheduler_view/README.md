@@ -9,6 +9,11 @@ A `scheduler.tools` agent `e156_sched` is seeded under the canvas (its frame dra
 | check | what |
 |---|---|
 | 0 | the cell is placed; the view shows `nothing scheduled` |
+| r1 | #1251: a schedule added while the page's socket is down is listed once the socket is back |
+| r2 | #1251: a schedule whose event the page never got is listed once the page is told events were dropped |
+| r3 | #1251: a schedule added while the cell is closed is listed when the cell is shown again |
 | 5 | no page error |
+
+r1 to r3 start from a schedule added with the page listening (drawn live); every schedule is added from outside the page and runs once an hour, so none fires.
 
 The `list` verb is a unit test of fantastic-scheduler.
