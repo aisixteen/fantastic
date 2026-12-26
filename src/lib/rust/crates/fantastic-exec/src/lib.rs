@@ -30,6 +30,9 @@ pub mod spawn;
 pub mod sys;
 pub mod tail;
 
+#[cfg(test)]
+mod tests;
+
 /// Which stream of a job's output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
