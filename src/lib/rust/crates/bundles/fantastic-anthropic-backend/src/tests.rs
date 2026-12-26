@@ -436,6 +436,31 @@ async fn a_stream_that_goes_quiet_fails_after_the_idle_window() {
     );
 }
 
+/// A connection that breaks in mid-answer is the LINK: what came is streamed, then the
+/// pass fails naming the endpoint and saying it is not complete, and nothing follows.
+#[tokio::test]
+async fn a_connection_dropped_mid_answer_is_a_link_failure() {
+    let (ep, server) = stalling_endpoint(Some(sse(&[start(), text("half")]))).await;
+    let p = provider(&ep, Arc::new(NoKey));
+    let msgs = [json!({"role": "user", "content": "hi"})];
+    let mut s = p.chat(&msgs, None).await.map_err(|e| e.message).unwrap();
+    let Some(Ok(ProviderEvent::Token(t))) = s.next().await else {
+        panic!("the first text comes before the break");
+    };
+    assert_eq!(t, "half");
+    // the server's socket is dropped with its task: the chunked body never ends
+    server.abort();
+    let Some(Err(e)) = s.next().await else {
+        panic!("a broken body fails the pass");
+    };
+    assert!(e.is_transient(), "{:?}: {e}", e.class);
+    assert_eq!(
+        e.message,
+        format!("anthropic_backend: {ep} dropped the stream mid-answer; this pass is NOT complete")
+    );
+    assert!(s.next().await.is_none(), "the error is the last event");
+}
+
 /// Headers that never come are the same stall: the window runs from the request,
 /// and the pass fails naming the stall, not a connect error (#177).
 #[tokio::test]
@@ -697,6 +722,36 @@ async fn an_api_that_does_not_answer_refuses_naming_the_field() {
         "{}",
         e.message
     );
+}
+
+/// An endpoint that is no `/messages` URL has no model list beside it: the read of an
+/// absent field names that field, the list names the endpoint, and no request is sent.
+#[tokio::test]
+async fn an_endpoint_that_is_no_messages_url_has_no_model_list() {
+    let srv = MockServer::start().await;
+    let ep = format!("{}/v1/complete", srv.uri());
+    for (extra, field) in [
+        (json!({}), "max_tokens"),
+        (json!({"max_tokens": 10}), "context_window"),
+    ] {
+        let mut r = rec(extra);
+        r.insert("endpoint".into(), json!(ep));
+        let e = server::read(&r, &NoKey).await.unwrap_err();
+        assert_eq!(e.field, field);
+        assert_eq!(e.reason, fantastic_kernel::refusal::BAD_ARG);
+        assert_eq!(
+            e.message,
+            format!(
+                "{field}: the endpoint {ep} does not end in /messages, so the model list is \
+                 not known — set {field} on the record"
+            )
+        );
+    }
+    assert_eq!(
+        server::list(&ep, &NoKey).await.unwrap_err(),
+        format!("the endpoint {ep} does not end in /messages, so the model list is not known")
+    );
+    assert!(srv.received_requests().await.unwrap_or_default().is_empty());
 }
 
 // ─── through the kernel ─────────────────────────────────────────────────────

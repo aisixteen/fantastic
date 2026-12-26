@@ -214,6 +214,52 @@ async fn a_broken_line_while_reading_off_is_an_error() {
     );
 }
 
+/// A session over an engine that prints `output` and exits.
+fn session_that_exits_after(output: &'static [u8]) -> (Session, tokio::io::DuplexStream) {
+    let (engine_out, ours_in) = tokio::io::duplex(1024);
+    let (ours_out, engine_in) = tokio::io::duplex(1024);
+    tokio::spawn(async move {
+        let mut w = engine_out;
+        w.write_all(output).await.unwrap();
+    });
+    (
+        Session::over(
+            Box::new(ours_in),
+            Box::new(ours_out),
+            Default::default(),
+            None,
+        ),
+        engine_in,
+    )
+}
+
+#[tokio::test]
+async fn an_engine_that_exits_while_an_owed_reply_is_read_off_is_the_link() {
+    let (mut s, _input) = session_that_exits_after(b"READY\nT 1\n");
+    s.ready(CMD, Duration::from_secs(5)).await.unwrap();
+    s.owed = true;
+    let err = s.settle(CMD, Duration::from_secs(5)).await.unwrap_err();
+    assert!(
+        err.is_transient() && err.message.contains("exited mid-reply"),
+        "{}",
+        err.message
+    );
+    assert!(s.owed, "the reply was never read to its end");
+}
+
+#[tokio::test]
+async fn output_that_cannot_be_read_is_the_link() {
+    // a line that is no text: the read itself fails
+    let (mut s, _input) = session_that_exits_after(b"READY\nT \xff\n");
+    s.ready(CMD, Duration::from_secs(5)).await.unwrap();
+    let err = s.next_line(CMD, Duration::from_secs(5)).await.unwrap_err();
+    assert!(
+        err.is_transient() && err.message.contains("reading the engine"),
+        "{}",
+        err.message
+    );
+}
+
 #[tokio::test]
 async fn send_writes_the_line_and_marks_the_reply_owed() {
     use tokio::io::AsyncBufReadExt;

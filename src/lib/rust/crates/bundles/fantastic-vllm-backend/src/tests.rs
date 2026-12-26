@@ -534,6 +534,38 @@ async fn a_last_data_line_without_newline_is_decoded() {
     );
 }
 
+/// A data line that is no JSON fails the pass, in mid-stream and as the last line of a
+/// body that closes with no newline: the text before it is streamed, the line's own error
+/// is the last event, and what the server sent after it is never read.
+#[tokio::test]
+async fn a_malformed_line_fails_the_pass_and_ends_the_stream() {
+    let half = sse(&[delta(None, json!({"content": "half"}))], false);
+    let rest = sse(&[delta(Some("stop"), json!({"content": " more"}))], true);
+    for body in [
+        format!("{half}data: {{\"choices\": [\n\n{rest}"),
+        format!("{half}data: {{\"choices\": ["),
+    ] {
+        let (_server, endpoint) = server_with(body.clone(), 200).await;
+        let p = provider(&endpoint);
+        let mut stream = p
+            .chat(&hi(), None)
+            .await
+            .map_err(|e| e.message)
+            .expect("the server answered 200");
+        let (mut text, mut errs) = (String::new(), Vec::new());
+        while let Some(ev) = stream.next().await {
+            match ev {
+                Ok(ProviderEvent::Token(t)) => text.push_str(&t),
+                Err(e) => errs.push(e),
+            }
+        }
+        assert_eq!(text, "half", "{body}");
+        assert_eq!(errs.len(), 1, "{body}: {errs:?}");
+        assert_eq!(errs[0].kind, "JSONDecodeError", "{body}: {errs:?}");
+        assert!(!errs[0].is_transient(), "{body}: {errs:?}");
+    }
+}
+
 #[tokio::test]
 async fn a_timeout_after_finish_is_still_a_stall() {
     // a finished answer followed by silence is still a stall on the read clock
