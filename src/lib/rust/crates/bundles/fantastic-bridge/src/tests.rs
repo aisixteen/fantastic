@@ -2238,6 +2238,10 @@ mod two_way;
 #[path = "tests_relay_blip.rs"]
 mod relay_blip;
 
+/// What a leg answers when its link, its record or its dispatch lets it down.
+#[path = "tests_error_paths.rs"]
+mod error_paths;
+
 /// Every bridge verb is checked by its declaration before it runs: an unknown
 /// argument, a missing one, a wrongly typed one is refused by name, on both families.
 #[tokio::test]
