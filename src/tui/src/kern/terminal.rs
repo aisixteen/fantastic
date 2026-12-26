@@ -371,7 +371,17 @@ mod tests {
         assert_eq!(rec.parent_id.as_deref(), Some("board"));
         assert_eq!(rec.handler_module.as_deref(), Some(EXEC));
         assert_eq!(argv_of(&rec.meta["allowed"]), Some(line.clone()));
-        assert!(rec.meta["meta"]["w"].as_u64() > Some(0), "it has a place");
+        // its place is the call's `meta`, the canvas's to read: the record holds none of it
+        let made = h.kernel.rows.all().into_iter().map(Value::Object);
+        let made: Vec<Value> = made.filter(|r| r["verb"] == "create_agent").collect();
+        let [made] = made.as_slice() else {
+            panic!("made once: {made:?}");
+        };
+        let place = &made["payload"]["meta"];
+        assert!(
+            place["w"].as_u64() > Some(0) && place["h"].as_u64() > Some(0),
+            "it has a place: {made}"
+        );
         assert_eq!(asked.verbs(), Vec::<String>::new(), "nothing is started");
 
         let id = run(|d| canvas_cell(&h, &line, d)).await.unwrap();

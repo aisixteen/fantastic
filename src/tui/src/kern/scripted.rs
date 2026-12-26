@@ -144,10 +144,7 @@ pub(crate) fn host(
     fantastic_kernel::test_support::register(&kernel, Arc::clone(&r));
     kernel.set_root(r);
     for (id, bundle, fields) in agents {
-        fantastic_kernel::test_support::register(
-            &kernel,
-            agent(id, bundle, Some("kernel"), fields),
-        );
+        fantastic_kernel::test_support::adopt(&kernel, agent(id, bundle, Some("kernel"), fields));
     }
     let h = Host {
         kernel,
