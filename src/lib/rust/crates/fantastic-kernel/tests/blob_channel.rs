@@ -106,8 +106,12 @@ impl Handler for FakeStore {
                     Some(json!({"path": path, "eof": true, "size": b.len()})),
                     Some(fantastic_kernel::Blob::key("bytes", b)),
                 )),
+                // as the file bundle says a path that is not there
                 Err(_) => Ok((
-                    Some(json!({"error": format!("no such path {path:?}")})),
+                    Some(json!({
+                        "error": format!("no such path {path:?}"),
+                        "reason": "not_found",
+                    })),
                     None,
                 )),
             },
@@ -600,5 +604,44 @@ async fn a_sidecar_whose_later_chunk_cannot_be_read_is_an_error_not_its_first_pa
     assert_eq!(
         got,
         json!({"error": "load_blob: no such path", "reason": "not_found"})
+    );
+}
+
+/// Only a file that is not there reads as "nothing saved yet": a read that failed for
+/// any other reason is said, with the store's reason and hint.
+#[tokio::test]
+async fn a_read_that_failed_is_not_read_as_nothing_saved() {
+    let got = loaded(|_| {
+        let r = json!({"error": "no such path", "reason": "not_found", "path": "s.txt"});
+        (r, None)
+    })
+    .await;
+    assert_eq!(got, json!({"name": "s.txt", "content": null}));
+
+    let got = loaded(|_| (json!({"error": "read_stream: the disk gave up"}), None)).await;
+    assert_eq!(
+        got,
+        json!({"error": "load_blob: read_stream: the disk gave up"})
+    );
+    let got = loaded(|_| {
+        let r = json!({
+            "error": "the link is down", "reason": "transport_error", "hint": "try again",
+        });
+        (r, None)
+    })
+    .await;
+    assert_eq!(
+        got,
+        json!({
+            "error": "load_blob: the link is down",
+            "reason": "transport_error",
+            "hint": "try again",
+        })
+    );
+    // a refusal with no text is said by its reason, not as a denial
+    let got = loaded(|_| (json!({"error": "", "reason": "transport_error"}), None)).await;
+    assert_eq!(
+        got,
+        json!({"error": "load_blob: transport_error", "reason": "transport_error"})
     );
 }
