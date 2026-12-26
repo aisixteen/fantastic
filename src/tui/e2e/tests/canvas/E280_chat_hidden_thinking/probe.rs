@@ -18,7 +18,7 @@
 //! |---|---|---|
 //! | E280 | an empty thinking block shows as thinking, then words (#973) | chat_e280 |
 //! | E281 | long text wraps in bubble and column; live rows after a remount (#1001, #994); the composer grows and moves nothing else (#1365), per run | chat_e281_wide, chat_e281_narrow, chat_e281_webkit |
-//! | E298 | a chat's embed cards for a terminal and a chat, live and after a socket drop (#515) | chat_e298, other_e298; term_e298 made by a page `create` |
+//! | E298 | a chat's embed cards for a terminal and a chat, live and after a socket drop; an agent the page may not view says one reason as a card and as a cell (#515) | chat_e298, other_e298; term_e298 made by a page `create`; sealed_e298, a store at the root |
 //! | E304 | each pass's cost and the head total; nothing for an unpriced chat (#970) | chat_e304, chat_e304u |
 //! | E305 | Markdown and math drawn in a message and in a file's preview (#1353), per run | chat_e305_wide, chat_e305_narrow, chat_e305_webkit; the file view md_e305 |
 

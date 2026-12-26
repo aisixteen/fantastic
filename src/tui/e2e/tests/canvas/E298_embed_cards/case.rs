@@ -13,11 +13,16 @@
 //! f) `unembed` and the cell's removal tear the watch down: once the terminal's card is out and
 //!    its cell deleted, the page sends `unwatch` for it (the page counts its watches per agent and
 //!    sends `unwatch` when the last one ends, so a card that kept its watch holds it back);
-//! h) the second chat is deleted while its card is on show: the card says `deleted` at once (#339).
+//! h) the second chat is deleted while its card is on show: the card says `deleted` at once (#339);
+//! i) a missing grant is refused with one reason in both paths: [`SEALED`] is a store seeded at
+//!    the root, outside the canvas, so the page's leg holds no line on it and the kernel refuses
+//!    it the store's `renderer`. The chat's `embed` of it draws a card that says its name and
+//!    that refusal, word for word;
+//! j) the canvas says the same: in fit, the store picked in the agents list is drawn as a cell of
+//!    the canvas, and the cell says the name and the refusal the card says;
+//! k) the page's only error lines from i) on are its own two about the refused renderer.
 //!
-//! The embed-loop depth cap and the same refusal reason in a cell and in a card are JS units
-//! (`client_renderers.test.js`); a browser probe of a refused card needs an agent the page may
-//! place as a cell yet not render, which the page's leg never has.
+//! The embed-loop depth cap is a JS unit (`client_renderers.test.js`).
 //!
 //! Runs as a case of E280's group (#925): [`chats`] is seeded at the group's launch, and [`case`]
 //! plays on that host with its own stub, its two chats the only cells shown; every check is named `E298: <its name>`.
@@ -36,6 +41,8 @@ const CANVAS: &str = "canvas_root";
 const CHAT: &str = "chat_e298";
 const OTHER: &str = "other_e298";
 const TERM: &str = "term_e298";
+/// A store at the root, outside the canvas: the page's leg holds no line on it.
+const SEALED: &str = "sealed_e298";
 
 fn call(name: &str, args: &Value) -> String {
     let mut arguments = args.clone();
@@ -44,11 +51,14 @@ fn call(name: &str, args: &Value) -> String {
     json!({"name": "send", "arguments": arguments}).to_string()
 }
 
-/// The two chats as records the group's launch seeds, each with its provider at the stub, at their cells.
+/// The two chats as records the group's launch seeds, each with its provider at the stub, at their cells;
+/// and [`SEALED`], a store's record at the root with no line of anyone's on it.
 pub fn chats(endpoint: &str) -> (Vec<Value>, Vec<(String, Value)>) {
     let plug = json!({"handler_module": "vllm_backend.tools", "endpoint": endpoint, "model": "stub", "context_window": 32768, "max_tokens": 4096,
                       "kv_slots": 4, "kv_overflow": "evict"});
-    chat_cells(&plug, &[(CHAT, [40, 40, 440, 520]), (OTHER, [520, 40, 440, 520])])
+    let (cells, mut agents) = chat_cells(&plug, &[(CHAT, [40, 40, 440, 520]), (OTHER, [520, 40, 440, 520])]);
+    agents.push((String::new(), json!({"id": SEALED, "handler_module": "ram_store.tools"})));
+    (cells, agents)
 }
 
 /// Record every frame the page sends on its socket (`window.__sent`), and the socket itself
@@ -114,7 +124,39 @@ async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map
     rig.page_call(CANVAS, CANVAS, json!({"type": "delete", "id": OTHER})).await?;
     let said = ui.until(30.0, || async { Ok(chat.card(OTHER).text().await?.is_some_and(|t| t.contains("deleted"))) }).await?;
     r.set("E298: h) the card of a deleted agent says it was deleted", said);
+    // every error line up to here; from here on the page's own lines about the refused renderer are expected (k)
+    r.set("E298: g) no page error", page_errors(&pg.logs()).is_empty());
+    pg.clear_logs();
+    refused(rig, stub, &ui, r, info).await?;
     info.insert("E298: passes".into(), json!(stub.pass_count()));
+    Ok(())
+}
+
+/// i) and j): [`SEALED`], which the page's leg may not view, as a card of the chat and as a cell of the canvas.
+async fn refused(rig: &Rig, stub: &Mock, ui: &Ui<'_>, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
+    let chat = ui.chat_of(CHAT);
+    // the kernel's refusal as the page's leg reads it: what both paths must say
+    let no = rig.page_call(CANVAS, "kernel", json!({"type": "renderer", "id": SEALED})).await?;
+    let why = no["error"].as_str().unwrap_or("").to_string();
+    info.insert("E298: refusal".into(), no.clone());
+    let want = format!("{SEALED}{why}");
+    stub.reply(&[&format!("{}\nembedded.\n{DONE}", call("embed", &json!({"id": SEALED}))), &format!("done. {DONE}")]);
+    chat.say("show the sealed store").await?;
+    // the card: its head (`embedded` and the id), then what the page's mount drew: the name and the reason
+    let head = format!("embedded{SEALED}");
+    let card = ui.until(30.0, || async { Ok(chat.card(SEALED).text().await?.is_some_and(|t| t == format!("{head}{want}"))) }).await?;
+    let card_text = chat.card(SEALED).text().await?.unwrap_or_default();
+    info.insert("E298: refused card".into(), json!(card_text));
+    r.set("E298: i) the card of an agent the page may not view says its name and the kernel's refusal", card && !why.is_empty());
+    // the canvas: fit shows the agent the list picks, a cell of the canvas though no child of it
+    ui.canvas().set_view_mode("fit").await?;
+    let list = ui.agents_list();
+    list.set_filter(SEALED).await?;
+    list.click(SEALED).await?;
+    let cell = ui.until(30.0, || async { Ok(ui.cell(SEALED).text().await?.is_some_and(|t| t == want)) }).await?;
+    let cell_text = ui.cell(SEALED).text().await?.unwrap_or_default();
+    info.insert("E298: refused cell".into(), json!(cell_text));
+    r.set("E298: j) its cell on the canvas says the same reason, word for word", cell && !why.is_empty() && card_text.strip_prefix(&head) == Some(cell_text.as_str()));
     Ok(())
 }
 
@@ -144,6 +186,8 @@ pub async fn case(rig: &mut Rig, stub: &Mock, r: &mut Checks, info: &mut Map<Str
     let errs = page_errors(&rp.logs());
     reset::clear_page(rig, rp).await?;
     res?;
-    r.set("E298: g) no page error", errs.is_empty());
+    info.insert("E298: refused lines".into(), json!(errs));
+    let named = errs.iter().filter(|e| e.contains(&format!("[renderer] {SEALED}: "))).count();
+    r.set("E298: k) the page's only error lines are its two about the refused renderer", errs.len() == 2 && named == 2);
     Ok(())
 }
