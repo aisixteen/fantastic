@@ -92,6 +92,11 @@ do not depend on the page's width.
    is refused, the chat told and the list as it was (10c); one folder of the project served, that
    folder alone is shown, open as it was (10d); `allow` widened again, the rest comes (10e); the open
    folder moved away and back with one file more shows what it holds now (10f); no reload.
+11. a cut name (#1364): the pointer on a file whose name the list cuts shows it whole, inside the
+   page (11a); on a name that fits it shows nothing (11b).
+12. the width (#1364): the sidebar's edge dragged right makes the list wider by as much and the
+   canvas takes the rest (12a); a reload keeps it, from the browser's `localStorage` (12b); dragged
+   left it is narrower (12c).
 
    With `E158_SHOTS=<dir>` the probe saves the tree cell (`tree-<state>.png`) and A's and B's rows
    at 3x (`rows-<state>.png`; some also in the light view skin, `-light`) per state, and the

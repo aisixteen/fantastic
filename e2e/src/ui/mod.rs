@@ -113,7 +113,11 @@ pub const PAGE_PARTS: &[(&str, &[&str])] = &[
     ),
     (
         "src/tui/bundles/fantastic-sidebar/src/sidebar_renderer.js",
-        &["show-hide", "slot"],
+        &["show-hide", "slot", "side-edge"],
+    ),
+    (
+        "src/tui/web/canvas/src/bundles/canvas/cut_text.js",
+        &["cut-text"],
     ),
     (
         "src/tui/web/canvas/src/bundles/files/tree_panel.js",
@@ -412,6 +416,12 @@ impl<'p> Ui<'p> {
     #[must_use]
     pub fn sidebar(&self) -> Sidebar<'p> {
         Sidebar { ui: *self }
+    }
+
+    /// The box that shows a cut text whole while the pointer rests on it (#1364).
+    #[must_use]
+    pub fn cut_text(&self) -> Part<'p> {
+        self.at(&[Q::part("cut-text")])
     }
 
     /// The terminal in agent `id`'s frame.
@@ -831,10 +841,15 @@ impl<'p> Part<'p> {
             .rect()
             .await?
             .ok_or_else(|| format!("hover {}: it is absent", self.name))?;
+        // no button held: a move with one is a drag (`Page::mouse` holds the left)
         self.ui
             .pg
-            .mouse("mouseMoved", r.x + r.w / 2.0, r.y + r.h / 2.0, 0, 0)
-            .await
+            .cdp(
+                "Input.dispatchMouseEvent",
+                json!({"type": "mouseMoved", "x": r.x + r.w / 2.0, "y": r.y + r.h / 2.0}),
+            )
+            .await?;
+        Ok(())
     }
 
     /// Focus it; the page's focus (through shadow roots) must then be it.
@@ -1781,6 +1796,12 @@ impl<'p> Sidebar<'p> {
     #[must_use]
     pub fn toggle(&self, id: &str) -> Part<'p> {
         self.ui.at(&[Q::of(id, "show-hide")])
+    }
+
+    /// The column's edge, dragged to resize it (#1364).
+    #[must_use]
+    pub fn edge(&self) -> Part<'p> {
+        self.ui.at(&[Q::part("side-edge")])
     }
 
     /// Whether child `id` is shown; `None` when it has no control.

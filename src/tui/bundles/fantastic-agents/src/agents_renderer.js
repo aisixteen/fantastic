@@ -998,7 +998,7 @@ function agentRow(vm, row) {
   w.dataset.agent = row.id; w.dataset.part = "agent-row:" + (row.chat ? "chat" : "tool"); w.setAttribute("aria-selected", String(selected === row.id));
   w.style.paddingLeft = (row.depth * 14) + "px";
   w.appendChild(foldButton(row, row.foldable, row.folded, function () { vm.fold(row.id); }));
-  var b = el("button", "main hov"); b.type = "button"; b.title = row.id; b.dataset.part = "row-main";
+  var b = el("button", "main hov"); b.type = "button"; b.dataset.part = "row-main";
   var ol = row.chat && row.state ? outlineOf(row.state.kind) : "";
   var g = glyph(row.chat ? ROBOT : filesId !== "" && row.id === filesId ? FOLDER : TOOL, row.chat ? "ai" + (ol ? " " + row.state.kind + " " + ol : "") : "");
   // ONE CLOCK for the animations: a rebuilt row carries on where every running spin is
@@ -1009,7 +1009,7 @@ function agentRow(vm, row) {
   var active = row.state && row.state.kind !== "idle";
   if (row.chat) {
     two.appendChild(el("span", "name" + (row.depth === 0 ? " top" : ""), row.name));
-    if (row.line) { var sub = el("span", "sub", row.line); sub.title = row.line; sub.dataset.part = "row-line"; two.appendChild(sub); }
+    if (row.line) { var sub = el("span", "sub", row.line); sub.dataset.part = "row-line"; two.appendChild(sub); }
     else if (active) { var wd = el("span", "sub " + row.state.kind, row.state.label); wd.dataset.part = "row-word"; two.appendChild(wd); }
   } else {
     var line = el("span", "line");
@@ -1035,7 +1035,7 @@ function fileRow(vm, row, base, body) {
   w.style.paddingLeft = (row.depth * 14) + "px";
   for (var d = base + 1; d <= row.depth; d++) { var gd = el("span", "gd"); gd.style.left = (d * 14 - 1) + "px"; w.appendChild(gd); }
   w.appendChild(foldButton(row, row.dir, !row.open, function () { vm.toggleDir(row.path); }));
-  var b = el("button", "main hov"); b.type = "button"; b.title = row.path; b.dataset.part = "row-main";
+  var b = el("button", "main hov"); b.type = "button"; b.dataset.part = "row-main";
   b.appendChild(glyph(row.dir ? FOLDER : FILE));
   b.appendChild(el("span", "name", row.name));
   b.addEventListener("click", function () { if (row.dir) vm.toggleDir(row.path); else vm.openOnCanvas(row.path, false); });
@@ -1058,7 +1058,7 @@ function projectRow(vm, row) {
   var w = el("div", "r f d");
   w.setAttribute("role", "treeitem"); w.style.paddingLeft = (row.depth * 14) + "px";
   w.appendChild(foldButton(row, true, !row.open, function () { vm.setFiles(!vm.filesOn.peek()); }));
-  var b = el("button", "main hov"); b.type = "button"; b.title = vm.filesRoot.value;
+  var b = el("button", "main hov"); b.type = "button";
   b.appendChild(glyph(FOLDER));
   b.appendChild(el("span", "name", row.name));
   b.addEventListener("click", function () { vm.setFiles(!vm.filesOn.peek()); });
