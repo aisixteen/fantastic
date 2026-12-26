@@ -291,6 +291,15 @@ fn what_the_reader_refuses_is_refused() {
             "expected a scalar node, but found sequence",
         ),
         (
+            "a: !!seq {b: 1}\n",
+            "expected a sequence node, but found mapping",
+        ),
+        ("a: !!seq x\n", "expected a sequence node, but found scalar"),
+        (
+            "a: !!map [1]\n",
+            "expected a mapping node, but found sequence",
+        ),
+        (
             "x: !!omap {a: 1}\n",
             "while constructing an ordered map: expected a sequence, but found mapping",
         ),
@@ -317,6 +326,17 @@ fn what_the_reader_refuses_is_refused() {
             "invalid literal for int() with base 10: 'abc'",
         ),
         ("a: !!int\n", "not an int: ''"),
+        ("a: !!int 0b\n", "invalid literal for int() with base 2: ''"),
+        (
+            "a: !!int 0x\n",
+            "invalid literal for int() with base 16: ''",
+        ),
+        (
+            "a: !!int '1:'\n",
+            "invalid literal for int() with base 10: ''",
+        ),
+        ("a: !!float\n", "not a float: ''"),
+        ("a: !!float _\n", "not a float: '_'"),
         (
             "a: !!float abc\n",
             "could not convert string to float: 'abc'",
@@ -327,6 +347,8 @@ fn what_the_reader_refuses_is_refused() {
         ("a: 2001-02-30\n", "day is out of range for month"),
         ("a: 0000-01-01\n", "year 0 is out of range"),
         ("a: 2001-12-14 24:00:00\n", "hour must be in 0..23"),
+        ("a: 2001-12-14 23:60:00\n", "minute must be in 0..59"),
+        ("a: 2001-12-14 23:59:60\n", "second must be in 0..59"),
         (
             "a: 2001-12-14 01:02:03 +24\n",
             "offset must be a timedelta strictly between -timedelta(hours=24) and \

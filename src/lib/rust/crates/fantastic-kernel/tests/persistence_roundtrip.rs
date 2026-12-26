@@ -1270,3 +1270,19 @@ async fn a_state_folder_with_dotdot_still_finds_its_store() {
         .join("x/.fantastic/agents/kid/agent.yaml")
         .exists());
 }
+
+#[test]
+fn an_agents_place_in_a_store_is_its_path_below_the_stores_root_and_whole_outside_it() {
+    use fantastic_kernel::persistence::store_reldir;
+    let root = Path::new("/w/.fantastic");
+    assert_eq!(store_reldir(root, root), "");
+    assert_eq!(
+        store_reldir(root, &root.join("agents").join("a")),
+        "agents/a"
+    );
+    // not below it: kept whole, so a store refuses it instead of writing it under its root
+    assert_eq!(
+        store_reldir(root, Path::new("/w/other/agents/a")),
+        "/w/other/agents/a"
+    );
+}
