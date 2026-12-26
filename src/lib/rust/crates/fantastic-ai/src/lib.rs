@@ -153,6 +153,8 @@ pub(crate) static REFUSALS: fantastic_kernel::texts::Texts =
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_backend_helpers;
+#[cfg(test)]
 mod tests_context_none;
 #[cfg(test)]
 mod tests_credentials;
