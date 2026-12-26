@@ -1015,7 +1015,8 @@ mod tests {
             canvas: "http://127.0.0.1:1/c/".into(),
         })));
         assert!(served(&mut app, &boot, Some(&host), &tx, &up).await);
-        let Some(Ev::Note(n)) = rx.recv().await else {
+        let told = tokio::time::timeout(std::time::Duration::from_secs(10), rx.recv());
+        let Some(Ev::Note(n)) = told.await.expect("the refusal came back (hang guard)") else {
             panic!("no note")
         };
         assert_eq!(n, "the tree holds no `user_store.tools` agent");
