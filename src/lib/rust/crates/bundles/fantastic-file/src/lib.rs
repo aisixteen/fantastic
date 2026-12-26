@@ -1317,6 +1317,8 @@ mod tests;
 #[cfg(test)]
 mod tests_clamp;
 #[cfg(test)]
+mod tests_errors;
+#[cfg(test)]
 mod tests_path_gate;
 #[cfg(test)]
 mod tests_paths;
