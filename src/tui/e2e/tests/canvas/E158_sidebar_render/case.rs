@@ -499,7 +499,73 @@ async fn drive(rig: &mut Rig, pg: &Page, r: &mut Pre<'_>, info: &mut Map<String,
 
     states(rig, pg, r, info, tag).await?;
     job_row(rig, pg, r, info, tag).await?;
-    served(rig, pg, r, info, tag).await
+    served(rig, pg, r, info, tag).await?;
+    cut_names(rig, pg, r, info, tag).await?;
+    resized(rig, pg, r, info, tag).await
+}
+
+/// A file's name the list cuts at its default width.
+const LONG_NAME: &str = "a_file_whose_name_is_far_too_long_for_the_list_of_the_sidebar_to_show_whole_at_its_width.md";
+
+/// Part 11 (#1364): the pointer resting on a file's name that the list cuts shows it whole, and on
+/// one that fits shows nothing.
+async fn cut_names(rig: &Rig, pg: &Page, r: &mut Pre<'_>, info: &mut Map<String, Value>, tag: &str) -> Result<()> {
+    let ui = Ui::new(pg);
+    let (list, files, whole) = (ui.agents_list(), ui.files(), ui.cut_text());
+    std::fs::write(rig.proj.join(LONG_NAME), "long\n")?;
+    let long = files.row(LONG_NAME);
+    pg.until_fn(20.0, || async { long.present().await }).await?;
+    list.wheel_to(&long).await?;
+    long.hover().await?;
+    let read = pg.until_fn(10.0, || async { Ok(whole.shown().await? && whole.text().await?.as_deref() == Some(LONG_NAME)) }).await?;
+    let fits = "(e) => { const b = e.getBoundingClientRect(); return b.left >= 0 && b.right <= innerWidth && e.scrollHeight <= e.clientHeight; }";
+    let inside = whole.eval(fits).await?;
+    info.insert("cut_name".into(), json!({"text": whole.text().await?, "inside": inside}));
+    r.set(&format!("{tag}: 11a the pointer on a file's cut name shows it whole, inside the page"), read && inside == json!(true));
+    let short = files.row("notes.txt").part("row-main");
+    list.wheel_to(&files.row("notes.txt")).await?;
+    let at = short.rect().await?.ok_or("notes.txt has no box")?;
+    // on the first letters of the name, right of the row's glyph
+    pg.cdp("Input.dispatchMouseEvent", json!({"type": "mouseMoved", "x": at.x + 40.0, "y": at.y + at.h / 2.0})).await?;
+    let gone = pg.until_fn(10.0, || async { Ok(!whole.shown().await?) }).await?;
+    // NO EVENT: a box that never comes says nothing; this is twice the rest it would come after
+    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    r.set(&format!("{tag}: 11b on a name that fits it shows nothing"), gone && !whole.shown().await?);
+    std::fs::remove_file(rig.proj.join(LONG_NAME))?;
+    Ok(())
+}
+
+/// Part 12 (#1364): the sidebar's edge dragged makes the column wider and narrower, the canvas takes
+/// the rest of the page, and the browser keeps the width over a reload.
+async fn resized(rig: &Rig, pg: &Page, r: &mut Pre<'_>, info: &mut Map<String, Value>, tag: &str) -> Result<()> {
+    let ui = Ui::new(pg);
+    let slot = ui.at(&[Q::of("agents", "slot")]);
+    let pane = ui.canvas().pane();
+    // the list's width, where the canvas starts and where it ends
+    let now = || async {
+        let (s, c) = (slot.rect().await?, pane.rect().await?);
+        Ok::<_, fantastic_e2e::Error>(match (s, c) {
+            (Some(s), Some(c)) => [s.w.round(), c.x.round(), (c.x + c.w).round()],
+            _ => [0.0; 3],
+        })
+    };
+    let first = now().await?;
+    let moved = |dx: f64| [first[0] + dx, first[1] + dx, first[2]];
+    ui.sidebar().edge().drag_by(140.0, 0.0).await?;
+    let wider = pg.until_fn(10.0, || async { Ok(now().await? == moved(140.0)) }).await?;
+    info.insert("resized: wider".into(), json!([first, now().await?]));
+    r.set(&format!("{tag}: 12a the sidebar's edge dragged right: the list is wider by as much, the canvas takes the rest"), first[0] > 0.0 && wider);
+    pg.open(&rig.url).await?;
+    let kept = pg.until_fn(40.0, || async { Ok(now().await? == moved(140.0)) }).await?;
+    info.insert("resized: after a reload".into(), json!(now().await?));
+    r.set(&format!("{tag}: 12b a reload keeps the width"), kept);
+    ui.sidebar().edge().drag_by(-200.0, 0.0).await?;
+    let narrower = pg.until_fn(10.0, || async { Ok(now().await? == moved(-60.0)) }).await?;
+    info.insert("resized: narrower".into(), json!(now().await?));
+    r.set(&format!("{tag}: 12c dragged left it is narrower"), narrower);
+    ui.sidebar().edge().drag_by(60.0, 0.0).await?;
+    pg.until_fn(10.0, || async { Ok(now().await? == first) }).await?;
+    Ok(())
 }
 
 /// Part 10: a chat that holds `update` of the files agent's `root` and `allow` changes what it

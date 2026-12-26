@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { SidebarVM, mount } from "../../../bundles/fantastic-sidebar/src/sidebar_renderer.js";
+import { memoryStorage } from "./testkit.js";
+import { MIN_WIDTH, REST, SidebarVM, mount, readWidth, widthAt, widthKey, writeWidth } from "../../../bundles/fantastic-sidebar/src/sidebar_renderer.js";
 
 // THE SIDEBAR RENDERER (#871): it mounts each child its `reflect` names as `parts`, in that order,
 // each in a part of its own, and takes them all down with it.
@@ -10,6 +11,23 @@ class El {
   attrs = {};
   className = "";
   textContent = "";
+  style = {
+    props: {},
+    setProperty(k, v) {
+      this.props[k] = v;
+    },
+    removeProperty(k) {
+      delete this.props[k];
+    },
+  };
+  /** what the browser measured it (a test sets it) */
+  drawn = 320;
+  getBoundingClientRect() {
+    return { width: this.drawn };
+  }
+  setPointerCapture(id) {
+    this.captured = id;
+  }
   appendChild(c) {
     this.children.push(c);
     return c;
@@ -89,4 +107,69 @@ test("a part hidden before a remount is still hidden after it", () => {
   const [kernels, agents] = again.children[0].children;
   assert.deepEqual([kernels.attrs["data-open"], agents.attrs["data-open"]], ["false", "true"]);
   assert.deepEqual(kept, { hidden: { kernels: true } });
+});
+
+// THE WIDTH (#1364): the last part's edge is dragged; the browser keeps the width.
+test("a drag stays between the least width and what the page leaves; the default is all a 768px page gives", () => {
+  assert.equal(widthAt(400.4, 1400), 400, "whole pixels");
+  assert.equal(widthAt(20, 1400), MIN_WIDTH);
+  assert.equal(widthAt(5000, 1400), 1400 - REST);
+  assert.equal(widthAt(500, 768), 320);
+});
+
+test("the width is kept under the sidebar's own key; nonsense, no store or one that refuses is no width", () => {
+  const store = memoryStorage();
+  assert.equal(readWidth(store, "sidebar"), null, "none was dragged");
+  writeWidth(store, "sidebar", 412);
+  assert.equal(readWidth(store, "sidebar"), 412);
+  assert.equal(readWidth(store, "other"), null);
+  for (const bad of ["wide", "-3", "1.5", "", "12"]) {
+    store.setItem(widthKey("sidebar"), bad);
+    assert.equal(readWidth(store, "sidebar"), null, bad);
+  }
+  const refuses = { getItem: () => { throw new Error("no"); }, setItem: () => { throw new Error("no"); } };
+  assert.equal(readWidth(refuses, "sidebar"), null);
+  writeWidth(refuses, "sidebar", 412);
+  assert.equal(readWidth(null, "sidebar"), null);
+  writeWidth(null, "sidebar", 412);
+});
+
+test("the view-model: a drag widens at once and is kept when it ends; the next one starts with it", () => {
+  const store = memoryStorage();
+  const vm = new SidebarVM({ parts: ["kernels", "agents"], store, id: "sidebar" });
+  assert.equal(vm.width.value, null, "the default");
+  vm.widened();
+  assert.equal(readWidth(store, "sidebar"), null, "a press with no drag keeps nothing");
+  vm.widen(450, 1400);
+  assert.equal(vm.width.value, 450);
+  assert.equal(readWidth(store, "sidebar"), null, "not while it is dragged");
+  vm.widened();
+  assert.equal(new SidebarVM({ store, id: "sidebar" }).width.value, 450);
+});
+
+test("the edge of the last part, dragged, draws the new width and keeps it for the next page", () => {
+  globalThis.localStorage = memoryStorage();
+  globalThis.innerWidth = 1400;
+  const draw = () => {
+    const body = new El();
+    mount({ id: "sidebar", root: new El(), body, reflect: { parts: ["kernels", "agents"] }, page: { keep: (make) => make(), mount: () => () => {} } });
+    return body.children[0];
+  };
+  const row = draw();
+  const [kernels, agents] = row.children;
+  assert.equal(named(kernels, "edge"), undefined, "only the column's own edge");
+  const edge = named(agents, "edge");
+  assert.equal(edge.attrs["data-part"], "side-edge");
+  assert.deepEqual(row.style.props, {}, "the default width is the style's");
+  edge.handlers["pointermove"]({ clientX: 900 });
+  assert.deepEqual(row.style.props, {}, "a pointer that only passes drags nothing");
+  edge.handlers["pointerdown"]({ button: 0, pointerId: 7, clientX: 385 });
+  assert.equal(edge.captured, 7);
+  edge.handlers["pointermove"]({ clientX: 485 });
+  assert.equal(row.style.props["--side-w"], "420px");
+  edge.handlers["pointerup"]({});
+  edge.handlers["pointermove"]({ clientX: 900 });
+  assert.equal(row.style.props["--side-w"], "420px", "released: it stays");
+  assert.equal(draw().style.props["--side-w"], "420px", "a new page draws it so wide");
+  delete globalThis.localStorage;
 });

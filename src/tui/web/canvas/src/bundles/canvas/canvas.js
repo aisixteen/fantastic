@@ -8,6 +8,7 @@ import { SIDEBAR_TOPIC, VIEW_MODES, effectiveMode, fitSelect } from "./view_mode
 import { DROP_SLOT, headOf, landSteps, makeOf, mcpMake, menuAt, presetsOf, groupPresetOf, pressedOf, remade, sideHidden, sideOverlayOf, titleOf, wentWith } from "./canvas_state.js";
 import { CanvasVM } from "./canvas_vm.js";
 import { createDocking } from "./dock_page.js";
+import { mountCutText } from "./cut_text.js";
 import { DRAG_MIME, boxCentre, decodeDrag, dropPlan, openedItems, worldAt } from "../files/drag.js";
 import { filesShown, renderFileTrees, setFilesDeps } from "../files/files_deps.js";
 import { mountFiles } from "../files/files_view.js";
@@ -172,6 +173,9 @@ export async function mountCanvas(o) {
       toastEls.delete(id);
     }
   });
+
+  // a cut text the pointer rests on is shown whole, in the sidebar's lists and in every view (#1364)
+  mountCutText(window);
 
   // ─── view: zoom + pan (DOM transform on .canvas-world; GL camera locked) ──
   // the canvas pane and the tab, measured into the view-model (the plan follows them)

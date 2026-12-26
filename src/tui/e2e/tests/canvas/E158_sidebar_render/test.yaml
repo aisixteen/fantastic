@@ -1,7 +1,7 @@
 # WHAT to measure and HOW LONG to allow — never a model or an endpoint. Scripted: a stub model (no GPU).
 id: sidebar_render
 group: canvas
-title: "the Tree group (#925), one launch: E158 the canvas's left column draws the sidebar view as the one tree widget (kernel strip, agent rows, files inside the tree behind the Files switch, a row click opens its view, the open folders survive a reload (#608); two stub chats through the agent states, each badge as the design draws it (#714)); E89 a live file tree and previewer follow the disk, no leaked watch (#106, #150, #157); E90 drags from the file tree onto the canvas (#134, #135)"
+title: "the Tree group (#925), one launch: E158 the canvas's left column draws the sidebar view as the one tree widget (kernel strip, agent rows, files inside the tree behind the Files switch, a row click opens its view, the open folders survive a reload (#608); two stub chats through the agent states, each badge as the design draws it (#714), a cut file name read whole on hover and the edge dragged to resize it, kept over a reload (#1364)); E89 a live file tree and previewer follow the disk, no leaked watch (#106, #150, #157); E90 drags from the file tree onto the canvas (#134, #135)"
 runner: probe.rs
 costs: free
 # the cases' budgets (their old limits: 300 + 600 + 300) and the one launch
