@@ -1244,10 +1244,11 @@ async fn a_join_that_comes_after_the_settle_is_still_answered() {
     assert_ne!(got.status, Status::Completed);
 }
 
-/// A kernel bookkeeping run has no execution to settle later, so a peer's agent cannot be
-/// called from one: refused here, and no frame goes to the peer.
+/// A kernel bookkeeping run is no call: it runs the handler of an agent of this tree,
+/// and a peer's agent has none here. Refused as an agent with no handler, and no frame
+/// goes to the peer.
 #[tokio::test]
-async fn a_peer_call_from_a_bookkeeping_run_is_refused_and_sends_no_frame() {
+async fn a_bookkeeping_run_on_a_peers_agent_is_refused_and_sends_no_frame() {
     let k = mk(&Arc::default());
     let mut guid = Map::new();
     guid.insert("guid".to_string(), json!("h0"));
@@ -1267,10 +1268,13 @@ async fn a_peer_call_from_a_bookkeeping_run_is_refused_and_sends_no_frame() {
     let desk = k.qualified_target("g1|desk").expect("a connected peer");
     let out = k.bookkeeping(&desk, json!({"type": "work"}), None).await;
     assert_eq!(out.status, Status::Errored);
-    assert_eq!(out.result["reason"], "bad_arg");
     assert_eq!(
-        out.result["error"],
-        "defer: a kernel bookkeeping run answers no call, so it has no settle to defer"
+        out.result,
+        json!({
+            "error": "agent 'g1|desk' has no handler_module; cannot answer verb 'work'",
+            "reason": "unhandled",
+            "verb": "work",
+        })
     );
     assert_eq!(*calls.lock().unwrap(), 0);
 }
