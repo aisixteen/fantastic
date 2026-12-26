@@ -123,3 +123,157 @@ fn every_declared_argument_reads_from_text_and_refuses_by_its_path() {
     .concat();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// `get_routes` through the leg's entry bakes the leg's OWN id into every path, so two
+/// REST legs under one web host mount apart.
+#[tokio::test]
+async fn each_leg_mounts_its_routes_under_its_own_id() {
+    let kernel = kernel_with_leg();
+    let reply = send(&kernel, &json!({"type": "get_routes"})).await;
+    assert_eq!(reply, get_routes(&AgentId::from("rest")));
+    let other = get_routes(&AgentId::from("rest_b"));
+    let paths = |v: &Value| -> Vec<String> {
+        v["routes"]
+            .as_array()
+            .expect("routes")
+            .iter()
+            .map(|r| r["path"].as_str().expect("a path").to_string())
+            .collect()
+    };
+    assert!(
+        paths(&reply).iter().all(|p| p.starts_with("/rest/")),
+        "{reply}"
+    );
+    assert!(
+        paths(&other).iter().all(|p| !paths(&reply).contains(p)),
+        "{other}"
+    );
+}
+
+/// A kernel whose root holds the REST leg `rest` and the agents `t1`, `t2` and `other`,
+/// every one answered by this bundle (so each answers `get_routes` with its own id).
+fn kernel_with_targets() -> Arc<Kernel> {
+    let mut k = Kernel::new();
+    k.bundles.register(HANDLER_MODULE, WebRestBundle);
+    let kernel = Arc::new(k);
+    let root = Agent::new(
+        AgentId::from("kernel"),
+        None,
+        None,
+        Map::new(),
+        std::path::PathBuf::new(),
+        false,
+    );
+    fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
+    kernel.set_root(root);
+    for id in ["rest", "t1", "t2", "other"] {
+        fantastic_kernel::test_support::adopt(
+            &kernel,
+            Agent::new(
+                AgentId::from(id),
+                Some(HANDLER_MODULE.into()),
+                Some(AgentId::from("kernel")),
+                Map::new(),
+                std::path::PathBuf::new(),
+                false,
+            ),
+        );
+    }
+    kernel
+}
+
+/// The hand-in of one admitted REST call to the leg `rest`.
+fn rest_call(target: &str) -> fantastic_kernel::Item {
+    fantastic_kernel::Item::new(
+        AgentId::from("rest"),
+        json!({"type": "inbound_call", "item": {"target": target, "payload": {"type": "get_routes"}}}),
+    )
+}
+
+/// A REST call is sent onward AS THE LEG: the caller gets the target's own reply when
+/// the leg holds the line, and the unknown answer when it does not. An agent that may
+/// hand a call to the leg gets no more through it than the leg holds, whatever lines
+/// it holds itself.
+#[tokio::test]
+async fn a_rest_call_is_decided_only_by_the_legs_lines() {
+    let kernel = kernel_with_targets();
+    fantastic_kernel::test_support::grant(&kernel, "rest", "t1", json!({"call": ["get_routes"]}));
+    fantastic_kernel::test_support::grant(
+        &kernel,
+        "other",
+        "rest",
+        json!({"call": ["inbound_call"]}),
+    );
+    fantastic_kernel::test_support::grant(&kernel, "other", "t2", json!({"call": ["get_routes"]}));
+    // the transport's hand-in: the onward call is the leg's, and its reply is t1's own
+    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![rest_call("t1")])
+        .await
+        .remove(0)
+        .result;
+    assert_eq!(r, get_routes(&AgentId::from("t1")), "{r}");
+    // the leg holds nothing on t2
+    let r = fantastic_kernel::test_support::send_settled(&kernel, vec![rest_call("t2")])
+        .await
+        .remove(0)
+        .result;
+    assert_eq!(
+        r,
+        fantastic_kernel::test_support::unknown_to(&kernel, "rest", "t2"),
+        "{r}"
+    );
+    // an agent handing a call in gets only the leg's lines, not its own
+    let r = fantastic_kernel::test_support::as_agent(
+        "other",
+        fantastic_kernel::test_support::settled(&kernel, vec![rest_call("t2")]),
+    )
+    .await
+    .remove(0)
+    .result;
+    assert_eq!(
+        r,
+        fantastic_kernel::test_support::unknown_to(&kernel, "rest", "t2"),
+        "{r}"
+    );
+}
+
+/// A refused onward call settles the leg's own call as errored, and an answered one as
+/// completed: what the HTTP server turns into the response's status.
+#[tokio::test]
+async fn the_legs_call_ends_as_its_onward_call_ended() {
+    let kernel = kernel_with_targets();
+    fantastic_kernel::test_support::grant(&kernel, "rest", "t1", json!({"call": ["get_routes"]}));
+    let ok = fantastic_kernel::test_support::send_settled(&kernel, vec![rest_call("t1")])
+        .await
+        .remove(0);
+    assert_eq!(
+        ok.status,
+        fantastic_kernel::Status::Completed,
+        "{}",
+        ok.result
+    );
+    let refused = fantastic_kernel::test_support::send_settled(&kernel, vec![rest_call("t2")])
+        .await
+        .remove(0);
+    assert_eq!(
+        refused.status,
+        fantastic_kernel::Status::Errored,
+        "{}",
+        refused.result
+    );
+    // a target that does not exist is the same unknown answer, errored
+    let gone = fantastic_kernel::test_support::send_settled(&kernel, vec![rest_call("nobody")])
+        .await
+        .remove(0);
+    assert_eq!(
+        gone.status,
+        fantastic_kernel::Status::Errored,
+        "{}",
+        gone.result
+    );
+    assert_eq!(
+        gone.result,
+        fantastic_kernel::test_support::unknown_to(&kernel, "rest", "nobody"),
+        "{}",
+        gone.result
+    );
+}
