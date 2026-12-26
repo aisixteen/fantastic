@@ -109,6 +109,61 @@ impl Handler for Plain {
     }
 }
 
+/// An MCP agent's stand-in: `boot` is its connect, kept in order in [`connects`]; a server
+/// whose url names `down` refuses.
+struct Mcp;
+
+fantastic_kernel::stand_in_verbs!(mcp_verbs { Boot "boot" {} });
+
+/// The url of every connect an MCP agent of `kernel` made, in order.
+fn connects(kernel: &Kernel) -> Vec<String> {
+    kernel
+        .extension::<std::sync::Mutex<Vec<String>>>("test.mcp_connects")
+        .lock()
+        .unwrap()
+        .clone()
+}
+
+#[async_trait]
+impl Handler for Mcp {
+    type Call = mcp_verbs::Call;
+    fn name(&self) -> &str {
+        fantastic_mcp_client::HANDLER_MODULE
+    }
+    fn man(&self) -> &'static str {
+        "A test stand-in for an MCP agent."
+    }
+    fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
+        mcp_verbs::VERBS
+    }
+    fn record(&self) -> &'static fantastic_kernel::RecordDecl {
+        fantastic_kernel::fixture_record!()
+    }
+    async fn handle(
+        &self,
+        id: &AgentId,
+        call: Self::Call,
+        k: &Arc<Kernel>,
+    ) -> Result<Reply, BundleError> {
+        if let mcp_verbs::Call::Reflect(_) = call {
+            return Ok(Some(json!({"id": id.as_str()})));
+        }
+        let url = k
+            .resolve_target(id.as_str())
+            .and_then(|a| a.record().meta.get("url")?.as_str().map(str::to_string))
+            .unwrap_or_default();
+        k.extension::<std::sync::Mutex<Vec<String>>>("test.mcp_connects")
+            .lock()
+            .unwrap()
+            .push(url.clone());
+        Ok(Some(if url.contains("down") {
+            json!({"error": "the server is down"})
+        } else {
+            json!({"connected": true})
+        }))
+    }
+}
+
 const MAIN: &str = "canvas_root";
 const OTHER: &str = "canvas_b";
 
@@ -144,6 +199,13 @@ async fn world(name: &str) -> (Host, PathBuf) {
     kernel.bundles.register("painted.tools", Painted);
     kernel.bundles.register("late.tools", Late);
     kernel.bundles.register("plain.tools", Plain);
+    kernel
+        .bundles
+        .register(fantastic_mcp_client::HANDLER_MODULE, Mcp);
+    // a starter's agent: the canvas writes its record and never runs its program
+    kernel
+        .bundles
+        .register(fantastic_py_agent::HANDLER_MODULE, Plain);
     // a stand-in under the view group's bundle name: the canvas reads only its `layout`
     kernel.bundles.register("view_group.tools", Plain);
     let kernel = Arc::new(kernel);
@@ -962,4 +1024,527 @@ async fn a_deleted_canvas_takes_its_document_out_of_the_store() {
     }
     assert!(held(OTHER).await, "`keep_memory` keeps it");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `side`, an agent outside the canvas: it may call `verbs` on the main canvas and holds
+/// nothing else.
+async fn outsider(h: &Host, verbs: Value) {
+    let r = make(h, "kernel", "side", "plain.tools", json!({})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    fantastic_kernel::test_support::grant(&h.kernel, "side", MAIN, json!({"call": verbs}));
+}
+
+/// One call of the main canvas by `side`.
+async fn as_side(h: &Host, payload: Value) -> Value {
+    fantastic_kernel::test_support::as_agent(
+        "side",
+        fantastic_kernel::test_support::settled(
+            &h.kernel,
+            vec![Item::new(AgentId::from(MAIN), payload)],
+        ),
+    )
+    .await
+    .remove(0)
+    .result
+}
+
+/// `r` refused for `reason`, its error starting with `says`.
+#[track_caller]
+fn refused(r: &Value, reason: &str, says: &str) {
+    assert_eq!(r["reason"], reason, "{r}");
+    let e = r["error"].as_str().unwrap_or_default();
+    assert!(e.starts_with(says), "{says:?}: {r}");
+}
+
+/// The ids of `canvas`'s children, sorted.
+fn cells(h: &Host, canvas: &str) -> Vec<String> {
+    let mut ids = follow::children(&h.kernel, &AgentId::from(canvas));
+    ids.sort();
+    ids
+}
+
+/// `show` undoes `hide` and nothing else: the cell's minimize stays, the page is told, and
+/// the stored document says so.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn show_brings_a_hidden_cell_back_as_it_was() {
+    let (h, dir) = world("web-show").await;
+    make(&h, MAIN, "s1", "plain.tools", json!({})).await;
+    let at = until("s1 placed", || place(&h, MAIN, "s1")).await;
+    web(&h, MAIN, json!({"type": "min", "id": "s1"})).await;
+    let r = web(&h, MAIN, json!({"type": "hide", "id": "s1"})).await;
+    assert_eq!(r["place"]["hidden"], true, "{r}");
+    stored_until(&h, MAIN, "hidden", |d| {
+        d.cells.get("s1").is_some_and(|p| p.hidden)
+    })
+    .await;
+    let mut rx = watcher(&h, MAIN).await;
+    let r = web(&h, MAIN, json!({"type": "show", "id": "s1"})).await;
+    assert_eq!(r["id"], "s1", "{r}");
+    assert_eq!(
+        (r["place"]["hidden"].clone(), r["place"]["min"].clone()),
+        (json!(false), json!(true)),
+        "{r}"
+    );
+    let ev = next_where(&mut rx, follow::FRAME, |e| {
+        e["cell"]["place"]["hidden"] == false
+    })
+    .await;
+    assert_eq!(ev["cell"]["id"], "s1", "{ev}");
+    let d = stored_until(&h, MAIN, "shown", |d| {
+        d.cells.get("s1").is_some_and(|p| !p.hidden)
+    })
+    .await;
+    assert_eq!(rect(&d.cells["s1"]), rect(&at));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A frame control names a cell of THIS canvas: another canvas's cell, or none, is refused
+/// and neither document changes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_frame_control_on_a_cell_of_another_canvas_is_refused() {
+    let (h, dir) = world("web-foreign").await;
+    make(&h, OTHER, "theirs", "plain.tools", json!({})).await;
+    until("placed", || place(&h, OTHER, "theirs")).await;
+    let docs = || [MAIN, OTHER].map(|c| state::cached(&h.kernel, &AgentId::from(c)).unwrap());
+    let before = docs();
+    for id in ["theirs", "nobody"] {
+        for verb in ["hide", "show", "min", "max", "lock"] {
+            let mut p = json!({"type": verb, "id": id});
+            if verb == "lock" {
+                p["on"] = json!(true);
+            }
+            let r = web(&h, MAIN, p).await;
+            refused(
+                &r,
+                "not_found",
+                &format!("{verb}: no cell {id:?} on `{MAIN}`"),
+            );
+        }
+    }
+    assert_eq!(docs(), before);
+    assert!(create_tests::record_of(&h, "theirs")
+        .get("delete_lock")
+        .is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A write the store refuses is the save's answer. The page keeps what it was shown, the
+/// stored document stays the last one written, and the next save writes both changes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_save_keeps_the_last_stored_document() {
+    let (h, dir) = world("save-refused").await;
+    make(&h, MAIN, "k1", "plain.tools", json!({})).await;
+    stored_until(&h, MAIN, "k1", |d| d.cells.contains_key("k1")).await;
+    let line = |verbs: Value| {
+        fantastic_kernel::test_support::grant(&h.kernel, MAIN, "memory", json!({"call": verbs}));
+    };
+    let save = || {
+        fantastic_kernel::test_support::as_agent(MAIN, async {
+            let me = AgentId::from(MAIN);
+            cps::run(|d| async { state::save(&h, &By::here(), &me, d).await }).await
+        })
+    };
+    line(json!(["get_bytes"]));
+    let r = web(&h, MAIN, json!({"type": "hide", "id": "k1"})).await;
+    assert_eq!(r["place"]["hidden"], true, "the page is answered: {r}");
+    let e = save().await.unwrap_err();
+    assert!(e.starts_with("canvas: saving its state: "), "{e}");
+    assert!(place(&h, MAIN, "k1").unwrap().hidden);
+    assert!(!stored(&h, MAIN).await.expect("a document").cells["k1"].hidden);
+    line(json!(["get_bytes", "put_bytes"]));
+    assert_eq!(save().await, Ok(()));
+    assert!(stored(&h, MAIN).await.expect("a document").cells["k1"].hidden);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The kept dialogs live in the store the canvas's record names. With none named, or one
+/// that does not let the canvas read, each of their verbs says which it is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_dialog_verb_with_no_readable_store_is_refused() {
+    let (h, dir) = world("dialogs-unread").await;
+    make(&h, "kernel", "canvas_bare", HANDLER_MODULE, json!({})).await;
+    make(&h, MAIN, "chat", "plain.tools", json!({})).await;
+    fantastic_kernel::test_support::grant(&h.kernel, MAIN, "memory", json!({"call": ["append"]}));
+    for (canvas, says) in [
+        ("canvas_bare", "`canvas_bare` names no `memory_store_id`"),
+        (MAIN, "backend: reading the kept dialogs: "),
+    ] {
+        for p in [
+            json!({"type": "keep", "id": "chat"}),
+            json!({"type": "rename", "id": "chat", "name": "n"}),
+            json!({"type": "dialogs"}),
+            json!({"type": "reopen", "id": "chat"}),
+        ] {
+            refused(&op(&h, canvas, p).await, "not_found", says);
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A store that takes no row: `keep` and `rename` are refused and what is kept stays as it
+/// was. An AI that is not there cannot be kept, and one that was never kept not renamed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_dialog_that_cannot_be_recorded_is_refused_and_nothing_changes() {
+    let (h, dir) = world("dialogs-unwritten").await;
+    for id in ["chat", "chat2"] {
+        make(&h, MAIN, id, "plain.tools", json!({})).await;
+    }
+    let r = op(&h, MAIN, json!({"type": "keep", "id": "ghost"})).await;
+    refused(&r, "not_found", "keep: no AI \"ghost\"");
+    let r = op(
+        &h,
+        MAIN,
+        json!({"type": "rename", "id": "chat", "name": "n"}),
+    )
+    .await;
+    refused(&r, "not_found", "rename: no kept dialog \"chat\"");
+    assert_eq!(r["hint"], "keep it first", "{r}");
+    // no name given: the AI's id is its name; kept again, it is the same dialog
+    for name in [json!(null), json!("other")] {
+        let mut p = json!({"type": "keep", "id": "chat"});
+        if name.is_string() {
+            p["name"] = name;
+        }
+        let r = op(&h, MAIN, p).await;
+        assert_eq!(r, json!({"kept": "chat", "name": "chat"}));
+    }
+    fantastic_kernel::test_support::grant(&h.kernel, MAIN, "memory", json!({"call": ["read"]}));
+    for p in [
+        json!({"type": "keep", "id": "chat2"}),
+        json!({"type": "rename", "id": "chat", "name": "n"}),
+    ] {
+        let r = op(&h, MAIN, p).await;
+        refused(&r, "bad_arg", "backend: could not record the dialog: ");
+    }
+    assert_eq!(
+        op(&h, MAIN, json!({"type": "dialogs"})).await,
+        json!({"dialogs": [{"id": "chat", "name": "chat", "live": true}]})
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `create` of an id that is somebody else's and `delete` of an agent that is not under the
+/// canvas are refused, and that agent stays as it is; so is a bundle this kernel has not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn create_and_delete_leave_agents_outside_the_canvas_alone() {
+    let (h, dir) = world("outside").await;
+    let before = h.kernel.resolve_target("memory").unwrap().record();
+    let r = op(
+        &h,
+        MAIN,
+        json!({"type": "create", "record": {"id": "memory", "handler_module": "plain.tools"}}),
+    )
+    .await;
+    refused(&r, "exists", "create: `memory` already exists elsewhere");
+    for id in ["memory", MAIN, "nobody"] {
+        let r = op(&h, MAIN, json!({"type": "delete", "id": id})).await;
+        refused(
+            &r,
+            "not_found",
+            &format!("delete: no {id:?} under `{MAIN}`"),
+        );
+    }
+    let after = h.kernel.resolve_target("memory").unwrap().record();
+    assert_eq!(
+        (after.handler_module, after.meta),
+        (before.handler_module, before.meta)
+    );
+    assert!(h.kernel.exists(MAIN));
+    let r = op(
+        &h,
+        MAIN,
+        json!({"type": "create", "record": {"id": "c1", "handler_module": "absent.tools"}}),
+    )
+    .await;
+    refused(&r, "bad_arg", "create: ");
+    assert!(!h.kernel.exists("c1"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `spawn` writes one record under the canvas: the starter, a new folder of its own under the
+/// state folder, `PATH`, and the caller's stamp. A line in the stamp that the canvas does not
+/// hold is refused and nothing is made.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn spawn_makes_one_starter_agent_in_a_folder_of_its_own() {
+    let (h, dir) = world("spawn").await;
+    let r = op(
+        &h,
+        MAIN,
+        json!({"type": "spawn", "bundle": "python_agent", "stamp": {"note": "mine"},
+               "meta": {"x": 7, "y": 8, "w": 300, "h": 200}}),
+    )
+    .await;
+    let id = r["id"].as_str().expect("an id").to_string();
+    let folder = dir.join(".fantastic").join("programs").join(&id);
+    assert_eq!(
+        r,
+        json!({"id": id, "root": id, "folder": folder.display().to_string(), "kind": "bundle"})
+    );
+    let hex = id
+        .strip_prefix("py_")
+        .and_then(|s| s.strip_suffix("_1"))
+        .expect("py_<hex>_1");
+    assert!(
+        hex.len() == 6
+            && hex
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+        "{id}"
+    );
+    let rec = h.kernel.resolve_target(&id).expect("made").record();
+    assert_eq!(rec.parent_id.as_deref(), Some(MAIN));
+    assert_eq!(
+        rec.handler_module.as_deref(),
+        Some(fantastic_py_agent::HANDLER_MODULE)
+    );
+    assert_eq!(rec.meta["starter"], "python_agent");
+    assert_eq!(rec.meta["folder"], r["folder"]);
+    assert_eq!(rec.meta["inherit_env"], json!(["PATH"]));
+    assert_eq!(rec.meta["note"], "mine");
+    assert!(!folder.exists(), "the agent writes it, not the canvas");
+    let p = until("the cell placed", || place(&h, MAIN, &id)).await;
+    assert_eq!(rect(&p), (7.0, 8.0, 300.0, 200.0));
+
+    let r = op(
+        &h,
+        MAIN,
+        json!({"type": "spawn", "bundle": "python_agent",
+               "stamp": {"can": {OTHER: {"call": ["state"]}}}}),
+    )
+    .await;
+    refused(&r, "bad_arg", "spawn: the python agent `py_");
+    assert_eq!(cells(&h, MAIN), [id], "nothing else is made");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A kernel in memory has no folder for a program: `spawn` says so and makes nothing.
+#[tokio::test]
+async fn spawn_in_a_kernel_with_no_state_folder_is_refused() {
+    let h = Host {
+        kernel: Arc::new(Kernel::new()),
+        cfg: ClientCfg::here(),
+        root: "kernel".to_string(),
+    };
+    let me = AgentId::from(MAIN);
+    let r = cps::run(|d| {
+        CanvasBundle::spawn(&h, &By::Operator, &me, "python_agent", Map::new(), None, d)
+    })
+    .await;
+    refused(&r, "not_found", "spawn: the state folder: ");
+    assert!(h.kernel.agent_ids().is_empty());
+}
+
+/// Two servers at one address are two agents: the id names the host, and its last part is
+/// 8 random hex digits. Each holds the url as it was given and no line.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn add_mcp_makes_a_new_agent_each_time_named_by_its_host() {
+    let (h, dir) = world("mcp-add").await;
+    let url = "https://user@Tools.Example.com:8443/mcp?x=1";
+    let mut hexes = Vec::new();
+    for _ in 0..2 {
+        let r = op(&h, MAIN, json!({"type": "add_mcp", "url": url})).await;
+        let id = r["id"].as_str().expect("an id");
+        let hex = id
+            .strip_prefix("mcp_tools_example_com_8443_")
+            .unwrap_or_else(|| panic!("{id}"));
+        assert!(
+            hex.len() == 8
+                && hex
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+            "{id}"
+        );
+        hexes.push(hex.to_string());
+        let rec = h.kernel.resolve_target(id).expect("made").record();
+        assert_eq!(rec.parent_id.as_deref(), Some(MAIN));
+        assert_eq!(rec.meta["url"], url);
+        assert!(rec
+            .meta
+            .get("can")
+            .is_none_or(|c| c.as_object().is_some_and(Map::is_empty)));
+    }
+    assert_ne!(hexes[0], hexes[1]);
+    // an asker with no create line on the canvas makes none
+    let before = cells(&h, MAIN);
+    outsider(&h, json!(["add_mcp"])).await;
+    let r = as_side(&h, json!({"type": "add_mcp", "url": url})).await;
+    refused(&r, "bad_arg", "add_mcp: ");
+    assert_eq!(cells(&h, MAIN), before);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `configure_mcp` writes the new url and connects again; with no url it only connects
+/// again. The connect's own refusal is told, and the url asked for stays on the record.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn configure_mcp_writes_the_url_and_reconnects() {
+    let (h, dir) = world("mcp-set").await;
+    let r = op(
+        &h,
+        MAIN,
+        json!({"type": "add_mcp", "url": "https://a.example"}),
+    )
+    .await;
+    let id = r["id"].as_str().expect("an id").to_string();
+    let url_of = || create_tests::record_of(&h, &id)["url"].clone();
+    let first = connects(&h.kernel).len();
+
+    let r = op(&h, MAIN, json!({"type": "configure_mcp", "id": id})).await;
+    assert_eq!(r, json!({"id": id, "url": "https://a.example"}));
+    let r = op(
+        &h,
+        MAIN,
+        json!({"type": "configure_mcp", "id": id, "url": "https://b.example"}),
+    )
+    .await;
+    assert_eq!(r, json!({"id": id, "url": "https://b.example"}));
+    assert_eq!(url_of(), "https://b.example");
+    let r = op(
+        &h,
+        MAIN,
+        json!({"type": "configure_mcp", "id": id, "url": "https://down.example"}),
+    )
+    .await;
+    refused(
+        &r,
+        "bad_arg",
+        "configure_mcp: reconnecting: the server is down",
+    );
+    assert_eq!(url_of(), "https://down.example");
+    assert_eq!(
+        connects(&h.kernel)[first..],
+        [
+            "https://a.example",
+            "https://b.example",
+            "https://down.example"
+        ],
+        "each call connects once, to the url it left"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What `configure_mcp` will not touch: no such agent, an agent of another bundle, one that
+/// records no url when none is given, and one the asker may not update. Nothing is written
+/// and nothing connects.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn configure_mcp_refuses_what_is_not_the_askers_mcp_agent() {
+    let (h, dir) = world("mcp-refused").await;
+    const MCP: &str = fantastic_mcp_client::HANDLER_MODULE;
+    make(&h, MAIN, "blank", MCP, json!({})).await;
+    make(&h, MAIN, "m1", MCP, json!({"url": "https://a.example"})).await;
+    let first = connects(&h.kernel);
+    for (id, reason, says) in [
+        ("nobody", "not_found", "configure_mcp: no agent \"nobody\""),
+        (
+            "memory",
+            "bad_arg",
+            "configure_mcp: \"memory\" is not an MCP agent",
+        ),
+        (
+            "blank",
+            "bad_arg",
+            "configure_mcp: \"blank\" records no url",
+        ),
+    ] {
+        let r = op(&h, MAIN, json!({"type": "configure_mcp", "id": id})).await;
+        refused(&r, reason, says);
+    }
+    outsider(&h, json!(["configure_mcp"])).await;
+    let r = as_side(
+        &h,
+        json!({"type": "configure_mcp", "id": "m1", "url": "https://b.example"}),
+    )
+    .await;
+    refused(&r, "bad_arg", "configure_mcp: ");
+    assert_eq!(
+        create_tests::record_of(&h, "m1")["url"],
+        "https://a.example"
+    );
+    assert_eq!(connects(&h.kernel), first);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `canvases` lists every canvas, the main one first, then by id: a nested one too, each by
+/// its `display_name` or by its id without `canvas_`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn canvases_lists_the_main_one_first_and_nested_ones_by_name() {
+    let (h, dir) = world("listed").await;
+    let r = op(&h, OTHER, json!({"type": "new_canvas", "name": "notes"})).await;
+    assert_eq!(r, json!({"id": "canvas_notes"}));
+    let made = h.kernel.resolve_target("canvas_notes").unwrap().record();
+    assert_eq!(made.parent_id.as_deref(), Some(OTHER));
+    assert_eq!(
+        made.meta["memory_store_id"], "memory",
+        "its parent's store: {:?}",
+        made.meta
+    );
+    let r = op(
+        &h,
+        "kernel",
+        json!({"type": "update_agent", "id": OTHER, "display_name": "Second"}),
+    )
+    .await;
+    assert!(r.get("error").is_none(), "{r}");
+    assert_eq!(
+        op(&h, MAIN, json!({"type": "canvases"})).await,
+        json!({"canvases": [
+            {"id": "canvas_root", "main": true, "name": "root"},
+            {"id": "canvas_b", "main": false, "name": "Second"},
+            {"id": "canvas_notes", "main": false, "name": "notes"},
+        ]})
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A canvas that is not made is told why, and none is left behind: a taken name, an asker
+/// with no create line, and a parent whose own lines do not reach the web host it names.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_canvas_that_cannot_be_made_is_refused() {
+    let (h, dir) = world("new-refused").await;
+    let new = |name: &str| json!({"type": "new_canvas", "name": name});
+    let r = op(&h, MAIN, new("b")).await;
+    refused(&r, "bad_arg", "a canvas `canvas_b` already exists");
+    outsider(&h, json!(["new_canvas"])).await;
+    let r = as_side(&h, new("theirs")).await;
+    assert_eq!(r["reason"], "bad_arg", "{r}");
+    assert!(!h.kernel.exists("canvas_theirs"));
+    // the child would hold `reflect` on it, and the parent holds none to hand out
+    let r = op(
+        &h,
+        "kernel",
+        json!({"type": "update_agent", "id": MAIN, "web_id": "memory"}),
+    )
+    .await;
+    assert!(r.get("error").is_none(), "{r}");
+    let r = op(&h, MAIN, new("w")).await;
+    refused(&r, "bad_arg", "could not create `canvas_w`: ");
+    assert!(!h.kernel.exists("canvas_w"));
+    assert_eq!(tree::canvases(&h), [OTHER, MAIN]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// With no root there is nothing to call through: a verb is refused, and `reflect` still
+/// says what the bundle is, with no URL.
+#[tokio::test]
+async fn a_canvas_in_a_kernel_with_no_root_answers_reflect_only() {
+    let k = Arc::new(Kernel::new());
+    let me = AgentId::from(MAIN);
+    let r = CanvasBundle
+        .handle(&me, verbs::Call::Canvases(verbs::Canvases {}), &k)
+        .await
+        .unwrap()
+        .expect("an answer");
+    refused(&r, "not_found", "canvas: the kernel has no root");
+    let ask = <verbs::Call as fantastic_kernel::verbs::Parse>::parse(
+        MAIN,
+        &json!({"type": "reflect"}),
+        &[],
+    )
+    .expect("a reflect");
+    let r = CanvasBundle
+        .handle(&me, ask, &k)
+        .await
+        .unwrap()
+        .expect("an answer");
+    assert_eq!(r["handler_module"], HANDLER_MODULE, "{r}");
+    assert!(r.get("url").is_none(), "{r}");
 }
