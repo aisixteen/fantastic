@@ -1139,3 +1139,18 @@ fn a_replacing_register_moves_the_subtree() {
     assert!(!k.may_call(&aid("t1_lead"), "anything", &aid("leaf")));
     assert!(k.may_call(&aid("files"), "anything", &aid("leaf")));
 }
+
+/// A writer editing the lines of an agent that is gone is told what any caller is told of
+/// an id it cannot see: nothing of whether it ever was.
+#[test]
+fn the_lines_of_a_missing_agent_are_refused_with_the_unknown_answer() {
+    let k = v9();
+    let nothing = json!({});
+    let line = json!({"t1_exec": {"call": ["read"]}});
+    for new in [&nothing, &line] {
+        assert_eq!(
+            super::glue::check_can_edit(&k, &aid("t1_lead"), &aid("gone"), &nothing, new),
+            Err(k.unknown_to(Some(&aid("t1_lead")), "gone"))
+        );
+    }
+}

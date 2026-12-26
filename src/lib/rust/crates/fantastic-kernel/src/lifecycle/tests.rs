@@ -3938,3 +3938,98 @@ async fn a_deleted_id_leaves_the_lines_a_create_line_forces() {
         json!({"other": {"call": ["get"]}})
     );
 }
+
+/// Two lines of one holder that force different values on a field leave no child both
+/// allow: refused by the field's name, and nothing is made.
+#[tokio::test]
+async fn two_create_lines_that_force_different_values_make_nothing() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = mk_v9_kernel(&tmp);
+    op_create(&k, "kernel", "area", "counting.tools", Value::Null).await;
+    op_create(&k, "area", "hub", "counting.tools", Value::Null).await;
+    let forces = |model: &str| {
+        create_line(
+            json!(["*"]),
+            json!({"chatlike": {"model": model, "temperature": "*"}}),
+        )
+    };
+    op_create(
+        &k,
+        "kernel",
+        "maker",
+        "counting.tools",
+        json!({"area": forces("one"), "hub": forces("two")}),
+    )
+    .await;
+    let make = |parent: &str, id: &str| json!({"type": "create_agent", "parent_id": parent, "handler_module": "chatlike", "id": id});
+    // under `hub` both lines reach
+    let r = send_as(&k, "maker", "kernel", make("hub", "c1")).await;
+    assert_eq!(
+        r,
+        json!({
+            "error": "create_agent: two lines force different values on 'model'",
+            "reason": "bad_arg",
+            "arg": "model",
+        })
+    );
+    assert!(!k.exists("c1"));
+    // under `area` only one does
+    let r = send_as(&k, "maker", "kernel", make("area", "c2")).await;
+    assert_eq!(r["id"], "c2", "{r}");
+    assert_eq!(meta_of(&k, "c2")["model"], "one");
+}
+
+#[tokio::test]
+async fn the_asker_check_refuses_a_missing_parent_and_a_can_outside_the_legal_shape() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = mk_v9_kernel(&tmp);
+    op_create(&k, "kernel", "hub", "counting.tools", Value::Null).await;
+    op_create(
+        &k,
+        "kernel",
+        "asker",
+        "counting.tools",
+        json!({"hub": create_line(json!(["*"]), json!("*"))}),
+    )
+    .await;
+    let record = json!({"handler_module": "counting.tools", "id": "c1"});
+    let r = asker_check(&k, Some("asker"), "hub", "nowhere", record.clone()).await;
+    assert_eq!(
+        r.unwrap_err(),
+        k.unknown_to(Some(&AgentId::from("asker")), "nowhere")
+    );
+    // the operator is told the same, with no line of its own to list
+    let r = asker_check(&k, None, "hub", "nowhere", record.clone()).await;
+    assert_eq!(r.unwrap_err(), crate::refusal::unknown_agent("nowhere"));
+
+    let mut with_can = record;
+    with_can["can"] = json!({"hub": {"fly": 1}});
+    let r = asker_check(&k, Some("asker"), "hub", "hub", with_can)
+        .await
+        .unwrap_err();
+    assert_eq!(r["reason"], "invalid_meta", "{r}");
+    assert!(
+        r["error"].as_str().unwrap().starts_with("can['hub']"),
+        "{r}"
+    );
+}
+
+#[tokio::test]
+async fn no_agent_is_created_under_the_operators_name() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = mk_v9_kernel(&tmp);
+    let r = op_send(
+        &k,
+        json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "counting.tools", "id": "kernel"}),
+    )
+    .await;
+    assert_eq!(
+        r,
+        json!({
+            "error": "create_agent: id must be a name other than the reserved 'kernel'",
+            "reason": "bad_arg",
+            "arg": "id",
+        })
+    );
+    assert_eq!(k.agent_ids().len(), 1, "only the root");
+}

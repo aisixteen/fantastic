@@ -524,3 +524,56 @@ fn a_call_with_nothing_to_read_is_not_copied() {
         verbs::Args::Owned(_)
     ));
 }
+
+/// A number that need not be whole is held to every limit declared on it, the open ones
+/// included, given as a number or as text.
+#[test]
+fn a_number_is_held_to_its_open_and_closed_limits() {
+    let schema = json!({"type": "object", "additionalProperties": false, "properties": {
+        "share": {"type": "number", "minimum": 0, "exclusiveMaximum": 1},
+        "secs": {"type": "number", "exclusiveMinimum": 0, "maximum": 2.5},
+    }});
+    let takes = |arg: &str, v: Value| validate("v", &schema, &json!({ arg: v })).is_ok();
+    for (arg, ok, not) in [
+        (
+            "share",
+            [json!(0), json!(0.999), json!("0.5")],
+            [json!(-0.001), json!(1), json!("1.0")],
+        ),
+        (
+            "secs",
+            [json!(0.001), json!(2.5), json!("2")],
+            [json!(0), json!(2.6), json!("0")],
+        ),
+    ] {
+        for v in ok {
+            assert!(takes(arg, v.clone()), "{arg}: {v}");
+        }
+        for v in not {
+            assert!(!takes(arg, v.clone()), "{arg}: {v}");
+        }
+        assert!(!takes(arg, json!(true)), "{arg}: a flag is no number");
+        assert!(!takes(arg, json!(null)), "{arg}: null is no number");
+    }
+}
+
+/// Under `oneOf` an object that two shapes take is refused: which one was meant is not
+/// for the engine to guess. Under `anyOf` it is taken.
+#[test]
+fn an_object_that_fits_two_shapes_is_refused_where_exactly_one_is_taken() {
+    let shapes = json!([
+        {"type": "object", "additionalProperties": false, "properties": {"a": {"type": "integer"}}},
+        {"type": "object", "additionalProperties": false,
+         "properties": {"a": {"type": "integer"}, "b": {"type": "integer"}}},
+    ]);
+    let schema = |key: &str| json!({"type": "object", "properties": {"how": {key: shapes}}});
+    let r = validate("v", &schema("oneOf"), &json!({"how": {"a": 1}})).unwrap_err();
+    assert_eq!(r["reason"], "bad_arg");
+    assert_eq!(r["arg"], "how");
+    assert_eq!(
+        r["error"],
+        "v: argument 'how' must match exactly one shape, got dict"
+    );
+    assert!(validate("v", &schema("oneOf"), &json!({"how": {"a": 1, "b": 2}})).is_ok());
+    assert!(validate("v", &schema("anyOf"), &json!({"how": {"a": 1}})).is_ok());
+}
