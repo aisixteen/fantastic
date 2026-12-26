@@ -2293,6 +2293,8 @@ async fn a_schedule_made_during_a_tick_is_kept_and_so_is_the_tick() {
             wait_for(ticked, 5.0).await,
             "round {round}: the tick is lost"
         );
+        // the list says so before the file does: the tick has written once its turn is free
+        drop(change_turn(&sch, &kernel).await);
         stop_tick(&kernel, &sch).await;
         let kept = listed_and_stored(&kernel, &sch, round).await;
         for r in &made {
