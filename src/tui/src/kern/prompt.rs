@@ -86,4 +86,44 @@ mod tests {
         ));
         assert!(!is_missing(&json!({"error": "no reason"})));
     }
+
+    /// The file is seeded with the default when it is missing, and left alone when it is
+    /// there or cannot be read.
+    #[tokio::test]
+    async fn the_prompt_file_is_written_only_when_it_is_missing() {
+        use crate::kern::scripted::{host, Scripted};
+        let missing = json!({"error": "no such file", "reason": "not_found"});
+        for (tag, read, writes) in [
+            ("missing", missing, 1),
+            ("there", json!({"content": "mine"}), 0),
+            (
+                "denied",
+                json!({"error": "denied", "reason": "not_allowed"}),
+                0,
+            ),
+        ] {
+            let (bridge, asked) = Scripted::new(json!({"read": read}));
+            let (h, dir) = host(
+                &format!("prompt-{tag}"),
+                json!({"store_id": "store"}),
+                &[("store", "file_bridge.tools", json!({}))],
+                vec![("file_bridge.tools", bridge)],
+            );
+            assert_eq!(ensure(&h).await, Ok(()));
+            drop(h);
+            let calls = asked.all().await;
+            assert_eq!(calls[0].1, json!({"type": "read", "path": FILE}), "{tag}");
+            let written: Vec<_> = calls[1..].iter().map(|(_, p)| p.clone()).collect();
+            let seed = json!({"type": "write", "path": FILE, "bytes": DEFAULT});
+            assert_eq!(written, vec![seed; writes], "{tag}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_root_with_no_store_has_no_prompt_file() {
+        let (h, dir) = crate::kern::scripted::host("prompt-none", json!({}), &[], vec![]);
+        assert!(ensure(&h).await.unwrap_err().contains("no `store_id`"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

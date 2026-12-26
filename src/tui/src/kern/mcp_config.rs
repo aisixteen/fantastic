@@ -111,4 +111,47 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// The check after the leg's boot: no leg, no bridge and a write that failed are each
+    /// said; a leg that reports no error is fine.
+    #[tokio::test]
+    async fn a_config_that_could_not_be_written_is_said() {
+        use crate::kern::scripted::{host, Scripted};
+        use fantastic_host::{cps::run, find::MCP_LEG};
+        let leg = ("leg", MCP_LEG, json!({"file_bridge_id": "cfg"}));
+        let bridge = ("cfg", "file_bridge.tools", json!({}));
+        let failed = json!({"mcp_config_error": "read only"});
+        for (tag, agents, reflect, want) in [
+            (
+                "none",
+                vec![],
+                json!({}),
+                Err("the tree holds no `web_mcp.tools` agent"),
+            ),
+            (
+                "no-bridge",
+                vec![leg.clone()],
+                json!({}),
+                Err("`leg`'s bridge `cfg` is not in the tree"),
+            ),
+            (
+                "failed",
+                vec![leg.clone(), bridge.clone()],
+                failed,
+                Err(".mcp.json: read only"),
+            ),
+            ("fine", vec![leg, bridge], json!({"id": "leg"}), Ok(())),
+        ] {
+            let (stand_in, _) = Scripted::new(json!({"reflect": reflect}));
+            let (h, dir) = host(
+                &format!("mcp-config-{tag}"),
+                json!({}),
+                &agents,
+                vec![(MCP_LEG, stand_in)],
+            );
+            let got = run(|d| check(&h, d)).await;
+            assert_eq!(got, want.map_err(str::to_string), "{tag}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
 }

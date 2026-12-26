@@ -165,4 +165,72 @@ mod tests {
             "only the root's own children: {body}"
         );
     }
+
+    /// The readme is written whatever the MCP config's state is: it names the file, or why
+    /// there is none.
+    #[tokio::test]
+    async fn the_readme_names_the_mcp_config_or_why_there_is_none() {
+        use crate::kern::scripted::{host, Scripted};
+        use fantastic_host::find::MCP_LEG;
+        const BRIDGE: &str = "file_bridge.tools";
+        let store = ("store", BRIDGE, json!({}));
+        let leg = ("leg", MCP_LEG, json!({"file_bridge_id": "cfg"}));
+        let cfg = ("cfg", BRIDGE, json!({}));
+        let file = Path::new("/s/cfg").join(".mcp.json").display().to_string();
+        for (tag, agents, root, says) in [
+            (
+                "no-leg",
+                vec![store.clone()],
+                json!({}),
+                "(the tree holds no `web_mcp.tools` agent)",
+            ),
+            (
+                "no-bridge",
+                vec![store.clone(), leg.clone()],
+                json!({}),
+                "(the `cfg` agent is missing)",
+            ),
+            (
+                "no-root",
+                vec![store.clone(), leg.clone(), cfg.clone()],
+                json!({}),
+                "(the `cfg` agent has no root)",
+            ),
+            (
+                "named",
+                vec![store, leg, cfg],
+                json!({"root": "/s/cfg"}),
+                file.as_str(),
+            ),
+        ] {
+            let (bridge, asked) = Scripted::new(json!({"reflect": root}));
+            let (h, dir) = host(
+                &format!("readme-{tag}"),
+                json!({"store_id": "store"}),
+                &agents,
+                vec![(BRIDGE, bridge)],
+            );
+            let done = write_readme(&h, Path::new("/s"), Path::new("/w")).await;
+            assert_eq!(done, Ok(()));
+            drop(h);
+            let calls = asked.all().await;
+            let written: Vec<_> = calls.iter().filter(|c| c.1["type"] == "write").collect();
+            let [(to, p)] = written.as_slice() else {
+                panic!("{tag}: written once: {calls:?}");
+            };
+            assert_eq!((to.as_str(), &p["path"]), ("store", &json!("readme.md")));
+            let body = p["bytes"].as_str().unwrap();
+            assert!(body.contains(&format!("- `.mcp.json`: `{says}`")), "{body}");
+            assert!(body.contains("- `store` (file_bridge.tools)"), "{body}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_root_with_no_store_has_no_readme() {
+        let (h, dir) = crate::kern::scripted::host("readme-none", json!({}), &[], vec![]);
+        let e = write_readme(&h, &dir, &dir).await.unwrap_err();
+        assert!(e.contains("no `store_id`"), "{e}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
