@@ -499,7 +499,7 @@ mod tests {
                 2,
             ),
         ] {
-            let (h, dir, mut asked) = world(&format!("open-{tag}"), replies);
+            let (h, dir, mut asked) = world(&format!("open-refused-{tag}"), replies);
             let e = run(|d| open(&h, id, 80, 24, d)).await.unwrap_err();
             assert_eq!(e, says);
             assert_eq!(

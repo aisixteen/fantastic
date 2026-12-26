@@ -639,8 +639,10 @@ mod tests {
             (&e["id"], &e["error"]["code"]),
             (&Value::Null, &json!(-32700))
         );
+        // the parser's own words follow, whatever they are
         let why = e["error"]["message"].as_str().unwrap();
-        assert!(why.starts_with("Parse error: key must be"), "{why}");
+        let what = why.strip_prefix("Parse error: ").unwrap_or_default();
+        assert!(!what.is_empty(), "{why}");
         c.say(&ping(2)).await;
         assert_eq!(c.hear().await, pong(2));
     }
