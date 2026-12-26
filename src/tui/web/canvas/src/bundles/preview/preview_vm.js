@@ -2,7 +2,7 @@ import { ViewModel, computed, signal, untracked } from "../../client/vm.js";
 import { isRefusal, readAll, readBytes, said } from "../files/file_bridge.js";
 import { inRoot, nameOf, norm, parentOf, wire } from "../files/paths.js";
 import { crumbs, kindOf, metaOf, noViewHandler } from "./header_model.js";
-import { parseMarkdown, dirOf } from "./markdown.js";
+import { parseMarkdown, dirOf } from "../markdown/markdown.js";
 import { HIGHLIGHT_MAX, IMAGE_MAX, PAGE_LINES, PDF_MAX, extOf, human, mimeOf, modeFor, refine, targetOf, zoomed } from "./preview_model.js";
 
 // THE PREVIEWER'S VIEW-MODEL (#1100): what the preview cell is bound to and the file it loads and

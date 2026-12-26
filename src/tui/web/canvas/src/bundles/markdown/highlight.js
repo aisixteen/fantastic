@@ -1,4 +1,4 @@
-// A SMALL SYNTAX LEXER for the previewer and the editor — a regex scan, not a
+// A SMALL SYNTAX LEXER for the previewer and the code blocks of a Markdown text — a regex scan, not a
 // parser: it colours keywords, strings, comments, numbers and types well enough
 // to read code. Linear, never backtracking across lines: a string left open runs
 // to the end of its line, a block comment to the end of the file. Invariant: the
@@ -14,7 +14,17 @@ const EXT = {
 export function langOf(name) {
   const i = name.lastIndexOf(".");
   if (i <= 0) return "plain";
-  return EXT[name.slice(i + 1).toLowerCase()] ?? "plain";
+  const ext = name.slice(i + 1).toLowerCase();
+  return Object.hasOwn(EXT, ext) ? EXT[ext] : "plain";
+}
+
+/** The names a code block's language goes by, past the file extensions. */
+const NAMES = { javascript: "ts", typescript: "ts", python: "py", python3: "py", rust: "rs", shell: "sh", console: "sh", json5: "json" };
+
+/** The language a code block names (```` ```python ````), `plain` when it is none of these. */
+export function langNamed(name) {
+  const n = name.toLowerCase();
+  return Object.hasOwn(NAMES, n) ? NAMES[n] : langOf(`x.${n}`);
 }
 
 const words = (s) => new Set(s.split(" "));
@@ -128,4 +138,21 @@ export function tokens(src, lang) {
     i++;
   }
   return out;
+}
+
+const KIND = { kw: "kw", str: "str", com: "com", num: "num", type: "type", punct: "punct" };
+
+/** Highlighted source as nodes in `into`: spans of the token classes, the text exactly as given. */
+export function highlighted(src, lang, doc, into) {
+  for (const t of tokens(src, lang)) {
+    const k = KIND[t.k];
+    if (k === undefined) {
+      into.appendChild(doc.createTextNode(t.t));
+    } else {
+      const s = doc.createElement("span");
+      s.className = `tk-${k}`;
+      s.textContent = t.t;
+      into.appendChild(s);
+    }
+  }
 }

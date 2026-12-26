@@ -1,4 +1,6 @@
 import { ViewModel, batch, computed, effect, signal, untracked } from "@fantastic/client/vm.js";
+import { parseMarkdown, renderMarkdown, selectedSource } from "@fantastic/markdown/markdown.js";
+import { markdownCss } from "@fantastic/markdown/styles.js";
 
 // THE CHAT'S RENDERER (`ai_chat.tools`): the conversation, drawn in the chat's frame. An ES module
 // the page mounts (`export function mount(ctx)`, no build): its DOM lives in the frame's shadow
@@ -58,7 +60,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 .earlier[hidden]{display:none}
 .earlier:disabled{opacity:.5;cursor:default}
 .msg{padding:8px 12px;border-radius:var(--fc-radius-bubble);white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%;min-width:0;box-sizing:border-box;box-shadow:var(--fc-shadow-bubble);background:var(--fc-color-surface-bubble)}
-.msg code{font:12px var(--fc-font-family-mono);padding:1px 5px;border-radius:var(--fc-radius-chip);background:var(--fc-color-surface-well)}
+.msg>.md{overflow-x:auto;overflow-y:hidden}
 .who.user .msg{background:var(--fc-color-surface-bubble-user)}
 .who.muted{align-self:flex-start;align-items:flex-start}
 .who.muted .msg{background:var(--fc-color-surface-well);color:var(--fc-color-text-muted);box-shadow:none;font:12px/1.45 var(--fc-font-family-mono)}
@@ -489,17 +491,6 @@ export function lineShown(line, nowMs) {
 }
 // the meta line over a message from another agent
 export function metaOf(sender, name) { return sender && sender !== "user" ? sender + " to " + name : ""; }
-// `code` spans of a text, in order: [{text, code}]
-export function codeSpans(text) {
-  var out = [], re = /`([^`\n]+)`/g, at = 0, m;
-  while ((m = re.exec(text)) !== null) {
-    if (m.index > at) out.push({ text: text.slice(at, m.index), code: false });
-    out.push({ text: m[1], code: true });
-    at = m.index + m[0].length;
-  }
-  if (at < text.length) out.push({ text: text.slice(at), code: false });
-  return out;
-}
 // a digest cuts a long message at 120 characters; the loaded head holds it whole
 var CUT = 120;
 export function bodyOf(m, texts) {
@@ -1594,22 +1585,14 @@ export function render(root, vm) {
     if (txt !== undefined) e.textContent = txt;
     return e;
   };
-  // a message's words: `code` spans of an agent's text become chips; the text itself stays whole
-  const fill = (node, txt, role) => {
-    node.textContent = "";
-    if (role !== "assistant") {
-      node.textContent = txt;
-      return;
-    }
-    codeSpans(txt).forEach((sp) => {
-      if (!sp.code) {
-        node.append(document.createTextNode(sp.text));
-        return;
-      }
-      const c = el("code", "", sp.text);
-      c.dataset.part = "code";
-      node.append(c);
-    });
+  // an agent's words, drawn as the Markdown and the math they are written in (#1353); `texts`
+  // keeps each as it was written, for a copy
+  const texts = new WeakMap();
+  const chip = (c) => { c.dataset.part = "code"; };
+  const drawText = (node, txt) => {
+    const had = texts.get(node), md = renderMarkdown(parseMarkdown(txt), document, { code: chip }, had && had.md);
+    if (!had) node.appendChild(md);
+    texts.set(node, { md, txt });
   };
   const passCostNode = (tag, cost) => {
     const pc = el(tag, "pass-cost", cost);
@@ -1623,7 +1606,9 @@ export function render(root, vm) {
     w.appendChild(m);
     // a job's end or a late reply is as long as its output: cut as a tool's text is
     if (muted) folded(el, m, txt).forEach((n) => w.appendChild(n));
-    else fill(m, txt, role);
+    // a person's own words stand as they were typed
+    else if (role === "assistant" || meta) drawText(m, txt);
+    else m.textContent = txt;
     if (cost) w.appendChild(passCostNode("div", cost));
     return w;
   };
@@ -1655,7 +1640,7 @@ export function render(root, vm) {
     if (!e.live) return { node: w };
     const m = w.querySelector(".msg");
     const off = effect(() => {
-      fill(m, e.text.value, "assistant");
+      drawText(m, e.text.value);
       const why = e.notSent.value;
       if (why) {
         m.classList.add("not-sent");
@@ -1952,6 +1937,38 @@ export function render(root, vm) {
   let held = dialog.scrollHeight;
   // a reader's scroll is judged against the height it sees, and that height is the one held: a
   // height that changed with no mutation (a late image, a font) is never read as growth later
+  // A COPY gives a drawn message as it was written (#1353), not the signs' places on the screen.
+  // The selection is read through the shadow root the frame is drawn in; with none of a drawn
+  // message in it, the browser copies as it does
+  const holds = (range, n) => {
+    const r = document.createRange();
+    r.selectNodeContents(n);
+    if (r.comparePoint(range.startContainer, range.startOffset) >= 0) r.setStart(range.startContainer, range.startOffset);
+    if (!r.collapsed && r.comparePoint(range.endContainer, range.endOffset) <= 0) r.setEnd(range.endContainer, range.endOffset);
+    return r.toString();
+  };
+  const copied = () => {
+    const sel = document.getSelection(), [at] = (sel && sel.getComposedRanges && sel.getComposedRanges({ shadowRoots: [root] })) || [];
+    if (!at || !dialog.contains(at.startContainer) || !dialog.contains(at.endContainer)) return "";
+    const range = document.createRange();
+    range.setStart(at.startContainer, at.startOffset);
+    range.setEnd(at.endContainer, at.endOffset);
+    let drawn = false;
+    const parts = [...dialog.children].filter((n) => range.intersectsNode(n)).map((n) => {
+      const m = n.querySelector(".msg"), was = m && texts.get(m);
+      if (!was) return holds(range, n.tagName === "DETAILS" && !n.open ? n.firstElementChild : n);
+      const src = selectedSource(was.md, was.txt, range);
+      if (src !== "") drawn = true;
+      return src;
+    });
+    return drawn ? parts.filter((t) => t !== "").join("\n\n") : "";
+  };
+  dialog.addEventListener("copy", (e) => {
+    const src = copied();
+    if (src === "") return;
+    e.clipboardData.setData("text/plain", src);
+    e.preventDefault();
+  });
   dialog.addEventListener("scroll", () => {
     held = dialog.scrollHeight;
     vm.scrolled(dialog.scrollTop, held, dialog.clientHeight);
@@ -1996,7 +2013,7 @@ export function render(root, vm) {
  *  returns the unmount (the model stays with the page). */
 export function attach(ctx, services) {
   const style = document.createElement("style");
-  style.textContent = (typeof ctx.page.skin === "string" ? ctx.page.skin + "\n" : "") + STYLE;
+  style.textContent = (typeof ctx.page.skin === "string" ? ctx.page.skin + "\n" : "") + markdownCss() + STYLE;
   ctx.root.appendChild(style);
   ctx.body.innerHTML = MARKUP;
   const vm = new ChatVM({ agent: ctx.agent, id: ctx.id, page: ctx.page, state: services.state, clock: services.clock });

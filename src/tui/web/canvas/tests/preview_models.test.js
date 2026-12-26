@@ -1,8 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { bare } from "./markdown_ast.js";
 import { HIGHLIGHT_MAX, PAGE_LINES, TEXT_MAX, extOf, human, modeFor, refine, refused, targetOf, wheelBy, zoomed } from "../src/bundles/preview/preview_model.js";
-import { parseInline, parseMarkdown, renderMarkdown, linkKind, resolveRel, dirOf } from "../src/bundles/preview/markdown.js";
-import { langOf, tokens } from "../src/bundles/preview/highlight.js";
+import { parseInline, parseMarkdown, renderMarkdown, linkKind, resolveRel, dirOf } from "../src/bundles/markdown/markdown.js";
+import { langOf, tokens } from "../src/bundles/markdown/highlight.js";
 
 // THE PREVIEWER'S PURE MODELS (read only): the mode of a path, the
 // markdown parser and renderer (through a tiny DOM that records what was made)
@@ -70,20 +71,20 @@ test("preview model: sizes are said in bytes, KiB and MiB; an unknown size says 
 
 // ─── the markdown parser ───────────────────────────────────────────────────
 
-test("markdown: headings (closing hashes come off), rules, quotes (lazy lines too), and paragraphs that join their lines", () => {
+test("markdown: headings (closing hashes come off), rules, quotes (lazy lines too), and paragraphs that keep their line ends", () => {
   const ast = parseMarkdown("## Title ##\n\n---\n\n> one\n> two\n\nfirst\nsecond\n\n# \n");
-  assert.deepEqual(ast[0], { t: "heading", level: 2, c: [{ t: "text", v: "Title" }] });
-  assert.deepEqual(ast[1], { t: "hr" });
-  assert.deepEqual(ast[2], { t: "quote", c: [{ t: "para", c: [{ t: "text", v: "one two" }] }] });
-  assert.deepEqual(ast[3], { t: "para", c: [{ t: "text", v: "first second" }] });
-  assert.deepEqual(ast[4], { t: "heading", level: 1, c: [] }, "an empty heading is a heading with nothing in it");
+  assert.deepEqual(bare(ast[0]), { t: "heading", level: 2, c: [{ t: "text", v: "Title" }] });
+  assert.deepEqual(bare(ast[1]), { t: "hr" });
+  assert.deepEqual(bare(ast[2]), { t: "quote", c: [{ t: "para", c: [{ t: "text", v: "one\ntwo" }] }] });
+  assert.deepEqual(bare(ast[3]), { t: "para", c: [{ t: "text", v: "first\nsecond" }] });
+  assert.deepEqual(bare(ast[4]), { t: "heading", level: 1, c: [] }, "an empty heading is a heading with nothing in it");
 });
 
 test("markdown: fenced code keeps its body verbatim; a tilde fence works; an unterminated fence runs to the end", () => {
   const ast = parseMarkdown("```ts\nconst a = 1;\n  indented\n```\n\n~~~\nplain\n~~~\n\n```\nopen to the end");
-  assert.deepEqual(ast[0], { t: "code", lang: "ts", v: "const a = 1;\n  indented" });
-  assert.deepEqual(ast[1], { t: "code", lang: "", v: "plain" });
-  assert.deepEqual(ast[2], { t: "code", lang: "", v: "open to the end" });
+  assert.deepEqual(bare(ast[0]), { t: "code", lang: "ts", v: "const a = 1;\n  indented" });
+  assert.deepEqual(bare(ast[1]), { t: "code", lang: "", v: "plain" });
+  assert.deepEqual(bare(ast[2]), { t: "code", lang: "", v: "open to the end" });
 });
 
 test("markdown: bullet and ordered lists; nested by indent; a blank line between items keeps one list; an ordered and a bullet list are two lists", () => {
@@ -92,7 +93,7 @@ test("markdown: bullet and ordered lists; nested by indent; a blank line between
   const bullets = ast[0];
   assert.equal(bullets.ordered, false);
   assert.equal(bullets.items.length, 3, "a, b and c: the blank line between b and c keeps the list");
-  const nested = bullets.items[0][1];
+  const nested = bullets.items[0].c[1];
   assert.equal(nested.t, "list");
   assert.equal(nested.items.length, 2);
   const ordered = ast[1];
@@ -104,45 +105,45 @@ test("markdown: an item's lazy continuation joins its paragraph; a blank line in
   const ast = parseMarkdown("- first line\ncontinued lazily\n\n  second para\n- next");
   const l = ast[0];
   assert.equal(l.items.length, 2);
-  const first = l.items[0];
+  const first = l.items[0].c;
   assert.equal(first.length, 2, "two paragraphs inside the first item");
-  assert.deepEqual(first[0], { t: "para", c: [{ t: "text", v: "first line continued lazily" }] });
-  assert.deepEqual(first[1], { t: "para", c: [{ t: "text", v: "second para" }] });
+  assert.deepEqual(bare(first[0]), { t: "para", c: [{ t: "text", v: "first line\ncontinued lazily" }] });
+  assert.deepEqual(bare(first[1]), { t: "para", c: [{ t: "text", v: "second para" }] });
 });
 
 test("markdown: a simple table has its head and its rows; a line with a bar and no separator is a paragraph", () => {
   const ast = parseMarkdown("| a | b |\n| - | :-: |\n| 1 | 2 |\n| 3 | 4 |\n\n| just | text |");
   assert.equal(ast[0].t, "table");
   const t = ast[0];
-  assert.equal(t.head.length, 2);
+  assert.equal(t.head.cells.length, 2);
   assert.equal(t.rows.length, 2);
-  assert.deepEqual(t.rows[1][0], [{ t: "text", v: "3" }]);
+  assert.deepEqual(bare(t.rows[1].cells[0]), [{ t: "text", v: "3" }]);
   assert.equal(ast[1].t, "para");
 });
 
 test("markdown: a bar on its own line with no separator under it is a paragraph; the parse of an empty document is empty", () => {
-  assert.deepEqual(parseMarkdown("a | b"), [{ t: "para", c: [{ t: "text", v: "a | b" }] }]);
-  assert.deepEqual(parseMarkdown(""), []);
-  assert.deepEqual(parseMarkdown("\r\n\r\n"), []);
-  assert.deepEqual(parseMarkdown("one\r\ntwo"), [{ t: "para", c: [{ t: "text", v: "one two" }] }], "CRLF is read as LF");
+  assert.deepEqual(bare(parseMarkdown("a | b")), [{ t: "para", c: [{ t: "text", v: "a | b" }] }]);
+  assert.deepEqual(bare(parseMarkdown("")), []);
+  assert.deepEqual(bare(parseMarkdown("\r\n\r\n")), []);
+  assert.deepEqual(bare(parseMarkdown("one\r\ntwo")), [{ t: "para", c: [{ t: "text", v: "one\ntwo" }] }], "CRLF is read as LF");
 });
 
 test("markdown: inline: escapes, code spans, images and links with titles, emphasis and strong, and markers that are text", () => {
-  assert.deepEqual(parseInline("\\*not\\* \\# ok"), [{ t: "text", v: "*not* # ok" }]);
-  assert.deepEqual(parseInline("a `x*y` b"), [{ t: "text", v: "a " }, { t: "code", v: "x*y" }, { t: "text", v: " b" }]);
-  assert.deepEqual(parseInline("open ` tick"), [{ t: "text", v: "open ` tick" }], "an unclosed backtick is text");
-  assert.deepEqual(parseInline("![alt text](img.png \"title\")"), [{ t: "image", src: "img.png", alt: "alt text" }]);
-  assert.deepEqual(parseInline("![x](a.png"), [{ t: "text", v: "![x](a.png" }], "an image that is not closed is text");
-  assert.deepEqual(parseInline("[l](http://x.y \"t\")"), [{ t: "link", href: "http://x.y", c: [{ t: "text", v: "l" }] }]);
-  assert.deepEqual(parseInline("[open"), [{ t: "text", v: "[open" }]);
-  assert.deepEqual(parseInline("**bold** and __also__"), [{ t: "strong", c: [{ t: "text", v: "bold" }] }, { t: "text", v: " and " }, { t: "strong", c: [{ t: "text", v: "also" }] }]);
-  assert.deepEqual(parseInline("**"), [{ t: "text", v: "**" }], "an empty strong is text");
-  assert.deepEqual(parseInline("*em* and *x"), [{ t: "em", c: [{ t: "text", v: "em" }] }, { t: "text", v: " and *x" }]);
-  assert.deepEqual(parseInline("snake_case_name"), [{ t: "text", v: "snake_case_name" }], "snake_case is not emphasis");
-  assert.deepEqual(parseInline("_em_ here"), [{ t: "em", c: [{ t: "text", v: "em" }] }, { t: "text", v: " here" }]);
-  assert.deepEqual(parseInline("a * b"), [{ t: "text", v: "a * b" }], "a star with a space after it is text");
-  assert.deepEqual(parseInline("*"), [{ t: "text", v: "*" }]);
-  assert.deepEqual(parseInline(""), []);
+  assert.deepEqual(bare(parseInline("\\*not\\* \\# ok")), [{ t: "text", v: "*not* # ok" }]);
+  assert.deepEqual(bare(parseInline("a `x*y` b")), [{ t: "text", v: "a " }, { t: "code", v: "x*y" }, { t: "text", v: " b" }]);
+  assert.deepEqual(bare(parseInline("open ` tick")), [{ t: "text", v: "open ` tick" }], "an unclosed backtick is text");
+  assert.deepEqual(bare(parseInline("![alt text](img.png \"title\")")), [{ t: "image", href: "img.png", alt: "alt text" }]);
+  assert.deepEqual(bare(parseInline("![x](a.png")), [{ t: "text", v: "![x](a.png" }], "an image that is not closed is text");
+  assert.deepEqual(bare(parseInline("[l](http://x.y \"t\")")), [{ t: "link", href: "http://x.y", c: [{ t: "text", v: "l" }] }]);
+  assert.deepEqual(bare(parseInline("[open")), [{ t: "text", v: "[open" }]);
+  assert.deepEqual(bare(parseInline("**bold** and __also__")), [{ t: "strong", c: [{ t: "text", v: "bold" }] }, { t: "text", v: " and " }, { t: "strong", c: [{ t: "text", v: "also" }] }]);
+  assert.deepEqual(bare(parseInline("**")), [{ t: "text", v: "**" }], "an empty strong is text");
+  assert.deepEqual(bare(parseInline("*em* and *x")), [{ t: "em", c: [{ t: "text", v: "em" }] }, { t: "text", v: " and *x" }]);
+  assert.deepEqual(bare(parseInline("snake_case_name")), [{ t: "text", v: "snake_case_name" }], "snake_case is not emphasis");
+  assert.deepEqual(bare(parseInline("_em_ here")), [{ t: "em", c: [{ t: "text", v: "em" }] }, { t: "text", v: " here" }]);
+  assert.deepEqual(bare(parseInline("a * b")), [{ t: "text", v: "a * b" }], "a star with a space after it is text");
+  assert.deepEqual(bare(parseInline("*")), [{ t: "text", v: "*" }]);
+  assert.deepEqual(bare(parseInline("")), []);
 });
 
 test("markdown: link schemes: only web, mail, anchors and relative paths are followed; scheme and absolute targets are dropped", () => {
@@ -226,12 +227,12 @@ function render(md, hooks = {}) {
 
 test("markdown render: every block becomes its element; the file's text is text, never markup", () => {
   const r = render("# T\n\n<script>x</script> para\n\n---\n\n> q\n\n```js\nlet a;\n```\n\n- a\n\n1. b\n\n| h |\n| - |\n| c |");
-  assert.match(r.html, /^<div class="pv-md"><h1>T<\/h1>/);
+  assert.match(r.html, /^<div class="md"><h1>T<\/h1>/);
   assert.ok(r.html.includes("<p>&lt;script>") === false, "no entity handling here: the text node holds the markup as text");
   assert.ok(r.html.includes("<p><script>x</script> para</p>"), "the text is a text node, not parsed");
   assert.ok(r.html.includes("<hr></hr>"));
   assert.ok(r.html.includes("<blockquote><p>q</p></blockquote>"));
-  assert.ok(r.html.includes('<pre><code data-lang="js">let a;</code></pre>'));
+  assert.ok(r.html.includes('<pre><code data-lang="js"><span class="tk-kw">let</span> a<span class="tk-punct">;</span></code></pre>'));
   assert.ok(r.html.includes("<ul><li><p>a</p></li></ul>"));
   assert.ok(r.html.includes("<ol><li><p>b</p></li></ol>"));
   assert.ok(r.html.includes("<table><thead><tr><th>h</th></tr></thead><tbody><tr><td>c</td></tr></tbody></table>"));
@@ -247,9 +248,9 @@ test("markdown render: a project image is handed to the hook with its resolved p
   const seen = [];
   const imgs = render("![pic](a.png) ![x](https://e.com/x.png) ![](../../up.png) ![](javascript:x)", { image: (img, path) => seen.push([img.attrs["alt"] ?? "", path]) });
   assert.deepEqual(seen, [["pic", "docs/a.png"]]);
-  assert.ok(imgs.html.includes('<span class="pv-md-noimg">[image: x]</span>'), "a remote image is a placeholder, labelled by its alt text");
-  assert.ok(imgs.html.includes('<span class="pv-md-noimg">[image: ../../up.png]</span>'), "an image that leaves the project is a placeholder");
-  assert.ok(imgs.html.includes('<span class="pv-md-noimg">[image: javascript:x]</span>'));
+  assert.ok(imgs.html.includes('<span class="md-noimg">[image: x]</span>'), "a remote image is a placeholder, labelled by its alt text");
+  assert.ok(imgs.html.includes('<span class="md-noimg">[image: ../../up.png]</span>'), "an image that leaves the project is a placeholder");
+  assert.ok(imgs.html.includes('<span class="md-noimg">[image: javascript:x]</span>'));
 });
 
 test("markdown render: a link to a project file opens it on click (prevented); a remote link opens a new tab, no opener; a dropped scheme is its text", () => {

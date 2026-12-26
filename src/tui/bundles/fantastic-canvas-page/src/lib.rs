@@ -3,7 +3,7 @@
 //! A `canvas_page` agent is a child of a `web` host.
 //! It serves the canvas app from the binary itself: the page's plain-JS module files
 //! (embedded byte-for-byte by `build.rs`; `client/index.js` is the base thin client a
-//! product page imports, `vendor/` holds three and xterm), plus an `index.html` whose
+//! product page imports, `vendor/` holds three, xterm and KaTeX), plus an `index.html` whose
 //! import map names the vendored libraries and whose one module script is `client/boot.js`. The
 //! host's generic `GET /<id>/file/<path>` route pipes them, because this agent
 //! answers the SOURCE verb `read_stream` and declares it on its record (`verbs`).
@@ -48,8 +48,8 @@ static PAGE_FILES: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/page_f
 /// to its file under the page. One file, read here and by the page's node units.
 pub const IMPORT_MAP: &str = include_str!("../../../web/canvas/src/import_map.json");
 
-/// The mount page: the import map, xterm's stylesheet (the terminals copy it into their shadow
-/// roots), and the page's one entry module. Relative, so it loads under whatever id the agent
+/// The mount page: the import map, the stylesheets of xterm and KaTeX (what is drawn in a shadow
+/// root copies them there; KaTeX's fonts load from `vendor/fonts/`), and the page's one entry module. Relative, so it loads under whatever id the agent
 /// was given.
 pub fn index_html() -> &'static str {
     static HTML: OnceLock<String> = OnceLock::new();
@@ -58,7 +58,8 @@ pub fn index_html() -> &'static str {
             "<!doctype html><html><head><meta charset=\"utf-8\"><title>Aisixteen Fantastic · canvas</title>\
              <link rel=\"icon\" type=\"image/png\" href=\"/_assets/favicon.png\">\n\
              <script type=\"importmap\">{}</script>\n\
-             <link rel=\"stylesheet\" href=\"vendor/xterm.css\" data-fantastic-vendor=\"xterm\"></head>\n\
+             <link rel=\"stylesheet\" href=\"vendor/xterm.css\" data-fantastic-vendor=\"xterm\">\n\
+             <link rel=\"stylesheet\" href=\"vendor/katex.min.css\" data-fantastic-vendor=\"katex\"></head>\n\
              <body><script type=\"module\" src=\"client/boot.js\"></script></body></html>\n",
             IMPORT_MAP.trim()
         )
@@ -214,6 +215,8 @@ mod tests {
             "vendor/addon-fit.js",
             "vendor/addon-webgl.js",
             "vendor/signals-core.js",
+            "vendor/katex.mjs",
+            "vendor/katex.min.css",
         ] {
             assert!(f.contains_key(name), "{name} is served: {:?}", f.keys());
         }
@@ -237,6 +240,7 @@ mod tests {
             "@xterm/addon-fit",
             "@xterm/addon-webgl",
             "@preact/signals-core",
+            "katex",
         ] {
             let file = imports[name].as_str().unwrap();
             let file = file.strip_prefix("./").unwrap();
@@ -248,6 +252,32 @@ mod tests {
             "{}",
             index_html()
         );
+    }
+
+    /// KaTeX's stylesheet is linked, and every font it names first (`woff2`, which each browser the
+    /// page runs in takes) is a served file beside it: the page fetches none from outside (#1353).
+    #[test]
+    fn every_font_of_the_katex_stylesheet_is_a_served_file() {
+        assert!(
+            index_html().contains("href=\"vendor/katex.min.css\" data-fantastic-vendor=\"katex\"")
+        );
+        let css = String::from_utf8(files()["vendor/katex.min.css"].clone()).unwrap();
+        let mut fonts = 0;
+        for face in css.split("@font-face{").skip(1) {
+            let first = face
+                .split("src:url(")
+                .nth(1)
+                .expect("a font face has a source");
+            let file = first.split(')').next().unwrap();
+            assert!(file.ends_with(".woff2"), "{file}");
+            assert!(
+                files().contains_key(&format!("vendor/{file}")),
+                "{file} is served"
+            );
+            fonts += 1;
+        }
+        assert_eq!(fonts, 20);
+        assert!(!css.contains("url(http"), "{css}");
     }
 
     /// The specifiers a module imports: each `from "x"`, `import "x"` and `import("x")`.

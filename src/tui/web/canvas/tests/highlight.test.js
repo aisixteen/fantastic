@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { langOf, tokens } from "../src/bundles/preview/highlight.js";
+import { langOf, tokens } from "../src/bundles/markdown/highlight.js";
 
 const SAMPLES = {
   ts: "const x: Map<string, number> = new Map(); // note\n/* a\nblock */ let s = `t ${1}\nmore`; if (x) return 0x1F;\n",
