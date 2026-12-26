@@ -220,6 +220,159 @@ async fn a_call_the_leg_was_not_granted_settles_its_refusal() {
     assert!(k.exists("sleeper"), "nothing was deleted");
 }
 
+/// One request to the leg's core that starts no call: its reply. No task is named and no
+/// settle is pushed.
+async fn asked(core: &McpCore, msg: Value) -> Value {
+    let (push, mut notes) = session();
+    let named = std::sync::atomic::AtomicBool::new(false);
+    let reply = core
+        .handle(
+            &msg,
+            |_| named.store(true, std::sync::atomic::Ordering::SeqCst),
+            push,
+        )
+        .await
+        .expect("a reply");
+    assert!(
+        !named.load(std::sync::atomic::Ordering::SeqCst),
+        "a call was started: {reply}"
+    );
+    assert!(notes.recv().await.is_none(), "a settle was pushed: {reply}");
+    reply
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn initialize_and_ping_answer_the_protocol_and_an_unknown_method_its_error() {
+    let (_k, core) = setup().await;
+    let r = asked(
+        &core,
+        json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}}),
+    )
+    .await;
+    assert_eq!((&r["jsonrpc"], &r["id"]), (&json!("2.0"), &json!(0)), "{r}");
+    let said = &r["result"];
+    assert_eq!(
+        said["protocolVersion"],
+        fantastic_web_mcp::PROTOCOL_VERSION,
+        "{r}"
+    );
+    assert_eq!(
+        said["serverInfo"],
+        json!({"name": "fantastic", "version": "test"}),
+        "the version the carrier gave: {r}"
+    );
+    assert_eq!(
+        said["capabilities"],
+        json!({"tools": {"listChanged": false}}),
+        "{r}"
+    );
+    assert_eq!(said["instructions"], fantastic_web_mcp::INSTRUCTIONS, "{r}");
+
+    // the id goes back as it came, a text one too
+    let r = asked(
+        &core,
+        json!({"jsonrpc": "2.0", "id": "p-1", "method": "ping"}),
+    )
+    .await;
+    assert_eq!(r, json!({"jsonrpc": "2.0", "id": "p-1", "result": {}}));
+
+    let r = asked(
+        &core,
+        json!({"jsonrpc": "2.0", "id": 9, "method": "resources/list"}),
+    )
+    .await;
+    assert_eq!(
+        r,
+        json!({"jsonrpc": "2.0", "id": 9, "error": {"code": -32601,
+               "message": "Method not found: resources/list"}}),
+        "an error, never a result"
+    );
+}
+
+/// A notification and a client's own response are not answered, whatever they name.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_with_no_id_or_no_method_is_not_answered() {
+    let (_k, core) = setup().await;
+    for msg in [
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        json!({"jsonrpc": "2.0", "method": "no/such"}),
+        json!({"jsonrpc": "2.0", "id": 3, "result": {}}),
+    ] {
+        let (push, _notes) = session();
+        assert_eq!(core.handle(&msg, |_| {}, push).await, None, "{msg}");
+    }
+}
+
+/// The `reflect` tool is one reflect of its target, sent as the leg.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_reflect_tool_settles_with_the_targets_own_answer() {
+    let (_k, core) = setup().await;
+    let msg = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": "reflect", "arguments": {"target": "sleeper"}}});
+    let (push, mut notes) = session();
+    let reply = core.handle(&msg, |_| {}, push).await.expect("a reply");
+    assert_eq!(ack(&reply)["status"], "accepted", "{reply}");
+    let note = notes.recv().await.expect("the settle notification");
+    let rows = note["params"]["data"]["outcomes"].as_array().expect("rows");
+    assert_eq!(rows.len(), 1, "{note}");
+    assert_eq!(rows[0]["result"]["id"], "sleeper", "{note}");
+}
+
+/// A tool this server has not, and arguments a tool refuses, are tool errors a client's
+/// model reads (`isError`), not protocol errors; nothing is sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unknown_tool_and_refused_arguments_are_tool_errors() {
+    let (_k, core) = setup().await;
+    for (params, says) in [
+        (
+            json!({"name": "create_agent", "arguments": {}}),
+            "unknown tool `create_agent` — this server has `reflect` and `send`",
+        ),
+        (
+            json!({}),
+            "unknown tool `` — this server has `reflect` and `send`",
+        ),
+        (json!({"name": "send"}), "send: missing argument 'items'"),
+        (
+            json!({"name": "send", "arguments": {"items": [{"target": "sleeper"}]}}),
+            "send: missing argument 'items[0].payload'",
+        ),
+    ] {
+        let r = asked(
+            &core,
+            json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params}),
+        )
+        .await;
+        assert!(r.get("error").is_none(), "no protocol error: {r}");
+        assert_eq!(r["result"]["isError"], true, "{r}");
+        assert_eq!(r["result"]["content"][0]["text"], says, "{r}");
+    }
+}
+
+/// A leg that is gone takes no batch: the tool says so, and no pid is named.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_leg_that_is_gone_takes_no_batch() {
+    let (k, core) = setup().await;
+    let root = k.root().expect("root").id.0.clone();
+    let r = op(&k, &root, json!({"type": "delete_agent", "id": "mcp"})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    let (push, _notes) = session();
+    let mut named = false;
+    let r = core
+        .handle(&call(0), |_| named = true, push)
+        .await
+        .expect("a reply");
+    assert!(!named, "no call to name: {r}");
+    assert_eq!(r["result"]["isError"], true, "{r}");
+    assert!(
+        r["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("the leg did not take the batch: "),
+        "{r}"
+    );
+}
+
 fantastic_kernel::stand_in_verbs!(vault_verbs { Put "put" { key: Option<String> } });
 
 /// Names its `put`'s key as secret, as a credential store does its `set`'s fields.
