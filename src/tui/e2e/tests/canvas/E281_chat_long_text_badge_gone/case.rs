@@ -171,8 +171,9 @@ impl Composer<'_> {
 const KEYS: usize = 80;
 /// The field's largest height, as its style says (px).
 const TALLEST: i64 = 140;
-/// The room under the field's last line, its padding: a browser may leave some of it out of sight.
-const UNDER: i64 = 10;
+/// The room under the letters of the field's last line, its padding and what its font leaves under them
+/// (less than a line): a browser may leave it out of sight.
+const UNDER: i64 = 12;
 
 /// A message higher than the dialog, stored and answered: the conversation has an end to stay at.
 async fn tall(rig: &Rig, id: &str) -> Result<()> {
