@@ -14,6 +14,11 @@
 //! h) Stop, pressed while a reply streams, stops it: the history gains a `stopped` row;
 //! i) Esc in the composer while a reply streams stops it the same way.
 //!
+//! Messages sent while a reply streams (#1354), with the plain Send:
+//! j) two of them stand below the reply still streaming as ghosts, in the order they were sent;
+//! k) "Send now" on a ghost cuts the reply: the next request holds both messages, in order and once each;
+//! l) the ghosts are messages then, each drawn once, above the new reply, and stored once.
+//!
 //! Runs as a case of E157's group (#925): the group's host (`../E157_chat_view_renders/probe.rs`)
 //! seeds the chat at its one launch and calls [`case`]; each check is named `E299: <its name>`.
 //! The group's stub served the cases before: "the first request" is the first one of this case.
@@ -50,9 +55,12 @@ const PARTIAL: &str = "writing the first part";
 const CUT: &str = "cut off by a new message";
 /// The message sent with Enter after a Shift+Enter (g).
 const KEYED: &str = "a keyed line";
-/// The messages whose replies are held mid-generation, then stopped: by the Stop control (h), by Esc (i).
+/// The messages whose replies are held mid-generation, then stopped: by the Stop control (h), by Esc (i), by a ghost's "Send now" (k).
 const STOP_Q: &str = "please stop this one";
 const ESC_Q: &str = "please escape this one";
+const LONG_Q: &str = "please write at length";
+const LONG_PARTIAL: &str = "writing at length";
+const WAITS: [&str; 2] = ["make it shorter", "and add a title"];
 const STOP_PARTIAL: &str = "writing what Stop cuts";
 const ESC_PARTIAL: &str = "writing what Esc cuts";
 
@@ -66,6 +74,12 @@ fn responder(req: &Value) -> (String, Plan) {
     }
     if newest_message(req).contains(ESC_Q) {
         return (format!("{ESC_PARTIAL}\nthe rest {DONE}"), Plan::stalled_mid(HOLD));
+    }
+    if newest_message(req).contains(LONG_Q) {
+        return (format!("{LONG_PARTIAL}\nthe rest {DONE}"), Plan::stalled_mid(HOLD));
+    }
+    if texts.contains(WAITS[0]) {
+        return (format!("short and titled {DONE}"), Plan::default());
     }
     (format!("second answer {DONE}"), Plan::default())
 }
@@ -169,7 +183,46 @@ async fn controls(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut 
     Ok(())
 }
 
-/// THE CASE: its page, a) to i) on it, then the page closed with its storage cleared.
+/// j) to l): messages sent while a reply streams wait below it as ghosts, and "Send now" on one.
+async fn ghosts(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
+    let ui = Ui::new(pg);
+    let chat = ui.chat_of(CHAT);
+    let asked = stub.passes().len();
+    chat.say(LONG_Q).await?;
+    // its bubble is drawn (the text of a held stream's first moments comes with the next piece, so the bubble may be empty)
+    let writes = ui.until(30.0, || async { Ok(chat.phase().await?.0 == "streaming" && chat.sequence().await?.last().is_some_and(|(role, _)| role == "assistant")) }).await?;
+    for text in WAITS {
+        chat.say(text).await?;
+    }
+    let both = ui.until(30.0, || async { Ok(chat.waiting().await? == WAITS) }).await?;
+    // the reply streams still: they stay ghosts, the last bubbles, under it
+    let seq = chat.sequence().await?;
+    let tail: Vec<(&str, &str)> = seq.iter().skip(seq.len().saturating_sub(3)).map(|(role, t)| (role.as_str(), t.as_str())).collect();
+    info.insert("ghosts".into(), json!({"waiting": chat.waiting().await?, "tail": tail}));
+    let below = writes && tail.len() == 3 && tail[0].0 == "assistant" && tail[1..] == WAITS.map(|t| ("user", t)) && stub.passes().len() == asked + 1;
+    r.set("E299: j) two messages sent while a reply streams stand below it as ghosts, in order", both && below);
+    chat.part("waiting-send")?.click().await?;
+    let cut = stub.until(|s| s.passes().len() >= asked + 2, std::time::Duration::from_secs(30)).await;
+    let next = stub.passes().get(asked + 1).and_then(|p| p.body.as_ref()).and_then(|b| b["messages"].as_array().cloned()).unwrap_or_default();
+    let texts = next.iter().map(text_of).collect::<Vec<_>>().join("\n");
+    let once = |t: &str| texts.matches(t).count() == 1;
+    let in_order = texts.find(WAITS[0]).zip(texts.find(WAITS[1])).is_some_and(|(a, b)| a < b);
+    r.set("E299: k) Send now on a ghost cuts the reply; the next request holds both messages, in order, once each", cut && WAITS.iter().all(|t| once(t)) && in_order);
+    let settled = ui
+        .until(30.0, || async {
+            let texts: Vec<String> = chat.sequence().await?.into_iter().map(|(_, t)| t).collect();
+            let at = |t: &str| texts.iter().position(|x| x.contains(t));
+            let one = |t: &str| texts.iter().filter(|x| x.as_str() == t).count() == 1;
+            Ok(chat.waiting().await?.is_empty() && WAITS.iter().all(|t| one(t)) && at(LONG_PARTIAL).is_some_and(|cut| Some(cut) < at(WAITS[0])) && at(WAITS[0]) < at(WAITS[1]) && at(WAITS[1]) < at("short and titled"))
+        })
+        .await?;
+    let users = stored(rig).await?.0;
+    info.insert("ghosts_after".into(), json!({"sequence": chat.sequence().await?.into_iter().rev().take(5).collect::<Vec<_>>(), "stored": users}));
+    r.set("E299: l) the ghosts are messages then, each drawn once above the new reply and stored once", settled && WAITS.iter().all(|t| users.iter().filter(|u| u.contains(t)).count() == 1));
+    Ok(())
+}
+
+/// THE CASE: its page, a) to l) on it, then the page closed with its storage cleared.
 ///
 /// # Errors
 /// The page could not be opened or driven.
@@ -178,6 +231,10 @@ pub async fn case(w: &mut super::World) -> Result<()> {
     let rp = page.insert(rig.page(1400, 900, &[]).await?);
     let res = match drive(stub, rp, r, info).await {
         Ok(()) => controls(rig, stub, rp, r, info).await,
+        e => e,
+    };
+    let res = match res {
+        Ok(()) => ghosts(rig, stub, rp, r, info).await,
         e => e,
     };
     let errs = page_errors(&rp.logs());

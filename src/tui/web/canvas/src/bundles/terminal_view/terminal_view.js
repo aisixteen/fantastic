@@ -1,3 +1,4 @@
+import { vendorCss } from "../vendor_css.js";
 import { setRenderer } from "./renderer.js";
 import { readShell } from "../shell.js";
 import { effect } from "../../client/vm.js";
@@ -53,14 +54,6 @@ export const TERM_CSS = `
   .term-stopped button[hidden] { display: none; }
 `;
 
-/** The page's xterm css (`index.html` links it in <head>; the page's scripts run after it has
- *  loaded), as text for a shadow root. */
-const xtermCss = () => {
-  if (typeof document === "undefined") return "";
-  const sheet = document.querySelector('link[data-fantastic-vendor="xterm"]')?.sheet;
-  return sheet ? [...sheet.cssRules].map((r) => r.cssText).join("\n") : "";
-};
-
 /** Mount the page's terminal for exec agent `ctx.id` into `ctx.body`; the unmount. */
 export function mountTerminal(ctx, env) {
   let off = null;
@@ -84,7 +77,7 @@ export function mountTerminal(ctx, env) {
 async function startTerminal(ctx, env) {
   const frameBody = ctx.root.host;
   const style = document.createElement("style");
-  style.textContent = xtermCss() + TERM_CSS;
+  style.textContent = vendorCss("xterm") + TERM_CSS;
   ctx.root.prepend(style);
   const mount = document.createElement("div");
   mount.className = "term-host";

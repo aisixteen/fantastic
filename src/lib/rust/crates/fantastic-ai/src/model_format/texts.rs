@@ -176,6 +176,9 @@ pub(crate) const FORCE_WHY: &str = include_str!("res/texts/force_why.txt");
 pub(crate) const REPEAT_NOTICE: &str = include_str!("res/texts/repeat_notice.txt");
 /// The error of a pass whose answers looped `{loops}` times in a row (#1192).
 pub(crate) const REPEAT_FAILED: &str = include_str!("res/texts/repeat_failed.txt");
+/// The note beside the replies of an answer that says and does the same as the ones before it
+/// (#1363): `{n}` answers, `{text}` the sentence.
+pub(crate) const REPEAT_ANSWERS: &str = include_str!("res/texts/repeat_answers.txt");
 /// The title of the fold that stands for a reply cut by a `send` with `force`.
 pub(crate) const FORCE_FOLD_TITLE: &str = include_str!("res/texts/force_fold_title.txt");
 /// The body of that fold, and the call that reads the reply whole: `{self}`, `{id}`.

@@ -41,6 +41,7 @@ tests:
   E299_force_send: {tag: independent, guards: "#1103", reason: "what the Send now control does to a reply in flight, not where it sits"}
   E302_chat_reconnect: {tag: independent, guards: "#1244", reason: "what the chat view draws after the socket came back, not where it sits"}
   E304_chat_cost: {tag: independent, guards: "#970", reason: "the cost the chat view shows and how its total moves, not where it sits"}
+  E305_chat_markdown: {tag: layout, guards: "#1353", reason: "a wide table and formula scroll inside the message; fonts, copy and colours in each browser"}
   E41_deck_order: {tag: independent, guards: "none: from the first live canvas suite (E41-E57)", reason: "a model reads a deck through calls"}
   E42_lay_out: {tag: independent, guards: "none: from the first live canvas suite (E41-E57)", reason: "a model arranges slides in canvas coordinates, not the tab's"}
   E43_make_panel: {tag: independent, guards: "none: from the first live canvas suite (E41-E57)", reason: "a model authors a panel that works"}

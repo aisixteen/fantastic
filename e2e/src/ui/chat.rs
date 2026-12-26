@@ -52,6 +52,48 @@ impl<'p> Ui<'p> {
     }
 }
 
+/// JS (over the driver's prelude, [`js::wrap`]): from now on note, as every frame is painted, where the
+/// composer's text and the conversation above it stand; the page shows ONE chat, and is watched once. The same expression
+/// runs in a Chrome page and in a WebKitGTK window. [`COMPOSER_NOTED`] reads the notes.
+pub const NOTE_COMPOSER: &str = r#"(() => {
+  const t = one(['[data-part="text"]']), d = one(['[data-part="dialog"]']);
+  const w = window.__composer = {frames: 0, seen: []};
+  const look = () => {
+    const s = {height: t.clientHeight, text: t.scrollHeight, top: Math.round(t.scrollTop), end: Math.round(d.scrollHeight - d.scrollTop - d.clientHeight), room: d.scrollHeight - d.clientHeight};
+    w.frames++;
+    const last = w.seen[w.seen.length - 1];
+    if (JSON.stringify(last) !== JSON.stringify(s)) w.seen.push(s);
+  };
+  // a box of its own changes size at every frame: its observer, made after the view's own, runs last
+  // before that frame is painted (a timer after the paint may already see the next key's layout)
+  const tick = document.body.appendChild(document.createElement('div'));
+  tick.style.cssText = 'position:fixed;left:0;top:0;height:0;width:1px;visibility:hidden';
+  new ResizeObserver(look).observe(tick);
+  const next = () => requestAnimationFrame(() => { tick.style.width = w.frames % 2 ? '1px' : '2px'; next(); });
+  next();
+  return true;
+})()"#;
+
+/// JS: the notes since the last read, each `{height, text, top, end, room}` a painted state that differs from
+/// the one before it: the field's height and its text's, how far the text is scrolled in it, how far
+/// the conversation is off its end, and how far it can scroll. Two more frames are painted first.
+pub const COMPOSER_NOTED: &str = r#"(async () => {
+  const w = window.__composer, n = w.frames + 2;
+  while (w.frames < n) await new Promise((r) => requestAnimationFrame(r));
+  return w.seen.splice(0);
+})()"#;
+
+/// The expression (true or null) that says whether agent `id`'s frame has drawn its chat: for a page with no
+/// CDP ([`Chat::drawn`] reads a Chrome page).
+#[must_use]
+pub fn drawn_expr(id: &str) -> String {
+    let path = js::path(&[Q::of(id, "frame").css(), Q::part("dialog").css()]);
+    format!(
+        "(await {}).ok",
+        js::wrap(&format!("opt(() => one({path}) && true)"))
+    )
+}
+
 /// JS: a `part` under `root`.
 const PARTS_OF: &str =
     "const P = (n, r = d) => deep(r, '[data-part=\"' + n + '\"]'); const T = (e) => e.textContent;";
@@ -182,6 +224,22 @@ impl<'p> Chat<'p> {
             .collect())
     }
 
+    /// The person's messages no call has read yet (#1354), in the order the dialog draws them: the
+    /// bubbles with the word that they wait under them.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn waiting(&self) -> crate::Result<Vec<String>> {
+        Ok(strings(
+            &self
+                .read(
+                    "waiting",
+                    "deep(d, '[data-part=\"msg:user\"]').filter(m => P('waiting', m.parentNode).length > 0).map(T)",
+                )
+                .await?,
+        ))
+    }
+
     /// Type `text` into the chat's input and press Send, as a person does (the input and the button are the page's own).
     ///
     /// # Errors
@@ -234,7 +292,7 @@ impl<'p> Chat<'p> {
         Ok(self.ui.at(&self.parts_path(name)?))
     }
 
-    /// Press `key` (`Enter`, `Escape`) in the chat's input, Shift held when `shift`, as a person
+    /// Press `key` (`Enter`, `Escape`, `Backspace`) in the chat's input, Shift held when `shift`, as a person
     /// does: the input takes the focus first, then the key goes down and up.
     ///
     /// # Errors
@@ -243,6 +301,7 @@ impl<'p> Chat<'p> {
         let (code, vk, text) = match key {
             "Enter" => ("Enter", 13, "\r"),
             "Escape" => ("Escape", 27, ""),
+            "Backspace" => ("Backspace", 8, ""),
             other => return Err(format!("ui step `chat key {other}` failed: no such key").into()),
         };
         self.part("text")?.focus().await?;

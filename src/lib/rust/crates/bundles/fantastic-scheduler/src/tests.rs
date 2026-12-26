@@ -2182,3 +2182,170 @@ async fn a_schedule_without_only_if_still_fires() {
     assert!(wait_for(|| hits.has("tgt"), 1.8).await);
     stop_tick(&kernel, &sch).await;
 }
+
+/// `n` stored schedules of the probe `target`, ids `sch_old0`, `sch_old1`, …, due at `next_run`.
+fn stored(n: usize, target: &str, next_run: f64) -> Vec<Value> {
+    (0..n)
+        .map(|i| {
+            json!({
+                "id": format!("sch_old{i}"),
+                "target": target,
+                "payload": {"type": "hit"},
+                "interval_seconds": 3600,
+                "created_at": now(),
+                "next_run": next_run,
+                "run_count": 0,
+                "paused": false,
+            })
+        })
+        .collect()
+}
+
+/// Every call at the same moment, each a task of its own; their replies, in order.
+async fn at_once(kernel: &Arc<Kernel>, sch: &AgentId, calls: Vec<Value>) -> Vec<Value> {
+    let start = Arc::new(tokio::sync::Barrier::new(calls.len()));
+    let tasks: Vec<_> = calls
+        .into_iter()
+        .map(|p| {
+            let (k, s, start) = (Arc::clone(kernel), sch.clone(), Arc::clone(&start));
+            tokio::spawn(async move {
+                start.wait().await;
+                ask(&k, &s, p).await
+            })
+        })
+        .collect();
+    let mut out = Vec::new();
+    for t in tasks {
+        out.push(t.await.expect("a call"));
+    }
+    out
+}
+
+/// A `schedule` call of an hourly fire.
+fn hourly(target: &str) -> Value {
+    json!({"type": "schedule", "target": target, "payload": {"type": "hit"}, "interval_seconds": 3600})
+}
+
+/// The schedules by id, as `list` gives them; the stored file must hold the very same.
+async fn listed_and_stored(
+    kernel: &Arc<Kernel>,
+    sch: &AgentId,
+    round: usize,
+) -> HashMap<String, Value> {
+    let listed = ask(kernel, sch, json!({"type": "list"})).await["schedules"].clone();
+    let raw = file_read(sch, kernel, SCHEDULES_BLOB)
+        .await
+        .expect("a file");
+    let file = yaml_io::load(&raw).expect("yaml");
+    assert_eq!(
+        file, listed,
+        "round {round}: the stored file is not the list"
+    );
+    listed
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|s| (s["id"].as_str().unwrap().to_string(), s.clone()))
+        .collect()
+}
+
+/// The rounds of each race below: one round alone can go well by chance.
+const ROUNDS: usize = 12;
+
+/// SCHEDULES MADE AT THE SAME MOMENT ARE ALL KEPT (#1316): every id a call was answered
+/// with is in `list` and in the stored file.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn schedules_made_at_once_are_all_kept() {
+    for round in 0..ROUNDS {
+        let tmp = TempDir::new().unwrap();
+        let (kernel, sch, _hits) = mk_probed(&tmp, &["p_race"], None, true).await;
+        let made = at_once(&kernel, &sch, vec![hourly("p_race"); 48]).await;
+        let kept = listed_and_stored(&kernel, &sch, round).await;
+        for r in &made {
+            let id = r["schedule_id"].as_str().expect("an id");
+            assert!(kept.contains_key(id), "round {round}: {id} is lost");
+        }
+        assert_eq!(kept.len(), made.len(), "round {round}");
+    }
+}
+
+/// The same while the timer's own tick writes its due schedules (#1316): the new ones are
+/// kept, and each due one fired once and says so.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_schedule_made_during_a_tick_is_kept_and_so_is_the_tick() {
+    for round in 0..ROUNDS {
+        let tmp = TempDir::new().unwrap();
+        let (kernel, sch, _hits) = mk_probed(&tmp, &["p_race"], None, true).await;
+        let old = stored(24, "p_race", now() - 1.0);
+        schedulers(&kernel).cache().insert(sch.clone(), old.clone());
+        let mut calls = vec![hourly("p_race"); 48];
+        calls.insert(24, json!({"type": "boot"}));
+        let mut made = at_once(&kernel, &sch, calls).await;
+        assert_eq!(made.remove(24)["running"], true);
+        let ticked = || {
+            let st = schedulers(&kernel);
+            let cache = st.cache();
+            let of = |id: &Value| cache[&sch].iter().find(|s| &s["id"] == id).cloned();
+            old.iter()
+                .all(|o| of(&o["id"]).is_some_and(|s| s["run_count"] == 1))
+        };
+        assert!(
+            wait_for(ticked, 5.0).await,
+            "round {round}: the tick is lost"
+        );
+        // the list says so before the file does: the tick has written once its turn is free
+        drop(change_turn(&sch, &kernel).await);
+        stop_tick(&kernel, &sch).await;
+        let kept = listed_and_stored(&kernel, &sch, round).await;
+        for r in &made {
+            let id = r["schedule_id"].as_str().expect("an id");
+            assert!(kept.contains_key(id), "round {round}: {id} is lost");
+        }
+        assert_eq!(kept.len(), made.len() + old.len(), "round {round}");
+    }
+}
+
+/// The same beside `unschedule`, `pause`, `resume` and `tick_now` (#1316): each change
+/// that was answered stands, whatever ran beside it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn every_change_made_at_once_stands() {
+    for round in 0..ROUNDS {
+        let tmp = TempDir::new().unwrap();
+        let (kernel, sch, _hits) = mk_probed(&tmp, &["p_race"], None, true).await;
+        // eight each to remove, to pause, to resume and to run now
+        let mut old = stored(32, "p_race", now() + 3600.0);
+        for s in &mut old[16..24] {
+            s["paused"] = json!(true);
+        }
+        schedulers(&kernel).cache().insert(sch.clone(), old);
+        let verbs = ["unschedule", "pause", "resume", "tick_now"];
+        let calls = (0..32)
+            .flat_map(|i| {
+                let change = json!({"type": verbs[i / 8], "schedule_id": format!("sch_old{i}")});
+                [change, hourly("p_race")]
+            })
+            .collect();
+        let replies = at_once(&kernel, &sch, calls).await;
+        let kept = listed_and_stored(&kernel, &sch, round).await;
+        for (i, pair) in replies.chunks(2).enumerate() {
+            let flag = ["removed", "paused", "resumed", "fired"][i / 8];
+            assert_eq!(pair[0][flag], true, "round {round}: {}", pair[0]);
+            let id = format!("sch_old{i}");
+            let s = kept.get(&id);
+            let stands = match i / 8 {
+                0 => s.is_none(),
+                1 => s.is_some_and(|s| s["paused"] == true),
+                2 => s.is_some_and(|s| s["paused"] == false),
+                _ => s.is_some_and(|s| s["run_count"] == 1),
+            };
+            assert!(
+                stands,
+                "round {round}: {} of {id} is lost: {s:?}",
+                verbs[i / 8]
+            );
+            let made = pair[1]["schedule_id"].as_str().expect("an id");
+            assert!(kept.contains_key(made), "round {round}: {made} is lost");
+        }
+        assert_eq!(kept.len(), 24 + 32, "round {round}");
+    }
+}

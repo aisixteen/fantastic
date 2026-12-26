@@ -14,6 +14,10 @@ Alone:
   note naming the repeat. So is one of a few short sentences in an ever new order (90 of them,
   946 characters: no stretch of `chunk_chars` comes `repeats` times). A call on one line of
   15,000 characters, a table in it that names one file in each row, runs and is not asked again.
+  The same sentence seven times right after itself is asked again, three times is taken (#1363).
+- **from answer to answer** (#1363): twelve answers in a row with one same sentence, the same
+  call and the same reply all run, and the note comes with the reply to the fifth and to the
+  tenth; in a chat with no `repeat_check` nothing is told.
 - **off / override**: no `repeat_check`, or `repeats: 0` on the model: the loop runs to its end.
 - **max_loops**: `max_loops: 2`, two loops in a row: the pass fails with the
   `repeat_check` error.

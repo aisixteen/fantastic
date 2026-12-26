@@ -15,7 +15,10 @@
 //!      schedule keeps firing beside it;
 //!   3. A SCHEDULE OF A VERB ITS LINE DOES NOT COVER is refused `not_allowed` naming
 //!      the verb (the scheduler sees the target) and recorded;
-//!   4. RESTART (SIGTERM, boot the same directory): every schedule comes back with
+//!   4. SCHEDULES MADE AT THE SAME MOMENT (#1316), while the 1 s schedule ticks and others are
+//!      removed: every id answered is in `list`, every one removed is gone (and 5 finds the
+//!      same after the restart);
+//!   5. RESTART (SIGTERM, boot the same directory): every schedule comes back with
 //!      its target, payload, interval, fire_timeout and paused flag, run counts never
 //!      go backwards, the history from before is still there; a schedule created just
 //!      before the stop that never fired fires after the boot; the 1 s schedule fires
@@ -27,6 +30,7 @@ use fantastic_e2e::probe::{Ctx, Probe};
 use fantastic_e2e::value::{now_ts, same, short, truthy};
 use fantastic_e2e::verdict::{Checks, Outcome};
 use fantastic_e2e::{oslayer, Result};
+use futures_util::future::join_all;
 use serde_json::{json, Map, Value};
 use std::future::Future;
 use std::time::{Duration, Instant};
@@ -35,6 +39,9 @@ pub const PROBE: Probe = Probe { id: "scheduler_restart", endpoints: &[], roster
 
 /// The fields of a schedule that must survive a restart unchanged.
 const KEPT: [&str; 6] = ["id", "target", "payload", "interval_seconds", "paused", "fire_timeout"];
+
+/// How many schedules are made at the same moment.
+const AT_ONCE: usize = 24;
 
 async fn poll<T, F, Fut>(bound: f64, mut f: F) -> Result<Option<T>>
 where
@@ -165,7 +172,29 @@ async fn steps(spec: &fantastic_e2e::host::KernelSpec, work: &std::path::Path, c
     let dh = history(&hk, &denied).await?;
     c.need(dh.len() == 1 && names(&dh[0]), format!("history records the refused fire: {}", short(&Value::Array(dh.clone()), 200)));
 
-    // 4 · restart
+    // 4 · many at the same moment: schedules made, and the ones of the round before removed
+    let mut gone: Vec<String> = Vec::new();
+    let mut last: Vec<String> = Vec::new();
+    for round in 1..=3 {
+        let made = join_all((0..AT_ONCE).map(|_| hk.send("sch", json!({
+            "type": "schedule", "target": "tgt", "payload": {"type": "work"}, "interval_seconds": 3600}))));
+        let removed = join_all(last.iter().map(|id| hk.send("sch", json!({"type": "unschedule", "schedule_id": id}))));
+        let (made, removed) = futures_util::future::join(made, removed).await;
+        let removed = removed.into_iter().collect::<Result<Vec<_>>>()?;
+        c.need(removed.iter().all(|r| r["removed"] == true), format!("round {round}: {} removed at once", removed.len()));
+        gone.append(&mut last);
+        for r in made {
+            last.extend(r?["schedule_id"].as_str().map(str::to_string));
+        }
+        let listed = schedules(&hk).await?;
+        let lost: Vec<&String> = last.iter().filter(|id| !listed.contains_key(*id)).collect();
+        let back: Vec<&String> = gone.iter().filter(|id| listed.contains_key(*id)).collect();
+        c.need(last.len() == AT_ONCE && lost.is_empty(),
+               format!("round {round}: {AT_ONCE} schedules made at once, each id is in the list; lost: {lost:?}"));
+        c.need(back.is_empty(), format!("round {round}: no removed schedule is back: {back:?}"));
+    }
+
+    // 5 · restart
     let paused = schedule(&hk, c, "paused, every 1 s",
                           json!({"target": "tgt", "payload": {"type": "work"}, "interval_seconds": 1})).await?;
     let r = hk.send("sch", json!({"type": "pause", "schedule_id": paused})).await?;

@@ -1,10 +1,10 @@
 # WHAT to measure and HOW LONG to allow. Scripted: stub Anthropic and vLLM models (no key, no GPU).
 id: chat_hidden_thinking
 group: canvas
-title: "the chat view's cases on one host (#925): an empty thinking block shows as thinking, then words with no thought text (#973); a long unbroken string wraps and rows stay live after a remount (#1001, #994); embed cards of a terminal and a chat (#515); each pass's cost and the running total (#970)"
+title: "the chat view's cases on one host (#925): an empty thinking block shows as thinking, then words with no thought text (#973); a long unbroken string wraps and rows stay live after a remount (#1001, #994), the composer grows with its text and moves nothing else (#1365); embed cards of a terminal and a chat (#515); each pass's cost and the running total (#970); Markdown and math drawn in a message and in a file's preview (#1353)"
 runner: probe.rs
 costs: free
 limits:
-  seconds: 450   # the cases' budgets together (#925): E280 90, E281 90, E298 150, E304 120
+  seconds: 720   # the cases' budgets together (#925): E280 90, E281 180, E298 150, E304 120, E305 180
 env: {}
-cases: [E280, E281, E298, E304]
+cases: [E280, E281, E298, E304, E305]

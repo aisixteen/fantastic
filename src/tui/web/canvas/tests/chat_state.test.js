@@ -274,3 +274,17 @@ test("a monitor filed on a job that already ended is not counted", () => {
   assert.equal(api.cmRan(m, [reply("shell", "monitor", { monitor_id: 9, job_id: 7 })]), false);
   assert.equal(api.runsText(m), "");
 });
+
+test("a message waits while a call runs that began before it was stored; one press cuts that call, once (#1354)", () => {
+  const m = api.cmNew("web_a");
+  assert.equal(api.cmWaits(m, 5), false, "no call runs");
+  assert.equal(api.cmCuts(m), false, "nothing to cut");
+  api.cmRuns(m, 10.5);
+  assert.deepEqual([api.cmWaits(m, 10.4), api.cmWaits(m, 10.6), api.cmWaits(m, undefined)], [false, true, false]);
+  assert.deepEqual([api.cmCuts(m), api.cmCuts(m)], [true, false], "a second press cuts nothing");
+  api.cmRuns(m, 12);
+  assert.equal(api.cmWaits(m, 10.6), false, "the next call has read it");
+  assert.equal(api.cmCuts(m), true, "and can be cut by a later message's press");
+  api.cmLost(m);
+  assert.equal(api.cmWaits(m, 13), false, "after a reconnect nothing is known until the status is read");
+});

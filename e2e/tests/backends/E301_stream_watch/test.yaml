@@ -3,7 +3,7 @@
 # provider and its ai_chat.tools chats, driven over web_rest.
 id: stream_watch
 group: backends
-title: "the stream watch (#1192): the end of an answer, the thinking cap and the repeat check each alone and together on a real stream; a looping answer is dropped early and asked again as a wrong call is, max_loops loops in a row fail the pass, the check is per model and off by default"
+title: "the stream watch (#1192): the end of an answer, the thinking cap and the repeat check each alone and together on a real stream; a looping answer is dropped early and asked again as a wrong call is, the same answer with the same reply is told at the fifth (#1363), max_loops loops in a row fail the pass, the check is per model and off by default"
 runner: probe.rs
 runtimes: [rust]
 costs: free

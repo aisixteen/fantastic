@@ -2,8 +2,8 @@ import { FANTASTIC_DEBUG } from "../../debug.js";
 import { view } from "../../client/vm.js";
 import { WatchHub, agentBridge, agentChanges } from "../files/file_bridge.js";
 import { filesVM } from "../files/files_deps.js";
-import { langOf, tokens } from "./highlight.js";
-import { renderMarkdown } from "./markdown.js";
+import { highlighted, langOf } from "../markdown/highlight.js";
+import { renderMarkdown } from "../markdown/markdown.js";
 import { human } from "./preview_model.js";
 import { PreviewVM } from "./preview_vm.js";
 import { ensurePreviewStyle } from "./styles.js";
@@ -22,32 +22,17 @@ import { onPinch, zoomAbout } from "./zoom.js";
 //   o.state     a {follow, pinned, mode, path} to bring back
 //   o.persist   called with that state whenever it changes (the renderer keeps it)
 
-const KIND = { kw: "kw", str: "str", com: "com", num: "num", type: "type", punct: "punct" };
-
-/** Highlighted source as nodes: spans of the token classes, the text exactly as given. */
-function highlighted(src, name, into) {
-  const toks = tokens(src, langOf(name));
-  const frag = document.createDocumentFragment();
-  for (const t of toks) {
-    const k = KIND[t.k];
-    if (k === undefined) {
-      frag.appendChild(document.createTextNode(t.t));
-    } else {
-      const s = document.createElement("span");
-      s.className = `tk-${k}`;
-      s.textContent = t.t;
-      frag.appendChild(s);
-    }
-  }
-  // a final newline keeps the last (empty) line's height
-  frag.appendChild(document.createTextNode("\n"));
-  into.replaceChildren(frag);
+/** Highlighted source with a final newline, which keeps the last (empty) line's height. */
+function highlightedFile(src, name, into) {
+  into.replaceChildren();
+  highlighted(src, langOf(name), document, into);
+  into.appendChild(document.createTextNode("\n"));
 }
 
 const gutterOf = (text) => Array.from({ length: text.split("\n").length }, (_, i) => String(i + 1)).join("\n");
 
-/** The parts the preview draws (`data-part`, #921): the text of the file it shows, and the Source chip of a Markdown file. */
-export const PARTS = ["preview-code", "preview.source"];
+/** The parts the preview draws (`data-part`, #921): the text of the file it shows, a Markdown file drawn, and its Source chip. */
+export const PARTS = ["preview-code", "preview-markdown", "preview.source"];
 
 /** Draw `vm`'s bar, note and body into `h` (again on every change of a signal they read). */
 function render(h, vm) {
@@ -129,7 +114,7 @@ function textBody(body, b) {
   scroll.append(gutter, stack);
   gutter.textContent = gutterOf(b.text);
   if (b.big) code.textContent = `${b.text}\n`;
-  else highlighted(b.text, b.name, code);
+  else highlightedFile(b.text, b.name, code);
   body.replaceChildren(scroll);
 }
 
@@ -255,6 +240,23 @@ function agentBody(h, vm, b, mountAgentView, id) {
   );
 }
 
+/** A Markdown file, drawn, in the box it scrolls in. */
+function markdownBody(vm, b) {
+  const box = document.createElement("div");
+  box.className = "pv-md";
+  box.dataset["part"] = "preview-markdown";
+  box.appendChild(
+    renderMarkdown(b.ast, document, {
+      dir: b.dir,
+      open: (p) => void vm.pin(p),
+      image: (img) => {
+        img.alt = `${img.alt} (not shown: this view reads its own file only)`;
+      },
+    }),
+  );
+  return box;
+}
+
 function drawBody(h, vm, b) {
   switch (b.k) {
     case "message":
@@ -275,15 +277,7 @@ function drawBody(h, vm, b) {
       return agentBody(h, vm, b, h.mountAgentView, h.id);
     case "markdown":
       // a file view reads its own file only: a picture beside it is not fetched, its alt says so
-      return h.body.replaceChildren(
-        renderMarkdown(b.ast, document, {
-          dir: b.dir,
-          open: (p) => void vm.pin(p),
-          image: (img) => {
-            img.alt = `${img.alt} (not shown: this view reads its own file only)`;
-          },
-        }),
-      );
+      return h.body.replaceChildren(markdownBody(vm, b));
   }
 }
 
