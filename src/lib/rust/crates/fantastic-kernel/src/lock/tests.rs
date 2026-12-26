@@ -250,3 +250,128 @@ fn held_is_none_for_a_live_pid_without_the_flock() {
     acquire(&tmp.path().join(".fantastic")).unwrap();
     release(&tmp.path().join(".fantastic")).unwrap();
 }
+
+/// A state folder whose `lock.yaml` is `body`, and the lock file's path.
+fn planted(body: &str) -> (TempDir, PathBuf, PathBuf) {
+    let tmp = TempDir::new().unwrap();
+    let state = tmp.path().join(".fantastic");
+    std::fs::create_dir_all(&state).unwrap();
+    let lock_path = state.join(crate::persistence::LOCK_FILE);
+    std::fs::write(&lock_path, body).unwrap();
+    (tmp, state, lock_path)
+}
+
+/// The names in `dir`, sorted.
+fn names(dir: &Path) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    v.sort();
+    v
+}
+
+/// The path and the cause of a [`KernelError::LockIo`]; any other answer fails the test.
+fn lock_io<T: std::fmt::Debug>(got: KernelResult<T>) -> (PathBuf, std::io::Error) {
+    match got {
+        Err(KernelError::LockIo { path, source }) => (path, source),
+        other => panic!("expected LockIo, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_held_lock_that_names_no_pid_refuses_as_malformed_and_stays() {
+    // The flock decides, the pid is for the text: a file held by a live opener but
+    // with no pid in it still refuses, and every reader says why.
+    let (_tmp, state, lock_path) = planted("{NOT_YAML");
+    let holder = File::open(&lock_path).unwrap();
+    sys::try_flock_exclusive(&holder).unwrap();
+
+    let (path, source) = lock_io(acquire(&state));
+    assert_eq!(path, Path::new(crate::persistence::LOCK_PATH));
+    assert_eq!(source.kind(), ErrorKind::InvalidData);
+    assert_eq!(source.to_string(), "lock.yaml malformed");
+    let (path, source) = lock_io(held(&state));
+    assert_eq!(path, lock_path);
+    assert_eq!(source.to_string(), "lock.yaml malformed");
+
+    assert_eq!(names(&state), ["lock.yaml"], "no staged file is left");
+    assert_eq!(std::fs::read_to_string(&lock_path).unwrap(), "{NOT_YAML");
+}
+
+#[test]
+fn current_holder_refuses_a_lock_it_cannot_read_or_parse() {
+    let (_tmp, state, lock_path) = planted("pid: not a number\n");
+    let (path, source) = lock_io(current_holder(&state));
+    assert_eq!(path, lock_path);
+    assert_eq!(source.kind(), ErrorKind::InvalidData);
+    assert_eq!(source.to_string(), "lock.yaml malformed");
+
+    // a folder of that name is there, and no text can be read from it
+    std::fs::remove_file(&lock_path).unwrap();
+    std::fs::create_dir(&lock_path).unwrap();
+    assert_eq!(lock_io(current_holder(&state)).0, lock_path);
+}
+
+#[test]
+fn acquire_refuses_a_state_folder_it_cannot_make() {
+    let tmp = TempDir::new().unwrap();
+    let state = tmp.path().join("taken");
+    std::fs::write(&state, "a file").unwrap();
+    assert_eq!(lock_io(acquire(&state)).0, state.join("lock.yaml"));
+    assert_eq!(std::fs::read_to_string(&state).unwrap(), "a file");
+}
+
+#[test]
+fn a_folder_named_lock_yaml_refuses_acquire_and_leaves_no_staged_file() {
+    let tmp = TempDir::new().unwrap();
+    let state = tmp.path().join(".fantastic");
+    let lock_path = state.join("lock.yaml");
+    std::fs::create_dir_all(&lock_path).unwrap();
+    assert_eq!(lock_io(acquire(&state)).0, lock_path);
+    assert!(lock_path.is_dir(), "what was there is untouched");
+    assert_eq!(names(&state), ["lock.yaml"]);
+    // the refusal took no lock: there is nothing of ours to release
+    release(&state).unwrap();
+    assert!(lock_path.is_dir());
+}
+
+#[test]
+fn a_lock_that_cannot_be_opened_is_an_error_not_a_free_lock() {
+    // A link that leads to itself: the name is taken, and it opens for nobody.
+    let tmp = TempDir::new().unwrap();
+    let state = tmp.path().join(".fantastic");
+    std::fs::create_dir_all(&state).unwrap();
+    let lock_path = state.join("lock.yaml");
+    crate::test_support::symlink("lock.yaml", &lock_path).unwrap();
+    for (path, source) in [lock_io(acquire(&state)), lock_io(held(&state))] {
+        assert_eq!(path, lock_path);
+        assert_ne!(source.kind(), ErrorKind::NotFound, "{source}");
+    }
+    assert_eq!(names(&state), ["lock.yaml"], "no staged file is left");
+}
+
+#[test]
+fn publishing_a_staged_file_that_is_gone_is_an_error_and_makes_no_lock() {
+    let tmp = TempDir::new().unwrap();
+    let path = tmp.path().join("lock.yaml");
+    let (named, source) = lock_io(publish(&tmp.path().join("lock.yaml.tmp.00"), &path));
+    assert_eq!(named, path);
+    assert_eq!(source.kind(), ErrorKind::NotFound);
+    assert!(!path.exists());
+}
+
+#[test]
+fn a_lock_released_between_the_link_and_the_open_is_tried_again() {
+    // The name is taken at the link and leads nowhere at the open, as when its
+    // holder releases it in between: not a refusal, the caller tries again.
+    let tmp = TempDir::new().unwrap();
+    let staged = tmp.path().join("lock.yaml.tmp.00");
+    std::fs::write(&staged, "pid: 1\n").unwrap();
+    let path = tmp.path().join("lock.yaml");
+    crate::test_support::symlink("gone", &path).unwrap();
+    assert!(!publish(&staged, &path).unwrap());
+    std::fs::remove_file(&path).unwrap();
+    assert!(publish(&staged, &path).unwrap());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "pid: 1\n");
+}

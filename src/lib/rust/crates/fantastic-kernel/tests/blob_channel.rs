@@ -119,18 +119,19 @@ impl Handler for FakeStore {
 }
 
 fn kernel_at(store_root: &Path) -> Arc<Kernel> {
+    let root = store_root.to_path_buf();
+    kernel_with(store_root, FakeStore { root })
+}
+
+/// [`kernel_at`] with `store` answering for `file_bridge.tools`.
+fn kernel_with(store_root: &Path, store: impl fantastic_kernel::Bundle + 'static) -> Arc<Kernel> {
     let mut kernel = Kernel::with_storage(StorageMode::Disk {
         state_dir: store_root.to_path_buf().join(".fantastic"),
         work_dir: store_root.to_path_buf(),
     });
     let mut reg = BundleRegistry::new();
     reg.register("counting.tools", CountingBundle);
-    reg.register(
-        "file_bridge.tools",
-        FakeStore {
-            root: store_root.to_path_buf(),
-        },
-    );
+    reg.register("file_bridge.tools", store);
     fantastic_kernel::test_support::register_root_loader(&mut reg);
     kernel.bundles = reg;
     let kernel = Arc::new(kernel);
@@ -320,4 +321,254 @@ async fn a_walk_that_escapes_the_root_raises_the_blob_verb() {
         );
     }
     assert!(!tmp.path().join("outside/s.yaml").exists());
+}
+
+/// A store whose answer about the sidecar `s.txt` is what the test says: the function
+/// gets the call's payload and gives the reply with its chunk. Everything else (the
+/// agents' own records) is taken, and reads as not there.
+struct ScriptedStore<F>(F);
+
+impl<F: Fn(&Value) -> (Value, Option<Vec<u8>>)> ScriptedStore<F> {
+    fn answer(&self, call: &Value) -> (Value, Option<Vec<u8>>) {
+        if call["path"].as_str().is_some_and(|p| p.ends_with("s.txt")) {
+            (self.0)(call)
+        } else if call["type"] == "read_stream" {
+            (json!({"error": "no such path"}), None)
+        } else {
+            (json!({"ok": true}), None)
+        }
+    }
+}
+
+#[async_trait]
+impl<F> Handler for ScriptedStore<F>
+where
+    F: Fn(&Value) -> (Value, Option<Vec<u8>>) + Send + Sync + 'static,
+{
+    type Call = fantastic_kernel::test_support::declared_fixtures::store_verbs::Call;
+    fn man(&self) -> &'static str {
+        "A test stand-in."
+    }
+    fn name(&self) -> &str {
+        "file_bridge"
+    }
+    fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
+        fantastic_kernel::test_support::declared_fixtures::store_verbs::VERBS
+    }
+    fn record(&self) -> &'static fantastic_kernel::RecordDecl {
+        fantastic_kernel::fixture_record!()
+    }
+    async fn handle(
+        &self,
+        _id: &AgentId,
+        call: Self::Call,
+        _kernel: &Arc<Kernel>,
+    ) -> Result<Reply, Box<dyn std::error::Error + Send + Sync>> {
+        Ok(Some(self.answer(&call.payload()).0))
+    }
+    async fn handle_binary(
+        &self,
+        _id: &AgentId,
+        call: Self::Call,
+        _body: Option<fantastic_kernel::Blob>,
+        _kernel: &Arc<Kernel>,
+    ) -> Result<(Reply, Option<fantastic_kernel::Blob>), Box<dyn std::error::Error + Send + Sync>>
+    {
+        let (reply, chunk) = self.answer(&call.payload());
+        let chunk = chunk.map(|b| fantastic_kernel::Blob::key("bytes", b));
+        Ok((Some(reply), chunk))
+    }
+}
+
+/// The root loader's answer to one blob verb, which must settle completed.
+async fn blob_verb(kernel: &Arc<Kernel>, payload: Value) -> Value {
+    let out = fantastic_kernel::test_support::send_settled(
+        kernel,
+        vec![Item::new(AgentId::from("kernel"), payload)],
+    )
+    .await
+    .remove(0);
+    assert_ne!(out.status, Status::Failed, "nothing raised: {}", out.result);
+    out.result
+}
+
+/// `load_blob` of `desk`'s `s.txt` through a store that answers with `answer`.
+async fn loaded(
+    answer: impl Fn(&Value) -> (Value, Option<Vec<u8>>) + Send + Sync + 'static,
+) -> Value {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_with(tmp.path(), ScriptedStore(answer));
+    wire(&kernel, tmp.path(), "desk").await;
+    blob_verb(
+        &kernel,
+        json!({"type": "load_blob", "agent_id": "desk", "name": "s.txt"}),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_kernel_managed_name_is_refused_and_the_record_is_not_touched() {
+    let tmp = TempDir::new().unwrap();
+    let store = tmp.path().join(".fantastic");
+    let kernel = kernel_at(&store);
+    wire(&kernel, &store, "desk").await;
+
+    for (verb, name) in [
+        ("persist_blob", "agent.yaml"),
+        ("persist_blob", "Children.yaml"),
+        ("load_blob", "agent.yaml"),
+    ] {
+        let mut call = json!({"type": verb, "agent_id": "desk", "name": name});
+        if verb == "persist_blob" {
+            call["content"] = json!("can: {}\n");
+        }
+        assert_eq!(
+            blob_verb(&kernel, call).await,
+            json!({
+                "error": format!("{verb}: name must be a name other than a kernel-managed file"),
+                "reason": "bad_arg",
+                "arg": "name",
+            }),
+            "{verb} {name}"
+        );
+    }
+    // what the call carried is in neither file, under any spelling of the name
+    for name in ["agent.yaml", "Children.yaml", "children.yaml"] {
+        let kept = std::fs::read_to_string(store.join("agents/desk").join(name));
+        assert_ne!(kept.unwrap_or_default(), "can: {}\n", "{name}");
+    }
+}
+
+#[tokio::test]
+async fn with_no_store_wired_a_sidecar_is_refused_not_kept_in_ram() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_at(tmp.path());
+    for payload in [
+        json!({"type": "persist_blob", "agent_id": "kernel_state", "name": "s.txt", "content": "x"}),
+        json!({"type": "load_blob", "agent_id": "kernel_state", "name": "s.txt"}),
+    ] {
+        let verb = payload["type"].as_str().unwrap().to_string();
+        assert_eq!(
+            blob_verb(&kernel, payload).await,
+            json!({
+                "error": format!("{verb}: no store wired — persistence not available"),
+                "reason": "not_found",
+            })
+        );
+    }
+    assert!(!tmp.path().join("s.txt").exists());
+}
+
+#[tokio::test]
+async fn a_refused_write_keeps_the_stores_reason_and_hint() {
+    for (refusal, want) in [
+        (
+            json!({"error": "sealed", "reason": "unauthorized", "hint": "add the path to `allow`"}),
+            json!({
+                "error": "persist_blob: sealed",
+                "reason": "unauthorized",
+                "hint": "add the path to `allow`",
+            }),
+        ),
+        // a field the store left empty is not passed on as if it said something
+        (
+            json!({"error": "disk full", "reason": null, "hint": ""}),
+            json!({"error": "persist_blob: disk full"}),
+        ),
+    ] {
+        let tmp = TempDir::new().unwrap();
+        let kernel = kernel_with(
+            tmp.path(),
+            ScriptedStore(move |_: &Value| (refusal.clone(), None::<Vec<u8>>)),
+        );
+        wire(&kernel, tmp.path(), "desk").await;
+        let got = blob_verb(
+            &kernel,
+            json!({"type": "persist_blob", "agent_id": "desk", "name": "s.txt", "content": "x"}),
+        )
+        .await;
+        assert_eq!(got, want);
+    }
+}
+
+#[tokio::test]
+async fn a_refused_read_is_refused_and_never_reads_as_nothing_saved() {
+    let got = loaded(|_| {
+        let r =
+            json!({"error": "sealed", "reason": "unauthorized", "hint": "add the path to `allow`"});
+        (r, None)
+    })
+    .await;
+    assert_eq!(
+        got,
+        json!({
+            "error": "load_blob: sealed",
+            "reason": "unauthorized",
+            "hint": "add the path to `allow`",
+        })
+    );
+    let got = loaded(|_| {
+        let r = json!({"error": "", "reason": "unauthorized", "hint": ""});
+        (r, None)
+    })
+    .await;
+    assert_eq!(
+        got,
+        json!({"error": "load_blob: unauthorized", "reason": "unauthorized"}),
+        "a refusal with no text still says it is one"
+    );
+}
+
+#[tokio::test]
+async fn a_sidecar_longer_than_one_chunk_is_read_to_its_end() {
+    let got = loaded(|call| match call["offset"].as_u64() {
+        Some(0) => (
+            json!({"eof": false, "next_offset": 3}),
+            Some(b"one".to_vec()),
+        ),
+        Some(3) => (
+            json!({"eof": false, "next_offset": 7}),
+            Some(b" two".to_vec()),
+        ),
+        at => (json!({"eof": at == Some(7)}), Some(b" three".to_vec())),
+    })
+    .await;
+    assert_eq!(got, json!({"name": "s.txt", "content": "one two three"}));
+}
+
+#[tokio::test]
+async fn a_store_that_makes_no_progress_is_said_and_not_asked_again() {
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = Arc::clone(&asked);
+    let got = loaded(move |call| {
+        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        // past the first chunk the store names the offset it was asked for again
+        let r = json!({"eof": false, "next_offset": 3});
+        (r, (call["offset"] == 0).then(|| b"one".to_vec()))
+    })
+    .await;
+    assert_eq!(
+        got,
+        json!({
+            "error": "load_blob: \"s.txt\" stalled at offset 3 — the store returned no forward progress",
+            "name": "s.txt",
+            "content": null,
+        }),
+        "the part that was read is not handed back as the whole"
+    );
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn a_sidecar_that_is_not_utf8_is_refused_naming_the_byte() {
+    let got = loaded(|_| (json!({"eof": true}), Some(b"ab\xffcd".to_vec()))).await;
+    assert_eq!(
+        got,
+        json!({
+            "error": "load_blob: \"s.txt\" is not utf-8 at byte 2",
+            "reason": "bad_encoding",
+            "name": "s.txt",
+            "content": null,
+        })
+    );
 }
