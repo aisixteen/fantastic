@@ -154,3 +154,36 @@ async fn a_failed_write_does_not_block_the_next_one() {
     assert_eq!(r["unstored"], true, "{r}");
     assert!(!dir.exists());
 }
+
+/// The private-file helpers refuse with the path at fault, and make nothing: a folder that is
+/// not there, a file where a folder goes, a folder where the file goes.
+#[test]
+fn the_private_helpers_name_the_path_they_failed_on() {
+    let td = tempfile::tempdir().unwrap();
+    let refused = |r: Value, p: &Path| {
+        assert_eq!(r["reason"], BAD_ARG, "{r}");
+        let start = format!("user_home_store: {}: ", p.display());
+        assert!(err(&r).starts_with(&start), "{start} in {r}");
+    };
+    let gone = td.path().join("gone");
+    refused(private(&gone, true).unwrap_err(), &gone);
+    let file = gone.join("fantastic.yaml");
+    refused(write_private(&file, b"guid: g1\n").unwrap_err(), &file);
+    assert_eq!(read_private(&file), Ok(None), "nothing there is no failure");
+    assert!(!gone.exists());
+
+    let home = td.path().join("home");
+    private_dirs(&home, &home).unwrap();
+    let taken = home.join("fantastics");
+    write_private(&taken, b"mine").unwrap();
+    let under = taken.join("g1");
+    // the level that cannot be made, or the file standing where a folder goes
+    let r = private_dirs(&home, &under).unwrap_err();
+    assert_eq!(r["reason"], BAD_ARG, "{r}");
+    assert!(err(&r).contains(&taken.display().to_string()), "{r}");
+    assert_eq!(read_private(&taken), Ok(Some(b"mine".to_vec())));
+
+    let folder = home.join("folder.yaml");
+    private_dirs(&home, &folder).unwrap();
+    refused(read_private(&folder).unwrap_err(), &folder);
+}
