@@ -2349,3 +2349,129 @@ async fn every_change_made_at_once_stands() {
         assert_eq!(kept.len(), 24 + 32, "round {round}");
     }
 }
+
+// ─── what cannot be written, fired or deferred ─────────────────────
+
+/// Under a root that is no `kernel_state` loader there is nowhere to write: `schedule` is
+/// refused naming why and leaves no phantom, and the history reads empty.
+#[tokio::test]
+async fn a_root_that_is_no_loader_keeps_no_schedule() {
+    let tmp = TempDir::new().unwrap();
+    let mut kernel = Kernel::new();
+    kernel.bundles.register(HANDLER_MODULE, SchedulerBundle);
+    let kernel = Arc::new(kernel);
+    let root = Agent::new(
+        AgentId::from("kernel_state"),
+        None,
+        None,
+        Map::new(),
+        tmp.path().join(".fantastic"),
+        false,
+    );
+    fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
+    kernel.set_root(root);
+    let sch = AgentId::from("sch_no_loader");
+    let made = ask(
+        &kernel,
+        &AgentId::from("kernel_state"),
+        json!({"type": "create_agent", "parent_id": "kernel", "handler_module": HANDLER_MODULE,
+               "id": sch.as_str()}),
+    )
+    .await;
+    assert_eq!(made["id"], sch.as_str(), "{made}");
+    let r = ask(&kernel, &sch, hourly("kernel_state")).await;
+    assert_eq!(
+        r,
+        json!({"error": format!("scheduler.schedule: {}", TEXTS.text("no_store"))})
+    );
+    let listed = ask(&kernel, &sch, json!({"type": "list"})).await;
+    assert_eq!(listed["schedules"], json!([]), "{listed}");
+    let history = ask(&kernel, &sch, json!({"type": "history"})).await;
+    assert_eq!(history["count"], 0, "{history}");
+    stop_tick(&kernel, &sch).await;
+}
+
+/// A record that is not live is placed by walking the loader's stored tree, and a walk that
+/// leaves the state folder raises: the write is refused with its text and lands nowhere.
+#[tokio::test]
+async fn a_write_whose_place_leaves_the_state_folder_is_refused() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, sch) = mk_kernel(&tmp).await;
+    let outside = tmp.path().join("outside");
+    let agents = tmp.path().join(".fantastic").join("agents");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("agent.yaml"), "id: probe_out\n").unwrap();
+    std::fs::create_dir_all(&agents).unwrap();
+    fantastic_kernel::test_support::symlink(&outside, agents.join("evil")).unwrap();
+    assert_eq!(
+        file_write(&AgentId::from("ghost"), &kernel, SCHEDULES_BLOB, "[]").await,
+        Err(json!({"error": "ValueError: fs: path 'agents/evil/agent.yaml' escapes root"}))
+    );
+    assert!(!outside.join(SCHEDULES_BLOB).exists());
+    assert!(!agents.join("ghost").exists());
+    // a live scheduler has its own place and needs no walk
+    assert_eq!(
+        file_write(&sch, &kernel, SCHEDULES_BLOB, "[]").await,
+        Ok(())
+    );
+    stop_tick(&kernel, &sch).await;
+}
+
+/// A stored schedule that is not the declared shape is never fired by hand: `tick_now` says
+/// what is wrong with it and its count stays.
+#[tokio::test]
+async fn tick_now_refuses_a_wrongly_shaped_stored_schedule() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, sch, hits) = mk_probed(&tmp, &["p_shape"], None, true).await;
+    let mut rows = stored(1, "p_shape", now() + 3600.0);
+    rows[0]["interval_seconds"] = json!("hourly");
+    schedulers(&kernel)
+        .cache()
+        .insert(sch.clone(), rows.clone());
+    let r = ask(
+        &kernel,
+        &sch,
+        json!({"type": "tick_now", "schedule_id": "sch_old0"}),
+    )
+    .await;
+    let e = r["error"].as_str().unwrap_or_default();
+    assert!(
+        e.starts_with("tick_now: stored schedule is wrongly shaped: "),
+        "{r}"
+    );
+    assert!(r.get("fired").is_none(), "{r}");
+    assert!(!hits.has("p_shape"));
+    assert_eq!(schedulers(&kernel).cache()[&sch], rows);
+    stop_tick(&kernel, &sch).await;
+}
+
+/// `pause` of the whole scheduler and `tick_now` answer with a later settle, so each needs
+/// an execution to defer. Outside one they are refused: the scheduler is not paused and
+/// nothing fires.
+#[tokio::test]
+async fn a_verb_that_cannot_defer_is_refused_and_nothing_fires() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, sch, hits) = mk_probed(&tmp, &["p_nd"], None, true).await;
+    let made = ask(&kernel, &sch, hourly("p_nd")).await;
+    let sid = made["schedule_id"].as_str().expect("an id").to_string();
+    let r = set_paused(&sch, None, &kernel, "pause", "paused", true).await;
+    assert_eq!(r["reason"], fantastic_kernel::refusal::BAD_ARG, "{r}");
+    assert!(r.get("paused").is_none(), "{r}");
+    let r = tick_now_reply(&sch, &sid, &kernel).await;
+    assert_eq!(r["reason"], fantastic_kernel::refusal::BAD_ARG, "{r}");
+    assert!(r.get("fired").is_none(), "{r}");
+    let reflected = ask(&kernel, &sch, json!({"type": "reflect"})).await;
+    assert_eq!(reflected["paused"], false, "{reflected}");
+    // a fire made after them is the first one recorded
+    let fired = ask(
+        &kernel,
+        &sch,
+        json!({"type": "tick_now", "schedule_id": sid}),
+    )
+    .await;
+    assert_eq!(fired["fired"], true, "{fired}");
+    assert!(hits.has("p_nd"));
+    let history = ask(&kernel, &sch, json!({"type": "history"})).await;
+    assert_eq!(history["count"], 1, "{history}");
+    stop_tick(&kernel, &sch).await;
+}
