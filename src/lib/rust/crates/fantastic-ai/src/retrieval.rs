@@ -692,6 +692,8 @@ async fn new_thread(
                     crate::verbs::end_request(&old, &k2).await;
                     crate::life::wake(&k2, &me2);
                 }
+                // the calls out are the old thread's: none is counted now (#1327)
+                crate::life::say_calls(&k2, &me2).await;
                 // The persisted view names rows behind the clear — empty it, so the view is the
                 // store from the clear on. RAM is scratch; the store is never cleared.
                 let budget = agent_budget(&agent_meta(&me2, &k2), model_window);
@@ -856,11 +858,20 @@ pub(crate) async fn context_fold(
                 Ok(FoldPlan::Answer(v)) => ended(settle, Ok(v)),
                 Ok(FoldPlan::Write { fold, ids, budget, rows, summarized }) => {
                     let fid = row_id(&fold).unwrap_or_default();
+                    let (k4, me4) = (Arc::clone(&k3), me3.clone());
                     crate::steps::save_view(&me3, &k3, std::slice::from_ref(&fold), &ids, budget, verb, settle, move |settle, minted| async move {
-                        ended(settle, minted.map_err(crate::assembly::BlockFail::Store).map(|minted| {
-                            let fid = minted.get(&fid).copied().unwrap_or(fid);
-                            json!({"folded": fid, "rows": rows, "summarized": summarized})
-                        }));
+                        let reply = match minted {
+                            Ok(minted) => {
+                                let fid = minted.get(&fid).copied().unwrap_or(fid);
+                                json!({"folded": fid, "rows": rows, "summarized": summarized})
+                            }
+                            Err(e) => return ended(settle, Err(crate::assembly::BlockFail::Store(e))),
+                        };
+                        // A WAY BACK (#1355) closes the questions asked in the rows it set aside
+                        crate::asked::went_back(&me4, &k4, settle, move |settle, read| async move {
+                            ended(settle, read.map(|()| reply).map_err(crate::assembly::BlockFail::Store));
+                        })
+                        .await;
                     })
                     .await;
                 }

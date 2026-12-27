@@ -48,9 +48,17 @@ pub async fn emit_status(
             (None, None)
         }
     };
-    // the messages stored and not read yet: the next pass reads them
-    let queue_depth = state.life.lock().expect("life poisoned").unread.len();
     let mut detail = extra_detail;
+    // the messages stored and not read yet: the next pass reads them. A `done` says how many
+    // calls of the agent's answers have no reply yet (#1327), and the chat keeps what a `done`
+    // that ended well said: it is said again when that count moves with no pass
+    let (queue_depth, calls_out) = {
+        let mut life = state.life.lock().expect("life poisoned");
+        let out = crate::life::calls_out_of(&life);
+        let ended_well = detail.get("reason").and_then(Value::as_str) == Some("ok");
+        life.calls_said = (phase == "done" && ended_well).then(|| (out, client_id.to_string()));
+        (life.unread.len(), out)
+    };
     if let Some(sid) = send_id {
         detail.entry("send_id").or_insert(json!(sid));
     }
@@ -60,6 +68,9 @@ pub async fn emit_status(
     detail
         .entry("queue_depth")
         .or_insert(json!(queue_depth as u64));
+    if phase == "done" {
+        detail.insert("calls_out".to_string(), json!(calls_out as u64));
+    }
     let ev = json!({
         "type": "status",
         "source": self_id.as_str(),

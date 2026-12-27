@@ -1316,6 +1316,8 @@ pub async fn boot(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
     // A new incarnation starts with no pass: a request of the previous one that settles
     // now acts on nothing.
     let _ = crate::life::abandon(kernel, agent_id);
+    // the calls out are the previous incarnation's: none is counted now (#1327)
+    crate::life::say_calls(kernel, agent_id).await;
     crate::life::forget_unread(kernel, agent_id);
     if let Err(e) = crate::memory::store_of(agent_id, kernel) {
         let mut r = refusal(MISSING_ARG, e.0);

@@ -222,6 +222,14 @@ pub(crate) struct Life {
     /// How many times a `context_clear` started a new thread: a reply to a call of the old
     /// thread, or the end of a job it started, is a `late` row and wakes nothing.
     pub(crate) clears: u64,
+    /// The calls of the agent's answers whose reply comes back to it and has not come yet
+    /// (#1327), and the work they belong to (`stops`, `clears` when they went out): a `stop`
+    /// or a clear ends that work, and its calls are counted no more.
+    pub(crate) calls_out: (usize, (u64, u64)),
+    /// How many of them the last `done` status that ended well said, and the client it was
+    /// said to (`None`: the last status was no such `done`): the status is said again when the
+    /// count moves with no pass.
+    pub(crate) calls_said: Option<(usize, String)>,
 }
 
 /// Builds the provider of a pass over the kernel it is given. It keeps none: the state

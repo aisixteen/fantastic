@@ -4,7 +4,7 @@ import { WatchHub, agentBridge, agentChanges } from "../files/file_bridge.js";
 import { filesVM } from "../files/files_deps.js";
 import { highlighted, langOf } from "../markdown/highlight.js";
 import { renderMarkdown } from "../markdown/markdown.js";
-import { human } from "./preview_model.js";
+import { human, imageStyle } from "./preview_model.js";
 import { PreviewVM } from "./preview_vm.js";
 import { ensurePreviewStyle } from "./styles.js";
 import { onPinch, zoomAbout } from "./zoom.js";
@@ -172,12 +172,12 @@ function zoomBox(h, vm, cls, size) {
   return box;
 }
 
-/** `zoom` times the size the style fits it to. Its box is put back where it was scrolled: at the fitted size there is nothing to scroll. */
+/** `zoom` times the size the style fits it to (`imageStyle`). Its box is put back where it was scrolled: at the fitted size there is nothing to scroll. */
 function imageSize(img, zoom) {
   const box = img.parentElement;
   const { scrollLeft, scrollTop } = box;
   img.style.cssText = "";
-  if (zoom !== 1) img.style.cssText = `width: ${img.offsetWidth * zoom}px; height: ${img.offsetHeight * zoom}px; max-width: none; max-height: none`;
+  img.style.cssText = imageStyle(img.offsetWidth, img.offsetHeight, zoom);
   box.scrollTo(scrollLeft, scrollTop);
 }
 

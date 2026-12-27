@@ -51,6 +51,19 @@ impl<'p> AgentsList<'p> {
         Ok(v.as_str().map(str::to_string))
     }
 
+    /// The picture agent `id`'s row draws, as its markup; `None` when the row is absent.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn face_of(&self, id: &str) -> crate::Result<Option<String>> {
+        let v = self
+            .row(id)
+            .part("row-face")
+            .eval("(g) => g.firstElementChild ? g.firstElementChild.outerHTML : ''")
+            .await?;
+        Ok(v.as_str().map(str::to_string))
+    }
+
     /// Chat `id`'s state word (`thinking`, `writing`, `retrying`, `done`, `failed`, `asks you`); `None` when it shows none.
     ///
     /// # Errors

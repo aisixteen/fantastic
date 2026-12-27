@@ -9,7 +9,8 @@
 //! d) the next message's request begins with the first request's messages, byte for byte, then one more message, then the new one; nothing of the rows set aside is in it;
 //! e) a press on the line shows the rows set aside, a second press hides them;
 //! f) a second rewind to the same message takes the first one's fold whole: one line, more rows behind it, and the next request holds nothing of the exchange between them;
-//! g) pressed while a reply streams, the reply is stopped first: the history gains a `stopped` row and a third fold, and the next request holds nothing of the stopped exchange.
+//! g) pressed while a reply streams, the reply is stopped first: the history gains a `stopped` row and a third fold, and the next request holds nothing of the stopped exchange;
+//! i) the chat asks the person a question (its card in the chat, the `?` on its row in the agents list), then the person goes back to the first message: the question is closed (#1260): the card and the row's mark go, the chat lists no open question, and a reload shows the same.
 //!
 //! Runs as a case of E157's group (#925): the group's host (`../E157_chat_view_renders/probe.rs`)
 //! seeds the chat at its one launch and calls [`case`]; each check is named `E349: <its name>`.
@@ -53,8 +54,15 @@ fn reply_to(question: &str) -> String {
     format!("{} reply", question.split(' ').next().unwrap_or_default())
 }
 
+/// The message that makes the chat ask the person, and the question it asks with its own `inquiry`.
+const ASKS: &str = "golf question";
+const QUESTION: &str = "Which colour?";
+
 fn responder(req: &Value) -> (String, Plan) {
     let newest = newest_message(req);
+    if newest.contains(ASKS) {
+        return (format!(r#"{{"name":"send","arguments":{{"routing":{{"target_id":"{CHAT}"}},"type":"inquiry","text":"{QUESTION}","kind":"single","options":["red","blue"]}}}}"#), Plan::default());
+    }
     if newest.contains(HELD) {
         return (format!("{HELD_PARTIAL}\nthe rest {DONE}"), Plan::stalled_mid(HOLD));
     }
@@ -210,6 +218,27 @@ async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map
     gone3.extend([ASKED[3].to_string(), HELD.to_string(), HELD_PARTIAL.to_string()]);
     info.insert("running".into(), json!({"live": live, "stopped": stopped, "line": line, "request": next.iter().map(text_of).collect::<Vec<_>>(), "sequence": chat.sequence().await?}));
     r.set("E349: g) pressed while a reply streams, the reply is stopped first, then set aside with the rest; the next request holds nothing of it", live && stopped && goes_on(&first, &next, ASKED[5], &gone3));
+
+    // i) a question asked after the message the person goes back to is closed by the way back (#1260)
+    let list = ui.agents_list();
+    let open = || async { Ok::<_, fantastic_e2e::Error>(rig.cell_call(CHAT, json!({"type": "inquiries"})).await?["inquiries"].as_array().map_or(0, Vec::len)) };
+    let card = chat.part("inquiry")?;
+    chat.say(ASKS).await?;
+    let asked = ui.until(30.0, || async { Ok(card.shown().await? && card.text().await?.unwrap_or_default().contains(QUESTION) && list.badge_kind(CHAT).await?.as_deref() == Some("ask")) }).await? && open().await? == 1;
+    // the chat's answer to its own accepted question has ended before the page goes back
+    let quiet = ui.until(30.0, || async { Ok(!chat.part("stop")?.shown().await?) }).await?;
+    // the question's card made the conversation longer than the pane: the first message is scrolled to
+    chat.scroll(-4000.0).await?;
+    pg.frames(6).await?;
+    back_to_first(&ui).await?;
+    let gone = || async { Ok(!card.present().await? && list.badge_kind(CHAT).await?.as_deref() != Some("ask")) };
+    let closed = ui.until(30.0, gone).await? && open().await? == 0;
+    pg.open(&rig.url).await?;
+    let drawn = chat.wait_drawn(30.0).await? && ui.until(30.0, || async { list.row(CHAT).present().await }).await?;
+    pg.frames(12).await?;
+    let stays = drawn && gone().await? && open().await? == 0;
+    info.insert("asked_then_back".into(), json!({"asked": asked, "quiet": quiet, "closed": closed, "drawn": drawn, "stays": stays, "open": open().await?, "badge": list.badge_kind(CHAT).await?}));
+    r.set("E349: i) a question the chat asked after the message is closed when the person goes back to it: its card and the list's mark go, the chat lists none open, also after a reload", asked && quiet && closed && stays);
     Ok(())
 }
 

@@ -367,6 +367,28 @@ impl<'p> Chat<'p> {
         Ok(said.as_array().cloned().unwrap_or_default())
     }
 
+    /// The sender lines the chat's messages show, in order: each line's text and its picture's markup, empty for a
+    /// line with none (#1312).
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn senders(&self) -> crate::Result<Vec<(String, String)>> {
+        let v = self
+            .read(
+                "senders",
+                "P('sender').map(s => [T(s), P('sender-face', s).map(p => p.hidden || !p.firstElementChild ? '' : p.firstElementChild.outerHTML)[0] || ''])",
+            )
+            .await?;
+        Ok(v.as_array()
+            .into_iter()
+            .flatten()
+            .map(|l| {
+                let part = |i: usize| l[i].as_str().unwrap_or_default().to_string();
+                (part(0), part(1))
+            })
+            .collect())
+    }
+
     /// The card of embedded agent `agent` (an `embed` row drawn by that agent's own renderer).
     #[must_use]
     pub fn card(&self, agent: &str) -> Part<'p> {
@@ -377,6 +399,27 @@ impl<'p> Chat<'p> {
     #[must_use]
     pub fn card_part(&self, agent: &str, part: &str) -> Part<'p> {
         self.ui.at(&[Q::of(agent, "card"), Q::part(part)])
+    }
+
+    /// Press the ✕ of embedded agent `agent`'s card: the person takes the card out of the chat (#339).
+    /// The wheel turns over the dialog until the ✕ is in it, as a person scrolls to a card further up.
+    ///
+    /// # Errors
+    /// No such card, or its ✕ is covered.
+    pub async fn remove_card(&self, agent: &str) -> crate::Result<()> {
+        let x = self.card_part(agent, "card-remove");
+        let dialog = self.part("dialog")?;
+        for _ in 0..20 {
+            let (Some(at), Some(pane)) = (x.rect().await?, dialog.rect().await?) else {
+                break;
+            };
+            let mid = at.y + at.h / 2.0;
+            if mid > pane.y && mid < pane.y + pane.h {
+                break;
+            }
+            self.scroll(mid - (pane.y + pane.h / 2.0)).await?;
+        }
+        x.click().await
     }
 
     /// Click the option `label` of the first open inquiry card.
