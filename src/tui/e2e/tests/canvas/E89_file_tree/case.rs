@@ -263,6 +263,19 @@ async fn run(rig: &mut Rig, r: &mut Pre<'_>, info: &mut Map<String, Value>) -> R
         let body = ui.cell(PIC).body();
         let looks = || ui.picture_looks(PIC);
         let was = looks().await?.0;
+        // #1399: closed to about half the size it opens at: the picture is smaller, still in the middle of its pane; opened
+        // again, about as it was (the browser's own pinch is not exact to the pixel: p4 measures from where this one ends)
+        body.pinch(0.5).await?;
+        let halved = || async { Ok(looks().await.is_ok_and(|(w, page)| w / was > 0.4 && w / was < 0.6 && (page - 1.0).abs() < 1e-9)) };
+        let whole = || async { Ok(looks().await.is_ok_and(|(w, page)| w / was > 0.9 && w / was < 1.1 && (page - 1.0).abs() < 1e-9)) };
+        let half = pg.until_fn(10.0, halved).await?;
+        let mid = ui.picture_place(PIC, 0.5).await?;
+        let centred = (mid[1] - 0.5).abs() < 0.02 && (mid[2] - 0.5).abs() < 0.02 && mid[3] == 0.0 && mid[4] == 0.0;
+        body.pinch(2.0).await?;
+        let back = pg.until_fn(10.0, whole).await?;
+        r.set("p4a a pinch closed over the picture draws it smaller than it opens, in the middle of its pane; opened again it is about the size it opened at", half && centred && back);
+        info.insert("p4a".into(), json!([was, mid, looks().await?, [half, centred, back]]));
+        let was = looks().await?.0;
         body.pinch(2.0).await?;
         let twice = || async { Ok(looks().await.is_ok_and(|(w, page)| (w / was - 2.0).abs() < 0.02 && (page - 1.0).abs() < 1e-9)) };
         r.set("p4 a touchpad's pinch over the picture zooms it, not the page", pg.until_fn(10.0, twice).await?);

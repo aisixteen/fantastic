@@ -48,8 +48,8 @@ export function refine(mode, reply) {
   return { mode: "error", error: String(reply["error"]) };
 }
 
-/** How far a pinch takes a picture or a PDF, in times the size it opens at: a picture no smaller, a PDF down to where whole pages show. */
-const ZOOM = { image: [1, 32], pdf: [0.25, 5] };
+/** How far a pinch takes a picture or a PDF, in times the size it opens at: each down to a quarter (#1399). */
+const ZOOM = { image: [0.25, 32], pdf: [0.25, 5] };
 
 /** The zoom of a `mode` (image or pdf) taken `by` times from `zoom`. */
 export const zoomed = (mode, zoom, by) => Math.max(ZOOM[mode][0], Math.min(ZOOM[mode][1], zoom * by));

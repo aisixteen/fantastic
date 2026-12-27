@@ -16,8 +16,11 @@ test("preview model: a zoomed picture is given both sides of its fitted size tim
   assert.equal(imageStyle(300, 150, 1.5), "width: 450px; height: 225px; max-width: none; max-height: none; object-fit: fill");
 });
 
-test("preview model: a pinch zooms a picture from the size it opens at up, a PDF down too, each to an end", () => {
-  assert.deepEqual([zoomed("image", 1, 2), zoomed("image", 1, 0.5), zoomed("image", 20, 4)], [2, 1, 32]);
+test("preview model: a pinch zooms a picture and a PDF up and down from the size each opens at, to an end: a quarter at the least", () => {
+  assert.deepEqual([zoomed("image", 1, 2), zoomed("image", 1, 0.5), zoomed("image", 0.3, 0.5), zoomed("image", 0.25, 0.5), zoomed("image", 20, 4)], [2, 0.5, 0.25, 0.25, 32]);
+  // back from the least: the fitted size again, then larger
+  assert.deepEqual([zoomed("image", 0.25, 4), zoomed("image", zoomed("image", 0.25, 4), 2)], [1, 2]);
+  assert.equal(imageStyle(800, 600, 0.25), "width: 200px; height: 150px; max-width: none; max-height: none; object-fit: fill");
   assert.deepEqual([zoomed("pdf", 1, 2), zoomed("pdf", 1, 0.5), zoomed("pdf", 0.3, 0.5), zoomed("pdf", 4, 4)], [2, 0.5, 0.25, 5]);
 });
 
