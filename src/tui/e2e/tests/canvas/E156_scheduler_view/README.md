@@ -12,6 +12,9 @@ A `scheduler.tools` agent `e156_sched` is seeded under the canvas (its frame dra
 | r1 | #1251: a schedule added while the page's socket is down is listed once the socket is back |
 | r2 | #1251: a schedule whose event the page never got is listed once the page is told events were dropped |
 | r3 | #1251: a schedule added while the cell is closed is listed when the cell is shown again |
+| c1 | team #447: Pause, pressed on a job's row, marks it `PAUSED`; the scheduler's `list` has it paused |
+| c2 | team #447: Resume clears `PAUSED`; `list` has none paused |
+| c3 | team #447: Delete asks `Delete this schedule?` in the row and removes nothing; Yes removes the job |
 | 5 | no page error |
 
 r1 to r3 start from a schedule added with the page listening (drawn live); every schedule is added from outside the page and runs once an hour, so none fires.
