@@ -67,6 +67,18 @@ pub async fn refresh(pg: &Page, name: &str) -> crate::Result<bool> {
     .await
 }
 
+/// Press the first element matching `sel` in the `name` view's rows (a row's control).
+///
+/// # Errors
+/// As [`Page::cdp`].
+pub async fn press(pg: &Page, name: &str, sel: &str) -> crate::Result<bool> {
+    pg.js_true(&format!(
+        "(() => {{ const b = {}[0]; if (!b) return false; b.click(); return true; }})()",
+        in_roots(&format!(".ro-view.{name} .body {sel}"))
+    ))
+    .await
+}
+
 /// Keep what the view showed in the summary (its first 20 rows).
 pub fn shown(info: &mut serde_json::Map<String, Value>, name: &str, rows: &[String]) {
     info.insert(

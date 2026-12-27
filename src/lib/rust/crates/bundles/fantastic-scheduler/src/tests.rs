@@ -35,9 +35,19 @@ type Seen = (f64, Option<Value>);
 
 /// Every probe hit so far, keyed by probe agent id.
 #[derive(Clone, Default)]
-struct Hits(Arc<Mutex<HashMap<String, Seen>>>);
+struct Hits(
+    Arc<Mutex<HashMap<String, Seen>>>,
+    /// How many times each probe was called (`hit` or `check`), by probe agent id.
+    Arc<Mutex<HashMap<String, usize>>>,
+);
 
 impl Hits {
+    fn count(&self, id: &str) -> usize {
+        self.1.lock().unwrap().get(id).copied().unwrap_or(0)
+    }
+    fn counted(&self, id: &str) {
+        *self.1.lock().unwrap().entry(id.to_string()).or_insert(0) += 1;
+    }
     fn get(&self, id: &str) -> Option<Seen> {
         self.0.lock().unwrap().get(id).cloned()
     }
@@ -58,7 +68,7 @@ struct ProbeBundle {
 
 fantastic_kernel::stand_in_verbs!(probe_verbs {
     HitV "hit" { block: Option<f64> },
-    CheckV "check" { reply: Option<serde_json::Value> },
+    CheckV "check" { reply: Option<serde_json::Value>, block: Option<f64> },
     SendV "send" { text: Option<String>, client_id: String },
 });
 
@@ -98,13 +108,20 @@ impl Handler for ProbeBundle {
                     .lock()
                     .unwrap()
                     .insert(agent_id.as_str().to_string(), (now(), doc));
+                self.hits.counted(agent_id.as_str());
                 if let Some(b) = hit.block {
                     tokio::time::sleep(Duration::from_secs_f64(b)).await;
                 }
                 Ok(Some(json!({"hit": agent_id.as_str()})))
             }
-            // A CHECK: answers whatever `reply` it was given
-            probe_verbs::Call::CheckV(c) => Ok(Some(c.reply.unwrap_or(Value::Null))),
+            // A CHECK: answers whatever `reply` it was given, after `block` seconds
+            probe_verbs::Call::CheckV(c) => {
+                self.hits.counted(agent_id.as_str());
+                if let Some(b) = c.block {
+                    tokio::time::sleep(Duration::from_secs_f64(b)).await;
+                }
+                Ok(Some(c.reply.unwrap_or(Value::Null)))
+            }
             // AN AI'S ACCEPT, as ai-core answers it: the message is stored and
             // acked at once; its pass runs on, on its own, long after
             probe_verbs::Call::SendV(send) => {
@@ -2235,6 +2252,7 @@ async fn listed_and_stored(
     let listed = ask(kernel, sch, json!({"type": "list"})).await["schedules"].clone();
     let raw = file_read(sch, kernel, SCHEDULES_BLOB)
         .await
+        .expect("a read")
         .expect("a file");
     let file = yaml_io::load(&raw).expect("yaml");
     assert_eq!(
@@ -2473,5 +2491,385 @@ async fn a_verb_that_cannot_defer_is_refused_and_nothing_fires() {
     assert!(hits.has("p_nd"));
     let history = ask(&kernel, &sch, json!({"type": "history"})).await;
     assert_eq!(history["count"], 1, "{history}");
+    stop_tick(&kernel, &sch).await;
+}
+
+// ── team #447: a stop during a check, a run still going, a failed check, a failed read ──
+
+async fn boot(kernel: &Arc<Kernel>, sch: &AgentId) {
+    let _ = ask(kernel, sch, json!({"type": "boot"})).await;
+}
+
+/// A 1 s schedule of a `hit` on `tgt` behind a check on `chk` that says yes after `block`
+/// seconds; the loop started. Its schedule id.
+async fn slow_check(kernel: &Arc<Kernel>, sch: &AgentId, block: f64, reply: Value) -> String {
+    let r = schedule(
+        kernel,
+        sch,
+        "tgt",
+        1,
+        json!({"only_if": {"target": "chk", "payload": {"type": "check", "reply": reply, "block": block}}}),
+    )
+    .await;
+    assert!(r.get("error").is_none(), "{r}");
+    boot(kernel, sch).await;
+    r["schedule_id"].as_str().expect("an id").to_string()
+}
+
+/// C1: what lands while a schedule's check is in flight is honoured when the check settles:
+/// a pause of the schedule, its removal and a pause of the whole scheduler each stop the fire.
+#[tokio::test]
+async fn a_pause_an_unschedule_or_a_scheduler_pause_during_a_check_stops_the_fire() {
+    for stop in ["pause", "unschedule", "pause_all"] {
+        let tmp = TempDir::new().unwrap();
+        let (kernel, sch, hits) = mk_probed(&tmp, &["tgt", "chk"], None, true).await;
+        let sid = slow_check(&kernel, &sch, 0.8, json!({"ok": true})).await;
+        assert!(
+            wait_for(|| hits.count("chk") == 1, 3.0).await,
+            "{stop}: no check"
+        );
+        let call = match stop {
+            "pause" => json!({"type": "pause", "schedule_id": sid}),
+            "unschedule" => json!({"type": "unschedule", "schedule_id": sid}),
+            _ => json!({"type": "pause"}),
+        };
+        let r = ask(&kernel, &sch, call).await;
+        assert!(r.get("error").is_none(), "{stop}: {r}");
+        // the check says yes 0.8 s after it started; the next tick is paused or gone
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert!(!hits.has("tgt"), "{stop}: the fire went out after the stop");
+        assert_eq!(hits.count("chk"), 1, "{stop}: a check after the stop");
+        stop_tick(&kernel, &sch).await;
+    }
+}
+
+/// C1, the control: with no stop the same slow check fires.
+#[tokio::test]
+async fn a_slow_check_that_says_yes_fires() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, sch, hits) = mk_probed(&tmp, &["tgt", "chk"], None, true).await;
+    slow_check(&kernel, &sch, 0.8, json!({"ok": true})).await;
+    assert!(wait_for(|| hits.has("tgt"), 4.0).await, "never fired");
+    stop_tick(&kernel, &sch).await;
+}
+
+/// What a scheduler's folder holds: each file's name and text, sorted; empty when it is gone.
+fn files_of(tmp: &TempDir, sch: &AgentId) -> Vec<(String, String)> {
+    let dir = tmp.path().join(format!(".fantastic/agents/{sch}"));
+    let mut out: Vec<(String, String)> = std::fs::read_dir(dir)
+        .map(|d| {
+            d.flatten()
+                .map(|e| {
+                    (
+                        e.file_name().to_string_lossy().to_string(),
+                        std::fs::read_to_string(e.path()).unwrap_or_default(),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort();
+    out
+}
+
+/// C1: a scheduler deleted while its check is in flight fires nothing when the check settles
+/// (a yes, then an error reply); the cut check is not recorded and nothing of it is written
+/// after the delete.
+#[tokio::test]
+async fn a_scheduler_deleted_during_a_check_fires_nothing_and_leaves_no_file() {
+    for reply in [json!({"ok": true}), json!({"error": "boom"})] {
+        let tmp = TempDir::new().unwrap();
+        let (kernel, sch, hits) = mk_probed(&tmp, &["tgt", "chk"], None, true).await;
+        slow_check(&kernel, &sch, 0.8, reply.clone()).await;
+        assert!(wait_for(|| hits.count("chk") == 1, 3.0).await, "no check");
+        let gone = ask(
+            &kernel,
+            &AgentId::from("kernel_state"),
+            json!({"type": "delete_agent", "id": sch.as_str()}),
+        )
+        .await;
+        assert!(gone.get("error").is_none(), "{gone}");
+        let left = files_of(&tmp, &sch);
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert!(!hits.has("tgt"), "{reply}: a deleted scheduler fired");
+        assert_eq!(
+            files_of(&tmp, &sch),
+            left,
+            "{reply}: written after the delete"
+        );
+        assert!(
+            left.iter().all(|(name, _)| name != HISTORY_BLOB),
+            "{reply}: the cut check is in a deleted scheduler's history: {left:?}"
+        );
+        assert!(
+            !schedulers(&kernel).cache().contains_key(&sch),
+            "{reply}: its schedules are back in RAM"
+        );
+    }
+}
+
+/// A scheduler deleted while its fire is in flight: the cut fire is not recorded and the late
+/// settle writes nothing of it.
+#[tokio::test]
+async fn a_scheduler_deleted_during_a_fire_leaves_no_file() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, sch, hits) = mk_probed(&tmp, &["tgt"], None, true).await;
+    let r = schedule(&kernel, &sch, "tgt", 1, json!({"hit": {"block": 0.8}})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    boot(&kernel, &sch).await;
+    assert!(wait_for(|| hits.count("tgt") == 1, 3.0).await, "no fire");
+    let gone = ask(
+        &kernel,
+        &AgentId::from("kernel_state"),
+        json!({"type": "delete_agent", "id": sch.as_str()}),
+    )
+    .await;
+    assert!(gone.get("error").is_none(), "{gone}");
+    let left = files_of(&tmp, &sch);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(files_of(&tmp, &sch), left, "written after the delete");
+    assert!(
+        left.iter().all(|(name, _)| name != HISTORY_BLOB),
+        "the cut fire is in a deleted scheduler's history: {left:?}"
+    );
+}
+
+/// C2: a schedule that is due while its own check has not settled is skipped: its `next_run`
+/// moves on, nothing is sent and the run count stays; the first tick after the settle checks
+/// again. A second schedule of the same scheduler is not held by it.
+#[tokio::test]
+async fn a_schedule_due_while_its_check_runs_is_skipped() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, sch, hits) = mk_probed(&tmp, &["tgt", "chk", "other"], None, true).await;
+    let r = schedule(&kernel, &sch, "other", 1, json!({})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    // the check starts at 1 s and says no at 3.5 s; the ticks of 2 s and 3 s are due meanwhile
+    let sid = slow_check(&kernel, &sch, 2.5, json!({"ok": false})).await;
+    tokio::time::sleep(Duration::from_millis(3300)).await;
+    assert_eq!(hits.count("chk"), 1, "a second check beside the first");
+    assert!(hits.count("other") >= 2, "the other schedule was held");
+    let listed = ask(&kernel, &sch, json!({"type": "list"})).await;
+    let mine = listed["schedules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == sid.as_str())
+        .expect("the schedule")
+        .clone();
+    assert_eq!(mine["run_count"], 1, "a skipped tick is no run: {mine}");
+    assert!(
+        mine["next_run"].as_f64().unwrap() > now(),
+        "a skipped tick moves next_run: {mine}"
+    );
+    assert!(
+        wait_for(|| hits.count("chk") == 2, 2.5).await,
+        "no check after the first settled"
+    );
+    assert!(!hits.has("tgt"), "the check said no");
+    stop_tick(&kernel, &sch).await;
+}
+
+/// C2: the same for a fire that has not settled (a target that takes 2.5 s, due every 1 s).
+#[tokio::test]
+async fn a_schedule_due_while_its_fire_runs_is_skipped() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, sch, hits) = mk_probed(&tmp, &["tgt"], None, true).await;
+    let r = schedule(&kernel, &sch, "tgt", 1, json!({"hit": {"block": 2.5}})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    boot(&kernel, &sch).await;
+    tokio::time::sleep(Duration::from_millis(3300)).await;
+    assert_eq!(hits.count("tgt"), 1, "a second fire beside the first");
+    assert!(
+        wait_for(|| hits.count("tgt") == 2, 2.5).await,
+        "no fire after the first settled"
+    );
+    stop_tick(&kernel, &sch).await;
+}
+
+/// C3: a check that is refused (the scheduler holds no line on its target), one whose verb the
+/// target does not answer and one that answers an error are each in `history`, an entry of the
+/// fire's shape whose `error` is the `only_if_failed` text.
+#[tokio::test]
+async fn a_refused_or_failed_check_is_in_the_history() {
+    for case in ["refused", "no_such_verb", "error_reply"] {
+        let tmp = TempDir::new().unwrap();
+        let (kernel, sch, hits) = mk_probed(&tmp, &["tgt", "chk"], None, true).await;
+        let check = match case {
+            "refused" => {
+                assert!(fantastic_kernel::test_support::revoke(
+                    &kernel,
+                    sch.as_str(),
+                    "chk"
+                ));
+                json!({"type": "check", "reply": {"ok": true}})
+            }
+            "no_such_verb" => json!({"type": "no_such_verb"}),
+            _ => json!({"type": "check", "reply": {"error": "boom"}}),
+        };
+        let r = schedule(
+            &kernel,
+            &sch,
+            "tgt",
+            3600,
+            json!({"only_if": {"target": "chk", "payload": check}}),
+        )
+        .await;
+        let sid = r["schedule_id"].as_str().expect("an id").to_string();
+        // due now: one tick, one check
+        schedulers(&kernel)
+            .cache()
+            .get_mut(&sch)
+            .expect("its schedules")[0]["next_run"] = json!(now() - 1.0);
+        boot(&kernel, &sch).await;
+        let mut history = json!(null);
+        for _ in 0..40 {
+            history = ask(&kernel, &sch, json!({"type": "history"})).await;
+            if history["count"] == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(history["count"], 1, "{case}: {history}");
+        let e = &history["history"][0];
+        let said = TEXTS.render(
+            "only_if_failed",
+            &[("scheduler", sch.as_str()), ("schedule", &sid), ("why", "")],
+        );
+        assert!(
+            e["error"]
+                .as_str()
+                .is_some_and(|t| t.starts_with(&said) && t.len() > said.len()),
+            "{case}: {e}"
+        );
+        assert_eq!(
+            (
+                &e["type"],
+                &e["schedule_id"],
+                &e["scheduler_id"],
+                &e["target"]
+            ),
+            (
+                &json!("schedule_fired"),
+                &json!(sid),
+                &json!(sch.as_str()),
+                &json!("tgt")
+            ),
+            "{case}: {e}"
+        );
+        assert_eq!(e["payload"], json!({"type": "hit"}), "{case}: {e}");
+        assert!(
+            e["result"].is_null() && e["ts"].is_number() && e["duration_ms"].is_number(),
+            "{case}: {e}"
+        );
+        assert!(!hits.has("tgt"), "{case}: it fired");
+        stop_tick(&kernel, &sch).await;
+    }
+}
+
+/// What a check on an exec agent's `run` says: its reply's one array is `lines`, so a command
+/// that printed nothing is "no" and one that printed a line is "yes", whatever its exit code.
+#[test]
+fn an_exec_run_reply_is_yes_when_the_command_printed() {
+    let reply = |lines: Value, exit: i64| {
+        json!({"job_id": 3, "status": "exited", "lines": lines, "printed": 0, "dropped": 0,
+               "origin": "x", "exit_code": exit})
+    };
+    assert!(!check_passes(&reply(json!([]), 0)));
+    assert!(!check_passes(&reply(json!([]), 1)));
+    assert!(check_passes(&reply(
+        json!([{"n": 1, "text": "coverage 91.2"}]),
+        0
+    )));
+    assert!(check_passes(&reply(
+        json!([{"n": 1, "text": "coverage 91.2"}]),
+        1
+    )));
+}
+
+/// The bytes of a scheduler's sidecar on disk.
+fn sidecar(tmp: &TempDir, sch: &AgentId, name: &str) -> PathBuf {
+    tmp.path().join(format!(".fantastic/agents/{sch}/{name}"))
+}
+
+/// A READ THAT FAILS IS NOT "NO SCHEDULES": with the saved file unreadable, `list` says so and
+/// `schedule` is refused, so the file is not replaced by a list of the new schedule alone; once
+/// it reads again the saved schedule is listed.
+#[tokio::test]
+async fn a_failed_read_of_the_schedules_does_not_lead_to_an_overwrite() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, sch) = mk_kernel(&tmp).await;
+    let made = ask(&kernel, &sch, hourly("kernel_state")).await;
+    let sid = made["schedule_id"].as_str().expect("an id").to_string();
+    let path = sidecar(&tmp, &sch, SCHEDULES_BLOB);
+    let good = std::fs::read(&path).expect("the saved file");
+    // as after a restart: nothing in RAM; and the file does not read (not UTF-8)
+    schedulers(&kernel).cache().remove(&sch);
+    let mut bad = vec![0xff];
+    bad.extend_from_slice(&good);
+    std::fs::write(&path, &bad).unwrap();
+    let listed = ask(&kernel, &sch, json!({"type": "list"})).await;
+    assert!(
+        listed["error"]
+            .as_str()
+            .is_some_and(|e| e.starts_with("scheduler.list: load_blob:")),
+        "{listed}"
+    );
+    let second = ask(&kernel, &sch, hourly("kernel_state")).await;
+    assert!(
+        second["error"]
+            .as_str()
+            .is_some_and(|e| e.starts_with("scheduler.schedule: load_blob:")),
+        "{second}"
+    );
+    for call in [
+        json!({"type": "pause", "schedule_id": sid}),
+        json!({"type": "unschedule", "schedule_id": sid}),
+        json!({"type": "tick_now", "schedule_id": sid}),
+    ] {
+        let r = ask(&kernel, &sch, call.clone()).await;
+        assert!(r.get("error").is_some(), "{call}: {r}");
+    }
+    assert_eq!(std::fs::read(&path).unwrap(), bad, "the file was replaced");
+    // it reads again: the failure was not kept as an empty list
+    std::fs::write(&path, &good).unwrap();
+    let listed = ask(&kernel, &sch, json!({"type": "list"})).await;
+    assert_eq!(listed["schedules"][0]["id"], sid.as_str(), "{listed}");
+    stop_tick(&kernel, &sch).await;
+}
+
+/// The same for the history: a fire recorded while the event file does not read leaves the
+/// file as it is, and `history` says the read failed.
+#[tokio::test]
+async fn a_failed_read_of_the_history_does_not_lead_to_an_overwrite() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, sch, _hits) = mk_probed(&tmp, &["tgt"], None, true).await;
+    let made = schedule(&kernel, &sch, "tgt", 3600, json!({})).await;
+    let sid = made["schedule_id"].as_str().expect("an id").to_string();
+    let fired = ask(
+        &kernel,
+        &sch,
+        json!({"type": "tick_now", "schedule_id": sid}),
+    )
+    .await;
+    assert_eq!(fired["fired"], true, "{fired}");
+    let path = sidecar(&tmp, &sch, HISTORY_BLOB);
+    let mut bad = vec![0xff];
+    bad.extend_from_slice(&std::fs::read(&path).expect("the event file"));
+    std::fs::write(&path, &bad).unwrap();
+    let fired = ask(
+        &kernel,
+        &sch,
+        json!({"type": "tick_now", "schedule_id": sid}),
+    )
+    .await;
+    assert_eq!(fired["fired"], true, "{fired}");
+    assert_eq!(std::fs::read(&path).unwrap(), bad, "the file was replaced");
+    let history = ask(&kernel, &sch, json!({"type": "history"})).await;
+    assert!(
+        history["error"]
+            .as_str()
+            .is_some_and(|e| e.starts_with("scheduler.history: load_blob:")),
+        "{history}"
+    );
     stop_tick(&kernel, &sch).await;
 }
