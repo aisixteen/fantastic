@@ -35,6 +35,12 @@
 //! `{type:"schedule_fired", ...}` per fire is recorded when that fire settles, on
 //! the scheduler's OWN inbox only — the target gets the payload, which is the tick.
 //!
+//! A SCHEDULE DUE WHILE ITS LAST RUN STILL WORKS IS SKIPPED (team #447): while a tick's own
+//! check or fire of a schedule has not settled, a later slot of that schedule moves
+//! `next_run` on and sends nothing. What lands during a check (a pause, an unschedule, a
+//! delete) is looked at again before the fire. A check that is refused or fails is recorded
+//! as a `schedule_fired` event whose `error` says so.
+//!
 //! There is no `shutdown` VERB: the tick loop is a kernel task, stopped by deleting
 //! the agent (`on_delete`) or by cancelling that task — the same two doors every
 //! other bundle's background work has.
@@ -48,7 +54,7 @@ use fantastic_kernel::yaml_io;
 use fantastic_kernel::{AgentId, Item, Kernel, Status, SubscriberToken};
 use futures_util::FutureExt;
 use serde_json::{json, Map, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -92,6 +98,53 @@ struct Schedulers {
     /// adds one document and writes it back across awaits; two fires (a schedule's
     /// own and a `tick_now`) interleaving there would each write over the other's event.
     history: Mutex<HashMap<AgentId, Turn>>,
+    /// Per scheduler, the schedules whose own check or fire (a tick's, never a `tick_now`'s)
+    /// has not settled: such a schedule is skipped when it is due again. In RAM only: after
+    /// a restart no call is in flight.
+    in_flight: Mutex<HashMap<AgentId, HashSet<String>>>,
+}
+
+/// A TICK'S CALL IN FLIGHT: made by the tick that sends a schedule's check or fire, carried
+/// to the settle of that check and of the fire it starts, and dropped there. While it lives
+/// the schedule is in [`Schedulers::in_flight`].
+struct InFlight {
+    state: Arc<Schedulers>,
+    agent: AgentId,
+    schedule: String,
+}
+
+impl InFlight {
+    fn of(kernel: &Kernel, agent: &AgentId, schedule: &str) -> Arc<Self> {
+        let state = schedulers(kernel);
+        guard(&state.in_flight)
+            .entry(agent.clone())
+            .or_default()
+            .insert(schedule.to_string());
+        Arc::new(Self {
+            state,
+            agent: agent.clone(),
+            schedule: schedule.to_string(),
+        })
+    }
+}
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        let mut all = guard(&self.state.in_flight);
+        if let Some(mine) = all.get_mut(&self.agent) {
+            mine.remove(&self.schedule);
+            if mine.is_empty() {
+                all.remove(&self.agent);
+            }
+        }
+    }
+}
+
+/// Has a tick's check or fire of `schedule` not settled yet?
+fn in_flight(kernel: &Kernel, agent: &AgentId, schedule: &str) -> bool {
+    guard(&schedulers(kernel).in_flight)
+        .get(agent)
+        .is_some_and(|s| s.contains(schedule))
 }
 
 /// What is taken for one read-edit-write of a file, across its awaits.
@@ -280,6 +333,7 @@ impl Handler for SchedulerBundle {
         st.cache().remove(agent_id);
         st.changes().remove(agent_id);
         st.history().remove(agent_id);
+        guard(&st.in_flight).remove(agent_id);
         shutdown_tick(agent_id, kernel).await;
         let gone = st.wakes().remove(agent_id);
         if let Some((_, Some(token))) = gone {
@@ -354,21 +408,39 @@ fn loader(kernel: &Kernel) -> Option<Arc<fantastic_kernel::Agent>> {
         .filter(|r| r.handler_module.as_deref() == Some("kernel_state.tools"))
 }
 
-/// Read a sidecar THROUGH the loader. Missing / no-store ⇒ `None` (reads lenient).
-async fn file_read(agent_id: &AgentId, kernel: &Arc<Kernel>, name: &str) -> Option<String> {
-    let root = loader(kernel)?;
+/// A persist failure as the loader reported it: `{error, reason?}`.
+type PersistError = Value;
+
+/// Read a sidecar THROUGH the loader. No file yet, no loader or no store ⇒ `None` (nothing
+/// is saved and nothing can be). A READ THAT FAILS IS AN ERROR, never `None`: the file is
+/// there and holds what was saved, so a caller must not write over it.
+async fn file_read(
+    agent_id: &AgentId,
+    kernel: &Arc<Kernel>,
+    name: &str,
+) -> Result<Option<String>, PersistError> {
+    let Some(root) = loader(kernel) else {
+        return Ok(None);
+    };
+    if fantastic_kernel::persistence::find_store_for(kernel, &root).is_none() {
+        return Ok(None);
+    }
     // the loader's own blob channel, called as persistence bookkeeping (no gated send)
     let reply = fantastic_kernel::persistence::load_blob(kernel, &root, &agent_id.0, name)
         .await
-        .unwrap_or(Value::Null);
-    reply
+        .map_err(|e| json!({"error": e.to_string()}))?;
+    if reply.get("error").is_some_and(|e| !e.is_null()) {
+        let mut e = json!({"error": reply["error"]});
+        if let Some(reason) = reply.get("reason") {
+            e["reason"] = reason.clone();
+        }
+        return Err(e);
+    }
+    Ok(reply
         .get("content")
         .and_then(Value::as_str)
-        .map(str::to_string)
+        .map(str::to_string))
 }
-
-/// A persist failure as the loader reported it: `{error, reason?}`.
-type PersistError = Value;
 
 /// The shape of a failed write inside a verb:
 /// `{error: "scheduler.<verb>: <loader error>", reason?}`.
@@ -404,11 +476,17 @@ async fn file_write(
     Ok(())
 }
 
-async fn load_schedules(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Vec<Value> {
+/// The schedules: the RAM cache, filled from the saved file by the first read that works.
+/// A read that fails is the error and fills nothing, so no caller takes it for "no
+/// schedules" and writes a list without the saved ones over the file.
+async fn load_schedules(
+    agent_id: &AgentId,
+    kernel: &Arc<Kernel>,
+) -> Result<Vec<Value>, PersistError> {
     if let Some(cached) = schedulers(kernel).cache().get(agent_id).cloned() {
-        return cached;
+        return Ok(cached);
     }
-    let raw = file_read(agent_id, kernel, SCHEDULES_BLOB).await;
+    let raw = file_read(agent_id, kernel, SCHEDULES_BLOB).await?;
     // A YAML sequence, anything else (absent, malformed, not a
     // list) reads as none.
     let parsed: Vec<Value> = match raw.map(|s| yaml_io::load(&s)) {
@@ -417,11 +495,11 @@ async fn load_schedules(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Vec<Value> 
     };
     // FIRST FILL WINS: a verb that loaded and wrote while this read was in flight
     // already holds the cache — the read must not replace it with the older list.
-    schedulers(kernel)
+    Ok(schedulers(kernel)
         .cache()
         .entry(agent_id.clone())
         .or_insert(parsed)
-        .clone()
+        .clone())
 }
 
 /// THE TURN TO CHANGE THE SCHEDULES (#1316): held from before the list is loaded until it is
@@ -470,8 +548,9 @@ async fn append_history(
             .or_default(),
     );
     let _one_at_a_time = serial.lock().await;
+    // a read that fails ends the append: the event is not written over the saved ones
     let prev = file_read(agent_id, kernel, HISTORY_BLOB)
-        .await
+        .await?
         .unwrap_or_default();
     // One `---` document per event.
     let mut combined = prev;
@@ -489,16 +568,19 @@ async fn append_history(
     file_write(agent_id, kernel, HISTORY_BLOB, &trimmed).await
 }
 
-async fn read_history(agent_id: &AgentId, kernel: &Arc<Kernel>, limit: usize) -> Vec<Value> {
-    let raw = match file_read(agent_id, kernel, HISTORY_BLOB).await {
-        Some(s) => s,
-        None => return Vec::new(),
+async fn read_history(
+    agent_id: &AgentId,
+    kernel: &Arc<Kernel>,
+    limit: usize,
+) -> Result<Vec<Value>, PersistError> {
+    let Some(raw) = file_read(agent_id, kernel, HISTORY_BLOB).await? else {
+        return Ok(Vec::new());
     };
     if raw.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let events = parse_events(&raw);
-    events[events.len().saturating_sub(limit)..].to_vec()
+    Ok(events[events.len().saturating_sub(limit)..].to_vec())
 }
 
 /// One event as one stream document (`yaml_io.row_to_doc`).
@@ -526,8 +608,26 @@ async fn tick_loop(agent_id: AgentId, kernel: Arc<Kernel>) {
         if !meta_truthy(&agent_id, &kernel, "paused") {
             let turn = change_turn(&agent_id, &kernel).await;
             let now = now_secs();
-            let mut schedules = load_schedules(&agent_id, &kernel).await;
+            let mut schedules = match load_schedules(&agent_id, &kernel).await {
+                Ok(schedules) => schedules,
+                Err(e) => {
+                    // nothing is known to be due: said once, then until a change
+                    log_line(TEXTS.render(
+                        "persist_failed",
+                        &[
+                            ("agent_id", &agent_id.to_string()),
+                            (
+                                "error",
+                                &fantastic_kernel::refusal::error_text(&e).unwrap_or_default(),
+                            ),
+                        ],
+                    ));
+                    Vec::new()
+                }
+            };
             let mut due: Vec<Value> = Vec::new();
+            // a due schedule whose last check or fire has not settled: its slot is skipped
+            let mut skipped = false;
             for sch in schedules.iter_mut() {
                 if sch.get("paused").and_then(Value::as_bool) == Some(true) {
                     continue;
@@ -549,15 +649,21 @@ async fn tick_loop(agent_id: AgentId, kernel: Arc<Kernel>) {
                 // tick on reboot (at-most-once restart semantics).
                 let count = sch["run_count"].as_u64().unwrap_or_default();
                 let interval = sch["interval_seconds"].as_f64().unwrap_or_default();
-                sch["run_count"] = json!(count + 1);
                 sch["next_run"] = json!(match sch["at"].as_str() {
                     // a daily schedule: the next `at` after now (a reboot past it fires once, then the next day)
                     Some(at) => next_at(at, sch["tz"].as_str(), now).unwrap_or(now + interval),
                     None => now + interval,
                 });
+                // DUE WHILE ITS LAST RUN STILL WORKS (team #447): the slot is skipped, nothing
+                // is sent and it counts as no run; the next slot looks again
+                if in_flight(&kernel, &agent_id, sch["id"].as_str().unwrap_or_default()) {
+                    skipped = true;
+                    continue;
+                }
+                sch["run_count"] = json!(count + 1);
                 due.push(sch.clone());
             }
-            if !due.is_empty() {
+            if !due.is_empty() || skipped {
                 if let Err(e) = save_schedules(&agent_id, &kernel, &schedules).await {
                     // Warning "scheduler <sid>: persist failed: <error>" — an ABSENT `error` key reads `None`.
                     log_line(TEXTS.render(
@@ -577,7 +683,9 @@ async fn tick_loop(agent_id: AgentId, kernel: Arc<Kernel>) {
                 // the next tick. The loop is the scheduler's own task, so every
                 // fire is the scheduler's send.
                 for sch in &due {
-                    fire_if(&agent_id, &kernel, sch).await;
+                    let hold =
+                        InFlight::of(&kernel, &agent_id, sch["id"].as_str().unwrap_or_default());
+                    fire_if(&agent_id, &kernel, sch, hold).await;
                 }
                 continue;
             }
@@ -675,31 +783,41 @@ fn check_passes(reply: &Value) -> bool {
 /// A due schedule's fire, behind its `only_if` when it has one: the check goes out AS THE
 /// SCHEDULER, acked at once, and the fire starts only from the check's settle — nothing
 /// waits, so no other schedule is held. A check that errors (or is refused) fires nothing
-/// this tick and is logged once.
-async fn fire_if(agent_id: &AgentId, kernel: &Arc<Kernel>, sch: &Value) {
+/// this tick, is logged once and recorded in the history. `hold` lives until the check and
+/// the fire it starts have settled.
+async fn fire_if(agent_id: &AgentId, kernel: &Arc<Kernel>, sch: &Value, hold: Arc<InFlight>) {
     let Some(cond) = sch.get("only_if").filter(|c| c.is_object()) else {
-        fire_one(agent_id, kernel, sch, None).await;
+        fire_one(agent_id, kernel, sch, None, Some(hold)).await;
         return;
     };
+    let ts = now_secs();
     let target = cond["target"].as_str().unwrap_or_default().to_string();
     let item = call_item(agent_id, kernel, sch, &target, cond["payload"].clone());
-    let (id, k, s) = (agent_id.clone(), Arc::clone(kernel), sch.clone());
+    let (id, k, s, h) = (
+        agent_id.clone(),
+        Arc::clone(kernel),
+        sch.clone(),
+        Arc::clone(&hold),
+    );
     let ack = kernel
         .call(item, move |out| async move {
-            checked(&id, &k, &s, out).await;
+            checked(&id, &k, &s, ts, out, h).await;
         })
         .await;
     if ack.status != Status::Accepted {
-        checked(agent_id, kernel, sch, ack).await;
+        checked(agent_id, kernel, sch, ts, ack, hold).await;
     }
 }
 
-/// A check settled: the fire starts when the reply is "go"; an error reply is logged.
+/// A check settled: the fire starts when the reply is "go" and the schedule is still wanted
+/// ([`still_wanted`]); an error reply is logged and recorded as the fire that did not go out.
 async fn checked(
     agent_id: &AgentId,
     kernel: &Arc<Kernel>,
     sch: &Value,
+    ts: f64,
     out: fantastic_kernel::Outcome,
+    hold: Arc<InFlight>,
 ) {
     let failed = out.status != Status::Completed
         || fantastic_kernel::refusal::error_text(&out.result).is_some();
@@ -709,19 +827,38 @@ async fn checked(
             || TEXTS.text("only_if_error_reply").to_string(),
             str::to_string,
         );
-        log_line(TEXTS.render(
+        let said = TEXTS.render(
             "only_if_failed",
             &[
                 ("scheduler", agent_id.as_str()),
                 ("schedule", sch["id"].as_str().unwrap_or_default()),
                 ("why", &why),
             ],
-        ));
+        );
+        log_line(said.clone());
+        record(agent_id, kernel, sch, ts, Value::Null, json!(said)).await;
         return;
     }
-    if check_passes(&out.result) {
-        fire_one(agent_id, kernel, sch, None).await;
+    if check_passes(&out.result) && still_wanted(agent_id, kernel, sch).await {
+        fire_one(agent_id, kernel, sch, None, Some(hold)).await;
     }
+}
+
+/// Is the schedule a tick took still to fire, now that its check settled? Not when the
+/// scheduler is gone or paused, or the schedule was removed or paused meanwhile.
+async fn still_wanted(agent_id: &AgentId, kernel: &Arc<Kernel>, sch: &Value) -> bool {
+    if kernel.resolve_target(agent_id.as_str()).is_none()
+        || meta_truthy(agent_id, kernel, "paused")
+    {
+        return false;
+    }
+    let Ok(schedules) = load_schedules(agent_id, kernel).await else {
+        return false;
+    };
+    let id = sch.get("id").cloned().unwrap_or(Value::Null);
+    schedules
+        .iter()
+        .any(|s| is_sched(s, &id) && s.get("paused").and_then(Value::as_bool) != Some(true))
 }
 
 /// One fire's `(result, error)` pair for the `schedule_fired` event.
@@ -757,6 +894,7 @@ async fn fire_one(
     kernel: &Arc<Kernel>,
     sch: &Value,
     answer: Option<fantastic_kernel::Deferred>,
+    hold: Option<Arc<InFlight>>,
 ) {
     let ts = now_secs();
     // AS THE SCHEDULER: this runs in its handler (`tick_now`) or in its tick loop,
@@ -765,6 +903,8 @@ async fn fire_one(
     let ack = kernel
         .call(fire_item(agent_id, kernel, sch), move |out| async move {
             fired(&id, &k, &s, ts, out, answer).await;
+            // a tick's fire settled and is recorded: the schedule may tick again
+            drop(hold);
         })
         .await;
     if ack.status != Status::Accepted {
@@ -782,8 +922,36 @@ async fn fired(
     out: fantastic_kernel::Outcome,
     answer: Option<fantastic_kernel::Deferred>,
 ) {
-    let duration_ms = ((now_secs() - ts) * 1000.0) as i64;
     let (result, error) = fire_outcome(out.status, out.result);
+    let event = record(agent_id, kernel, sch, ts, result, error).await;
+    if let Some(d) = answer {
+        // the outcome: its `result` when the target answered, its `error` when it
+        // did not — never both, never an empty one
+        let mut reply = json!({"fired": true, "schedule_id": event["schedule_id"].clone()});
+        for key in ["result", "error"] {
+            if let Some(v) = event.get(key).filter(|v| !v.is_null()) {
+                reply[key] = v.clone();
+            }
+        }
+        kernel.settle_deferred(
+            d.pid(),
+            fantastic_kernel::Outcome::new(Some(d.pid()), Status::Completed, reply),
+        );
+    }
+}
+
+/// One `schedule_fired` event of `sch`, started at `ts`: appended to the history and emitted
+/// on the scheduler's own inbox. A fire's outcome, or the check that kept it from going out.
+/// A scheduler deleted meanwhile keeps no history: nothing is written and nothing emitted.
+async fn record(
+    agent_id: &AgentId,
+    kernel: &Arc<Kernel>,
+    sch: &Value,
+    ts: f64,
+    result: Value,
+    error: Value,
+) -> Value {
+    let duration_ms = ((now_secs() - ts) * 1000.0) as i64;
     let event = json!({
         "type": "schedule_fired",
         "schedule_id": sch.get("id").cloned().unwrap_or(Value::Null),
@@ -795,6 +963,9 @@ async fn fired(
         "ts": ts,
         "duration_ms": duration_ms,
     });
+    if kernel.resolve_target(agent_id.as_str()).is_none() {
+        return event;
+    }
     if let Err(e) = append_history(agent_id, kernel, &event).await {
         // Warning "scheduler <sid>: history persist failed: <error>".
         log_line(TEXTS.render(
@@ -813,20 +984,7 @@ async fn fired(
     // program's on_message. Telemetry rides the scheduler's own inbox and
     // schedule_events.yaml.
     kernel.emit(agent_id, event.clone()).await;
-    if let Some(d) = answer {
-        // the outcome: its `result` when the target answered, its `error` when it
-        // did not — never both, never an empty one
-        let mut reply = json!({"fired": true, "schedule_id": event["schedule_id"].clone()});
-        for key in ["result", "error"] {
-            if let Some(v) = event.get(key).filter(|v| !v.is_null()) {
-                reply[key] = v.clone();
-            }
-        }
-        kernel.settle_deferred(
-            d.pid(),
-            fantastic_kernel::Outcome::new(Some(d.pid()), Status::Completed, reply),
-        );
-    }
+    event
 }
 
 fn now_secs() -> f64 {
@@ -978,7 +1136,10 @@ async fn schedule_reply(agent_id: &AgentId, a: verbs::Schedule, kernel: &Arc<Ker
         sch["only_if"] = json!({"target": c.target, "payload": c.payload});
     }
     let turn = change_turn(agent_id, kernel).await;
-    let mut schedules = load_schedules(agent_id, kernel).await;
+    let mut schedules = match load_schedules(agent_id, kernel).await {
+        Ok(schedules) => schedules,
+        Err(e) => return persist_err("schedule", &e),
+    };
     schedules.push(sch.clone());
     if let Err(e) = save_schedules(agent_id, kernel, &schedules).await {
         // ROLL THE CACHE BACK: `save_schedules` has already put the
@@ -1043,7 +1204,10 @@ fn is_sched(s: &Value, sid: &Value) -> bool {
 async fn unschedule_reply(agent_id: &AgentId, sid: &str, kernel: &Arc<Kernel>) -> Value {
     let sid = json!(sid);
     let _turn = change_turn(agent_id, kernel).await;
-    let mut schedules = load_schedules(agent_id, kernel).await;
+    let mut schedules = match load_schedules(agent_id, kernel).await {
+        Ok(schedules) => schedules,
+        Err(e) => return persist_err("unschedule", &e),
+    };
     let before = schedules.len();
     schedules.retain(|s| !is_sched(s, &sid));
     let removed = schedules.len() < before;
@@ -1057,7 +1221,10 @@ async fn unschedule_reply(agent_id: &AgentId, sid: &str, kernel: &Arc<Kernel>) -
 }
 
 async fn list_reply(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
-    let schedules: Vec<Value> = load_schedules(agent_id, kernel).await;
+    let schedules: Vec<Value> = match load_schedules(agent_id, kernel).await {
+        Ok(schedules) => schedules,
+        Err(e) => return persist_err("list", &e),
+    };
     json!({
         "schedules": schedules,
         "origin": TEXTS.render("list_origin", &[("agent_id", &agent_id.to_string())]),
@@ -1077,7 +1244,10 @@ async fn set_paused(
 ) -> Value {
     if let Some(sid) = schedule_id.map(Value::from) {
         let _turn = change_turn(agent_id, kernel).await;
-        let mut schedules = load_schedules(agent_id, kernel).await;
+        let mut schedules = match load_schedules(agent_id, kernel).await {
+            Ok(schedules) => schedules,
+            Err(e) => return persist_err(verb, &e),
+        };
         let mut touched = 0;
         for s in schedules.iter_mut() {
             if is_sched(s, &sid) {
@@ -1125,7 +1295,10 @@ async fn set_paused(
 async fn tick_now_reply(agent_id: &AgentId, sid: &str, kernel: &Arc<Kernel>) -> Value {
     let sid = json!(sid);
     let turn = change_turn(agent_id, kernel).await;
-    let mut schedules = load_schedules(agent_id, kernel).await;
+    let mut schedules = match load_schedules(agent_id, kernel).await {
+        Ok(schedules) => schedules,
+        Err(e) => return persist_err("tick_now", &e),
+    };
     let Some(idx) = schedules.iter().position(|s| is_sched(s, &sid)) else {
         return json!({"error": TEXTS.render("not_found", &[("sid", &py_repr_value(&sid))])});
     };
@@ -1153,14 +1326,17 @@ async fn tick_now_reply(agent_id: &AgentId, sid: &str, kernel: &Arc<Kernel>) -> 
         Ok(d) => d,
         Err(refused) => return refused,
     };
-    fire_one(agent_id, kernel, &schedules[idx], Some(d)).await;
+    fire_one(agent_id, kernel, &schedules[idx], Some(d), None).await;
     Value::Null
 }
 
 async fn history_reply(agent_id: &AgentId, a: verbs::History, kernel: &Arc<Kernel>) -> Value {
     let limit = a.limit as usize;
     // every fire, then the newest `limit` of them.
-    let fires: Vec<Value> = read_history(agent_id, kernel, 2 * HISTORY_MAX).await;
+    let fires: Vec<Value> = match read_history(agent_id, kernel, 2 * HISTORY_MAX).await {
+        Ok(fires) => fires,
+        Err(e) => return persist_err("history", &e),
+    };
     let from = fires.len().saturating_sub(limit);
     let mut entries = fires[from..].to_vec();
     if let Some(sid) = a.schedule_id.map(Value::from) {
