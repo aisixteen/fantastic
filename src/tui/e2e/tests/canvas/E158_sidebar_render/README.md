@@ -86,7 +86,7 @@ do not depend on the page's width.
      row of A's question selects A, on the page and in the list (8j5, #923); answered in the chat (a message with its `re`), the badge goes;
    - a job (#1002): A (its record holds a `start` line on the seeded exec agent `c1002_exec`, which allows `sleep 15`) starts it; the exec agent's row in the list shows `1 job` while it runs and no job once it ended (9a-9c);
      A's head shows `1 job` too (#1290: from the reply to A's own `start`), and a press on it lists the job (`on c1002_exec · sleep 15`, its own row read on `c1002_exec`); once its end message is in A's rows, the head shows none (9d, 9e);
-   - a sender's picture (#1312): each sender line of A's chat shows, before the name, the picture that sender's row has in the list: B's line (its message of 8i) the AI agent's, the page's link agent's lines (what the person sent) the tool's while the whole tree is on; with it off the link agent has no row and its lines show none (9f);
+   - a sender's picture (#1312): every sender line of A's chat has a picture before the name: B's line (its message of 8i) the one B's row has in the list; the page's link agent's lines (what the person sent) the placeholder, as it has no row in the short list, the same while the whole tree is on (where it has a tool's row) and off (9f);
 
 10. a chat that holds `update` of the files agent's `root` and `allow` changes what it serves
    (`update_agent`), as a lead does, with the page open: the list shows the folder it serves now

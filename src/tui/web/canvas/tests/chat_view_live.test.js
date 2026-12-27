@@ -2025,27 +2025,34 @@ test("a message the model reads only inside a summary is refused on the page, wi
 });
 
 // #1312: the sender's picture is the one the page's agents list draws for that agent
-test("a message's sender line shows the picture the page's list has for that agent, follows the list, and shows none for a sender it has no row for", async () => {
+test("every sender line has a picture: the page's list's for that agent, the placeholder for a sender it has no row for and on a page with no list; none comes and goes while the page does not know yet", async () => {
   const pg = page();
   const st = store();
   st.add("user", "[from planner · msg 4] the plan is ready", "planner");
   st.add("user", "[from stranger · msg 5] hello", "stranger");
   st.add("user", "typed here");
-  const faces = signal({ planner: '<i class="robot"></i>' });
-  const v = pg.mount(st.answer, undefined, { face: (id) => faces.value[id] ?? null });
+  // undefined: not known yet; null: no row; a string: the row's picture
+  const faces = signal(undefined);
+  const v = pg.mount(st.answer, undefined, { face: (id) => (faces.value === undefined ? undefined : faces.value[id] ?? null) });
   await drain();
-  const pics = () => [...pg.root.getElementById("dialog").querySelectorAll('[data-part="sender-face"]')].map((p) => [p.hidden, p.children.map((c) => c.className).join()]);
-  assert.deepEqual(pics(), [[false, "robot"], [true, ""]], "the known sender's picture; the unknown one's hidden; a message with no sender line has none");
+  const of = (root) => [...root.getElementById("dialog").querySelectorAll('[data-part="sender-face"]')];
+  const pics = (root) => of(root).map((p) => p.children.map((c) => c.className || c.tagName.toLowerCase()).join());
+  assert.deepEqual(pics(pg.root), ["", ""], "not known yet: each sender line holds its picture's box, empty; a message with no sender line has none");
+  assert.deepEqual(of(pg.root).map((p) => [p.hidden, p.attrs["aria-hidden"]]), [[false, "true"], [false, "true"]]);
+  faces.value = { planner: '<i class="robot"></i>' };
+  assert.deepEqual(pics(pg.root), ["robot", "svg"], "the known sender's picture; the placeholder for the one with no row");
   assert.match(dialogText(pg.root), /planner to /, "the name stays as it is");
   assert.deepEqual([...pg.root.getElementById("dialog").querySelectorAll('[data-part="sender"]')].map((s) => s.textContent.split(" to ")[0]), ["planner", "stranger"]);
+  faces.value = undefined;
+  assert.deepEqual(pics(pg.root), ["robot", "svg"], "the list drawn again: what is shown stays until it answers");
   faces.value = { stranger: '<i class="tool"></i>' };
-  assert.deepEqual(pics(), [[true, ""], [false, "tool"]], "the list's answer changed: so do the pictures");
+  assert.deepEqual(pics(pg.root), ["svg", "tool"], "the list's answer changed: so do the pictures");
   v.unmount();
-  // a page that has no list to ask draws the line as before
+  // a page that cannot say (it has no list): the placeholder at once
   const bare = page();
   const w = bare.mount(st.answer);
   await drain();
-  assert.equal(bare.root.getElementById("dialog").querySelector('[data-part="sender-face"]'), null);
+  assert.deepEqual(pics(bare.root), ["svg", "svg"]);
   assert.match(dialogText(bare.root), /planner to /);
   w.unmount();
 });
