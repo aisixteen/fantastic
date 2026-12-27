@@ -2339,4 +2339,7 @@ async fn a_listed_file_that_cannot_be_opened_is_the_callers_db() {
         error.starts_with("sqlite_store: query: \"data.db\" cannot be opened read-only: "),
         "{error}"
     );
+    // the entry names the file: where it lies on the host is not the caller's to know
+    let host = tmp.path().display().to_string();
+    assert!(!error.contains(&host), "{error}");
 }
