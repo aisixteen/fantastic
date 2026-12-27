@@ -221,7 +221,7 @@ async fn run(
     let key: Key = (cfg.owner.0.clone(), id);
     let _gone = RemoveOnDrop(key.clone(), monitors(&kernel));
     let mut last: Option<Instant> = None;
-    let mut pending: Vec<String> = Vec::new();
+    let mut pending = Gathered::new(cfg.tail);
     let mut ended = false;
     let window_open = |last: Option<Instant>| {
         cfg.every
@@ -246,7 +246,7 @@ async fn run(
                 Some(Some(first)) => {
                     let mut dead = false;
                     let mut take = |m: Msg| match m {
-                        Msg::Line(l) => pending.push(l),
+                        Msg::Line(l) => pending.take(l),
                         Msg::End => ended = true,
                         Msg::Dead => dead = true,
                     };
@@ -259,11 +259,12 @@ async fn run(
                     }
                 }
             }
-            set_pending(&kernel, &key, pending.len());
+            set_pending(&kernel, &key, pending.matched);
         }
         // the job's end is ALWAYS delivered, even with nothing left waiting
         if ended || (!pending.is_empty() && window_open(last)) {
-            deliver(&cfg, &key, std::mem::take(&mut pending), ended, &kernel);
+            let gathered = std::mem::replace(&mut pending, Gathered::new(cfg.tail));
+            deliver(&cfg, &key, gathered, ended, &kernel);
             last = Some(Instant::now());
             set_pending(&kernel, &key, 0);
         }
@@ -273,15 +274,52 @@ async fn run(
     }
 }
 
-fn deliver(cfg: &Cfg, key: &Key, lines: Vec<String>, ended: bool, kernel: &Arc<Kernel>) {
-    let id = key.1;
-    let dropped = lines.len().saturating_sub(cfg.tail);
-    let mut body = lines[dropped..].join("\n");
-    if dropped > 0 {
-        body.push_str(
-            &crate::REFUSALS.render("lines_dropped", &[("dropped", &dropped.to_string())]),
-        );
+/// What a monitor gathered since its last delivery: how many lines matched, and the
+/// newest `tail` of them. A delivery carries no more than those, so the others are
+/// counted and not kept: a job that prints fast in a long window fills no memory.
+struct Gathered {
+    tail: usize,
+    matched: usize,
+    lines: std::collections::VecDeque<String>,
+}
+
+impl Gathered {
+    fn new(tail: usize) -> Self {
+        Self {
+            tail,
+            matched: 0,
+            lines: std::collections::VecDeque::new(),
+        }
     }
+
+    fn take(&mut self, line: String) {
+        self.matched += 1;
+        self.lines.push_back(line);
+        if self.lines.len() > self.tail {
+            self.lines.pop_front();
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.matched == 0
+    }
+
+    /// A delivery's body: the newest lines, and how many older ones it leaves out.
+    fn body(&self) -> String {
+        let dropped = self.matched - self.lines.len();
+        let mut body = Vec::from_iter(self.lines.iter().map(String::as_str)).join("\n");
+        if dropped > 0 {
+            body.push_str(
+                &crate::REFUSALS.render("lines_dropped", &[("dropped", &dropped.to_string())]),
+            );
+        }
+        body
+    }
+}
+
+fn deliver(cfg: &Cfg, key: &Key, lines: Gathered, ended: bool, kernel: &Arc<Kernel>) {
+    let id = key.1;
+    let body = lines.body();
     match monitors(kernel).lock().get_mut(key) {
         // dead: the target refused an earlier delivery
         Some(m) if m.error.is_some() => return,
@@ -587,4 +625,33 @@ pub async fn unmonitor_reply(owner: &AgentId, mid: i64, kernel: &Arc<Kernel>) ->
     }
     kernel.cancel_task(&TaskId(mid)).await;
     json!({"unmonitored": true, "monitor_id": mid})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A job that prints a hundred thousand matching lines inside one window: the monitor
+    /// keeps the newest `tail` of them, and its delivery says how many it leaves out.
+    #[test]
+    fn a_monitor_keeps_the_newest_tail_of_what_it_gathers_and_counts_the_rest() {
+        let mut g = Gathered::new(3);
+        assert!(g.is_empty());
+        for n in 1..=100_000 {
+            g.take(format!("line {n}"));
+        }
+        assert_eq!(g.lines.len(), 3);
+        assert_eq!(g.matched, 100_000);
+        let body = g.body();
+        assert!(
+            body.starts_with("line 99998\nline 99999\nline 100000"),
+            "{body}"
+        );
+        assert!(body.contains("99997"), "{body}");
+        // fewer lines than a delivery carries: all of them, and no count
+        let mut g = Gathered::new(3);
+        g.take("a".to_string());
+        g.take("b".to_string());
+        assert_eq!(g.body(), "a\nb");
+    }
 }
