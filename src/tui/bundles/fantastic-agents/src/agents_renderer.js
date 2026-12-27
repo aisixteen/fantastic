@@ -8,8 +8,8 @@ import { ViewModel, batch, computed, signal, untracked, view } from "@fantastic/
 // the person and hold open, #1260),
 // `list`, `watch_path` and `unwatch_path` (the project's files). It hears its own agent's events
 // and talks to its host on the page bus, topic `sidebar`: `select {id}`,
-// `open_file`/`open_dir {path}`, `ready`, `state {state}` out; `restore {state, to?}` and
-// `groups {marks}` in. `render` draws it; its handlers call the view-model's commands.
+// `open_file`/`open_dir {path}`, `ready`, `state {state}` out; `restore {state, to?}`,
+// `groups {marks}` and `show_dir {path, to?}` (a folder shown among the files, #1374) in. `render` draws it; its handlers call the view-model's commands.
 // THE HOLDERS' COUNTS (#1002): each exec agent in the tree shows its live jobs on its row ("2 jobs"),
 // each scheduler its schedules and the next one's time; the page's leg reads them from the holder
 // itself (`ctx.page.jobs` = the exec agent's `status`, `ctx.page.schedules` = the scheduler's `list`)
@@ -458,6 +458,17 @@ export function restoredInto(st, m, me) {
   if (m.state && m.state.folded !== undefined) { out.folded = r.folded; out.open = r.open; out.filesOn = r.filesOn; out.full = r.full; }
   return out;
 }
+// A FOLDER TO SHOW (#1374): the page says on the topic `{type: "show_dir", path, to?}` (a folder a chat's answer names,
+// opened by its button): the files show, every folder above it and the folder itself are open, and its row is marked
+// beside the agent the page shows; null when `m` is no such message or names another list. `path` is the project path ("": the project's folder).
+export function shownDir(open, m, me) {
+  if (!m || m.type !== "show_dir" || typeof m.path !== "string" || (m.to !== undefined && m.to !== me)) return null;
+  var out = {};
+  Object.keys(open || {}).forEach(function (k) { out[k] = open[k]; });
+  var parts = m.path.split("/").filter(function (x) { return x !== "" && x !== "."; });
+  for (var i = 1; i <= parts.length; i++) out[parts.slice(0, i).join("/")] = true;
+  return { filesOn: true, open: out, selPath: parts.join("/") };
+}
 // THE VIEW GROUPS' MARKS (#1099): the canvas says on the topic which agents are docked in a group,
 // `{type: "groups", marks: {member: group}}`; null when `m` is no such message. A group is one row of its
 // own; its members stay where they are in the tree and carry the mark "in group".
@@ -751,6 +762,13 @@ export class AgentsVM extends ViewModel {
     var g = groupsFrom(m);
     if (g) {
       this.inGroup.value = g;
+      return;
+    }
+    var d = shownDir(this.open.peek(), m, this.id);
+    if (d) {
+      batch(() => { this.filesOn.value = true; this.open.value = d.open; this.selPath.value = d.selPath; });
+      this.#keep();
+      this.#syncFiles();
       return;
     }
     var r = restoredInto({ selected: this.selected.peek() }, m, this.id);
