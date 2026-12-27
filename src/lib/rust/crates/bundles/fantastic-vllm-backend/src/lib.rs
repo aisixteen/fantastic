@@ -181,6 +181,7 @@ impl SessionTable {
                     kind: "KvSlotsFull",
                     class: fantastic_ai::provider::ErrorClass::Pass,
                     retry_after: None,
+                    text: None,
                 });
             }
             if !self.live.is_empty() {
@@ -881,6 +882,7 @@ impl SseState {
             kind: "JSONDecodeError",
             class: fantastic_ai::provider::ErrorClass::Pass,
             retry_after: None,
+            text: None,
         })?;
         // An `{"error": {..}}` chunk after the 200 is a failed pass, with its own message (issue #945).
         if let Some(err) = obj.get("error").filter(|e| e.is_object()) {
@@ -954,10 +956,13 @@ impl SseState {
             .as_deref()
             == Some("max_tokens");
         if let (true, Some(bound)) = (cut, self.main_pass_max) {
+            // the error takes the text streamed before it with it: the chat runs its
+            // finished calls, or keeps it above the error
             out.push_back(Err(ProviderError::raised(REFUSALS.render(
                 "cut_at_max_tokens",
                 &[("name", NAME), ("bound", &bound.to_string())],
-            ))));
+            ))
+            .cut()));
         }
     }
 }

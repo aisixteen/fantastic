@@ -592,6 +592,17 @@ async fn a_cut_main_pass_fails_and_a_cut_side_call_is_its_answer() {
         .await
         .unwrap_err();
     assert!(e.contains("cut at max_tokens=8000"), "{e}");
+    // the cut hands the text over: its error is marked for the reader to fill
+    let p = provider(&ep, Arc::new(NoKey));
+    let mut s = p
+        .chat(&[json!({"role": "user", "content": "hi"})], None)
+        .await
+        .unwrap_or_else(|e| panic!("{}", e.message));
+    let mut last = None;
+    while let Some(ev) = s.next().await {
+        last = ev.err();
+    }
+    assert!(last.expect("the cut").text.is_some());
     let p = provider(&ep, Arc::new(NoKey));
     assert_eq!(drain(&p, Some(500)).await, Ok("half".to_string()));
     assert_eq!(p.report().stop_reason.as_deref(), Some("max_tokens"));

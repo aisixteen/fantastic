@@ -1708,6 +1708,11 @@ async fn a_dropped_stream_is_a_link_failure_and_an_incomplete_answer_is_not() {
         [true, true, false],
         "{broken} / {closed} / {incomplete}"
     );
+    // only the pass cut at its output bound hands its text over (#1320)
+    assert_eq!(
+        [&broken, &closed, &incomplete].map(|e| e.text.is_some()),
+        [false, false, true]
+    );
 }
 
 /// The body one pass of a provider with the record fields `extra` sends.

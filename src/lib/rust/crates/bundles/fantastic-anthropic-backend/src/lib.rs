@@ -1111,6 +1111,7 @@ impl SseState {
             kind: "JSONDecodeError",
             class: fantastic_ai::provider::ErrorClass::Pass,
             retry_after: None,
+            text: None,
         })?;
         match evt.get("type").and_then(Value::as_str).unwrap_or("") {
             "message_start" => {
@@ -1406,10 +1407,13 @@ impl SseState {
             .as_deref()
             == Some("max_tokens");
         if let (true, Some(bound)) = (cut, self.main_pass_max) {
+            // the error takes the text streamed before it with it: the chat runs its
+            // finished calls, or keeps it above the error
             out.push_back(Err(ProviderError::raised(REFUSALS.render(
                 "cut_at_max_tokens",
                 &[("name", NAME), ("bound", &bound.to_string())],
-            ))));
+            ))
+            .cut()));
         }
     }
 }

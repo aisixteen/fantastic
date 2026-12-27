@@ -221,6 +221,7 @@ impl Provider for OpenAiProvider {
                 // the shared classifier: a 5xx is the link, a 401 or 404 no retry mends
                 class: fantastic_ai::provider::http_class(code),
                 retry_after: None,
+                text: None,
             }
             .stated_wait(stated.as_deref()));
         }
@@ -332,7 +333,8 @@ struct SseState {
 /// A CUT: a bounded side call (a fold summary) that stopped at its bound got what it
 /// asked for, and its caller reads the stop reason. A MAIN pass that stopped at the
 /// record's `max_tokens` did not finish: it fails, naming the cut — the contract every
-/// backend keeps.
+/// backend keeps. The error takes the text streamed before it with it
+/// ([`ProviderError::cut`]): the chat runs its finished calls, or keeps it above the error.
 fn main_pass_cut(st: &SseState) -> Option<ProviderError> {
     let cut = st
         .report
@@ -342,10 +344,13 @@ fn main_pass_cut(st: &SseState) -> Option<ProviderError> {
         .as_deref()
         == Some("max_tokens");
     let bound = st.main_pass_max.filter(|_| cut)?;
-    Some(ProviderError::raised(REFUSALS.render(
-        "cut_at_max_tokens",
-        &[("backend", BACKEND), ("bound", &bound.to_string())],
-    )))
+    Some(
+        ProviderError::raised(REFUSALS.render(
+            "cut_at_max_tokens",
+            &[("backend", BACKEND), ("bound", &bound.to_string())],
+        ))
+        .cut(),
+    )
 }
 
 /// One SSE line: `data: {json}` (or `data: [DONE]`); anything else is skipped.

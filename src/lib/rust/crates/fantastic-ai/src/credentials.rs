@@ -48,6 +48,7 @@ impl From<CredentialError> for ProviderError {
             // a key that cannot be read is not read on the next try either
             class: crate::provider::ErrorClass::Permanent(fantastic_kernel::refusal::UNAUTHORIZED),
             retry_after: None,
+            text: None,
         }
     }
 }

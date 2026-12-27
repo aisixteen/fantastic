@@ -77,6 +77,12 @@ impl Handler for Echo {
                 .get("cut")
                 .and_then(Value::as_str)
                 .map(ProviderError::raised)
+                // its `limit`: the answer stopped at the output bound, and the pass fails
+                // with it as a cut main pass fails
+                .or_else(|| {
+                    let cut = m.get("limit").and_then(Value::as_str)?;
+                    Some(ProviderError::raised(cut).cut())
+                })
                 // its `busy`: the endpoint answers 429 with that `Retry-After`
                 .or_else(|| {
                     let after = m.get("busy").and_then(Value::as_str)?;
@@ -1059,4 +1065,52 @@ async fn a_stated_wait_reaches_the_chat_with_the_failed_reply() {
             "{provider}: {e}"
         );
     }
+}
+
+/// THE TEXT OF AN ANSWER CUT AT THE OUTPUT BOUND CROSSES THE `complete` REPLY (#1320): the
+/// provider's failed reply carries what the model had written, and the chat's error holds
+/// it; any other failure carries none.
+#[tokio::test]
+async fn a_cut_answers_text_reaches_the_chat_with_the_failed_reply() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let mut k = Kernel::with_storage(fantastic_kernel::StorageMode::Disk {
+        state_dir: tmp.path().join(".fantastic"),
+        work_dir: tmp.path().to_path_buf(),
+    });
+    k.bundles.register("echo.tools", Echo);
+    let k = Arc::new(k);
+    let root = fantastic_kernel::Agent::new(
+        AgentId::from("kernel_state"),
+        None,
+        None,
+        Map::new(),
+        tmp.path().join(".fantastic"),
+        false,
+    );
+    fantastic_kernel::test_support::register(&k, Arc::clone(&root));
+    k.set_root(Arc::clone(&root));
+    agent(
+        &k,
+        &root,
+        "limit",
+        json!({"limit": "cut at the bound"}),
+        tmp.path(),
+    );
+    agent(&k, &root, "cut", json!({"cut": "it broke"}), tmp.path());
+    agent(
+        &k,
+        &root,
+        "chat",
+        json!({"can": {"limit": {"call": ["complete", "watch"]}, "cut": {"call": ["complete", "watch"]}}}),
+        tmp.path(),
+    );
+    for (provider, text) in [("limit", Some("hello")), ("cut", None)] {
+        let rp = RemoteProvider::new(&k, &AgentId::from("chat"), provider);
+        let e = request(&rp, "chat").await.1.expect_err("the pass failed");
+        assert_eq!(e.text.as_deref(), text, "{provider}: {e}");
+    }
+    // the cut is the stop reason the chat reads its answer by
+    let rp = RemoteProvider::new(&k, &AgentId::from("chat"), "limit");
+    let _ = request(&rp, "chat").await;
+    assert_eq!(rp.report().stop_reason.as_deref(), Some("max_tokens"));
 }

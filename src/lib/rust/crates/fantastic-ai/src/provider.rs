@@ -201,6 +201,10 @@ pub struct ProviderError {
     /// The seconds the server asked the caller to hold off for (its `Retry-After`,
     /// [`retry_after`]); `None`: it stated none.
     pub retry_after: Option<u64>,
+    /// AN ANSWER CUT AT THE OUTPUT BOUND (#1320): what the model had written when the
+    /// provider failed the pass for the cut ([`ProviderError::cut`]); `None` for every
+    /// other failure. The chat runs the finished calls of it, or keeps it above the error.
+    pub text: Option<String>,
 }
 
 impl ProviderError {
@@ -211,6 +215,7 @@ impl ProviderError {
             kind: "RuntimeError",
             class: ErrorClass::Pass,
             retry_after: None,
+            text: None,
         }
     }
 
@@ -222,6 +227,7 @@ impl ProviderError {
             kind: "RuntimeError",
             class: ErrorClass::Transient,
             retry_after: None,
+            text: None,
         }
     }
 
@@ -232,6 +238,7 @@ impl ProviderError {
             kind: "RuntimeError",
             class: ErrorClass::Permanent(code),
             retry_after: None,
+            text: None,
         }
     }
 
@@ -243,6 +250,7 @@ impl ProviderError {
             kind: CANCELLED,
             class: ErrorClass::Pass,
             retry_after: None,
+            text: None,
         }
     }
 
@@ -257,6 +265,7 @@ impl ProviderError {
             kind: TIMED_OUT,
             class: ErrorClass::Pass,
             retry_after: None,
+            text: None,
         }
     }
 
@@ -280,6 +289,7 @@ impl ProviderError {
             kind: "ValueError",
             class: ErrorClass::Pass,
             retry_after: None,
+            text: None,
         }
     }
 
@@ -288,6 +298,14 @@ impl ProviderError {
     #[must_use]
     pub fn for_status(mut self, status: u16) -> Self {
         self.class = http_class(status);
+        self
+    }
+
+    /// This failure is A MAIN PASS CUT AT ITS OUTPUT BOUND: the text streamed before it is
+    /// handed over with it ([`ProviderError::text`], filled where the stream is read).
+    #[must_use]
+    pub fn cut(mut self) -> Self {
+        self.text = Some(String::new());
         self
     }
 
@@ -308,6 +326,7 @@ impl ProviderError {
             kind: "RuntimeError",
             class: in_stream_class(kind),
             retry_after: None,
+            text: None,
         }
     }
 

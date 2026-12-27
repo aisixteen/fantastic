@@ -227,6 +227,7 @@ impl Provider for OllamaProvider {
                 // the shared classifier: a 5xx is the link, a 401 or 404 no retry mends
                 class: fantastic_ai::provider::http_class(code),
                 retry_after: None,
+                text: None,
             }
             .stated_wait(stated.as_deref()));
         }
@@ -234,7 +235,12 @@ impl Provider for OllamaProvider {
         self.usage.request();
         Ok(consume_ndjson(
             resp,
-            NdjsonState::new(std::sync::Arc::clone(&self.report), self.usage.clone()),
+            NdjsonState::new(
+                std::sync::Arc::clone(&self.report),
+                self.usage.clone(),
+                // the bound of a MAIN pass: a side call passed its own
+                max_tokens.is_none().then_some(self.num_predict).flatten(),
+            ),
             self.stream_idle,
             self.endpoint.clone(),
         ))
@@ -301,6 +307,8 @@ fn consume_ndjson(
                             pending.push_back(Err(ProviderError::transport(
                                 REFUSALS.render("no_done", &[("endpoint", &endpoint)]),
                             )));
+                        } else if let Some(e) = main_pass_cut(&st) {
+                            pending.push_back(Err(e));
                         }
                         continue;
                     };
@@ -350,21 +358,51 @@ struct NdjsonState {
     /// The `done` line arrived: a body that closes without it was cut, and its text must
     /// never read as an answer.
     saw_done: bool,
+    /// The bound of a MAIN pass (none for a side call, which passed its own).
+    main_pass_max: Option<u64>,
     report: ReportCell,
     /// The agent's counts: the final chunk's usage adds to them.
     usage: fantastic_ai::usage::Counter,
 }
 
 impl NdjsonState {
-    fn new(report: ReportCell, usage: fantastic_ai::usage::Counter) -> Self {
+    fn new(
+        report: ReportCell,
+        usage: fantastic_ai::usage::Counter,
+        main_pass_max: Option<u64>,
+    ) -> Self {
         Self {
             buf: Vec::new(),
             wrap: ThinkWrap::new(fantastic_ai::grammar::Grammar::shipped()),
             saw_done: false,
+            main_pass_max,
             report,
             usage,
         }
     }
+}
+
+/// A CUT: a bounded side call (a fold summary) that stopped at its bound got what it
+/// asked for, and its caller reads the stop reason. A MAIN pass that stopped at its bound
+/// (`done_reason: length`) did not finish: it fails, naming the cut — the contract every
+/// backend keeps. The error takes the text streamed before it with it
+/// ([`ProviderError::cut`]): the chat runs its finished calls, or keeps it above the error.
+fn main_pass_cut(st: &NdjsonState) -> Option<ProviderError> {
+    let cut = st
+        .report
+        .lock()
+        .expect("report poisoned")
+        .stop_reason
+        .as_deref()
+        == Some("max_tokens");
+    let bound = st.main_pass_max.filter(|_| cut)?;
+    Some(
+        ProviderError::raised(REFUSALS.render(
+            "cut_at_max_tokens",
+            &[("name", BACKEND), ("bound", &bound.to_string())],
+        ))
+        .cut(),
+    )
 }
 
 /// PROVIDER-REPORTED USAGE off one NDJSON chunk — `prompt_eval_count` (ai_core

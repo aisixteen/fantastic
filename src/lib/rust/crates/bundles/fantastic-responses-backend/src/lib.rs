@@ -453,6 +453,16 @@ impl SseState {
             .unwrap_or(Value::Null)
     }
 
+    /// Whether the stream stopped at its output bound ([`Self::finish`] recorded it).
+    fn at_bound(&self) -> bool {
+        self.report
+            .lock()
+            .expect("report poisoned")
+            .stop_reason
+            .as_deref()
+            == Some("max_tokens")
+    }
+
     /// The stream ended: record the stop reason, then the terminality verdict.
     /// The stop reason: `"max_tokens" if reason == "max_output_tokens" else (reason or
     /// status)`; a bounded side call cut at its bound is an answer; anything but
@@ -734,7 +744,10 @@ fn consume_sse(
                                 fantastic_kernel::elog!("{}", wire_reply_line(&st));
                             }
                             if let Some(why) = st.finish() {
-                                pending.push_back(Err(ProviderError::raised(why)));
+                                let e = ProviderError::raised(why);
+                                // a main pass cut at its output bound: the error takes the
+                                // text streamed before it with it ([`ProviderError::cut`])
+                                pending.push_back(Err(if st.at_bound() { e.cut() } else { e }));
                             }
                             break;
                         }

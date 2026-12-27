@@ -188,6 +188,8 @@ async fn a_cut_main_pass_fails_naming_the_cut() {
         .await
         .expect_err("a cut main pass fails");
     assert!(e.message.contains("cut at max_tokens=8000"), "{e}");
+    // the cut hands the text over: its error is marked for the reader to fill
+    assert!(e.text.is_some());
     assert_eq!(p.report().stop_reason.as_deref(), Some("max_tokens"));
 }
 

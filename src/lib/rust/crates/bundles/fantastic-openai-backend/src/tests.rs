@@ -832,6 +832,8 @@ async fn a_main_pass_cut_at_max_tokens_fails_naming_it() {
         let mut err = None;
         while let Some(ev) = s.next().await {
             if let Err(e) = ev {
+                // the cut hands the text over: the error is marked for the reader to fill
+                assert!(e.text.is_some(), "{e}");
                 err = Some(e.message);
             }
         }

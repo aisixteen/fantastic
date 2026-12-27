@@ -856,6 +856,10 @@ fn failed(rid: &str, e: &ProviderError) -> Value {
     if let Some(secs) = e.retry_after {
         out[RETRY_AFTER] = json!(secs);
     }
+    // a pass cut at its output bound: what the model had written, as a reply names it
+    if let Some(text) = &e.text {
+        out["text"] = json!(text);
+    }
     out
 }
 
@@ -1017,6 +1021,11 @@ fn settle(
         };
         e.class = crate::provider::reason_class(result.get("reason").and_then(Value::as_str));
         e.retry_after = result.get(RETRY_AFTER).and_then(Value::as_u64);
+        // a pass cut at its output bound hands over what the model had written
+        e.text = result.get("text").and_then(Value::as_str).map(String::from);
+        if e.text.is_some() {
+            r.stop_reason = Some("max_tokens".to_string());
+        }
         return Err(e);
     }
     r.stop_reason = result

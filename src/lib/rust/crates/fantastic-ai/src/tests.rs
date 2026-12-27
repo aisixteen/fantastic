@@ -45,6 +45,10 @@ pub(crate) enum ScriptEvent {
     /// The stream sends what came before it, then nothing and never ends (a reply still being
     /// written when the test cuts it).
     Hang,
+    /// The answer stopped at the output bound: the endpoint reports `max_tokens` for the
+    /// pass, and after the tokens before it the provider fails the pass with this error,
+    /// as every backend fails a cut main pass.
+    Cut(String),
 }
 
 /// One agent's scripted generation: the passes it will serve IN ORDER, plus the
@@ -78,6 +82,8 @@ pub(crate) struct MockScript {
     gate: std::sync::Mutex<Option<Arc<tokio::sync::Notify>>>,
     /// What the scripted endpoint reports about each pass (nothing, by default).
     report: std::sync::Mutex<crate::provider::ProviderReport>,
+    /// Whether the last pass named its own stop reason ([`ScriptEvent::Cut`]).
+    scripted_stop: std::sync::Mutex<bool>,
     /// The model the scripted endpoint says served each pass.
     model: std::sync::Mutex<String>,
 }
@@ -178,11 +184,23 @@ impl Provider for MockProvider {
             _ => None,
         });
         let hang = pass.iter().any(|e| matches!(e, ScriptEvent::Hang));
+        let stop = pass.iter().find_map(|e| match e {
+            ScriptEvent::Cut(_) => Some("max_tokens".to_string()),
+            _ => None,
+        });
+        {
+            let mut scripted = self.script.scripted_stop.lock().unwrap();
+            if stop.is_some() || *scripted {
+                *scripted = stop.is_some();
+                self.script.report.lock().unwrap().stop_reason = stop;
+            }
+        }
         let evs: Vec<Result<ProviderEvent, ProviderError>> = pass
             .into_iter()
             .filter_map(|e| match e {
                 ScriptEvent::Token(t) => Some(Ok(ProviderEvent::Token(t))),
                 ScriptEvent::Fail(e) => Some(Err(ProviderError::raised(e))),
+                ScriptEvent::Cut(e) => Some(Err(ProviderError::raised(e).cut())),
                 ScriptEvent::TransportFail(e) => Some(Err(ProviderError::transport(e))),
                 ScriptEvent::HttpFail(code) => Some(Err(ProviderError::raised(format!(
                     "mock_backend: answered HTTP {code}"
@@ -263,6 +281,7 @@ pub(crate) fn script(
         served: tokio::sync::Notify::new(),
         gate: std::sync::Mutex::new(None),
         report: std::sync::Mutex::new(Default::default()),
+        scripted_stop: std::sync::Mutex::new(false),
         model: std::sync::Mutex::new("test-model".to_string()),
     });
     scripts().insert(agent.as_str().to_string(), Arc::clone(&s));
@@ -376,6 +395,7 @@ fn script_for(agent: &AgentId) -> Arc<MockScript> {
             served: tokio::sync::Notify::new(),
             gate: std::sync::Mutex::new(None),
             report: std::sync::Mutex::new(Default::default()),
+            scripted_stop: std::sync::Mutex::new(false),
             model: std::sync::Mutex::new("test-model".to_string()),
         })
     }))

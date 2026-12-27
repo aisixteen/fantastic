@@ -1057,8 +1057,8 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
         // a `stop` or a cancel ended this pass already: nothing of it is acted on
         return;
     }
-    let raw = match r {
-        Ok(raw) => raw,
+    let (raw, cut) = match r {
+        Ok(raw) => (raw, false),
         // THE KERNEL IS STOPPING and cut the request: no row says the messages were read,
         // the next start asks again
         Err(_) if rec.run.kernel.draining() => {
@@ -1087,6 +1087,17 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
             .await;
             return;
         }
+        // AN ANSWER CUT AT THE OUTPUT BOUND (#1320): the provider failed the pass and handed
+        // over what the model had written. With a finished call in it the answer stands:
+        // its text stays, that call runs and the agent goes on. With nothing to dispatch
+        // the pass fails with the provider's error, its text kept above the error row.
+        Err(mut e) if e.text.is_some() => {
+            let raw = e.text.take().unwrap_or_default();
+            if !dispatches(&raw, rec.cur().decl) {
+                return cut_failed(rec, &raw, e).await;
+            }
+            (raw, true)
+        }
         Err(e) => {
             // what the provider reported of it was billed: a thrown-away attempt's counts
             rec.cur().rejected(&rec.cur().provider.report());
@@ -1100,7 +1111,7 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     let report = rec.cur().report(Mode::Pass);
     // read in a clean fault scope: a report written for the model (its form, its hint) that
     // its call form refused fails the pass, nothing more is sent (no fallback, owner 2026-12-03)
-    let bound = crate::model_format::read::at_bound(report.stop_reason.as_deref());
+    let bound = cut || crate::model_format::read::at_bound(report.stop_reason.as_deref());
     // THE END OF THE ANSWER (#947): it ends at its first `done` or `stop`, or on a repeat
     let decl = rec.cur().decl;
     let ((mut read, repeated, kept_len, after), refused) =
@@ -1376,6 +1387,42 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     });
     rec.attempt += 1;
     ask(rec).await;
+}
+
+/// Whether the answer `raw`, cut at its output bound, dispatches anything: a finished call
+/// that acts, in an answer nothing else stops from running (a wrong block, our form's rule
+/// that nothing runs beside a half-written call, a report its call form refused).
+fn dispatches(raw: &str, decl: &crate::model_format::Decl) -> bool {
+    let (read, refused) = crate::model_format::map::capture(|| {
+        let (kept, _) = crate::model_format::end::settle(raw, decl);
+        crate::model_format::read::read_at(kept, decl, true)
+    });
+    refused.is_none() && read.bad.is_none() && !read.open && crate::route::acts(&read.text)
+}
+
+/// AN ANSWER CUT AT THE OUTPUT BOUND THAT DISPATCHED NOTHING (#1320): the pass fails with
+/// the provider's cut error, never asked again. What the model wrote outside its thinking
+/// is kept as an attempt, stored above the error row; a cut inside the thinking leaves
+/// nothing to keep, and the pass fails as any failed pass.
+async fn cut_failed(mut rec: Box<PassRec>, raw: &str, mut e: ProviderError) {
+    // what the provider reported of it was billed: a thrown-away attempt's counts
+    rec.cur().rejected(&rec.cur().provider.report());
+    let decl = rec.cur().decl;
+    let (kept, _) = crate::model_format::end::settle(raw, decl);
+    let answer = crate::model_format::read::answer_of(decl.dialect, kept);
+    let stored = !answer.trim().is_empty();
+    if stored {
+        crate::life::with_entry(&rec.run.kernel, &rec.run.self_id, rec.run.epoch, |c| {
+            c.reask
+                .push(json!({"role": "assistant", "content": answer}));
+        });
+    }
+    // marks the failure for its error row: the text is stored above it
+    e.text = stored.then(String::new);
+    let f = abort_parts(&rec.parts, e).await;
+    drop(rec.view.take());
+    let PassRec { run, .. } = *rec;
+    failed(run, f).await;
 }
 
 /// A check that re-asks the whole answer after all (`note`): nothing of it runs, so the
@@ -1862,7 +1909,12 @@ fn failed(run: Run, f: GenFailure) -> futures_util::future::BoxFuture<'static, (
                 // stores nothing.
                 if pe.kind != "ValueError" {
                     let mut rows = attempts(&run);
-                    rows.push(failed_row(&run, &pe.message));
+                    // a cut answer's text is stored above: its row is the cut error alone
+                    rows.push(if pe.text.is_some() {
+                        cut_row(&run, &pe.message)
+                    } else {
+                        failed_row(&run, &pe.message)
+                    });
                     crate::steps::append(&self_id, &kernel, &rows, run, move |run, r| async move {
                         if let Err(e) = r {
                             fantastic_kernel::elog!(
@@ -2070,6 +2122,19 @@ fn failed_row(run: &Run, reason: &str) -> Value {
         "role": "user",
         "kind": "error",
         "content": crate::REFUSALS.render("loop.pass_failed", &[("reason", reason)]),
+        "id": run.kernel.mint_id(),
+        "parent": run.parent,
+    })
+}
+
+/// The error row of a pass whose answer was cut at the output bound with nothing dispatched
+/// (#1320): the provider's cut error as it wrote it. The answer's text is the attempt row
+/// above it, so the row does not say that no answer was stored.
+fn cut_row(run: &Run, error: &str) -> Value {
+    json!({
+        "role": "user",
+        "kind": "error",
+        "content": error,
         "id": run.kernel.mint_id(),
         "parent": run.parent,
     })

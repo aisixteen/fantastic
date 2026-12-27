@@ -5,7 +5,7 @@
 //! and a stub model, and reads what it checks from the drawn DOM (each `case.rs` says what).
 //!
 //! The launch: one host on a fresh project, one stub model per case (Anthropic for E280 and E304,
-//! vLLM for E281, E298, E305 and E307), and every case's chats with their providers seeded as records at once
+//! vLLM for E281, E298, E305, E307 and E350), and every case's chats with their providers seeded as records at once
 //! (distinct ids: a chat's provider at a stub is a record no call makes). The cases are the
 //! `cases:` of its `test.yaml`, in that order, each under its own budget (its old
 //! `limits.seconds`). Each case is reset through calls, never by a restart: what the last case
@@ -22,6 +22,7 @@
 //! | E304 | each pass's cost and the head total; nothing for an unpriced chat (#970) | chat_e304, chat_e304u |
 //! | E305 | Markdown and math drawn in a message and in a file's preview (#1353), per run | chat_e305_wide, chat_e305_narrow, chat_e305_webkit; the file view md_e305 |
 //! | E307 | the files an answer names open from the chat, with a way back (#1374), per run | chat_e307_wide, chat_e307_narrow, chat_e307_webkit; the file views its page makes |
+//! | E350 | an answer cut at the output limit with nothing dispatched: its words, then the error, also after a reload (#1320) | chat_e350 |
 
 #[path = "case.rs"]
 mod e280;
@@ -35,6 +36,8 @@ mod e304;
 mod e305;
 #[path = "../E307_chat_files/case.rs"]
 mod e307;
+#[path = "../E350_chat_cut_answer/case.rs"]
+mod e350;
 
 use fantastic_e2e::browser::ordered_checks::Checks;
 use fantastic_e2e::browser::reset;
@@ -60,13 +63,14 @@ const CANVAS: &str = "canvas_root";
 /// The group's one launch state: the host with every case's chats seeded, a stub per case.
 const LAUNCH: &str = "chats";
 /// The cases of this group, each with its budget: its old `limits.seconds`.
-const CASES: [(&str, f64); 6] = [
+const CASES: [(&str, f64); 7] = [
     ("E280", 90.0),
     ("E281", 180.0),
     ("E298", 150.0),
     ("E304", 120.0),
     ("E305", 180.0),
     ("E307", 240.0),
+    ("E350", 120.0),
 ];
 
 static DIR: OnceLock<PathBuf> = OnceLock::new();
@@ -82,10 +86,11 @@ struct Stubs {
     e304: Mock,
     e305: Mock,
     e307: Mock,
+    e350: Mock,
 }
 
 impl Stubs {
-    fn all(&self) -> [(&'static str, &Mock); 6] {
+    fn all(&self) -> [(&'static str, &Mock); 7] {
         [
             ("E280", &self.e280),
             ("E281", &self.e281),
@@ -93,6 +98,7 @@ impl Stubs {
             ("E304", &self.e304),
             ("E305", &self.e305),
             ("E307", &self.e307),
+            ("E350", &self.e350),
         ]
     }
 }
@@ -121,6 +127,7 @@ async fn up(
         e304: Mock::anthropic("stub").await?,
         e305: e305::stub().await?,
         e307: e307::stub().await?,
+        e350: Mock::vllm("stub").await?,
     };
     rig.make_home()?;
     let seeds = [
@@ -130,6 +137,7 @@ async fn up(
         ("E304", e304::chats(&stubs.e304)),
         ("E305", e305::seeds(&stubs.e305)?),
         ("E307", e307::seeds(&stubs.e307)?),
+        ("E350", e350::chats(&stubs.e350)),
     ];
     let (mut cells, mut agents, mut own) = (Vec::new(), Vec::new(), BTreeMap::new());
     for (id, (c, a)) in seeds {
@@ -200,6 +208,7 @@ fn play<'a>(w: &'a mut World, c: &'a Case) -> Fut<'a, ()> {
             "E304" => e304::case(rig, &stubs.e304, r, info).await,
             "E305" => e305::case(rig, &stubs.e305, r, info).await,
             "E307" => e307::case(rig, &stubs.e307, r, info).await,
+            "E350" => e350::case(rig, &stubs.e350, r, info).await,
             other => Err(format!("{other}: no such case in this group").into()),
         }
     })
