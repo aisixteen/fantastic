@@ -223,8 +223,18 @@ async fn a_watcher_is_counted_and_a_quiet_item_reaches_it() {
         .await;
     let got = rx.try_recv().expect("mirrored");
     assert_eq!(*got.payload, json!({"n": 1}));
+    // a watcher leaving is told once, to whoever asked before it left; one that was
+    // never there tells nothing
+    assert!(k.watchers_left(&AgentId::from("gone")).is_none());
+    let mut left = k.watchers_left(&src).expect("an agent here");
+    fantastic_kernel::send::as_operator(k.unwatch(&src, &AgentId::from("stranger"))).await;
+    assert!(!left.has_changed().unwrap());
     fantastic_kernel::send::as_operator(k.unwatch(&src, &w)).await;
     assert!(!k.has_watchers(&src).await);
+    assert!(left.has_changed().unwrap());
+    left.mark_unchanged();
+    fantastic_kernel::send::as_operator(k.unwatch(&src, &w)).await;
+    assert!(!left.has_changed().unwrap());
 }
 
 type Log = Arc<Mutex<Vec<String>>>;

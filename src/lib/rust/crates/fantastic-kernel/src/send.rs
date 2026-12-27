@@ -2099,6 +2099,12 @@ impl Kernel {
         !src.watchers().is_empty()
     }
 
+    /// A channel that changes each time a watcher of `src_id` detaches (a page closed,
+    /// a connection dropped, an `unwatch`). `None`: no such agent here.
+    pub fn watchers_left(&self, src_id: &AgentId) -> Option<tokio::sync::watch::Receiver<u64>> {
+        self.agents.get(src_id).map(|e| e.watchers_left())
+    }
+
     /// Would a fanout on `target` reach anyone: its own reader, a watcher, or a
     /// state tap. The payload is copied for the mirror only when it would.
     pub(crate) fn mirrored(&self, target: &Agent) -> bool {
