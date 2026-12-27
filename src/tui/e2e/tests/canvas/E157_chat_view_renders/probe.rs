@@ -8,7 +8,8 @@
 //!   outside, other call forms, the history controls (`case.rs` beside this file);
 //! * E297 — a `line_summary` call shows on the tree row and the chat head (`../E297_line_summary_view/case.rs`);
 //! * E299 — Send now cuts the reply in flight; Enter, Stop, Esc (`../E299_force_send/case.rs`);
-//! * E302 — the view re-reads after a socket cut or dropped events (`../E302_chat_reconnect/case.rs`).
+//! * E302 — the view re-reads after a socket cut or dropped events (`../E302_chat_reconnect/case.rs`);
+//! * E349 — "back to here" on a message takes the conversation back to it (`../E349_chat_rewind/case.rs`).
 //!
 //! THE LAUNCH: one host (the CLI with vLLM), one scripted vLLM stub, and every case's chats
 //! seeded together as records with their providers at the stub (distinct ids: a chat with lines
@@ -46,6 +47,8 @@ mod e297;
 mod e299;
 #[path = "../E302_chat_reconnect/case.rs"]
 mod e302;
+#[path = "../E349_chat_rewind/case.rs"]
+mod e349;
 
 pub const PROBE: Probe = Probe {
     id: "chat_view_renders",
@@ -75,7 +78,7 @@ struct Member {
 }
 
 /// Every case of the group.
-static MEMBERS: [Member; 4] = [
+static MEMBERS: [Member; 5] = [
     Member {
         id: "E157",
         secs: 210.0,
@@ -103,6 +106,13 @@ static MEMBERS: [Member; 4] = [
         chats: e302::CHATS,
         seeds: e302::seeds,
         script: e302::script,
+    },
+    Member {
+        id: "E349",
+        secs: 180.0,
+        chats: e349::CHATS,
+        seeds: e349::seeds,
+        script: e349::script,
     },
 ];
 
@@ -242,6 +252,7 @@ fn play<'a>(w: &'a mut World, c: &'a Case) -> Fut<'a, ()> {
             "E297" => e297::case(w).await,
             "E299" => e299::case(w).await,
             "E302" => e302::case(w).await,
+            "E349" => e349::case(w).await,
             id => Err(format!("{id}: no case of this group").into()),
         }
     })
@@ -319,9 +330,9 @@ mod tests {
 
     #[test]
     fn the_cases_are_the_listed_members_in_order() {
-        let (cases, bad) = cases_of(&json!({"cases": ["E297", "E157", "E302", "E299"]}));
+        let (cases, bad) = cases_of(&json!({"cases": ["E297", "E157", "E349", "E302", "E299"]}));
         let ids: Vec<&str> = cases.iter().map(|c| c.id.as_str()).collect();
-        assert_eq!(ids, ["E297", "E157", "E302", "E299"]);
+        assert_eq!(ids, ["E297", "E157", "E349", "E302", "E299"]);
         assert!(bad.is_empty());
         assert!(cases.iter().all(|c| c.launch == LAUNCH));
         assert_eq!(cases[0].budget, Duration::from_secs(90));
@@ -339,6 +350,7 @@ mod tests {
                 "E297: a case of this group that `cases:` does not list",
                 "E299: a case of this group that `cases:` does not list",
                 "E302: a case of this group that `cases:` does not list",
+                "E349: a case of this group that `cases:` does not list",
             ]
         );
     }
