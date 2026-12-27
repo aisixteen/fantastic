@@ -134,9 +134,9 @@ pub(super) fn counted<T: Send + 'static>(
     rt.block_on(async move { tokio::spawn(run).await.unwrap() })
 }
 
-/// The live heap (KiB) after pass `WARMUP` and after the last pass, for a kernel whose
-/// own store is `handler_module`.
-async fn heap_over(handler_module: &'static str) -> (isize, isize) {
+/// A chat `chat_mem` with ~1 MB of history on an echo provider, under a kernel whose own
+/// store is `handler_module`.
+async fn chat_with_history(handler_module: &'static str) -> (TempDir, Arc<Kernel>, AgentId) {
     let tmp = TempDir::new().unwrap();
     let kernel = base_kernel(&tmp, |k| {
         k.bundles
@@ -177,6 +177,13 @@ async fn heap_over(handler_module: &'static str) -> (isize, isize) {
     as_agent(ai.clone(), crate::memory::save_history(&ai, &kernel, &rows))
         .await
         .expect("seed");
+    (tmp, kernel, ai)
+}
+
+/// The live heap (KiB) after pass `WARMUP` and after the last pass, for a kernel whose
+/// own store is `handler_module`.
+async fn heap_over(handler_module: &'static str) -> (isize, isize) {
+    let (_tmp, kernel, ai) = chat_with_history(handler_module).await;
     let mut warm = 0;
     for i in 0..PASSES {
         let _ = fantastic_kernel::test_support::send_settled(
@@ -205,4 +212,31 @@ fn ram_kernel_store_keeps_the_heap_bounded() {
     let (warm, end) = counted(1, heap_over(fantastic_ram_store::HANDLER_MODULE));
     let per_pass = (end - warm) / (PASSES - WARMUP) as isize;
     assert!(per_pass < 128, "live heap grew {per_pass} KiB per pass");
+}
+
+/// Every pass that ended gives the memory it freed back to the system: glibc keeps it
+/// otherwise, and a long chat's process grows by a part of its request at every pass
+/// (measured: about 250 kB of resident memory a pass over a 1 MB chat, with 24 KiB of
+/// it live).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pass_that_ended_gives_freed_memory_back() {
+    use crate::life::GIVEN_BACK;
+    let (_tmp, kernel, ai) = chat_with_history(fantastic_ram_store::HANDLER_MODULE).await;
+    let before = GIVEN_BACK.load(Ordering::Relaxed);
+    for i in 0..3 {
+        let _ = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(
+                ai.clone(),
+                json!({"type": "send", "client_id": "cli", "text": format!("go {i}")}),
+            )],
+        )
+        .await;
+        assert!(crate::tests::settle(&kernel).await);
+    }
+    let given = GIVEN_BACK.load(Ordering::Relaxed) - before;
+    assert!(
+        given >= 3,
+        "3 passes ended, memory was given back {given} times"
+    );
 }

@@ -22,7 +22,7 @@
 //! delivering a moment after its stream is created, so on macOS a write made the
 //! instant a watch is (re-)armed can be missed.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
@@ -289,7 +289,11 @@ fn layout(root: &Path, norms: &[String]) -> Layout {
 /// that watches the folder itself and not its path (FSEvents watches the path): each such
 /// folder of `batch` leaves `armed`, so [`settle`] arms the one now at that path. Returns
 /// the watched paths they report as, and the watched files directly in them.
-fn disarm(batch: &[notify::Event], lay: &Layout, armed: &mut BTreeSet<PathBuf>) -> Vec<String> {
+fn disarm(
+    batch: &HashSet<notify::Event>,
+    lay: &Layout,
+    armed: &mut BTreeSet<PathBuf>,
+) -> Vec<String> {
     if cfg!(target_os = "macos") {
         return Vec::new();
     }
@@ -517,9 +521,11 @@ fn rewatch(
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Heard>();
     // the watcher alone keeps the channel open: dropped, it ends the task
     let record = tx.downgrade();
+    let waiting = Arc::new(Waiting::default());
+    let offered = Arc::clone(&waiting);
     let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
         if let Ok(ev) = res {
-            let _ = tx.send(Heard::Disk(ev));
+            offer(&offered, &tx, ev);
         }
     })
     .map_err(|e| crate::REFUSALS.render("watcher_no_start", &[("e", &e.to_string())]))?;
@@ -551,7 +557,7 @@ fn rewatch(
     let mut shown = (Some(root.to_path_buf()), shows(kernel, agent_id).1);
     kernel.spawn_task(agent_id, "watch_path", async move {
         let _tap = tap;
-        let mut batch: Vec<notify::Event> = Vec::new();
+        let mut batch: HashSet<notify::Event> = HashSet::new();
         // the first pass has no events: it judges the pending paths as armed, and the
         // record, which may have been written between its read for the arm and the tap
         let mut first_pass = true;
@@ -559,21 +565,7 @@ fn rewatch(
             let mut closed = false;
             let mut written = first_pass;
             if !first_pass {
-                let mut heard = rx.recv().await;
-                loop {
-                    match heard {
-                        Some(Heard::Disk(e)) => batch.push(e),
-                        Some(Heard::Record) => written = true,
-                        None => {
-                            closed = true;
-                            break;
-                        }
-                    }
-                    match tokio::time::timeout(DEBOUNCE, rx.recv()).await {
-                        Ok(next) => heard = next,
-                        Err(_) => break,
-                    }
-                }
+                (written, closed) = hear(&mut rx, &waiting, &mut batch).await;
                 if closed && batch.is_empty() && !written {
                     return;
                 }
@@ -683,6 +675,55 @@ fn rewatch(
         }
     });
     Ok(missing)
+}
+
+/// The disk events sent to a watch's task that it has not taken yet.
+type Waiting = Mutex<HashSet<notify::Event>>;
+
+/// A disk event, for the watch's task. A file written without a pause raises the same
+/// event at every write, faster than the task may take them: an event equal to one
+/// that still waits to be taken is not sent again, so what waits is one of each and
+/// does not grow with the writes. The task judges a path after it took the path's
+/// event, so the write that raised the event left out is judged with it.
+fn offer(waiting: &Waiting, tx: &tokio::sync::mpsc::UnboundedSender<Heard>, ev: notify::Event) {
+    let mut waiting = waiting
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !waiting.contains(&ev) {
+        waiting.insert(ev.clone());
+        let _ = tx.send(Heard::Disk(ev));
+    }
+}
+
+/// What a watch hears next, as one batch: everything up to a pause of [`DEBOUNCE`]. A
+/// disk event heard again is kept once: a file written without a pause raises the same
+/// event at every write, for as long as it is written, and the batch must not grow
+/// with them. Returns whether the bridge's record was written, and whether the watch
+/// ended.
+async fn hear(
+    rx: &mut tokio::sync::mpsc::UnboundedReceiver<Heard>,
+    waiting: &Waiting,
+    batch: &mut HashSet<notify::Event>,
+) -> (bool, bool) {
+    let mut written = false;
+    let mut heard = rx.recv().await;
+    loop {
+        match heard {
+            Some(Heard::Disk(e)) => {
+                waiting
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .remove(&e);
+                batch.insert(e);
+            }
+            Some(Heard::Record) => written = true,
+            None => return (written, true),
+        }
+        match tokio::time::timeout(DEBOUNCE, rx.recv()).await {
+            Ok(next) => heard = next,
+            Err(_) => return (written, false),
+        }
+    }
 }
 
 /// The stamps of the paths the bridge shows with this `allow`.
@@ -819,6 +860,52 @@ mod tests {
         assert_eq!(judge(Some(&a), Some(&st(3, 101, 50, 9))), Some("modified"));
         // a replayed event for an unchanged entry carries the same stamp
         assert_eq!(judge(Some(&a), Some(&a.clone())), None);
+    }
+
+    /// The event a write to `name` raises.
+    fn modified(name: &str) -> notify::Event {
+        notify::Event::new(EventKind::Modify(ModifyKind::Data(
+            notify::event::DataChange::Any,
+        )))
+        .add_path(PathBuf::from("/served").join(name))
+    }
+
+    /// A file written without a pause raises one and the same event at every write.
+    /// 10,000 of them offered while the task takes none: one waits. Once the task took
+    /// it, the next one is sent again.
+    #[tokio::test]
+    async fn an_event_raised_again_waits_to_be_taken_once() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Heard>();
+        let waiting = Waiting::default();
+        for _ in 0..10_000 {
+            offer(&waiting, &tx, modified("job.log"));
+        }
+        offer(&waiting, &tx, modified("other.txt"));
+        assert_eq!(rx.len(), 2, "what waits to be taken");
+        let mut batch = HashSet::new();
+        let heard = hear(&mut rx, &waiting, &mut batch);
+        let heard = tokio::time::timeout(Duration::from_secs(5), heard).await;
+        assert_eq!(heard.ok(), Some((false, false)));
+        assert_eq!(batch.len(), 2, "{batch:?}");
+        offer(&waiting, &tx, modified("job.log"));
+        assert_eq!(rx.len(), 1, "taken, it is sent again");
+    }
+
+    /// The task takes an event, and the next write raises it again before the batch
+    /// ends: a batch of 10,000 of one event, and one of another file, holds two.
+    #[tokio::test]
+    async fn a_batch_keeps_an_event_heard_again_once() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Heard>();
+        for _ in 0..10_000 {
+            tx.send(Heard::Disk(modified("job.log"))).ok().unwrap();
+        }
+        tx.send(Heard::Disk(modified("other.txt"))).ok().unwrap();
+        tx.send(Heard::Record).ok().unwrap();
+        drop(tx);
+        let mut batch = HashSet::new();
+        let (written, closed) = hear(&mut rx, &Waiting::default(), &mut batch).await;
+        assert!(written && closed);
+        assert_eq!(batch.len(), 2, "{batch:?}");
     }
 
     #[test]

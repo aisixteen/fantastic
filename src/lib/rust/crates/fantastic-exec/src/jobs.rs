@@ -16,6 +16,11 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 /// an unterminated stream is never buffered without bound.
 const LINE_LIMIT: usize = 16 * 1024 * 1024;
 
+/// The most one read of a pipe takes: what a pipe holds. A line is put together from as
+/// many reads as it takes, so the reader's own buffer need not hold a line: a buffer of
+/// [`LINE_LIMIT`] for each of a job's two pipes stood in memory for as long as the job ran.
+const PIPE_READ: usize = 64 * 1024;
+
 /// How often a pipe job's live `progress` goes out, per stream. A program can print
 /// far faster than any view reads: one event per line pinned a kernel worker and
 /// flooded every watcher. A line inside the window is held and replaces the held
@@ -72,11 +77,7 @@ pub struct Job {
     /// THE LIVE LINE RING: every line a pipe job prints, as
     /// `(n, stream, line)`, the last `LINE_RING` bytes — what `tail`/`grep` read,
     /// running or ended. The job's only copy of its output.
-    pub line_ring: std::collections::VecDeque<(u64, String, String)>,
-    /// Bytes held in `line_ring` (each line + its newline).
-    pub line_ring_bytes: usize,
-    /// Lines the ring already dropped from its front.
-    pub line_ring_dropped: u64,
+    pub line_ring: crate::tail::LineRing,
     /// The terminal of a PTY job (`start pty={cols,rows}`); `None` for a pipe job.
     pub pty: Option<Arc<crate::pty::Pty>>,
     /// Set when the pump told this job's monitors it ended
@@ -307,7 +308,7 @@ async fn read_stream<R: tokio::io::AsyncRead + crate::sys::Held + Unpin>(
     let mut told = false;
     // once told: the bytes still to read of what the pipe held at the exit
     let mut left: Option<usize> = None;
-    let mut rd = BufReader::with_capacity(LINE_LIMIT, reader);
+    let mut rd = BufReader::with_capacity(PIPE_READ, reader);
     let mut pace = Pace::default();
     loop {
         // One line, assembled a buffered chunk at a time so the LIMIT is checked as
@@ -396,7 +397,7 @@ async fn read_stream<R: tokio::io::AsyncRead + crate::sys::Held + Unpin>(
             if let Some(j) = g.get_mut(&(owner.clone(), job_id)) {
                 j.lines = n;
                 j.last_line = line.clone();
-                crate::tail::line_ring_add(j, n, stream, &line);
+                j.line_ring.add(n, stream, &line);
             }
         }
         // QUIET: watchers get it, the state stream does not (as a streaming
@@ -709,8 +710,8 @@ pub fn printed(kernel: &Kernel, owner: &AgentId, done: &Value, stream: &str) -> 
         .get(&(owner.clone(), jid))
         .map(|j| {
             j.line_ring
+                .rows(stream)
                 .iter()
-                .filter(|(_, s, _)| s == stream)
                 .map(|(_, _, l)| format!("{l}\n"))
                 .collect()
         })

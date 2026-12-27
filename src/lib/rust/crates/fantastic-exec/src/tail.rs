@@ -11,29 +11,110 @@ use fantastic_bundle::{py_splitlines, quote_str};
 use fantastic_kernel::refusal::bad;
 use fantastic_kernel::{AgentId, Kernel};
 use serde_json::{json, Value};
+use std::collections::VecDeque;
 
 /// A pipe job's live line ring, in bytes — the same bound as the PTY ring.
 pub const LINE_RING: usize = 256 * 1024;
 
-/// Append one printed line to a pipe job's ring, dropping the oldest past
-/// [`LINE_RING`]. A long line that gives way to little else keeps its end: dropping it
-/// whole would empty the ring.
-pub fn line_ring_add(job: &mut Job, n: u64, stream: &str, line: &str) {
-    job.line_ring
-        .push_back((n, stream.to_string(), line.to_string()));
-    job.line_ring_bytes += line.len() + 1;
-    while job.line_ring_bytes > LINE_RING {
-        let Some((_, _, old)) = job.line_ring.front_mut() else {
-            break;
-        };
-        job.line_ring_bytes -= old.len() + 1;
-        if job.line_ring_bytes < LINE_RING / 2 {
-            *old = keep_end(old, 0);
-            job.line_ring_bytes += old.len() + 1;
-        } else {
-            job.line_ring.pop_front();
-            job.line_ring_dropped += 1;
+/// A pipe job's live line ring: every line it printed, as `(n, stream, line)`, the last
+/// [`LINE_RING`] bytes of them (each line and its newline). The lines' text is held as
+/// one run and each line adds 16 bytes to it, so a job that printed short or empty lines
+/// holds little more than the ring's bytes.
+#[derive(Default)]
+pub struct LineRing {
+    /// Each kept line, oldest first.
+    lines: VecDeque<Entry>,
+    /// The kept lines' text, one after another, with no newline between them.
+    text: VecDeque<u8>,
+    /// Lines the ring already dropped from its front.
+    dropped: u64,
+}
+
+/// One kept line: its number, and the length of its text with its stream in the low bit
+/// (set: stderr).
+struct Entry {
+    n: u64,
+    len_stream: u64,
+}
+
+impl Entry {
+    fn new(n: u64, stream: &str, len: usize) -> Self {
+        Self {
+            n,
+            len_stream: ((len as u64) << 1) | u64::from(stream == "stderr"),
         }
+    }
+
+    fn len(&self) -> usize {
+        (self.len_stream >> 1) as usize
+    }
+
+    fn stream(&self) -> &'static str {
+        if self.len_stream & 1 == 1 {
+            "stderr"
+        } else {
+            "stdout"
+        }
+    }
+}
+
+impl LineRing {
+    /// Bytes held: each line and its newline.
+    fn bytes(&self) -> usize {
+        self.text.len() + self.lines.len()
+    }
+
+    /// Lines the ring already dropped from its front.
+    #[must_use]
+    pub fn dropped(&self) -> u64 {
+        self.dropped
+    }
+
+    /// Append one printed line, dropping the oldest past [`LINE_RING`]. A long line that
+    /// gives way to little else keeps its end: dropping it whole would empty the ring.
+    /// Room is made before the line is added, so the ring's buffers never grow past
+    /// what the bound lets them hold.
+    pub fn add(&mut self, n: u64, stream: &str, line: &str) {
+        let add = line.len() + 1;
+        while self.bytes() + add > LINE_RING {
+            let Some(old) = self.lines.front() else {
+                break;
+            };
+            let len = old.len();
+            if self.bytes() + add - (len + 1) < LINE_RING / 2 {
+                let whole: Vec<u8> = self.text.drain(..len).collect();
+                let end = keep_end(&String::from_utf8_lossy(&whole), 0);
+                for b in end.bytes().rev() {
+                    self.text.push_front(b);
+                }
+                if let Some(old) = self.lines.front_mut() {
+                    *old = Entry::new(old.n, old.stream(), end.len());
+                }
+            } else {
+                self.text.drain(..len);
+                self.lines.pop_front();
+                self.dropped += 1;
+            }
+        }
+        self.lines.push_back(Entry::new(n, stream, line.len()));
+        self.text.extend(line.as_bytes());
+    }
+
+    /// The kept lines of `stream` (`both`: every one), oldest first, as `(n, stream, line)`.
+    #[must_use]
+    pub fn rows(&self, stream: &str) -> Vec<(u64, String, String)> {
+        let mut at = 0;
+        let mut rows = Vec::new();
+        for e in &self.lines {
+            let (from, to) = (at, at + e.len());
+            at = to;
+            if stream == "both" || e.stream() == stream {
+                let text: Vec<u8> = self.text.range(from..to).copied().collect();
+                let line = String::from_utf8_lossy(&text).into_owned();
+                rows.push((e.n, e.stream().to_string(), line));
+            }
+        }
+        rows
     }
 }
 
@@ -72,13 +153,7 @@ fn job_lines(job: &Job, stream: &str) -> (Vec<(u64, String, String)>, u64) {
             .collect();
         return (rows, dropped);
     }
-    let rows = job
-        .line_ring
-        .iter()
-        .filter(|(_, s, _)| stream == "both" || s == stream)
-        .cloned()
-        .collect();
-    (rows, job.line_ring_dropped)
+    (job.line_ring.rows(stream), job.line_ring.dropped())
 }
 
 fn row(r: &(u64, String, String)) -> Value {

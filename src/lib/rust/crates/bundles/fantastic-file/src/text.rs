@@ -98,7 +98,11 @@ impl Drop for Held<'_> {
 
 /// The on-demand version: a content hash, computed, never stored.
 pub(crate) fn version_of(data: &[u8]) -> String {
-    let d = Sha256::digest(data);
+    version_hex(&Sha256::digest(data))
+}
+
+/// A version from the SHA-256 of a document.
+fn version_hex(d: &[u8]) -> String {
     let hex: String = d.iter().map(|b| format!("{b:02x}")).collect();
     let mut v = hex[..16].to_string();
     // A version that parses as a number would arrive as one and lose its digits;
@@ -233,32 +237,30 @@ fn read(
         Ok(r) => r,
         Err(e) => return e,
     };
-    let data = match current(root, path) {
-        Ok(Some(d)) => d,
-        Ok(None) => return not_found(root, path),
+    match fantastic_fs::is_file(root, path) {
+        Ok(true) => {}
+        Ok(false) => return not_found(root, path),
         Err(e) => return transport(e),
-    };
-    if data.contains(&0u8) {
+    }
+    // read a piece at a time: only the page's lines are held, whatever the file's size
+    let mut scan = Scan::new(off, off.saturating_add(limit));
+    if let Err(e) = fantastic_fs::read_pieces(root, path, |piece| scan.take(piece)) {
+        return transport(e);
+    }
+    if scan.nul {
         return rf::bad("read", "path", crate::REFUSALS.text("binary_file"));
     }
-    let Ok(text) = std::str::from_utf8(&data) else {
+    if !scan.utf8.whole() {
         return rf::bad("read", "path", crate::REFUSALS.text("not_utf8_file"));
-    };
-    let mut all_lines: Vec<&str> = text.split('\n').collect();
-    // A trailing newline yields one phantom empty tail element — dropped so
-    // `total` counts real lines.
-    if all_lines.last() == Some(&"") {
-        all_lines.pop();
     }
-    let end = off.saturating_add(limit).min(all_lines.len());
-    let page: Vec<Value> = all_lines
-        .get(off..end)
-        .unwrap_or(&[])
+    let (total, newline) = (scan.total(), scan.newline);
+    let ver = version_hex(&scan.hash.clone().finalize());
+    let page: Vec<Value> = scan
+        .page()
         .iter()
         .enumerate()
-        .map(|(i, t)| json!({"n": off + i + 1, "text": t}))
+        .map(|(i, t)| json!({"n": off + i + 1, "text": String::from_utf8_lossy(t)}))
         .collect();
-    let ver = version_of(&data);
     // HOW TO GET THIS BODY AGAIN — one line; a reader that keeps no body keeps this.
     let origin = crate::REFUSALS.render(
         "read_origin",
@@ -275,13 +277,145 @@ fn read(
     json!({
         "path": path,
         "lines": page,
-        "total": all_lines.len(),
-        "eof": off.saturating_add(limit) >= all_lines.len(),
+        "total": total,
+        "eof": off.saturating_add(limit) >= total,
         // whether the file ends in a newline: a whole-document save keeps it as it was
-        "newline": text.ends_with('\n'),
+        "newline": newline,
         "version": ver,
         "origin": origin,
     })
+}
+
+/// One `read` of a file, a piece at a time: its version, whether it is text, how many
+/// lines it has, and the lines of the page `off..end` only.
+struct Scan {
+    off: usize,
+    end: usize,
+    hash: Sha256,
+    /// A NUL byte was seen: the file is binary, and nothing more of it is read.
+    nul: bool,
+    utf8: Utf8,
+    /// The index of the line being read.
+    line: usize,
+    /// The line being read holds bytes (a last line with no newline counts).
+    open: bool,
+    /// The file's last byte so far is a newline.
+    newline: bool,
+    /// The page's finished lines, and its line being read.
+    lines: Vec<Vec<u8>>,
+    cur: Vec<u8>,
+}
+
+impl Scan {
+    fn new(off: usize, end: usize) -> Self {
+        Self {
+            off,
+            end,
+            hash: Sha256::new(),
+            nul: false,
+            utf8: Utf8::default(),
+            line: 0,
+            open: false,
+            newline: false,
+            lines: Vec::new(),
+            cur: Vec::new(),
+        }
+    }
+
+    /// The next piece of the file; `false` when no more of it is needed.
+    fn take(&mut self, piece: &[u8]) -> bool {
+        if piece.contains(&0u8) {
+            self.nul = true;
+            (self.lines, self.cur) = (Vec::new(), Vec::new());
+            return false;
+        }
+        self.hash.update(piece);
+        self.utf8.take(piece);
+        // a file that is not text is refused: none of its lines is kept
+        let text = !self.utf8.bad;
+        if !text {
+            (self.lines, self.cur) = (Vec::new(), Vec::new());
+        }
+        let mut rest = piece;
+        while !rest.is_empty() {
+            let inside = text && self.line >= self.off && self.line < self.end;
+            match rest.iter().position(|b| *b == b'\n') {
+                Some(i) => {
+                    if inside {
+                        self.cur.extend_from_slice(&rest[..i]);
+                        self.lines.push(std::mem::take(&mut self.cur));
+                    }
+                    self.line += 1;
+                    self.open = false;
+                    rest = &rest[i + 1..];
+                }
+                None => {
+                    if inside {
+                        self.cur.extend_from_slice(rest);
+                    }
+                    self.open = true;
+                    rest = &[];
+                }
+            }
+        }
+        self.newline = piece.last() == Some(&b'\n');
+        true
+    }
+
+    /// How many lines the file has: a trailing newline opens no line.
+    fn total(&self) -> usize {
+        self.line + usize::from(self.open)
+    }
+
+    /// The page's lines, the last one of the file with no newline included.
+    fn page(mut self) -> Vec<Vec<u8>> {
+        if self.open && self.line >= self.off && self.line < self.end {
+            self.lines.push(std::mem::take(&mut self.cur));
+        }
+        self.lines
+    }
+}
+
+/// Whether the pieces of a file are UTF-8 as a whole: a character may be cut between
+/// two pieces.
+#[derive(Default)]
+struct Utf8 {
+    /// The start of a character the last piece cut.
+    cut: [u8; 4],
+    len: usize,
+    bad: bool,
+}
+
+impl Utf8 {
+    fn take(&mut self, mut piece: &[u8]) {
+        while !self.bad && self.len > 0 && !piece.is_empty() {
+            self.cut[self.len] = piece[0];
+            self.len += 1;
+            piece = &piece[1..];
+            match std::str::from_utf8(&self.cut[..self.len]) {
+                Ok(_) => self.len = 0,
+                Err(e) if e.error_len().is_some() || self.len == self.cut.len() => self.bad = true,
+                Err(_) => {}
+            }
+        }
+        if self.bad {
+            return;
+        }
+        if let Err(e) = std::str::from_utf8(piece) {
+            let rest = &piece[e.valid_up_to()..];
+            if e.error_len().is_some() || rest.len() >= self.cut.len() {
+                self.bad = true;
+            } else {
+                self.cut[..rest.len()].copy_from_slice(rest);
+                self.len = rest.len();
+            }
+        }
+    }
+
+    /// Every piece was UTF-8 and the last one ended on a whole character.
+    fn whole(&self) -> bool {
+        !self.bad && self.len == 0
+    }
 }
 
 async fn write(
