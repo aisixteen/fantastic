@@ -292,7 +292,8 @@ async fn a_failed_undo_keeps_its_slot() {
 }
 
 /// A file this user may not read: every verb that must read it first refuses, and an undo
-/// keeps its slot. (The test needs a user the permission bits bind: root reads anything.)
+/// keeps its slot. A user the permission bits do not bind (root reads anything) cannot be
+/// refused so: there the test says so and checks nothing.
 #[cfg(unix)]
 #[tokio::test]
 async fn an_unreadable_file_is_refused_by_every_text_verb_and_kept() {
@@ -312,6 +313,11 @@ async fn an_unreadable_file_is_refused_by_every_text_verb_and_kept() {
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(m)).unwrap();
     };
     bits(0o000);
+    if std::fs::read(&file).is_ok() {
+        bits(0o644);
+        eprintln!("not checked: the permission bits do not bind this user");
+        return;
+    }
     let mut replies = Vec::new();
     for payload in [
         json!({"type": "read", "path": "a.txt"}),
@@ -389,6 +395,30 @@ async fn a_verb_that_must_wait_is_refused_in_a_bookkeeping_run() {
     // the view is none the worse for it: its next watch starts the relay
     let r = ask(&k, "fv", json!({"type": "watch"})).await;
     assert_eq!(r["relayed"], false, "{r}");
+}
+
+/// A view's `watch` refused before it is sent (a bookkeeping run cannot wait for the
+/// bridge) leaves no relay inbox behind: a change pushed for that view finds no queue.
+#[tokio::test]
+async fn a_watch_refused_before_it_is_sent_leaves_no_relay_inbox() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = mk(&tmp).await;
+    std::fs::write(served(&tmp).join("a.txt"), "old\n").unwrap();
+    let r = ask(
+        &k,
+        "fb",
+        json!({"type": "open_view", "kind": "file", "path": "a.txt", "id": "fv"}),
+    )
+    .await;
+    assert_eq!(r["created"], true, "{r}");
+    let view = k.resolve_target("fv").unwrap();
+    let out = bookkeeping(&k, &view, json!({"type": "watch"})).await;
+    assert_eq!(out.result["reason"], "bad_arg", "{}", out.result);
+    let change = json!({"type": "changed", "path": "a.txt", "kind": "modified"});
+    assert!(
+        !views::deliver(&k, "fv", change),
+        "the refused watch left its relay inbox"
+    );
 }
 
 // ─── views and pumps whose other end misbehaves ─────────────────

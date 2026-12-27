@@ -632,6 +632,7 @@ async fn watch(
     }
     let inbox = relay_inbox(&view.0);
     let rx = kernel.ensure_inbox(&inbox);
+    let unsent = inbox.clone();
     // the relay starts once the bridge armed its watch: in the settle, as the view
     let (k, relays, view, kind, own_s, bridge_s) = (
         Arc::clone(kernel),
@@ -641,7 +642,7 @@ async fn watch(
         own.to_string(),
         bridge.to_string(),
     );
-    send_bridge(
+    let sent = send_bridge(
         kernel,
         bridge,
         "watch_path",
@@ -674,7 +675,12 @@ async fn watch(
             json!({"watching": own_s, "agent": view.0, "relayed": false})
         },
     )
-    .await
+    .await;
+    if !sent.is_null() {
+        // refused before it was sent: the settle above never runs
+        kernel.remove_inbox(&unsent);
+    }
+    sent
 }
 
 /// The view is going away — its relay ends, and the bridge stops
