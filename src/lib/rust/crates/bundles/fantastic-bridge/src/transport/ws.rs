@@ -27,7 +27,12 @@ use fantastic_io_bridge::ws_deflate::{DeflateStream, CLIENT_OFFER};
 use fantastic_kernel::Blob;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::task::{Context, Poll};
+use std::time::Duration;
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, Mutex};
 use tokio::task::JoinHandle;
@@ -40,11 +45,114 @@ use tokio_tungstenite::tungstenite::stream::Mode;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::WebSocketStream;
 
-type WsStream = WebSocketStream<DeflateStream<TcpStream>>;
+type WsStream = WebSocketStream<DeflateStream<Heard<TcpStream>>>;
+
+/// THE SILENCE LIMIT of a dialled link: with no byte from the far side for this long,
+/// the link counts as lost, as if the socket had dropped. The far side (`web_ws`) pings
+/// every socket each 20 s whatever else it carries, so a living link is never this
+/// quiet: two pings may be lost before the limit. A far side that vanished without a
+/// close (its machine off, the network gone) sends nothing, and nothing else here
+/// notices: a read on such a socket waits for good.
+const SILENCE_LIMIT: Duration = Duration::from_secs(45);
+
+/// When the far side was last heard, in milliseconds since the link came up.
+struct LastHeard {
+    up: tokio::time::Instant,
+    ms: AtomicU64,
+}
+
+impl LastHeard {
+    fn now(&self) {
+        let ms = u64::try_from(self.up.elapsed().as_millis()).unwrap_or(u64::MAX);
+        self.ms.store(ms, Ordering::Relaxed);
+    }
+
+    /// Returns once nothing was heard for `limit`.
+    async fn silent_for(&self, limit: Duration) {
+        loop {
+            let due = self.up + Duration::from_millis(self.ms.load(Ordering::Relaxed)) + limit;
+            if tokio::time::Instant::now() >= due {
+                return;
+            }
+            tokio::time::sleep_until(due).await;
+        }
+    }
+}
+
+/// The socket under the WebSocket, noting every arrival: the bytes of a ping, and of a
+/// large message still on its way, count as much as a whole frame.
+struct Heard<S> {
+    inner: S,
+    last: Arc<LastHeard>,
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for Heard<S> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        let before = buf.filled().len();
+        let r = Pin::new(&mut self.inner).poll_read(cx, buf);
+        if buf.filled().len() > before {
+            self.last.now();
+        }
+        r
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for Heard<S> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.inner).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+}
+
+/// The silence limit of a link to `url`: [`SILENCE_LIMIT`].
+#[cfg(not(test))]
+fn silence_limit(_url: &str) -> Duration {
+    SILENCE_LIMIT
+}
+
+/// Test seam: the links a test made short of patience, by the port they dial.
+#[cfg(test)]
+static IMPATIENT: std::sync::Mutex<Vec<(u16, Duration)>> = std::sync::Mutex::new(Vec::new());
+
+/// Test seam: a link dialled to `port` counts as lost after `limit` of silence, so the
+/// limit is met in milliseconds.
+#[cfg(test)]
+pub(crate) fn hear_within(port: u16, limit: Duration) {
+    IMPATIENT
+        .lock()
+        .expect("IMPATIENT poisoned")
+        .push((port, limit));
+}
+
+#[cfg(test)]
+fn silence_limit(url: &str) -> Duration {
+    let dialled = |port: &u16| url.contains(&format!(":{port}/"));
+    let known = IMPATIENT.lock().expect("IMPATIENT poisoned");
+    known
+        .iter()
+        .rev()
+        .find(|(port, _)| dialled(port))
+        .map_or(SILENCE_LIMIT, |(_, limit)| *limit)
+}
 
 /// The `close_timeout`: how long `close()` waits for
 /// the peer's close frame.
-const CLOSE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The close text: `<code> (<explanation>)`, then the
 /// reason when there is one.
@@ -113,7 +221,7 @@ impl Closing {
 /// tokio-tungstenite's `connect_async`, over a [`DeflateStream`] and with
 /// the offer on the request: the URL, the host, the TCP connect and the
 /// handshake fail with the same error texts.
-async fn connect_offering_deflate(url: &str) -> Result<WsStream, String> {
+async fn connect_offering_deflate(url: &str, last: Arc<LastHeard>) -> Result<WsStream, String> {
     let text = |e: WsError| e.to_string();
     let mut request = url.into_client_request().map_err(text)?;
     request.headers_mut().insert(
@@ -145,7 +253,10 @@ async fn connect_offering_deflate(url: &str) -> Result<WsStream, String> {
     }
     let (stream, _resp) = tokio_tungstenite::client_async_with_config(
         request,
-        DeflateStream::client(socket),
+        DeflateStream::client(Heard {
+            inner: socket,
+            last,
+        }),
         Some(super::ws_config()),
     )
     .await
@@ -192,7 +303,12 @@ impl WsTransport {
         url: &str,
         timeout: std::time::Duration,
     ) -> Result<Arc<Self>, TransportError> {
-        let connect_fut = connect_offering_deflate(url);
+        let heard = Arc::new(LastHeard {
+            up: tokio::time::Instant::now(),
+            ms: AtomicU64::new(0),
+        });
+        let silence = silence_limit(url);
+        let connect_fut = connect_offering_deflate(url, Arc::clone(&heard));
         let stream = match tokio::time::timeout(timeout, connect_fut).await {
             Ok(Ok(s)) => s,
             Ok(Err(e)) => {
@@ -212,7 +328,16 @@ impl WsTransport {
         let closing: Arc<std::sync::Mutex<Closing>> = Arc::default();
         let seen = Arc::clone(&closing);
         let reader = tokio::spawn(async move {
-            while let Some(msg) = source.next().await {
+            loop {
+                let msg = tokio::select! {
+                    // what has arrived is read first: a reader that was held up is
+                    // not a silent far side
+                    biased;
+                    msg = source.next() => msg,
+                    // the far side went silent: the link is lost, as on a drop
+                    () = heard.silent_for(silence) => break,
+                };
+                let Some(msg) = msg else { break };
                 let frame_result = match msg {
                     // Text WS message → a plain JSON envelope. A frame that does
                     // not decode, or decodes to a non-object, is SKIPPED with
