@@ -391,6 +391,30 @@ async fn a_verb_that_must_wait_is_refused_in_a_bookkeeping_run() {
     assert_eq!(r["relayed"], false, "{r}");
 }
 
+/// A view's `watch` refused before it is sent (a bookkeeping run cannot wait for the
+/// bridge) leaves no relay inbox behind: a change pushed for that view finds no queue.
+#[tokio::test]
+async fn a_watch_refused_before_it_is_sent_leaves_no_relay_inbox() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = mk(&tmp).await;
+    std::fs::write(served(&tmp).join("a.txt"), "old\n").unwrap();
+    let r = ask(
+        &k,
+        "fb",
+        json!({"type": "open_view", "kind": "file", "path": "a.txt", "id": "fv"}),
+    )
+    .await;
+    assert_eq!(r["created"], true, "{r}");
+    let view = k.resolve_target("fv").unwrap();
+    let out = bookkeeping(&k, &view, json!({"type": "watch"})).await;
+    assert_eq!(out.result["reason"], "bad_arg", "{}", out.result);
+    let change = json!({"type": "changed", "path": "a.txt", "kind": "modified"});
+    assert!(
+        !views::deliver(&k, "fv", change),
+        "the refused watch left its relay inbox"
+    );
+}
+
 // ─── views and pumps whose other end misbehaves ─────────────────
 
 /// `reveal` names a path inside its folder: one that climbs out is refused with the view's
