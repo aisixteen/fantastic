@@ -67,12 +67,14 @@ fn job(owner: &str) -> Job {
     }
 }
 
-/// One line as the pump records it: the counter, the last line and the ring.
+/// One line as the pump records it: cut when it is too long to keep, then the counter, the
+/// last line and the ring.
 fn print(j: &mut Job, stream: &str, line: &str) {
+    let line = tail::cut_line(line.to_string(), 0);
     j.lines += 1;
-    j.last_line = line.to_string();
+    j.last_line = line.clone();
     let n = j.lines;
-    j.line_ring.add(n, stream, line);
+    j.line_ring.add(n, stream, &line);
 }
 
 fn file(kernel: &Kernel, id: i64, j: Job) {
