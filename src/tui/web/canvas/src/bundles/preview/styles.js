@@ -23,6 +23,7 @@ const CSS = `
   .preview-view .pv-chip:hover { background: ${tint("color.accent.base", 16)}; border-color: ${tok("color.line.strong")}; }
   .preview-view .pv-chip.active { background: ${tint("color.accent.base", 26)}; }
   .preview-view .pv-chip.off { opacity: 0.45; cursor: not-allowed; }
+  .preview-view .pv-pos { flex: none; white-space: nowrap; color: ${tint("color.text.cool", 75)}; font-variant-numeric: tabular-nums; }
   .preview-view .pv-note { flex: none; padding: 4px 10px; color: ${tok("color.status.warn-text")}; background: ${tint("color.status.warn", 10)}; }
   .preview-view .pv-note[hidden] { display: none; }
   .preview-view .pv-body { flex: 1; min-height: 0; position: relative; overflow: hidden; display: flex; flex-direction: column; }

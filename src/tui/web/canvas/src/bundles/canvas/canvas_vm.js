@@ -5,6 +5,7 @@ import { layoutFor } from "./layout.js";
 import {
   EMPTY,
   centreOn,
+  closedOf,
   deleted,
   escapes,
   fitPicked,
@@ -14,6 +15,8 @@ import {
   modelOf,
   moveToOf,
   namedAs,
+  openedOf,
+  pathAsk,
   planOf,
   showsItem,
   stateOf,
@@ -34,10 +37,10 @@ import { zoomAbout } from "../files/drag.js";
 //              width and pane (the tab's width, the canvas pane's box), camera and zoomTarget,
 //              title, toasts, sideOpen (the lists opened over the column under 768px, #1288)
 //   outputs    shownMode, narrow (under 768px), plan (what is drawn: `planOf`), switchState, terminal,
-//              viewed (the agent the page shows)
+//              viewed (the agent the page shows), opened (the file opened and what was before it, #1374)
 //   commands   took(state), heard(event), select(id), remove(id), setMode(mode), resized(...), toggleSide(),
 //              wheel(deltaY), zoomTick(centre), panTo(ox, oy), reveal(r), moveTo(id),
-//              view(id, focus), open(item, make), escape(popupOpen, typing), listReady(from), toast(text), and the
+//              view(id, focus), open(item, make, how), openPath(target, make), openAmong(path, make), back(), escape(popupOpen, typing), listReady(from), toast(text), and the
 //              frame controls (`controls`: move, lock, hide, show, min, max, delete)
 //   services   kernel (the page's socket: call, reflect, watch), canvas (its id), bus, storage, clock
 //
@@ -66,6 +69,8 @@ export class CanvasVM extends ViewModel {
   switchState = computed(() => switchOf(this.mode.value, this.width.value));
   terminal = computed(() => this.model.value.terminal);
   viewed = computed(() => viewedOf(this.model.value, this.plan.value.fitId, this.canvas));
+  /** the file opened from a chat or the file list (`canvas_state.js`, "a file opened"); null: none */
+  opened = computed(() => this.model.value.opened);
 
   #layoutShown = null;
   #beforeCol = null;
@@ -106,7 +111,7 @@ export class CanvasVM extends ViewModel {
   took(raw) {
     const s = stateOf(raw, this.canvas);
     batch(() => {
-      this.model.value = modelOf(s, this.model.value.picked, this.model.value.docked);
+      this.model.value = modelOf(s, this.model.value.picked, this.model.value.docked, this.model.value.opened);
       this.title.value = s.display_name;
       this.#showComing();
     });
@@ -151,10 +156,10 @@ export class CanvasVM extends ViewModel {
 
   // ─── the person's commands ───
 
-  /** The agents list picked `id`: fit shows it. */
+  /** The agents list picked `id`: fit shows it. The person went elsewhere: a file opened is opened no more. */
   select(id) {
     this.#coming = null;
-    this.model.value = fitPicked(this.model.value, id, this.shownMode.value, this.narrow.value).model;
+    this.model.value = { ...fitPicked(this.model.value, id, this.shownMode.value, this.narrow.value).model, opened: null };
     // a guest picked under 768px opens as the column (#1288): the lists opened over it close, so it shows
     if (this.sideOpen.value && this.plan.value.fitId === id) this.sideOpen.value = false;
   }
@@ -177,7 +182,11 @@ export class CanvasVM extends ViewModel {
   setMode(next) {
     if (!isMode(next) || next === this.mode.value) return;
     writeMode(this.storage, this.canvas, next);
-    this.mode.value = next;
+    batch(() => {
+      // another view of the canvas: a file opened is opened no more
+      if (this.model.value.opened !== null) this.model.value = { ...this.model.value, opened: null };
+      this.mode.value = next;
+    });
   }
 
   /** The tab's width and the canvas pane's box, as the page measured them. */
@@ -236,12 +245,15 @@ export class CanvasVM extends ViewModel {
     return this.reveal(viewOf({ ...this.model.value, docked: this.docked.value }, this.shownMode.value, id, focus, this.plan.value.rects));
   }
 
-  /** The agents list opens the file or folder `it`: the view of it this canvas has, else the one `make(it)` makes,
-   *  is shown (`moveTo`) once its cell is here, unless the person picked something else meanwhile. Asked for again
-   *  while it opens, it is the same one. Returns the id to flash, or null. */
-  async open(it, make) {
+  /** The agents list, or a chat's Open button, opens the file or folder `it`: the view of it this canvas has, else the
+   *  one `make(it)` makes, is shown once its cell is here, unless the person picked something else meanwhile. Asked for
+   *  again while it opens, it is the same one. A FILE is the opened file from then (#1374), with what the pane showed
+   *  before it: `how` is {beside, among, at} (`beside`: opened from a chat, so it stands beside that chat where the pane
+   *  is wide enough, and fit's pick stays the chat; `among`: the files of the card, for next and previous). Returns the
+   *  id to flash, or null. */
+  async open(it, make, how = {}) {
     const key = `${it.kind}:${it.path}`;
-    this.#coming = { key, id: null };
+    this.#coming = { key, id: null, it, how };
     if (this.#opening.has(key)) return null;
     this.#opening.add(key);
     try {
@@ -252,6 +264,45 @@ export class CanvasVM extends ViewModel {
     } finally {
       this.#opening.delete(key);
     }
+  }
+
+  /** A renderer asks to open a path (`ctx.page.open({path, dir?, among?})`, #1374). A file opens beside the chat that
+   *  asked (`open`); a folder is shown in the page's file list: the agents list is told (`show_dir`), and under 768px
+   *  the lists open over the column. Returns the id to flash, or null. */
+  async openPath(t, make) {
+    const ask = pathAsk(t);
+    if ("file" in ask) return this.open({ kind: "file", path: ask.file }, make, ask.how);
+    if (this.#listId !== null && this.bus !== null) this.bus.post(SIDEBAR_TOPIC, { type: "show_dir", to: this.#listId, path: ask.dir });
+    if (this.narrow.value) this.sideOpen.value = true;
+    return null;
+  }
+
+  /** Another file of the opened file's card in its place (its preview's previous and next). */
+  async openAmong(path, make) {
+    const op = this.model.value.opened;
+    if (op === null) return null;
+    return this.open({ kind: "file", path }, make, { beside: op.beside, among: op.among });
+  }
+
+  /** The agents list that said it is ready (null: none yet): the page's file list. */
+  get listId() {
+    return this.#listId;
+  }
+
+  /** Back from the opened file (its preview's Back, the browser's own): the pane as it was before it, the camera too;
+   *  the list selects what fit shows again. False: none is open. */
+  back() {
+    const op = this.model.value.opened;
+    const m = closedOf(this.model.value);
+    if (m === null) return false;
+    batch(() => {
+      this.#coming = null;
+      this.model.value = m;
+      if (this.shownMode.value !== "fit" && !this.narrow.value) this.camera.value = { ...op.before.camera };
+    });
+    // a file opened from the list left the list's selection on its row: the list selects what is shown again
+    if (!op.beside && op.before.picked !== null && this.#listId !== null && this.bus !== null) this.bus.post(SIDEBAR_TOPIC, { type: "restore", to: this.#listId, state: { selected: op.before.picked } });
+    return true;
   }
 
   /** Esc: the cell viewed full goes back (none while the popup is open or the keyboard types). */
@@ -285,10 +336,33 @@ export class CanvasVM extends ViewModel {
   }
 
   #showComing() {
-    const id = this.#coming?.id;
-    if (!this.model.value.cells.has(id)) return null;
+    const c = this.#coming;
+    if (c === null || !this.model.value.cells.has(c.id)) return null;
     this.#coming = null;
-    return this.moveTo(id);
+    if (c.it.kind !== "file") return this.moveTo(c.id);
+    return this.#showFile(c.id, c.it.path, c.how);
+  }
+
+  // the view `id` of file `path` is here: it is the opened file. From a chat (`beside`) fit's pick stays the chat and
+  // the plan puts the file beside it or in its place; from the list it is shown as before (fit picks it). Outside fit
+  // the camera goes to it, except under 768px, where the plan draws it as the column.
+  #showFile(id, path, how) {
+    const before = { picked: this.model.value.picked, camera: { ...this.camera.value } };
+    const fit = this.shownMode.value === "fit";
+    let flash = null;
+    batch(() => {
+      // a hidden view is shown first: the opened file is a cell that shows
+      if (this.model.value.cells.get(id)?.place.hidden === true) this.controls.show(id);
+      const cells = new Map(this.model.value.cells);
+      cells.set(id, { ...cells.get(id), place: { ...cells.get(id).place, hidden: false } });
+      let m = openedOf({ ...this.model.value, cells }, id, path, how, before);
+      if (fit && how.beside !== true) m = { ...fitPicked(m, id, "fit").model, opened: m.opened };
+      this.model.value = m;
+      if (!fit && !this.narrow.value) flash = this.moveTo(id);
+      // under 768px the lists opened over the column close, so the file shows
+      if (this.sideOpen.value) this.sideOpen.value = false;
+    });
+    return flash;
   }
 
   #layoutTo(layout) {

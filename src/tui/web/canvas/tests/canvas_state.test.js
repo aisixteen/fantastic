@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  BESIDE_MIN_WIDTH,
   DROP_SLOT,
   EMPTY,
   NOTHING,
@@ -8,8 +9,11 @@ import {
   ZOOM_MAX,
   ZOOM_MIN,
   centreOn,
+  closedOf,
   deleted,
   dropSteps,
+  historyStep,
+  poppedStep,
   escapes,
   fileRecord,
   fitPicked,
@@ -26,6 +30,7 @@ import {
   modelOf,
   moveToOf,
   namedAs,
+  openedOf,
   planOf,
   pressedOf,
   presetsOf,
@@ -35,6 +40,7 @@ import {
   sideHidden,
   sideOverlayOf,
   stateOf,
+  stillOpened,
   switchOf,
   titleOf,
   viewOf,
@@ -44,6 +50,7 @@ import {
   zoomStep,
 } from "../src/bundles/canvas/canvas_state.js";
 import { SWITCH_H, VIEW_MODES } from "../src/bundles/canvas/view_mode.js";
+import { navOf } from "../src/bundles/files/files_vm.js";
 
 // THE CANVAS PAGE'S STATE (#923): the logic `canvas.js` binds to the DOM, as pure functions. The state
 // space is here (milliseconds); the browser e2e checks one wiring per control.
@@ -636,4 +643,128 @@ test("a landing with nothing in it asks the canvas for no presets; one with an i
 test("a frame goes with its agent only when its cell left the canvas: not on a switch in fit, not a guest", () => {
   const m = model([cell("a"), cell("b", { hidden: true })], { picked: "guest_1" });
   assert.deepEqual([["a", "a"], ["b", "b"], ["guest_1", keyOf(m, "guest_1")], ["went", "went"]].map(([id, key]) => wentWith(m, id, key)), [false, false, false, true]);
+});
+
+// ─── a file opened (#1374) ────────────────────────────────────────
+
+const BEFORE = { picked: "chat", camera: { z: 1, ox: 0, oy: 0 } };
+const opened = (m, id, path, how = {}) => openedOf(m, id, path, how, { picked: m.picked, camera: { z: 1, ox: 0, oy: 0 } });
+
+// STEP 0 of #1374, the fault as it is without the rule below: under 768px the tree's `moveTo` of a cell does not pick
+// (it centres the camera, and col has no camera), and a picked guest alone is the column: a file opened while a team
+// chat is shown is not drawn at all.
+test("under 768px, without `opened`: a file's view is not drawn while a guest chat is the column", () => {
+  const m = model([cell("f")], { picked: "chat" });
+  assert.equal(moveToOf(m, "col", "f", {}).kind, "centre", "col does not pick: the pick stays the chat");
+  assert.deepEqual(ids(planOf(m, "col", { width: 390, height: 800 }, true)), ["chat"], "the file's view is no frame");
+});
+
+test("under 768px an opened file is drawn over the column, which stays under it: the guest chat's frame, or the dock; Back shows the column again", () => {
+  const pane = { width: 390, height: 800 };
+  const m = opened(model([cell("a"), cell("f")], { picked: "chat" }), "f", "plots/a.png", { beside: true });
+  const p = planOf(m, "col", pane, true);
+  assert.deepEqual(p.frames.map((f) => [f.id, f.covered]), [["chat", true], ["f", false]], "the chat's frame stays, covered; the file's is the last, on top");
+  assert.equal(p.fitId, "chat");
+  assert.equal(p.overId, "f");
+  assert.equal(p.besideId, null);
+  assert.equal(p.dock, null);
+  assert.equal(p.fit, true);
+  assert.deepEqual(p.frames[1].rect, { x: 0, y: SWITCH_H, width: 390, height: 800 - SWITCH_H });
+  assert.deepEqual(p.frames[0].key, "guest:chat", "the same frame as before the file: it is not made again");
+  const back = planOf(closedOf(m), "col", pane, true);
+  assert.deepEqual(back.frames.map((f) => [f.id, f.covered]), [["chat", false]]);
+  assert.equal(back.overId, null);
+  // a picked cell, whose col is the dock of the cells: the dock stays as it was, less the file's own view
+  const cells = opened(model([cell("a"), cell("f", { min: true })], { picked: "a" }), "f", "plots/a.png", { beside: true });
+  const d = planOf(cells, "col", pane, true);
+  assert.deepEqual([ids(d), d.dock, d.overId, d.fit], [["f"], ["a"], "f", true]);
+  assert.equal(d.frames[0].minimized, false);
+  assert.deepEqual(planOf(closedOf(cells), "col", pane, true).dock, ["a", "f"]);
+  // wide, col chosen: the dock stays, the file's view is one of its cells
+  const wide = planOf(cells, "col", PANE, false);
+  assert.deepEqual([wide.dock, wide.overId, ids(wide)], [["a", "f"], null, []]);
+});
+
+test("fit: a file opened from a chat stands beside it from the breakpoint on, each half of the pane; narrower, over it, in its place", () => {
+  const m = opened(model([cell("f")], { picked: "chat" }), "f", "plots/a.png", { beside: true });
+  const wide = planOf(m, "fit", { width: BESIDE_MIN_WIDTH, height: 600 });
+  assert.deepEqual(ids(wide), ["chat", "f"]);
+  assert.equal(wide.fitId, "chat");
+  assert.equal(wide.besideId, "f");
+  assert.equal(wide.overId, null);
+  assert.deepEqual(wide.frames.map((f) => f.rect), [
+    { x: 0, y: SWITCH_H, width: 384, height: 600 - SWITCH_H },
+    { x: 384, y: SWITCH_H, width: 384, height: 600 - SWITCH_H },
+  ]);
+  assert.equal(wide.frames[0].key, "guest:chat");
+  assert.deepEqual(wide.frames.map((f) => [f.full, f.minimized, f.covered]), [[false, false, false], [false, false, false]]);
+  // an odd width: the two still fill it
+  assert.deepEqual(planOf(m, "fit", { width: 1001, height: 600 }).frames.map((f) => [f.rect.x, f.rect.width]), [[0, 500], [500, 501]]);
+  // one pixel under the breakpoint (the window was made narrower while the file is open): the file over the chat, the
+  // whole pane each, the chat's frame still there under it
+  const tight = planOf(m, "fit", { width: BESIDE_MIN_WIDTH - 1, height: 600 });
+  assert.deepEqual(tight.frames.map((f) => [f.id, f.covered, f.rect.width]), [["chat", true, BESIDE_MIN_WIDTH - 1], ["f", false, BESIDE_MIN_WIDTH - 1]]);
+  assert.deepEqual([tight.fitId, tight.besideId, tight.overId], ["chat", null, "f"]);
+  // a chat that is a cell of the canvas stands beside its file the same way
+  const own = opened(model([cell("c"), cell("f")], { picked: "c" }), "f", "plots/a.png", { beside: true });
+  assert.deepEqual(ids(planOf(own, "fit", PANE)), ["c", "f"]);
+  // Back: the chat alone, the whole pane
+  assert.deepEqual(planOf(closedOf(m), "fit", PANE).frames.map((f) => [f.id, f.rect.width, f.covered]), [["chat", 1000, false]]);
+});
+
+test("fit: a file opened from the file list fills the pane as it did, and Back picks what was shown before", () => {
+  const m0 = model([cell("f")], { picked: "chat" });
+  const m = { ...opened(m0, "f", "a.md", {}), picked: "f" };
+  assert.deepEqual(ids(planOf(m, "fit", PANE)), ["f"]);
+  assert.deepEqual([planOf(m, "fit", PANE).besideId, planOf(m, "fit", PANE).overId], [null, null]);
+  // a file opened from the list while fit's pick is still the chat (never beside): over it
+  assert.deepEqual(planOf(opened(m0, "f", "a.md", {}), "fit", PANE).frames.map((f) => [f.id, f.covered]), [["chat", true], ["f", false]]);
+  assert.equal(closedOf(m).picked, "chat");
+  assert.equal(closedOf(m).opened, null);
+  assert.equal(closedOf(m0), null, "none is open: Back does nothing");
+});
+
+test("an opened file keeps what was before it over the next and the previous one; its place among the card's files", () => {
+  const m0 = model([cell("f"), cell("g")], { picked: "chat" });
+  const among = ["a.png", "b.png", "c.png"];
+  const first = openedOf(m0, "f", "a.png", { beside: true, among }, BEFORE);
+  assert.deepEqual(first.opened, { id: "f", path: "a.png", beside: true, before: BEFORE, among, at: 0 });
+  const second = openedOf({ ...first, picked: "elsewhere" }, "g", "b.png", { beside: true, among }, { picked: "elsewhere", camera: null });
+  assert.equal(second.opened.before, BEFORE, "the first open's");
+  assert.equal(second.opened.at, 1);
+  assert.deepEqual(navOf(first.opened, "a.png"), { label: "1 of 3", prev: null, next: "b.png" });
+  assert.deepEqual(navOf(second.opened, "b.png"), { label: "2 of 3", prev: "a.png", next: "c.png" });
+  assert.equal(navOf(second.opened, "a.png"), null, "another file's preview shows no Back");
+  assert.equal(navOf(null, "a.png"), null);
+  assert.equal(navOf(second.opened, null), null);
+  // a file that is not among the card's, or opened alone: no place, Back only
+  const alone = openedOf(m0, "f", "x.md", { among: ["a.png"] }, BEFORE);
+  assert.deepEqual(alone.opened.among, ["x.md"]);
+  assert.deepEqual(navOf(alone.opened, "x.md"), { label: "", prev: null, next: null });
+});
+
+test("an opened file is opened no more once its view is deleted or hidden; a state reply without it too", () => {
+  const m = opened(model([cell("f")], { picked: "chat" }), "f", "a.md", { beside: true });
+  assert.equal(heard(m, { type: "drop", id: "f" }).model.opened, null);
+  assert.equal(heard(m, { type: "frame", cell: { id: "f", place: { hidden: true } } }).model.opened, null);
+  assert.equal(heard(m, { type: "frame", cell: { id: "f", place: { x: 5 } } }).model.opened, m.opened);
+  assert.equal(heard(m, { type: "drop", id: "other" }).model.opened, m.opened);
+  const s = stateOf({ cells: [{ id: "a" }] }, "c");
+  assert.equal(modelOf(s, "chat", EMPTY.docked, m.opened).opened, null);
+  assert.equal(modelOf(stateOf({ cells: [{ id: "f" }] }, "c"), "chat", EMPTY.docked, m.opened).opened, m.opened);
+  assert.equal(stillOpened(new Map(), null), null);
+  // a hidden view is not drawn as the opened file
+  const hidden = { ...m, cells: new Map([["f", cell("f", { hidden: true })]]) };
+  assert.deepEqual(ids(planOf(hidden, "fit", PANE)), ["chat"]);
+});
+
+test("one history entry while a file is open: pushed when a file opens, stepped off when the page closed it, and never left dead", () => {
+  assert.equal(historyStep(true, false), "push", "a file opened");
+  assert.equal(historyStep(true, true), null, "another file opened in its place: the same entry");
+  assert.equal(historyStep(false, true), "back", "closed by the button, or a reload on the entry: stepped off it");
+  assert.equal(historyStep(false, false), null);
+  assert.equal(poppedStep(true, false), "close", "the browser's own Back closes the file");
+  assert.equal(poppedStep(false, true), "back", "a step forward onto the entry with no file open: off it again");
+  assert.equal(poppedStep(true, true), null);
+  assert.equal(poppedStep(false, false), null);
 });

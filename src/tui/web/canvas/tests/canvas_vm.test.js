@@ -223,3 +223,161 @@ test("wide, col keeps its dock when a guest is picked (#1288: the column is for 
   assert.equal(vm.plan.value.fitId, null, "no guest column on a wide tab");
   assert.ok(Array.isArray(vm.plan.value.dock), "the dock stays");
 });
+
+// ─── a file opened (#1374) ────────────────────────────────────────
+
+/** A canvas whose file views answer their own path, and `open` of a file from a chat or from the list. */
+const withFiles = (o = {}) => {
+  const b = bus();
+  const { kernel, vm } = make({ ...o, bus: b, kernel: fakeKernel({ replies: { reflect: (id) => ({ kind: "file", path: id.slice(5) }), show: { ok: true } } }) });
+  vm.took(STATE);
+  const came = (path, place = {}) => kernel.emit("c", { type: "frame", cell: { id: `view:${path}`, display_name: path.split("/").pop(), handler_module: "h", has_renderer: true, place } });
+  const open = async (path, how) => {
+    const p = vm.open({ kind: "file", path }, async (it) => `view:${it.path}`, how);
+    await flush();
+    came(path);
+    return p;
+  };
+  return { kernel, vm, bus: b, open, came };
+};
+/** The frames the person sees: one that an opened file is drawn over is still there, unseen. */
+const shown = (vm) => vm.plan.value.frames.filter((f) => !f.covered).map((f) => f.id);
+const mounted = (vm) => vm.plan.value.frames.map((f) => f.id);
+
+test("a file opened from a chat stands beside the chat in a wide pane; Back shows the chat alone, and fit's pick never moved", async () => {
+  const { vm, open } = withFiles();
+  vm.select("chat");
+  const among = ["plots/a.png", "plots/b.png"];
+  await open("plots/a.png", { beside: true, among });
+  assert.deepEqual(shown(vm), ["chat", "view:plots/a.png"]);
+  assert.equal(vm.model.value.picked, "chat");
+  assert.equal(vm.viewed.value, "chat");
+  assert.deepEqual([vm.opened.value.path, vm.opened.value.at, vm.opened.value.before.picked], ["plots/a.png", 0, "chat"]);
+  // the next file of the card: the same chat beside it, the same Back
+  await open("plots/b.png", { beside: true, among });
+  assert.deepEqual(shown(vm), ["chat", "view:plots/b.png"]);
+  assert.deepEqual([vm.opened.value.at, vm.opened.value.before.picked], [1, "chat"]);
+  assert.equal(vm.back(), true);
+  assert.deepEqual(shown(vm), ["chat"]);
+  assert.equal(vm.opened.value, null);
+  assert.equal(vm.back(), false, "none is open");
+});
+
+test("the window made narrower while a file is open: the file takes the chat's place; wider again, the chat is beside it", async () => {
+  const { vm, open } = withFiles();
+  vm.select("chat");
+  await open("a.md", { beside: true });
+  assert.deepEqual(shown(vm), ["chat", "view:a.md"]);
+  vm.resized(900, { width: 600, height: 600 });
+  assert.deepEqual(shown(vm), ["view:a.md"], "under the breakpoint of the pane: in place of the chat");
+  assert.deepEqual(mounted(vm), ["chat", "view:a.md"], "the chat's frame stays under the file: nothing of it is made again");
+  assert.equal(vm.model.value.picked, "chat");
+  vm.resized(500, { width: 500, height: 600 });
+  assert.equal(vm.shownMode.value, "col");
+  assert.deepEqual(shown(vm), ["view:a.md"], "under 768px: the column");
+  assert.deepEqual(mounted(vm), ["chat", "view:a.md"]);
+  vm.resized(1280, { width: 1000, height: 600 });
+  assert.deepEqual(shown(vm), ["chat", "view:a.md"]);
+  vm.back();
+  assert.deepEqual(shown(vm), ["chat"]);
+});
+
+test("under 768px a file opened from a chat is the column and the lists over it close; Back gives the chat back", async () => {
+  const { vm, open } = withFiles({ width: 500 });
+  vm.select("chat");
+  vm.toggleSide();
+  await open("a.md", { beside: true });
+  assert.deepEqual(shown(vm), ["view:a.md"]);
+  assert.equal(vm.sideOpen.value, false);
+  vm.back();
+  assert.deepEqual(shown(vm), ["chat"]);
+});
+
+test("a file opened from the list fills the pane as before; Back picks what was shown and the list selects it again", async () => {
+  const { vm, bus: b, open } = withFiles();
+  vm.listReady("agents");
+  vm.select("chat");
+  await open("a.md");
+  assert.deepEqual(shown(vm), ["view:a.md"]);
+  assert.equal(vm.model.value.picked, "view:a.md");
+  await open("b.md");
+  assert.equal(vm.opened.value.before.picked, "chat", "what was shown before the first file");
+  b.posted.length = 0;
+  vm.back();
+  assert.deepEqual(shown(vm), ["chat"]);
+  assert.deepEqual(b.posted, [{ topic: "sidebar", msg: { type: "restore", to: "agents", state: { selected: "chat" } } }]);
+});
+
+test("the person goes elsewhere: a pick in the list, another view mode, the view deleted or hidden end the opened file", async () => {
+  const { kernel, vm, open, came } = withFiles();
+  vm.select("chat");
+  await open("a.md", { beside: true });
+  vm.select("b");
+  assert.equal(vm.opened.value, null);
+  assert.deepEqual(shown(vm), ["b"]);
+  await open("a.md", { beside: true });
+  vm.setMode("spatial");
+  assert.equal(vm.opened.value, null);
+  vm.setMode("fit");
+  await open("a.md", { beside: true });
+  kernel.emit("c", { type: "drop", id: "view:a.md" });
+  assert.equal(vm.opened.value, null);
+  await open("b.md", { beside: true });
+  came("b.md", { hidden: true });
+  assert.equal(vm.opened.value, null);
+  // a hidden view is shown again when its file is opened
+  await vm.open({ kind: "file", path: "b.md" }, async () => "never", { beside: true });
+  assert.equal(vm.opened.value.path, "b.md");
+  assert.ok(kernel.calls.some((c) => c.payload.type === "show" && c.payload.id === "view:b.md"));
+});
+
+test("spatial: an opened file is centred as before, and Back gives the camera back", async () => {
+  const { vm, came } = withFiles();
+  vm.setMode("spatial");
+  vm.panTo(-50, -70);
+  came("a.md");
+  const flashed = await vm.open({ kind: "file", path: "a.md" }, async () => "never", { beside: true });
+  assert.equal(flashed, "view:a.md");
+  assert.notDeepEqual(vm.camera.value, { z: 1, ox: -50, oy: -70 });
+  vm.back();
+  assert.deepEqual(vm.camera.value, { z: 1, ox: -50, oy: -70 });
+});
+
+test("while a file is open the list is not told that fit shows the file", async () => {
+  const { vm, bus: b, open } = withFiles();
+  vm.listReady("agents");
+  b.posted.length = 0;
+  // nothing picked: fit shows the first cell; the file opened from a chat takes its place in a narrow pane
+  vm.resized(900, { width: 600, height: 600 });
+  await open("a.md", { beside: true });
+  assert.deepEqual(shown(vm), ["view:a.md"]);
+  assert.deepEqual(b.posted, []);
+});
+
+test("a renderer asks to open a path: a file opens beside the chat with its card's files; a folder is shown in the file list, which under 768px opens over the column", async () => {
+  const { vm, bus: b, came } = withFiles({ width: 500 });
+  vm.listReady("agents");
+  vm.select("chat");
+  b.posted.length = 0;
+  assert.equal(await vm.openPath({ path: "plots/out", dir: true }, async () => "never"), null);
+  assert.deepEqual(b.posted, [{ topic: "sidebar", msg: { type: "show_dir", to: "agents", path: "plots/out" } }]);
+  assert.equal(vm.sideOpen.value, true);
+  assert.equal(vm.opened.value, null, "a folder is no opened file");
+  came("plots/a.png");
+  await vm.openPath({ path: "plots/a.png", among: ["plots/a.png", "plots/b.png", 7] }, async () => "never");
+  assert.deepEqual([vm.opened.value.path, vm.opened.value.beside, vm.opened.value.among], ["plots/a.png", true, ["plots/a.png", "plots/b.png"]]);
+  assert.equal(vm.sideOpen.value, false, "the lists close so the file shows");
+  // the next file of the card, as the preview's `›` asks for it
+  came("plots/b.png");
+  await vm.openAmong("plots/b.png", async () => "never");
+  assert.deepEqual([vm.opened.value.path, vm.opened.value.at, vm.opened.value.beside], ["plots/b.png", 1, true]);
+  vm.back();
+  assert.equal(await vm.openAmong("plots/a.png", async () => "never"), null, "no file is open: nothing to go through");
+  assert.equal(vm.opened.value, null);
+});
+
+test("wide, a folder shown in the file list opens no overlay: the lists are beside the canvas", async () => {
+  const { vm } = withFiles();
+  await vm.openPath({ path: "plots", dir: true }, async () => "never");
+  assert.equal(vm.sideOpen.value, false);
+});
