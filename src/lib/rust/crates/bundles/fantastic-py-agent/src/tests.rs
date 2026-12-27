@@ -1305,6 +1305,93 @@ async fn drain_lines_reads_on_after_an_interrupt_and_ends_at_an_error() {
     assert_eq!(pipe.0.len(), 1, "nothing is read after the error");
 }
 
+/// A run as `start` builds it, already `Running`, with no program behind it.
+fn bare_run() -> (Arc<Run>, mpsc::UnboundedReceiver<Value>) {
+    let (out, sent) = mpsc::unbounded_channel();
+    let run = Run {
+        phase: watch::Sender::new(Phase::Running),
+        error: Mutex::new(None),
+        code: Mutex::new(None),
+        pending: Mutex::new(HashMap::new()),
+        rid: AtomicU64::new(0),
+        out,
+        pid: -1,
+        stop: Arc::new(Notify::new()),
+        task_ids: Mutex::new(HashSet::new()),
+        stderr: watch::Sender::new(String::new()),
+        started: Instant::now(),
+    };
+    (Arc::new(run), sent)
+}
+
+/// A call that arrives while the program stops is answered `transport_closed`, as every
+/// call in flight is: the stop answers what waits once, so no call may start to wait after
+/// it. The test holds the run's table of waiting calls to bring the two together: a call
+/// that has its number and a stop that has marked the run stopped both come to the table,
+/// then go on in whichever order. Once the stop is done, the call has its answer.
+#[test]
+fn a_call_that_arrives_while_the_program_stops_is_answered() {
+    use std::future::Future;
+    use std::sync::atomic::AtomicBool;
+    use std::task::{Context, Poll, Waker};
+    let (bundle, kernel) = (PyAgentBundle, Kernel::new());
+    let id = AgentId::from("rs_race");
+    let payload = json!({"type": "echo", "text": "x"});
+    for round in 0..200 {
+        let (run, _sent) = bare_run();
+        runs(&kernel)
+            .lock()
+            .unwrap()
+            .insert(id.as_str().to_string(), Arc::clone(&run));
+        let [stop, stopped] = [(); 2].map(|()| AtomicBool::new(false));
+        let held = run.pending.lock().unwrap();
+        let answer = std::thread::scope(|s| {
+            let call = s.spawn(|| {
+                let mut cx = Context::from_waker(Waker::noop());
+                let mut call = Box::pin(bundle.call(&id, &kernel, &payload));
+                if let Poll::Ready(answer) = call.as_mut().poll(&mut cx) {
+                    return Some(answer);
+                }
+                while !stopped.load(Ordering::SeqCst) {
+                    std::thread::yield_now();
+                }
+                match call.as_mut().poll(&mut cx) {
+                    Poll::Ready(answer) => Some(answer),
+                    Poll::Pending => None,
+                }
+            });
+            s.spawn(|| {
+                while !stop.load(Ordering::SeqCst) {
+                    std::hint::spin_loop();
+                }
+                stop_run(&id, &run, "the program stopped".to_string(), true);
+                stopped.store(true, Ordering::SeqCst);
+            });
+            // the call has its number: it is at the table, or there in a moment
+            while run.rid.load(Ordering::SeqCst) == 0 && !call.is_finished() {
+                std::thread::yield_now();
+            }
+            for _ in 0..100 {
+                std::thread::yield_now();
+            }
+            stop.store(true, Ordering::SeqCst);
+            while *run.phase.borrow() != Phase::Stopped {
+                std::hint::spin_loop();
+            }
+            drop(held);
+            call.join().unwrap()
+        });
+        let Some(answer) = answer else {
+            panic!("round {round}: the call waits for an answer no one gives");
+        };
+        assert_eq!(
+            answer["reason"], "transport_closed",
+            "round {round}: {answer}"
+        );
+        assert!(run.pending.lock().unwrap().is_empty(), "round {round}");
+    }
+}
+
 /// A handler's answer that cannot be sent is answered as its error, and the program goes on.
 #[tokio::test]
 async fn an_answer_that_cannot_be_sent_is_told_and_the_next_call_runs() {
