@@ -679,7 +679,17 @@ test("under 768px an opened file is drawn over the column, which stays under it:
   const d = planOf(cells, "col", pane, true);
   assert.deepEqual([ids(d), d.dock, d.overId, d.fit], [["f"], ["a"], "f", true]);
   assert.equal(d.frames[0].minimized, false);
-  assert.deepEqual(planOf(closedOf(cells), "col", pane, true).dock, ["a", "f"]);
+  assert.deepEqual(planOf(closedOf(cells), "col", pane, true).dock, ["a", "f"], "a view that was a column before is one again");
+  // views made or shown for the file (and for the files opened in its place before it) are no columns while it is open,
+  // and Back hides them: the column is as it was before the file
+  const one = opened(model([cell("a"), cell("f"), cell("g")], { picked: "a" }), "f", "plots/a.png", { beside: true, fresh: true });
+  const two = opened(one, "g", "plots/b.png", { beside: true, fresh: true });
+  assert.deepEqual(two.opened.showed, ["f", "g"]);
+  assert.deepEqual([planOf(two, "col", pane, true).dock, planOf(two, "col", pane, true).overId], [["a"], "g"]);
+  const tidy = closedOf(two, true);
+  assert.deepEqual(planOf(tidy, "col", pane, true).dock, ["a"]);
+  assert.deepEqual([tidy.cells.get("f").place.hidden, tidy.cells.get("g").place.hidden, tidy.cells.get("a").place.hidden], [true, true, false]);
+  assert.deepEqual(planOf(closedOf(two), "col", pane, true).dock, ["a", "f", "g"], "not tidied (a wide pane): they stay cells");
   // wide, col chosen: the dock stays, the file's view is one of its cells
   const wide = planOf(cells, "col", PANE, false);
   assert.deepEqual([wide.dock, wide.overId, ids(wide)], [["a", "f"], null, []]);
@@ -728,7 +738,7 @@ test("an opened file keeps what was before it over the next and the previous one
   const m0 = model([cell("f"), cell("g")], { picked: "chat" });
   const among = ["a.png", "b.png", "c.png"];
   const first = openedOf(m0, "f", "a.png", { beside: true, among }, BEFORE);
-  assert.deepEqual(first.opened, { id: "f", path: "a.png", beside: true, before: BEFORE, among, at: 0 });
+  assert.deepEqual(first.opened, { id: "f", path: "a.png", beside: true, before: BEFORE, among, at: 0, showed: [] });
   const second = openedOf({ ...first, picked: "elsewhere" }, "g", "b.png", { beside: true, among }, { picked: "elsewhere", camera: null });
   assert.equal(second.opened.before, BEFORE, "the first open's");
   assert.equal(second.opened.at, 1);

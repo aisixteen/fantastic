@@ -83,10 +83,12 @@ export const modelOf = (s, picked, docked = EMPTY.docked, opened = null) => {
 // ─── a file opened (#1374) ────────────────────────────────────────
 //
 // `opened` is the file the person opened from a chat's Open button or from the file list, as the
-// page remembers it (never stored): {id, path, beside, before, among, at}. `id` is the view cell
+// page remembers it (never stored): {id, path, beside, before, among, at, showed}. `id` is the view cell
 // that shows it, `path` its project path, `before` what the pane showed at the click ({picked,
 // camera}), `among` and `at` the files of the card it was opened from and its place among them.
-// `beside`: it was opened from a chat, so a wide pane shows it beside that chat.
+// `beside`: it was opened from a chat, so a wide pane shows it beside that chat. `showed`: the views that
+// were made or shown for it and the files opened in its place before it (`how.fresh`): under 768px they
+// stay out of the column's dock, and Back hides them again, so the column is as it was.
 
 /** The pane width from which a file opened from a chat stands beside the chat; in a narrower pane it stands in the
  *  chat's place. The page's one breakpoint (`MOBILE_MAX_WIDTH`), applied to the pane: each of the two gets half of it. */
@@ -102,7 +104,9 @@ const openedIn = (m, cells) => (m.opened === null || m.opened === undefined ? {}
  *  open (`before` is used when none is open). `how` is {beside, among, at}. */
 export function openedOf(m, id, path, how, before) {
   const among = Array.isArray(how.among) && how.among.includes(path) ? how.among : [path];
-  return { ...m, opened: { id, path, beside: how.beside === true, before: m.opened?.before ?? before, among, at: among.indexOf(path) } };
+  const had = m.opened?.showed ?? [];
+  const showed = how.fresh === true && !had.includes(id) ? [...had, id] : had;
+  return { ...m, opened: { id, path, beside: how.beside === true, before: m.opened?.before ?? before, among, at: among.indexOf(path), showed } };
 }
 
 /** The mark of the browser history's entry that stands for an opened file (its `state`). */
@@ -137,8 +141,14 @@ export const hostOpenOf = (agent, path) => (target) => {
  *  folder `dir`, from the presets' `file` record; null with no presets. The canvas places it; the page hides it. */
 export const readerMake = (records, dir) => (records?.file === undefined ? null : { type: "create", record: fileRecord(records.file, "dir", dir) });
 
-/** Back from the opened file: the model with none opened and fit's pick as it was before (null: none is open). */
-export const closedOf = (m) => (m.opened === null ? null : { ...m, opened: null, picked: m.opened.before.picked });
+/** Back from the opened file: the model with none opened and fit's pick as it was before (null: none is open).
+ *  `tidy` (the column view under 768px): the views shown for it are hidden again, so the column is as it was. */
+export function closedOf(m, tidy = false) {
+  if (m.opened === null) return null;
+  const cells = new Map(m.cells);
+  for (const id of tidy ? m.opened.showed : []) if (cells.has(id)) cells.set(id, { ...cells.get(id), place: { ...cells.get(id).place, hidden: true } });
+  return { ...m, cells, opened: null, picked: m.opened.before.picked };
+}
 
 /** The canvas's event `p` applied to `m` (`frame`, `redraw`, `drop`, `canvas`; any other is nothing). */
 export function heard(m, p) {
@@ -275,6 +285,8 @@ export function planOf(m, mode, pane, narrow = false) {
     } else if (mode === "col" && narrow) overId = op;
   }
   const extra = besideId ?? overId;
+  // the views shown for the opened file are no columns of the dock it is drawn over: the dock stays as it was
+  const showed = overId !== null ? m.opened.showed : [];
   const known = new Map(m.cells);
   if (fitId !== null && !known.has(fitId)) known.set(fitId, guestOf(fitId));
   // VIEWED FULL: one maximized shown cell fills the page (not in fit)
@@ -324,7 +336,7 @@ export function planOf(m, mode, pane, narrow = false) {
     fullId,
     frames,
     rects,
-    dock: asDock ? shown.filter((id) => id !== overId) : null,
+    dock: asDock ? shown.filter((id) => id !== overId && !showed.includes(id)) : null,
     fullView: viewedFull,
     fit: fitId !== null || overId !== null,
     hash: viewedFull ? `#${encodeURIComponent(fullId)}` : "",

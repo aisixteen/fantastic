@@ -105,3 +105,21 @@ test("the folder past the bound of one call is not asked", async () => {
   assert.equal(got.filter((g) => g !== null).length, STAT_FOLDERS);
   assert.equal(got[STAT_FOLDERS], null);
 });
+
+test("a list that is not ready yet is waited for: the paths are asked once it is, not answered null", async () => {
+  let ready;
+  const calls = [];
+  const stat = pageStat({
+    list: () => new Promise((r) => (ready = r)),
+    reflect: async () => ({ files_root: "/work", files_id: "files" }),
+    call: async (id, p) => (calls.push(`${id} ${p.type} ${p.path}`), { files: [file("a.md")] }),
+    filesId: async () => "files",
+  });
+  let got = null;
+  const asked = stat(["/work/a.md"]).then((r) => (got = r));
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual([got, calls], [null, []], "nothing is answered or asked before the list is ready");
+  ready("agents");
+  await asked;
+  assert.deepEqual([got, calls], [[{ path: "a.md", size: 10, dir: false, picture: false }], ["agents list ."]]);
+});

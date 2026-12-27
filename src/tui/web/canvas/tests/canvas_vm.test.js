@@ -404,3 +404,34 @@ test("the view a card's small pictures are read through: the folder view the can
   assert.equal(await vm.readerOf("x", presets), null);
   assert.deepEqual(vm.toasts.value, []);
 });
+
+test("the agents list is waited for until it says it is ready; after that its id is answered at once", async () => {
+  const { vm } = withFiles();
+  let got = null;
+  void vm.whenList().then((id) => (got = id));
+  await flush();
+  assert.equal(got, null);
+  vm.listReady("agents");
+  await flush();
+  assert.equal(got, "agents");
+  assert.equal(await vm.whenList(), "agents");
+});
+
+test("under 768px Back hides the views the opened file showed, so the column's dock is as it was before the file; wide, they stay cells", async () => {
+  const { vm, open, kernel } = withFiles({ width: 500 });
+  vm.select("a");
+  const dock = vm.plan.value.dock;
+  const among = ["x/a.png", "x/b.png"];
+  await open("x/a.png", { beside: true, among });
+  await open("x/b.png", { beside: true, among });
+  assert.deepEqual([vm.plan.value.dock, vm.plan.value.overId], [dock, "view:x/b.png"], "the dock under the file is as it was");
+  vm.back();
+  assert.deepEqual(vm.plan.value.dock, dock);
+  assert.deepEqual(kernel.sent("c", "hide").map((p) => p.id), ["view:x/a.png", "view:x/b.png"]);
+  // wide: nothing is hidden
+  const w = withFiles();
+  w.vm.select("chat");
+  await w.open("x/a.png", { beside: true, among });
+  w.vm.back();
+  assert.deepEqual(w.kernel.sent("c", "hide"), []);
+});

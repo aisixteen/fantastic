@@ -38,7 +38,7 @@ export function projectPath(p, root) {
 
 /**
  * The service. `o`:
- *   list()        the agents list's id (null: none said it is ready)
+ *   list()        the agents list's id, or a promise of it for one that is not ready yet (null: this page has none)
  *   reflect(id)   that agent's plain reflect
  *   call(id, p)   one of its verbs, as the page's leg
  *   filesId()     the file agent the canvas makes its views on (its presets' `records.file.bridge`)
@@ -51,7 +51,7 @@ export function pageStat(o) {
   /** The list and the folder it serves: null when there is none to ask, or the canvas's views are another file agent's. */
   const readWhere = async () => {
     try {
-      const list = o.list();
+      const list = await o.list();
       if (list === null) return null;
       const [r, canvasFiles] = await Promise.all([o.reflect(list), o.filesId()]);
       if (refusedReply(r)) return null;

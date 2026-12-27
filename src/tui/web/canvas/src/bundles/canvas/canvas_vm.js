@@ -41,7 +41,7 @@ import { zoomAbout } from "../files/drag.js";
 //              viewed (the agent the page shows), opened (the file opened and what was before it, #1374)
 //   commands   took(state), heard(event), select(id), remove(id), setMode(mode), resized(...), toggleSide(),
 //              wheel(deltaY), zoomTick(centre), panTo(ox, oy), reveal(r), moveTo(id),
-//              view(id, focus), open(item, make, how), openPath(target, make), openAmong(path, make), back(), readerOf(dir, presets), escape(popupOpen, typing), listReady(from), toast(text), and the
+//              view(id, focus), open(item, make, how), openPath(target, make), openAmong(path, make), back(), readerOf(dir, presets), escape(popupOpen, typing), listReady(from), whenList(), toast(text), and the
 //              frame controls (`controls`: move, lock, hide, show, min, max, delete)
 //   services   kernel (the page's socket: call, reflect, watch), canvas (its id), bus, storage, clock
 //
@@ -258,9 +258,11 @@ export class CanvasVM extends ViewModel {
     if (this.#opening.has(key)) return null;
     this.#opening.add(key);
     try {
-      const id = (await this.#viewOf(it)) ?? (await make(it));
+      const had = await this.#viewOf(it);
+      const id = had ?? (await make(it));
       if (this.#coming?.key !== key) return null;
       this.#coming.id = id;
+      this.#coming.fresh = had === null;
       return this.#showComing();
     } finally {
       this.#opening.delete(key);
@@ -299,21 +301,19 @@ export class CanvasVM extends ViewModel {
     return id;
   }
 
-  /** The agents list that said it is ready (null: none yet): the page's file list. */
-  get listId() {
-    return this.#listId;
-  }
-
   /** Back from the opened file (its preview's Back, the browser's own): the pane as it was before it, the camera too;
-   *  the list selects what fit shows again. False: none is open. */
+   *  the list selects what fit shows again. Under 768px the views it showed are hidden again. False: none is open. */
   back() {
     const op = this.model.value.opened;
-    const m = closedOf(this.model.value);
+    // the column view under 768px: the views shown for the file are hidden again, so the column is as it was
+    const tidy = this.shownMode.value === "col" && this.narrow.value;
+    const m = closedOf(this.model.value, tidy);
     if (m === null) return false;
     batch(() => {
       this.#coming = null;
       this.model.value = m;
       if (this.shownMode.value !== "fit" && !this.narrow.value) this.camera.value = { ...op.before.camera };
+      if (tidy) for (const id of op.showed) this.controls.hide(id);
     });
     // a file opened from the list left the list's selection on its row: the list selects what is shown again
     if (!op.beside && op.before.picked !== null && this.#listId !== null && this.bus !== null) this.bus.post(SIDEBAR_TOPIC, { type: "restore", to: this.#listId, state: { selected: op.before.picked } });
@@ -332,6 +332,16 @@ export class CanvasVM extends ViewModel {
   listReady(from) {
     this.#told = "";
     this.#tell(from);
+    for (const tell of this.#listWaits.splice(0)) tell(from);
+  }
+
+  // who waits for the agents list to say it is ready (`whenList`)
+  #listWaits = [];
+
+  /** The agents list's id, once it said it is ready (the page's file list). A chat drawn before the list is up asks
+   *  about its paths then, not never (#1374); on a page with no list it stays unanswered. */
+  whenList() {
+    return this.#listId !== null ? Promise.resolve(this.#listId) : new Promise((tell) => this.#listWaits.push(tell));
   }
 
   /** Say `text` for a while. */
@@ -355,7 +365,7 @@ export class CanvasVM extends ViewModel {
     if (c === null || !this.model.value.cells.has(c.id)) return null;
     this.#coming = null;
     if (c.it.kind !== "file") return this.moveTo(c.id);
-    return this.#showFile(c.id, c.it.path, c.how);
+    return this.#showFile(c.id, c.it.path, { ...c.how, fresh: c.fresh === true });
   }
 
   // the view `id` of file `path` is here: it is the opened file. From a chat (`beside`) fit's pick stays the chat and
@@ -367,7 +377,9 @@ export class CanvasVM extends ViewModel {
     let flash = null;
     batch(() => {
       // a hidden view is shown first: the opened file is a cell that shows
-      if (this.model.value.cells.get(id)?.place.hidden === true) this.controls.show(id);
+      const hidden = this.model.value.cells.get(id)?.place.hidden === true;
+      if (hidden) this.controls.show(id);
+      how = { ...how, fresh: how.fresh === true || hidden };
       const cells = new Map(this.model.value.cells);
       cells.set(id, { ...cells.get(id), place: { ...cells.get(id).place, hidden: false } });
       let m = openedOf({ ...this.model.value, cells }, id, path, how, before);

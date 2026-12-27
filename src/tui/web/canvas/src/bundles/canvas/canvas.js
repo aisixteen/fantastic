@@ -401,7 +401,7 @@ export async function mountCanvas(o) {
   let sidebar = null;
   // is a path there: asked of the agents list (the page's file list), once it said it is ready
   const stat = pageStat({
-    list: () => vm.listId,
+    list: () => vm.whenList(),
     reflect: (id) => ws.reflect(id),
     call: (id, payload) => ws.call(id, payload),
     filesId: async () => (await presets())?.records?.file?.["bridge"],
