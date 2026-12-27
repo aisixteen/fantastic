@@ -180,3 +180,6 @@ The model name.
 
 @@ verb.usage
 The agent's token usage since it was created and over this process: requests, input, cache write and read, output, hit rate, saved tokens, cost by model and by calling chat.
+
+@@ verb.usage.reset
+`true` returns the counts, then zeroes them.

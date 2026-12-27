@@ -2537,6 +2537,14 @@ async fn pass(kernel: &Arc<Kernel>, id: &str) {
         }
     })
     .await;
+    usage_written(kernel, id).await;
+}
+
+/// Until the agent's usage file holds every count so far (its writer is idle).
+async fn usage_written(kernel: &Kernel, id: &str) {
+    if let Some(file) = Sidecar::of(&AgentId::from(id), kernel) {
+        file.written().await;
+    }
 }
 
 fn priced() -> Value {
@@ -2569,7 +2577,7 @@ async fn usage_survives_a_restart_through_the_params_store() {
     let kernel = mk_unbounded_store(&tmp, &ep, "u_store", json!({})).await;
     pass(&kernel, "u_store").await;
     assert!(
-        !usage_file_of(&AgentId::from("u_store"), &kernel).is_some_and(|p| p.is_file()),
+        !Sidecar::of(&AgentId::from("u_store"), &kernel).is_some_and(|f| f.path().is_file()),
         "this agent has no usage file"
     );
     // a restart: the counts this process held are gone, the store kept its row
@@ -2608,14 +2616,16 @@ async fn a_total_the_usage_file_holds_is_not_stored_again() {
         rx.await.expect("the read ran its next step")
     };
     fantastic_kernel::test_support::as_agent(id.clone(), async {
-        p.usage_file = Some(file.clone());
+        let kept = Sidecar::at(file.clone());
+        p.usage_file = Some(Arc::clone(&kept));
         drain(&p, None).await.unwrap();
         drain(&p, None).await.unwrap();
+        kept.written().await;
         let written: Value =
             serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
         assert_eq!(written["requests"], json!(2), "{written}");
         assert_eq!(stored().await, None, "the file holds the total already");
-        p.usage_file = Some(tmp.path().join("no_such_dir/usage.json"));
+        p.usage_file = Some(Sidecar::at(tmp.path().join("no_such_dir/usage.json")));
         drain(&p, None).await.unwrap();
         assert_eq!(stored().await.expect("kept")["requests"], json!(3));
     })
@@ -2628,7 +2638,7 @@ async fn a_total_the_usage_file_holds_is_not_stored_again() {
 fn streams_that_persist_at_once_all_write_and_a_later_write_clears_the_error() {
     let tmp = TempDir::new().unwrap();
     let dir = tmp.path().join("agent");
-    let file = dir.join("usage.json");
+    let file = Sidecar::at(dir.join("usage.json"));
     let (usage, base) = (fresh_usage(), fresh_usage());
     let stream = || SseState {
         buf: Vec::new(),
@@ -2639,6 +2649,7 @@ fn streams_that_persist_at_once_all_write_and_a_later_write_clears_the_error() {
         billed_out: 0,
         stopped: false,
         stored: false,
+        ended: false,
         line_due: false,
         endpoint: String::new(),
         main_pass_max: None,
@@ -2651,15 +2662,12 @@ fn streams_that_persist_at_once_all_write_and_a_later_write_clears_the_error() {
             model: MODEL.into(),
             caller: None,
             base: Arc::clone(&base),
-            persist_to: Some(file.clone()),
+            persist_to: Some(Arc::clone(&file)),
             kernel: Arc::new(Kernel::new()),
         },
         cur: RequestCounts::default(),
     };
-    let error = || {
-        let u = usage.lock().unwrap();
-        u.snapshot(MODEL, &Prices::default())["usage_log_error"].clone()
-    };
+    let error = || file.error().map_or(Value::Null, Value::String);
     stream().persist();
     assert!(error().is_string(), "the agent's dir is missing");
     std::fs::create_dir(&dir).unwrap();
@@ -2677,7 +2685,7 @@ fn streams_that_persist_at_once_all_write_and_a_later_write_clears_the_error() {
             });
         }
     });
-    assert_eq!(read_usage_file(&file).requests, 400);
+    assert_eq!(file.read().expect("the file")["requests"], json!(400));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2717,22 +2725,53 @@ async fn cost_usd_accumulates_across_a_restart() {
     assert!((two - 2.0 * one).abs() < 1e-12, "{two} vs {one}");
 }
 
+/// A `usage.json` THAT CANNOT BE READ IS AN ERROR (#1321): `usage` names it beside this
+/// process's own counts, and no request, reset or stop writes over the file.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_corrupt_usage_file_starts_clean() {
+async fn an_unreadable_usage_file_is_an_error_and_is_never_overwritten() {
     let tmp = TempDir::new().unwrap();
     let (_srv, ep) = api(200, pass_events(35)).await;
     let kernel = boot_disk(&tmp).await;
     create_disk_agent(&kernel, "u_corrupt", &ep, json!({})).await;
     let file = tmp.path().join(".fantastic/agents/u_corrupt/usage.json");
-    std::fs::write(&file, "{ not json \u{0}").unwrap();
+    let broken = "{ not json \u{0}";
+    std::fs::write(&file, broken).unwrap();
     let kernel = restart(&tmp).await;
     let got = call(&kernel, "u_corrupt", json!({"type": "usage"})).await;
-    assert!(got.get("reason").is_none(), "{got}");
-    assert_eq!(got["requests"], json!(0), "{got}");
+    let e = got["usage_log_error"].as_str().unwrap_or_default();
+    assert!(e.contains("usage.json"), "{got}");
     pass(&kernel, "u_corrupt").await;
-    let written: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap())
-        .expect("the pass rewrites a valid file");
-    assert_eq!(written["requests"], json!(1), "{written}");
+    let got = call(
+        &kernel,
+        "u_corrupt",
+        json!({"type": "usage", "reset": true}),
+    )
+    .await;
+    assert_eq!(got["usage_since_boot"]["requests"], json!(1), "{got}");
+    let _ = restart(&tmp).await;
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), broken);
+}
+
+/// `reset` ZEROES THE SAVED TOTALS TOO (#1321): it returns the counts, and the next
+/// process starts from zero.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reset_zeroes_the_usage_file_too() {
+    let tmp = TempDir::new().unwrap();
+    let (_srv, ep) = api(200, pass_events(35)).await;
+    let kernel = boot_disk(&tmp).await;
+    create_disk_agent(&kernel, "u_reset", &ep, json!({})).await;
+    pass(&kernel, "u_reset").await;
+    let kernel = restart(&tmp).await;
+    pass(&kernel, "u_reset").await;
+    let got = call(&kernel, "u_reset", json!({"type": "usage", "reset": true})).await;
+    assert_eq!(got["requests"], json!(2), "{got}");
+    let got = call(&kernel, "u_reset", json!({"type": "usage"})).await;
+    assert_eq!(got["requests"], json!(0), "{got}");
+    assert_eq!(got["usage_since_boot"]["requests"], json!(0), "{got}");
+    let kernel = restart(&tmp).await;
+    let got = call(&kernel, "u_reset", json!({"type": "usage"})).await;
+    assert_eq!(got["requests"], json!(0), "{got}");
+    assert!(got["by_model"].as_object().unwrap().is_empty(), "{got}");
 }
 
 #[test]
@@ -3076,6 +3115,7 @@ async fn by_agent_keeps_a_deleted_agent_and_survives_a_restart() {
     assert_eq!(after["by_agent"], got["by_agent"], "{after}");
     // a restart keeps it, from the usage file
     kernel.flush_records().await;
+    usage_written(&kernel, "g_prov").await;
     let file = tmp.path().join(".fantastic/agents/g_prov/usage.json");
     let written: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
     assert_eq!(

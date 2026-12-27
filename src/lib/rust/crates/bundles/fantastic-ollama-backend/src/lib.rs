@@ -603,6 +603,16 @@ impl Handler for OllamaBackendBundle {
         Ok((Handler::handle(self, agent_id, call, kernel).await?, None))
     }
 
+    /// A graceful stop writes the usage total its writer still owes (#1321).
+    async fn on_shutdown(
+        &self,
+        agent_id: &AgentId,
+        kernel: &Arc<Kernel>,
+    ) -> Result<(), BundleError> {
+        fantastic_ai::usage::flush(kernel, agent_id.as_str());
+        Ok(())
+    }
+
     async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {
         // this agent's counts go with it: an id re-created later starts clean
         fantastic_ai::usage::forget(kernel, agent_id.as_str());

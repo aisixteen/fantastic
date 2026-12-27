@@ -417,7 +417,8 @@ pub mod provider {
     }
 }
 
-/// The agent's token usage since its kernel started: requests, prompt_tokens, output_tokens.
+/// The agent's token usage since it was created, and since its kernel started
+/// (`usage_since_boot`): requests, prompt_tokens, output_tokens.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UsageVerb {
