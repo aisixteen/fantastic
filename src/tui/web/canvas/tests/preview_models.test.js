@@ -1,13 +1,20 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { bare } from "./markdown_ast.js";
-import { HIGHLIGHT_MAX, PAGE_LINES, TEXT_MAX, extOf, human, modeFor, refine, refused, targetOf, wheelBy, zoomed } from "../src/bundles/preview/preview_model.js";
+import { HIGHLIGHT_MAX, PAGE_LINES, TEXT_MAX, extOf, human, modeFor, refine, refused, targetOf, wheelBy, zoomed, imageStyle } from "../src/bundles/preview/preview_model.js";
 import { parseInline, parseMarkdown, renderMarkdown, linkKind, resolveRel, dirOf } from "../src/bundles/markdown/markdown.js";
 import { langOf, tokens } from "../src/bundles/markdown/highlight.js";
 
 // THE PREVIEWER'S PURE MODELS (read only): the mode of a path, the
 // markdown parser and renderer (through a tiny DOM that records what was made)
 // and the highlighter.
+
+// #1398: the zoomed picture has both its sides and fills them; at the fitted size the page's style alone sizes it
+test("preview model: a zoomed picture is given both sides of its fitted size times the zoom and fills that box; fitted, it has no style of its own", () => {
+  assert.equal(imageStyle(779, 584, 1), "");
+  assert.equal(imageStyle(779, 584, 32), "width: 24928px; height: 18688px; max-width: none; max-height: none; object-fit: fill");
+  assert.equal(imageStyle(300, 150, 1.5), "width: 450px; height: 225px; max-width: none; max-height: none; object-fit: fill");
+});
 
 test("preview model: a pinch zooms a picture from the size it opens at up, a PDF down too, each to an end", () => {
   assert.deepEqual([zoomed("image", 1, 2), zoomed("image", 1, 0.5), zoomed("image", 20, 4)], [2, 1, 32]);
