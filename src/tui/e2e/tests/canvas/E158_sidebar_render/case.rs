@@ -755,6 +755,66 @@ pub async fn launch(rig: &mut Rig, stub_url: &str, info: &mut Map<String, Value>
     make_chats(rig, stub_url, info).await
 }
 
+/// #1327, THE START: the page opens on a cell the compact list has no row for (the exec agent, a tool under
+/// the canvas: the files and the two chats are hidden for this page), so the list picks its first chat, as a
+/// click would: the page selects it, and wide fit draws it, its text box there. A reload starts the same
+/// way; a row the person clicks then stays the one selected. The cells are shown again after it.
+async fn start(rig: &mut Rig, cfg: &ui_registry::Config, run: Run, r: &mut Pre<'_>, info: &mut Map<String, Value>, tag: &str) -> Result<()> {
+    let hidden = ["files", A, B];
+    for id in hidden {
+        rig.page_call(CANVAS, CANVAS, json!({"type": "hide", "id": id})).await?;
+    }
+    let rp = rig.run_page(cfg, run, &[]).await?;
+    let res = started(rig, &rp, r, info, tag, run == Run::Narrow).await;
+    rig.close_page(rp).await?;
+    for id in hidden {
+        rig.page_call(CANVAS, CANVAS, json!({"type": "show", "id": id})).await?;
+    }
+    res
+}
+
+async fn started(rig: &Rig, pg: &Page, r: &mut Pre<'_>, info: &mut Map<String, Value>, tag: &str, narrow: bool) -> Result<()> {
+    let ui = Ui::new(pg);
+    ui.until(30.0, || async { ui.canvas().present().await }).await?;
+    ui.hooked(30.0).await?;
+    // the start is fit's (a view this browser chose before stands): fit chosen, then the page opened again
+    if !narrow && ui.state().await?.view_mode.chosen != "fit" {
+        ui.canvas().set_view_mode("fit").await?;
+        pg.open(&rig.url).await?;
+        ui.until(30.0, || async { ui.canvas().present().await }).await?;
+        ui.hooked(30.0).await?;
+    }
+    let chat = |id: &str| id == A || id == B;
+    let on_chat = || async { Ok(ui.state().await?.selected.as_deref().is_some_and(chat)) };
+    let first = if ui.until(30.0, on_chat).await? { ui.state().await?.selected.unwrap_or_default() } else { String::new() };
+    let other = if first == A { B } else { A };
+    info.insert(format!("{tag} start"), json!({"selected": ui.state().await?.selected, "frames": ui.state().await?.frames, "mode": ui.state().await?.view_mode.shown}));
+    if narrow {
+        r.set(&format!("{tag}: 0a under 768px the page starts on the list's first chat when the list has no row for its first column"), !first.is_empty());
+        return Ok(());
+    }
+    let list = ui.agents_list();
+    let marked = !first.is_empty() && ui.until(20.0, || async { Ok(list.selected().await?.as_deref() == Some(first.as_str())) }).await?;
+    let text = ui.chat_of(&first).part("text")?;
+    let drawn = marked && ui.until(20.0, || async { Ok(ui.state().await?.frames == [first.clone()] && text.shown().await?) }).await?;
+    r.set(&format!("{tag}: 0a the page starts on the list's first chat when the list has no row for the cell fit would show: its row marked, its chat drawn with its text box"), marked && drawn);
+    // a reload starts the same way
+    pg.open(&rig.url).await?;
+    ui.hooked(30.0).await?;
+    let again = !first.is_empty() && ui.until(30.0, || async { Ok(ui.state().await?.selected.as_deref() == Some(first.as_str()) && list.selected().await?.as_deref() == Some(first.as_str())) }).await?;
+    // the person's click wins and stays
+    let mut kept = again && ui.until(20.0, || async { list.row(other).shown().await }).await?;
+    if kept {
+        list.click(other).await?;
+        kept = ui.until(20.0, || async { Ok(ui.state().await?.selected.as_deref() == Some(other)) }).await?;
+        pg.frames(12).await?;
+        kept &= ui.state().await?.selected.as_deref() == Some(other) && list.selected().await?.as_deref() == Some(other);
+    }
+    info.insert(format!("{tag} start_after"), json!({"selected": ui.state().await?.selected, "list": list.selected().await?}));
+    r.set(&format!("{tag}: 0b a reload starts the same way, and a row the person clicks then stays the one selected"), again && kept);
+    Ok(())
+}
+
 /// THE CASE (#925): the project's files written (`docs/a.md` is this case's own), then the list in
 /// each Chrome run on the launch [`launch`] made. Its last page (a failed run's too) clears the
 /// page's storage as it closes: the next case opens a fresh page.
@@ -770,6 +830,7 @@ pub async fn case(on: On<'_>) -> Result<()> {
     let (cfg, all) = ui_registry::load(&fantastic_e2e::repo_root())?;
     let runs = ui_registry::runs_of(&cfg, &all, TEST)?;
     let last = runs.iter().rposition(|run| cfg.driver(*run) == Driver::Chrome);
+    let mut started = false;
     for (i, run) in runs.into_iter().enumerate() {
         let tag = run.name();
         if cfg.driver(run) != Driver::Chrome {
@@ -780,6 +841,10 @@ pub async fn case(on: On<'_>) -> Result<()> {
         // column's, and the tree cell's (drawn first, with the same rows) stays hidden
         let shown = if run == Run::Narrow { "show" } else { "hide" };
         rig.page_call(CANVAS, CANVAS, json!({"type": shown, "id": TREE_CELL.0})).await?;
+        // #1327: the start, on a page of its own (the first wide run, where no view was chosen yet, and the narrow one)
+        if run == Run::Narrow || !std::mem::replace(&mut started, true) {
+            start(rig, &cfg, run, r, info, tag).await?;
+        }
         let rp = rig.run_page(&cfg, run, &[]).await?;
         let res = if run == Run::Narrow { narrow(&rp, r, info, tag).await } else { drive(rig, &rp, r, info, tag).await };
         let errs = page_errors(&rp.logs());

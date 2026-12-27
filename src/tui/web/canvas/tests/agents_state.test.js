@@ -217,6 +217,79 @@ test("a host showing nothing: the first chat row is selected, as a click would",
   assert.deepEqual(b.posts.at(-1)[1], { from: "agents", type: "select", id: "lead" });
 });
 
+// #1327: the host starts on an agent the compact list has no row for (a top-level agent with no AI below it)
+test("at the start the host shows an agent with no row: the list picks its first chat; a row, a pin, or no chat: as the host said", () => {
+  const rows = [{ kind: "agent", id: "lead", chat: true }, { kind: "agent", id: "files", chat: false }, { kind: "file", id: "mem" }];
+  assert.equal(api.startsOnFirst("mem", rows, "root"), true);
+  assert.equal(api.startsOnFirst("lead", rows, "root"), false, "it has a row");
+  assert.equal(api.startsOnFirst("files", rows, "root"), false, "a tool's row");
+  assert.equal(api.startsOnFirst("", rows, "root"), false, "the host named none");
+  assert.equal(api.startsOnFirst("mem", [{ kind: "agent", id: "files", chat: false }], "root"), false, "no chat to pick");
+});
+
+const selects = (b) => b.posts.filter(([, m]) => m.type === "select").map(([, m]) => m.id);
+const shows = (b, id) => b.say({ type: "restore", state: { selected: id } });
+
+test("the list starts on its first chat when the host shows an agent it has no row for, before or after its tree is read", async () => {
+  // the host says it first (the tree is not read yet)
+  const early = make();
+  shows(early.bus, "mem");
+  assert.deepEqual(selects(early.bus), [], "nothing before the tree");
+  await flush();
+  assert.equal(early.vm.selected.value, "lead");
+  assert.deepEqual(selects(early.bus), ["lead"], "said as a click is");
+  // the host says it after the tree was read
+  const late = make();
+  await flush();
+  shows(late.bus, "mem");
+  assert.deepEqual([late.vm.selected.value, selects(late.bus)], ["lead", ["lead"]]);
+});
+
+test("the host shows an agent the list has a row for, a pinned one, or the list has no chat: the host's stands", async () => {
+  for (const id of ["lead", "files"]) {
+    const { bus: b, vm } = make();
+    await flush();
+    shows(b, id);
+    assert.deepEqual([vm.selected.value, selects(b)], [id, []], id);
+  }
+  const none = make({ ...REPLIES, chats: { tree: [] } });
+  await flush();
+  shows(none.bus, "mem");
+  assert.deepEqual([none.vm.selected.value, selects(none.bus), none.vm.first.value], ["mem", [], false], "no chat: as today");
+  // the whole tree is on: the agent has a row, and it is the one marked
+  const full = make();
+  await flush();
+  full.vm.toggleFull();
+  shows(full.bus, "mem");
+  assert.deepEqual([full.vm.selected.value, selects(full.bus)], ["mem", []]);
+});
+
+test("only at the start: not after the person picked or opened a file, not a second time, not after a reconnect", async () => {
+  const picked = make();
+  await flush();
+  picked.vm.select("lead");
+  shows(picked.bus, "mem");
+  assert.deepEqual([picked.vm.selected.value, selects(picked.bus)], ["mem", ["lead"]], "the person's pick was the only select");
+  const opened = make();
+  await flush();
+  opened.vm.openOnCanvas("docs/a.md", false);
+  shows(opened.bus, "mem");
+  assert.deepEqual(selects(opened.bus), []);
+  // decided once: the host shows the agent again later (the picked one was deleted), and the socket comes back
+  const kernel = fakeKernel({ replies: REPLIES });
+  const page = fakePage();
+  const b = bus();
+  const vm = new api.AgentsVM({ agent: fakeAgent(kernel, "agents"), bus: b, id: "agents", page, clock: fakeClock(0) });
+  await flush();
+  shows(b, "mem");
+  assert.deepEqual(selects(b), ["lead"]);
+  shows(b, "mem");
+  page.reconnect();
+  await flush();
+  assert.deepEqual([vm.selected.value, selects(b)], ["mem", ["lead"]]);
+  vm.dispose();
+});
+
 test("a fold, the files switch and full each say the kept state; files on watch and read the root", async () => {
   const { kernel, bus: b, vm } = make();
   await flush();

@@ -420,6 +420,11 @@ export function listTold(m, fitShown, fit, told) {
   return { selected: fitShown, told: fitShown };
 }
 
+/** Under 768px col draws the cells as one dock (#1288) and fit shows none: at the start (the list was told nothing
+ *  yet) the list is told the dock's first cell, as it is told the cell fit shows (null: nothing of the kind). */
+export const dockShown = (plan, narrow, told) =>
+  narrow && plan.mode === "col" && plan.dock !== null && plan.dock.length > 0 && told === "" ? plan.dock[0] : null;
+
 // ─── revealing an agent (the file tree's moveTo / view) ───────────
 
 /** The tree's `moveTo(id)`: fit picks it; elsewhere the camera centres its drawn rect (its own when not drawn). */

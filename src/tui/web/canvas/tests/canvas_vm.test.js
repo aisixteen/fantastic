@@ -184,6 +184,28 @@ test("the list is told what fit shows once it is ready, and again when that chan
   ]);
 });
 
+// #1327: under 768px col draws the cells' dock and fit shows none
+test("under 768px the list is told the dock's first cell at the start, once; a pick from the list is not answered", () => {
+  const b = bus();
+  const { vm } = make({ bus: b, width: 500 });
+  vm.took(STATE);
+  vm.listReady("side");
+  assert.deepEqual(b.posted, [{ topic: "sidebar", msg: { type: "restore", to: "side", state: { selected: vm.plan.value.dock[0] } } }]);
+  // the list picks a guest (its first chat): it opens as the column, and the list is told nothing more
+  vm.select("guest");
+  assert.equal(vm.plan.value.fitId, "guest");
+  vm.select(vm.model.value.order[0] ?? "a");
+  assert.equal(b.posted.length, 1);
+  // a wide tab in col: nothing is told
+  const wide = bus();
+  const w = make({ bus: wide });
+  w.vm.took(STATE);
+  w.vm.setMode("col");
+  wide.posted.length = 0;
+  w.vm.listReady("side");
+  assert.deepEqual(wide.posted, []);
+});
+
 test("the socket back: the state is asked again and taken", async () => {
   const kernel = fakeKernel({ replies: { state: { ...STATE, display_name: "Again" } } });
   const { vm } = make({ kernel });

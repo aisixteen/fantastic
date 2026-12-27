@@ -324,6 +324,15 @@ export function firstAgentRow(rows, rootId) {
   for (var i = 0; i < rows.length; i++) if (rows[i].kind === "agent" && rows[i].chat && rows[i].id !== rootId) return rows[i].id;
   return "";
 }
+// AT THE START (#1327): the host shows an agent the list has no row for (the compact list leaves out a
+// top-level agent with no AI agent below it), so no row would be marked: the list picks its first chat
+// row instead, as a click would. `rows`: the list's rows and pins with nothing folded and no filter.
+// False when the agent has a row, or the list has no chat row to pick
+export function startsOnFirst(shown, rows, rootId) {
+  if (!shown) return false;
+  for (var i = 0; i < rows.length; i++) if (rows[i].kind === "agent" && rows[i].id === shown) return false;
+  return firstAgentRow(rows, rootId) !== "";
+}
 // is the agent `id` in the tree below `n`
 export function hasAgent(n, id) {
   if (!n || typeof n.id !== "string") return false;
@@ -615,6 +624,8 @@ export class AgentsVM extends ViewModel {
   inq = signal([]);
   filesRoot = signal("");
   filesId = signal("");
+  // the agent list has said which files agent it names (the pins are known from then on)
+  named = signal(false);
   lists = signal({});
   sums = signal({});
   error = signal("");
@@ -668,6 +679,9 @@ export class AgentsVM extends ViewModel {
   treeNote = computed(() => this.searching.value && this.filesOn.value && this.lists.value[ROOT] === undefined);
   pinsNote = computed(() => this.filesOn.value && this.lists.value[ROOT] === undefined && this.pins.value.length > 0);
 
+  // the person has picked nothing in the list and the host has named no agent yet: the first agent the
+  // host names decides where the list starts (`startsOnFirst`), once
+  #start = true;
   #due = nothingDue();
   #reading = false;
   #watching = {};
@@ -692,6 +706,8 @@ export class AgentsVM extends ViewModel {
     // the host showed nothing (it said `restore {selected: ""}`), or the selected agent left: the first
     // chat row is selected, as a click would
     this.effect(() => this.#pickFirst());
+    // the host shows an agent the list has no row for, at the start: the first chat row, the same way
+    this.effect(() => this.#startOnFirst());
     // the host sends what it kept of the last visit (`restore`), after this view says `ready`
     this.#hold(bus.on(TOPIC, (m) => this.told(m)));
     this.ready();
@@ -720,6 +736,7 @@ export class AgentsVM extends ViewModel {
   /** The person picked agent `id`. */
   select(id) {
     if (!id) return;
+    this.#start = false;
     batch(() => { this.selected.value = id; this.selPath.value = ""; });
     this.#post({ type: "select", id: id });
   }
@@ -756,6 +773,7 @@ export class AgentsVM extends ViewModel {
    *  the one selected. Not `open`: that is the open folders' signal, an own field that would hide a
    *  method of that name. */
   openOnCanvas(path, dir) {
+    this.#start = false;
     batch(() => { this.selPath.value = path; this.selected.value = ""; });
     this.#post({ type: dir ? "open_dir" : "open_file", path: path });
   }
@@ -817,6 +835,15 @@ export class AgentsVM extends ViewModel {
     untracked(() => batch(() => { this.first.value = false; this.select(pick); }));
   }
 
+  #startOnFirst() {
+    var tree = this.tree.value, shown = this.selected.value, chats = this.chats.value, compact = !this.full.value, pins = this.pins.value;
+    if (!this.#start || !tree || !shown || !this.named.value) return;
+    this.#start = false;
+    var rows = treeRows(tree, chats, {}, {}, {}, null, { tools: compact, pinned: compact, filesId: this.filesId.value });
+    if (!startsOnFirst(shown, rows.concat(pins), tree.id)) return;
+    untracked(() => batch(() => { this.selected.value = ""; this.first.value = true; }));
+  }
+
   #refreshTree() {
     return Promise.all([this.#call({ type: "tree" }), this.#call({ type: "chats" })]).then((rs) => {
       if (this.disposed) return;
@@ -863,7 +890,7 @@ export class AgentsVM extends ViewModel {
     var id = typeof r.files_id === "string" ? r.files_id : "";
     var moved = this.#filesRead && (root !== this.filesRoot.peek() || id !== this.filesId.peek());
     this.#filesRead = true;
-    batch(() => { this.filesRoot.value = root; this.filesId.value = id; });
+    batch(() => { this.filesRoot.value = root; this.filesId.value = id; this.named.value = true; });
     if (moved) this.#rereadDirs();
   }
   #rereadDirs() { return Promise.all(Object.keys(this.#watching).map((p) => this.#watchDir(p).then(() => this.#readDir(p)))); }

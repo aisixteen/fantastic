@@ -47,6 +47,7 @@ The rest (the column's switches, filter and file rows, 8 and 9) is the wide run'
 says so; the list the column view draws is the same renderer, and the chats' states and the job row
 do not depend on the page's width.
 
+0. the start (#1327), on a page of its own before the wide and the narrow run: the files and the two chats are hidden as cells, so the page would open on the exec agent, a tool the compact list has no row for; the list picks its first chat, as a click would: the page selects it, its row is marked and wide fit draws it with its text box (0a); a reload starts the same way, and a row the person clicks then stays the one selected (0b); under 768px the page selects the first chat too (0a);
 1. the tree cell is drawn at the canvas's left (not full screen) and the view's parts are drawn, in the mock's layout: the header, the Agents nav with the tree, the
    filter field and the Files switch (off); the "Waiting for you" box is hidden (nothing asks);
 2. agent rows are drawn: the root (depth 0), `canvas_root` and `files`; no file row yet;

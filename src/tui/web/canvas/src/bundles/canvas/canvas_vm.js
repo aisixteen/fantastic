@@ -12,6 +12,7 @@ import {
   heard,
   layoutCamera,
   listTold,
+  dockShown,
   modelOf,
   moveToOf,
   namedAs,
@@ -406,7 +407,8 @@ export class CanvasVM extends ViewModel {
     if (to === null || this.bus === null) return;
     this.#listId = to;
     const plan = this.plan.value;
-    const r = listTold(this.model.value, plan.fitId, plan.mode === "fit", this.#told);
+    const first = dockShown(plan, this.narrow.value, this.#told);
+    const r = listTold(this.model.value, first ?? plan.fitId, first !== null || plan.mode === "fit", this.#told);
     this.#told = r.told;
     if (r.selected !== null) this.bus.post(SIDEBAR_TOPIC, { type: "restore", to, state: { selected: r.selected } });
   }
