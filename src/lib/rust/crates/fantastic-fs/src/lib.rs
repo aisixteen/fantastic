@@ -222,6 +222,38 @@ pub fn read_bytes(root: &Path, path: &str) -> Result<Vec<u8>, String> {
     std::fs::read(&target).map_err(|e| io_error_str(&e, &target))
 }
 
+/// The whole file, handed to `each` a piece at a time and never held whole: a reader
+/// that keeps only a part of a large file takes it from here. `each` answers whether
+/// it wants the next piece.
+///
+/// # Errors
+/// The `OSError` text.
+pub fn read_pieces(
+    root: &Path,
+    path: &str,
+    mut each: impl FnMut(&[u8]) -> bool,
+) -> Result<(), String> {
+    use std::io::Read;
+    let target = resolve(root, path)?;
+    let mut f = std::fs::File::open(&target).map_err(|e| io_error_str(&e, &target))?;
+    let mut buf = vec![0u8; READ_PIECE];
+    loop {
+        match f.read(&mut buf) {
+            Ok(0) => return Ok(()),
+            Ok(n) => {
+                if !each(&buf[..n]) {
+                    return Ok(());
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(io_error_str(&e, &target)),
+        }
+    }
+}
+
+/// The most [`read_pieces`] hands over at once, in bytes.
+pub const READ_PIECE: usize = 1024 * 1024;
+
 /// One chunk at `offset`, plus the file's total size.
 /// The buffer grows only to what EXISTS (`take(length)`), never an up-front
 /// allocation a caller-chosen 1 PB `length` would abort the kernel on.
