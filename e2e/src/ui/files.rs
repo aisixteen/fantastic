@@ -1,0 +1,61 @@
+//! The files an agent's answer names (#1374), as one page shows them: expressions over the
+//! driver's prelude ([`super::js::wrap`]), so a Chrome page and a WebKitGTK window read the same.
+
+use super::js::lit;
+use super::Q;
+
+/// What the page shows: the answer and its buttons, the card, the chat's place and draft, the opened file's preview
+/// (`file`: the one preview with a Back that is drawn), and the browser's history.
+pub const STATE: &str = r#"(() => {
+  const q = (s) => opt(() => all([s])) ?? [];
+  const vis = (e) => seen(e) === '';
+  const msgs = q('[data-part="msg:assistant"]');
+  const dlg = q('[data-part="dialog"]')[0] ?? null;
+  const text = q('[data-part="text"]')[0] ?? null;
+  const back = q('[data-part="preview.back"]').filter(vis);
+  const root = back.length ? back[0].getRootNode() : null;
+  const img = root ? root.querySelector('.pv-img img') : null;
+  const t = (s) => root.querySelector(s)?.textContent ?? '';
+  return {
+    answer: msgs.length ? msgs.at(-1).textContent : '',
+    opens: q('[data-part="file-open"]').map((b) => [b.textContent, b.dataset.path]),
+    card: q('[data-part="files-file"]').map((b) => b.dataset.path),
+    thumbs: q('[data-part="files-thumb"]').length,
+    drawn: q('[data-part="files-thumb"]').filter((i) => i.complete && i.naturalWidth > 0).length,
+    chat: dlg ? {seen: vis(dlg), top: Math.round(dlg.scrollTop), box: box(dlg)} : null,
+    draft: text ? text.value : null,
+    file: root ? {pos: t('[data-part="preview.pos"]'), name: t('.pv-name'), img: !!img && img.naturalWidth > 0, pdf: !!root.querySelector('object.pv-pdf'), md: !!root.querySelector('[data-part="preview-markdown"]'),
+      says: [...root.querySelectorAll('.pv-card, .pv-note:not([hidden]), .pv-body > div')].map((e) => e.textContent).join(' | ').slice(0, 300), box: box(back[0].closest('.preview-view') ?? back[0])} : null,
+    list: {inner: q('[data-part="file:out/inner.txt"]').filter(vis).length, out: q('[data-part="file:out"]').map((e) => e.getAttribute('aria-selected'))[0] ?? null},
+    entry: !!(history.state && history.state.fantasticFile === true), len: history.length, width: innerWidth,
+  };
+})()"#;
+
+/// Whether the page that was asked to load again (`window.__before` set on the old one) is drawn.
+pub const PAGE_AGAIN: &str =
+    "!window.__before && opt(() => one(['[data-part=\"canvas\"]'])) !== null";
+
+/// A click on the `n`th drawn element of part `part`, where a click lands on it.
+#[must_use]
+pub fn click(part: &str, n: usize) -> String {
+    let sel = lit(&Q::part(part).css());
+    format!("(() => {{ const e = all([{sel}]).filter((x) => seen(x) === '')[{n}]; if (!e) throw new Error('no drawn {part} #{n}'); hit(e); e.click(); return true; }})()")
+}
+
+/// The chat scrolled to `top`.
+#[must_use]
+pub fn place(top: i64) -> String {
+    let dialog = lit(&Q::part("dialog").css());
+    format!("(() => {{ one([{dialog}]).scrollTop = {top}; return true; }})()")
+}
+
+/// The chat scrolled to `top`, with `draft` typed in its input and not sent.
+#[must_use]
+pub fn place_and_draft(top: i64, draft: &str) -> String {
+    let (dialog, text, draft) = (
+        lit(&Q::part("dialog").css()),
+        lit(&Q::part("text").css()),
+        lit(draft),
+    );
+    format!("(() => {{ one([{dialog}]).scrollTop = {top}; const t = one([{text}]); t.value = {draft}; t.dispatchEvent(new Event('input', {{bubbles: true}})); return true; }})()")
+}

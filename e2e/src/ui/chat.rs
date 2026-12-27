@@ -353,6 +353,20 @@ impl<'p> Chat<'p> {
         }
     }
 
+    /// The texts of the messages a rewind set aside, as its opened line shows them (#1355).
+    ///
+    /// # Errors
+    /// The chat has no such line, or the page could not be read.
+    pub async fn aside_texts(&self) -> crate::Result<Vec<Value>> {
+        let said = self
+            .part("aside-rows")?
+            .eval(
+                "(e) => [...e.querySelectorAll('[data-part^=\"msg:\"]')].map((m) => m.textContent)",
+            )
+            .await?;
+        Ok(said.as_array().cloned().unwrap_or_default())
+    }
+
     /// The card of embedded agent `agent` (an `embed` row drawn by that agent's own renderer).
     #[must_use]
     pub fn card(&self, agent: &str) -> Part<'p> {

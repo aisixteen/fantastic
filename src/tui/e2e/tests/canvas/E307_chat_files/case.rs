@@ -33,6 +33,7 @@ use fantastic_e2e::cdp::Page;
 use fantastic_e2e::kernel_fx;
 use fantastic_e2e::mocks::{Mock, Opts, Plan, Provider, DONE};
 use fantastic_e2e::ui::chat::drawn_expr;
+use fantastic_e2e::ui::files::{self, STATE};
 use fantastic_e2e::ui::{js, Ui};
 use fantastic_e2e::ui_registry::{self, Config, Driver, Run};
 use fantastic_e2e::webdriver::{self, WebKitGtk};
@@ -139,7 +140,7 @@ impl At<'_> {
 
     /// A click on the `n`th element of part `part` that is drawn, where a click lands on it.
     async fn click(&self, part: &str, n: usize) -> Result<()> {
-        let body = format!("(() => {{ const e = all(['[data-part=\"{part}\"]']).filter((x) => seen(x) === '')[{n}]; if (!e) throw new Error('no drawn {part} #{n}'); hit(e); e.click(); return true; }})()");
+        let body = files::click(part, n);
         self.js(&format!("click {part} #{n}"), &body).await.map(|_| ())
     }
 
@@ -153,33 +154,6 @@ impl At<'_> {
     }
 }
 
-/// What the page shows: the answer and its buttons, the card, the chat's place and draft, the opened file's preview
-/// (`file`: the one preview with a Back that is drawn), and the browser's history.
-const STATE: &str = r#"(() => {
-  const q = (s) => opt(() => all([s])) ?? [];
-  const vis = (e) => seen(e) === '';
-  const msgs = q('[data-part="msg:assistant"]');
-  const dlg = q('[data-part="dialog"]')[0] ?? null;
-  const text = q('[data-part="text"]')[0] ?? null;
-  const back = q('[data-part="preview.back"]').filter(vis);
-  const root = back.length ? back[0].getRootNode() : null;
-  const img = root ? root.querySelector('.pv-img img') : null;
-  const t = (s) => root.querySelector(s)?.textContent ?? '';
-  return {
-    answer: msgs.length ? msgs.at(-1).textContent : '',
-    opens: q('[data-part="file-open"]').map((b) => [b.textContent, b.dataset.path]),
-    card: q('[data-part="files-file"]').map((b) => b.dataset.path),
-    thumbs: q('[data-part="files-thumb"]').length,
-    drawn: q('[data-part="files-thumb"]').filter((i) => i.complete && i.naturalWidth > 0).length,
-    chat: dlg ? {seen: vis(dlg), top: Math.round(dlg.scrollTop), box: box(dlg)} : null,
-    draft: text ? text.value : null,
-    file: root ? {pos: t('[data-part="preview.pos"]'), name: t('.pv-name'), img: !!img && img.naturalWidth > 0, pdf: !!root.querySelector('object.pv-pdf'), md: !!root.querySelector('[data-part="preview-markdown"]'),
-      says: [...root.querySelectorAll('.pv-card, .pv-note:not([hidden]), .pv-body > div')].map((e) => e.textContent).join(' | ').slice(0, 300), box: box(back[0].closest('.preview-view') ?? back[0])} : null,
-    list: {inner: q('[data-part="file:out/inner.txt"]').filter(vis).length, out: q('[data-part="file:out"]').map((e) => e.getAttribute('aria-selected'))[0] ?? null},
-    entry: !!(history.state && history.state.fantasticFile === true), len: history.length, width: innerWidth,
-  };
-})()"#;
-
 fn name_is(v: &Value, name: &str) -> bool {
     v["file"]["name"].as_str().is_some_and(|n| n.contains(name))
 }
@@ -191,7 +165,7 @@ fn closed(v: &Value) -> bool {
 /// The page in fit (the page's own default; the rig's pages start in the free canvas), showing the run's chat with its answer whole.
 async fn fit(at: &At<'_>, tag: &str) -> Result<Value> {
     at.js("fit", &format!("(window.__before = true, localStorage.setItem('fantastic:canvas:{CANVAS}:view', 'fit'), location.reload(), true)")).await?;
-    kernel_fx::until(Duration::from_secs(30), || async { Ok(at.js("the page again", "!window.__before && !!document.getElementById('canvas')").await.is_ok_and(|v| v == json!(true))) }).await?;
+    kernel_fx::until(Duration::from_secs(30), || async { Ok(at.js("the page again", files::PAGE_AGAIN).await.is_ok_and(|v| v == json!(true))) }).await?;
     at.shows(&format!("the answer in fit ({tag})"), |v| v["answer"].as_str().is_some_and(|t| t.ends_with(LAST)) && v["opens"].as_array().is_some_and(|o| o.len() == 6) && v["card"].as_array().is_some_and(|c| c.len() == 5)).await
 }
 
@@ -206,7 +180,7 @@ async fn play(rig: &Rig, at: &At<'_>, r: &mut Checks, info: &mut Map<String, Val
     r.set(&name("b) an Open button at each path that is there, none at a missing or an outside one; a card of the files, its pictures small"), got["opens"] == opens(true) && got["card"] == json!(["plots/loss.png", "plots/acc.png", "report.pdf", "notes.md", "src/run.py"]) && got["drawn"] == json!(2) && got["thumbs"] == json!(2));
     at.picture(rig, &format!("{tag}-card")).await?;
     // c) scrolled up, the card is out of view: its pictures go; the chat stands at PLACE with a draft
-    at.js("scroll up, type a draft", &format!("(() => {{ const d = one(['[data-part=\"dialog\"]']); d.scrollTop = {PLACE}; const t = one(['[data-part=\"text\"]']); t.value = {}; t.dispatchEvent(new Event('input', {{bubbles: true}})); return true; }})()", js::lit(DRAFT))).await?;
+    at.js("scroll up, type a draft", &files::place_and_draft(PLACE, DRAFT)).await?;
     let up = at.shows("the card out of view", |v| v["thumbs"] == json!(0) && v["chat"]["top"] == json!(PLACE)).await?;
     r.set(&name("c) the card out of view holds no picture"), up["thumbs"] == json!(0));
     let alone = up["chat"]["box"]["w"].as_f64().unwrap_or(0.0);
@@ -258,13 +232,13 @@ async fn play(rig: &Rig, at: &At<'_>, r: &mut Checks, info: &mut Map<String, Val
     at.click("file-open", 0).await?;
     at.shows("the picture opened again", |v| name_is(v, "loss.png") && v["entry"] == json!(true)).await?;
     at.js("reload", "(window.__before = true, location.reload(), true)").await?;
-    kernel_fx::until(Duration::from_secs(30), || async { Ok(at.js("the page again", "!window.__before && !!document.getElementById('canvas')").await.is_ok_and(|v| v == json!(true))) }).await?;
+    kernel_fx::until(Duration::from_secs(30), || async { Ok(at.js("the page again", files::PAGE_AGAIN).await.is_ok_and(|v| v == json!(true))) }).await?;
     let again = at.shows("the answer after the reload", |v| v["opens"].as_array().is_some_and(|o| o.len() == 5) && v["entry"] == json!(false)).await;
     let ok = again.as_ref().is_ok_and(|v| closed(v) && v["opens"] == opens(false) && v["card"] == json!(["plots/loss.png", "report.pdf", "notes.md", "src/run.py"]));
     info.insert(name("reloaded"), again.unwrap_or_else(|e| json!(e.to_string())));
     r.set(&name("i) a reload with a file open: no file is open, the history is off the file's entry, the buttons and the card are there again without the deleted file"), ok);
     // j) the folder's button
-    at.js("scroll up", &format!("(() => {{ one(['[data-part=\"dialog\"]']).scrollTop = {PLACE}; return true; }})()")).await?;
+    at.js("scroll up", &files::place(PLACE)).await?;
     at.click("file-open", 3).await?;
     let listed = at.shows("the folder in the file list", |v| v["list"]["inner"] == json!(1)).await;
     let ok = listed.as_ref().is_ok_and(|v| v["list"]["out"] == json!("true") && v["file"].is_null());

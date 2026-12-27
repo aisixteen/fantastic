@@ -174,7 +174,7 @@ async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map
     let line = chat.part("aside-line")?;
     line.click().await?;
     let aside = chat.part("aside-rows")?;
-    let bubbles = || async { Ok::<_, Box<dyn std::error::Error + Send + Sync>>(aside.eval("(e) => [...e.querySelectorAll('[data-part^=\"msg:\"]')].map((m) => m.textContent)").await?.as_array().cloned().unwrap_or_default()) };
+    let bubbles = || chat.aside_texts();
     let said = |b: &[Value], t: &str| b.iter().any(|x| x.as_str().is_some_and(|s| s.contains(t)));
     let open = ui.until(15.0, || async { let b = bubbles().await?; Ok(aside.shown().await? && gone.iter().all(|g| said(&b, g))) }).await?;
     info.insert("aside".into(), json!(bubbles().await?));
