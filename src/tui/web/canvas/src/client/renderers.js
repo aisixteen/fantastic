@@ -35,10 +35,15 @@
 //                               `dir: true` (a folder: shown in the page's file list) and `among`
 //                               (the files it is one of: the opened file's previous and next)
 //   ctx.page.stat(paths)        is each path there, as the page's own file list names it (#1374):
-//                               → Promise<[{path, size, dir} | null]>, one per path given; `path`
-//                               is the project path. A full path outside the list's folder, a
-//                               path the list does not name, and every path on a page with no
-//                               file list are null. No file is read
+//                               → Promise<[{path, size, dir, picture} | null]>, one per path
+//                               given; `path` is the project path, `picture` a picture small
+//                               enough for `ctx.page.picture`. A full path outside the list's
+//                               folder, a path the list does not name, and every path on a page
+//                               with no file list are null. No file is read
+//   ctx.page.picture(path)      the picture file at a project path, read whole as the preview
+//                               reads one (#1374): → Promise<{url, free()} | null>; `url` is an
+//                               object URL, `free()` lets the bytes go (call it when the picture
+//                               leaves). Null: no picture, too large, not read, or no canvas page
 //   ctx.page.dock(ctx)          a view group's layout (ctx.reflect.layout, then each `layout`
 //                               event of ctx.agent) drawn as tabs and splits, each leaf another
 //                               agent's own view; its edits go through ctx.agent (`layout`)
@@ -312,6 +317,7 @@ export class Renderers {
       open: (target) => this.open(m, target),
       // a page that hosts no file list knows no path
       stat: (paths) => (typeof services.stat === "function" ? services.stat(paths) : Promise.resolve(paths.map(() => null))),
+      picture: (path) => (typeof services.picture === "function" ? services.picture(path) : Promise.resolve(null)),
       jobs: (id, jobId) => calls.status(id, jobId),
       monitors: (id) => calls.monitors(id),
       schedules: (id) => calls.schedules(id),

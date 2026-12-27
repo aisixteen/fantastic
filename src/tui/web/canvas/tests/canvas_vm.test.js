@@ -381,3 +381,26 @@ test("wide, a folder shown in the file list opens no overlay: the lists are besi
   await vm.openPath({ path: "plots", dir: true }, async () => "never");
   assert.equal(vm.sideOpen.value, false);
 });
+
+test("the view a card's small pictures are read through: the folder view the canvas has, else one made from the presets and hidden at once", async () => {
+  const b = bus();
+  const replies = { reflect: (id) => (id === "view:plots" ? { kind: "folder", path: "plots" } : { kind: "file", path: id.slice(5) }), create: { id: "made" }, hide: { ok: true } };
+  const { kernel, vm } = make({ bus: b, kernel: fakeKernel({ replies }) });
+  vm.took(STATE);
+  const presets = async () => ({ records: { file: { handler_module: "file_bridge.tools", bridge: "files" } } });
+  const sent = () => kernel.calls.filter((c) => c.payload.type === "create" || c.payload.type === "hide").map((c) => c.payload);
+  assert.equal(await vm.readerOf("out", presets), "made");
+  assert.deepEqual(sent(), [
+    { type: "create", record: { handler_module: "file_bridge.tools", bridge: "files", view: "folder", path: "out", display_name: "out" } },
+    { type: "hide", id: "made" },
+  ]);
+  // a folder view that is here is used as it is: nothing is made, nothing hidden
+  kernel.emit("c", { type: "frame", cell: { id: "view:plots", display_name: "plots", handler_module: "h", has_renderer: true, place: {} } });
+  assert.equal(await vm.readerOf("plots", presets), "view:plots");
+  assert.equal(sent().length, 2);
+  // no presets, or a create that is refused: none, and nothing is said
+  assert.equal(await vm.readerOf("x", async () => null), null);
+  replies.create = { error: "refused" };
+  assert.equal(await vm.readerOf("x", presets), null);
+  assert.deepEqual(vm.toasts.value, []);
+});

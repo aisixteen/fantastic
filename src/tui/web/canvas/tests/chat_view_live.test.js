@@ -242,6 +242,23 @@ function page() {
   const resize = () => {
     for (const w of [...sized]) w.fn([]);
   };
+  // the view's watches of what is in view: `inView(on)` tells each what the browser would
+  const viewed = new Set();
+  globalThis.IntersectionObserver = class {
+    constructor(fn) {
+      this.fn = fn;
+    }
+    observe(el) {
+      this.el = el;
+      viewed.add(this);
+    }
+    disconnect() {
+      viewed.delete(this);
+    }
+  };
+  const inView = (on) => {
+    for (const w of [...viewed]) w.fn([{ isIntersecting: on, target: w.el }]);
+  };
   const clock = { ...t.api, now: () => Date.now() };
   const listeners = new Set();
   const root = new El("#shadow-root");
@@ -308,7 +325,7 @@ function page() {
   const reconnect = () => {
     for (const fn of [...back]) fn();
   };
-  return { t, root, mount, emit, calls, listeners, reconnect, back, kept, mutate, resize };
+  return { t, root, mount, emit, calls, listeners, reconnect, back, kept, mutate, resize, inView, viewed };
 }
 
 /** the agent's stored rows, read through `history` (one page) and `rows` */
@@ -1651,7 +1668,7 @@ function fileList(there) {
         asked.push(paths);
         return paths.map((p) => {
           const r = rel(p);
-          return r !== null && r in there ? { path: r, size: 10, dir: there[r] === "dir" } : null;
+          return r !== null && r in there ? { path: r, size: 10, dir: there[r] === "dir", picture: there[r] === "picture" } : null;
         });
       },
       open: (t) => void opened.push(t),
@@ -1765,4 +1782,76 @@ test("a reconnect asks the page's file list again", async () => {
   while (pg.t.fire() > 0) await drain();
   await drain();
   assert.equal(fl.asked.length, 2, "the new answer asked again, the kept answer of before the reconnect was dropped");
+});
+
+/** The page's pictures as a fake `ctx.page.picture`: what was read, and what was freed. */
+function pictures(refuse = []) {
+  const read = [];
+  const freed = [];
+  return { read, freed, picture: async (path) => (read.push(path), refuse.includes(path) ? null : { url: `blob:${path}`, free: () => void freed.push(path) }) };
+}
+const thumbs = (root) => root.getElementById("dialog").querySelectorAll('[data-part="files-thumb"]').map((i) => [i.src, i.alt]);
+const cardNames = (root) => root.getElementById("dialog").querySelectorAll('[data-part="files-file"]').map((b) => b.textContent);
+
+test("the card shows a picture file as a small picture only while the card is in view; out of view the picture goes and its bytes are freed", async () => {
+  const pg = page();
+  const st = store();
+  const fl = fileList({ "plots/loss.png": "picture", "plots/acc.png": "picture", "notes.md": "file" });
+  const pics = pictures(["plots/acc.png"]);
+  st.add("assistant", "Made plots/loss.png, plots/acc.png and ./notes.md.");
+  const view = pg.mount(st.answer, undefined, { ...fl.services, picture: pics.picture });
+  await drain();
+  // the card is drawn with names: nothing is read before it is in view
+  assert.deepEqual([cardNames(pg.root), pics.read], [["loss.png", "acc.png", "notes.md"], []]);
+  pg.inView(true);
+  await drain();
+  // the pictures were asked for, never the other file; the one that could not be read keeps its name
+  assert.deepEqual(pics.read, ["plots/loss.png", "plots/acc.png"]);
+  assert.deepEqual(thumbs(pg.root), [["blob:plots/loss.png", "loss.png"]]);
+  assert.deepEqual(cardNames(pg.root), ["", "acc.png", "notes.md"]);
+  // seen again while in view: nothing is read twice
+  pg.inView(true);
+  await drain();
+  assert.equal(pics.read.length, 2);
+  // the card leaves: the name again, the bytes freed
+  pg.inView(false);
+  assert.deepEqual([thumbs(pg.root), cardNames(pg.root), pics.freed], [[], ["loss.png", "acc.png", "notes.md"], ["plots/loss.png"]]);
+  // back in view it is read again; the view unmounted frees it and watches no more
+  pg.inView(true);
+  await drain();
+  assert.equal(thumbs(pg.root).length, 1);
+  view.unmount();
+  assert.deepEqual([pics.freed, pg.viewed.size], [["plots/loss.png", "plots/loss.png"], 0]);
+});
+
+test("a picture that arrives after its card left is freed and not drawn; a card shows at most 8 pictures, the rest by name", async () => {
+  const pg = page();
+  const st = store();
+  const names = Array.from({ length: 10 }, (_, i) => `p/${i}.png`);
+  const fl = fileList(Object.fromEntries(names.map((n) => [n, "picture"])));
+  const pics = pictures();
+  st.add("assistant", `Plots: ${names.join(" ")}`);
+  pg.mount(st.answer, undefined, { ...fl.services, picture: pics.picture });
+  await drain();
+  pg.inView(true);
+  pg.inView(false);
+  await drain();
+  assert.deepEqual(pics.read, names.slice(0, 8), "the ninth and tenth are never read");
+  assert.deepEqual([thumbs(pg.root), pics.freed], [[], names.slice(0, 8)]);
+  pg.inView(true);
+  await drain();
+  assert.equal(thumbs(pg.root).length, 8);
+  assert.deepEqual(cardNames(pg.root).slice(8), ["8.png", "9.png"]);
+});
+
+test("a page with no picture service shows the card's pictures by name", async () => {
+  const pg = page();
+  const st = store();
+  const fl = fileList({ "a.png": "picture", "b.png": "picture" });
+  st.add("assistant", "See ./a.png and ./b.png");
+  pg.mount(st.answer, undefined, fl.services);
+  await drain();
+  pg.inView(true);
+  await drain();
+  assert.deepEqual([thumbs(pg.root), cardNames(pg.root)], [[], ["a.png", "b.png"]]);
 });

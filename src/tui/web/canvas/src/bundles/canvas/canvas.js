@@ -13,6 +13,7 @@ import { mountCutText } from "./cut_text.js";
 import { DRAG_MIME, boxCentre, decodeDrag, dropPlan, openedItems, worldAt } from "../files/drag.js";
 import { fileOpened, filesShown, renderFileTrees, setFilesDeps } from "../files/files_deps.js";
 import { pageStat } from "../files/page_stat.js";
+import { pagePicture } from "../files/page_picture.js";
 import { mountFiles } from "../files/files_view.js";
 import { mountPreview } from "../preview/preview_view.js";
 import { mountBackground } from "../backgrounds/background_view.js";
@@ -354,6 +355,8 @@ export async function mountCanvas(o) {
     preview: (ctx, opts) => mountPreview(ctx, opts),
     // is a path there (#1374): the agents list's own listing, asked by the page
     stat: (paths) => stat(paths),
+    // a picture file's bytes for a card's small picture (#1374), read through a folder view of this canvas
+    picture: (path) => picture(path),
     onReconnect: (fn) => {
       reconnects.add(fn);
       return () => reconnects.delete(fn);
@@ -402,6 +405,12 @@ export async function mountCanvas(o) {
     reflect: (id) => ws.reflect(id),
     call: (id, payload) => ws.call(id, payload),
     filesId: async () => (await presets())?.records?.file?.["bridge"],
+  });
+  const picture = pagePicture({
+    view: (dir) => vm.readerOf(dir, presets),
+    call: (id, payload) => ws.call(id, payload),
+    url: (bytes, type) => URL.createObjectURL(new Blob([bytes], { type })),
+    revoke: (url) => URL.revokeObjectURL(url),
   });
   // ─── the sidebar: the agent the presets name, its own renderer, when the page may draw it ───
   void (async () => {

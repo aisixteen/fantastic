@@ -100,6 +100,8 @@ details.think.live>summary{animation:pulse var(--fc-duration-think) var(--fc-eas
 .file-row .file-open{margin:0}
 .files{display:flex;flex-wrap:wrap;align-items:center;gap:6px;max-width:100%;padding:6px 8px;border-radius:var(--fc-radius-card);background:var(--fc-color-surface-raised);box-shadow:inset 0 0 0 1px var(--fc-color-line-faint)}
 .files .k{font:600 10.5px var(--fc-font-family-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--fc-color-text-subtle)}
+.files-file.pic{padding:2px;line-height:0}
+.files-thumb{display:block;height:56px;max-width:120px;object-fit:contain;border-radius:var(--fc-radius-chip)}
 .files-file{max-width:100%;padding:1px 8px;border:0;border-radius:var(--fc-radius-control);background:var(--fc-color-surface-button);box-shadow:inset 0 0 0 1px var(--fc-color-line-button);font:12px/20px var(--fc-font-family-mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .card{align-self:stretch;display:flex;flex-direction:column;gap:8px;padding:8px 12px;border-radius:var(--fc-radius-card);background:var(--fc-color-surface-raised);box-shadow:inset 0 0 0 1px var(--fc-color-line-faint)}
 .card .ch{display:flex;align-items:center;gap:8px}
@@ -173,8 +175,11 @@ details.tools>summary,details.think>summary{min-height:40px}
 // jobs and monitors the chat's own calls run is `jobs`, the list it opens `jobs-list`, one `jobs-line` each (#1290).
 // Under a message no call has read yet stand `waiting`, the word, and `waiting-send`, its "Send now" (#1354).
 // A path in an agent's finished answer that the page's file list names has `file-open`, its Open button (`data-path`: the
-// project path); an answer that names two files or more has `files-card` under it, each file a `files-file` (#1374).
-var PARTS = ["card", "dialog", "msg:", "tools", "tools-name", "tools-verbs", "tool-call", "tool-text", "tool-more", "think", "think-body", "inquiry", "inquiry-question", "inquiry-option", "inquiry-answer", "inquiry-status", "code", "state", "cost", "pass-cost", "badge", "name", "stop", "earlier", "text", "send", "send-now", "clear", "live-status", "down", "waiting", "waiting-send", "jobs", "jobs-list", "jobs-line", "file-open", "files-card", "files-file"];
+// project path); an answer that names two files or more has `files-card` under it, each file a `files-file`, a picture
+// file its small picture `files-thumb` while the card is in view (#1374).
+var PARTS = ["card", "dialog", "msg:", "tools", "tools-name", "tools-verbs", "tool-call", "tool-text", "tool-more", "think", "think-body", "inquiry", "inquiry-question", "inquiry-option", "inquiry-answer", "inquiry-status", "code", "state", "cost", "pass-cost", "badge", "name", "stop", "earlier", "text", "send", "send-now", "clear", "live-status", "down", "waiting", "waiting-send", "jobs", "jobs-list", "jobs-line", "file-open", "files-card", "files-file", "files-thumb"];
+// The pictures one card of files shows small at most; the files past them show their names (#1374).
+var CARD_PICTURES = 8;
 var MARKUP = `
 <div class="head">
 <div class="avatar" aria-hidden="true"><img class="face" alt="" src="data:image/png;base64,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"><span class="badge" id="badge" data-part="badge" data-state="idle" hidden></span></div>
@@ -735,10 +740,11 @@ export function headOf(m, nowMs, st) {
 //   outputs    head (`headOf`), draft, queue, placeholder; what its own calls run (#1290): its count
 //              (`runsCount`) and the list it opens (`runs`)
 //   commands   typed, press, submit, stop, sendWaiting, escape, clear, more, scrolled, down, answer, answerTyped,
-//              answerPicked, mountCard, toggleRuns, statPaths, openPath; heard (an event), resync (the page's reconnect)
+//              answerPicked, mountCard, toggleRuns, statPaths, openPath, picture; heard (an event), resync (the page's reconnect)
 //   services   agent (ctx.agent: call, reflect, on), id, page (keep, mount, onReconnect; jobs and
-//              monitors: an agent's rows of the jobs and monitors the chat's calls run there; stat and
-//              open: whether a path an answer names is in the page's file list, and its opening, #1374),
+//              monitors: an agent's rows of the jobs and monitors the chat's calls run there; stat, open and
+//              picture: whether a path an answer names is in the page's file list, its opening, and a
+//              picture file's bytes for its card, #1374),
 //              state (chat_state's steps), clock (now, setTimeout, setInterval and their clears)
 export class ChatVM extends ViewModel {
   rev = signal(0);
@@ -1494,6 +1500,14 @@ export class ChatVM extends ViewModel {
     return Promise.all(paths.map((p) => this.#stats.get(p)));
   }
 
+  /** The picture file at project path `path` for a card: `{url, free()}`, or null (no such service on this page, no
+   *  picture, not read). The caller frees it when the picture leaves. */
+  picture(path) {
+    const page = this.page;
+    if (!page || typeof page.picture !== "function") return Promise.resolve(null);
+    return Promise.resolve().then(() => page.picture(path)).then((r) => r || null, () => null);
+  }
+
   /** Open a file or a folder of the page's file list (`{path, dir?, among?}`): the page's to do, on the person's click. */
   openPath(target) {
     try {
@@ -1644,6 +1658,55 @@ export function render(root, vm) {
     p.insertBefore(n, kids[Array.prototype.indexOf.call(kids, e) + 1] || null);
   };
   const lastName = (p) => p.slice(p.lastIndexOf("/") + 1);
+  // THE CARD'S SMALL PICTURES: a picture file of the card (`st.picture`: the page says it is one, and small enough) is
+  // read when the card comes into view and drawn in its button in place of its name; when the card leaves, the picture
+  // goes and its bytes are freed. At most `CARD_PICTURES` a card; the files past them, and what could not be read, keep
+  // their names. What ends with a bubble (its card's watch, its pictures) is kept by the bubble's node (`ended`).
+  const ended = new WeakMap();
+  const smallPicture = (b, st) => {
+    const name = b.textContent;
+    let seen = false, turn = 0, pic = null;
+    const clear = () => {
+      if (!pic) return;
+      pic.free();
+      pic = null;
+      b.textContent = name;
+      b.classList.remove("pic");
+    };
+    return (on) => {
+      if (on === seen) return;
+      seen = on;
+      const t = ++turn;
+      if (!on) return clear();
+      vm.picture(st.path).then((p) => {
+        if (!p) return;
+        // the card left meanwhile
+        if (t !== turn) return p.free();
+        pic = p;
+        const img = el("img", "files-thumb");
+        img.dataset.part = "files-thumb";
+        img.alt = name;
+        // bytes the browser cannot draw: the name again
+        img.onerror = () => { if (t === turn) clear(); };
+        img.src = p.url;
+        b.textContent = "";
+        b.appendChild(img);
+        b.classList.add("pic");
+      });
+    };
+  };
+  const watchCard = (w, card, shows) => {
+    if (!shows.length || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver((es) => {
+      const on = es[es.length - 1].isIntersecting === true;
+      shows.forEach((show) => show(on));
+    }, { root: dialog });
+    io.observe(card);
+    ended.set(w, () => {
+      io.disconnect();
+      shows.forEach((show) => show(false));
+    });
+  };
   const openButton = (st, label, among) => {
     const b = el("button", "file-open", label);
     b.type = "button";
@@ -1691,6 +1754,7 @@ export function render(root, vm) {
       const card = el("div", "files");
       card.dataset.part = "files-card";
       card.appendChild(el("span", "k", "Files"));
+      const shows = [];
       files.forEach((st) => {
         const b = el("button", "files-file", lastName(st.path));
         b.type = "button";
@@ -1698,9 +1762,11 @@ export function render(root, vm) {
         b.dataset.path = st.path;
         b.title = st.path;
         b.onclick = () => vm.openPath({ path: st.path, among: among });
+        if (st.picture === true && shows.length < CARD_PICTURES) shows.push(smallPicture(b, st));
         card.appendChild(b);
       });
       putAfter(m, card);
+      watchCard(w, card, shows);
     });
   };
   const passCostNode = (tag, cost) => {
@@ -1750,7 +1816,8 @@ export function render(root, vm) {
   const msgNode = (e) => {
     const w = bubble(e.role, e.live ? "" : e.text, e.meta, e.muted === true, e.cost, !e.live && !e.partial);
     if (e.waits) return { node: w, off: waiting(w, e) };
-    if (!e.live) return { node: w };
+    // a finished answer's card of files: its watch and its pictures end with the node
+    if (!e.live) return { node: w, off: () => { const end = ended.get(w); if (end) end(); } };
     const m = w.querySelector(".msg");
     const off = effect(() => {
       drawText(m, e.text.value);

@@ -30,11 +30,11 @@ test("a path under the folder becomes its project path; one outside it is null a
   const { stat, calls } = page({ plots: [file("a.png", 2048)], ".": [dir("plots"), file("notes.md")] });
   const got = await stat(["/work/plots/a.png", "/tmp/plots/a.png", "plots/a.png", "/work/notes.md", "./notes.md", "/work2/plots/a.png", "/work/../etc/passwd", "../x/a.png"]);
   assert.deepEqual(got, [
-    { path: "plots/a.png", size: 2048, dir: false },
+    { path: "plots/a.png", size: 2048, dir: false, picture: true },
     null,
-    { path: "plots/a.png", size: 2048, dir: false },
-    { path: "notes.md", size: 10, dir: false },
-    { path: "notes.md", size: 10, dir: false },
+    { path: "plots/a.png", size: 2048, dir: false, picture: true },
+    { path: "notes.md", size: 10, dir: false, picture: false },
+    { path: "notes.md", size: 10, dir: false, picture: false },
     null,
     null,
     null,
@@ -57,9 +57,9 @@ test("the project path of a written path", () => {
 test("a folder is answered as a folder, and the list's folder itself with no listing", async () => {
   const { stat, calls } = page({ ".": [dir("plots")], plots: [dir("out")] });
   assert.deepEqual(await stat(["/work/plots", "plots/out", "/work"]), [
-    { path: "plots", size: 0, dir: true },
-    { path: "plots/out", size: 0, dir: true },
-    { path: "", size: 0, dir: true },
+    { path: "plots", size: 0, dir: true, picture: false },
+    { path: "plots/out", size: 0, dir: true, picture: false },
+    { path: "", size: 0, dir: true, picture: false },
   ]);
   assert.deepEqual(calls.filter((c) => c.startsWith("list")).sort(), ["list .", "list plots"]);
 });

@@ -1,3 +1,4 @@
+import { isPicture } from "./page_picture.js";
 import { inRoot, nameOf, norm, parentOf, wire } from "./paths.js";
 
 // IS A PATH THERE (#1374): the page service `ctx.page.stat(paths)`. A renderer that found a path in
@@ -7,9 +8,10 @@ import { inRoot, nameOf, norm, parentOf, wire } from "./paths.js";
 // asked by the page's leg. No file is read. A path the listing does not name is `null`: so is one
 // outside the folder, and every path where the page has no list to ask.
 //
-//   stat(paths) -> Promise<[{path, size, dir} | null]>     one entry per path given, in order
+//   stat(paths) -> Promise<[{path, size, dir, picture} | null]>     one entry per path given, in order
 //
-// `path` in the answer is the project path (relative to the list's folder, "" the folder itself).
+// `path` in the answer is the project path (relative to the list's folder, "" the folder itself);
+// `picture`: a picture file small enough to be shown small on a card (`ctx.page.picture`).
 // A full path under the folder loses that prefix; any other full path is `null` and is never asked
 // for. A path with no leading slash is taken from the folder. One `list` per distinct folder; a
 // folder asked for while its listing is on the way is asked once.
@@ -107,11 +109,13 @@ export function pageStat(o) {
     const got = new Map(await Promise.all([...asked].map(async ([dir, p]) => [dir, await p])));
     return rels.map((rel) => {
       if (rel === null) return null;
-      if (rel === "") return { path: "", size: 0, dir: true };
+      if (rel === "") return { path: "", size: 0, dir: true, picture: false };
       const f = got.get(parentOf(rel))?.get(nameOf(rel));
       if (f === undefined) return null;
       const dir = f["type"] === "dir";
-      return { path: rel, size: !dir && typeof f["size"] === "number" && f["size"] >= 0 ? f["size"] : 0, dir };
+      const size = !dir && typeof f["size"] === "number" && f["size"] >= 0 ? f["size"] : 0;
+      // a file whose size the listing could not say is no picture for a card
+      return { path: rel, size, dir, picture: !dir && typeof f["size"] === "number" && f["size"] >= 0 && isPicture(nameOf(rel), size) };
     });
   };
 }

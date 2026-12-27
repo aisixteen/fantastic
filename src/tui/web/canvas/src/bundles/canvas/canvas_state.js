@@ -133,6 +133,10 @@ export const hostOpenOf = (agent, path) => (target) => {
   return agent(target);
 };
 
+/** THE VIEW A CARD'S SMALL PICTURES ARE READ THROUGH (`ctx.page.picture`): the `create` of a folder view of project
+ *  folder `dir`, from the presets' `file` record; null with no presets. The canvas places it; the page hides it. */
+export const readerMake = (records, dir) => (records?.file === undefined ? null : { type: "create", record: fileRecord(records.file, "dir", dir) });
+
 /** Back from the opened file: the model with none opened and fit's pick as it was before (null: none is open). */
 export const closedOf = (m) => (m.opened === null ? null : { ...m, opened: null, picked: m.opened.before.picked });
 

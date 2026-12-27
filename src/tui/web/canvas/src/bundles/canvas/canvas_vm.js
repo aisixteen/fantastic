@@ -17,6 +17,7 @@ import {
   namedAs,
   openedOf,
   pathAsk,
+  readerMake,
   planOf,
   showsItem,
   stateOf,
@@ -40,7 +41,7 @@ import { zoomAbout } from "../files/drag.js";
 //              viewed (the agent the page shows), opened (the file opened and what was before it, #1374)
 //   commands   took(state), heard(event), select(id), remove(id), setMode(mode), resized(...), toggleSide(),
 //              wheel(deltaY), zoomTick(centre), panTo(ox, oy), reveal(r), moveTo(id),
-//              view(id, focus), open(item, make, how), openPath(target, make), openAmong(path, make), back(), escape(popupOpen, typing), listReady(from), toast(text), and the
+//              view(id, focus), open(item, make, how), openPath(target, make), openAmong(path, make), back(), readerOf(dir, presets), escape(popupOpen, typing), listReady(from), toast(text), and the
 //              frame controls (`controls`: move, lock, hide, show, min, max, delete)
 //   services   kernel (the page's socket: call, reflect, watch), canvas (its id), bus, storage, clock
 //
@@ -282,6 +283,20 @@ export class CanvasVM extends ViewModel {
     const op = this.model.value.opened;
     if (op === null) return null;
     return this.open({ kind: "file", path }, make, { beside: op.beside, among: op.among });
+  }
+
+  /** THE VIEW A CARD'S SMALL PICTURES ARE READ THROUGH (#1374): the folder view of project folder `dir` this canvas
+   *  has; else one is made from the presets (`presets()`) and hidden at once: it is there to read through, the person
+   *  did not open it. A refusal is said to nobody: the card shows the name. Returns its id, or null. */
+  async readerOf(dir, presets) {
+    const had = await this.#viewOf({ kind: "dir", path: dir });
+    if (had !== null) return had;
+    const payload = readerMake((await presets())?.records, dir);
+    if (payload === null) return null;
+    const id = (await this.kernel.call(this.canvas, payload))?.["id"];
+    if (typeof id !== "string") return null;
+    this.controls.hide(id);
+    return id;
   }
 
   /** The agents list that said it is ready (null: none yet): the page's file list. */
