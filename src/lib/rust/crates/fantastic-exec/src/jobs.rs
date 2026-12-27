@@ -16,6 +16,11 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 /// an unterminated stream is never buffered without bound.
 const LINE_LIMIT: usize = 16 * 1024 * 1024;
 
+/// The most one read of a pipe takes: what a pipe holds. A line is put together from as
+/// many reads as it takes, so the reader's own buffer need not hold a line: a buffer of
+/// [`LINE_LIMIT`] for each of a job's two pipes stood in memory for as long as the job ran.
+const PIPE_READ: usize = 64 * 1024;
+
 /// How often a pipe job's live `progress` goes out, per stream. A program can print
 /// far faster than any view reads: one event per line pinned a kernel worker and
 /// flooded every watcher. A line inside the window is held and replaces the held
@@ -303,7 +308,7 @@ async fn read_stream<R: tokio::io::AsyncRead + crate::sys::Held + Unpin>(
     let mut told = false;
     // once told: the bytes still to read of what the pipe held at the exit
     let mut left: Option<usize> = None;
-    let mut rd = BufReader::with_capacity(LINE_LIMIT, reader);
+    let mut rd = BufReader::with_capacity(PIPE_READ, reader);
     let mut pace = Pace::default();
     loop {
         // One line, assembled a buffered chunk at a time so the LIMIT is checked as
