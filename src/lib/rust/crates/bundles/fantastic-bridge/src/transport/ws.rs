@@ -52,23 +52,32 @@ type WsStream = WebSocketStream<DeflateStream<Heard<TcpStream>>>;
 /// every socket each 20 s whatever else it carries, so a living link is never this
 /// quiet: two pings may be lost before the limit. A far side that vanished without a
 /// close (its machine off, the network gone) sends nothing, and nothing else here
-/// notices: a read on such a socket waits for good.
-const SILENCE_LIMIT: Duration = Duration::from_secs(45);
+/// notices: a read on such a socket waits for good. A relay sends nothing by itself:
+/// a relay leg pings it and hears its pongs ([`super::relay`]).
+pub(super) const SILENCE_LIMIT: Duration = Duration::from_secs(45);
 
 /// When the far side was last heard, in milliseconds since the link came up.
-struct LastHeard {
+pub(super) struct LastHeard {
     up: tokio::time::Instant,
     ms: AtomicU64,
 }
 
 impl LastHeard {
-    fn now(&self) {
+    /// A link that comes up now.
+    pub(super) fn new() -> Arc<Self> {
+        Arc::new(Self {
+            up: tokio::time::Instant::now(),
+            ms: AtomicU64::new(0),
+        })
+    }
+
+    pub(super) fn now(&self) {
         let ms = u64::try_from(self.up.elapsed().as_millis()).unwrap_or(u64::MAX);
         self.ms.store(ms, Ordering::Relaxed);
     }
 
     /// Returns once nothing was heard for `limit`.
-    async fn silent_for(&self, limit: Duration) {
+    pub(super) async fn silent_for(&self, limit: Duration) {
         loop {
             let due = self.up + Duration::from_millis(self.ms.load(Ordering::Relaxed)) + limit;
             if tokio::time::Instant::now() >= due {
@@ -81,9 +90,47 @@ impl LastHeard {
 
 /// The socket under the WebSocket, noting every arrival: the bytes of a ping, and of a
 /// large message still on its way, count as much as a whole frame.
-struct Heard<S> {
+pub(super) struct Heard<S> {
     inner: S,
     last: Arc<LastHeard>,
+}
+
+impl<S> Heard<S> {
+    /// When this socket's far side was last heard.
+    pub(super) fn last(&self) -> Arc<LastHeard> {
+        Arc::clone(&self.last)
+    }
+}
+
+/// The TCP half of tokio-tungstenite's `connect_async`, the socket noting its arrivals:
+/// the host, the port, the connect and the refusal of `wss://` (no TLS is built in) fail
+/// with the same errors.
+#[allow(clippy::result_large_err)] // tungstenite's own error, as `connect_async` returns it
+pub(super) async fn dial_heard(
+    request: &tokio_tungstenite::tungstenite::handshake::client::Request,
+    last: Arc<LastHeard>,
+) -> Result<Heard<TcpStream>, WsError> {
+    let domain = request
+        .uri()
+        .host()
+        .ok_or(WsError::Url(UrlError::NoHostName))?
+        .to_string();
+    let port = request
+        .uri()
+        .port_u16()
+        .or_else(|| match request.uri().scheme_str() {
+            Some("wss") => Some(443),
+            Some("ws") => Some(80),
+            _ => None,
+        })
+        .ok_or(WsError::Url(UrlError::UnsupportedUrlScheme))?;
+    let inner = TcpStream::connect(format!("{domain}:{port}"))
+        .await
+        .map_err(WsError::Io)?;
+    if let Mode::Tls = tokio_tungstenite::tungstenite::client::uri_mode(request.uri())? {
+        return Err(WsError::Url(UrlError::TlsFeatureNotEnabled));
+    }
+    Ok(Heard { inner, last })
 }
 
 impl<S: AsyncRead + Unpin> AsyncRead for Heard<S> {
@@ -121,7 +168,7 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Heard<S> {
 
 /// The silence limit of a link to `url`: [`SILENCE_LIMIT`].
 #[cfg(not(test))]
-fn silence_limit(_url: &str) -> Duration {
+pub(super) fn silence_limit(_url: &str) -> Duration {
     SILENCE_LIMIT
 }
 
@@ -140,7 +187,7 @@ pub(crate) fn hear_within(port: u16, limit: Duration) {
 }
 
 #[cfg(test)]
-fn silence_limit(url: &str) -> Duration {
+pub(super) fn silence_limit(url: &str) -> Duration {
     let dialled = |port: &u16| url.contains(&format!(":{port}/"));
     let known = IMPATIENT.lock().expect("IMPATIENT poisoned");
     known
@@ -228,35 +275,10 @@ async fn connect_offering_deflate(url: &str, last: Arc<LastHeard>) -> Result<WsS
         "Sec-WebSocket-Extensions",
         HeaderValue::from_static(CLIENT_OFFER),
     );
-    let domain = request
-        .uri()
-        .host()
-        .ok_or_else(|| text(WsError::Url(UrlError::NoHostName)))?
-        .to_string();
-    let port = request
-        .uri()
-        .port_u16()
-        .or_else(|| match request.uri().scheme_str() {
-            Some("wss") => Some(443),
-            Some("ws") => Some(80),
-            _ => None,
-        })
-        .ok_or_else(|| text(WsError::Url(UrlError::UnsupportedUrlScheme)))?;
-    let socket = TcpStream::connect(format!("{domain}:{port}"))
-        .await
-        .map_err(|e| text(WsError::Io(e)))?;
-    // no TLS is built in: a `wss://` URL fails here, as `connect_async` does
-    if let Mode::Tls =
-        tokio_tungstenite::tungstenite::client::uri_mode(request.uri()).map_err(text)?
-    {
-        return Err(text(WsError::Url(UrlError::TlsFeatureNotEnabled)));
-    }
+    let socket = dial_heard(&request, last).await.map_err(text)?;
     let (stream, _resp) = tokio_tungstenite::client_async_with_config(
         request,
-        DeflateStream::client(Heard {
-            inner: socket,
-            last,
-        }),
+        DeflateStream::client(socket),
         Some(super::ws_config()),
     )
     .await
@@ -303,10 +325,7 @@ impl WsTransport {
         url: &str,
         timeout: std::time::Duration,
     ) -> Result<Arc<Self>, TransportError> {
-        let heard = Arc::new(LastHeard {
-            up: tokio::time::Instant::now(),
-            ms: AtomicU64::new(0),
-        });
+        let heard = LastHeard::new();
         let silence = silence_limit(url);
         let connect_fut = connect_offering_deflate(url, Arc::clone(&heard));
         let stream = match tokio::time::timeout(timeout, connect_fut).await {
