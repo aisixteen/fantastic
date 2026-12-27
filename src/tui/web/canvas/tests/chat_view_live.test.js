@@ -1635,3 +1635,134 @@ test("a chat opened while an answer is written shows the message that waits (#13
   assert.equal(pg.root.getElementById("dialog").querySelectorAll(".ghost").length, 1);
   v.unmount();
 });
+
+// ─── the files an answer names (#1374) ─────────────────────────────────────
+
+/** The page's file list as a fake `ctx.page.stat` (the files and folders of `there`, under `/work`) and `ctx.page.open`. */
+function fileList(there) {
+  const asked = [];
+  const opened = [];
+  const rel = (p) => (p.startsWith("/work/") ? p.slice(6) : p.startsWith("/") ? null : p.replace(/^\.\//, ""));
+  return {
+    asked,
+    opened,
+    services: {
+      stat: async (paths) => {
+        asked.push(paths);
+        return paths.map((p) => {
+          const r = rel(p);
+          return r !== null && r in there ? { path: r, size: 10, dir: there[r] === "dir" } : null;
+        });
+      },
+      open: (t) => void opened.push(t),
+    },
+  };
+}
+const openButtons = (root) => root.getElementById("dialog").querySelectorAll('[data-part="file-open"]').map((b) => [b.textContent, b.dataset["path"]]);
+const filesCard = (root) => root.getElementById("dialog").querySelector('[data-part="files-card"]');
+
+test("a finished answer gets an Open button at each path the page's file list names, and a card of its files; a click opens through the page", async () => {
+  const pg = page();
+  const st = store();
+  const fl = fileList({ "plots/loss.png": "file", "plots/acc.png": "file", out: "dir", "src/run.py": "file" });
+  st.add("user", "what did you make? /work/plots/loss.png");
+  st.add("assistant", "Done: /work/plots/loss.png, `plots/acc.png` and /work/plots/missing.png, in the folder /work/out too. Again /work/plots/loss.png.\n\n```\nTraceback: /work/src/run.py:42\n```\n\nNot /tmp/x/y.png.");
+  pg.mount(st.answer, undefined, fl.services);
+  await drain();
+  // one ask for the answer, each written path once; the person's own message asked nothing
+  assert.deepEqual(fl.asked, [["/work/plots/loss.png", "plots/acc.png", "/work/plots/missing.png", "/work/out", "/work/src/run.py", "/tmp/x/y.png"]]);
+  assert.deepEqual(openButtons(pg.root), [
+    ["Open", "plots/loss.png"],
+    ["Open", "plots/acc.png"],
+    ["Open", "out"],
+    ["Open", "plots/loss.png"],
+    ["Open: run.py:42", "src/run.py"],
+  ]);
+  // the card: the files named, each once, in the order of the text; the folder is none of them
+  const card = filesCard(pg.root);
+  assert.equal(card.children[0].textContent, "Files");
+  const names = card.querySelectorAll('[data-part="files-file"]');
+  assert.deepEqual(names.map((b) => [b.textContent, b.title]), [["loss.png", "plots/loss.png"], ["acc.png", "plots/acc.png"], ["run.py", "src/run.py"]]);
+  const among = ["plots/loss.png", "plots/acc.png", "src/run.py"];
+  const buttons = pg.root.getElementById("dialog").querySelectorAll('[data-part="file-open"]');
+  buttons[1].onclick();
+  buttons[2].onclick();
+  names[2].onclick();
+  assert.deepEqual(fl.opened, [{ path: "plots/acc.png", among }, { path: "out", dir: true }, { path: "src/run.py", among }]);
+  // the words stay as they were written
+  assert.ok(bubbles(pg.root)[0] === "what did you make? /work/plots/loss.png");
+});
+
+test("the card is read back from the stored rows alone: the same rows drawn by a new view give the same card; one file gives none", async () => {
+  const pg = page();
+  const st = store();
+  const fl = fileList({ "a.md": "file", "b/c.txt": "file" });
+  st.add("assistant", "See ./a.md and b/c.txt and ./a.md again.");
+  st.add("assistant", "Only ./a.md here.");
+  const first = pg.mount(st.answer, undefined, fl.services);
+  await drain();
+  const card = (root) => root.getElementById("dialog").querySelectorAll('[data-part="files-file"]').map((b) => b.dataset["path"]);
+  assert.deepEqual(card(pg.root), ["a.md", "b/c.txt"]);
+  assert.equal(pg.root.getElementById("dialog").querySelectorAll('[data-part="files-card"]').length, 1, "the answer with one file has no card");
+  first.unmount();
+  pg.mount(st.answer, undefined, fl.services);
+  await drain();
+  assert.deepEqual(card(pg.root), ["a.md", "b/c.txt"]);
+  assert.deepEqual(openButtons(pg.root).map((b) => b[1]), ["a.md", "b/c.txt", "a.md", "a.md"]);
+});
+
+test("an answer being written is asked nothing; the stored row that takes its place is", async () => {
+  const pg = page();
+  const st = store();
+  const fl = fileList({ "plots/a.png": "file" });
+  pg.mount(st.answer, undefined, fl.services);
+  await drain();
+  const me = String(pg.calls.find((c) => c["type"] === "status")?.["client_id"]);
+  const ev = (p) => pg.emit({ source: "lead", client_id: me, ...p });
+  st.add("user", "plot it");
+  ev({ type: "status", phase: "thinking", detail: { send_id: "a" } });
+  ev({ type: "part_start", kind: "text", stream_id: "a1" });
+  ev({ type: "part_delta", stream_id: "a1", text: "The plot is /work/plots/a.png" });
+  await drain();
+  assert.ok(dialogText(pg.root).includes("/work/plots/a.png"), "the words are drawn as they come");
+  assert.deepEqual([fl.asked, openButtons(pg.root)], [[], []]);
+  ev({ type: "part_end", stream_id: "a1" });
+  st.add("assistant", "The plot is /work/plots/a.png");
+  ev({ type: "status", phase: "done", detail: { send_id: "a", reason: "ok" } });
+  while (pg.t.fire() > 0) await drain();
+  await drain();
+  assert.deepEqual(fl.asked, [["/work/plots/a.png"]]);
+  assert.deepEqual(openButtons(pg.root), [["Open", "plots/a.png"]]);
+});
+
+test("a page with no file list, a message of another agent and a tool's output get no button", async () => {
+  const pg = page();
+  const st = store();
+  st.add("assistant", "The plot is /work/plots/a.png");
+  st.add("user", "[from planner · msg 4] see /work/plots/a.png", "planner");
+  // no `stat` on the page (an older page): plain text
+  pg.mount(st.answer);
+  await drain();
+  assert.deepEqual(openButtons(pg.root), []);
+  // with a list: only the agent's own answer is asked
+  const fl = fileList({ "plots/a.png": "file" });
+  pg.mount(st.answer, undefined, fl.services);
+  await drain();
+  assert.deepEqual(fl.asked, [["/work/plots/a.png"]]);
+  assert.equal(openButtons(pg.root).length, 1);
+});
+
+test("a reconnect asks the page's file list again", async () => {
+  const pg = page();
+  const st = store();
+  const fl = fileList({ "plots/a.png": "file" });
+  st.add("assistant", "The plot is /work/plots/a.png");
+  pg.mount(st.answer, undefined, fl.services);
+  await drain();
+  assert.equal(fl.asked.length, 1);
+  st.add("assistant", "Again /work/plots/a.png");
+  pg.reconnect();
+  while (pg.t.fire() > 0) await drain();
+  await drain();
+  assert.equal(fl.asked.length, 2, "the new answer asked again, the kept answer of before the reconnect was dropped");
+});
