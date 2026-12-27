@@ -166,6 +166,20 @@ async fn drop_link(kernel: &Arc<Kernel>, id: &str, relay: Relay) {
     }
 }
 
+/// The relay took the leg's next dial; returns once the leg has that socket. The relay
+/// ends the handshake a moment before the leg does, and a forward sent in between is
+/// refused (`not connected`), not sent.
+async fn link_up(kernel: &Arc<Kernel>, id: &str) {
+    let end = tokio::time::Instant::now() + BOUND;
+    while ask(kernel, id, json!({"type": "reflect"})).await["connected"] != true {
+        assert!(
+            tokio::time::Instant::now() < end,
+            "the leg never had the socket"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+}
+
 fn forward(kernel: &Arc<Kernel>, id: &str) -> tokio::task::JoinHandle<Value> {
     let (k, id) = (Arc::clone(kernel), id.to_string());
     tokio::spawn(async move {
@@ -198,6 +212,7 @@ async fn a_forward_in_flight_settles_when_the_relay_socket_drops() {
     );
 
     let mut relay = accept(&listener).await;
+    link_up(&kernel, &id).await;
     let next = forward(&kernel, &id);
     let call = sent(&mut relay, "the next call", |f| f["type"] == "call").await;
     deliver(
@@ -354,6 +369,7 @@ async fn a_held_directory_watch_is_asked_for_again_on_the_next_socket() {
     assert_eq!(asked(&mut relay).await["type"], "unwatch");
     drop_link(&kernel, &id, relay).await;
     let mut relay = accept(&listener).await;
+    link_up(&kernel, &id).await;
     let lost = forward(&kernel, &id);
     let next = asked(&mut relay).await;
     assert_eq!(next["payload"]["type"], "call", "{next}");
