@@ -4,7 +4,6 @@
 //! (`fantastic-exec-bridge`, `fantastic-py-agent`) test the same machinery through
 //! their verbs; here each public function is called as they call it.
 
-use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -60,9 +59,7 @@ fn job(owner: &str) -> Job {
         exit_code: None,
         lines: 0,
         last_line: String::new(),
-        line_ring: VecDeque::new(),
-        line_ring_bytes: 0,
-        line_ring_dropped: 0,
+        line_ring: tail::LineRing::default(),
         pty: None,
         monitors_closed: false,
         run_end: None,
@@ -75,7 +72,7 @@ fn print(j: &mut Job, stream: &str, line: &str) {
     j.lines += 1;
     j.last_line = line.to_string();
     let n = j.lines;
-    tail::line_ring_add(j, n, stream, line);
+    j.line_ring.add(n, stream, line);
 }
 
 fn file(kernel: &Kernel, id: i64, j: Job) {
@@ -162,6 +159,11 @@ fn grep_gives_the_last_hits_and_counts_them_all() {
     );
 }
 
+/// The bytes the ring counts for these lines: each one and its newline.
+fn held(rows: &[(u64, String, String)]) -> usize {
+    rows.iter().map(|r| r.2.len() + 1).sum()
+}
+
 /// The ring keeps the last [`tail::LINE_RING`] bytes: past them the oldest lines go, the
 /// ring counts them, and `tail` adds them to what it leaves out.
 #[test]
@@ -172,11 +174,12 @@ fn the_line_ring_drops_its_oldest_lines_past_its_bound() {
     for i in 1..=300 {
         print(&mut j, "stdout", &format!("{i:0>1023}"));
     }
-    assert_eq!(j.line_ring.len(), 256);
-    assert_eq!(j.line_ring_bytes, tail::LINE_RING);
-    assert_eq!(j.line_ring_dropped, 44);
-    assert_eq!(j.line_ring.front().map(|r| r.0), Some(45));
-    assert_eq!(j.line_ring.back().map(|r| r.0), Some(300));
+    let kept = j.line_ring.rows("both");
+    assert_eq!(kept.len(), 256);
+    assert_eq!(held(&kept), tail::LINE_RING);
+    assert_eq!(j.line_ring.dropped(), 44);
+    assert_eq!(kept.first().map(|r| r.0), Some(45));
+    assert_eq!(kept.last().map(|r| r.0), Some(300));
     file(&kernel, 7, j);
     let r = tail::tail_reply(&kernel, &runner(), &JobRef::of(7), 6, Stream::Both);
     assert_eq!(r["printed"], json!(300));
@@ -230,16 +233,17 @@ fn a_line_longer_than_the_ring_stays_as_its_end() {
     let mut j = job("runner");
     let long = "x".repeat(tail::LINE_RING + 10) + "THE END";
     print(&mut j, "stdout", &long);
-    assert_eq!(j.line_ring.len(), 1);
-    assert_eq!(j.line_ring_dropped, 0);
-    let kept = j.line_ring[0].2.clone();
+    let rows = j.line_ring.rows("both");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(j.line_ring.dropped(), 0);
+    let kept = rows[0].2.clone();
     let (cut, rest) = cut_parts(&kept);
     assert_eq!(cut + rest.len(), long.len());
     assert!(rest.ends_with("THE END"));
-    assert_eq!(j.line_ring_bytes, kept.len() + 1);
+    assert!(held(&rows) <= tail::LINE_RING);
     print(&mut j, "stdout", "next");
-    assert_eq!(j.line_ring.len(), 2);
-    assert_eq!(j.line_ring_dropped, 0);
+    assert_eq!(j.line_ring.rows("both").len(), 2);
+    assert_eq!(j.line_ring.dropped(), 0);
 }
 
 // ─── a job belongs to its owner ──────────────────────────────────────────────
