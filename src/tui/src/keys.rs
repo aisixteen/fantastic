@@ -1237,6 +1237,52 @@ mod tests {
         assert_eq!(got[0]["text"], "please go on");
     }
 
+    /// Ctrl-U and Ctrl-W take the palette away with the word it was completing: the word
+    /// typed next and Enter are a message, not the verb the palette would have offered.
+    #[test]
+    fn a_killed_line_or_word_closes_the_palette_it_had_opened() {
+        use crate::ev::Cmd;
+        // what `/`, the kill, `sto` and Enter leave in the line, and what they sent
+        let after = |kill: char| {
+            let mut app = crate::ui::frame::tests::app();
+            app.reflow();
+            app.focus = Focus::Composer;
+            let to = app.selected().cloned().expect("a selected agent");
+            app.reflects
+                .insert(to, serde_json::json!({"verbs": {"stop": "ends the work"}}));
+            app.drain_cmds();
+            composer_key(&mut app, key(KeyCode::Char('/')));
+            assert!(
+                matches!(app.composer.palette, Palette::Verbs { .. }),
+                "/ opens the verb palette"
+            );
+            composer_key(
+                &mut app,
+                KeyEvent::new(KeyCode::Char(kill), KeyModifiers::CONTROL),
+            );
+            assert_eq!(app.composer.text, "", "Ctrl-{kill} empties the line");
+            for c in "sto".chars() {
+                composer_key(&mut app, key(KeyCode::Char(c)));
+            }
+            composer_key(&mut app, key(KeyCode::Enter));
+            let sent: Vec<serde_json::Value> = app
+                .drain_cmds()
+                .into_iter()
+                .filter_map(|c| match c {
+                    Cmd::Send { payload, .. } => Some(payload["text"].clone()),
+                    _ => None,
+                })
+                .collect();
+            (app.composer.text.clone(), sent)
+        };
+        let message = (String::new(), vec![serde_json::json!("sto")]);
+        assert_eq!(
+            [after('u'), after('w')],
+            [message.clone(), message],
+            "Ctrl-U, then Ctrl-W: the line left and the texts sent"
+        );
+    }
+
     /// #1328: a paste goes where a key would: the terminal that has the keyboard (as one
     /// write, marked when its program asked for that), a panel's open field, the list's filter.
     #[test]

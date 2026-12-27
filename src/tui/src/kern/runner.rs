@@ -931,18 +931,23 @@ pub(crate) mod channel_tests {
     async fn answers(host: &Arc<Host>, cmds: Vec<Cmd>) -> Vec<Ev> {
         let (tx, mut rx) = mpsc::channel(64);
         let c = spawn(Arc::clone(host), tx);
+        let said = format!("{cmds:?}");
         for cmd in cmds {
             c.send(cmd).await.unwrap();
         }
         c.send(Cmd::Quit).await.unwrap();
         let mut got = Vec::new();
-        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        let all = async {
             while let Some(ev) = rx.recv().await {
                 got.push(ev);
             }
-        })
-        .await
-        .expect("each command ended (hang guard)");
+        };
+        if tokio::time::timeout(std::time::Duration::from_secs(10), all)
+            .await
+            .is_err()
+        {
+            panic!("{said} did not end (hang guard); so far: {got:?}");
+        }
         got
     }
 
@@ -955,7 +960,6 @@ pub(crate) mod channel_tests {
         let gone = || "nobody".to_string();
         for (cmd, want, pane) in [
             (Cmd::Reflect { agent: gone() }, What::Reflect, None),
-            (Cmd::Renderer { agent: gone() }, What::Reflect, None),
             (
                 Cmd::Stream {
                     agent: gone(),
@@ -982,10 +986,16 @@ pub(crate) mod channel_tests {
             assert_eq!((what, panel), (&want, &pane), "{said}");
             assert!(err.to_string().contains("nobody"), "{said}: {err}");
         }
-        // the ones that belong to no pane are notes
+        // the operator is refused no agent's view: one that is not there has none, said once
+        let got = answers(&host, vec![Cmd::Renderer { agent: gone() }]).await;
+        assert!(
+            matches!(got.as_slice(), [Ev::Got(Got::Renderer { agent, ratatui: None })] if agent == "nobody"),
+            "{got:?}"
+        );
+        // the ones that belong to no pane are notes. (A watch is not among them: the kernel
+        // refuses the operator none, and an agent that is not there has nothing to mirror.)
         let call = serde_json::from_value(json!({"verb": "watch"})).unwrap();
         for (cmd, says) in [
-            (Cmd::Watch(gone()), "nobody: watch refused: "),
             (
                 Cmd::Subscribe {
                     agent: gone(),

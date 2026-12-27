@@ -445,7 +445,7 @@ pub(crate) mod canvas_tree_tests {
             json!({}),
         );
         let err = ensured(&h, None, None).await.unwrap_err();
-        assert!(err.contains(&format!("the canvas `{MAIN}`")), "{err}");
+        assert_eq!(err, format!("the canvas `{MAIN}` reports no URL"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

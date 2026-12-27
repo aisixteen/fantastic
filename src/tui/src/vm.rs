@@ -942,7 +942,11 @@ mod tests {
             tui: false,
             announce: Some(Arc::new(std::fs::File::create(&path).unwrap())),
         };
-        (boot, move || std::fs::read_to_string(&path).unwrap())
+        (boot, move || {
+            let said = std::fs::read_to_string(&path).unwrap();
+            let _ = std::fs::remove_file(&path);
+            said
+        })
     }
 
     /// The boot's two later answers: what it did is said and the run goes on; what it could
@@ -1005,17 +1009,19 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let host = Arc::new(crate::kern::web::canvas_tree_tests::harness(&dir));
         let (tx, mut rx) = mpsc::channel(8);
-        let (boot, _said) = announcing("home");
+        let (boot, said) = announcing("home");
         let mut app = App::new();
         let up = Ev::Served(Ok(Some(crate::kern::web::Urls {
             canvas: "http://127.0.0.1:1/c/".into(),
         })));
         assert!(served(&mut app, &boot, Some(&host), &tx, &up).await);
-        let Some(Ev::Note(n)) = rx.recv().await else {
+        let told = tokio::time::timeout(std::time::Duration::from_secs(10), rx.recv());
+        let Some(Ev::Note(n)) = told.await.expect("the refusal came back (hang guard)") else {
             panic!("no note")
         };
         assert_eq!(n, "the tree holds no `user_store.tools` agent");
         assert!(!app.quit);
+        assert_eq!(said(), "fantastic: the canvas: http://127.0.0.1:1/c/\n");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
