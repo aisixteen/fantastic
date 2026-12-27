@@ -18,6 +18,9 @@
 //!   chat's own inbox: its views read `inquiries` again, the agent list marks the chat.
 //! - FOLDS. A fold never takes a row that holds an open question ([`held_rows`]), nor
 //!   does a strip or a cut: the model keeps seeing what it asked until it is answered.
+//! - THE WAY BACK (#1355). A chat that goes back to an earlier message sets aside what came
+//!   after it, the questions it asked there too: a question whose row a way back set aside
+//!   is closed ([`Aside`], read from the stored rows, so it holds after a restart).
 
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
@@ -116,15 +119,68 @@ pub fn answer_in(row: &Value, own: &str) -> Option<i64> {
     header::vouched(Grammar::shipped(), crate::folds::row_content(row))?.re
 }
 
+/// THE WAY BACK, READ FROM THE STORED ROWS (#1355): which rows a way back set aside. A way
+/// back is a `context_fold` that took everything from a row to the end of the view: the
+/// `view` row stored with the fold (the first one after it) says `why: "context_fold"` and
+/// ends with that fold. Its members are set aside, and theirs where a member is a fold. Fed
+/// the rows NEWEST FIRST (a fold is stored after its members, its view row after it).
+#[derive(Default)]
+pub(crate) struct Aside {
+    /// The newest `view` row read so far: whether a `context_fold` wrote it, and its last id.
+    view: Option<(bool, Option<i64>)>,
+    /// The rows set aside, of the ones not read yet.
+    ids: HashSet<i64>,
+}
+
+impl Aside {
+    /// The next row, older than every row given before: whether a way back set it aside.
+    pub(crate) fn step(&mut self, row: &Value) -> bool {
+        let id = crate::folds::row_id(row);
+        let aside = id.is_some_and(|i| self.ids.contains(&i));
+        if row.get("kind").and_then(Value::as_str) == Some("view") {
+            let last = row
+                .get("ids")
+                .and_then(Value::as_array)
+                .and_then(|a| a.last())
+                .and_then(|e| e.get("id"))
+                .and_then(Value::as_i64);
+            let folded = row.get("why").and_then(Value::as_str) == Some("context_fold");
+            self.view = Some((folded, last));
+        } else if crate::folds::is_fold(row) {
+            let back = matches!(self.view, Some((true, Some(last))) if Some(last) == id);
+            if back || aside {
+                self.ids.extend(crate::folds::refs_of(row));
+            }
+        }
+        aside
+    }
+}
+
+/// The ids of the rows of `rows` (oldest first) that a way back set aside ([`Aside`]).
+fn set_aside<R: crate::row::AsRow>(rows: &[R]) -> HashSet<i64> {
+    let all: Vec<&Value> = crate::row::values(rows).collect();
+    let mut aside = Aside::default();
+    all.iter()
+        .rev()
+        .filter(|r| aside.step(r))
+        .filter_map(|r| crate::folds::row_id(r))
+        .collect()
+}
+
 fn re_of(q: &Value) -> i64 {
     q.get("re").and_then(Value::as_i64).unwrap_or_default()
 }
 
-/// THE PARSER: the questions `rows` (oldest first) leave open — asked, and no answer after.
+/// THE PARSER: the questions `rows` (oldest first) leave open — asked, no answer after, and
+/// its row not set aside by a way back.
 #[must_use]
 pub fn open_in<R: crate::row::AsRow>(rows: &[R], own: &str) -> BTreeMap<i64, Value> {
+    let aside = set_aside(rows);
     let mut open = BTreeMap::new();
     for r in crate::row::values(rows) {
+        if crate::folds::row_id(r).is_some_and(|id| aside.contains(&id)) {
+            continue;
+        }
         for q in asks_in(r, own) {
             open.insert(re_of(&q), q);
         }
@@ -202,7 +258,8 @@ pub(crate) async fn ask(agent_id: &AgentId, a: &Inquiry, kernel: &Arc<Kernel>) -
     reply
 }
 
-/// THE ANSWER landed: the message stored under `re` closes that question, if it is open.
+/// THE ANSWER landed: the message stored under `re` closes that question, if it is open. A
+/// way back that set the question's row aside closes it the same way ([`went_back`]).
 pub(crate) async fn answered(agent_id: &AgentId, re: i64, kernel: &Arc<Kernel>) {
     let open = {
         let state = state_for(kernel, agent_id);
@@ -213,6 +270,23 @@ pub(crate) async fn answered(agent_id: &AgentId, re: i64, kernel: &Arc<Kernel>) 
         asked.len()
     };
     publish(kernel, agent_id, CLOSED, re, open).await;
+}
+
+/// THE CHAT WENT BACK (a `context_fold` is stored): the questions whose rows it set aside are
+/// closed, each as an answer closes one. Read from the store by the boot's own reading
+/// ([`Aside`]): a question asked meanwhile is not in what was read and stays.
+pub(crate) async fn went_back<R, F, Fut>(agent_id: &AgentId, kernel: &Arc<Kernel>, rec: R, next: F)
+where
+    R: Send + 'static,
+    F: FnOnce(R, MemResult<()>) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = ()> + Send + 'static,
+{
+    let done: Done<R> = Box::new(move |rec, r| -> Boxed { Box::pin(next(rec, r)) });
+    let read = Read {
+        keep: true,
+        ..Read::default()
+    };
+    page(agent_id.clone(), Arc::clone(kernel), None, read, rec, done).await;
 }
 
 /// Whether `re` names a question the chat holds open.
@@ -237,20 +311,22 @@ where
         .expect("asked poisoned")
         .clear();
     let done: Done<R> = Box::new(move |rec, r| -> Boxed { Box::pin(next(rec, r)) });
-    let read = Read {
-        answered: HashSet::new(),
-        open: BTreeMap::new(),
-    };
-    page(agent_id.clone(), Arc::clone(kernel), None, read, rec, done).await;
+    page(agent_id.clone(), Arc::clone(kernel), None, Read::default(), rec, done).await;
 }
 
 type Boxed = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
 type Done<R> = Box<dyn FnOnce(R, MemResult<()>) -> Boxed + Send>;
 
-/// What the boot's read found so far: the questions answered, and the ones still open.
+/// What the read of the history found so far: the questions answered, the ones still open,
+/// the rows a way back set aside and the questions asked in them; `keep`: the chat's state
+/// stands, and only those questions are closed in it ([`went_back`]).
+#[derive(Default)]
 struct Read {
     answered: HashSet<i64>,
     open: BTreeMap<i64, Value>,
+    aside: Aside,
+    gone: Vec<i64>,
+    keep: bool,
 }
 
 /// One page of the restore (the rows before `before`, newest first), then the next.
@@ -274,12 +350,16 @@ fn page<R: Send + 'static>(
                 Err(e) => return done(rec, Err(e)).await,
             };
             for r in &rows {
+                let aside = read.aside.step(r);
                 if let Some(re) = answer_in(r, me.as_str()) {
                     read.answered.insert(re);
                 }
                 for q in asks_in(r, me.as_str()) {
                     let re = re_of(&q);
-                    if !read.answered.contains(&re) {
+                    if aside {
+                        // set aside by a way back (#1355): closed
+                        read.gone.push(re);
+                    } else if !read.answered.contains(&re) {
                         read.open.insert(re, q);
                     }
                 }
@@ -287,6 +367,12 @@ fn page<R: Send + 'static>(
             match rows.last().and_then(crate::folds::row_id) {
                 Some(oldest) if rows.len() as u64 == PAGE => {
                     page(me, k, Some(oldest), read, rec, done).await
+                }
+                _ if read.keep => {
+                    for re in read.gone {
+                        answered(&me, re, &k).await;
+                    }
+                    done(rec, Ok(())).await
                 }
                 _ => {
                     let open: Vec<i64> = read.open.keys().copied().collect();
@@ -341,6 +427,97 @@ mod tests {
             json!({"re": 9, "text": "which?", "kind": "text", "asker": OWN, "ts": 5.0})
         );
         assert_eq!(held_rows(&rows, OWN), HashSet::from([2]));
+    }
+
+    fn fold_row(id: i64, refs: &[i64]) -> Value {
+        json!({"id": id, "kind": "fold", "role": "user", "content": "folded", "refs": refs})
+    }
+
+    fn view_row(id: i64, why: &str, ids: &[i64]) -> Value {
+        let ids: Vec<Value> = ids.iter().map(|i| json!({"id": i})).collect();
+        json!({"id": id, "kind": "view", "why": why, "ids": ids})
+    }
+
+    /// #1355: a way back is a `context_fold` whose stored view ends with its fold; the
+    /// questions in the rows it set aside are closed, the ones before it stay open.
+    #[test]
+    fn a_question_whose_row_a_way_back_set_aside_is_closed() {
+        let rows = vec![
+            asked_row(1, 7),
+            json!({"id": 2, "role": "user", "content": "the chosen message"}),
+            asked_row(3, 9),
+            fold_row(4, &[2, 3]),
+            view_row(5, "context_fold", &[1, 4]),
+        ];
+        let open = open_in(&rows, OWN);
+        assert_eq!(
+            open.keys().copied().collect::<Vec<_>>(),
+            vec![7],
+            "asked before the chosen message: open; after it: closed"
+        );
+        assert_eq!(held_rows(&rows, OWN), HashSet::from([1]));
+    }
+
+    /// Only a way back closes: a fold of a middle range (its view does not end with it), and
+    /// a fold another strategy wrote (its view row names another `why`), leave the question.
+    #[test]
+    fn a_middle_fold_and_an_automatic_fold_close_nothing() {
+        let middle = vec![
+            asked_row(1, 7),
+            json!({"id": 2, "role": "user", "content": "later"}),
+            fold_row(3, &[1]),
+            view_row(4, "context_fold", &[3, 2]),
+        ];
+        assert_eq!(open_in(&middle, OWN).len(), 1, "a middle range");
+        let auto = vec![
+            asked_row(1, 7),
+            fold_row(2, &[1]),
+            view_row(3, "fold", &[2]),
+        ];
+        assert_eq!(open_in(&auto, OWN).len(), 1, "another strategy's fold");
+        // the view row that counts is the one stored with the fold, not a later one
+        let later = vec![
+            asked_row(1, 7),
+            fold_row(2, &[1]),
+            view_row(3, "fold", &[2]),
+            json!({"id": 4, "role": "user", "content": "more"}),
+            fold_row(5, &[4]),
+            view_row(6, "context_fold", &[2, 5]),
+        ];
+        assert_eq!(open_in(&later, OWN).len(), 1, "set aside by no way back");
+    }
+
+    /// A second way back over the first, and a fold inside a way back's range: everything
+    /// under the way back is set aside.
+    #[test]
+    fn a_way_back_sets_aside_what_its_members_hold() {
+        let rows = vec![
+            json!({"id": 1, "role": "user", "content": "the first chosen message"}),
+            json!({"id": 2, "role": "user", "content": "the second chosen message"}),
+            asked_row(3, 7),
+            fold_row(4, &[2, 3]),
+            view_row(5, "context_fold", &[1, 4]),
+            asked_row(6, 9),
+            // a middle fold over the new question, then the second way back over all of it
+            fold_row(7, &[6]),
+            view_row(8, "context_fold", &[1, 4, 7, 6]),
+            fold_row(9, &[1, 4, 7]),
+            view_row(10, "context_fold", &[9]),
+            asked_row(11, 12),
+        ];
+        assert_eq!(
+            open_in(&rows, OWN).keys().copied().collect::<Vec<_>>(),
+            vec![12],
+            "only the question asked after the last way back is open"
+        );
+        let mut aside = Aside::default();
+        let set: Vec<i64> = rows
+            .iter()
+            .rev()
+            .filter(|r| aside.step(r))
+            .filter_map(crate::folds::row_id)
+            .collect();
+        assert_eq!(set, vec![7, 6, 4, 3, 2, 1]);
     }
 
     #[test]
