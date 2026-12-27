@@ -231,7 +231,7 @@ fold rows after the primer; the primer and the rows before it stay as they are
 {verb}: the range crosses a fold or clear row
 
 @@ recall.crosses_fold_hint
-fold the rows on each side of it separately; a fold row is never folded again by a range
+take the whole fold into the range, or fold the rows on each side of it separately; a range never holds part of a fold or a clear row
 
 @@ recall.forget_running
 context_forget: a pass is running for {agent_id}
