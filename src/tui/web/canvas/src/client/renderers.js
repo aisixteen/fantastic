@@ -44,6 +44,10 @@
 //                               reads one (#1374): → Promise<{url, free()} | null>; `url` is an
 //                               object URL, `free()` lets the bytes go (call it when the picture
 //                               leaves). Null: no picture, too large, not read, or no canvas page
+//   ctx.page.face(id)           agent `id`'s picture as the page's agents list draws it (#1312): its markup, or
+//                               null (a page with no list, an agent the list has no row for). Read inside an
+//                               effect it is read again when the list's answer changes
+//   ctx.page.faces(of) -> off   the agents list's: `of(id)` answers `ctx.page.face` while this frame is mounted
 //   ctx.page.dock(ctx)          a view group's layout (ctx.reflect.layout, then each `layout`
 //                               event of ctx.agent) drawn as tabs and splits, each leaf another
 //                               agent's own view; its edits go through ctx.agent (`layout`)
@@ -70,6 +74,7 @@
 // the bus objects stay. `window` globals stay shared on purpose.
 
 import { readAgain } from "./ws.js";
+import { signal } from "./vm.js";
 
 /** The browser's loader: the source as a Blob URL, imported. */
 export const blobLoader = async (source) => {
@@ -132,6 +137,8 @@ export class Renderers {
   mounted = new Map();
   /** the values `ctx.page.keep` holds, by agent id: they outlive the frames that made them */
   kept = new Map();
+  /** who answers `ctx.page.face`: the mounted agents list's `of(id)`, null with none */
+  faces = signal(null);
   embeds = 0;
 
   constructor(o) {
@@ -318,6 +325,19 @@ export class Renderers {
       // a page that hosts no file list knows no path
       stat: (paths) => (typeof services.stat === "function" ? services.stat(paths) : Promise.resolve(paths.map(() => null))),
       picture: (path) => (typeof services.picture === "function" ? services.picture(path) : Promise.resolve(null)),
+      face: (id) => {
+        const of = this.faces.value;
+        return of === null ? null : of(id);
+      },
+      faces: (of) => {
+        this.faces.value = of;
+        const ear = () => {
+          m.ears.delete(ear);
+          if (this.faces.peek() === of) this.faces.value = null;
+        };
+        m.ears.add(ear);
+        return ear;
+      },
       jobs: (id, jobId) => calls.status(id, jobId),
       monitors: (id) => calls.monitors(id),
       schedules: (id) => calls.schedules(id),

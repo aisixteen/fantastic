@@ -441,3 +441,24 @@ test("the page shows a folder: the files turn on, its folders are read and watch
   // the list keeps what it shows now, as after a click on a folder
   assert.deepEqual(b.posts[b.posts.length - 1][1].state.open, { plots: true, "plots/out": true });
 });
+
+// #1312: an agent's picture is picked in one place, and the list answers the page's other views with it
+test("an agent's picture: an AI agent's, the files agent's, any other agent's; the list answers for the agents it has a row for", async () => {
+  const [ai, folder, tool] = [api.faceOf(true, false), api.faceOf(false, true), api.faceOf(false, false)];
+  assert.equal(new Set([ai, folder, tool]).size, 3, "three pictures");
+  assert.equal(api.faceOf(true, true), ai, "an AI agent is drawn as one whatever else it is");
+  let of = null, off = 0;
+  const kernel = fakeKernel({ replies: REPLIES });
+  const page = { faces: (fn) => ((of = fn), () => void off++) };
+  const vm = new api.AgentsVM({ agent: fakeAgent(kernel, "agents"), bus: bus(), id: "agents", page, clock: fakeClock(30000) });
+  assert.equal(of("lead"), null, "nothing before the tree is read");
+  await flush();
+  assert.deepEqual(["lead", "files", "mem", "gone"].map(of), [ai, folder, null, null], "compact: the chat, the pinned files agent; no row, no picture");
+  vm.toggleFull();
+  assert.deepEqual(["lead", "files", "mem", "gone"].map(of), [ai, folder, tool, null], "the whole tree: its tool row's picture");
+  vm.fold("lead");
+  vm.setFilter("zzz");
+  assert.equal(of("files"), folder, "a fold or the filter takes no picture away");
+  vm.dispose();
+  assert.equal(off, 1, "the list that went answers no more");
+});

@@ -40,6 +40,8 @@ pub const EXEC: &str = "c1002_exec";
 const SET_FILES: &str = "S_FILES ";
 /// The canvas: the agent that heads the two chats' group in the compact list.
 const CANVAS: &str = "canvas_root";
+/// The page's link agent: what the person sends from the page is stored as sent by it.
+const WS: &str = "canvas_ws";
 /// The one line it allows, and the seconds that job runs (long enough for the chat's head to be
 /// read while it runs, #1290).
 const JOB_SECS: u32 = 15;
@@ -390,6 +392,24 @@ async fn job_row(rig: &Rig, pg: &Page, r: &mut Pre<'_>, info: &mut Map<String, V
     let quiet = pg.until_fn(10.0, || async { Ok(!line.shown().await?) }).await?;
     info.insert("run_back".into(), json!({"list": [list.badge_kind(A).await?, list.word_of(A).await?], "chat": line.text().await?}));
     r.set(&format!("{tag}: 9g once its reply came and the chat answered it, the list says done and the chat's status line is gone"), back && quiet);
+    // #1312: each sender line of A's chat shows, before the name, the picture that sender's row has in the list.
+    // The whole tree is on here: B's line (its message of 8i) has the AI agent's, the page's link agent's lines
+    // (what the person sent) the tool's. With the whole tree off the link agent has no row: its lines show none
+    let lines = |all: &[(String, String)], id: &str| all.iter().filter(|(who, _)| who.starts_with(&format!("{id} to "))).map(|(_, pic)| pic.clone()).collect::<Vec<_>>();
+    let senders = chat.senders().await?;
+    let (b_row, ws_row) = (list.face_of(B).await?.unwrap_or_default(), list.face_of(WS).await?.unwrap_or_default());
+    let (b_lines, ws_lines) = (lines(&senders, B), lines(&senders, WS));
+    let whole = !b_row.is_empty() && !ws_row.is_empty() && b_row != ws_row && !b_lines.is_empty() && !ws_lines.is_empty() && b_lines.iter().all(|p| *p == b_row) && ws_lines.iter().all(|p| *p == ws_row);
+    list.set_full(false).await?;
+    let compact = pg
+        .until_fn(10.0, || async {
+            let now = chat.senders().await?;
+            Ok(!list.row(WS).present().await? && lines(&now, WS).iter().all(String::is_empty) && lines(&now, B).iter().all(|p| *p == b_row))
+        })
+        .await?;
+    list.set_full(true).await?;
+    info.insert("senders".into(), json!({"b": [b_lines.len(), b_row.len()], "ws": [ws_lines.len(), ws_row.len()], "lines": senders.len(), "whole": whole, "compact": compact}));
+    r.set(&format!("{tag}: 9h a message's sender line shows, beside the name, the picture that sender's row has in the list (another chat's, a tool's), and none for a sender the list has no row for"), whole && compact);
     Ok(())
 }
 

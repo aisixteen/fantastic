@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as chatState from "../../../../lib/rust/crates/bundles/fantastic-ai-core/src/chat_state.js";
 import { attach } from "../../../../lib/rust/crates/bundles/fantastic-ai-core/src/chat_renderer.js";
+import { signal } from "../src/client/vm.js";
 
 // THE CHAT VIEW, LIVE (#994): the whole renderer mounted on a small DOM stand-in, its calls
 // answered by the test, its timers fired by the test. A view mounted again on the same shadow
@@ -2021,4 +2022,30 @@ test("a message the model reads only inside a summary is refused on the page, wi
   await drain();
   assert.deepEqual(c.folds.map((f) => f.from), [4]);
   c.v.unmount();
+});
+
+// #1312: the sender's picture is the one the page's agents list draws for that agent
+test("a message's sender line shows the picture the page's list has for that agent, follows the list, and shows none for a sender it has no row for", async () => {
+  const pg = page();
+  const st = store();
+  st.add("user", "[from planner · msg 4] the plan is ready", "planner");
+  st.add("user", "[from stranger · msg 5] hello", "stranger");
+  st.add("user", "typed here");
+  const faces = signal({ planner: '<i class="robot"></i>' });
+  const v = pg.mount(st.answer, undefined, { face: (id) => faces.value[id] ?? null });
+  await drain();
+  const pics = () => [...pg.root.getElementById("dialog").querySelectorAll('[data-part="sender-face"]')].map((p) => [p.hidden, p.children.map((c) => c.className).join()]);
+  assert.deepEqual(pics(), [[false, "robot"], [true, ""]], "the known sender's picture; the unknown one's hidden; a message with no sender line has none");
+  assert.match(dialogText(pg.root), /planner to /, "the name stays as it is");
+  assert.deepEqual([...pg.root.getElementById("dialog").querySelectorAll('[data-part="sender"]')].map((s) => s.textContent.split(" to ")[0]), ["planner", "stranger"]);
+  faces.value = { stranger: '<i class="tool"></i>' };
+  assert.deepEqual(pics(), [[true, ""], [false, "tool"]], "the list's answer changed: so do the pictures");
+  v.unmount();
+  // a page that has no list to ask draws the line as before
+  const bare = page();
+  const w = bare.mount(st.answer);
+  await drain();
+  assert.equal(bare.root.getElementById("dialog").querySelector('[data-part="sender-face"]'), null);
+  assert.match(dialogText(bare.root), /planner to /);
+  w.unmount();
 });

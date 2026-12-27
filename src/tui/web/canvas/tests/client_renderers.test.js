@@ -477,3 +477,16 @@ test("a_renderer_read_the_socket_cut_writes_no_error_line", async () => {
   }
   assert.deepEqual(said, ["[renderer] secret: no agent 'secret'"], "a refusal is");
 });
+
+// #1312: the mounted agents list answers every frame's `ctx.page.face`
+test("page_face_is_the_mounted_lists_answer_and_null_with_no_list", async () => {
+  const seen = {};
+  const { r } = rig({ chat_1: "C", list_1: "L" }, { C: { mount: (c) => void (seen.chat = c) }, L: { mount: (c) => void (seen.list = c) } });
+  await r.mount("chat_1", new El("div"), { name: "c" });
+  assert.equal(seen.chat.page.face("a"), null, "no list");
+  await r.mount("list_1", new El("div"), { name: "l" });
+  seen.list.page.faces((id) => (id === "a" ? "<i></i>" : null));
+  assert.deepEqual([seen.chat.page.face("a"), seen.chat.page.face("b")], ["<i></i>", null]);
+  r.unmount("list_1");
+  assert.equal(seen.chat.page.face("a"), null, "the list's frame went");
+});

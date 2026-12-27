@@ -367,6 +367,28 @@ impl<'p> Chat<'p> {
         Ok(said.as_array().cloned().unwrap_or_default())
     }
 
+    /// The sender lines the chat's messages show, in order: each line's text and its picture's markup, empty for a
+    /// line with none (#1312).
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn senders(&self) -> crate::Result<Vec<(String, String)>> {
+        let v = self
+            .read(
+                "senders",
+                "P('sender').map(s => [T(s), P('sender-face', s).map(p => p.hidden || !p.firstElementChild ? '' : p.firstElementChild.outerHTML)[0] || ''])",
+            )
+            .await?;
+        Ok(v.as_array()
+            .into_iter()
+            .flatten()
+            .map(|l| {
+                let part = |i: usize| l[i].as_str().unwrap_or_default().to_string();
+                (part(0), part(1))
+            })
+            .collect())
+    }
+
     /// The card of embedded agent `agent` (an `embed` row drawn by that agent's own renderer).
     #[must_use]
     pub fn card(&self, agent: &str) -> Part<'p> {

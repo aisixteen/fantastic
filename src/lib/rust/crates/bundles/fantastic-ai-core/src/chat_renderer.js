@@ -57,6 +57,9 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 .who.user{align-self:flex-end;align-items:flex-end}
 .who.assistant{align-self:flex-start;align-items:flex-start}
 .meta{font:11px/1.4 var(--fc-font-family-mono);color:var(--fc-color-text-subtle)}
+.meta .pic[hidden]{display:none}
+.meta .pic{display:inline-block;width:14px;height:14px;margin-right:4px;vertical-align:-3px}
+.meta .pic>*{display:block;width:14px;height:14px;object-fit:contain}
 .earlier{align-self:center;height:28px;padding:0 12px;border:0;border-radius:var(--fc-radius-pill);background:var(--fc-color-surface-button);color:var(--fc-color-text-subtle);font-size:12px}
 .earlier[hidden]{display:none}
 .earlier:disabled{opacity:.5;cursor:default}
@@ -190,10 +193,12 @@ details.tools>summary,details.think>summary{min-height:40px}
 // A path in an agent's finished answer that the page's file list names has `file-open`, its Open button (`data-path`: the
 // project path); an answer that names two files or more has `files-card` under it, each file a `files-file`, a picture
 // file its small picture `files-thumb` while the card is in view (#1374).
+// A message's sender line is `sender`; it holds `sender-face`, that agent's picture as the page's agents list draws
+// it (#1312), hidden for a sender the list has no row for.
 // A stored message carries `rewind`, its "back to here" (#1355); pressed, `rewind-ask` asks with `rewind-yes` and
 // `rewind-no`. The rows a rewind set aside are one `aside`: its line `aside-line`, the rows it shows `aside-rows`.
 // An embedded agent's card is `card` (`data-agent`); `card-remove` is its ✕, which takes the card out (#339).
-var PARTS = ["card", "card-remove", "dialog", "msg:", "tools", "tools-name", "tools-verbs", "tool-call", "tool-text", "tool-more", "think", "think-body", "inquiry", "inquiry-question", "inquiry-option", "inquiry-answer", "inquiry-status", "code", "state", "cost", "pass-cost", "badge", "name", "stop", "earlier", "text", "send", "send-now", "clear", "live-status", "down", "waiting", "waiting-send", "jobs", "jobs-list", "jobs-line", "file-open", "files-card", "files-file", "files-thumb", "rewind", "rewind-ask", "rewind-yes", "rewind-no", "aside", "aside-line", "aside-rows"];
+var PARTS = ["card", "card-remove", "dialog", "msg:", "sender", "sender-face", "tools", "tools-name", "tools-verbs", "tool-call", "tool-text", "tool-more", "think", "think-body", "inquiry", "inquiry-question", "inquiry-option", "inquiry-answer", "inquiry-status", "code", "state", "cost", "pass-cost", "badge", "name", "stop", "earlier", "text", "send", "send-now", "clear", "live-status", "down", "waiting", "waiting-send", "jobs", "jobs-list", "jobs-line", "file-open", "files-card", "files-file", "files-thumb", "rewind", "rewind-ask", "rewind-yes", "rewind-no", "aside", "aside-line", "aside-rows"];
 // What the ✕ of an embedded agent's card says it does (#339).
 var CARD_REMOVE = "take this card out of the chat";
 // The pictures one card of files shows small at most; the files past them show their names (#1374).
@@ -973,7 +978,7 @@ export class ChatVM extends ViewModel {
     if (it.kind === "report") return { kind: "notice", text: it.text, cls: "report warn" };
     if (it.kind === "aside") return { kind: "aside", fold: it.id, n: it.n };
     if (it.kind === "monitor") return { kind: "msg", role: "assistant", text: it.text, meta: it.tag, muted: false, cost: "" };
-    return { kind: "msg", role: it.role, text: it.text, meta: metaOf(it.sender, this.title), muted: it.muted === true, cost: it.cost || "", row: it.id };
+    return { kind: "msg", role: it.role, text: it.text, meta: metaOf(it.sender, this.title), sender: it.sender, muted: it.muted === true, cost: it.cost || "", row: it.id };
   }
   // the line of a rewind's rows: closed, its rows not read yet
   #asideNew(e) {
@@ -1972,7 +1977,27 @@ export function render(root, vm) {
       else ask.remove();
     });
   };
+  // the sender's picture before its name: the one the page's agents list draws for that agent (#1312); a sender
+  // the list has no row for (deleted, another machine's, a person, the app) has none
+  const senderFace = (w, e) => {
+    if (!e.sender || !e.meta || typeof vm.page.face !== "function") return null;
+    const meta = w.children[0], pic = el("span", "pic");
+    meta.dataset.part = "sender";
+    pic.dataset.part = "sender-face";
+    pic.setAttribute("aria-hidden", "true");
+    meta.textContent = "";
+    meta.append(pic, e.meta);
+    return effect(() => {
+      const f = vm.page.face(e.sender);
+      pic.hidden = typeof f !== "string";
+      pic.innerHTML = pic.hidden ? "" : f;
+    });
+  };
   const msgNode = (e) => {
+    const r = sentNode(e), off = senderFace(r.node, e);
+    return off === null ? r : { node: r.node, off: () => (off(), r.off()) };
+  };
+  const sentNode = (e) => {
     const w = bubble(e.role, e.live ? "" : e.text, e.meta, e.muted === true, e.cost, !e.live && !e.partial);
     // a finished answer's card of files: its watch and its pictures end with the node
     const card = () => {
