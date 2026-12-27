@@ -1422,3 +1422,41 @@ fn every_dialect_writes_a_reply_in_its_frame() {
         assert_eq!(got, Some(asked), "{id}: {shown}");
     }
 }
+
+/// What each form's template writes ahead of a call's opener (`Blocks::ahead`), pinned byte
+/// for byte: the reader finds where a call starts by it, so one wrong byte loses the calls
+/// of a whole model family. A form whose calls are not blocks has none.
+const AHEAD: &[(&str, Option<&str>)] = &[
+    ("json", None),
+    ("xml", Some("")),
+    ("qwen38", Some("")),
+    ("qwen35", Some("")),
+    ("qwen3coder", Some("")),
+    ("qwen3", Some("")),
+    ("qwen25", Some("")),
+    ("deepseek_v31", Some("")),
+    ("deepseek_v3", Some("")),
+    ("glm47", Some("")),
+    ("glm46", Some("")),
+    ("glm45", Some("")),
+    ("kimi_k2", Some("")),
+    ("minimax_m3", Some("")),
+    ("minimax_m2", Some("")),
+    ("gemma4", Some("")),
+    ("inkling", Some("<|message_model|>")),
+    ("granite", Some("")),
+    ("ergo", Some("")),
+];
+
+#[test]
+fn what_stands_ahead_of_a_call_is_pinned_for_every_form() {
+    let got: Vec<(&str, Option<String>)> = ids()
+        .into_iter()
+        .map(|id| (id, by_id(id).blocks().map(|b| b.ahead.clone())))
+        .collect();
+    let want: Vec<(&str, Option<String>)> = AHEAD
+        .iter()
+        .map(|(id, a)| (*id, a.map(str::to_string)))
+        .collect();
+    assert_eq!(got, want, "{got:#?}");
+}
