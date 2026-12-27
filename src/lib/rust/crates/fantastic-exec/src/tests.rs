@@ -462,6 +462,11 @@ async fn the_pump_reads_both_pipes_and_settles_the_row_at_the_exit() {
     assert_eq!(done["lines"], json!(2));
     assert_eq!(jobs::printed(&kernel, &runner(), &done, "stdout"), "one\n");
     assert_eq!(jobs::printed(&kernel, &runner(), &done, "stderr"), "two\n");
+    // the job closes to monitors as its pump goes, after it said `job_done`
+    let closing = tokio::time::Instant::now() + Duration::from_secs(20);
+    while !row(&kernel, job_id.get()).2 && tokio::time::Instant::now() < closing {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
     let (status, code, closed) = row(&kernel, job_id.get());
     assert_eq!((status.as_str(), code, closed), ("failed", Some(3), true));
     assert!(!jobs::has_running_job(&kernel, &runner()));
