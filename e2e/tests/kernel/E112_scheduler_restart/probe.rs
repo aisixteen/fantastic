@@ -23,6 +23,11 @@
 //!      go backwards, the history from before is still there; a schedule created just
 //!      before the stop that never fired fires after the boot; the 1 s schedule fires
 //!      again; a paused schedule does not.
+//!   6. A JOB DUE WHILE ITS LAST RUN STILL WORKS, A STOP DURING A CHECK, A REFUSED CHECK
+//!      (team #447): a 1 s schedule of `sleep 3` fires again only once the fire before it
+//!      settled; a check `sch`'s line does not cover is in `history` with no result; a schedule
+//!      paused while its 3 s check (a command on the exec agent `chk`) runs does not fire when
+//!      the check says yes, and fires once it is resumed.
 
 use fantastic_e2e::host::{ensure_runtime, runtime, HostKernel};
 use fantastic_e2e::lines::call;
@@ -86,6 +91,15 @@ async fn schedule(hk: &HostKernel, c: &mut Checks, tag: &str, args: Value) -> Re
     Ok(sid.unwrap_or_default())
 }
 
+/// The environment of the check's command: nothing but what the OS needs to start a program.
+fn child_env() -> Value {
+    if cfg!(windows) {
+        json!({"SYSTEMROOT": fantastic_e2e::probe::knob("SYSTEMROOT").unwrap_or_default()})
+    } else {
+        json!({})
+    }
+}
+
 fn err_starts(e: &Value, prefix: &str) -> bool {
     e["error"].as_str().is_some_and(|s| s.starts_with(prefix))
 }
@@ -109,10 +123,18 @@ async fn steps(spec: &fantastic_e2e::host::KernelSpec, work: &std::path::Path, c
     let mut hk = HostKernel::boot(spec, work).await?;
     let r = hk.create(json!({"parent_id": "rest", "handler_module": "slow_probe.tools", "id": "tgt"})).await?;
     c.need(r["id"] == "tgt", format!("create tgt: {}", short(&r, 200)));
-    // the line names `tgt`, so `sch` is created after it
+    // the exec agent a check runs a command on (6)
+    let run_dir = work.join("run");
+    std::fs::create_dir_all(&run_dir)?;
+    let r = hk
+        .create(json!({"parent_id": "rest", "handler_module": "exec_bridge.tools", "id": "chk",
+                       "cwd": run_dir.to_string_lossy(), "env": child_env(), "allowed": [".*"]}))
+        .await?;
+    c.need(r["id"] == "chk", format!("create chk: {}", short(&r, 200)));
+    // the lines name `tgt` and `chk`, so `sch` is created after them
     let r = hk
         .create(json!({"parent_id": "rest", "handler_module": "scheduler.tools", "id": "sch",
-                       "can": {"tgt": call(&["work", "sleep"])}}))
+                       "can": {"tgt": call(&["work", "sleep"]), "chk": call(&["run"])}}))
         .await?;
     c.need(r["id"] == "sch", format!("create sch: {}", short(&r, 200)));
     let trec = hk.send("tgt", json!({"type": "reflect"})).await?;
@@ -242,6 +264,53 @@ async fn steps(spec: &fantastic_e2e::host::KernelSpec, work: &std::path::Path, c
            format!("the paused schedule stays paused and never fired: {}", short(&pr, 200)));
     let rf = hk.send("sch", json!({"type": "reflect"})).await?;
     c.need(rf["running"] == true, format!("the fire loop runs after the boot: {}", short(&rf, 200)));
+
+    // 6 · due while its last run still works: the slot is skipped
+    let slow_id = schedule(&hk, c, "sleep 3, every 1 s",
+                           json!({"target": "tgt", "payload": {"type": "sleep", "seconds": 3}, "interval_seconds": 1})).await?;
+    let slow = slow_id.as_str();
+    let two = poll(30.0, || async move { let h = history(hkr, slow).await?; Ok((h.len() >= 2).then_some(h)) }).await?;
+    let ts: Vec<f64> = two.unwrap_or_default().iter().map(|e| e["ts"].as_f64().unwrap_or(0.0)).collect();
+    let runs = schedules(&hk).await?.get(slow).and_then(|s| s["run_count"].as_i64()).unwrap_or(-1);
+    c.need(ts.len() >= 2 && ts.windows(2).all(|w| w[1] - w[0] >= 2.9) && runs <= i64::try_from(ts.len()).unwrap_or(0) + 1,
+           format!("a 1 s schedule of a 3 s fire starts again only after the fire before settled: starts {ts:?}, run_count {runs}"));
+    let r = hk.send("sch", json!({"type": "unschedule", "schedule_id": slow})).await?;
+    c.need(r["removed"] == true, format!("unschedule the slow one: {}", short(&r, 200)));
+    // a refused check is in the history
+    let blind_id = schedule(&hk, c, "a check sch's line on tgt does not cover",
+                            json!({"target": "tgt", "payload": {"type": "work"}, "interval_seconds": 1,
+                                   "only_if": {"target": "tgt", "payload": {"type": "started"}}})).await?;
+    let blind = blind_id.as_str();
+    let bh = poll(15.0, || async move { let h = history(hkr, blind).await?; Ok((!h.is_empty()).then_some(h)) }).await?;
+    let b0 = bh.and_then(|h| h.first().cloned()).unwrap_or(json!({}));
+    let said = b0["error"].as_str().unwrap_or("");
+    c.need(b0["result"].is_null() && said.contains("its only_if check failed") && said.contains("'sch' holds no call 'started' on 'tgt'"),
+           format!("history records the refused check, with no result: {}", short(&b0, 300)));
+    let r = hk.send("sch", json!({"type": "unschedule", "schedule_id": blind})).await?;
+    c.need(r["removed"] == true, format!("unschedule the refused one: {}", short(&r, 200)));
+    // a pause that lands while the check runs stops the fire
+    let py = fantastic_e2e::pyexec::python()?.display().to_string();
+    let check = json!({"type": "run", "command": py, "args": ["-c", "import time; time.sleep(3); print('go')"]});
+    let gated_id = schedule(&hk, c, "work behind a 3 s check, every 1 s",
+                            json!({"target": "tgt", "payload": {"type": "work"}, "interval_seconds": 1,
+                                   "only_if": {"target": "chk", "payload": check}})).await?;
+    let gated = gated_id.as_str();
+    let taken = poll(15.0, || async move {
+        Ok(schedules(hkr).await?.get(gated).is_some_and(|s| s["run_count"].as_i64().unwrap_or(0) >= 1).then_some(()))
+    }).await?;
+    let r = hk.send("sch", json!({"type": "pause", "schedule_id": gated})).await?;
+    // NO EVENT: nothing says "the check settled and no fire went out"; the check takes 3 s
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let gh = history(&hk, gated).await?;
+    c.need(taken.is_some() && r["paused"] == true && gh.is_empty(),
+           format!("paused while its check runs: the check's yes fires nothing: {}", short(&Value::Array(gh), 300)));
+    let r = hk.send("sch", json!({"type": "resume", "schedule_id": gated})).await?;
+    let gf = poll(30.0, || async move { let f = ok_fires(&history(hkr, gated).await?); Ok((!f.is_empty()).then_some(f)) }).await?;
+    let g0 = gf.and_then(|f| f.first().cloned()).unwrap_or(json!({}));
+    c.need(r["resumed"] == true && g0["result"]["runs"].is_i64(),
+           format!("resumed, the same check says yes and it fires: {}", short(&g0, 200)));
+    let r = hk.send("sch", json!({"type": "unschedule", "schedule_id": gated})).await?;
+    c.need(r["removed"] == true, format!("unschedule the gated one: {}", short(&r, 200)));
     let mut hk = hk;
     hk.close().await;
     Ok(())
