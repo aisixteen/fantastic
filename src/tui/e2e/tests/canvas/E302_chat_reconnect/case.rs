@@ -5,7 +5,11 @@
 //! The stub answers each pass with one slow tool call and ends with a text answer.
 //! a) the socket is cut right after the send and its reconnect is blocked for 8 s; once it is back the tool calls drawn equal the stored ones within 2 s, with no new event;
 //! b) the same after the page's live events are swallowed for 6 s and a forced `events_dropped` arrives;
-//! c) after each, the person's message is drawn once and the answer is drawn.
+//! c) after each, the person's message is drawn once and the answer is drawn;
+//! e) (#1251, #1249) the view switched away from and back: a draft is typed into the second chat's
+//!    composer and not sent, its cell is closed (the canvas's `hide`: the frame and its view go) and
+//!    shown again; the new view holds the draft, and draws the person's message, the calls and the
+//!    answer once each.
 //!
 //! Runs as a case of E157's group (#925): the group's host (`../E157_chat_view_renders/probe.rs`)
 //! seeds both chats at its one launch and calls [`case`]; each check is named `E302: <its name>`.
@@ -124,7 +128,36 @@ async fn variant(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Va
     Ok(())
 }
 
-/// THE CASE: its page, the two variants on it, then the page closed with its storage cleared.
+/// What is typed and not sent in e).
+const DRAFT: &str = "a draft that was not sent";
+
+/// The canvas's `hide` or `show` of `id`, as the frame's controls send it.
+async fn flag(rig: &Rig, verb: &str, id: &str) -> Result<()> {
+    let got = rig.page_call(CANVAS, CANVAS, json!({"type": verb, "id": id})).await?;
+    match got.get("error") {
+        Some(e) => Err(format!("{CANVAS} {verb} {id}: {e}").into()),
+        None => Ok(()),
+    }
+}
+
+/// e): the chat `id`, its run over, switched away from and back with a draft in its composer.
+async fn away(rig: &Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, id: &str) -> Result<()> {
+    let ui = Ui::new(pg);
+    let chat = ui.chat_of(id);
+    chat.part("text")?.type_text(DRAFT).await?;
+    flag(rig, "hide", id).await?;
+    let went = ui.until(10.0, || async { Ok(!ui.cell(id).present().await?) }).await?;
+    flag(rig, "show", id).await?;
+    ui.expect("the chat drew again", 30.0, || async { chat.drawn().await }).await?;
+    let kept = ui.until(10.0, || async { Ok(chat.part("text")?.value().await?.as_deref() == Some(DRAFT)) }).await?;
+    let once = ui.until(10.0, || async { Ok(drawn(pg, id).await == (CALLS as i64, 1, true)) }).await?;
+    info.insert("away".into(), json!({"frame_went": went, "draft": chat.part("text")?.value().await?, "drawn": format!("{:?}", drawn(pg, id).await)}));
+    r.set("E302: e) switched away and back: the new view holds the draft that was not sent", went && kept);
+    r.set(&format!("E302: e) switched away and back: the person's message, all {CALLS} calls and the answer are drawn once"), went && once);
+    Ok(())
+}
+
+/// THE CASE: its page, the two variants on it, the switch away and back, then the page closed with its storage cleared.
 ///
 /// # Errors
 /// The page could not be opened or driven.
@@ -137,6 +170,9 @@ pub async fn case(w: &mut super::World) -> Result<()> {
             res = Err(e);
             break;
         }
+    }
+    if res.is_ok() {
+        res = away(rig, rp, r, info, "chat_dropped").await;
     }
     let errs = page_errors(&rp.logs());
     if let Some(rp) = page.take() {

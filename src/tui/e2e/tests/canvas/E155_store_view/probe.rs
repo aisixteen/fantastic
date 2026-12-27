@@ -1,13 +1,13 @@
 //! E155 store_view — HOST of the Renderers group (#925): the renderer probes E155, E156, E275,
-//! E93, E78 and E56 on ONE launch, each a case reset by calls (never a relaunch), each its own
-//! pass or fail.
+//! E93, E78, E56 and E306 on ONE launch, each a case reset by calls (never a relaunch), each its
+//! own pass or fail.
 //!
 //! Why whole product: each case draws an agent's renderer in a real browser over a real host.
 //!
 //! The launch seeds what no call can make: E155's `ram_store`, E156's scheduler and E275's
 //! `ram_store` (all three at 40,40), E56's exec `dev` (its port picked here) and its five panels
-//! with their lines on `dev`. E93's and E78's panels (no lines) are made by the page's `create`
-//! in their cases. Each case's reset deletes what the last case's `create` calls made, then hides
+//! with their lines on `dev`. E93's and E78's panels (no lines) and E306's terminal and file
+//! views are made by the page's `create` in their cases. Each case's reset deletes what the last case's `create` calls made, then hides
 //! every cell of the canvas but the case's own (cells seeded at one rect overlap); each case
 //! closes its last page with the origin's storage cleared, so the next case opens a fresh page.
 //! Every check keeps its member's name, prefixed `<case id>: `.
@@ -18,6 +18,8 @@ mod e155;
 mod e156;
 #[path = "../E275_agent_page/case.rs"]
 mod e275;
+#[path = "../E306_views_resume/case.rs"]
+mod e306;
 #[path = "../E56_dev_reactive/case.rs"]
 mod e56;
 #[path = "../E78_fit/case.rs"]
@@ -49,13 +51,14 @@ const CANVAS: &str = "canvas_root";
 const LAUNCH: &str = "renderers";
 /// The cases in their order (the `cases:` of this folder's `test.yaml`), each with its
 /// member's old `limits.seconds` as its budget.
-const CASES: [(&str, f64); 6] = [
+const CASES: [(&str, f64); 7] = [
     ("E155", 300.0),
     ("E156", 300.0),
     ("E275", 120.0),
     ("E93", 300.0),
     ("E78", 150.0),
     ("E56", 120.0),
+    ("E306", 180.0),
 ];
 
 static DIR: OnceLock<PathBuf> = OnceLock::new();
@@ -81,7 +84,7 @@ fn keep(id: &str) -> &'static [&'static str] {
         "E156" => &[e156::SCHED],
         "E275" => &[e275::ID],
         "E56" => &e56::SHOWN,
-        // E93's and E78's panels are made in their cases, after the reset
+        // E93's and E78's panels and E306's cells are made in their cases, after the reset
         _ => &[],
     }
 }
@@ -128,6 +131,7 @@ fn play<'a>(w: &'a mut World, c: &'a Case) -> Fut<'a, ()> {
             "E93" => e93::case(rig, r, &mut info, made).await,
             "E78" => e78::case(rig, r, &mut info, made).await,
             "E56" => e56::case(rig, w.port, r, &mut info).await,
+            "E306" => e306::case(rig, r, &mut info, made).await,
             other => Err(format!("{other}: no such case in this group").into()),
         };
         w.info.insert(c.id.clone(), Value::Object(info));
@@ -206,7 +210,7 @@ mod tests {
         assert_eq!(keep("E155"), [e155::ID]);
         assert_eq!(keep("E156"), [e156::SCHED]);
         assert_eq!(keep("E275"), [e275::ID]);
-        assert!(keep("E93").is_empty() && keep("E78").is_empty());
+        assert!(keep("E93").is_empty() && keep("E78").is_empty() && keep("E306").is_empty());
         assert!(e56::SHOWN.contains(&"dev"));
     }
 }

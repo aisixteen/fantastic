@@ -75,13 +75,13 @@ const EVENTS = new Set(["stored", "forgotten"]);
 //   inputs     reply (the last `list` reply)
 //   outputs    rows (`credentialRows` of `credentialsState`)
 //   commands   read()
-//   services   agent (ctx.agent: call, on)
+//   services   agent (ctx.agent: call, on), page (ctx.page: onReconnect)
 export class CredentialsVM extends ViewModel {
   reply = signal(undefined);
   rows = computed(() => (this.reply.value === undefined ? [] : credentialRows(credentialsState(this.reply.value))));
   #latest = 0;
 
-  constructor({ agent }) {
+  constructor({ agent, page = {} }) {
     super();
     this.agent = agent;
     this.own(
@@ -89,6 +89,8 @@ export class CredentialsVM extends ViewModel {
         if (EVENTS.has(String(asDict(ev)?.type))) void this.read();
       }),
     );
+    // the page's socket came back: what changed meanwhile is read
+    if (typeof page.onReconnect === "function") this.own(page.onReconnect(() => void this.read()));
     void this.read();
   }
 
@@ -133,7 +135,7 @@ export function mount(ctx) {
   bar.appendChild(again);
   const body = el("div", "body");
   root.append(bar, el("div", "ctl"), body);
-  const vm = new CredentialsVM({ agent: ctx.agent });
+  const vm = new CredentialsVM({ agent: ctx.agent, page: ctx.page });
   again.addEventListener("click", () => void vm.read());
   const off = view(body, vm, render);
   return () => {
