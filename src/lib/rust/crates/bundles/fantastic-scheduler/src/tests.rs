@@ -2537,10 +2537,7 @@ async fn a_pause_an_unschedule_or_a_scheduler_pause_during_a_check_stops_the_fir
         assert!(r.get("error").is_none(), "{stop}: {r}");
         // the check says yes 0.8 s after it started; the next tick is paused or gone
         tokio::time::sleep(Duration::from_millis(1500)).await;
-        assert!(
-            !hits.has("tgt"),
-            "{stop}: the fire went out after the stop"
-        );
+        assert!(!hits.has("tgt"), "{stop}: the fire went out after the stop");
         assert_eq!(hits.count("chk"), 1, "{stop}: a check after the stop");
         stop_tick(&kernel, &sch).await;
     }
@@ -2595,7 +2592,11 @@ async fn a_scheduler_deleted_during_a_check_fires_nothing_and_leaves_no_file() {
         let left = files_of(&tmp, &sch);
         tokio::time::sleep(Duration::from_millis(1500)).await;
         assert!(!hits.has("tgt"), "{reply}: a deleted scheduler fired");
-        assert_eq!(files_of(&tmp, &sch), left, "{reply}: written after the delete");
+        assert_eq!(
+            files_of(&tmp, &sch),
+            left,
+            "{reply}: written after the delete"
+        );
         assert!(
             left.iter().all(|(name, _)| name != HISTORY_BLOB),
             "{reply}: the cut check is in a deleted scheduler's history: {left:?}"
@@ -2715,8 +2716,10 @@ async fn a_refused_or_failed_check_is_in_the_history() {
         .await;
         let sid = r["schedule_id"].as_str().expect("an id").to_string();
         // due now: one tick, one check
-        schedulers(&kernel).cache().get_mut(&sch).expect("its schedules")[0]["next_run"] =
-            json!(now() - 1.0);
+        schedulers(&kernel)
+            .cache()
+            .get_mut(&sch)
+            .expect("its schedules")[0]["next_run"] = json!(now() - 1.0);
         boot(&kernel, &sch).await;
         let mut history = json!(null);
         for _ in 0..40 {
@@ -2733,16 +2736,31 @@ async fn a_refused_or_failed_check_is_in_the_history() {
             &[("scheduler", sch.as_str()), ("schedule", &sid), ("why", "")],
         );
         assert!(
-            e["error"].as_str().is_some_and(|t| t.starts_with(&said) && t.len() > said.len()),
+            e["error"]
+                .as_str()
+                .is_some_and(|t| t.starts_with(&said) && t.len() > said.len()),
             "{case}: {e}"
         );
         assert_eq!(
-            (&e["type"], &e["schedule_id"], &e["scheduler_id"], &e["target"]),
-            (&json!("schedule_fired"), &json!(sid), &json!(sch.as_str()), &json!("tgt")),
+            (
+                &e["type"],
+                &e["schedule_id"],
+                &e["scheduler_id"],
+                &e["target"]
+            ),
+            (
+                &json!("schedule_fired"),
+                &json!(sid),
+                &json!(sch.as_str()),
+                &json!("tgt")
+            ),
             "{case}: {e}"
         );
         assert_eq!(e["payload"], json!({"type": "hit"}), "{case}: {e}");
-        assert!(e["result"].is_null() && e["ts"].is_number() && e["duration_ms"].is_number(), "{case}: {e}");
+        assert!(
+            e["result"].is_null() && e["ts"].is_number() && e["duration_ms"].is_number(),
+            "{case}: {e}"
+        );
         assert!(!hits.has("tgt"), "{case}: it fired");
         stop_tick(&kernel, &sch).await;
     }
@@ -2758,8 +2776,14 @@ fn an_exec_run_reply_is_yes_when_the_command_printed() {
     };
     assert!(!check_passes(&reply(json!([]), 0)));
     assert!(!check_passes(&reply(json!([]), 1)));
-    assert!(check_passes(&reply(json!([{"n": 1, "text": "coverage 91.2"}]), 0)));
-    assert!(check_passes(&reply(json!([{"n": 1, "text": "coverage 91.2"}]), 1)));
+    assert!(check_passes(&reply(
+        json!([{"n": 1, "text": "coverage 91.2"}]),
+        0
+    )));
+    assert!(check_passes(&reply(
+        json!([{"n": 1, "text": "coverage 91.2"}]),
+        1
+    )));
 }
 
 /// The bytes of a scheduler's sidecar on disk.
@@ -2785,12 +2809,16 @@ async fn a_failed_read_of_the_schedules_does_not_lead_to_an_overwrite() {
     std::fs::write(&path, &bad).unwrap();
     let listed = ask(&kernel, &sch, json!({"type": "list"})).await;
     assert!(
-        listed["error"].as_str().is_some_and(|e| e.starts_with("scheduler.list: load_blob:")),
+        listed["error"]
+            .as_str()
+            .is_some_and(|e| e.starts_with("scheduler.list: load_blob:")),
         "{listed}"
     );
     let second = ask(&kernel, &sch, hourly("kernel_state")).await;
     assert!(
-        second["error"].as_str().is_some_and(|e| e.starts_with("scheduler.schedule: load_blob:")),
+        second["error"]
+            .as_str()
+            .is_some_and(|e| e.starts_with("scheduler.schedule: load_blob:")),
         "{second}"
     );
     for call in [
@@ -2817,18 +2845,30 @@ async fn a_failed_read_of_the_history_does_not_lead_to_an_overwrite() {
     let (kernel, sch, _hits) = mk_probed(&tmp, &["tgt"], None, true).await;
     let made = schedule(&kernel, &sch, "tgt", 3600, json!({})).await;
     let sid = made["schedule_id"].as_str().expect("an id").to_string();
-    let fired = ask(&kernel, &sch, json!({"type": "tick_now", "schedule_id": sid})).await;
+    let fired = ask(
+        &kernel,
+        &sch,
+        json!({"type": "tick_now", "schedule_id": sid}),
+    )
+    .await;
     assert_eq!(fired["fired"], true, "{fired}");
     let path = sidecar(&tmp, &sch, HISTORY_BLOB);
     let mut bad = vec![0xff];
     bad.extend_from_slice(&std::fs::read(&path).expect("the event file"));
     std::fs::write(&path, &bad).unwrap();
-    let fired = ask(&kernel, &sch, json!({"type": "tick_now", "schedule_id": sid})).await;
+    let fired = ask(
+        &kernel,
+        &sch,
+        json!({"type": "tick_now", "schedule_id": sid}),
+    )
+    .await;
     assert_eq!(fired["fired"], true, "{fired}");
     assert_eq!(std::fs::read(&path).unwrap(), bad, "the file was replaced");
     let history = ask(&kernel, &sch, json!({"type": "history"})).await;
     assert!(
-        history["error"].as_str().is_some_and(|e| e.starts_with("scheduler.history: load_blob:")),
+        history["error"]
+            .as_str()
+            .is_some_and(|e| e.starts_with("scheduler.history: load_blob:")),
         "{history}"
     );
     stop_tick(&kernel, &sch).await;

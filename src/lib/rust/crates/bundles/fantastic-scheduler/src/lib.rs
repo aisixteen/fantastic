@@ -847,8 +847,7 @@ async fn checked(
 /// Is the schedule a tick took still to fire, now that its check settled? Not when the
 /// scheduler is gone or paused, or the schedule was removed or paused meanwhile.
 async fn still_wanted(agent_id: &AgentId, kernel: &Arc<Kernel>, sch: &Value) -> bool {
-    if kernel.resolve_target(agent_id.as_str()).is_none()
-        || meta_truthy(agent_id, kernel, "paused")
+    if kernel.resolve_target(agent_id.as_str()).is_none() || meta_truthy(agent_id, kernel, "paused")
     {
         return false;
     }
