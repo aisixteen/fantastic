@@ -1279,6 +1279,44 @@ test("a redraw while the agent works keeps an opened call and thought, and an em
   v.unmount();
 });
 
+// #339, #1327: the person takes a card out from the card, a deleted agent's too
+test("a card's ✕ calls the chat's unembed for its agent; the card goes when the stored row is read, and a refusal is said and keeps it", async () => {
+  const pg = page();
+  const st = store();
+  st.add("user", "show it");
+  st.rows.push({ id: 2, role: null, kind: "embed", head: "panel" });
+  let refuse = true, mounts = 0;
+  const v = pg.mount(
+    (p) => {
+      if (p["type"] !== "unembed") return st.answer(p);
+      if (refuse) return { error: "unembed: not allowed", hint: "ask the lead" };
+      st.rows.push({ id: st.rows.length + 1, role: null, kind: "unembed", head: p["id"] });
+      return { unembedded: p["id"] };
+    },
+    undefined,
+    { mount: () => (mounts++, () => void mounts--) },
+  );
+  await drain();
+  const dialog = pg.root.getElementById("dialog");
+  const x = () => dialog.querySelector('[data-part="card-remove"]');
+  assert.deepEqual([dialog.querySelectorAll(".card").length, mounts, x().textContent, x().title], [1, 1, "✕", "take this card out of the chat"]);
+  const settle = async () => {
+    await drain();
+    while (pg.t.fire() > 0) await drain();
+    await drain();
+  };
+  x().onclick();
+  await settle();
+  assert.deepEqual(pg.calls.filter((c) => c["type"] === "unembed"), [{ type: "unembed", id: "panel" }]);
+  assert.equal(dialog.querySelectorAll(".card").length, 1, "a refused removal keeps the card");
+  assert.match(dialogText(pg.root), /✕ unembed: not allowed — ask the lead/);
+  refuse = false;
+  x().onclick();
+  await settle();
+  assert.deepEqual([dialog.querySelectorAll(".card").length, mounts], [0, 0], "the card is out and its view was taken down");
+  v.unmount();
+});
+
 test("scrolled up, the oldest rows drawn stay when newer ones come", async () => {
   const pg = page();
   const st = store();

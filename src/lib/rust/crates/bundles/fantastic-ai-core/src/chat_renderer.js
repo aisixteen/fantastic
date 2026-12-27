@@ -9,7 +9,8 @@ import { markdownCss } from "@fantastic/markdown/styles.js";
 // context_clear, context_fold (back to a message, #1355), and the questions it asked the person (inquiries, #1260: the chat's own
 // `inquiry`, held in its history). The person answers in the chat: a `send` whose `re` is the
 // question's. It hears the chat's events with `ctx.agent.on`. An embedded agent's card is
-// that agent's own renderer, mounted by the page (`ctx.page.mount`).
+// that agent's own renderer, mounted by the page (`ctx.page.mount`); the card's ✕ takes it out with the
+// chat's `unembed` (#339).
 //
 // MVVM (#1100): `ChatVM` holds everything shown and takes every reply and event; `render` draws
 // it and its handlers call the VM's commands. What outlives the view (queued sends, phase,
@@ -118,6 +119,8 @@ details.think.live>summary{animation:pulse var(--fc-duration-think) var(--fc-eas
 .card .cb{max-height:1200px;overflow:auto}
 .card .k{font:600 10.5px var(--fc-font-family-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--fc-color-text-subtle)}
 .card .id{font:12px var(--fc-font-family-mono)}
+.card .x{flex:none;margin-left:auto;width:24px;height:24px;padding:0;border:0;border-radius:var(--fc-radius-control);background:transparent;color:var(--fc-color-text-subtle);font-size:12px}
+.card .x:hover,.card .x:focus-visible{background:var(--fc-color-surface-button);color:var(--fc-color-text-primary)}
 .inq{align-self:stretch;display:flex;flex-direction:column;gap:12px;padding:16px;border-radius:var(--fc-radius-bubble);background:var(--fc-color-status-warn-surface);box-shadow:inset 0 0 0 1px var(--fc-color-status-warn-line)}
 .inq .k{font:600 11px var(--fc-font-family-mono);letter-spacing:.5px;text-transform:uppercase;color:var(--fc-color-status-warn)}
 .inq .q{font-size:15px;line-height:1.4;font-weight:600;white-space:pre-wrap;overflow-wrap:anywhere}
@@ -189,7 +192,10 @@ details.tools>summary,details.think>summary{min-height:40px}
 // file its small picture `files-thumb` while the card is in view (#1374).
 // A stored message carries `rewind`, its "back to here" (#1355); pressed, `rewind-ask` asks with `rewind-yes` and
 // `rewind-no`. The rows a rewind set aside are one `aside`: its line `aside-line`, the rows it shows `aside-rows`.
-var PARTS = ["card", "dialog", "msg:", "tools", "tools-name", "tools-verbs", "tool-call", "tool-text", "tool-more", "think", "think-body", "inquiry", "inquiry-question", "inquiry-option", "inquiry-answer", "inquiry-status", "code", "state", "cost", "pass-cost", "badge", "name", "stop", "earlier", "text", "send", "send-now", "clear", "live-status", "down", "waiting", "waiting-send", "jobs", "jobs-list", "jobs-line", "file-open", "files-card", "files-file", "files-thumb", "rewind", "rewind-ask", "rewind-yes", "rewind-no", "aside", "aside-line", "aside-rows"];
+// An embedded agent's card is `card` (`data-agent`); `card-remove` is its ✕, which takes the card out (#339).
+var PARTS = ["card", "card-remove", "dialog", "msg:", "tools", "tools-name", "tools-verbs", "tool-call", "tool-text", "tool-more", "think", "think-body", "inquiry", "inquiry-question", "inquiry-option", "inquiry-answer", "inquiry-status", "code", "state", "cost", "pass-cost", "badge", "name", "stop", "earlier", "text", "send", "send-now", "clear", "live-status", "down", "waiting", "waiting-send", "jobs", "jobs-list", "jobs-line", "file-open", "files-card", "files-file", "files-thumb", "rewind", "rewind-ask", "rewind-yes", "rewind-no", "aside", "aside-line", "aside-rows"];
+// What the ✕ of an embedded agent's card says it does (#339).
+var CARD_REMOVE = "take this card out of the chat";
 // The pictures one card of files shows small at most; the files past them show their names (#1374).
 var CARD_PICTURES = 8;
 var MARKUP = `
@@ -1584,6 +1590,21 @@ export class ChatVM extends ViewModel {
     if (open) this.#readRuns();
   }
 
+  /** The ✕ of embedded agent `agent`'s card (#339): the chat's own `unembed` takes the card out, whether
+   *  the agent lives or was deleted; the agent is never touched. The card goes when the stored row is read;
+   *  a refusal is said. */
+  removeCard(agent) {
+    const no = (why) => {
+      if (!this.disposed) this.#notice("✕ " + why, "error");
+    };
+    this.#call({ type: "unembed", id: agent })
+      .then((r) => {
+        if (r && typeof r.error === "string") no(r.error + (typeof r.hint === "string" && r.hint ? " — " + r.hint : ""));
+        else if (!this.disposed) this.#rowsSoon();
+      })
+      .catch((e) => no(e && e.message ? e.message : e));
+  }
+
   /** Mount embedded agent `agent`'s own renderer in `el` (the page's); returns its unmount. */
   mountCard(agent, el) {
     return this.page.mount(agent, el);
@@ -2031,7 +2052,13 @@ export function render(root, vm) {
     const c = el("div", "card"), head = el("div", "ch"), cb = el("div", "cb");
     c.dataset.agent = e.agent;
     c.dataset.part = "card";
-    head.append(el("span", "k", "embedded"), el("span", "id", e.agent));
+    const x = el("button", "x", "✕");
+    x.type = "button";
+    x.dataset.part = "card-remove";
+    x.title = CARD_REMOVE;
+    x.setAttribute("aria-label", CARD_REMOVE);
+    x.onclick = () => vm.removeCard(e.agent);
+    head.append(el("span", "k", "embedded"), el("span", "id", e.agent), x);
     c.append(head, cb);
     let unmount = null;
     try {

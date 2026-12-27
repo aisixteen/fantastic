@@ -147,6 +147,7 @@ pub const PAGE_PARTS: &[(&str, &[&str])] = &[
         "src/lib/rust/crates/bundles/fantastic-ai-core/src/chat_renderer.js",
         &[
             "card",
+            "card-remove",
             "dialog",
             "msg:",
             "tools",

@@ -379,6 +379,27 @@ impl<'p> Chat<'p> {
         self.ui.at(&[Q::of(agent, "card"), Q::part(part)])
     }
 
+    /// Press the ✕ of embedded agent `agent`'s card: the person takes the card out of the chat (#339).
+    /// The wheel turns over the dialog until the ✕ is in it, as a person scrolls to a card further up.
+    ///
+    /// # Errors
+    /// No such card, or its ✕ is covered.
+    pub async fn remove_card(&self, agent: &str) -> crate::Result<()> {
+        let x = self.card_part(agent, "card-remove");
+        let dialog = self.part("dialog")?;
+        for _ in 0..20 {
+            let (Some(at), Some(pane)) = (x.rect().await?, dialog.rect().await?) else {
+                break;
+            };
+            let mid = at.y + at.h / 2.0;
+            if mid > pane.y && mid < pane.y + pane.h {
+                break;
+            }
+            self.scroll(mid - (pane.y + pane.h / 2.0)).await?;
+        }
+        x.click().await
+    }
+
     /// Click the option `label` of the first open inquiry card.
     ///
     /// # Errors

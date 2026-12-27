@@ -14,6 +14,8 @@
 //!    its cell deleted, the page sends `unwatch` for it (the page counts its watches per agent and
 //!    sends `unwatch` when the last one ends, so a card that kept its watch holds it back);
 //! h) the second chat is deleted while its card is on show: the card says `deleted` at once (#339);
+//!    the person presses the card's ✕: the chat's `unembed` is called by the page, the card goes, and the
+//!    chat's history holds the `unembed` row (so it stays out after a reload);
 //! i) a missing grant is refused with one reason in both paths: [`SEALED`] is a store seeded at
 //!    the root, outside the canvas, so the page's leg holds no line on it and the kernel refuses
 //!    it the store's `renderer`. The chat's `embed` of it draws a card that says its name and
@@ -124,6 +126,12 @@ async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map
     rig.page_call(CANVAS, CANVAS, json!({"type": "delete", "id": OTHER})).await?;
     let said = ui.until(30.0, || async { Ok(chat.card(OTHER).text().await?.is_some_and(|t| t.contains("deleted"))) }).await?;
     r.set("E298: h) the card of a deleted agent says it was deleted", said);
+    chat.remove_card(OTHER).await?;
+    let out = ui.until(30.0, || async { Ok(!chat.card(OTHER).present().await?) }).await?;
+    let rows = rig.cell_call(CHAT, json!({"type": "history"})).await?;
+    let stored = rows["rows"].as_array().is_some_and(|a| a.iter().any(|x| x["kind"] == "unembed" && x["head"] == OTHER));
+    info.insert("E298: removed".into(), json!([out, stored]));
+    r.set("E298: h) the ✕ of the deleted agent's card takes the card out, as a stored unembed row", out && stored);
     // every error line up to here; from here on the page's own lines about the refused renderer are expected (k)
     r.set("E298: g) no page error", page_errors(&pg.logs()).is_empty());
     pg.clear_logs();
@@ -142,8 +150,8 @@ async fn refused(rig: &Rig, stub: &Mock, ui: &Ui<'_>, r: &mut Checks, info: &mut
     let want = format!("{SEALED}{why}");
     stub.reply(&[&format!("{}\nembedded.\n{DONE}", call("embed", &json!({"id": SEALED}))), &format!("done. {DONE}")]);
     chat.say("show the sealed store").await?;
-    // the card: its head (`embedded` and the id), then what the page's mount drew: the name and the reason
-    let head = format!("embedded{SEALED}");
+    // the card: its head (`embedded`, the id and its ✕), then what the page's mount drew: the name and the reason
+    let head = format!("embedded{SEALED}✕");
     let card = ui.until(30.0, || async { Ok(chat.card(SEALED).text().await?.is_some_and(|t| t == format!("{head}{want}"))) }).await?;
     let card_text = chat.card(SEALED).text().await?.unwrap_or_default();
     info.insert("E298: refused card".into(), json!(card_text));
