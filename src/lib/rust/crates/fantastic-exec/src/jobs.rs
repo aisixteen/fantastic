@@ -72,11 +72,7 @@ pub struct Job {
     /// THE LIVE LINE RING: every line a pipe job prints, as
     /// `(n, stream, line)`, the last `LINE_RING` bytes — what `tail`/`grep` read,
     /// running or ended. The job's only copy of its output.
-    pub line_ring: std::collections::VecDeque<(u64, String, String)>,
-    /// Bytes held in `line_ring` (each line + its newline).
-    pub line_ring_bytes: usize,
-    /// Lines the ring already dropped from its front.
-    pub line_ring_dropped: u64,
+    pub line_ring: crate::tail::LineRing,
     /// The terminal of a PTY job (`start pty={cols,rows}`); `None` for a pipe job.
     pub pty: Option<Arc<crate::pty::Pty>>,
     /// Set when the pump told this job's monitors it ended
@@ -396,7 +392,7 @@ async fn read_stream<R: tokio::io::AsyncRead + crate::sys::Held + Unpin>(
             if let Some(j) = g.get_mut(&(owner.clone(), job_id)) {
                 j.lines = n;
                 j.last_line = line.clone();
-                crate::tail::line_ring_add(j, n, stream, &line);
+                j.line_ring.add(n, stream, &line);
             }
         }
         // QUIET: watchers get it, the state stream does not (as a streaming
@@ -709,8 +705,8 @@ pub fn printed(kernel: &Kernel, owner: &AgentId, done: &Value, stream: &str) -> 
         .get(&(owner.clone(), jid))
         .map(|j| {
             j.line_ring
+                .rows(stream)
                 .iter()
-                .filter(|(_, s, _)| s == stream)
                 .map(|(_, _, l)| format!("{l}\n"))
                 .collect()
         })
