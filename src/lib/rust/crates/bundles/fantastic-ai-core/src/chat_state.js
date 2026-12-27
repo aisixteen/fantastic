@@ -305,3 +305,110 @@ export function runsLines(m, jobs, monitors, now) {
   return out;
 }
 // end state
+
+// BACK TO A MESSAGE (#1355): the chat goes back to a message in place. What comes after it is
+// folded into ONE fold row by `context_fold {from, summary}` (after a `stop` of a running answer),
+// so the request up to that message stays as the provider cached it. Nothing is deleted: the page
+// draws one line where the rows stood and shows them on a press. REWIND_TEXT is the fold's text
+// (the model reads it), REWIND_ASK what the person confirms.
+export var REWIND_TEXT = "The conversation was taken back to this point; the rows after it were set aside.";
+export var REWIND_ASK = "Go back to this message? Only the conversation goes back: files that were changed, jobs that ran and messages that were sent stay as they are. The messages after it are set aside and can still be read here.";
+export var REWIND_NONE = "✕ nothing comes after this message";
+// the folds among the chat's whole rows (the `rows` verb's, as stored): fold id -> {refs: its
+// members' ids, aside: a rewind wrote it}. A REWIND IS KNOWN BY WHO MADE THE FOLD AND WHAT IT TOOK,
+// never by its words: the view row stored with the fold (the first `view` row after it) says
+// `why: "context_fold"`, and that view ends with the fold: everything after a row was folded.
+export function foldsOf(full) {
+  var out = new Map(), made = [];
+  full.forEach(function (r) {
+    if (!r) return;
+    if (r.kind === "fold" && typeof r.id === "number" && Array.isArray(r.refs)) {
+      out.set(r.id, { refs: r.refs.filter(function (x) { return typeof x === "number"; }), aside: false });
+      made.push(r.id);
+      return;
+    }
+    if (r.kind !== "view") return;
+    var ids = Array.isArray(r.ids) ? r.ids : [], last = ids.length > 0 ? ids[ids.length - 1] : null;
+    made.forEach(function (id) { out.get(id).aside = r.why === "context_fold" && last !== null && typeof last === "object" && last.id === id; });
+    made = [];
+  });
+  return out;
+}
+// every id under fold `id`: its members, and theirs where a member is a fold
+function below(folds, id, out) {
+  var f = folds.get(id);
+  if (f) f.refs.forEach(function (x) { if (!out.has(x)) { out.add(x); below(folds, x, out); } });
+  return out;
+}
+// the folds of `folds` that `pick` takes and no other such fold holds, each with all it holds: [{id, under}]
+function tops(folds, pick) {
+  var all = [];
+  folds.forEach(function (f, id) { if (pick(f)) all.push({ id: id, under: below(folds, id, new Set()) }); });
+  return all.filter(function (a) { return !all.some(function (b) { return b !== a && b.under.has(a.id); }); });
+}
+// the history rows as the transcript draws them: the rows a rewind set aside are out, and one
+// `{id, kind: "aside", n}` stands where the first of them stood (`id`: the rewind's fold; `n`: how
+// many rows it set aside, an earlier rewind's among them)
+export function rewound(rows, folds) {
+  var marks = tops(folds, function (f) { return f.aside; });
+  if (marks.length === 0) return rows;
+  var out = [], placed = new Set();
+  rows.forEach(function (r) {
+    var top = marks.find(function (t) { return t.id === r.id || t.under.has(r.id); });
+    if (!top) { out.push(r); return; }
+    if (placed.has(top.id)) return;
+    placed.add(top.id);
+    var n = 0;
+    top.under.forEach(function (id) { if (!folds.has(id)) n++; });
+    out.push({ id: top.id, kind: "aside", n: n });
+  });
+  return out;
+}
+// what a rewind to row `m` folds, from the history rows and their folds. The model's view, as far
+// as they tell: a row no fold holds is itself; the rows a fold holds are that fold, where the first
+// of them stands. `{tries}`: the rows to name as `from`, in order: the first row of the view after
+// `m`, and, where that is an answer asked again (`attempt`: it leaves the view once a right answer
+// follows, and a row out of the view is refused as `from`), the next (none: nothing comes after `m`).
+// A row the model sees only inside a fold is no point, unless it is the fold's last:
+// `{inside, before, last}` names the fold and the nearest rows that are points (null: none on that
+// side). null: `m` is not among the rows.
+export function rewindFrom(rows, folds, m) {
+  var all = tops(folds, function () { return true; });
+  var topOf = function (id) { return all.find(function (t) { return t.under.has(id); }); };
+  var seq = [], last = new Map();
+  rows.forEach(function (r) {
+    if (typeof r.id !== "number" || r.kind === "fold" || r.kind === "embed" || r.kind === "unembed") return;
+    var t = topOf(r.id);
+    if (!t) { seq.push({ id: r.id, fold: false, again: r.kind === "attempt" }); return; }
+    if (!last.has(t.id)) seq.push({ id: t.id, fold: true, again: false });
+    last.set(t.id, r.id);
+  });
+  var t = topOf(m);
+  var at = seq.findIndex(function (e) { return t ? e.fold && e.id === t.id : !e.fold && e.id === m; });
+  if (at < 0) return null;
+  if (t && last.get(t.id) !== m) {
+    var prev = at > 0 ? seq[at - 1] : null;
+    return { inside: t.id, before: prev === null ? null : prev.fold ? last.get(prev.id) : prev.id, last: at + 1 < seq.length ? last.get(t.id) : null };
+  }
+  var tries = [];
+  for (var i = at + 1; i < seq.length; i++) {
+    tries.push(seq[i].id);
+    if (!seq[i].again) break;
+  }
+  return { tries: tries };
+}
+// why a row inside a fold is no point, with the nearest ones that are, as the person reads it;
+// `said(id)`: the first words of that row
+export function rewindInside(plan, said) {
+  var near = [];
+  if (plan.before !== null) near.push("“" + said(plan.before) + "” before it");
+  if (plan.last !== null) near.push("“" + said(plan.last) + "”, the last one in it");
+  return "✕ this message is inside a summary the model reads in its place (fold " + plan.inside + "), so the conversation cannot go back to it." + (near.length > 0 ? " The nearest messages it can go back to: " + near.join(", or ") + "." : "");
+}
+// the first words of a history row, on one line
+export function rowSaid(row) {
+  var t = oneLine(row && row.head);
+  return t.length > 60 ? t.slice(0, 60) + "…" : t;
+}
+// the line that stands for `n` rows a rewind set aside; a press shows or hides them
+export function asideText(n, open) { return n + " row" + (n === 1 ? "" : "s") + " set aside · " + (open ? "hide" : "show"); }

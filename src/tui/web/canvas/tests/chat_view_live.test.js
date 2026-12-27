@@ -1855,3 +1855,132 @@ test("a page with no picture service shows the card's pictures by name", async (
   await drain();
   assert.deepEqual([thumbs(pg.root), cardNames(pg.root)], [[], ["a.png", "b.png"]]);
 });
+
+// BACK TO A MESSAGE (#1355)
+// a chat of two exchanges that folds as the chat would; `refuse`: its answer to every `context_fold`
+function rewindable(refuse) {
+  const pg = page();
+  const st = store();
+  ["first question", "first answer", "wrong question", "wrong answer"].forEach((t, i) => st.add(i % 2 ? "assistant" : "user", t, i % 2 ? undefined : "web"));
+  // the chat's whole rows (`rows`): the folds and the views stored with them
+  const whole = [];
+  const folds = [];
+  // what a `status` read says runs
+  const runs = { current: null };
+  const answer = (p) => {
+    if (p["type"] === "status") return runs;
+    if (p["type"] === "rows") return { rows: whole, next: null };
+    if (p["type"] === "history" && typeof p["fold"] === "number") {
+      const f = whole.find((r) => r.id === p["fold"]);
+      return { rows: st.rows.filter((r) => f.refs.includes(r.id)), next: null };
+    }
+    if (p["type"] === "context_fold") {
+      folds.push(p);
+      if (refuse) return refuse;
+      const at = st.rows.findIndex((r) => r.id === p["from"]);
+      if (at < 0) return { error: "context_fold: bad argument `from`", reason: "bad_arg", arg: "from" };
+      const id = st.rows.length + 1, refs = st.rows.slice(at).map((r) => r.id);
+      whole.push({ id, role: "user", kind: "fold", refs, body: p["summary"] }, { kind: "view", why: "context_fold", ids: st.rows.slice(0, at).map((r) => ({ id: r.id })).concat([{ id }]) });
+      st.rows.push({ id, role: "user", kind: "fold", head: "[fold " + id + "] " + p["summary"] });
+      return { folded: id, rows: refs.length, summarized: true };
+    }
+    return st.answer(p);
+  };
+  const v = pg.mount(answer);
+  const dialog = () => pg.root.getElementById("dialog");
+  const part = (name) => dialog().querySelectorAll('[data-part="' + name + '"]');
+  // "back to here" under the message that says `text`
+  const back = (text) => dialog().querySelectorAll(".who").find((w) => w.querySelector(".msg").textContent === text).querySelector('[data-part="rewind"]');
+  // the messages of the transcript itself, without the ones a line shows
+  const top = () => dialog().children.filter((n) => n.classList.contains("who")).map((w) => w.querySelector(".msg").textContent);
+  return { pg, st, v, whole, folds, runs, part, back, top };
+}
+
+test("back to here: asked first; then one context_fold from the row after the message, and one line stands for the rows set aside (#1355)", async () => {
+  const c = rewindable();
+  await drain();
+  assert.equal(c.part("rewind").length, 4, "every stored message offers it");
+  c.back("first answer").onclick();
+  assert.equal(c.part("rewind-ask").length, 1);
+  assert.ok(c.part("rewind-ask")[0].textContent.includes(chatState.REWIND_ASK));
+  // cancelled: nothing is sent
+  c.part("rewind-no")[0].onclick();
+  assert.equal(c.part("rewind-ask").length, 0);
+  assert.equal(c.folds.length, 0);
+  c.back("first answer").onclick();
+  c.part("rewind-yes")[0].onclick();
+  await drain();
+  assert.deepEqual(c.folds, [{ type: "context_fold", from: 3, summary: chatState.REWIND_TEXT }]);
+  assert.equal(c.pg.calls.filter((p) => p["type"] === "stop").length, 0, "no answer ran: nothing to stop");
+  assert.deepEqual(bubbles(c.pg.root), ["first question", "first answer"], "the rows after the message left the transcript");
+  assert.equal(c.part("rewind").length, 2);
+  const line = c.part("aside-line");
+  assert.deepEqual(line.map((l) => l.textContent), ["2 rows set aside · show"]);
+  assert.equal(c.part("aside-rows")[0].hidden, true);
+  // a press reads what was set aside from the chat and shows it; none of it offers a way back
+  line[0].onclick();
+  await drain();
+  assert.deepEqual(c.pg.calls.filter((p) => p["type"] === "history" && p["fold"] !== undefined), [{ type: "history", fold: 5 }]);
+  assert.equal(line[0].textContent, "2 rows set aside · hide");
+  assert.equal(c.part("aside-rows")[0].hidden, false);
+  assert.deepEqual(c.part("aside-rows")[0].querySelectorAll(".msg").map((m) => m.textContent), ["wrong question", "wrong answer"]);
+  assert.equal(c.part("aside-rows")[0].querySelectorAll('[data-part="rewind"]').length, 0);
+  line[0].onclick();
+  assert.equal(c.part("aside-rows")[0].hidden, true);
+  // the next exchange stands under the line
+  c.st.add("user", "right question", "web");
+  c.pg.reconnect();
+  await drain();
+  assert.deepEqual(c.top(), ["first question", "first answer", "right question"]);
+  assert.equal(c.part("aside").length, 1);
+  c.v.unmount();
+});
+
+test("back to here while an answer is written stops it first; a refusal is shown and nothing is set aside (#1355)", async () => {
+  const c = rewindable();
+  await drain();
+  c.runs.current = { phase: "thinking", send_id: "s", started_at: 5 };
+  c.pg.emit({ type: "status", phase: "thinking", source: "lead", client_id: "web_other", detail: { send_id: "s", started_at: 5 } });
+  await drain();
+  c.back("first question").onclick();
+  c.part("rewind-yes")[0].onclick();
+  await drain();
+  const sent = c.pg.calls.filter((p) => p["type"] === "stop" || p["type"] === "context_fold").map((p) => p["type"]);
+  assert.deepEqual(sent, ["stop", "context_fold"], "the stop goes first");
+  assert.equal(c.folds[0].from, 2);
+  c.v.unmount();
+
+  const r = rewindable({ error: "context_fold: a pass is running for lead", reason: "busy" });
+  await drain();
+  r.back("first answer").onclick();
+  r.part("rewind-yes")[0].onclick();
+  await drain();
+  assert.equal(r.folds.length, 1);
+  assert.ok(dialogText(r.pg.root).includes("✕ context_fold: a pass is running for lead"));
+  assert.equal(bubbles(r.pg.root).length, 4, "every row stays drawn");
+  assert.equal(r.part("aside").length, 0);
+  r.v.unmount();
+});
+
+test("a message the model reads only inside a summary is refused on the page, with the nearest that work; a summary is drawn as before (#1355)", async () => {
+  const c = rewindable();
+  // a pass folded the first three rows by itself, with the very words a rewind writes
+  c.whole.push({ id: 5, role: "user", kind: "fold", refs: [1, 2, 3], body: chatState.REWIND_TEXT }, { kind: "view", why: "fold", ids: [{ id: 5 }, { id: 4 }] });
+  c.st.rows.push({ id: 5, role: "user", kind: "fold", head: "[fold 5] " + chatState.REWIND_TEXT });
+  await drain();
+  c.pg.emit({ type: "status", phase: "done", source: "lead", detail: { send_id: "s", reason: "ok" } });
+  while (c.pg.t.fire() > 0) await drain();
+  assert.equal(c.part("aside").length, 0, "no rewind: who made the fold tells, not its words");
+  assert.deepEqual(bubbles(c.pg.root).slice(0, 4), ["first question", "first answer", "wrong question", "wrong answer"], "its rows stay drawn");
+  c.back("first answer").onclick();
+  c.part("rewind-yes")[0].onclick();
+  await drain();
+  assert.equal(c.folds.length, 0, "nothing was sent");
+  assert.ok(dialogText(c.pg.root).includes("✕ this message is inside a summary the model reads in its place (fold 5), so the conversation cannot go back to it. The nearest messages it can go back to: “wrong question”, the last one in it."), dialogText(c.pg.root));
+  // the fold's last row is a point: the row after the fold
+  c.back("wrong question").onclick();
+  c.part("rewind-yes")[0].onclick();
+  await drain();
+  assert.deepEqual(c.folds.map((f) => f.from), [4]);
+  c.v.unmount();
+});
