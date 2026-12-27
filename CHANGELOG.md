@@ -5,6 +5,7 @@ the wire protocol and on-disk `.fantastic/` format may change between releases.
 
 ## [Unreleased]
 
+- Fixed, exec (#1317): a terminal job is no longer held by a viewer that left. When a page that had acknowledged the job's output closed or lost its connection while the job was paused 100,000 characters behind, the program stayed blocked and the job never ended, also when something else still watched the agent. A watcher that leaves now clears the backlog until a viewer acknowledges again.
 - Fixed, memory: a running pipe job no longer holds 32 MiB for its two readers (now 64 KiB each), and a job's kept output costs little more than its 256 KiB of text: a finished job that printed short lines kept up to 28 MB until it was cleared.
 - Fixed, memory: files: `read` takes a file 1 MiB at a time and holds only the page asked for: a page of a 512 MB file cost over 600 MB while the call ran, and a binary file of that size was loaded whole to be refused.
 - Fixed, memory: files: a watch keeps one of each disk event that waits: a file written without a pause grew the process by about 160 bytes a write, without bound.

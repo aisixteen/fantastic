@@ -1036,6 +1036,40 @@ async fn stop_ends_a_job_whose_reader_is_paused() {
     assert_eq!(ended(&k, "term_p", jid).await, "stopped");
 }
 
+/// A viewer acks `id`'s terminal job, its backlog pauses the reader, and it detaches:
+/// the job must still reach its end with all it printed.
+async fn leaves_a_paused_reader(id: &str, another_stays: bool) {
+    let Some(py) = python() else { return };
+    let program = "import sys\nsys.stdout.write('x' * 500000 + '\\nLAST\\n')";
+    let tmp = TempDir::new().unwrap();
+    let k = kernel_with(&tmp, id, json!({})).await;
+    let viewer = AgentId::from("viewer_v");
+    let mut rx = watch_as_viewer(&k, id, viewer.as_str()).await;
+    tokio::spawn(async move { while rx.recv().await.is_some() {} });
+    if another_stays {
+        unacked_viewer(&k, id).await;
+    }
+    let jid = start_program(&k, id, &py, program).await;
+    paused(&k, id, jid).await;
+    k.unwatch(&AgentId::from(id), &viewer).await;
+    assert_ne!(ended(&k, id, jid).await, "stopped");
+    assert!(printed(&k, id, jid).await.contains("LAST"));
+}
+
+/// A viewer that acked and then left holds nothing: the reader its backlog paused reads
+/// on once it detaches, and the job reaches its end.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_viewer_that_leaves_frees_the_reader_it_paused() {
+    leaves_a_paused_reader("term_v1", false).await;
+}
+
+/// The same while another watcher of the agent stays, one that never took the job's
+/// output (a list of agents watches every one).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_viewer_that_leaves_frees_the_reader_while_another_watches() {
+    leaves_a_paused_reader("term_v2", true).await;
+}
+
 /// A terminal job ends when its command exits, though a process it left behind still
 /// holds the terminal.
 #[cfg(unix)]

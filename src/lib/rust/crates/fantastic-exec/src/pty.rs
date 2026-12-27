@@ -9,7 +9,7 @@
 //! truncated or interleaved), a bounded scrollback RING for re-attach, and VSCode's
 //! flow control (once a viewer acks the job's output, the reader pauses past
 //! [`HIGH_WATERMARK`] unacked chars; its `ack` resumes it under
-//! [`LOW_WATERMARK`]).
+//! [`LOW_WATERMARK`], and so does a watcher of the agent leaving).
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -130,6 +130,8 @@ pub async fn pump(
     let mut buf = vec![0u8; 4096];
     // the command's exit, once seen, and its code
     let mut exited: Option<Option<i32>> = None;
+    // each watcher of the agent that leaves; `None` once the agent itself is gone
+    let mut left = kernel.watchers_left(&owner);
     loop {
         // THE COMMAND'S EXIT IS NOT THE TERMINAL'S END: what it left running may hold
         // the terminal open. The job ends once all the command printed is read.
@@ -145,6 +147,20 @@ pub async fn pump(
         let read = tokio::select! {
             r = pty.master.read(&mut buf), if !paused => Some(r),
             () = pty.wake.notified(), if paused => None,
+            gone = watcher_left(&mut left) => {
+                // A WATCHER LEFT, and it may be the viewer that acked: a page that closed
+                // or a connection that dropped acks no more. What is printed is owed to no
+                // one until a viewer acks again, as after a replay.
+                if gone {
+                    let mut g = pty.lock();
+                    g.unacked = 0;
+                    g.grace = true;
+                    g.paused = false;
+                } else {
+                    left = None;
+                }
+                None
+            }
             s = child.wait(), if exited.is_none() => {
                 exited = Some(s.ok().and_then(jobs::exit_code));
                 None
@@ -201,6 +217,15 @@ pub async fn pump(
             None => child.wait().await.ok().and_then(jobs::exit_code),
         };
         end(&owner, job_id, ready, code, &pty, &kernel).await;
+    }
+}
+
+/// Until a watcher of the job's agent leaves (`true`), or the agent is gone (`false`);
+/// never, once it is.
+async fn watcher_left(left: &mut Option<tokio::sync::watch::Receiver<u64>>) -> bool {
+    match left {
+        Some(rx) => rx.changed().await.is_ok(),
+        None => std::future::pending().await,
     }
 }
 
