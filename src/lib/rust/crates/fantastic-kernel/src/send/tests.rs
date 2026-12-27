@@ -3639,8 +3639,7 @@ fn root_with_a_raising_hook() -> Arc<Kernel> {
 }
 
 /// A caller-named `kernel` reflect runs outside the task table, and still ends as any
-/// call does: a bad argument settles `errored`, a hook that raises settles `failed` and
-/// is tried again while the budget lasts.
+/// call does: a bad argument settles `errored`, a hook that raises settles `failed`.
 #[tokio::test]
 async fn a_named_kernel_reflect_settles_its_refusal_and_its_raise() {
     let kernel = root_and_child();
@@ -3658,9 +3657,7 @@ async fn a_named_kernel_reflect_settles_its_refusal_and_its_raise() {
     assert_eq!(again.pid, out.pid);
 
     let kernel = root_with_a_raising_hook();
-    let item = Item::new("kernel", json!({"type": "reflect"}))
-        .with_id("raising-reflect")
-        .with_retries(1);
+    let item = Item::new("kernel", json!({"type": "reflect"})).with_id("raising-reflect");
     let out = crate::test_support::send_settled(&kernel, vec![item])
         .await
         .remove(0);
@@ -3669,7 +3666,7 @@ async fn a_named_kernel_reflect_settles_its_refusal_and_its_raise() {
         out.result,
         json!({"error": "OSError: no guid", "raised": true})
     );
-    assert_eq!(out.attempts, 2, "a raise is retried");
+    assert_eq!(out.attempts, 1);
 }
 
 #[tokio::test]

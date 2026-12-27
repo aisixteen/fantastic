@@ -306,6 +306,7 @@ pub async fn answer(who: &AgentId, a: AnswerInquiry, kernel: &Arc<Kernel>) -> Va
         Err(r) => return r,
     };
     let Some(asker) = q.asker.clone() else {
+        reopen(kernel, who, at, q);
         return refusal(
             refusal::NOT_FOUND,
             refusal::text("answer_inquiry.no_asker", &[("who", &who.to_string())]),
@@ -581,15 +582,23 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_question_the_operator_asked_has_no_agent_to_answer() {
+    async fn a_question_the_operator_asked_has_no_agent_to_answer_and_stays_open() {
         let k = Arc::new(Kernel::new());
         let who = holder(&k, "inq_operator");
-        asked(&k, &who, None, 7).await;
+        for (asker, re) in [(Some("boss"), 6), (None, 7), (Some("boss"), 8)] {
+            assert_eq!(asked(&k, &who, asker, re).await["re"], re);
+        }
+        let before = stored(&k, &who);
         let r = answer(&who, yes(7), &k).await;
         assert_eq!(r["reason"], refusal::NOT_FOUND);
         assert_eq!(
             r["error"],
             "inq_operator: answer_inquiry: the inquiry has no asker to answer"
+        );
+        assert_eq!(
+            stored(&k, &who),
+            before,
+            "refused: still open, in its place"
         );
     }
 
