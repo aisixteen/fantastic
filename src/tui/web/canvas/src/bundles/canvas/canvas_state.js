@@ -4,7 +4,7 @@
 // `canvas.js` reads its inputs off the page, calls these and binds what they return.
 
 import { exactLine } from "./action_popup.js";
-import { layoutFor, ordered } from "./layout.js";
+import { MOBILE_MAX_WIDTH, layoutFor, ordered } from "./layout.js";
 import { VIEW_MODES, cameraAfterCol, effectiveMode, fitRect, fitTarget, guestKey } from "./view_mode.js";
 import { nameOf } from "../files/paths.js";
 
@@ -70,17 +70,85 @@ export const groupPresetOf = (p) => p?.records?.group ?? null;
 
 // ─── the model: the canvas as its state and events say, and fit's pick ───
 
-/** The model before any state: no cell, the `auto` terminal. */
-export const EMPTY = { cells: new Map(), order: [], terminal: "auto", picked: null, docked: new Map() };
+/** The model before any state: no cell, the `auto` terminal, no file opened. */
+export const EMPTY = { cells: new Map(), order: [], terminal: "auto", picked: null, docked: new Map(), opened: null };
 
-/** The model a `state` reply gives; fit's pick is `picked` (a state reply does not change it). */
-export const modelOf = (s, picked, docked = EMPTY.docked) => ({
-  cells: new Map(s.cells.map((c) => [c.id, c])),
-  order: s.order,
-  terminal: s.terminal_renderer,
-  picked,
-  docked,
-});
+/** The model a `state` reply gives; fit's pick is `picked` and the opened file `opened` (a state reply changes neither,
+ *  but an opened file whose view is not in the reply is opened no more). */
+export const modelOf = (s, picked, docked = EMPTY.docked, opened = null) => {
+  const cells = new Map(s.cells.map((c) => [c.id, c]));
+  return { cells, order: s.order, terminal: s.terminal_renderer, picked, docked, opened: stillOpened(cells, opened) };
+};
+
+// ─── a file opened (#1374) ────────────────────────────────────────
+//
+// `opened` is the file the person opened from a chat's Open button or from the file list, as the
+// page remembers it (never stored): {id, path, beside, before, among, at, showed}. `id` is the view cell
+// that shows it, `path` its project path, `before` what the pane showed at the click ({picked,
+// camera}), `among` and `at` the files of the card it was opened from and its place among them.
+// `beside`: it was opened from a chat, so a wide pane shows it beside that chat. `showed`: the views that
+// were made or shown for it and the files opened in its place before it (`how.fresh`): under 768px they
+// stay out of the column's dock, and Back hides them again, so the column is as it was.
+
+/** The pane width from which a file opened from a chat stands beside the chat; in a narrower pane it stands in the
+ *  chat's place. The page's one breakpoint (`MOBILE_MAX_WIDTH`), applied to the pane: each of the two gets half of it. */
+export const BESIDE_MIN_WIDTH = MOBILE_MAX_WIDTH;
+
+/** `opened` while its view is a cell that is not hidden; null once it is not. */
+export const stillOpened = (cells, opened) => (opened === null || cells.get(opened.id)?.place.hidden === false ? opened : null);
+
+/** The `opened` of a model whose cells became `cells` (nothing for a model that holds none). */
+const openedIn = (m, cells) => (m.opened === null || m.opened === undefined ? {} : { opened: stillOpened(cells, m.opened) });
+
+/** The model with the view `id` of file `path` opened: what the pane showed before stays what it was at the first
+ *  open (`before` is used when none is open). `how` is {beside, among, at}. */
+export function openedOf(m, id, path, how, before) {
+  const among = Array.isArray(how.among) && how.among.includes(path) ? how.among : [path];
+  const had = m.opened?.showed ?? [];
+  const showed = how.fresh === true && !had.includes(id) ? [...had, id] : had;
+  return { ...m, opened: { id, path, beside: how.beside === true, before: m.opened?.before ?? before, among, at: among.indexOf(path), showed } };
+}
+
+/** The mark of the browser history's entry that stands for an opened file (its `state`). */
+export const FILE_ENTRY = "fantasticFile";
+
+/** ONE HISTORY ENTRY WHILE A FILE IS OPEN: what the page does to the browser's history when a file is `open` or not and
+ *  the history stands on a file's entry or not (`onEntry`): `push` one when a file opened, step `back` off it when the
+ *  file was closed by the page (its Back button, a pick elsewhere) or none is open on it (after a reload, a step
+ *  forward), so no dead entry is left; null: they agree. */
+export const historyStep = (open, onEntry) => (open && !onEntry ? "push" : !open && onEntry ? "back" : null);
+
+/** The browser stepped in its history by itself (`popstate`): off the file's entry while a file is open is the
+ *  browser's own Back, which closes the file (`close`); anything else is put right as `historyStep` says. */
+export const poppedStep = (open, onEntry) => (open && !onEntry ? "close" : historyStep(open, onEntry));
+
+/** What the opened file's preview is told of it (`files_vm.js` `navOf`): its path and its place among its card's files. */
+export const openedBar = (op) => (op === null ? null : { path: op.path, among: op.among, at: op.at });
+
+/** What a renderer asked the page to open (`ctx.page.open({path, dir?, among?})`): a folder to show in the file list
+ *  (`dir`), or a file to open beside the chat with the files it is one of. */
+export const pathAsk = (t) => (t.dir === true ? { dir: t.path } : { file: t.path, how: { beside: true, among: Array.isArray(t.among) ? t.among.filter((p) => typeof p === "string") : [] } });
+
+/** THE PAGE HOST'S OPEN (`RenderersOptions.open`): a path is the canvas page's own to open (`path`), an agent the
+ *  entrypoint's (`agent`: at its URL; absent: this page opens none). */
+export const hostOpenOf = (agent, path) => (target) => {
+  if (typeof target !== "string") return path(target);
+  if (agent === undefined) throw new Error("ctx.page.open: no mounter took it, and this page host opens no agent");
+  return agent(target);
+};
+
+/** THE VIEW A CARD'S SMALL PICTURES ARE READ THROUGH (`ctx.page.picture`): the `create` of a folder view of project
+ *  folder `dir`, from the presets' `file` record; null with no presets. The canvas places it; the page hides it. */
+export const readerMake = (records, dir) => (records?.file === undefined ? null : { type: "create", record: fileRecord(records.file, "dir", dir) });
+
+/** Back from the opened file: the model with none opened and fit's pick as it was before (null: none is open).
+ *  `tidy` (the column view under 768px): the views shown for it are hidden again, so the column is as it was. */
+export function closedOf(m, tidy = false) {
+  if (m.opened === null) return null;
+  const cells = new Map(m.cells);
+  for (const id of tidy ? m.opened.showed : []) if (cells.has(id)) cells.set(id, { ...cells.get(id), place: { ...cells.get(id).place, hidden: true } });
+  return { ...m, cells, opened: null, picked: m.opened.before.picked };
+}
 
 /** The canvas's event `p` applied to `m` (`frame`, `redraw`, `drop`, `canvas`; any other is nothing). */
 export function heard(m, p) {
@@ -91,7 +159,7 @@ export function heard(m, p) {
       if (c === null) return none;
       const cells = new Map(m.cells).set(c.id, c);
       const order = m.order.includes(c.id) ? m.order : [...m.order, c.id];
-      return { model: { ...m, cells, order }, draw: true, remount: null };
+      return { model: { ...m, cells, order, ...openedIn(m, cells) }, draw: true, remount: null };
     }
     case "redraw": {
       const id = p["id"];
@@ -106,7 +174,7 @@ export function heard(m, p) {
       if (typeof id !== "string") return none;
       const cells = new Map(m.cells);
       cells.delete(id);
-      return { model: { ...m, cells, order: m.order.filter((x) => x !== id), picked: m.picked === id ? null : m.picked }, draw: true, remount: null };
+      return { model: { ...m, cells, order: m.order.filter((x) => x !== id), picked: m.picked === id ? null : m.picked, ...openedIn(m, cells) }, draw: true, remount: null };
     }
     case "canvas": {
       const next = { ...m };
@@ -202,6 +270,23 @@ export function planOf(m, mode, pane, narrow = false) {
   // column, drawn as fit draws it; a picked cell, or none, or a wide tab, leaves col its dock of the shown cells.
   const pick = m.picked === null ? null : (m.docked.get(m.picked) ?? m.picked);
   const fitId = mode === "fit" ? fitTarget(pick, shown) : mode === "col" && narrow && colGuest(m, pick) ? pick : null;
+  // A FILE OPENED (#1374). In fit it stands BESIDE what fit shows when it was opened from a chat and the pane is wide
+  // enough for two (`besideId`); else it is drawn OVER what fit shows (`overId`), in its place. Under 768px it is drawn
+  // over the column (the picked guest, or the dock of the cells). What it is drawn over stays mounted under it (its
+  // frame `covered`, the dock as it is), so Back finds the chat as it was: its place, its draft, nothing read again.
+  // Fit's own pick (a file opened from the list) is drawn as before, and outside these it is a cell like any other.
+  const op = m.opened === null || m.opened === undefined ? null : (m.docked.get(m.opened.id) ?? m.opened.id);
+  let besideId = null;
+  let overId = null;
+  if (op !== null && shown.includes(op) && op !== fitId) {
+    if (mode === "fit") {
+      if (m.opened.beside && pane.width >= BESIDE_MIN_WIDTH) besideId = op;
+      else overId = op;
+    } else if (mode === "col" && narrow) overId = op;
+  }
+  const extra = besideId ?? overId;
+  // the views shown for the opened file are no columns of the dock it is drawn over: the dock stays as it was
+  const showed = overId !== null ? m.opened.showed : [];
   const known = new Map(m.cells);
   if (fitId !== null && !known.has(fitId)) known.set(fitId, guestOf(fitId));
   // VIEWED FULL: one maximized shown cell fills the page (not in fit)
@@ -216,18 +301,29 @@ export function planOf(m, mode, pane, narrow = false) {
     free[id] = { x: p.x, y: p.y, width: p.w, height: p.h };
   }
   if (fitId !== null) free[fitId] = fitRect(pane.width, pane.height);
+  // the two share the pane's width in halves: the chat the left one, the file the right one
+  if (besideId !== null) {
+    const all = free[fitId];
+    const left = Math.floor(all.width / 2);
+    free[fitId] = { ...all, width: left };
+    free[besideId] = { ...all, x: all.x + left, width: all.width - left };
+  }
+  if (overId !== null) free[overId] = fitRect(pane.width, pane.height);
   const mins = new Set(shown.filter((id) => cell(id).place.min));
   const rects = free;
-  const frames = (asDock ? [] : members).map((id) => {
+  // the opened file's frame is the last one: on top of what it is drawn over
+  const drawn = [...(asDock ? [] : members).filter((id) => id !== extra), ...(extra !== null ? [extra] : [])];
+  const frames = drawn.map((id) => {
     const c = known.get(id);
     return {
       id,
       cell: c,
       key: keyOf(m, id),
       rect: rects[id],
-      minimized: fullId === null && mins.has(id),
+      minimized: fullId === null && mins.has(id) && id !== extra,
       full: id === fullId && fitId === null,
       max: id === fullId ? "⤡" : "⤢",
+      covered: overId !== null && id !== overId,
     };
   });
   const viewedFull = fullId !== null && fitId === null;
@@ -235,12 +331,14 @@ export function planOf(m, mode, pane, narrow = false) {
     mode,
     layout,
     fitId,
+    besideId,
+    overId,
     fullId,
     frames,
     rects,
-    dock: asDock ? shown : null,
+    dock: asDock ? shown.filter((id) => id !== overId && !showed.includes(id)) : null,
     fullView: viewedFull,
-    fit: fitId !== null,
+    fit: fitId !== null || overId !== null,
     hash: viewedFull ? `#${encodeURIComponent(fullId)}` : "",
     hint: viewedFull ? titleOf(cell(fullId)) : null,
   };

@@ -231,3 +231,30 @@ test("disposed, it lets go of every watch", async () => {
   await settle();
   assert.equal(b.watched.size, 0);
 });
+
+// ─── the opened file's bar (#1374) ─────────────────────────────────
+
+test("the preview pinned to the opened file shows Back and its place among the card's files; any other preview shows neither", async () => {
+  const went = [];
+  const files = new FilesVM({ back: () => went.push("back"), openAmong: (p) => went.push(p) });
+  const b = disk();
+  const pinned = new PreviewVM({ bridge: b, hub: new WatchHub(b, b.subscribe), selfId: "pv1", persist: () => {}, files, state: { pinned: "a.txt" } });
+  const other = new PreviewVM({ bridge: b, hub: new WatchHub(b, b.subscribe), selfId: "pv2", persist: () => {}, files, state: { pinned: "pic.png" } });
+  const following = new PreviewVM({ bridge: b, hub: new WatchHub(b, b.subscribe), selfId: "pv3", persist: () => {}, files, state: {} });
+  files.select({ path: "a.txt", agent: null });
+  await settle();
+  assert.equal(pinned.header.value.nav, null, "no file is opened");
+  files.opened.value = { path: "a.txt", among: ["pic.png", "a.txt", "docs/readme.md"], at: 1 };
+  assert.deepEqual(pinned.header.value.nav, { label: "2 of 3", prev: "pic.png", next: "docs/readme.md" });
+  assert.equal(other.header.value.nav, null);
+  assert.equal(following.header.value.nav, null, "a preview that follows the tree is not the opened file's");
+  pinned.back();
+  pinned.openAmong("docs/readme.md");
+  assert.deepEqual(went, ["back", "docs/readme.md"]);
+  // a file opened alone (from the file list): Back only
+  files.opened.value = { path: "a.txt", among: ["a.txt"], at: 0 };
+  assert.deepEqual(pinned.header.value.nav, { label: "", prev: null, next: null });
+  files.opened.value = null;
+  assert.equal(pinned.header.value.nav, null);
+  for (const vm of [pinned, other, following]) vm.dispose();
+});

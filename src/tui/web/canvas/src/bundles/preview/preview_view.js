@@ -32,7 +32,7 @@ function highlightedFile(src, name, into) {
 const gutterOf = (text) => Array.from({ length: text.split("\n").length }, (_, i) => String(i + 1)).join("\n");
 
 /** The parts the preview draws (`data-part`, #921): the text of the file it shows, a Markdown file drawn, and its Source chip. */
-export const PARTS = ["preview-code", "preview-markdown", "preview.source"];
+export const PARTS = ["preview-code", "preview-markdown", "preview.source", "preview.back", "preview.prev", "preview.next", "preview.pos"];
 
 /** Draw `vm`'s bar, note and body into `h` (again on every change of a signal they read). */
 function render(h, vm) {
@@ -51,7 +51,23 @@ function render(h, vm) {
     s.textContent = " · live";
     h.title.appendChild(s);
   }
-  for (const c of [...h.bar.querySelectorAll(".pv-chip")]) c.remove();
+  for (const c of [...h.bar.querySelectorAll(".pv-chip, .pv-pos")]) c.remove();
+  // THE OPENED FILE (#1374): Back first in the bar, then the previous and the next file of its card
+  if (bar.nav !== null) {
+    const nav = [part(chip(h.bar, "← Back", "back to what was shown before this file", () => vm.back()), "preview.back")];
+    if (bar.nav.label !== "") {
+      const pos = document.createElement("span");
+      pos.className = "pv-pos";
+      pos.dataset["part"] = "preview.pos";
+      pos.textContent = bar.nav.label;
+      nav.push(
+        part(chip(h.bar, "‹", "the previous file", () => bar.nav.prev !== null && vm.openAmong(bar.nav.prev), bar.nav.prev === null ? "off" : ""), "preview.prev"),
+        pos,
+        part(chip(h.bar, "›", "the next file", () => bar.nav.next !== null && vm.openAmong(bar.nav.next), bar.nav.next === null ? "off" : ""), "preview.next"),
+      );
+    }
+    h.bar.prepend(...nav);
+  }
   if (bar.modeChip !== null) chip(h.bar, bar.modeChip.text, bar.modeChip.title, () => void vm.toggleMode());
   chip(h.bar, "Pin", bar.pinned ? "pinned: click to follow the tree again" : "pin this preview to what it shows", () => void vm.togglePin(), bar.pinned ? "active" : "");
   if (bar.sourceChip !== null) chip(h.bar, "Source", "show the Markdown source", () => vm.setSource(!bar.sourceChip.active), bar.sourceChip.active ? "active" : "").dataset["part"] = "preview.source";
@@ -79,6 +95,12 @@ function chip(parent, text, title, onClick, cls = "") {
   });
   parent.appendChild(b);
   return b;
+}
+
+/** `el` as the part `name` (`data-part`). */
+function part(el, name) {
+  el.dataset["part"] = name;
+  return el;
 }
 
 function message(body, cls, text) {

@@ -33,3 +33,8 @@ export const filesShown = () => current().shown();
 
 /** The canvas says something changed: draw every tree again. */
 export const renderFileTrees = () => current().renderAll();
+
+/** The canvas says which file is opened (#1374): its preview draws Back, and its place among its card's files. */
+export const fileOpened = (o) => {
+  current().opened.value = o;
+};

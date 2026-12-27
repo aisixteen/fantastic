@@ -1,4 +1,5 @@
 import { norm, parentOf } from "../files/paths.js";
+import { codePaths, foundPaths } from "./found_paths.js";
 import { highlighted, langNamed } from "./highlight.js";
 import { drawMath } from "./math.js";
 
@@ -589,6 +590,9 @@ const DRAWN = new WeakMap();
  *   open    called with the project path of a link to a file; absent: such a link is its text
  *   image   called with the `img` of a project's image and its path; absent: an image is its source
  *   code    called with the element of each code span
+ *   path    called with an element and the file paths found in its text (`found_paths.js`, #1374): a `span` around
+ *           one path in running text, a code span, or a code block (`pre`). What the hook adds there is marked with
+ *           `unread`, so a copy gives the text as it was written. Absent: no path is looked for
  */
 export function renderMarkdown(ast, doc, hooks, root = doc.createElement("div")) {
   let had = DRAWN.get(root);
@@ -674,11 +678,24 @@ function drawer(doc, hooks) {
     hooks.image(img, rel);
     return img;
   };
-  const inline = (xs, parent) => {
+  // running text with the paths found in it each in a span of its own, handed to the hook
+  const pathText = (v, parent) => {
+    let at = 0;
+    for (const f of foundPaths(v)) {
+      if (f.start > at) parent.appendChild(doc.createTextNode(v.slice(at, f.start)));
+      const span = el("span", parent, "md-path");
+      span.appendChild(doc.createTextNode(v.slice(f.start, f.end)));
+      hooks.path(span, [f]);
+      at = f.end;
+    }
+    if (at < v.length || at === 0) parent.appendChild(doc.createTextNode(v.slice(at)));
+  };
+  const inline = (xs, parent, inLink = false) => {
     for (const x of xs) {
       switch (x.t) {
         case "text":
-          parent.appendChild(doc.createTextNode(x.v));
+          if (hooks.path === undefined || inLink) parent.appendChild(doc.createTextNode(x.v));
+          else pathText(x.v, parent);
           break;
         case "br":
           read(el("br", parent), x.src, "", true);
@@ -686,12 +703,16 @@ function drawer(doc, hooks) {
         case "em":
         case "strong":
         case "del":
-          inline(x.c, read(el(x.t, parent), x.src));
+          inline(x.c, read(el(x.t, parent), x.src), inLink);
           break;
         case "code": {
           const c = read(el("code", parent), x.src);
           c.textContent = x.v;
           hooks.code?.(c);
+          if (hooks.path !== undefined && !inLink) {
+            const found = codePaths(x.v);
+            if (found.length > 0) hooks.path(c, found);
+          }
           break;
         }
         case "math":
@@ -701,7 +722,7 @@ function drawer(doc, hooks) {
           read(image(x, parent), x.src, "", true);
           break;
         case "link":
-          inline(x.c, read(link(x, parent), x.src));
+          inline(x.c, read(link(x, parent), x.src), true);
           break;
       }
     }
@@ -735,6 +756,10 @@ function drawer(doc, hooks) {
         const lang = langNamed(b.lang);
         if (lang === "plain" || b.v.length > HIGHLIGHT_MAX) code.textContent = b.v;
         else highlighted(b.v, lang, doc, code);
+        if (hooks.path !== undefined) {
+          const found = foundPaths(b.v);
+          if (found.length > 0) hooks.path(pre, found);
+        }
         return pre;
       }
       case "math":
@@ -776,9 +801,17 @@ function drawer(doc, hooks) {
 
 // ─── a copy of what is drawn ─────────────────────────────────────────────
 
+/** `node` is the page's own (a button a hook put beside a path): no part of the text, so a copy leaves it out. */
+export const unread = (node) => {
+  READ.set(node, { src: "", join: "", whole: true, none: true });
+  return node;
+};
+
 /** What `range` holds of `node`: `{v, all}` — the text, and whether that is all of it; null when it holds none, undefined when there is nothing to hold. */
 function taken(node, range) {
   const known = READ.get(node);
+  // the page's own node (`unread`): there is nothing of the text in it
+  if (known?.none === true) return undefined;
   if (node.nodeType === 3) {
     if (node.length === 0) return undefined;
     if (!range.intersectsNode(node)) return null;

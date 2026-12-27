@@ -5,12 +5,15 @@ import { onMac } from "./viewer.js";
 import { CELL_MENU, closeIntent } from "./cell_menu.js";
 import { trackDrag } from "./frame_controls.js";
 import { SIDEBAR_TOPIC, VIEW_MODES, effectiveMode, fitSelect } from "./view_mode.js";
-import { DROP_SLOT, headOf, landSteps, makeOf, mcpMake, menuAt, presetsOf, groupPresetOf, pressedOf, remade, sideHidden, sideOverlayOf, titleOf, wentWith } from "./canvas_state.js";
+import { DROP_SLOT, hostOpenOf, openedBar, headOf, landSteps, makeOf, mcpMake, menuAt, presetsOf, groupPresetOf, pressedOf, remade, sideHidden, sideOverlayOf, titleOf, wentWith } from "./canvas_state.js";
 import { CanvasVM } from "./canvas_vm.js";
+import { mountFileHistory } from "./opened_file.js";
 import { createDocking } from "./dock_page.js";
 import { mountCutText } from "./cut_text.js";
 import { DRAG_MIME, boxCentre, decodeDrag, dropPlan, openedItems, worldAt } from "../files/drag.js";
-import { filesShown, renderFileTrees, setFilesDeps } from "../files/files_deps.js";
+import { fileOpened, filesShown, renderFileTrees, setFilesDeps } from "../files/files_deps.js";
+import { pageStat } from "../files/page_stat.js";
+import { pagePicture } from "../files/page_picture.js";
 import { mountFiles } from "../files/files_view.js";
 import { mountPreview } from "../preview/preview_view.js";
 import { mountBackground } from "../backgrounds/background_view.js";
@@ -350,6 +353,10 @@ export async function mountCanvas(o) {
     dock: (ctx) => dock.service(ctx),
     files: (ctx, opts) => mountFiles(ctx, opts),
     preview: (ctx, opts) => mountPreview(ctx, opts),
+    // is a path there (#1374): the agents list's own listing, asked by the page
+    stat: (paths) => stat(paths),
+    // a picture file's bytes for a card's small picture (#1374), read through a folder view of this canvas
+    picture: (path) => picture(path),
     onReconnect: (fn) => {
       reconnects.add(fn);
       return () => reconnects.delete(fn);
@@ -363,7 +370,8 @@ export async function mountCanvas(o) {
     const p = vm.model.value.cells.get(id)?.place;
     return p === undefined ? null : { x: p.x, y: p.y };
   };
-  const renderers = new Renderers({ calls: ws, bus, canvas: CANVAS, services, placeOf, ...(o.open !== undefined ? { open: o.open } : {}) });
+  // THE PAGE HOST'S OPEN: a path is this page's to open (#1374, `openPath`), an agent the entrypoint's
+  const renderers = new Renderers({ calls: ws, bus, canvas: CANVAS, services, placeOf, open: hostOpenOf(o.open, (t) => openPath(t)) });
   // a renderer the canvas says came again (its `redraw`): every frame of it mounts the new module
   effect(() => {
     const r = vm.remount.value;
@@ -391,6 +399,19 @@ export async function mountCanvas(o) {
     }));
   /** the sidebar's id, once the presets named it */
   let sidebar = null;
+  // is a path there: asked of the agents list (the page's file list), once it said it is ready
+  const stat = pageStat({
+    list: () => vm.whenList(),
+    reflect: (id) => ws.reflect(id),
+    call: (id, payload) => ws.call(id, payload),
+    filesId: async () => (await presets())?.records?.file?.["bridge"],
+  });
+  const picture = pagePicture({
+    view: (dir) => vm.readerOf(dir, presets),
+    call: (id, payload) => ws.call(id, payload),
+    url: (bytes, type) => URL.createObjectURL(new Blob([bytes], { type })),
+    revoke: (url) => URL.revokeObjectURL(url),
+  });
   // ─── the sidebar: the agent the presets name, its own renderer, when the page may draw it ───
   void (async () => {
     const id = (await presets())?.sidebar;
@@ -610,11 +631,16 @@ export async function mountCanvas(o) {
       for (const [part, on] of pressedOf(v)) f.el.querySelector(`:scope > .frame-head [data-part="${part}"]`)?.setAttribute("aria-pressed", String(on));
       const max = f.el.querySelector(":scope > .frame-head .max");
       if (max) max.textContent = v.max;
+      // the opened file beside the chat (#1374)
+      f.el.classList.toggle("beside", v.id === plan.besideId);
+      // what the opened file is drawn over stays mounted under it, unseen
+      f.el.classList.toggle("covered", v.covered);
     }
+    canvas.classList.toggle("file-over", plan.overId !== null);
     canvas.classList.toggle("full-view", plan.fullView);
     canvas.classList.toggle("fit", plan.fit);
     // the address names the cell viewed full (`#<id>`), and nothing once it is back (fit keeps none)
-    if (typeof history !== "undefined" && location.hash !== plan.hash) history.replaceState(null, "", `${location.pathname}${location.search}${plan.hash}`);
+    if (typeof history !== "undefined" && location.hash !== plan.hash) history.replaceState(history.state, "", `${location.pathname}${location.search}${plan.hash}`);
     fullHint.hidden = plan.hint === null;
     if (plan.hint !== null) fullName.textContent = plan.hint;
     renderFileTrees();
@@ -644,6 +670,9 @@ export async function mountCanvas(o) {
     fresh: () => false,
     freshIds: () => [],
     deleteAgent: (id) => vm.remove(id),
+    // the opened file's preview (#1374): Back, and another file of its card in its place
+    back: () => void vm.back(),
+    openAmong: (path) => void vm.openAmong(path, makeView).then(flash),
     mountAgentView: async (id, el) => {
       const off = renderers.embed(id, el);
       return { unmount: off };
@@ -717,6 +746,15 @@ export async function mountCanvas(o) {
     const at = boxCentre(canvas.getBoundingClientRect());
     return (await land([it], at.x, at.y))[0];
   };
+
+  // A RENDERER OPENS A PATH (`ctx.page.open({path, dir?, among?})`, #1374: a chat's Open button, its files card). A
+  // file: its view, beside the chat that asked or in its place, with Back in its preview. A folder (`dir`): shown in
+  // the page's file list (`vm.openPath`).
+  const openPath = (t) => void vm.openPath(t, makeView).then(flash);
+  // THE OPENED FILE (#1374): its preview is told (Back, its place among its card's files), and the browser's history
+  // holds one entry while a file is open, so the browser's own Back closes it as the button does (`opened_file.js`)
+  effect(() => fileOpened(openedBar(vm.opened.value)));
+  mountFileHistory(window, vm);
 
   // VIEW GROUPS (#1099): the docks' layouts, the drops on a cell and the column view as a dock (`dock_page.js`)
   const dock = createDocking({

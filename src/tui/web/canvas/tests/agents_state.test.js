@@ -287,3 +287,34 @@ test("the files agent serves another folder: the list takes its name, and watche
   }
   vm.dispose();
 });
+
+// ─── a folder shown among the files (#1374) ───────────────────────
+
+test("show_dir: the folder and every folder above it open, the others stay; not for another list, not another message", () => {
+  assert.deepEqual(plain(api.shownDir({ docs: true, old: false }, { type: "show_dir", path: "plots/out/run 1" }, "me")), {
+    filesOn: true,
+    open: { docs: true, old: false, plots: true, "plots/out": true, "plots/out/run 1": true },
+    selPath: "plots/out/run 1",
+  });
+  assert.deepEqual(plain(api.shownDir({}, { type: "show_dir", path: "", to: "me" }, "me")), { filesOn: true, open: {}, selPath: "" });
+  assert.equal(api.shownDir({}, { type: "show_dir", path: "plots", to: "other" }, "me"), null);
+  assert.equal(api.shownDir({}, { type: "show_dir" }, "me"), null);
+  assert.equal(api.shownDir({}, { type: "restore", state: {} }, "me"), null);
+  assert.equal(api.shownDir({}, null, "me"), null);
+});
+
+test("the page shows a folder: the files turn on, its folders are read and watched, its row is marked, the agent stays selected", async () => {
+  const { kernel, bus: b, vm } = make();
+  await flush();
+  b.say({ type: "restore", state: { selected: "lead" } });
+  b.say({ type: "show_dir", to: "agents", path: "plots/out" });
+  await flush();
+  assert.equal(vm.filesOn.value, true);
+  assert.deepEqual(plain(vm.open.value), { plots: true, "plots/out": true });
+  assert.equal(vm.selPath.value, "plots/out");
+  assert.equal(vm.selected.value, "lead");
+  const sent = kernel.sent("agents").filter((p) => p.type === "list" || p.type === "watch_path").map((p) => `${p.type} ${p.path}`).sort();
+  assert.deepEqual(sent, ["list .", "list plots", "list plots/out", "watch_path .", "watch_path plots", "watch_path plots/out"]);
+  // the list keeps what it shows now, as after a click on a folder
+  assert.deepEqual(b.posts[b.posts.length - 1][1].state.open, { plots: true, "plots/out": true });
+});
