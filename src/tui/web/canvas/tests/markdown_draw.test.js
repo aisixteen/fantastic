@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { bare } from "./markdown_ast.js";
-import { parseInline, parseMarkdown, renderMarkdown, selectedSource } from "../src/bundles/markdown/markdown.js";
+import { parseInline, parseMarkdown, renderMarkdown, selectedSource, unread } from "../src/bundles/markdown/markdown.js";
 
 // MARKDOWN AND MATH IN A MESSAGE (#1353): each way to mark a formula, what a message being written
 // looks like at each length, markup as text, a wrong formula as its source, and a copy that gives
@@ -278,4 +278,72 @@ test("a copy of a table's rows and of a wrong formula is what was written", () =
   const root = draw(md);
   assert.equal(selectedSource(root, md, range(root, "a", "2")), "| a | b |\n|---|--:|\n| **1** | 2 |");
   assert.equal(selectedSource(root, md, range(root, "\\frac", "}$")), "\\frac{a}$");
+});
+
+// ─── the paths in a message (#1374) ────────────────────────────────────────
+
+/** `md` drawn with the `path` hook, which puts a button named Open after (in a code block: into) the element it is handed. */
+function withPaths(md, root) {
+  const calls = [];
+  const out = renderMarkdown(parseMarkdown(md), doc, {
+    path: (e, found) => {
+      calls.push({ tag: e.tagName, text: e.textContent, paths: found.map((f) => f.path + (f.line !== undefined ? `:${f.line}` : "")) });
+      const b = unread(new E("button"));
+      b.appendChild(new T("Open"));
+      if (e.tagName === "pre") e.appendChild(b);
+      else {
+        const all = e.parentNode.childNodes;
+        b.parentNode = e.parentNode;
+        all.splice(all.indexOf(e) + 1, 0, b);
+      }
+    },
+  }, root);
+  return { root: out, calls };
+}
+
+test("the path hook is called for a path in running text, in a code span and in a code block", () => {
+  const md = "The plot is /work/plots/a.png, and **/work/b/c.md** too.\n\nSee `/work/my plots/d e.png` and `ls -la`.\n\n```\nTraceback: /work/src/run.py:42\n```\n\n- an item: plots/f.png\n\n| a |\n|---|\n| /work/t/u.csv |";
+  const { root, calls } = withPaths(md);
+  assert.deepEqual(calls, [
+    { tag: "span", text: "/work/plots/a.png", paths: ["/work/plots/a.png"] },
+    { tag: "span", text: "/work/b/c.md", paths: ["/work/b/c.md"] },
+    { tag: "code", text: "/work/my plots/d e.png", paths: ["/work/my plots/d e.png"] },
+    { tag: "pre", text: "Traceback: /work/src/run.py:42", paths: ["/work/src/run.py:42"] },
+    { tag: "span", text: "plots/f.png", paths: ["plots/f.png"] },
+    { tag: "span", text: "/work/t/u.csv", paths: ["/work/t/u.csv"] },
+  ]);
+  assert.equal(root.cls("md-path").length, 4);
+});
+
+test("a path inside a link, and a web address, are handed to no hook", () => {
+  assert.deepEqual(withPaths("[the file /work/a/b.md](https://example.org/x/y.md) and https://example.org/a/b.png").calls, []);
+});
+
+test("with no path hook the drawing is what it was: no span, the same text", () => {
+  const md = "The plot is /work/plots/a.png and `/work/b/c.md`.";
+  const plain = draw(md);
+  assert.equal(plain.cls("md-path").length, 0);
+  assert.equal(plain.all("p")[0].childNodes.length, 3, "the words, the code span, the full stop");
+  assert.equal(plain.textContent, "The plot is /work/plots/a.png and /work/b/c.md.");
+});
+
+test("a copy of a message with Open buttons gives its source, with no Open in it", () => {
+  const md = "The plot is /work/plots/a.png and `/work/b/c.md` here.\n\n```\n/work/src/run.py:42\n```\n";
+  const { root } = withPaths(md);
+  assert.equal(root.all("button").length, 3);
+  const copy = (a, b) => selectedSource(root, md, range(root, a, b));
+  assert.equal(copy("The plot", "run.py:42"), md);
+  assert.equal(copy("plot is", "here"), "plot is /work/plots/a.png and `/work/b/c.md` here");
+  assert.equal(copy("/work/plots", "a.png"), "/work/plots/a.png");
+  // the words of a code block taken up to their end, the row of buttons under them not: still the whole block
+  assert.equal(copy("/work/src", "run.py:42"), "```\n/work/src/run.py:42\n```");
+});
+
+test("a message drawn again keeps the button of a block that did not change", () => {
+  const first = withPaths("See /work/a/b.md now.\n\nMore");
+  const button = first.root.all("button")[0];
+  const again = withPaths("See /work/a/b.md now.\n\nMore words", first.root);
+  assert.equal(again.root, first.root);
+  assert.equal(again.root.all("button")[0], button);
+  assert.deepEqual(again.calls, [], "the block with the path was not drawn again");
 });

@@ -1,12 +1,12 @@
 import { ViewModel, batch, computed, effect, signal, untracked } from "@fantastic/client/vm.js";
-import { parseMarkdown, renderMarkdown, selectedSource } from "@fantastic/markdown/markdown.js";
+import { parseMarkdown, renderMarkdown, selectedSource, unread } from "@fantastic/markdown/markdown.js";
 import { markdownCss } from "@fantastic/markdown/styles.js";
 
 // THE CHAT'S RENDERER (`ai_chat.tools`): the conversation, drawn in the chat's frame. An ES module
 // the page mounts (`export function mount(ctx)`, no build): its DOM lives in the frame's shadow
 // root (`ctx.root`), inside `ctx.body`. It reads the chat's plain `reflect` and reaches the chat
 // otherwise only by the chat's own verbs (`ctx.agent.call`): history, rows, status, send, stop,
-// context_clear, and the questions it asked the person (inquiries, #1260: the chat's own
+// context_clear, context_fold (back to a message, #1355), and the questions it asked the person (inquiries, #1260: the chat's own
 // `inquiry`, held in its history). The person answers in the chat: a `send` whose `re` is the
 // question's. It hears the chat's events with `ctx.agent.on`. An embedded agent's card is
 // that agent's own renderer, mounted by the page (`ctx.page.mount`).
@@ -69,6 +69,16 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 .who.ghost .msg{opacity:.6;box-shadow:none}
 .waits{display:flex;align-items:center;gap:8px;font-size:12px;font-style:italic;color:var(--fc-color-text-muted)}
 .waits button{height:24px;padding:0 10px;border:1px solid var(--fc-color-line-strong);border-radius:var(--fc-radius-pill);background:var(--fc-color-surface-raised);color:var(--fc-color-text-primary);font-size:12px;font-weight:600;font-style:normal}
+.back{height:20px;padding:0 8px;border:0;border-radius:var(--fc-radius-pill);background:transparent;color:var(--fc-color-text-subtle);font-size:11px;opacity:0}
+.who:hover>.back,.back:focus-visible{opacity:1}
+@media (hover:none){.back{opacity:.6}}
+.back-ask{display:flex;flex-wrap:wrap;align-items:center;gap:8px;max-width:100%;padding:8px 10px;border-radius:var(--fc-radius-card);background:var(--fc-color-surface-well);color:var(--fc-color-text-muted);font-size:12px;text-align:left}
+.back-ask span{flex:1 1 100%}
+.back-ask button,.aside-line{height:24px;padding:0 10px;border:1px solid var(--fc-color-line-strong);border-radius:var(--fc-radius-pill);background:var(--fc-color-surface-raised);color:var(--fc-color-text-primary);font-size:12px}
+.aside{align-self:stretch;display:flex;flex-direction:column;align-items:center;gap:8px}
+.aside-line{color:var(--fc-color-text-muted)}
+.aside-rows{align-self:stretch;display:flex;flex-direction:column;gap:8px;padding:8px 0 8px 12px;border-left:2px solid var(--fc-color-line-button);opacity:.7}
+.aside-rows[hidden]{display:none}
 .live-status{align-self:flex-start;max-width:100%;overflow-wrap:anywhere;font-size:12px;font-style:italic;color:var(--fc-color-text-muted);animation:pulse var(--fc-duration-think) var(--fc-easing-in-out) infinite}
 .live-status[hidden]{display:none}
 .down{flex:none;align-self:center;height:28px;margin:4px 0;padding:0 14px;border:0;border-radius:var(--fc-radius-pill);background:var(--fc-color-surface-button);color:var(--fc-color-text-subtle);font-size:12px}
@@ -94,6 +104,15 @@ details.think.live>summary{animation:pulse var(--fc-duration-think) var(--fc-eas
 .call .ct.run::after{content:" …";animation:pulse var(--fc-duration-pulse) var(--fc-easing-in-out) infinite}
 .call pre{margin:4px 0 0;padding:6px 8px;border-radius:var(--fc-radius-chip);background:var(--fc-color-surface-well);font:11.5px/1.45 var(--fc-font-family-mono);color:var(--fc-color-text-code);white-space:pre-wrap;word-break:break-all}
 .call .more,.who .more{margin:4px 0 0;height:24px;padding:0 10px;border:0;border-radius:var(--fc-radius-pill);background:var(--fc-color-surface-button);color:var(--fc-color-text-subtle);font-size:11.5px}
+.file-open{display:inline-block;margin:0 0 0 6px;padding:0 7px;border:0;border-radius:var(--fc-radius-pill);background:var(--fc-color-surface-button);box-shadow:inset 0 0 0 1px var(--fc-color-line-button);color:var(--fc-color-text-muted);font:600 11px/18px var(--fc-font-family-sans);white-space:nowrap;vertical-align:baseline}
+.file-open:hover,.files-file:hover{background:var(--fc-color-surface-hover)}
+.file-row{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;white-space:normal}
+.file-row .file-open{margin:0}
+.files{display:flex;flex-wrap:wrap;align-items:center;gap:6px;max-width:100%;padding:6px 8px;border-radius:var(--fc-radius-card);background:var(--fc-color-surface-raised);box-shadow:inset 0 0 0 1px var(--fc-color-line-faint)}
+.files .k{font:600 10.5px var(--fc-font-family-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--fc-color-text-subtle)}
+.files-file.pic{padding:2px;line-height:0}
+.files-thumb{display:block;height:56px;max-width:120px;object-fit:contain;border-radius:var(--fc-radius-chip)}
+.files-file{max-width:100%;padding:1px 8px;border:0;border-radius:var(--fc-radius-control);background:var(--fc-color-surface-button);box-shadow:inset 0 0 0 1px var(--fc-color-line-button);font:12px/20px var(--fc-font-family-mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .card{align-self:stretch;display:flex;flex-direction:column;gap:8px;padding:8px 12px;border-radius:var(--fc-radius-card);background:var(--fc-color-surface-raised);box-shadow:inset 0 0 0 1px var(--fc-color-line-faint)}
 .card .ch{display:flex;align-items:center;gap:8px}
 .card .cb{max-height:1200px;overflow:auto}
@@ -165,7 +184,14 @@ details.tools>summary,details.think>summary{min-height:40px}
 // answered) with `inquiry-question`, `inquiry-option` and `inquiry-status`. The head's count of the
 // jobs and monitors the chat's own calls run is `jobs`, the list it opens `jobs-list`, one `jobs-line` each (#1290).
 // Under a message no call has read yet stand `waiting`, the word, and `waiting-send`, its "Send now" (#1354).
-var PARTS = ["card", "dialog", "msg:", "tools", "tools-name", "tools-verbs", "tool-call", "tool-text", "tool-more", "think", "think-body", "inquiry", "inquiry-question", "inquiry-option", "inquiry-answer", "inquiry-status", "code", "state", "cost", "pass-cost", "badge", "name", "stop", "earlier", "text", "send", "send-now", "clear", "live-status", "down", "waiting", "waiting-send", "jobs", "jobs-list", "jobs-line"];
+// A path in an agent's finished answer that the page's file list names has `file-open`, its Open button (`data-path`: the
+// project path); an answer that names two files or more has `files-card` under it, each file a `files-file`, a picture
+// file its small picture `files-thumb` while the card is in view (#1374).
+// A stored message carries `rewind`, its "back to here" (#1355); pressed, `rewind-ask` asks with `rewind-yes` and
+// `rewind-no`. The rows a rewind set aside are one `aside`: its line `aside-line`, the rows it shows `aside-rows`.
+var PARTS = ["card", "dialog", "msg:", "tools", "tools-name", "tools-verbs", "tool-call", "tool-text", "tool-more", "think", "think-body", "inquiry", "inquiry-question", "inquiry-option", "inquiry-answer", "inquiry-status", "code", "state", "cost", "pass-cost", "badge", "name", "stop", "earlier", "text", "send", "send-now", "clear", "live-status", "down", "waiting", "waiting-send", "jobs", "jobs-list", "jobs-line", "file-open", "files-card", "files-file", "files-thumb", "rewind", "rewind-ask", "rewind-yes", "rewind-no", "aside", "aside-line", "aside-rows"];
+// The pictures one card of files shows small at most; the files past them show their names (#1374).
+var CARD_PICTURES = 8;
 var MARKUP = `
 <div class="head">
 <div class="avatar" aria-hidden="true"><img class="face" alt="" src="data:image/png;base64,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"><span class="badge" id="badge" data-part="badge" data-state="idle" hidden></span></div>
@@ -525,6 +551,8 @@ export function shapeRows(rows, thoughts, texts, agent, costOf) {
   }
   collapseReports(rows).forEach(function (m) {
     var role = String(m.role || ""), head = bodyOf(m, texts), kind = m.kind || "";
+    // the rows a rewind set aside (chat_state.js `rewound`): one line in their place
+    if (kind === "aside") { group = null; out.push({ id: m.id, kind: "aside", n: m.n }); return; }
     if (kind === "embed" || kind === "unembed") {
       group = null;
       if (kind === "embed" && shown[head] === m.id) out.push({ id: m.id, kind: "card", agent: head });
@@ -627,6 +655,18 @@ export async function readHead(call, pageSize, from) {
   }
   return out;
 }
+// the members of fold `fold` (`history {fold}`), oldest first, every page of them; null: a read failed
+export async function foldRows(call, fold) {
+  var out = [], args = { type: "history", fold: fold };
+  for (var page = 0; page < 1000; page++) {
+    var r = await call(args);
+    if (!r || !Array.isArray(r.rows)) return null;
+    out = r.rows.concat(out);
+    if (typeof r.next !== "number") break;
+    args = { type: "history", fold: fold, before: r.next };
+  }
+  return out;
+}
 // the id just before the smallest one drawn (a message that came during a reply is drawn behind it): where the full rows of the drawn ones start
 export function firstId(rows) {
   var ids = rows.map(function (r) { return r.id; }).filter(function (id) { return typeof id === "number"; });
@@ -726,9 +766,11 @@ export function headOf(m, nowMs, st) {
 //   outputs    head (`headOf`), draft, queue, placeholder; what its own calls run (#1290): its count
 //              (`runsCount`) and the list it opens (`runs`)
 //   commands   typed, press, submit, stop, sendWaiting, escape, clear, more, scrolled, down, answer, answerTyped,
-//              answerPicked, mountCard, toggleRuns; heard (an event), resync (the page's reconnect)
+//              answerPicked, mountCard, toggleRuns, statPaths, openPath, picture; heard (an event), resync (the page's reconnect)
 //   services   agent (ctx.agent: call, reflect, on), id, page (keep, mount, onReconnect; jobs and
-//              monitors: an agent's rows of the jobs and monitors the chat's calls run there),
+//              monitors: an agent's rows of the jobs and monitors the chat's calls run there; stat, open and
+//              picture: whether a path an answer names is in the page's file list, its opening, and a
+//              picture file's bytes for its card, #1374),
 //              state (chat_state's steps), clock (now, setTimeout, setInterval and their clears)
 export class ChatVM extends ViewModel {
   rev = signal(0);
@@ -791,6 +833,8 @@ export class ChatVM extends ViewModel {
   // the rows last read of the chat's jobs and monitors (#1290), by id; the newest read
   #runRows = signal({ jobs: {}, monitors: {} });
   #runsSeq = 0;
+  // what the chat's whole rows said when the transcript was last drawn: the folds, the thoughts, the whole texts
+  #whole = { folds: new Map(), thoughts: new Map(), texts: new Map() };
 
   constructor({ agent, id, page, state, clock }) {
     super();
@@ -908,6 +952,9 @@ export class ChatVM extends ViewModel {
         at.waits = signal(false);
         at.ts = stamps.get(it.id);
       }
+      // a stored message offers the way back to it (#1355)
+      if (it.kind === "msg" && at.row !== undefined && at.asking === undefined) at.asking = signal(false);
+      if (it.kind === "aside" && at.open === undefined) this.#asideNew(at);
       if (it.id !== undefined) this.#stored.set(key, { entry: at, says: says });
       return at;
     });
@@ -918,8 +965,14 @@ export class ChatVM extends ViewModel {
     if (it.kind === "think") return { kind: "think", text: it.text, cut: it.cut };
     if (it.kind === "card") return { kind: "card", agent: it.agent };
     if (it.kind === "report") return { kind: "notice", text: it.text, cls: "report warn" };
+    if (it.kind === "aside") return { kind: "aside", fold: it.id, n: it.n };
     if (it.kind === "monitor") return { kind: "msg", role: "assistant", text: it.text, meta: it.tag, muted: false, cost: "" };
-    return { kind: "msg", role: it.role, text: it.text, meta: metaOf(it.sender, this.title), muted: it.muted === true, cost: it.cost || "" };
+    return { kind: "msg", role: it.role, text: it.text, meta: metaOf(it.sender, this.title), muted: it.muted === true, cost: it.cost || "", row: it.id };
+  }
+  // the line of a rewind's rows: closed, its rows not read yet
+  #asideNew(e) {
+    e.open = signal(false);
+    e.inner = signal(null);
   }
 
   // this view's pass started: its messages are stored by now, and a queued send settles when its row is read, not here
@@ -1248,7 +1301,8 @@ export class ChatVM extends ViewModel {
     // the answer row of a call that streamed is stored: its live text (a call form's raw text
     // among it) gives way to the row as drawn. A pass that broke or was stopped ends in a row of its
     // own kind, and no event comes after it (#1327)
-    if (fresh.some((r) => r.kind === "error" || r.kind === "stopped" || (this.#settling && r.role === "assistant"))) {
+    // a fold may be a rewind's (another view's, an agent's): the rows it set aside leave the transcript (#1355)
+    if (fresh.some((r) => r.kind === "error" || r.kind === "stopped" || r.kind === "fold" || (this.#settling && r.role === "assistant"))) {
       this.#settling = false;
       m.stale = true;
     }
@@ -1292,6 +1346,8 @@ export class ChatVM extends ViewModel {
    *  view held of a running call is not known, rows may be missing; it reads all of it again. */
   resync() {
     if (this.disposed) return;
+    // what the page's file list said of the paths is asked again by the next drawing
+    this.#stats.clear();
     this.st.cmLost(this.model);
     this.#bump();
     this.#readRuns();
@@ -1393,6 +1449,74 @@ export class ChatVM extends ViewModel {
     });
   }
 
+  /** BACK TO A MESSAGE (#1355), entry `e`'s row: the conversation goes back to it in place. A running
+   *  answer is stopped, then ONE `context_fold` from the first row of the model's view after it sets
+   *  aside what comes after; the request up to the message stays as it was sent. The rows are read
+   *  first: a message the model reads only inside a fold is refused here, with the nearest that work. */
+  async rewind(e) {
+    const m = this.model, st = this.st;
+    const call = (p) => this.#call(p).catch(() => null);
+    const refused = (r) => {
+      if (!this.disposed) this.#notice(r && typeof r.error === "string" ? "✕ " + r.error : "✕ the chat did not answer", "error");
+    };
+    if (m.running || m.inflight) {
+      const stopped = await call({ type: "stop" });
+      if (this.disposed) return;
+      if (!stopped || typeof stopped.error === "string") return refused(stopped);
+    }
+    const tl = await historyTail(call, this.#keepRows);
+    if (this.disposed) return;
+    if (tl.failed) return refused(null);
+    const folds = st.foldsOf(tl.rows.some((r) => r.kind === "fold") ? await readHead(call, 200, firstId(tl.rows)) : []);
+    if (this.disposed) return;
+    const plan = st.rewindFrom(tl.rows, folds, e.row);
+    if (plan === null || (plan.tries && plan.tries.length === 0)) {
+      this.#notice(st.REWIND_NONE, "error");
+      return;
+    }
+    if (!plan.tries) {
+      this.#notice(st.rewindInside(plan, (id) => st.rowSaid(tl.rows.find((r) => r.id === id))), "error");
+      return;
+    }
+    let r = null;
+    for (const from of plan.tries) {
+      r = await call({ type: "context_fold", from: from, summary: st.REWIND_TEXT });
+      if (this.disposed) return;
+      // an answer asked again that left the view is no row of it: the next one is the first after the message
+      if (!(r && r.reason === "bad_arg" && r.arg === "from")) break;
+    }
+    if (!r || typeof r.folded !== "number") return refused(r);
+    await this.#drawHistory(this.#keepRows);
+  }
+  /** The line of a rewind's rows, entry `e`: a press shows what was set aside, read from the chat
+   *  (`history {fold}`: the fold's members; an earlier rewind among them is a line of its own); a
+   *  second press hides it. */
+  async aside(e) {
+    if (e.open.peek()) {
+      e.open.value = false;
+      return;
+    }
+    if (e.inner.peek() === null) {
+      const rows = await foldRows((p) => this.#call(p).catch(() => null), e.fold);
+      if (this.disposed) return;
+      if (rows === null) {
+        this.#notice("✕ the chat did not answer", "error");
+        return;
+      }
+      const w = this.#whole, folds = new Map(w.folds);
+      folds.delete(e.fold);
+      e.inner.value = shapeRows(this.st.rewound(rows, folds), w.thoughts, w.texts, this.id, this.st.passCost).map((it) => {
+        const x = this.#entryOf(it);
+        // what was set aside is read, not gone back to
+        delete x.row;
+        if (x.kind === "tools") x.rev = signal(0);
+        if (x.kind === "aside") this.#asideNew(x);
+        return x;
+      });
+    }
+    e.open.value = true;
+  }
+
   // FOLLOWING (#1242): at the last message new rows keep the view at the end; scrolled up they do not
   scrolled(top, height, client) {
     this.st.cmScrolled(this.model, top, height, client);
@@ -1465,6 +1589,40 @@ export class ChatVM extends ViewModel {
     return this.page.mount(agent, el);
   }
 
+  // what the page's file list said of each path an answer names, as it was written: asked once a path for the
+  // life of this view, and again after a reconnect (#1374)
+  #stats = new Map();
+
+  /** Is each of `paths` (as written in an answer) a file or a folder the page's file list names: one
+   *  `{path, size, dir}` (the project path) or null per path. A page with no such service knows none. */
+  statPaths(paths) {
+    const page = this.page;
+    if (!page || typeof page.stat !== "function") return Promise.resolve(paths.map(() => null));
+    const ask = paths.filter((p) => !this.#stats.has(p));
+    if (ask.length > 0) {
+      const got = Promise.resolve().then(() => page.stat(ask)).then((r) => (Array.isArray(r) ? r : []), () => []);
+      ask.forEach((p, i) => this.#stats.set(p, got.then((r) => r[i] || null)));
+    }
+    return Promise.all(paths.map((p) => this.#stats.get(p)));
+  }
+
+  /** The picture file at project path `path` for a card: `{url, free()}`, or null (no such service on this page, no
+   *  picture, not read). The caller frees it when the picture leaves. */
+  picture(path) {
+    const page = this.page;
+    if (!page || typeof page.picture !== "function") return Promise.resolve(null);
+    return Promise.resolve().then(() => page.picture(path)).then((r) => r || null, () => null);
+  }
+
+  /** Open a file or a folder of the page's file list (`{path, dir?, among?}`): the page's to do, on the person's click. */
+  openPath(target) {
+    try {
+      this.page.open(target);
+    } catch (err) {
+      this.#notice("✕ " + (err && err.message ? err.message : err), "report warn");
+    }
+  }
+
   // the transcript from the stored rows: the newest `keep`, their kept thoughts and whole texts
   async #drawHistory(keep) {
     const m = this.model, st = this.st;
@@ -1483,8 +1641,9 @@ export class ChatVM extends ViewModel {
       }
     }
     const long = tl.rows.some((r) => typeof r.bytes === "number" && r.bytes > CUT);
+    // a fold among them: the whole rows say what it holds and who made it (#1355)
     const head =
-      long || tl.rows.some((r) => r.has_thinking === true)
+      long || tl.rows.some((r) => r.has_thinking === true || r.kind === "fold")
         ? await readHead((p) => this.#call(p).catch(() => null), 200, firstId(tl.rows))
         : [];
     if (this.disposed) return false;
@@ -1508,7 +1667,8 @@ export class ChatVM extends ViewModel {
       .filter((e) => !this.#answered.includes(e));
     const first = firstId(tl.rows);
     st.cmDrawn(m, first === undefined ? undefined : first + 1, tl.lastId);
-    const items = shapeRows(tl.rows, thoughtsOf(head), texts, this.id, st.passCost);
+    this.#whole = { folds: st.foldsOf(head), thoughts: thoughtsOf(head), texts: texts };
+    const items = shapeRows(st.rewound(tl.rows, this.#whole.folds), this.#whole.thoughts, texts, this.id, st.passCost);
     m.calls = callsOut(items);
     const stamps = new Map(tl.rows.map((r) => [r.id, obj(r, "attributes").ts]));
     batch(() => {
@@ -1564,7 +1724,7 @@ export class ChatVM extends ViewModel {
       if (m.running && cur.is_mine !== true && str(cur, "phase")) this.#phase(str(cur, "phase"));
       if (cur.is_mine === true) {
         // the message it answers is a stored row, drawn above (#1310)
-        if (str(cur, "text_so_far")) this.#live.push(this.#push({ kind: "msg", role: "assistant", text: str(cur, "text_so_far"), meta: "", muted: false, cost: "" }));
+        if (str(cur, "text_so_far")) this.#live.push(this.#push({ kind: "msg", role: "assistant", text: str(cur, "text_so_far"), meta: "", muted: false, cost: "", partial: true }));
         m.inflight = { sendId: str(cur, "send_id") };
         this.#phase(str(cur, "phase") || "thinking");
       }
@@ -1589,17 +1749,140 @@ export function render(root, vm) {
   // keeps each as it was written, for a copy
   const texts = new WeakMap();
   const chip = (c) => { c.dataset.part = "code"; };
-  const drawText = (node, txt) => {
-    const had = texts.get(node), md = renderMarkdown(parseMarkdown(txt), document, { code: chip }, had && had.md);
+  // `sites` (a finished answer's): each element that holds a file path, with the paths found in it (#1374)
+  const drawText = (node, txt, sites) => {
+    const hooks = sites ? { code: chip, path: (e, found) => { sites.push({ e: e, found: found }); } } : { code: chip };
+    const had = texts.get(node), md = renderMarkdown(parseMarkdown(txt), document, hooks, had && had.md);
     if (!had) node.appendChild(md);
     texts.set(node, { md, txt });
+  };
+  // THE FILES AN ANSWER NAMES (#1374): a path in an agent's finished answer that the page's own file list names gets
+  // an Open button beside it (a folder too: it opens in the file list), a code block a row of them under its text, and
+  // an answer that names two files or more a card of them under it. The paths are found as the text is drawn and
+  // asked of the page (`vm.statPaths`); the stored text stays as it is, and a copy leaves the buttons out (`unread`).
+  // Anything the list does not name stays plain text. Nothing opens but on a click.
+  const putAfter = (e, n) => {
+    const p = e.parentNode, kids = p.childNodes || p.children;
+    p.insertBefore(n, kids[Array.prototype.indexOf.call(kids, e) + 1] || null);
+  };
+  const lastName = (p) => p.slice(p.lastIndexOf("/") + 1);
+  // THE CARD'S SMALL PICTURES: a picture file of the card (`st.picture`: the page says it is one, and small enough) is
+  // read when the card comes into view and drawn in its button in place of its name; when the card leaves, the picture
+  // goes and its bytes are freed. At most `CARD_PICTURES` a card; the files past them, and what could not be read, keep
+  // their names. What ends with a bubble (its card's watch, its pictures) is kept by the bubble's node (`ended`).
+  const ended = new WeakMap();
+  const smallPicture = (b, st) => {
+    const name = b.textContent;
+    let seen = false, turn = 0, pic = null;
+    const clear = () => {
+      if (!pic) return;
+      pic.free();
+      pic = null;
+      b.textContent = name;
+      b.classList.remove("pic");
+    };
+    return (on) => {
+      if (on === seen) return;
+      seen = on;
+      const t = ++turn;
+      if (!on) return clear();
+      vm.picture(st.path).then((p) => {
+        if (!p) return;
+        // the card left meanwhile
+        if (t !== turn) return p.free();
+        pic = p;
+        const img = el("img", "files-thumb");
+        img.dataset.part = "files-thumb";
+        img.alt = name;
+        // bytes the browser cannot draw: the name again
+        img.onerror = () => { if (t === turn) clear(); };
+        img.src = p.url;
+        b.textContent = "";
+        b.appendChild(img);
+        b.classList.add("pic");
+      });
+    };
+  };
+  const watchCard = (w, card, shows) => {
+    if (!shows.length || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver((es) => {
+      const on = es[es.length - 1].isIntersecting === true;
+      shows.forEach((show) => show(on));
+    }, { root: dialog });
+    io.observe(card);
+    ended.set(w, () => {
+      io.disconnect();
+      shows.forEach((show) => show(false));
+    });
+  };
+  const openButton = (st, label, among) => {
+    const b = el("button", "file-open", label);
+    b.type = "button";
+    b.dataset.part = "file-open";
+    b.dataset.path = st.path;
+    b.title = st.dir ? "show this folder in the file list" : "open " + st.path;
+    b.onclick = (ev) => {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      vm.openPath(st.dir ? { path: st.path, dir: true } : { path: st.path, among: among });
+    };
+    return unread(b);
+  };
+  const drawFiles = (w, m, sites) => {
+    const written = [];
+    sites.forEach((s) => s.found.forEach((f) => { if (written.indexOf(f.path) < 0) written.push(f.path); }));
+    if (!written.length) return;
+    vm.statPaths(written).then((got) => {
+      // the bubble went meanwhile
+      if (!w.parentNode) return;
+      const by = new Map(written.map((p, i) => [p, got[i]]));
+      // the files the answer names, each once, in the order of the text: the opened file's previous and next
+      const files = [];
+      written.forEach((p) => {
+        const st = by.get(p);
+        if (st && !st.dir && !files.some((x) => x.path === st.path)) files.push(st);
+      });
+      const among = files.map((st) => st.path);
+      sites.forEach((s) => {
+        const there = s.found.filter((f) => by.get(f.path));
+        if (!there.length) return;
+        if (String(s.e.tagName).toLowerCase() === "pre") {
+          const row = unread(el("div", "file-row"));
+          there.forEach((f) => row.appendChild(openButton(by.get(f.path), "Open: " + (lastName(by.get(f.path).path) || f.path) + (f.line !== undefined ? ":" + f.line : ""), among)));
+          s.e.appendChild(row);
+          return;
+        }
+        let at = s.e;
+        there.forEach((f) => {
+          const b = openButton(by.get(f.path), "Open", among);
+          putAfter(at, b);
+          at = b;
+        });
+      });
+      if (files.length < 2) return;
+      const card = el("div", "files");
+      card.dataset.part = "files-card";
+      card.appendChild(el("span", "k", "Files"));
+      const shows = [];
+      files.forEach((st) => {
+        const b = el("button", "files-file", lastName(st.path));
+        b.type = "button";
+        b.dataset.part = "files-file";
+        b.dataset.path = st.path;
+        b.title = st.path;
+        b.onclick = () => vm.openPath({ path: st.path, among: among });
+        if (st.picture === true && shows.length < CARD_PICTURES) shows.push(smallPicture(b, st));
+        card.appendChild(b);
+      });
+      putAfter(m, card);
+      watchCard(w, card, shows);
+    });
   };
   const passCostNode = (tag, cost) => {
     const pc = el(tag, "pass-cost", cost);
     pc.dataset.part = "pass-cost";
     return pc;
   };
-  const bubble = (role, txt, meta, muted, cost) => {
+  const bubble = (role, txt, meta, muted, cost, done) => {
     const w = el("div", "who " + role + (muted ? " muted" : "")), m = el("div", "msg");
     m.dataset.part = "msg:" + role;
     if (meta) w.appendChild(el("div", "meta", meta));
@@ -1607,8 +1890,12 @@ export function render(root, vm) {
     // a job's end or a late reply is as long as its output: cut as a tool's text is
     if (muted) folded(el, m, txt).forEach((n) => w.appendChild(n));
     // a person's own words stand as they were typed
-    else if (role === "assistant" || meta) drawText(m, txt);
-    else m.textContent = txt;
+    else if (role === "assistant" || meta) {
+      // an agent's own finished answer: the files it names (not a message another agent sent, not one being written)
+      const sites = done && role === "assistant" && !meta ? [] : null;
+      drawText(m, txt, sites);
+      if (sites && sites.length) drawFiles(w, m, sites);
+    } else m.textContent = txt;
     if (cost) w.appendChild(passCostNode("div", cost));
     return w;
   };
@@ -1634,10 +1921,50 @@ export function render(root, vm) {
   };
 
   // one node per entry, and what ends with it (its effect, an embedded card's unmount)
+  // a stored message's way back to it (#1355): "back to here" under it; pressed, what goes back and
+  // what stays is asked first
+  const backTo = (w, e) => {
+    const b = el("button", "back", "back to here"), ask = el("div", "back-ask"), yes = el("button", "", "Go back"), no = el("button", "", "Cancel");
+    b.type = yes.type = no.type = "button";
+    b.dataset.part = "rewind";
+    ask.dataset.part = "rewind-ask";
+    yes.dataset.part = "rewind-yes";
+    no.dataset.part = "rewind-no";
+    b.title = "take the conversation back to this message";
+    ask.append(el("span", "", vm.st.REWIND_ASK), yes, no);
+    b.onclick = () => {
+      e.asking.value = true;
+    };
+    no.onclick = () => {
+      e.asking.value = false;
+    };
+    yes.onclick = () => {
+      e.asking.value = false;
+      vm.rewind(e);
+    };
+    // a message no call has read yet (#1354) is the last the model will read: nothing to go back from
+    return effect(() => {
+      const offered = !(e.waits && e.waits.value);
+      if (!offered) b.remove();
+      else if (b.parentNode !== w) w.appendChild(b);
+      if (offered && e.asking.value) w.appendChild(ask);
+      else ask.remove();
+    });
+  };
   const msgNode = (e) => {
-    const w = bubble(e.role, e.live ? "" : e.text, e.meta, e.muted === true, e.cost);
+    const w = bubble(e.role, e.live ? "" : e.text, e.meta, e.muted === true, e.cost, !e.live && !e.partial);
+    // a finished answer's card of files: its watch and its pictures end with the node
+    const card = () => {
+      const end = ended.get(w);
+      if (end) end();
+    };
+    if (e.asking) {
+      const offs = e.waits ? [waiting(w, e), card] : [card];
+      offs.push(backTo(w, e));
+      return { node: w, off: () => offs.forEach((f) => f()) };
+    }
     if (e.waits) return { node: w, off: waiting(w, e) };
-    if (!e.live) return { node: w };
+    if (!e.live) return { node: w, off: card };
     const m = w.querySelector(".msg");
     const off = effect(() => {
       drawText(m, e.text.value);
@@ -1783,9 +2110,41 @@ export function render(root, vm) {
     });
     return { node: card, off: off };
   };
+  // the rows a rewind set aside (#1355): one line; a press shows them under it, drawn as the transcript draws rows
+  const asideNode = (e) => {
+    const box = el("div", "aside"), line = el("button", "aside-line"), body = el("div", "aside-rows");
+    box.dataset.part = "aside";
+    line.dataset.part = "aside-line";
+    body.dataset.part = "aside-rows";
+    line.type = "button";
+    line.onclick = () => vm.aside(e);
+    box.append(line, body);
+    let inner = [];
+    const off = effect(() => {
+      const open = e.open.value, list = e.inner.value || [];
+      line.textContent = vm.st.asideText(e.n, open);
+      line.setAttribute("aria-expanded", open ? "true" : "false");
+      body.hidden = !open;
+      untracked(() => {
+        if (inner.length === list.length) return;
+        inner = list.map((x) => make(x));
+        inner.forEach((n) => body.appendChild(n.node));
+      });
+    });
+    return {
+      node: box,
+      off: () => {
+        off();
+        inner.forEach((n) => {
+          if (n.off) n.off();
+        });
+      },
+    };
+  };
   const make = (e) =>
     untracked(() =>
       e.kind === "msg" ? msgNode(e)
+      : e.kind === "aside" ? asideNode(e)
       : e.kind === "think" ? thinkNode(e)
       : e.kind === "tools" ? toolsNode(e)
       : e.kind === "card" ? cardNode(e)
@@ -2037,7 +2396,7 @@ var CLOCK = {
 export function mount(ctx) {
   // chat_state.js is in front of this text (`chat_bundle.rs`): its steps are the VM's rules
   return attach(ctx, {
-    state: { cmNew, cmQueue, cmReturned, cmAcked, cmSeen, cmDrawn, cmPhase, cmRetry, cmCalling, cmLost, cmStatus, cmRuns, cmWaits, cmCuts, cmScrolled, cmFollow, cmDownShown, cmSendAction, passCost, runningCost, cmRan, cmJobRow, cmMonitorRows, runsText, runsLines },
+    state: { cmNew, cmQueue, cmReturned, cmAcked, cmSeen, cmDrawn, cmPhase, cmRetry, cmCalling, cmLost, cmStatus, cmRuns, cmWaits, cmCuts, cmScrolled, cmFollow, cmDownShown, cmSendAction, passCost, runningCost, cmRan, cmJobRow, cmMonitorRows, runsText, runsLines, REWIND_TEXT, REWIND_ASK, REWIND_NONE, foldsOf, rewound, rewindFrom, rewindInside, rowSaid, asideText },
     clock: CLOCK,
   });
 }

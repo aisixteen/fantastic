@@ -20,7 +20,12 @@ and keeps no list of callers:
    payload, interval, fire_timeout and paused flag; run counts never go backwards;
    history from before the stop is kept; a schedule created just before the stop
    (never fired) fires after the boot; the 1 s one fires again; a paused one does
-   not; the fire loop runs.
+   not; the fire loop runs;
+6. team #447: a 1 s schedule of `sleep 3` starts again only after the fire before it
+   settled (the slots between are skipped); a check `sch`'s line does not cover (`started`)
+   is in `history` with the `only_if` text and no result; a schedule paused while its 3 s
+   check (a command on the exec agent `chk`) runs does not fire when the check says yes,
+   and fires once resumed.
 
 The parity `bundle_verbs` / `wire` families cover the verbs' replies and one fire;
 this covers the bound and the restart.

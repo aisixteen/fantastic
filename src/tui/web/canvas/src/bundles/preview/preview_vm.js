@@ -1,6 +1,7 @@
 import { ViewModel, computed, signal, untracked } from "../../client/vm.js";
 import { isRefusal, readAll, readBytes, said } from "../files/file_bridge.js";
 import { inRoot, nameOf, norm, parentOf, wire } from "../files/paths.js";
+import { navOf } from "../files/files_vm.js";
 import { crumbs, kindOf, metaOf, noViewHandler } from "./header_model.js";
 import { parseMarkdown, dirOf } from "../markdown/markdown.js";
 import { HIGHLIGHT_MAX, IMAGE_MAX, PAGE_LINES, PDF_MAX, extOf, human, mimeOf, modeFor, refine, targetOf, zoomed } from "./preview_model.js";
@@ -14,7 +15,7 @@ import { HIGHLIGHT_MAX, IMAGE_MAX, PAGE_LINES, PDF_MAX, extOf, human, mimeOf, mo
 //              (markdown as its source), local (a note the person's own action left), version (the
 //              loaded thing changed: path, agent, mode, content, text), files.selection
 //   outputs    header, note, body
-//   commands   refresh, pin, unpin, setFileMode, toggleMode, togglePin, setSource, zoomBy, page, say
+//   commands   refresh, pin, unpin, setFileMode, toggleMode, togglePin, setSource, zoomBy, page, say, back, openAmong
 //   services   bridge + hub (the file agent's list/read/read_stream/watch), selfId, persist, files (the page's FilesVM)
 
 const dirRows = (entries) =>
@@ -76,6 +77,8 @@ export class PreviewVM extends ViewModel {
       modeChip: this.isAgent && !agentOnly ? { text: agentView ? "⇄ agent" : "⇄ file", title: agentView ? "show the agent's files" : "show the live agent" } : null,
       pinned: "pinned" in binding,
       sourceChip: this.mode === "markdown" && this.content.k === "text" ? { active: this.source.value } : null,
+      // THE OPENED FILE (#1374): Back, and the previous and the next file of its card; only in the preview pinned to it
+      nav: navOf(this.files.opened.value, "pinned" in binding ? this.path : null),
     };
   });
 
@@ -137,6 +140,15 @@ export class PreviewVM extends ViewModel {
 
   changed() {
     if (!this.disposed) this.version.value++;
+  }
+
+  /** Back from the opened file, and to another file of its card (the page's, `files_vm.js`). */
+  back() {
+    this.files.back();
+  }
+
+  openAmong(path) {
+    this.files.openAmong(path);
   }
 
   restore(meta) {

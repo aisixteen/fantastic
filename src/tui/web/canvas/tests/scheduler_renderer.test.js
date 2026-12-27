@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { SchedulerVM, mount, nextText, schedulerRows, schedulerState } from "../../../../lib/rust/crates/bundles/fantastic-scheduler/src/scheduler_renderer.js";
+import { SchedulerVM, jobActs, mount, nextText, render, schedulerRows, schedulerState, verbsOf } from "../../../../lib/rust/crates/bundles/fantastic-scheduler/src/scheduler_renderer.js";
 import { fakeAgent, fakeClock, fakeKernel, fakePage, flush } from "./testkit.js";
 
 // THE SCHEDULER'S VIEW-MODEL (#1100): it reads `list` and `history` through its own verbs, and a
@@ -78,6 +78,92 @@ test("an event the view does not name reads nothing; dispose ends the watch", as
   assert.equal(kernel.watching("s"), 0);
 });
 
+// A JOB'S CONTROLS (team #447). The page may call a verb here when the scheduler's reflect, read
+// as the page, lists it.
+const ALL = { verbs: { list: "", history: "", pause: "", resume: "", unschedule: "" } };
+const acts = (vm, i = 1) => (vm.rows.value[i].acts ?? []).map((a) => a.label);
+
+/** A view-model over one job `s1` whose `pause`, `resume` and `unschedule` change `state`. */
+const controlled = (reflect, replies = {}) => {
+  const state = { schedules: [job(0)], history: [] };
+  const kernel = fakeKernel({
+    replies: {
+      list: () => ({ schedules: state.schedules.slice() }),
+      history: () => ({ history: [] }),
+      pause: () => ((state.schedules = [{ ...job(0), paused: true }]), { paused: true }),
+      resume: () => ((state.schedules = [job(0)]), { resumed: true }),
+      unschedule: () => ((state.schedules = []), { removed: true }),
+      ...replies,
+    },
+  });
+  const vm = new SchedulerVM({ agent: fakeAgent(kernel, "s"), clock: fakeClock(0), reflect });
+  return { kernel, vm, state };
+};
+
+test("a running job has Pause, a paused one Resume, both Delete; each only when the page may call its verb", () => {
+  const may = verbsOf(ALL);
+  const running = { id: "s1", paused: false };
+  const paused = { id: "s1", paused: true };
+  assert.deepEqual(jobActs(running, may, null).map((a) => a.label), ["Pause", "Delete"]);
+  assert.deepEqual(jobActs(paused, may, null).map((a) => a.label), ["Resume", "Delete"]);
+  assert.deepEqual(jobActs(running, verbsOf({ verbs: { list: "", pause: "" } }), null).map((a) => a.label), ["Pause"]);
+  assert.deepEqual(jobActs(paused, verbsOf({ verbs: { list: "", pause: "" } }), null), []);
+  assert.deepEqual(jobActs(paused, verbsOf({ verbs: { unschedule: "" } }), null).map((a) => a.label), ["Delete"]);
+  // a page with no line on the verbs (or a reflect that was refused) draws no control
+  for (const none of [{ verbs: { list: "", history: "" } }, { error: "denied" }, null, undefined]) assert.deepEqual(jobActs(running, verbsOf(none), null), []);
+  const s = schedulerState({ schedules: [job(0)] }, {});
+  assert.equal(schedulerRows(s, 0)[1].acts, undefined, "no rights given: a plain text row");
+  assert.equal(schedulerRows(s, 0, { may }).filter((r) => r.acts !== undefined).length, 1, "only the job's own line carries controls");
+});
+
+test("Pause and Resume call the verb on that schedule and the row follows", async () => {
+  const { kernel, vm } = controlled(ALL);
+  await flush();
+  assert.deepEqual(acts(vm), ["Pause", "Delete"]);
+  await vm.act("s1", "pause");
+  assert.deepEqual(kernel.sent("s", "pause"), [{ type: "pause", schedule_id: "s1" }]);
+  assert.match(texts(vm)[1], /PAUSED$/);
+  assert.deepEqual(acts(vm), ["Resume", "Delete"]);
+  await vm.act("s1", "resume");
+  assert.deepEqual(kernel.sent("s", "resume"), [{ type: "resume", schedule_id: "s1" }]);
+  assert.deepEqual(acts(vm), ["Pause", "Delete"]);
+});
+
+test("Delete asks in the row first: No sends nothing, Yes unschedules", async () => {
+  const { kernel, vm } = controlled(ALL);
+  await flush();
+  vm.act("s1", "delete");
+  assert.deepEqual(acts(vm), ["Delete this schedule?", "Yes", "No"]);
+  assert.deepEqual(kernel.sent("s", "unschedule"), [], "asking sends nothing");
+  vm.act("s1", "no");
+  assert.deepEqual(acts(vm), ["Pause", "Delete"]);
+  assert.deepEqual(kernel.sent("s", "unschedule"), []);
+  vm.act("s1", "delete");
+  await vm.act("s1", "yes");
+  assert.deepEqual(kernel.sent("s", "unschedule"), [{ type: "unschedule", schedule_id: "s1" }]);
+  assert.deepEqual(texts(vm), ["JOBS · 0", "  nothing scheduled"]);
+});
+
+test("a refused control is shown and the next one that works clears it", async () => {
+  let refuse = true;
+  const { vm } = controlled(ALL, { pause: () => (refuse ? { error: "denied" } : { paused: true }) });
+  await flush();
+  await vm.act("s1", "pause");
+  assert.equal(texts(vm)[0], "refused: denied");
+  assert.deepEqual(acts(vm, 2), ["Pause", "Delete"]);
+  refuse = false;
+  await vm.act("s1", "pause");
+  assert.equal(texts(vm)[0], "JOBS · 1");
+});
+
+test("a verb the page may not call is never sent", async () => {
+  const { kernel, vm } = controlled({ verbs: { list: "", history: "" } });
+  await flush();
+  assert.deepEqual(acts(vm), []);
+  for (const a of ["pause", "resume", "yes", "tick_now"]) await vm.act("s1", a);
+  assert.deepEqual(kernel.calls.map((c) => c.payload.type).filter((t) => t !== "list" && t !== "history"), []);
+});
+
 class El {
   children = [];
   className = "";
@@ -93,8 +179,34 @@ class El {
     this.children = [];
   }
   remove() {}
-  addEventListener() {}
+  addEventListener(type, fn) {
+    if (type === "click") this.click = fn;
+  }
 }
+
+test("the row draws its controls as buttons after its text, and a press reaches the model", async () => {
+  const { kernel, vm } = controlled(ALL);
+  await flush();
+  const body = new El();
+  globalThis.document = { createElement: (tag) => Object.assign(new El(), { tag }) };
+  try {
+    render(body, vm);
+    const row = body.children[1];
+    assert.equal(row.textContent, "  s1  t · reflect  every 3600s  next in 3700s  runs 0");
+    const drawn = row.children[0].children;
+    assert.deepEqual(drawn.map((b) => [b.tag, b.className, b.textContent]), [["button", "act-pause", "Pause"], ["button", "act-delete", "Delete"]]);
+    assert.equal(body.children[2].children.length, 0, "the last-result row has none");
+    drawn[1].click();
+    render(body, vm);
+    const asked = body.children[1].children[0].children;
+    assert.deepEqual(asked.map((b) => [b.tag, b.textContent]), [["span", "Delete this schedule?"], ["button", "Yes"], ["button", "No"]]);
+    asked[1].click();
+    await flush();
+    assert.deepEqual(kernel.sent("s", "unschedule"), [{ type: "unschedule", schedule_id: "s1" }]);
+  } finally {
+    delete globalThis.document;
+  }
+});
 
 test("mount draws the rows into its body and unmounting stops the live reads", async () => {
   const kernel = fakeKernel({ replies: { list: { schedules: [] }, history: { history: [] } } });

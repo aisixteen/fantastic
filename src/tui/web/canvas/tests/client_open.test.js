@@ -99,3 +99,13 @@ test("the_page_url_is_the_pages_own_with_the_agent_in_the_query", () => {
   assert.equal(agentUrl({ pathname: "/canvas_page/file/index.html" }, "chat_1"), "/canvas_page/file/index.html?canvas=chat_1");
   assert.equal(agentUrl({ pathname: "/p" }, "a b"), "/p?canvas=a%20b");
 });
+
+test("ctx_page_stat_is_the_page_services_and_null_for_every_path_on_a_page_with_no_file_list", async () => {
+  let ctx;
+  const r = rig({ a: (c) => void (ctx = c) });
+  await r.mount("a", el(), { name: "a" });
+  assert.deepEqual(await ctx.page.stat(["/work/a.png", "b/c.txt"]), [null, null]);
+  // a page that hosts a file list answers through its service
+  r.o.services.stat = async (paths) => paths.map((p) => ({ path: p, size: 1, dir: false }));
+  assert.deepEqual(await ctx.page.stat(["a.png"]), [{ path: "a.png", size: 1, dir: false }]);
+});

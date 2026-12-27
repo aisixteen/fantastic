@@ -125,6 +125,10 @@ export const CANVAS_CSS = `
   #canvas.fit .agent-frame::before, #canvas.fit .agent-frame::after,
   #canvas.fit .agent-frame > .frame-head, #canvas.fit .agent-frame > .resize-handle { display: none; }
   #canvas.fit .agent-frame > .frame-body { border-radius: 0; }
+  /* a file opened from a chat stands beside it (#1374): a line between the two */
+  #canvas.fit .agent-frame.beside > .frame-body { box-shadow: inset 1px 0 0 ${tok("color.line.button")}; }
+  /* a file opened in the chat's place is drawn over it: what is under it stays mounted, unseen (its place and draft keep) */
+  #canvas.file-over .agent-frame.covered, #canvas.file-over > [data-part="col-dock"] { visibility: hidden; }
   /* THE VIEW SWITCH: fit | col | spatial, in the strip the sidebar's show/hide controls are in */
   .view-switch { position: absolute; top: 0; left: 0; z-index: 70; height: 28px; display: flex; align-items: center; gap: 2px; padding: 0 6px; }
   .view-switch[hidden] { display: none; }

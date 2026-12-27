@@ -242,6 +242,23 @@ function page() {
   const resize = () => {
     for (const w of [...sized]) w.fn([]);
   };
+  // the view's watches of what is in view: `inView(on)` tells each what the browser would
+  const viewed = new Set();
+  globalThis.IntersectionObserver = class {
+    constructor(fn) {
+      this.fn = fn;
+    }
+    observe(el) {
+      this.el = el;
+      viewed.add(this);
+    }
+    disconnect() {
+      viewed.delete(this);
+    }
+  };
+  const inView = (on) => {
+    for (const w of [...viewed]) w.fn([{ isIntersecting: on, target: w.el }]);
+  };
   const clock = { ...t.api, now: () => Date.now() };
   const listeners = new Set();
   const root = new El("#shadow-root");
@@ -308,7 +325,7 @@ function page() {
   const reconnect = () => {
     for (const fn of [...back]) fn();
   };
-  return { t, root, mount, emit, calls, listeners, reconnect, back, kept, mutate, resize };
+  return { t, root, mount, emit, calls, listeners, reconnect, back, kept, mutate, resize, inView, viewed };
 }
 
 /** the agent's stored rows, read through `history` (one page) and `rows` */
@@ -1634,4 +1651,336 @@ test("a chat opened while an answer is written shows the message that waits (#13
   assert.deepEqual(bubbles(pg.root), ["tell me a story", "once upon", "shorter please"]);
   assert.equal(pg.root.getElementById("dialog").querySelectorAll(".ghost").length, 1);
   v.unmount();
+});
+
+// ─── the files an answer names (#1374) ─────────────────────────────────────
+
+/** The page's file list as a fake `ctx.page.stat` (the files and folders of `there`, under `/work`) and `ctx.page.open`. */
+function fileList(there) {
+  const asked = [];
+  const opened = [];
+  const rel = (p) => (p.startsWith("/work/") ? p.slice(6) : p.startsWith("/") ? null : p.replace(/^\.\//, ""));
+  return {
+    asked,
+    opened,
+    services: {
+      stat: async (paths) => {
+        asked.push(paths);
+        return paths.map((p) => {
+          const r = rel(p);
+          return r !== null && r in there ? { path: r, size: 10, dir: there[r] === "dir", picture: there[r] === "picture" } : null;
+        });
+      },
+      open: (t) => void opened.push(t),
+    },
+  };
+}
+const openButtons = (root) => root.getElementById("dialog").querySelectorAll('[data-part="file-open"]').map((b) => [b.textContent, b.dataset["path"]]);
+const filesCard = (root) => root.getElementById("dialog").querySelector('[data-part="files-card"]');
+
+test("a finished answer gets an Open button at each path the page's file list names, and a card of its files; a click opens through the page", async () => {
+  const pg = page();
+  const st = store();
+  const fl = fileList({ "plots/loss.png": "file", "plots/acc.png": "file", out: "dir", "src/run.py": "file" });
+  st.add("user", "what did you make? /work/plots/loss.png");
+  st.add("assistant", "Done: /work/plots/loss.png, `plots/acc.png` and /work/plots/missing.png, in the folder /work/out too. Again /work/plots/loss.png.\n\n```\nTraceback: /work/src/run.py:42\n```\n\nNot /tmp/x/y.png.");
+  pg.mount(st.answer, undefined, fl.services);
+  await drain();
+  // one ask for the answer, each written path once; the person's own message asked nothing
+  assert.deepEqual(fl.asked, [["/work/plots/loss.png", "plots/acc.png", "/work/plots/missing.png", "/work/out", "/work/src/run.py", "/tmp/x/y.png"]]);
+  assert.deepEqual(openButtons(pg.root), [
+    ["Open", "plots/loss.png"],
+    ["Open", "plots/acc.png"],
+    ["Open", "out"],
+    ["Open", "plots/loss.png"],
+    ["Open: run.py:42", "src/run.py"],
+  ]);
+  // the card: the files named, each once, in the order of the text; the folder is none of them
+  const card = filesCard(pg.root);
+  assert.equal(card.children[0].textContent, "Files");
+  const names = card.querySelectorAll('[data-part="files-file"]');
+  assert.deepEqual(names.map((b) => [b.textContent, b.title]), [["loss.png", "plots/loss.png"], ["acc.png", "plots/acc.png"], ["run.py", "src/run.py"]]);
+  const among = ["plots/loss.png", "plots/acc.png", "src/run.py"];
+  const buttons = pg.root.getElementById("dialog").querySelectorAll('[data-part="file-open"]');
+  buttons[1].onclick();
+  buttons[2].onclick();
+  names[2].onclick();
+  assert.deepEqual(fl.opened, [{ path: "plots/acc.png", among }, { path: "out", dir: true }, { path: "src/run.py", among }]);
+  // the words stay as they were written
+  assert.ok(bubbles(pg.root)[0] === "what did you make? /work/plots/loss.png");
+});
+
+test("the card is read back from the stored rows alone: the same rows drawn by a new view give the same card; one file gives none", async () => {
+  const pg = page();
+  const st = store();
+  const fl = fileList({ "a.md": "file", "b/c.txt": "file" });
+  st.add("assistant", "See ./a.md and b/c.txt and ./a.md again.");
+  st.add("assistant", "Only ./a.md here.");
+  const first = pg.mount(st.answer, undefined, fl.services);
+  await drain();
+  const card = (root) => root.getElementById("dialog").querySelectorAll('[data-part="files-file"]').map((b) => b.dataset["path"]);
+  assert.deepEqual(card(pg.root), ["a.md", "b/c.txt"]);
+  assert.equal(pg.root.getElementById("dialog").querySelectorAll('[data-part="files-card"]').length, 1, "the answer with one file has no card");
+  first.unmount();
+  pg.mount(st.answer, undefined, fl.services);
+  await drain();
+  assert.deepEqual(card(pg.root), ["a.md", "b/c.txt"]);
+  assert.deepEqual(openButtons(pg.root).map((b) => b[1]), ["a.md", "b/c.txt", "a.md", "a.md"]);
+});
+
+test("an answer being written is asked nothing; the stored row that takes its place is", async () => {
+  const pg = page();
+  const st = store();
+  const fl = fileList({ "plots/a.png": "file" });
+  pg.mount(st.answer, undefined, fl.services);
+  await drain();
+  const me = String(pg.calls.find((c) => c["type"] === "status")?.["client_id"]);
+  const ev = (p) => pg.emit({ source: "lead", client_id: me, ...p });
+  st.add("user", "plot it");
+  ev({ type: "status", phase: "thinking", detail: { send_id: "a" } });
+  ev({ type: "part_start", kind: "text", stream_id: "a1" });
+  ev({ type: "part_delta", stream_id: "a1", text: "The plot is /work/plots/a.png" });
+  await drain();
+  assert.ok(dialogText(pg.root).includes("/work/plots/a.png"), "the words are drawn as they come");
+  assert.deepEqual([fl.asked, openButtons(pg.root)], [[], []]);
+  ev({ type: "part_end", stream_id: "a1" });
+  st.add("assistant", "The plot is /work/plots/a.png");
+  ev({ type: "status", phase: "done", detail: { send_id: "a", reason: "ok" } });
+  while (pg.t.fire() > 0) await drain();
+  await drain();
+  assert.deepEqual(fl.asked, [["/work/plots/a.png"]]);
+  assert.deepEqual(openButtons(pg.root), [["Open", "plots/a.png"]]);
+});
+
+test("a page with no file list, a message of another agent and a tool's output get no button", async () => {
+  const pg = page();
+  const st = store();
+  st.add("assistant", "The plot is /work/plots/a.png");
+  st.add("user", "[from planner · msg 4] see /work/plots/a.png", "planner");
+  // no `stat` on the page (an older page): plain text
+  pg.mount(st.answer);
+  await drain();
+  assert.deepEqual(openButtons(pg.root), []);
+  // with a list: only the agent's own answer is asked
+  const fl = fileList({ "plots/a.png": "file" });
+  pg.mount(st.answer, undefined, fl.services);
+  await drain();
+  assert.deepEqual(fl.asked, [["/work/plots/a.png"]]);
+  assert.equal(openButtons(pg.root).length, 1);
+});
+
+test("a reconnect asks the page's file list again", async () => {
+  const pg = page();
+  const st = store();
+  const fl = fileList({ "plots/a.png": "file" });
+  st.add("assistant", "The plot is /work/plots/a.png");
+  pg.mount(st.answer, undefined, fl.services);
+  await drain();
+  assert.equal(fl.asked.length, 1);
+  st.add("assistant", "Again /work/plots/a.png");
+  pg.reconnect();
+  while (pg.t.fire() > 0) await drain();
+  await drain();
+  assert.equal(fl.asked.length, 2, "the new answer asked again, the kept answer of before the reconnect was dropped");
+});
+
+/** The page's pictures as a fake `ctx.page.picture`: what was read, and what was freed. */
+function pictures(refuse = []) {
+  const read = [];
+  const freed = [];
+  return { read, freed, picture: async (path) => (read.push(path), refuse.includes(path) ? null : { url: `blob:${path}`, free: () => void freed.push(path) }) };
+}
+const thumbs = (root) => root.getElementById("dialog").querySelectorAll('[data-part="files-thumb"]').map((i) => [i.src, i.alt]);
+const cardNames = (root) => root.getElementById("dialog").querySelectorAll('[data-part="files-file"]').map((b) => b.textContent);
+
+test("the card shows a picture file as a small picture only while the card is in view; out of view the picture goes and its bytes are freed", async () => {
+  const pg = page();
+  const st = store();
+  const fl = fileList({ "plots/loss.png": "picture", "plots/acc.png": "picture", "notes.md": "file" });
+  const pics = pictures(["plots/acc.png"]);
+  st.add("assistant", "Made plots/loss.png, plots/acc.png and ./notes.md.");
+  const view = pg.mount(st.answer, undefined, { ...fl.services, picture: pics.picture });
+  await drain();
+  // the card is drawn with names: nothing is read before it is in view
+  assert.deepEqual([cardNames(pg.root), pics.read], [["loss.png", "acc.png", "notes.md"], []]);
+  pg.inView(true);
+  await drain();
+  // the pictures were asked for, never the other file; the one that could not be read keeps its name
+  assert.deepEqual(pics.read, ["plots/loss.png", "plots/acc.png"]);
+  assert.deepEqual(thumbs(pg.root), [["blob:plots/loss.png", "loss.png"]]);
+  assert.deepEqual(cardNames(pg.root), ["", "acc.png", "notes.md"]);
+  // seen again while in view: nothing is read twice
+  pg.inView(true);
+  await drain();
+  assert.equal(pics.read.length, 2);
+  // the card leaves: the name again, the bytes freed
+  pg.inView(false);
+  assert.deepEqual([thumbs(pg.root), cardNames(pg.root), pics.freed], [[], ["loss.png", "acc.png", "notes.md"], ["plots/loss.png"]]);
+  // back in view it is read again; the view unmounted frees it and watches no more
+  pg.inView(true);
+  await drain();
+  assert.equal(thumbs(pg.root).length, 1);
+  view.unmount();
+  assert.deepEqual([pics.freed, pg.viewed.size], [["plots/loss.png", "plots/loss.png"], 0]);
+});
+
+test("a picture that arrives after its card left is freed and not drawn; a card shows at most 8 pictures, the rest by name", async () => {
+  const pg = page();
+  const st = store();
+  const names = Array.from({ length: 10 }, (_, i) => `p/${i}.png`);
+  const fl = fileList(Object.fromEntries(names.map((n) => [n, "picture"])));
+  const pics = pictures();
+  st.add("assistant", `Plots: ${names.join(" ")}`);
+  pg.mount(st.answer, undefined, { ...fl.services, picture: pics.picture });
+  await drain();
+  pg.inView(true);
+  pg.inView(false);
+  await drain();
+  assert.deepEqual(pics.read, names.slice(0, 8), "the ninth and tenth are never read");
+  assert.deepEqual([thumbs(pg.root), pics.freed], [[], names.slice(0, 8)]);
+  pg.inView(true);
+  await drain();
+  assert.equal(thumbs(pg.root).length, 8);
+  assert.deepEqual(cardNames(pg.root).slice(8), ["8.png", "9.png"]);
+});
+
+test("a page with no picture service shows the card's pictures by name", async () => {
+  const pg = page();
+  const st = store();
+  const fl = fileList({ "a.png": "picture", "b.png": "picture" });
+  st.add("assistant", "See ./a.png and ./b.png");
+  pg.mount(st.answer, undefined, fl.services);
+  await drain();
+  pg.inView(true);
+  await drain();
+  assert.deepEqual([thumbs(pg.root), cardNames(pg.root)], [[], ["a.png", "b.png"]]);
+});
+
+// BACK TO A MESSAGE (#1355)
+// a chat of two exchanges that folds as the chat would; `refuse`: its answer to every `context_fold`
+function rewindable(refuse) {
+  const pg = page();
+  const st = store();
+  ["first question", "first answer", "wrong question", "wrong answer"].forEach((t, i) => st.add(i % 2 ? "assistant" : "user", t, i % 2 ? undefined : "web"));
+  // the chat's whole rows (`rows`): the folds and the views stored with them
+  const whole = [];
+  const folds = [];
+  // what a `status` read says runs
+  const runs = { current: null };
+  const answer = (p) => {
+    if (p["type"] === "status") return runs;
+    if (p["type"] === "rows") return { rows: whole, next: null };
+    if (p["type"] === "history" && typeof p["fold"] === "number") {
+      const f = whole.find((r) => r.id === p["fold"]);
+      return { rows: st.rows.filter((r) => f.refs.includes(r.id)), next: null };
+    }
+    if (p["type"] === "context_fold") {
+      folds.push(p);
+      if (refuse) return refuse;
+      const at = st.rows.findIndex((r) => r.id === p["from"]);
+      if (at < 0) return { error: "context_fold: bad argument `from`", reason: "bad_arg", arg: "from" };
+      const id = st.rows.length + 1, refs = st.rows.slice(at).map((r) => r.id);
+      whole.push({ id, role: "user", kind: "fold", refs, body: p["summary"] }, { kind: "view", why: "context_fold", ids: st.rows.slice(0, at).map((r) => ({ id: r.id })).concat([{ id }]) });
+      st.rows.push({ id, role: "user", kind: "fold", head: "[fold " + id + "] " + p["summary"] });
+      return { folded: id, rows: refs.length, summarized: true };
+    }
+    return st.answer(p);
+  };
+  const v = pg.mount(answer);
+  const dialog = () => pg.root.getElementById("dialog");
+  const part = (name) => dialog().querySelectorAll('[data-part="' + name + '"]');
+  // "back to here" under the message that says `text`
+  const back = (text) => dialog().querySelectorAll(".who").find((w) => w.querySelector(".msg").textContent === text).querySelector('[data-part="rewind"]');
+  // the messages of the transcript itself, without the ones a line shows
+  const top = () => dialog().children.filter((n) => n.classList.contains("who")).map((w) => w.querySelector(".msg").textContent);
+  return { pg, st, v, whole, folds, runs, part, back, top };
+}
+
+test("back to here: asked first; then one context_fold from the row after the message, and one line stands for the rows set aside (#1355)", async () => {
+  const c = rewindable();
+  await drain();
+  assert.equal(c.part("rewind").length, 4, "every stored message offers it");
+  c.back("first answer").onclick();
+  assert.equal(c.part("rewind-ask").length, 1);
+  assert.ok(c.part("rewind-ask")[0].textContent.includes(chatState.REWIND_ASK));
+  // cancelled: nothing is sent
+  c.part("rewind-no")[0].onclick();
+  assert.equal(c.part("rewind-ask").length, 0);
+  assert.equal(c.folds.length, 0);
+  c.back("first answer").onclick();
+  c.part("rewind-yes")[0].onclick();
+  await drain();
+  assert.deepEqual(c.folds, [{ type: "context_fold", from: 3, summary: chatState.REWIND_TEXT }]);
+  assert.equal(c.pg.calls.filter((p) => p["type"] === "stop").length, 0, "no answer ran: nothing to stop");
+  assert.deepEqual(bubbles(c.pg.root), ["first question", "first answer"], "the rows after the message left the transcript");
+  assert.equal(c.part("rewind").length, 2);
+  const line = c.part("aside-line");
+  assert.deepEqual(line.map((l) => l.textContent), ["2 rows set aside · show"]);
+  assert.equal(c.part("aside-rows")[0].hidden, true);
+  // a press reads what was set aside from the chat and shows it; none of it offers a way back
+  line[0].onclick();
+  await drain();
+  assert.deepEqual(c.pg.calls.filter((p) => p["type"] === "history" && p["fold"] !== undefined), [{ type: "history", fold: 5 }]);
+  assert.equal(line[0].textContent, "2 rows set aside · hide");
+  assert.equal(c.part("aside-rows")[0].hidden, false);
+  assert.deepEqual(c.part("aside-rows")[0].querySelectorAll(".msg").map((m) => m.textContent), ["wrong question", "wrong answer"]);
+  assert.equal(c.part("aside-rows")[0].querySelectorAll('[data-part="rewind"]').length, 0);
+  line[0].onclick();
+  assert.equal(c.part("aside-rows")[0].hidden, true);
+  // the next exchange stands under the line
+  c.st.add("user", "right question", "web");
+  c.pg.reconnect();
+  await drain();
+  assert.deepEqual(c.top(), ["first question", "first answer", "right question"]);
+  assert.equal(c.part("aside").length, 1);
+  c.v.unmount();
+});
+
+test("back to here while an answer is written stops it first; a refusal is shown and nothing is set aside (#1355)", async () => {
+  const c = rewindable();
+  await drain();
+  c.runs.current = { phase: "thinking", send_id: "s", started_at: 5 };
+  c.pg.emit({ type: "status", phase: "thinking", source: "lead", client_id: "web_other", detail: { send_id: "s", started_at: 5 } });
+  await drain();
+  c.back("first question").onclick();
+  c.part("rewind-yes")[0].onclick();
+  await drain();
+  const sent = c.pg.calls.filter((p) => p["type"] === "stop" || p["type"] === "context_fold").map((p) => p["type"]);
+  assert.deepEqual(sent, ["stop", "context_fold"], "the stop goes first");
+  assert.equal(c.folds[0].from, 2);
+  c.v.unmount();
+
+  const r = rewindable({ error: "context_fold: a pass is running for lead", reason: "busy" });
+  await drain();
+  r.back("first answer").onclick();
+  r.part("rewind-yes")[0].onclick();
+  await drain();
+  assert.equal(r.folds.length, 1);
+  assert.ok(dialogText(r.pg.root).includes("✕ context_fold: a pass is running for lead"));
+  assert.equal(bubbles(r.pg.root).length, 4, "every row stays drawn");
+  assert.equal(r.part("aside").length, 0);
+  r.v.unmount();
+});
+
+test("a message the model reads only inside a summary is refused on the page, with the nearest that work; a summary is drawn as before (#1355)", async () => {
+  const c = rewindable();
+  // a pass folded the first three rows by itself, with the very words a rewind writes
+  c.whole.push({ id: 5, role: "user", kind: "fold", refs: [1, 2, 3], body: chatState.REWIND_TEXT }, { kind: "view", why: "fold", ids: [{ id: 5 }, { id: 4 }] });
+  c.st.rows.push({ id: 5, role: "user", kind: "fold", head: "[fold 5] " + chatState.REWIND_TEXT });
+  await drain();
+  c.pg.emit({ type: "status", phase: "done", source: "lead", detail: { send_id: "s", reason: "ok" } });
+  while (c.pg.t.fire() > 0) await drain();
+  assert.equal(c.part("aside").length, 0, "no rewind: who made the fold tells, not its words");
+  assert.deepEqual(bubbles(c.pg.root).slice(0, 4), ["first question", "first answer", "wrong question", "wrong answer"], "its rows stay drawn");
+  c.back("first answer").onclick();
+  c.part("rewind-yes")[0].onclick();
+  await drain();
+  assert.equal(c.folds.length, 0, "nothing was sent");
+  assert.ok(dialogText(c.pg.root).includes("✕ this message is inside a summary the model reads in its place (fold 5), so the conversation cannot go back to it. The nearest messages it can go back to: “wrong question”, the last one in it."), dialogText(c.pg.root));
+  // the fold's last row is a point: the row after the fold
+  c.back("wrong question").onclick();
+  c.part("rewind-yes")[0].onclick();
+  await drain();
+  assert.deepEqual(c.folds.map((f) => f.from), [4]);
+  c.v.unmount();
 });

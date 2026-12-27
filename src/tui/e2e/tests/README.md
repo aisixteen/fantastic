@@ -31,10 +31,10 @@ folder's `test.yaml` lists the cases; a member keeps its folder with a `case.rs`
 | E88 `terminal_renderer` | E88, E70 |
 | E138 `headless_web` | E138, E139 |
 | E155 `store_view` | E155, E156, E275, E93, E78, E56, E306 |
-| E157 `chat_view_renders` | E157, E297, E299, E302 |
+| E157 `chat_view_renders` | E157, E297, E299, E302, E349 |
 | E158 `sidebar_render` | E158, E89, E90 |
 | E276 `canvas_layout` | E276, E277, E278 |
-| E280 `chat_hidden_thinking` | E280, E281, E298, E304, E305 |
+| E280 `chat_hidden_thinking` | E280, E281, E298, E304, E305, E307 |
 | E285 `state_capture` | E285 (its states are named runs) |
 | E286 `view_group` | E286, E287, E69 |
 

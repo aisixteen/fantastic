@@ -365,29 +365,68 @@ async fn a_range_refuses_an_empty_range_and_an_id_outside_the_view() {
 }
 
 #[tokio::test]
-async fn a_range_refuses_to_cross_a_fold_or_a_clear() {
+async fn a_range_refuses_to_cross_a_clear_or_to_cut_a_fold() {
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "cf_cross").await;
     let ids = send_all(&kernel, &backend, &SIX[..5]).await;
-    verb(
+    let inner = verb(
         &kernel,
         &backend,
         json!({"type": "context_fold", "from": ids[2], "to": ids[3], "summary": "inner"}),
     )
     .await;
+    let fid = inner["folded"].as_i64().expect("the fold's id");
 
-    // the view is [ids0, ids1, fold, ids4]: this range crosses the fold
-    let crosses_fold = verb(
+    // the view is [ids0, ids1, fold, ids4]: a member of the fold is no row of it, so a
+    // range cannot start or end inside the fold
+    for (arg, range) in [
+        ("from", json!({"from": ids[3], "to": ids[4]})),
+        ("to", json!({"from": ids[0], "to": ids[2]})),
+    ] {
+        let mut call = json!({"type": "context_fold", "summary": "x"});
+        call.as_object_mut()
+            .unwrap()
+            .extend(range.as_object().unwrap().clone());
+        let inside = verb(&kernel, &backend, call).await;
+        assert_eq!(inside["reason"], "bad_arg", "{inside}");
+        assert_eq!(inside["arg"], arg, "{inside}");
+    }
+
+    // a view that shows the fold AND its members (a stale array: the head is the view):
+    // a range that holds the fold and only some of them cuts it
+    as_agent(
+        backend.clone(),
+        crate::memory::save_view(
+            &backend,
+            &kernel,
+            &[],
+            &[json!({"id": 999_999, "res": "full"})],
+            1000,
+            "test",
+        ),
+    )
+    .await
+    .expect("view saved");
+    let cut = verb(
         &kernel,
         &backend,
-        json!({"type": "context_fold", "from": ids[0], "to": ids[4], "summary": "x"}),
+        json!({"type": "context_fold", "from": ids[3], "to": fid, "summary": "x"}),
     )
     .await;
-    assert_eq!(crosses_fold["reason"], "bad_arg", "{crosses_fold}");
-    assert!(crosses_fold["error"]
-        .as_str()
-        .unwrap()
-        .contains("crosses a fold or clear"));
+    assert_eq!(cut["reason"], "bad_arg", "{cut}");
+    assert!(
+        cut["error"]
+            .as_str()
+            .unwrap()
+            .contains("crosses a fold or clear"),
+        "{cut}"
+    );
+    let folds = |rows: Vec<Value>| rows.iter().filter(|r| r["kind"] == "fold").count();
+    assert_eq!(
+        folds(store(&kernel, &backend).await),
+        1,
+        "no refusal wrote a fold"
+    );
 
     let clear = verb(&kernel, &backend, json!({"type": "context_clear"})).await;
     let cleared = clear["cleared"].as_i64().unwrap();
@@ -404,6 +443,214 @@ async fn a_range_refuses_to_cross_a_fold_or_a_clear() {
         .as_str()
         .unwrap()
         .contains("crosses a fold or clear"));
+}
+
+/// A RANGE TAKES A WHOLE FOLD (#1355): a second rewind to a point before the first one
+/// folds the first one's fold with the rows around it. The first fold stays a row of the
+/// store and opens as before.
+#[tokio::test]
+async fn a_range_takes_a_whole_fold_so_a_second_rewind_goes_before_the_first() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel(&tmp, "cf_twice").await;
+    let ids = send_all(&kernel, &backend, &SIX).await;
+    let before = messages(&kernel, &backend).await;
+
+    // the first rewind: back to ids[3]
+    let first = verb(
+        &kernel,
+        &backend,
+        json!({"type": "context_fold", "from": ids[4], "summary": "set aside once"}),
+    )
+    .await;
+    let f1 = first["folded"].as_i64().expect("the first fold");
+    let later = send_all(&kernel, &backend, &["a new question", "a new answer"]).await;
+    assert_eq!(
+        view_ids(&kernel, &backend).await,
+        vec![ids[0], ids[1], ids[2], ids[3], f1]
+    );
+
+    // the second: back to ids[1], before the first one's point
+    let second = verb(
+        &kernel,
+        &backend,
+        json!({"type": "context_fold", "from": ids[2], "summary": "set aside twice"}),
+    )
+    .await;
+    let f2 = second["folded"].as_i64().unwrap_or_else(|| panic!("{second}"));
+    assert_eq!(second["rows"], 5, "{second}");
+    assert_eq!(view_ids(&kernel, &backend).await, vec![ids[0], ids[1], f2]);
+
+    let rows = store(&kernel, &backend).await;
+    let fold = fold_of(&rows, f2);
+    assert_eq!(
+        refs(&fold),
+        vec![ids[2], ids[3], f1, later[0], later[1]],
+        "the first fold is a member, whole"
+    );
+    assert_eq!(fold["level"], 2, "one above the fold it holds");
+    assert_eq!(refs(&fold_of(&rows, f1)), vec![ids[4], ids[5]]);
+
+    // the request: as it was up to ids[1], then the one fold, then what comes next
+    let after = messages(&kernel, &backend).await;
+    assert_eq!(after[..3], before[..3], "the rows before the point");
+    assert!(after[3]["content"]
+        .as_str()
+        .unwrap()
+        .starts_with(&format!("[fold {f2} ·")));
+    assert_eq!(after.len(), 5, "system, two rows, the fold, the next: {after:?}");
+    let sent = Value::Array(after).to_string();
+    for gone in SIX[2..].iter().chain(&["a new question", "set aside once"]) {
+        assert!(!sent.contains(gone), "{gone} is in the request");
+    }
+
+    // what was set aside is read by `history`, the first fold one step down
+    let open = verb(&kernel, &backend, json!({"type": "history", "fold": f2})).await;
+    let members: Vec<i64> = open["rows"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .filter_map(|r| r["id"].as_i64())
+        .collect();
+    assert_eq!(members, vec![ids[2], ids[3], f1, later[0], later[1]]);
+    let inner = verb(&kernel, &backend, json!({"type": "history", "fold": f1})).await;
+    assert_eq!(inner["fold"]["members"], 2, "{inner}");
+}
+
+/// THE REWIND AND THE CACHED PROMPT (#1355): a chat goes back to a message by one
+/// `context_fold` from the row after it, with a given text. The request after it is the
+/// request before it, byte for byte, up to that message; then the fold; nothing of the
+/// later rows, and the provider was not asked for the fold.
+#[tokio::test]
+async fn a_rewind_keeps_the_request_up_to_the_chosen_message_byte_for_byte() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel(&tmp, "cf_rewind").await;
+    let s = script(
+        &backend,
+        vec![
+            pass(format!("ANSWER-ONE\n{DONE}")),
+            pass(format!("ANSWER-WRONG-TURN\n{DONE}")),
+            pass(format!("ANSWER-THREE\n{DONE}")),
+        ],
+        Duration::ZERO,
+    );
+    let say = |text: &'static str| {
+        verb(
+            &kernel,
+            &backend,
+            json!({"type": "send", "client_id": "cli", "text": text}),
+        )
+    };
+    say("QUESTION-ONE").await;
+    say("QUESTION-WRONG-TURN").await;
+    assert_eq!(s.passes_served(), 2, "one request an exchange");
+    // what the provider was sent, without the mark of where its cache ends
+    let sent = |n: usize| -> Vec<String> {
+        s.request_messages(n)
+            .into_iter()
+            .map(|mut m| {
+                m.as_object_mut().map(|o| o.remove(crate::caching::CACHE_MARK));
+                m.to_string()
+            })
+            .collect()
+    };
+    let before = sent(1);
+    assert!(before.last().unwrap().contains("QUESTION-WRONG-TURN"));
+    // the chosen message is the first answer: the row before the wrong question
+    let keep = before.len() - 1;
+    let from = store(&kernel, &backend)
+        .await
+        .iter()
+        .find(|r| {
+            r["content"]
+                .as_str()
+                .is_some_and(|c| c.contains("QUESTION-WRONG-TURN"))
+        })
+        .and_then(|r| r["id"].as_i64())
+        .expect("the wrong question's row");
+
+    let out = verb(
+        &kernel,
+        &backend,
+        json!({"type": "context_fold", "from": from, "summary": "REWOUND-HERE"}),
+    )
+    .await;
+    let fid = out["folded"].as_i64().unwrap_or_else(|| panic!("{out}"));
+    assert_eq!(s.passes_served(), 2, "the fold asked the provider nothing");
+
+    say("QUESTION-THREE").await;
+    assert_eq!(s.passes_served(), 3);
+    let after = sent(2);
+    assert_eq!(
+        after[..keep].concat(),
+        before[..keep].concat(),
+        "the request up to the chosen message, byte for byte"
+    );
+    assert!(before[keep - 1].contains("ANSWER-ONE"), "{before:?}");
+    assert!(
+        after[keep].contains(&format!("[fold {fid} ·")) && after[keep].contains("REWOUND-HERE"),
+        "the fold follows: {after:?}"
+    );
+    assert_eq!(after.len(), keep + 2, "then the next message: {after:?}");
+    assert!(after[keep + 1].contains("QUESTION-THREE"));
+    assert!(
+        !after.concat().contains("WRONG-TURN"),
+        "nothing of the later rows: {after:?}"
+    );
+    // set aside, not deleted
+    assert!(store(&kernel, &backend).await.iter().any(|r| r["content"]
+        .as_str()
+        .is_some_and(|c| c.contains("ANSWER-WRONG-TURN"))));
+}
+
+/// A rewind over a tail that ends with a call no reply came to and a stopped answer
+/// (#1355): the page stops the running answer, then folds from the row after the chosen one.
+#[tokio::test]
+async fn a_rewind_takes_a_tail_that_ends_with_an_unanswered_call_and_a_stopped_answer() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, backend) = mk_kernel(&tmp, "cf_tail").await;
+    let ids = send_all(&kernel, &backend, &SIX[..3]).await;
+    let before = messages(&kernel, &backend).await;
+    let asked = crate::tests::call_envelope(
+        "nobody",
+        json!({"type": "send", "text": "work"}),
+        Some("self"),
+    );
+    let call = put_row(
+        &kernel,
+        &backend,
+        json!({"role": "assistant", "content": format!("on it {asked}"), "parent": ids[2]}),
+    )
+    .await;
+    let cut = put_row(
+        &kernel,
+        &backend,
+        json!({"role": "assistant", "content": "half an ans", "parent": call}),
+    )
+    .await;
+    let stopped = put_row(
+        &kernel,
+        &backend,
+        json!({"role": "user", "kind": "stopped", "parent": cut,
+               "content": crate::stream_parts::stop_rows("half an ans", "cli").1}),
+    )
+    .await;
+
+    let out = verb(
+        &kernel,
+        &backend,
+        json!({"type": "context_fold", "from": ids[2], "summary": "set aside"}),
+    )
+    .await;
+    let fid = out["folded"].as_i64().unwrap_or_else(|| panic!("{out}"));
+    assert_eq!(out["rows"], 4, "{out}");
+    assert_eq!(view_ids(&kernel, &backend).await, vec![ids[0], ids[1], fid]);
+    assert_eq!(
+        refs(&fold_of(&store(&kernel, &backend).await, fid)),
+        vec![ids[2], call, cut, stopped]
+    );
+    let after = messages(&kernel, &backend).await;
+    assert_eq!(after[..3], before[..3], "the rows before the point");
+    assert_eq!(after.len(), 5, "system, two rows, the fold, the next: {after:?}");
 }
 
 #[tokio::test]

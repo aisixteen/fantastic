@@ -459,6 +459,113 @@ async fn read_refuses_binary() {
     assert!(r["error"].as_str().unwrap().contains("binary"));
 }
 
+/// What `read` answers for `doc` on disk, with every line asked for.
+async fn read_whole(tmp: &tempfile::TempDir, k: &Arc<Kernel>, doc: &[u8]) -> Value {
+    std::fs::create_dir_all(sd(tmp)).unwrap();
+    std::fs::write(sd(tmp).join("doc"), doc).unwrap();
+    call(
+        k,
+        json!({"type": "read", "path": "doc", "limit": 1_000_000}),
+    )
+    .await
+}
+
+fn texts(r: &Value) -> Vec<String> {
+    r["lines"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{r}"))
+        .iter()
+        .map(|l| l["text"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn read_counts_lines_as_a_split_at_newlines_does() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = mk(&tmp, json!({})).await;
+    for (doc, lines, newline) in [
+        ("", vec![], false),
+        ("\n", vec![""], true),
+        ("a", vec!["a"], false),
+        ("a\n", vec!["a"], true),
+        ("a\n\nb", vec!["a", "", "b"], false),
+        ("a\n\n", vec!["a", ""], true),
+        ("a\r\nb\n", vec!["a\r", "b"], true),
+    ] {
+        let r = read_whole(&tmp, &k, doc.as_bytes()).await;
+        assert_eq!(texts(&r), lines, "{doc:?}: {r}");
+        assert_eq!(r["total"], lines.len(), "{doc:?}: {r}");
+        assert_eq!(r["newline"], newline, "{doc:?}: {r}");
+        assert_eq!(r["eof"], true, "{doc:?}: {r}");
+        assert_eq!(r["version"], version_of_text(doc), "{doc:?}: {r}");
+    }
+}
+
+fn version_of_text(doc: &str) -> String {
+    crate::text::version_of(doc.as_bytes())
+}
+
+/// A file longer than one piece of the read ([`fantastic_fs::READ_PIECE`]): a line and
+/// a character that lie across two pieces are whole, and its version is the whole
+/// file's.
+#[tokio::test]
+async fn read_joins_a_line_and_a_character_cut_between_two_pieces() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = mk(&tmp, json!({})).await;
+    let piece = fantastic_fs::READ_PIECE;
+    // "é" is two bytes: its first is the last byte of the first piece
+    let long = format!("{}é{}", "a".repeat(piece - 3), "b".repeat(40));
+    let doc = format!("x\n{long}\nlast");
+    assert_eq!(doc.as_bytes()[piece - 1], "é".as_bytes()[0]);
+    let r = read_whole(&tmp, &k, doc.as_bytes()).await;
+    assert_eq!(texts(&r), ["x", long.as_str(), "last"]);
+    assert_eq!(r["total"], 3, "{}", r["total"]);
+    assert_eq!(r["newline"], false);
+    assert_eq!(r["version"], version_of_text(&doc));
+    // a page past the first piece holds its own lines only
+    let r = call(
+        &k,
+        json!({"type": "read", "path": "doc", "offset": 2, "limit": 5}),
+    )
+    .await;
+    assert_eq!(texts(&r), ["last"]);
+    assert_eq!(r["lines"][0]["n"], 3);
+    assert_eq!(r["total"], 3);
+    assert_eq!(r["eof"], true);
+}
+
+/// What is not text is refused wherever in the file it stands, a NUL byte before bytes
+/// that are not UTF-8, as when the file was judged whole.
+#[tokio::test]
+async fn read_refuses_what_is_not_text_past_the_first_piece() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = mk(&tmp, json!({})).await;
+    let piece = fantastic_fs::READ_PIECE;
+    let head = "line\n".repeat(piece / 5 + 10).into_bytes();
+    assert!(head.len() > piece);
+    let reason = |r: &Value| r["error"].as_str().unwrap_or_default().to_string();
+    let with = |tail: &[u8]| [head.as_slice(), tail].concat();
+    let r = read_whole(&tmp, &k, &with(b"\xff\n")).await;
+    assert_eq!(r["reason"], "bad_arg", "{r}");
+    assert!(reason(&r).contains("utf-8"), "{r}");
+    // a character cut by the end of the file
+    let r = read_whole(&tmp, &k, &with(&"é".as_bytes()[..1])).await;
+    assert!(reason(&r).contains("utf-8"), "{r}");
+    // a character cut by the end of a piece and never finished
+    let cut = [&head[..piece - 1], &"é".as_bytes()[..1], &b"x\n"[..]].concat();
+    let r = read_whole(&tmp, &k, &cut).await;
+    assert!(reason(&r).contains("utf-8"), "{r}");
+    let r = read_whole(&tmp, &k, &with(b"a\x00b")).await;
+    assert!(reason(&r).contains("binary"), "{r}");
+    let r = read_whole(
+        &tmp,
+        &k,
+        &[&b"\xff\n"[..], with(b"\x00").as_slice()].concat(),
+    )
+    .await;
+    assert!(reason(&r).contains("binary"), "{r}");
+}
+
 #[tokio::test]
 async fn append_creates_then_grows() {
     let tmp = tempfile::TempDir::new().unwrap();

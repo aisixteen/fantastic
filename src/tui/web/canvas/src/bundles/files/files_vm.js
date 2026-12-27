@@ -6,9 +6,10 @@ import { AgentRoster } from "./agent_roster.js";
 //
 //   inputs     selection (what the tree last selected), rev (the "draw again" count), the roster
 //              (the canvas's agents, read through its own `reflect`), the previewers' reports
-//   commands   select, drawAll, renderAll, ensureRoster, rosterAgain, showing
+//              opened (the file opened from a chat or the file list, as the canvas says it, #1374)
+//   commands   select, drawAll, renderAll, ensureRoster, rosterAgain, showing, back, openAmong
 //   services   deps: hostAgents, hostRecords, reflectParent, cellsFor, isHidden, moveTo, view,
-//              viewed, mac, open, fresh, freshIds, deleteAgent, mountAgentView
+//              viewed, mac, open, fresh, freshIds, deleteAgent, mountAgentView, back, openAmong
 
 /** The root of a record set: the first (by id) whose parent is not in it. */
 export function rootOf(recs) {
@@ -17,11 +18,22 @@ export function rootOf(recs) {
   return roots.sort()[0] ?? "";
 }
 
+/** THE OPENED FILE'S BAR in its preview (#1374): its place among the files of the card it was opened from ("2 of 3",
+ *  "" when it is alone) and the path before and after it. Null: `path` is not the opened file, so its preview shows no
+ *  Back. `opened` is the canvas's (`canvas_state.js`, "a file opened"): {path, among, at}. */
+export function navOf(opened, path) {
+  if (opened === null || path === null || opened.path !== path) return null;
+  const n = opened.among.length;
+  return { label: n > 1 ? `${opened.at + 1} of ${n}` : "", prev: n > 1 && opened.at > 0 ? opened.among[opened.at - 1] : null, next: n > 1 && opened.at < n - 1 ? opened.among[opened.at + 1] : null };
+}
+
 export class FilesVM extends ViewModel {
   /** the tree's selection: {path, agent} or null; every following preview shows it */
   selection = signal(null);
   /** bumped whenever the trees draw again (the canvas changed, the roster answered) */
   rev = signal(0);
+  /** the file opened and its place among its card's files ({path, among, at}); null: none. Its preview draws Back. */
+  opened = signal(null);
   roster = null;
   deps;
   #shownBy = new Map();
@@ -55,6 +67,16 @@ export class FilesVM extends ViewModel {
   /** The tree `from` selects `s`. */
   select(s) {
     this.selection.value = s;
+  }
+
+  /** Back from the opened file: the canvas shows what it showed before. */
+  back() {
+    this.need("back").back();
+  }
+
+  /** The file `path` of the opened file's card, in its place. */
+  openAmong(path) {
+    this.need("next").openAmong(path);
   }
 
   /** Previewer `cell` reports what it shows through `read`; the call returned stops it. */

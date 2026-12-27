@@ -772,7 +772,8 @@ fn pass_runs(agent_id: &AgentId, verb: &str) -> Value {
 /// false only when the summarizer gave nothing and the fold carries its titles.
 ///
 /// Refused, with the reason named: an empty range, an id not in the view, a range
-/// crossing a fold or clear row, a pass running for this agent.
+/// crossing a clear row or holding part of a fold (a fold is taken whole, #1355), a pass
+/// running for this agent.
 ///
 /// AS STEPS (#795): the history read, the fold reckoned over the pass's book (its
 /// summary a task request, [`crate::model_format::pass::drive`]), then the view row
@@ -978,7 +979,24 @@ fn plan_fold(
         }
     }
     let span: Vec<usize> = view[from_p..=to_p].iter().map(|r| r.idx).collect();
-    if span.iter().any(|&i| is_boundary(&rows[i])) {
+    // A CLEAR IS NEVER IN A RANGE. A FOLD IS TAKEN WHOLE (#1355): the range holds a fold
+    // row with every member of it the view still shows, or none of them. (A member the
+    // view does not show is no row of the view: a range cannot start or end on it.)
+    let cleared = |i: usize| rows[i].get("kind").and_then(Value::as_str) == Some("clear");
+    let cut = |fold: usize| {
+        let refs = crate::folds::refs_of(&rows[fold]);
+        let shown = view
+            .iter()
+            .filter(|r| row_id(&rows[r.idx]).is_some_and(|id| refs.contains(&id)));
+        let whole: Vec<usize> = std::iter::once(fold).chain(shown.map(|r| r.idx)).collect();
+        let held = whole.iter().filter(|i| span.contains(i)).count();
+        held != 0 && held != whole.len()
+    };
+    let mut folds = view
+        .iter()
+        .map(|r| r.idx)
+        .filter(|&i| crate::folds::is_fold(&rows[i]));
+    if span.iter().any(|&i| cleared(i)) || folds.any(cut) {
         let mut v = refusal_hint(
             BAD_ARG,
             crate::REFUSALS.render("recall.crosses_fold", &[("verb", verb)]),

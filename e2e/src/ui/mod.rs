@@ -19,6 +19,7 @@
 
 pub mod bus;
 pub mod chat;
+pub mod files;
 pub mod js;
 pub mod markdown;
 pub mod panel;
@@ -132,7 +133,15 @@ pub const PAGE_PARTS: &[(&str, &[&str])] = &[
     ),
     (
         "src/tui/web/canvas/src/bundles/preview/preview_view.js",
-        &["preview-code", "preview-markdown", "preview.source"],
+        &[
+            "preview-code",
+            "preview-markdown",
+            "preview.source",
+            "preview.back",
+            "preview.prev",
+            "preview.next",
+            "preview.pos",
+        ],
     ),
     (
         "src/lib/rust/crates/bundles/fantastic-ai-core/src/chat_renderer.js",
@@ -166,6 +175,14 @@ pub const PAGE_PARTS: &[(&str, &[&str])] = &[
             "down",
             "jobs",
             "jobs-line",
+            "file-open",
+            "files-file",
+            "files-thumb",
+            "rewind",
+            "rewind-ask",
+            "rewind-no",
+            "aside-line",
+            "aside-rows",
         ],
     ),
 ];
