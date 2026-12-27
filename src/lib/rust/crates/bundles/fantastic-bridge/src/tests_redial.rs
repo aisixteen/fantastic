@@ -181,6 +181,126 @@ async fn a_link_the_far_side_replaced_is_not_redialled() {
     assert_eq!(booted["booted"], true, "{booted}");
 }
 
+/// A forward of the leg, under way.
+fn forward(kernel: &Arc<Kernel>, id: &str) -> tokio::task::JoinHandle<Value> {
+    let (k, id) = (Arc::clone(kernel), id.to_string());
+    tokio::spawn(async move {
+        ask(
+            &k,
+            &id,
+            json!({"type": "forward", "target": "x", "payload": {"type": "reflect"}}),
+        )
+        .await
+    })
+}
+
+/// The far end answers the leg's next call.
+async fn answer(far: &mut Far) {
+    let call = frame(far).await;
+    assert_eq!(call["type"], "call", "{call}");
+    far.send(Message::Text(
+        json!({"type": "reply", "id": call["id"], "data": {"ok": true}}).to_string(),
+    ))
+    .await
+    .unwrap();
+}
+
+/// The silence a test's link bears, in place of the 45 s.
+const QUIET: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// A FAR END THAT GOES SILENT WITHOUT CLOSING (#1329): its socket stays open and nothing
+/// comes from it any more, as when its machine lost power. The leg takes the silence for
+/// a drop: the call in flight ends with the link's end, the leg says `bridge_down`,
+/// dials again by itself, and the next call answers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_link_that_goes_silent_without_closing_is_dropped_and_redialled() {
+    let tmp = TempDir::new().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    transport::ws::hear_within(port, QUIET);
+    let (kernel, bid, mut rx) = ws_leg(&tmp, "rd_silent", port).await;
+    let (booted, mut silent) = tokio::join!(
+        ask(&kernel, &bid, json!({"type": "boot"})),
+        accept(&listener)
+    );
+    assert_eq!(booted["booted"], true, "{booted}");
+    assert_eq!(frame(&mut silent).await["type"], "hello");
+    let lost = forward(&kernel, &bid);
+    assert_eq!(frame(&mut silent).await["type"], "call");
+
+    // from here the far end neither reads nor writes; its socket is held open
+    let out = tokio::time::timeout(BOUND, lost)
+        .await
+        .expect("the call on the silent link never ended")
+        .unwrap();
+    assert_eq!(
+        out,
+        json!({"error": "bridge.forward: bridge transport closed"})
+    );
+    until(&mut rx, "bridge_down", None).await;
+
+    let mut far = accept(&listener).await;
+    assert_eq!(frame(&mut far).await["type"], "hello");
+    until(&mut rx, "bridge_up", None).await;
+    let next = forward(&kernel, &bid);
+    answer(&mut far).await;
+    assert_eq!(next.await.unwrap(), json!({"ok": true}));
+    drop(silent);
+}
+
+/// A QUIET LIVING LINK IS KEPT (#1329): the far end sends nothing but its pings (a long
+/// job with no output) for several times the silence limit. The leg stays on the same
+/// socket, says no `bridge_down`, and its next call answers there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_quiet_link_whose_far_end_still_pings_is_kept() {
+    let tmp = TempDir::new().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    transport::ws::hear_within(port, QUIET);
+    let (kernel, bid, mut rx) = ws_leg(&tmp, "rd_quiet", port).await;
+    let (booted, mut far) = tokio::join!(
+        ask(&kernel, &bid, json!({"type": "boot"})),
+        accept(&listener)
+    );
+    assert_eq!(booted["booted"], true, "{booted}");
+    assert_eq!(frame(&mut far).await["type"], "hello");
+    until(&mut rx, "bridge_up", None).await;
+
+    let end = tokio::time::Instant::now() + QUIET * 3;
+    while tokio::time::Instant::now() < end {
+        far.send(Message::Ping(Vec::new())).await.unwrap();
+        tokio::time::sleep(QUIET / 6).await;
+    }
+    let again =
+        tokio::time::timeout(std::time::Duration::from_millis(100), listener.accept()).await;
+    assert!(again.is_err(), "the quiet link was dialled again");
+    while let Some(item) = rx.try_recv() {
+        let said = item.into_payload();
+        assert_ne!(said["type"], "bridge_down", "{said}");
+    }
+    let r = ask(&kernel, &bid, json!({"type": "reflect"})).await;
+    assert_eq!(r["connected"], true, "{r}");
+    let next = forward(&kernel, &bid);
+    // the pongs to the pings came first
+    let call = loop {
+        let msg = tokio::time::timeout(BOUND, far.next())
+            .await
+            .expect("a frame in time")
+            .expect("the link is up")
+            .expect("a frame");
+        if msg.is_text() {
+            break serde_json::from_str::<Value>(msg.to_text().unwrap()).unwrap();
+        }
+    };
+    assert_eq!(call["type"], "call", "{call}");
+    far.send(Message::Text(
+        json!({"type": "reply", "id": call["id"], "data": {"ok": true}}).to_string(),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(next.await.unwrap(), json!({"ok": true}));
+}
+
 /// A LEG WHOSE FIRST DIAL FAILS KEEPS DIALLING (#1329), as one whose link dropped: the
 /// boot answers the failure, and the far end coming up later finds the leg dialling in.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
