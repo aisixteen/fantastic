@@ -2320,8 +2320,9 @@ async fn a_statement_sqlite_refuses_is_the_callers_sql() {
     assert_eq!(r["rows"], json!([[30]]), "{r}");
 }
 
-/// A listed file this user may not read is named by its entry, as the caller's `db`. (The
-/// test needs a user the permission bits bind: root reads anything.)
+/// A listed file this user may not read is named by its entry, as the caller's `db`. A user
+/// the permission bits do not bind (root reads anything) cannot be refused so: there the
+/// test says so and checks nothing.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_listed_file_that_cannot_be_opened_is_the_callers_db() {
@@ -2330,6 +2331,10 @@ async fn a_listed_file_that_cannot_be_opened_is_the_callers_db() {
     let k = query_kernel(tmp.path(), json!(["data.db"]));
     let file = tmp.path().join("data.db");
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read(&file).is_ok() {
+        eprintln!("not checked: the permission bits do not bind this user");
+        return;
+    }
     let r = query(&k, json!({"db": "data.db", "sql": "SELECT 1"})).await;
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
     assert_eq!(r["reason"], json!("bad_arg"), "{r}");

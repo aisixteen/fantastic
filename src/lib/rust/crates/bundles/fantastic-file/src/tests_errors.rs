@@ -292,7 +292,8 @@ async fn a_failed_undo_keeps_its_slot() {
 }
 
 /// A file this user may not read: every verb that must read it first refuses, and an undo
-/// keeps its slot. (The test needs a user the permission bits bind: root reads anything.)
+/// keeps its slot. A user the permission bits do not bind (root reads anything) cannot be
+/// refused so: there the test says so and checks nothing.
 #[cfg(unix)]
 #[tokio::test]
 async fn an_unreadable_file_is_refused_by_every_text_verb_and_kept() {
@@ -312,6 +313,11 @@ async fn an_unreadable_file_is_refused_by_every_text_verb_and_kept() {
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(m)).unwrap();
     };
     bits(0o000);
+    if std::fs::read(&file).is_ok() {
+        bits(0o644);
+        eprintln!("not checked: the permission bits do not bind this user");
+        return;
+    }
     let mut replies = Vec::new();
     for payload in [
         json!({"type": "read", "path": "a.txt"}),
