@@ -130,6 +130,8 @@ async fn reflect(agent_id: &AgentId, kernel: &Arc<Kernel>) -> Value {
             "handler_module": HANDLER_MODULE,
             "sentence": MAN,
             "phases": follow::phases(k, me),
+            // each chat's calls with no reply yet, as its last `done` said (#1327)
+            "calls_out": follow::calls(k, me),
             "line_summaries": follow::lines(k, me),
             "open": follow::open_questions(k),
             "files_root": root,
@@ -877,6 +879,41 @@ mod tests {
             json!({"type": "status_changed", "agent": "c1", "phase": "failed"})
         );
         assert_eq!(reflect(&kernel).await["phases"], json!({"c1": "failed"}));
+        // #1327: a `done` carries the chat's calls with no reply yet: passed on, and kept for
+        // a view that reads later; the same `done` with none out, or any other status, drops it
+        let done = |n: u64| json!({"type": "status", "source": "c1", "phase": "done", "detail": {"reason": "ok", "calls_out": n}});
+        emit("c1", done(2)).await;
+        assert_eq!(
+            next(&mut rx).await,
+            json!({"type": "status_changed", "agent": "c1", "phase": "done", "calls_out": 2})
+        );
+        let held = reflect(&kernel).await;
+        assert_eq!(
+            (&held["phases"], &held["calls_out"]),
+            (&json!({"c1": "done"}), &json!({"c1": 2}))
+        );
+        emit("c1", done(0)).await;
+        assert_eq!(
+            next(&mut rx).await,
+            json!({"type": "status_changed", "agent": "c1", "phase": "done", "calls_out": 0})
+        );
+        assert_eq!(reflect(&kernel).await["calls_out"], json!({}));
+        emit("c1", done(1)).await;
+        next(&mut rx).await;
+        emit(
+            "c1",
+            json!({"type": "status", "source": "c1", "phase": "thinking"}),
+        )
+        .await;
+        assert_eq!(
+            next(&mut rx).await,
+            json!({"type": "status_changed", "agent": "c1", "phase": "thinking"})
+        );
+        assert_eq!(
+            reflect(&kernel).await["calls_out"],
+            json!({}),
+            "the next pass says its own count at its end"
+        );
         emit(
             "c1",
             json!({"type": "status", "source": "c1", "phase": "paused"}),

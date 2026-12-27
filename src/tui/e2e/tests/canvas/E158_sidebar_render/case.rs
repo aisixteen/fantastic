@@ -43,6 +43,9 @@ const CANVAS: &str = "canvas_root";
 /// The one line it allows, and the seconds that job runs (long enough for the chat's head to be
 /// read while it runs, #1290).
 const JOB_SECS: u32 = 15;
+/// The seconds A's `run` call takes before it answers (#1327): long enough to read the list and
+/// the chat while the call is out.
+const RUN_SECS: u32 = 5;
 /// A hands B a slow message and ends its answer (#795: `done`); B's answer to it is a message to A,
 /// which wakes A (an ack of a message to another AI wakes nothing, so B hands its answer back).
 fn handoff() -> String {
@@ -74,6 +77,10 @@ pub fn responder(req: &Value) -> (String, Plan) {
     }
     if last.contains("S_JOB") {
         return (format!(r#"{{"name":"send","arguments":{{"routing":{{"target_id":"{EXEC}"}},"type":"start","command":"sleep","args":["{JOB_SECS}"]}}}}{DONE}"#), Plan::default());
+    }
+    // a call that answers late (#1327): the pass ends while its reply is out
+    if last.contains("S_RUN") {
+        return (format!(r#"{{"name":"send","arguments":{{"routing":{{"target_id":"{EXEC}"}},"type":"run","command":"sleep","args":["{RUN_SECS}"]}}}}"#), Plan::default());
     }
     if let Some((_, fields)) = last.split_once(SET_FILES) {
         let fields = fields.lines().next().unwrap_or_default().trim_start_matches('{');
@@ -367,6 +374,22 @@ async fn job_row(rig: &Rig, pg: &Page, r: &mut Pre<'_>, info: &mut Map<String, V
     info.insert("job_status".into(), status.clone());
     let running = status["jobs"].as_array().map_or(0, |j| j.iter().filter(|x| x["status"] == "running").count());
     r.set(&format!("{tag}: 9c the row drops the job once it ended (and the exec agent holds none running)"), gone && running == 0);
+    // #1327: A's pass ends with a call whose reply is out for RUN_SECS: the list keeps A Working,
+    // with the chat's own word, and the chat's status line names the call; its reply wakes A, Done
+    let p8 = Part8 { pg };
+    let at_rest = p8.state(A, "done", Some("done"), 30.0).await?;
+    let run = spawn_send(rig.port, "S_RUN");
+    let out = p8.state(A, "active", Some("using tools"), 30.0).await?;
+    let line = chat.part("live-status")?;
+    let want = format!("calling {EXEC} run\u{2026}");
+    let named = out && pg.until_fn(10.0, || async { Ok(line.shown().await? && line.text().await?.as_deref() == Some(want.as_str())) }).await?;
+    info.insert("run_out".into(), json!({"at_rest": at_rest, "list": [list.badge_kind(A).await?, list.word_of(A).await?], "chat": line.text().await?}));
+    r.set(&format!("{tag}: 9f while a call of its ended pass has no reply, the list keeps the chat Working (using tools) and the chat says which call"), at_rest && out && named);
+    info.insert("run_send".into(), joined(run).await);
+    let back = p8.state(A, "done", Some("done"), f64::from(RUN_SECS) + 30.0).await?;
+    let quiet = pg.until_fn(10.0, || async { Ok(!line.shown().await?) }).await?;
+    info.insert("run_back".into(), json!({"list": [list.badge_kind(A).await?, list.word_of(A).await?], "chat": line.text().await?}));
+    r.set(&format!("{tag}: 9g once its reply came and the chat answered it, the list says done and the chat's status line is gone"), back && quiet);
     Ok(())
 }
 
@@ -702,13 +725,13 @@ async fn make_chats(rig: &mut Rig, stub_url: &str, info: &mut Map<String, Value>
         let chat = json!({"id": id, "handler_module": "ai_chat.tools", "model": "stub", "context_window": 32768,
             "transport_retries": 1, "memory_store_id": "memory", "file_bridge_id": "prompt_file", "system_prompt_file": "prompt.md",
             "provider_id": provider,
-            "can": {"memory": mem, "prompt_file": {"call": ["read", "watch"]}, provider.as_str(): {"call": ["complete", "watch", "capabilities"]}, peer: {"call": ["send"]}, EXEC: {"call": ["start"]}, "files": {"update": ["root", "allow"]}}});
+            "can": {"memory": mem, "prompt_file": {"call": ["read", "watch"]}, provider.as_str(): {"call": ["complete", "watch", "capabilities"]}, peer: {"call": ["send"]}, EXEC: {"call": ["start", "run"]}, "files": {"update": ["root", "allow"]}}});
         let backend = json!({"id": provider, "handler_module": "vllm_backend.tools", "endpoint": stub_url, "model": "stub", "context_window": 32768, "max_tokens": 4096,
             "kv_slots": 4, "kv_overflow": "evict", "memory_store_id": "memory", "can": {"memory": mem}});
         rig.seed_host_agent(FOLDER, &chat)?;
         rig.seed_host_agent(&format!("{FOLDER}/agents/{id}"), &backend)?;
     }
-    let exec = json!({"id": EXEC, "handler_module": "exec_bridge.tools", "cwd": ".", "inherit_env": ["*"], "allowed": [format!("^sleep {JOB_SECS}$")]});
+    let exec = json!({"id": EXEC, "handler_module": "exec_bridge.tools", "cwd": ".", "inherit_env": ["*"], "allowed": [format!("^sleep {JOB_SECS}$"), format!("^sleep {RUN_SECS}$")]});
     rig.seed_host_agent(FOLDER, &exec)?;
     info.insert("seeded".into(), json!([A, B, EXEC]));
     rig.start().await

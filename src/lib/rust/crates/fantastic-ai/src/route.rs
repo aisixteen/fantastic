@@ -1339,6 +1339,9 @@ async fn route_typed(
             sent: payloads.get(i).cloned().unwrap_or_default(),
         };
         crate::life::owe(&kernel, &self_id, 1);
+        if reply.returns() {
+            count_call(&kernel, &self_id, own, 1);
+        }
         let (k, r) = (Arc::clone(&kernel), reply.clone());
         let out = kernel
             .call(item, move |out| async move { r.take(&k, out).await })
@@ -1348,6 +1351,8 @@ async fn route_typed(
             reply.take(&kernel, out).await;
         }
     }
+    // its `done` was said before its calls went out: the ones still out are said now (#1327)
+    crate::life::say_calls(&kernel, &self_id).await;
     if let Some(reason) = stop_called.as_deref() {
         // THE MODEL STOPPED (#766, 1.8): the work cannot be done. Status `failed`,
         // `reason: gave_up`, the model's reason as `error`, the open inquiry closed with
@@ -1356,6 +1361,15 @@ async fn route_typed(
     }
     // `done`: nothing more from this agent now; the next message wakes it, an answer
     // owed to an inquiry it received included (#795, Q5).
+}
+
+/// A call whose reply comes back to `me` went out (`+1`) or its reply was taken (`-1`), in the
+/// work `own` the routing read (#1327): counted only while that work is the agent's own now,
+/// so a call of an earlier incarnation, or of work a `stop` or a clear ended, is not.
+fn count_call(kernel: &Kernel, me: &AgentId, own: Born, delta: isize) {
+    if own == Born::of(kernel, me.as_str()) {
+        crate::life::call_out(kernel, me, (own.1, own.2), delta);
+    }
 }
 
 /// One pass's routing, as each of its replies needs it.
@@ -1520,6 +1534,13 @@ impl Reply {
     ) {
         let me = &self.batch.self_id;
         self.note_job(kernel, &out);
+        // its reply is taken (#1327): one call fewer is out, counted before the reply is
+        // stored, so the pass it wakes says the count that holds
+        if self.returns() {
+            count_call(kernel, me, self.batch.own, -1);
+        }
+        // a reply stored without a wake: no pass says that it came
+        let mut unsaid = false;
         if let Some(o) = &self.owed {
             let body = self.render(kernel, &out, o);
             let pid = out.pid.map_or_else(|| "-".to_string(), |t| t.0.to_string());
@@ -1537,6 +1558,7 @@ impl Reply {
                 &body,
             );
             let ack = o.verb == "send" && out.status == Status::Completed && is_ack_text(&text);
+            unsaid = ack;
             // THE AGENT'S OWN CLEAR: its reply is the first the new thread reads
             let mut born = self.born;
             if o.verb == "context_clear"
@@ -1559,7 +1581,18 @@ impl Reply {
             )
             .await;
         }
+        if unsaid && self.returns() {
+            // nothing wakes the agent: its `done` says the count again
+            crate::life::say_calls(kernel, me).await;
+        }
         crate::life::owe(kernel, me, -1);
+    }
+
+    /// Whether the call's reply comes back to the agent that made it.
+    fn returns(&self) -> bool {
+        self.owed
+            .as_ref()
+            .is_some_and(|o| o.dest == self.batch.self_id.as_str())
     }
 
     /// The reply a model reads — INCLUDING an error: a call that failed silently is the

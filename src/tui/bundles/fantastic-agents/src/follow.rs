@@ -8,7 +8,10 @@
 //!   kernel that connected or left is the `kernels` agent's, `kern/kernels`);
 //! - `status_changed {agent, phase}` — a chat's call moved (its own `status` event). The
 //!   agent list keeps each chat's LAST phase — a call's end (`done`, `failed`,
-//!   `awaiting`) and `paused` stay until the next call moves the chat; `idle` drops it;
+//!   `awaiting`) and `paused` stay until the next call moves the chat; `idle` drops it.
+//!   A `done` carries `calls_out`, the chat's own count of its calls with no reply yet
+//!   (#1327): the agent list keeps it beside the phase, and the chat says its `done` again
+//!   when the count moves;
 //! - `line_summary_changed {agent, text, ts}` — a chat wrote a new one-line summary of what
 //!   it does now (its own `line_summary_changed {text, ts}`, #709). The agent list keeps each
 //!   chat's latest line;
@@ -74,6 +77,8 @@ pub enum Change {
     Status {
         agent: String,
         phase: String,
+        /// A `done`'s count of the chat's calls with no reply yet (#1327).
+        calls: Option<u64>,
     },
     Line {
         agent: String,
@@ -110,8 +115,14 @@ pub fn change_of(ev: &Value, ids: &Named) -> Option<Change> {
                 t if TREE_EMITS.contains(&t) => Some(Change::Tree),
                 "status" => {
                     let phase = s(p, "phase").filter(|x| !x.is_empty())?;
-                    (s(p, "source").as_deref() == Some(at.as_str()))
-                        .then_some(Change::Status { agent: at, phase })
+                    let calls = (phase == "done")
+                        .then(|| p.pointer("/detail/calls_out").and_then(Value::as_u64))
+                        .flatten();
+                    (s(p, "source").as_deref() == Some(at.as_str())).then_some(Change::Status {
+                        agent: at,
+                        phase,
+                        calls,
+                    })
                 }
                 t if t == LINE_SUMMARY_CHANGED => {
                     let text = s(p, "text")?;
@@ -149,6 +160,8 @@ pub fn change_of(ev: &Value, ids: &Named) -> Option<Change> {
 pub struct Follow {
     taps: Mutex<HashMap<String, SubscriberToken>>,
     phases: Mutex<HashMap<String, BTreeMap<String, String>>>,
+    /// Each chat's calls with no reply yet, as its last `done` said (none: zero).
+    calls: Mutex<HashMap<String, BTreeMap<String, u64>>>,
     lines: Mutex<HashMap<String, BTreeMap<String, Value>>>,
 }
 
@@ -161,6 +174,15 @@ fn follow(kernel: &Kernel) -> Arc<Follow> {
 pub fn phases(kernel: &Kernel, me: &AgentId) -> Value {
     let f = follow(kernel);
     let all = f.phases.lock().expect("phases poisoned");
+    json!(all.get(me.as_str()).cloned().unwrap_or_default())
+}
+
+/// The calls with no reply yet agent list `me` holds now: `{chat: n}`, each chat's count as
+/// its last `done` said it; a chat with none out is not named.
+#[must_use]
+pub fn calls(kernel: &Kernel, me: &AgentId) -> Value {
+    let f = follow(kernel);
+    let all = f.calls.lock().expect("calls poisoned");
     json!(all.get(me.as_str()).cloned().unwrap_or_default())
 }
 
@@ -253,6 +275,19 @@ fn keep_phase(mine: &mut BTreeMap<String, String>, agent: &str, phase: &str) {
     }
 }
 
+/// A chat's count of calls with no reply yet kept: what its `done` said, above zero; any
+/// other status of the chat (its next pass, a failure, a pause) leaves it with none.
+fn keep_calls(mine: &mut BTreeMap<String, u64>, agent: &str, calls: Option<u64>) {
+    match calls {
+        Some(n) if n > 0 => {
+            mine.insert(agent.to_string(), n);
+        }
+        _ => {
+            mine.remove(agent);
+        }
+    }
+}
+
 /// The questions the AI chats of `kernel` asked the person and hold open, oldest first:
 /// what each chat read from its own history (#1260, [`fantastic_ai::asked::held`]).
 #[must_use]
@@ -293,7 +328,11 @@ pub fn start(kernel: &Arc<Kernel>, me: &AgentId) {
         move |k, c| {
             Some(match c {
                 Change::Tree => json!({"type": TREE_CHANGED}),
-                Change::Status { agent, phase } => {
+                Change::Status {
+                    agent,
+                    phase,
+                    calls,
+                } => {
                     let f = follow(k);
                     let mut all = f.phases.lock().expect("phases poisoned");
                     keep_phase(
@@ -302,7 +341,20 @@ pub fn start(kernel: &Arc<Kernel>, me: &AgentId) {
                         &phase,
                     );
                     drop(all);
-                    json!({"type": STATUS_CHANGED, "agent": agent, "phase": phase})
+                    keep_calls(
+                        f.calls
+                            .lock()
+                            .expect("calls poisoned")
+                            .entry(me.as_str().to_string())
+                            .or_default(),
+                        &agent,
+                        calls,
+                    );
+                    let mut ev = json!({"type": STATUS_CHANGED, "agent": agent, "phase": phase});
+                    if let Some(n) = calls {
+                        ev["calls_out"] = json!(n);
+                    }
+                    ev
                 }
                 Change::Line { agent, text, ts } => {
                     let f = follow(k);
@@ -352,6 +404,7 @@ pub fn stop(kernel: &Arc<Kernel>, me: &AgentId) {
         .lock()
         .expect("phases poisoned")
         .remove(me.as_str());
+    f.calls.lock().expect("calls poisoned").remove(me.as_str());
     f.lines.lock().expect("lines poisoned").remove(me.as_str());
 }
 
@@ -420,7 +473,8 @@ mod tests {
             ),
             Some(Change::Status {
                 agent: "c1".into(),
-                phase: "thinking".into()
+                phase: "thinking".into(),
+                calls: None
             })
         );
         assert_eq!(

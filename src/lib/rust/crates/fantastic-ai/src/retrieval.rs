@@ -692,6 +692,8 @@ async fn new_thread(
                     crate::verbs::end_request(&old, &k2).await;
                     crate::life::wake(&k2, &me2);
                 }
+                // the calls out are the old thread's: none is counted now (#1327)
+                crate::life::say_calls(&k2, &me2).await;
                 // The persisted view names rows behind the clear — empty it, so the view is the
                 // store from the clear on. RAM is scratch; the store is never cleared.
                 let budget = agent_budget(&agent_meta(&me2, &k2), model_window);
