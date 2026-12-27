@@ -177,8 +177,6 @@ export function chatSet(reply) {
 // published it (none: at rest). A running pass is Working (the spinner) with its word; a
 // pass's end keeps its badge until the next one.
 var WORKING = { thinking: "thinking", streaming: "writing", retrying: "retrying" };
-// the word of a chat whose pass ended while its calls are out: the chat's own head says the same
-var CALLING = "using tools";
 var ENDED = {
   failed: { kind: "failed", label: "failed", glyph: "\u00d7" },
   done: { kind: "done", label: "done", glyph: "\u2713" },
@@ -191,11 +189,9 @@ export function outlineOf(kind) {
   if (Object.prototype.hasOwnProperty.call(ENDED, kind) || kind === "ask") return "ol";
   return "";
 }
-export function stateOf(phase, asks, calls) {
+export function stateOf(phase, asks) {
   if (asks) return { kind: "ask", label: "asks you", glyph: "?" };
   phase = typeof phase === "string" ? phase : "";
-  // a pass that ended well is not done while calls of its answers have no reply yet (#1327)
-  if (phase === "done" && calls > 0) return { kind: "active", label: CALLING, glyph: "" };
   if (Object.prototype.hasOwnProperty.call(WORKING, phase)) return { kind: "active", label: WORKING[phase], glyph: "" };
   if (Object.prototype.hasOwnProperty.call(ENDED, phase)) return ENDED[phase];
   return { kind: "idle", label: "idle", glyph: "" };
@@ -236,7 +232,7 @@ export function fileRows(lists, open, path, depth) {
 // the agent tree as rows: parent order, root first, children nested in the order reflect gives them.
 // `folded` = {id: true}; a folded branch shows its child count and hides what is below it.
 // `files` = {on, lists, open}: with `on`, the project's files are rows INSIDE the tree, under the `files` agent.
-// `opts` = {ages: {id: "12m"}, tools: true, lines: {id: {text, ts}}, counts: {id: "2 jobs"}, calls: {id: 2}, now: secs, filesId: "files"}: the age
+// `opts` = {ages: {id: "12m"}, tools: true, lines: {id: {text, ts}}, counts: {id: "2 jobs"}, now: secs, filesId: "files"}: the age
 // of an asking agent's oldest question; each chat's latest line, shown while recent at `now`; a holder's count
 // (#1002, `countText`); with `tools` (compact, #1119), the list is
 // GROUPED (#915): a top-level agent (a child of the root) heads a group at depth 0 only if it is an AI agent
@@ -249,7 +245,6 @@ export function treeRows(root, chats, folded, status, asks, files, opts) {
   var ages = opts && opts.ages || {};
   var lines = opts && opts.lines || {};
   var counts = opts && opts.counts || {};
-  var calls = opts && opts.calls || {};
   var now = opts && typeof opts.now === "number" ? opts.now : 0;
   var filesId = opts && typeof opts.filesId === "string" ? opts.filesId : "";
   var grouped = {};
@@ -280,7 +275,7 @@ export function treeRows(root, chats, folded, status, asks, files, opts) {
       asksBelow: isFolded ? asksUnder(n, asks) : 0,
       age: typeof ages[n.id] === "string" ? ages[n.id] : "",
       count: typeof counts[n.id] === "string" ? counts[n.id] : "",
-      state: isChat ? stateOf(status[n.id], !!asks[n.id], calls[n.id] || 0) : null,
+      state: isChat ? stateOf(status[n.id], !!asks[n.id]) : null,
       line: isChat ? recentLine(lines[n.id], now) : ""
     });
     if (isFolded) return;
@@ -445,15 +440,6 @@ export function withPhase(phases, agent, phase) {
   if (phase !== "idle") out[agent] = phase;
   return out;
 }
-// the chats' calls with no reply yet after `status_changed {agent, phase, calls_out}` (#1327): a `done`
-// says how many; any other phase, or none out, leaves the chat with none
-export function callsSaid(ev) { return ev.phase === "done" && typeof ev.calls_out === "number" && ev.calls_out > 0 ? ev.calls_out : 0; }
-export function withCalls(calls, agent, n) {
-  var out = {};
-  Object.keys(calls || {}).forEach(function (k) { if (k !== agent) out[k] = calls[k]; });
-  if (n > 0) out[agent] = n;
-  return out;
-}
 // a `status_changed` that repeats the agent's phase (`idle` is no phase) changes nothing on screen
 export function sameStatus(phases, agent, phase) {
   return phase === "idle" ? !(phases && Object.prototype.hasOwnProperty.call(phases, agent)) : !!phases && phases[agent] === phase;
@@ -525,10 +511,7 @@ export function watchPlan(want, watching) {
 // once), or what is due to be read (`due`: the tree, the inquiries, the folders)
 export function heardInto(st, due, ev) {
   var what = heardOf(ev);
-  if (what === "status") {
-    var n = callsSaid(ev), had = st.calls && st.calls[ev.agent] || 0;
-    return sameStatus(st.status, ev.agent, ev.phase) && had === n ? null : { status: withPhase(st.status, ev.agent, ev.phase), calls: withCalls(st.calls, ev.agent, n) };
-  }
+  if (what === "status") return sameStatus(st.status, ev.agent, ev.phase) ? null : { status: withPhase(st.status, ev.agent, ev.phase) };
   if (what === "line") return { lines: withLine(st.lines, ev.agent, ev.text, ev.ts) };
   if (what === "") return null;
   var next = { tree: due.tree, inquiries: due.inquiries, dirs: {} };
@@ -619,7 +602,6 @@ export class AgentsVM extends ViewModel {
   tree = signal(null);
   chats = signal({});
   status = signal({});
-  calls = signal({});
   lines = signal({});
   inq = signal([]);
   filesRoot = signal("");
@@ -677,7 +659,7 @@ export class AgentsVM extends ViewModel {
     if (!tree) return [];
     var now = this.#secs(), inq = this.inq.value, compact = !this.searching.value && !this.full.value;
     var files = { on: this.filesOn.value, lists: this.lists.value, open: this.open.value };
-    var opts = { ages: askAges(inq, now), tools: compact, pinned: compact, lines: this.lines.value, counts: this.counts.value, calls: this.calls.value, now: now, filesId: this.filesId.value };
+    var opts = { ages: askAges(inq, now), tools: compact, pinned: compact, lines: this.lines.value, counts: this.counts.value, now: now, filesId: this.filesId.value };
     return filterRows(treeRows(tree, this.chats.value, this.folded.value, this.status.value, askers(inq), files, opts), this.filter.value);
   });
   pins = computed(() => {
@@ -686,7 +668,7 @@ export class AgentsVM extends ViewModel {
     if (this.searching.value || this.full.value || !tree) return [];
     var now = this.#secs(), inq = this.inq.value;
     var files = { on: this.filesOn.value, lists: this.lists.value, open: this.open.value };
-    var opts = { ages: askAges(inq, now), lines: this.lines.value, counts: this.counts.value, calls: this.calls.value, now: now, filesId: this.filesId.value };
+    var opts = { ages: askAges(inq, now), lines: this.lines.value, counts: this.counts.value, now: now, filesId: this.filesId.value };
     return pinRows(tree, this.chats.value, this.folded.value, this.status.value, askers(inq), files, projectName(this.filesRoot.value), opts);
   });
   // "reading the files…" under the tree (a search over files not read yet) and under the pins
@@ -796,12 +778,11 @@ export class AgentsVM extends ViewModel {
 
   /** An event of its agent: a phase or a line now, or what is due to be read. */
   heard(ev) {
-    var st = { status: this.status.peek(), calls: this.calls.peek(), lines: this.lines.peek(), lists: this.lists.peek(), open: this.open.peek() };
+    var st = { status: this.status.peek(), lines: this.lines.peek(), lists: this.lists.peek(), open: this.open.peek() };
     var r = heardInto(st, this.#due, ev);
     if (!r) return;
     batch(() => {
       if (r.status) this.status.value = r.status;
-      if (r.calls) this.calls.value = r.calls;
       if (r.lines) this.lines.value = r.lines;
     });
     if (r.due) {
@@ -888,7 +869,6 @@ export class AgentsVM extends ViewModel {
       if (this.disposed || failed(r)) return;
       batch(() => {
         if (r.phases && typeof r.phases === "object") this.status.value = r.phases;
-        this.calls.value = r.calls_out && typeof r.calls_out === "object" ? r.calls_out : {};
         if (r.line_summaries && typeof r.line_summaries === "object") this.lines.value = r.line_summaries;
       });
       this.#takeFiles(r);

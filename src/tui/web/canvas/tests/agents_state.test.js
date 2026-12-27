@@ -60,39 +60,12 @@ test("the watches: the folders wanted and not held start, those held and not wan
   assert.deepEqual(plain(api.watchPlan(["."], { ".": true })), { add: [], drop: [] });
 });
 
-const ST = { selected: "", status: { a: "thinking" }, calls: {}, lines: {}, lists: { ".": [], src: [] }, open: { lib: true, docs: false } };
+const ST = { selected: "", status: { a: "thinking" }, lines: {}, lists: { ".": [], src: [] }, open: { lib: true, docs: false } };
 const NONE = { tree: false, inquiries: false, dirs: {} };
 
-// #1327: a chat whose pass ended well is working, not done, while calls of its answers have no reply yet
-test("a done with calls out is working, with the chat's own word; the same done with none out is done", () => {
-  assert.deepEqual({ ...api.stateOf("done", false, 2) }, { kind: "active", label: "using tools", glyph: "" });
-  assert.equal(api.outlineOf(api.stateOf("done", false, 2).kind), "ol ray", "the look of a working chat");
-  assert.deepEqual({ ...api.stateOf("done", false, 0) }, { kind: "done", label: "done", glyph: "\u2713" });
-  assert.equal(api.stateOf("done", false).kind, "done", "no count: done");
-  assert.equal(api.stateOf("failed", false, 2).kind, "failed", "a failure stays a failure");
-  assert.equal(api.stateOf("done", true, 2).kind, "ask", "a question outranks it");
-  const done = (n) => ({ type: "status_changed", agent: "a", phase: "done", ...(n === undefined ? {} : { calls_out: n }) });
-  // the count comes with the `done`, and a `done` said again with another count is a change
-  const out = api.heardInto(ST, NONE, done(2));
-  assert.deepEqual(plain(out), { status: { a: "done" }, calls: { a: 2 } });
-  const held = { ...ST, status: out.status, calls: out.calls };
-  assert.equal(api.heardInto(held, NONE, done(2)), null, "the same done, the same count");
-  assert.deepEqual(plain(api.heardInto(held, NONE, done(1))), { status: { a: "done" }, calls: { a: 1 } });
-  assert.deepEqual(plain(api.heardInto(held, NONE, done(0))), { status: { a: "done" }, calls: {} }, "the last reply came");
-  assert.deepEqual(plain(api.heardInto(held, NONE, done())), { status: { a: "done" }, calls: {} }, "a done that says none");
-  // any other status of the chat ends the count: its next pass, a failure, a pause, a rest
-  for (const phase of ["thinking", "failed", "paused", "idle"]) {
-    assert.deepEqual(plain(api.heardInto(held, NONE, { type: "status_changed", agent: "a", phase, calls_out: 2 }).calls), {}, phase);
-  }
-  // the rows: the chat with calls out is drawn working
-  const tree = { id: "root", children: [{ id: "a", handler_module: "ai_chat.tools" }] };
-  const row = (calls) => api.treeRows(tree, { a: true }, {}, { a: "done" }, {}, null, { calls }).find((r) => r.id === "a").state;
-  assert.deepEqual([row({ a: 1 }).kind, row({ a: 1 }).label, row({}).kind], ["active", "using tools", "done"]);
-});
-
 test("an event: a new phase or line is drawn at once; a repeated phase or an unknown event is nothing", () => {
-  assert.deepEqual(plain(api.heardInto(ST, NONE, { type: "status_changed", agent: "b", phase: "streaming" })), { status: { a: "thinking", b: "streaming" }, calls: {} });
-  assert.deepEqual(plain(api.heardInto(ST, NONE, { type: "status_changed", agent: "a", phase: "idle" })), { status: {}, calls: {} }, "idle: at rest");
+  assert.deepEqual(plain(api.heardInto(ST, NONE, { type: "status_changed", agent: "b", phase: "streaming" })), { status: { a: "thinking", b: "streaming" } });
+  assert.deepEqual(plain(api.heardInto(ST, NONE, { type: "status_changed", agent: "a", phase: "idle" })), { status: {} }, "idle: at rest");
   assert.equal(api.heardInto(ST, NONE, { type: "status_changed", agent: "a", phase: "thinking" }), null, "the same phase");
   assert.equal(api.heardInto(ST, NONE, { type: "status_changed", agent: "z", phase: "idle" }), null, "idle for one at rest");
   assert.deepEqual(plain(api.heardInto(ST, NONE, { type: "line_summary_changed", agent: "a", text: "hi", ts: 5 })), { lines: { a: { text: "hi", ts: 5 } } });
@@ -159,29 +132,6 @@ test("the view-model says ready, reads its tree, chats, questions and phases, an
   assert.deepEqual(vm.rows.value.map((r) => `${r.id}:${r.depth}:${r.state ? r.state.kind : ""}`), ["lead:0:ask"]);
   assert.deepEqual(vm.pins.value.map((r) => r.kind + ":" + (r.id ?? r.name)), ["agent:files", "project:proj"]);
   assert.deepEqual(vm.waiting.value, [{ asker: "lead", who: "lead", text: "go?", age: "now", re: "q1" }]);
-});
-
-// #1327: a list opened or reconnected later shows what one open all along shows
-test("a list opened later reads each chat's calls with no reply from the agent list; an event moves them, a reconnect reads them again", async () => {
-  const replies = { ...REPLIES, inquiries: { inquiries: [] }, reflect: { ...REPLIES.reflect, phases: { lead: "done" }, calls_out: { lead: 2 } } };
-  const kernel = fakeKernel({ replies });
-  const page = fakePage();
-  const vm = new api.AgentsVM({ agent: fakeAgent(kernel, "agents"), bus: bus(), id: "agents", page, clock: fakeClock(30000) });
-  await flush();
-  const lead = () => { const st = vm.rows.value.find((r) => r.id === "lead").state; return [st.kind, st.label]; };
-  assert.deepEqual(lead(), ["active", "using tools"], "read at the open");
-  vm.heard({ type: "status_changed", agent: "lead", phase: "done", calls_out: 0 });
-  assert.deepEqual(lead(), ["done", "done"], "the last reply came");
-  // the page was away while the chat's calls went out again: the read after the reconnect says so
-  page.reconnect();
-  await flush();
-  assert.deepEqual(lead(), ["active", "using tools"]);
-  // the agent list holds none any more: the read drops the count
-  replies.reflect = { ...replies.reflect, calls_out: {} };
-  page.reconnect();
-  await flush();
-  assert.deepEqual(lead(), ["done", "done"]);
-  vm.dispose();
 });
 
 test("the host's restore selects what it shows; a pick says select", async () => {

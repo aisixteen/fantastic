@@ -86,8 +86,7 @@ do not depend on the page's width.
      row of A's question selects A, on the page and in the list (8j5, #923); answered in the chat (a message with its `re`), the badge goes;
    - a job (#1002): A (its record holds a `start` line on the seeded exec agent `c1002_exec`, which allows `sleep 15`) starts it; the exec agent's row in the list shows `1 job` while it runs and no job once it ended (9a-9c);
      A's head shows `1 job` too (#1290: from the reply to A's own `start`), and a press on it lists the job (`on c1002_exec · sleep 15`, its own row read on `c1002_exec`); once its end message is in A's rows, the head shows none (9d, 9e);
-   - a call with no reply yet (#1327): A calls the exec agent's `run` (`sleep 5`) and its pass ends; while the reply is out the list keeps A Working with the word `using tools` and the chat's status line says `calling c1002_exec run…`; the reply wakes A, and the list says done and the status line goes (9f, 9g);
-   - a sender's picture (#1312): each sender line of A's chat shows, before the name, the picture that sender's row has in the list: B's line (its message of 8i) the AI agent's, the page's link agent's lines (what the person sent) the tool's while the whole tree is on; with it off the link agent has no row and its lines show none (9h);
+   - a sender's picture (#1312): each sender line of A's chat shows, before the name, the picture that sender's row has in the list: B's line (its message of 8i) the AI agent's, the page's link agent's lines (what the person sent) the tool's while the whole tree is on; with it off the link agent has no row and its lines show none (9f);
 
 10. a chat that holds `update` of the files agent's `root` and `allow` changes what it serves
    (`update_agent`), as a lead does, with the page open: the list shows the folder it serves now

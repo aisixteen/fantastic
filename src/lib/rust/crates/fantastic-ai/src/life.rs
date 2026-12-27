@@ -491,55 +491,6 @@ pub(crate) fn owe(kernel: &Kernel, self_id: &AgentId, delta: isize) {
     state.changed();
 }
 
-/// A call an answer sent, whose reply comes back to the agent, is out (`+1`) or its reply was
-/// taken (`-1`), in the work `ends` (its stops and clears when the call went out, [`ends`]).
-/// A call of work that a `stop` or a clear has ended is counted no more (#1327).
-pub(crate) fn call_out(kernel: &Kernel, self_id: &AgentId, ends: (u64, u64), delta: isize) {
-    let state = state_for(kernel, self_id);
-    let mut life = state.life.lock().expect("life poisoned");
-    if ends != (life.stops, life.clears) {
-        return;
-    }
-    if life.calls_out.1 != ends {
-        life.calls_out = (0, ends);
-    }
-    life.calls_out.0 = life.calls_out.0.saturating_add_signed(delta);
-    drop(life);
-    state.changed();
-}
-
-/// How many calls of the agent's answers, whose reply comes back to it, have no reply yet
-/// in the work that runs now (#1327).
-pub(crate) fn calls_out_of(life: &crate::state::Life) -> usize {
-    if life.calls_out.1 == (life.stops, life.clears) {
-        life.calls_out.0
-    } else {
-        0
-    }
-}
-
-/// THE COUNT MOVED WITH NO PASS (#1327): a call went out after its answer's `done` was said,
-/// a reply was taken that wakes nothing, or a clear ended the work the calls belong to. When
-/// no pass runs and the last status was a `done` that ended well and said another count, that
-/// `done` is said again, to the same client, with the count now. A running pass says it at
-/// its own end.
-pub(crate) async fn say_calls(kernel: &Arc<Kernel>, self_id: &AgentId) {
-    let state = state_for(kernel, self_id);
-    let moved = {
-        let life = state.life.lock().expect("life poisoned");
-        let now = calls_out_of(&life);
-        match &life.calls_said {
-            Some((said, client)) if !life.running && *said != now => Some(client.clone()),
-            _ => None,
-        }
-    };
-    if let Some(client_id) = moved {
-        let mut detail = serde_json::Map::new();
-        detail.insert("reason".to_string(), json!("ok"));
-        crate::events::emit_status(kernel, &state, self_id, &client_id, "done", detail).await;
-    }
-}
-
 /// The boot's reads are out (`true`) or have all run: while booting, arrivals are
 /// stored and no pass starts.
 pub(crate) fn set_booting(kernel: &Kernel, self_id: &AgentId, booting: bool) {

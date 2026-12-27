@@ -484,33 +484,6 @@ async fn a_job_that_ends_after_a_restart_is_late() {
     assert!(late.iter().any(|c| c.contains(&ended(id))), "{late:?}");
 }
 
-/// #1327: a started job answered its call at once, so while it runs no call is out: the
-/// last `done` says none.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_running_job_is_no_call_that_is_out() {
-    let tmp = TempDir::new().unwrap();
-    let (kernel, backend, _, started) = with_jobs(&tmp, "jobout").await;
-    let _s = script(&backend, vec![pass(start("self")), pass(DONE)], Duration::ZERO);
-    let mut rx = kernel.ensure_inbox(&backend);
-    let _ = op(
-        &kernel,
-        &backend,
-        json!({"type": "send", "client_id": "cli", "text": "build it"}),
-    )
-    .await;
-    assert!(settle(&kernel).await, "the agents never went quiet");
-    assert_eq!(started.0.lock().unwrap().len(), 1, "the job runs");
-    let mut last = Value::Null;
-    while let Some(v) = rx.try_recv() {
-        let p = v.into_payload();
-        if p["type"] == json!("status") && p["phase"] == json!("done") {
-            last = p;
-        }
-    }
-    assert_eq!(last["detail"]["reason"], json!("ok"), "{last}");
-    assert_eq!(last["detail"]["calls_out"], json!(0), "{last}");
-}
-
 /// A stopped pass that started no job: the next message wakes the agent, and nothing is
 /// kept late.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

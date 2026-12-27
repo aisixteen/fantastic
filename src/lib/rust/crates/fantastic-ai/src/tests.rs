@@ -8346,9 +8346,6 @@ mod force;
 /// A job's end message and the chain that started it (#961).
 #[path = "tests_job_end.rs"]
 mod job_end;
-/// The calls with no reply yet that a `done` status says (#1327).
-#[path = "tests_calls_out.rs"]
-mod calls_out;
 /// The model's `keep` summary of a reply that folds (#641).
 #[path = "tests_keep.rs"]
 mod keep;

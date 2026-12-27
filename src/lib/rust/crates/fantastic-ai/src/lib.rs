@@ -53,9 +53,6 @@
 //!   `done` (reason `ok`, `cancelled`) or `failed` (reason `error`, `timeout`,
 //!   `gave_up`); outside a call, `paused` (the pause verb, or a boot whose store says paused)
 //!   and `idle` (a resume with nothing held).
-//!   A `done` carries `detail.calls_out`: how many calls of the agent's answers, whose reply
-//!   comes back to it, have no reply yet (#1327). When that count moves with no pass (the
-//!   answer's calls went out, a reply came that wakes nothing), the `done` is said again.
 //! - `{type:"token", text, source, client_id}` — one per chunk.
 //! - `{type:"done", source, client_id}` — final event.
 //! - `{type:"context", ...}` — the compaction push half (see [`projection`]).
