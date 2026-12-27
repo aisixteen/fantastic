@@ -1484,8 +1484,9 @@ mod tests {
         let kernel = Arc::new(Kernel::new());
         let relay = async {
             // the eager dial, the one at once after it, and one after the backoff
-            for _ in 0..3 {
-                drop(listener.accept().await.unwrap());
+            for dial in 0..3 {
+                let dialled = tokio::time::timeout(Duration::from_secs(5), listener.accept());
+                drop(dialled.await.unwrap_or_else(|_| panic!("no dial {dial}")));
             }
             accepted(&listener).await
         };

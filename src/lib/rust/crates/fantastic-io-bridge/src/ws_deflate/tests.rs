@@ -491,7 +491,9 @@ async fn a_frame_too_big_is_refused_at_its_head() {
         let (a, mut b) = tokio::io::duplex(1024);
         let mut stream = DeflateStream::negotiated(a, Some(params)).unwrap();
         b.write_all(&head_of(len)).await.unwrap();
-        let e = stream.read_u8().await.unwrap_err();
+        // refused at the head: a reader that went on to the payload would wait for it
+        let read = tokio::time::timeout(std::time::Duration::from_secs(5), stream.read_u8());
+        let e = read.await.expect("refused at its head").unwrap_err();
         assert_eq!(
             (e.kind(), e.to_string()),
             (std::io::ErrorKind::InvalidData, want.clone())

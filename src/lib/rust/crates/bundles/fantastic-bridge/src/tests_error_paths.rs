@@ -181,7 +181,11 @@ async fn a_forward_whose_frame_does_not_go_out_settles_with_why() {
             tokio::task::yield_now().await;
         }
     };
-    let (out, ()) = tokio::join!(ask(&kernel, &id, forward), answered);
+    let (out, ()) = tokio::time::timeout(BOUND, async {
+        tokio::join!(ask(&kernel, &id, forward), answered)
+    })
+    .await
+    .expect("the forward went out and settled");
     assert_eq!(out, json!({"ok": true}));
 }
 
