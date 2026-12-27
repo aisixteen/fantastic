@@ -164,6 +164,27 @@ fn cold_walk_refuses_an_escaping_children_dir() {
 }
 
 #[test]
+fn cold_walk_refuses_an_absolute_children_dir() {
+    // Even one that names a folder INSIDE the state folder: the walk takes only paths
+    // read from its root.
+    let tmp = TempDir::new().unwrap();
+    let work = tmp.path().join("work");
+    let inside = work.join(".fantastic/agents");
+    let named = inside.to_str().unwrap();
+    seed(
+        &work.join(".fantastic/agent.yaml"),
+        &fantastic_kernel::yaml_io::dump(&json!({"id": "kernel_state", "children_dir": named})),
+    );
+    seed(&inside.join("probe_a/agent.yaml"), "id: probe_a\n");
+    let err = boot_err(&work);
+    let want = format!(
+        ": fs: path {} escapes root",
+        fantastic_bundle::quote_str(named)
+    );
+    assert!(err.ends_with(&want), "{err}");
+}
+
+#[test]
 fn cold_walk_refuses_an_outward_symlinked_entry() {
     let tmp = TempDir::new().unwrap();
     let work = tmp.path().join("work");

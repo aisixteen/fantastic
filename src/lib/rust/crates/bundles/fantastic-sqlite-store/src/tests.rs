@@ -1947,3 +1947,404 @@ async fn a_prune_that_leaves_no_row_takes_the_bytes() {
         assert_eq!(got, held, "below {before}");
     }
 }
+
+// ─── a call the store cannot key ─────────────────────────────────────────────
+
+/// The root's guid, set or taken away (an empty one is none).
+fn set_guid(k: &Arc<Kernel>, guid: &str) {
+    let patch = rec(json!({"guid": guid}));
+    fantastic_kernel::test_support::update(k, &AgentId::from("kernel_state"), patch);
+}
+
+/// Every verb that keys rows or bytes by its caller.
+fn keyed_calls() -> Vec<Value> {
+    vec![
+        json!({"type": "append", "rows": [{"id": 9, "content": "new"}]}),
+        json!({"type": "read"}),
+        json!({"type": "search", "query": "news"}),
+        json!({"type": "prune", "before_id": 1_000}),
+        json!({"type": "copy", "from": "alice", "to": "alice"}),
+        json!({"type": "put_bytes", "ref": "img-1", "media_type": "image/gif"}),
+        json!({"type": "get_bytes", "ref": "img-1"}),
+    ]
+}
+
+/// What `alice` holds: every row, and the bytes `img-1`.
+async fn alices(k: &Arc<Kernel>) -> (Value, Value, Option<Vec<u8>>) {
+    let rows = call(k, "mem", json!({"type": "read"}), Some("alice")).await;
+    let get = json!({"type": "get_bytes", "ref": "img-1"});
+    let got = bytes(k, get, Vec::new()).await;
+    let body = got.body_bytes().map(<[u8]>::to_vec);
+    (rows["rows"].clone(), got.result, body)
+}
+
+/// A kernel whose root holds no guid yet has nothing to key a row by: every such verb is
+/// refused and told to boot the root, and what the file held is there once the guid is.
+#[tokio::test]
+async fn without_a_guid_every_keyed_verb_is_refused_and_nothing_changes() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = a_store_in_use(tmp.path()).await;
+    let before = alices(&k).await;
+    assert_eq!(before.2, Some(vec![1, 0, 2]));
+    set_guid(&k, "");
+    for payload in keyed_calls() {
+        let out = bytes(&k, payload.clone(), vec![7]).await;
+        assert_eq!(
+            out.result,
+            json!({
+                "error": "sqlite_store: this kernel has no guid yet — the store keys every row by it",
+                "reason": "not_found",
+                "hint": "boot the kernel root first (it mints the guid)",
+            }),
+            "{payload}"
+        );
+        assert!(out.body.is_none(), "{payload}");
+    }
+    set_guid(&k, "g1");
+    assert_eq!(alices(&k).await, before);
+}
+
+/// `payload` to the store's handler itself, in whatever origin scope the test runs in.
+async fn handled(k: &Arc<Kernel>, payload: &Value) -> (Value, bool) {
+    let call = match <verbs::Call as fantastic_kernel::verbs::Parse>::parse("mem", payload, &[]) {
+        Ok(call) => call,
+        Err(refused) => panic!("{payload}: {refused}"),
+    };
+    let body = Some(Blob::key("data", vec![7]));
+    let (reply, body) = SqliteStoreBundle
+        .handle_binary(&AgentId::from("mem"), call, body, k)
+        .await
+        .unwrap();
+    (reply.unwrap(), body.is_some())
+}
+
+/// Work that lost its identity (a bare `tokio::spawn`: no origin scope at all) is nobody,
+/// never the operator: it reads none of the operator's rows and writes none.
+#[tokio::test]
+async fn a_call_with_no_origin_is_never_the_operator() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = kernel(tmp.path());
+    add_store(&k, "mem.db");
+    let rows = json!({"type": "append", "rows": [{"id": 1, "content": "old news"}]});
+    let r = call(&k, "mem", rows, None).await;
+    assert_eq!(r["appended"], json!(1), "{r}");
+    for payload in keyed_calls() {
+        let (r, body) = handled(&k, &payload).await;
+        assert_eq!(
+            r,
+            json!({
+                "error": "sqlite_store: a call with no origin is refused — work that lost its \
+                          identity is never the operator",
+                "reason": "not_found",
+                "hint": "spawn work with spawn_inherit or spawn_task so it keeps its identity",
+            }),
+            "{payload}"
+        );
+        assert!(!body, "{payload}");
+    }
+    let r = call(&k, "mem", json!({"type": "read"}), None).await;
+    assert_eq!(r["rows"], json!([{"id": 1, "content": "old news"}]), "{r}");
+    let get = json!({"type": "get_bytes", "ref": "img-1"});
+    let r = fantastic_kernel::send::as_operator(handled(&k, &get)).await;
+    assert_eq!(
+        r.0["reason"],
+        json!("not_found"),
+        "no bytes were kept: {}",
+        r.0
+    );
+    assert_eq!(
+        r.0["ref"],
+        json!("img-1"),
+        "the operator is let in: {}",
+        r.0
+    );
+}
+
+// ─── a file the store cannot open ────────────────────────────────────────────
+
+/// What a store that cannot open its file answers: boot, a write and a read give `reason`
+/// and a text holding `words`; `reflect` still answers, its counts unknown.
+async fn refuses_to_open(k: &Arc<Kernel>, reason: &str, words: &str) {
+    for payload in [
+        json!({"type": "boot"}),
+        json!({"type": "append", "rows": [{"id": 1}]}),
+        json!({"type": "read"}),
+        json!({"type": "dump"}),
+    ] {
+        let r = call(k, "mem", payload.clone(), None).await;
+        assert_eq!(r["reason"], json!(reason), "{payload}: {r}");
+        let error = r["error"].as_str().unwrap();
+        assert!(error.contains(words), "{payload}: {error}");
+    }
+    let r = call(k, "mem", json!({"type": "reflect"}), None).await;
+    assert_eq!(r["id"], json!("mem"), "{r}");
+    assert_eq!(
+        (&r["owners"], &r["rows"]),
+        (&Value::Null, &Value::Null),
+        "{r}"
+    );
+    assert!(r["error"].as_str().unwrap().contains(words), "{r}");
+    assert!(
+        conns(k).get(&AgentId::from("mem")).is_none(),
+        "none is open"
+    );
+}
+
+/// A kernel in RAM has no folder for the file: refused, never a store that forgets.
+#[tokio::test]
+async fn an_in_memory_kernel_has_no_store_file() {
+    let mut k = Kernel::new();
+    k.bundles.register(HANDLER_MODULE, SqliteStoreBundle);
+    let k = Arc::new(k);
+    let root = agent("kernel_state", None, None, json!({"guid": "g1"}));
+    fantastic_kernel::test_support::register(&k, Arc::clone(&root));
+    k.set_root(root);
+    add_store(&k, "mem.db");
+    refuses_to_open(&k, "bad_arg", "needs a disk-backed kernel").await;
+}
+
+/// A work folder that is gone is named, and not made again.
+#[tokio::test]
+async fn a_missing_work_folder_is_named() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let gone = tmp.path().join("gone");
+    let k = kernel(&gone);
+    add_store(&k, "mem.db");
+    refuses_to_open(&k, "bad_arg", &gone.display().to_string()).await;
+    assert!(!gone.exists());
+}
+
+/// A folder under the file's name, a file in its folder's place, and a file that is no
+/// database: each is refused and left byte for byte as it was.
+#[tokio::test]
+async fn what_stands_in_the_files_place_is_left_alone() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    std::fs::create_dir(tmp.path().join("folder")).unwrap();
+    let text = "these are notes, not a database\n".repeat(64);
+    std::fs::write(tmp.path().join("notes.txt"), &text).unwrap();
+    for (path, words) in [
+        ("folder", "unable to open"),
+        ("notes.txt/mem.db", "notes.txt"),
+        ("notes.txt", "not a database"),
+    ] {
+        let k = kernel(tmp.path());
+        add_store(&k, path);
+        refuses_to_open(&k, "unhandled", words).await;
+    }
+    assert!(tmp.path().join("folder").is_dir());
+    assert_eq!(
+        std::fs::read_to_string(tmp.path().join("notes.txt")).unwrap(),
+        text
+    );
+}
+
+/// The file taken away under an open store: a read is refused, never answered as empty.
+/// (On Windows an open file cannot be removed.)
+#[cfg(unix)]
+#[tokio::test]
+async fn a_read_of_a_file_that_was_removed_is_refused() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = kernel(tmp.path());
+    add_store(&k, "mem.db");
+    let rows = json!({"type": "append", "rows": [{"id": 1, "content": "a"}]});
+    let r = call(&k, "mem", rows, None).await;
+    assert_eq!(r["appended"], json!(1), "{r}");
+    std::fs::remove_file(tmp.path().join("mem.db")).unwrap();
+    let r = call(&k, "mem", json!({"type": "read"}), None).await;
+    assert_eq!(r["reason"], json!("unhandled"), "{r}");
+    assert!(r.get("rows").is_none(), "{r}");
+}
+
+/// A deleted store whose file cannot be removed says which one, and leaves it.
+#[tokio::test]
+async fn a_delete_that_cannot_remove_the_file_names_it() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    std::fs::create_dir(tmp.path().join("folder")).unwrap();
+    let k = kernel(tmp.path());
+    add_store(&k, "folder");
+    let r = SqliteStoreBundle.on_delete(&AgentId::from("mem"), &k).await;
+    let e = r.expect_err("a folder is no file to remove").to_string();
+    assert!(
+        e.starts_with("sqlite_store: ") && e.contains("folder"),
+        "{e}"
+    );
+    assert!(tmp.path().join("folder").is_dir());
+}
+
+// ─── a write that fails on its way in ────────────────────────────────────────
+
+/// A write whose transaction cannot begin, or cannot commit, is refused and leaves nothing:
+/// its row is not there, its id is free, and the next write lands.
+#[tokio::test]
+async fn a_write_that_cannot_begin_or_commit_leaves_no_row() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = kernel(tmp.path());
+    add_store(&k, "mem.db");
+    let boot = call(&k, "mem", json!({"type": "boot"}), None).await;
+    assert_eq!(boot, Value::Null);
+    let on_writer = |f: fn(&Connection)| {
+        let store = conns(&k).get(&AgentId::from("mem")).unwrap();
+        let writer = store.writer.lock().unwrap();
+        f(&writer);
+    };
+    let append = json!({"type": "append", "rows": [{"id": 1, "content": "a"}]});
+    type Step = fn(&Connection);
+    let cases: [(&str, Step, Step); 2] = [
+        (
+            "begin",
+            |c| c.execute_batch("BEGIN").unwrap(),
+            |c| c.execute_batch("ROLLBACK").unwrap(),
+        ),
+        (
+            "commit",
+            |c| {
+                c.commit_hook(Some(|| true));
+            },
+            |c| {
+                c.commit_hook(None::<fn() -> bool>);
+            },
+        ),
+    ];
+    for (what, spoil, mend) in cases {
+        on_writer(spoil);
+        let r = call(&k, "mem", append.clone(), None).await;
+        assert_eq!(r["reason"], json!("unhandled"), "{what}: {r}");
+        assert!(r.get("appended").is_none(), "{what}: {r}");
+        on_writer(mend);
+        let left = call(&k, "mem", json!({"type": "read"}), None).await;
+        assert_eq!(left["rows"], json!([]), "{what}: {left}");
+    }
+    let r = call(&k, "mem", append, None).await;
+    assert_eq!(r["ids"], json!([1]), "{r}");
+}
+
+/// A panic in a store call is a refusal to its caller, with the reason in it.
+#[tokio::test]
+async fn a_panic_in_a_store_call_is_a_refusal() {
+    let r = blocking(|| panic!("the statement broke")).await;
+    assert_eq!(r["reason"], json!("unhandled"), "{r}");
+    let error = r["error"].as_str().unwrap();
+    assert!(
+        error.starts_with("sqlite_store: the store call did not finish: "),
+        "{error}"
+    );
+}
+
+// ─── copy ────────────────────────────────────────────────────────────────────
+
+/// `copy` is all or none: a row already there, a fold without its members and an agent the
+/// caller holds nothing on are each refused, and the other owner's rows stay as they were.
+#[tokio::test]
+async fn a_refused_copy_writes_nothing() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = kernel(tmp.path());
+    add_store(&k, "mem.db");
+    let line = json!({"can": {"mem": {"call": ["*"]}}});
+    for (id, parent) in [("kid", "alice"), ("bob", "kernel_state")] {
+        fantastic_kernel::test_support::register(&k, agent(id, None, Some(parent), line.clone()));
+    }
+    let rows = json!({"type": "append", "rows": [
+        {"id": 1, "content": "a"}, {"id": 2, "content": "b"}, {"id": 3, "refs": [1, 2]},
+    ]});
+    let r = call(&k, "mem", rows, Some("alice")).await;
+    assert_eq!(r["appended"], json!(3), "{r}");
+    let held = json!({"type": "append", "rows": [{"id": 2, "content": "kid's"}]});
+    call(&k, "mem", held, Some("kid")).await;
+    let copy = |to: &str, ids: Value| {
+        call(
+            &k,
+            "mem",
+            json!({"type": "copy", "from": "alice", "to": to, "ids": ids}),
+            Some("alice"),
+        )
+    };
+    // row 1 is free, row 2 is not: neither lands
+    let r = copy("kid", json!([1, 2])).await;
+    assert_eq!(r["reason"], json!("exists"), "{r}");
+    assert_eq!(r["id"], json!(2), "{r}");
+    assert_eq!(
+        r["error"],
+        json!("copy: row 2 already exists for kid"),
+        "{r}"
+    );
+    // member 1 is missing on the other side, member 2 is there
+    let r = copy("kid", json!([3])).await;
+    assert_eq!(r["reason"], json!("not_found"), "{r}");
+    assert_eq!(r["arg"], json!("ids"), "{r}");
+    assert_eq!(
+        r["error"],
+        json!("copy: row 3 refs rows that are not copied: [1]"),
+        "{r}"
+    );
+    let r = copy("bob", json!([1])).await;
+    assert_eq!(r["reason"], json!("unknown_agent"), "{r}");
+    let kid = call(&k, "mem", json!({"type": "read"}), Some("kid")).await;
+    assert_eq!(kid["rows"], json!([{"id": 2, "content": "kid's"}]), "{kid}");
+    let bob = call(&k, "mem", json!({"type": "read"}), Some("bob")).await;
+    assert_eq!(bob["rows"], json!([]), "{bob}");
+    // the member that was missing goes along: now the fold may
+    let r = copy("kid", json!([1, 3])).await;
+    assert_eq!(r, json!({"ids": [1, 3], "copied": 2}));
+}
+
+// ─── query: what SQLite itself refuses ───────────────────────────────────────
+
+/// A statement SQLite cannot prepare or finish is the caller's `sql`: refused with SQLite's
+/// own words, and no rows, not even the ones read before the failure.
+#[tokio::test]
+async fn a_statement_sqlite_refuses_is_the_callers_sql() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = query_kernel(tmp.path(), json!(["data.db"]));
+    for (sql, words) in [
+        ("SELECT nope FROM t", "no such column: nope"),
+        ("SELECT 1; DELETE FROM t", "one statement only"),
+        ("SELECT 1; FROM t", "one statement only (near \"FROM\""),
+        // it fails on the third row, two were read
+        (
+            "SELECT CASE WHEN n < 3 THEN n ELSE abs(-9223372036854775807 - 1) END FROM t",
+            "integer overflow",
+        ),
+    ] {
+        let r = query(&k, json!({"db": "data.db", "sql": sql})).await;
+        assert_eq!(r["reason"], json!("bad_arg"), "{sql}: {r}");
+        assert_eq!(r["arg"], json!("sql"), "{sql}: {r}");
+        let error = r["error"].as_str().unwrap();
+        assert!(error.contains(words), "{sql}: {error}");
+        assert!(r.get("rows").is_none(), "{sql}: {r}");
+    }
+    let r = query(
+        &k,
+        json!({"db": "data.db", "sql": "SELECT COUNT(*) FROM t"}),
+    )
+    .await;
+    assert_eq!(r["rows"], json!([[30]]), "{r}");
+}
+
+/// A listed file this user may not read is named by its entry, as the caller's `db`. A user
+/// the permission bits do not bind (root reads anything) cannot be refused so: there the
+/// test says so and checks nothing.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_listed_file_that_cannot_be_opened_is_the_callers_db() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::TempDir::new().unwrap();
+    let k = query_kernel(tmp.path(), json!(["data.db"]));
+    let file = tmp.path().join("data.db");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read(&file).is_ok() {
+        eprintln!("not checked: the permission bits do not bind this user");
+        return;
+    }
+    let r = query(&k, json!({"db": "data.db", "sql": "SELECT 1"})).await;
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(r["reason"], json!("bad_arg"), "{r}");
+    assert_eq!(r["arg"], json!("db"), "{r}");
+    let error = r["error"].as_str().unwrap();
+    assert!(
+        error.starts_with("sqlite_store: query: \"data.db\" cannot be opened read-only: "),
+        "{error}"
+    );
+    // the entry names the file: where it lies on the host is not the caller's to know
+    let host = tmp.path().display().to_string();
+    assert!(!error.contains(&host), "{error}");
+}

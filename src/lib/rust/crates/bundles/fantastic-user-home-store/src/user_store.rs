@@ -1315,6 +1315,221 @@ mod tests {
             .is_err());
     }
 
+    // ─── a home that refuses ────────────────────────
+
+    /// The switch on and stored, under `g-1`, with another fantastic `g-2` beside it.
+    async fn two_stored(h: &Path) -> (UserStore, Arc<Kernel>, AgentId) {
+        let other = UserStore::new(Ok(h.to_path_buf()), h.with_file_name("other"));
+        let (ko, ido) = fantastic(&other, Some("g-2"), json!({SWITCH: true}));
+        call(&other, &ko, &ido, json!({"type": "boot"})).await;
+        let s = UserStore::new(Ok(h.to_path_buf()), h.with_file_name("proj"));
+        let (k, id) = fantastic(&s, Some("g-1"), json!({SWITCH: true}));
+        call(&s, &k, &id, json!({"type": "boot"})).await;
+        assert_eq!(folders(h), vec!["g-1", "g-2"]);
+        (s, k, id)
+    }
+
+    /// A folder or a file others can read is refused by every verb that looks into the home,
+    /// with the command that makes it private again; no folder is read, moved or removed, and
+    /// the record keeps its switch and name.
+    #[tokio::test]
+    async fn a_home_others_can_read_is_refused_and_left_alone() {
+        let h = home();
+        let (s, k, id) = two_stored(&h).await;
+        let record = meta(&k, &id);
+        let before = (info(&h, "g-1"), info(&h, "g-2"));
+        let dir = fantastics_dir(&h);
+        for (open, wide, tight) in [
+            (dir.clone(), 0o755, 0o700),
+            (dir.join("g-1").join(INFO), 0o644, 0o600),
+        ] {
+            crate::sys::set_mode(&open, wide).unwrap();
+            for p in [
+                json!({"type": "list"}),
+                json!({"type": "boot"}),
+                json!({"type": "shutdown"}),
+                json!({"type": SWITCH, "value": false}),
+                json!({"type": SWITCH, "value": true}),
+                json!({"type": "name_home_folder", "name": "work"}),
+                json!({"type": "set_canvas", "url": "http://127.0.0.1:1/x"}),
+                json!({"type": "unstore", "guid": "g-2"}),
+                json!({"type": "unstore_others"}),
+            ] {
+                let r = call(&s, &k, &id, p.clone()).await;
+                assert_eq!(r["reason"], "unauthorized", "{p}: {r}");
+                let said = format!("{} is readable by others", open.display());
+                assert!(r["error"].as_str().unwrap().contains(&said), "{p}: {r}");
+                let fix = crate::sys::private_fix(&open, wide == 0o755);
+                assert_eq!(r["hint"], json!(fix), "{p}");
+            }
+            crate::sys::set_mode(&open, tight).unwrap();
+            assert_eq!((info(&h, "g-1"), info(&h, "g-2")), before);
+            assert_eq!(folders(&h), vec!["g-1", "g-2"]);
+            assert_eq!(meta(&k, &id), record);
+        }
+        // private again: served again
+        let l = call(&s, &k, &id, json!({"type": "list"})).await;
+        assert_eq!(l["locations"].as_array().unwrap().len(), 2, "{l}");
+    }
+
+    /// With the switch off a boot removes a folder left behind: from a home it may not look
+    /// into it answers the refusal, and the folder stays.
+    #[tokio::test]
+    async fn an_off_boot_answers_the_refusal_of_a_home_it_cannot_read() {
+        let h = home();
+        two_stored(&h).await;
+        let s = UserStore::new(Ok(h.clone()), h.with_file_name("proj"));
+        let (k, id) = fantastic(&s, Some("g-1"), json!({SWITCH: false}));
+        crate::sys::set_mode(&fantastics_dir(&h), 0o755).unwrap();
+        let r = call(&s, &k, &id, json!({"type": "boot"})).await;
+        assert_eq!(r["reason"], "unauthorized", "{r}");
+        crate::sys::set_mode(&fantastics_dir(&h), 0o700).unwrap();
+        assert_eq!(folders(&h), vec!["g-1", "g-2"]);
+    }
+
+    /// A canvas that could not be written is not the run's either: the one before it is what
+    /// the next write puts in the folder.
+    #[tokio::test]
+    async fn a_canvas_that_cannot_be_written_leaves_the_one_before() {
+        let h = home();
+        let (s, k, id) = two_stored(&h).await;
+        let set = |url: &'static str| json!({"type": "set_canvas", "url": url});
+        let r = call(&s, &k, &id, set("http://127.0.0.1:1/first")).await;
+        assert_eq!(r["stored"]["canvas"], "http://127.0.0.1:1/first", "{r}");
+        crate::sys::set_mode(&fantastics_dir(&h), 0o755).unwrap();
+        let r = call(&s, &k, &id, set("http://127.0.0.1:2/second")).await;
+        assert_eq!(r["reason"], "unauthorized", "{r}");
+        assert!(r.get("canvas").is_none(), "{r}");
+        crate::sys::set_mode(&fantastics_dir(&h), 0o700).unwrap();
+        call(&s, &k, &id, json!({"type": "boot"})).await;
+        assert_eq!(
+            info(&h, "g-1").unwrap()["canvas"],
+            "http://127.0.0.1:1/first"
+        );
+    }
+
+    /// Switched off while its folder holds something of the user's: refused, the folder left
+    /// as it is, and the switch stays on, so the record and the home still agree.
+    #[tokio::test]
+    async fn a_folder_that_cannot_be_removed_keeps_the_switch_on() {
+        let h = home();
+        let (s, k, id) = two_stored(&h).await;
+        let notes = fantastics_dir(&h).join("g-1").join("notes.txt");
+        fs::write(&notes, "mine").unwrap();
+        let off = json!({"type": SWITCH, "value": false});
+        let r = call(&s, &k, &id, off.clone()).await;
+        assert_eq!(r["reason"], BAD_ARG, "{r}");
+        assert!(r["error"].as_str().unwrap().contains("notes.txt"), "{r}");
+        assert_eq!(meta(&k, &id)[SWITCH], true, "the switch is put back");
+        assert_eq!(fs::read_to_string(&notes).unwrap(), "mine");
+        assert!(info(&h, "g-1").is_some());
+        fs::remove_file(&notes).unwrap();
+        let r = call(&s, &k, &id, off).await;
+        assert_eq!(r["unstored"], true, "{r}");
+        assert_eq!(folders(&h), vec!["g-2"]);
+    }
+
+    /// With no home, or no guid to name the folder by, each verb that needs it says which one
+    /// is missing; `reflect` still answers.
+    #[tokio::test]
+    async fn no_home_or_no_guid_is_named_by_every_verb_that_needs_it() {
+        let h = home();
+        let why = "neither FANTASTIC_HOME nor HOME is set";
+        let none = UserStore::new(Err(why.into()), h.with_file_name("proj"));
+        let (k, id) = fantastic(&none, Some("g-1"), json!({SWITCH: true}));
+        for p in [
+            json!({"type": "list"}),
+            json!({"type": "shutdown"}),
+            json!({"type": SWITCH, "value": false}),
+            json!({"type": "name_home_folder", "name": "work"}),
+            json!({"type": "set_canvas", "url": "http://127.0.0.1:1/x"}),
+            json!({"type": "unstore", "guid": "g-2"}),
+            json!({"type": "unstore_others"}),
+        ] {
+            let r = call(&none, &k, &id, p.clone()).await;
+            assert_eq!(r["reason"], NOT_FOUND, "{p}: {r}");
+            assert_eq!(r["error"], json!(format!("user_store: {why}")), "{p}");
+        }
+        assert_eq!(meta(&k, &id)[SWITCH], true);
+        assert!(!meta(&k, &id).contains_key(NAME));
+        let r = call(&none, &k, &id, json!({"type": "reflect"})).await;
+        assert_eq!(
+            (&r["home"], &r[SWITCH]),
+            (&Value::Null, &json!(true)),
+            "{r}"
+        );
+
+        let s = UserStore::new(Ok(h.clone()), h.with_file_name("proj"));
+        let (k, id) = fantastic(&s, None, json!({SWITCH: true}));
+        for p in [
+            json!({"type": "boot"}),
+            json!({"type": "shutdown"}),
+            json!({"type": SWITCH, "value": false}),
+            json!({"type": "name_home_folder"}),
+        ] {
+            let r = call(&s, &k, &id, p.clone()).await;
+            assert_eq!(r["reason"], NOT_FOUND, "{p}: {r}");
+            assert!(r["error"].as_str().unwrap().contains("no guid"), "{p}: {r}");
+        }
+        assert!(!h.exists(), "nothing was made in the home");
+    }
+
+    /// The kernel's own bookkeeping run cannot wait for the record to land: the switch and the
+    /// name are refused there, before the record or the home is touched.
+    #[tokio::test]
+    async fn the_switch_and_the_name_are_refused_in_a_bookkeeping_run() {
+        let h = home();
+        let s = UserStore::new(Ok(h.clone()), h.with_file_name("proj"));
+        let (k, id) = fantastic(&s, Some("g-1"), json!({}));
+        let me = k.resolve_target(id.as_str()).unwrap();
+        let record = meta(&k, &id);
+        for p in [
+            json!({"type": SWITCH, "value": true}),
+            json!({"type": "name_home_folder", "name": "work"}),
+        ] {
+            let r = fantastic_kernel::test_support::bookkeeping(&k, &me, p.clone()).await;
+            assert_eq!(r.result["reason"], BAD_ARG, "{p}: {}", r.result);
+        }
+        assert_eq!(meta(&k, &id), record);
+        assert!(!h.exists());
+    }
+
+    /// A folder whose `fantastic.yaml` is missing or is no YAML is nobody's: it is not listed,
+    /// not removed with the others, and its name is taken.
+    #[tokio::test]
+    async fn a_folder_without_a_readable_info_is_nobodys_and_stays() {
+        let h = home();
+        let (s, k, id) = two_stored(&h).await;
+        for name in ["empty", "broken"] {
+            crate::private_dirs(&h, &fantastics_dir(&h).join(name)).unwrap();
+        }
+        let broken = fantastics_dir(&h).join("broken").join(INFO);
+        crate::write_private(&broken, b"guid: [g-3\n").unwrap();
+        // a file beside the folders is no location either
+        crate::write_private(&fantastics_dir(&h).join("notes.txt"), b"mine").unwrap();
+        let l = call(&s, &k, &id, json!({"type": "list"})).await;
+        let mut listed: Vec<&str> = l["locations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|l| l["folder"].as_str())
+            .collect();
+        listed.sort_unstable();
+        assert_eq!(listed, ["g-1", "g-2"], "{l}");
+        for name in ["empty", "broken"] {
+            let p = json!({"type": "name_home_folder", "name": name});
+            let r = call(&s, &k, &id, p).await;
+            assert_eq!(
+                (r["reason"].as_str(), r["arg"].as_str()),
+                (Some(BAD_ARG), Some("name")),
+                "{name}: {r}"
+            );
+        }
+        let r = call(&s, &k, &id, json!({"type": "unstore_others"})).await;
+        assert_eq!(r, json!({"unstored": ["g-2"]}));
+        assert_eq!(folders(&h), vec!["broken", "empty", "g-1", "notes.txt"]);
+    }
+
     // ─── the web side: its renderer ─────────────────
 
     #[test]

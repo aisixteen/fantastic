@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { CredentialsVM, credentialRows, credentialsState, mount } from "../../../../lib/rust/crates/bundles/fantastic-credential-store/src/credentials_renderer.js";
-import { fakeAgent, fakeKernel, flush } from "./testkit.js";
+import { fakeAgent, fakeKernel, fakePage, flush } from "./testkit.js";
 
 // THE CREDENTIAL STORE'S VIEW-MODEL (#1100): ref names, hosts and field names from `list`, read
 // again on `stored` / `forgotten`. Never a value, never a `get`. No DOM.
@@ -69,6 +69,20 @@ test("stored and forgotten read it again; another event reads nothing; no call i
   assert.deepEqual(kernel.sent("c1").map((p) => p.type), ["list", "list", "list"]);
   await vm.read();
   assert.equal(kernel.sent("c1", "get").length, 0);
+});
+
+// #1251: a ref stored or forgotten while the socket was down, or whose event the server dropped
+test("the page's socket came back: list is read again", async () => {
+  const kernel = fakeKernel({ replies: { list: LIST } });
+  const page = fakePage();
+  const vm = new CredentialsVM({ agent: fakeAgent(kernel, "c1"), page });
+  await flush();
+  page.reconnect();
+  await flush();
+  assert.equal(kernel.sent("c1", "list").length, 2);
+  assert.equal(kernel.sent("c1", "get").length, 0);
+  vm.dispose();
+  assert.equal(page.listening(), 0);
 });
 
 test("overlapping reads: only the newest lands; a read after dispose changes nothing", async () => {

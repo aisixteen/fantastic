@@ -672,3 +672,45 @@ async fn a_peer_call_settles_from_its_later_answer() {
         "a second answer was taken"
     );
 }
+
+/// The verb docs of an agent named by THIS kernel's own guid are answered here: a verb it
+/// does not have is refused with the list of those it has, and no peer is asked.
+#[tokio::test]
+async fn verb_docs_of_a_local_agent_refuse_a_verb_it_lacks() {
+    let tmp = TempDir::new().unwrap();
+    let k = kernel(&tmp, Some(HOST));
+    let calls = Calls::default();
+    connect(&k, &calls, None);
+    create(
+        &k,
+        json!({"type": "create_agent", "parent_id": "kernel", "handler_module": "echo.tools", "id": "e"}),
+    )
+    .await;
+    let docs = |target: &'static str, verb: &'static str| {
+        let k = Arc::clone(&k);
+        async move {
+            let (tx, rx) = oneshot::channel();
+            fantastic_kernel::docs::remote_docs(&k, target, None, Some(verb), None, move |v| {
+                let _ = tx.send(v);
+            })
+            .await;
+            rx.await.expect("answered at once")
+        }
+    };
+    let own = docs("h0|e", "around").await;
+    assert!(own["verbs"].get("around").is_some(), "{own}");
+    let r = docs("h0|e", "nope").await;
+    assert_eq!(r["reason"], "bad_arg", "{r}");
+    assert_eq!(r["arg"], "verb", "{r}");
+    let hint = r["hint"].as_str().unwrap();
+    assert!(hint.contains("around") && hint.contains("clear"), "{hint}");
+    // no verb has an empty name: refused by the declaration of `reflect` itself
+    let r = docs("h0|e", "").await;
+    assert_eq!(r["reason"], "bad_arg", "{r}");
+    assert_eq!(r["arg"], "verb", "{r}");
+    assert_eq!(
+        docs("nope|e", "around").await,
+        fantastic_kernel::unknown_agent("nope|e")
+    );
+    assert!(calls.lock().unwrap().is_empty());
+}

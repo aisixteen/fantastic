@@ -1723,4 +1723,412 @@ mod tests {
             "then nothing moved: no read"
         );
     }
+
+    /// A panel with a derived state of its own per View (a scroll position), and an animation.
+    #[derive(Default)]
+    struct Scrolled {
+        at: u16,
+        moving: bool,
+    }
+
+    impl Panel for Scrolled {
+        fn kind(&self) -> PanelKind {
+            PanelKind::Generic
+        }
+        fn needs(&self) -> panel::Needs {
+            panel::Needs::default()
+        }
+        fn on_key(
+            &mut self,
+            _k: crossterm::event::KeyEvent,
+            _cx: &Cx<'_>,
+            _out: &mut Vec<Cmd>,
+        ) -> panel::Handled {
+            panel::Handled::No
+        }
+        fn on_event(&mut self, _payload: &Value, _out: &mut Vec<Cmd>) -> bool {
+            false
+        }
+        fn on_select(&mut self, _cx: &Cx<'_>, _out: &mut Vec<Cmd>) {}
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+        fn take_view(&mut self) -> Option<Box<dyn std::any::Any>> {
+            Some(Box::new(std::mem::take(&mut self.at)))
+        }
+        fn put_view(&mut self, view: Box<dyn std::any::Any>) {
+            self.at = *view.downcast::<u16>().expect("this panel's own state");
+        }
+        fn render(&self, _f: &mut ratatui::Frame<'_>, _area: ratatui::layout::Rect, _cx: &Cx<'_>) {}
+        fn animating(&self) -> bool {
+            self.moving
+        }
+    }
+
+    fn scrolled<'a>(app: &'a mut App, id: &str) -> &'a mut Scrolled {
+        app.panels
+            .get_mut(id)
+            .expect("the panel")
+            .as_any_mut()
+            .downcast_mut()
+            .expect("a Scrolled")
+    }
+
+    /// Two Views of one shell: each has its own screen and its own scroll, and neither sees
+    /// the other's.
+    #[test]
+    fn each_view_gets_its_own_screen_and_panel_state_back() {
+        let big = ratatui::layout::Rect::new(0, 0, 120, 40);
+        let mut app = app_on("worker");
+        app.panels
+            .insert("worker".into(), Box::new(Scrolled::default()));
+        app.panels
+            .insert("gone".into(), Box::new(Scrolled::default()));
+        scrolled(&mut app, "worker").at = 7;
+        scrolled(&mut app, "gone").at = 9;
+        let first = app.leave();
+        assert_eq!(app.screen, ratatui::layout::Rect::default());
+        assert_eq!(
+            scrolled(&mut app, "worker").at,
+            0,
+            "a new View starts fresh"
+        );
+        app.enter(ViewSlots::default());
+        app.screen = ratatui::layout::Rect::new(0, 0, 50, 10);
+        scrolled(&mut app, "worker").at = 2;
+        let second = app.leave();
+        // a panel that went while the View was out: its state goes with it
+        app.panels.remove("gone");
+        app.enter(first);
+        assert_eq!((app.screen, scrolled(&mut app, "worker").at), (big, 7));
+        app.leave();
+        app.enter(second);
+        assert_eq!((app.screen.width, scrolled(&mut app, "worker").at), (50, 2));
+    }
+
+    #[test]
+    fn only_the_selected_agents_panel_animates_the_screen() {
+        let mut app = app_on("worker");
+        assert!(!app.animating(), "no panel yet");
+        for id in ["root", "worker"] {
+            app.panels.insert(id.into(), Box::new(Scrolled::default()));
+        }
+        scrolled(&mut app, "root").moving = true;
+        assert!(!app.animating(), "another agent's panel moves unseen");
+        scrolled(&mut app, "worker").moving = true;
+        assert!(app.animating());
+    }
+
+    /// What `cmds` reads, in a word each: `rows <agent> <whole>`, `reflect <agent>`, `ps`…
+    fn reads(cmds: Vec<Cmd>) -> Vec<String> {
+        let mut out: Vec<String> = cmds
+            .into_iter()
+            .filter_map(|c| match c {
+                Cmd::Rows { agent, full, after } => Some(format!(
+                    "rows {agent} full={full} after={}",
+                    after.is_some()
+                )),
+                Cmd::Reflect { agent } => Some(format!("reflect {agent}")),
+                Cmd::Ps => Some("ps".into()),
+                Cmd::Tree => Some("tree".into()),
+                Cmd::Agents => Some("agents".into()),
+                _ => None,
+            })
+            .collect();
+        out.sort();
+        out
+    }
+
+    /// The reads of the root and the selection go out once, only while the kernel answers;
+    /// `R` (`stale`) has all of it read again, the rows whole and not from the last cursor.
+    #[test]
+    fn a_pump_reads_what_is_due_once_and_a_stale_app_reads_it_all_again() {
+        use fantastic_host::model::RowsAfter;
+        let mut app = app_on("worker");
+        app.root_id = "root".into();
+        app.pump();
+        assert_eq!(reads(app.drain_cmds()), Vec::<String>::new(), "a link down");
+        app.link = Link::Up;
+        app.pump();
+        assert_eq!(
+            reads(app.drain_cmds()),
+            [
+                "agents",
+                "ps",
+                "reflect root",
+                "reflect worker",
+                "rows root full=false after=false",
+                "rows worker full=false after=false",
+                "tree",
+            ]
+        );
+        for a in ["root", "worker"] {
+            app.on_got(Got::Rows {
+                agent: a.into(),
+                rows: vec![],
+                full: false,
+                next: RowsAfter { exec: Some(9) },
+            });
+        }
+        app.pump();
+        assert_eq!(
+            reads(app.drain_cmds()),
+            Vec::<String>::new(),
+            "nothing moved"
+        );
+        app.stale = true;
+        app.pump();
+        assert_eq!(
+            reads(app.drain_cmds()),
+            [
+                "agents",
+                "ps",
+                "rows root full=true after=false",
+                "rows worker full=true after=false",
+                "tree",
+            ]
+        );
+        assert!(!app.stale, "asked once");
+    }
+
+    #[test]
+    fn a_tick_redraws_and_queues_what_is_due() {
+        let mut app = app_on("worker");
+        app.dirty = false;
+        app.on_tick();
+        assert!(app.dirty, "the caret blinks with nothing arriving");
+        assert!(app.drain_cmds().is_empty(), "a link down is asked nothing");
+        app.link = Link::Up;
+        app.on_tick();
+        assert!(reads(app.drain_cmds()).contains(&"tree".to_string()));
+    }
+
+    fn tree_of(ids: &[&str]) -> TreeNode {
+        let leaf = |id: &str| TreeNode {
+            id: id.into(),
+            handler_module: Some("x.tools".into()),
+            ..TreeNode::default()
+        };
+        TreeNode {
+            children: ids.iter().map(|id| leaf(id)).collect(),
+            ..leaf("root")
+        }
+    }
+
+    /// `fantastic run`'s cell: it is asked for at the size the pane will have, gets its pane
+    /// and the keyboard with the tree that holds it, draws its own job alone, and gives both
+    /// up when it leaves the tree.
+    #[test]
+    fn the_run_cells_pane_comes_and_goes_with_its_agent() {
+        use crate::panel::terminal::TerminalPanel;
+        let mut app = app_on("worker");
+        app.drain_cmds();
+        assert!(!app.named.is_term("cell"));
+        app.on_got(Got::RunCell("cell".into()));
+        assert!(app.named.is_term("cell") && !app.named.is_term("worker"));
+        let asked = app.drain_cmds();
+        let [Cmd::OpenTerminal { agent, cols, rows }] = asked.as_slice() else {
+            panic!("{asked:?}");
+        };
+        assert_eq!((agent.as_str(), *cols), ("cell", 120), "no left pane");
+        assert!((8..40).contains(rows), "a part of the 40 rows: {rows}");
+        assert!(!app.term_open(), "no agent of that id yet");
+
+        app.on_got(Got::Tree(tree_of(&["worker", "cell"])));
+        assert!(app.term_open());
+        assert_eq!(app.panels["cell"].kind(), PanelKind::Terminal);
+        assert_eq!(app.focus, Focus::Term, "the program has the keyboard");
+
+        let attached = |agent: &str, replay: &str| Got::TermAttached {
+            agent: agent.into(),
+            job_id: 4,
+            replay: replay.into(),
+        };
+        app.on_got(attached("cell", "ready"));
+        app.on_got(attached("worker", "not here"));
+        let drawn = app
+            .panels
+            .get_mut("cell")
+            .unwrap()
+            .as_any_mut()
+            .downcast_mut::<TerminalPanel>()
+            .unwrap()
+            .text();
+        assert_eq!(drawn.trim(), "ready");
+        assert_ne!(
+            app.panels.get("worker").map(|p| p.kind()),
+            Some(PanelKind::Terminal),
+            "only the pane's agent gets a terminal"
+        );
+
+        app.on_got(Got::Tree(tree_of(&["worker"])));
+        assert!(!app.term_open());
+        assert_eq!((app.focus, &app.named.term), (Focus::Tree, &None));
+        app.on_got(attached("cell", "late"));
+        assert!(
+            !app.panels.contains_key("cell"),
+            "a late attach opens nothing"
+        );
+    }
+
+    /// The recipe named on the command line opens on the first tree; one with nothing to
+    /// open says so and leaves the screen as it was.
+    #[test]
+    fn a_recipe_opens_its_agent_or_says_there_is_none() {
+        let mut app = App::new();
+        app.want = Some(crate::recipe::Recipe::Canvas);
+        app.on_got(Got::Tree(tree_of(&["worker"])));
+        assert_eq!(app.notes, ["Canvas: nothing to open"]);
+        assert_eq!(app.focus, Focus::Tree);
+        assert_eq!(app.want, None, "tried once");
+
+        let mut app = App::new();
+        app.want = Some(crate::recipe::Recipe::Canvas);
+        let mut t = tree_of(&["worker", "pages"]);
+        t.children[1].handler_module = Some(fantastic_host::find::WEB.into());
+        app.on_got(Got::Tree(t));
+        assert_eq!(app.selected().map(String::as_str), Some("pages"));
+        assert_eq!(app.focus, Focus::Panel);
+        assert!(app.notes.is_empty(), "{:?}", app.notes);
+
+        // the cell of `run` is not made yet: its pane opens later, nothing is said
+        let mut app = App::new();
+        app.want = Some(crate::recipe::Recipe::Run);
+        app.on_got(Got::Tree(tree_of(&["worker"])));
+        assert!(app.notes.is_empty(), "{:?}", app.notes);
+    }
+
+    #[test]
+    fn revealing_an_agent_opens_what_hides_it_and_one_not_in_the_tree_is_said() {
+        let mut app = App::new();
+        let mut t = tree_of(&["group"]);
+        t.children[0].children = tree_of(&["inner"]).children;
+        app.tree = Some(t);
+        app.collapsed.insert("group".into());
+        app.filter = Some("grou".into());
+        app.reflow();
+        assert!(app.reveal(&"inner".into()));
+        assert_eq!(app.selected().map(String::as_str), Some("inner"));
+        assert_eq!((app.filter.as_deref(), app.collapsed.len()), (None, 0));
+        assert!(!app.reveal(&"nobody".into()));
+        assert_eq!(app.notes, ["nobody is not in the tree yet."]);
+        assert_eq!(app.selected().map(String::as_str), Some("inner"));
+    }
+
+    /// A refusal is the answer: inside a settled reply or instead of one, it is in the notes
+    /// in the kernel's words and on the pane of the agent that was asked.
+    #[test]
+    fn a_refused_act_is_said_and_shown_on_the_pane_it_was_sent_from() {
+        use crate::panel::generic::GenericPanel;
+        let mut app = app_on("worker");
+        app.select("worker".into(), PanelKind::Generic);
+        let last = |app: &mut App| {
+            app.panels
+                .get_mut("worker")
+                .unwrap()
+                .as_any_mut()
+                .downcast_mut::<GenericPanel>()
+                .unwrap()
+                .last
+                .take()
+        };
+        let reply = json!({"error": "no such file", "reason": "not_found"});
+        app.on_got(Got::Sent {
+            target: "worker".into(),
+            reply: reply.clone(),
+            panel: false,
+        });
+        assert_eq!(app.notes, ["worker: no such file"]);
+        assert_eq!(last(&mut app), Some(reply));
+
+        app.on_got(Got::Refused {
+            what: What::Send,
+            err: KernelErr::Refused(Box::new(
+                serde_json::from_value(json!({"error": "not_allowed"})).unwrap(),
+            )),
+            panel: None,
+        });
+        assert_eq!(app.notes.len(), 2);
+        assert!(app.notes[1].contains("not_allowed"), "{:?}", app.notes);
+        assert_eq!(last(&mut app).unwrap()["error"], "not_allowed");
+
+        // no refusal of the kernel's: nothing to draw on a pane, the note says it
+        app.on_got(Got::Refused {
+            what: What::Tree,
+            err: KernelErr::Boot("no kernel".into()),
+            panel: None,
+        });
+        assert_eq!(app.notes[2], "no kernel");
+        assert_eq!(last(&mut app), None);
+    }
+
+    /// What cannot be sent is not sent, says why, and (but for a verb line, kept in the
+    /// history) stays in the composer.
+    #[test]
+    fn a_line_that_cannot_be_sent_says_why_and_sends_nothing() {
+        let sent = |app: &mut App| {
+            app.drain_cmds()
+                .iter()
+                .filter(|c| matches!(c, Cmd::Send { .. }))
+                .count()
+        };
+        let mut app = App::new();
+        app.composer.insert_str("hello");
+        app.submit();
+        assert_eq!(app.notes, ["select an agent first."]);
+        assert_eq!(sent(&mut app), 0);
+        assert_eq!(app.composer.text, "hello");
+
+        let mut app = app_on("worker");
+        app.composer.insert_str("/read notes.md");
+        app.submit();
+        assert_eq!(
+            app.notes,
+            ["not a verb call: \"notes.md\" is not key=value"]
+        );
+        assert_eq!(sent(&mut app), 0);
+        assert_eq!(
+            app.composer.history,
+            ["/read notes.md"],
+            "Up brings it back"
+        );
+
+        let mut app = app_on("worker");
+        app.composer.insert_str("hello");
+        app.composer.mode = Mode::Locked;
+        app.submit();
+        assert!(app.notes[0].starts_with("acts are unavailable"));
+        assert_eq!(sent(&mut app), 0);
+        assert_eq!(app.composer.text, "hello");
+    }
+
+    #[test]
+    fn a_note_said_twice_in_a_row_is_kept_once_and_no_other_is_dropped() {
+        let mut app = App::new();
+        app.dirty = false;
+        for n in ["a", "a", "b", "a"] {
+            app.note(n);
+        }
+        assert_eq!(app.notes, ["a", "b", "a"]);
+        assert!(app.dirty);
+    }
+
+    #[test]
+    fn a_kernel_with_no_store_is_said_out_loud() {
+        for (provider, said) in [(Some("store"), 0), (None, 1)] {
+            let mut app = App::new();
+            app.on_got(Got::RootReflect {
+                id: "root".into(),
+                runtime: "rust".into(),
+                provider: provider.map(Into::into),
+                guid: Some("g1".into()),
+            });
+            assert_eq!(
+                (app.root_id.as_str(), app.guid.as_deref()),
+                ("root", Some("g1"))
+            );
+            assert_eq!(app.provider.as_deref(), provider);
+            assert_eq!(app.notes.len(), said, "{:?}", app.notes);
+        }
+    }
 }

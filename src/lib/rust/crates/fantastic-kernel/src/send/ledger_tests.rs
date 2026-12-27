@@ -799,3 +799,41 @@ async fn ledger_and_ack_deadletter_need_no_line_and_see_own_only() {
     let r = ask(mine, json!({"type": "ack_deadletter", "id": "boom-1"})).await;
     assert_eq!(r["acked"], true, "{r}");
 }
+
+/// A ledger whose store cannot be read is a failed call, never a shorter list: the rows in
+/// RAM alone would read as if nothing else had run.
+#[tokio::test]
+async fn a_ledger_whose_store_cannot_be_read_fails_and_says_why() {
+    let kernel = mk_kernel(Arc::default());
+    let deaf = mk_agent(&kernel, "l_deaf").await;
+    let ledger = || async {
+        crate::test_support::send_settled(
+            &kernel,
+            vec![Item::new("kernel", json!({"type": "ledger"}))],
+        )
+        .await
+        .remove(0)
+    };
+    // an agent that knows no `read`
+    crate::test_support::use_memory_store(&kernel, &deaf);
+    let out = ledger().await;
+    assert_eq!(out.status, Status::Failed, "{}", out.result);
+    assert_eq!(out.result["raised"], true);
+    let error = out.result["error"].as_str().unwrap();
+    assert!(
+        error.starts_with("RuntimeError: kernel: memory store read failed: {"),
+        "{error}"
+    );
+    assert!(
+        error.contains("unknown verb"),
+        "the store's own words: {error}"
+    );
+    // a store that left the tree
+    crate::test_support::use_memory_store(&kernel, &AgentId::from("nobody"));
+    let out = ledger().await;
+    assert_eq!(out.status, Status::Failed, "{}", out.result);
+    assert_eq!(
+        out.result,
+        json!({"error": "RuntimeError: kernel: memory store 'nobody' is gone", "raised": true})
+    );
+}

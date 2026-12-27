@@ -337,4 +337,177 @@ mod tests {
         assert_eq!(argv_of(&json!(["a", "b"])), None);
         assert_eq!(shlex_split("a 'b"), None);
     }
+
+    use crate::kern::scripted::{host, Asked, Scripted};
+    use fantastic_host::cps::run;
+
+    fn argv(words: &[&str]) -> Vec<String> {
+        words.iter().map(ToString::to_string).collect()
+    }
+
+    const EXEC: &str = fantastic_exec_bridge::HANDLER_MODULE;
+
+    /// A canvas, and an exec agent `cell` that may run `echo hi`, its bundle answering as
+    /// `replies` say.
+    fn world(tag: &str, replies: Value) -> (Host, std::path::PathBuf, Asked) {
+        let (leg, asked) = Scripted::new(replies);
+        let agents = [
+            ("board", fantastic_canvas::HANDLER_MODULE, json!({})),
+            ("cell", EXEC, line_record(&argv(&["echo", "hi"]))),
+            ("bare", EXEC, json!({})),
+        ];
+        let (h, dir) = host(tag, json!({}), &agents, vec![(EXEC, leg)]);
+        (h, dir, asked)
+    }
+
+    /// `run COMMAND`: the cell is on the canvas, may run that line alone and nothing is
+    /// started; with the canvas its program is started, and a refused start is said.
+    #[tokio::test]
+    async fn a_run_makes_a_cell_for_that_one_line_and_starts_it_with_the_canvas() {
+        let line = argv(&["echo", "a b"]);
+        let (h, dir, mut asked) = world("run-cell", json!({}));
+        let id = run(|d| run_cell(&h, &line, d)).await.unwrap();
+        let rec = h.kernel.resolve_target(&id).expect("the cell").record();
+        assert_eq!(rec.parent_id.as_deref(), Some("board"));
+        assert_eq!(rec.handler_module.as_deref(), Some(EXEC));
+        assert_eq!(argv_of(&rec.meta["allowed"]), Some(line.clone()));
+        // its place is the call's `meta`, the canvas's to read: the record holds none of it
+        let made = h.kernel.rows.all().into_iter().map(Value::Object);
+        let made: Vec<Value> = made.filter(|r| r["verb"] == "create_agent").collect();
+        let [made] = made.as_slice() else {
+            panic!("made once: {made:?}");
+        };
+        let place = &made["payload"]["meta"];
+        assert!(
+            place["w"].as_u64() > Some(0) && place["h"].as_u64() > Some(0),
+            "it has a place: {made}"
+        );
+        assert_eq!(asked.verbs(), Vec::<String>::new(), "nothing is started");
+
+        let id = run(|d| canvas_cell(&h, &line, d)).await.unwrap();
+        assert!(h.kernel.exists(&id));
+        let start = asked.of("start");
+        assert_eq!(start["command"], "echo");
+        assert_eq!(start["args"], json!(["a b"]));
+        assert_eq!(start["pty"], json!({"cols": 80, "rows": 24}));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let (h, dir, _) = world(
+            "run-refused",
+            json!({"start": {"error": "no such program"}}),
+        );
+        let e = run(|d| canvas_cell(&h, &line, d)).await.unwrap_err();
+        assert!(
+            e.starts_with("`run_") && e.ends_with("did not start: no such program"),
+            "{e}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A `run` that cannot be placed says why, with and without the canvas, and makes no cell.
+    #[tokio::test]
+    async fn a_run_with_no_command_no_canvas_or_no_exec_bundle_is_refused() {
+        let line = argv(&["echo"]);
+        let both = async |h: &Host, line: &[String]| {
+            let cell = run(|d| run_cell(h, line, d)).await.unwrap_err();
+            let started = run(|d| canvas_cell(h, line, d)).await.unwrap_err();
+            [cell, started]
+        };
+        let (h, dir) = host("run-none", json!({}), &[], vec![]);
+        assert_eq!(both(&h, &[]).await, ["run: no command"; 2]);
+        for e in both(&h, &line).await {
+            assert!(e.contains("holds no canvas"), "{e}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // a kernel that cannot run an exec agent
+        let board = [("board", fantastic_canvas::HANDLER_MODULE, json!({}))];
+        let (h, dir) = host("run-no-exec", json!({}), &board, vec![]);
+        for e in both(&h, &line).await {
+            assert!(e.starts_with("could not create `run_"), "{e}");
+        }
+        let board = h.kernel.resolve_target("board").unwrap();
+        assert!(board.child_ids().is_empty(), "no cell is left");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Opening a pane: a live PTY job is attached with what it printed and never doubled;
+    /// with none the program is started at the pane's size.
+    #[tokio::test]
+    async fn opening_attaches_the_live_job_or_starts_the_program() {
+        let live = json!({"jobs": [{"job_id": 3, "pty": true, "status": "running"}]});
+        let replies = json!({"status": live, "output": {"output": "ready> "}});
+        let (h, dir, mut asked) = world("open-live", replies);
+        let got = run(|d| open(&h, "cell", 100, 30, d)).await;
+        let want = Attach {
+            job_id: 3,
+            replay: "ready> ".into(),
+        };
+        assert_eq!(got, Ok(want));
+        assert_eq!(asked.verbs(), ["status", "output"], "no second program");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let replies = json!({"status": {"jobs": []}, "start": {"job_id": 8}});
+        let (h, dir, mut asked) = world("open-start", replies);
+        let got = run(|d| open(&h, "cell", 100, 30, d)).await;
+        let want = Attach {
+            job_id: 8,
+            replay: String::new(),
+        };
+        assert_eq!(got, Ok(want));
+        let start = asked.of("start");
+        assert_eq!(
+            (&start["command"], &start["args"]),
+            (&json!("echo"), &json!(["hi"]))
+        );
+        assert_eq!(start["pty"], json!({"cols": 100, "rows": 30}));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Each step of an open that is refused ends it there, with that step named.
+    #[tokio::test]
+    async fn an_open_that_cannot_go_on_says_at_which_step() {
+        let live = json!({"jobs": [{"job_id": 3, "pty": true, "status": "running"}]});
+        for (tag, id, replies, says, asks) in [
+            ("bare", "bare", json!({}), "`bare` allows no line to run", 0),
+            (
+                "status",
+                "cell",
+                json!({"status": {"error": "gone"}}),
+                "`cell` status: gone",
+                1,
+            ),
+            (
+                "output",
+                "cell",
+                json!({"status": live, "output": {"error": "no such job"}}),
+                "`cell` output: no such job",
+                2,
+            ),
+            (
+                "start",
+                "cell",
+                json!({"start": {"error": "no pty left"}}),
+                "`cell` did not start echo hi: no pty left",
+                2,
+            ),
+            (
+                "nameless",
+                "cell",
+                json!({"start": {"status": "running"}}),
+                "`cell` start named no job: {\"status\":\"running\"}",
+                2,
+            ),
+        ] {
+            let (h, dir, mut asked) = world(&format!("open-refused-{tag}"), replies);
+            let e = run(|d| open(&h, id, 80, 24, d)).await.unwrap_err();
+            assert_eq!(e, says);
+            assert_eq!(
+                asked.verbs().len(),
+                asks,
+                "{tag}: nothing after the refusal"
+            );
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
 }

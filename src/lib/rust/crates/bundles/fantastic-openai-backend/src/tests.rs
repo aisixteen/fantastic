@@ -939,6 +939,120 @@ async fn a_stream_closed_before_its_end_is_a_link_failure() {
     }
 }
 
+/// A server that answers one request with `piece` of a chunked body, then holds the
+/// connection open and sends nothing more. Aborting the task drops the socket, which
+/// cuts the body.
+async fn held_open(piece: &'static str) -> (String, tokio::task::JoinHandle<()>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let task = tokio::spawn(async move {
+        let (mut sock, _) = listener.accept().await.unwrap();
+        let mut req = vec![0u8; 65536];
+        let _ = sock.read(&mut req).await;
+        let answer = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\
+             transfer-encoding: chunked\r\n\r\n{:x}\r\n{piece}\r\n",
+            piece.len()
+        );
+        sock.write_all(answer.as_bytes()).await.unwrap();
+        std::future::pending::<()>().await;
+    });
+    (format!("http://{addr}/v1"), task)
+}
+
+/// A provider on `endpoint` with the record fields `extra`.
+fn provider_on(endpoint: &str, extra: Value) -> Arc<dyn Provider> {
+    let mut meta = json!({"endpoint": endpoint, "model": "m"});
+    for (k, v) in extra.as_object().cloned().unwrap() {
+        meta[k] = v;
+    }
+    build_provider_with(
+        meta.as_object().cloned().unwrap(),
+        Arc::new(NoKey),
+        fantastic_ai::usage::Counter::default(),
+    )
+}
+
+const HALF: &str = "data: {\"choices\":[{\"delta\":{\"content\":\"half\"}}]}\n\n";
+
+/// A stream that answers and then goes quiet fails once its idle window passes, naming
+/// the stall, the seconds and the endpoint (#177); the text that came is streamed first.
+#[tokio::test]
+async fn a_stream_that_goes_quiet_fails_after_the_idle_window() {
+    let (ep, server) = held_open(HALF).await;
+    let p = provider_on(&ep, json!({"stream_idle_seconds": 0.2}));
+    let mut s = p
+        .chat(&[json!({"role": "user", "content": "hi"})], None)
+        .await
+        .map_err(|e| e.message)
+        .unwrap();
+    let Some(Ok(ProviderEvent::Token(t))) = s.next().await else {
+        panic!("the first text comes before the stall");
+    };
+    assert_eq!(t, "half");
+    let Some(Err(e)) = s.next().await else {
+        panic!("a quiet stream fails the pass");
+    };
+    server.abort();
+    assert!(e.is_transient(), "{:?}: {e}", e.class);
+    for part in [
+        "openai_backend: stream_stalled",
+        "sent no bytes for 0.2s",
+        ep.as_str(),
+    ] {
+        assert!(e.message.contains(part), "{part}: {e}");
+    }
+    assert!(s.next().await.is_none(), "the error is the last event");
+}
+
+/// A connection that breaks in mid-answer is the LINK, and the error is the last event:
+/// the half answer never reads as a finished one.
+#[tokio::test]
+async fn a_connection_dropped_mid_answer_is_a_link_failure() {
+    let (ep, server) = held_open(HALF).await;
+    let p = provider_on(&ep, json!({}));
+    let mut s = p
+        .chat(&[json!({"role": "user", "content": "hi"})], None)
+        .await
+        .map_err(|e| e.message)
+        .unwrap();
+    let Some(Ok(ProviderEvent::Token(t))) = s.next().await else {
+        panic!("the first text comes before the break");
+    };
+    assert_eq!(t, "half");
+    server.abort();
+    let Some(Err(e)) = s.next().await else {
+        panic!("a broken body fails the pass");
+    };
+    assert!(e.is_transient(), "{:?}: {e}", e.class);
+    assert!(e.message.starts_with("openai: stream error: "), "{e}");
+    assert!(s.next().await.is_none(), "the error is the last event");
+}
+
+/// A record with no endpoint or no model guesses neither: the pass fails naming the
+/// missing field.
+#[tokio::test]
+async fn a_pass_without_an_endpoint_or_a_model_fails_naming_it() {
+    for field in ["endpoint", "model"] {
+        // nothing listens there: a pass that was sent would fail as the link
+        let p = provider_on("http://127.0.0.1:1/v1", json!({ field: null }));
+        let e = match p
+            .chat(&[json!({"role": "user", "content": "hi"})], None)
+            .await
+        {
+            Ok(_) => panic!("a pass with no `{field}` must fail"),
+            Err(e) => e,
+        };
+        assert_eq!(e.kind, "ValueError", "{field}: {e}");
+        assert!(!e.is_transient(), "{field}: {e}");
+        assert!(
+            e.message.contains("openai_backend") && e.message.contains(&format!("`{field}`")),
+            "{field}: {e}"
+        );
+    }
+}
+
 /// Every sampling knob the record sets is in the request (#1320).
 #[tokio::test]
 async fn every_sampling_knob_the_record_sets_is_sent() {

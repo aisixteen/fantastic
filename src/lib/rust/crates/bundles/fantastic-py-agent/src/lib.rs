@@ -621,7 +621,20 @@ impl PyAgentBundle {
         };
         let mut rx = run.phase.subscribe();
         let _ = rx.wait_for(|p| *p != Phase::Starting).await;
-        if *run.phase.borrow() != Phase::Running {
+        let rid = (run.rid.fetch_add(1, Ordering::SeqCst) + 1).to_string();
+        let (tx, rx) = oneshot::channel();
+        // The phase is read and the call entered under one lock: `stop_run` answers what
+        // waits in `pending` once, after it set `Stopped`, so a call entered after that
+        // would never be answered.
+        let entered = {
+            let mut pending = run.pending.lock().expect("pending");
+            let running = *run.phase.borrow() == Phase::Running;
+            if running {
+                pending.insert(rid.clone(), tx);
+            }
+            running
+        };
+        if !entered {
             let why = run
                 .error
                 .lock()
@@ -630,9 +643,6 @@ impl PyAgentBundle {
                 .unwrap_or_else(|| TEXTS.render("stopped", &[("id", id.as_str())]));
             return refusal(TRANSPORT_CLOSED, why);
         }
-        let rid = (run.rid.fetch_add(1, Ordering::SeqCst) + 1).to_string();
-        let (tx, rx) = oneshot::channel();
-        run.pending.lock().expect("pending").insert(rid.clone(), tx);
         let _ = run
             .out
             .send(json!({"op": "call", "rid": rid, "payload": payload}));

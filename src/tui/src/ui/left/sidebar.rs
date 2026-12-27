@@ -294,4 +294,22 @@ mod tests {
             "both removed: no pane"
         );
     }
+
+    /// A key moves the list of the part it is given to, and the other list stays.
+    #[test]
+    fn a_key_reaches_the_list_of_its_own_part_alone() {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        let mut app = crate::ui::frame::tests::app();
+        app.reflow();
+        app.reflects.insert(
+            "kernels".into(),
+            serde_json::json!({"kernels": [{"guid": "g1", "here": true}, {"guid": "g2"}]}),
+        );
+        let down = KeyEvent::new(KeyCode::Down, KeyModifiers::NONE);
+        let [kernels, agents]: [Part; 2] = parts_of(&app).try_into().expect("two parts");
+        kernels.key(&mut app, down);
+        assert_eq!((app.ksel, app.sel), (1, 0));
+        agents.key(&mut app, down);
+        assert_eq!((app.ksel, app.sel), (1, 1));
+    }
 }

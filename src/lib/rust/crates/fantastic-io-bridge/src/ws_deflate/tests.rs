@@ -376,3 +376,237 @@ async fn the_client_negotiates_from_the_response_head() {
         "RSV1 cleared, payload inflated"
     );
 }
+
+/// A quoted parameter value is read with its escapes taken off; one that is never
+/// closed, or that holds what a quoted string may not, is refused where it starts.
+#[test]
+fn a_quoted_parameter_is_unescaped_or_refused_where_it_starts() {
+    assert_eq!(
+        parse_extension(r#"a; b="1\2""#).unwrap(),
+        vec![(
+            "a".to_string(),
+            vec![("b".to_string(), Some("12".to_string()))]
+        )]
+    );
+    for bad in [
+        "a; b=\"12",
+        "a; b=\"12\\",
+        "a; b=\"\\\u{7f}\"",
+        "a; b=\"\u{1}\"",
+    ] {
+        assert_eq!(
+            parse_extension(bad).unwrap_err(),
+            format!(
+                "invalid Sec-WebSocket-Extensions header: expected quoted string at 5 in {bad}"
+            )
+        );
+    }
+}
+
+/// A parameter given twice, or a flag with a value, makes no extension: the server skips
+/// that offer and takes the next good one, the client fails the connection naming it.
+#[test]
+fn a_repeated_parameter_is_no_extension() {
+    for params in [
+        "server_no_context_takeover; server_no_context_takeover",
+        "client_no_context_takeover; client_no_context_takeover",
+        "client_no_context_takeover=1",
+        "server_max_window_bits=10; server_max_window_bits=10",
+        "client_max_window_bits=10; client_max_window_bits=10",
+    ] {
+        let offer = format!("permessage-deflate; {params}");
+        assert_eq!(server_negotiate(&[&offer]), Ok(None), "{offer}");
+        assert_eq!(
+            server_negotiate(&[&offer, "permessage-deflate; server_max_window_bits=11"]),
+            Ok(Some((
+                "permessage-deflate; server_max_window_bits=11".to_string(),
+                p(false, false, 15, 11)
+            ))),
+            "{offer}"
+        );
+        let refused = client_accept(&[&offer]).unwrap_err();
+        assert!(
+            refused.starts_with("Unsupported extension: name = permessage-deflate, params = [('"),
+            "{offer}: {refused}"
+        );
+    }
+}
+
+/// A server that asks the client for a 256-byte window fails the connection with zlib's
+/// refusal, unless the client builds its compressor per message.
+#[test]
+fn the_client_refuses_a_window_its_compressor_cannot_have() {
+    assert_eq!(
+        client_accept(&["permessage-deflate; client_max_window_bits=8"]),
+        Err("Invalid initialization option".to_string())
+    );
+    assert_eq!(
+        client_accept(&[
+            "permessage-deflate; client_max_window_bits=8; client_no_context_takeover"
+        ]),
+        Ok(Some(p(false, true, 15, 8)))
+    );
+}
+
+/// A small frame cannot unpack into more than one message may hold: exactly
+/// [`MAX_SIZE`] passes, one byte more is refused.
+#[test]
+fn a_message_that_inflates_past_the_cap_is_refused() {
+    let params = p(true, true, 15, 15);
+    let mut pmd = PerMessageDeflate::new(params).unwrap();
+    let mut packed = |len: usize| pmd.encode(0x2, true, &vec![0u8; len]).unwrap().unwrap().0;
+    let (fits, over) = (packed(MAX_SIZE), packed(MAX_SIZE + 1));
+    assert!(over.len() < MAX_SIZE / 100, "the frame itself is small");
+    let mut rx = PerMessageDeflate::new(params).unwrap();
+    let got = rx.decode(0x2, true, true, &fits).unwrap().unwrap();
+    assert_eq!(got.len(), MAX_SIZE);
+    let e = rx.decode(0x2, true, true, &over).unwrap_err();
+    assert_eq!(e.kind(), std::io::ErrorKind::InvalidData);
+    assert_eq!(e.to_string(), "message too big: over 16777216 bytes");
+}
+
+/// Bytes marked compressed that are no deflate stream are an error, not a message.
+#[test]
+fn a_frame_that_does_not_inflate_is_refused() {
+    let mut pmd = PerMessageDeflate::new(p(true, true, 15, 15)).unwrap();
+    let e = pmd.decode(0x1, true, true, &[0xff; 8]).unwrap_err();
+    assert_eq!(e.kind(), std::io::ErrorKind::InvalidData);
+    assert!(e.to_string().starts_with("decompression failed: "), "{e}");
+}
+
+/// The head of a frame that says it carries `len` bytes (the 64-bit length form).
+fn head_of(len: u64) -> Vec<u8> {
+    let mut out = vec![0x82, 127];
+    out.extend_from_slice(&len.to_be_bytes());
+    out
+}
+
+/// A frame that says it is larger than a message may be ends the connection at its head,
+/// before any of it is held: from the peer on a read, from this side on a write.
+#[tokio::test]
+async fn a_frame_too_big_is_refused_at_its_head() {
+    let params = p(false, false, 15, 15);
+    for len in [MAX_SIZE as u64 + 1, u64::MAX] {
+        let want = format!("frame too big: {len} bytes");
+        let (a, mut b) = tokio::io::duplex(1024);
+        let mut stream = DeflateStream::negotiated(a, Some(params)).unwrap();
+        b.write_all(&head_of(len)).await.unwrap();
+        // refused at the head: a reader that went on to the payload would wait for it
+        let read = tokio::time::timeout(std::time::Duration::from_secs(5), stream.read_u8());
+        let e = read.await.expect("refused at its head").unwrap_err();
+        assert_eq!(
+            (e.kind(), e.to_string()),
+            (std::io::ErrorKind::InvalidData, want.clone())
+        );
+        let e = stream.write_all(&head_of(len)).await.unwrap_err();
+        assert_eq!(e.to_string(), want);
+    }
+}
+
+/// The inner stream of a connection whose write half is over: it takes `takes` bytes,
+/// then answers every write with `then` (`None` = a write of 0 bytes).
+struct Ended {
+    took: Vec<u8>,
+    takes: usize,
+    then: Option<std::io::ErrorKind>,
+}
+
+impl tokio::io::AsyncRead for Ended {
+    fn poll_read(
+        self: std::pin::Pin<&mut Self>,
+        _cx: &mut std::task::Context<'_>,
+        _buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+}
+
+impl tokio::io::AsyncWrite for Ended {
+    fn poll_write(
+        mut self: std::pin::Pin<&mut Self>,
+        _cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        let n = buf.len().min(self.takes - self.took.len());
+        if n == 0 {
+            return std::task::Poll::Ready(match self.then {
+                Some(kind) => Err(kind.into()),
+                None => Ok(0),
+            });
+        }
+        self.took.extend_from_slice(&buf[..n]);
+        std::task::Poll::Ready(Ok(n))
+    }
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        _cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+    fn poll_shutdown(
+        self: std::pin::Pin<&mut Self>,
+        _cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+}
+
+/// A socket that takes no more bytes fails the write that met it, with the socket's own
+/// error, or `WriteZero` where it only stops taking; the bytes it did take are the
+/// deflated frame's first.
+#[tokio::test]
+async fn a_write_to_an_ended_socket_fails_with_why() {
+    let text = frame(0x81, Some([1, 2, 3, 4]), b"hello hello hello");
+    for (then, want) in [
+        (None, std::io::ErrorKind::WriteZero),
+        (
+            Some(std::io::ErrorKind::BrokenPipe),
+            std::io::ErrorKind::BrokenPipe,
+        ),
+    ] {
+        let inner = Ended {
+            took: Vec::new(),
+            takes: 3,
+            then,
+        };
+        let mut stream = DeflateStream::negotiated(inner, Some(p(false, false, 15, 15))).unwrap();
+        let e = stream.write_all(&text).await.unwrap_err();
+        assert_eq!(e.kind(), want);
+        let took = &stream.get_ref().took;
+        assert_eq!(took.len(), 3);
+        assert_eq!(
+            took[0], 0xc1,
+            "RSV1 set: the deflated frame, not the plain one"
+        );
+    }
+}
+
+/// The client's read of the server's answer: one that names an extension the client did
+/// not offer fails the connection, and a refused upgrade settles nothing, whatever its
+/// headers say.
+#[tokio::test]
+async fn the_client_fails_on_a_foreign_extension_and_ignores_a_refused_upgrade() {
+    let answer = |status: &str, extensions: &str| {
+        format!("HTTP/1.1 {status}\r\nSec-WebSocket-Extensions: {extensions}\r\n\r\n")
+    };
+    let (a, mut b) = tokio::io::duplex(1024);
+    let mut client = DeflateStream::client(a);
+    b.write_all(answer("101 Switching Protocols", "foo; a=1").as_bytes())
+        .await
+        .unwrap();
+    let e = client.read_u8().await.unwrap_err();
+    assert_eq!(
+        e.to_string(),
+        "Unsupported extension: name = foo, params = [('a', '1')]"
+    );
+    assert!(!client.deflating());
+
+    let (a, mut b) = tokio::io::duplex(1024);
+    let mut client = DeflateStream::client(a);
+    let refused = answer("403 Forbidden", "permessage-deflate");
+    b.write_all(refused.as_bytes()).await.unwrap();
+    let mut got = vec![0u8; refused.len()];
+    client.read_exact(&mut got).await.unwrap();
+    assert_eq!(got, refused.as_bytes(), "the answer passes as it came");
+    assert!(!client.deflating());
+}

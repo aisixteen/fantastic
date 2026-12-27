@@ -3635,6 +3635,178 @@ async fn the_file_proxy_reads_on_until_a_truthy_eof() {
     stop(&kernel, "web_odd").await;
 }
 
+/// A SOURCE that answers every read with a refusal of its own.
+struct DenyingSource;
+
+#[async_trait::async_trait]
+impl fantastic_kernel::Handler for DenyingSource {
+    type Call = odd_verbs::Call;
+    fn name(&self) -> &str {
+        "denying_source"
+    }
+    fn man(&self) -> &'static str {
+        "A test stand-in."
+    }
+    fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
+        odd_verbs::VERBS
+    }
+    fn record(&self) -> &'static fantastic_kernel::RecordDecl {
+        fantastic_kernel::fixture_record!()
+    }
+    async fn handle(
+        &self,
+        _id: &AgentId,
+        call: Self::Call,
+        _kernel: &Arc<Kernel>,
+    ) -> Result<fantastic_kernel::bundle::Reply, fantastic_kernel::bundle::BundleError> {
+        Ok(Some(match call {
+            odd_verbs::Call::ReadStream(r) if r.path == "closed.txt" => json!({
+                "see": "the lines it would need", "hint": "ask its owner",
+                "reason": "unauthorized", "error": "closed.txt is not yours",
+            }),
+            _ => json!({"error": "the disk is gone", "reason": "io_error"}),
+        }))
+    }
+}
+
+/// A source's OWN `unauthorized` answer is a 404 that carries its reason: exactly
+/// `error`, `reason`, `side`, `hint` in that order, a missing one `null`, every other
+/// key dropped. Any other refusal stays a bare 404.
+#[tokio::test]
+async fn a_sources_own_unauthorized_answer_is_a_404_with_its_reason() {
+    let tmp = TempDir::new().unwrap();
+    let mut kernel = Kernel::with_storage(fantastic_kernel::StorageMode::Disk {
+        state_dir: tmp.path().join(".fantastic"),
+        work_dir: tmp.path().to_path_buf(),
+    });
+    kernel.bundles.register(HANDLER_MODULE, WebBundle);
+    kernel
+        .bundles
+        .register("denying_source.tools", DenyingSource);
+    let kernel = Arc::new(kernel);
+    let root = Agent::new(
+        AgentId::from("kernel_state"),
+        None,
+        None,
+        Map::new(),
+        tmp.path().join(".fantastic"),
+        false,
+    );
+    fantastic_kernel::test_support::register(&kernel, Arc::clone(&root));
+    kernel.set_root(Arc::clone(&root));
+    for item in [
+        json!({"type": "create_agent", "parent_id": "kernel", "handler_module": HANDLER_MODULE,
+               "id": "web_deny", "port": ANY_PORT, "can": {"denying": {"call": ["*"]}}}),
+        json!({"type": "create_agent", "parent_id": "kernel",
+               "handler_module": "denying_source.tools", "id": "denying"}),
+    ] {
+        let r = fantastic_kernel::test_support::send_settled(
+            &kernel,
+            vec![Item::new(AgentId::from("kernel_state"), item)],
+        )
+        .await
+        .remove(0)
+        .result;
+        assert!(r.get("error").is_none(), "stage: {r}");
+    }
+    let port = bound(&kernel, "web_deny").await;
+
+    let closed = reqwest::get(format!("http://127.0.0.1:{port}/denying/file/closed.txt"))
+        .await
+        .expect("get");
+    assert_eq!(closed.status().as_u16(), 404);
+    assert_eq!(closed.headers()["content-type"], "application/json");
+    assert_eq!(
+        closed.text().await.unwrap(),
+        r#"{"error": "closed.txt is not yours", "reason": "unauthorized", "side": null, "hint": "ask its owner"}"#
+    );
+
+    let other = reqwest::get(format!("http://127.0.0.1:{port}/denying/file/any.txt"))
+        .await
+        .expect("get");
+    assert_eq!(other.status().as_u16(), 404);
+    assert!(other.headers().get("content-type").is_none());
+    assert!(other.bytes().await.unwrap().is_empty());
+    stop(&kernel, "web_deny").await;
+}
+
+/// A boot the kernel runs DIRECTLY (no call to settle) on a taken port has no one to
+/// refuse: the host holds no server after it, `reflect` says so, and a later boot by
+/// call answers the bind's refusal.
+#[tokio::test]
+async fn a_direct_boot_on_a_taken_port_leaves_no_server() {
+    let taken = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("a port");
+    let port = taken.local_addr().expect("its address").port();
+    let tmp = TempDir::new().unwrap();
+    let kernel = mk_kernel(&tmp, false, false);
+    let web = AgentId::from("web_direct");
+    let made = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
+            AgentId::from("kernel_state"),
+            json!({"type": "create_agent", "parent_id": "kernel",
+                   "handler_module": HANDLER_MODULE, "id": web.as_str(), "port": port}),
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
+    assert_eq!(made["id"], json!(web.as_str()), "{made}");
+
+    boot_reply(&web, &kernel).await.expect("the port is set");
+    assert!(!servers(&kernel).lock().contains_key(&web));
+    let r = reflect_reply(&web, &kernel).await;
+    assert_eq!(r["running"], json!(false), "{r}");
+    assert_eq!(r["port"], json!(port), "the record's own port: {r}");
+
+    let booted = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(web.clone(), json!({"type": "boot"}))],
+    )
+    .await
+    .remove(0);
+    assert_eq!(booted.status, fantastic_kernel::Status::Failed);
+    drop(taken);
+}
+
+/// A verb whose answer comes with a later settle needs an execution to defer. Run
+/// outside one it answers that refusal and changes nothing: `mount` keeps the child's
+/// routes, `fetch_file` reads nothing.
+#[tokio::test]
+async fn a_verb_that_cannot_defer_is_refused_and_changes_nothing() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, port) = stage_host(&tmp, "web_nd", "rest", "fb_nd").await;
+    let web = AgentId::from("web_nd");
+    let table = Arc::clone(&servers(&kernel).lock().get(&web).expect("serving").table);
+    let rest = AgentId::from("rest");
+    let before = table.read().await.paths_for(&rest);
+    assert!(!before.is_empty());
+
+    let refused = mount_reply(&web, "rest", &kernel).await;
+    assert_eq!(refused["reason"], json!("bad_arg"), "{refused}");
+    assert!(refused.get("mounted").is_none(), "{refused}");
+    assert_eq!(table.read().await.paths_for(&rest), before);
+
+    let read = verbs::FetchFile {
+        agent_id: "fb_nd".into(),
+        path: "hello.txt".into(),
+        offset: 0,
+        length: 64,
+    };
+    let (refused, body) = fetch_file_reply(read, &kernel)
+        .await
+        .expect("answered at once");
+    assert_eq!(refused["reason"], json!("bad_arg"), "{refused}");
+    assert!(body.is_none());
+
+    // the host still serves both
+    let file = reqwest::get(format!("http://127.0.0.1:{port}/fb_nd/file/hello.txt"))
+        .await
+        .expect("get");
+    assert_eq!(file.bytes().await.unwrap().as_ref(), b"hello world\n");
+    stop(&kernel, "web_nd").await;
+}
+
 /// A query value: `&` is the ONLY separator and a repeated key
 /// answers its LAST value.
 #[test]

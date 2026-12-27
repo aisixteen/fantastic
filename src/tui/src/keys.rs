@@ -1237,6 +1237,52 @@ mod tests {
         assert_eq!(got[0]["text"], "please go on");
     }
 
+    /// Ctrl-U and Ctrl-W take the palette away with the word it was completing: the word
+    /// typed next and Enter are a message, not the verb the palette would have offered.
+    #[test]
+    fn a_killed_line_or_word_closes_the_palette_it_had_opened() {
+        use crate::ev::Cmd;
+        // what `/`, the kill, `sto` and Enter leave in the line, and what they sent
+        let after = |kill: char| {
+            let mut app = crate::ui::frame::tests::app();
+            app.reflow();
+            app.focus = Focus::Composer;
+            let to = app.selected().cloned().expect("a selected agent");
+            app.reflects
+                .insert(to, serde_json::json!({"verbs": {"stop": "ends the work"}}));
+            app.drain_cmds();
+            composer_key(&mut app, key(KeyCode::Char('/')));
+            assert!(
+                matches!(app.composer.palette, Palette::Verbs { .. }),
+                "/ opens the verb palette"
+            );
+            composer_key(
+                &mut app,
+                KeyEvent::new(KeyCode::Char(kill), KeyModifiers::CONTROL),
+            );
+            assert_eq!(app.composer.text, "", "Ctrl-{kill} empties the line");
+            for c in "sto".chars() {
+                composer_key(&mut app, key(KeyCode::Char(c)));
+            }
+            composer_key(&mut app, key(KeyCode::Enter));
+            let sent: Vec<serde_json::Value> = app
+                .drain_cmds()
+                .into_iter()
+                .filter_map(|c| match c {
+                    Cmd::Send { payload, .. } => Some(payload["text"].clone()),
+                    _ => None,
+                })
+                .collect();
+            (app.composer.text.clone(), sent)
+        };
+        let message = (String::new(), vec![serde_json::json!("sto")]);
+        assert_eq!(
+            [after('u'), after('w')],
+            [message.clone(), message],
+            "Ctrl-U, then Ctrl-W: the line left and the texts sent"
+        );
+    }
+
     /// #1328: a paste goes where a key would: the terminal that has the keyboard (as one
     /// write, marked when its program asked for that), a panel's open field, the list's filter.
     #[test]
@@ -1321,5 +1367,87 @@ mod tests {
         assert!(all.contains("Ctrl-C"), "quitting must be documented");
         assert!(all.contains("detach"), "so must detaching");
         assert!(all.contains("mouse"), "and the copy-breaking toggle");
+    }
+
+    /// The palettes offer what the typed part names: the agents that can be called, by any
+    /// part of their id in any case, and the verbs the selected agent's own reflect lists.
+    #[test]
+    fn the_palettes_offer_the_agents_and_the_verbs_the_query_names() {
+        let mut app = crate::ui::frame::tests::app();
+        // a node with no handler can be shown (a root) but never called
+        app.tree.as_mut().unwrap().handler_module = None;
+        app.reflow();
+        assert!(app.trows.iter().any(|r| r.id == "kernel"));
+        assert_eq!(
+            agent_options(&app, ""),
+            ["sidebar", "kernels", "agents", "files"]
+        );
+        assert_eq!(agent_options(&app, "ERNE"), ["kernels"]);
+        assert!(agent_options(&app, "nobody").is_empty());
+
+        app.sel = app.trows.iter().position(|r| r.id == "files").unwrap();
+        assert!(verb_options(&app, "").is_empty(), "its reflect is not read");
+        app.reflects.insert(
+            "files".into(),
+            serde_json::json!({"verbs": {"read": "a", "list": "b", "Rename": "c"}}),
+        );
+        assert_eq!(verb_options(&app, ""), ["read", "list", "Rename"]);
+        assert_eq!(verb_options(&app, "RE"), ["read", "Rename"]);
+        app.sel = 1;
+        assert!(verb_options(&app, "").is_empty(), "another agent's verbs");
+        app.trows.clear();
+        assert!(verb_options(&app, "").is_empty(), "nobody selected");
+    }
+
+    #[test]
+    fn the_composers_hint_says_what_an_enter_would_do() {
+        let mut app = crate::ui::frame::tests::app();
+        app.reflow();
+        assert!(composer_hint(&app).contains("nothing can be sent"));
+        app.link = Link::Up;
+        assert!(composer_hint(&app).starts_with("Enter sends"));
+        app.composer.re = Some(425);
+        assert_eq!(composer_hint(&app), "answering row 425");
+        let to = app.selected().cloned().unwrap();
+        let task = |verb: &str| {
+            serde_json::from_value(serde_json::json!({"id": 1, "agent": to, "verb": verb})).unwrap()
+        };
+        app.tasks = vec![task("read_loop")];
+        assert_eq!(
+            composer_hint(&app),
+            "answering row 425",
+            "no work of its own"
+        );
+        app.tasks = vec![task("send")];
+        assert!(composer_hint(&app).contains("QUEUED behind it"));
+        app.composer.insert_str("/q later");
+        assert_eq!(
+            composer_hint(&app),
+            "answering row 425",
+            "the person said so themselves"
+        );
+        app.composer.mode = Mode::Locked;
+        assert!(composer_hint(&app).starts_with("acts are unavailable"));
+    }
+
+    /// Two quick Ctrl-C end the shell in the kernel's own terminal; in an attached one they
+    /// only detach it. A slow second one ends neither: it is said again.
+    #[test]
+    fn a_second_quick_ctrl_c_quits_the_owner_and_detaches_a_thin_client() {
+        let c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        for remote in [false, true] {
+            let mut app = App::new();
+            app.remote = remote;
+            let first = std::time::Instant::now();
+            let quick = std::time::Duration::from_millis(1);
+            let slow = std::time::Duration::from_secs(60);
+            assert!(quit_gesture(&mut app, c, first));
+            assert!(quit_gesture(&mut app, c, first + slow));
+            assert!(!app.quit && !app.detach, "remote {remote}: warned only");
+            let says = if remote { "to detach" } else { "to quit" };
+            assert!(app.notes[0].contains(says), "{:?}", app.notes);
+            assert!(quit_gesture(&mut app, c, first + slow + quick));
+            assert_eq!((app.quit, app.detach), (!remote, remote));
+        }
     }
 }

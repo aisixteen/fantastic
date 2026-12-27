@@ -410,6 +410,45 @@ pub(crate) mod canvas_tree_tests {
         let _ = std::fs::remove_dir_all(&legacy);
     }
 
+    /// A `--port` the web host's record did not take names no URL, whether the record holds
+    /// another port or none; the recorded one passes.
+    #[tokio::test]
+    async fn a_recorded_web_refuses_a_port_it_does_not_hold() {
+        for (tag, recorded, holds) in [
+            ("other", json!({}), "still serves port 8088"),
+            ("none", json!({"port": 0}), "still serves port ?"),
+        ] {
+            let dir = scratch(&format!("port-{tag}"));
+            let h = harness(&dir);
+            recorded_web(&h, recorded).await;
+            let err = ensured(&h, Some(9001), None).await.unwrap_err();
+            assert!(err.contains("--port 9001") && err.contains(holds), "{err}");
+            if tag == "other" {
+                let err = ensured(&h, Some(8088), None).await.unwrap_err();
+                assert!(err.contains("holds no canvas page"), "past the port: {err}");
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// The canvas's own answer is the URL: one that may not ask its web host reports none.
+    #[tokio::test]
+    async fn a_canvas_with_no_line_on_its_web_host_has_no_url() {
+        let dir = scratch("no-line");
+        let h = harness(&dir);
+        recorded_web(&h, json!({})).await;
+        put(
+            &h,
+            PAGE,
+            fantastic_canvas_page::HANDLER_MODULE,
+            WEB,
+            json!({}),
+        );
+        let err = ensured(&h, None, None).await.unwrap_err();
+        assert_eq!(err, format!("the canvas `{MAIN}` reports no URL"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// #920: `ensure` waits for nothing; it reads the port the record holds when it runs,
     /// which is at the `web` boot's settle. A record still asking for port `0` (its
     /// listener has not recorded the bound port) names no URL; once the port is recorded,

@@ -1315,4 +1315,207 @@ mod tests {
             .expect("a pending directory request must settle");
         assert_eq!(settled["reason"], "transport_closed");
     }
+
+    /// The relay's end of one accepted dial, the pairing header answered.
+    async fn accepted(listener: &tokio::net::TcpListener) -> WebSocketStream<TcpStream> {
+        use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+        let (stream, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
+            .await
+            .expect("the leg dialled in time")
+            .unwrap();
+        #[allow(clippy::result_large_err)]
+        let cb = |_: &Request, mut resp: Response| {
+            resp.headers_mut().insert(
+                "Sec-WebSocket-Protocol",
+                HeaderValue::from_static(SUBPROTOCOL),
+            );
+            Ok(resp)
+        };
+        tokio_tungstenite::accept_hdr_async(stream, cb)
+            .await
+            .unwrap()
+    }
+
+    /// A one-shot leg `A` paired with `B`, and the relay's end of its socket.
+    async fn linked() -> (Arc<RelayTransport>, WebSocketStream<TcpStream>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let kernel = Arc::new(Kernel::new());
+        let (t, relay) = tokio::join!(
+            connected(
+                &url,
+                "A",
+                no_password(),
+                "B",
+                0.0,
+                0.0,
+                json!({}),
+                RelaySpawn::new(&kernel, &AgentId::from("relay")),
+            ),
+            accepted(&listener)
+        );
+        (t.expect("the eager dial"), relay)
+    }
+
+    /// A write the library refuses ends the socket: the failure is the library's own
+    /// text, the writer is given up and the leg is down.
+    #[tokio::test]
+    async fn a_failed_write_gives_up_the_socket_with_the_librarys_text() {
+        let (t, _relay) = linked().await;
+        // a socket closed under the leg takes no more frames
+        t.sink.lock().await.as_mut().unwrap().close().await.unwrap();
+        let e = t.send_frame(json!({"n": 1})).await.unwrap_err();
+        let TransportError::ConnectionClosed(e) = e else {
+            panic!("{e:?}");
+        };
+        assert_eq!(
+            e,
+            "WebSocket protocol error: Sending after closing is not allowed"
+        );
+        assert!(!t.is_live());
+        assert!(t.sink.lock().await.is_none(), "the dead writer was kept");
+    }
+
+    /// A relay that takes the connection and never answers the upgrade fails the dial at
+    /// the handshake's deadline.
+    #[tokio::test(start_paused = true)]
+    async fn a_relay_that_never_answers_the_upgrade_times_the_dial_out() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/A", listener.local_addr().unwrap());
+        let began = tokio::time::Instant::now();
+        let e = open_ws(&url, "").await.map(drop).unwrap_err();
+        let TransportError::Other(e) = e else {
+            panic!("{e:?}");
+        };
+        assert_eq!(e, format!("relay connect {url}: timeout"));
+        assert!(began.elapsed() >= HANDSHAKE_TIMEOUT);
+    }
+
+    /// A directory request with no socket is `not_connected`: before an id is spent when
+    /// there is no writer, and with nothing left waiting when the drop came in between.
+    #[tokio::test]
+    async fn a_directory_request_without_a_socket_is_not_connected() {
+        let refused = json!({"error": "relay_connector: not connected", "reason": "not_connected"});
+        let (t, _relay) = linked().await;
+        // the socket was seen to drop, its writer not taken away yet
+        t.connected.send_replace(false);
+        assert_eq!(t.list_peers(5.0).await, refused);
+        assert!(t.relay_pending.lock().unwrap().is_empty());
+        assert_eq!(t.relay_next_id.load(Ordering::SeqCst), 1);
+
+        *t.sink.lock().await = None;
+        assert_eq!(t.list_peers(5.0).await, refused);
+        assert_eq!(t.relay_next_id.load(Ordering::SeqCst), 1, "no id was spent");
+    }
+
+    /// A directory request whose write fails is a `transport_error` naming why; nothing
+    /// waits for its answer, and a watch asked for so is not held for the next socket.
+    #[tokio::test]
+    async fn a_directory_request_that_is_not_written_is_a_transport_error() {
+        let (t, _relay) = linked().await;
+        t.sink.lock().await.as_mut().unwrap().close().await.unwrap();
+        assert_eq!(
+            t.watch_directory(5.0).await,
+            json!({"error": "relay_connector: directory send failed: WebSocket protocol \
+                             error: Sending after closing is not allowed",
+                   "reason": "transport_error"})
+        );
+        assert!(t.relay_pending.lock().unwrap().is_empty());
+        assert!(!t.directory_watched.load(Ordering::SeqCst));
+    }
+
+    /// A directory request the relay does not answer ends at its own deadline; the
+    /// answer that comes later belongs to nobody, and the next request gets its own.
+    #[tokio::test]
+    async fn an_unanswered_directory_request_times_out_and_its_late_answer_is_dropped() {
+        let (t, mut relay) = linked().await;
+        assert_eq!(
+            t.watch_directory(0.05).await,
+            json!({"error": "relay_connector: directory timeout after 0.05s",
+                   "reason": "timeout"})
+        );
+        assert!(t.relay_pending.lock().unwrap().is_empty());
+        assert!(!t.directory_watched.load(Ordering::SeqCst));
+        let serve = async {
+            for peers in ["late", "own"] {
+                let asked = relay.next().await.unwrap().unwrap();
+                let asked: Value = serde_json::from_str(asked.to_text().unwrap()).unwrap();
+                let reply = json!({"type": "reply", "id": asked["id"], "data": {"for": peers}});
+                relay.send(Message::Text(reply.to_string())).await.unwrap();
+            }
+        };
+        let (peers, ()) = tokio::join!(t.list_peers(5.0), serve);
+        assert_eq!(peers, json!({"for": "own"}));
+        t.close().await;
+    }
+
+    /// A frame off the relay that does not decode, text or binary, is passed over and the
+    /// next good one is delivered.
+    #[tokio::test]
+    async fn an_undecodable_frame_is_passed_over() {
+        let (t, mut relay) = linked().await;
+        let good = json!({"type": "event", "source": "B", "payload": {"type": "x", "n": 1}});
+        for msg in [
+            Message::Text("{not json".into()),
+            // a number no runtime holds
+            Message::Text(
+                r#"{"type":"event","source":"B","payload":{"n":99999999999999999999}}"#.into(),
+            ),
+            // a length prefix past the end of the frame
+            Message::Binary(vec![0, 0, 0, 200, 1, 2, 3]),
+            Message::Text(good.to_string()),
+        ] {
+            relay.send(msg).await.unwrap();
+        }
+        let got = tokio::time::timeout(Duration::from_secs(5), t.recv_frame())
+            .await
+            .expect("a frame in time")
+            .expect("the socket is up");
+        assert_eq!(got.into_value(), json!({"type": "x", "n": 1}));
+        t.close().await;
+    }
+
+    /// A redial that fails is no end: the leg dials again after its backoff until a relay
+    /// answers.
+    #[tokio::test]
+    async fn a_failed_redial_is_followed_by_another() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let kernel = Arc::new(Kernel::new());
+        let relay = async {
+            // the eager dial, the one at once after it, and one after the backoff
+            for dial in 0..3 {
+                let dialled = tokio::time::timeout(Duration::from_secs(5), listener.accept());
+                drop(dialled.await.unwrap_or_else(|_| panic!("no dial {dial}")));
+            }
+            accepted(&listener).await
+        };
+        let (t, mut relay) = tokio::join!(
+            connected(
+                &url,
+                "A",
+                no_password(),
+                "B",
+                0.01,
+                0.0,
+                json!({"role": "manager"}),
+                RelaySpawn::new(&kernel, &AgentId::from("relay")),
+            ),
+            relay
+        );
+        let t = t.expect("reconnect > 0 swallows the first dial failure");
+        // the leg is up and says what it is
+        let said = tokio::time::timeout(Duration::from_secs(5), relay.next())
+            .await
+            .expect("the announce in time")
+            .unwrap()
+            .unwrap();
+        let said: Value = serde_json::from_str(said.to_text().unwrap()).unwrap();
+        assert_eq!(
+            said,
+            json!({"type": "announce", "attrs": {"role": "manager"}, "target": "relay"})
+        );
+        assert!(t.is_live());
+        t.close().await;
+    }
 }

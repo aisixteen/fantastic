@@ -1181,3 +1181,28 @@ fn a_refused_start_names_the_record_file_that_cannot_be_read() {
     let file = std::path::Path::new("agents/broken/agent.yaml");
     assert!(why.contains(&file.display().to_string()), "{why}");
 }
+
+/// A state folder whose root runs on a bundle this runtime lacks has no tree to run: the
+/// boot refuses naming the bundle, and the folder stays for a runtime that has it.
+#[test]
+fn a_root_whose_bundle_is_not_installed_refuses_the_boot_and_keeps_the_folder() {
+    let tmp = TempDir::new().unwrap();
+    let fdir = tmp.path().join(".fantastic");
+    let record = "id: kernel_state\nhandler_module: other_root.tools\n";
+    std::fs::create_dir_all(&fdir).unwrap();
+    std::fs::write(fdir.join("agent.yaml"), record).unwrap();
+    let Err(e) = bootstrap(
+        with_loader(BundleRegistry::new()),
+        BootstrapOptions::one_shot(&fdir, tmp.path()),
+    ) else {
+        panic!("a root with no bundle booted");
+    };
+    assert_eq!(
+        e.to_string(),
+        "invalid kernel snapshot: the root's bundle other_root.tools is not installed in this runtime"
+    );
+    assert_eq!(
+        std::fs::read_to_string(fdir.join("agent.yaml")).unwrap(),
+        record
+    );
+}

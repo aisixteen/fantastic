@@ -423,4 +423,87 @@ mod tests {
         p.on_select(&cx, &mut out);
         assert!(matches!(&out[0], Cmd::Reflect { agent } if agent == "rest"));
     }
+
+    /// What the last call answered is on the pane, a refusal marked as one, until the next
+    /// answer; the agent's own reflect is no answer.
+    #[test]
+    fn the_last_answer_is_shown_and_a_refusal_is_marked() {
+        let store = crate::store::Store::default();
+        let a: AgentId = "exec".into();
+        let r = json!({"sentence": "runs commands", "verbs": {"start": "args: command"}});
+        let cx = Cx {
+            agent: &a,
+            store: &store,
+            reflect: Some(&r),
+        };
+        let mut p = GenericPanel::new(a.clone());
+        assert!(!p.on_reply(&r, &mut Vec::new()), "a reflect is no answer");
+        assert!(!text(&p.lines(&cx)).contains("LAST CALL"));
+
+        // the heading and the lines of the answer under it, and their colours
+        let shown = |p: &GenericPanel| {
+            let lines = p.lines(&cx);
+            let at = lines
+                .iter()
+                .position(|l| text(std::slice::from_ref(l)).contains("LAST CALL"))
+                .expect("the answer");
+            let end = at
+                + lines[at..]
+                    .iter()
+                    .position(|l| l.spans.is_empty() || l.spans[0].content.is_empty())
+                    .unwrap();
+            let colours: Vec<_> = lines[at..end].iter().map(|l| l.spans[0].style.fg).collect();
+            (text(&lines[at..end]), colours)
+        };
+        p.scroll = 10;
+        let refused = json!({"error": "not allowed", "reason": "not_allowed"});
+        assert!(p.on_reply(&refused, &mut Vec::new()));
+        assert_eq!(p.scroll, 0, "the answer is in sight");
+        let (t, colours) = shown(&p);
+        assert!(t.starts_with("  LAST CALL — REFUSED\n"), "{t}");
+        assert!(t.contains("\"error\": \"not allowed\""), "{t}");
+        assert!(
+            colours.iter().all(|c| *c == Some(theme::FAILED)),
+            "{colours:?}"
+        );
+
+        assert!(p.on_reply(&json!({"job_id": 4}), &mut Vec::new()));
+        let (t, colours) = shown(&p);
+        assert!(t.starts_with("  LAST CALL\n"), "{t}");
+        assert!(
+            t.contains("\"job_id\": 4") && !t.contains("not allowed"),
+            "{t}"
+        );
+        assert!(!colours.contains(&Some(theme::FAILED)), "{colours:?}");
+    }
+
+    /// The cursor stays on the verbs the agent has; an agent with none leaves the arrows to
+    /// the shell.
+    #[test]
+    fn the_verb_cursor_stays_on_the_verbs() {
+        use crossterm::event::{KeyCode as K, KeyEvent, KeyModifiers};
+        let store = crate::store::Store::default();
+        let a: AgentId = "exec".into();
+        let r = json!({"verbs": {"start": "", "stop": ""}});
+        let mut p = GenericPanel::new(a.clone());
+        let press = |p: &mut GenericPanel, code: K, reflect: Option<&Value>| {
+            let cx = Cx {
+                agent: &a,
+                store: &store,
+                reflect,
+            };
+            let k = KeyEvent::new(code, KeyModifiers::NONE);
+            let handled = p.on_key(k, &cx, &mut Vec::new());
+            (handled, p.cursor, p.scroll)
+        };
+        let r = Some(&r);
+        assert_eq!(press(&mut p, K::Up, r), (Handled::Yes, 0, 0));
+        assert_eq!(press(&mut p, K::Down, r), (Handled::Yes, 1, 0));
+        assert_eq!(press(&mut p, K::Down, r), (Handled::Yes, 1, 0), "the last");
+        assert_eq!(press(&mut p, K::PageDown, r), (Handled::Yes, 1, 10));
+        assert_eq!(press(&mut p, K::Down, None), (Handled::No, 1, 10));
+        assert_eq!(press(&mut p, K::Char('g'), r), (Handled::Yes, 0, 0));
+        assert_eq!(press(&mut p, K::PageUp, r), (Handled::Yes, 0, 0));
+        assert_eq!(press(&mut p, K::Esc, r), (Handled::No, 0, 0));
+    }
 }

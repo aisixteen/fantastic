@@ -452,3 +452,28 @@ test("a_view_whose_read_the_socket_cut_is_drawn_when_the_socket_is_back", async 
   for (let i = 0; i < 4; i++) await flush();
   assert.deepEqual([mounts, page.listening()], [["p"], 0], "drawn once, and it waits for nothing more");
 });
+
+// #1251: a read the socket cut is read again when the socket is back, and is no refusal: the
+// page writes no error line for it (a refused renderer does get its line)
+test("a_renderer_read_the_socket_cut_writes_no_error_line", async () => {
+  const page = fakePage(), cut = { error: "the page's socket closed", reason: "transport_error" };
+  let left = 1;
+  const { r } = rig({ p: "A" }, { A: { mount: () => {} } }, {
+    onReconnect: page.onReconnect,
+    cut: (read) => (read === "renderer" && left-- > 0 ? cut : null),
+    refuse: { secret: "no agent 'secret'" },
+  });
+  const err = console.error;
+  const said = [];
+  console.error = (...a) => void said.push(a.join(" "));
+  const host = new El("div");
+  try {
+    await r.mount("p", host, { name: "panel" });
+    assert.equal(host.shadowRoot.find("refused-why")?.textContent, cut.error, "the frame says the cut until the socket is back");
+    assert.deepEqual(said, [], "a cut read is not an error of the page");
+    await r.mount("secret", new El("div"), { name: "secret" });
+  } finally {
+    console.error = err;
+  }
+  assert.deepEqual(said, ["[renderer] secret: no agent 'secret'"], "a refusal is");
+});

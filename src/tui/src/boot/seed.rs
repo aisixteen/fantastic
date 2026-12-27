@@ -1446,6 +1446,82 @@ mod tests {
         let _ = std::fs::remove_dir_all(&p.work);
     }
 
+    /// The product's `root:` fields are read back at every boot: a file that cannot be read or
+    /// does not parse stops it, named, and no field is dropped silently.
+    #[test]
+    fn root_fields_that_cannot_be_read_are_refused_by_their_file() {
+        let p = sandbox("root_fields_bad");
+        let file = p.store.join(PRODUCT_ROOT_FIELDS);
+        // a folder in its place: there, and not readable as a file
+        std::fs::create_dir_all(&file).unwrap();
+        let named = |r: Result<Map<String, Value>, String>| {
+            let e = r.unwrap_err();
+            assert!(e.starts_with(&file.display().to_string()), "{e}");
+        };
+        named(root_fields_of(&p.store));
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::write(&file, "- a list\n").unwrap();
+        named(root_fields_of(&p.store));
+        let _ = std::fs::remove_dir_all(&p.work);
+    }
+
+    /// Every blueprint that does not say what it means is refused by what is wrong with it,
+    /// and nothing is left on disk: neither the state folder nor the part beside it.
+    #[test]
+    fn a_blueprint_that_does_not_say_what_it_means_is_refused_and_writes_nothing() {
+        let own = "agents:\n  - id: mine\n    handler_module: mine.tools\n    can: {files: {create: {who: ['*'], what: a}}}\n";
+        let bad_can = "agents:\n  - id: mine\n    handler_module: mine.tools\n    can: 3\n";
+        let bad_line =
+            "agents:\n  - id: mine\n    handler_module: mine.tools\n    can: {files: 3}\n";
+        for (blueprints, says) in [
+            (vec!["root: [a]\nagents: []\n"], "`root:` in blueprint 1 must be a map"),
+            (vec!["agents: {a: 1}\n"], "top level must be `agents: [...]`"),
+            (vec!["agents: [\n"], "blueprint: "),
+            (vec!["agents: [probe]\n"], "is not a map"),
+            (vec!["agents:\n  - handler_module: a.tools\n"], "has no `id`"),
+            (vec!["agents:\n  - id: ''\n"], "has no `id`"),
+            (vec!["agents:\n  - id: probe\n    agents: 3\n"], "`probe.agents` must be a list"),
+            (vec!["agents:\n  - id: '@root'\n    agents: 3\n"], "`@root.agents` must be a list"),
+            (
+                vec!["agents:\n  - id: probe\n    agents:\n      - bundle: skin.tools\n"],
+                "a `bundle:` entry is a top entry",
+            ),
+            (vec!["agents:\n  - bundle: 3\n"], "must name a bundle"),
+            (vec!["agents:\n  - bundle: skin.tools\n    can: [a]\n"], "`can` must be a map"),
+            (vec!["agents:\n  - bundle: skin.tools\n    agents: {}\n"], "`agents` must be a list"),
+            (
+                vec!["agents:\n  - bundle: skin.tools\n    can: {files: 3}\n"],
+                "`skin.can.files` in blueprint 1 must be a map",
+            ),
+            (
+                vec![own, "agents:\n  - bundle: mine.tools\n    colour: red\n"],
+                "mine.tools is no stock bundle",
+            ),
+            (
+                vec![bad_can, "agents:\n  - bundle: mine.tools\n    can: {files: {call: [list]}}\n"],
+                "`mine.can` is not a map",
+            ),
+            (
+                vec![bad_line, "agents:\n  - bundle: mine.tools\n    can: {files: {call: [list]}}\n"],
+                "`mine.can.files` is not a map",
+            ),
+            (
+                vec![
+                    own,
+                    "agents:\n  - bundle: mine.tools\n    can: {files: {create: {who: ['*'], what: b}}}\n",
+                ],
+                "does not merge into it",
+            ),
+        ] {
+            let p = sandbox("refused");
+            let e = seed_dir_with(&p.store, &blueprints).expect_err(says);
+            assert!(e.contains(says), "{says}: {e}");
+            let left = std::fs::read_dir(&p.work).unwrap().count();
+            assert_eq!(left, 0, "{says}: a refused seed leaves nothing");
+            let _ = std::fs::remove_dir_all(&p.work);
+        }
+    }
+
     #[test]
     fn seed_dir_is_seed_dir_with_nothing() {
         let a = sandbox("emb_eq_a");

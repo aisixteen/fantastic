@@ -704,13 +704,15 @@ fn query_run(
     ) {
         Ok(c) => c,
         Err(e) => {
+            // SQLite's words alone: the library adds the host path, the entry names the file
+            let e = e.to_string().replace(&format!(": {}", path.display()), "");
             return bad(
                 "db",
                 REFUSALS.render(
                     "query_cannot_open",
-                    &[("db", &format!("{:?}", a.db)), ("e", &e.to_string())],
+                    &[("db", &format!("{:?}", a.db)), ("e", &e)],
                 ),
-            )
+            );
         }
     };
     if let Err(e) = conn.pragma_update(None, "query_only", "ON") {

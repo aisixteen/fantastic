@@ -925,4 +925,185 @@ pub(crate) mod channel_tests {
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// What the shell is told of `cmds`, all of it: the channel ends once the last one's
+    /// answer was sent.
+    async fn answers(host: &Arc<Host>, cmds: Vec<Cmd>) -> Vec<Ev> {
+        let (tx, mut rx) = mpsc::channel(64);
+        let c = spawn(Arc::clone(host), tx);
+        let said = format!("{cmds:?}");
+        for cmd in cmds {
+            c.send(cmd).await.unwrap();
+        }
+        c.send(Cmd::Quit).await.unwrap();
+        let mut got = Vec::new();
+        let all = async {
+            while let Some(ev) = rx.recv().await {
+                got.push(ev);
+            }
+        };
+        if tokio::time::timeout(std::time::Duration::from_secs(10), all)
+            .await
+            .is_err()
+        {
+            panic!("{said} did not end (hang guard); so far: {got:?}");
+        }
+        got
+    }
+
+    /// A command to an agent that is not there comes back once, filed under what asked and
+    /// for the pane that asked, never lost.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_refused_command_is_told_to_the_pane_that_asked() {
+        use crate::ev::What;
+        let (host, dir) = world("refusals").await;
+        let gone = || "nobody".to_string();
+        for (cmd, want, pane) in [
+            (Cmd::Reflect { agent: gone() }, What::Reflect, None),
+            (
+                Cmd::Stream {
+                    agent: gone(),
+                    payload: json!({"type": "ack"}),
+                },
+                What::Send,
+                None,
+            ),
+            (
+                Cmd::Send {
+                    target: gone(),
+                    payload: json!({"type": "reflect"}),
+                    panel: true,
+                },
+                What::Send,
+                Some(gone()),
+            ),
+        ] {
+            let said = format!("{cmd:?}");
+            let got = answers(&host, vec![cmd]).await;
+            let [Ev::Got(Got::Refused { what, err, panel })] = got.as_slice() else {
+                panic!("{said}: {got:?}");
+            };
+            assert_eq!((what, panel), (&want, &pane), "{said}");
+            assert!(err.to_string().contains("nobody"), "{said}: {err}");
+        }
+        // the operator is refused no agent's view: one that is not there has none, said once
+        let got = answers(&host, vec![Cmd::Renderer { agent: gone() }]).await;
+        assert!(
+            matches!(got.as_slice(), [Ev::Got(Got::Renderer { agent, ratatui: None })] if agent == "nobody"),
+            "{got:?}"
+        );
+        // the ones that belong to no pane are notes. (A watch is not among them: the kernel
+        // refuses the operator none, and an agent that is not there has nothing to mirror.)
+        let call = serde_json::from_value(json!({"verb": "watch"})).unwrap();
+        for (cmd, says) in [
+            (
+                Cmd::Subscribe {
+                    agent: gone(),
+                    call,
+                },
+                "nobody: subscribe refused: ",
+            ),
+            (
+                Cmd::OpenTerminal {
+                    agent: gone(),
+                    cols: 80,
+                    rows: 24,
+                },
+                "no terminal `nobody` in the tree",
+            ),
+        ] {
+            let got = answers(&host, vec![cmd]).await;
+            let [Ev::Note(n)] = got.as_slice() else {
+                panic!("{says}: {got:?}");
+            };
+            assert!(n.starts_with(says), "{n}");
+        }
+        // where a chat's job ran, gone: the refusal is the reply, so its line can go
+        let read = Cmd::Runs {
+            chat: CHAT.into(),
+            on: gone(),
+            job: Some(7),
+            seq: 2,
+        };
+        let got = answers(&host, vec![read]).await;
+        let [Ev::Got(Got::Runs {
+            job, seq, reply, ..
+        })] = got.as_slice()
+        else {
+            panic!("{got:?}");
+        };
+        assert_eq!((job, seq), (&Some(7), &2));
+        assert!(reply["error"].is_string(), "{reply}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// With no channel agent the person's acts are refused and nobody gets them; a refused
+    /// key does not hold back the ones typed after it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn with_no_channel_the_persons_acts_are_refused_one_by_one() {
+        let (h, dir) = crate::kern::scripted::host("no-channel", json!({}), &[], vec![]);
+        let host = Arc::new(h);
+        let key = |c: &str| Cmd::Typed {
+            target: "kernel".into(),
+            job_id: 1,
+            data: c.into(),
+        };
+        let say = Cmd::Send {
+            target: "kernel".into(),
+            payload: json!({"type": SAY, "text": "hi"}),
+            panel: false,
+        };
+        let got = answers(&host, vec![say, key("a"), key("b"), key("c")]).await;
+        assert_eq!(got.len(), 4, "{got:?}");
+        for ev in &got {
+            let Ev::Got(Got::Refused { err, .. }) = ev else {
+                panic!("{ev:?}");
+            };
+            assert!(err.to_string().contains("tui_channel.tools"), "{err}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_kernel_with_no_root_has_no_tree_and_says_so() {
+        let host = Arc::new(Host {
+            kernel: Arc::new(Kernel::new()),
+            cfg: fantastic_host::ClientCfg::here(),
+            root: "kernel".into(),
+        });
+        let got = answers(&host, vec![Cmd::Tree]).await;
+        assert!(
+            matches!(got.as_slice(), [Ev::Note(n)] if n == "the kernel has no root"),
+            "{got:?}"
+        );
+    }
+
+    /// An act that ended without completing and without a refusal: its reply is shown, and
+    /// the note says it did not complete.
+    #[tokio::test]
+    async fn an_act_that_did_not_complete_is_said_beside_its_reply() {
+        use fantastic_kernel::{Outcome, Status};
+        let (tx, mut rx) = mpsc::channel(8);
+        let what = crate::ev::What::Send;
+        let half = Outcome::new(None, Status::Errored, json!({"written": 1}));
+        settled(tx.clone(), what, "ai".into(), true, half).await;
+        let whole = Outcome::new(None, Status::Completed, json!({"written": 2}));
+        settled(tx, what, "ai".into(), true, whole).await;
+        let mut got = Vec::new();
+        while let Some(ev) = rx.recv().await {
+            got.push(match ev {
+                Ev::Got(Got::Sent { reply, panel, .. }) => format!("{reply} {panel}"),
+                Ev::Note(n) => n,
+                other => panic!("{other:?}"),
+            });
+        }
+        assert_eq!(
+            got,
+            [
+                "{\"written\":1} true",
+                "ai: the call did not complete",
+                "{\"written\":2} true"
+            ]
+        );
+    }
 }

@@ -346,4 +346,30 @@ mod tests {
     fn decode_rejects_short_frame() {
         assert!(decode_binary_frame(&[0, 1]).is_err());
     }
+
+    /// A length prefix that names more header than the frame holds is refused, and one
+    /// that names exactly the rest is a frame with an empty body.
+    #[test]
+    fn a_header_longer_than_the_frame_is_refused() {
+        let head = br#"{"type":"x"}"#;
+        let framed = |len: usize| {
+            let mut wire = (len as u32).to_be_bytes().to_vec();
+            wire.extend_from_slice(head);
+            wire
+        };
+        for len in [head.len() + 1, u32::MAX as usize] {
+            assert_eq!(
+                decode_binary_frame(&framed(len)).unwrap_err(),
+                "binary frame: header length exceeds the frame",
+                "{len}"
+            );
+        }
+        let got = decode_binary_frame(&framed(head.len())).unwrap();
+        assert_eq!(got.head, json!({"type": "x"}));
+        assert_eq!(got.body, b"");
+        assert_eq!(
+            decode_binary_frame(&[0, 0, 1]).unwrap_err(),
+            "binary frame: shorter than the 4-byte length prefix"
+        );
+    }
 }

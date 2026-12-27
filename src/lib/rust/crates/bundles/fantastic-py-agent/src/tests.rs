@@ -389,6 +389,77 @@ async fn a_record_with_unusable_program_settings_is_refused() {
     );
 }
 
+/// `args` is a list of texts: any other value is refused, by the record's declaration at the
+/// create and by the start's own read of a record that is already there. None is no argument.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn args_that_are_no_list_of_texts_are_refused() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    let folder = folder_of(&tmp, "rs_args", ECHO);
+    let good = fields(&folder, verbs());
+    for args in [
+        json!("agent.py"),
+        json!(["agent.py", 7]),
+        json!({"0": "agent.py"}),
+    ] {
+        let mut f = good.clone();
+        f["args"] = args.clone();
+        assert_eq!(
+            Spec::of(&rec(f.clone())).err().as_deref(),
+            Some("args: a list of strings"),
+            "{args}"
+        );
+        let r = create(&kernel, "rs_args", f).await;
+        assert_eq!(r["reason"], "bad_arg", "{args}: {r}");
+        assert!(!kernel.exists("rs_args"), "{args}");
+    }
+    let argv = |args: Value| {
+        let mut f = good.clone();
+        f["args"] = args;
+        Spec::of(&rec(f)).map(|s| s.argv)
+    };
+    assert_eq!(argv(Value::Null), Ok(vec!["python3".to_string()]));
+    assert_eq!(
+        argv(json!(["agent.py", "-v"])),
+        Ok(["python3", "agent.py", "-v"].map(str::to_string).to_vec())
+    );
+}
+
+/// A record already in the tree that names no program (it was never checked at a create):
+/// its boot is refused naming the field, and every call answers with that refusal.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_record_that_names_no_program_is_refused_at_its_boot() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    let folder = folder_of(&tmp, "rs_old", ECHO);
+    let mut meta = rec(fields(&folder, verbs()));
+    meta.remove("command");
+    fantastic_kernel::test_support::register(
+        &kernel,
+        Agent::new(
+            AgentId::from("rs_old"),
+            Some(HANDLER_MODULE.to_string()),
+            Some(AgentId::from("kernel_state")),
+            meta,
+            tmp.path().join(".fantastic").join("rs_old"),
+            false,
+        ),
+    );
+    let boot = call(&kernel, "rs_old", json!({"type": "boot"})).await;
+    assert_eq!(boot["reason"], "missing_arg", "{boot}");
+    assert!(
+        boot["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("rs_old: command: required"),
+        "{boot}"
+    );
+    let r = call(&kernel, "rs_old", json!({"type": "echo", "text": "x"})).await;
+    assert_eq!(r, boot);
+    let r = call(&kernel, "rs_old", json!({"type": "reflect"})).await;
+    assert_eq!(r["program"], "not started", "{r}");
+}
+
 /// An agent whose record names a renderer may declare no verbs.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_renderer_agent_may_declare_no_verbs() {
@@ -879,6 +950,78 @@ async fn a_program_with_restart_true_is_started_again_after_it_exits() {
     );
 }
 
+/// A restart that cannot start the program says so on the agent's inbox, with the refusal,
+/// and tries again after the next backoff: a record put right by then runs again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_restart_that_fails_is_told_and_tried_again() {
+    let tmp = TempDir::new().unwrap();
+    let kernel = kernel_for(&tmp);
+    let folder = folder_of(&tmp, "rs_rf", ECHO);
+    let mut f = fields(&folder, verbs());
+    f["restart"] = json!(true);
+    create(&kernel, "rs_rf", f).await;
+    let first = echo_pid(&kernel, "rs_rf").await;
+    let watcher = AgentId::from("_t_watch_rf");
+    let mut rx = kernel.ensure_inbox(&watcher);
+    assert!(
+        fantastic_kernel::send::as_operator(kernel.watch(&AgentId::from("rs_rf"), watcher))
+            .await
+            .is_none()
+    );
+    let set = |command: String| {
+        let kernel = Arc::clone(&kernel);
+        async move {
+            let r = call(
+                &kernel,
+                "kernel_state",
+                json!({"type": "update_agent", "id": "rs_rf", "command": command}),
+            )
+            .await;
+            assert!(r.get("error").is_none(), "{r}");
+        }
+    };
+    let absent = tmp.path().join("no_such_program");
+    set(absent.to_string_lossy().to_string()).await;
+    call(&kernel, "rs_rf", json!({"type": "die"})).await;
+    let mut told = Vec::new();
+    while told.last().is_none_or(|e: &Value| e["phase"] != "running") {
+        let item = tokio::time::timeout(Duration::from_secs(20), rx.recv())
+            .await
+            .unwrap_or_else(|_| panic!("no further status after {told:?}"))
+            .expect("the inbox is open");
+        if item.payload["type"] != "status" {
+            continue;
+        }
+        told.push(Value::clone(&item.payload));
+        if item.payload["reason"] == "restart failed" {
+            set("python3".to_string()).await;
+        }
+    }
+    assert_eq!(told.len(), 5, "{told:?}");
+    assert_eq!(told[0]["reason"], "exited", "{told:?}");
+    assert_eq!(
+        (&told[1]["phase"], &told[1]["attempt"]),
+        (&json!("restarting"), &json!(1)),
+        "{told:?}"
+    );
+    assert_eq!(told[2]["phase"], "stopped", "{told:?}");
+    assert_eq!(told[2]["error"]["reason"], "transport_error", "{told:?}");
+    assert!(
+        told[2]["error"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("no_such_program"),
+        "{told:?}"
+    );
+    assert_eq!(
+        (&told[3]["attempt"], &told[3]["in_seconds"]),
+        (&json!(2), &json!(2)),
+        "{told:?}"
+    );
+    assert_ne!(echo_pid(&kernel, "rs_rf").await, first);
+    delete(&kernel, "rs_rf").await;
+}
+
 async fn echo_pid(k: &Arc<Kernel>, id: &str) -> i64 {
     let r = call(k, id, json!({"type": "echo", "text": "x"})).await;
     r["pid"].as_i64().unwrap_or_else(|| panic!("{id}: {r}"))
@@ -1119,6 +1262,134 @@ async fn drain_lines_survives_long_lines_and_bytes_that_are_not_utf8() {
     assert_eq!(got[0].len(), super::LOG_LINE * 4);
     assert!(got[1].ends_with(" bad"), "{:?}", got[1]);
     assert_eq!(got[2], "last");
+}
+
+/// A pipe that gives `reads` one after the other.
+struct Reads(std::collections::VecDeque<std::io::Result<&'static [u8]>>);
+
+impl tokio::io::AsyncRead for Reads {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        _cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(match self.0.pop_front() {
+            Some(Ok(b)) => {
+                buf.put_slice(b);
+                Ok(())
+            }
+            Some(Err(e)) => Err(e),
+            None => Ok(()),
+        })
+    }
+}
+
+/// An interrupted read is read again; any other error ends the drain, and the line begun
+/// before it is still handed on.
+#[tokio::test]
+async fn drain_lines_reads_on_after_an_interrupt_and_ends_at_an_error() {
+    use std::io::{Error, ErrorKind};
+    let mut pipe = Reads(
+        [
+            Ok(b"one\ntw".as_slice()),
+            Err(Error::from(ErrorKind::Interrupted)),
+            Ok(b"o\nthr".as_slice()),
+            Err(Error::from(ErrorKind::BrokenPipe)),
+            Ok(b"never\n".as_slice()),
+        ]
+        .into(),
+    );
+    let mut got = Vec::new();
+    super::drain_lines(&mut pipe, |l| got.push(l.to_string())).await;
+    assert_eq!(got, ["one", "two", "thr"]);
+    assert_eq!(pipe.0.len(), 1, "nothing is read after the error");
+}
+
+/// A run as `start` builds it, already `Running`, with no program behind it.
+fn bare_run() -> (Arc<Run>, mpsc::UnboundedReceiver<Value>) {
+    let (out, sent) = mpsc::unbounded_channel();
+    let run = Run {
+        phase: watch::Sender::new(Phase::Running),
+        error: Mutex::new(None),
+        code: Mutex::new(None),
+        pending: Mutex::new(HashMap::new()),
+        rid: AtomicU64::new(0),
+        out,
+        pid: -1,
+        stop: Arc::new(Notify::new()),
+        task_ids: Mutex::new(HashSet::new()),
+        stderr: watch::Sender::new(String::new()),
+        started: Instant::now(),
+    };
+    (Arc::new(run), sent)
+}
+
+/// A call that arrives while the program stops is answered `transport_closed`, as every
+/// call in flight is: the stop answers what waits once, so no call may start to wait after
+/// it. The test holds the run's table of waiting calls to bring the two together: a call
+/// that has its number and a stop that has marked the run stopped both come to the table,
+/// then go on in whichever order. Once the stop is done, the call has its answer.
+#[test]
+fn a_call_that_arrives_while_the_program_stops_is_answered() {
+    use std::future::Future;
+    use std::sync::atomic::AtomicBool;
+    use std::task::{Context, Poll, Waker};
+    let (bundle, kernel) = (PyAgentBundle, Kernel::new());
+    let id = AgentId::from("rs_race");
+    let payload = json!({"type": "echo", "text": "x"});
+    for round in 0..200 {
+        let (run, _sent) = bare_run();
+        runs(&kernel)
+            .lock()
+            .unwrap()
+            .insert(id.as_str().to_string(), Arc::clone(&run));
+        let [stop, stopped] = [(); 2].map(|()| AtomicBool::new(false));
+        let held = run.pending.lock().unwrap();
+        let answer = std::thread::scope(|s| {
+            let call = s.spawn(|| {
+                let mut cx = Context::from_waker(Waker::noop());
+                let mut call = Box::pin(bundle.call(&id, &kernel, &payload));
+                if let Poll::Ready(answer) = call.as_mut().poll(&mut cx) {
+                    return Some(answer);
+                }
+                while !stopped.load(Ordering::SeqCst) {
+                    std::thread::yield_now();
+                }
+                match call.as_mut().poll(&mut cx) {
+                    Poll::Ready(answer) => Some(answer),
+                    Poll::Pending => None,
+                }
+            });
+            s.spawn(|| {
+                while !stop.load(Ordering::SeqCst) {
+                    std::hint::spin_loop();
+                }
+                stop_run(&id, &run, "the program stopped".to_string(), true);
+                stopped.store(true, Ordering::SeqCst);
+            });
+            // the call has its number: it is at the table, or there in a moment
+            while run.rid.load(Ordering::SeqCst) == 0 && !call.is_finished() {
+                std::thread::yield_now();
+            }
+            for _ in 0..100 {
+                std::thread::yield_now();
+            }
+            stop.store(true, Ordering::SeqCst);
+            while *run.phase.borrow() != Phase::Stopped {
+                std::hint::spin_loop();
+            }
+            drop(held);
+            call.join().unwrap()
+        });
+        let Some(answer) = answer else {
+            panic!("round {round}: the call waits for an answer no one gives");
+        };
+        assert_eq!(
+            answer["reason"], "transport_closed",
+            "round {round}: {answer}"
+        );
+        assert!(run.pending.lock().unwrap().is_empty(), "round {round}");
+    }
 }
 
 /// A handler's answer that cannot be sent is answered as its error, and the program goes on.

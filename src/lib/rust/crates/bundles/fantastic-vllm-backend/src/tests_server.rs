@@ -149,6 +149,40 @@ fn a_chat_with_no_max_tokens_gets_the_bounded_default() {
     );
 }
 
+/// A pass on a record that still lacks what it runs on fails naming the field, and nothing
+/// is sent (a sent one would fail as the link: nothing listens there).
+#[tokio::test]
+async fn a_pass_without_a_field_it_runs_on_fails_naming_it() {
+    for field in ["kv_overflow", "context_window", "kv_slots"] {
+        let mut pass = rec(
+            "http://127.0.0.1:1/v1",
+            json!({"model": MODEL, "context_window": 4096, "kv_slots": 1}),
+        );
+        pass.remove(field);
+        let p = crate::build_provider_with(
+            &Arc::new(Kernel::new()),
+            &AgentId::from("v1"),
+            pass,
+            Arc::new(NoKey),
+            fantastic_ai::usage::Counter::default(),
+        );
+        let e = match p
+            .chat(&[json!({"role": "user", "content": "hi"})], None)
+            .await
+        {
+            Ok(_) => panic!("a pass with no `{field}` must fail"),
+            Err(e) => e,
+        };
+        assert_eq!(e.kind, "ValueError", "{field}: {e}");
+        assert!(
+            e.message.starts_with(&format!(
+                "vllm_backend: `{field}` is not on the agent record"
+            )),
+            "{field}: {e}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn what_the_record_leaves_out_is_read() {
     let (srv, ep) = default_vllm().await;
@@ -236,6 +270,24 @@ async fn a_door_without_metrics_refuses_naming_kv_slots() {
             "kv_slots: GET {url} answered HTTP 404 — the server (or a door in front of it) \
              does not serve it; set kv_slots on the record"
         )
+    );
+}
+
+/// An endpoint with no `/v1` has no metrics page beside it: `kv_slots` cannot be read, and
+/// the refusal names it and the two ways out.
+#[tokio::test]
+async fn an_endpoint_with_no_metrics_page_refuses_naming_kv_slots() {
+    let r = rec(
+        "http://h:10000/api",
+        json!({"model": MODEL, "context_window": 4096}),
+    );
+    let e = server::read(&r, &NoKey).await.unwrap_err();
+    assert_eq!(e.field, "kv_slots");
+    assert_eq!(e.reason, fantastic_kernel::refusal::BAD_ARG);
+    assert_eq!(
+        e.message,
+        "kv_slots: the endpoint http://h:10000/api does not end in /v1, so the server's \
+         metrics page is not known — set metrics_url or kv_slots on the record"
     );
 }
 

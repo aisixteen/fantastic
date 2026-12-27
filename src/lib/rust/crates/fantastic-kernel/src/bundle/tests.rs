@@ -147,3 +147,114 @@ fn a_folder_name_clashes_with_a_registered_bundle() {
     assert!(reg.clashes("fake"), "its package");
     assert!(!reg.clashes("other"));
 }
+
+/// A bundle that takes any field but a negative `port`.
+struct Picky;
+
+#[async_trait]
+impl Handler for Picky {
+    type Call = crate::test_support::NoCall;
+    fn man(&self) -> &'static str {
+        "A test stand-in."
+    }
+    fn name(&self) -> &str {
+        "picky"
+    }
+    fn verbs(&self) -> &'static [crate::Verb] {
+        crate::test_support::no_verbs()
+    }
+    fn record(&self) -> &'static crate::RecordDecl {
+        crate::fixture_record!()
+    }
+    fn validate_meta(
+        &self,
+        meta: &Map<String, Value>,
+        _record: &Map<String, Value>,
+    ) -> Option<String> {
+        let port = meta.get("port")?.as_i64()?;
+        (port < 0).then(|| format!("port {port} is no port"))
+    }
+    async fn handle(
+        &self,
+        _agent_id: &AgentId,
+        _call: Self::Call,
+        _kernel: &Arc<Kernel>,
+    ) -> Result<Reply, BundleError> {
+        Ok(None)
+    }
+}
+
+fn fields(v: Value) -> Map<String, Value> {
+    v.as_object().cloned().unwrap()
+}
+
+#[test]
+fn a_record_its_bundle_refuses_carries_the_bundles_words_and_the_id_it_was_written_to() {
+    let none = Map::new();
+    let bad = fields(json!({"port": -1}));
+    assert_eq!(
+        Picky.check_write("update_agent", &bad, &none, Some("p1")),
+        Err(json!({"error": "port -1 is no port", "reason": "invalid_meta", "id": "p1"}))
+    );
+    // at a create there is no agent to name yet
+    assert_eq!(
+        Picky.check_write("create_agent", &bad, &none, None),
+        Err(json!({"error": "port -1 is no port", "reason": "invalid_meta"}))
+    );
+    let good = fields(json!({"port": 1}));
+    assert_eq!(
+        Picky.check_write("update_agent", &good, &none, Some("p1")),
+        Ok(good.clone())
+    );
+}
+
+#[test]
+fn a_meta_bundle_that_cannot_stand_is_refused_and_not_registered() {
+    let mut reg = BundleRegistry::new();
+    reg.register("fake.tools", FakeBundle);
+    for (yaml, why) in [
+        ("sentence: s\n", "m: base: required — the bundle it extends"),
+        (
+            "base: fake.tools\n",
+            "m: sentence: required — one line saying what it is",
+        ),
+        (
+            "base: fake.tools\nsentence: s\nrecord: [1]\n",
+            "m: record: must be a mapping of the fields every instance inherits",
+        ),
+        (
+            "base: nobody\nsentence: s\n",
+            "m: base: 'nobody' is no bundle of this kernel — a folder extends a registered \
+             handler_module or another meta bundle",
+        ),
+    ] {
+        assert_eq!(
+            reg.register_meta_yaml("m", yaml),
+            Err(why.to_string()),
+            "{yaml}"
+        );
+        assert!(reg.get("m").is_none());
+        assert!(reg.folder_rows().is_empty());
+    }
+}
+
+#[test]
+fn a_meta_bundle_never_extends_itself_through_another() {
+    let mut reg = BundleRegistry::new();
+    reg.register("fake.tools", FakeBundle);
+    reg.register_meta_yaml("a", "base: fake.tools\nsentence: first\n")
+        .unwrap();
+    reg.register_meta_yaml("b", "base: a\nsentence: over a\n")
+        .unwrap();
+    assert_eq!(
+        reg.register_meta_yaml("a", "base: b\nsentence: second\n"),
+        Err("a: base: 'b' leads back to 'a' — a meta bundle cannot extend itself".to_string())
+    );
+    let row = |name: &str| {
+        let rows = reg.folder_rows();
+        rows.into_iter().find(|r| r["name"] == name).unwrap()
+    };
+    assert_eq!(row("a")["sentence"], "first", "the one that stood stays");
+    assert_eq!(row("a")["base"], "fake.tools");
+    assert!(reg.get("b").is_some(), "and what extends it still resolves");
+}

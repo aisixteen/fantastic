@@ -910,3 +910,7 @@ async fn the_key_read_is_a_step_and_its_settle_lists_the_tools() {
         );
     }
 }
+
+/// What the caller reads when the server's answer is no good.
+#[path = "tests_errors.rs"]
+mod errors;

@@ -48,6 +48,12 @@ impl Fixture {
 /// `creds`, and the store (file under the temp dir).
 async fn mk(meta: Value) -> Fixture {
     let keychain = Arc::new(MemoryKeychain::default());
+    let (k, tmp) = mk_on(Arc::clone(&keychain) as Arc<dyn Keychain>, meta).await;
+    Fixture { k, keychain, tmp }
+}
+
+/// [`mk`] on the keychain given: a test's own double (one that fails) stands in for it.
+async fn mk_on(keychain: Arc<dyn Keychain>, meta: Value) -> (Arc<Kernel>, tempfile::TempDir) {
     let mut reg = BundleRegistry::new();
     register_root_loader(&mut reg);
     reg.register(
@@ -56,7 +62,7 @@ async fn mk(meta: Value) -> Fixture {
     );
     reg.register(
         HANDLER_MODULE,
-        CredentialStoreBundle::with_keychain(Arc::clone(&keychain) as Arc<dyn Keychain>),
+        CredentialStoreBundle::with_keychain(keychain),
     );
     let k = bootstrap(reg, BootstrapOptions::in_memory())
         .expect("boot")
@@ -98,7 +104,7 @@ async fn mk(meta: Value) -> Fixture {
     .remove(0)
     .result;
     assert_eq!(rec["id"], json!("creds"), "{rec}");
-    Fixture { k, keychain, tmp }
+    (k, tmp)
 }
 
 async fn call(k: &Arc<Kernel>, payload: Value, as_: Option<&str>) -> Outcome {
@@ -1381,5 +1387,161 @@ async fn the_folders_made_for_a_key_file_are_private() {
     for d in ["", "user", "user/credentials"] {
         let mode = mode_of(home.join(d)).unwrap();
         assert_eq!(mode & 0o077, 0, "{d}: {mode:o}");
+    }
+}
+
+// ─── a backend that cannot be read ───────────────────────────────────────────
+
+const GET_MAIN: &str = r#"{"type": "get", "ref": "openai/main", "host": "api.openai.com"}"#;
+
+fn get_main() -> Value {
+    serde_json::from_str(GET_MAIN).expect("a get")
+}
+
+fn error_of(out: &Outcome) -> &str {
+    out.result["error"].as_str().unwrap_or_default()
+}
+
+/// A credentials file that is not YAML is refused by name on a read and on a write: a
+/// `set` never replaces what it could not read. The failed write does not hold the
+/// store's queue: once the file is sound again the next `set` is stored.
+#[tokio::test]
+async fn a_file_that_is_not_yaml_is_refused_and_a_set_leaves_it_as_it_is() {
+    let f = mk(json!({})).await;
+    seed(&f.k).await;
+    let sound = std::fs::read(f.file()).unwrap();
+    let broken = b"refs: [openai/main\n";
+    std::fs::write(f.file(), broken).unwrap();
+    let got = call(&f.k, get_main(), None).await;
+    assert_eq!(got.status.as_str(), "failed", "{}", got.result);
+    assert!(error_of(&got).starts_with("YAMLError: "), "{}", got.result);
+    assert!(got.result.get("fields").is_none(), "{}", got.result);
+    let rotate = json!({"type": "set", "ref": "openai/main", "fields": {"api_key": KEY2}});
+    let set = call(&f.k, rotate.clone(), None).await;
+    assert_eq!(set.status.as_str(), "failed", "{}", set.result);
+    assert!(error_of(&set).starts_with("YAMLError: "), "{}", set.result);
+    assert_eq!(set.result["raised"], json!(true));
+    assert_eq!(
+        std::fs::read(f.file()).unwrap(),
+        broken,
+        "the set wrote over a file it could not read"
+    );
+    std::fs::write(f.file(), &sound).unwrap();
+    let set = call(&f.k, rotate, None).await;
+    assert_eq!(set.result["stored"], json!(true), "{}", set.result);
+    let got = call(&f.k, get_main(), None).await;
+    assert_eq!(got.result["fields"], json!({"api_key": KEY2}));
+}
+
+/// A credentials file that is not UTF-8 text is refused as a decode failure, and the
+/// refusal carries none of its bytes as a value.
+#[tokio::test]
+async fn a_file_that_is_not_text_is_refused() {
+    let f = mk(json!({})).await;
+    seed(&f.k).await;
+    std::fs::write(f.file(), [b'r', b'e', b'f', b's', b':', 0xff, 0xfe, b'\n']).unwrap();
+    let got = call(&f.k, get_main(), None).await;
+    assert_eq!(got.status.as_str(), "failed", "{}", got.result);
+    assert!(
+        error_of(&got).starts_with("UnicodeDecodeError: 'utf-8' codec"),
+        "{}",
+        got.result
+    );
+    assert!(got.result.get("fields").is_none(), "{}", got.result);
+}
+
+/// A `file` under the home of a user the machine does not know cannot be found: the
+/// read fails loud, naming the home, and never falls back to another place.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_file_under_an_unknown_users_home_is_refused() {
+    let f = mk(json!({
+        "file": "~no-such-user-of-this-test/creds.yaml",
+        "refs": {"openai/main": {"host": "api.openai.com"}},
+    }))
+    .await;
+    let got = call(&f.k, get_main(), None).await;
+    assert_eq!(got.status.as_str(), "failed", "{}", got.result);
+    assert_eq!(
+        error_of(&got),
+        "RuntimeError: Could not determine home directory."
+    );
+    let set = call(
+        &f.k,
+        json!({"type": "set", "ref": "openai/main", "fields": {"api_key": KEY}}),
+        None,
+    )
+    .await;
+    assert_eq!(set.status.as_str(), "failed", "{}", set.result);
+    assert!(!f.file().exists(), "the value was written somewhere else");
+    assert_eq!(store_meta(&f.k, "refs")["openai/main"].get("fields"), None);
+}
+
+/// A keychain item that is not JSON (written by something else under the store's
+/// name) is refused by name; nothing of it is answered as a value.
+#[tokio::test]
+async fn a_keychain_item_that_is_not_json_is_refused() {
+    let f = mk(json!({"backend": "keychain"})).await;
+    seed(&f.k).await;
+    f.keychain
+        .set_password("fantastic", "creds/openai/main", "not json at all")
+        .unwrap();
+    let got = call(&f.k, get_main(), None).await;
+    assert_eq!(got.status.as_str(), "failed", "{}", got.result);
+    assert!(
+        error_of(&got).starts_with("JSONDecodeError: "),
+        "{}",
+        got.result
+    );
+    assert!(got.result.get("fields").is_none(), "{}", got.result);
+}
+
+/// A keychain that fails every call, with the platform's message.
+struct BrokenKeychain(&'static str);
+
+impl Keychain for BrokenKeychain {
+    fn get_password(&self, _service: &str, _account: &str) -> Result<Option<String>, String> {
+        Err(self.0.to_string())
+    }
+
+    fn set_password(&self, _service: &str, _account: &str, _password: &str) -> Result<(), String> {
+        Err(self.0.to_string())
+    }
+
+    fn delete_password(&self, _service: &str, _account: &str) -> Result<(), String> {
+        Err(self.0.to_string())
+    }
+}
+
+/// A keychain failure is raised under its own name on every verb, and a failed `set`
+/// or `forget` leaves the record as it was: no field names of a value that was never
+/// stored, and the names of one that was never dropped stay. A platform with no
+/// keychain is raised as that, not as a keychain failure.
+#[tokio::test]
+async fn a_keychain_failure_is_raised_and_changes_no_record() {
+    let declared = json!({"openai/main": {"host": "api.openai.com", "fields": ["api_key"]}});
+    for (message, class) in [
+        ("the keychain is locked", "KeyringError"),
+        (
+            "credential_store: the keychain backend has no OS keychain on plan9 in this runtime",
+            "RuntimeError",
+        ),
+    ] {
+        let (k, _tmp) = mk_on(
+            Arc::new(BrokenKeychain(message)),
+            json!({"backend": "keychain", "refs": declared}),
+        )
+        .await;
+        let want = format!("{class}: {message}");
+        for payload in [
+            get_main(),
+            json!({"type": "set", "ref": "openai/main", "fields": {"token": KEY}}),
+            json!({"type": "forget", "ref": "openai/main"}),
+        ] {
+            let out = call(&k, payload.clone(), None).await;
+            assert_eq!(out.status.as_str(), "failed", "{payload}: {}", out.result);
+            assert_eq!(error_of(&out), want, "{payload}");
+            assert_eq!(store_meta(&k, "refs"), declared, "{payload}");
+        }
     }
 }

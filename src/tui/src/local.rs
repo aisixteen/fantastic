@@ -439,4 +439,25 @@ mod tests {
         });
         close(&cli, "x.sock");
     }
+
+    /// A channel nobody ever served: there is no file, so it is not called stale; and one
+    /// whose name cannot be a file says where it was to be.
+    #[test]
+    fn a_channel_that_is_not_there_and_one_that_cannot_be_are_refused() {
+        let cli = scratch("none").join("cli");
+        rt().block_on(async {
+            let e = connect(&cli, "x.sock")
+                .await
+                .err()
+                .expect("no such channel");
+            assert_eq!(e.kind(), io::ErrorKind::NotFound, "{e}");
+            assert!(!e.to_string().contains("stale"), "{e}");
+            let e = bind(&cli, "no/x.sock").err().expect("no such folder");
+            assert_eq!(e.kind(), io::ErrorKind::NotFound, "{e}");
+            let at = address(&cli, "no/x.sock");
+            assert!(e.to_string().starts_with(&at.display().to_string()), "{e}");
+        });
+        close(&cli, "x.sock");
+        assert!(!address(&cli, "x.sock").exists());
+    }
 }

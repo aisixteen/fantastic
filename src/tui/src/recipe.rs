@@ -303,4 +303,33 @@ mod tests {
             "a canvas terminal cell, no terminal UI"
         );
     }
+
+    /// Each refused command line says what is wrong with it, not only that something is.
+    #[test]
+    fn a_refused_command_line_names_what_is_wrong() {
+        for (line, why) in [
+            ("canvas --port", "--port needs a number"),
+            (
+                "canvas --port 70000",
+                "--port must be 1..65535, got `70000`",
+            ),
+            ("canvas --port x", "--port must be 1..65535, got `x`"),
+            ("canvas --host", "--host needs an IP address"),
+            (
+                "canvas --host localhost",
+                "--host must be an IP address, got `localhost`",
+            ),
+            ("--port 8123", "--port belongs to the `web` host"),
+            ("--host 127.0.0.1", "--host belongs to the `web` host"),
+            ("canvas --headless", "`canvas` runs headless already"),
+            ("run", "`run` needs the command to run"),
+            ("--headless run htop", "`run` needs a View"),
+            ("canvas tui", "unknown `tui` — run `fantastic [canvas"),
+        ] {
+            let e = p(line).unwrap_err();
+            assert!(e.starts_with(why), "{line}: {e}");
+        }
+        let empty = ["--statedir".to_string(), String::new()];
+        assert_eq!(parse(&empty).unwrap_err(), "--statedir needs a folder");
+    }
 }

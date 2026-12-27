@@ -306,6 +306,7 @@ pub async fn answer(who: &AgentId, a: AnswerInquiry, kernel: &Arc<Kernel>) -> Va
         Err(r) => return r,
     };
     let Some(asker) = q.asker.clone() else {
+        reopen(kernel, who, at, q);
         return refusal(
             refusal::NOT_FOUND,
             refusal::text("answer_inquiry.no_asker", &[("who", &who.to_string())]),
@@ -513,5 +514,200 @@ mod tests {
         let r = answer(&who, a, &k).await;
         assert_eq!(r["reason"], refusal::NOT_FOUND);
         assert_eq!(r["arg"], json!("re"));
+    }
+
+    /// `who`'s open list, as its record holds it.
+    fn stored(k: &Arc<Kernel>, who: &AgentId) -> Value {
+        let agent = k.resolve_target(who.as_str()).unwrap();
+        let meta = agent.meta.read().unwrap();
+        meta.get(OPEN_FIELD).cloned().unwrap_or(Value::Null)
+    }
+
+    /// `asker` (`None`: the operator) asks `who` under the pid `re`.
+    async fn asked(k: &Arc<Kernel>, who: &AgentId, asker: Option<&str>, re: i64) -> Value {
+        let a: Inquiry = serde_json::from_value(json!({
+            "text": format!("question {re}"),
+            "reply_client_id": "c1",
+        }))
+        .unwrap();
+        crate::send::CURRENT_ORIGIN
+            .scope(
+                asker.map(AgentId::from),
+                crate::CURRENT_TASK.scope(crate::TaskId(re), ask(who, a, k)),
+            )
+            .await
+    }
+
+    fn yes(re: i64) -> AnswerInquiry {
+        AnswerInquiry {
+            re,
+            answer: Answer::Flag(true),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_malformed_open_list_takes_no_question_and_no_answer_and_stays_as_it_is() {
+        let k = Arc::new(Kernel::new());
+        let who = holder(&k, "inq_bad_list");
+        let mut patch = Map::new();
+        patch.insert(OPEN_FIELD.to_string(), json!([{"re": "seven"}]));
+        k.update(&who, patch);
+        for refused in [
+            asked(&k, &who, Some("boss"), 7).await,
+            answer(&who, yes(7), &k).await,
+            close(&who, 7, &k).await.unwrap_err(),
+        ] {
+            assert_eq!(refused["reason"], refusal::BAD_ARG, "{refused}");
+            assert_eq!(refused["arg"], OPEN_FIELD, "{refused}");
+        }
+        assert_eq!(stored(&k, &who), json!([{"re": "seven"}]));
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_cannot_go_now_leaves_its_question_open_in_its_place() {
+        let k = Arc::new(Kernel::new());
+        let who = holder(&k, "inq_no_dispatch");
+        for re in [7, 8] {
+            assert_eq!(asked(&k, &who, Some("boss"), re).await["re"], re);
+        }
+        let before = stored(&k, &who);
+        // no dispatch runs here, so the answer's own settle has nothing to wait in
+        let r = answer(&who, yes(7), &k).await;
+        assert_eq!(r["reason"], refusal::BAD_ARG, "{r}");
+        assert_eq!(
+            r["error"],
+            "defer: only a running dispatch can defer its settle"
+        );
+        assert_eq!(stored(&k, &who), before);
+    }
+
+    #[tokio::test]
+    async fn a_question_the_operator_asked_has_no_agent_to_answer_and_stays_open() {
+        let k = Arc::new(Kernel::new());
+        let who = holder(&k, "inq_operator");
+        for (asker, re) in [(Some("boss"), 6), (None, 7), (Some("boss"), 8)] {
+            assert_eq!(asked(&k, &who, asker, re).await["re"], re);
+        }
+        let before = stored(&k, &who);
+        let r = answer(&who, yes(7), &k).await;
+        assert_eq!(r["reason"], refusal::NOT_FOUND);
+        assert_eq!(
+            r["error"],
+            "inq_operator: answer_inquiry: the inquiry has no asker to answer"
+        );
+        assert_eq!(
+            stored(&k, &who),
+            before,
+            "refused: still open, in its place"
+        );
+    }
+
+    crate::stand_in_verbs!(party_verbs {
+        AnswerV "answer_inquiry" { re: i64, answer: String },
+        SendV "send" { text: String, client_id: Option<String> },
+    });
+
+    /// Holds questions and takes answers; the one named `deaf` refuses every answer.
+    struct Party;
+
+    #[async_trait::async_trait]
+    impl crate::Handler for Party {
+        type Call = party_verbs::Call;
+        fn name(&self) -> &str {
+            "party"
+        }
+        fn man(&self) -> &'static str {
+            "A test stand-in."
+        }
+        fn verbs(&self) -> &'static [crate::Verb] {
+            party_verbs::VERBS
+        }
+        fn record(&self) -> &'static crate::RecordDecl {
+            crate::fixture_record!()
+        }
+        async fn handle(
+            &self,
+            id: &AgentId,
+            call: Self::Call,
+            k: &Arc<Kernel>,
+        ) -> Result<crate::Reply, crate::BundleError> {
+            Ok(match call {
+                party_verbs::Call::AnswerV(a) => {
+                    let a = AnswerInquiry {
+                        re: a.re,
+                        answer: Answer::Words(a.answer),
+                    };
+                    Some(answer(id, a, k).await).filter(|r| !r.is_null())
+                }
+                party_verbs::Call::SendV(a) if id.as_str() == "deaf" => {
+                    Some(json!({"error": format!("not now: {}", a.text.len())}))
+                }
+                party_verbs::Call::SendV(a) => {
+                    k.extension::<Mutex<Vec<String>>>("party.heard")
+                        .lock()
+                        .unwrap()
+                        .push(a.text);
+                    Some(json!({"ok": true}))
+                }
+                party_verbs::Call::Reflect(_) => Some(json!({"sentence": "a party"})),
+            })
+        }
+    }
+
+    /// The answer goes to the asker as a call. Where that call is refused, by the kernel or
+    /// by the asker, the question is open again where it was; where it lands, it is closed.
+    #[tokio::test]
+    async fn an_answer_closes_its_question_only_when_the_asker_took_it() {
+        let mut kernel = Kernel::new();
+        kernel.bundles.register("party.tools", Party);
+        let k = Arc::new(kernel);
+        let root = holder(&k, "kernel_state");
+        k.set_root(k.resolve_target(root.as_str()).unwrap());
+        for (id, can) in [
+            ("boss", json!({})),
+            ("deaf", json!({})),
+            (
+                "desk",
+                json!({"boss": {"call": ["send"]}, "deaf": {"call": ["send"]}}),
+            ),
+        ] {
+            let made = crate::test_support::send_settled(
+                &k,
+                vec![Item::new(
+                    "kernel",
+                    json!({"type": "create_agent", "parent_id": "kernel",
+                           "handler_module": "party.tools", "id": id, "can": can}),
+                )],
+            )
+            .await
+            .remove(0);
+            assert_eq!(made.result["id"], id, "{}", made.result);
+        }
+        let desk = AgentId::from("desk");
+        for (re, asker) in [(7, "nobody"), (8, "deaf"), (9, "boss")] {
+            asked(&k, &desk, Some(asker), re).await;
+        }
+        let before = stored(&k, &desk);
+        let say = |re: i64| {
+            let call = json!({"type": "answer_inquiry", "re": re, "answer": "go"});
+            crate::test_support::send_settled(&k, vec![Item::new("desk", call)])
+        };
+        for (re, asker) in [(7, "nobody"), (8, "deaf")] {
+            let out = say(re).await.remove(0);
+            assert_eq!(out.status, crate::Status::Errored, "{}", out.result);
+            assert_eq!(out.result["reason"], refusal::TRANSPORT_ERROR);
+            let error = out.result["error"].as_str().unwrap();
+            let want = format!("desk: answer_inquiry: the answer did not reach {asker}: ");
+            assert!(error.starts_with(&want), "{error}");
+            assert_eq!(stored(&k, &desk), before, "open again, in its place");
+        }
+        let out = say(9).await.remove(0);
+        assert_eq!(out.result, json!({"answered": 9, "asker": "boss"}));
+        assert_eq!(open_count(&k, &desk), json!(2));
+        let heard = k.extension::<Mutex<Vec<String>>>("party.heard");
+        assert_eq!(
+            *heard.lock().unwrap(),
+            ["[reply to 9 · desk inquiry]\n{\"answer\":\"go\",\"request_id\":\"\"}"]
+        );
     }
 }

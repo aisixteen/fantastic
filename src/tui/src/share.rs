@@ -513,4 +513,27 @@ mod tests {
     fn the_badge_says_thin_client_and_whose() {
         assert_eq!(badge(7), " thin client · pid 7 ");
     }
+
+    /// The end of the stream between two messages is a clean end; one inside a message, or a
+    /// body that is no message, is an error.
+    #[tokio::test]
+    async fn a_message_cut_off_or_malformed_is_an_error() {
+        let mut whole = Vec::new();
+        write_msg(&mut whole, &Up::Size { w: 80, h: 24 })
+            .await
+            .unwrap();
+        let cut = read_msg::<_, Up>(&mut &whole[..whole.len() - 1]).await;
+        assert_eq!(
+            cut.unwrap_err().kind(),
+            std::io::ErrorKind::UnexpectedEof,
+            "the body is cut"
+        );
+        let mut other = Vec::new();
+        write_msg(&mut other, &serde_json::json!({"Sideways": 1}))
+            .await
+            .unwrap();
+        let e = read_msg::<_, Up>(&mut &other[..]).await.unwrap_err();
+        assert!(e.to_string().contains("Sideways"), "{e}");
+        assert!(read_msg::<_, Up>(&mut &whole[..0]).await.unwrap().is_none());
+    }
 }

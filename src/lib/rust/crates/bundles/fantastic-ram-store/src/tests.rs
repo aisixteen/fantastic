@@ -1334,3 +1334,144 @@ async fn a_store_restored_from_its_own_dump_keeps_its_bytes() {
     .await;
     assert_eq!(body, Some(vec![1, 2]), "{got}");
 }
+
+// ─── a call the store cannot key ────────────────────────────────
+
+/// The root's guid, set or taken away (an empty one is none).
+fn set_guid(k: &Arc<Kernel>, guid: &str) {
+    let mut patch = Map::new();
+    patch.insert("guid".to_string(), json!(guid));
+    fantastic_kernel::test_support::update(k, &AgentId::from("kernel_state"), patch);
+}
+
+/// Every verb that keys rows or bytes by its caller.
+fn keyed_calls() -> Vec<Value> {
+    vec![
+        json!({"type": "append", "rows": [{"id": 9, "content": "new"}]}),
+        json!({"type": "read"}),
+        json!({"type": "search", "query": "a"}),
+        json!({"type": "prune", "before_id": 1_000}),
+        json!({"type": "copy", "from": "alice", "to": "carol"}),
+        json!({"type": "put_bytes", "ref": "img-1", "media_type": "image/gif"}),
+        json!({"type": "get_bytes", "ref": "img-1"}),
+    ]
+}
+
+/// A kernel whose root holds no guid yet has nothing to key a row by: every such verb is
+/// refused and told to boot the root, nothing is written or deleted, and the rows and bytes
+/// of before are there once the guid is.
+#[tokio::test]
+async fn without_a_guid_every_keyed_verb_is_refused_and_nothing_changes() {
+    let k = store();
+    append(&k, "alice", json!([{"id": 1, "content": "a"}])).await;
+    let put = json!({"type": "put_bytes", "ref": "img-1", "media_type": "image/png"});
+    call_bytes(&k, put, Some(&[1, 2]), "alice").await;
+    let before = call(&k, json!({"type": "dump"}), None).await;
+    set_guid(&k, "");
+    let data: &[u8] = &[7];
+    for payload in keyed_calls() {
+        let sent = (payload["type"] == json!("put_bytes")).then_some(data);
+        let (r, body) = call_bytes(&k, payload.clone(), sent, "alice").await;
+        assert_eq!(
+            r,
+            json!({
+                "error": "ram_store: this kernel has no guid yet — the store keys every row by it",
+                "reason": "not_found",
+                "hint": "boot the kernel root first (it mints the guid)",
+            }),
+            "{payload}"
+        );
+        assert!(body.is_none(), "{payload}");
+    }
+    set_guid(&k, "g1");
+    assert_eq!(call(&k, json!({"type": "dump"}), None).await, before);
+    let get = json!({"type": "get_bytes", "ref": "img-1"});
+    let (got, body) = call_bytes(&k, get, None, "alice").await;
+    assert_eq!(got["media_type"], json!("image/png"), "{got}");
+    assert_eq!(body, Some(vec![1, 2]));
+}
+
+/// `payload` to `store`'s handler itself, in whatever origin scope the test runs in.
+async fn handled(store: &RamStoreBundle, k: &Arc<Kernel>, payload: &Value) -> (Value, bool) {
+    let call = match <verbs::Call as fantastic_kernel::verbs::Parse>::parse("mem", payload, &[]) {
+        Ok(call) => call,
+        Err(refused) => panic!("{payload}: {refused}"),
+    };
+    let body = Some(Blob::key("data", vec![7]));
+    let (reply, body) = store
+        .handle_binary(&AgentId::from("mem"), call, body, k)
+        .await
+        .unwrap();
+    (reply.unwrap(), body.is_some())
+}
+
+/// Work that lost its identity (a bare `tokio::spawn`: no origin scope at all) is nobody,
+/// never the operator: it reads none of the operator's rows and writes none.
+#[tokio::test]
+async fn a_call_with_no_origin_is_never_the_operator() {
+    let k = store();
+    let mem = RamStoreBundle::default();
+    let operator = |payload: Value| {
+        let (mem, k) = (&mem, &k);
+        fantastic_kernel::send::as_operator(async move { handled(mem, k, &payload).await.0 })
+    };
+    let r = operator(json!({"type": "append", "rows": [{"id": 1, "content": "a"}]})).await;
+    assert_eq!(r["appended"], json!(1), "{r}");
+    let r = operator(json!({"type": "put_bytes", "ref": "img-1", "media_type": "image/png"})).await;
+    assert_eq!(r["bytes"], json!(1), "{r}");
+    for payload in keyed_calls() {
+        let (r, body) = handled(&mem, &k, &payload).await;
+        assert_eq!(
+            r,
+            json!({
+                "error": "ram_store: a call with no origin is refused — work that lost its \
+                          identity is never the operator",
+                "reason": "not_found",
+                "hint": "spawn work with spawn_inherit or spawn_task so it keeps its identity",
+            }),
+            "{payload}"
+        );
+        assert!(!body, "{payload}");
+    }
+    let r = operator(json!({"type": "read"})).await;
+    assert_eq!(r["rows"], json!([{"id": 1, "content": "a"}]), "{r}");
+    let r = operator(json!({"type": "get_bytes", "ref": "img-1"})).await;
+    assert_eq!(r["media_type"], json!("image/png"), "{r}");
+}
+
+/// One id twice in a batch: the batch is refused by that id, and none of its rows lands.
+#[tokio::test]
+async fn an_id_twice_in_one_batch_is_refused_whole() {
+    let k = store();
+    let r = append(&k, "alice", json!([{"id": 4}, {"id": 5}, {"id": 4}])).await;
+    assert_eq!(r["reason"], json!("exists"), "{r}");
+    assert_eq!(r["id"], json!(4), "{r}");
+    assert!(r.get("ids").is_none(), "{r}");
+    let left = call(&k, json!({"type": "read"}), Some("alice")).await;
+    assert_eq!(left["rows"], json!([]), "{left}");
+    // the ids are still free
+    let r = append(&k, "alice", json!([{"id": 4}, {"id": 5}])).await;
+    assert_eq!(r["ids"], json!([4, 5]), "{r}");
+}
+
+/// The bytes verbs have no text form: the handler's text path refuses both and says where
+/// the bytes go.
+#[tokio::test]
+async fn the_bytes_verbs_are_refused_on_the_text_path() {
+    let k = store();
+    let mem = RamStoreBundle::default();
+    for payload in [
+        json!({"type": "put_bytes", "ref": "a", "media_type": "image/png"}),
+        json!({"type": "get_bytes", "ref": "a"}),
+    ] {
+        let call = <verbs::Call as fantastic_kernel::verbs::Parse>::parse("mem", &payload, &[]);
+        let r = mem
+            .handle(&AgentId::from("mem"), call.unwrap(), &k)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(r["reason"], json!("bad_arg"), "{payload}: {r}");
+        let error = r["error"].as_str().unwrap();
+        assert!(error.ends_with("as a binary body, at `data`"), "{error}");
+    }
+}

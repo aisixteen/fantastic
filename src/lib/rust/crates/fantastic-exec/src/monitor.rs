@@ -26,7 +26,8 @@
 //! `error` until `unmonitor` clears it.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 use fancy_regex::Regex;
@@ -162,14 +163,35 @@ pub fn job_ended(kernel: &Kernel, owner: &AgentId, job_id: TaskId) {
     }
 }
 
-struct RemoveOnDrop(Key, Arc<Monitors>);
+/// The monitor's END GUARD, held by its task's future FROM ITS FORK, as a job's pump
+/// holds [`crate::jobs::Ready`]: on every way out of the task, a cancel that lands before
+/// the task first ran included (its body is then dropped unpolled), the monitor leaves
+/// the table. A guard made in the task's body is never made when the body never runs,
+/// and the monitor stayed listed as running with no task behind it.
+///
+/// The id is the task's own, known only after the fork, so `monitor` and this guard
+/// meet either way round: the guard says it went before it looks for the id, `monitor`
+/// files the id before it looks whether the guard went, and whichever comes second
+/// removes the row. The guard takes the table's lock only once the id is filed:
+/// `monitor` holds that lock across the fork.
+struct RemoveOnDrop {
+    owner: String,
+    id: Arc<OnceLock<i64>>,
+    went: Arc<AtomicBool>,
+    table: Arc<Monitors>,
+}
 
 impl Drop for RemoveOnDrop {
     fn drop(&mut self) {
-        let mut g = self.1.lock();
+        self.went.store(true, Ordering::SeqCst);
+        let Some(&id) = self.id.get() else {
+            return;
+        };
+        let key = (self.owner.clone(), id);
+        let mut g = self.table.lock();
         // a DEAD monitor stays listed (its `error` says why) until `unmonitor`
-        if g.get(&self.0).is_some_and(|m| m.error.is_none()) {
-            g.remove(&self.0);
+        if g.get(&key).is_some_and(|m| m.error.is_none()) {
+            g.remove(&key);
         }
     }
 }
@@ -212,14 +234,15 @@ fn set_pending(kernel: &Kernel, key: &Key, n: usize) {
 /// job or a cancel. No timer while nothing waits.
 async fn run(
     cfg: Cfg,
+    gone: RemoveOnDrop,
     id_rx: oneshot::Receiver<TaskId>,
     mut rx: mpsc::UnboundedReceiver<Msg>,
     kernel: Arc<Kernel>,
 ) {
+    let _gone = gone;
     let Ok(id) = id_rx.await else { return };
     let id = id.get();
     let key: Key = (cfg.owner.0.clone(), id);
-    let _gone = RemoveOnDrop(key.clone(), monitors(&kernel));
     let mut last: Option<Instant> = None;
     let mut pending: Vec<String> = Vec::new();
     let mut ended = false;
@@ -510,7 +533,19 @@ pub async fn monitor_reply(owner: &AgentId, a: &MonitorArgs, kernel: &Arc<Kernel
             _ => return bad("monitor", "job_id", crate::REFUSALS.text("running_job")),
         }
     }
-    let mid = kernel.spawn_task(owner, "monitor", run(cfg, id_rx, rx, Arc::clone(kernel)));
+    let gone = RemoveOnDrop {
+        owner: owner.0.clone(),
+        id: Arc::new(OnceLock::new()),
+        went: Arc::new(AtomicBool::new(false)),
+        table: Arc::clone(&monitor_table),
+    };
+    let (filed, went) = (Arc::clone(&gone.id), Arc::clone(&gone.went));
+    let mid = kernel.spawn_task(
+        owner,
+        "monitor",
+        run(cfg, gone, id_rx, rx, Arc::clone(kernel)),
+    );
+    let _ = filed.set(mid.get());
     table.insert(
         (owner.0.clone(), mid.get()),
         Mon {
@@ -529,6 +564,10 @@ pub async fn monitor_reply(owner: &AgentId, a: &MonitorArgs, kernel: &Arc<Kernel
             error: None,
         },
     );
+    if went.load(Ordering::SeqCst) {
+        // its task went before the id was filed: nothing is left to end it later
+        table.remove(&(owner.0.clone(), mid.get()));
+    }
     drop(table);
     let _ = id_tx.send(mid);
     json!({

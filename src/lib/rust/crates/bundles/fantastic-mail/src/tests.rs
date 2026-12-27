@@ -878,3 +878,7 @@ fn every_declared_argument_reads_from_text_and_refuses_by_its_path() {
     .concat();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// What a caller and the approving person read when a mail verb cannot be done.
+#[path = "tests_errors.rs"]
+mod errors;

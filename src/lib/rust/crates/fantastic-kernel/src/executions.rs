@@ -4440,3 +4440,65 @@ mod a_lost_record_tests {
         assert!(!told(&mut rx).contains(&exec), "not announced again");
     }
 }
+
+#[cfg(test)]
+mod a_store_that_is_gone_or_down_tests {
+    use crate::tasks::tests::{mk_agent, mk_kernel};
+    use crate::test_support::{send_settled, use_memory_store};
+    use crate::{AgentId, Item, Kernel};
+    use serde_json::json;
+    use std::sync::Arc;
+
+    /// A kernel whose execution rows wait in RAM for the store `named` is.
+    async fn holding_rows(named: &str) -> (Arc<Kernel>, Vec<i64>) {
+        let k = mk_kernel(Arc::default());
+        // it answers neither `append` nor `read`: a store that is down for everything
+        let deaf = mk_agent(&k, "deaf").await;
+        use_memory_store(&k, &AgentId::from(named));
+        send_settled(&k, vec![Item::new(deaf, json!({"type": "fast"}))]).await;
+        let held = k.rows.ids();
+        assert!(!held.is_empty());
+        (k, held)
+    }
+
+    #[tokio::test]
+    async fn a_kernel_with_no_root_does_not_start() {
+        let k = Arc::new(Kernel::new());
+        assert_eq!(
+            k.start(true).await,
+            json!({"error": "kernel: no root agent registered"})
+        );
+        assert!(!k.started());
+    }
+
+    #[tokio::test]
+    async fn a_flush_to_a_store_that_left_the_tree_is_refused_and_keeps_the_rows() {
+        let (k, held) = holding_rows("nobody").await;
+        let out = k.flush_executions().await;
+        assert_eq!(out["flushed"], 0);
+        assert_eq!(out["error"], crate::refusal::unknown_agent("nobody"));
+        let left = k.rows.ids();
+        assert!(held.iter().all(|id| left.contains(id)), "{held:?} {left:?}");
+    }
+
+    /// The store refuses the rows AND the question which of them it already holds: none is
+    /// taken as written.
+    #[tokio::test]
+    async fn a_store_that_refuses_the_write_and_the_read_leaves_every_row_in_ram() {
+        let (k, held) = holding_rows("deaf").await;
+        let out = k.flush_executions().await;
+        assert_eq!(out["flushed"], 0, "{out}");
+        assert!(crate::refusal::is_refused(&out["error"]), "{out}");
+        let left = k.rows.ids();
+        assert!(held.iter().all(|id| left.contains(id)), "{held:?} {left:?}");
+    }
+
+    /// The stop's last write is refused: the stop ends, and the rows are not taken as stored.
+    #[tokio::test]
+    async fn the_stops_last_write_refused_ends_the_stop_with_the_rows_still_held() {
+        let (k, held) = holding_rows("deaf").await;
+        k.stop_flusher().await;
+        let left = k.rows.ids();
+        assert!(held.iter().all(|id| left.contains(id)), "{held:?} {left:?}");
+    }
+}

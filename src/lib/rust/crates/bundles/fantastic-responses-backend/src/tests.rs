@@ -579,6 +579,36 @@ async fn missing_key_endpoint_or_model_fail_loud_naming_it() {
         .contains("no `model` set"));
 }
 
+/// A record with no endpoint or no model guesses neither: the provider built from it
+/// fails its pass naming the missing field.
+#[tokio::test]
+async fn a_provider_built_without_an_endpoint_or_a_model_fails_naming_it() {
+    for field in ["endpoint", "model"] {
+        // nothing listens there: a pass that was sent would fail as the link
+        let mut meta = Map::new();
+        meta.insert("endpoint".into(), json!("http://127.0.0.1:1/v1/responses"));
+        meta.insert("model".into(), json!("m"));
+        meta.remove(field);
+        let p = build_provider_with(
+            &Arc::new(Kernel::new()),
+            &AgentId::from("r1"),
+            meta,
+            Arc::new(FixedKey("sk-test")),
+            fantastic_ai::usage::Counter::default(),
+        );
+        let e = match p.chat(&msgs(), None).await {
+            Ok(_) => panic!("a pass with no `{field}` must fail"),
+            Err(e) => e,
+        };
+        assert_eq!(e.kind, "ValueError", "{field}: {e}");
+        assert!(!e.is_transient(), "{field}: {e}");
+        assert!(
+            e.message.contains("responses_backend") && e.message.contains(&format!("`{field}`")),
+            "{field}: {e}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn transport_retry_is_bounded_and_deliberate_answers_are_not_retried() {
     // a CDN error page twice, then success

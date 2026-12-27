@@ -199,8 +199,9 @@ export class Renderers {
     if (my !== m.seq || this.mounted.get(key) !== m) return;
     const source = r !== null && typeof r === "object" && typeof r["source"] === "string" ? (r["source"]) : null;
     const why = r !== null && typeof r === "object" && typeof r["error"] === "string" ? (r["error"]) : "";
-    if (why !== "") console.error(`[renderer] ${m.agent}: ${why}`);
+    // a read the socket cut is read again when the socket is back: no refusal, so no error line
     if (readAgain(r)) return this.cut(key, m, why);
+    if (why !== "") console.error(`[renderer] ${m.agent}: ${why}`);
     if (source === null) return this.nameOnly(m, why);
     // the agent's reflect (the kernel's own read) comes with the module: handed in as ctx.reflect
     const reflected = this.o.calls.reflect(m.agent);

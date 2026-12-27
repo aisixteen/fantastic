@@ -1165,3 +1165,116 @@ async fn a_stop_cancels_a_call_made_after_its_execution_settled() {
         "the call outlived the stop: {out}"
     );
 }
+
+/// One execution defers its settle once: a second `defer` in the same dispatch is refused,
+/// and the first promise still settles it.
+#[tokio::test]
+async fn a_second_defer_in_one_dispatch_is_refused_and_the_first_stands() {
+    let k = mk(&Arc::default());
+    crate::tasks::CURRENT_TASK
+        .scope(TaskId(4242), async {
+            let first = k.defer().expect("the first defer");
+            assert_eq!(first.pid(), TaskId(4242));
+            assert_eq!(
+                k.defer().expect_err("a second one"),
+                json!({
+                    "error": "defer: execution 4242 already deferred its settle",
+                    "reason": "bad_arg",
+                })
+            );
+        })
+        .await;
+    let mut waiting = k.defers.waiting(TaskId(4242)).expect("still promised");
+    assert!(k.settle_deferred(
+        TaskId(4242),
+        Outcome::new(None, Status::Completed, json!({"later": 1}))
+    ));
+    assert_eq!(waiting.try_recv().unwrap().result, json!({"later": 1}));
+}
+
+/// Join `execution` with a continuation, as a launch that found it in flight does, and
+/// what the continuation got.
+async fn joined(k: &Arc<Kernel>, execution: i64) -> Outcome {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let then: super::deliver::Then = Box::new(move |out| {
+        Box::pin(async move {
+            let _ = tx.send(out);
+        })
+    });
+    let joiner = super::Joiner {
+        timeout: None,
+        execution_id: execution,
+        target: AgentId::from("b"),
+        verb: "work".to_string(),
+        recipient: None,
+    };
+    k.join(joiner, Some(then), None);
+    tokio::time::timeout(Duration::from_secs(5), rx)
+        .await
+        .expect("the joiner is answered")
+        .expect("with an outcome")
+}
+
+/// A launch finds an execution in flight, and it ends before the join: the joiner gets
+/// what was recorded. One the ledger let go of meanwhile is a refusal, not a silence.
+#[tokio::test]
+async fn a_join_that_comes_after_the_settle_is_still_answered() {
+    let seen = Arc::new(Seen::default());
+    let k = mk(&seen);
+    agent(&k, "b", Value::Null).await;
+    let ran = send_settled(
+        &k,
+        vec![Item::new(AgentId::from("b"), json!({"type": "work"}))],
+    )
+    .await
+    .remove(0);
+    let got = joined(&k, ran.pid.unwrap().get()).await;
+    assert_eq!(got.status, Status::Completed);
+    assert_eq!(got.result, json!({"done": true}));
+    assert_eq!(seen.runs(), 1, "the join runs nothing");
+
+    let got = joined(&k, 987_654).await;
+    assert_eq!(
+        got.result,
+        json!({
+            "error": "the execution being joined went away",
+            "reason": "transport_error",
+        })
+    );
+    assert_ne!(got.status, Status::Completed);
+}
+
+/// A kernel bookkeeping run is no call: it runs the handler of an agent of this tree,
+/// and a peer's agent has none here. Refused as an agent with no handler, and no frame
+/// goes to the peer.
+#[tokio::test]
+async fn a_bookkeeping_run_on_a_peers_agent_is_refused_and_sends_no_frame() {
+    let k = mk(&Arc::default());
+    let mut guid = Map::new();
+    guid.insert("guid".to_string(), json!("h0"));
+    k.update(&AgentId::from("kernel_state"), guid);
+    let calls = Arc::new(Mutex::new(0));
+    let count = Arc::clone(&calls);
+    let route = crate::PeerRoute::new(
+        "leg",
+        move |_, _, _, answer: crate::PeerAnswer| {
+            *count.lock().unwrap() += 1;
+            answer.answer((json!({"ok": true}), None), Vec::new());
+            Box::pin(async {})
+        },
+        |_, _, _| Box::pin(async {}),
+    );
+    k.register_peer("g1", &route);
+    let desk = k.qualified_target("g1|desk").expect("a connected peer");
+    let out = k.bookkeeping(&desk, json!({"type": "work"}), None).await;
+    assert_eq!(out.status, Status::Errored);
+    assert_eq!(
+        out.result,
+        json!({
+            "error": "agent 'g1|desk' has no handler_module; cannot answer verb 'work'",
+            "reason": "unhandled",
+            "verb": "work",
+        })
+    );
+    assert_eq!(*calls.lock().unwrap(), 0);
+}
