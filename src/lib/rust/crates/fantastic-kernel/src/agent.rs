@@ -102,6 +102,8 @@ pub struct Agent {
     /// this agent's inbox, each once, in the order they came. A SNAPSHOT swapped
     /// whole by `watch` / `unwatch`: the fanout reads it without a lock or a copy.
     watcher_ids: arc_swap::ArcSwap<Vec<Watcher>>,
+    /// How many watchers have left so far; see [`Agent::watchers_left`].
+    watchers_left: tokio::sync::watch::Sender<u64>,
     /// Where this agent's `agent.yaml` + `agents/` dir lives on disk.
     pub root_path: PathBuf,
     /// Skip disk writes when true (cli, repl, in-test fixtures).
@@ -148,6 +150,7 @@ impl Agent {
             meta: std::sync::RwLock::new(meta),
             children: std::sync::RwLock::new(Vec::new()),
             watcher_ids: arc_swap::ArcSwap::from_pointee(Vec::new()),
+            watchers_left: tokio::sync::watch::Sender::new(0),
             root_path,
             ephemeral,
             in_flight: std::sync::atomic::AtomicI64::new(0),
@@ -166,6 +169,7 @@ impl Agent {
             meta: std::sync::RwLock::new(crate::peers::remote_meta()),
             children: std::sync::RwLock::new(Vec::new()),
             watcher_ids: arc_swap::ArcSwap::from_pointee(Vec::new()),
+            watchers_left: tokio::sync::watch::Sender::new(0),
             root_path: PathBuf::new(),
             ephemeral: true,
             in_flight: std::sync::atomic::AtomicI64::new(0),
@@ -195,12 +199,21 @@ impl Agent {
 
     /// Drop `id` from the watchers.
     pub(crate) fn remove_watcher(&self, id: &AgentId) {
-        self.watcher_ids.rcu(|ws| {
+        let before = self.watcher_ids.rcu(|ws| {
             ws.iter()
                 .filter(|w| w.id != *id)
                 .cloned()
                 .collect::<Vec<_>>()
         });
+        if before.iter().any(|w| w.id == *id) {
+            self.watchers_left.send_modify(|n| *n += 1);
+        }
+    }
+
+    /// Changes each time a watcher leaves this agent: what tells a task that paces
+    /// itself by a viewer that the viewer may be gone.
+    pub(crate) fn watchers_left(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.watchers_left.subscribe()
     }
 
     /// Is this an agent on a connected peer kernel (see [`Agent::remote`])?
