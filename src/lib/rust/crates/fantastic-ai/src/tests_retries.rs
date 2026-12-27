@@ -487,3 +487,183 @@ async fn a_503_then_an_answer_shows_the_retry_status_and_stores_the_notice() {
         "{rows:#?}"
     );
 }
+
+// ─── the wait a server states (#1320) ───────────────────────────────────────────────
+
+const ANSWER: &str = r#"ANSWER {"name":"done","arguments":{}}"#;
+
+/// A 429 that states a wait longer than the backoff is asked again only after that wait:
+/// one `retrying` status, the second request the answer.
+#[tokio::test(start_paused = true)] // the wait is the subject: the paused clock passes it with no real seconds
+async fn a_stated_wait_longer_than_the_backoff_is_waited_out() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, agent) = mk_retrying(&tmp, "rt_after_long", 1).await;
+    let s = script(
+        &agent,
+        vec![vec![ScriptEvent::HttpFailAfter(429, "40")], pass(ANSWER)],
+        Duration::ZERO,
+    );
+    let mut rx = rebind_backend_inbox(&kernel, &agent);
+    let started = tokio::time::Instant::now();
+    let _ = send_text(&kernel, &agent, "hello").await;
+    let waited = started.elapsed();
+    assert_eq!(s.passes_served(), 2);
+    assert!(
+        (Duration::from_secs(40)..Duration::from_secs(60)).contains(&waited),
+        "waited {waited:?}"
+    );
+    assert_eq!(
+        json!(crate::tests::last_answer(&kernel, &agent).await),
+        json!(ANSWER)
+    );
+    let evs = drain(&mut rx).await;
+    assert_eq!(retrying_of(&evs).len(), 1, "{evs:#?}");
+}
+
+/// A stated wait shorter than the backoff, or none, changes nothing: the retry follows
+/// its backoff (a few milliseconds in tests).
+#[tokio::test(start_paused = true)] // the wait is the subject: the paused clock passes it with no real seconds
+async fn a_stated_wait_shorter_than_the_backoff_leaves_the_backoff() {
+    for first in [
+        ScriptEvent::HttpFailAfter(429, "0"),
+        ScriptEvent::HttpFail(429),
+        ScriptEvent::HttpFailAfter(429, "soon"),
+    ] {
+        let tmp = TempDir::new().unwrap();
+        let (kernel, agent) = mk_retrying(&tmp, "rt_after_short", 1).await;
+        let s = script(&agent, vec![vec![first], pass(ANSWER)], Duration::ZERO);
+        let started = tokio::time::Instant::now();
+        let _ = send_text(&kernel, &agent, "hello").await;
+        let waited = started.elapsed();
+        assert_eq!(s.passes_served(), 2);
+        assert!(waited < Duration::from_secs(2), "waited {waited:?}");
+    }
+}
+
+/// A stated wait over the limit is not waited out: one request, no `retrying`, and the
+/// pass fails with the endpoint's error, at once.
+#[tokio::test(start_paused = true)] // the wait is the subject: the paused clock passes it with no real seconds
+async fn a_stated_wait_over_the_limit_fails_the_pass_at_once() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, agent) = mk_retrying(&tmp, "rt_after_over", 3).await;
+    let s = script(
+        &agent,
+        vec![vec![ScriptEvent::HttpFailAfter(429, "121")], pass(ANSWER)],
+        Duration::ZERO,
+    );
+    let mut rx = rebind_backend_inbox(&kernel, &agent);
+    let started = tokio::time::Instant::now();
+    let _ = send_text(&kernel, &agent, "hello").await;
+    let waited = started.elapsed();
+    assert_eq!(s.passes_served(), 1, "nothing is asked again");
+    assert!(waited < Duration::from_secs(2), "waited {waited:?}");
+    let errors = crate::tests::error_rows(&kernel, &agent).await;
+    assert!(errors.iter().any(|e| e.contains("HTTP 429")), "{errors:?}");
+    let evs = drain(&mut rx).await;
+    assert!(retrying_of(&evs).is_empty(), "{evs:#?}");
+    let last = evs.last().expect("an ending status");
+    assert_eq!(last["phase"], json!("failed"), "{evs:#?}");
+    assert!(
+        last["detail"]["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("HTTP 429"),
+        "{last:#?}"
+    );
+}
+
+/// With retries off a stated wait is not waited: one request, the pass fails at once.
+#[tokio::test(start_paused = true)] // the wait is the subject: the paused clock passes it with no real seconds
+async fn a_stated_wait_with_retries_off_is_not_waited() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, agent) = mk_retrying(&tmp, "rt_after_off", 0).await;
+    let s = script(
+        &agent,
+        vec![vec![ScriptEvent::HttpFailAfter(429, "40")], pass(ANSWER)],
+        Duration::ZERO,
+    );
+    let started = tokio::time::Instant::now();
+    let _ = send_text(&kernel, &agent, "hello").await;
+    assert_eq!(s.passes_served(), 1);
+    assert!(started.elapsed() < Duration::from_secs(2));
+}
+
+/// Each stated wait uses one retry: two 429s with `transport_retries: 1` are two requests,
+/// one wait, and the pass fails.
+#[tokio::test(start_paused = true)] // the wait is the subject: the paused clock passes it with no real seconds
+async fn each_stated_wait_uses_one_retry() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, agent) = mk_retrying(&tmp, "rt_after_bound", 1).await;
+    let s = script(
+        &agent,
+        (0..6)
+            .map(|_| vec![ScriptEvent::HttpFailAfter(429, "30")])
+            .collect(),
+        Duration::ZERO,
+    );
+    let started = tokio::time::Instant::now();
+    let _ = send_text(&kernel, &agent, "hello").await;
+    let waited = started.elapsed();
+    assert_eq!(s.passes_served(), 2, "1 + transport_retries");
+    assert!(
+        (Duration::from_secs(30)..Duration::from_secs(50)).contains(&waited),
+        "one wait: {waited:?}"
+    );
+}
+
+/// A `stop` during the wait ends the pass at once: nothing waits the rest out, and no
+/// request follows when the stated time has passed.
+#[tokio::test(start_paused = true)] // the wait is the subject: the paused clock passes it with no real seconds
+async fn a_stop_during_a_stated_wait_ends_the_pass_at_once() {
+    let tmp = TempDir::new().unwrap();
+    let (kernel, agent) = mk_retrying(&tmp, "rt_after_stop", 2).await;
+    let s = script(
+        &agent,
+        vec![vec![ScriptEvent::HttpFailAfter(429, "100")], pass(ANSWER)],
+        Duration::ZERO,
+    );
+    let mut rx = rebind_backend_inbox(&kernel, &agent);
+    let started = tokio::time::Instant::now();
+    let (k, a) = (Arc::clone(&kernel), agent.clone());
+    let sent = tokio::spawn(async move {
+        fantastic_kernel::test_support::send_settled(
+            &k,
+            vec![Item::new(
+                a,
+                json!({"type": "send", "text": "hello", "client_id": "c_retry"}),
+            )],
+        )
+        .await
+    });
+    // the wait has begun once `retrying` is said
+    loop {
+        let p = rx.recv().await.expect("the agent's events").into_payload();
+        if p["type"] == json!("status") && p["phase"] == json!("retrying") {
+            break;
+        }
+    }
+    let stop = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(agent.clone(), json!({"type": "stop"}))],
+    )
+    .await
+    .remove(0)
+    .result;
+    assert!(stop.get("error").is_none(), "{stop}");
+    let _ = sent.await;
+    assert!(crate::tests::settle(&kernel).await);
+    let stopped_after = started.elapsed();
+    assert!(
+        stopped_after < Duration::from_secs(100),
+        "the stop waited the stated time out: {stopped_after:?}"
+    );
+    let state = crate::state::state_for(&kernel, &agent);
+    assert!(
+        state.current_meta.lock().unwrap().is_none(),
+        "the pass is over"
+    );
+    // the stated time passes: nothing is asked again
+    tokio::time::sleep(Duration::from_secs(200)).await;
+    assert!(crate::tests::settle(&kernel).await);
+    assert_eq!(s.passes_served(), 1, "a stopped pass was retried");
+}

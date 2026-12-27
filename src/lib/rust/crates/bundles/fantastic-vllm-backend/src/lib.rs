@@ -180,6 +180,7 @@ impl SessionTable {
                     // raise renders as `<class name>: <message>`.
                     kind: "KvSlotsFull",
                     class: fantastic_ai::provider::ErrorClass::Pass,
+                    retry_after: None,
                 });
             }
             if !self.live.is_empty() {
@@ -640,6 +641,11 @@ impl Provider for VllmProvider {
         let resp = req.send().await.map_err(|e| self.connection_error(&e))?;
         let status = resp.status();
         if status.as_u16() >= 400 {
+            let stated = resp
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string);
             let detail: String = resp
                 .text()
                 .await
@@ -663,7 +669,8 @@ impl Provider for VllmProvider {
                     ("detail", &detail),
                 ],
             ))
-            .for_status(status.as_u16()));
+            .for_status(status.as_u16())
+            .stated_wait(stated.as_deref()));
         }
         self.usage.request();
         Ok(consume_sse(
@@ -873,6 +880,7 @@ impl SseState {
             message: e.to_string(),
             kind: "JSONDecodeError",
             class: fantastic_ai::provider::ErrorClass::Pass,
+            retry_after: None,
         })?;
         // An `{"error": {..}}` chunk after the 200 is a failed pass, with its own message (issue #945).
         if let Some(err) = obj.get("error").filter(|e| e.is_object()) {

@@ -345,6 +345,11 @@ impl Provider for ResponsesProvider {
             if code < 400 {
                 break resp;
             }
+            let stated = resp
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string);
             let ctype = resp
                 .headers()
                 .get(reqwest::header::CONTENT_TYPE)
@@ -365,9 +370,9 @@ impl Provider for ResponsesProvider {
                 && attempt < RETRIES)
             {
                 // the shared classifier: a 5xx is the link, a 401 or 404 no retry mends
-                return Err(
-                    ProviderError::raised(format!("responses {code}: {detail}")).for_status(code)
-                );
+                return Err(ProviderError::raised(format!("responses {code}: {detail}"))
+                    .for_status(code)
+                    .stated_wait(stated.as_deref()));
             }
             attempt += 1;
             let ctype_shown = if ctype.is_empty() {

@@ -1094,3 +1094,51 @@ async fn a_request_cut_in_mid_stream_is_counted() {
     let n = fantastic_ai::usage::now(&kernel, "cut", BACKEND);
     assert_eq!(n["requests"], json!(1), "{n}");
 }
+
+/// A 429 THAT STATES A WAIT carries it on the error (#1320): its `Retry-After` in seconds or as a date;
+/// an answer with no such header, or an unreadable one, states none.
+#[tokio::test]
+async fn a_429_carries_the_wait_its_retry_after_states() {
+    use wiremock::matchers::method;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    let far = Some("Fri, 31 Dec 9999 23:59:59 GMT");
+    for (header, want) in [
+        (Some("7"), Some(Some(7))),
+        (far, None),
+        (Some("soon"), Some(None)),
+        (None, Some(None)),
+    ] {
+        let server = MockServer::start().await;
+        let mut answer = ResponseTemplate::new(429).set_body_string(r#"{"error": "busy"}"#);
+        if let Some(h) = header {
+            answer = answer.insert_header("retry-after", h);
+        }
+        Mock::given(method("POST"))
+            .respond_with(answer)
+            .mount(&server)
+            .await;
+        let meta = json!({"endpoint": format!("{}/v1", server.uri()), "model": "m"});
+        let p = build_provider_with(
+            meta.as_object().cloned().unwrap(),
+            Arc::new(NoKey),
+            fantastic_ai::usage::Counter::default(),
+        );
+        let e = match p
+            .chat(&[json!({"role": "user", "content": "hi"})], None)
+            .await
+        {
+            Ok(_) => panic!("chat must refuse an HTTP 429"),
+            Err(e) => e,
+        };
+        assert!(e.is_transient(), "{header:?}: {e}");
+        match want {
+            Some(want) => assert_eq!(e.retry_after, want, "{header:?}: {e}"),
+            // the date form: the seconds from now to it
+            None => assert!(
+                e.retry_after.is_some_and(|s| s > 1_000_000_000),
+                "{header:?}: {:?}",
+                e.retry_after
+            ),
+        }
+    }
+}

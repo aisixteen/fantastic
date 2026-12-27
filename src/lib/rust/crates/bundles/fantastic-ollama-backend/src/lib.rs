@@ -208,6 +208,11 @@ impl Provider for OllamaProvider {
             // it is not JSON or has none) and renders `<error> (status code:
             // <n>)` — e.g. `ResponseError: stub blew up (status code: 500)`.
             let code = resp.status().as_u16();
+            let stated = resp
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string);
             let text = resp.text().await.unwrap_or_default();
             let error = serde_json::from_str::<Value>(&text)
                 .ok()
@@ -221,7 +226,9 @@ impl Provider for OllamaProvider {
                 kind: "ResponseError",
                 // the shared classifier: a 5xx is the link, a 401 or 404 no retry mends
                 class: fantastic_ai::provider::http_class(code),
-            });
+                retry_after: None,
+            }
+            .stated_wait(stated.as_deref()));
         }
 
         self.usage.request();

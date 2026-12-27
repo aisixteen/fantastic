@@ -76,7 +76,16 @@ impl Handler for Echo {
             let cut = m
                 .get("cut")
                 .and_then(Value::as_str)
-                .map(ProviderError::raised);
+                .map(ProviderError::raised)
+                // its `busy`: the endpoint answers 429 with that `Retry-After`
+                .or_else(|| {
+                    let after = m.get("busy").and_then(Value::as_str)?;
+                    Some(
+                        ProviderError::raised("busy")
+                            .for_status(429)
+                            .stated_wait(Some(after)),
+                    )
+                });
             Arc::new(Words(vec!["hel".into(), "lo".into()], report, cut))
         };
         use provider_verbs::Call;
@@ -1003,4 +1012,51 @@ async fn models_answers_the_records_model_and_says_when_there_is_none() {
         "{}",
         got[1]
     );
+}
+
+/// THE WAIT A SERVER STATED CROSSES THE `complete` REPLY (#1320): the chat's error carries
+/// the seconds beside the link class; a failure whose answer stated none carries none.
+#[tokio::test]
+async fn a_stated_wait_reaches_the_chat_with_the_failed_reply() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let mut k = Kernel::with_storage(fantastic_kernel::StorageMode::Disk {
+        state_dir: tmp.path().join(".fantastic"),
+        work_dir: tmp.path().to_path_buf(),
+    });
+    k.bundles.register("echo.tools", Echo);
+    let k = Arc::new(k);
+    let root = fantastic_kernel::Agent::new(
+        AgentId::from("kernel_state"),
+        None,
+        None,
+        Map::new(),
+        tmp.path().join(".fantastic"),
+        false,
+    );
+    fantastic_kernel::test_support::register(&k, Arc::clone(&root));
+    k.set_root(Arc::clone(&root));
+    agent(&k, &root, "busy", json!({"busy": "40"}), tmp.path());
+    agent(&k, &root, "odd", json!({"busy": "soon"}), tmp.path());
+    agent(&k, &root, "cut", json!({"cut": "it broke"}), tmp.path());
+    agent(
+        &k,
+        &root,
+        "chat",
+        json!({"can": {"busy": {"call": ["complete", "watch"]}, "odd": {"call": ["complete", "watch"]},
+                       "cut": {"call": ["complete", "watch"]}}}),
+        tmp.path(),
+    );
+    for (provider, transient, stated) in [
+        ("busy", true, Some(40)),
+        ("odd", true, None),
+        ("cut", false, None),
+    ] {
+        let rp = RemoteProvider::new(&k, &AgentId::from("chat"), provider);
+        let e = request(&rp, "chat").await.1.expect_err("the pass failed");
+        assert_eq!(
+            (e.is_transient(), e.retry_after),
+            (transient, stated),
+            "{provider}: {e}"
+        );
+    }
 }

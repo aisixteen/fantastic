@@ -45,6 +45,10 @@ pub const PROVIDER_FIELD: &str = "provider_id";
 /// The name of a provider's default-model setting (in its memory store).
 pub const DEFAULT_FIELD: &str = "default_model";
 
+/// The key of a failed `complete` reply that carries the wait its server stated, in
+/// seconds ([`ProviderError::retry_after`]).
+const RETRY_AFTER: &str = "retry_after";
+
 /// The name of a provider's usage setting (in its memory store).
 const USAGE_FIELD: &str = "usage";
 
@@ -848,6 +852,10 @@ fn failed(rid: &str, e: &ProviderError) -> Value {
     if let Some(reason) = e.reason() {
         out["reason"] = json!(reason);
     }
+    // the seconds the server asked the caller to hold off for, when it stated them
+    if let Some(secs) = e.retry_after {
+        out[RETRY_AFTER] = json!(secs);
+    }
     out
 }
 
@@ -1008,6 +1016,7 @@ fn settle(
             ProviderError::raised(err)
         };
         e.class = crate::provider::reason_class(result.get("reason").and_then(Value::as_str));
+        e.retry_after = result.get(RETRY_AFTER).and_then(Value::as_u64);
         return Err(e);
     }
     r.stop_reason = result

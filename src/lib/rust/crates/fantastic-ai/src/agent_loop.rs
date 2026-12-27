@@ -1809,7 +1809,8 @@ fn failed(run: Run, f: GenFailure) -> futures_util::future::BoxFuture<'static, (
                 )
                 .and_then(|v| v.as_i64())
                 .unwrap_or(0) as u32;
-            let retried = matches!(&f, GenFailure::Provider(pe) if pe.is_transient() && run.retried < retries);
+            let retried = matches!(&f, GenFailure::Provider(pe) if pe.is_transient() && run.retried < retries
+                && retry_wait(backoff(run.retried + 1), pe.retry_after).is_some());
             if !retried && run.observe.is_some() {
                 crate::life::end(&run.kernel, &run.self_id, run.epoch);
                 observed(&mut run, Err(f.clone()));
@@ -1837,8 +1838,13 @@ fn failed(run: Run, f: GenFailure) -> futures_util::future::BoxFuture<'static, (
                     .and_then(|v| v.as_i64())
                     .expect("transport_retries declares its default")
                     as u32;
-                if pe.is_transient() && run.retried < retries {
-                    return retry(run, pe.message).await;
+                // a link failure with a retry left is retried after its wait; a stated wait
+                // too long to hold off for fails the pass as with no retry left
+                let wait = (pe.is_transient() && run.retried < retries)
+                    .then(|| retry_wait(backoff(run.retried + 1), pe.retry_after))
+                    .flatten();
+                if let Some(wait) = wait {
+                    return retry(run, pe.message, wait).await;
                 }
                 // a timeout's detail is its `reason` and the auto-fills, nothing else
                 let d = if pe.is_timed_out() {
@@ -1961,9 +1967,30 @@ async fn told(run: Run, why: String, permanent: bool) {
     crate::life::end(kernel, self_id, run.epoch);
 }
 
+/// The backoff before retry `attempt` (1-based): 2 s, 4 s, 8 s …; tests use a few
+/// milliseconds.
+fn backoff(attempt: u32) -> std::time::Duration {
+    if cfg!(test) {
+        std::time::Duration::from_millis(5)
+    } else {
+        std::time::Duration::from_secs(1u64 << attempt)
+    }
+}
+
+/// THE WAIT BEFORE A RETRY of the link (#1320): the longer of its `backoff` and the wait
+/// the server `stated` (seconds, its `Retry-After`). `None`: the server stated more than
+/// [`crate::constants::RETRY_AFTER_MAX_SECS`], which is not waited out.
+fn retry_wait(backoff: std::time::Duration, stated: Option<u64>) -> Option<std::time::Duration> {
+    match stated {
+        Some(secs) if secs > crate::constants::RETRY_AFTER_MAX_SECS => None,
+        Some(secs) => Some(backoff.max(std::time::Duration::from_secs(secs))),
+        None => Some(backoff),
+    }
+}
+
 /// A LINK FAILURE, RETRIED (#198 part 2): a visible notice row, the `retrying` status,
-/// a short backoff, then the pass assembled and asked again.
-async fn retry(mut run: Run, message: String) {
+/// its wait ([`retry_wait`]), then the pass assembled and asked again.
+async fn retry(mut run: Run, message: String, wait: std::time::Duration) {
     let retries = crate::record::ai::RECORD
         .get(
             &crate::helpers::agent_meta(&run.self_id, &run.kernel),
@@ -1990,14 +2017,14 @@ async fn retry(mut run: Run, message: String) {
     // the visible notice row is a step; the retry goes on once the store took it
     let (k, me) = (Arc::clone(&run.kernel), run.self_id.clone());
     crate::steps::append(&me, &k, &[row], run, move |run, _| async move {
-        retry_after(run, retries, message).await;
+        retry_after(run, retries, message, wait).await;
     })
     .await;
 }
 
-/// The retry's notice is stored: `retrying` said, a short backoff, then the pass
+/// The retry's notice is stored: `retrying` said, the `wait`, then the pass
 /// gathered and asked again.
-async fn retry_after(run: Run, retries: u32, message: String) {
+async fn retry_after(run: Run, retries: u32, message: String, wait: std::time::Duration) {
     let attempt = run.retried;
     let mut detail = Map::new();
     detail.insert("attempt".to_string(), json!(attempt));
@@ -2012,13 +2039,8 @@ async fn retry_after(run: Run, retries: u32, message: String) {
         detail,
     )
     .await;
-    // Backoff 2 s, 4 s, 8 s …; tests use a few milliseconds. A timer, not a wait on
-    // anyone: a `stop` meanwhile ends the pass, and nothing is asked again.
-    let wait = if cfg!(test) {
-        std::time::Duration::from_millis(5)
-    } else {
-        std::time::Duration::from_secs(1u64 << attempt)
-    };
+    // A timer, not a wait on anyone: a `stop` meanwhile ends the pass, and nothing is
+    // asked again.
     tokio::time::sleep(wait).await;
     if !crate::life::is_current(&run.kernel, &run.self_id, run.epoch) {
         return;
@@ -2344,6 +2366,36 @@ pub(crate) fn incoming_parent(text: &str, origin: &str, own: &str) -> Option<i64
         return None;
     }
     crate::route::header::reply(crate::grammar::Grammar::shipped(), text)?.up
+}
+
+#[cfg(test)]
+mod retry_wait_tests {
+    use super::retry_wait;
+    use std::time::Duration;
+
+    /// The wait before a retry is the longer of the backoff and what the server stated;
+    /// a stated wait over the limit is not waited out (#1320).
+    #[test]
+    fn the_wait_is_the_longer_of_the_backoff_and_the_stated_one_up_to_the_limit() {
+        let secs = Duration::from_secs;
+        let max = crate::constants::RETRY_AFTER_MAX_SECS;
+        assert_eq!(max, 120);
+        for (backoff, stated, want) in [
+            (2, None, Some(2)),
+            (2, Some(40), Some(40)),
+            (8, Some(1), Some(8)),
+            (4, Some(0), Some(4)),
+            (2, Some(max), Some(max)),
+            (2, Some(max + 1), None),
+            (32, Some(3600), None),
+        ] {
+            assert_eq!(
+                retry_wait(secs(backoff), stated),
+                want.map(secs),
+                "{backoff} {stated:?}"
+            );
+        }
+    }
 }
 
 #[cfg(test)]

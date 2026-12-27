@@ -30,6 +30,8 @@ pub(crate) enum ScriptEvent {
     /// The endpoint answered this HTTP status, classed by the shared classifier
     /// ([`crate::provider::http_class`]) as every backend classes it.
     HttpFail(u16),
+    /// The same, its answer carrying this `Retry-After` header.
+    HttpFailAfter(u16, &'static str),
     /// An `error` object the provider sent inside a 200 stream, after the tokens before
     /// it ([`ProviderError::in_stream_error`], classed by its `type`).
     InStream(Value),
@@ -186,6 +188,11 @@ impl Provider for MockProvider {
                     "mock_backend: answered HTTP {code}"
                 ))
                 .for_status(code))),
+                ScriptEvent::HttpFailAfter(code, header) => Some(Err(ProviderError::raised(
+                    format!("mock_backend: answered HTTP {code}"),
+                )
+                .for_status(code)
+                .stated_wait(Some(header)))),
                 ScriptEvent::InStream(err) => {
                     Some(Err(ProviderError::in_stream_error("mock_backend", &err)))
                 }

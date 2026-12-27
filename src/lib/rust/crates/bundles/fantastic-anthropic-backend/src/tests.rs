@@ -4416,3 +4416,27 @@ async fn a_failed_read_of_the_limits_reaches_the_chat_with_its_class() {
         assert!(seen.contains(want), "{id}: {seen}");
     }
 }
+
+/// A 429 THAT STATES A WAIT carries it on the error (#1320): its `Retry-After` in seconds;
+/// an answer with no such header, or an unreadable one, states none.
+#[tokio::test]
+async fn a_429_carries_the_wait_its_retry_after_states() {
+    for (header, want) in [(Some("7"), Some(7)), (Some("soon"), None), (None, None)] {
+        let server = MockServer::start().await;
+        let mut answer = ResponseTemplate::new(429).set_body_string(r#"{"error": "busy"}"#);
+        if let Some(h) = header {
+            answer = answer.insert_header("retry-after", h);
+        }
+        Mock::given(method("POST"))
+            .respond_with(answer)
+            .mount(&server)
+            .await;
+        let ep = format!("{}/v1/messages", server.uri());
+        let e = pass_error(&provider(&ep, Arc::new(NoKey))).await;
+        assert_eq!(
+            (e.is_transient(), e.retry_after),
+            (true, want),
+            "{header:?}: {e}"
+        );
+    }
+}

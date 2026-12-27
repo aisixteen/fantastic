@@ -131,6 +131,55 @@ pub fn reason_class(reason: Option<&str>) -> ErrorClass {
     }
 }
 
+/// THE WAIT A SERVER STATES in a `Retry-After` header, in whole seconds from `now`: the
+/// header's seconds (`120`), or its HTTP date (`Wed, 21 Oct 2015 07:28:00 GMT`), a date
+/// already past being no wait. A value in neither form counts as absent.
+#[must_use]
+pub fn retry_after(header: Option<&str>, now: std::time::SystemTime) -> Option<u64> {
+    let value = header?.trim();
+    if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) {
+        return value.parse().ok();
+    }
+    let at = http_date(value)?;
+    let now = now.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    Some(at.saturating_sub(now))
+}
+
+/// The seconds since the epoch an HTTP date names (`Wed, 21 Oct 2015 07:28:00 GMT`, the
+/// one form a server may send); `None` for anything else.
+fn http_date(value: &str) -> Option<u64> {
+    let (_weekday, rest) = value.split_once(", ")?;
+    let mut parts = rest.split(' ');
+    let day: u64 = parts.next()?.parse().ok()?;
+    let month = 1 + [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ]
+    .iter()
+    .position(|m| Some(*m) == parts.clone().next())? as u64;
+    parts.next();
+    let year: u64 = parts.next()?.parse().ok()?;
+    let mut clock = parts.next()?.split(':');
+    let mut unit = |max: u64| -> Option<u64> {
+        let n: u64 = clock.next()?.parse().ok()?;
+        (n <= max).then_some(n)
+    };
+    let (h, m, sec) = (unit(23)?, unit(59)?, unit(60)?);
+    if parts.next() != Some("GMT") || parts.next().is_some() || clock.next().is_some() {
+        return None;
+    }
+    if year < 1970 || !(1..=31).contains(&day) {
+        return None;
+    }
+    // the days from 1970-01-01 to the date, in the proleptic Gregorian calendar
+    let y = if month <= 2 { year - 1 } else { year };
+    let (era, yoe) = (y / 400, y % 400);
+    let mp = (month + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = (era * 146_097 + doe).checked_sub(719_468)?;
+    Some(days * 86_400 + h * 3600 + m * 60 + sec)
+}
+
 /// The kind of a request a `cancel` ended ([`ProviderError::cancelled`]).
 pub const CANCELLED: &str = "CancelledError";
 /// The kind of a request its deadline ended ([`ProviderError::timed_out`]).
@@ -149,6 +198,9 @@ pub struct ProviderError {
     pub kind: &'static str,
     /// What the failure means for the chain: retried, given up on, or a retry pass.
     pub class: ErrorClass,
+    /// The seconds the server asked the caller to hold off for (its `Retry-After`,
+    /// [`retry_after`]); `None`: it stated none.
+    pub retry_after: Option<u64>,
 }
 
 impl ProviderError {
@@ -158,6 +210,7 @@ impl ProviderError {
             message: message.into(),
             kind: "RuntimeError",
             class: ErrorClass::Pass,
+            retry_after: None,
         }
     }
 
@@ -168,6 +221,7 @@ impl ProviderError {
             message: message.into(),
             kind: "RuntimeError",
             class: ErrorClass::Transient,
+            retry_after: None,
         }
     }
 
@@ -177,6 +231,7 @@ impl ProviderError {
             message: message.into(),
             kind: "RuntimeError",
             class: ErrorClass::Permanent(code),
+            retry_after: None,
         }
     }
 
@@ -187,6 +242,7 @@ impl ProviderError {
             message: message.into(),
             kind: CANCELLED,
             class: ErrorClass::Pass,
+            retry_after: None,
         }
     }
 
@@ -200,6 +256,7 @@ impl ProviderError {
             ),
             kind: TIMED_OUT,
             class: ErrorClass::Pass,
+            retry_after: None,
         }
     }
 
@@ -222,6 +279,7 @@ impl ProviderError {
             message: message.into(),
             kind: "ValueError",
             class: ErrorClass::Pass,
+            retry_after: None,
         }
     }
 
@@ -233,6 +291,14 @@ impl ProviderError {
         self
     }
 
+    /// This failure, with the wait the endpoint's error answer stated in its `Retry-After`
+    /// header (`header`: its value, when it has one and it is text): [`retry_after`].
+    #[must_use]
+    pub fn stated_wait(mut self, header: Option<&str>) -> Self {
+        self.retry_after = retry_after(header, std::time::SystemTime::now());
+        self
+    }
+
     /// An error the provider sent INSIDE a 200 stream (after the HTTP status), classed by
     /// the `kind` (Anthropic `error.type`, Responses `code`) it names it by: [`in_stream_class`].
     /// Issue #945: a server fault mid-stream is the load, not this request.
@@ -241,6 +307,7 @@ impl ProviderError {
             message: message.into(),
             kind: "RuntimeError",
             class: in_stream_class(kind),
+            retry_after: None,
         }
     }
 
@@ -371,6 +438,67 @@ pub async fn within<F: std::future::Future>(idle: Duration, fut: F) -> Result<F:
     tokio::time::timeout(idle, fut).await.map_err(|_| Stalled {
         idle_secs: idle.as_secs_f64(),
     })
+}
+
+#[cfg(test)]
+mod retry_after_tests {
+    use super::*;
+    use std::time::{Duration, UNIX_EPOCH};
+
+    /// 2015-10-21 07:28:00 GMT.
+    const THEN: u64 = 1_445_412_480;
+
+    #[test]
+    fn a_stated_wait_is_read_as_seconds_or_as_a_date() {
+        let now = UNIX_EPOCH + Duration::from_secs(THEN - 40);
+        for (header, want) in [
+            (Some("40"), Some(40)),
+            (Some(" 7 "), Some(7)),
+            (Some("0"), Some(0)),
+            (Some("Wed, 21 Oct 2015 07:28:00 GMT"), Some(40)),
+            // a date already past is no wait
+            (Some("Tue, 20 Oct 2015 07:28:00 GMT"), Some(0)),
+            (Some("Thu, 01 Jan 1970 00:00:00 GMT"), Some(0)),
+            (Some("Sat, 24 Oct 2015 07:28:00 GMT"), Some(40 + 3 * 86_400)),
+            (
+                Some("Mon, 29 Feb 2016 00:00:00 GMT"),
+                Some(1_456_704_000 - THEN + 40),
+            ),
+            (None, None),
+        ] {
+            assert_eq!(retry_after(header, now), want, "{header:?}");
+        }
+    }
+
+    #[test]
+    fn an_unreadable_stated_wait_counts_as_absent() {
+        let now = UNIX_EPOCH + Duration::from_secs(THEN);
+        for header in [
+            "",
+            "soon",
+            "-5",
+            "1.5",
+            "40s",
+            "99999999999999999999999",
+            "Wed, 21 Oct 2015 07:28:00",
+            "Wed, 21 Oct 2015 07:28:00 PST",
+            "Wed, 21 Okt 2015 07:28:00 GMT",
+            "Wed, 21 Oct 2015 25:28:00 GMT",
+            "21 Oct 2015 07:28:00 GMT",
+            "Wednesday, 21-Oct-15 07:28:00 GMT",
+        ] {
+            assert_eq!(retry_after(Some(header), now), None, "{header:?}");
+        }
+    }
+
+    #[test]
+    fn a_failure_keeps_the_wait_its_answer_stated() {
+        let e = ProviderError::raised("x")
+            .for_status(429)
+            .stated_wait(Some("12"));
+        assert_eq!((e.is_transient(), e.retry_after), (true, Some(12)));
+        assert_eq!(ProviderError::raised("x").for_status(429).retry_after, None);
+    }
 }
 
 #[cfg(test)]

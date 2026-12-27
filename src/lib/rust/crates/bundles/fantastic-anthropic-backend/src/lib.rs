@@ -902,6 +902,11 @@ impl Provider for AnthropicProvider {
         })?;
         let status = resp.status().as_u16();
         if status >= 400 {
+            let stated = resp
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string);
             let detail: String = resp
                 .text()
                 .await
@@ -926,7 +931,8 @@ impl Provider for AnthropicProvider {
                     ("detail", &detail),
                 ],
             ))
-            .for_status(status));
+            .for_status(status)
+            .stated_wait(stated.as_deref()));
         }
         Ok(consume_sse(
             resp,
@@ -1134,6 +1140,7 @@ impl SseState {
             message: e.to_string(),
             kind: "JSONDecodeError",
             class: fantastic_ai::provider::ErrorClass::Pass,
+            retry_after: None,
         })?;
         match evt.get("type").and_then(Value::as_str).unwrap_or("") {
             "message_start" => {
