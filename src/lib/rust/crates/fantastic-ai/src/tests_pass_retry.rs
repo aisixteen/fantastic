@@ -1990,3 +1990,189 @@ async fn a_thinking_cut_beside_a_slip_tells_the_bad_block() {
     assert!(why.contains("[malformed call — nothing ran]"), "{why}");
     assert!(!why.contains("the other calls ran"), "{why}");
 }
+
+// ─── an answer cut at the output limit (#1320) ──────────────────────────────────────
+
+/// The error a provider fails a cut main pass with.
+const CUT: &str = "mock_backend: the pass was cut at max_tokens=64 (finish_reason=length) — it did not finish; raise the chat's max_tokens, or lower its effort";
+
+/// A chat of the `form` call form whose first answer is `text`, cut at the output limit;
+/// every later pass is `done`. Its script, its rows (traces left out) and its statuses
+/// (`phase`, `detail`), once it went quiet.
+async fn cut_answer(
+    tmp: &TempDir,
+    form: &str,
+    text: &str,
+) -> (Arc<MockScript>, Vec<Value>, Vec<(String, Value)>) {
+    let (kernel, a) = mk_kernel(tmp, "tr_cut").await;
+    let r = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
+            AgentId::from("kernel_state"),
+            json!({"type": "update_agent", "id": a.as_str(), "call_form": form}),
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
+    assert!(r.get("error").is_none(), "{r}");
+    let done = crate::dialect::written::done(form);
+    let s = script_as(
+        &a,
+        PLAIN,
+        vec![
+            vec![
+                ScriptEvent::Token(text.to_string()),
+                ScriptEvent::Cut(CUT.to_string()),
+            ],
+            pass(done.clone()),
+            pass(done),
+        ],
+    );
+    let mut rx = watch(&kernel, &a).await;
+    send_go(&kernel, &a).await;
+    assert!(crate::tests::settle(&kernel).await);
+    let rows = store_rows(&kernel, &a)
+        .await
+        .into_iter()
+        .filter(|r| r["kind"] != json!("trace"))
+        .collect();
+    let mut statuses = Vec::new();
+    while let Some(v) = rx.try_recv() {
+        let p = v.into_payload();
+        if p["type"] == json!("status") {
+            let phase = p["phase"].as_str().unwrap_or_default().to_string();
+            statuses.push((phase, p["detail"].clone()));
+        }
+    }
+    (s, rows, statuses)
+}
+
+/// A whole `reflect` call and the start of a second one, as a chat of `form` writes them.
+fn whole_and_open(form: &str) -> (String, String) {
+    let whole =
+        crate::dialect::written::send(form, "kernel", json!({"type": "reflect", "tree": "none"}));
+    let second = crate::dialect::written::send(form, "kernel", json!({"type": "reflect"}));
+    let open = second[..second.len() * 2 / 3].to_string();
+    (whole, open)
+}
+
+/// AN ANSWER CUT AT THE OUTPUT LIMIT WITH A FINISHED CALL IN IT (#1320): the text stays,
+/// the finished call runs, the half-written one is named as not sent, and the agent goes
+/// on when the reply arrives. No error row, nothing asked again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cut_answer_runs_its_finished_call_and_the_agent_goes_on() {
+    let tmp = TempDir::new().unwrap();
+    let (whole, open) = whole_and_open("xml");
+    let (s, rows, statuses) = cut_answer(&tmp, "xml", &format!("{whole}\n{open}")).await;
+    assert_eq!(s.passes_served(), 2, "the reply's pass ran: {rows:#?}");
+    let kinds: Vec<&Value> = rows.iter().map(|r| &r["kind"]).collect();
+    assert!(
+        !kinds.contains(&&json!("error")) && !kinds.contains(&&json!("attempt")),
+        "{rows:#?}"
+    );
+    let answer = rows
+        .iter()
+        .find(|r| r["role"] == json!("assistant"))
+        .and_then(|r| r["content"].as_str())
+        .expect("the answer's row");
+    assert!(
+        answer.contains("reflect"),
+        "the finished call stays: {answer}"
+    );
+    assert!(
+        answer.contains("was not sent"),
+        "the cut call is named: {answer}"
+    );
+    let reply = rows.iter().any(|r| {
+        r["content"]
+            .as_str()
+            .is_some_and(|c| c.starts_with("[reply to"))
+    });
+    assert!(reply, "the finished call's reply arrived: {rows:#?}");
+    assert!(
+        statuses.iter().all(|(phase, _)| phase != "failed"),
+        "{statuses:?}"
+    );
+}
+
+/// AN ANSWER CUT AT THE OUTPUT LIMIT THAT DISPATCHED NOTHING (#1320): the pass ends failed
+/// with the provider's cut error, never done and never asked again; what was written so
+/// far is kept as an `attempt` row above the error row, which is the cut error alone. The
+/// json form runs nothing beside a half-written call, so its finished call does not count.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cut_answer_that_dispatched_nothing_fails_and_keeps_its_text() {
+    let (whole, open) = whole_and_open("xml");
+    let (json_whole, json_open) = whole_and_open("json");
+    let cases = [
+        ("a call left half written", "xml", open.clone(), &open[..20]),
+        (
+            "prose only",
+            "xml",
+            "I will now write the file and".to_string(),
+            "write the file",
+        ),
+        (
+            "json: a finished call beside a half-written one",
+            "json",
+            format!("{json_whole}\n{json_open}"),
+            "reflect",
+        ),
+    ];
+    let _ = whole;
+    for (name, form, text, kept) in cases {
+        let tmp = TempDir::new().unwrap();
+        let (s, rows, statuses) = cut_answer(&tmp, form, &text).await;
+        assert_eq!(s.passes_served(), 1, "{name}: asked again: {rows:#?}");
+        let at = |f: &dyn Fn(&Value) -> bool| rows.iter().position(f);
+        let attempt = at(&|r| r["kind"] == json!("attempt") && r["role"] == json!("assistant"))
+            .unwrap_or_else(|| panic!("{name}: no attempt row: {rows:#?}"));
+        let error = at(&|r| r["kind"] == json!("error"))
+            .unwrap_or_else(|| panic!("{name}: no error row: {rows:#?}"));
+        assert!(attempt < error, "{name}: {rows:#?}");
+        let stored = rows[attempt]["content"].as_str().unwrap_or_default();
+        assert!(stored.contains(kept), "{name}: {stored}");
+        assert_eq!(rows[error]["content"], json!(CUT), "{name}");
+        assert_eq!(
+            rows.iter()
+                .filter(|r| r["role"] == json!("assistant"))
+                .count(),
+            1,
+            "{name}: only the attempt: {rows:#?}"
+        );
+        let (last, detail) = statuses.last().expect("a status");
+        assert_eq!(last, "failed", "{name}: {statuses:?}");
+        assert_eq!(detail["error"], json!(CUT), "{name}");
+        assert!(
+            statuses.iter().all(|(p, _)| p != "done"),
+            "{name}: {statuses:?}"
+        );
+    }
+}
+
+/// A CUT INSIDE THE THINKING, nothing written outside it (#1320): the pass fails with the
+/// cut error as it did, and no row of the thinking is stored: the error row alone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cut_inside_the_thinking_stores_the_error_row_alone() {
+    let tmp = TempDir::new().unwrap();
+    let thinking = format!(
+        "{}let me think on and on",
+        crate::grammar::Grammar::shipped().think_open()
+    );
+    let (s, rows, statuses) = cut_answer(&tmp, "xml", &thinking).await;
+    assert_eq!(s.passes_served(), 1, "{rows:#?}");
+    assert!(
+        rows.iter().all(|r| r["role"] != json!("assistant")),
+        "{rows:#?}"
+    );
+    let error = rows
+        .iter()
+        .find(|r| r["kind"] == json!("error"))
+        .and_then(|r| r["content"].as_str())
+        .expect("the error row");
+    assert!(
+        error.contains(CUT) && error.contains("No answer was stored"),
+        "{error}"
+    );
+    assert_eq!(statuses.last().map(|(p, _)| p.as_str()), Some("failed"));
+}

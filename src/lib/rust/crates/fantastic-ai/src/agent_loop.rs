@@ -1057,8 +1057,8 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
         // a `stop` or a cancel ended this pass already: nothing of it is acted on
         return;
     }
-    let raw = match r {
-        Ok(raw) => raw,
+    let (raw, cut) = match r {
+        Ok(raw) => (raw, false),
         // THE KERNEL IS STOPPING and cut the request: no row says the messages were read,
         // the next start asks again
         Err(_) if rec.run.kernel.draining() => {
@@ -1087,6 +1087,17 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
             .await;
             return;
         }
+        // AN ANSWER CUT AT THE OUTPUT BOUND (#1320): the provider failed the pass and handed
+        // over what the model had written. With a finished call in it the answer stands:
+        // its text stays, that call runs and the agent goes on. With nothing to dispatch
+        // the pass fails with the provider's error, its text kept above the error row.
+        Err(mut e) if e.text.is_some() => {
+            let raw = e.text.take().unwrap_or_default();
+            if !dispatches(&raw, rec.cur().decl) {
+                return cut_failed(rec, &raw, e).await;
+            }
+            (raw, true)
+        }
         Err(e) => {
             // what the provider reported of it was billed: a thrown-away attempt's counts
             rec.cur().rejected(&rec.cur().provider.report());
@@ -1100,7 +1111,7 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     let report = rec.cur().report(Mode::Pass);
     // read in a clean fault scope: a report written for the model (its form, its hint) that
     // its call form refused fails the pass, nothing more is sent (no fallback, owner 2026-12-03)
-    let bound = crate::model_format::read::at_bound(report.stop_reason.as_deref());
+    let bound = cut || crate::model_format::read::at_bound(report.stop_reason.as_deref());
     // THE END OF THE ANSWER (#947): it ends at its first `done` or `stop`, or on a repeat
     let decl = rec.cur().decl;
     let ((mut read, repeated, kept_len, after), refused) =
@@ -1376,6 +1387,42 @@ async fn settled(mut rec: Box<PassRec>, r: Result<String, ProviderError>) {
     });
     rec.attempt += 1;
     ask(rec).await;
+}
+
+/// Whether the answer `raw`, cut at its output bound, dispatches anything: a finished call
+/// that acts, in an answer nothing else stops from running (a wrong block, our form's rule
+/// that nothing runs beside a half-written call, a report its call form refused).
+fn dispatches(raw: &str, decl: &crate::model_format::Decl) -> bool {
+    let (read, refused) = crate::model_format::map::capture(|| {
+        let (kept, _) = crate::model_format::end::settle(raw, decl);
+        crate::model_format::read::read_at(kept, decl, true)
+    });
+    refused.is_none() && read.bad.is_none() && !read.open && crate::route::acts(&read.text)
+}
+
+/// AN ANSWER CUT AT THE OUTPUT BOUND THAT DISPATCHED NOTHING (#1320): the pass fails with
+/// the provider's cut error, never asked again. What the model wrote outside its thinking
+/// is kept as an attempt, stored above the error row; a cut inside the thinking leaves
+/// nothing to keep, and the pass fails as any failed pass.
+async fn cut_failed(mut rec: Box<PassRec>, raw: &str, mut e: ProviderError) {
+    // what the provider reported of it was billed: a thrown-away attempt's counts
+    rec.cur().rejected(&rec.cur().provider.report());
+    let decl = rec.cur().decl;
+    let (kept, _) = crate::model_format::end::settle(raw, decl);
+    let answer = crate::model_format::read::answer_of(decl.dialect, kept);
+    let stored = !answer.trim().is_empty();
+    if stored {
+        crate::life::with_entry(&rec.run.kernel, &rec.run.self_id, rec.run.epoch, |c| {
+            c.reask
+                .push(json!({"role": "assistant", "content": answer}));
+        });
+    }
+    // marks the failure for its error row: the text is stored above it
+    e.text = stored.then(String::new);
+    let f = abort_parts(&rec.parts, e).await;
+    drop(rec.view.take());
+    let PassRec { run, .. } = *rec;
+    failed(run, f).await;
 }
 
 /// A check that re-asks the whole answer after all (`note`): nothing of it runs, so the
@@ -1809,7 +1856,8 @@ fn failed(run: Run, f: GenFailure) -> futures_util::future::BoxFuture<'static, (
                 )
                 .and_then(|v| v.as_i64())
                 .unwrap_or(0) as u32;
-            let retried = matches!(&f, GenFailure::Provider(pe) if pe.is_transient() && run.retried < retries);
+            let retried = matches!(&f, GenFailure::Provider(pe) if pe.is_transient() && run.retried < retries
+                && retry_wait(backoff(run.retried + 1), pe.retry_after).is_some());
             if !retried && run.observe.is_some() {
                 crate::life::end(&run.kernel, &run.self_id, run.epoch);
                 observed(&mut run, Err(f.clone()));
@@ -1837,8 +1885,13 @@ fn failed(run: Run, f: GenFailure) -> futures_util::future::BoxFuture<'static, (
                     .and_then(|v| v.as_i64())
                     .expect("transport_retries declares its default")
                     as u32;
-                if pe.is_transient() && run.retried < retries {
-                    return retry(run, pe.message).await;
+                // a link failure with a retry left is retried after its wait; a stated wait
+                // too long to hold off for fails the pass as with no retry left
+                let wait = (pe.is_transient() && run.retried < retries)
+                    .then(|| retry_wait(backoff(run.retried + 1), pe.retry_after))
+                    .flatten();
+                if let Some(wait) = wait {
+                    return retry(run, pe.message, wait).await;
                 }
                 // a timeout's detail is its `reason` and the auto-fills, nothing else
                 let d = if pe.is_timed_out() {
@@ -1856,7 +1909,12 @@ fn failed(run: Run, f: GenFailure) -> futures_util::future::BoxFuture<'static, (
                 // stores nothing.
                 if pe.kind != "ValueError" {
                     let mut rows = attempts(&run);
-                    rows.push(failed_row(&run, &pe.message));
+                    // a cut answer's text is stored above: its row is the cut error alone
+                    rows.push(if pe.text.is_some() {
+                        cut_row(&run, &pe.message)
+                    } else {
+                        failed_row(&run, &pe.message)
+                    });
                     crate::steps::append(&self_id, &kernel, &rows, run, move |run, r| async move {
                         if let Err(e) = r {
                             fantastic_kernel::elog!(
@@ -1961,9 +2019,30 @@ async fn told(run: Run, why: String, permanent: bool) {
     crate::life::end(kernel, self_id, run.epoch);
 }
 
+/// The backoff before retry `attempt` (1-based): 2 s, 4 s, 8 s …; tests use a few
+/// milliseconds.
+fn backoff(attempt: u32) -> std::time::Duration {
+    if cfg!(test) {
+        std::time::Duration::from_millis(5)
+    } else {
+        std::time::Duration::from_secs(1u64 << attempt)
+    }
+}
+
+/// THE WAIT BEFORE A RETRY of the link (#1320): the longer of its `backoff` and the wait
+/// the server `stated` (seconds, its `Retry-After`). `None`: the server stated more than
+/// [`crate::constants::RETRY_AFTER_MAX_SECS`], which is not waited out.
+fn retry_wait(backoff: std::time::Duration, stated: Option<u64>) -> Option<std::time::Duration> {
+    match stated {
+        Some(secs) if secs > crate::constants::RETRY_AFTER_MAX_SECS => None,
+        Some(secs) => Some(backoff.max(std::time::Duration::from_secs(secs))),
+        None => Some(backoff),
+    }
+}
+
 /// A LINK FAILURE, RETRIED (#198 part 2): a visible notice row, the `retrying` status,
-/// a short backoff, then the pass assembled and asked again.
-async fn retry(mut run: Run, message: String) {
+/// its wait ([`retry_wait`]), then the pass assembled and asked again.
+async fn retry(mut run: Run, message: String, wait: std::time::Duration) {
     let retries = crate::record::ai::RECORD
         .get(
             &crate::helpers::agent_meta(&run.self_id, &run.kernel),
@@ -1990,14 +2069,14 @@ async fn retry(mut run: Run, message: String) {
     // the visible notice row is a step; the retry goes on once the store took it
     let (k, me) = (Arc::clone(&run.kernel), run.self_id.clone());
     crate::steps::append(&me, &k, &[row], run, move |run, _| async move {
-        retry_after(run, retries, message).await;
+        retry_after(run, retries, message, wait).await;
     })
     .await;
 }
 
-/// The retry's notice is stored: `retrying` said, a short backoff, then the pass
+/// The retry's notice is stored: `retrying` said, the `wait`, then the pass
 /// gathered and asked again.
-async fn retry_after(run: Run, retries: u32, message: String) {
+async fn retry_after(run: Run, retries: u32, message: String, wait: std::time::Duration) {
     let attempt = run.retried;
     let mut detail = Map::new();
     detail.insert("attempt".to_string(), json!(attempt));
@@ -2012,13 +2091,8 @@ async fn retry_after(run: Run, retries: u32, message: String) {
         detail,
     )
     .await;
-    // Backoff 2 s, 4 s, 8 s …; tests use a few milliseconds. A timer, not a wait on
-    // anyone: a `stop` meanwhile ends the pass, and nothing is asked again.
-    let wait = if cfg!(test) {
-        std::time::Duration::from_millis(5)
-    } else {
-        std::time::Duration::from_secs(1u64 << attempt)
-    };
+    // A timer, not a wait on anyone: a `stop` meanwhile ends the pass, and nothing is
+    // asked again.
     tokio::time::sleep(wait).await;
     if !crate::life::is_current(&run.kernel, &run.self_id, run.epoch) {
         return;
@@ -2048,6 +2122,19 @@ fn failed_row(run: &Run, reason: &str) -> Value {
         "role": "user",
         "kind": "error",
         "content": crate::REFUSALS.render("loop.pass_failed", &[("reason", reason)]),
+        "id": run.kernel.mint_id(),
+        "parent": run.parent,
+    })
+}
+
+/// The error row of a pass whose answer was cut at the output bound with nothing dispatched
+/// (#1320): the provider's cut error as it wrote it. The answer's text is the attempt row
+/// above it, so the row does not say that no answer was stored.
+fn cut_row(run: &Run, error: &str) -> Value {
+    json!({
+        "role": "user",
+        "kind": "error",
+        "content": error,
         "id": run.kernel.mint_id(),
         "parent": run.parent,
     })
@@ -2344,6 +2431,36 @@ pub(crate) fn incoming_parent(text: &str, origin: &str, own: &str) -> Option<i64
         return None;
     }
     crate::route::header::reply(crate::grammar::Grammar::shipped(), text)?.up
+}
+
+#[cfg(test)]
+mod retry_wait_tests {
+    use super::retry_wait;
+    use std::time::Duration;
+
+    /// The wait before a retry is the longer of the backoff and what the server stated;
+    /// a stated wait over the limit is not waited out (#1320).
+    #[test]
+    fn the_wait_is_the_longer_of_the_backoff_and_the_stated_one_up_to_the_limit() {
+        let secs = Duration::from_secs;
+        let max = crate::constants::RETRY_AFTER_MAX_SECS;
+        assert_eq!(max, 120);
+        for (backoff, stated, want) in [
+            (2, None, Some(2)),
+            (2, Some(40), Some(40)),
+            (8, Some(1), Some(8)),
+            (4, Some(0), Some(4)),
+            (2, Some(max), Some(max)),
+            (2, Some(max + 1), None),
+            (32, Some(3600), None),
+        ] {
+            assert_eq!(
+                retry_wait(secs(backoff), stated),
+                want.map(secs),
+                "{backoff} {stated:?}"
+            );
+        }
+    }
 }
 
 #[cfg(test)]

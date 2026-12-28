@@ -1708,6 +1708,11 @@ async fn a_dropped_stream_is_a_link_failure_and_an_incomplete_answer_is_not() {
         [true, true, false],
         "{broken} / {closed} / {incomplete}"
     );
+    // only the pass cut at its output bound hands its text over (#1320)
+    assert_eq!(
+        [&broken, &closed, &incomplete].map(|e| e.text.is_some()),
+        [false, false, true]
+    );
 }
 
 /// The body one pass of a provider with the record fields `extra` sends.
@@ -1779,4 +1784,31 @@ async fn a_request_cut_in_mid_stream_is_counted() {
     drop(s);
     let n = fantastic_ai::usage::now(&kernel, "cut", BACKEND);
     assert_eq!(n["requests"], json!(1), "{n}");
+}
+
+/// A 429 THAT STATES A WAIT carries it on the error (#1320): its `Retry-After` in seconds;
+/// an answer with no such header, or an unreadable one, states none.
+#[tokio::test]
+async fn a_429_carries_the_wait_its_retry_after_states() {
+    for (header, want) in [(Some("7"), Some(7)), (Some("soon"), None), (None, None)] {
+        let server = MockServer::start().await;
+        let mut answer = ResponseTemplate::new(429).set_body_string(r#"{"error": "busy"}"#);
+        if let Some(h) = header {
+            answer = answer.insert_header("retry-after", h);
+        }
+        Mock::given(method("POST"))
+            .respond_with(answer)
+            .mount(&server)
+            .await;
+        let p = provider(format!("{}/v1/responses", server.uri()), 64, Map::new());
+        let e = match p.chat(&msgs(), None).await {
+            Ok(_) => panic!("chat must refuse an HTTP 429"),
+            Err(e) => e,
+        };
+        assert_eq!(
+            (e.is_transient(), e.retry_after),
+            (true, want),
+            "{header:?}: {e}"
+        );
+    }
 }

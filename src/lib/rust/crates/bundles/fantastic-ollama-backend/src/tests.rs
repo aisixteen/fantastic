@@ -1702,3 +1702,85 @@ async fn a_request_cut_in_mid_stream_is_counted() {
     let n = fantastic_ai::usage::now(&kernel, "cut", BACKEND);
     assert_eq!(n["requests"], json!(1), "{n}");
 }
+
+/// A 429 THAT STATES A WAIT carries it on the error (#1320): its `Retry-After` in seconds;
+/// an answer with no such header, or an unreadable one, states none.
+#[tokio::test]
+async fn a_429_carries_the_wait_its_retry_after_states() {
+    for (header, want) in [(Some("7"), Some(7)), (Some("soon"), None), (None, None)] {
+        let server = MockServer::start().await;
+        let mut answer = ResponseTemplate::new(429).set_body_string(r#"{"error": "busy"}"#);
+        if let Some(h) = header {
+            answer = answer.insert_header("retry-after", h);
+        }
+        Mock::given(method("POST"))
+            .respond_with(answer)
+            .mount(&server)
+            .await;
+        let meta = json!({"endpoint": server.uri(), "model": "test-model"});
+        let p = build_provider_with(
+            meta.as_object().cloned().unwrap(),
+            Arc::new(crate::tests_server::NoKey),
+            Default::default(),
+        );
+        let e = match p
+            .chat(&[json!({"role": "user", "content": "hi"})], None)
+            .await
+        {
+            Ok(_) => panic!("chat must refuse an HTTP 429"),
+            Err(e) => e,
+        };
+        assert_eq!(
+            (e.is_transient(), e.retry_after),
+            (true, want),
+            "{header:?}: {e}"
+        );
+    }
+}
+
+/// A MAIN PASS CUT AT ITS BOUND FAILS, NAMING THE CUT (#1320): `done_reason: length` on a
+/// pass that named no bound of its own is the error every backend raises, marked to take
+/// the text streamed before it; a side call that stopped at its own bound is its answer.
+#[tokio::test]
+async fn a_main_pass_cut_at_its_bound_fails_naming_it() {
+    let server = MockServer::start().await;
+    let body = concat!(
+        r#"{"message": {"content": "Rivers form"}, "done": false}"#,
+        "\n",
+        r#"{"message": {"content": ""}, "done": true, "done_reason": "length"}"#,
+        "\n"
+    );
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(body))
+        .mount(&server)
+        .await;
+    let meta = json!({"endpoint": server.uri(), "model": "test-model", "max_tokens": 16});
+    let p = build_provider_with(
+        meta.as_object().cloned().unwrap(),
+        Arc::new(crate::tests_server::NoKey),
+        Default::default(),
+    );
+    let mut ends = Vec::new();
+    for bound in [None, Some(16)] {
+        let mut s = match p
+            .chat(&[json!({"role": "user", "content": "hi"})], bound)
+            .await
+        {
+            Ok(s) => s,
+            Err(e) => panic!("{}", e.message),
+        };
+        let (mut text, mut err) = (String::new(), None);
+        while let Some(ev) = s.next().await {
+            match ev {
+                Ok(ProviderEvent::Token(t)) => text.push_str(&t),
+                Err(e) => err = Some(e),
+            }
+        }
+        assert_eq!(text, "Rivers form");
+        ends.push(err);
+    }
+    let cut = ends[0].as_ref().expect("a cut main pass fails");
+    assert!(cut.message.contains("cut at max_tokens=16"), "{cut}");
+    assert!(cut.text.is_some() && !cut.is_transient());
+    assert!(ends[1].is_none(), "a side call's own bound is no failure");
+}

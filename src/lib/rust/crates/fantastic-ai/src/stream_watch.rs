@@ -184,7 +184,8 @@ impl Watch {
 /// THE ONE LOOP: `stream` read through `watch`. `each` gets every piece of text as it
 /// comes (and the close of a thinking span the cap ended). The text read, with what had come
 /// after the answer's end, and why it was dropped early; a wire error (a stall among them)
-/// ends it as that error.
+/// ends it as that error. The error of a pass cut at its output bound takes the text read
+/// before it with it ([`ProviderError::cut`]).
 pub(crate) async fn read<F, Fut>(
     mut stream: ProviderStream,
     mut watch: Watch,
@@ -205,7 +206,15 @@ where
             break Some(why);
         };
         let Some(ev) = next else { break None };
-        let ProviderEvent::Token(t) = ev?;
+        let ProviderEvent::Token(t) = match ev {
+            Ok(ev) => ev,
+            Err(mut e) => {
+                if e.text.is_some() {
+                    e.text = Some(std::mem::take(&mut watch.text) + &watch.after);
+                }
+                return Err(e);
+            }
+        };
         each(t.clone()).await;
         match watch.token(&t) {
             Some(Why::Thinking) => {
