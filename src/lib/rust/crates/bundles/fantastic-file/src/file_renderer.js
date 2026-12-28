@@ -306,6 +306,31 @@ export function render(h, vm) {
   h.body.appendChild(well);
 }
 
+/** The key the open folders of folder view `id` are kept under. */
+const openKey = (id) => "fantastic:files:" + id + ":open";
+
+/** The tree's `state` and `persist` for folder view `id`: which folders are open, kept in `store`
+ *  (the browser's, null: none), never in a record. A store that refuses is the same as none. */
+export function openFolders(store, id) {
+  let expanded = [];
+  try {
+    const kept = JSON.parse(store.getItem(openKey(id)));
+    if (Array.isArray(kept)) expanded = kept.filter((p) => typeof p === "string");
+  } catch {
+    /* nothing kept, or nonsense */
+  }
+  return {
+    state: { expanded },
+    persist: (s) => {
+      try {
+        store.setItem(openKey(id), JSON.stringify(s.expanded));
+      } catch {
+        /* a browser that keeps nothing */
+      }
+    },
+  };
+}
+
 export function mount(ctx) {
   const PATH = {{path}};
   const KIND = {{kind}};
@@ -313,7 +338,14 @@ export function mount(ctx) {
   if (vm.service !== null) {
     // the view's change relay first: the services hear the bridge's changes as its emits
     vm.relay();
-    const off = vm.service(ctx, vm.serviceOptions);
+    let store = null;
+    try {
+      store = localStorage;
+    } catch {
+      /* a browser that keeps nothing */
+    }
+    const kept = KIND === "folder" ? openFolders(store, ctx.id) : {};
+    const off = vm.service(ctx, { ...vm.serviceOptions, ...kept });
     return () => {
       off();
       vm.dispose();

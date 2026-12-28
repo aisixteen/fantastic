@@ -13,13 +13,14 @@ import { fakeAgent, fakeKernel, fakePage, flush } from "./testkit.js";
 
 const SRC = new URL("../../../../lib/rust/crates/bundles/fantastic-file/src/", import.meta.url);
 let FileVM;
+let openFolders;
 
 before(async () => {
   const head = readFileSync(new URL("file_head.mjs", SRC), "utf8").replaceAll("export ", "");
   const code = readFileSync(new URL("file_renderer.js", SRC), "utf8").replace("/*{{head}}*/", head).replace("{{kind}}", '"file"').replace("{{path}}", '"src/a.txt"');
   const file = join(mkdtempSync(join(tmpdir(), "file_renderer_")), "file_renderer.mjs");
   writeFileSync(file, code);
-  ({ FileVM } = await import(pathToFileURL(file).href));
+  ({ FileVM, openFolders } = await import(pathToFileURL(file).href));
 });
 
 const lines = (from, n, total) => ({ lines: Array.from({ length: n }, (_, i) => ({ n: from + i + 1, text: `l${from + i + 1}` })), total });
@@ -171,4 +172,26 @@ test("a reconnect asks for the view's change relay again, before the read; on a 
   served.vm.relay();
   page.reconnect();
   assert.equal(served.kernel.sent("v1", "watch").length, 2);
+});
+
+// #222: the tree's open folders are the browser's, per folder view
+test("the open folders of a folder view are kept in the browser, per view, and brought back", () => {
+  const held = new Map();
+  const store = { getItem: (k) => held.get(k) ?? null, setItem: (k, v) => held.set(k, v) };
+  const first = openFolders(store, "tree_a");
+  assert.deepEqual(first.state, { expanded: [] });
+  first.persist({ expanded: ["docs", "src"], selected: "src/a.txt" });
+  assert.deepEqual(openFolders(store, "tree_a").state, { expanded: ["docs", "src"] });
+  assert.deepEqual(openFolders(store, "tree_b").state, { expanded: [] }, "another view has its own");
+});
+
+test("a browser that keeps nothing, or holds nonsense, starts with every folder closed", () => {
+  const refuses = () => {
+    throw new Error("denied");
+  };
+  for (const store of [null, { getItem: refuses, setItem: refuses }, { getItem: () => "{no json", setItem: refuses }, { getItem: () => '{"a":1}', setItem: refuses }]) {
+    const kept = openFolders(store, "t");
+    assert.deepEqual(kept.state, { expanded: [] });
+    kept.persist({ expanded: ["src"] });
+  }
 });
