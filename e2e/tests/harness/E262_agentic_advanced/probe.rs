@@ -208,13 +208,13 @@ async fn solve_cases(env: &Env, c: &mut Checks) -> Result<()> {
     let out = multisubai::play_solve(env, &Backend::scripted(&m.url(), MODEL), &knobs()).await?;
     c.need(out == Outcome::Fail(String::new()), format!("3b: the wrong code fails `the code is right`: {out:?}"));
     // each run's conversations outlive its kernel: every solver's own rows, a file each
-    let n = kept()?;
+    let n = kept("assistant")?;
     c.need(n == [2; SOLVERS.len()], format!("3: each solver's conversation is kept, one file per run: {n:?}"));
     Ok(())
 }
 
-/// Of each solver, how many runs so far kept a conversation it answered in.
-fn kept() -> Result<Vec<usize>> {
+/// Of each solver, how many runs so far kept a conversation with a message of `role` in it.
+fn kept(role: &str) -> Result<Vec<usize>> {
     let at = std::path::PathBuf::from(std::env::var("E2E_RUN_DIR")?).join("conversations");
     let files = fantastic_e2e::oslayer::walk(&at);
     Ok(SOLVERS
@@ -223,7 +223,7 @@ fn kept() -> Result<Vec<usize>> {
             files
                 .iter()
                 .filter(|f| f.file_name().is_some_and(|n| n == format!("{sid}.jsonl").as_str()))
-                .filter(|f| std::fs::read_to_string(f).is_ok_and(|t| t.contains("\"role\":\"assistant\"")))
+                .filter(|f| std::fs::read_to_string(f).is_ok_and(|t| t.contains(&format!("\"role\":\"{role}\""))))
                 .count()
         })
         .collect())
@@ -337,8 +337,9 @@ async fn build_cases(env: &Env, c: &mut Checks) -> Result<()> {
             c.need(out == Outcome::Fail(String::new()), format!("4b: a creator that never validates fails the wake check: {out:?}"));
         }
     }
-    // 4a's fleet is deleted before its kernel stops, 4b's is not: both are kept
-    let n = kept()?;
+    // 4a's fleet is deleted before its kernel stops, 4b's is not: both are kept. A deleted one's
+    // file ends at the last read before its delete, which may come before its first answer is read
+    let n = kept("user")?;
     c.need(n == [4; SOLVERS.len()], format!("4: a deleted solver's conversation is kept too: {n:?}"));
     Ok(())
 }
