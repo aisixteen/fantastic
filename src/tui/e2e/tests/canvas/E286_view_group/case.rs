@@ -192,8 +192,7 @@ async fn wide(rig: &mut Rig, pg: &Page, r: &mut Checks, info: &mut Map<String, V
         info.insert(
             format!("{tag} d_not_out"),
             json!({"leaf_still": ui.at(&[Q::of(gc, "leaf")]).present().await?, "overlay": ui.at(&[Q::part("dock-overlay")]).present().await?,
-                "group": rig.page_call(CANVAS, &group, json!({"type": "reflect"})).await?.get("layout"), "head": [h.x, h.y, h.w, h.h], "logs": pg.logs(),
-                "under_release": pg.js(&format!("(() => {{ const e = document.elementFromPoint({sx}, {}); return e ? [e.tagName, e.dataset.part ?? null, e.dataset.agent ?? null] : null; }})()", sy + 400.0)).await?}),
+                "group": rig.page_call(CANVAS, &group, json!({"type": "reflect"})).await?.get("layout"), "head": [h.x, h.y, h.w, h.h], "logs": pg.logs()}),
         );
     }
     r.set(&format!("{tag}: d1 a drag out leaves the cell on the canvas"), out);
