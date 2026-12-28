@@ -1,43 +1,59 @@
-//! E351 small_views_resume (#1251): the credential store's view, an MCP connector's view and the
-//! kernel list each show what changed while the page could not hear of it. A case of E155's
+//! E351 small_views_resume (#1251): the credential store's view, an MCP connector's view, a mail
+//! agent's view and the kernel list each show what changed while the page could not hear of it. A case of E155's
 //! Renderers group (#925), on the model of E306.
 //!
 //! Why whole product: the page's socket, the kernel's events and a peer's or a server's answers meet a view's own re-read only in a real page over a real host.
 //!
-//! The two cells are seeded at the group's launch ([`seeds`]): a credential store, and an MCP
-//! connector that reads its key there, which the page's `create` cannot give it. For each cell
+//! The three cells are seeded at the group's launch ([`seeds`]): a credential store, and an MCP
+//! connector and a mail agent that read their logins there. The page's `create` makes neither so. For each cell
 //! [`resume::resumes`] plays four changes made from outside the page, each one more than the view
 //! showed before: live; r1 while the page's socket is down; r2 while the page is deaf to events;
 //! r3 while the cell is closed.
 //!
 //! A change is, for the store, a value `set` on a declared ref: its field NAMES come to the view,
 //! and check 4 reads that no value ever did. For the connector it is a tool the fake server
-//! (`mocks::mcp`, E95's) lists from now on and the agent's own `boot`, which lists again.
+//! (`mocks::mcp`, E95's) lists from now on and the agent's own `boot`, which lists again. For the
+//! mail agent it is one more mail that waits for the person's approval ([`ask_to_send`]).
+//!
+//! Then the person answers (#697): in the canvas's cell the answer is refused, since the socket is
+//! the canvas's; on the mail agent's own page "Send" sends that one mail and "Do not send" drops
+//! the other ([`approve`]).
 //!
 //! The kernel list sits in the sidebar, is no cell, and stays mounted when hidden, so it has r1
 //! and r2 alone: a kernel that dials in ([`PeerKernel`], as a `ws_bridge` leg does) while
 //! the one before it goes away.
 
+use fantastic_e2e::browser::canvas::page_call;
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
 use fantastic_e2e::browser::reset;
 use fantastic_e2e::browser::resume;
 use fantastic_e2e::browser::rig::Rig;
 use fantastic_e2e::cdp::Page;
+use fantastic_e2e::mocks::mail::MailServer;
 use fantastic_e2e::mocks::mcp::Fake;
 use fantastic_e2e::ui::Ui;
 use fantastic_e2e::ws::PeerKernel;
 use fantastic_e2e::Result;
 use serde_json::{json, Map, Value};
+use std::sync::Mutex;
+use std::time::Duration;
+use tokio::task::JoinHandle;
 
 const CANVAS: &str = "canvas_root";
-/// The credential store, and the connector whose key it holds.
+/// The credential store, and the connector and the mail agent whose logins it holds.
 pub const CREDS: &str = "e351_creds";
 pub const MCP: &str = "e351_mcp";
+pub const MAIL: &str = "e351_mail";
 /// The kernel list's agent (the blueprint's).
 const KERNELS: &str = "kernels";
 /// The ref of the connector's key, and the key: made up, as every value here.
 const KEY_REF: &str = "e351/server";
 const KEY: &str = "e351-made-up-server-key";
+/// The ref of the mail login, the login, and the one address mail may go to.
+const LOGIN_REF: &str = "e351/mail";
+const ME: &str = "me@corp.test";
+const PASS: &str = "e351-made-up-mail-password";
+const ANN: &str = "ann@corp.test";
 
 /// The ref change `n` stores a value of, the field name it brings, and the value the view never shows.
 fn made_ref(n: usize) -> String {
@@ -55,35 +71,58 @@ fn tool(n: usize) -> String {
     format!("e351_tool_{n}")
 }
 
+/// The subject of the mail asked for at change `n`.
+fn subject(n: usize) -> String {
+    format!("e351 mail {n}")
+}
+
 /// The guid of the kernel that dials in at change `n`.
 fn kernel(n: usize) -> String {
     format!("e351{n}000-0000-4000-8000-00000000000{n}")
 }
 
-/// The fake MCP server: it lists no tool until a change offers one.
-///
-/// # Errors
-/// Its port cannot be bound.
-pub async fn server() -> Result<Fake> {
-    Fake::serving(KEY, Vec::new()).await
+/// The two servers the seeded agents use.
+pub struct Servers {
+    /// The fake MCP server: it lists no tool until a change offers one.
+    pub mcp: Fake,
+    /// The stand-in mail server, its inbox empty.
+    pub mail: MailServer,
 }
 
-/// The two cells: the store with every ref declared (a value is `set` in the case), and the
-/// connector with its line on the store, side by side.
-pub fn seeds(server: &Fake) -> Vec<Value> {
+/// Both servers, up.
+///
+/// # Errors
+/// A port cannot be bound.
+pub async fn servers() -> Result<Servers> {
+    Ok(Servers {
+        mcp: Fake::serving(KEY, Vec::new()).await?,
+        mail: MailServer::start(ME, PASS, vec![("INBOX", Vec::new())]).await?,
+    })
+}
+
+/// The three cells: the store with every ref declared (a value is `set` in the case), and the
+/// connector and the mail agent, each with its line on the store, side by side.
+pub fn seeds(servers: &Servers) -> Vec<Value> {
+    let at = |port: u16| json!({"host": "127.0.0.1", "port": port, "tls": false});
     let mut refs = Map::new();
     refs.insert(
         KEY_REF.into(),
-        json!({"host": format!("127.0.0.1:{}", server.server.port)}),
+        json!({"host": format!("127.0.0.1:{}", servers.mcp.server.port)}),
     );
+    refs.insert(LOGIN_REF.into(), json!({"host": "127.0.0.1"}));
     for n in 1..=4 {
         refs.insert(made_ref(n), json!({"host": "e351.invalid"}));
     }
     vec![
         json!({"id": CREDS, "handler_module": "credential_store.tools", "refs": refs, "x": 40, "y": 40, "w": 520, "h": 420}),
-        json!({"id": MCP, "handler_module": "mcp_client.tools", "url": server.url(),
+        json!({"id": MCP, "handler_module": "mcp_client.tools", "url": servers.mcp.url(),
                "credentials": {"store": CREDS, "ref": KEY_REF}, "can": {CREDS: {"call": ["get"]}},
                "x": 600, "y": 40, "w": 520, "h": 420}),
+        json!({"id": MAIL, "handler_module": "mail.tools",
+               "imap": at(servers.mail.imap_port), "smtp": at(servers.mail.smtp_port),
+               "mailboxes": ["INBOX"], "send_allow": [ANN],
+               "credentials": {"store": CREDS, "ref": LOGIN_REF}, "can": {CREDS: {"call": ["get"]}},
+               "x": 1160, "y": 40, "w": 480, "h": 800}),
     ]
 }
 
@@ -173,20 +212,100 @@ async fn kernel_list(rig: &Rig, pg: &Page) -> Result<(bool, bool)> {
     Ok((reconnect, dropped))
 }
 
+/// Ask for mail `n` from outside the page; returned once its question is open. The call runs on
+/// until the person answers.
+async fn ask_to_send(rig: &Rig, n: usize) -> Result<JoinHandle<Result<Value>>> {
+    let port = rig.port;
+    let mail = json!({"type": "send", "to": [ANN], "subject": subject(n), "text": "Noon is fine."});
+    let call = tokio::spawn(async move { page_call(port, CANVAS, MAIL, mail, 140.0).await });
+    let opened = fantastic_e2e::kernel_fx::until(Duration::from_secs(20), || async {
+        let q = told(rig, MAIL, json!({"type": "inquiries"})).await?;
+        Ok(q["inquiries"].to_string().contains(&subject(n)))
+    });
+    if opened.await? {
+        return Ok(call);
+    }
+    call.abort();
+    Err(format!("{MAIL}: {} never became a question", subject(n)).into())
+}
+
+/// The person answers the first two of the `calls` that wait: first in the canvas's cell, then on
+/// the mail agent's own page, each by the view's own button.
+async fn approve(
+    rig: &Rig,
+    server: &MailServer,
+    pg: &Page,
+    r: &mut Checks,
+    calls: Vec<JoinHandle<Result<Value>>>,
+) -> Result<()> {
+    let ui = Ui::new(pg);
+    let pressed = ui.cell(MAIL).press(&subject(1), "Send").await?;
+    let why = pressed
+        && pg
+            .until_fn(15.0, || shows(pg, MAIL, "only a person answers"))
+            .await?;
+    let open = told(rig, MAIL, json!({"type": "inquiries"})).await?;
+    r.set(
+        "E351: mail 4 an answer in the canvas's cell is refused: the view says why, the mail still waits and none was sent",
+        why && open["inquiries"].to_string().contains(&subject(1)) && server.smtp_sessions() == 0,
+    );
+    pg.open(&rig.url_of(MAIL)).await?;
+    let says = |text: String| async move { Ok(ui.agent_page_text().await?.contains(&text)) };
+    let drawn = pg.until_fn(30.0, || says(subject(2))).await?;
+    let mut calls = calls.into_iter();
+    let (Some(first), Some(second)) = (calls.next(), calls.next()) else {
+        return Err("fewer than two mails were asked for".into());
+    };
+    let sent = if drawn && ui.agent_page_press(&subject(1), "Send").await? {
+        first.await??
+    } else {
+        json!("no button to press")
+    };
+    let told_so = pg
+        .until_fn(15.0, || says("approved by mail page".into()))
+        .await?;
+    r.set(
+        "E351: mail 5 \"Send\" on the mail agent's own page sends that mail, and the view lists it as approved there",
+        sent["sent"] == true && told_so,
+    );
+    let dropped = if ui.agent_page_press(&subject(2), "Do not send").await? {
+        second.await??
+    } else {
+        json!("no button to press")
+    };
+    let gone = pg
+        .until_fn(15.0, || async { Ok(!says(subject(2)).await?) })
+        .await?;
+    let mails = server.sent();
+    r.set(
+        "E351: mail 6 \"Do not send\" drops the other: it is no longer listed, and the server got the approved mail alone",
+        dropped == json!({"sent": false})
+            && gone
+            && mails.len() == 1
+            && mails[0].rcpt == [ANN]
+            && mails[0].data.contains(&format!("Subject: {}\r\n", subject(1))),
+    );
+    // the two mails nobody answered wait until the host stops
+    calls.for_each(|c| c.abort());
+    Ok(())
+}
+
 async fn body(
     rig: &Rig,
-    server: &Fake,
+    servers: &Servers,
     pg: &Page,
     r: &mut Checks,
     info: &mut Map<String, Value>,
 ) -> Result<()> {
     let drawn = pg
         .until_fn(40.0, || async {
-            Ok(shows(pg, CREDS, &made_ref(1)).await? && shows(pg, MCP, "TOOLS · 0").await?)
+            Ok(shows(pg, CREDS, &made_ref(1)).await?
+                && shows(pg, MCP, "TOOLS · 0").await?
+                && shows(pg, MAIL, "nothing waiting").await?)
         })
         .await?;
     r.set(
-        "E351: 0 the store's refs and the connector with no tool are drawn",
+        "E351: 0 the store's refs, the connector with no tool and the mail agent with nothing waiting are drawn",
         drawn,
     );
     // the store: a value set on a declared ref brings the name of its field
@@ -214,7 +333,8 @@ async fn body(
         "E351: credentials 4 the view names every field and shows no value",
         (1..=4).all(|n| text.contains(&field(n)))
             && shown_values.is_empty()
-            && !markup.contains(KEY),
+            && !markup.contains(KEY)
+            && !markup.contains(PASS),
     );
     // the connector: a tool the server lists from now on, listed again by the agent's `boot`
     let found = resume::resumes(
@@ -223,7 +343,9 @@ async fn body(
         CANVAS,
         MCP,
         |n| async move {
-            server.offer(json!({"name": tool(n), "inputSchema": {"type": "object"}}));
+            servers
+                .mcp
+                .offer(json!({"name": tool(n), "inputSchema": {"type": "object"}}));
             told(rig, MCP, json!({"type": "boot"})).await.map(|_| ())
         },
         |n| async move { shows(pg, MCP, &tool(n)).await },
@@ -235,24 +357,54 @@ async fn body(
     let (reconnect, dropped) = kernel_list(rig, pg).await?;
     r.set("E351: kernel list r1 the page's socket dropped and came back: the list shows the kernel that came while it was down and not the one that went", reconnect);
     r.set("E351: kernel list r2 the server dropped events: the list shows the kernel that came meanwhile and not the one that went", dropped);
+    // the mail agent: one more mail that waits for the person
+    let calls = Mutex::new(Vec::new());
+    let found = resume::resumes(
+        rig,
+        pg,
+        CANVAS,
+        MAIL,
+        |n| {
+            let calls = &calls;
+            async move {
+                let call = ask_to_send(rig, n).await?;
+                calls.lock().map_err(|_| "a poisoned lock")?.push(call);
+                Ok(())
+            }
+        },
+        |n| async move { shows(pg, MAIL, &subject(n)).await },
+    )
+    .await?;
+    for (name, ok) in found.named("E351: mail r", "the mail agent's view") {
+        r.set(&name, ok);
+    }
+    let calls = calls.into_inner().map_err(|_| "a poisoned lock")?;
+    approve(rig, &servers.mail, pg, r, calls).await?;
     let errs = page_errors(&pg.logs());
     r.set("E351: 5 no page error", errs.is_empty());
     info.insert("page_errors".into(), json!(errs));
     Ok(())
 }
 
-/// The case: the connector's key set and its (empty) tool list read, then the page at
+/// The case: the mail login set, the connector's key set and its (empty) tool list read, then the page at
 /// 1700 x 1000, closed with its storage cleared ([`reset::clear_page`]).
 pub async fn case(
     rig: &mut Rig,
-    server: &Fake,
+    servers: &Servers,
     r: &mut Checks,
     info: &mut Map<String, Value>,
 ) -> Result<()> {
+    let login = json!({"username": ME, "password": PASS});
+    told(
+        rig,
+        CREDS,
+        json!({"type": "set", "ref": LOGIN_REF, "fields": login}),
+    )
+    .await?;
     set(rig, KEY_REF, "api_key", KEY).await?;
     told(rig, MCP, json!({"type": "boot"})).await?;
     let rp = rig.page(1700, 1000, &[]).await?;
-    let res = body(rig, server, &rp, r, info).await;
+    let res = body(rig, servers, &rp, r, info).await;
     reset::clear_page(rig, rp).await?;
     res
 }

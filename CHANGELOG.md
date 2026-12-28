@@ -5,7 +5,8 @@ the wire protocol and on-disk `.fantastic/` format may change between releases.
 
 ## [Unreleased]
 
-- Mail (#697): a person approves or refuses a waiting mail on the mail agent's own page, with "Send" and "Do not send"; no shipped program shows that page yet. The page is known by its socket alone, so a program on the same machine that opens that socket can approve too.
+- Fixed, canvas (#1251): a terminal whose connection dropped while the page was still attaching to it shows what its program printed meanwhile. It stayed as it was until the next reconnect.
+- Mail (#697): a person approves or refuses a waiting mail on the mail agent's own page, with "Send" and "Do not send". `fantastic` has the mail agent now (`mail.tools`); its page is `?canvas=<the agent's id>`. In a canvas's cell the same buttons are refused. The page is known by its socket alone, so a program on the same machine that opens that socket can approve too.
 - Fixed, terminal UI: with the root agent selected it read the kernel's log without a pause, about a thousand times a second, and every read added rows to that log.
 - Fixed, terminal UI (#512): the `@` and `/` palettes draw their last option; with one match nothing was shown, and "nothing matches" was cut short.
 - Fixed, canvas (#222): the folders open in a file tree are open again after a page reload.

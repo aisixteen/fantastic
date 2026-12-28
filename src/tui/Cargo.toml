@@ -95,6 +95,8 @@ fantastic-responses-backend = { path = "../lib/rust/crates/bundles/fantastic-res
 fantastic-py-agent = { path = "../lib/rust/crates/bundles/fantastic-py-agent" }
 # one remote MCP server as an agent: its tools are its verbs (the canvas's "MCP server")
 fantastic-mcp-client = { path = "../lib/rust/crates/bundles/fantastic-mcp-client" }
+# a mailbox as an agent; its page, where a person approves a waiting mail, is served here
+fantastic-mail = { path = "../lib/rust/crates/bundles/fantastic-mail" }
 fantastic-ai-core = { path = "../lib/rust/crates/bundles/fantastic-ai-core" }
 fantastic-ai = { path = "../lib/rust/crates/fantastic-ai" }
 # THE RATATUI VIEW: the JSON an agent ships for this shell, its parse and its draw (`panel/ratatui`).
