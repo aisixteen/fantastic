@@ -241,10 +241,10 @@ async fn the_model_starts_a_subagent_of_its_own() {
         "payload".into(),
         json!({"type": "subagent", "id": "sa_mkid", "fields": {"line_summaries": true}}),
     );
-    let answer = call_text("send", &args) + r#"{"name":"done","arguments":{}}"#;
+    let answer = call_text("send", &args);
     let s = script(
         &a,
-        vec![pass(&answer), pass(r#"{"name":"done","arguments":{}}"#)],
+        vec![pass(&answer), pass(r#"finished"#)],
         Duration::ZERO,
     );
     let _ = fantastic_kernel::test_support::send_settled(

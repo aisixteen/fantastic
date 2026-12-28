@@ -891,7 +891,7 @@ async fn sent_body_over(model: &str, extra: Value, max: i64, chat: Value, raw: V
         ))
         .mount(&srv)
         .await;
-    let mut events = vec![start(), text("{\"name\":\"done\",\"arguments\":{}}")];
+    let mut events = vec![start(), text("finished")];
     events.extend(stop("end_turn"));
     let asked = Arc::new(tokio::sync::Notify::new());
     Mock::given(method("POST"))
@@ -3573,10 +3573,7 @@ async fn chat_max_passes(
         .respond_with(ResponseTemplate::new(get_status).set_body_string(entry.to_string()))
         .mount(&srv)
         .await;
-    let mut events = vec![
-        start(),
-        text(&json!({"name": "done", "arguments": {}}).to_string()),
-    ];
+    let mut events = vec![start(), text("finished")];
     events.extend(stop("end_turn"));
     Mock::given(method("POST"))
         .and(path("/v1/messages"))
@@ -3690,7 +3687,7 @@ async fn an_empty_thinking_block_shows_thinking_and_the_call_runs() {
     let think_open = fantastic_ai::grammar::Grammar::shipped().think_open();
     let think_close = fantastic_ai::grammar::Grammar::shipped().think_close();
     const ID: &str = "hidden_think";
-    const ANSWER: &str = "ok {\"name\":\"done\",\"arguments\":{}}";
+    const ANSWER: &str = "ok";
     let mut events = vec![start()];
     events.extend(thought_block(0, &[""]));
     events.extend(text_block(1, ANSWER));
@@ -3796,7 +3793,7 @@ const GREY_PNG: &str =
 const TEXT_MODEL: &str = "claude-text-1";
 
 /// The scripted model of [`image_chat`]: a summary or fold task is answered with a summary,
-/// a context rebuild with an empty choice, every chat pass with the `done` call.
+/// a context rebuild with an empty choice, every chat pass with plain words.
 struct ScriptedModel;
 impl wiremock::Respond for ScriptedModel {
     fn respond(&self, req: &wiremock::Request) -> ResponseTemplate {
@@ -3806,7 +3803,7 @@ impl wiremock::Respond for ScriptedModel {
         } else if is_task_body(&body) {
             "SUMMARY".to_string()
         } else {
-            json!({"name": "done", "arguments": {}}).to_string()
+            "finished".to_string()
         };
         let mut events = vec![start(), text(&answer)];
         events.extend(stop("end_turn"));

@@ -12,7 +12,7 @@ use crate::folds::{
 use fantastic_kernel::test_support::as_agent;
 use std::collections::{HashMap, HashSet};
 
-const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
+const DONE: &str = "finished";
 const CALL: &str =
     "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"notes\"},\"type\":\"read\"}}";
 
@@ -765,7 +765,7 @@ async fn folds_at_a_small_window_and_every_pass_answers() {
         } else if last.starts_with("You are rebuilding your own working context") {
             seen.fetch_add(1, Ordering::SeqCst);
             Some(r#"{"expand": [], "why": "the filler is folded"}"#.to_string())
-        } else if last.starts_with("[no call was dispatched]") || last.starts_with("[no answer]") {
+        } else if last.starts_with("[no answer]") {
             Some(DONE.to_string())
         } else {
             None
@@ -844,7 +844,7 @@ async fn folds_at_a_small_window_and_every_pass_answers() {
     );
     one_pass(
         "still there?".to_string(),
-        "S8-after-fold {\"name\":\"done\",\"arguments\":{}}".to_string(),
+        "S8-after-fold".to_string(),
     )
     .await;
     assert!(

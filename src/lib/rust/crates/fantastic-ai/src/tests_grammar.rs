@@ -42,11 +42,11 @@ fn the_shipped_set_loads_and_writes_todays_form() {
         render_one(
             &g,
             &Call {
-                name: "done".into(),
-                arguments: json!({})
+                name: "stop".into(),
+                arguments: json!({"reason": "why"})
             }
         ),
-        r#"{"name":"done","arguments":{}}"#
+        r#"{"name":"stop","arguments":{"reason":"why"}}"#
     );
 }
 
@@ -90,8 +90,8 @@ fn an_empty_tag_is_refused() {
         GrammarError::Empty("xml.call_close".into())
     );
     assert_eq!(
-        refused(&with("tools.done", json!(""))),
-        GrammarError::Empty("tools.done".into())
+        refused(&with("tools.stop", json!(""))),
+        GrammarError::Empty("tools.stop".into())
     );
 }
 
@@ -164,7 +164,7 @@ fn a_char_that_breaks_escaping_is_refused() {
         // a name runs up to this delimiter, and a name may hold `x`
         ("xml.name_close", "x>".to_string(), 'x'),
         // a name is an identifier
-        ("tools.done", "all-done".to_string(), '-'),
+        ("tools.stop", "all-stop".to_string(), '-'),
     ] {
         assert_eq!(
             refused(&with(entry, json!(v))),
@@ -193,8 +193,8 @@ fn a_name_that_clashes_with_a_field_or_a_verb_is_refused() {
 #[test]
 fn two_names_spelled_alike_are_refused() {
     assert_eq!(
-        refused(&with("tools.stop", json!("done"))),
-        GrammarError::SameName("tools.done".into(), "tools.stop".into())
+        refused(&with("tools.stop", json!("keep"))),
+        GrammarError::SameName("tools.keep".into(), "tools.stop".into())
     );
 }
 
@@ -231,8 +231,8 @@ fn tags_of(g: &Grammar) -> String {
         &call_in(
             g,
             &Call {
-                name: "done".into(),
-                arguments: json!({}),
+                name: "stop".into(),
+                arguments: json!({"reason": "r"}),
             },
         ),
     );
@@ -265,7 +265,6 @@ fn every_shape(tags: &str) -> Vec<Call> {
         .map(|t| {
             let arguments = match *t {
                 "send" => json!({"routing": routing, "type": "write", "text": tags, "n": 1.5, "on": true, "none": null, "list": [tags]}),
-                "done" => json!({}),
                 "inquiry_answer" => json!({"answer": tags}),
                 "keep" => json!({"of": [1, 2], "summary": tags}),
                 "line_summary" => json!({"text": tags}),
@@ -350,8 +349,8 @@ fn a_call_written_in_one_set_is_refused_by_the_other() {
 #[test]
 fn an_xml_call_written_in_one_set_reads_no_call_in_the_other() {
     let done = Call {
-        name: "done".into(),
-        arguments: json!({}),
+        name: "stop".into(),
+        arguments: json!({"reason": "why"}),
     };
     for (from, to) in [(sets()[0], sets()[1]), (sets()[1], sets()[0])] {
         let text = crate::dialect::written::calls_in(xml_of(from), &[call_in(from, &done)])
@@ -370,9 +369,9 @@ fn a_shipped_text_reads_in_set_b() {
     assert_eq!(
         in_set(
             b,
-            r#"<think>x</think> {"name":"send","arguments":{"routing":{"target_id":"a"},"type":"t","id":"\"done\""}}"#
+            r#"<think>x</think> {"name":"send","arguments":{"routing":{"target_id":"a"},"type":"t","id":"\"stop\""}}"#
         ),
-        r#"<ponder>x</ponder> {"tool_name":"send","args":{"route":{"dest":"a"},"type":"t","ref":"\"finish\""}}"#
+        r#"<ponder>x</ponder> {"tool_name":"send","args":{"route":{"dest":"a"},"type":"t","ref":"\"halt\""}}"#
     );
     let s = Grammar::shipped();
     let block = |g: &Grammar, tool: &str, arg: &str| {
@@ -387,15 +386,15 @@ fn a_shipped_text_reads_in_set_b() {
         )
     };
     assert_eq!(
-        in_set(b, &block(s, "done", "routing")),
-        block(b, "finish", "route")
+        in_set(b, &block(s, "stop", "routing")),
+        block(b, "halt", "route")
     );
     // set B's own tags, written out: the expected side does not read them back from the accessors
     assert_eq!(
-        block(b, "finish", "route"),
-        "<call tool=\"finish\">\n<arg key=\"route\">{}</arg>\n</call>"
+        block(b, "halt", "route"),
+        "<call tool=\"halt\">\n<arg key=\"route\">{}</arg>\n</call>"
     );
-    let shipped = "<think>{\"name\":\"done\"}</think>";
+    let shipped = "<think>{\"name\":\"stop\"}</think>";
     assert_eq!(in_set(Grammar::shipped(), shipped), shipped);
 }
 
@@ -658,7 +657,7 @@ fn a_record_without_line_summary_reads_in_the_set_without_it() {
     assert_eq!(on.tools(), TOOLS);
     assert_eq!(
         off.tools(),
-        ["send", "done", "inquiry_answer", "keep", "stop"]
+        ["send", "inquiry_answer", "keep", "stop"]
     );
     assert!(on.offers("line_summary") && !off.offers("line_summary"));
     assert_eq!(on.tool_id("line_summary"), Some("line_summary"));
@@ -669,7 +668,7 @@ fn a_record_without_line_summary_reads_in_the_set_without_it() {
     );
     // still spelled: a stored call renders and the name stays taken
     assert_eq!(off.tool("line_summary"), "line_summary");
-    assert_eq!(off.tool_id("done"), Some("done"));
+    assert_eq!(off.tool_id("stop"), Some("stop"));
 }
 
 #[test]
@@ -683,7 +682,7 @@ fn off_the_not_a_tool_refusal_names_only_the_offered_tools() {
     let off = tool_call(Grammar::offering(false), &call).expect_err("off: no tool");
     assert!(off.contains("`line_summary` is not a tool"), "{off}");
     assert!(
-        off.contains("the tools are send, done, inquiry_answer, keep, stop;"),
+        off.contains("the tools are send, inquiry_answer, keep, stop;"),
         "{off}"
     );
 }

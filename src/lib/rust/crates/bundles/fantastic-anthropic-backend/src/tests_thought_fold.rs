@@ -8,7 +8,7 @@ use super::*;
 use std::collections::VecDeque;
 
 /// The `done` call that ends a pass.
-const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
+const DONE: &str = "finished";
 
 /// The SSE answers of the scripted API, one per POST in order; past the last one each
 /// POST is answered with a bare `done`.

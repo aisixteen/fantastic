@@ -1,4 +1,4 @@
-//! THE END OF AN ANSWER (#947): the first `done`/`stop`, or the same call or the same
+//! THE END OF AN ANSWER (#947): the first `stop`, or the same call or the same
 //! malformed block three times in a row ends it, in every call form; a malformed block
 //! alone ends nothing (#1252); the live reader reads only the stable prefix and drops the
 //! stream there.
@@ -49,7 +49,7 @@ fn json_send(target: &str) -> String {
     format!("{{\"name\":\"send\",\"arguments\":{{\"routing\":{{\"target_id\":\"{target}\"}},\"type\":\"reflect\"}}}}\n")
 }
 
-const JSON_DONE: &str = "{\"name\":\"done\",\"arguments\":{}}\n";
+const JSON_DONE: &str = "{\"name\":\"stop\",\"arguments\":{\"reason\":\"finished\"}}\n";
 
 /// The text fed to the stream watch one character at a time: where it ended, if it did.
 fn live(model: &str, form: Option<&str>, text: &str) -> Option<usize> {
@@ -75,10 +75,10 @@ fn live_why(
 }
 
 #[test]
-fn the_first_done_or_stop_ends_the_answer() {
-    let done = xml("done", &[]);
+fn the_first_stop_ends_the_answer() {
+    let done = xml("stop", &[("reason", "finished")]);
     let stop = xml("stop", &[("reason", "x")]);
-    // the runaway of #947: three sends, a done, a stray stop, then done on and on
+    // the runaway of #947: three sends, a done, a stray stop, then stop on and on
     let runaway = format!(
         "{}{}{}{done}{stop}{}",
         xml_send("a"),
@@ -182,8 +182,8 @@ fn a_finished_malformed_block_reads_on_one_still_forming_is_no_fault() {
 }
 
 #[test]
-fn prose_after_one_done_and_long_answers_read_on() {
-    let t = format!("{}{}That is all.", xml_send("a"), xml("done", &[]));
+fn prose_after_one_stop_and_long_answers_read_on() {
+    let t = format!("{}{}That is all.", xml_send("a"), xml("stop", &[("reason", "finished")]));
     assert_eq!(
         live("claude-sonnet-5-5", Some(XML_ID), &t),
         None,
@@ -191,7 +191,7 @@ fn prose_after_one_done_and_long_answers_read_on() {
     );
     assert_eq!(
         settle(&t, of(XML_ID)).0,
-        format!("{}{}", xml_send("a"), xml("done", &[])).trim_end()
+        format!("{}{}", xml_send("a"), xml("stop", &[("reason", "finished")])).trim_end()
     );
     // a long multi-line payload with no end in it: never cut, and multibyte text is safe
     let file = "é line of a file, with words\n".repeat(400);
@@ -243,7 +243,7 @@ fn send_to(id: &str, target: &str) -> String {
 }
 
 fn done(id: &str) -> String {
-    rendered(id, &[("done", serde_json::json!({}))])
+    rendered(id, &[("stop", serde_json::json!({"reason": "finished"}))])
 }
 
 /// The forms whose call block closes in the text: every one but those whose block ends
@@ -343,7 +343,7 @@ fn every_form_reads_on_past_a_closed_bad_block_followed_by_loose_text() {
 }
 
 /// Live, in our JSON form and two native ones: the stream reads on after a closed bad
-/// block, to the good call after it, and is dropped only at the `done`.
+/// block, to the good call after it, and is dropped only at the `stop`.
 #[test]
 fn the_live_reader_reads_on_past_a_closed_bad_block() {
     for (model, id) in [
@@ -472,7 +472,7 @@ fn a_good_closed_block_followed_by_text_reads_on() {
     let t = format!(
         "{}{}{}{}",
         xml_send("a"),
-        xml("done", &[]),
+        xml("stop", &[("reason", "finished")]),
         xml("reflect", &[("tier", "x")]),
         loose().repeat(10)
     );
@@ -490,10 +490,10 @@ fn a_good_call_in_a_wrapper_does_not_end_our_form() {
 
 // ─── THE SAME CUT, streamed or whole (#1252) ─────────────────────────────────────────
 
-/// A good call, a bad block, a good call, then a `done` and more text, in every form (each
+/// A good call, a bad block, a good call, then a `stop` and more text, in every form (each
 /// written by its own renderer): the live reader reads past the bad block and drops the
-/// stream at the `done`, the settle of the whole answer cuts it there too, and the read
-/// runs both good calls and the `done` and tells the bad block. With no `done`, neither
+/// stream at the `stop`, the settle of the whole answer cuts it there too, and the read
+/// runs both good calls and the `stop` and tells the bad block. With no `stop`, neither
 /// cuts anything.
 #[test]
 fn the_stream_and_the_whole_read_run_the_same_calls_around_a_bad_block() {
@@ -515,7 +515,7 @@ fn the_stream_and_the_whole_read_run_the_same_calls_around_a_bad_block() {
         let calls = crate::tool_parse::calls_of(Grammar::shipped(), &r.text);
         assert_eq!(
             calls.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
-            ["send", "send", "done"],
+            ["send", "send", "stop"],
             "{id}: {r:?}"
         );
         assert!(

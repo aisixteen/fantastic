@@ -532,7 +532,10 @@ fn a_whole_call_with_no_opener_runs_and_the_opener_is_told() {
             }
         }
         // it ends the answer as one with its opener does
-        let text = format!("Done.\n{}{close}\nmore", ours("done", json!({})));
+        let text = format!(
+            "Done.\n{}{close}\nmore",
+            ours("stop", json!({"reason": "why"}))
+        );
         let (kept, _) = crate::model_format::end::settle(&text, crate::model_format::of(id));
         assert!(kept.ends_with(close), "{id}: {kept}");
         let r = answer(id, kept);
@@ -759,12 +762,12 @@ fn a_whole_call_with_a_piece_too_many_at_its_end_runs_and_is_told() {
                 );
             }
         }
-        // the end of the answer (`done`) keeps what is left of its block, so it is told
+        // the end of the answer (`stop`) keeps what is left of its block, so it is told
         let done = super::render_one(
             Grammar::shipped(),
             &Call {
-                name: "done".into(),
-                arguments: json!({}),
+                name: "stop".into(),
+                arguments: json!({"reason": "why"}),
             },
         );
         for end in [format!("}}{close}"), "}".to_string(), close.to_string()] {

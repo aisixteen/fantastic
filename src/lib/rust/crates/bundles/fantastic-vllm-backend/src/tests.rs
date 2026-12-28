@@ -1381,7 +1381,7 @@ async fn the_last_budget_is_per_agent_and_freed_on_delete() {
         sse(
             &[delta(
                 Some("stop"),
-                json!({"content": "ok {\"name\":\"done\",\"arguments\":{}}"}),
+                json!({"content": "ok"}),
             )],
             true,
         ),
@@ -1467,7 +1467,7 @@ async fn the_last_budget_is_per_agent_and_freed_on_delete() {
         .and_then(|r| r["content"].as_str())
         .unwrap_or_default()
         .to_string();
-    assert_eq!(answer, "ok {\"name\":\"done\",\"arguments\":{}}", "{rows}");
+    assert_eq!(answer, "ok", "{rows}");
     // Let the chain settle, or a pass that lands after the delete below records a
     // budget for the re-created id.
     let mut quiet = 0;

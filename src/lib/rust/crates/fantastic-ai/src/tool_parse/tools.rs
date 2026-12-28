@@ -4,7 +4,7 @@
 //! declared type, and a wrong one is refused by its path, with the same words.
 //!
 //! A `send` is declared by its routing: its payload is the called agent's, whose own entry
-//! reads it. `done` takes no arguments.
+//! reads it.
 
 use fantastic_kernel::declared::IdOrName;
 use fantastic_kernel::verbs::{unparsed, validate, Verb};

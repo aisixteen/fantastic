@@ -188,7 +188,7 @@ impl Provider for Mock {
             let text = if reqs.is_empty() {
                 self.first.clone()
             } else {
-                r#"{"name":"done","arguments":{}}"#.to_string()
+                r#"finished"#.to_string()
             };
             reqs.push(messages.to_vec());
             MOVED.notify_waiters();
@@ -208,12 +208,9 @@ fn first_answer(agent: &str) -> String {
             let mut args = Map::new();
             args.insert("target_id".into(), json!(format!("{base}_probe")));
             args.insert("payload".into(), json!({"type": "ping"}));
-            format!(
-                "{}{{\"name\":\"done\",\"arguments\":{{}}}}",
-                crate::tests::call_text("send", &args)
-            )
+            crate::tests::call_text("send", &args)
         }
-        None => r#"{"name":"done","arguments":{}}"#.to_string(),
+        None => r#"finished"#.to_string(),
     }
 }
 

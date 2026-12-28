@@ -432,8 +432,9 @@ test("the job's end on any line of a row that is no reply; a reply's body is nev
   assert.equal(renderer.ownCut({ ...rows[0], attributes: { source: "web_x" } }, "lead"), false, "a person's row");
 });
 
-// #1307: an answer with no call is asked again. The words of the model stay, the harness's note does not show.
-test("the re-ask of an answer with no call is not shown; the answer is", () => {
+// #1307, a chat stored before #1359: an answer with no call was asked again and the work ended with
+// a `done` call. The words of the model stay, the harness's note and the `done` call do not show.
+test("in an old chat the re-ask of an answer with no call and the done call are not shown; the answer is", () => {
   const out = plain(api.shapeRows([
     row(1, "user", "is it done?"),
     { ...row(2, "assistant", "Yes, all three are done."), kind: "attempt" },

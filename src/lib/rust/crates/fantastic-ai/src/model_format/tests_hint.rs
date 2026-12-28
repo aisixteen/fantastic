@@ -1,7 +1,7 @@
 //! THE CALL-FAULT HINTER (#1159): every fault case in both forms tells the same things,
 //! and a hint holds no call syntax of its own.
 
-use super::hint::{note, report, Fault};
+use super::hint::{report, Fault};
 use super::read::read;
 use super::{of, DEFAULT};
 use crate::dialect::written::{self, closer, opener, NATIVE_ID};
@@ -254,10 +254,10 @@ fn a_report_of_each_form_holds_only_its_own_form() {
     }
 }
 
-/// The faults of the whole answer: one note, the same in both forms, holding no syntax of
-/// either.
+/// The faults of the whole answer: one note, holding no call syntax of any form, so it reads
+/// the same in every one.
 #[test]
-fn a_note_reads_the_same_in_both_forms() {
+fn a_note_holds_no_syntax_of_any_form() {
     for fault in Fault::ALL.into_iter().filter(|f| f.is_note()) {
         let fillers = [
             ("name", "send"),
@@ -265,10 +265,8 @@ fn a_note_reads_the_same_in_both_forms() {
             ("budget", "10"),
             ("n", "2"),
         ];
-        let (json, xml) = (
-            note(by_id(DEFAULT_ID), fault, &fillers),
-            note(by_id(XML_ID), fault, &fillers),
-        );
+        let json = super::fill(fault.text(), &fillers);
+        let xml = by_id(XML_ID).render_text(&json).expect("renders");
         assert_eq!(json, xml, "{}", fault.id());
         assert!(
             !json.is_empty() && !json.contains('{'),
@@ -303,43 +301,22 @@ fn an_xml_call_inside_a_wrapper_is_held_back_like_a_json_one() {
     assert_eq!(slips.matches("holds no call").count(), 0, "{slips}");
 }
 
-/// Calls written after the `done` an answer ends at are cut, as #947 set, and the note
-/// that tells them reads the same in both forms.
+/// Calls written after the `stop` an answer ends at are cut, as #947 set, in both forms: the
+/// chain has ended, so nothing of them runs.
 #[test]
-fn calls_after_done_are_told_the_same_in_both_forms() {
+fn calls_after_a_stop_are_cut_in_both_forms() {
     let g = Grammar::shipped();
-    let mut notes = Vec::new();
     for id in [DEFAULT_ID, XML_ID] {
-        let done = if id == DEFAULT_ID {
-            "{\"name\":\"done\",\"arguments\":{}}".to_string()
-        } else {
-            format!(
-                "{}done{}\n{}",
-                g.call_open(),
-                g.name_close(),
-                g.call_close()
-            )
-        };
-        let raw = format!("{}\n{done}\n{}\n{}", send(id), send(id), done);
+        let stop = written::stop(id);
+        let raw = format!("{}\n{stop}\n{}\n{}", send(id), send(id), stop);
         let (kept, _) = super::end::settle(&raw, of(id));
         assert_eq!(
             calls_of(g, &read(kept, of(id)).text).len(),
             2,
             "{id}: the cut stays"
         );
-        let name = super::end::after_terminal(&raw, of(id)).expect("calls after done");
-        assert_eq!(name, "done", "{id}");
-        let told = note(by_id(id), Fault::AfterDone, &[("name", &name)]);
-        assert!(
-            told.contains("what is written after it did not run"),
-            "{id}: {told}"
-        );
-        notes.push(told);
-        // an answer that ends at its done tells nothing
-        assert_eq!(
-            super::end::after_terminal(&format!("{}\n{done}", send(id)), of(id)),
-            None
-        );
+        // an answer that ends at its stop is kept whole
+        let whole = format!("{}\n{stop}", send(id));
+        assert_eq!(super::end::settle(&whole, of(id)).0, whole, "{id}");
     }
-    assert_eq!(notes[0], notes[1]);
 }

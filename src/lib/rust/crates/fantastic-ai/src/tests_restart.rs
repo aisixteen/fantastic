@@ -8,7 +8,7 @@
 use super::*;
 use crate::grammar::Grammar;
 
-const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
+const DONE: &str = "finished";
 const RECALL: &str = "You are rebuilding your own working context";
 
 /// A call to `target`, its reply back to self.

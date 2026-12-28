@@ -124,7 +124,7 @@ const CHILD_ROLE: &str = "FANTASTIC_D_CHILD_ROLE";
 /// The variable that names the file a child reads.
 const CHILD_INPUT: &str = "FANTASTIC_D_CHILD_INPUT";
 
-const GO: &str = r#"ok {"name":"done","arguments":{}}"#;
+const GO: &str = "ok";
 
 /// The role this process runs as, when it is a child of a test.
 fn child_role() -> Option<String> {
@@ -1283,8 +1283,7 @@ impl Seeded {
 
     fn control(&mut self) -> String {
         let (name, args) = match self.below(6) {
-            0 => ("done", json!({})),
-            1 => ("done", json!({})),
+            0 | 1 => ("stop", json!({"reason": self.scalar()})),
             2 => ("inquiry_answer", json!({"answer": self.scalar()})),
             3 => (
                 "keep",

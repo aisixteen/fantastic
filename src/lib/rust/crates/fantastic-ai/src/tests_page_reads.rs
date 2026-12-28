@@ -30,7 +30,7 @@ fn a_read_of_a_long_chat_takes_by_what_it_shows() {
     counted(2, async {
         let tmp = TempDir::new().unwrap();
         let (kernel, chat) = mk_kernel(&tmp, "long").await;
-        let _script = script(&chat, vec![pass(h_done()), pass(h_done())], Duration::ZERO);
+        let _script = script(&chat, vec![pass("finished"), pass("finished")], Duration::ZERO);
         let rows = long_chat();
         let ids = as_agent(
             chat.clone(),

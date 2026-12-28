@@ -10,7 +10,7 @@ use futures_util::StreamExt;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// What the thinker answers after its thinking: a call, so the answer stands (#795).
-const ANSWER: &str = "the answer {\"name\":\"done\",\"arguments\":{}}";
+const ANSWER: &str = "the answer";
 
 fn cap(meta: Value) -> Option<i64> {
     crate::record::thinking_cap(meta.as_object().unwrap())
@@ -379,6 +379,8 @@ async fn a_cut_thinking_is_re_asked_once_and_answers() {
     let note = crate::model_format::NOTICE_THINKING_CUT.replace("{budget}", "10");
     assert_eq!(retries[0]["error"], json!(note), "{retries:?}");
     assert_eq!(retries[0]["attempt"], json!(1));
+    // the answer after the cut is text with no call (#1359): it ends the work, unasked
+    assert_eq!(served_by("thinker_once"), 2, "{r}");
 }
 
 /// A second cut in the same pass stops it: the re-ask is once, never the call retries'.

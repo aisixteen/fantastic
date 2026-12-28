@@ -101,7 +101,6 @@ fn json_types_are_kept() {
 #[test]
 fn the_other_tools_keep_their_arguments() {
     for g in sets() {
-        assert_eq!(tool_call(g, &c(g, "done", json!({}))).unwrap().name, "done");
         let s = tool_call(g, &c(g, "stop", json!({"reason": "three attempts"}))).unwrap();
         assert_eq!(s.arguments["reason"], "three attempts");
         for name in TOOLS {
@@ -170,7 +169,7 @@ fn calls_come_in_document_order_with_prose_between() {
                 g,
                 &send(g, json!({"target_id": "a"}), json!({"type": "status"}))
             ),
-            render_call(g, &c(g, "done", json!({}))),
+            render_call(g, &c(g, "stop", json!({"reason": "why"}))),
             render_call(
                 g,
                 &send(g, json!({"target_id": "b"}), json!({"type": "tail"}))
@@ -189,7 +188,7 @@ fn calls_come_in_document_order_with_prose_between() {
             got,
             [
                 ("send".to_string(), json!("a")),
-                ("done".to_string(), Value::Null),
+                ("stop".to_string(), Value::Null),
                 ("send".to_string(), json!("b"))
             ]
         );
@@ -219,7 +218,7 @@ fn a_call_with_closing_markup_in_its_json_is_one_call() {
 #[test]
 fn a_cut_call_is_not_a_call() {
     for g in sets() {
-        let whole = render_call(g, &c(g, "done", json!({})));
+        let whole = render_call(g, &c(g, "stop", json!({"reason": "why"})));
         let text = format!(
             "{whole}\n{}",
             in_set(g, "{\"name\": \"send\", \"arguments\": {\"routing\"")
@@ -231,7 +230,7 @@ fn a_cut_call_is_not_a_call() {
 #[test]
 fn a_call_in_a_wrapper_is_not_dispatched() {
     for g in sets() {
-        let call = render_call(g, &c(g, "done", json!({})));
+        let call = render_call(g, &c(g, "stop", json!({"reason": "why"})));
         assert_eq!(calls_of(g, &call).len(), 1);
         // only the form's own markers wrap; any other tag is prose (#1243)
         let native = crate::dialect::written::opener(crate::dialect::written::NATIVE_ID);
@@ -259,7 +258,7 @@ fn a_call_in_a_wrapper_is_not_dispatched() {
 #[test]
 fn a_call_in_code_is_still_read_but_the_wrapper_in_code_is_not_one() {
     for g in sets() {
-        let call = render_call(g, &c(g, "done", json!({})));
+        let call = render_call(g, &c(g, "stop", json!({"reason": "why"})));
         let text = format!(
             "`{}` then\n{call}",
             crate::dialect::written::opener(crate::dialect::written::NATIVE_ID)
@@ -273,10 +272,13 @@ fn defang_breaks_every_call() {
     for g in sets() {
         let d = defang(
             g,
-            &format!("a {} b", render_call(g, &c(g, "done", json!({})))),
+            &format!(
+                "a {} b",
+                render_call(g, &c(g, "stop", json!({"reason": "why"})))
+            ),
         );
         assert!(!d.contains(&format!("{{\"{}\"", g.key("name"))));
-        assert!(d.contains(&format!("\"{}\"", g.tool("done"))) && d.starts_with("a "));
+        assert!(d.contains(&format!("\"{}\"", g.tool("stop"))) && d.starts_with("a "));
         assert!(calls_of(g, &d).is_empty());
     }
 }

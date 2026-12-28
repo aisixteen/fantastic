@@ -179,7 +179,7 @@ async fn send_streams_tokens_and_emits_done() {
     let body = ndjson_body(&[
         json!({"message": {"content": "Hello"}}),
         json!({"message": {"content": " "}}),
-        json!({"message": {"content": "world {\"name\":\"done\",\"arguments\":{}}"}, "done": true}),
+        json!({"message": {"content": "world"}, "done": true}),
     ]);
     Mock::given(method("POST"))
         .and(path("/api/chat"))
@@ -197,7 +197,7 @@ async fn send_streams_tokens_and_emits_done() {
     assert_eq!(reply["client_id"], client_id);
     assert_eq!(
         last_answer(&kernel, &backend).await,
-        "Hello world {\"name\":\"done\",\"arguments\":{}}"
+        "Hello world"
     );
 
     let events = drain(&mut rx).await;
@@ -346,7 +346,7 @@ async fn thinking_streams_wrapped_and_persists_stripped() {
     let server = MockServer::start().await;
     let body = ndjson_body(&[
         json!({"message": {"thinking": "deliberating"}}),
-        json!({"message": {"content": "ack {\"name\":\"done\",\"arguments\":{}}"}, "done": true}),
+        json!({"message": {"content": "ack"}, "done": true}),
     ]);
     Mock::given(method("POST"))
         .and(path("/api/chat"))
@@ -360,7 +360,7 @@ async fn thinking_streams_wrapped_and_persists_stripped() {
     // the stored answer: thinking never leaves the agent
     assert_eq!(
         last_answer(&kernel, &backend).await,
-        "ack {\"name\":\"done\",\"arguments\":{}}"
+        "ack"
     );
     let h = fantastic_kernel::test_support::send_settled(
         &kernel,
@@ -375,7 +375,7 @@ async fn thinking_streams_wrapped_and_persists_stripped() {
     let rows = h["rows"].as_array().expect("rows array");
     assert_eq!(
         rows.last().unwrap()["head"],
-        "ack {\"name\":\"done\",\"arguments\":{}}"
+        "ack"
     );
 }
 
@@ -432,7 +432,7 @@ async fn sent_num_predict(tag: &str, knobs: Value) -> Value {
     let tmp = TempDir::new().unwrap();
     let server = MockServer::start().await;
     let body = ndjson_body(&[
-        json!({"message": {"content": "{\"name\":\"done\",\"arguments\":{}}"}, "done": true}),
+        json!({"message": {"content": "finished"}, "done": true}),
     ]);
     Mock::given(method("POST"))
         .and(path("/api/chat"))
@@ -505,7 +505,7 @@ async fn history_persists_and_round_trips() {
     let server = MockServer::start().await;
     // An answer with no call is re-asked (#795), so the mock's answer ends with `done`.
     let ack = ndjson_body(&[
-        json!({"message": {"content": "ack {\"name\":\"done\",\"arguments\":{}}"}, "done": true}),
+        json!({"message": {"content": "ack"}, "done": true}),
     ]);
     Mock::given(method("POST"))
         .and(path("/api/chat"))
@@ -579,7 +579,7 @@ async fn history_persists_and_round_trips() {
     assert_eq!(digest[1]["role"], "assistant");
     assert_eq!(
         digest[1]["head"],
-        "ack {\"name\":\"done\",\"arguments\":{}}"
+        "ack"
     );
 
     // The rows live in the CHAT's memory store (`memory_store_id`) — the chat's id IS
@@ -599,7 +599,7 @@ async fn history_persists_and_round_trips() {
     assert_eq!(rows[0]["content"], "ping");
     assert_eq!(
         rows[1]["content"],
-        "ack {\"name\":\"done\",\"arguments\":{}}"
+        "ack"
     );
     assert!(
         !tmp.path()
@@ -1033,7 +1033,7 @@ async fn a_pass_is_priced_at_the_records_prices_and_unpriced_without_them() {
     async fn answer_row(tag: &str, extra: Value) -> Value {
         let server = MockServer::start().await;
         let body = ndjson_body(&[
-            json!({"message": {"content": "ok {\"name\":\"done\",\"arguments\":{}}"},
+            json!({"message": {"content": "ok"},
                                         "done": true, "prompt_eval_count": 1000, "eval_count": 200}),
         ]);
         Mock::given(method("POST"))
@@ -1103,7 +1103,7 @@ async fn a_pass_is_priced_at_the_records_prices_and_unpriced_without_them() {
 async fn the_usage_verb_counts_the_passes_priced_and_reset_zeroes_them() {
     let server = MockServer::start().await;
     let body = ndjson_body(&[
-        json!({"message": {"content": "ok {\"name\":\"done\",\"arguments\":{}}"},
+        json!({"message": {"content": "ok"},
                                     "done": true, "prompt_eval_count": 1000, "eval_count": 200}),
     ]);
     Mock::given(method("POST"))
@@ -1243,7 +1243,7 @@ async fn a_final_ndjson_line_without_a_newline_still_counts() {
     let think_close = fantastic_ai::grammar::Grammar::shipped().think_close();
     let tmp = TempDir::new().unwrap();
     let server = MockServer::start().await;
-    let body = "{\"message\":{\"content\":\"Hello\"}}\n{\"message\":{\"content\":\" world {\\\"name\\\":\\\"done\\\",\\\"arguments\\\":{}}\"},\"done\":true,\"done_reason\":\"stop\"}";
+    let body = "{\"message\":{\"content\":\"Hello\"}}\n{\"message\":{\"content\":\" world\"},\"done\":true,\"done_reason\":\"stop\"}";
     Mock::given(method("POST"))
         .and(path("/api/chat"))
         .respond_with(ResponseTemplate::new(200).set_body_string(body))
@@ -1254,7 +1254,7 @@ async fn a_final_ndjson_line_without_a_newline_still_counts() {
     send_once(&kernel, &backend, "c_eof").await;
     assert_eq!(
         last_answer(&kernel, &backend).await,
-        "Hello world {\"name\":\"done\",\"arguments\":{}}"
+        "Hello world"
     );
     // and a thinking-only pass (no newline) still closes its span once
     let server = MockServer::start().await;
@@ -1321,14 +1321,14 @@ async fn every_pass_opens_its_own_connection() {
     let (port, log) = raw_stub(|_| {
         full_response(
             "application/x-ndjson",
-            "{\"message\":{\"content\":\"ok{\\\"name\\\":\\\"done\\\",\\\"arguments\\\":{}}\"},\"done\":true}\n",
+            "{\"message\":{\"content\":\"ok\"},\"done\":true}\n",
         )
     })
     .await;
     let tmp = TempDir::new().unwrap();
     let (kernel, backend) = mk_kernel(&tmp, "conn", &format!("http://127.0.0.1:{port}")).await;
     let _rx = rebind_backend_inbox(&kernel, &backend);
-    let done = json!("ok{\"name\":\"done\",\"arguments\":{}}");
+    let done = json!("ok");
     send_once(&kernel, &backend, "c1").await;
     assert_eq!(last_answer(&kernel, &backend).await, done.as_str().unwrap());
     send_once(&kernel, &backend, "c1").await;

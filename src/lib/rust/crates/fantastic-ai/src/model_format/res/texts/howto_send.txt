@@ -18,13 +18,14 @@ and costs a pass; never retry a call your lines refuse. Any other error is fixed
 ## Ending an answer
 Only your ANSWER acts: a call in your thinking does not run; write it in your answer,
 after thinking; every call in it runs. A call written inside code (a ``` fence or `backticks`)
-is only shown, never run: that is how to quote one. An answer with no call is asked again. End it with
-{"name":"done","arguments":{}}
-when you have nothing more to do now (a finished task checked as
-under Working): the next message wakes you (a reply to your calls, an answer you asked for,
+is only shown, never run: that is how to quote one. Until the task is completed, every answer
+carries a call. When you say what you will do next, make that call in the same answer: saying
+it does not do it. An answer with no call ends your work. Write one only when the task is
+finished and checked, or when a reply you wait for is still on its way: it wakes you. The next
+message wakes you (a reply to your calls, an answer you asked for,
 the reply of an `exec start` when its job exits); what you wait for is in flight, not lost.
-With no reply still in flight, nothing wakes you: `done` then ends the work, so send the next
-call instead if any step is left. When the work cannot be done, end it with
+With no reply still in flight, nothing wakes you. The text of an answer stays in this chat:
+what has to reach another agent goes in a call. When the work cannot be done, end it with
 {"name":"stop","arguments":{"reason":"WHY"}}
 and say why.
 
@@ -55,9 +56,7 @@ Look it up, or take the obvious reading and say your assumption. Send an `inquir
 no tool can answer and the choices lead to different work: `send` whoever owns it an
 `inquiry` (`text`, `kind` one of text|single|multi|confirm, `options`); to ask the person,
 send it to yourself (your own id): the person sees it in your chat. The answer
-arrives LATER as a message under that call's pid: work on, or end your answer with
-{"name":"done","arguments":{}}
-until it comes. Asked one yourself
+arrives LATER as a message under that call's pid: work on, or end your answer with no call until it comes. Asked one yourself
 (`[inquiry from …]`), do the work it needs, then answer with
 {"name":"inquiry_answer","arguments":{"answer":"what you concluded"}}
 — nothing else counts as your answer.

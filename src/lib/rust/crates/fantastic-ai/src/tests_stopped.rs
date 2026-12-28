@@ -5,7 +5,7 @@
 use super::*;
 use crate::grammar::Grammar;
 
-const DONE: &str = r#"{"name":"done","arguments":{}}"#;
+const DONE: &str = r#"finished"#;
 /// A foreign call tag: the `default` reader fails every attempt at it.
 use crate::dialect::written::foreign;
 /// The model id of a `qwen` chat.
@@ -303,7 +303,7 @@ async fn next_pass_after_stop() {
             pass(foreign()),
             pass(foreign()),
             pass(foreign()),
-            pass("All good.\n{\"name\":\"done\",\"arguments\":{}}"),
+            pass("All good."),
         ],
         Duration::ZERO,
     );
@@ -339,7 +339,7 @@ async fn next_pass_after_stop() {
     .result;
     assert_eq!(
         json!(crate::tests::last_answer(&kernel, &a).await),
-        json!("All good.\n{\"name\":\"done\",\"arguments\":{}}"),
+        json!("All good."),
         "{second}"
     );
     assert_eq!(s.passes_served(), 4);
@@ -352,7 +352,7 @@ async fn next_pass_after_stop() {
 }
 
 // T10
-/// The no-call give-up (#795) is the harness stop: answers with no call, `1 +
+/// The give-up (#795) is the harness stop: answers with a broken call, `1 +
 /// CALL_RETRIES` attempts, then the give-up status with the harness's reason, byte for
 /// byte.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -362,7 +362,9 @@ async fn give_up_status_unchanged() {
     let (kernel, a) = mk_kernel(&tmp, "st_t10").await;
     let s = script(
         &a,
-        (0..8).map(|_| pass("just prose")).collect(),
+        (0..8)
+            .map(|_| pass(r#"{"name":"nope","arguments":{}}"#))
+            .collect(),
         Duration::ZERO,
     );
     let mut rx = rebind_backend_inbox(&kernel, &a);
@@ -396,7 +398,7 @@ async fn give_up_status_unchanged() {
     assert_eq!(st["detail"].to_string(), want);
     assert_eq!(
         reason,
-        "3 attempts in a row wrote malformed calls or no call, so the harness stopped the pass."
+        "3 attempts in a row wrote malformed calls, so the harness stopped the pass."
     );
 }
 
@@ -435,9 +437,9 @@ async fn model_stop_fails_chain() {
 }
 
 // T25
-/// The first of `stop` and `done` ends the answer (#947): a `stop` first ends the chain as
-/// in T24 and the `done` after it is never read; a `stop` written after a `done` is never
-/// read. Beside a `send`, the `send` is dispatched, as it is beside `done` (section 5, item 5).
+/// A `stop` ends the answer (#947): it ends the chain as in T24 and what is written after
+/// it is never read; a `stop` written after text is read. Beside a `send`, the `send` is
+/// dispatched (section 5, item 5).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stop_beside_other_calls() {
     let why = "the task names a repository that is not there";
@@ -447,7 +449,7 @@ async fn stop_beside_other_calls() {
     assert_eq!(
         out.row,
         stop_call(why),
-        "the done after the stop is not read"
+        "the text after the stop is not read"
     );
     assert_model_stop(&out.status, why);
     assert!(out.closed.contains(why), "{answer}: {}", out.closed);
@@ -455,8 +457,8 @@ async fn stop_beside_other_calls() {
     let decl = crate::model_format::of(crate::dialect::DEFAULT_ID);
     assert_eq!(
         crate::model_format::end::settle(&answer, decl),
-        (DONE, None),
-        "the stop after the done is not read"
+        (answer.as_str(), None),
+        "the stop after the text is read"
     );
 
     // beside a `send`: the `send` reaches its target, and the chain ends failed

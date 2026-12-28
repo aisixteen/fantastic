@@ -4,7 +4,7 @@
 
 use super::*;
 
-const DONE: &str = r#"{"name":"done","arguments":{}}"#;
+const DONE: &str = r#"finished"#;
 
 /// A pass that says the same line again and again and never ends: only a live cut ends it.
 fn looping() -> Vec<ScriptEvent> {

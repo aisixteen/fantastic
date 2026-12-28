@@ -12,7 +12,7 @@
 use super::*;
 use std::sync::Mutex;
 
-const DONE: &str = r#"{"name":"done","arguments":{}}"#;
+const DONE: &str = r#"finished"#;
 const JOBS: &str = "jobs";
 
 fantastic_kernel::stand_in_verbs!(job_verbs {

@@ -13,7 +13,7 @@ use super::*;
 use crate::constants::AUTOFOLD_AT;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
+const DONE: &str = "finished";
 const RECALL_TASK: &str = "You are rebuilding your own working context";
 
 // ─── the harness ────────────────────────────────────────────────────────────
@@ -412,19 +412,19 @@ async fn s4_thinking_rows_stay_as_they_were_sent() {
     );
 }
 
-/// S5 failed attempts and re-asks: a call-less answer is re-asked inside its pass; a pass
-/// that gives up leaves its attempts behind.
+/// S5 failed attempts and re-asks: an answer with a broken call is re-asked inside its
+/// pass; a pass that gives up leaves its attempts behind.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn s5_failed_attempts_and_reasks_are_kept_as_sent() {
-    // turn 1: prose, re-asked once, then a call; turn 2: a call; turn 3: prose until the
-    // harness gives up; turn 4: a call
+    // turn 1: a broken call, re-asked once, then an answer; turn 2: an answer; turn 3:
+    // broken calls until the harness gives up; turn 4: an answer
     let give_up = 1 + crate::constants::CALL_RETRIES;
     let rig = Rig::new(
         "mc_attempt",
         None,
         Box::new(move |n, _| {
             if n == 0 || (3..3 + give_up).contains(&n) {
-                "just prose, no call".to_string()
+                foreign_call()
             } else {
                 done(n)
             }
@@ -764,6 +764,7 @@ async fn s5g_a_fold_and_a_recall_leave_the_corrected_answers_out() {
 fn a_corrected_answer_leaves_its_words_and_nothing_else() {
     type Row<'a> = (&'a str, &'a str, &'a str);
     const STOP: &str = r#"{"name":"stop","arguments":{"reason":"r"}}"#;
+    const OLD_DONE: &str = r#"{"name":"done","arguments":{}}"#;
     let bad = foreign_call();
     let looped = crate::model_format::fill(
         crate::model_format::texts::REPEAT_NOTICE,
@@ -773,6 +774,9 @@ fn a_corrected_answer_leaves_its_words_and_nothing_else() {
     let on_top = |said: &str| format!("{said}\n\n{DONE}");
     let (one, two, fence) = (broken("One."), broken("Two."), "```\ncode");
     let again = on_top("One.");
+    // an answer with a call, and the two rows that are no answer: a cut one and a stopped one
+    let send = r#"{"name":"send","arguments":{"routing":{"target_id":"notes"},"type":"read"}}"#;
+    let cut = format!("[{}]\nhalf a", crate::model_format::texts::CUT_WHY);
     let wrapped = format!("A <b> tag. One.<calls>{bad}");
     let (a, u) = ("assistant", "user");
     let (wrong, note) = ("attempt", "[malformed call]");
@@ -850,8 +854,8 @@ fn a_corrected_answer_leaves_its_words_and_nothing_else() {
         ),
         (
             "words that would hide the call of the answer stay a row of their own",
-            vec![(a, wrong, fence), (u, wrong, "[no call]"), (a, "", DONE)],
-            vec![(a, wrong, fence.into()), (a, "", DONE.into())],
+            vec![(a, wrong, fence), (u, wrong, note), (a, "", send)],
+            vec![(a, wrong, fence.into()), (a, "", send.into())],
         ),
         (
             "a stop corrects nothing",
@@ -869,18 +873,42 @@ fn a_corrected_answer_leaves_its_words_and_nothing_else() {
             ],
         ),
         (
-            "nor does a stopped answer, or prose",
+            "nor does what a stopped pass had said, or a cut answer",
             vec![
                 (a, wrong, &one),
                 (u, wrong, note),
-                (a, "", "[stopped by x]\nhalf a"),
-                (a, "", "prose"),
+                (a, "", "half a"),
+                (u, "stopped", "[your pass was stopped by x]"),
+                (a, wrong, &two),
+                (u, wrong, note),
+                (a, "", &cut),
             ],
             vec![
                 (a, wrong, one.clone()),
                 (u, wrong, note.into()),
-                (a, "", "[stopped by x]\nhalf a".into()),
-                (a, "", "prose".into()),
+                (a, "", "half a".into()),
+                (u, "stopped", "[your pass was stopped by x]".into()),
+                (a, wrong, two.clone()),
+                (u, wrong, note.into()),
+                (a, "", cut.clone()),
+            ],
+        ),
+        (
+            "an answer with a call corrects as one of text alone does",
+            vec![(a, wrong, &one), (u, wrong, note), (a, "", send)],
+            vec![(a, "", format!("One.\n\n{send}"))],
+        ),
+        (
+            "a stored answer of an old chat that ends in a `done` call keeps the view it had",
+            vec![
+                (a, wrong, &one),
+                (u, wrong, note),
+                (a, "", OLD_DONE),
+                (u, "", "next"),
+            ],
+            vec![
+                (a, "", format!("One.\n\n{OLD_DONE}")),
+                (u, "", "next".into()),
             ],
         ),
         (
@@ -958,7 +986,7 @@ async fn s6_a_mid_pass_arrival_follows_the_answer_of_the_pass() {
         None,
         Box::new(|n, _| {
             if n == 2 {
-                "prose with no call".to_string()
+                foreign_call()
             } else {
                 done(n)
             }

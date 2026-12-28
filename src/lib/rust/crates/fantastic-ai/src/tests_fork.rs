@@ -10,7 +10,7 @@ use super::*;
 use crate::helpers::agent_meta;
 use fantastic_kernel::test_support::as_agent;
 
-const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
+const DONE: &str = "finished";
 
 async fn verb(kernel: &Arc<Kernel>, agent: &AgentId, payload: Value) -> Value {
     crate::tests::settled(
@@ -881,14 +881,20 @@ async fn a_finished_send_makes_the_agent_warm() {
     verb(&kernel, &parent, json!({"type": "mark", "label": "m"})).await;
     let cold = verb(&kernel, &parent, json!({"type": "fork_points"})).await;
     assert_eq!(cold["points"][0]["warm"], false, "{cold}");
-    let s = script(&parent, vec![pass(DONE)], Duration::ZERO);
+    // two requests: the rows put in by hand have no view yet, so the chat first asks which
+    // of them it wants, then answers the message
+    let s = script(&parent, vec![pass(DONE), pass(DONE)], Duration::ZERO);
     verb(
         &kernel,
         &parent,
         json!({"type": "send", "client_id": "cli", "text": "go"}),
     )
     .await;
-    assert!(until_passes(&s, 1).await);
+    assert!(until_passes(&s, 2).await);
+    assert!(
+        crate::tests::settle(&kernel).await,
+        "the agent never went quiet"
+    );
     let warm = verb(&kernel, &parent, json!({"type": "fork_points"})).await;
     assert_eq!(warm["points"][0]["warm"], true, "{warm}");
 }

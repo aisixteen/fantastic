@@ -1,6 +1,6 @@
 //! A broken call must have a VOICE (ported from the old `malformed_calls` tests, #854): a
 //! call that cannot be read returns no call from `calls_of`, which is byte-identical to a
-//! pass that emitted none — and that means "done": nothing parsed, nothing dispatched, no
+//! pass that emitted none — and that ends the work: nothing parsed, nothing dispatched, no
 //! error came back, and the run ends looking finished with the task untouched. The reader
 //! ([`crate::model_format::read`]) says what is wrong, in words the router delivers
 //! verbatim.
@@ -139,8 +139,8 @@ fn a_trailing_fence_after_the_calls_leaves_them_dispatchable() {
         render_call(
             Grammar::shipped(),
             &Call {
-                name: "done".into(),
-                arguments: json!({})
+                name: "stop".into(),
+                arguments: json!({"reason": "why"})
             }
         )
     );
@@ -148,7 +148,7 @@ fn a_trailing_fence_after_the_calls_leaves_them_dispatchable() {
     assert_eq!(calls.len(), 2, "{calls:?}");
     assert_eq!(
         (calls[0].name.as_str(), calls[1].name.as_str()),
-        ("send", "done")
+        ("send", "stop")
     );
     assert_eq!(bad_of(&text), None);
 }
@@ -169,8 +169,8 @@ fn a_leading_invoke_block_fails_the_valid_calls_after_it() {
         render_call(
             Grammar::shipped(),
             &Call {
-                name: "done".into(),
-                arguments: json!({})
+                name: "stop".into(),
+                arguments: json!({"reason": "why"})
             }
         )
     );
@@ -178,7 +178,7 @@ fn a_leading_invoke_block_fails_the_valid_calls_after_it() {
     assert_eq!(calls.len(), 2, "{calls:?}");
     assert_eq!(
         (calls[0].name.as_str(), calls[1].name.as_str()),
-        ("send", "done")
+        ("send", "stop")
     );
     let bad = bad_of(&text).expect("re-asked");
     assert!(
@@ -201,8 +201,8 @@ fn a_leading_invoke_block_and_a_trailing_fence_together() {
         render_call(
             Grammar::shipped(),
             &Call {
-                name: "done".into(),
-                arguments: json!({})
+                name: "stop".into(),
+                arguments: json!({"reason": "why"})
             }
         )
     );
@@ -339,7 +339,7 @@ fn an_unparsable_native_block_is_reported() {
 /// silently with the answer re-asked on nothing.
 #[test]
 fn a_good_block_and_an_unparsable_one_are_reported() {
-    let good = native("qwen3", &[call_of("done", json!({}))]);
+    let good = native("qwen3", &[call_of("stop", json!({"reason": "why"}))]);
     let raw = format!("{good}\n{}", broken_native());
     let r = read(&raw, of("qwen3"));
     // the good block runs; only the broken one is told, and that one call ran
@@ -364,8 +364,8 @@ fn a_cut_section_format_dispatches_its_whole_calls() {
     for id in ["deepseek_v3", "deepseek_v31", "kimi_k2", "qwen3"] {
         let d = of(id).dialect;
         let three = [
-            call_of("done", json!({})),
-            call_of("done", json!({})),
+            call_of("stop", json!({"reason": "why"})),
+            call_of("stop", json!({"reason": "why"})),
             call_of(
                 "send",
                 json!({"routing": {"target_id": "notes"}, "type": "read"}),
@@ -395,7 +395,7 @@ fn a_cut_section_format_dispatches_its_whole_calls() {
 #[test]
 fn a_trailing_fence_after_native_calls_leaves_them_dispatchable() {
     for id in NATIVE {
-        let raw = format!("{}\n```\n", native(id, &[call_of("done", json!({}))]));
+        let raw = format!("{}\n```\n", native(id, &[call_of("stop", json!({"reason": "why"}))]));
         let r = read(&raw, of(id));
         assert_eq!(r.bad, None, "{id}: {raw}");
         assert_eq!(calls_of(Grammar::shipped(), &r.text).len(), 1, "{id}");

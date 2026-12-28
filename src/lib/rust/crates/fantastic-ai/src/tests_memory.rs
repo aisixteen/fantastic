@@ -73,7 +73,7 @@ impl Provider for Reporting {
         _max_tokens: Option<i64>,
     ) -> Result<ProviderStream, ProviderError> {
         let ev = Ok(ProviderEvent::Token(
-            "ok {\"name\":\"done\",\"arguments\":{}}".into(),
+            "ok".into(),
         ));
         Ok(Box::pin(futures_util::stream::iter(vec![ev])))
     }
@@ -346,7 +346,7 @@ impl Provider for MidPassWriter {
         .await
         .map_err(|e| ProviderError::raised(e.0))?;
         let ev = Ok(ProviderEvent::Token(
-            "ok {\"name\":\"done\",\"arguments\":{}}".into(),
+            "ok".into(),
         ));
         Ok(Box::pin(futures_util::stream::iter(vec![ev])))
     }

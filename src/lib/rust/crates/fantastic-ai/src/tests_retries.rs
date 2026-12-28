@@ -45,14 +45,14 @@ async fn a_dropped_link_is_retried_and_the_pass_answers() {
         &agent,
         vec![
             vec![ScriptEvent::TransportFail("connect failed".into())],
-            pass(r#"ANSWER {"name":"done","arguments":{}}"#),
+            pass(r#"ANSWER"#),
         ],
         Duration::ZERO,
     );
     let r = send_text(&kernel, &agent, "hello").await;
     assert_eq!(
         json!(crate::tests::last_answer(&kernel, &agent).await),
-        json!(r#"ANSWER {"name":"done","arguments":{}}"#),
+        json!(r#"ANSWER"#),
         "{r}"
     );
     assert_eq!(s.passes_served(), 2);
@@ -68,7 +68,7 @@ async fn retries_run_out_and_the_pass_fails() {
         vec![
             vec![ScriptEvent::TransportFail("connect failed".into())],
             vec![ScriptEvent::TransportFail("connect failed again".into())],
-            pass(r#"{"name":"done","arguments":{}}"#),
+            pass(r#"finished"#),
         ],
         Duration::ZERO,
     );
@@ -96,7 +96,7 @@ async fn a_model_error_is_never_retried() {
         &agent,
         vec![
             vec![ScriptEvent::Fail("boom".into())],
-            pass(r#"{"name":"done","arguments":{}}"#),
+            pass(r#"finished"#),
         ],
         Duration::ZERO,
     );
@@ -120,7 +120,7 @@ async fn retries_are_off_by_default() {
         &agent,
         vec![
             vec![ScriptEvent::TransportFail("connect failed".into())],
-            pass(r#"ANSWER {"name":"done","arguments":{}}"#),
+            pass(r#"ANSWER"#),
         ],
         Duration::ZERO,
     );
@@ -309,7 +309,7 @@ fn anthropic_error(kind: &str, message: &str) -> Value {
 async fn an_in_stream_api_error_is_retried_and_the_pass_answers() {
     let tmp = TempDir::new().unwrap();
     let (kernel, agent) = mk_retrying(&tmp, "rt_instream_ok", 1).await;
-    let answer = r#"ANSWER {"name":"done","arguments":{}}"#;
+    let answer = r#"ANSWER"#;
     let s = script(
         &agent,
         vec![
@@ -363,7 +363,7 @@ async fn an_in_stream_api_error_with_no_retries_fails_the_pass() {
                 ScriptEvent::Token("partial".into()),
                 ScriptEvent::InStream(anthropic_error("api_error", "Internal server error")),
             ],
-            pass(r#"ANSWER {"name":"done","arguments":{}}"#),
+            pass(r#"ANSWER"#),
         ],
         Duration::ZERO,
     );
@@ -399,7 +399,7 @@ async fn an_in_stream_invalid_request_error_is_not_retried() {
                     "messages: bad shape",
                 )),
             ],
-            pass(r#"ANSWER {"name":"done","arguments":{}}"#),
+            pass(r#"ANSWER"#),
         ],
         Duration::ZERO,
     );
@@ -447,7 +447,7 @@ async fn a_400_and_a_503_with_retries_off_are_one_request_each() {
 async fn a_503_then_an_answer_shows_the_retry_status_and_stores_the_notice() {
     let tmp = TempDir::new().unwrap();
     let (kernel, agent) = mk_retrying(&tmp, "rt_503_ok", 2).await;
-    let answer = r#"ANSWER {"name":"done","arguments":{}}"#;
+    let answer = r#"ANSWER"#;
     let s = script(
         &agent,
         vec![vec![ScriptEvent::HttpFail(503)], pass(answer)],
@@ -490,7 +490,7 @@ async fn a_503_then_an_answer_shows_the_retry_status_and_stores_the_notice() {
 
 // ─── the wait a server states (#1320) ───────────────────────────────────────────────
 
-const ANSWER: &str = r#"ANSWER {"name":"done","arguments":{}}"#;
+const ANSWER: &str = r#"ANSWER"#;
 
 /// A 429 that states a wait longer than the backoff is asked again only after that wait:
 /// one `retrying` status, the second request the answer.

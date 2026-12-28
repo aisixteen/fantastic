@@ -3,7 +3,7 @@
 
 use super::*;
 
-const DONE: &str = r#"{"name":"done","arguments":{}}"#;
+const DONE: &str = r#"finished"#;
 const PARTIAL: &str = "The first half of an answer that was still being writ";
 
 /// `cache_mark` is the provider's breakpoint flag: it moves to the newest message.

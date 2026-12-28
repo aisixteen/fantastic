@@ -27,7 +27,7 @@ fn reasoning_then_content_wraps_the_thought_once() {
     for l in [
         r#"data: {"choices":[{"delta":{"reasoning_content":"let me "}}]}"#,
         r#"data: {"choices":[{"delta":{"reasoning_content":"think"}}]}"#,
-        r#"data: {"choices":[{"delta":{"content":"{\"name\":\"done\",\"arguments\":{}}"}}]}"#,
+        r#"data: {"choices":[{"delta":{"content":"finished"}}]}"#,
         "data: [DONE]",
     ] {
         decode_line(l.as_bytes(), &mut s, &mut out);
@@ -35,7 +35,7 @@ fn reasoning_then_content_wraps_the_thought_once() {
     let text = tokens(&out);
     assert!(text.contains("let me think"), "{text}");
     assert!(
-        text.ends_with("{\"name\":\"done\",\"arguments\":{}}"),
+        text.ends_with("finished"),
         "{text}"
     );
     assert_eq!(
@@ -464,7 +464,7 @@ async fn paired(extra: Value) -> Paired {
     use wiremock::{Mock, MockServer, ResponseTemplate};
     let server = MockServer::start().await;
     let body = [
-        r#"data: {"choices":[{"delta":{"content":"ok {\"name\":\"done\",\"arguments\":{}}"}}]}"#,
+        r#"data: {"choices":[{"delta":{"content":"ok"}}]}"#,
         r#"data: {"choices":[],"usage":{"prompt_tokens":1000,"completion_tokens":200}}"#,
         "data: [DONE]",
     ]

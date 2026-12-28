@@ -15,8 +15,8 @@
 //!   of our form holding another form's call block or a wrapper tag is the exception: its
 //!   stored text would hold the foreign block and refuse every later pass (#971), so it is
 //!   `bad`. Only acting calls count as calls that ran: an answer whose only clean calls are
-//!   notes (`keep`, `line_summary`) is `bad`, so its bad blocks are never lost to the
-//!   no-call reminder.
+//!   notes (`keep`, `line_summary`) is `bad`, so its bad blocks are never lost: an answer
+//!   of notes alone ends the work (#1359).
 //! - `unran`, beside `slips`: the same bad blocks as a whole re-ask tells them (nothing of
 //!   the answer ran), for a later check that re-asks the answer after all.
 //! - `open`, the answer of our own form the provider stopped at its output bound inside a

@@ -19,7 +19,7 @@ use super::{Markers, Section};
 /// this text and the router are one change. It states facts and a few short working
 /// rules: how to address an agent, what `reflect` returns, where `reply_to` sends the
 /// answer, how to recognise a reply, and when work counts as done. It never names a
-/// loop; an answer ends with `done` or `stop`.
+/// loop; an answer with no call ends the work, a `stop` ends it as failed.
 pub(crate) const HOWTO_SEND: &str = include_str!("res/texts/howto_send.txt");
 /// The working rules, placed LAST in the default system block: the model follows the
 /// most recent instructions most closely, and these must survive a long task brief.
@@ -73,9 +73,8 @@ pub(crate) const REPORT_OTHER_FORM: &str = include_str!("res/texts/report_other_
 /// The reason of the `stop` the harness writes after the last malformed attempt: `{n}`,
 /// the number of attempts (1.8). It holds no text of any attempt.
 pub(crate) const STOP_REASON: &str = include_str!("res/texts/stop_reason.txt");
-/// The report that re-asks an answer with no call (#795): nothing ran, write the call in
-/// the answer, or end with `done`.
-pub(crate) const REPORT_NO_CALL: &str = include_str!("res/texts/report_no_call.txt");
+/// The error of a pass whose answer held no text and no call (#1359): it fails at once.
+pub(crate) const EMPTY_ANSWER: &str = include_str!("res/texts/fault_empty_answer.txt");
 
 // ── the faults of a call that parsed as JSON but is not one of ours ──────────
 
@@ -131,7 +130,6 @@ pub(crate) fn texts(s: Section) -> &'static str {
         }
         Section::Working => HOWTO_WORKING,
         Section::StopReason => STOP_REASON,
-        Section::NoCall => REPORT_NO_CALL,
         shared => super::shared_text(shared).expect("a shared section"),
     }
 }

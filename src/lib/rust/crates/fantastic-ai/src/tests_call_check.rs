@@ -20,7 +20,7 @@ use crate::tool_parse::calls_of;
 use serde_json::json;
 
 const SEND: &str = "{\"name\":\"send\",\"arguments\":{\"routing\":{\"target_id\":\"files\"},\"type\":\"reflect\"}}";
-const DONE: &str = "{\"name\":\"done\",\"arguments\":{}}";
+const STOP: &str = "{\"name\":\"stop\",\"arguments\":{\"reason\":\"why\"}}";
 
 /// The opener of a wrapper block of a native dialect (the call checker's wrapper tag), as that
 /// dialect writes it.
@@ -204,7 +204,7 @@ fn prose_and_good_calls_get_no_report() {
         for answer in [
             "All done, the file is written.",
             "3 < 4 > 2, and a<b and c>d.",
-            DONE,
+            STOP,
             "Use <b>bold</b>.",
             "<br/>",
             stray.as_str(),
@@ -262,7 +262,7 @@ fn the_report_says_the_other_calls_ran() {
 fn reports_are_capped() {
     for g in sets() {
         let answer = (0..5)
-            .map(|i| format!("{{\"tool\":\"done\",\"parameters\":{{\"n\":{i}}}}}"))
+            .map(|i| format!("{{\"tool\":\"stop\",\"parameters\":{{\"n\":{i}}}}}"))
             .collect::<Vec<_>>()
             .join("\n");
         let reports = check_ours(g, &answer, 0);
@@ -277,7 +277,7 @@ fn a_long_line_gives_the_column_where_the_call_starts() {
         let answer = t(
             g,
             &format!(
-                "{}{{\"tool\":\"done\",\"parameters\":{{}}}}",
+                "{}{{\"tool\":\"stop\",\"parameters\":{{}}}}",
                 "x".repeat(100)
             ),
         );
@@ -293,7 +293,7 @@ fn a_long_line_gives_the_column_where_the_call_starts() {
 fn a_multibyte_line_counts_its_column_in_chars() {
     for g in sets() {
         // byte offsets differ from char columns here; the report counts chars
-        let r = &check_ours(g, "é→ {\"tool\":\"done\",\"parameters\":{}}", 0)[0];
+        let r = &check_ours(g, "é→ {\"tool\":\"stop\",\"parameters\":{}}", 0)[0];
         assert!(
             r.starts_with("[malformed call — nothing ran] line 1, col 4: "),
             "{r}"
@@ -302,7 +302,7 @@ fn a_multibyte_line_counts_its_column_in_chars() {
 }
 
 /// An answer with no call at all whose tag is left open names the wrapper and shows the
-/// form to write and the done line.
+/// form to write and how a finished answer ends.
 #[test]
 fn an_empty_wrapper_gets_the_wrapper_report() {
     for g in sets() {
@@ -322,10 +322,9 @@ fn an_empty_wrapper_gets_the_wrapper_report() {
             r[0]
         );
         assert!(
-            r[0].contains(&format!(
-                "If it is finished, end the chain explicitly: {}",
-                t(g, DONE)
-            )),
+            r[0].contains(
+                "If the work is finished, write no call and no marker: an answer with no call ends it."
+            ),
             "{}",
             r[0]
         );

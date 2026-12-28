@@ -8,7 +8,7 @@
 use super::*;
 use crate::provider::ProviderReport;
 
-const GO: &str = r#"ok {"name":"done","arguments":{}}"#;
+const GO: &str = r#"ok"#;
 
 fn passes(n: usize) -> Vec<Vec<ScriptEvent>> {
     (0..n).map(|_| pass(GO)).collect()
@@ -287,7 +287,7 @@ async fn a_stored_row_maps_the_same_on_every_request() {
     }
 }
 
-/// A thinking-only attempt is re-asked inside its pass (#795): the pass keeps ONE
+/// An attempt with a broken call is re-asked inside its pass (#795): the pass keeps ONE
 /// incoming row, with the ts taken for its first request, and the re-ask's request
 /// shows that row as the first request did.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -297,7 +297,7 @@ async fn a_dead_pass_keeps_the_ts_of_its_request() {
     // each request takes 150 ms, so a ts taken before the first is told from one after
     let s = script(
         &agent,
-        vec![pass("<think>hmm</think>\n\n"), pass(GO)],
+        vec![pass(r#"{"name":"nope","arguments":{}}"#), pass(GO)],
         Duration::from_millis(150),
     );
     let t0 = crate::helpers::now_secs();
@@ -312,7 +312,7 @@ async fn a_dead_pass_keeps_the_ts_of_its_request() {
     assert_eq!(
         s.passes_served(),
         2,
-        "the thinking-only attempt was not re-asked"
+        "the broken attempt was not re-asked"
     );
     assert!(
         crate::state::until_quiet(&kernel, &agent, Duration::from_secs(10)).await,
