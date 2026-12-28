@@ -240,3 +240,34 @@ async fn a_pass_that_ended_gives_freed_memory_back() {
         "3 passes ended, memory was given back {given} times"
     );
 }
+
+/// A deleted chat's memory goes back to the system too, once its rows are purged: the
+/// process of a kernel whose long chat was deleted held that chat's memory until some
+/// other chat's pass ended.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deleted_chat_gives_freed_memory_back() {
+    use crate::life::GIVEN_BACK;
+    let (_tmp, kernel, ai) = chat_with_history(fantastic_ram_store::HANDLER_MODULE).await;
+    assert!(crate::tests::settle(&kernel).await);
+    let before = GIVEN_BACK.load(Ordering::Relaxed);
+    let gone = fantastic_kernel::test_support::send_settled(
+        &kernel,
+        vec![Item::new(
+            AgentId::from("kernel_state"),
+            json!({"type": "delete_agent", "id": ai.as_str()}),
+        )],
+    )
+    .await
+    .remove(0)
+    .result;
+    assert_eq!(gone["deleted"], true, "{gone}");
+    // the give-back follows the purge of the rows, beside the delete
+    let end = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    while GIVEN_BACK.load(Ordering::Relaxed) == before {
+        assert!(
+            tokio::time::Instant::now() < end,
+            "the chat was deleted and no memory was given back"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}

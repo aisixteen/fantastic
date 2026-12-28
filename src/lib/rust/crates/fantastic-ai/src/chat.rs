@@ -106,9 +106,20 @@ pub async fn handle(
     verbs::handle(agent_id, call, kernel, CFG, provider, reflect).await
 }
 
-/// The chat is deleted: its state goes with it.
+/// The chat is deleted: its state goes with it, and the memory that frees goes back to
+/// the system ([`crate::life::give_back_freed`], as at a pass's end). That is done once all
+/// of it is free: what the hook dropped here (the head, the held bodies, the pass state)
+/// and what the purge of its rows took, which is its own task and ends later. The delete
+/// does not wait for it, and it runs on no async worker.
 pub async fn on_delete(agent_id: &AgentId, kernel: &Arc<Kernel>) {
     verbs::on_delete(agent_id, kernel).await;
+    let purged = crate::memory::purging(agent_id, kernel);
+    tokio::spawn(async move {
+        if let Some(purged) = purged {
+            purged.await;
+        }
+        let _ = tokio::task::spawn_blocking(crate::life::give_back_freed).await;
+    });
 }
 
 /// A cancel of one of this chat's tasks: a pass is none, and the cancel of its
