@@ -1070,6 +1070,41 @@ async fn a_viewer_that_leaves_frees_the_reader_while_another_watches() {
     leaves_a_paused_reader("term_v2", true).await;
 }
 
+/// The viewer is an agent, and it is deleted: it watches no more, and the reader its
+/// backlog paused reads on, while another watcher of the agent stays.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_deleted_viewer_frees_the_reader_it_paused() {
+    let Some(py) = python() else { return };
+    let program = "import sys\nsys.stdout.write('x' * 500000 + '\\nLAST\\n')";
+    let tmp = TempDir::new().unwrap();
+    let k = kernel_with(&tmp, "term_v3", json!({})).await;
+    let made = call(
+        &k,
+        "kernel_state",
+        json!({"type": "create_agent", "parent_id": "kernel", "id": "viewer_agent",
+               "handler_module": HANDLER_MODULE}),
+    )
+    .await;
+    assert_eq!(made["id"], json!("viewer_agent"), "{made}");
+    let mut rx = watch_as_viewer(&k, "term_v3", "viewer_agent").await;
+    tokio::spawn(async move { while rx.recv().await.is_some() {} });
+    unacked_viewer(&k, "term_v3").await;
+    let jid = start_program(&k, "term_v3", &py, program).await;
+    paused(&k, "term_v3", jid).await;
+    let gone = call(
+        &k,
+        "kernel_state",
+        json!({"type": "delete_agent", "id": "viewer_agent"}),
+    )
+    .await;
+    assert!(
+        fantastic_kernel::refusal::error_text(&gone).is_none(),
+        "{gone}"
+    );
+    assert_ne!(ended(&k, "term_v3", jid).await, "stopped");
+    assert!(printed(&k, "term_v3", jid).await.contains("LAST"));
+}
+
 /// A terminal job ends when its command exits, though a process it left behind still
 /// holds the terminal.
 #[cfg(unix)]
