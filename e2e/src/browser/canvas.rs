@@ -256,6 +256,36 @@ pub async fn page_call(
     .await
 }
 
+/// ONE EVENT put on agent `target` from a socket of the host: connect to `path` (the page's
+/// origin), send the wire's `emit` frame; every watcher of `target` hears `payload`.
+///
+/// # Errors
+/// The socket refused.
+pub async fn emit_on(port: u16, path: &str, target: &str, payload: &Value) -> crate::Result<()> {
+    let mut req = format!("ws://127.0.0.1:{port}{path}").into_client_request()?;
+    req.headers_mut()
+        .insert("Origin", format!("http://127.0.0.1:{port}").parse()?);
+    let (mut ws, _) = tokio::time::timeout(
+        Duration::from_secs(30),
+        tokio_tungstenite::connect_async(req),
+    )
+    .await
+    .map_err(|_| "emit: no upgrade in 30 s")??;
+    ws.send(Message::Text(
+        json!({"type": "emit", "target": target, "payload": payload}).to_string(),
+    ))
+    .await?;
+    // an `emit` is fire-and-forget (no ack): the close handshake is the event. The host reads
+    // its frames in order, so its answer to the close says the emit before it was taken
+    // (the guard bounds a host that never answers)
+    let _ = ws.close(None).await;
+    let _ = tokio::time::timeout(Duration::from_secs(5), async {
+        while ws.next().await.is_some() {}
+    })
+    .await;
+    Ok(())
+}
+
 /// The state of canvas `canvas`: its own `state`.
 ///
 /// # Errors

@@ -710,6 +710,26 @@ impl<'p> Ui<'p> {
         }
         self.pg.click_at(x, y).await
     }
+
+    /// The icon the page's head links, asked for by the page itself: `{href, status, type, width, height}`, its
+    /// link as written, the answer's status and content type, and the size of the image the browser decoded from
+    /// it (0 when it is none); `null` when the head links no icon.
+    ///
+    /// # Errors
+    /// The request failed, or the page's.
+    pub async fn page_icon(&self) -> crate::Result<Value> {
+        self.run(
+            "page_icon",
+            r#"(async () => {
+              const l = document.head.querySelector('link[rel~="icon"]');
+              if (!l) return null;
+              const r = await fetch(l.href);
+              const i = await createImageBitmap(await r.blob()).catch(() => null);
+              return {href: l.getAttribute('href'), status: r.status, type: r.headers.get('content-type') || '', width: i ? i.width : 0, height: i ? i.height : 0};
+            })()"#,
+        )
+        .await
+    }
 }
 
 /// A path as the JS array of its selectors.
@@ -1049,6 +1069,26 @@ impl<'p> Part<'p> {
             .into());
         }
         Ok(())
+    }
+
+    /// Mark this very element, unseen on the page: an element drawn in its place later has no mark
+    /// ([`Part::marked`]). False when it is absent.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn mark(&self) -> crate::Result<bool> {
+        let v = self
+            .eval("(e) => { e.__e2e_mark = true; return true; }")
+            .await?;
+        Ok(v.as_bool() == Some(true))
+    }
+
+    /// Whether the element there now is the one [`Part::mark`] marked; false when it is absent.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn marked(&self) -> crate::Result<bool> {
+        Ok(self.eval("(e) => e.__e2e_mark === true").await?.as_bool() == Some(true))
     }
 }
 

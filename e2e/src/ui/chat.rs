@@ -587,4 +587,19 @@ impl<'p> Chat<'p> {
         }
         Ok(false)
     }
+
+    /// How each bubble of a message to the chat (`msg:user`) is drawn, in order: `{text, muted, back, side}`, its
+    /// text, whether it is a muted row, its background, and the side of the dialog it stands at.
+    ///
+    /// # Errors
+    /// The page's.
+    pub async fn user_looks(&self) -> crate::Result<Vec<Value>> {
+        let v = self
+            .read(
+                "user_looks",
+                "P('msg:user').map(m => { const c = P('dialog')[0].getBoundingClientRect(), b = m.getBoundingClientRect(); return {text: T(m), muted: m.parentNode.classList.contains('muted'), back: getComputedStyle(m).backgroundColor, side: b.left - c.left < c.right - b.right ? 'left' : 'right'}; })",
+            )
+            .await?;
+        Ok(v.as_array().cloned().unwrap_or_default())
+    }
 }

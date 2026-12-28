@@ -96,7 +96,12 @@ pub fn py_type_name(v: &Value) -> &'static str {
     match v {
         Value::Null => "NoneType",
         Value::Bool(_) => "bool",
-        Value::Number(n) if n.is_f64() => "float",
+        // `is_f64` reads the number's text for a `.` or an `e`, which a non-finite float has none of
+        Value::Number(n)
+            if n.is_f64() || matches!(n.as_str(), "Infinity" | "-Infinity" | "NaN") =>
+        {
+            "float"
+        }
         Value::Number(_) => "int",
         Value::String(_) => "str",
         Value::Array(_) => "list",

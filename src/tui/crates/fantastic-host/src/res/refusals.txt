@@ -1,0 +1,11 @@
+@@ find.no_canvas
+the tree holds no canvas (`{bundle}`)
+
+@@ find.none
+the tree holds no `{bundle}` agent
+
+@@ find.several
+the tree holds {count} `{bundle}` agents ({agents}): name one
+
+@@ kernel_store.unnamed
+the root names no `memory_store_id`

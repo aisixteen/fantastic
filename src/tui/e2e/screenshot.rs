@@ -10,7 +10,8 @@
 //!   wait <ms>              sleep
 //!   type <text…>           send literal text (rest of line)
 //!   key  <name>            send a key: space|enter|esc|tab|backspace|
-//!                          ctrl-c|ctrl-f|ctrl-q|up|down|left|right|<single char>
+//!                          ctrl-c|ctrl-f|ctrl-q|up|down|left|right|end|pageup|
+//!                          <single char>
 //!   shot <label>           capture one frame → <out>/NN_<label>.txt
 //!   stream <ms> <count>    capture <count> frames every <ms> → NN_streamMM.txt
 //!   exit <ms>              wait up to <ms> for the binary to exit ON ITS OWN
@@ -45,6 +46,8 @@ fn key_bytes(name: &str) -> Vec<u8> {
         "down" => vec![0x1b, b'[', b'B'],
         "right" => vec![0x1b, b'[', b'C'],
         "left" => vec![0x1b, b'[', b'D'],
+        "end" => vec![0x1b, b'[', b'F'],
+        "pageup" => vec![0x1b, b'[', b'5', b'~'],
         s => s.bytes().collect(), // a single char / literal
     }
 }
@@ -180,8 +183,10 @@ fn main() {
                 }
             }
             // `until MS TEXT`: wait until the screen shows TEXT (at most MS) — a
-            // step that waits on the app, not on a guessed time
-            "until" => {
+            // step that waits on the app, not on a guessed time.
+            // `gone MS TEXT`: wait until the screen shows TEXT no more
+            "until" | "gone" => {
+                let shown = cmd == "until";
                 let (ms, text) = rest
                     .trim()
                     .split_once(char::is_whitespace)
@@ -189,11 +194,11 @@ fn main() {
                 let ms: u64 = ms.parse().unwrap_or(10000);
                 let deadline = std::time::Instant::now() + Duration::from_millis(ms);
                 loop {
-                    if parser.lock().unwrap().screen().contents().contains(text) {
+                    if parser.lock().unwrap().screen().contents().contains(text) == shown {
                         break;
                     }
                     if std::time::Instant::now() >= deadline {
-                        println!("  until: timeout {text:?}");
+                        println!("  {cmd}: timeout {text:?}");
                         break;
                     }
                     std::thread::sleep(Duration::from_millis(50));

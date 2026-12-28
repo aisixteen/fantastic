@@ -466,6 +466,9 @@ fn status(f: &mut Frame, area: Rect, app: &App) {
     f.render_widget(Paragraph::new(line), area);
 }
 
+/// What a palette without an option says.
+const NOTHING: &str = "nothing matches";
+
 /// The palette, floated over the right pane. Rendered from the live tree and the
 /// selected agent's own reflect, so it is correct for an agent nobody taught this
 /// shell about.
@@ -475,8 +478,10 @@ fn palette(f: &mut Frame, area: Rect, app: &App) {
         Palette::Verbs { query, sel } => ("verbs", keys::verb_options(app, query), *sel),
         Palette::None => return,
     };
-    let h = (opts.len() as u16 + 2).min(area.height).max(3);
-    let w = (opts.iter().map(String::len).max().unwrap_or(10) as u16 + 6).min(area.width);
+    // its border, its title, and a line for each option (or for "nothing matches")
+    let h = (opts.len().max(1) as u16 + 3).min(area.height).max(3);
+    let longest = opts.iter().map(String::len).max();
+    let w = (longest.unwrap_or(NOTHING.len()) as u16 + 6).min(area.width);
     let rect = Rect {
         x: area.x + 2,
         y: area.y + area.height.saturating_sub(h),
@@ -501,7 +506,7 @@ fn palette(f: &mut Frame, area: Rect, app: &App) {
     ))];
     if opts.is_empty() {
         lines.push(Line::from(Span::styled(
-            " nothing matches",
+            format!(" {NOTHING}"),
             Style::default().fg(theme::DIM),
         )));
     }
@@ -714,6 +719,39 @@ pub(crate) mod tests {
             column.contains("DE") && column.contains('◆'),
             "this kernel's tile: {column:?}"
         );
+    }
+
+    /// #512: the palette has a line for its title and one for each option, the last included.
+    #[test]
+    fn a_palette_draws_every_option_and_says_when_nothing_matches() {
+        let mut app = app();
+        app.reflow();
+        app.focus = Focus::Composer;
+        let area = Rect::new(0, 0, 100, 30);
+        layout(&mut app, area, true);
+        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+        for (query, shown) in [
+            ("sideb", vec!["│ agents", "│ sidebar"]),
+            ("s", vec!["│ sidebar", "│ kernels", "│ files"]),
+            ("nobody", vec!["│ agents", "│ nothing matches"]),
+        ] {
+            app.composer.palette = Palette::Agents {
+                query: query.into(),
+                sel: 0,
+            };
+            let buf = t.draw(|f| draw(f, &app)).unwrap().buffer.clone();
+            let s = (0..area.height)
+                .map(|y| {
+                    (0..area.width)
+                        .map(|x| buf[(x, y)].symbol().to_string())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            for line in shown {
+                assert!(s.contains(line), "{query}: {line} in {s}");
+            }
+        }
     }
 
     /// #1290: a chat whose own call started a job and filed a monitor: its row and its box's title

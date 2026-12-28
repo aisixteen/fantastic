@@ -241,6 +241,8 @@ struct State {
     task_answer: Option<String>,
     /// The next summary task's answer waits for this.
     task_gate: Option<Arc<tokio::sync::Notify>>,
+    /// Answers whose rest waits, after their first line, for a gate ([`Mock::hold_rest`]).
+    held: Vec<(String, Arc<tokio::sync::Notify>)>,
 }
 
 pub(crate) struct Inner {
@@ -414,6 +416,17 @@ impl Mock {
     pub fn hold_task(&self) -> Arc<tokio::sync::Notify> {
         let gate = Arc::new(tokio::sync::Notify::new());
         self.st().task_gate = Some(Arc::clone(&gate));
+        gate
+    }
+
+    /// Hold the next pass that answers `text` after the first line of it, until the returned
+    /// gate is notified (vLLM): the first part of a stream then stands for as long as the
+    /// probe needs to read it, with no time set. With [`Opts::frame_chars`] that line comes
+    /// in such frames.
+    #[must_use]
+    pub fn hold_rest(&self, text: &str) -> Arc<tokio::sync::Notify> {
+        let gate = Arc::new(tokio::sync::Notify::new());
+        self.st().held.push((text.to_string(), Arc::clone(&gate)));
         gate
     }
 
@@ -736,6 +749,13 @@ fn next_text(i: &Inner, req: &Value) -> String {
         .unwrap_or_else(|| DONE.to_string())
 }
 
+/// The gate a pass answering `text` is held on, taken once ([`Mock::hold_rest`]).
+fn take_held(i: &Inner, text: &str) -> Option<Arc<tokio::sync::Notify>> {
+    let mut st = i.state.lock().expect("mock state");
+    let at = st.held.iter().position(|(t, _)| t == text)?;
+    Some(st.held.remove(at).1)
+}
+
 async fn handle(i: &Inner, req: HttpRequest, mut conn: Conn) {
     let headers: HashMap<String, String> = req.headers.iter().cloned().collect();
     let key = key_of(i.provider, &headers);
@@ -873,6 +893,16 @@ async fn handle(i: &Inner, req: HttpRequest, mut conn: Conn) {
         // NOT A WAIT: the planned stall before the first byte is the scenario's subject
         tokio::time::sleep(plan.stall).await;
     }
+    let gate = if task { None } else { take_held(i, &text) };
+    let plan = if gate.is_some() {
+        // paused where a planned pause is, for as long as the gate is shut
+        Plan {
+            stall_mid: std::time::Duration::MAX,
+            ..plan
+        }
+    } else {
+        plan
+    };
     let wire = on_pass(i, &reqbody, &text, p, c, plan);
     if conn.stream_head(wire.content_type, &extra).await.is_err() {
         return;
@@ -880,8 +910,11 @@ async fn handle(i: &Inner, req: HttpRequest, mut conn: Conn) {
     for (n, chunk) in wire.chunks.into_iter().enumerate() {
         if let Some((at, hold)) = wire.pause_at {
             if n == at {
-                // NOT A WAIT: the planned mid-stream pause is the scenario's subject
-                tokio::time::sleep(hold).await;
+                match &gate {
+                    Some(g) => g.notified().await,
+                    // NOT A WAIT: the planned mid-stream pause is the scenario's subject
+                    None => tokio::time::sleep(hold).await,
+                }
             }
         }
         if !i.opts.gap.is_zero() {
@@ -1193,6 +1226,57 @@ mod tests {
             took < Duration::from_millis(300) && text.contains("[DONE]"),
             "{text}"
         );
+    }
+
+    /// A held answer's first line is on the wire, and nothing more comes until its gate
+    /// opens; the next pass with the same text is not held.
+    #[tokio::test]
+    async fn a_held_answer_sends_its_rest_when_its_gate_opens() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let o = Opts {
+            frame_chars: 2,
+            ..Opts::default()
+        };
+        let m = Mock::start_with(Provider::Vllm, "m", o).await.unwrap();
+        m.reply(&["abcd\nrest", "abcd\nrest"]);
+        let gate = m.hold_rest("abcd\nrest");
+        let mut s = tokio::net::TcpStream::connect(("127.0.0.1", m.port()))
+            .await
+            .unwrap();
+        s.write_all(
+            b"POST /v1/chat/completions HTTP/1.1\r\nHost: mock\r\nContent-Length: 2\r\n\r\n{}",
+        )
+        .await
+        .unwrap();
+        let mut got = Vec::new();
+        let mut buf = [0u8; 4096];
+        let first = async {
+            while !String::from_utf8_lossy(&got).contains(r#""content":"\n""#) {
+                let n = s.read(&mut buf).await.unwrap();
+                assert_ne!(n, 0, "the stream ended before its first line did");
+                got.extend_from_slice(&buf[..n]);
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), first)
+            .await
+            .expect("the first line is sent before the gate opens");
+        let text = String::from_utf8_lossy(&got).to_string();
+        assert!(
+            text.contains(r#""content":"ab""#) && text.contains(r#""content":"cd""#),
+            "the first line comes in frames: {text}"
+        );
+        assert!(!text.contains("rest"), "{text}");
+        let more = tokio::time::timeout(Duration::from_millis(200), s.read(&mut buf)).await;
+        assert!(more.is_err(), "more was sent while the gate was shut");
+        gate.notify_one();
+        tokio::time::timeout(Duration::from_secs(5), s.read_to_end(&mut got))
+            .await
+            .expect("the rest is sent once the gate opens")
+            .unwrap();
+        let text = String::from_utf8_lossy(&got).to_string();
+        assert!(text.contains("rest") && text.contains("[DONE]"), "{text}");
+        let r = call(&m, "POST", "/v1/chat/completions", &[], &json!({})).await;
+        assert!(String::from_utf8_lossy(&r.body).contains("[DONE]"));
     }
 
     #[tokio::test]

@@ -1,6 +1,8 @@
 //! The ratatui view: parse refusals, every widget drawn into a Buffer, style_of, `$row`, `$watcher`, `append`.
 
-use fantastic_ratatui::{draw, fill_row, fill_watcher, parse, Replies, ViewState};
+use fantastic_ratatui::{
+    draw, fill_client, fill_row, fill_watcher, parse, Call, Replies, ViewState,
+};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Color;
@@ -156,6 +158,47 @@ fn fill_row_keeps_types_and_fill_watcher_fills_only_the_watcher() {
         fill_watcher(&json!({"a": "$row.x"}), "w1"),
         json!({"a": "$row.x"})
     );
+}
+
+/// `$client` is filled wherever it stands alone, at any depth; a text that only holds it,
+/// and the names the other fills take, stay as they are.
+#[test]
+fn fill_client_fills_only_the_exact_client_word() {
+    assert_eq!(
+        fill_client(
+            &json!({"client_id": "$client", "to": ["$client", {"id": "$client"}], "n": 7,
+                    "text": "for $client", "near": "$clients", "w": "$watcher", "r": "$row.id"}),
+            "me"
+        ),
+        json!({"client_id": "me", "to": ["me", {"id": "me"}], "n": 7,
+               "text": "for $client", "near": "$clients", "w": "$watcher", "r": "$row.id"})
+    );
+}
+
+/// What a call sends: its arguments and `type`, its verb. The watcher is filled when one is
+/// given and left as written when none is; an argument named `type` never replaces the verb.
+#[test]
+fn a_calls_payload_is_its_args_and_its_verb_with_the_watcher_filled() {
+    let view = parse(VIEW).unwrap();
+    let watch = view.subscribe.as_ref().unwrap();
+    assert_eq!(
+        watch.payload(Some("w1")),
+        json!({"type": "watch", "watcher": "w1"})
+    );
+    assert_eq!(
+        watch.payload(None),
+        json!({"type": "watch", "watcher": "$watcher"})
+    );
+    let read = view.block("last").unwrap().read.as_ref().unwrap();
+    assert_eq!(
+        read.payload(Some("w1")),
+        json!({"type": "history", "limit": 20})
+    );
+    let bare: Call = serde_json::from_value(json!({"verb": "list"})).unwrap();
+    assert_eq!(bare.payload(None), json!({"type": "list"}));
+    let named: Call =
+        serde_json::from_value(json!({"verb": "list", "args": {"type": "stop"}})).unwrap();
+    assert_eq!(named.payload(None), json!({"type": "list"}));
 }
 
 #[test]

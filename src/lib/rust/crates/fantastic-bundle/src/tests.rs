@@ -353,3 +353,130 @@ fn take_removes_a_key_and_nulls_a_slot() {
     assert!(take(&mut env, &[Step::from("a"), Step::from("b")]).is_err());
     assert!(take(&mut env, &[]).is_err());
 }
+
+/// `take` refuses a step BEFORE the last that does not fit the value it is applied
+/// to, naming the step and what is there, and takes nothing.
+#[test]
+fn take_names_the_step_that_does_not_fit_the_value_it_goes_through() {
+    use path::{take, Step};
+    let whole = json!({"text": "abc", "n": 1, "on": true, "none": null, "list": [{"k": 1}]});
+    let key = |k: &str| Step::from(k);
+    for (path, why) in [
+        (
+            vec![key("text"), key("x"), key("y")],
+            "step 'x' does not resolve in a string",
+        ),
+        (
+            vec![key("n"), Step::Index(2), key("y")],
+            "step 2 does not resolve in a number",
+        ),
+        (
+            vec![key("on"), key("x"), key("y")],
+            "step 'x' does not resolve in a boolean",
+        ),
+        (
+            vec![key("none"), key("x"), key("y")],
+            "step 'x' does not resolve in a null",
+        ),
+        // a list takes an index, and an object a key: never the other's
+        (
+            vec![key("list"), key("0"), key("k")],
+            "step '0' does not resolve in a list",
+        ),
+        (
+            vec![Step::Index(0), key("k")],
+            "step 0 does not resolve in a object",
+        ),
+    ] {
+        let mut env = whole.clone();
+        assert_eq!(take(&mut env, &path).unwrap_err(), why, "{path:?}");
+        assert_eq!(env, whole, "a refused take changes nothing: {path:?}");
+    }
+}
+
+// ── paths, type names, alphanumerics ─────────
+
+/// A `/`-prefixed path is absolute on every OS; a drive or a UNC share only where
+/// the OS has them (elsewhere it is a relative name with odd characters).
+#[test]
+fn is_absolute_tells_a_rooted_path_from_a_relative_one() {
+    for p in ["/", "/etc/passwd", "//server/share"] {
+        assert!(is_absolute(p), "{p:?}");
+    }
+    for p in ["", ".", "a/b", "./a", "../a", "~/a", " /a"] {
+        assert!(!is_absolute(p), "{p:?}");
+    }
+    for p in ["C:\\x", "C:/x", "\\\\server\\share\\x"] {
+        assert_eq!(is_absolute(p), cfg!(windows), "{p:?}");
+    }
+}
+
+/// The path's own text, nothing normalized; a `\` is a separator, and turned to `/`,
+/// on Windows alone — on unix it is a character of the name.
+#[test]
+fn as_posix_writes_slashes_and_keeps_a_unix_backslash() {
+    let posix = |p: &str| as_posix(std::path::Path::new(p));
+    for p in ["", "notes/a.md", "/srv//x/./y/"] {
+        assert_eq!(posix(p), p);
+    }
+    let want = if cfg!(windows) {
+        "dir/a/b.md"
+    } else {
+        "dir\\a/b.md"
+    };
+    assert_eq!(posix("dir\\a/b.md"), want);
+}
+
+#[test]
+fn py_type_name_names_each_kind_of_value() {
+    let parsed = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
+    for (v, want) in [
+        (json!(null), "NoneType"),
+        (json!(true), "bool"),
+        (json!(false), "bool"),
+        (json!(0), "int"),
+        (json!(-7), "int"),
+        (parsed("123456789012345678901234567890"), "int"),
+        (json!(1.0), "float"),
+        (json!(-0.25), "float"),
+        (parsed("1e3"), "float"),
+        (json!(""), "str"),
+        (json!("7"), "str"),
+        (json!([]), "list"),
+        (json!({}), "dict"),
+    ] {
+        assert_eq!(py_type_name(&v), want, "{v}");
+    }
+}
+
+/// The kernel keeps `Infinity` / `-Infinity` / `NaN` as number tokens, and
+/// `py_repr_value` spells them as floats: their type name is a float's too, or a
+/// refusal of one says "must be int, got int".
+#[test]
+fn py_type_name_of_a_non_finite_number_is_float() {
+    for token in ["Infinity", "-Infinity", "NaN"] {
+        let v =
+            serde_json::Value::Number(serde_json::Number::from_string_unchecked(token.to_string()));
+        assert_eq!(py_type_name(&v), "float", "{token}");
+    }
+}
+
+/// Letters and numbers of any script, and nothing `char::is_alphanumeric` adds to
+/// them: a combining vowel sign or a circled letter is not one.
+#[test]
+fn is_alnum_is_a_letter_or_a_number_of_any_script() {
+    for c in [
+        '0', '9', 'A', 'Z', 'a', 'z', 'é', 'ж', '中', 'न', 'ª', '²', '½', 'Ⅳ', '①',
+    ] {
+        assert!(is_alnum(c), "{c:?}");
+    }
+    // the neighbours of the ASCII ranges, then what is no letter and no number
+    for c in [
+        '/', ':', '@', '[', '`', '{', '_', '-', '.', ' ', '\u{0}', '\u{200b}', '\u{378}',
+    ] {
+        assert!(!is_alnum(c), "{c:?}");
+    }
+    for c in ['\u{93e}', '\u{345}', '\u{24b6}'] {
+        assert!(c.is_alphanumeric() && !is_alnum(c), "{c:?}");
+    }
+}

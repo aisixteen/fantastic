@@ -1,0 +1,30 @@
+# Prose fantastic-home still builds from a literal (#760): one `<path under src>: <literal>` a line.
+# The test no_new_prose_stays_in_any_crate (refusal/check_tests.rs) holds the crate to this list:
+# a literal not here fails it, and so does a line here whose literal has left the code. Move a
+# text to a resource file and drop its line; never add one.
+# Left on purpose: fantastic-home does not depend on the kernel crate and gets no new dependency for this, so it cannot read the kernel's Texts. What is here is the app's own menu and home page, drawn for the person.
+menu.rs: menu: a menu has an empty label
+menu.rs: menu: the item \"{label}\" has an empty id
+menu.rs: menu: the id \"{id}\" is used twice
+menu.rs: menu: the item \"{id}\" has an empty label
+menu.rs: menu: \"{id}\" is enabled and sends nothing
+menu.rs: menu: \"{id}\" picks folders, so it must send open {{paths: []}}
+menu.rs: menu: {n} menus are the {system:?} menu
+menu.rs: Aisixteen Fantastic
+menu.rs: Open Folder…
+menu.rs: Open Recent
+menu.rs: Close Page
+viewmodel.rs: it runs without a canvas (a terminal, or headless). Stop it there, then add it again.
+viewmodel.rs: it did not start — {error}
+viewmodel.rs: Could not start {}: {error}
+viewmodel.rs: Could not remove {name}: {error}
+viewmodel.rs: Could not read your fantastics: {error}
+viewmodel.rs: Could not stop {}: {error}
+viewmodel.rs: {name} did not open its canvas.
+viewmodel.rs: it did not start.
+viewmodel.rs: {} can only be started from the full app.
+viewmodel.rs: {} has no recorded work folder
+viewmodel.rs: {} can only be stopped from the full app.
+viewmodel.rs: {name} isn't running
+viewmodel.rs: Could not add {name}: {reason}
+viewmodel.rs: Start any fantastic to remove {} — only a running one can change the list.

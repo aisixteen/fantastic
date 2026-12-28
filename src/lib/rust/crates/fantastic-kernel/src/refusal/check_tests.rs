@@ -189,8 +189,9 @@ fn the_gate_denials_build_no_prose_in_code() {
 }
 
 /// THE GENERIC CHECK on every other crate (#760): the crates under `crates/` and
-/// `crates/bundles/` beside this one, the terminal UI's bundles (`src/tui/bundles`) and the
-/// terminal UI itself (`src/tui/src`), each held to its own list in
+/// `crates/bundles/` beside this one, the terminal UI's bundles (`src/tui/bundles`), the
+/// crates it shares (`src/tui/crates`) and the terminal UI itself (`src/tui/src`), each held
+/// to its own list in
 /// `refusal/prose_debt/<crate>.txt` (no list: nothing is owed). Skipped when the
 /// crates are not beside this one (a packaged copy of the kernel).
 #[test]
@@ -201,7 +202,12 @@ fn no_new_prose_stays_in_any_crate() {
     let mut problems = Vec::new();
     let mut checked = 0;
     let mut found = Vec::new();
-    for dir in [crates.clone(), crates.join("bundles"), tui.join("bundles")] {
+    for dir in [
+        crates.clone(),
+        crates.join("bundles"),
+        tui.join("bundles"),
+        tui.join("crates"),
+    ] {
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
