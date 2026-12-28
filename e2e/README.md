@@ -181,8 +181,8 @@ set): each kernel through `scripts/build/<runtime>.sh`, the CLI with cargo.
 `E2E_ARTIFACTS=<dir>` makes it build nothing and test the binaries in `<dir>`
 instead — what `fantastic-e2e build --out <dir> [--profile debug|release] [--target <triple>]`
 writes: the kernel tarball with the probe switches (`fantastic-rust-<profile>.tar.gz`), the
-`fantastic` CLI a release ships, `fantastic-debug` (a debug build of it, whatever the profile, for
-the browser tests that read the page's debug hook), its PTY rig `screenshot`, the `embedder` example, and one
+`fantastic` CLI a release ships, `fantastic-debug` and `fantastic-release` (the CLI in both
+profiles, whatever `--profile` says, for the browser tests on the page's debug hook), its PTY rig `screenshot`, the `embedder` example, and one
 `fantastic-tui-<features|none>` shell
 per feature set a tui scenario names. CI builds them once per OS and runs the free suite
 on exactly those:
@@ -265,9 +265,8 @@ These skip, by name:
 - `repo_map` and `self_managed_groups`, when their checkout is not under `tmp/repos/`: nothing
   can be fetched into the read-only copy. A run outside the container fetches it.
 
-`release_hook` does not skip, it FAILS: it builds a release and a debug CLI from source whatever
-`E2E_ARTIFACTS` holds. Run it outside. A run with artifacts built before `fantastic-debug` was
-among them fails the same way in every test that reads the page's debug hook: build them again.
+Artifacts built before `fantastic-debug` and `fantastic-release` were among them have to be built
+again: without the two, the tests on the page's debug hook build a CLI from source, and FAIL here.
 
 `--rerun-changed` needs `.git`, and the program's subcommands (`build`, `gym`, `app-e2e`, the CI
 checks) need the source: run them outside too.

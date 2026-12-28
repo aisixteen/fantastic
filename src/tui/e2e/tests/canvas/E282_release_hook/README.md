@@ -1,8 +1,8 @@
 # E282 · release_hook — the release page guard of the debug page hook (#922)
 
-Free (`costs: free`, no model). The probe builds `fantastic-tui` twice into the e2e target, `--release`
-and debug, whatever `FANTASTIC_BIN` names (its profile is unknown), and opens the canvas page of each
-over one project.
+Free (`costs: free`, no model). The probe takes `fantastic-tui` twice, in release and in debug: the
+run's prebuilt `fantastic-release` and `fantastic-debug`, or each built into the e2e target. It never
+takes `FANTASTIC_BIN` (its profile is unknown). It opens the canvas page of each over one project.
 
 **PASS** when every check holds:
 

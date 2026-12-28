@@ -27,6 +27,10 @@ pub const DIST: &str = "e2e/dist";
 /// has not (#922).
 pub const DEBUG_CLI: &str = "fantastic-debug";
 
+/// The release CLI there, the same features: what E282 holds against the debug one. The
+/// `fantastic` beside it has the profile the rest was built with, which a run cannot tell.
+pub const RELEASE_CLI: &str = "fantastic-release";
+
 /// How a run stages the kernel under test ([`crate::Harness::kernel`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Kernel {

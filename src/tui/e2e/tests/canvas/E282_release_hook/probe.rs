@@ -2,8 +2,8 @@
 //!
 //! Why whole product: the release guard is about the page a real release binary serves, in a real browser.
 //!
-//! The probe builds `fantastic-tui` `--release` and debug (both here: `FANTASTIC_BIN`'s profile is
-//! unknown), runs the release binary over the project, then the debug one over the same project.
+//! The probe takes `fantastic-tui` in release and in debug, each the run's prebuilt one of that
+//! profile or built here (never `FANTASTIC_BIN`, whose profile is unknown), runs the release binary over the project, then the debug one over the same project.
 //! On each page it waits for the canvas and for the page to settle, then reads the guard
 //! ([`page_hook::release_guard`]): the release page passes it; the debug page fails it (the
 //! guard's negative control) and its hook answers `state()` and `set()`.
@@ -27,15 +27,22 @@ const CANVAS: &str = "canvas_root";
 /// The keys of the hook's `state()` (page_hook.js `pageState`).
 const KEYS: [&str; 8] = ["canvas", "selected", "view_mode", "cells", "frames", "open_files", "skin", "viewport"];
 
-/// Build `fantastic-tui` in `profile` (`debug` | `release`) into the e2e target, and copy it into the test's dir.
+/// `fantastic-tui` in `profile` (`debug` | `release`), the run's prebuilt one or built here into the e2e target, copied into the test's dir.
 async fn binary(rig: &Rig, profile: &str) -> Result<PathBuf> {
     let _lock = builds::build_lock(&builds::e2e_target()).await?;
-    let mut args = vec!["build", "-p", "fantastic-tui"];
-    if profile == "release" {
-        args.push("--release");
-    }
-    builds::cargo(&args).await?;
-    let src = oslayer::exe(&builds::e2e_target().join(profile).join("fantastic"));
+    let release = profile == "release";
+    let prebuilt = if release { builds::prebuilt_release() } else { builds::prebuilt_debug() };
+    let src = match prebuilt {
+        Some(p) => p,
+        None => {
+            let mut args = vec!["build", "-p", "fantastic-tui"];
+            if release {
+                args.push("--release");
+            }
+            builds::cargo(&args).await?;
+            oslayer::exe(&builds::e2e_target().join(profile).join("fantastic"))
+        }
+    };
     let dst = oslayer::exe(&rig.art.join(format!("fantastic-{profile}")));
     builds::private_copy(&src, &dst)?;
     Ok(dst)

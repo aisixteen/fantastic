@@ -113,12 +113,19 @@ pub fn prebuilt(var: &str) -> Option<PathBuf> {
 /// has one.
 #[must_use]
 pub fn prebuilt_debug() -> Option<PathBuf> {
-    crate::artifacts::prebuilt_dir().and_then(|d| debug_cli_in(&d))
+    crate::artifacts::prebuilt_dir().and_then(|d| cli_in(&d, crate::artifacts::DEBUG_CLI))
 }
 
-/// The debug CLI in the artifacts' directory `dir`, when it is there.
-fn debug_cli_in(dir: &Path) -> Option<PathBuf> {
-    let p = oslayer::exe(&dir.join(crate::artifacts::DEBUG_CLI));
+/// The run's prebuilt release CLI ([`crate::artifacts::RELEASE_CLI`] in `E2E_ARTIFACTS`), when
+/// it has one.
+#[must_use]
+pub fn prebuilt_release() -> Option<PathBuf> {
+    crate::artifacts::prebuilt_dir().and_then(|d| cli_in(&d, crate::artifacts::RELEASE_CLI))
+}
+
+/// The CLI `name` in the artifacts' directory `dir`, when it is there.
+fn cli_in(dir: &Path, name: &str) -> Option<PathBuf> {
+    let p = oslayer::exe(&dir.join(name));
     p.is_file().then_some(p)
 }
 
@@ -172,14 +179,20 @@ mod tests {
     }
 
     #[test]
-    fn the_debug_cli_is_taken_only_where_it_is() {
-        let d = oslayer::mkdtemp("e2e-unit-debug-cli-").unwrap();
-        // the CLI of the run's own profile is not taken for it: it may be a release build
+    fn a_cli_of_a_named_profile_is_taken_only_where_it_is() {
+        use crate::artifacts::{DEBUG_CLI, RELEASE_CLI};
+        let d = oslayer::mkdtemp("e2e-unit-profile-cli-").unwrap();
+        // the run's own `fantastic` is taken for neither: its profile is unknown
         std::fs::write(oslayer::exe(&d.join("fantastic")), "").unwrap();
-        assert_eq!(debug_cli_in(&d), None);
-        let cli = oslayer::exe(&d.join(crate::artifacts::DEBUG_CLI));
-        std::fs::write(&cli, "").unwrap();
-        assert_eq!(debug_cli_in(&d), Some(cli));
+        assert_eq!(cli_in(&d, DEBUG_CLI), None);
+        assert_eq!(cli_in(&d, RELEASE_CLI), None);
+        let debug = oslayer::exe(&d.join(DEBUG_CLI));
+        std::fs::write(&debug, "").unwrap();
+        assert_eq!(cli_in(&d, DEBUG_CLI), Some(debug));
+        assert_eq!(cli_in(&d, RELEASE_CLI), None);
+        let release = oslayer::exe(&d.join(RELEASE_CLI));
+        std::fs::write(&release, "").unwrap();
+        assert_eq!(cli_in(&d, RELEASE_CLI), Some(release));
         let _ = std::fs::remove_dir_all(d);
     }
 
