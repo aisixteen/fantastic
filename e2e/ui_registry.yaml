@@ -46,7 +46,7 @@ tests:
   E307_chat_files: {tag: layout, guards: "#1374", reason: "a file opened from a chat stands beside it or in its place by the width; the small pictures and the browser's Back in each browser"}
   E349_chat_rewind: {tag: independent, guards: "#1355", reason: "what going back to a message does to the transcript and to the next request, not where the control sits"}
   E350_chat_cut_answer: {tag: independent, guards: "#1320", reason: "which bubbles a cut answer leaves and their order, not where they sit"}
-  E351_small_views_resume: {tag: independent, guards: "#1251", reason: "what the credential store's view and an MCP connector's view show after the socket came back, after dropped events and after a close, not where they sit"}
+  E351_small_views_resume: {tag: independent, guards: "#1251", reason: "what the credential store's view, an MCP connector's view and the kernel list show after the socket came back, after dropped events and after a close, not where they sit"}
   E41_deck_order: {tag: independent, guards: "none: from the first live canvas suite (E41-E57)", reason: "a model reads a deck through calls"}
   E42_lay_out: {tag: independent, guards: "none: from the first live canvas suite (E41-E57)", reason: "a model arranges slides in canvas coordinates, not the tab's"}
   E43_make_panel: {tag: independent, guards: "none: from the first live canvas suite (E41-E57)", reason: "a model authors a panel that works"}
