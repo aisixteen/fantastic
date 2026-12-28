@@ -38,12 +38,13 @@ const CANVAS: &str = "canvas_root";
 /// The group's one launch state: the host with every case's chat seeded, and the stub.
 const LAUNCH: &str = "page";
 /// The cases of this group, each with its budget in seconds.
-const CASES: [(&str, f64); 5] = [
+const CASES: [(&str, f64); 6] = [
     ("E353_newest", 150.0),
     ("E353_finished", 90.0),
     ("E353_steady", 120.0),
     ("E353_icon", 60.0),
     ("E353_hidden", 60.0),
+    ("E353_folders", 120.0),
 ];
 
 static DIR: OnceLock<PathBuf> = OnceLock::new();

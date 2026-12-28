@@ -14,9 +14,12 @@
 //!
 //! E353_hidden (#1251): the person hides a part of the sidebar, then the canvas says its `redraw` of the sidebar, as it does
 //! when a renderer came again: the page draws the sidebar anew, without a reload, and the part is still hidden.
+//!
+//! E353_folders (#222): two folders are open in a file tree when the page is reloaded: the same two are open. One of them
+//! is deleted while the page is away: the other is open, the deleted one is not there, and the page logs no error.
 
 use fantastic_e2e::browser::canvas::{emit_on, CANVAS};
-use fantastic_e2e::browser::ordered_checks::Checks;
+use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
 use fantastic_e2e::browser::reset;
 use fantastic_e2e::browser::rig::{chat_pair, with, Rig, FOLDER};
 use fantastic_e2e::cdp::Page;
@@ -44,6 +47,12 @@ const RETRYING: &str = "retrying";
 const SIDEBAR: &str = "sidebar";
 const HIDDEN: &str = "kernels";
 const LEFT: &str = "agents";
+/// The file tree of [`folders`], and the folders of the project it shows: two are opened, the second of them is deleted
+/// later, and the third stays closed.
+const TREE: &str = "e353_tree";
+const STAYS: &str = "e353_alpha";
+const GOES: &str = "e353_beta";
+const CLOSED: &str = "e353_gamma";
 /// Where every chat stands: one is shown at a time.
 const AT: [i64; 4] = [300, 200, 440, 520];
 /// How many rows the view asks its chat's history for (`historyTail`'s `keep`, `chat_renderer.js`).
@@ -100,11 +109,12 @@ pub async fn case(
     r: &mut Checks,
     info: &mut Map<String, Value>,
 ) -> Result<()> {
-    let page = if id == "E353_newest" {
-        fill(rig, stub, info).await?
-    } else {
-        0
-    };
+    let mut page = 0;
+    match id {
+        "E353_newest" => page = fill(rig, stub, info).await?,
+        "E353_folders" => tree(rig).await?,
+        _ => {}
+    }
     let url = rig.url.clone();
     let rp = rig.page(1600, 1000, &[]).await?;
     let res = match id {
@@ -113,6 +123,7 @@ pub async fn case(
         "E353_steady" => steady(stub, &url, &rp, r, info).await,
         "E353_icon" => icon(&rp, r, info).await,
         "E353_hidden" => hidden(rig.port, &rp, r, info).await,
+        "E353_folders" => folders(rig, &rp, r, info).await,
         other => Err(format!("{other}: no such case in this group").into()),
     };
     reset::clear_page(rig, rp).await?;
@@ -451,5 +462,113 @@ async fn hidden(port: u16, pg: &Page, r: &mut Checks, info: &mut Map<String, Val
         "E353_hidden: 2 the part hidden before is still hidden, and the other one is shown",
         anew && now == (Some(false), Some(true)),
     );
+    Ok(())
+}
+
+/// The file in folder `dir`, as the tree names it.
+fn inside(dir: &str) -> String {
+    format!("{dir}/one.txt")
+}
+
+/// The project's folders, each with a file, and the tree that shows the project (a folder view over its
+/// `files`, as the page makes one).
+async fn tree(rig: &Rig) -> Result<()> {
+    for dir in [STAYS, GOES, CLOSED] {
+        std::fs::create_dir_all(rig.proj.join(dir))?;
+        std::fs::write(rig.proj.join(inside(dir)), "one")?;
+    }
+    let verbs = [
+        "list",
+        "read",
+        "watch_path",
+        "unwatch_path",
+        "watch",
+        "read_stream",
+    ];
+    let view = json!({"id": TREE, "handler_module": "file_bridge.tools", "view": "folder", "bridge": "files", "path": ".", "display_name": TREE,
+        "can": {"files": {"call": verbs}}, "x": AT[0], "y": AT[1], "w": AT[2], "h": AT[3]});
+    // the next case's reset deletes it, as anything a case makes on the canvas
+    reset::create(rig, CANVAS, &view).await?;
+    Ok(())
+}
+
+/// The folders of [`folders`] open in the tree now, in its order: a folder that says it is open and lists its file.
+async fn open_now(ui: &Ui<'_>) -> Result<Vec<&'static str>> {
+    let tree = ui.tree(TREE);
+    let mut open = Vec::new();
+    for dir in [STAYS, GOES, CLOSED] {
+        let says = tree.row(dir).attr("aria-expanded").await?;
+        if says.as_deref() == Some("true") && tree.lists(&inside(dir)).await? {
+            open.push(dir);
+        }
+    }
+    Ok(open)
+}
+
+/// #222: the folders open in a file tree over a reload, and over the deletion of one of them.
+async fn folders(
+    rig: &Rig,
+    pg: &Page,
+    r: &mut Checks,
+    info: &mut Map<String, Value>,
+) -> Result<()> {
+    let ui = Ui::new(pg);
+    let tree = ui.tree(TREE);
+    let drawn = || async { tree.lists(CLOSED).await };
+    if !ui.until(40.0, drawn).await? {
+        return Err(format!("the file tree {TREE} never listed the project").into());
+    }
+    for (dir, want) in [(STAYS, vec![STAYS]), (GOES, vec![STAYS, GOES])] {
+        tree.toggle(dir).await?;
+        if !ui
+            .until(20.0, || async { Ok(open_now(&ui).await? == want) })
+            .await?
+        {
+            return Err(format!("the folder {dir} never opened in {TREE}").into());
+        }
+    }
+
+    pg.open(&rig.url).await?;
+    let listed = ui.until(40.0, drawn).await?;
+    let same = listed
+        && ui
+            .until(15.0, || async { Ok(open_now(&ui).await? == [STAYS, GOES]) })
+            .await?;
+    info.insert("E353_folders: reloaded".into(), json!(open_now(&ui).await?));
+    r.set(
+        "E353_folders: 1 the page reloaded shows the two folders open that were open, and the third closed",
+        same,
+    );
+
+    // one of the two goes while no page is there to hear of it
+    pg.cdp("Page.navigate", json!({"url": "about:blank"}))
+        .await?;
+    if !pg.until("location.href === 'about:blank'", 15.0).await? {
+        return Err("the page never left the canvas".into());
+    }
+    std::fs::remove_dir_all(rig.proj.join(GOES))?;
+    pg.clear_logs();
+    pg.open(&rig.url).await?;
+    let listed = ui.until(40.0, drawn).await?;
+    let left = listed
+        && ui
+            .until(15.0, || async { Ok(open_now(&ui).await? == [STAYS]) })
+            .await?;
+    pg.settled().await?;
+    let gone = !tree.lists(GOES).await? && !tree.lists(&inside(GOES)).await?;
+    info.insert(
+        "E353_folders: after the deletion".into(),
+        json!(open_now(&ui).await?),
+    );
+    r.set(
+        "E353_folders: 2 a folder deleted meanwhile is not there, and the other one is still open",
+        left && gone,
+    );
+    let errors = page_errors(&pg.logs());
+    r.set(
+        "E353_folders: 3 the page logs no error for the deleted folder",
+        listed && errors.is_empty(),
+    );
+    info.insert("E353_folders: page_errors".into(), json!(errors));
     Ok(())
 }
