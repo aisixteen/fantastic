@@ -1,0 +1,78 @@
+# THE SCENARIO — data, one copy. No model: the actor is a scripted keyboard in a
+# pseudo-terminal (the shell's own PTY rig, src/tui/e2e/screenshot.rs), and
+# every key and every expected frame is written below.
+#
+# Runs are sequential processes over ONE temp directory; the first one's launch seeds it.
+# A step waits on what the screen shows (`until`), never on a guessed time.
+#
+# On this screen a click at 80 36 puts the keys into the composer, one at 80 10 into
+# the open agent's panel (the page is right of the two sidebar lists, columns 0 to 36).
+
+id: tui_keys
+title: fantastic — the terminal UI's keys, an agent's own view, an answer drawn as it is written
+runtimes: [tui]
+costs: free
+features: [vllm]
+
+screen: {rows: 40, cols: 120}
+
+runs:
+  # ── the palettes (#512): `@` lists the agents, `/` the selected agent's verbs. Backspace
+  #    takes letters off the query with the palette open; it closes with its trigger, and
+  #    what is typed next is a plain line. An option is drawn right after the palette's
+  #    border (`│ store`): the agent tree has a dot there, a panel's verb list an indent ──
+  - name: palette
+    script: |
+      until 30000 ● memory
+      click 80 36
+      type @sto
+      until 20000 │ store
+      shot agents
+      key backspace
+      key backspace
+      key backspace
+      until 20000 │ memory
+      shot agents_trigger
+      key backspace
+      type done
+      until 20000 › done
+      shot agents_gone
+      key backspace
+      key backspace
+      key backspace
+      key backspace
+      type @exe
+      until 20000 │ exec
+      key enter
+      until 20000 VERBS
+      type /sta
+      until 20000 │ start
+      shot verbs
+      key backspace
+      key backspace
+      key backspace
+      until 20000 │ clear
+      shot verbs_trigger
+      key backspace
+      type done
+      until 20000 › done
+      shot verbs_gone
+      key backspace
+      key backspace
+      key backspace
+      key backspace
+      key ctrl-c
+      wait 150
+      key ctrl-c
+      exit 8000
+    frames:
+      agents: {contains: ["› @sto", "│ agents", "│ store"], lacks: ["│ memory"]}
+      # the letters are gone and the trigger is not: every agent is offered again
+      agents_trigger: {contains: ["› @", "│ agents", "│ store", "│ memory"], lacks: ["› @s"]}
+      agents_gone: {contains: ["› done"], lacks: ["│ agents", "│ memory", "nothing matches"]}
+      verbs: {contains: ["/ /sta", "│ verbs", "│ start", "│ status"], lacks: ["│ clear"]}
+      verbs_trigger: {contains: ["/ /", "│ verbs", "│ start", "│ clear"], lacks: ["/ /s"]}
+      verbs_gone: {contains: ["› done"], lacks: ["│ verbs", "│ clear", "nothing matches"]}
+    after_exit:
+      exit_code: 0
+      lock_released: true
