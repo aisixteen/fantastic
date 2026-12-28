@@ -1004,6 +1004,17 @@ impl Kernel {
         if let Some((_, a)) = gone {
             self.grants_unregister(&a);
         }
+        // A deleted agent watches no more: each agent it watched drops it and tells
+        // that a watcher left, as for an `unwatch`.
+        let watched: Vec<Arc<Agent>> = self
+            .agents
+            .iter()
+            .filter(|e| e.watchers().iter().any(|w| w.id == *id))
+            .map(|e| Arc::clone(&e))
+            .collect();
+        for a in watched {
+            a.remove_watcher(id);
+        }
     }
 
     /// Cheap clone of the current root pointer (`None` until
