@@ -605,12 +605,9 @@ where
                 }
                 None => {
                     if r.get("kind").and_then(Value::as_str) == Some("ValueError") {
-                        r["error"] = json!(crate::REFUSALS.render(
-                            "remote.no_model",
-                            &[
-                                ("default_field", DEFAULT_FIELD),
-                                ("why", r["error"].as_str().unwrap_or("")),
-                            ],
+                        r["error"] = json!(no_model(
+                            &crate::helpers::agent_meta(&me, &kernel),
+                            r["error"].as_str().unwrap_or(""),
                         ));
                     }
                     settle.reply(r);
@@ -844,6 +841,27 @@ fn harness_meter(
     }
     crate::record::thinking_cap(&crate::helpers::agent_meta(agent_id, kernel))
         .map(|budget| ThinkMeter::new(crate::grammar::Grammar::shipped(), budget))
+}
+
+/// Why a `complete` that names no model is refused (`why`: the backend's own words), for
+/// the provider whose record is `record`. A record that holds a `model` is also told that
+/// a pass does not use it, and which field to set (#1320).
+fn no_model(record: &Map<String, Value>, why: &str) -> String {
+    let refusal = crate::REFUSALS.render(
+        "remote.no_model",
+        &[("default_field", DEFAULT_FIELD), ("why", why)],
+    );
+    let own = record
+        .get("model")
+        .and_then(Value::as_str)
+        .is_some_and(|m| !m.is_empty());
+    if !own {
+        return refusal;
+    }
+    crate::REFUSALS.render(
+        "remote.no_model_own",
+        &[("refusal", &refusal), ("default_field", DEFAULT_FIELD)],
+    )
 }
 
 fn failed(rid: &str, e: &ProviderError) -> Value {

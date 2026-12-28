@@ -1114,3 +1114,19 @@ async fn a_cut_answers_text_reaches_the_chat_with_the_failed_reply() {
     let _ = request(&rp, "chat").await;
     assert_eq!(rp.report().stop_reason.as_deref(), Some("max_tokens"));
 }
+
+/// A `complete` REFUSED FOR HAVING NO MODEL (#1320): a provider whose record holds a `model`
+/// is told that it is not used for this and which field to set; one with none reads the
+/// refusal as it was.
+#[test]
+fn a_no_model_refusal_says_the_records_model_is_not_used() {
+    let plain = "complete: no model — the chat names none, this provider has no default_model, and its server names none (why)";
+    assert_eq!(super::no_model(&Map::new(), "why"), plain);
+    let empty = json!({"model": ""}).as_object().cloned().unwrap();
+    assert_eq!(super::no_model(&empty, "why"), plain);
+    let named = json!({"model": "m1"}).as_object().cloned().unwrap();
+    assert_eq!(
+        super::no_model(&named, "why"),
+        format!("{plain}; its `model` is not used for this: set `default_model`")
+    );
+}
