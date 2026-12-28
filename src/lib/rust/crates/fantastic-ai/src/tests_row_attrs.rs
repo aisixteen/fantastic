@@ -793,12 +793,16 @@ fn a_pass_is_priced_from_the_serving_providers_prices_and_never_as_zero() {
         cost_value(&none, Running::default().plus(&none)),
         json!({"unpriced": true, "running": {"priced_passes": 0, "unpriced_passes": 1}})
     );
-    // a cache count with no cache price and no provider default: unpriced
+    // a cache count with no cache price and no provider default costs the input price, as in
+    // the provider's own usage (#1321): 1000*3 + 50*15, and nothing saved
     let no_cache = meta(json!({"prices": {"m-a": {"input": 3.0, "output": 15.0}}}));
-    assert_eq!(
-        cost(Some(&usage), &no_cache, "m-a", None).unwrap(),
-        PassCost::Unpriced
-    );
+    let PassCost::Priced { cost: flat, .. } = cost(Some(&usage), &no_cache, "m-a", None).unwrap()
+    else {
+        panic!("the input price prices it");
+    };
+    assert!((flat.uncached - 3000.0 / 1e6).abs() < 1e-12, "{flat:?}");
+    assert!((flat.total() - 3750.0 / 1e6).abs() < 1e-12, "{flat:?}");
+    assert_eq!((flat.cache_read, flat.cache_write, flat.saved), (0.0, 0.0, 0.0));
     // the provider's default rates price it (anthropic_backend's: a read 0.1x, a write 1.25x)
     let defaults = crate::prices::cache_defaults_of("anthropic_backend");
     let PassCost::Priced { cost: d, .. } = cost(Some(&usage), &no_cache, "m-a", defaults).unwrap()
@@ -974,14 +978,14 @@ async fn the_totals_of_a_scripted_run_validate_against_the_request_and_the_provi
     )
     .await;
     assert_eq!(w["watching"], json!(true), "{w}");
-    // two providers, three models; cache figures scripted per pass (absent, zero, set)
+    // two providers, four models; cache figures scripted per pass (absent, zero, set)
     let run = [
         pass_of("prov_a", "m-one", 1000, 50, Some(600), Some(200)),
         pass_of("prov_a", "m-one", 1500, 80, Some(1000), Some(0)),
         pass_of("prov_a", "m-two", 800, 20, None, None),
         pass_of("prov_b", "m-three", 700, 30, None, None),
-        // a cache count the provider has no cache price for: unpriced, never 0
-        pass_of("prov_b", "m-three", 900, 40, Some(300), None),
+        // a model the provider has no price for: unpriced, never 0
+        pass_of("prov_b", "m-four", 900, 40, Some(300), None),
         pass_of("prov_a", "m-one", 1200, 60, Some(700), Some(100)),
     ];
     for (i, p) in run.iter().enumerate() {
@@ -1093,7 +1097,7 @@ async fn the_totals_of_a_scripted_run_validate_against_the_request_and_the_provi
     let near = |got: f64, want: f64| assert!((got - want).abs() < 1e-12, "{got} vs {want}");
     for field in ["prompt", "completion", "cache_read", "cache_write"] {
         let total = sum(&answers, field);
-        let by_model: i64 = ["m-one", "m-two", "m-three"]
+        let by_model: i64 = ["m-one", "m-two", "m-three", "m-four"]
             .iter()
             .map(|m| sum(&by("model", m), field))
             .sum();
@@ -1111,7 +1115,7 @@ async fn the_totals_of_a_scripted_run_validate_against_the_request_and_the_provi
     near(usd(&by("model", "m-one")), 0.00228 + 0.003 + 0.002685);
     near(usd(&by("model", "m-two")), 0.0009);
     near(usd(&by("model", "m-three")), 0.0017);
-    assert_eq!(unpriced(&by("model", "m-three")), 1);
+    assert_eq!(unpriced(&by("model", "m-four")), 1);
     near(
         usd(&by("provider", "prov_a")),
         0.00228 + 0.003 + 0.0009 + 0.002685,

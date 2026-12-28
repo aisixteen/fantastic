@@ -19,9 +19,10 @@
 //! `by_model` (each model's `requests`, `input`, `cache_write`, `cache_read`, `output`,
 //! `hit_rate`, priced or `unpriced`; a cache count no reply named, and its `hit_rate`, is
 //! `null`) and `by_agent` (each calling chat's counts and cost).
-//! A pass's counter is scoped to the pass's model and calling chat ([`Counter::for_pass`]). A split the record has
-//! no cache prices for, and a reply with no split, price every prompt token at the input
-//! price. A record that prices no model reports no cost;
+//! A pass's counter is scoped to the pass's model and calling chat ([`Counter::for_pass`]). The
+//! tokens of a cache count the record has no price for, and every prompt token of a reply with
+//! no split, cost the input price, as on the chat's rows ([`crate::prices::price`]). A record
+//! that prices no model reports no cost;
 //! one that prices others names this model in `unpriced_models`. Never $0 for an
 //! unpriced model.
 
@@ -31,7 +32,7 @@ use std::sync::{Arc, Mutex};
 use fantastic_kernel::{AgentId, Kernel};
 use serde_json::{json, Map, Value};
 
-use crate::prices::{cache_defaults_of, cost_of, Cost, PriceBook, Tally};
+use crate::prices::{cache_defaults_of, price, Cost, PriceBook, Tally};
 
 /// One bucket's counts.
 #[derive(Default, Clone, Copy)]
@@ -109,25 +110,23 @@ impl Counts {
         v.as_object().cloned().unwrap_or_default()
     }
 
-    /// At `model`'s prices in `book` (the split, else every prompt token at the input
-    /// price when the record has no cache rates); `None`: unpriced.
+    /// At `model`'s prices in `book`, by the chat's own rule ([`price`]); `None`: unpriced.
     fn cost(&self, book: &PriceBook, model: &str, backend: &str) -> Option<Cost> {
         let p = book.prices_for(model)?;
-        let defaults = cache_defaults_of(backend);
-        let split = Tally {
+        let counts = Tally {
             input: self.input,
             write_5m: self.write.unwrap_or(0),
             read: self.read.unwrap_or(0),
             output: self.output,
             ..Tally::default()
         };
-        let flat = Tally {
-            input: self.prompt(),
-            output: self.output,
-            ..Tally::default()
-        };
-        cost_of(model, split, Tally::default(), &p, defaults)
-            .or_else(|| cost_of(model, flat, Tally::default(), &p, defaults))
+        price(
+            model,
+            counts,
+            Tally::default(),
+            &p,
+            cache_defaults_of(backend),
+        )
     }
 }
 
