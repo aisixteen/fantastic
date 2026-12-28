@@ -1,0 +1,2 @@
+@@ no_file
+canvas_page: no file {path} — this page serves {served}

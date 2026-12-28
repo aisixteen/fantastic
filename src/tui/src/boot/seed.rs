@@ -47,20 +47,22 @@ fn resolve_root(record: &mut Map<String, Value>) {
 /// Parse the blueprint into its top-level entries. Every error names what is
 /// wrong: a blueprint that does not say what it means must not be applied.
 fn entries(text: &str) -> Result<Vec<Value>, String> {
-    let doc: Value = serde_yaml::from_str(text).map_err(|e| format!("blueprint: {e}"))?;
+    let doc: Value = serde_yaml::from_str(text)
+        .map_err(|e| crate::text("seed.yaml", &[("why", &e.to_string())]))?;
     match doc.get("agents") {
         Some(Value::Array(a)) => Ok(a.clone()),
-        _ => Err("blueprint: top level must be `agents: [...]`".into()),
+        _ => Err(crate::text("seed.no_agents", &[])),
     }
 }
 
 /// The blueprint's `root:` fields — set on the kernel's own root at boot, each
 /// only while the root does not carry it (see `kern::host::boot`).
 pub fn root_fields() -> Result<Map<String, Value>, String> {
-    let doc: Value = serde_yaml::from_str(BLUEPRINT).map_err(|e| format!("blueprint: {e}"))?;
+    let doc: Value = serde_yaml::from_str(BLUEPRINT)
+        .map_err(|e| crate::text("seed.yaml", &[("why", &e.to_string())]))?;
     match doc.get("root") {
         Some(Value::Object(m)) => Ok(m.clone()),
-        _ => Err("blueprint: `root:` must be a map of the root's fields".into()),
+        _ => Err(crate::text("seed.root", &[])),
     }
 }
 
@@ -93,19 +95,16 @@ pub fn root_fields_of(state: &std::path::Path) -> Result<Map<String, Value>, Str
 /// A product blueprint's `root:` fields (none when it has no `root:`): never one the stock
 /// blueprint sets, which is the shell's.
 fn product_root(text: &str, who: &str) -> Result<Map<String, Value>, String> {
-    let doc: Value = serde_yaml::from_str(text).map_err(|e| format!("blueprint: {e}"))?;
+    let doc: Value = serde_yaml::from_str(text)
+        .map_err(|e| crate::text("seed.yaml", &[("why", &e.to_string())]))?;
     let stock = root_fields()?;
     match doc.get("root") {
         None => Ok(Map::new()),
         Some(Value::Object(m)) => match m.keys().find(|k| stock.contains_key(*k)) {
-            Some(k) => Err(format!(
-                "blueprint: `root.{k}` in {who} is the stock blueprint's"
-            )),
+            Some(k) => Err(crate::text("seed.root_field", &[("k", k), ("who", who)])),
             None => Ok(m.clone()),
         },
-        Some(_) => Err(format!(
-            "blueprint: `root:` in {who} must be a map of the root's fields"
-        )),
+        Some(_) => Err(crate::text("seed.root_in", &[("who", who)])),
     }
 }
 
@@ -128,18 +127,18 @@ fn plain(v: &Value) -> String {
 /// The refusal of an entry naming both `id` and `bundle`: it writes one agent by its id, or
 /// patches every agent of a bundle, never both.
 fn id_and_bundle(id: &Value, bundle: &Value, who: &str) -> String {
-    format!(
-        "blueprint: an entry in {who} names both `id: {}` and `bundle: {}`; it writes one agent by its id or patches every agent of a bundle, not both",
-        plain(id),
-        plain(bundle)
+    crate::text(
+        "seed.id_and_bundle",
+        &[("who", who), ("id", &plain(id)), ("bundle", &plain(bundle))],
     )
 }
 
 impl Written {
     fn claim(&mut self, id: &str, here: &std::path::Path, who: &str) -> Result<(), String> {
         match self.ids.get(id) {
-            Some((_, first)) => Err(format!(
-                "blueprint: `{id}` in {who} is already written by {first}"
+            Some((_, first)) => Err(crate::text(
+                "seed.written",
+                &[("id", id), ("who", who), ("first", first)],
             )),
             None => {
                 self.ids
@@ -157,7 +156,7 @@ impl Written {
 fn place_last(dir: &std::path::Path, id: &str) -> Result<(), String> {
     let owner = dir
         .parent()
-        .ok_or_else(|| format!("blueprint: {} has no parent", dir.display()))?;
+        .ok_or_else(|| crate::text("seed.no_parent", &[("dir", &dir.display().to_string())]))?;
     let file = owner.join(fantastic_kernel::persistence::ORDER_FILE);
     let raw = std::fs::read_to_string(&file).unwrap_or_default();
     atomic::write(
@@ -177,14 +176,17 @@ fn write_level(
     for entry in list {
         let obj = entry
             .as_object()
-            .ok_or_else(|| format!("blueprint: an entry under {} is not a map", dir.display()))?;
+            .ok_or_else(|| crate::text("seed.no_map", &[("dir", &dir.display().to_string())]))?;
         if let Some(bundle) = obj.get("bundle") {
             return Err(match obj.get("id") {
                 Some(id) => id_and_bundle(id, bundle, who),
-                None => format!(
-                    "blueprint: `bundle: {}` in {who} sits under {}; a `bundle:` entry is a top entry",
-                    plain(bundle),
-                    dir.display()
+                None => crate::text(
+                    "seed.bundle_below",
+                    &[
+                        ("bundle", &plain(bundle)),
+                        ("who", who),
+                        ("dir", &dir.display().to_string()),
+                    ],
                 ),
             });
         }
@@ -192,19 +194,24 @@ fn write_level(
             .get("id")
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
-            .ok_or_else(|| format!("blueprint: an entry under {} has no `id`", dir.display()))?;
+            .ok_or_else(|| crate::text("seed.no_id", &[("dir", &dir.display().to_string())]))?;
         if obj.contains_key("parent_id") {
-            return Err(format!(
-                "blueprint: `{id}` names a parent_id; the directory is the parent"
-            ));
+            return Err(crate::text("seed.parent_id", &[("id", id)]));
         }
         let here = dir.join(id);
         seen.claim(id, &here, who)?;
         if let Some(module) = obj.get("handler_module").and_then(Value::as_str) {
             seen.bundles.insert(id.to_string(), module.to_string());
         }
-        std::fs::create_dir_all(&here)
-            .map_err(|e| format!("could not write {}: {e}", here.display()))?;
+        std::fs::create_dir_all(&here).map_err(|e| {
+            crate::text(
+                "seed.unwritable",
+                &[
+                    ("path", &here.display().to_string()),
+                    ("why", &e.to_string()),
+                ],
+            )
+        })?;
 
         let mut record: Map<String, Value> = obj.clone();
         let kids = record.remove("agents");
@@ -215,7 +222,7 @@ fn write_level(
         match kids {
             None => {}
             Some(Value::Array(k)) => write_level(&here.join("agents"), &k, seen, who)?,
-            Some(_) => return Err(format!("blueprint: `{id}.agents` must be a list")),
+            Some(_) => return Err(crate::text("seed.agents", &[("id", id)])),
         }
     }
     Ok(())
@@ -254,9 +261,10 @@ fn write_blueprint(
             if let Some(id) = obj.get("id") {
                 return Err(id_and_bundle(id, bundle, who));
             }
-            let b = bundle.as_str().filter(|b| !b.is_empty()).ok_or_else(|| {
-                format!("blueprint: a `bundle:` entry in {who} must name a bundle")
-            })?;
+            let b = bundle
+                .as_str()
+                .filter(|b| !b.is_empty())
+                .ok_or_else(|| crate::text("seed.no_bundle", &[("who", who)]))?;
             // every other key is a field of the bundle's own record, set on each agent
             let fields: Map<String, Value> = obj
                 .iter()
@@ -266,19 +274,13 @@ fn write_blueprint(
             let can = match obj.get("can") {
                 None => None,
                 Some(Value::Object(can)) => Some(can),
-                Some(_) => {
-                    return Err(format!(
-                        "blueprint: `bundle: {b}` in {who}: `can` must be a map"
-                    ))
-                }
+                Some(_) => return Err(crate::text("seed.bundle_can", &[("b", b), ("who", who)])),
             };
             let kids = match obj.get("agents") {
                 None => None,
                 Some(Value::Array(k)) => Some(k),
                 Some(_) => {
-                    return Err(format!(
-                        "blueprint: `bundle: {b}` in {who}: `agents` must be a list"
-                    ))
+                    return Err(crate::text("seed.bundle_agents", &[("b", b), ("who", who)]))
                 }
             };
             let ids: Vec<&String> = earlier
@@ -287,8 +289,9 @@ fn write_blueprint(
                 .map(|(id, _)| id)
                 .collect();
             if ids.is_empty() {
-                return Err(format!(
-                    "blueprint: `bundle: {b}` in {who} matches no agent an earlier blueprint wrote"
+                return Err(crate::text(
+                    "seed.bundle_nowhere",
+                    &[("b", b), ("who", who)],
                 ));
             }
             for id in ids {
@@ -308,14 +311,15 @@ fn write_blueprint(
         let id = obj.get("id").and_then(Value::as_str);
         if let Some(id) = id.filter(|id| *id == ROOT_PLACEHOLDER || *id == root_id) {
             if let Some(extra) = obj.keys().find(|k| !matches!(k.as_str(), "id" | "agents")) {
-                return Err(format!(
-                    "blueprint: `{id}` in {who} is the kernel's root, whose record is the kernel's; as a parent it may carry only `id` and `agents`, not `{extra}`"
+                return Err(crate::text(
+                    "seed.root_extra",
+                    &[("id", id), ("who", who), ("extra", extra)],
                 ));
             }
             match obj.get("agents") {
                 None => {}
                 Some(Value::Array(k)) => write_level(agents_dir, k, seen, who)?,
-                Some(_) => return Err(format!("blueprint: `{id}.agents` must be a list")),
+                Some(_) => return Err(crate::text("seed.agents", &[("id", id)])),
             }
             continue;
         }
@@ -323,8 +327,9 @@ fn write_blueprint(
             .and_then(|id| seen.ids.get(id).map(|w| (id, w)))
             .filter(|(_, (_, first))| first != who)
         {
-            return Err(format!(
-                "blueprint: `{id}` in {who} is already written by {first}; a later blueprint patches an earlier agent by its bundle (`bundle:`), never by its id"
+            return Err(crate::text(
+                "seed.written_earlier",
+                &[("id", id), ("who", who), ("first", first)],
             ));
         }
         write_level(agents_dir, std::slice::from_ref(entry), seen, who)?;
@@ -349,9 +354,9 @@ fn set_fields(
     let registry = crate::kern::host::registry_with(state, &[]);
     let keys = || fields.keys().cloned().collect::<Vec<_>>().join("`, `");
     let bundle = registry.get(b).ok_or_else(|| {
-        format!(
-            "blueprint: `bundle: {b}` in {who} sets `{}`, but {b} is no stock bundle, so no record judges it",
-            keys()
+        crate::text(
+            "seed.bundle_unknown",
+            &[("b", b), ("who", who), ("keys", &keys())],
         )
     })?;
     let own = bundle
@@ -363,22 +368,31 @@ fn set_fields(
         .keys()
         .find(|k| !own.is_some_and(|p| p.contains_key(*k)))
     {
-        return Err(format!(
-            "blueprint: `bundle: {b}` in {who} sets `{k}`, which {b}'s own record does not declare; a `bundle:` entry carries `bundle`, `agents`, `can` and that record's own fields"
+        return Err(crate::text(
+            "seed.bundle_field",
+            &[("b", b), ("who", who), ("k", k)],
         ));
     }
     let here = seen
         .ids
         .get(id)
         .map(|(p, _)| p.clone())
-        .ok_or_else(|| format!("blueprint: `{id}` is not written"))?;
+        .ok_or_else(|| crate::text("seed.not_written", &[("id", id)]))?;
     let mut rec = record_at(&here)?;
     let fields = bundle
         .check_write("update_agent", fields, &rec, Some(id))
         .map_err(|r| {
-            format!(
-                "blueprint: `bundle: {b}` in {who} on `{id}`: {}",
-                fantastic_kernel::error_text(&r).unwrap_or_else(|| r.to_string())
+            crate::text(
+                "seed.bundle_refused",
+                &[
+                    ("b", b),
+                    ("who", who),
+                    ("id", id),
+                    (
+                        "why",
+                        &fantastic_kernel::error_text(&r).unwrap_or_else(|| r.to_string()),
+                    ),
+                ],
             )
         })?;
     rec.extend(fields);
@@ -401,7 +415,10 @@ fn chain(agents_dir: &std::path::Path, at: &std::path::Path) -> Vec<String> {
 fn record_at(at: &std::path::Path) -> Result<Map<String, Value>, String> {
     match atomic::read_yaml(&at.join("agent.yaml"))? {
         Value::Object(m) => Ok(m),
-        _ => Err(format!("blueprint: {} is not a record", at.display())),
+        _ => Err(crate::text(
+            "seed.no_record",
+            &[("path", &at.display().to_string())],
+        )),
     }
 }
 
@@ -442,27 +459,30 @@ fn add_lines(
     // merge first: a line may be held by an ancestor's line this same blueprint adds
     let mut added: Vec<(String, String, Map<String, Value>)> = Vec::new();
     for (id, can) in lines {
-        let here = at(id).ok_or_else(|| format!("blueprint: `{id}` is not written"))?;
+        let here = at(id).ok_or_else(|| crate::text("seed.not_written", &[("id", id)]))?;
         let mut rec = record_at(&here)?;
         let held = rec
             .entry("can")
             .or_insert_with(|| Value::Object(Map::new()))
             .as_object_mut()
-            .ok_or_else(|| format!("blueprint: `{id}.can` is not a map"))?;
+            .ok_or_else(|| crate::text("seed.can", &[("id", id)]))?;
         for (target, line) in can {
             let target = if target == ROOT_PLACEHOLDER {
                 root_id.to_string()
             } else {
                 target.clone()
             };
-            let line = line
-                .as_object()
-                .ok_or_else(|| format!("blueprint: `{id}.can.{target}` in {who} must be a map"))?;
+            let line = line.as_object().ok_or_else(|| {
+                crate::text(
+                    "seed.line_in",
+                    &[("id", id), ("target", &target), ("who", who)],
+                )
+            })?;
             let slot = held
                 .entry(target.clone())
                 .or_insert_with(|| Value::Object(Map::new()))
                 .as_object_mut()
-                .ok_or_else(|| format!("blueprint: `{id}.can.{target}` is not a map"))?;
+                .ok_or_else(|| crate::text("seed.line", &[("id", id), ("target", &target)]))?;
             for (key, want) in line {
                 match (key.as_str(), slot.get_mut(key)) {
                     ("call", Some(Value::Array(verbs))) => {
@@ -477,8 +497,16 @@ fn add_lines(
                     }
                     (_, Some(have)) if have == want => {}
                     (_, Some(have)) => {
-                        return Err(format!(
-                            "blueprint: `{id}` holds `{key}: {have}` on `{target}`; {who} adds `{want}`, which does not merge into it"
+                        return Err(crate::text(
+                            "seed.line_clash",
+                            &[
+                                ("id", id),
+                                ("key", key),
+                                ("have", &have.to_string()),
+                                ("target", &target),
+                                ("who", who),
+                                ("want", &want.to_string()),
+                            ],
                         ))
                     }
                 }
@@ -489,14 +517,19 @@ fn add_lines(
     }
     for (id, target, line) in &added {
         let holder = chain(agents_dir, &at(id).unwrap_or_default());
-        let target_chain =
-            if target == root_id {
-                Vec::new()
-            } else {
-                chain(agents_dir, &at(target).ok_or_else(|| {
-                format!("blueprint: {who} gives `{id}` a line on `{target}`, which is not written")
-            })?)
-            };
+        let target_chain = if target == root_id {
+            Vec::new()
+        } else {
+            chain(
+                agents_dir,
+                &at(target).ok_or_else(|| {
+                    crate::text(
+                        "seed.line_nowhere",
+                        &[("who", who), ("id", id), ("target", target)],
+                    )
+                })?,
+            )
+        };
         // the ancestors of the holder, nearest first; the root (above the top) holds all
         for a in holder.iter().rev().skip(1) {
             if target_chain.contains(a) {
@@ -516,8 +549,16 @@ fn add_lines(
                     .any(|t| a_can.get(t).is_some_and(|h| covers(h, key, want)))
             };
             if let Some((key, want)) = line.iter().find(|(k, w)| !held_by(k, w)) {
-                return Err(format!(
-                    "blueprint: {who} gives `{id}` `{key}: {want}` on `{target}`, which its ancestor `{a}` does not hold"
+                return Err(crate::text(
+                    "seed.line_unheld",
+                    &[
+                        ("who", who),
+                        ("id", id),
+                        ("key", key),
+                        ("want", &want.to_string()),
+                        ("target", target),
+                        ("a", a),
+                    ],
                 ));
             }
         }
@@ -579,7 +620,15 @@ pub fn seed_dir_with(state: &std::path::Path, blueprints: &[&str]) -> Result<boo
     let mut name = state.file_name().unwrap_or_default().to_os_string();
     name.push(".tmp");
     let part = state.with_file_name(name);
-    let failed = |e: std::io::Error| format!("could not write {}: {e}", state.display());
+    let failed = |e: std::io::Error| {
+        crate::text(
+            "seed.unwritable",
+            &[
+                ("path", &state.display().to_string()),
+                ("why", &e.to_string()),
+            ],
+        )
+    };
     if part.exists() {
         std::fs::remove_dir_all(&part).map_err(failed)?;
     }
@@ -606,7 +655,15 @@ fn write_from(state: &std::path::Path, texts: &[&str]) -> Result<(), String> {
         root.extend(product_root(t, &format!("blueprint {i}"))?);
     }
     let cli = state.join("cli");
-    std::fs::create_dir_all(&cli).map_err(|e| format!("could not write {}: {e}", cli.display()))?;
+    std::fs::create_dir_all(&cli).map_err(|e| {
+        crate::text(
+            "seed.unwritable",
+            &[
+                ("path", &cli.display().to_string()),
+                ("why", &e.to_string()),
+            ],
+        )
+    })?;
 
     // NOT WRITTEN HERE: `.fantastic/agent.yaml`. The kernel creates the root
     // itself on first boot, with its own id and a freshly minted guid. Writing it
@@ -615,7 +672,7 @@ fn write_from(state: &std::path::Path, texts: &[&str]) -> Result<(), String> {
     let mut seen = Written::default();
     for (i, list) in lists.iter().enumerate() {
         let who = if i == 0 {
-            "the stock blueprint".to_string()
+            crate::text("seed.stock", &[])
         } else {
             format!("blueprint {i}")
         };
@@ -623,9 +680,17 @@ fn write_from(state: &std::path::Path, texts: &[&str]) -> Result<(), String> {
     }
     if !root.is_empty() {
         let file = state.join(PRODUCT_ROOT_FIELDS);
-        let text = serde_yaml::to_string(&root).map_err(|e| format!("blueprint: {e}"))?;
-        std::fs::write(&file, text)
-            .map_err(|e| format!("could not write {}: {e}", file.display()))?;
+        let text = serde_yaml::to_string(&root)
+            .map_err(|e| crate::text("seed.yaml", &[("why", &e.to_string())]))?;
+        std::fs::write(&file, text).map_err(|e| {
+            crate::text(
+                "seed.unwritable",
+                &[
+                    ("path", &file.display().to_string()),
+                    ("why", &e.to_string()),
+                ],
+            )
+        })?;
     }
     Ok(())
 }

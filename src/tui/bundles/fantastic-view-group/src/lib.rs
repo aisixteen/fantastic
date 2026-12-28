@@ -30,6 +30,20 @@ use layout::Node;
 /// What the bundle is for: its one short man text.
 const MAN: &str = include_str!("res/man.txt");
 
+/// This bundle's refusal and error texts (`res/refusals.txt`, #760).
+static TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/refusals.txt"));
+
+/// This bundle's text `key` with its parameters filled.
+fn text(key: &str, params: &[(&str, &str)]) -> String {
+    TEXTS.render(key, params)
+}
+
+/// An id as the refusals quote it.
+fn quoted(id: &str) -> String {
+    format!("{id:?}")
+}
+
 /// THE RENDERER: the ES module the page mounts in the group's frame.
 const RENDERER: &str = include_str!("view_group_renderer.js");
 
@@ -59,22 +73,28 @@ async fn apply(kernel: &Arc<Kernel>, id: &AgentId, next: Option<Node>) -> Value 
 /// `dock`.
 async fn dock(kernel: &Arc<Kernel>, id: &AgentId, a: verbs::Dock) -> Value {
     let Some(tree) = current(kernel, id) else {
-        return refusal(NOT_FOUND, format!("dock: {} has no layout", id.as_str()));
+        return refusal(NOT_FOUND, text("dock.no_layout", &[("id", id.as_str())]));
     };
     if !tree.members().contains(&a.target) {
         return refusal(
             NOT_FOUND,
-            format!("dock: {:?} is no member of {}", a.target, id.as_str()),
+            text(
+                "dock.no_member",
+                &[("target", &quoted(&a.target)), ("id", id.as_str())],
+            ),
         );
     }
     if a.target == a.id {
-        return refusal(BAD_ARG, "dock: an agent cannot be docked onto itself");
+        return refusal(BAD_ARG, text("dock.itself", &[]));
     }
     match tree.insert(&a.target, a.zone, &a.id) {
         Some(next) => apply(kernel, id, Some(next)).await,
         None => refusal(
             BAD_ARG,
-            format!("dock: {:?} cannot be docked onto {:?}", a.id, a.target),
+            text(
+                "dock.cannot",
+                &[("id", &quoted(&a.id)), ("target", &quoted(&a.target))],
+            ),
         ),
     }
 }
@@ -82,12 +102,15 @@ async fn dock(kernel: &Arc<Kernel>, id: &AgentId, a: verbs::Dock) -> Value {
 /// `undock`.
 async fn undock(kernel: &Arc<Kernel>, id: &AgentId, a: verbs::Undock) -> Value {
     let Some(tree) = current(kernel, id) else {
-        return refusal(NOT_FOUND, format!("undock: {} has no layout", id.as_str()));
+        return refusal(NOT_FOUND, text("undock.no_layout", &[("id", id.as_str())]));
     };
     if !tree.members().contains(&a.id) {
         return refusal(
             NOT_FOUND,
-            format!("undock: {:?} is no member of {}", a.id, id.as_str()),
+            text(
+                "undock.no_member",
+                &[("member", &quoted(&a.id)), ("id", id.as_str())],
+            ),
         );
     }
     apply(kernel, id, tree.remove(&a.id)).await
@@ -97,7 +120,7 @@ async fn undock(kernel: &Arc<Kernel>, id: &AgentId, a: verbs::Undock) -> Value {
 async fn page_edit(kernel: &Arc<Kernel>, id: &AgentId, a: verbs::Layout) -> Value {
     match a.layout.normalize() {
         Some(next) => apply(kernel, id, Some(next)).await,
-        None => refusal(BAD_ARG, "layout: `layout` is no valid tree"),
+        None => refusal(BAD_ARG, text("layout.no_tree", &[])),
     }
 }
 

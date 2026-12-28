@@ -279,11 +279,16 @@ async fn set_web_fields(
     let who = id.clone();
     let item = Item::new(AgentId::from("kernel"), update);
     fantastic_kernel::send::as_operator(kernel.call_then(item, move |out| async move {
-        let note = out
-            .result
-            .get("error")
-            .and_then(Value::as_str)
-            .map(|err| format!("{who}: --port/--host {shown} not set: {err}"));
+        let note = out.result.get("error").and_then(Value::as_str).map(|err| {
+            crate::text(
+                "boot.port_not_set",
+                &[
+                    ("who", &who.to_string()),
+                    ("shown", &shown.to_string()),
+                    ("why", &err.to_string()),
+                ],
+            )
+        });
         then(note).await;
     }))
     .await;
@@ -394,7 +399,10 @@ async fn boot_the_rest(
                     let k2 = Arc::clone(&k);
                     fantastic_kernel::send::as_operator(k.call_then(item, move |out| async move {
                         let r = match out.result.get("error").and_then(Value::as_str) {
-                            Some(err) => Err(format!("{who}: boot failed: {err}")),
+                            Some(err) => Err(crate::text(
+                                "boot.failed",
+                                &[("who", &who.to_string()), ("why", &err.to_string())],
+                            )),
                             None => Ok(k2),
                         };
                         served(r).await;
@@ -419,7 +427,10 @@ async fn boot_the_rest(
         };
         let reply = out.result;
         if let Some(err) = reply.get("error").and_then(Value::as_str) {
-            notes.push(format!("{id}: boot failed: {err}"));
+            notes.push(crate::text(
+                "boot.agent_failed",
+                &[("id", &id.to_string()), ("why", &err.to_string())],
+            ));
         }
     }
     // no `web` booted: nothing to follow
@@ -464,10 +475,7 @@ pub async fn boot(
     // this shell's to set (the headless kernel binary parses `--ledger-cap`).
     kernel.set_ledger_cap(Some(LEDGER_CAP));
     let Some(root) = kernel.root().map(|r| r.id.0.clone()) else {
-        return started(Err(KernelErr::Boot(
-            "the kernel booted with no root".into(),
-        )))
-        .await;
+        return started(Err(KernelErr::Boot(crate::text("boot.no_root", &[])))).await;
     };
 
     // The blueprints' root fields (the stock one's and a product's), each only while the root
@@ -510,8 +518,9 @@ pub async fn boot(
         Item::new(AgentId::from("kernel"), p),
         move |out| async move {
             if let Some(e) = out.result.get("error").and_then(Value::as_str) {
-                return started(Err(KernelErr::Boot(format!(
-                    "could not set the root's fields: {e}"
+                return started(Err(KernelErr::Boot(crate::text(
+                    "boot.root_fields",
+                    &[("why", &e.to_string())],
                 ))))
                 .await;
             }
@@ -537,7 +546,7 @@ async fn start_the_rest(
         let why = start
             .get("error")
             .and_then(Value::as_str)
-            .unwrap_or("kernel_start refused");
+            .map_or_else(|| crate::text("boot.refused", &[]), str::to_string);
         let hint = start
             .get("hint")
             .and_then(Value::as_str)
@@ -647,7 +656,7 @@ pub async fn boot_all(
             (Ok(k), true) => k,
         };
         let Some(root) = k.root().map(|r| r.id.0.clone()) else {
-            return served(Err("the kernel booted with no root".into())).await;
+            return served(Err(crate::text("boot.no_root", &[]))).await;
         };
         let host = Host {
             kernel: k,
@@ -667,10 +676,7 @@ pub async fn boot_all(
         };
         if asked && !canvas && web_host(&host.kernel).is_none() {
             stop(&host.kernel, fantastic_kernel::kernel::QUIET_TIMEOUT).await;
-            return started(Err(
-                "--port/--host: no `web` agent runs here to set them on: the folder has no record of one, or its record was skipped (the log names each skipped agent)".into(),
-            ))
-            .await;
+            return started(Err(crate::text("boot.no_web", &[]))).await;
         }
         started(Ok(host)).await;
     });

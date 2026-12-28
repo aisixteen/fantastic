@@ -126,7 +126,7 @@ fn notify_to(addr: &std::ffi::OsStr) -> io::Result<()> {
         _ => {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "neither a path nor an abstract address",
+                crate::text("channel.no_address", &[]),
             ))
         }
     };

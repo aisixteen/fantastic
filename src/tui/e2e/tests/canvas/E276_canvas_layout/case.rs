@@ -5,7 +5,8 @@
 //! The sidebar agent's renderer is mounted beside the canvas (a shadow root on `#side`); it mounts
 //! the `kernels` and `agents` renderers as two columns, each with its own show/hide control. A
 //! click on a control (a real mouse click at its box) hides or shows that column alone; the
-//! canvas's box takes the freed width. Both skins (`day`, `dark`) draw the lists. A kernel that
+//! canvas's box takes the whole width it had, and a hidden column's control stands at the left of the
+//! title row of the other one, or with both hidden in one narrow strip (#1366). Both skins (`day`, `dark`) draw the lists. A kernel that
 //! dials in is a row of the kernels list; a click on it says `select_kernel` on the page bus.
 //! It runs once in each run its registry tag lists (#926): wide drives the columns; narrow
 //! (under the 768px breakpoint) draws no sidebar beside the canvas, so it holds the canvas edge to
@@ -37,8 +38,10 @@ const GARAGE: &str = "canvas_garage";
 /// The guid of the kernel that dials in (check 10): a kernel names its own.
 const PEER: &str = "e276peer";
 
-/// The 1px line the sidebar draws after each column (`border-right`, `sidebar_renderer.js`): the controls' boxes this probe reads do not include it.
+/// The 1px line between the two columns (`sidebar_renderer.js`) and the one between the sidebar and the canvas: the columns' boxes this probe reads do not include them.
 const LINE: f64 = 1.0;
+/// The width of the strip that holds the controls when both columns are hidden (`sidebar_renderer.js`).
+const STRIP: f64 = 28.0;
 
 fn n(v: &Value, k: &str) -> f64 {
     v.get(k).and_then(Value::as_f64).unwrap_or(f64::NAN)
@@ -49,10 +52,24 @@ fn rounded(r: Option<fantastic_e2e::cdp::Rect>) -> Value {
     r.map_or(Value::Null, |b| json!({"x": b.x.round(), "y": b.y.round(), "r": (b.x + b.w).round(), "w": b.w.round(), "h": b.h.round()}))
 }
 
-/// The three boxes now: kernels column, agents column, canvas.
+/// The three boxes now: kernels column, agents column (each the slot its list is drawn in, no width when hidden), canvas.
 async fn boxes(ui: &Ui<'_>) -> Result<(Value, Value, Value)> {
+    let slot = |id: &str| ui.at(&[Q::of(id, "slot")]);
+    Ok((rounded(slot("kernels").rect().await?), rounded(slot("agents").rect().await?), rounded(ui.canvas().pane().rect().await?)))
+}
+
+/// The two controls' boxes now: kernels', agents'.
+async fn controls(ui: &Ui<'_>) -> Result<(Value, Value)> {
     let sb = ui.sidebar();
-    Ok((rounded(sb.toggle("kernels").rect().await?), rounded(sb.toggle("agents").rect().await?), rounded(ui.canvas().pane().rect().await?)))
+    Ok((rounded(sb.toggle("kernels").rect().await?), rounded(sb.toggle("agents").rect().await?)))
+}
+
+/// Whether the control of the hidden column `id` stands at the left of the title row of the shown one, small, and says it shows `id`.
+async fn beside(ui: &Ui<'_>, id: &str) -> Result<bool> {
+    let (k, a) = controls(ui).await?;
+    let (hidden, shown) = if id == "kernels" { (k, a) } else { (a, k) };
+    let named = ui.sidebar().toggle(id).attr("aria-label").await?;
+    Ok(named == Some(format!("Show {id}")) && n(&hidden, "x") == 0.0 && n(&hidden, "w") > 0.0 && n(&hidden, "w") < STRIP && n(&hidden, "y") == n(&shown, "y") && (n(&hidden, "r") - n(&shown, "x")).abs() <= 1.0)
 }
 
 async fn open_of(ui: &Ui<'_>, id: &str) -> Result<String> {
@@ -62,10 +79,11 @@ async fn open_of(ui: &Ui<'_>, id: &str) -> Result<String> {
 /// A real click on a column's show/hide control, then the wait for the column's new state.
 async fn toggle(ui: &Ui<'_>, id: &str, to: &str) -> Result<bool> {
     ui.sidebar().set_shown(id, to == "true").await?;
-    // the canvas's box settles on the page's width: its left edge meets the last column's right edge
+    // the canvas's box settles on the page's width: its left edge meets the right edge of what the sidebar still draws
     ui.until(10.0, || async {
-        let (_, a, c) = boxes(ui).await?;
-        Ok(a.is_object() && c.is_object() && (n(&c, "x") - n(&a, "r")).abs() <= 1.0)
+        let ((k, a, c), (ks, as_)) = (boxes(ui).await?, controls(ui).await?);
+        let edge = [&k, &a, &ks, &as_].iter().map(|b| n(b, "r")).fold(0.0, f64::max);
+        Ok(c.is_object() && (n(&c, "x") - edge).abs() <= LINE)
     })
     .await
 }
@@ -145,29 +163,34 @@ async fn columns(rig: &Rig, ui: &Ui<'_>, r: &mut Checks, info: &mut Map<String, 
     // 3: kernels alone
     let mut ok = toggle(ui, "kernels", "false").await? && open_of(ui, "agents").await? == "true";
     let (k1, a1, c1) = boxes(ui).await?;
-    ok &= n(&k1, "w") <= 30.0 && (n(&a1, "w") - n(&a0, "w")).abs() <= 1.0;
-    ok &= (n(&c1, "w") - (n(&c0, "w") + n(&k0, "w") - n(&k1, "w"))).abs() <= 1.0 && (n(&c1, "r") - width).abs() <= 1.0;
+    ok &= n(&k1, "w") == 0.0 && n(&a1, "x") == 0.0 && (n(&a1, "w") - n(&a0, "w")).abs() <= 1.0;
+    ok &= (n(&c1, "w") - (n(&c0, "w") + n(&k0, "w") + LINE)).abs() <= 1.0 && (n(&c1, "r") - width).abs() <= 1.0;
+    ok &= beside(ui, "kernels").await?;
     ok &= toggle(ui, "kernels", "true").await?;
     let (k2, _, c2) = boxes(ui).await?;
     ok &= (n(&k2, "w") - n(&k0, "w")).abs() <= 1.0 && (n(&c2, "w") - n(&c0, "w")).abs() <= 1.0;
-    r.set(&format!("{tag}: 3 kernels hides and shows alone; the canvas takes its width"), ok);
+    r.set(&format!("{tag}: 3 kernels hides and shows alone; the canvas takes its whole width, its control stands at the left of the agents' title row"), ok);
     // 4: agents alone
     let mut ok = toggle(ui, "agents", "false").await? && open_of(ui, "kernels").await? == "true";
-    let (_, a1, c1) = boxes(ui).await?;
-    ok &= n(&a1, "w") <= 30.0 && (n(&c1, "w") - (n(&c0, "w") + n(&a0, "w") - n(&a1, "w"))).abs() <= 1.0 && (n(&c1, "r") - width).abs() <= 1.0;
+    let (k1, a1, c1) = boxes(ui).await?;
+    ok &= n(&a1, "w") == 0.0 && (n(&k1, "w") - n(&k0, "w")).abs() <= 1.0;
+    ok &= (n(&c1, "w") - (n(&c0, "w") + n(&a0, "w") + LINE)).abs() <= 1.0 && (n(&c1, "r") - width).abs() <= 1.0;
+    ok &= beside(ui, "agents").await?;
     ok &= toggle(ui, "agents", "true").await?;
     let (_, a2, c2) = boxes(ui).await?;
     ok &= (n(&a2, "w") - n(&a0, "w")).abs() <= 1.0 && (n(&c2, "w") - n(&c0, "w")).abs() <= 1.0;
-    r.set(&format!("{tag}: 4 agents hides and shows alone; the canvas takes its width"), ok);
+    r.set(&format!("{tag}: 4 agents hides and shows alone; the canvas takes its whole width, its control stands at the left of the kernels' title row"), ok);
     // 5: both hidden, then both shown
     let mut ok = toggle(ui, "kernels", "false").await? && toggle(ui, "agents", "false").await?;
-    let (k1, a1, c1) = boxes(ui).await?;
-    info.insert(format!("{tag} boxes_hidden"), json!({"kernels": k1, "agents": a1, "canvas": c1}));
-    ok &= (n(&c1, "w") - (width - n(&k1, "w") - n(&a1, "w") - 2.0 * LINE)).abs() <= 1.0;
+    let ((k1, a1, c1), (ks, as_)) = (boxes(ui).await?, controls(ui).await?);
+    info.insert(format!("{tag} boxes_hidden"), json!({"kernels": k1, "agents": a1, "canvas": c1, "controls": [ks, as_]}));
+    ok &= n(&k1, "w") == 0.0 && n(&a1, "w") == 0.0;
+    ok &= [&ks, &as_].iter().all(|b| n(b, "x") == 0.0 && n(b, "w") == STRIP) && n(&as_, "y") >= n(&ks, "y") + n(&ks, "h");
+    ok &= (n(&c1, "w") - (width - STRIP - LINE)).abs() <= 1.0;
     ok &= toggle(ui, "kernels", "true").await? && toggle(ui, "agents", "true").await?;
     let (_, _, c2) = boxes(ui).await?;
     ok &= (n(&c2, "w") - n(&c0, "w")).abs() <= 1.0;
-    r.set(&format!("{tag}: 5 both hidden: the canvas is the page less two strips; shown again: as first"), ok);
+    r.set(&format!("{tag}: 5 both hidden: the canvas is the page less one narrow strip that holds both controls; shown again: as first"), ok);
     // 6: the light and the dark skin
     let light = skin_ok(ui, rig, "day", true).await?;
     let dark = skin_ok(ui, rig, "dark", false).await?;

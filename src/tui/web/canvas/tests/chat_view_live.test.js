@@ -1845,9 +1845,31 @@ test("a finished answer gets an Open button at each path the page's file list na
   buttons[1].onclick();
   buttons[2].onclick();
   names[2].onclick();
-  assert.deepEqual(fl.opened, [{ path: "plots/acc.png", among }, { path: "out", dir: true }, { path: "src/run.py", among }]);
+  assert.deepEqual(fl.opened, [{ path: "plots/acc.png", among }, { path: "out", dir: true }, { path: "src/run.py", among, line: 42 }]);
+  // the path's own button takes its line too
+  buttons[4].onclick();
+  assert.deepEqual(fl.opened.at(-1), { path: "src/run.py", among, line: 42 });
   // the words stay as they were written
   assert.ok(bubbles(pg.root)[0] === "what did you make? /work/plots/loss.png");
+});
+
+test("a path written with a line opens at that line, each button at its own; the card opens a file at the first line named for it", async () => {
+  const pg = page();
+  const st = store();
+  const fl = fileList({ "src/run.py": "file", "src/lib.py": "file", out: "dir" });
+  st.add("assistant", "See /work/src/run.py, `src/run.py:7` and src/run.py:90:3; src/lib.py has none; the folder is /work/out:5.");
+  pg.mount(st.answer, undefined, fl.services);
+  await drain();
+  const among = ["src/run.py", "src/lib.py"];
+  for (const b of pg.root.getElementById("dialog").querySelectorAll('[data-part="file-open"]')) b.onclick();
+  const by = (p, dir) => fl.opened.filter((t) => t.path === p && (t.dir === true) === dir);
+  assert.deepEqual(by("src/run.py", false).map((t) => t.line).sort(), [7, 90, undefined]);
+  assert.ok(fl.opened.some((t) => t.path === "src/run.py" && !("line" in t)), "written with no line: none is passed");
+  assert.deepEqual(by("src/lib.py", false), [{ path: "src/lib.py", among }]);
+  assert.deepEqual(by("out", true), [{ path: "out", dir: true }], "a folder has no line");
+  fl.opened.length = 0;
+  for (const b of filesCard(pg.root).querySelectorAll('[data-part="files-file"]')) b.onclick();
+  assert.deepEqual(fl.opened, [{ path: "src/run.py", among, line: 7 }, { path: "src/lib.py", among }]);
 });
 
 test("the card is read back from the stored rows alone: the same rows drawn by a new view give the same card; one file gives none", async () => {

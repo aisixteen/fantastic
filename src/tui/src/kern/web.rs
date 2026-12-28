@@ -98,8 +98,13 @@ pub async fn ensure(
                         .map(|u| Urls {
                             canvas: u.to_string(),
                         })
-                        .ok_or_else(|| format!("the canvas `{canvas}` reports no URL")),
-                    Err(e) => Err(format!("the canvas `{canvas}`: {e}")),
+                        .ok_or_else(|| {
+                            crate::text("web.no_url", &[("canvas", &canvas.to_string())])
+                        }),
+                    Err(e) => Err(crate::text(
+                        "web.canvas",
+                        &[("canvas", &canvas.to_string()), ("why", &e.to_string())],
+                    )),
                 })
                 .await;
             })
@@ -128,7 +133,10 @@ fn checked(
     let bound = fantastic_web::listen_host(&web);
     if let Some(b) = bind {
         if bound != b {
-            return Err(format!("--host {b}: the `web` leg still binds {bound}"));
+            return Err(crate::text(
+                "web.host_kept",
+                &[("b", &b.to_string()), ("bound", &bound.to_string())],
+            ));
         }
     }
     match (recorded, port) {
@@ -137,13 +145,19 @@ fn checked(
         // `kern::host::boot` already set a new --port on the record before the
         // listener booted; a mismatch here means that write was refused.
         (r, Some(p)) => {
-            return Err(format!(
-                "--port {p}: the `web` leg still serves port {} (its record refused the new port)",
-                r.map_or("?".into(), |r| r.to_string())
+            return Err(crate::text(
+                "web.port_kept",
+                &[
+                    ("p", &p.to_string()),
+                    (
+                        "port",
+                        &r.map_or_else(|| "?".to_string(), |r| r.to_string()),
+                    ),
+                ],
             ))
         }
         (Some(_), None) => {}
-        (None, None) => return Err("the `web` record has no port".into()),
+        (None, None) => return Err(crate::text("web.no_port", &[])),
     }
     fantastic_canvas::link::served_by(k, &canvas)?;
     Ok(canvas)

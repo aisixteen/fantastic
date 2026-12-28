@@ -32,7 +32,8 @@ export class FilesVM extends ViewModel {
   selection = signal(null);
   /** bumped whenever the trees draw again (the canvas changed, the roster answered) */
   rev = signal(0);
-  /** the file opened and its place among its card's files ({path, among, at}); null: none. Its preview draws Back. */
+  /** the file opened, its place among its card's files and the line it was asked at ({path, among, at, line?}); null: none.
+   *  Its preview draws Back and shows the line. */
   opened = signal(null);
   roster = null;
   deps;

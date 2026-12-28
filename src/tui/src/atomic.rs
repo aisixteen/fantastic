@@ -12,7 +12,7 @@ use std::path::Path;
 pub fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let dir = path
         .parent()
-        .ok_or_else(|| format!("{}: no parent directory", path.display()))?;
+        .ok_or_else(|| crate::text("file.no_parent", &[("path", &path.display().to_string())]))?;
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     // The temp file MUST share the directory: a rename across filesystems is not
     // atomic, and /tmp is frequently a different one.

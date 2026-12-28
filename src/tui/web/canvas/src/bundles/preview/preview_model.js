@@ -14,6 +14,20 @@ export const HIGHLIGHT_MAX = 256 * 1024;
 /** The lines of one `read` page of a large file. */
 export const PAGE_LINES = 1000;
 
+/** WHERE A LINE IS SHOWN (#1374): line `line` (from 1) of a text of `total` lines, as the page of `size` lines that holds it
+ *  and its row there (from 0). A line past the end is the last one. */
+export function placeOfLine(line, total, size = Infinity) {
+  const i = Math.max(1, Math.min(line, total)) - 1;
+  return { page: Math.floor(i / size), row: i % size };
+}
+
+/** The lines a text is drawn as (one more after its last newline). */
+export const rowsOf = (text) => text.split("\n").length;
+
+/** How far the box of a text `height` px high scrolls to have row `row` of its `rows` in the middle of the `seen` px it
+ *  shows. Near the text's start or end the browser stops at that end. */
+export const scrollTopOf = ({ row, rows }, height, seen) => ((row + 0.5) * height) / rows - seen / 2;
+
 /** The media type a picture or a PDF is drawn as, by its extension. */
 const MIME = {
   png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp",

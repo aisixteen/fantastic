@@ -11,6 +11,7 @@
 //! * [`header`] — the row headers (`[reply to …]`, `[from …]`, `[fold …]`) read and written from the grammar resource;
 //! * [`ctx_score`] / [`mem_probe`] — scoring a run, and the memory group's fixture;
 //! * [`scenario`] — a shared scenario (`scenario.yaml`) played against the kernel;
+//! * [`usage`] — the usage line a driven test prints, and the run's one table of them;
 //! * [`sse`] — a raw wire to an inference endpoint.
 //!
 //! EVERYTHING IS ASYNC (#795): a send is acked, the chain is the AI's passes, and every
@@ -31,4 +32,5 @@ pub mod scenario;
 pub mod sse;
 pub mod toolparse;
 pub mod transcript;
+pub mod usage;
 pub mod wire;

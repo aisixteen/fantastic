@@ -99,6 +99,9 @@ do not depend on the page's width.
 12. the width (#1364): the sidebar's edge dragged right makes the list wider by as much and the
    canvas takes the rest (12a); a reload keeps it, from the browser's `localStorage` (12b); dragged
    left it is narrower (12c).
+13. the keyboard (#1366): Enter on the kernels part's show/hide control hides the part, which then takes
+   no width; the control stands at the left of the agents' title row and keeps the focus (13a), so
+   Enter again shows the part as it was (13b).
 
    With `E158_SHOTS=<dir>` the probe saves the tree cell (`tree-<state>.png`) and A's and B's rows
    at 3x (`rows-<state>.png`; some also in the light view skin, `-light`) per state, and the

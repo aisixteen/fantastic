@@ -113,7 +113,7 @@ async fn steps(spec: &KernelSpec, engine: &Path, image: &str, base: &Path, c: &m
     std::fs::create_dir_all(&br)?;
     std::fs::write(
         br.join("agent.yaml"),
-        serde_yaml::to_string(&json!({"id": "br", "handler_module": "ws_bridge.tools", "parent_id": "rest",
+        serde_yaml::to_string(&json!({"id": "br", "handler_module": "ws_bridge.tools", "parent_id": "rest", "transport": "ws",
                                       "host": GATEWAY, "port": port_b, "peer_id": "ws"}))?,
     )?;
 

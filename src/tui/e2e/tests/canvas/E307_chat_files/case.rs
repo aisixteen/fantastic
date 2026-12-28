@@ -17,16 +17,21 @@
 //! g) the browser's own Back does the same;
 //! h) a file deleted since the answer says so in the preview, and Back still works;
 //! i) a reload with a file open leaves no file open and the history off the file's entry; the buttons are there again;
-//! j) a folder's button shows the folder in the page's file list.
+//! j) a folder's button shows the folder in the page's file list;
+//! l) a path written with a line opens the file at that line;
+//! m) the kernel restarted under the open page: the answer's Open button still opens the file, as it is on the disk now
+//!    (it is written again while the kernel is down).
 //!
 //! It runs once in each run its registry tag lists (wide, narrow, webkit; #926), the checks named by the run; the WebKitGTK
 //! run opens the chat with the answer stored: a) is the Chrome runs' alone.
 //!
 //! Runs as a case of E280's group (#925): [`seeds`] (one chat per run) is seeded at the group's launch, and [`case`]
-//! plays on that host with its own stub; every check is named `E307: <its name>`.
+//! plays on that host with its own stub; every check is named `E307: <its name>`. It restarts the host (m), so the group
+//! runs it last.
 
 use fantastic_e2e::browser::ordered_checks::{page_errors, Checks};
 use fantastic_e2e::browser::reset;
+use fantastic_e2e::browser::resume;
 use fantastic_e2e::browser::rig::{chat_cells, Rig};
 use fantastic_e2e::capture::png;
 use fantastic_e2e::cdp::Page;
@@ -50,6 +55,9 @@ const DRAFT: &str = "half a thought";
 const LAST: &str = "The last words.";
 /// Where the chat is scrolled to before a file is opened: not its end.
 const PLACE: i64 = 30;
+/// The line the answer names in `src/run.py`, and how many that file has: far enough that the line is not in view at its top.
+const LINE: usize = 120;
+const LINES: usize = 200;
 /// A 1x1 PNG.
 const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 const PDF: &str = "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n";
@@ -61,7 +69,7 @@ static TEXT: OnceLock<String> = OnceLock::new();
 fn text(root: &str) -> String {
     let lines: Vec<String> = (1..=60).map(|i| format!("- line {i}")).collect();
     format!(
-        "Done. The plots are {root}/plots/loss.png and `plots/acc.png`, the report is ./report.pdf and the notes are ./notes.md. The folder {root}/out holds the rest.\n\nNot there: {root}/plots/missing.png, and /tmp/e307-outside/x.png is outside.\n\n```\nTraceback: src/run.py:3\n```\n\n{}\n\n{LAST}",
+        "Done. The plots are {root}/plots/loss.png and `plots/acc.png`, the report is ./report.pdf and the notes are ./notes.md. The folder {root}/out holds the rest.\n\nNot there: {root}/plots/missing.png, and /tmp/e307-outside/x.png is outside.\n\n```\nTraceback: src/run.py:{LINE}\n```\n\n{}\n\n{LAST}",
         lines.join("\n")
     )
 }
@@ -72,8 +80,19 @@ fn opens(acc: bool) -> Value {
     if acc {
         all.push(json!(["Open", "plots/acc.png"]));
     }
-    all.extend([json!(["Open", "report.pdf"]), json!(["Open", "notes.md"]), json!(["Open", "out"]), json!(["Open: run.py:3", "src/run.py"])]);
+    all.extend([json!(["Open", "report.pdf"]), json!(["Open", "notes.md"]), json!(["Open", "out"]), json!([format!("Open: run.py:{LINE}"), "src/run.py"])]);
     json!(all)
+}
+
+/// `src/run.py`: its first line `first`, its line [`LINE`] the one the answer names.
+fn run_py(first: &str) -> String {
+    (1..=LINES)
+        .map(|i| match i {
+            1 => format!("{first}\n"),
+            LINE => "raise SystemExit(1)\n".to_string(),
+            _ => format!("n = {i}\n"),
+        })
+        .collect()
 }
 
 fn responder(_: &Value) -> (String, Plan) {
@@ -158,6 +177,12 @@ fn name_is(v: &Value, name: &str) -> bool {
     v["file"]["name"].as_str().is_some_and(|n| n.contains(name))
 }
 
+/// `src/run.py` is open and its line [`LINE`] is in view, its first one not.
+fn at_line(v: &Value) -> bool {
+    let line = |i: usize| v["file"]["lines"][i].as_f64().unwrap_or(f64::NAN);
+    name_is(v, "run.py") && line(0) > 1.0 && line(0) <= LINE as f64 && line(1) >= LINE as f64
+}
+
 fn closed(v: &Value) -> bool {
     v["file"].is_null() && v["chat"]["seen"] == json!(true)
 }
@@ -169,8 +194,8 @@ async fn fit(at: &At<'_>, tag: &str) -> Result<Value> {
     at.shows(&format!("the answer in fit ({tag})"), |v| v["answer"].as_str().is_some_and(|t| t.ends_with(LAST)) && v["opens"].as_array().is_some_and(|o| o.len() == 6) && v["card"].as_array().is_some_and(|c| c.len() == 5)).await
 }
 
-/// b) to j) on a page that shows the run's chat, answered.
-async fn play(rig: &Rig, at: &At<'_>, r: &mut Checks, info: &mut Map<String, Value>, tag: &str) -> Result<()> {
+/// b) to j), l) and m) on a page that shows the run's chat, answered. m) restarts the host.
+async fn play(rig: &mut Rig, at: &At<'_>, r: &mut Checks, info: &mut Map<String, Value>, tag: &str) -> Result<()> {
     let name = |what: &str| format!("E307: {tag}: {what}");
     let wide = tag != "narrow";
     let before = fit(at, tag).await?;
@@ -215,6 +240,17 @@ async fn play(rig: &Rig, at: &At<'_>, r: &mut Checks, info: &mut Map<String, Val
     at.js("the browser's Back", "(history.back(), true)").await?;
     let own = at.shows("the chat after the browser's Back", |v| closed(v) && v["entry"] == json!(false)).await?;
     r.set(&name("g) the browser's own Back closes the file the same way"), same(&own) && own["entry"] == json!(false));
+    // l) the path in the code block is written with a line
+    at.js("the code block in view", &files::into_view("file-open", 5)).await?;
+    at.click("file-open", 5).await?;
+    let line = at.shows("the file at its line", at_line).await;
+    let ok = line.is_ok();
+    info.insert(name("line"), line.map_or_else(|e| json!(e.to_string()), |v| v["file"].clone()));
+    at.picture(rig, &format!("{tag}-line")).await?;
+    r.set(&name("l) a path written with a line opens the file at that line"), ok);
+    at.click("preview.back", 0).await?;
+    at.shows("the chat after the file at its line", closed).await?;
+    at.js("scroll back", &files::place(PLACE)).await?;
     // h) a file deleted since the answer was drawn
     std::fs::remove_file(rig.proj.join("plots/acc.png"))?;
     at.click("file-open", 1).await?;
@@ -237,6 +273,25 @@ async fn play(rig: &Rig, at: &At<'_>, r: &mut Checks, info: &mut Map<String, Val
     let ok = again.as_ref().is_ok_and(|v| closed(v) && v["opens"] == opens(false) && v["card"] == json!(["plots/loss.png", "report.pdf", "notes.md", "src/run.py"]));
     info.insert(name("reloaded"), again.unwrap_or_else(|e| json!(e.to_string())));
     r.set(&name("i) a reload with a file open: no file is open, the history is off the file's entry, the buttons and the card are there again without the deleted file"), ok);
+    // m) the kernel restarted under the page, the file written again while it is down
+    at.js("follow the page's socket", &format!("({}, true)", resume::HOOK_JS)).await?;
+    rig.stop().await;
+    std::fs::write(rig.proj.join("src/run.py"), run_py("import os"))?;
+    rig.start().await?;
+    let up = kernel_fx::until(Duration::from_secs(30), || async { Ok(at.js("the page's new socket", "!!window.__ws && window.__ws.readyState === 1").await? == json!(true)) }).await?;
+    if !up {
+        return Err(format!("the page's socket never came back after the restart ({tag})").into());
+    }
+    at.shows("the answer after the restart", |v| closed(v) && v["opens"] == opens(false)).await?;
+    at.js("the code block in view", &files::into_view("file-open", 4)).await?;
+    at.click("file-open", 4).await?;
+    let fresh = at.shows("the file after the restart", |v| name_is(v, "run.py") && v["file"]["code"] == json!("import os")).await;
+    let ok = fresh.is_ok();
+    info.insert(name("restarted"), fresh.map_or_else(|e| json!(e.to_string()), |v| v["file"].clone()));
+    at.picture(rig, &format!("{tag}-restarted")).await?;
+    r.set(&name("m) after a kernel restart the answer's Open button still opens the file, as it is on the disk now"), ok);
+    at.click("preview.back", 0).await?;
+    at.shows("the chat after the restart", closed).await?;
     // j) the folder's button
     at.js("scroll up", &files::place(PLACE)).await?;
     at.click("file-open", 3).await?;
@@ -265,19 +320,20 @@ async fn grows(pg: &Page, r: &mut Checks, info: &mut Map<String, Value>, tag: &s
 
 /// The webkit run: the answer is stored first, then a WebKitGTK window shows it. A machine with no window (not Linux, no
 /// driver or display) notes why; E88 is the probe that requires one.
-async fn webkit(rig: &Rig, cfg: &Config, run: Run, id: &str, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
+async fn webkit(rig: &mut Rig, cfg: &Config, run: Run, id: &str, r: &mut Checks, info: &mut Map<String, Value>) -> Result<()> {
     let tag = run.name();
     let why = if cfg!(target_os = "linux") { webdriver::missing() } else { Some(format!("WebKitGTK is Linux only (this is {})", std::env::consts::OS)) };
     if let Some(why) = why {
         info.insert(format!("E307: {tag} run"), json!(format!("not run: {why}")));
         return Ok(());
     }
-    let sent = rig.cell_call(id, json!({"type": "send", "client_id": "e307", "text": ASK})).await?;
+    let host: &Rig = rig;
+    let sent = host.cell_call(id, json!({"type": "send", "client_id": "e307", "text": ASK})).await?;
     let Some(re) = sent["re"].as_i64() else {
         return Err(format!("{id}: the question was not stored: {sent}").into());
     };
     let answered = kernel_fx::until(Duration::from_secs(60), || async {
-        let h = rig.cell_call(id, json!({"type": "history", "after": re})).await?;
+        let h = host.cell_call(id, json!({"type": "history", "after": re})).await?;
         Ok(h["rows"].as_array().is_some_and(|rows| rows.iter().any(|x| x["role"] == "assistant")))
     })
     .await?;
@@ -307,7 +363,7 @@ fn files(rig: &Rig) -> Result<()> {
     std::fs::write(rig.proj.join("plots/acc.png"), &pic)?;
     std::fs::write(rig.proj.join("report.pdf"), PDF)?;
     std::fs::write(rig.proj.join("notes.md"), "# Notes\n\nThe loss fell.\n")?;
-    std::fs::write(rig.proj.join("src/run.py"), "import sys\n\nraise SystemExit(1)\n")?;
+    std::fs::write(rig.proj.join("src/run.py"), run_py("import sys"))?;
     Ok(std::fs::write(rig.proj.join("out/inner.txt"), "the rest\n")?)
 }
 

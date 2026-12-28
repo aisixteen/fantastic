@@ -1,0 +1,324 @@
+@@ file.no_parent
+{path}: no parent directory
+
+@@ no_workdir
+no working directory: {why}
+
+@@ seed.yaml
+blueprint: {why}
+
+@@ seed.no_agents
+blueprint: top level must be `agents: [...]`
+
+@@ seed.root
+blueprint: `root:` must be a map of the root's fields
+
+@@ seed.root_field
+blueprint: `root.{k}` in {who} is the stock blueprint's
+
+@@ seed.root_in
+blueprint: `root:` in {who} must be a map of the root's fields
+
+@@ seed.id_and_bundle
+blueprint: an entry in {who} names both `id: {id}` and `bundle: {bundle}`; it writes one agent by its id or patches every agent of a bundle, not both
+
+@@ seed.written_earlier
+blueprint: `{id}` in {who} is already written by {first}; a later blueprint patches an earlier agent by its bundle (`bundle:`), never by its id
+
+@@ seed.written
+blueprint: `{id}` in {who} is already written by {first}
+
+@@ seed.no_parent
+blueprint: {dir} has no parent
+
+@@ seed.no_map
+blueprint: an entry under {dir} is not a map
+
+@@ seed.bundle_below
+blueprint: `bundle: {bundle}` in {who} sits under {dir}; a `bundle:` entry is a top entry
+
+@@ seed.no_id
+blueprint: an entry under {dir} has no `id`
+
+@@ seed.parent_id
+blueprint: `{id}` names a parent_id; the directory is the parent
+
+@@ seed.unwritable
+could not write {path}: {why}
+
+@@ seed.agents
+blueprint: `{id}.agents` must be a list
+
+@@ seed.no_bundle
+blueprint: a `bundle:` entry in {who} must name a bundle
+
+@@ seed.bundle_can
+blueprint: `bundle: {b}` in {who}: `can` must be a map
+
+@@ seed.bundle_agents
+blueprint: `bundle: {b}` in {who}: `agents` must be a list
+
+@@ seed.bundle_nowhere
+blueprint: `bundle: {b}` in {who} matches no agent an earlier blueprint wrote
+
+@@ seed.root_extra
+blueprint: `{id}` in {who} is the kernel's root, whose record is the kernel's; as a parent it may carry only `id` and `agents`, not `{extra}`
+
+@@ seed.bundle_unknown
+blueprint: `bundle: {b}` in {who} sets `{keys}`, but {b} is no stock bundle, so no record judges it
+
+@@ seed.bundle_field
+blueprint: `bundle: {b}` in {who} sets `{k}`, which {b}'s own record does not declare; a `bundle:` entry carries `bundle`, `agents`, `can` and that record's own fields
+
+@@ seed.not_written
+blueprint: `{id}` is not written
+
+@@ seed.bundle_refused
+blueprint: `bundle: {b}` in {who} on `{id}`: {why}
+
+@@ seed.no_record
+blueprint: {path} is not a record
+
+@@ seed.can
+blueprint: `{id}.can` is not a map
+
+@@ seed.line_in
+blueprint: `{id}.can.{target}` in {who} must be a map
+
+@@ seed.line
+blueprint: `{id}.can.{target}` is not a map
+
+@@ seed.line_clash
+blueprint: `{id}` holds `{key}: {have}` on `{target}`; {who} adds `{want}`, which does not merge into it
+
+@@ seed.line_nowhere
+blueprint: {who} gives `{id}` a line on `{target}`, which is not written
+
+@@ seed.line_unheld
+blueprint: {who} gives `{id}` `{key}: {want}` on `{target}`, which its ancestor `{a}` does not hold
+
+@@ seed.stock
+the stock blueprint
+
+@@ boot.port_not_set
+{who}: --port/--host {shown} not set: {why}
+
+@@ boot.failed
+{who}: boot failed: {why}
+
+@@ boot.agent_failed
+{id}: boot failed: {why}
+
+@@ boot.no_root
+the kernel booted with no root
+
+@@ boot.root_fields
+could not set the root's fields: {why}
+
+@@ boot.no_web
+--port/--host: no `web` agent runs here to set them on: the folder has no record of one, or its record was skipped (the log names each skipped agent)
+
+@@ boot.refused
+kernel_start refused
+
+@@ leg.no_bridge
+`{leg}`'s bridge `{bridge}` is not in the tree
+
+@@ leg.gone
+`{leg}` is not in the tree
+
+@@ leg.unnamed
+`{leg}` names no `{field}`
+
+@@ prompt.no_store
+the root names no `store_id`: the prompt file has no bridge
+
+@@ run.no_command
+run: no command
+
+@@ run.not_created
+could not create `{exec}`: {why}
+
+@@ run.not_started
+`{id}` did not start: {why}
+
+@@ terminal.gone
+no terminal `{id}` in the tree
+
+@@ terminal.no_line
+`{id}` allows no line to run
+
+@@ terminal.not_started
+`{id}` did not start {shown}: {why}
+
+@@ terminal.no_job
+`{id}` start named no job: {r}
+
+@@ web.no_url
+the canvas `{canvas}` reports no URL
+
+@@ web.canvas
+the canvas `{canvas}`: {why}
+
+@@ web.host_kept
+--host {b}: the `web` leg still binds {bound}
+
+@@ web.port_kept
+--port {p}: the `web` leg still serves port {port} (its record refused the new port)
+
+@@ web.no_port
+the `web` record has no port
+
+@@ channel.not_own
+{dir} is not this user's own folder (mode 0700)
+
+@@ channel.in_use
+{path} is served by a running process
+
+@@ channel.stale
+stale: nothing listens on {path}
+
+@@ channel.no_address
+neither a path nor an abstract address
+
+@@ mcp.argument
+fantastic mcp: takes only --statedir and --workdir (got `{other}`)
+
+@@ mcp.no_folder
+fantastic mcp: {a} needs a folder
+
+@@ mcp.no_signals
+no stop signal handler: {why}
+
+@@ mcp.channel
+could not open the MCP channel `{path}`: {why}
+
+@@ mcp.parse
+Parse error: {why}
+
+@@ mcp.stop_cut
+the stop was cut (the kernel was still starting)
+
+@@ mcp.no_start
+the boot never said it started
+
+@@ cli.port
+{flag} must be 1..65535, got `{v}`
+
+@@ cli.host
+--host must be an IP address, got `{v}`
+
+@@ cli.run
+`run` needs the command to run
+
+@@ cli.canvas_headless
+`canvas` runs headless already — run `fantastic canvas` (no --headless)
+
+@@ cli.port_headless
+--port belongs to the `web` host: use it with the `canvas` recipe or with --headless
+
+@@ cli.host_headless
+--host belongs to the `web` host: use it with the `canvas` recipe or with --headless
+
+@@ cli.run_view
+`run` needs a View: the terminal UI (drop --headless) or the canvas
+
+@@ cli.unknown
+unknown `{other}` — run `fantastic [canvas [--port N] [--host ADDR] | --headless [--port N] [--host ADDR]] [--statedir DIR] [--workdir DIR] [run COMMAND …]`, `fantastic mcp [--statedir DIR] [--workdir DIR]` or `fantastic send [--statedir DIR] <item>`
+
+@@ cli.port_value
+--port needs a number
+
+@@ cli.host_value
+--host needs an IP address
+
+@@ cli.statedir_value
+--statedir needs a folder
+
+@@ cli.workdir_value
+--workdir needs a folder
+
+@@ send.no_object
+the item must be one object {{target, payload}}
+
+@@ send.no_payload
+the item has no `payload` object
+
+@@ send.no_json
+the item is not JSON: {why}
+
+@@ send.no_target
+the item has no `target`
+
+@@ send.no_name
+`{prefix}` names no variable
+
+@@ send.unset
+${name} is not set in this shell — nothing was sent
+
+@@ send.in_text
+a text of JSON names a variable (`{prefix}…`): it is filled in only in the object itself, so write that in the place of its text — nothing was sent
+
+@@ send.no_channel
+the kernel's MCP channel `{path}` does not answer: {why}
+
+@@ send.refused
+the kernel refused the call: {why}
+
+@@ send.closed
+the kernel closed the channel without an answer
+
+@@ share.channel
+could not open the TUI channel `{path}`: {why}
+
+@@ share.no_answer
+a kernel (pid {pid}) runs on this state folder, but its terminal UI channel `{path}` does not answer (is it `fantastic mcp`?)
+
+@@ share.no_greet
+the TUI channel did not greet (got {got})
+
+@@ share.no_view
+this kernel runs without a terminal view (canvas or headless) — run `fantastic` in a terminal to own the view, or open the canvas
+
+@@ composer.no_verb
+name a verb
+
+@@ composer.no_pair
+{tok} is not key=value
+
+@@ readme.no_store
+the root names no `store_id`: the readme has no bridge
+
+@@ readme.no_bridge
+(the `{b}` agent is missing)
+
+@@ readme.no_root
+(the `{bridge}` agent has no root)
+
+@@ readme.head
+# This state folder belongs to a live AISixteen Fantastic kernel
+
+Kept current: rewritten at every boot. Do not edit this file.
+
+- state folder: `{state}`
+- work folder: `{work}`
+
+## Layout
+- `agent.yaml` — the root record
+- `agents/` — every agent's folder and record
+- `lock.yaml` — the pid of the kernel that holds this folder
+- `cli/` — the local channel files
+- `memory.db` — the kernel's memory
+- `bundles/` — the meta bundles loaded at boot
+- `web/` — the page's files
+
+## Files
+- `prompt.md`: `{prompt}` (every AI's system block)
+- `.mcp.json`: `{mcp}` (the MCP config for a coding CLI)
+
+## Reach the running kernel
+- `{bin} send --statedir {state} '<item json>'` — one call from a shell
+- `{bin} mcp --statedir {state}` — the MCP server
+- `claude --mcp-config {mcp}`
+
+## The root's agents

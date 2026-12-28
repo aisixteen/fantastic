@@ -1,10 +1,10 @@
-import { ViewModel, computed, signal, untracked } from "../../client/vm.js";
+import { ViewModel, batch, computed, signal, untracked } from "../../client/vm.js";
 import { isRefusal, readAll, readBytes, said } from "../files/file_bridge.js";
 import { inRoot, nameOf, norm, parentOf, wire } from "../files/paths.js";
 import { navOf } from "../files/files_vm.js";
 import { crumbs, kindOf, metaOf, noViewHandler } from "./header_model.js";
 import { parseMarkdown, dirOf } from "../markdown/markdown.js";
-import { HIGHLIGHT_MAX, IMAGE_MAX, PAGE_LINES, PDF_MAX, extOf, human, mimeOf, modeFor, refine, targetOf, zoomed } from "./preview_model.js";
+import { HIGHLIGHT_MAX, IMAGE_MAX, PAGE_LINES, PDF_MAX, extOf, human, mimeOf, modeFor, placeOfLine, refine, rowsOf, targetOf, zoomed } from "./preview_model.js";
 
 // THE PREVIEWER'S VIEW-MODEL (#1100): what the preview cell is bound to and the file it loads and
 // holds live. READ ONLY: the canvas holds `list`, `read`, `read_stream`, `watch_path`, `unwatch_path` and
@@ -14,7 +14,7 @@ import { HIGHLIGHT_MAX, IMAGE_MAX, PAGE_LINES, PDF_MAX, extOf, human, mimeOf, mo
 //   inputs     binding (follow the tree, or pinned to a path), fileMode (file or agent), source
 //              (markdown as its source), local (a note the person's own action left), version (the
 //              loaded thing changed: path, agent, mode, content, text), files.selection
-//   outputs    header, note, body
+//   outputs    header, note, body, at (the row to scroll to)
 //   commands   refresh, pin, unpin, setFileMode, toggleMode, togglePin, setSource, zoomBy, page, say, back, openAmong
 //   services   bridge + hub (the file agent's list/read/read_stream/watch), selfId, persist, files (the page's FilesVM)
 
@@ -31,6 +31,11 @@ export class PreviewVM extends ViewModel {
   source = signal(false);
   local = signal(null);
   version = signal(0);
+  /** the row of the text shown to scroll to ({row, rows}, from 0): the line the opened file was asked at (#1374). A new
+   *  object each time a line is asked for; null: none was. */
+  at = signal(null);
+  // the open whose line `at` says: each open is shown once, and a change on disk moves nothing
+  #went = null;
   /** the file or folder shown (null: an agent with no folder, or nothing) */
   path = null;
   agent = null;
@@ -128,6 +133,12 @@ export class PreviewVM extends ViewModel {
         if (first || "follow" in this.binding.value) void this.refresh();
         first = false;
       });
+    });
+    // a file opened at a line shows it, once its text is here
+    this.effect(() => {
+      this.version.value;
+      const op = this.files.opened.value;
+      untracked(() => void this.toLine(op));
     });
     // a body drawn again leaves no stale local note behind
     this.effect(() => {
@@ -368,6 +379,30 @@ export class PreviewVM extends ViewModel {
       this.content = { k: "large", page: at, total: Number(r["total"] ?? 0), text: lines.map((l) => String(l.text ?? "")).join("\n") };
     }
     this.changed();
+  }
+
+  /** THE LINE THE OPENED FILE WAS ASKED AT (#1374), when this preview is pinned to that file and its text is loaded: `at`
+   *  says the row. A large file goes to the page that holds the line first; a Markdown file is shown as its source, since
+   *  only that has lines. Past the end it is the last line; a file that is not text has none, so nothing is done. */
+  async toLine(op) {
+    if (op === null || op.line === undefined || op === this.#went) return;
+    if (!("pinned" in this.binding.value) || op.path !== this.path) return;
+    const c = this.content;
+    if (c.k === "text") {
+      this.#went = op;
+      const rows = rowsOf(this.text);
+      batch(() => {
+        if (this.mode === "markdown") this.source.value = true;
+        this.at.value = { row: placeOfLine(op.line, rows).row, rows };
+      });
+    } else if (c.k === "large") {
+      this.#went = op;
+      const { page, row } = placeOfLine(op.line, c.total, PAGE_LINES);
+      // read also when it is the page shown: the latest page asked for decides, so one still read for an earlier open is dropped
+      await this.page(page);
+      const now = this.content;
+      if (!this.disposed && now.k === "large" && now.page === page) this.at.value = { row, rows: rowsOf(now.text) };
+    }
   }
 
   /** The bridge reported `c` under a path this preview holds. */

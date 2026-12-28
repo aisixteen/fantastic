@@ -141,6 +141,9 @@ or installed, and the gym is a paid benchmark with its own flags and campaign lo
 - `SUMMARY.txt`: `state\tname\tnote`, sorted by name.
 - `e2e/dist/rust/.staged`: the staging stamp.
 
+A run with a model prints one more table, before the final one (#1284): what each paid test used, read off the
+`· usage` lines of its log (`src/ai/usage.rs`), then the total. A run of free tests prints none.
+
 ## The launcher
 
 - Flags: `--lanes` (`LANES`, else 6), `--group`, `--id` (the full id `<id>:<rt>`, the stem `<id>`, or the bare name),

@@ -11,6 +11,8 @@
 //! * EVERY RUN KEEPS ITS LOG: `e2e/runs/<stamp>/<group>.<id>.log` (`:` as `@`), a
 //!   result line per test, the final table, and `SUMMARY.txt`
 //!   (`state\tname\tnote`) — the forms the rig's watchers read.
+//! * A RUN WITH A MODEL says what it used (#1284): before the final table, one table of the
+//!   `· usage` lines its paid tests printed ([`crate::ai::usage`]).
 //! * THE NO-PROGRESS STOP: a test whose log gets no new output for 120 s (or its
 //!   `no_progress_seconds`) is stopped, its group killed 20 s later, and scored
 //!   `FAIL — NO PROGRESS: <its last line>`. There is no wall-clock cap: a test that
@@ -21,6 +23,7 @@
 //!   to. When a lane ends (it exited, or was stopped or killed), every such child of
 //!   the launcher is killed with everything below it; an interrupt kills them all.
 
+use crate::ai::usage;
 use crate::probe::Probe;
 use crate::suite::{self, Selection, TestCase};
 use crate::verdict::MARKER;
@@ -845,7 +848,30 @@ async fn launch(h: &crate::Harness, argv: &[String], reg: &'static Registry) -> 
                 .collect()
         })
         .unwrap_or_default();
+    let paid = all.iter().filter(|t| !t.free()).map(TestCase::name);
+    if let Some(t) = usage::table(&usage_of(paid, &results, &logdir)) {
+        println!("\n{t}");
+    }
     report(&results, &carried, &logdir, began.elapsed().as_secs_f64())
+}
+
+/// What each of the `paid` tests this run played used, by name, read off its log: a test that
+/// printed no `· usage` line has none. A free test's numbers are its script's, not a model's.
+fn usage_of(
+    paid: impl Iterator<Item = String>,
+    results: &BTreeMap<String, Done>,
+    logdir: &Path,
+) -> Vec<(String, usage::Usage)> {
+    let mut out: Vec<(String, usage::Usage)> = paid
+        .filter(|name| results.contains_key(name))
+        .filter_map(|name| {
+            let log = std::fs::read(logdir.join(suite::log_name(&name))).ok()?;
+            let used = usage::of_log(&String::from_utf8_lossy(&log))?;
+            Some((name, used))
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
 }
 
 /// BUILD EACH KERNEL ONCE, before any probe: base's packaged artifact per runtime the
@@ -1320,6 +1346,41 @@ mod tests {
             crate::rerun::parse_summary(&std::fs::read_to_string(d.join("SUMMARY.txt")).unwrap());
         assert_eq!(again.len(), 2, "the carried test keeps its line");
         assert_eq!(again["g.a"].0, "pass");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_runs_usage_is_read_off_the_logs_of_the_paid_tests_it_played() {
+        let d = oslayer::mkdtemp("e2e-unit-usage-").unwrap();
+        let reply = |requests: i64| serde_json::json!({"requests": requests, "input_tokens": 10, "output_tokens": 1});
+        let mut results = BTreeMap::new();
+        for (name, body) in [
+            ("agentic.b:rust", usage::line("prov", &reply(2))),
+            ("agentic.a:rust", usage::line("prov", &reply(3))),
+            ("agentic.silent:rust", "E2E-VERDICT: PASS".to_string()),
+            ("harness.free:rust", usage::line("prov", &reply(50))),
+        ] {
+            std::fs::write(d.join(suite::log_name(name)), format!("# {name}\n{body}\n")).unwrap();
+            results.insert(
+                name.to_string(),
+                Done {
+                    state: "pass",
+                    note: String::new(),
+                    took: 1.0,
+                    muted: false,
+                },
+            );
+        }
+        // the free test is not among the paid ones, `not_played` is paid and was not picked
+        let paid = [
+            "agentic.b:rust",
+            "agentic.a:rust",
+            "agentic.silent:rust",
+            "agentic.not_played:rust",
+        ];
+        let got = usage_of(paid.iter().map(|n| (*n).to_string()), &results, &d);
+        let short: Vec<(&str, i64)> = got.iter().map(|(n, u)| (n.as_str(), u.requests)).collect();
+        assert_eq!(short, [("agentic.a:rust", 3), ("agentic.b:rust", 2)]);
         std::fs::remove_dir_all(&d).unwrap();
     }
 

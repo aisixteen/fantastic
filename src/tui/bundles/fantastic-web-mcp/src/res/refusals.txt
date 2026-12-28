@@ -1,0 +1,32 @@
+@@ own_path
+the binary's own path is unknown: {why}
+
+@@ config.no_object
+the file is not a JSON object
+
+@@ config.no_json
+the file is not JSON: {why}
+
+@@ config.servers
+`mcpServers` is not an object
+
+@@ config.no_file
+{id}: file_bridge_id {bridge} is set but {field} is not — name the config's path on that bridge (e.g. .mcp.json)
+
+@@ config.not_utf8
+{bridge} {path}: not utf-8 ({why})
+
+@@ config.no_next
+{bridge} read_stream {path}: the reply names no next_offset
+
+@@ no_agent
+{id}: no such agent
+
+@@ no_method
+Method not found: {method}
+
+@@ no_tool
+unknown tool `{tool}` — this server has `reflect` and `send`
+
+@@ batch_refused
+the leg did not take the batch: {why}

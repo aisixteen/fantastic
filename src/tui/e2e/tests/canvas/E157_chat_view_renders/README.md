@@ -12,10 +12,11 @@ runs the whole group. Each check keeps its old name, prefixed `<case id>: `.
 | E297 | 90 s | `../E297_line_summary_view/case.rs`: a `line_summary` call on the tree row and the chat head (#709) |
 | E299 | 180 s | `../E299_force_send/case.rs`: Send now cuts the reply in flight; Enter, Stop, Esc (#1103, #923); messages sent meanwhile wait below it as ghosts, with their own Send now (#1354) |
 | E302 | 300 s | `../E302_chat_reconnect/case.rs`: the view re-reads after a socket cut or dropped events (#1244); closed and shown again it holds the draft that was not sent and draws the rows once (#1251) |
-| E349 | 180 s | `../E349_chat_rewind/case.rs`: "back to here" on a message takes the conversation back to it in place: the rows after it are one line that shows them, the next request begins with the first one byte for byte; a second rewind, and one while a reply streams (#1355) |
+| E349 | 180 s | `../E349_chat_rewind/case.rs`: "back to here" on a message takes the conversation back to it in place: the rows after it are one line that shows them, the next request begins with the first one byte for byte; a second rewind, one while a reply streams, and one that another agent starts with `stop` and `context_fold`; then the kernel restarts, and the rows set aside stay so, the chat goes on from there and the way back still works (#1355) |
 
 The launch seeds every case's chats with their providers at one vLLM stub: `chat_e157`,
-`chat_e157x`, `chat_e157n` (E157), `chat_e297` (E297), `chat_e299` (E299), `chat_cut`, `chat_dropped` (E302), `chat_e349` (E349).
+`chat_e157x`, `chat_e157n` (E157), `chat_e297` (E297), `chat_e299` (E299), `chat_cut`, `chat_dropped` (E302), `chat_e349`,
+`chat_e349_lead` (E349).
 
 Scripted (`costs: free`): the model is the parity chat stub; its responder plays
 three passes (a reply and a run of two calls, an inquiry, a closing reply), then

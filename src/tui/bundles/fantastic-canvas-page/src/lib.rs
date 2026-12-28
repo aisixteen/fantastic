@@ -27,6 +27,15 @@ pub mod verbs;
 /// its declared verbs (`docs`, `reflect`).
 const MAN: &str = include_str!("res/man.txt");
 
+/// This bundle's refusal and error texts (`res/refusals.txt`, #760).
+static TEXTS: fantastic_kernel::texts::Texts =
+    fantastic_kernel::texts::Texts::new(include_str!("res/refusals.txt"));
+
+/// This bundle's text `key` with its parameters filled.
+fn text(key: &str, params: &[(&str, &str)]) -> String {
+    TEXTS.render(key, params)
+}
+
 /// What a `canvas_page` record's `verbs` field carries so the web host serves it:
 /// the `read_stream` verb as it is declared (its argument schema).
 #[must_use]
@@ -95,9 +104,10 @@ pub struct CanvasPageBundle;
 fn read_stream(a: &verbs::ReadStream) -> (Value, Option<Vec<u8>>) {
     let path = a.path.as_str();
     let Some(bytes) = files().get(path) else {
+        let served: Vec<_> = files().keys().collect();
         return (
             json!({
-                "error": format!("canvas_page: no file {path:?} — this page serves {:?}", files().keys().collect::<Vec<_>>()),
+                "error": text("no_file", &[("path", &format!("{path:?}")), ("served", &format!("{served:?}"))]),
                 "reason": "not_found",
             }),
             None,
@@ -181,6 +191,15 @@ pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The bundle's resource file loads, and every call names a key it holds with exactly its
+    /// parameters (#760).
+    #[test]
+    fn the_texts_match_their_calls() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let problems = fantastic_kernel::refusal::check::check_sources(&TEXTS, &root);
+        assert!(problems.is_empty(), "{problems:#?}");
+    }
 
     fn rs(path: &str, offset: Option<u64>, length: Option<u64>) -> verbs::ReadStream {
         verbs::ReadStream {

@@ -12,8 +12,8 @@
 //! reads them from any record that has them.
 //!
 //! A cache price the entry leaves unset is the provider's default rate when its bundle
-//! has one ([`cache_defaults_of`]: only `anthropic_backend`); with none, a non-zero count
-//! that needs the price makes the counts unpriced.
+//! has one ([`cache_defaults_of`]: only `anthropic_backend`); with none, the tokens that need
+//! it cost the input price ([`price`], the one rule of the `usage` reply and of the chat).
 
 use std::collections::BTreeMap;
 
@@ -268,6 +268,42 @@ pub fn cost_of(
     let b = bucket_cost(model, base, pin, pout, pin, prices, defaults)?;
     let l = bucket_cost(model, long, lin, lout, pin, prices, defaults)?;
     Some(b.plus(l))
+}
+
+/// What counts cost by THE ONE RULE of a provider's `usage` and of the chat's rows (#1321):
+/// [`cost_of`], each cache count there is no rate for (the entry sets none and the provider
+/// has no `defaults`) billed as uncached input. The rule goes count by count, so what the
+/// requests cost apart sums to what their total costs.
+#[must_use]
+pub fn price(
+    model: &str,
+    base: Tally,
+    long: Tally,
+    prices: &Prices,
+    defaults: Option<CacheDefaults>,
+) -> Option<Cost> {
+    let known = |t: Tally| match defaults {
+        Some(_) => t,
+        None => uncached_without_rate(t, prices),
+    };
+    cost_of(model, known(base), known(long), prices, defaults)
+}
+
+/// `t` with each cache count `prices` sets no price for moved to the uncached input.
+fn uncached_without_rate(t: Tally, prices: &Prices) -> Tally {
+    let split = |n: i64, price: Option<f64>| if price.is_some() { (n, 0) } else { (0, n) };
+    let (read, read_in) = split(t.read, prices.cache_read);
+    let (write_5m, write_5m_in) = split(t.write_5m, prices.cache_write_5m);
+    let (write_1h, write_1h_in) = split(t.write_1h, prices.cache_write_1h);
+    Tally {
+        input: [read_in, write_5m_in, write_1h_in]
+            .into_iter()
+            .fold(t.input, i64::saturating_add),
+        write_5m,
+        write_1h,
+        read,
+        output: t.output,
+    }
 }
 
 /// One entry of a record's `prices`.

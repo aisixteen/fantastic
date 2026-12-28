@@ -95,6 +95,28 @@ fn style_of_colours_a_span_by_its_value_text() {
     assert_eq!(buf[(x, y)].fg, Color::Red);
 }
 
+/// A span with `without` is drawn only where its path holds nothing: a missing or null value.
+#[test]
+fn a_span_without_a_value_is_drawn_only_where_the_row_holds_none() {
+    let view = parse(
+        r#"{"layout": {"direction": "Vertical", "constraints": [{"Fill": 1}]},
+            "blocks": [{"id": "l", "widget": "list", "items": "l",
+                        "item": [{"path": "by", "without": "kind"}, {"text": ": ", "without": "kind"}, {"path": "n"}]}]}"#,
+    )
+    .unwrap();
+    let mut r = Replies::new();
+    r.insert(
+        "l".into(),
+        json!({"l": [{"by": "a1", "n": "x"}, {"by": "a1", "kind": "note", "n": "y"}, {"by": "a2", "kind": null, "n": "z"}]}),
+    );
+    let lines = fantastic_ratatui::render_lines(&view, &r, 12, 5);
+    let drawn: Vec<&str> = lines[1..4]
+        .iter()
+        .map(|l| l.trim_matches(|c: char| !c.is_ascii() || c == ' '))
+        .collect();
+    assert_eq!(drawn, ["a1: x", "y", "a2: z"]);
+}
+
 #[test]
 fn a_selection_is_kept_and_its_row_fills_the_enter_args() {
     let view = parse(VIEW).unwrap();

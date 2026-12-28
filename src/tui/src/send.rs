@@ -94,8 +94,8 @@ pub fn main(argv: &[String]) -> ! {
 
 /// Parse the item and resolve every `$env:NAME` in its payload through `env`.
 pub fn prepare(raw: &str, env: impl Fn(&str) -> Option<String>) -> Result<Value, String> {
-    let mut item: Value =
-        serde_json::from_str(raw).map_err(|e| format!("the item is not JSON: {e}"))?;
+    let mut item: Value = serde_json::from_str(raw)
+        .map_err(|e| crate::text("send.no_json", &[("why", &e.to_string())]))?;
     // the item or its payload written as JSON text is what that text holds
     object_from_text(&mut item);
     if let Some(payload) = item.get_mut("payload") {
@@ -103,18 +103,18 @@ pub fn prepare(raw: &str, env: impl Fn(&str) -> Option<String>) -> Result<Value,
     }
     let obj = item
         .as_object_mut()
-        .ok_or("the item must be one object {target, payload}")?;
+        .ok_or_else(|| crate::text("send.no_object", &[]))?;
     if obj
         .get("target")
         .and_then(Value::as_str)
         .is_none_or(str::is_empty)
     {
-        return Err("the item has no `target`".into());
+        return Err(crate::text("send.no_target", &[]));
     }
     let payload = obj
         .get_mut("payload")
         .filter(|p| p.is_object())
-        .ok_or("the item has no `payload` object")?;
+        .ok_or_else(|| crate::text("send.no_payload", &[]))?;
     resolve(payload, &env)?;
     Ok(item)
 }
@@ -124,17 +124,12 @@ fn resolve(v: &mut Value, env: &impl Fn(&str) -> Option<String>) -> Result<(), S
         Value::String(s) => {
             if let Some(name) = s.strip_prefix(PREFIX) {
                 if name.is_empty() {
-                    return Err(format!("`{PREFIX}` names no variable"));
+                    return Err(crate::text("send.no_name", &[("prefix", PREFIX)]));
                 }
-                let val = env(name).ok_or_else(|| {
-                    format!("${name} is not set in this shell — nothing was sent")
-                })?;
+                let val = env(name).ok_or_else(|| crate::text("send.unset", &[("name", name)]))?;
                 *v = Value::String(val);
             } else if names_a_variable(s) {
-                return Err(format!(
-                    "a text of JSON names a variable (`{PREFIX}…`): it is filled in only in the \
-                     object itself, so write that in the place of its text — nothing was sent"
-                ));
+                return Err(crate::text("send.in_text", &[("prefix", PREFIX)]));
             }
         }
         Value::Object(m) => {
@@ -186,9 +181,15 @@ struct Session {
 impl Session {
     async fn open(cli: &Path) -> Result<Self, String> {
         let sock = crate::local::connect(cli, MCP).await.map_err(|e| {
-            format!(
-                "the kernel's MCP channel `{}` does not answer: {e}",
-                crate::local::address(cli, MCP).display()
+            crate::text(
+                "send.no_channel",
+                &[
+                    (
+                        "path",
+                        &crate::local::address(cli, MCP).display().to_string(),
+                    ),
+                    ("why", &e.to_string()),
+                ],
             )
         })?;
         let (r, w) = sock.into_split();
@@ -233,7 +234,7 @@ impl Session {
                 continue;
             }
             if let Some(e) = msg.get("error") {
-                return Err(format!("the kernel refused the call: {e}"));
+                return Err(crate::text("send.refused", &[("why", &e.to_string())]));
             }
             let text = msg
                 .pointer("/result/content/0/text")
@@ -245,7 +246,7 @@ impl Session {
                 _ => Err(text.to_string()),
             };
         }
-        Err("the kernel closed the channel without an answer".into())
+        Err(crate::text("send.closed", &[]))
     }
 
     async fn close(mut self) {

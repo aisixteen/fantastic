@@ -53,8 +53,13 @@ pub(crate) static SCHEMA_TEXTS: fantastic_kernel::texts::Texts =
     fantastic_kernel::texts::Texts::new(include_str!("res/schema.txt"));
 
 /// What the canvas says in its replies.
-pub(crate) static TEXTS: fantastic_kernel::texts::Texts =
+static TEXTS: fantastic_kernel::texts::Texts =
     fantastic_kernel::texts::Texts::new(include_str!("res/texts.txt"));
+
+/// This bundle's text `key` with its parameters filled.
+pub(crate) fn text(key: &str, params: &[(&str, &str)]) -> String {
+    TEXTS.render(key, params)
+}
 
 /// The `handler_module` this bundle answers to.
 pub const HANDLER_MODULE: &str = "canvas.tools";
@@ -185,7 +190,7 @@ impl CanvasBundle {
             Err(e) => {
                 return done(fantastic_kernel::refusal(
                     fantastic_kernel::refusal::NOT_FOUND,
-                    format!("spawn: the state folder: {e}"),
+                    text("spawn.state_folder", &[("why", &e.to_string())]),
                 ))
                 .await
             }
@@ -218,7 +223,7 @@ impl CanvasBundle {
             if let Some(e) = r.get("error").and_then(Value::as_str) {
                 return done(fantastic_kernel::refusal(
                     fantastic_kernel::refusal::BAD_ARG,
-                    format!("spawn: the python agent `{id}`: {e}"),
+                    text("spawn.agent", &[("id", &id), ("why", e)]),
                 ))
                 .await;
             }
@@ -274,7 +279,7 @@ impl CanvasBundle {
                 }
                 return done(fantastic_kernel::refusal(
                     fantastic_kernel::refusal::EXISTS,
-                    format!("create: `{id}` already exists elsewhere"),
+                    text("create.exists", &[("id", id)]),
                 ))
                 .await;
             }
@@ -360,7 +365,7 @@ impl CanvasBundle {
         let Some(meta) = Self::meta_of(host, &id) else {
             return done(fantastic_kernel::refusal(
                 fantastic_kernel::refusal::NOT_FOUND,
-                format!("configure_mcp: no agent {id:?}"),
+                text("configure_mcp.no_agent", &[("id", &format!("{id:?}"))]),
             ))
             .await;
         };
@@ -373,7 +378,7 @@ impl CanvasBundle {
         {
             return done(fantastic_kernel::refusal(
                 fantastic_kernel::refusal::BAD_ARG,
-                format!("configure_mcp: {id:?} is not an MCP agent"),
+                text("configure_mcp.not_mcp", &[("id", &format!("{id:?}"))]),
             ))
             .await;
         }
@@ -384,7 +389,7 @@ impl CanvasBundle {
                 None => {
                     return done(fantastic_kernel::refusal(
                         fantastic_kernel::refusal::BAD_ARG,
-                        format!("configure_mcp: {id:?} records no url"),
+                        text("configure_mcp.no_url", &[("id", &format!("{id:?}"))]),
                     ))
                     .await
                 }
@@ -462,7 +467,7 @@ impl CanvasBundle {
             move |out| async move {
                 let r = out.result;
                 if let Some(e) = r.get("error").and_then(Value::as_str) {
-                    return done(Err(format!("backend: reading the kept dialogs: {e}"))).await;
+                    return done(Err(text("dialogs.read", &[("why", e)]))).await;
                 }
                 let mut out = Map::new();
                 for row in r["rows"].as_array().cloned().unwrap_or_default() {
@@ -497,7 +502,7 @@ impl CanvasBundle {
             json!({"type": "append", "rows": [row]}),
             move |out| async move {
                 done(match out.result.get("error").and_then(Value::as_str) {
-                    Some(e) => Err(format!("backend: could not record the dialog: {e}")),
+                    Some(e) => Err(text("dialogs.record", &[("why", e)])),
                     None => Ok(()),
                 })
                 .await;
@@ -513,7 +518,7 @@ impl CanvasBundle {
         if Self::meta_of(host, &ai).is_none() {
             return done(fantastic_kernel::refusal(
                 fantastic_kernel::refusal::NOT_FOUND,
-                format!("keep: no AI {ai:?}"),
+                text("keep.no_ai", &[("ai", &format!("{ai:?}"))]),
             ))
             .await;
         }
@@ -581,8 +586,8 @@ impl CanvasBundle {
                 if !dialogs.contains_key(&ai) {
                     return done(fantastic_kernel::refusal_hint(
                         fantastic_kernel::refusal::NOT_FOUND,
-                        format!("rename: no kept dialog {ai:?}"),
-                        "keep it first",
+                        text("rename.not_kept", &[("ai", &format!("{ai:?}"))]),
+                        text("rename.not_kept.hint", &[]),
                     ))
                     .await;
                 }
@@ -653,15 +658,15 @@ impl CanvasBundle {
                 let Some(d) = dialogs.get(&ai) else {
                     return done(fantastic_kernel::refusal(
                         fantastic_kernel::refusal::NOT_FOUND,
-                        format!("reopen: no kept dialog {ai:?}"),
+                        text("reopen.not_kept", &[("ai", &format!("{ai:?}"))]),
                     ))
                     .await;
                 };
                 if !h.kernel.exists(ai.as_str()) {
                     return done(fantastic_kernel::refusal_hint(
                         fantastic_kernel::refusal::NOT_FOUND,
-                        format!("reopen: the AI {ai:?} of the kept dialog is not in the tree"),
-                        "make it again from its records: its history is in the store under its id",
+                        text("reopen.gone", &[("ai", &format!("{ai:?}"))]),
+                        text("reopen.gone.hint", &[]),
                     ))
                     .await;
                 }
@@ -740,7 +745,7 @@ impl Handler for CanvasBundle {
         let Some(host) = Self::host(kernel) else {
             return Ok(Some(fantastic_kernel::refusal(
                 fantastic_kernel::refusal::NOT_FOUND,
-                "canvas: the kernel has no root",
+                text("no_root", &[]),
             )));
         };
         // BOOT answers at once: the follower starts, and the state check (hydrate) runs
@@ -796,7 +801,7 @@ impl CanvasBundle {
             verbs::Call::Reflect(_) | verbs::Call::Boot(_) => {
                 done(fantastic_kernel::refusal(
                     fantastic_kernel::refusal::BAD_ARG,
-                    "canvas: not one of its own verbs",
+                    text("not_a_verb", &[]),
                 ))
                 .await;
             }

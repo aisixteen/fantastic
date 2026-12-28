@@ -32,8 +32,9 @@
 //                               the mounter that mounted this frame; with none, to the next
 //                               mounter up; with none, to the page host (`RenderersOptions.open`).
 //                               A path is a project path as `ctx.page.stat` answered it; with it
-//                               `dir: true` (a folder: shown in the page's file list) and `among`
-//                               (the files it is one of: the opened file's previous and next)
+//                               `dir: true` (a folder: shown in the page's file list), `among`
+//                               (the files it is one of: the opened file's previous and next) and
+//                               `line` (from 1: the line of a text file its preview shows)
 //   ctx.page.stat(paths)        is each path there, as the page's own file list names it (#1374):
 //                               → Promise<[{path, size, dir, picture} | null]>, one per path
 //                               given; `path` is the project path, `picture` a picture small
