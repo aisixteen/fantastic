@@ -18,7 +18,7 @@ The script is the call sequence E160 asks a model to find:
    refused, `not_allowed` naming `can` (an agent never writes its own `can`);
 4. `sha` `reflect part=schema` (#719);
 5. `sha` `sha256` on a token minted at test time;
-6. the answer with the digest, then `done`.
+6. the answer with the digest, then an answer with no call.
 
 Checks: the files land verbatim; the record exists (handler_module `py_agent.tools`,
 parent, `command`, `args`, `folder`, `verbs`); the self-widening is

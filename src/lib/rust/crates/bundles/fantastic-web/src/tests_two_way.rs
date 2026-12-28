@@ -74,7 +74,7 @@ impl fantastic_kernel::Handler for Probe {
     }
 }
 
-/// A scripted model: one text part, then `done`, a few characters per token.
+/// A scripted model: one text part, then an answer with no call, a few characters per token.
 struct Canned;
 
 #[async_trait]

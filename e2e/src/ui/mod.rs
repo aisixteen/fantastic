@@ -956,6 +956,29 @@ impl<'p> Part<'p> {
         Ok(())
     }
 
+    /// A pinch by its own events: `n` turns of the wheel with Ctrl held, as the browser gives a
+    /// touchpad's pinch to the page, `times` in all, each taken before the next. The browser
+    /// joins the events of [`Part::pinch`] when it is busy, so its size is not exact.
+    ///
+    /// # Errors
+    /// Absent, or the page's.
+    pub async fn pinch_steps(&self, times: f64, n: u32) -> crate::Result<()> {
+        let r = self
+            .rect()
+            .await?
+            .ok_or_else(|| format!("ui step `pinch {}` failed: it is absent", self.name))?;
+        for _ in 0..n {
+            self.ui
+                .pg
+                .cdp(
+                    "Input.dispatchMouseEvent",
+                    json!({"type": "mouseWheel", "x": r.x + r.w / 2.0, "y": r.y + r.h / 2.0, "deltaX": 0, "deltaY": -100.0 * times.ln() / f64::from(n), "modifiers": 2}),
+                )
+                .await?;
+        }
+        Ok(())
+    }
+
     /// Where a pointer action `act` on it lands: its centre, once [`js::PRELUDE`]'s `hit` says
     /// the action lands on it.
     async fn point(&self, act: &str) -> crate::Result<(f64, f64)> {

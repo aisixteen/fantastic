@@ -65,7 +65,7 @@ async fn peers(tmp: &TempDir, tag: &str, n: usize) -> (Arc<Kernel>, Vec<AgentId>
 
 /// A peer's model in a ring: a `KICK` makes it ask `next` (once); every question it
 /// has not answered yet makes it answer the asker with its own `send`, `re` the
-/// question's `msg`; then `done`. It reads its whole request, as a model does: a
+/// question's `msg`; then an answer with no call. It reads its whole request, as a model does: a
 /// message that arrived while its last pass worked lies above that pass's answer.
 fn ring_model(me: &str, next: &str) -> Responder {
     let (me, next) = (me.to_string(), next.to_string());

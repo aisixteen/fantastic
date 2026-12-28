@@ -335,8 +335,12 @@ async fn in_its_form(
     chat.record_agent_text(&closer).await?;
     chat.say("please settle first").await?;
     let first = streamed_and_ended(pg, id, &settled(f, "Warmed up."), 25.0).await?;
+    // the answer's call came back in a pass of its own: a message sent before it would share that pass
+    let backs = |g: &Value| strings(&g["agent"]).iter().filter(|m| m.trim() == BACK).count();
+    chat.rows_until(25.0, |g| backs(g) >= 1).await?;
     chat.say("please settle now").await?;
     let ended = streamed_and_ended(pg, id, &settled(f, "All set."), 25.0).await?;
+    chat.rows_until(25.0, |g| backs(g) >= 2).await?;
     let raw = |g: &Value| strings(&g["agent"]).iter().any(|m| m.contains(&closer));
     let words = |g: &Value| {
         let agent = strings(&g["agent"]);

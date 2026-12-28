@@ -98,6 +98,8 @@ async fn drive(rig: &Rig, rp: &Page, fit: bool, col: bool, seconds: f64) -> Resu
     // the loader's flush lands before any reload: the page has settled (the cell drawn and placed)
     rp.settled().await?;
     if col {
+        // the hook comes at the end of the page's mount
+        fantastic_e2e::browser::page_hook::hooked(rp, seconds).await?;
         // the dock is up before its leaves are: every cell the page shows has its leaf (the page's own state says which)
         ui.until(seconds, || async {
             let mut want: Vec<String> = ui.state().await?.shown().into_iter().map(String::from).collect();

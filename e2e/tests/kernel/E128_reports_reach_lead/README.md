@@ -10,7 +10,7 @@ nothing waits for a set and nothing is held. The protection moves to what replac
 each arrival wakes the lead, and arrivals during a pass are read by exactly one next pass.
 
 The lead is told to expect three reports, answers plainly + `done`. The TEST then asks
-the three workers at once; each one `send`s its report to the lead, then `done`.
+the three workers at once; each one `send`s its report to the lead, then an answer with no call.
 
 What it checks: every send is accepted; each worker made exactly one request (the ack
 of a send to an AI is stored, never a wake: Q2); the lead's last history holds each

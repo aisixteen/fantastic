@@ -12,7 +12,7 @@
 //! EVERYTHING ASYNC: nothing waits for a set and nothing is held. The lead is told to
 //! expect three reports, answers plainly + `done` and is idle. The TEST then asks the
 //! three workers at once; each worker's model `send`s its report
-//! (`REPORT-<token> w<n> R<n>`) to the lead, then `done`. Each report is stored on the
+//! (`REPORT-<token> w<n> R<n>`) to the lead, then an answer with no call. Each report is stored on the
 //! lead and acked at once; each arrival wakes the lead, and the reports that land while
 //! a pass runs are read by exactly one next pass (coalesced, no batch hold).
 //!

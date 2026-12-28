@@ -276,7 +276,7 @@ async fn run(rig: &mut Rig, r: &mut Pre<'_>, info: &mut Map<String, Value>) -> R
         r.set("p4a a pinch closed over the picture draws it smaller than it opens, in the middle of its pane; opened again it is about the size it opened at", half && centred && back);
         info.insert("p4a".into(), json!([was, mid, looks().await?, [half, centred, back]]));
         let was = looks().await?.0;
-        body.pinch(2.0).await?;
+        body.pinch_steps(2.0, 8).await?;
         let twice = || async { Ok(looks().await.is_ok_and(|(w, page)| (w / was - 2.0).abs() < 0.02 && (page - 1.0).abs() < 1e-9)) };
         r.set("p4 a touchpad's pinch over the picture zooms it, not the page", pg.until_fn(10.0, twice).await?);
         info.insert("p4".into(), json!([was, looks().await?]));

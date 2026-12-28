@@ -1714,7 +1714,7 @@ fn reckon_recall(
     ids.extend(after.iter().map(|id| json!({"id": id, "res": "full"})));
     // THE LIVE TASK IS NAMED. The view keeps the first root (the goal) at the top,
     // and after a recall a model with several roots can re-answer the FIRST one
-    // and call done. The newest root is
+    // and end there. The newest root is
     // what is live; say so. Over the STORE, not the folded render: a root a fold
     // collapsed is still the live one if nothing newer came.
     let live = rows.iter().rev().find(|r| is_task_root(r));

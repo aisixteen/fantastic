@@ -426,7 +426,7 @@ async fn sends_no_temperature_unless_the_chat_names_one() {
 }
 
 /// The `num_predict` a request carries when the provider's knobs are `knobs` (#495, #632).
-/// The answer ends the pass (a `done` call), so no later pass of it reaches a port
+/// The answer ends the pass (it holds no call), so no later pass of it reaches a port
 /// that another case's server has since taken.
 async fn sent_num_predict(tag: &str, knobs: Value) -> Value {
     let tmp = TempDir::new().unwrap();

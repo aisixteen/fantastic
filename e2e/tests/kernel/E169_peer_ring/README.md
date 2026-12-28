@@ -7,9 +7,9 @@ chats, each completing through its own `vllm_backend` provider — on the PACKAG
 outlive a kill.
 
 The ring (#795, everything async): A asks B, B asks C, C asks A, all at once. Each
-peer's first answer is a `send` to the next peer with its question, then `done`. A peer
+peer's first answer is a `send` to the next peer with its question, then an answer with no call. A peer
 that reads a question answers it with its own `send` back to the asker, `re` set to the
-asker's `msg`, then `done`. An answer read is ended with `done`.
+asker's `msg`, then an answer with no call. An answer read is ended with an answer that holds no call.
 
 Checks: each kick is acked at once (`accepted`, before any pass); every peer gets the
 answer to its question, from the peer it asked, with `re` naming its own question's

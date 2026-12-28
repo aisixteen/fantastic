@@ -3,7 +3,7 @@
 # provider) on the packaged rust host, and the harness's drive loop runs against it.
 id: ai_drive
 group: harness
-title: "the model-side harness's drive loop on a scripted model: pass counting, a chain's end after done, MAX_PASSES, NO_PROGRESS, the per-pass tripwire, a failed pass, and a shared scenario scored from the agents' own state (a pass without the work fails)"
+title: "the model-side harness's drive loop on a scripted model: pass counting, a chain's end after an answer with no call, MAX_PASSES, NO_PROGRESS, the per-pass tripwire, a failed pass, and a shared scenario scored from the agents' own state (a pass without the work fails)"
 runner: probe.rs
 runtimes: [rust]
 costs: free

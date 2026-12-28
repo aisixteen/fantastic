@@ -79,7 +79,10 @@ async fn wide(rig: &Rig, pg: &Page, info: &mut Map<String, Value>, throttle: f64
         // the pointer comes onto the button first: an unhovered head takes none
         ui.cell("a").part("max").hover().await?;
         ui.cell("a").control("max").await?;
-        ui.expect("the full view", 10.0, || async { ui.canvas().full_view().await }).await?;
+        if let Err(e) = ui.expect("the full view", 10.0, || async { ui.canvas().full_view().await }).await {
+            let state = rig.canvas_state(CANVAS).await?;
+            return Err(format!("{e}; round {round}; the canvas holds {}; the button at {:?}", state["cells"], ui.cell("a").part("max").rect().await?).into());
+        }
         pg.settled().await?;
         // the draws counted over a window of the page's own frames are the quantity (`full_view_bg_draws_per_300ms`)
         let drawn0 = pg.js("window.__draws").await?.as_i64().unwrap_or(0);

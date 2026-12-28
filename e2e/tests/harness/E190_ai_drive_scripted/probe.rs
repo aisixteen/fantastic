@@ -9,9 +9,9 @@
 //! with the text the script wrote — the same loop a real model runs through, so a model
 //! run spends its passes on the model, not on the harness:
 //!
-//!   1. a chain that ends: a `write` call, then `done` — two passes counted from the
-//!      agent's rows, two distinct calls, the file on disk with exactly the bytes, the
-//!      chain's end named (`CHAIN ENDED … (the model called done)`), no trip, and the
+//!   1. a chain that ends: a `write` call, then an answer with no call — two passes counted from the
+//!      agent's rows, one distinct call, the file on disk with exactly the bytes, the
+//!      chain's end named (`CHAIN ENDED … (the last answer held no call)`), no trip, and the
 //!      backend probed nothing (every field the plug needs is SET);
 //!   2. `MAX_PASSES`: a model that reads a new file every pass is cut at the cap;
 //!   3. `NO_PROGRESS`: a model that repeats ONE call is cut after that many passes with
@@ -47,6 +47,7 @@ use std::time::Duration;
 pub const PROBE: Probe = Probe { id: "ai_drive", endpoints: &[], roster: &[], run: |ctx| Box::pin(main(ctx)) };
 
 const MODEL: &str = "mock-scripted";
+/// The answer that ends a chain: text and no call.
 const DONE_CALL: &str = DONE;
 
 fn send_call(target: &str, payload: Value) -> String {
@@ -157,15 +158,15 @@ async fn cases(k: &HostKernel, work: &std::path::Path, c: &mut Checks) -> Result
         Map::new(),
     )
     .await?;
-    c.need(r.capped.starts_with("CHAIN ENDED") && r.capped.contains("(the model called done)"), format!("1: the chain's end is named: {}", r.capped));
+    c.need(r.capped.starts_with("CHAIN ENDED") && r.capped.contains("(the last answer held no call)"), format!("1: the chain's end is named: {}", r.capped));
     c.need(r.passes == 2, format!("1: two passes counted from the agent's rows: {}", r.passes));
-    c.need(distinct_calls(std::slice::from_ref(&r.said)) == 2, "1: two distinct calls in what the model said");
+    c.need(distinct_calls(std::slice::from_ref(&r.said)) == 1, "1: one distinct call in what the model said");
     c.need(std::fs::read_to_string(work.join("out.txt")).is_ok_and(|t| t == bytes), "1: the file holds exactly the bytes of the call");
     c.need(r.trips.is_empty(), format!("1: no trip: {:?}", r.trips));
     c.need(r.asked == 2 && r.probed.is_empty(), format!("1: the server saw 2 passes and no probe: {} {:?}", r.asked, r.probed));
     c.need(!later_pending("ai_end"), "1: nothing scheduled holds the chain open");
 
-    // 2 · MAX_PASSES: new work every pass, never done
+    // 2 · MAX_PASSES: new work every pass, never an answer with no call
     println!("\n── 2 · MAX_PASSES ──");
     let r = drive_case(
         k,
@@ -225,7 +226,7 @@ async fn cases(k: &HostKernel, work: &std::path::Path, c: &mut Checks) -> Result
     let capped = drive(k, &mut conn, "Start the job.", DriveOpts::default()).await?;
     conn.close();
     c.need(t.elapsed().as_secs() >= 40, format!("6: the chain outlived its job ({}s): {capped}", t.elapsed().as_secs()));
-    c.need(capped.starts_with("CHAIN ENDED") && capped.contains("(the model called done)"), format!("6: it ended on done: {capped}"));
+    c.need(capped.starts_with("CHAIN ENDED") && capped.contains("(the last answer held no call)"), format!("6: it ended on an answer with no call: {capped}"));
     // the ack wakes the AI at once (its next pass, long before the 40 s job ends); the exit
     // message wakes it again once the job is over
     let at = asked.lock().expect("asked").clone();

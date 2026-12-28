@@ -106,6 +106,7 @@ async fn rewinds(rig: &Rig) -> Result<Vec<i64>> {
 /// "back to here" on the first message, confirmed.
 async fn back_to_first(ui: &Ui<'_>) -> Result<()> {
     let chat = ui.chat_of(CHAT);
+    ui.expect("the way back at the message", 10.0, || async { chat.part("rewind")?.present().await }).await?;
     chat.part("rewind")?.click().await?;
     ui.expect("the page asks before it goes back", 10.0, || async { chat.part("rewind-ask")?.shown().await }).await?;
     chat.part("rewind-yes")?.click().await
@@ -152,6 +153,7 @@ async fn drive(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: &mut Map
     info.insert("stored".into(), json!({"rows": stored.len(), "after_first": after_first, "first_request": first.len()}));
 
     // a) asked first; Cancel sends nothing
+    ui.expect("the way back at the message", 10.0, || async { chat.part("rewind")?.present().await }).await?;
     chat.part("rewind")?.click().await?;
     let asked = ui.until(10.0, || async { chat.part("rewind-ask")?.shown().await }).await?;
     chat.part("rewind-no")?.click().await?;

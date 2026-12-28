@@ -12,7 +12,7 @@
 //!   1. inquiry — a model that asks the person with its own `inquiry` and writes the answer it
 //!      gets back in its chat passes BOTH arms; one that writes the answer it could not know,
 //!      without asking, fails on the chat's own open questions;
-//!   2. self_complete — a model that writes the file and calls `done` passes; one that writes
+//!   2. self_complete — a model that writes the file and ends with no call passes; one that writes
 //!      the file and then reads a new file every pass is cut at the pass cap and fails `stopped
 //!      by itself`;
 //!   3. multisubai solve — three scripted solvers ask their oracles and their peers, one
@@ -20,7 +20,7 @@
 //!      code fails on `the code is right`;
 //!   4. multisubai build — a scripted creator fills the three shells, kicks them off in ONE
 //!      batch with replies discarded, the writer sends `CONCLUDED`, the creator reads, says
-//!      VALIDATED, deletes the six agents and calls `done`: PASS; a creator that wakes and
+//!      VALIDATED, deletes the six agents and ends with no call: PASS; a creator that wakes and
 //!      only says `done` fails on `woken → validated → fleet deleted → done`.
 
 use fantastic_e2e::agentic::common::Env;

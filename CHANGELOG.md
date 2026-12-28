@@ -16,6 +16,7 @@ the wire protocol and on-disk `.fantastic/` format may change between releases.
 - Fixed, exec (#1317): a terminal job is no longer held by a viewer that was deleted. An agent that watched a terminal, acknowledged its output and was then deleted stayed listed as a watcher, and the paused job never read on.
 - Fixed, memory: AI chats: a deleted chat gives the memory it freed back to the system.
 - Canvas (#1327): the card of an embedded agent has a ✕ that takes it out of the chat, also when the agent was deleted. When the agents list has no row for what the page would open on, the page starts on the list's first chat.
+- Fixed, canvas (#1327): a chat's answer no longer stays out of the page when two answers end close together, or when an older read of the chat answers after a newer one. It was stored, but shown only after the next event or a reload.
 - Canvas (#1260): going back to an earlier message closes the questions that were asked after it.
 - Canvas (#1312): a message's sender line shows the picture that agent has in the agents list, a placeholder when it has none.
 - Fixed (#1398): a picture zoomed far in is no longer drawn stretched in Safari.

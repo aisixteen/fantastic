@@ -22,7 +22,6 @@ use crate::dialect::written::{opener, NATIVE_ID};
 
 /// A model id of the `qwen` type (Qwen 2.5).
 const QWEN25: &str = "Qwen/Qwen3-14B";
-/// The `done` call, as a `qwen` model writes it.
 
 // ─── the history ─────────────────────────────────────────────────────────────
 

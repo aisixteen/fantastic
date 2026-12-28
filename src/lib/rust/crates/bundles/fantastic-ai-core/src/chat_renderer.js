@@ -837,6 +837,11 @@ export class ChatVM extends ViewModel {
   // streamed: the running call drew text live; settling: that call ended, its answer row not read yet
   #streamed = false;
   #settling = false;
+  // an answer's row was read while an answer still streamed: it may be that one's own, drawn live too
+  #early = false;
+  // the drawings from the stored rows, in the order they began, and the newest one drawn
+  #drawings = 0;
+  #drawn = 0;
   #following = false;
   #followAgain = false;
   #timer = null;
@@ -1047,6 +1052,8 @@ export class ChatVM extends ViewModel {
     this.#live = [];
     this.#streamed = false;
     if (text) this.#settling = true;
+    if (this.#early) this.model.stale = true;
+    this.#early = false;
     return text;
   }
 
@@ -1313,8 +1320,12 @@ export class ChatVM extends ViewModel {
     // the answer row of a call that streamed is stored: its live text (a call form's raw text
     // among it) gives way to the row as drawn. A pass that broke or was stopped ends in a row of its
     // own kind, and no event comes after it (#1327)
-    // a fold may be a rewind's (another view's, an agent's): the rows it set aside leave the transcript (#1355)
-    if (fresh.some((r) => r.kind === "error" || r.kind === "stopped" || r.kind === "fold" || (this.#settling && r.role === "assistant"))) {
+    // a fold may be a rewind's (another view's, an agent's): the rows it set aside leave the transcript (#1355).
+    // Every answer's row is drawn, whichever passes ended meanwhile: one read may hold the row of an
+    // earlier answer only, the next one the last's
+    const answers = fresh.some((r) => r.role === "assistant");
+    if (answers && this.#streamed) this.#early = true;
+    if (answers || fresh.some((r) => r.kind === "error" || r.kind === "stopped" || r.kind === "fold")) {
       this.#settling = false;
       m.stale = true;
     }
@@ -1652,7 +1663,7 @@ export class ChatVM extends ViewModel {
 
   // the transcript from the stored rows: the newest `keep`, their kept thoughts and whole texts
   async #drawHistory(keep) {
-    const m = this.model, st = this.st;
+    const m = this.model, st = this.st, my = ++this.#drawings;
     this.#keepRows = keep;
     m.stale = false;
     // the sends the socket cut before this read: its rows say whether they came
@@ -1674,6 +1685,9 @@ export class ChatVM extends ViewModel {
         ? await readHead((p) => this.#call(p).catch(() => null), 200, firstId(tl.rows))
         : [];
     if (this.disposed) return false;
+    // a drawing that began later is done: these rows are the older ones
+    if (my < this.#drawn) return true;
+    this.#drawn = my;
     const texts = textsOf(head);
     // the rows read settle the queued sends they hold (their stored rows are drawn below), and say
     // what the chat's own calls run, from their whole texts where read

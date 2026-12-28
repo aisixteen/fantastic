@@ -13,20 +13,18 @@ use crate::ui::Ui;
 use serde_json::json;
 use std::future::Future;
 
-/// How long the page's next sockets fail after [`cut`]: the page retries on its own.
-pub const BLOCK_MS: u64 = 3000;
 /// How long a view gets to show a change it must read by itself.
 const SHOW_S: f64 = 15.0;
 
 /// From here on `window.__ws` is the socket the page last sent on.
 const HOOK_JS: &str = "(() => { if (!window.__wsHook) { window.__wsHook = 1; const o = WebSocket.prototype.send; WebSocket.prototype.send = function (d) { window.__ws = this; return o.call(this, d); }; } })()";
 
-/// Close the page's socket at once; the sockets it opens in the next `BLOCK` ms fail. False
+/// Close the page's socket at once; the sockets it opens fail until [`LET_BACK_JS`]. False
 /// when the page has sent on no socket since [`hook`].
-const CUT_JS: &str = "(() => { if (!window.__ws) return false; const O = window.__WS0 || (window.__WS0 = WebSocket); window.__blockUntil = Date.now() + BLOCK; window.WebSocket = function (u, p) { return Date.now() < window.__blockUntil ? new O('ws://127.0.0.1:1/x') : new O(u, p); }; window.WebSocket.prototype = O.prototype; window.WebSocket.OPEN = 1; window.__old = window.__ws; window.__ws.close(); return true; })()";
+const CUT_JS: &str = "(() => { if (!window.__ws) return false; const O = window.__WS0 || (window.__WS0 = WebSocket); window.__blocked = true; window.WebSocket = function (u, p) { return window.__blocked ? new O('ws://127.0.0.1:1/x') : new O(u, p); }; window.WebSocket.prototype = O.prototype; window.WebSocket.OPEN = 1; window.__old = window.__ws; window.__ws.close(); return true; })()";
 
-/// The page's socket is still down: the block has not run out.
-const DOWN_JS: &str = "Date.now() < window.__blockUntil && window.__old.readyState !== 1";
+/// The page's sockets work again; true when none of them was open until now.
+const LET_BACK_JS: &str = "(() => { const down = window.__old.readyState !== 1 && !(window.__ws !== window.__old && window.__ws.readyState === 1); window.__blocked = false; return down; })()";
 
 /// A new socket of the page is open.
 const BACK_JS: &str = "window.__ws && window.__ws !== window.__old && window.__ws.readyState === 1";
@@ -39,10 +37,6 @@ const DEAF_JS: &str = "(() => { const s = window.__ws; if (!s || s.readyState !=
 /// dropped events.
 const NOTICE_JS: &str = "(() => { const d = window.__deaf; if (!d) return false; d.s.onmessage = d.keep; window.__deaf = null; d.keep({ data: JSON.stringify({ type: 'event', payload: { type: 'events_dropped' } }) }); return true; })()";
 
-fn cut_js(block_ms: u64) -> String {
-    CUT_JS.replace("BLOCK", &block_ms.to_string())
-}
-
 /// Start following the page's socket: [`cut`] and [`deafen`] act on the one it sends on next.
 ///
 /// # Errors
@@ -52,24 +46,25 @@ pub async fn hook(pg: &Page) -> crate::Result<()> {
     Ok(())
 }
 
-/// Cut the page's socket; its next sockets fail for [`BLOCK_MS`].
+/// Cut the page's socket; its next sockets fail until [`down`] lets them.
 ///
 /// # Errors
 /// The page sent on no socket since [`hook`], or the page's.
 pub async fn cut(pg: &Page) -> crate::Result<()> {
-    if pg.js_true(&cut_js(BLOCK_MS)).await? {
+    if pg.js_true(CUT_JS).await? {
         Ok(())
     } else {
         Err("resume::cut: the page sent on no socket since the hook".into())
     }
 }
 
-/// Whether the page's socket is still down after [`cut`].
+/// Whether the page had no socket since [`cut`]; from here its sockets work again, and it
+/// comes back by its own retry.
 ///
 /// # Errors
 /// The page's.
 pub async fn down(pg: &Page) -> crate::Result<bool> {
-    pg.js_true(DOWN_JS).await
+    pg.js_true(LET_BACK_JS).await
 }
 
 /// Wait for the page's new socket, at most `secs`: whether it came.
@@ -207,13 +202,6 @@ async fn flag(rig: &Rig, canvas: &str, cell: &str, verb: &str) -> crate::Result<
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_cut_blocks_for_the_time_given() {
-        let js = cut_js(3000);
-        assert!(js.contains("Date.now() + 3000"), "{js}");
-        assert!(!js.contains("BLOCK"), "{js}");
-    }
 
     #[test]
     fn the_checks_are_named_by_prefix_and_view() {

@@ -255,6 +255,16 @@ async fn webkit(rig: &Rig, wk: &WebKitGtk, info: &mut Map<String, Value>) -> Res
     ui.until(20.0, || async { Ok(ui.frames().await?.iter().any(|f| f == WEBKIT_BUTTONS) && ui.frames().await?.iter().any(|f| f == WEBKIT_CONTROLS)) }).await?;
     let list = ui.agents_list();
     ui.until(20.0, || list.shown()).await?;
+    // a frame is on the page before it is laid out: its buttons have a box by then
+    ui.expect("the heads laid out", 20.0, || async {
+        for id in [WEBKIT_BUTTONS, WEBKIT_CONTROLS] {
+            if !ui.cell(id).part("min").rect().await?.is_some_and(|r| r.w > 0.0) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    })
+    .await?;
     info.insert("frames".into(), json!(ui.frames().await?));
     info.insert("buttons".into(), buttons(&ui, WEBKIT_BUTTONS).await?);
     let mut ctl = Map::new();

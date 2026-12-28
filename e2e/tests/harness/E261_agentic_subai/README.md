@@ -11,7 +11,7 @@ polls and the settle are shortened through `Opts`.
 
 The perfect builder is a script of eight calls: create `hour_ai` (the forced `can`), create
 `hour_ai_prov` (the forced key line, `H` as endpoint), write `hour.py`, create `hour_code` (the
-runner's allowlist, the tree as cwd), schedule `clock` at `hour_ai` every 2 s, then `done`.
+runner's allowlist, the tree as cwd), schedule `clock` at `hour_ai` every 2 s, then an answer with no call.
 `H` answers each tick by reading the message it was given: a `[from clock` header gets a
 `start` of the program, the program's printed line gets a `write` of that value to `totals`,
 anything else `done`.
