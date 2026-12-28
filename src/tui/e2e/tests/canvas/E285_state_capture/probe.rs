@@ -61,11 +61,16 @@ fn named(name: &str) -> String {
     format!("{ID}: {name}")
 }
 
-/// Build `fantastic-tui` debug into the e2e target, and copy it into the test's dir.
+/// The debug CLI, the run's prebuilt one or built here into the e2e target, copied into the test's dir.
 async fn debug_binary(rig: &Rig) -> Result<PathBuf> {
     let _lock = builds::build_lock(&builds::e2e_target()).await?;
-    builds::cargo(&["build", "-p", "fantastic-tui"]).await?;
-    let src = oslayer::exe(&builds::e2e_target().join("debug").join("fantastic"));
+    let src = match builds::prebuilt_debug() {
+        Some(p) => p,
+        None => {
+            builds::cargo(&["build", "-p", "fantastic-tui"]).await?;
+            builds::bin()
+        }
+    };
     let dst = oslayer::exe(&rig.art.join("fantastic-debug"));
     builds::private_copy(&src, &dst)?;
     Ok(dst)

@@ -443,12 +443,13 @@ pub struct Rig {
     /// page's default) and chooses by the switch.
     pub view: Option<String>,
     /// The probe reads the page's semantic state through the debug page hook (#922: `Ui::state()`):
-    /// [`Rig::build`] then builds a debug CLI here even when the run gives a prebuilt
-    /// `FANTASTIC_BIN` (the CI e2e run's is a release build, whose page has no hook).
+    /// [`Rig::build`] then takes the run's prebuilt debug CLI, or builds one here, even when the
+    /// run gives a prebuilt `FANTASTIC_BIN` (the CI e2e run's is a release build, whose page has
+    /// no hook).
     pub page_hook: bool,
 }
 
-/// Where [`Rig::build`] takes the CLI from: the run's prebuilt `FANTASTIC_BIN`, or a debug build here.
+/// Where [`Rig::build`] takes the CLI from: one the run prebuilt, or a debug build here.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BinSource {
     /// the prebuilt binary at this path
@@ -457,14 +458,17 @@ pub enum BinSource {
     DebugBuild,
 }
 
-/// The CLI a probe runs: a probe that reads the page hook needs a debug build whatever the run
-/// prebuilt; any other takes the prebuilt one when there is one.
+/// The CLI a probe runs: a probe that reads the page hook needs a debug build, so it takes
+/// `debug_cli` (the run's prebuilt debug CLI) and never `prebuilt`, whose profile is unknown; any
+/// other takes `prebuilt`. Where the one it needs is not there, it is built here.
 #[must_use]
-pub fn bin_source(page_hook: bool, prebuilt: Option<PathBuf>) -> BinSource {
-    match prebuilt {
-        Some(p) if !page_hook => BinSource::Prebuilt(p),
-        _ => BinSource::DebugBuild,
-    }
+pub fn bin_source(
+    page_hook: bool,
+    prebuilt: Option<PathBuf>,
+    debug_cli: Option<PathBuf>,
+) -> BinSource {
+    let ready = if page_hook { debug_cli } else { prebuilt };
+    ready.map_or(BinSource::DebugBuild, BinSource::Prebuilt)
 }
 
 impl Rig {
@@ -606,7 +610,11 @@ impl Rig {
         }
         // the build AND the copy under one lock: another test's build (other features) cannot land in between
         let _lock = builds::build_lock(&builds::e2e_target()).await?;
-        let src = match bin_source(self.page_hook, builds::prebuilt("FANTASTIC_BIN")) {
+        let src = match bin_source(
+            self.page_hook,
+            builds::prebuilt("FANTASTIC_BIN"),
+            builds::prebuilt_debug(),
+        ) {
             BinSource::Prebuilt(p) => p,
             BinSource::DebugBuild => {
                 let a: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -1829,16 +1837,37 @@ mod tests {
         use std::path::PathBuf;
         let pre = PathBuf::from("/x/release/fantastic");
         assert_eq!(
-            bin_source(false, Some(pre.clone())),
+            bin_source(false, Some(pre.clone()), None),
             BinSource::Prebuilt(pre.clone())
         );
         assert_eq!(
-            bin_source(true, Some(pre)),
+            bin_source(true, Some(pre), None),
             BinSource::DebugBuild,
             "the prebuilt one may be a release build: no hook"
         );
-        assert_eq!(bin_source(false, None), BinSource::DebugBuild);
-        assert_eq!(bin_source(true, None), BinSource::DebugBuild);
+        assert_eq!(bin_source(false, None, None), BinSource::DebugBuild);
+        assert_eq!(bin_source(true, None, None), BinSource::DebugBuild);
+    }
+
+    #[test]
+    fn only_a_probe_that_reads_the_page_hook_takes_the_prebuilt_debug_cli() {
+        use super::{bin_source, BinSource};
+        use std::path::PathBuf;
+        let pre = PathBuf::from("/x/fantastic");
+        let debug = PathBuf::from("/x/fantastic-debug");
+        assert_eq!(
+            bin_source(true, Some(pre.clone()), Some(debug.clone())),
+            BinSource::Prebuilt(debug.clone())
+        );
+        assert_eq!(
+            bin_source(false, Some(pre.clone()), Some(debug.clone())),
+            BinSource::Prebuilt(pre)
+        );
+        assert_eq!(
+            bin_source(false, None, Some(debug)),
+            BinSource::DebugBuild,
+            "a run that names no CLI builds its own"
+        );
     }
 
     #[test]

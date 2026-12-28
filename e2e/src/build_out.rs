@@ -5,6 +5,9 @@
 //! * `fantastic-rust-<profile>.tar.gz` — the packaged kernel with its probe switch
 //!   ([`artifacts::build_kernel`], the recipe a local run stages with);
 //! * `fantastic` — the CLI product, the binary a release ships (`scripts/build/cli.sh`);
+//! * `fantastic-debug`, `fantastic-release` — the CLI in both profiles, whatever `--profile` says:
+//!   the browser tests that read the debug page hook run the one ([`artifacts::DEBUG_CLI`]), the
+//!   test that a release build has no hook runs both ([`artifacts::RELEASE_CLI`]);
 //! * `screenshot` — the CLI's PTY rig, the shell's e2e driver (never shipped);
 //! * `embedder` — the CLI crate's test-only embedder example (E153);
 //! * `fantastic-tui-<features|none>` — the shell built with exactly the cargo features
@@ -156,6 +159,17 @@ pub fn build(repo: &Path, o: &Opts) -> Result<(), String> {
         &format!("the CLI product ({target}, {p})"),
     )?;
     copy(&built.join("fantastic"), &out.join("fantastic"))?;
+    // the CLI product links the default features, so the one of its own profile is there already
+    for (profile, name) in [
+        ("debug", artifacts::DEBUG_CLI),
+        ("release", artifacts::RELEASE_CLI),
+    ] {
+        if p != profile {
+            cargo_build(repo, &target, profile, &["-p", "fantastic-tui"])?;
+        }
+        let dir = repo.join("src/target").join(&target).join(profile);
+        copy(&dir.join("fantastic"), &out.join(name))?;
+    }
 
     cargo_build(
         repo,
