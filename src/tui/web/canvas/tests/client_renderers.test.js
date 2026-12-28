@@ -479,14 +479,23 @@ test("a_renderer_read_the_socket_cut_writes_no_error_line", async () => {
 });
 
 // #1312: the mounted agents list answers every frame's `ctx.page.face`
-test("page_face_is_the_mounted_lists_answer_and_null_with_no_list", async () => {
+test("page_face_is_the_mounted_lists_answer_null_with_no_list_and_unknown_while_the_host_waits_for_one", async () => {
   const seen = {};
   const { r } = rig({ chat_1: "C", list_1: "L" }, { C: { mount: (c) => void (seen.chat = c) }, L: { mount: (c) => void (seen.list = c) } });
   await r.mount("chat_1", new El("div"), { name: "c" });
-  assert.equal(seen.chat.page.face("a"), null, "no list");
+  const face = (id) => seen.chat.page.face(id);
+  assert.equal(face("a"), null, "a host that says nothing has no list");
+  r.awaitList();
+  assert.equal(face("a"), undefined, "the host's list comes: not known yet");
+  r.noList();
+  assert.equal(face("a"), null, "it has none after all");
+  r.awaitList();
   await r.mount("list_1", new El("div"), { name: "l" });
-  seen.list.page.faces((id) => (id === "a" ? "<i></i>" : null));
-  assert.deepEqual([seen.chat.page.face("a"), seen.chat.page.face("b")], ["<i></i>", null]);
+  seen.list.page.faces((id) => (id === "a" ? "<i></i>" : id === "b" ? null : undefined));
+  assert.deepEqual([face("a"), face("b"), face("c")], ["<i></i>", null, undefined], "the list's own answer, as it gives it");
+  r.noList();
+  assert.equal(face("a"), "<i></i>", "a list that answers is not taken away");
+  r.awaitList();
   r.unmount("list_1");
-  assert.equal(seen.chat.page.face("a"), null, "the list's frame went");
+  assert.equal(face("a"), undefined, "the list's frame went and the host waits for it: not known");
 });

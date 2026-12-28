@@ -188,6 +188,8 @@ async fn a_cut_main_pass_fails_naming_the_cut() {
         .await
         .expect_err("a cut main pass fails");
     assert!(e.message.contains("cut at max_tokens=8000"), "{e}");
+    // the cut hands the text over: its error is marked for the reader to fill
+    assert!(e.text.is_some());
     assert_eq!(p.report().stop_reason.as_deref(), Some("max_tokens"));
 }
 
@@ -2169,4 +2171,30 @@ async fn a_request_cut_in_mid_stream_is_counted() {
     drop(s);
     let n = fantastic_ai::usage::now(&kernel, "cut", NAME);
     assert_eq!(n["requests"], json!(1), "{n}");
+}
+
+/// A 429 THAT STATES A WAIT carries it on the error (#1320): its `Retry-After` in seconds;
+/// an answer with no such header, or an unreadable one, states none.
+#[tokio::test]
+async fn a_429_carries_the_wait_its_retry_after_states() {
+    for (header, want) in [(Some("7"), Some(7)), (Some("soon"), None), (None, None)] {
+        let server = MockServer::start().await;
+        let mut answer = ResponseTemplate::new(429).set_body_string(r#"{"error": "busy"}"#);
+        if let Some(h) = header {
+            answer = answer.insert_header("retry-after", h);
+        }
+        Mock::given(method("POST"))
+            .respond_with(answer)
+            .mount(&server)
+            .await;
+        let p = provider(&format!("{}/v1", server.uri()));
+        let e = drain(&p, &hi(), None)
+            .await
+            .expect_err("chat must refuse an HTTP 429");
+        assert_eq!(
+            (e.is_transient(), e.retry_after),
+            (true, want),
+            "{header:?}: {e}"
+        );
+    }
 }

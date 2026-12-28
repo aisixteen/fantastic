@@ -39,6 +39,10 @@ pub const RECALL_EVERY: usize = 3;
 /// the budget — early enough that the summariser itself has headroom.
 pub const TRIGGER: f64 = 0.8;
 
+/// THE LONGEST WAIT A SERVER MAY STATE (its `Retry-After`) that a retry of the link
+/// holds off for, in seconds: a longer one is not waited out, the pass fails.
+pub const RETRY_AFTER_MAX_SECS: u64 = 120;
+
 /// Default per-`send` ceiling, in seconds — the root record's `send_timeout`
 /// field overrides it per kernel (see [`send_timeout_secs`]); a slow LOCAL model
 /// can raise it there (the hard ceiling per generation;

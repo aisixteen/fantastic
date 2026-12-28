@@ -413,16 +413,18 @@ export async function mountCanvas(o) {
     revoke: (url) => URL.revokeObjectURL(url),
   });
   // ─── the sidebar: the agent the presets name, its own renderer, when the page may draw it ───
+  // until it is known whether a list comes, a view that asks for an agent's picture (`ctx.page.face`) is told nothing yet
+  renderers.awaitList();
   void (async () => {
     const id = (await presets())?.sidebar;
-    if (id === undefined) return;
+    if (id === undefined) return renderers.noList();
     sidebar = id;
     const r = await ws.call(KERNEL, { type: "renderer", id });
-    if (r === null || typeof r !== "object" || typeof r["source"] !== "string") return;
+    if (r === null || typeof r !== "object" || typeof r["source"] !== "string") return renderers.noList();
     sideMounted = true;
     showSide();
     await renderers.mount(id, side, { name: id, hasRenderer: true });
-  })().catch((e) => console.error("[canvas] the sidebar did not draw:", e));
+  })().catch((e) => (renderers.noList(), console.error("[canvas] the sidebar did not draw:", e)));
 
   // ─── frames ──────────────────────────────────────────────────────
   const frames = new Map();

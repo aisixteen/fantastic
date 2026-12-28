@@ -44,9 +44,11 @@
 //                               reads one (#1374): → Promise<{url, free()} | null>; `url` is an
 //                               object URL, `free()` lets the bytes go (call it when the picture
 //                               leaves). Null: no picture, too large, not read, or no canvas page
-//   ctx.page.face(id)           agent `id`'s picture as the page's agents list draws it (#1312): its markup, or
-//                               null (a page with no list, an agent the list has no row for). Read inside an
-//                               effect it is read again when the list's answer changes
+//   ctx.page.face(id)           agent `id`'s picture as the page's short agents list draws it (#1312): its markup;
+//                               null (a page with no list, an agent that list has no row for); undefined while
+//                               it is not known yet (the host waits for its list, `Renderers.awaitList`, or the
+//                               list has not read its rows). Read inside an effect it is read again when the
+//                               answer changes
 //   ctx.page.faces(of) -> off   the agents list's: `of(id)` answers `ctx.page.face` while this frame is mounted
 //   ctx.page.dock(ctx)          a view group's layout (ctx.reflect.layout, then each `layout`
 //                               event of ctx.agent) drawn as tabs and splits, each leaf another
@@ -137,12 +139,27 @@ export class Renderers {
   mounted = new Map();
   /** the values `ctx.page.keep` holds, by agent id: they outlive the frames that made them */
   kept = new Map();
-  /** who answers `ctx.page.face`: the mounted agents list's `of(id)`, null with none */
+  /** who answers `ctx.page.face`: the mounted agents list's `of(id)`; null with none; undefined while the host
+   *  waits for its list */
   faces = signal(null);
+  /** whether the host said a list comes (`awaitList`): with none mounted, nothing is known yet */
+  listed = false;
   embeds = 0;
 
   constructor(o) {
     this.o = { ...o, load: o.load ?? blobLoader };
+  }
+
+  /** The host mounts an agents list soon: until that list answers, `ctx.page.face` knows nothing (undefined). */
+  awaitList() {
+    this.listed = true;
+    if (this.faces.peek() === null) this.faces.value = undefined;
+  }
+
+  /** The host has no agents list after all: `ctx.page.face` answers null. */
+  noList() {
+    this.listed = false;
+    if (this.faces.peek() === undefined) this.faces.value = null;
   }
 
   /** The frames mounted now (their keys: the agent id, or an embed's own key). */
@@ -327,13 +344,13 @@ export class Renderers {
       picture: (path) => (typeof services.picture === "function" ? services.picture(path) : Promise.resolve(null)),
       face: (id) => {
         const of = this.faces.value;
-        return of === null ? null : of(id);
+        return typeof of === "function" ? of(id) : of;
       },
       faces: (of) => {
         this.faces.value = of;
         const ear = () => {
           m.ears.delete(ear);
-          if (this.faces.peek() === of) this.faces.value = null;
+          if (this.faces.peek() === of) this.faces.value = this.listed ? undefined : null;
         };
         m.ears.add(ear);
         return ear;

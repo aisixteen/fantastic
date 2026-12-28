@@ -608,6 +608,8 @@ export class AgentsVM extends ViewModel {
   filesId = signal("");
   // the agent list has said which files agent it names (the pins are known from then on)
   named = signal(false);
+  // the list's first reflect was answered, whatever it said
+  asked = signal(false);
   lists = signal({});
   sums = signal({});
   error = signal("");
@@ -639,19 +641,26 @@ export class AgentsVM extends ViewModel {
     this.tick.value;
     return waitingRows(this.inq.value, nameMap(this.tree.value, {}), this.#secs());
   });
-  // each agent the list has a row for as it is switched (compact, or the whole tree), folds and the filter aside,
-  // with its picture: what the page's other views show for that agent (`ctx.page.face`, #1312)
+  // each agent the SHORT list has a row for (the whole tree's switch, folds and the filter aside), with its picture:
+  // what the page's other views show for that agent (`ctx.page.face`, #1312). Null until the tree is read and the
+  // list's reflect, which names the files agent, was answered: the rows are not known yet
   faces = computed(() => {
     var tree = this.tree.value, out = {};
-    if (!tree) return out;
-    var chats = this.chats.value, compact = !this.full.value, filesId = this.filesId.value;
-    var rows = treeRows(tree, chats, {}, {}, {}, null, { tools: compact, pinned: compact, filesId: filesId });
-    if (compact) rows = rows.concat(pinRows(tree, chats, {}, {}, {}, null, "", { filesId: filesId }));
-    rows.forEach(function (r) { if (r.kind === "agent") out[r.id] = faceOf(r.chat, filesId !== "" && r.id === filesId); });
+    if (!tree || !this.asked.value) return null;
+    var chats = this.chats.value, filesId = this.filesId.value;
+    var rows = treeRows(tree, chats, {}, {}, {}, null, { tools: true, pinned: true, filesId: filesId });
+    rows.concat(pinRows(tree, chats, {}, {}, {}, null, "", { filesId: filesId })).forEach(function (r) {
+      if (r.kind === "agent") out[r.id] = faceOf(r.chat, filesId !== "" && r.id === filesId);
+    });
     return out;
   });
-  /** Agent `id`'s picture as its row has it; null: the list has no row for it. */
-  face(id) { var f = this.faces.value[id]; return typeof f === "string" ? f : null; }
+  /** Agent `id`'s picture as its row in the short list has it; null: that list has no row for it; undefined: its
+   *  rows are not read yet. */
+  face(id) {
+    var all = this.faces.value;
+    if (all === null) return undefined;
+    return typeof all[id] === "string" ? all[id] : null;
+  }
 
   rows = computed(() => {
     this.tick.value;
@@ -866,13 +875,14 @@ export class AgentsVM extends ViewModel {
   // the chats' call phases and latest lines now, as the agent list holds them
   #readPhases() {
     return this.agent.reflect().then((r) => {
-      if (this.disposed || failed(r)) return;
+      if (this.disposed) return;
+      if (failed(r)) return void (this.asked.value = true);
       batch(() => {
         if (r.phases && typeof r.phases === "object") this.status.value = r.phases;
         if (r.line_summaries && typeof r.line_summaries === "object") this.lines.value = r.line_summaries;
       });
       this.#takeFiles(r);
-    }, function () {});
+    }, () => { if (!this.disposed) this.asked.value = true; });
   }
 
   // the files agent the agent list names now and the folder it serves (another agent changes both with
@@ -886,7 +896,7 @@ export class AgentsVM extends ViewModel {
     var id = typeof r.files_id === "string" ? r.files_id : "";
     var moved = this.#filesRead && (root !== this.filesRoot.peek() || id !== this.filesId.peek());
     this.#filesRead = true;
-    batch(() => { this.filesRoot.value = root; this.filesId.value = id; this.named.value = true; });
+    batch(() => { this.filesRoot.value = root; this.filesId.value = id; this.named.value = true; this.asked.value = true; });
     if (moved) this.#rereadDirs();
   }
   #rereadDirs() { return Promise.all(Object.keys(this.#watching).map((p) => this.#watchDir(p).then(() => this.#readDir(p)))); }

@@ -345,6 +345,11 @@ impl Provider for ResponsesProvider {
             if code < 400 {
                 break resp;
             }
+            let stated = resp
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string);
             let ctype = resp
                 .headers()
                 .get(reqwest::header::CONTENT_TYPE)
@@ -365,9 +370,9 @@ impl Provider for ResponsesProvider {
                 && attempt < RETRIES)
             {
                 // the shared classifier: a 5xx is the link, a 401 or 404 no retry mends
-                return Err(
-                    ProviderError::raised(format!("responses {code}: {detail}")).for_status(code)
-                );
+                return Err(ProviderError::raised(format!("responses {code}: {detail}"))
+                    .for_status(code)
+                    .stated_wait(stated.as_deref()));
             }
             attempt += 1;
             let ctype_shown = if ctype.is_empty() {
@@ -446,6 +451,16 @@ impl SseState {
             .and_then(|d| d.get("reason"))
             .cloned()
             .unwrap_or(Value::Null)
+    }
+
+    /// Whether the stream stopped at its output bound ([`Self::finish`] recorded it).
+    fn at_bound(&self) -> bool {
+        self.report
+            .lock()
+            .expect("report poisoned")
+            .stop_reason
+            .as_deref()
+            == Some("max_tokens")
     }
 
     /// The stream ended: record the stop reason, then the terminality verdict.
@@ -729,7 +744,10 @@ fn consume_sse(
                                 fantastic_kernel::elog!("{}", wire_reply_line(&st));
                             }
                             if let Some(why) = st.finish() {
-                                pending.push_back(Err(ProviderError::raised(why)));
+                                let e = ProviderError::raised(why);
+                                // a main pass cut at its output bound: the error takes the
+                                // text streamed before it with it ([`ProviderError::cut`])
+                                pending.push_back(Err(if st.at_bound() { e.cut() } else { e }));
                             }
                             break;
                         }
@@ -887,6 +905,16 @@ impl Handler for ResponsesBundle {
             }
         }
         Ok((Handler::handle(self, agent_id, call, kernel).await?, None))
+    }
+
+    /// A graceful stop writes the usage total its writer still owes (#1321).
+    async fn on_shutdown(
+        &self,
+        agent_id: &AgentId,
+        kernel: &Arc<Kernel>,
+    ) -> Result<(), BundleError> {
+        fantastic_ai::usage::flush(kernel, agent_id.as_str());
+        Ok(())
     }
 
     async fn on_delete(&self, agent_id: &AgentId, kernel: &Arc<Kernel>) -> Result<(), BundleError> {

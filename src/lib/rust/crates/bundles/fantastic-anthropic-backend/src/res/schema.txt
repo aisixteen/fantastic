@@ -143,7 +143,7 @@ A pass's output budget (tokens); unset, the backend's default for its server.
 Start a new incarnation: lazy — it never loads the conversation, it checks the record names a memory store and marks the view for rebuilding (the first call reads the head from the store). It reads only whether the agent is paused, and a paused agent says `paused` in its `status`.
 
 @@ verb.complete
-One stateless completion pass: no memory, no calls, no conversation kept. Each content token is emitted on this agent's stream as {type:'provider_token', rid, text}. Returns {rid, model, prompt_tokens, completion_tokens, stop_reason, text} — `text` the whole answer, what the caller reads — or {rid, error, transport}.
+One stateless completion pass: no memory, no calls, no conversation kept. Each content token is emitted on this agent's stream as {type:'provider_token', rid, text}. Returns {rid, model, prompt_tokens, completion_tokens, stop_reason, text} — `text` the whole answer, what the caller reads — or {rid, error, kind, reason, retry_after, text}.
 
 @@ verb.complete.messages
 Role and content, as ai_core assembles them (required, except on the call that carries an image).
@@ -180,3 +180,6 @@ The model name.
 
 @@ verb.usage
 The agent's token usage since it was created and over this process: requests, input, cache write and read, output, hit rate, saved tokens, cost by model and by calling chat.
+
+@@ verb.usage.reset
+`true` returns the counts, then zeroes them.

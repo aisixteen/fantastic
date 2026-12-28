@@ -76,7 +76,22 @@ impl Handler for Echo {
             let cut = m
                 .get("cut")
                 .and_then(Value::as_str)
-                .map(ProviderError::raised);
+                .map(ProviderError::raised)
+                // its `limit`: the answer stopped at the output bound, and the pass fails
+                // with it as a cut main pass fails
+                .or_else(|| {
+                    let cut = m.get("limit").and_then(Value::as_str)?;
+                    Some(ProviderError::raised(cut).cut())
+                })
+                // its `busy`: the endpoint answers 429 with that `Retry-After`
+                .or_else(|| {
+                    let after = m.get("busy").and_then(Value::as_str)?;
+                    Some(
+                        ProviderError::raised("busy")
+                            .for_status(429)
+                            .stated_wait(Some(after)),
+                    )
+                });
             Arc::new(Words(vec!["hel".into(), "lo".into()], report, cut))
         };
         use provider_verbs::Call;
@@ -1002,5 +1017,116 @@ async fn models_answers_the_records_model_and_says_when_there_is_none() {
             .is_some_and(|e| e.contains("`model`")),
         "{}",
         got[1]
+    );
+}
+
+/// THE WAIT A SERVER STATED CROSSES THE `complete` REPLY (#1320): the chat's error carries
+/// the seconds beside the link class; a failure whose answer stated none carries none.
+#[tokio::test]
+async fn a_stated_wait_reaches_the_chat_with_the_failed_reply() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let mut k = Kernel::with_storage(fantastic_kernel::StorageMode::Disk {
+        state_dir: tmp.path().join(".fantastic"),
+        work_dir: tmp.path().to_path_buf(),
+    });
+    k.bundles.register("echo.tools", Echo);
+    let k = Arc::new(k);
+    let root = fantastic_kernel::Agent::new(
+        AgentId::from("kernel_state"),
+        None,
+        None,
+        Map::new(),
+        tmp.path().join(".fantastic"),
+        false,
+    );
+    fantastic_kernel::test_support::register(&k, Arc::clone(&root));
+    k.set_root(Arc::clone(&root));
+    agent(&k, &root, "busy", json!({"busy": "40"}), tmp.path());
+    agent(&k, &root, "odd", json!({"busy": "soon"}), tmp.path());
+    agent(&k, &root, "cut", json!({"cut": "it broke"}), tmp.path());
+    agent(
+        &k,
+        &root,
+        "chat",
+        json!({"can": {"busy": {"call": ["complete", "watch"]}, "odd": {"call": ["complete", "watch"]},
+                       "cut": {"call": ["complete", "watch"]}}}),
+        tmp.path(),
+    );
+    for (provider, transient, stated) in [
+        ("busy", true, Some(40)),
+        ("odd", true, None),
+        ("cut", false, None),
+    ] {
+        let rp = RemoteProvider::new(&k, &AgentId::from("chat"), provider);
+        let e = request(&rp, "chat").await.1.expect_err("the pass failed");
+        assert_eq!(
+            (e.is_transient(), e.retry_after),
+            (transient, stated),
+            "{provider}: {e}"
+        );
+    }
+}
+
+/// THE TEXT OF AN ANSWER CUT AT THE OUTPUT BOUND CROSSES THE `complete` REPLY (#1320): the
+/// provider's failed reply carries what the model had written, and the chat's error holds
+/// it; any other failure carries none.
+#[tokio::test]
+async fn a_cut_answers_text_reaches_the_chat_with_the_failed_reply() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let mut k = Kernel::with_storage(fantastic_kernel::StorageMode::Disk {
+        state_dir: tmp.path().join(".fantastic"),
+        work_dir: tmp.path().to_path_buf(),
+    });
+    k.bundles.register("echo.tools", Echo);
+    let k = Arc::new(k);
+    let root = fantastic_kernel::Agent::new(
+        AgentId::from("kernel_state"),
+        None,
+        None,
+        Map::new(),
+        tmp.path().join(".fantastic"),
+        false,
+    );
+    fantastic_kernel::test_support::register(&k, Arc::clone(&root));
+    k.set_root(Arc::clone(&root));
+    agent(
+        &k,
+        &root,
+        "limit",
+        json!({"limit": "cut at the bound"}),
+        tmp.path(),
+    );
+    agent(&k, &root, "cut", json!({"cut": "it broke"}), tmp.path());
+    agent(
+        &k,
+        &root,
+        "chat",
+        json!({"can": {"limit": {"call": ["complete", "watch"]}, "cut": {"call": ["complete", "watch"]}}}),
+        tmp.path(),
+    );
+    for (provider, text) in [("limit", Some("hello")), ("cut", None)] {
+        let rp = RemoteProvider::new(&k, &AgentId::from("chat"), provider);
+        let e = request(&rp, "chat").await.1.expect_err("the pass failed");
+        assert_eq!(e.text.as_deref(), text, "{provider}: {e}");
+    }
+    // the cut is the stop reason the chat reads its answer by
+    let rp = RemoteProvider::new(&k, &AgentId::from("chat"), "limit");
+    let _ = request(&rp, "chat").await;
+    assert_eq!(rp.report().stop_reason.as_deref(), Some("max_tokens"));
+}
+
+/// A `complete` REFUSED FOR HAVING NO MODEL (#1320): a provider whose record holds a `model`
+/// is told that it is not used for this and which field to set; one with none reads the
+/// refusal as it was.
+#[test]
+fn a_no_model_refusal_says_the_records_model_is_not_used() {
+    let plain = "complete: no model — the chat names none, this provider has no default_model, and its server names none (why)";
+    assert_eq!(super::no_model(&Map::new(), "why"), plain);
+    let empty = json!({"model": ""}).as_object().cloned().unwrap();
+    assert_eq!(super::no_model(&empty, "why"), plain);
+    let named = json!({"model": "m1"}).as_object().cloned().unwrap();
+    assert_eq!(
+        super::no_model(&named, "why"),
+        format!("{plain}; its `model` is not used for this: set `default_model`")
     );
 }
