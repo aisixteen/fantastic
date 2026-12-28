@@ -183,8 +183,10 @@ fn main() {
                 }
             }
             // `until MS TEXT`: wait until the screen shows TEXT (at most MS) — a
-            // step that waits on the app, not on a guessed time
-            "until" => {
+            // step that waits on the app, not on a guessed time.
+            // `gone MS TEXT`: wait until the screen shows TEXT no more
+            "until" | "gone" => {
+                let shown = cmd == "until";
                 let (ms, text) = rest
                     .trim()
                     .split_once(char::is_whitespace)
@@ -192,11 +194,11 @@ fn main() {
                 let ms: u64 = ms.parse().unwrap_or(10000);
                 let deadline = std::time::Instant::now() + Duration::from_millis(ms);
                 loop {
-                    if parser.lock().unwrap().screen().contents().contains(text) {
+                    if parser.lock().unwrap().screen().contents().contains(text) == shown {
                         break;
                     }
                     if std::time::Instant::now() >= deadline {
-                        println!("  until: timeout {text:?}");
+                        println!("  {cmd}: timeout {text:?}");
                         break;
                     }
                     std::thread::sleep(Duration::from_millis(50));

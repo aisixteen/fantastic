@@ -501,50 +501,59 @@ async fn settled(
 pub fn spawn_row_tail(host: Arc<Host>, tx: mpsc::Sender<Ev>, after: i64) {
     tokio::spawn(async move {
         let mut tail = host.kernel.tail_rows(after);
-        // THIS shell's own reads write rows too (a call row, then its settle):
-        // they never move anything a view shows, and following them would loop
-        let mut own: std::collections::VecDeque<i64> = std::collections::VecDeque::new();
+        let mut own = OwnReads::default();
         while let Some((_, row)) = tail.recv_row().await {
-            let kind = row.get("kind").and_then(Value::as_str);
-            if kind == Some("call")
-                && row.get("caller").is_none_or(Value::is_null)
-                && row
-                    .get("verb")
-                    .and_then(Value::as_str)
-                    .is_some_and(|v| ["read", "rows", "reflect", "renderer"].contains(&v))
-            {
-                if let Some(pid) = row.get("id").and_then(Value::as_i64) {
-                    own.push_back(pid);
-                    if own.len() > 512 {
-                        own.pop_front();
-                    }
-                }
-                continue;
-            }
-            if kind == Some("settle")
-                && row
-                    .get("parent")
-                    .and_then(Value::as_i64)
-                    .is_some_and(|p| own.contains(&p))
-            {
-                continue;
-            }
-            let key = if kind == Some("settle") {
-                "settled"
-            } else {
-                "agent"
-            };
-            let Some(agent) = row.get(key).and_then(Value::as_str) else {
+            let Some(agent) = own.moved(&row) else {
                 continue;
             };
-            let ev = Ev::Link(crate::ev::LinkEv::RowsMoved {
-                agent: agent.to_string(),
-            });
+            let ev = Ev::Link(crate::ev::LinkEv::RowsMoved { agent });
             if tx.send(ev).await.is_err() {
                 return;
             }
         }
     });
+}
+
+/// THIS shell's own reads write rows too (a call row, then its settle, then the root's row
+/// that the settle was delivered): they never move anything a view shows, and following
+/// them would loop. The calls of its latest reads, by id.
+#[derive(Default)]
+struct OwnReads(std::collections::VecDeque<i64>);
+
+impl OwnReads {
+    /// The agent whose rows `row` moved; none for a row of this shell's own reads.
+    fn moved(&mut self, row: &serde_json::Map<String, Value>) -> Option<String> {
+        let kind = row.get("kind").and_then(Value::as_str);
+        if kind == Some("call")
+            && row.get("caller").is_none_or(Value::is_null)
+            && row
+                .get("verb")
+                .and_then(Value::as_str)
+                .is_some_and(|v| ["read", "rows", "reflect", "renderer"].contains(&v))
+        {
+            if let Some(pid) = row.get("id").and_then(Value::as_i64) {
+                self.0.push_back(pid);
+                if self.0.len() > 512 {
+                    self.0.pop_front();
+                }
+            }
+            return None;
+        }
+        if matches!(kind, Some("settle" | "delivered"))
+            && row
+                .get("parent")
+                .and_then(Value::as_i64)
+                .is_some_and(|p| self.0.contains(&p))
+        {
+            return None;
+        }
+        let key = if kind == Some("settle") {
+            "settled"
+        } else {
+            "agent"
+        };
+        row.get(key).and_then(Value::as_str).map(str::to_string)
+    }
 }
 
 /// The inbox every AI agent's row events land in: one per shell, named for
@@ -669,6 +678,54 @@ pub fn subscribe_state(host: &Arc<Host>, tx: mpsc::Sender<Ev>) {
             }
         });
     host.kernel.add_state_subscriber(sub);
+}
+
+#[cfg(test)]
+mod own_reads_tests {
+    use super::*;
+
+    fn moved(own: &mut OwnReads, row: Value) -> Option<String> {
+        own.moved(row.as_object().expect("a row"))
+    }
+
+    /// The shell shows the root: its read of the root's rows ends in a `delivered` row on
+    /// the root. Followed, that row was the next read's cause, without end.
+    #[test]
+    fn no_row_of_the_shells_own_read_moves_an_agent() {
+        let mut own = OwnReads::default();
+        for row in [
+            json!({"kind": "call", "id": 7, "agent": "mem", "verb": "read", "caller": null}),
+            json!({"kind": "settle", "id": 8, "agent": "core", "parent": 7, "settled": "mem"}),
+            json!({"kind": "delivered", "id": 9, "agent": "core", "parent": 7, "settle": 8}),
+        ] {
+            assert_eq!(moved(&mut own, row.clone()), None, "{row}");
+        }
+    }
+
+    #[test]
+    fn every_row_of_an_agents_call_moves_its_agent() {
+        let mut own = OwnReads::default();
+        for (row, agent) in [
+            (
+                json!({"kind": "call", "id": 7, "agent": "mem", "verb": "read", "caller": "talk"}),
+                "mem",
+            ),
+            (
+                json!({"kind": "settle", "id": 8, "agent": "core", "parent": 7, "settled": "mem"}),
+                "mem",
+            ),
+            (
+                json!({"kind": "delivered", "id": 9, "agent": "core", "parent": 7, "settle": 8}),
+                "core",
+            ),
+        ] {
+            assert_eq!(
+                moved(&mut own, row.clone()).as_deref(),
+                Some(agent),
+                "{row}"
+            );
+        }
+    }
 }
 
 #[cfg(test)]

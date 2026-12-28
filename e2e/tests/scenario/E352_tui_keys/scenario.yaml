@@ -4,7 +4,8 @@
 # vLLM server (`mock:`), and what it answers is a run's `replies:`.
 #
 # Runs are sequential processes over ONE temp directory; the first one's launch seeds it.
-# A step waits on what the screen shows (`until`), never on a guessed time.
+# A step waits on what the screen shows (`until`) or shows no more (`gone`), never on a
+# guessed time.
 #
 # On this screen a click at 80 36 puts the keys into the composer, one at 80 10 into
 # the open agent's panel (the page is right of the two sidebar lists, columns 0 to 36).
@@ -82,8 +83,8 @@ runs:
   # ── a list scrolled back (#1242): the conversation is longer than its panel. Three
   #    pages up it holds its place with the mark at its bottom edge; a question and its
   #    answer arrive below and move nothing; End goes back to the last row. The answer's
-  #    first line stands until `arriving` is shot: the pass is seen to run, so what
-  #    `generating false` says after it is about this pass ──
+  #    first line stands in the pass's block until `arriving` is shot, and leaves it when
+  #    the answer is whole ──
   - name: scrolled_back
     seed:
       - path: .fantastic/agents/model_server/agent.yaml
@@ -167,7 +168,7 @@ runs:
       type List them
       key enter
       until 60000 count 40
-      until 60000 generating false
+      gone 60000 phase streaming
       shot end
       click 80 10
       key pageup
@@ -180,7 +181,7 @@ runs:
       key enter
       until 60000 almost
       shot arriving
-      until 60000 generating false
+      gone 60000 almost
       shot arrived
       click 80 10
       key end
@@ -191,10 +192,10 @@ runs:
       key ctrl-c
       exit 8000
     frames:
-      end: {contains: ["Conversation", "count 30", "count 40", "generating false"], lacks: ["↓ new", "count 10"]}
+      end: {contains: ["Conversation", "count 30", "count 40"], lacks: ["↓ new", "count 10", "phase streaming"]}
       back: {contains: ["↓ new", "count 20"], lacks: ["count 40"]}
       arriving: {contains: ["almost", "generating true"], lacks: ["the newest answer"]}
-      arrived: {contains: ["↓ new", "count 20", "generating false"], lacks: ["count 40", "the newest answer"]}
+      arrived: {contains: ["↓ new", "count 20"], lacks: ["count 40", "the newest answer", "almost"]}
       newest: {contains: ["count 40", "the newest answer"], lacks: ["↓ new", "count 10"]}
     after_exit:
       exit_code: 0
@@ -253,16 +254,32 @@ runs:
 
   # ── an answer drawn as it is written (#1026): the server sends the first line, and the
   #    rest only once `first_part` is shot, so that frame can hold the first line only if
-  #    the panel draws an answer before it is whole ──
+  #    the panel draws an answer before it is whole. A chat with no rows yet: one with a
+  #    history asks the model about it first, once per start, and would take the answer ──
   - name: streamed
+    seed:
+      - path: .fantastic/agents/parts/agent.yaml
+        record:
+          id: parts
+          handler_module: ai_chat.tools
+          provider_id: model_server
+          model: '{mock_model}'
+          context_window: 262144
+          memory_store_id: memory
+          file_bridge_id: prompt_file
+          system_prompt_file: prompt.md
+          can:
+            memory: {call: [append, read, copy, search]}
+            model_server: {call: [complete, watch, capabilities]}
+            prompt_file: {call: [read, watch]}
     replies:
       - text: "part-one part-one part-one part-one part-one\npart-two"
         rest_after: first_part
     script: |
-      until 30000 ● talk
+      until 30000 ● parts
       click 80 36
-      type @tal
-      until 20000 │ talk
+      type @par
+      until 20000 │ parts
       key enter
       until 20000 Conversation
       type Write it in parts
@@ -270,7 +287,7 @@ runs:
       until 60000 part-one
       shot first_part
       until 60000 part-two
-      until 60000 generating false
+      gone 60000 phase streaming
       shot whole
       key ctrl-c
       wait 150
@@ -278,7 +295,7 @@ runs:
       exit 8000
     frames:
       first_part: {contains: ["part-one", "generating true"], lacks: ["part-two"]}
-      whole: {contains: ["part-one", "part-two", "generating false"]}
+      whole: {contains: ["part-one", "part-two"], lacks: ["phase streaming"]}
     after_exit:
       exit_code: 0
       lock_released: true
