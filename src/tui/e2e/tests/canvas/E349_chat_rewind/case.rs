@@ -15,7 +15,7 @@
 //!
 //! Then the page is closed, THE KERNEL RESTARTS on the same project, and a new page is opened:
 //! l) the rows set aside stay so: the same transcript, the same line with the same count, the same folds, every row still stored;
-//! m) the chat goes on from the point it was taken back to: the next request is the last one before the restart byte for byte, its answer, then the new message, and holds nothing set aside;
+//! m) the chat goes on from the point it was taken back to: the next request is the last one before the restart byte for byte, its answer, the note of the recall a chat owes after a start, then the new message, and holds nothing set aside;
 //! n) the way back still works: the line shows its rows and hides them, and "back to here" on the first message takes the conversation back once more.
 //!
 //! Runs as a case of E157's group (#925): the group's host (`../E157_chat_view_renders/probe.rs`)
@@ -76,6 +76,9 @@ const QUESTION: &str = "Which colour?";
 /// What the lead is asked, the row the chat's fold starts at after it, and the text it gives that fold.
 const TAKE_BACK: &str = "take the chat back from row ";
 const TAKEN_BACK: &str = "The lead took the conversation back to this point.";
+
+/// How the note of a recall begins: a chat owes one on its first pass after a start.
+const RECALL_NOTE: &str = "[recall ";
 
 /// The row the lead was asked to fold from: in the newest message of its request that says [`TAKE_BACK`].
 fn row_asked(req: &Value) -> Option<i64> {
@@ -232,6 +235,12 @@ async fn ask(ui: &Ui<'_>, stub: &Mock, question: &str) -> Result<usize> {
     chat.rows_until(30.0, |g| g["agent"].as_array().is_some_and(|a| a.iter().any(|m| m.as_str().is_some_and(|t| t.contains(&want))))).await?;
     stub.until(|s| s.passes().len() > before, Duration::from_secs(30)).await;
     Ok(stub.passes().len())
+}
+
+/// Where `after` first leaves `first`: the message's place and both its forms.
+fn leaves(first: &[Value], after: &[Value]) -> Value {
+    let at = (0..first.len().max(after.len())).find(|i| first.get(*i) != after.get(*i));
+    json!({"of": [first.len(), after.len()], "at": at, "before": at.and_then(|i| first.get(i)), "after": at.map(|i| &after[i.min(after.len())..])})
 }
 
 /// The request `after` begins with `first`'s messages byte for byte, then holds one message more
@@ -419,10 +428,20 @@ async fn after_restart(rig: &Rig, stub: &Mock, pg: &Page, r: &mut Checks, info: 
     ask(&ui, stub, ASKED[7]).await?;
     let next = request_for(stub, since, ASKED[7]);
     info.insert("restarted_request".into(), json!(next.iter().map(text_of).collect::<Vec<_>>()));
-    r.set("E349: m) after the restart the next request is the last one before it byte for byte, its answer and the new message; nothing set aside is in it", goes_on(&was.last, &next, ASKED[7], &was.gone) && next.iter().any(|m| text_of(m).contains(&reply_to(ASKED[6]))));
+    // the note stands between the answer and the new message; without it the request goes on as any other
+    let noted = next.iter().filter(|m| text_of(m).starts_with(RECALL_NOTE)).count() == 1 && next.len() > 2 && text_of(&next[next.len() - 2]).starts_with(RECALL_NOTE);
+    let rest: Vec<Value> = next.iter().filter(|m| !text_of(m).starts_with(RECALL_NOTE)).cloned().collect();
+    let on = noted && goes_on(&was.last, &rest, ASKED[7], &was.gone) && next.iter().all(|m| was.gone.iter().all(|g| !text_of(m).contains(g))) && rest.iter().any(|m| text_of(m).contains(&reply_to(ASKED[6])));
+    if !on {
+        println!("  E349: m) the request leaves the one before at {}", leaves(&was.last, &next));
+    }
+    r.set("E349: m) after the restart the next request is the last one before it byte for byte, its answer, the recall's note and the new message; nothing set aside is in it", on);
 
     // n) the way back: the line shows its rows and hides them, and the control goes back once more
+    // the conversation is longer than the view now, and the line stands near its start
+    chat.scroll(-5000.0).await?;
     let line = chat.part("aside-line")?;
+    ui.expect("the line in view", 10.0, || async { Ok(line.rect().await?.is_some_and(|b| b.y > 0.0)) }).await?;
     line.click().await?;
     let aside = chat.part("aside-rows")?;
     let open = ui.until(15.0, || async { Ok(aside.shown().await? && chat.aside_texts().await?.iter().any(|t| t.as_str().is_some_and(|t| t.contains(HELD)))) }).await?;
