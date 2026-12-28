@@ -1,0 +1,11 @@
+# WHAT to measure and HOW LONG to allow. NO MODEL: the scripted Ollama and Responses servers
+# record each request; the kernel's own ollama_backend and responses_backend providers with
+# ai_chat.tools chats through each, driven over web_rest.
+id: images_other_wires
+group: backends
+title: "an image attached to a chat reaches an Ollama server in the message's `images` and a Responses server as an `input_image` part before the text when the provider's config says the model takes images, and as alt text only when it does not"
+runner: probe.rs
+runtimes: [rust]
+costs: free
+limits:
+  idle_seconds: 120
