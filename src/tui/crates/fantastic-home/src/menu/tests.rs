@@ -267,6 +267,29 @@ fn validate_refuses() {
     }
 }
 
+/// An action with no id, and one with no label, are refused by name: the label names the one,
+/// the id the other. The menu around them is a good one.
+#[test]
+fn validate_refuses_an_action_with_an_empty_id_or_label() {
+    let bar = |id: &str, label: &str| Menu {
+        bar: vec![menu_of(vec![action(
+            id.into(),
+            label.into(),
+            None,
+            Some(Intent::Select { id: None }),
+        )])],
+    };
+    assert_eq!(bar("a", "L").validate(), Ok(()));
+    assert_eq!(
+        bar("", "L").validate(),
+        Err("menu: the item \"L\" has an empty id".to_string())
+    );
+    assert_eq!(
+        bar("a", "").validate(),
+        Err("menu: the item \"a\" has an empty label".to_string())
+    );
+}
+
 #[test]
 fn an_accelerator_on_disjoint_systems_is_not_doubled() {
     let on_os = |id: &str, os: Os| match open_action(id, Some("CmdOrCtrl+K")) {

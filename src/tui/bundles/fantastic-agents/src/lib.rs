@@ -557,6 +557,30 @@ mod tests {
         );
     }
 
+    /// A read asked outside a dispatch has no settle to defer: the caller gets that refusal at
+    /// once, and nothing is sent on.
+    #[tokio::test]
+    async fn a_read_outside_a_dispatch_is_refused_at_once() {
+        let kernel = web_world();
+        let r = fantastic_kernel::Bundle::handle_binary(
+            &AgentsBundle,
+            &AgentId::from("agents"),
+            Arc::new(json!({"type": "tree"})),
+            None,
+            &kernel,
+        )
+        .await
+        .unwrap()
+        .0
+        .unwrap();
+        assert!(fantastic_kernel::is_refused(&r), "{r}");
+        assert_eq!(r["reason"], BAD_ARG, "{r}");
+        assert_eq!(
+            r["error"], "defer: only a running dispatch can defer its settle",
+            "{r}"
+        );
+    }
+
     /// The agent list's own call `payload` to `target`, as the agent list: what its read sends on.
     async fn as_agents(kernel: &Arc<Kernel>, target: &str, payload: Value) -> Value {
         let (tx, rx) = tokio::sync::oneshot::channel();
