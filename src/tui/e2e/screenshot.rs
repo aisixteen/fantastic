@@ -10,7 +10,8 @@
 //!   wait <ms>              sleep
 //!   type <text…>           send literal text (rest of line)
 //!   key  <name>            send a key: space|enter|esc|tab|backspace|
-//!                          ctrl-c|ctrl-f|ctrl-q|up|down|left|right|<single char>
+//!                          ctrl-c|ctrl-f|ctrl-q|up|down|left|right|end|pageup|
+//!                          <single char>
 //!   shot <label>           capture one frame → <out>/NN_<label>.txt
 //!   stream <ms> <count>    capture <count> frames every <ms> → NN_streamMM.txt
 //!   exit <ms>              wait up to <ms> for the binary to exit ON ITS OWN
@@ -45,6 +46,8 @@ fn key_bytes(name: &str) -> Vec<u8> {
         "down" => vec![0x1b, b'[', b'B'],
         "right" => vec![0x1b, b'[', b'C'],
         "left" => vec![0x1b, b'[', b'D'],
+        "end" => vec![0x1b, b'[', b'F'],
+        "pageup" => vec![0x1b, b'[', b'5', b'~'],
         s => s.bytes().collect(), // a single char / literal
     }
 }

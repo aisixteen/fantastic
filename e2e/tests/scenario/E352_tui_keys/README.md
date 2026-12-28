@@ -1,7 +1,8 @@
 # `tui_keys` — the terminal UI's keys, an agent's own view, an answer as it is written
 
 The shell binary driven by a **scripted keyboard** in a pseudo-terminal, using the
-shell's own rig (`src/tui/e2e/screenshot.rs`), like `E16_tui`. No model and no key.
+shell's own rig (`src/tui/e2e/screenshot.rs`), like `E16_tui`. No model and no key: the chat talks to a scripted vLLM server
+(`e2e/src/mocks`), whose answers are in `scenario.yaml` too (`mock:`, `replies:`).
 
 ```sh
 cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id E352_tui_keys --lanes 999
@@ -10,5 +11,6 @@ cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id E352_tui_ke
 | run | proves |
 |---|---|
 | `palette` | `@` and `/` open their palettes in the composer; Backspace keeps a palette open until its trigger is gone and closes it with the trigger (#512) |
+| `scrolled_back` | a conversation longer than its panel, scrolled up, holds its place and shows `↓ new` while a question and its answer arrive below; End goes back to the last row and the mark is gone (#1242) |
 
 `scenario.yaml` is the script; the runner is `e2e/src/tui/`.
