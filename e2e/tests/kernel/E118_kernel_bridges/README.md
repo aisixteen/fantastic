@@ -27,7 +27,11 @@ itself, with no `reconnect` sent, and `forward` reaches it; `reconnect` then boo
 from their `creds` store (`X-Fantastic-Auth`) and the `fantastic.relay.v1`
 subprotocol; `forward` runs both ways; a `read_stream` chunk crosses as a binary relay
 frame; the serving connector without its `fb` line refuses the tunneled call
-`unknown_agent` live, and with the line back it serves again.
+`unknown_agent` live, and with the line back it serves again. Last, the stub relay goes
+silent without closing (#1329; it answers no Ping either): the call in flight ends with
+the transport error once the leg's 45 s silence limit passes (the packaged program has no
+shorter limit, so this part takes that long), both legs dial again by themselves and the
+next call works.
 
 ```sh
 cargo run --manifest-path e2e/Cargo.toml --locked -- --no-model --id kernel_bridges

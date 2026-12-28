@@ -34,6 +34,9 @@
 //!      store (`X-Fantastic-Auth`) and the `fantastic.relay.v1` subprotocol;
 //!  11. `forward` both ways through the relay; a `read_stream` chunk rides it as a
 //!      BINARY relay frame, byte-equal;
+//!      last, the relay goes SILENT without closing (#1329): the call in flight ends with
+//!      the transport error once the leg's 45 s silence limit passes, both legs dial again
+//!      by themselves and the next call works;
 //!  12. the serving connector without its `fb` line refuses the tunneled call
 //!      `unknown_agent`, live; with the line back it serves again.
 
@@ -203,6 +206,10 @@ impl Drop for EventTap {
 /// body. It records every dial for the probe.
 struct StubRelay {
     port: u16,
+    /// While set the relay is MUTE: a socket whose next frame arrives is held open and
+    /// nothing is read from it or written to it again (no route, no Pong); cleared, the
+    /// held sockets are closed.
+    mute: Arc<std::sync::atomic::AtomicBool>,
     dials: Arc<Mutex<Vec<Value>>>,
     binary_routed: Arc<std::sync::atomic::AtomicUsize>,
     task: tokio::task::JoinHandle<()>,
@@ -217,11 +224,13 @@ impl StubRelay {
         let dials: Arc<Mutex<Vec<Value>>> = Arc::default();
         let binary_routed: Arc<std::sync::atomic::AtomicUsize> = Arc::default();
         let socks: Socks = Arc::default();
+        let mute: Arc<std::sync::atomic::AtomicBool> = Arc::default();
+        let m2 = mute.clone();
         let (d2, b2, pw) = (dials.clone(), binary_routed.clone(), password.to_string());
         let task = tokio::spawn(async move {
             loop {
                 let Ok((sock, _)) = l.accept().await else { break };
-                let (dials, bin, socks, pw) = (d2.clone(), b2.clone(), socks.clone(), pw.clone());
+                let (dials, bin, socks, pw, mute) = (d2.clone(), b2.clone(), socks.clone(), pw.clone(), m2.clone());
                 tokio::spawn(async move {
                     let guid_cell: Arc<Mutex<String>> = Arc::default();
                     let gc = guid_cell.clone();
@@ -262,6 +271,14 @@ impl StubRelay {
                         }
                     });
                     while let Some(Ok(m)) = stream.next().await {
+                        if mute.load(std::sync::atomic::Ordering::SeqCst) {
+                            // the frame is taken and nothing follows: no route, and the Pong
+                            // a Ping is owed goes out only with a next read, which never comes
+                            while mute.load(std::sync::atomic::Ordering::SeqCst) {
+                                tokio::time::sleep(Duration::from_millis(50)).await;
+                            }
+                            break;
+                        }
                         route(&socks, &bin, &guid, m);
                     }
                     let mut g = socks.lock().expect("socks");
@@ -273,7 +290,11 @@ impl StubRelay {
                 });
             }
         });
-        Ok(Self { port, dials, binary_routed, task })
+        Ok(Self { port, mute, dials, binary_routed, task })
+    }
+
+    fn mute(&self, on: bool) {
+        self.mute.store(on, std::sync::atomic::Ordering::SeqCst);
     }
 
     fn dials(&self) -> Vec<Value> {
@@ -472,6 +493,26 @@ async fn relay_body(k: &HostKernel, p: &HostKernel, pblob: &[u8], rt: &str, _pw:
     send(p, &p.root_id.clone(), json!({"type": "update_agent", "id": "rly", "can": relay::lines(true)})).await?;
     let r = send(k, "rly", json!({"type": "forward", "target": "fb", "payload": {"type": "reflect"}})).await?;
     c.need(r["id"] == "fb", format!("relay {rt}→{rt} · with the line back, served again: {}", short(&r)));
+
+    // THE RELAY GOES SILENT WITHOUT CLOSING (#1329): the sockets stay open and nothing comes
+    // back, not even the Pong of the leg's Ping. The leg counts 45 s of silence as a lost
+    // link: the call in flight ends with the transport error, the leg dials again, and the
+    // next call works. (The limit is the product's own: the packaged program has no shorter one.)
+    println!("   the relay goes mute; the leg's silence limit is 45 s …");
+    relay.mute(true);
+    let t = Instant::now();
+    let lost = k.send_timeout("rly", json!({"type": "forward", "target": "fb", "payload": {"type": "reflect"}}), Duration::from_secs(75)).await;
+    let took = t.elapsed();
+    relay.mute(false);
+    let told = lost.as_ref().map_or_else(|e| format!("no result: {e}"), |r| short(&r.data));
+    c.need(lost.as_ref().is_ok_and(|r| r.data["error"].as_str().is_some_and(|e| e.contains("bridge transport closed"))) && took < Duration::from_secs(60),
+           format!("relay mute · the call in flight ends with the transport error after {:.0} s: {told}", took.as_secs_f64()));
+    for (kk, tag) in [(k, "dialing side"), (p, "serving side")] {
+        let (up, rf) = relay::leg_is(kk, true, Duration::from_secs(30)).await?;
+        c.need(up, format!("relay mute · {tag}: the leg dialled again by itself: {}", short(&rf)));
+    }
+    let r = send(k, "rly", json!({"type": "forward", "target": "fb", "payload": {"type": "reflect"}})).await?;
+    c.need(r["id"] == "fb", format!("relay mute · the next call works: {}", short(&r)));
     Ok(())
 }
 
