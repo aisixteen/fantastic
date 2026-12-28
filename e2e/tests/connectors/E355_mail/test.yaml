@@ -1,0 +1,10 @@
+# WHAT to measure and HOW LONG to allow. NO MODEL: a stand-in IMAP and SMTP server and
+# the kernel's own mail agent, driven over web_rest.
+id: mail
+group: connectors
+title: "a mailbox as an agent: list, fetch, a send that waits for the person's yes, and a password that shows nowhere"
+runner: probe.rs
+runtimes: [rust]
+costs: free
+limits:
+  idle_seconds: 120
