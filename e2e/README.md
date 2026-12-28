@@ -15,6 +15,7 @@ e2e/
   backends/             THE PLUG's data: `sampling.default.json` (the plug itself is `src/ai/backends.rs`)
   tests/<group>/<id>/   one folder per test
   runs/<stamp>/         per-test logs (gitignored — they carry model output)
+  in-container.sh       a run in a rootless podman container — "In a container" below
 ```
 
 ## One test, one folder
@@ -195,6 +196,80 @@ probe bundles such as `user_probe.tools` live only there), and a stamp newer tha
 sources skips restaging. A kernel built by hand (`scripts/build/rust.sh` without that
 feature) and left there fails every probe-bundle test with "not installed in this
 kernel": delete `e2e/dist` and the next run restages.
+
+## In a container
+
+`e2e/in-container.sh` starts the built program in a rootless podman container (#1286), so a
+test, and a model that drives one, sees neither this machine's home folder, nor its other files,
+nor the sources of the tests. It needs Linux, an ordinary user and podman 4 or later. It builds
+and downloads nothing, so build first. The free tests:
+
+```sh
+cargo build --manifest-path e2e/Cargo.toml --locked
+e2e/target/debug/fantastic-e2e build --out /tmp/e2e-art --profile debug
+E2E_ARTIFACTS=/tmp/e2e-art e2e/in-container.sh --no-model
+```
+
+The arguments are the launcher's own and go on as they are; a run with a model names its plug in
+the environment as above. The exit code is the program's (2: the script refused, and says why).
+Ctrl-C stops the tests, then the container. The run's folder is `runs/container-<stamp>/`:
+`e2e/<stamp>/` holds the logs and `SUMMARY.txt`, `canvas/` the browser tests' files. A path the
+program prints under `e2e/runs/` is the one inside the container.
+
+### What the container holds
+
+There is no image: the root is made for the run, from this machine.
+
+| in the container | what it is | why |
+|---|---|---|
+| `/` | a new folder, read-only | nothing of this machine is in it by default |
+| `/usr`, `/opt` | this machine's, read-only | Chrome, Python, git and the libraries; `/bin`, `/lib` and the like follow the machine |
+| `/etc` | a copy of the names listed in the script | the loader, TLS, fonts, `alternatives`. No shadow file, ssh key or sudoers; its `passwd` has three entries |
+| `/home/e2e` (`HOME`), `/tmp` | in memory | gone with the container |
+| `/fantastic-e2e`, `/artifacts` | the program (the newer of the debug and release build) and `E2E_ARTIFACTS`, read-only | what is run |
+| the repo's own path | a read-only copy of what the program reads at run time | it looks for its files where it was built |
+| `e2e/runs`, `src/tui/e2e/runs` there | the run's folder | the only place of this machine that can be written |
+| `e2e/dist`, `src/target` there | in memory | the kernel is unpacked in the one, a lock file is in the other |
+
+The copy holds each test's `test.yaml`, `kernel.yaml` and `scenario.yaml`, `scenarios/`,
+`ui_registry.yaml`, `backends/*.json`, and the few product files a probe loads. It has no
+`probe.rs`, no `case.rs`, no test's README and no `.git`. Two paid tests also read a third-party
+checkout under `tmp/repos/`, mounted when it is there. A probe that starts to read another file of
+the repo needs it added to the script.
+
+The user inside has your own id, so the run's files are yours. SELinux labels are off for the
+container, because this machine's `/usr` must not be relabelled.
+
+### Its environment
+
+Only the variables listed in the script are passed: the plug's (`BACKEND`, the model, endpoint,
+key, caching and price variables above), `E2E_PROFILE`, `LANES`, `E2E_CHROME_LANES`, `CHROME`,
+and the settings single tests read (`MAX_GROUPS`, `EXERCISES`, `LOAD_N`, …). They are passed by
+name, so a key is on no command line and in no output; podman keeps it in its own storage, under
+your user, until the container is removed. Proxy variables are not passed. `HOME`, `PATH`,
+`LANG`, `SHELL` and `E2E_ARTIFACTS` are the container's own.
+
+- **A model server** has to be reachable from the container, whose `127.0.0.1` is its own: a
+  server that listens only on this machine's loopback is not reached.
+- **`VLLM_API_KEY_FILE`** names a file the container does not have: use `VLLM_API_KEY`.
+- **A tool outside `/usr` and `/opt`** is not there: `CHROME` has to name a file below them, and
+  the coding tests need `pytest` in the system's Python.
+
+### What cannot run in it
+
+These skip, by name:
+
+- `container_bridge` starts containers itself, and podman inside finds no image.
+- `real_relay` needs the relay program `RELAYD` names, which is not passed.
+- `repo_map` and `self_managed_groups`, when their checkout is not under `tmp/repos/`: nothing
+  can be fetched into the read-only copy. A run outside the container fetches it.
+
+These do not skip, they FAIL, because each builds a debug CLI from source whatever
+`E2E_ARTIFACTS` holds: `sidebar_render`, `panel_types`, `canvas_layout`, `view_group`, `skins`,
+`html_bundle`, `scenario_ui` and the paid `embed_live`. Run these outside.
+
+`--rerun-changed` needs `.git`, and the program's subcommands (`build`, `gym`, `app-e2e`, the CI
+checks) need the source: run them outside too.
 
 ## No guessed defaults
 
