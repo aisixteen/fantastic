@@ -5,6 +5,12 @@ the wire protocol and on-disk `.fantastic/` format may change between releases.
 
 ## [Unreleased]
 
+- Changed (#1321): one rule prices a request in a provider's `usage` and on the chat's rows: a cache count the record has no price for costs the input price. A chat row that said "unpriced" for want of a cache price now shows a cost, and with only one of the two cache prices set, `usage` applies that one.
+- Terminal UI (#1312): a chat's rows show who sent each message; the app's own notes stay as they were. In a terminal view a piece of a line may have `without: <path>`: it is drawn only where the row holds nothing at that path.
+- Canvas (#1374): a path written with a line (`run.py:42`) opens the file at that line. A Markdown file opens as its source then; a line past the end is the last one.
+- Canvas (#1366): a hidden part of the sidebar takes no width. Its Show button stands at the left of the title row of the part next to it; with every part hidden, one narrow strip holds the buttons.
+- Internal (#760): the terminal UI's refusals and errors live in resource files, word for word, and the check for new prose in code reads its crates too.
+- Internal (#1284): an e2e run with a model ends with one table of what each paid test used, and the total.
 - Changed (#1359): an answer with text and no call ends the work. It is stored as the answer, and nothing asks again. The `done` call, the reminder after an answer with no call and the note after `done` are removed; a `done` a model still writes is reported as not a tool. An answer with no text and no call fails the pass at once: "The answer held no text and no call, so the pass failed." Stored chats are not rewritten.
 - AI chats (#1401): the summary of a folded stretch is asked at the end of the chat's own request, so the model sees the whole stretch and the server's cache holds. It was written from a digest of 24,000 characters. New record fields: `summary_tokens` (1024), `summary_retries` (10, was fixed at 3) and `fold_threshold` (80, percent of the budget at which the conversation is compacted). `context_recall` folds by the same rule.
 - Fixed (#1400): the result of a REST call is never dropped from a client's socket behind large frames that wait in its queue.
