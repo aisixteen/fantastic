@@ -73,6 +73,12 @@
 //! spawned with `spawn_task(host_id, …)`. The connect-time watch
 //! of the host is the leg's own watch too: a leg that holds nothing on the host
 //! is refused it, as any watch.
+//!
+//! **A PERSON'S ANSWER.** One call is also noted as made on the page of the URL host: an
+//! `answer_inquiry` on a socket that said no `hello`
+//! ([`fantastic_kernel::inquiry::from_page`]). It still runs as the leg, behind the leg's
+//! lines; the note only lets a holder that takes a person's answer (mail) know its own
+//! page. A dialing kernel's call is never noted.
 
 use crate::AppState;
 use fantastic_io_bridge::codec::{decode_binary_frame, encode_frame};
@@ -528,6 +534,8 @@ pub(crate) async fn ws_loop(
                 }
                 // The payload, `{}` when absent.
                 let payload = env.payload.take().unwrap_or_else(|| json!({}));
+                // the person's answer, given on this page (a kernel is no page)
+                let on_page = payload["type"] == "answer_inquiry" && peer.guid().is_none();
                 // THE FRAME ID IS NOT AN EXECUTION NAME: it only pairs this
                 // call's reply and settle frames (`re`) on this socket. A named
                 // execution keeps its whole result in the kernel's ledger (a
@@ -561,7 +569,7 @@ pub(crate) async fn ws_loop(
                 let c = Arc::clone(&conn);
                 let hand = json!({"type": "inbound_call", "item": Value::Object(item)});
                 order.push(Box::new(move |next| {
-                    Box::pin(c.call(fid, hand, body, next))
+                    Box::pin(c.call(fid, hand, body, on_page, next))
                 }));
             }
             "hello" => peer.hello(&kernel, &leg, &out, &frame, &fid).await,
@@ -798,18 +806,25 @@ impl Conn {
     /// (`fantastic_io_bridge::inbound`). The client gets the ACK at once as the
     /// `reply` frame (`data`: `{pid, status: "accepted"}`, or the refusal), and the
     /// result later as `{type: "event", payload: {type: "settle", re: <frame id>,
-    /// status, data, secret?}}` on this connection.
+    /// status, data, secret?}}` on this connection. `on_page`: noted as made on the page
+    /// of this socket's host.
     async fn call(
         self: Arc<Self>,
         fid: Value,
         hand: Value,
         body: Option<fantastic_kernel::Blob>,
+        on_page: bool,
         next: Next,
     ) {
         let gate = Arc::new(std::sync::Mutex::new(AckGate::default()));
         let then = self.settle_after_ack(&gate, &fid);
-        let ack =
-            fantastic_io_bridge::inbound::hand_in(&self.kernel, &self.leg, hand, body, then).await;
+        let launch =
+            fantastic_io_bridge::inbound::hand_in(&self.kernel, &self.leg, hand, body, then);
+        let ack = if on_page {
+            fantastic_kernel::inquiry::from_page(&self.kernel, &self.host, launch).await
+        } else {
+            launch.await
+        };
         self.acked(fid, ack, &gate, next).await;
     }
 

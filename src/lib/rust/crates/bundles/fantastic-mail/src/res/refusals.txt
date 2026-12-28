@@ -60,7 +60,7 @@ Subject: {subject}
 {aid}: reply_to_uid needs a mailbox in `mailboxes`
 
 @@ only_a_person
-{id}: answer_inquiry: only a person answers a send's approval, not the agent {who}
+{id}: answer_inquiry: only a person answers a send's approval, on the page opened on {id} or as the operator, not the agent {who}
 
 @@ send_ended
 {id}: the send behind question {re} has ended — nothing was sent

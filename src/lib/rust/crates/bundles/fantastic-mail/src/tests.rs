@@ -109,6 +109,7 @@ async fn rig_on(
     kernel
         .bundles
         .register(HANDLER_MODULE, MailBundle::default());
+    kernel.bundles.register(WIRE, Wire);
     let kernel = Arc::new(kernel);
     let root = Agent::new(
         AgentId::from("kernel_state"),
@@ -882,3 +883,173 @@ fn every_declared_argument_reads_from_text_and_refuses_by_its_path() {
 /// What a caller and the approving person read when a mail verb cannot be done.
 #[path = "tests_errors.rs"]
 mod errors;
+
+/// The bundle of [`Wire`].
+const WIRE: &str = "wire.tools";
+
+fantastic_kernel::stand_in_verbs!(wire_verbs {
+    Carry "carry" { payload: serde_json::Value },
+});
+
+/// A stand-in for a page's wire leg (this crate does not depend on the web): `carry`
+/// sends its `payload` to `mail` as itself and settles with what mail answered.
+struct Wire;
+
+#[async_trait::async_trait]
+impl fantastic_kernel::Handler for Wire {
+    type Call = wire_verbs::Call;
+    fn name(&self) -> &str {
+        "wire"
+    }
+    fn man(&self) -> &'static str {
+        "A test stand-in for a wire leg."
+    }
+    fn verbs(&self) -> &'static [fantastic_kernel::Verb] {
+        wire_verbs::VERBS
+    }
+    fn record(&self) -> &'static fantastic_kernel::RecordDecl {
+        fantastic_kernel::fixture_record!()
+    }
+    async fn handle(
+        &self,
+        _id: &AgentId,
+        call: Self::Call,
+        kernel: &Arc<Kernel>,
+    ) -> Result<fantastic_kernel::bundle::Reply, fantastic_kernel::bundle::BundleError> {
+        let wire_verbs::Call::Carry(a) = call else {
+            return Ok(Some(json!({"sentence": "wire"})));
+        };
+        let pid = match kernel.defer() {
+            Ok(d) => d.pid(),
+            Err(refused) => return Ok(Some(refused)),
+        };
+        let k = Arc::clone(kernel);
+        kernel
+            .call_then(
+                Item::new(AgentId::from("mail"), a.payload),
+                move |out| async move {
+                    k.settle_deferred(pid, Outcome::new(Some(pid), out.status, out.result));
+                },
+            )
+            .await;
+        Ok(None)
+    }
+}
+
+/// A rig with the wire stand-in `wire` and the agent `driver`: `wire` holds a line on
+/// `mail`, `driver` one on `wire`.
+async fn rig_wired() -> Rig {
+    let r = rig().await;
+    let root = r.kernel.root().unwrap().id.clone();
+    for (name, module, can) in [
+        ("wire", Some(WIRE), json!({"mail": {"call": ["*"]}})),
+        ("driver", None, json!({"wire": {"call": ["*"]}})),
+    ] {
+        fantastic_kernel::test_support::register(
+            &r.kernel,
+            Agent::new(
+                AgentId::from(name),
+                module.map(str::to_string),
+                Some(root.clone()),
+                json!({"can": can}).as_object().cloned().unwrap(),
+                PathBuf::new(),
+                false,
+            ),
+        );
+    }
+    r
+}
+
+/// `payload` sent to mail through `wire`, noted as made on the page of `page` (`None`:
+/// a frame the transport does not note); what mail answered.
+async fn over_wire(k: &Arc<Kernel>, page: Option<&str>, payload: Value) -> Outcome {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let launch = k.call(
+        Item::new(
+            AgentId::from("wire"),
+            json!({"type": "carry", "payload": payload}),
+        ),
+        move |out| async move {
+            let _ = tx.send(out);
+        },
+    );
+    let ack = fantastic_kernel::send::as_operator(async {
+        match page {
+            Some(p) => fantastic_kernel::inquiry::from_page(k, &AgentId::from(p), launch).await,
+            None => launch.await,
+        }
+    })
+    .await;
+    assert_eq!(ack.status, Status::Accepted, "{}", ack.result);
+    rx.await.expect("the wire's call settles")
+}
+
+/// The `re` of the one send that waits for the person.
+async fn waiting(k: &Arc<Kernel>) -> Value {
+    for _ in 0..500 {
+        let q = send(k, json!({"type": "inquiries"})).await.result;
+        if let Some(first) = q["inquiries"].get(0) {
+            return first["re"].clone();
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("no inquiry was raised");
+}
+
+/// A yes given on the mail agent's own page sends the mail, and the sent mail says where
+/// it was approved.
+#[tokio::test]
+async fn a_yes_on_the_mail_page_sends_the_mail() {
+    let r = rig_wired().await;
+    let mail = json!({"type": "send", "to": ["friend@example.org"], "subject": "Hi", "text": "x"});
+    let (out, told) = tokio::join!(send(&r.kernel, mail), async {
+        let re = waiting(&r.kernel).await;
+        let yes = json!({"type": "answer_inquiry", "re": re, "answer": true});
+        over_wire(&r.kernel, Some("mail"), yes).await
+    });
+    assert_eq!(out.result["sent"], json!(true), "{}", out.result);
+    assert_eq!(told.result["sent"], json!(true), "{}", told.result);
+    assert_eq!(r.smtp.lock().unwrap().mails.len(), 1);
+    let refl = send(&r.kernel, json!({"type": "reflect"})).await.result;
+    assert_eq!(refl["recent_sends"][0]["approved_by"], json!("mail page"));
+}
+
+/// The same leg carries others' answers, and none of them is the person's: another agent's
+/// page, a frame that is on no page, and an agent that drives the leg itself. Each is
+/// refused, nothing is sent and the question stays open; the mail page's no then ends it.
+#[tokio::test]
+async fn an_answer_over_the_same_leg_from_anywhere_else_is_refused() {
+    let r = rig_wired().await;
+    let mail = json!({"type": "send", "to": ["friend@example.org"], "subject": "Hi", "text": "x"});
+    let (out, ()) = tokio::join!(send(&r.kernel, mail), async {
+        let re = waiting(&r.kernel).await;
+        let answer = |yes: bool| json!({"type": "answer_inquiry", "re": re, "answer": yes});
+        let driven = fantastic_kernel::test_support::as_agent(
+            AgentId::from("driver"),
+            fantastic_kernel::test_support::settled(
+                &r.kernel,
+                vec![Item::new(
+                    AgentId::from("wire"),
+                    json!({"type": "carry", "payload": answer(true)}),
+                )],
+            ),
+        )
+        .await
+        .remove(0);
+        for (who, o) in [
+            (
+                "another agent's page",
+                over_wire(&r.kernel, Some("driver"), answer(true)).await,
+            ),
+            ("no page", over_wire(&r.kernel, None, answer(true)).await),
+            ("an agent driving the leg", driven),
+        ] {
+            assert_eq!(reason(&o), "not_allowed", "{who}: {}", o.result);
+        }
+        assert_eq!(waiting(&r.kernel).await, re, "the question stays open");
+        let no = over_wire(&r.kernel, Some("mail"), answer(false)).await;
+        assert_eq!(no.result["sent"], json!(false), "{}", no.result);
+    });
+    assert_eq!(out.result, json!({"sent": false}), "{}", out.result);
+    assert!(r.smtp.lock().unwrap().mails.is_empty());
+}
