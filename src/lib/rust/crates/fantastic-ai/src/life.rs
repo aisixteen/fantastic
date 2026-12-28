@@ -428,18 +428,19 @@ pub(crate) fn end(kernel: &Arc<Kernel>, self_id: &AgentId, epoch: u64) -> bool {
     true
 }
 
-/// How many times an ended pass gave freed memory back (tests read it).
+/// How many times freed memory was given back (tests read it).
 #[cfg(test)]
 pub(crate) static GIVEN_BACK: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
-/// WHAT A PASS FREED GOES BACK TO THE SYSTEM. A pass builds its request several times
+/// WHAT A PASS FREED GOES BACK TO THE SYSTEM (and what a deleted chat held,
+/// [`crate::chat::on_delete`]). A pass builds its request several times
 /// over (the rows, their text for the model, the payload, its bytes) and frees all of it
 /// when it ends. glibc keeps freed memory in the arena of the thread that took it and
 /// gives back only the top of each arena, so over many passes of a long chat the process
 /// holds many times what is live. `malloc_trim` gives the freed pages of every arena
 /// back. Other C libraries have no such call, and nothing is done there.
-fn give_back_freed() {
+pub(crate) fn give_back_freed() {
     #[cfg(test)]
     GIVEN_BACK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     #[cfg(all(target_os = "linux", target_env = "gnu"))]

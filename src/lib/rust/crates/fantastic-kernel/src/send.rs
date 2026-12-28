@@ -1634,10 +1634,7 @@ impl Kernel {
             // a hole where it was (`mirror` holds `null` there). A call that only
             // READS a raw chunk carries none: its payload is a plain dict, a text
             // frame.
-            let item = crate::inbox::InboxItem {
-                payload: Arc::clone(mirror),
-                body: binary.clone(),
-            };
+            let item = crate::inbox::InboxItem::shared_binary(Arc::clone(mirror), binary.clone());
             self.fanout(target, "send", &item, caller.as_ref()).await;
         }
         // ONE DISPATCH, whatever the call carries. A
