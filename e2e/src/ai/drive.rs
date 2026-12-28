@@ -279,16 +279,11 @@ const USAGE_EVERY: Duration = Duration::from_secs(60);
 
 /// One `  · usage …` line: the provider's own count (requests, tokens, cache read and
 /// write, hit rate, cost when the record prices the model) — what the app itself saw
-/// the endpoint report, no meter between. A refused or failed read is printed, never fatal.
+/// the endpoint report, no meter between; the launcher's table is read off these lines
+/// ([`super::usage`]). A refused or failed read is printed, never fatal.
 async fn usage_line(k: &HostKernel, provider: &str) {
     match wire::send(k, provider, serde_json::json!({"type": "usage"})).await {
-        Ok(v) if v.get("error").is_none() => {
-            let mut v = v;
-            if let Some(o) = v.as_object_mut() {
-                o.retain(|key, _| !key.starts_with("by_"));
-            }
-            println!("  · usage {provider}: {v}");
-        }
+        Ok(v) if v.get("error").is_none() => println!("{}", super::usage::line(provider, &v)),
         Ok(v) => println!("  · usage {provider}: refused {v}"),
         Err(e) => println!("  · usage {provider}: failed {e}"),
     }
