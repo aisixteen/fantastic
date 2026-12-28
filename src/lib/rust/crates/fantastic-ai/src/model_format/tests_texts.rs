@@ -228,23 +228,39 @@ fn the_how_to_says_that_an_answer_with_no_call_ends_the_work() {
     }
 }
 
-/// A chat reads its how-to in one call form: every call a section shows is a whole call, so the
-/// chat's own form writes it, and no piece of another form is left in the prose around them.
+/// A chat reads its how-to in one call form, whichever of the shipped ones it is: every call a
+/// section shows is a whole call, so the chat's own form writes it, and no piece of another form
+/// is left in the prose around them.
 #[test]
 fn a_how_to_shows_calls_in_the_chats_form_alone() {
-    let d = of(dialect::XML_ID).dialect;
     let g = Grammar::shipped();
-    for s in Section::ALL {
-        let shown = d.render_text(texts::texts(s)).expect("the section renders");
-        let (prose, _) = crate::dialect::written::read_in(d, &shown).expect("each call it shows reads back");
-        for key in ["arguments", "routing"] {
-            let piece = format!("\"{}\":", g.key(key));
-            assert!(
-                !prose.contains(&piece),
-                "{s:?} holds a piece of a call: {piece}"
-            );
+    let mut bad = Vec::new();
+    for id in dialect::ids() {
+        let d = of(id).dialect;
+        for s in Section::ALL {
+            let read = d
+                .render_text(texts::texts(s))
+                .and_then(|shown| crate::dialect::written::read_in(d, &shown));
+            let (prose, calls) = match read {
+                Ok(read) => read,
+                Err(why) => {
+                    bad.push(format!("{id} {s:?}: a call it shows does not read back: {why}"));
+                    continue;
+                }
+            };
+            let ours = calls_of(g, texts::texts(s)).len();
+            if calls.len() != ours {
+                bad.push(format!("{id} {s:?}: {} calls read of {ours}", calls.len()));
+            }
+            for key in ["arguments", "routing"] {
+                let piece = format!("\"{}\":", g.key(key));
+                if prose.contains(&piece) {
+                    bad.push(format!("{id} {s:?} holds a piece of a call: {piece}"));
+                }
+            }
         }
     }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
 /// One rule ends an answer: no call. The working rules say the same for a wait.
