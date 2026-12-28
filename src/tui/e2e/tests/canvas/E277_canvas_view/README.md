@@ -5,8 +5,10 @@ Runs as a case of E276's group (#925): `case.rs` is run by `E276_canvas_layout/p
 Free (`costs: free`, no model). Two chat agents (`a`, `b`, on a provider that is never asked, seeded as records) are cells of the canvas; the
 page starts with no remembered choice (the page's own default).
 
-It runs once in each Chrome run its registry tag (`layout`) lists (#926); each check name starts
-with its run (`wide: 1 …`). The WebKitGTK run is driven by its own probe (E88): an info note says so.
+It runs once in each run its registry tag (`layout`) lists (#926); each check name starts
+with its run (`wide: 1 …`). The `webkit` run opens the page in a WebKitGTK window (Linux; a machine with
+no WebKitGTK window notes why in `info`): checks 1 and 2, the press being the window's own click and the
+mode read through the debug page hook; WebDriver reads no page console, so 9 is a note there.
 
 **PASS** when every check holds:
 
@@ -18,6 +20,8 @@ with its run (`wide: 1 …`). The WebKitGTK run is driven by its own probe (E88)
 | wide | 5 | fit: hiding the kernels column then the agents column refits the agent to the wider pane; showing them again gives it back |
 | wide | 8 | the light and the dark skin: the fit agent draws and the switch's text is readable against the page |
 | narrow | 7 | a tab narrower than 768px is forced to `col`, with no switch (the page's state says `col` is drawn; the choice it keeps is noted) |
+| webkit | 1 | as wide's 1, in the WebKitGTK window |
+| webkit | 2 | as wide's 2, in the WebKitGTK window |
 | each | 9 | no page error |
 
 In the narrow run checks 1, 2, 4, 5 and 8 do not apply: under 768px col is forced and the switch
